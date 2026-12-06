@@ -7,7 +7,7 @@ import {
   signupRequiresEmailVerification,
   suggestEmailCorrection,
 } from "@rakazo/core";
-import { Button, Field, FieldGroup, FieldLabel, Input, Label } from "@rakazo/ui-web";
+import { Button, Field, FieldGroup, FieldLabel, Input, Label, SectionHeading } from "@rakazo/ui-web";
 import { ChevronLeft } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
@@ -909,7 +909,7 @@ export function AuthFrame({
           <Button type="button" variant="text" size="sm" aria-haspopup="dialog" onClick={() => capabilitiesDialog.current?.showModal()}>核心能力</Button>
           <dialog ref={capabilitiesDialog} aria-labelledby="torchling-capabilities" className="fixed inset-0 m-auto max-h-[80dvh] w-[min(36rem,90vw)] overflow-y-auto rounded-2xl border border-border bg-card p-6 text-left text-foreground backdrop:bg-black/60">
             <div className="flex items-center justify-between gap-4">
-              <h2 id="torchling-capabilities" className="text-lg font-medium">核心能力</h2>
+              <SectionHeading as="h2" id="torchling-capabilities" variant="heading">核心能力</SectionHeading>
               <Button type="button" variant="text" size="sm" onClick={() => capabilitiesDialog.current?.close()}>关闭</Button>
             </div>
             <dl className="mt-4 divide-y divide-border border-t border-border">

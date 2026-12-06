@@ -32,7 +32,9 @@ vi.mock("@rakazo/ui-web", () => ({
       {children}
     </button>
   ),
-  LogoAvatar: () => <svg aria-hidden="true" data-rakazo-logo="" />,
+  SectionHeading: ({ as: Tag = "h3", children, id }: { as?: "h2" | "h3"; children: ReactNode; id?: string }) => (
+    <Tag id={id}>{children}</Tag>
+  ),
   Input: (props: React.ComponentProps<"input">) => <input {...props} />,
   InputOTP: ({
     maxLength,
