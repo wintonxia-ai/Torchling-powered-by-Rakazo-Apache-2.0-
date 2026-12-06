@@ -174,7 +174,7 @@ it.each(["in", "up"] as const)("offers providers before the email form on %s", a
   expect(provider.className).toContain("w-full");
   expect(emailChoice.dataset.variant).toBe("outline");
   expect(emailChoice.className).toContain("w-full");
-  expect(host.querySelector("[data-rakazo-logo]")).not.toBeNull();
+  expect(host.querySelector(mode === "in" ? 'img[src="/yansheng/sign-in-logo.png"]' : "[data-rakazo-logo]")).not.toBeNull();
   expect(
     provider.compareDocumentPosition(emailChoice) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
@@ -210,8 +210,8 @@ it("shows a configured provider beside the password form and hides the rest", as
   expect(apple.querySelector("svg")).not.toBeNull();
   expect(emailChoice.dataset.variant).toBe("outline");
   expect(emailChoice.className).toContain("w-full");
-  expect(host.textContent).toContain("Welcome back");
-  expect(host.querySelector("[data-rakazo-logo]")).not.toBeNull();
+  expect(host.textContent).toContain("Rakazo for Yansheng");
+  expect(host.querySelector('img[src="/yansheng/sign-in-logo.png"]')).not.toBeNull();
   await act(async () => google.click());
   expect(authClient.signIn.social).toHaveBeenCalledWith(
     expect.objectContaining({ provider: "google" }),
@@ -229,25 +229,15 @@ it("shows a configured provider beside the password form and hides the rest", as
   expect(host.querySelector('input[name="email"]')).not.toBeNull();
 });
 
-it("offers a supported passkey in the sign-in chooser only", async () => {
+it("keeps passkeys out of both Yansheng sign-in steps on supported browsers", async () => {
   vi.mocked(usePasskeysSupported).mockReturnValue(true);
   vi.mocked(fetchAuthCapabilities).mockResolvedValue({ ...capabilities, passwordAuth: true });
   await render();
-  const passkey = button("Continue with passkey");
-  expect(
-    button("Continue with email").compareDocumentPosition(passkey) &
-      Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy();
-  await act(async () => passkey.click());
-  expect(authClient.signIn.passkey).toHaveBeenCalledWith({ autoFill: false });
-  expect(clearSpaceSelection).toHaveBeenCalled();
-
-  await render();
+  expect(button("Continue with passkey")).toBeUndefined();
   await act(async () => button("Continue with email").click());
   expect(button("Sign in with passkey")).toBeUndefined();
-
-  await render("up");
-  expect(button("Continue with passkey")).toBeUndefined();
+  expect(host.querySelector('input[autocomplete~="webauthn"]')).toBeNull();
+  expect(authClient.signIn.passkey).not.toHaveBeenCalled();
 });
 
 it("hides SSO in password recovery", async () => {

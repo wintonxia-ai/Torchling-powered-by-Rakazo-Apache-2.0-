@@ -12,7 +12,6 @@ import { ChevronLeft } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { EMAIL_CODE_LENGTH, EmailCodeInput } from "../../components/account/EmailCodeInput";
-import { PasskeySignIn, usePasskeySignIn } from "../../components/account/PasskeySignIn";
 import { SocialSignInButtons } from "../../components/account/SocialSignInButtons";
 import { WindowChrome } from "../../components/WindowChrome";
 import { authClient } from "../../lib/auth/auth";
@@ -73,7 +72,6 @@ export function AuthPage({
   });
   const [pending, setPending] = useState(false);
   const entering = useRef(false);
-  const passkey = usePasskeySignIn({ onSignedIn: enterApp, onError: setError });
   const [resetSent, setResetSent] = useState(false);
   // Signup triggers a session refresh that remounts the anonymous auth page.
   const sent = resetSent || searchParams.get("verify") === "email";
@@ -128,10 +126,8 @@ export function AuthPage({
   const title =
     sent || codeStep ? (
       <Trans>Check your email</Trans>
-    ) : presented && mode === "in" ? (
-      <Trans>Welcome back</Trans>
     ) : mode === "in" ? (
-      <Trans>Sign in to Rakazo</Trans>
+      "Rakazo for Yansheng"
     ) : mode === "up" ? (
       <Trans>Create your account</Trans>
     ) : (
@@ -494,6 +490,7 @@ export function AuthPage({
   return (
     <AuthFrame
       onSubmit={submit}
+      yanshengSignIn={mode === "in" && !sent && !codeStep}
       title={title}
       surface={presented}
       leading={
@@ -561,13 +558,12 @@ export function AuthPage({
             <>
               <SocialSignInButtons
                 providers={providers}
-                disabled={pending || passkey.pending}
+                disabled={pending}
                 onPress={(providerId) => void signInWithProvider(providerId)}
                 onEmail={() => {
                   setError(null);
                   navigate(`${chooserPath}/email${nextQuery}`, { state: { authChooser: true } });
                 }}
-                onPasskey={mode === "in" && passkey.supported ? passkey.start : undefined}
               />
               {error ? (
                 <p
@@ -631,7 +627,7 @@ export function AuthPage({
                   <Input
                     id="email"
                     name="email"
-                    autoComplete={mode === "in" ? "username webauthn" : "username"}
+                    autoComplete="username"
                     value={email}
                     onChange={(event) => updateEmail(event.target.value)}
                     onBlur={() => setEmailBlurred(true)}
@@ -698,15 +694,6 @@ export function AuthPage({
                   <Trans>Create account</Trans>
                 )}
               </Button>
-              {mode === "in" && !codeStep ? (
-                <PasskeySignIn
-                  autoFillOnly={presented}
-                  disabled={pending}
-                  className={submitClass}
-                  onSignedIn={enterApp}
-                  onError={setError}
-                />
-              ) : null}
               {reset?.demoAccount && mode !== "forgot" && !codeStep ? (
                 <Button
                   type="button"
@@ -858,12 +845,14 @@ export function PasswordResetPage() {
 export function AuthFrame({
   title,
   surface = false,
+  yanshengSignIn = false,
   leading,
   onSubmit,
   children,
 }: {
   title: React.ReactNode;
   surface?: boolean;
+  yanshengSignIn?: boolean;
   leading?: React.ReactNode;
   onSubmit: (event: React.FormEvent) => void;
   children: React.ReactNode;
@@ -892,21 +881,32 @@ export function AuthFrame({
         >
           {leading ? <div className="mb-4 self-start">{leading}</div> : null}
           <div className={surface ? "flex w-full flex-col items-center" : "contents"}>
-            <LogoAvatar
-              size={74}
-              avatarValue={BOT_COLOR_LIST.find((color) => color.id === "orange")?.hex}
-              motion={false}
-            />
+            {yanshengSignIn ? (
+              <img src="/yansheng/sign-in-logo.png" alt="" width={84} height={84} className="rounded-2xl" />
+            ) : (
+              <LogoAvatar
+                size={74}
+                avatarValue={BOT_COLOR_LIST.find((color) => color.id === "orange")?.hex}
+                motion={false}
+              />
+            )}
             <h1
               aria-live="polite"
               className={
-                surface
+                yanshengSignIn
+                  ? "mt-5 text-balance text-center text-display font-medium tracking-tight"
+                  : surface
                   ? "mt-5 mb-6 text-balance text-center text-display font-medium tracking-tight"
                   : "mt-7 mb-9 text-balance text-center text-display font-medium tracking-tight"
               }
             >
               {title}
             </h1>
+            {yanshengSignIn ? (
+              <p lang="zh-CN" className="mt-3 mb-8 max-w-prose text-center text-body text-muted-foreground">
+                Rakazo for Yansheng 是焱盛基于开源 Rakazo 平台的内部定制部署，针对公司内部流程适配了专属模型、连接器和审批策略。
+              </p>
+            ) : null}
           </div>
           {children}
         </form>
