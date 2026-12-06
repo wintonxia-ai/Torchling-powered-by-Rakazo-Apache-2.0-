@@ -17,9 +17,10 @@ export function webManifest() {
   }));
   return {
     id: "/",
-    name: "Rakazo",
-    short_name: "Rakazo",
-    description: "Your team of always-on agents.",
+    // Yansheng customization: installed web app identity.
+    name: "Rakazo for Yansheng",
+    short_name: "焱盛 Rakazo",
+    description: "Rakazo for Yansheng 是焱盛基于开源 Rakazo 平台的内部定制部署，针对公司内部流程适配了专属模型、连接器和审批策略。",
     start_url: "/",
     scope: "/",
     display: "standalone",

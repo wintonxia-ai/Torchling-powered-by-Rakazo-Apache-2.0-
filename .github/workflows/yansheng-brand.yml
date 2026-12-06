@@ -1,0 +1,14 @@
+name: Yansheng branding
+on:
+  push:
+    branches: [company/dev, company/main]
+  pull_request:
+    branches: [company/dev, company/main]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: node yansheng/verify.mjs

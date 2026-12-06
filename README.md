@@ -1,4 +1,10 @@
-# Rakazo
+# Rakazo for Yansheng
+
+Rakazo for Yansheng 是焱盛基于开源 Rakazo 平台的内部定制部署，针对公司内部流程适配了专属模型、连接器和审批策略。
+
+[焱盛开发与升级说明](yansheng/README.md)
+
+## 上游 Rakazo 项目说明
 
 [English](./README.md) | [简体中文](./README.zh-CN.md) | [日本語](./README.ja.md)
 
