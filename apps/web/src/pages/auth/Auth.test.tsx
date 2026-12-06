@@ -174,7 +174,7 @@ it.each(["in", "up"] as const)("offers providers before the email form on %s", a
   expect(provider.className).toContain("w-full");
   expect(emailChoice.dataset.variant).toBe("outline");
   expect(emailChoice.className).toContain("w-full");
-  expect(host.querySelector(mode === "in" ? 'img[src="/yansheng/sign-in-logo.png"]' : "[data-rakazo-logo]")).not.toBeNull();
+  expect(host.querySelector('img[src="/yansheng/sign-in-logo.png"][alt="炬灵"]')).not.toBeNull();
   expect(
     provider.compareDocumentPosition(emailChoice) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
@@ -210,7 +210,7 @@ it("shows a configured provider beside the password form and hides the rest", as
   expect(apple.querySelector("svg")).not.toBeNull();
   expect(emailChoice.dataset.variant).toBe("outline");
   expect(emailChoice.className).toContain("w-full");
-  expect(host.textContent).toContain("Rakazo for Yansheng");
+  expect(host.textContent).toContain("炬灵");
   expect(host.querySelector('img[src="/yansheng/sign-in-logo.png"]')).not.toBeNull();
   await act(async () => google.click());
   expect(authClient.signIn.social).toHaveBeenCalledWith(

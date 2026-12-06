@@ -18,9 +18,9 @@ export function webManifest() {
   return {
     id: "/",
     // Yansheng customization: installed web app identity.
-    name: "Rakazo for Yansheng",
-    short_name: "焱盛 Rakazo",
-    description: "Rakazo for Yansheng 是焱盛基于开源 Rakazo 平台的内部定制部署，针对公司内部流程适配了专属模型、连接器和审批策略。",
+    name: "炬灵",
+    short_name: "炬灵",
+    description: "Torchling（炬灵）是焱盛基于开源 Rakazo（Apache-2.0）深度定制的企业级 AI 队友平台。它面向公司内部流程适配了专属模型、连接器与审批策略，为每位员工提供可长期运行、可记忆、可自主执行任务的智能体。",
     start_url: "/",
     scope: "/",
     display: "standalone",
