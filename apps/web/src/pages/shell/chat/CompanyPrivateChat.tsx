@@ -261,7 +261,7 @@ export function CompanyPrivateChat({
           {name} · {representative ? "岗位对话" : "私聊"}
         </h2>
         {guide && <Button variant="outline" size="sm" onClick={()=>setShowGuide(true)}>岗位介绍</Button>}
-        {canSend && panel==="chat" && <EnterpriseModelPicker key={bot} bot={bot}/>}
+        {canSend && panel==="chat" && <EnterpriseModelPicker publicChat key={bot} bot={bot}/>}
       </div>
         {guide && <nav aria-label="岗位工作区" className="mx-auto flex max-w-4xl gap-1 px-4 pb-2">
           {([["chat","对话",MessageCircle],["files","共享文件",FolderOpen],["specs","规范接口",BookOpen]] as const).map(([id,label,Icon])=><button key={id} aria-pressed={panel===id} type="button" onClick={()=>setPanel(id)} className={"inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm "+(panel===id?"bg-muted font-medium":"text-muted-foreground hover:bg-muted")}><Icon size={15}/>{label}</button>)}

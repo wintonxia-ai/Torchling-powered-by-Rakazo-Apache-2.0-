@@ -3,6 +3,8 @@ import type { Actor } from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
 import { checkCompanyRpc } from "./company-workspace-policy.js";
 vi.mock("@rakazo/db",()=>({
+  pendingAskIn: (msg: {blocks: string}) => ({ask: msg.blocks}),
+  isTextAnswerableAsk: (kind: string) => kind === "question",
   companyWorkspaceOrg:()=>"org",
   companySpaces:async()=>[{id:"team",kind:"ai-organization",manager:false},{id:"other",kind:"private",manager:true},
     {id:"managed",kind:"shared",manager:true},{id:"shared",kind:"shared",manager:false},{id:"project",kind:"project",manager:false}]
@@ -36,6 +38,34 @@ describe("AI organization catalog access",()=>{
       await expect(run("capabilities.catalogSearch",true,input)).rejects.toMatchObject({code:"FORBIDDEN"});
     for(const op of ["capabilities.sourcePresets","capabilities.list","mcp.servers.list","mcp.assignments.list","bots.createFromTemplate","capabilities.install","capabilities.remove","mcp.servers.create","mcp.assignments.set","marketplace.review","vault.list"])
       await expect(run(op)).rejects.toMatchObject({code:"FORBIDDEN"});
+  });
+});
+
+describe("AI organization member actions", () => {
+  it("allows only a pure appearance patch by the active owner", async () => {
+    const input = {botId:"mine", color:"purple", avatarSet:"organic"};
+    await expect(run("bots.update",true,input)).resolves.toBeUndefined();
+    await expect(run("botAvatars.generation")).resolves.toBeUndefined();
+    for(const patch of [{name:"changed"},{modelId:"x"},{modelCredentialId:"x"},{fleetManagement:true},{instructions:"x"},{voiceId:"x"}])
+      await expect(run("bots.update",true,{...input,...patch})).rejects.toMatchObject({code:"FORBIDDEN"});
+    for(const op of ["bots.update","botAvatars.generation","threads.retry","threads.answerToolQuestion"])
+      await expect(run(op,false,input)).rejects.toMatchObject({code:"FORBIDDEN"});
+    await expect(run("botAvatars.createDesigner")).rejects.toMatchObject({code:"FORBIDDEN"});
+  });
+  it("restricts retries and tool questions to direct member chats", async () => {
+    for (const op of ["threads.retry","threads.answerToolQuestion"]) {
+      await expect(run(op,true,{botId:"mine"})).resolves.toBeUndefined();
+      await expect(run(op,true,{groupId:"group"})).rejects.toMatchObject({code:"FORBIDDEN"});
+    }
+  });
+  it("does not admit secret or approval requests through ordinary answers", async () => {
+    for (const blocks of ["question","secret","approval",null]) {
+      const db = {$queryRaw:async()=>[{id:"team"}],message:{findFirst:async()=>blocks && {blocks}}};
+      const attempt=checkCompanyRpc(db as unknown as PrismaClient,actor,["threads","answer"],
+        {botId:"mine",messageId:"message",runId:"round"});
+      if(blocks==="question") await expect(attempt).resolves.toBeUndefined();
+      else await expect(attempt).rejects.toMatchObject({code:"FORBIDDEN"});
+    }
   });
 });
 

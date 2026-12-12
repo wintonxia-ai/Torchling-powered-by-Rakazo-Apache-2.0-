@@ -1,5 +1,5 @@
 import { ORPCError } from "@orpc/server";
-import { companySpaces, companyWorkspaceOrg, type PrismaClient } from "@rakazo/db";
+import { isTextAnswerableAsk, pendingAskIn, companySpaces, companyWorkspaceOrg, type PrismaClient } from "@rakazo/db";
 import type { Actor } from "@rakazo/contracts";
 // In a conversation-only space the caller can send/read messages, but cannot gain
 // an editing capability through a newly added RPC or replay a configuration approval.
@@ -125,16 +125,42 @@ export async function checkCompanyRpc(
   // update bots across spaces, so accept only account-local presentation fields here.
   if(op==="preferences.update" && input && typeof input==="object" && Object.keys(input).every(k=>["locale","chatPreferences"].includes(k)))return;
   if (current.kind === "project" && catalogReads.has(op)) return;
-  if (current.kind === "ai-organization" && (catalogReads.has(op) ||
+  const teamAction = op === "bots.update" || op === "threads.retry" ||
+    op === "threads.answer" || op === "threads.answerToolQuestion";
+  if (current.kind === "ai-organization" && (teamAction || op === "botAvatars.generation" || catalogReads.has(op) ||
       ["agentSkills.get", "aiConsent.status", "aiConsent.allow", "aiConsent.decline", "aiConsent.revoke"].includes(op))) {
+    const fields = (input ?? {}) as Record<string, unknown>;
+    const bot = teamAction ? fields.botId : null;
+    if (teamAction && (typeof bot !== "string" || !bot || fields.groupId != null)) return refuse();
+    if (op === "bots.update" && (
+      !Object.keys(fields).every(k => ["botId", "color", "avatarSet"].includes(k)) ||
+      (typeof fields.color !== "string" && typeof fields.avatarSet !== "string")
+    )) return refuse();
     const [owned] = await db.$queryRaw<{id:string}[]>`SELECT a.id FROM torchling_governance.ai_organizations a
       JOIN public.spaces s ON s.id=a.space_id AND s."organizationId"=a.org AND s."pausedAt" IS NULL AND s."deletingAt" IS NULL
       JOIN public.space_members sm ON sm."spaceId"=s.id AND sm."userId"=a.owner_id AND sm."organizationId"=a.org AND sm.role='owner'
       JOIN public.member m ON m."organizationId"=a.org AND m."userId"=a.owner_id AND m.role IN ('member','owner','admin')
       JOIN public."user" u ON u.id=m."userId" AND u."deactivatedAt" IS NULL
       WHERE a.org=${org} AND a.owner_id=${actor.userId} AND a.space_id=${actor.spaceId}
+        AND (${bot}::text IS NULL OR EXISTS (
+          SELECT 1 FROM torchling_governance.ai_org_members am
+          JOIN public.bots b ON b.id=am.bot AND b."spaceId"=a.space_id AND b."userId"=a.owner_id
+          WHERE am.ai_org=a.id AND am.bot=${bot} AND b."archivedAt" IS NULL
+        ))
         AND NOT EXISTS(SELECT 1 FROM public.space_members extra WHERE extra."spaceId"=s.id AND extra."userId"<>a.owner_id)`;
     if (!owned) return refuse();
+    // The native handler still checks the run owner, thread, pending status and nonce.
+    // Do not turn the question exception into approval or credential authority.
+    if (op === "threads.answer") {
+      if (typeof fields.messageId !== "string" || typeof fields.runId !== "string") return refuse();
+      const message = await db.message.findFirst({
+        where: { id: fields.messageId, runId: fields.runId, role: "bot",
+          thread: { spaceId: actor.spaceId, botId: String(bot) } },
+        select: { id: true, blocks: true },
+      });
+      const pending = message && pendingAskIn(message);
+      if (!pending || !isTextAnswerableAsk(pending.ask)) return refuse();
+    }
     return;
   }
   if (current.kind !== "private" && !current.manager && !conversation.has(op)) {

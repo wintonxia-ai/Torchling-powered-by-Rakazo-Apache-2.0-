@@ -11,6 +11,8 @@ import {
   type AccountModel,
 } from "../../../lib/models/torchling-router";
 import { useQueryUserId } from "../../../lib/query/query";
+import { selectedSpaceId, withSpaceHeaders } from "../../../lib/query/rpc";
+import { useBoundSpaceId } from "../../../lib/query/space-rpc";
 import { ChatModelPicker } from "./chat-model-picker";
 
 type Catalog = {
@@ -21,10 +23,17 @@ type Catalog = {
 const path = "/api/v1/torchling/workspaces";
 const automatic = "torchling:router";
 
-export function EnterpriseModelPicker({ bot }: { bot: string }) {
+export function EnterpriseModelPicker({ bot, publicChat = false }: { bot: string; publicChat?: boolean }) {
+  const bound = useBoundSpaceId();
+  // A public chat uses the caller's home, never the public Bot's storage space.
+  const target = publicChat ? null : bound === undefined ? selectedSpaceId() : bound;
+  return <ScopedPicker key={JSON.stringify([bot, target])} bot={bot} target={target} />;
+}
+
+function ScopedPicker({ bot, target }: { bot: string; target: string | null }) {
   const user = useQueryUserId(),
     client = useQueryClient();
-  const key = ["enterprise-chat-model", user, bot];
+  const key = ["enterprise-chat-model", user, bot, target];
   const [open, setOpen] = useState(false);
   const [pending, setPending] = useState<AccountModel | null>(null);
   const list = useQuery({
@@ -32,6 +41,7 @@ export function EnterpriseModelPicker({ bot }: { bot: string }) {
     queryFn: async ({ signal }): Promise<Catalog> => {
       const r = await fetch(path + "?view=models&bot=" + encodeURIComponent(bot), {
         cache: "no-store",
+        headers: withSpaceHeaders(undefined, target),
         signal,
       });
       if (!r.ok) throw Error("无法读取企业模型");
@@ -67,14 +77,17 @@ export function EnterpriseModelPicker({ bot }: { bot: string }) {
       }
       const r = await fetch(path, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: withSpaceHeaders({ "content-type": "application/json" }, target),
         body: JSON.stringify({ action: "chatModel", bot, connection }),
       });
       if (!r.ok)
         throw Error(enable ? "模型已启用，本对话切换失败，请重新选择" : "切换未完成，请重新选择");
       return r.json();
     },
-    onSuccess: (data) => client.setQueryData(key, data),
+    onSuccess: async (data) => {
+      await client.cancelQueries({ queryKey: key, exact: true });
+      client.setQueryData(key, data);
+    },
     onSettled: () => setPending(null),
     onError: (e: Error) => toast.error(e.message),
   });

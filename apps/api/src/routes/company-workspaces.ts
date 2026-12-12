@@ -308,10 +308,13 @@ export function mountCompanyWorkspaces(
       const who = (await lockMembers(tx, org, [uid]))[0];
       const admin = ["owner", "admin"].includes(who.role);
       if (mutation?.action==="chatModel" || (!mutation && c.req.query("view")==="models")) {
-        const result=await chatModel(tx,org,uid,mutation?.bot??c.req.query("bot")??"",mutation?.connection);
+        const result=await chatModel(tx,org,uid,session.actor.spaceId,mutation?.bot??c.req.query("bot")??"",mutation?.connection);
         if (!result) throw new Denied("当前对话或模型不可用");
+        const modelAdminSpace = admin
+          ? (await tx.query<{id:string}>("SELECT id FROM torchling_governance.visible_workspaces($1,$2) WHERE kind='private'",[org,uid])).rows[0]?.id
+          : null;
         await tx.query("COMMIT");
-        return c.json({ ...result, modelAdminSpace: admin ? session.actor.spaceId : null });
+        return c.json({ ...result, modelAdminSpace: modelAdminSpace ?? null });
       }
       if (reporting) {
         if (c.req.query("organization") && c.req.query("organization") !== org)
