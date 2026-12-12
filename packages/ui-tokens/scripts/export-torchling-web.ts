@@ -6,7 +6,7 @@ import sharp from "sharp";
 const web = fileURLToPath(new URL("../../../apps/web/public/", import.meta.url));
 const mark = fileURLToPath(new URL("../assets/torchling/brand-mark.png", import.meta.url));
 
-// Favicon frames keep their alpha. Install icons use the safe area of a maskable square.
+// Desktop icons and favicons keep their alpha. Only launcher masks need a solid tile.
 export async function exportTorchlingWeb(output = web, source = mark) {
   await mkdir(join(output, "yansheng"), { recursive: true });
   const artwork = await sharp(source)
@@ -43,6 +43,7 @@ export async function exportTorchlingWeb(output = web, source = mark) {
   const logo = await frame(256);
   for (const name of ["yansheng/torchling-flame-v1.png", "yansheng/sign-in-logo.png"])
     await save(name, logo);
+  for (const size of [192, 512]) await save(`icon-transparent-${size}.png`, await frame(size));
   for (const [name, size] of [
     ["apple-touch-icon.png", 180],
     ["icon-192.png", 192],

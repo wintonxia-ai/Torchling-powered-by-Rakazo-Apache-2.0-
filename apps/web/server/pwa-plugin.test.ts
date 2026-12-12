@@ -53,8 +53,19 @@ describe("PWA build", () => {
       background_color: webDarkTokens.background,
       theme_color: webDarkTokens.background,
     });
-    expect(manifest.icons.filter((icon) => icon.purpose === "maskable")).toHaveLength(2);
-    for (const icon of manifest.icons)
-      expect(icon.src).toMatch(/^\/icon-(192|512)\.png\?v=[a-f0-9]{16}$/);
+  });
+
+  it("keeps desktop icons separate from launcher masks and versions each file", () => {
+    const { icons } = webManifest();
+    for (const purpose of ["any", "maskable"] as const) {
+      const group = icons.filter((icon) => icon.purpose === purpose);
+      expect(group.map((icon) => icon.sizes)).toEqual(["192x192", "512x512"]);
+      for (const icon of group) {
+        const size = icon.sizes.split("x")[0];
+        const prefix = purpose === "any" ? "/icon-transparent-" : "/icon-";
+        expect(icon.src.split("?")[0]).toBe(`${prefix}${size}.png`);
+        expect(icon.src).toMatch(/\?v=[a-f0-9]{16}$/);
+      }
+    }
   });
 });

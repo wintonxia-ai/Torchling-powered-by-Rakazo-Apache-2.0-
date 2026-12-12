@@ -12,12 +12,13 @@ const PRECACHE_PLACEHOLDER = "__RAKAZO_SW_PRECACHE__";
 const CACHE_PLACEHOLDER = "__RAKAZO_SW_CACHE__";
 
 export function webManifest() {
-  const icons = [192, 512].map((size) => {
-    const name = `icon-${size}.png`;
-    const image = readFileSync(new URL(`../public/${name}`, import.meta.url));
-    const version = createHash("sha256").update(image).digest("hex").slice(0, 16);
-    return { src: `/${name}?v=${version}`, sizes: `${size}x${size}`, type: "image/png" };
-  });
+  const icons = (purpose: "any" | "maskable") =>
+    [192, 512].map((size) => {
+      const name = purpose === "any" ? `icon-transparent-${size}.png` : `icon-${size}.png`;
+      const image = readFileSync(new URL(`../public/${name}`, import.meta.url));
+      const version = createHash("sha256").update(image).digest("hex").slice(0, 16);
+      return { purpose, src: `/${name}?v=${version}`, sizes: `${size}x${size}`, type: "image/png" };
+    });
   return {
     id: "/",
     // Yansheng customization: installed web app identity.
@@ -29,11 +30,8 @@ export function webManifest() {
     display: "standalone",
     background_color: webDarkTokens.background,
     theme_color: webDarkTokens.background,
-    // The icons are full-bleed, so the same art also works under a launcher mask.
-    icons: [
-      ...icons.map((icon) => ({ ...icon, purpose: "any" })),
-      ...icons.map((icon) => ({ ...icon, purpose: "maskable" })),
-    ],
+    // Desktop windows use the transparent mark. Launchers can crop the padded square.
+    icons: [...icons("any"), ...icons("maskable")],
   };
 }
 
