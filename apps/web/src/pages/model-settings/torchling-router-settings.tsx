@@ -88,7 +88,7 @@ export function TorchlingRouterSettings({ userId, spaceId }: { userId: string; s
     ...data.models.map((m) => ({ value: m.id, label: m.label || m.modelId })),
     ...candidates.map((m) => ({
       value: "account:" + m.id,
-      label: accountModelLabel(m, candidates) + "（我的连接）",
+      label: accountModelLabel(m, candidates) + "（可用于路由）",
     })),
   ];
   if (config.base && !pendingBase && !data.models.some((m) => m.id === config.base))
@@ -178,7 +178,7 @@ export function TorchlingRouterSettings({ userId, spaceId }: { userId: string; s
               )
             }
           >
-            {pendingBase ? "启用为企业模型并保存" : "保存路由设置"}
+            保存路由设置
           </Button>
         )}
       </div>

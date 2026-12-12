@@ -1,6 +1,6 @@
 import {directBoundaryOrder,engineeringCommand,queueEngineering} from "./engineering-dispatch.js";
 import { setTimeout as delay } from "node:timers/promises";
-import { builtinAgentTools, resolveOrganizationModelKey, routerSettings, runTorchlingTurn } from "@rakazo/adapters";
+import { builtinAgentTools, resolveOrganizationModelKey, runTorchlingTurn } from "@rakazo/adapters";
 import { boundTorchSkills, readTorchRoleSkill, recordUsage, type PrismaClient } from "@rakazo/db";
 import type { AgentRunModel, AgentRuntimeEvent, SecretStore, AgentRuntime } from "@rakazo/adapter-kit";
 import type { Pool } from "@rakazo/db";
@@ -61,11 +61,11 @@ export async function runPrivateChats(
             let text = "";
             try {
               let model:AgentRunModel={provider:"scripted",id:"scripted"};
-              const selectedConnection = row.model_connection ?? (await routerSettings(deps.prisma,row.org)).base;
-              if(!selectedConnection && !runtime.describe().capabilities.scripted) throw Error("请管理员配置企业路由基础模型");
-              if(selectedConnection){
-                const connection=(await tx.query('SELECT provider,"modelId" FROM torchling_governance.available_router_models WHERE id=$1 AND "organizationId"=$2',[selectedConnection,row.org])).rows[0];
-                if(!connection)throw Error("企业模型已停用");
+              const connection=(await tx.query(`SELECT id,provider,"modelId" FROM torchling_governance.platform_reply_models
+                WHERE "organizationId"=$1 AND (CASE WHEN $2::text IS NULL THEN position=0 ELSE id=$2 END)`,[row.org,row.model_connection])).rows[0];
+              if(!connection && !runtime.describe().capabilities.scripted) throw Error("答复模型不可用，请重新选择");
+              if(connection){
+                const selectedConnection = connection.id;
                 const material=await resolveOrganizationModelKey(deps,{userId:row.member_id,spaceId:bot.space,botId:row.bot},
                   "organization:"+selectedConnection,connection.provider,connection.modelId);
                 model={provider:connection.provider,id:connection.modelId,apiKey:material.apiKey,baseUrl:material.baseUrl,

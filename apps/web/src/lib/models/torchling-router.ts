@@ -42,4 +42,4 @@ export function accountModelLabel(model: AccountModel, options: readonly Account
   return duplicate ? model.label + " · " + model.connectionName : model.label;
 }
 export const enableModelDescription =
-  "启用后，企业成员可在聊天中选用此模型，调用费用由这条连接承担。";
+  "用于平台智能路由，调用费用由该连接承担。聊天中的手动选项仅来自主模型和备用模型。";

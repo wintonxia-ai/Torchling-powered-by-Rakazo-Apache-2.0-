@@ -168,12 +168,16 @@ export async function aiConsentStatus(
   };
   if (modelsEnabled) {
     const org = companyWorkspaceOrg();
+    let direct = false;
     if (org) {
-      const { base } = await routerSettings(deps.prisma, org);
-      const connection = base ? await routerConnection(deps.prisma, org, base) : undefined;
       const choices = await Promise.all(bots.map(bot => companyChatModel(deps.prisma, org, {...actor, botId:bot.id})));
+      direct = !!target && choices.length>0 && choices.every(c=>c?.manual);
       const requiredConnections = new Map(choices.flatMap(c => c ? [[c.id,c] as const] : []));
-      if(connection && (!target || choices.some(c => !c?.manual))) requiredConnections.set(connection.id, {...connection,manual:false});
+      if (!direct) {
+        const {base}=await routerSettings(deps.prisma,org);
+        const connection=base ? await routerConnection(deps.prisma,org,base) : undefined;
+        if(connection) requiredConnections.set(connection.id, {...connection,manual:false});
+      }
       for(const c of requiredConnections.values()) add(await modelAiRecipient({prisma:deps.prisma,secretStore:deps.secrets}, actor, {
         provider: c.provider, id: c.modelId, connectionId: "organization:" + c.id,
       }));
@@ -182,7 +186,7 @@ export async function aiConsentStatus(
       ? { provider: deps.env.defaultProvider, model: deps.env.defaultModel }
       : null;
     const selected: Array<SelectedModel & { optional?: boolean }> = await Promise.all(
-      (target ? [...bots, ...routines] : [null, ...bots, ...routines]).map(async (override) => {
+      (direct ? [] : target ? [...bots, ...routines] : [null, ...bots, ...routines]).map(async (override) => {
         const pinnedId =
           override && "modelCredentialId" in override ? override.modelCredentialId : null;
         const pinned =
@@ -229,6 +233,7 @@ export async function aiConsentStatus(
     // Every purpose's models, fallbacks included, can receive a run's content.
     const roleModels = await Promise.all(
       roleChoices.map(async (choice) => {
+        if (direct && choice.role === "main") return null;
         const credential = choice.credentialId
           ? await findModelCredentialById(deps.prisma, actor, choice.credentialId)
           : await findModelCredential(deps.prisma, actor, choice.provider, choice.modelId);

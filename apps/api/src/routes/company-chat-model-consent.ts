@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { modelAiRecipient } from "@rakazo/adapters";
+import { modelAiRecipient, routerConnection, routerSettings } from "@rakazo/adapters";
 import { AI_DISCLOSURE_VERSION, AI_PRIVACY_URL, type AiRecipient } from "@rakazo/contracts";
 import { companyChatModel, type Pool } from "@rakazo/db";
 import { z } from "zod";
@@ -17,19 +17,30 @@ export async function companyChatConsent(tx:Pick<Pool,"query">,deps:Pick<RouterD
     const model=await companyChatModel(deps.prisma,org,actor);
     if(!model)return {status:409 as const,body:{error:"请先在企业模型设置中选择可用的模型连接"}};
     connection=model.id;
+    const targets=[{id:model.id,provider:model.provider,modelId:model.modelId}];
+    if(!model.manual){
+      const {base}=await routerSettings(deps.prisma,org);
+      if(base){
+        const routing=await routerConnection(deps.prisma,org,base);
+        if(!routing)return {status:409 as const,body:{error:"智能路由暂不可用，请手动选择主模型或备用模型"}};
+        targets.push(routing);
+      }
+    }
+    for(const target of targets){
     const recipient=await modelAiRecipient({prisma:deps.prisma,secretStore:deps.secrets},actor,{
-      provider:model.provider,id:model.modelId,connectionId:"organization:"+model.id});
+      provider:target.provider,id:target.modelId,connectionId:"organization:"+target.id});
     if(!recipient)return {status:409 as const,body:{error:"模型连接已变更，请重新选择"}};
     const found=await tx.query(`SELECT 1 FROM public.ai_data_consents WHERE "userId"=$1 AND "spaceId"=$2 AND "recipientKey"=$3 AND version=$4
       UNION ALL SELECT 1 FROM torchling_governance.bot_dm_model_consents c JOIN torchling_governance.bot_dm d ON d.id=c.conversation
       JOIN public.member m ON c.membership=m.id AND m."organizationId"=d.org AND m."userId"=d.member_id
       WHERE d.member_id=$1 AND c.space=$2 AND c.recipient=$3 AND c.version=$4 AND d.org=$5 AND d.bot=$6`,
       [actor.userId,actor.spaceId,recipient.key,version,org,actor.botId]);
-    recipients.push({...recipient,allowed:!!found.rowCount});
+    if(!recipients.some(r=>r.key===recipient.key)) recipients.push({...recipient,allowed:!!found.rowCount});
+    }
   }
   const scope=createHash("sha256").update(JSON.stringify([org,actor.spaceId,actor.userId,actor.botId,connection,version,recipients.map(r=>r.key)])).digest("hex");
   if(post){
-    const saved=grant.safeParse(input),recipient=recipients[0];
+    const saved=grant.safeParse(input),recipient=saved.success ? recipients.find(r=>r.key===saved.data.keys[0]) : undefined;
     if(!saved.success || !recipient || saved.data.scope!==scope || saved.data.version!==version || saved.data.keys[0]!==recipient.key)
       return {status:409 as const,body:{error:"模型或授权范围已变更，请重新确认"}};
     await tx.query("INSERT INTO torchling_governance.bot_dm(org,bot,member_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING",[org,actor.botId,actor.userId]);

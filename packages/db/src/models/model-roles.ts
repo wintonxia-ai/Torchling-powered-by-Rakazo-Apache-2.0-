@@ -1,3 +1,4 @@
+import { companyWorkspaceOrg } from "../spaces/company-workspace.js";
 import type {
   MediaModelRole,
   ModelRole,
@@ -163,6 +164,20 @@ export async function updateModelRole(
           if (users.length !== 1) throw new Error("Model settings owner not found");
         }
         const saved = await writeModelRole(tx, resolved, role, patch);
+        // Only a validated account-level platform save can change the shared reply list.
+        const company = companyWorkspaceOrg();
+        if (company && role === "main" && target.scope === "account" && resolved.scope === "account") {
+          const changed = await tx.$executeRaw`
+            INSERT INTO torchling_governance.platform_reply_source(org, membership)
+            SELECT m."organizationId", m.id FROM public.member m
+            JOIN public."user" u ON u.id=m."userId" AND u."deactivatedAt" IS NULL
+            WHERE m."organizationId"=${company} AND m."userId"=${target.userId}
+              AND m.role IN ('admin','owner')
+              AND EXISTS (SELECT 1 FROM torchling_governance.personal_workspaces h
+                WHERE h.org=m."organizationId" AND h.uid=m."userId" AND h.space=${target.spaceId})
+            ON CONFLICT (org) DO UPDATE SET membership=excluded.membership`;
+          if (changed !== 1) throw new Error("平台模型须由在职管理员在设置中保存");
+        }
         // A main model chosen for the list this Space runs replaces its organization model.
         if (
           role === "main" &&

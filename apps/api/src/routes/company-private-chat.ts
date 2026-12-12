@@ -174,7 +174,7 @@ export function mountCompanyPrivateChat(
               )
             ).rows[0].id;
             await tx.query(
-              "INSERT INTO torchling_governance.bot_dm_turn(conversation,nonce,prompt,model_connection) VALUES($1,$2,$3,(SELECT connection FROM torchling_governance.chat_model_choice WHERE org=$4 AND uid=$5 AND bot=$6)) ON CONFLICT(conversation,nonce) DO NOTHING",
+              "INSERT INTO torchling_governance.bot_dm_turn(conversation,nonce,prompt,model_connection) VALUES($1,$2,$3,(SELECT connection FROM torchling_governance.chat_reply_choice WHERE org=$4 AND uid=$5 AND bot=$6)) ON CONFLICT(conversation,nonce) DO NOTHING",
               [convo, data.data.nonce, data.data.text,org,uid,bot],
             );
             const t = (

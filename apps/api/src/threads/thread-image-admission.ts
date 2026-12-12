@@ -79,7 +79,7 @@ export async function assertThreadImageInput(
     override,
     overrideCredential,
     main: configuration
-      ? await resolveMemberMainModel({ prisma, secretStore: configuration.secrets }, actor)
+      ? await resolveMemberMainModel({ prisma, secretStore: configuration.secrets }, { ...actor, botId })
       : await mainModelWithoutSecrets(prisma, actor),
     defaults: {
       settings: await prisma.deploymentSettings.findUnique({ where: { id: "default" } }),

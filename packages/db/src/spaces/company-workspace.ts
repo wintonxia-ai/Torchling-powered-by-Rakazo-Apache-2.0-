@@ -13,25 +13,23 @@ export function companyWorkspaceOrg() {
     : undefined;
 }
 export async function companyChatModel(prisma:PrismaClient,org:string,scope:{userId:string;spaceId:string;botId?:string}) {
-  if (!scope.botId) {
-    // Account and composer readiness are evaluated before a Bot target is selected.
-    const [base] = await prisma.$queryRaw<{id:string;provider:string;modelId:string;manual:boolean}[]>`
-      SELECT m.id,m.provider,m."modelId",false AS manual
-      FROM torchling_governance.visible_workspaces(${org},${scope.userId}) w
-      JOIN public.spaces s ON s.id=w.id AND s."pausedAt" IS NULL
-      JOIN public."user" u ON u.id=${scope.userId} AND u."deactivatedAt" IS NULL
-      JOIN torchling_governance.router_settings rs ON rs.org=${org}
-      JOIN torchling_governance.available_router_models m ON m.id=rs.base_connection AND m."organizationId"=rs.org
-      WHERE w.id=${scope.spaceId}`;
-    return base ?? null;
-  }
-  const rows=await prisma.$queryRaw<{id:string;provider:string;modelId:string;manual:boolean}[]>`SELECT m.id,m.provider,m."modelId",c.connection IS NOT NULL AS manual
-    FROM public.bots b
-    LEFT JOIN torchling_governance.chat_model_choice c ON c.org=${org} AND c.uid=${scope.userId} AND c.bot=b.id
-    LEFT JOIN torchling_governance.router_settings rs ON rs.org=${org}
-    JOIN torchling_governance.available_router_models m ON m.id=coalesce(c.connection,rs.base_connection) AND m."organizationId"=${org}
-    WHERE b.id=${scope.botId} AND b."spaceId"=${scope.spaceId} AND torchling_governance.bot_access_workspace(${org},${scope.userId},b.id,b."spaceId") IS NOT NULL`;
-  return rows[0]??null;
+  const bot = scope.botId ?? null;
+  const [choice] = await prisma.$queryRaw<{id:string;provider:string;modelId:string;manual:boolean}[]>`
+    SELECT m.id,m.provider,m."modelId",c.connection IS NOT NULL AS manual
+    FROM public.spaces s
+    JOIN public.member member ON member."organizationId"=s."organizationId"
+      AND member."userId"=${scope.userId} AND member.role IN ('owner','admin','member')
+    JOIN public."user" u ON u.id=member."userId" AND u."deactivatedAt" IS NULL
+    LEFT JOIN torchling_governance.chat_reply_choice c ON c.org=s."organizationId" AND c.uid=u.id AND c.bot=${bot}
+    JOIN torchling_governance.platform_reply_models m ON m."organizationId"=s."organizationId"
+      AND (CASE WHEN c.connection IS NULL THEN m.position=0 ELSE m.id=c.connection END)
+    WHERE s.id=${scope.spaceId} AND s."organizationId"=${org} AND s."pausedAt" IS NULL AND s."deletingAt" IS NULL
+      AND CASE WHEN ${bot}::text IS NULL THEN EXISTS (
+        SELECT 1 FROM torchling_governance.visible_workspaces(${org},u.id) w WHERE w.id=s.id)
+      ELSE EXISTS (SELECT 1 FROM public.bots b WHERE b.id=${bot} AND b."spaceId"=s.id
+        AND b."archivedAt" IS NULL AND torchling_governance.bot_access_workspace(${org},u.id,b.id,s.id) IS NOT NULL)
+      END`;
+  return choice ?? null;
 }
 export type CompanySpace = { id: string; kind: "shared" | "private" | "project" | "ai-organization"; manager: boolean };
 export async function companySpaces(prisma: PrismaClient, userId: string) {

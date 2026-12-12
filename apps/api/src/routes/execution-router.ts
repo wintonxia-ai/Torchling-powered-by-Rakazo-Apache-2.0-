@@ -20,7 +20,6 @@ import { requestBodyLimit } from "../http/request-body-limit.js";
 
 const path = "/api/v1/torchling/router";
 const write = z.discriminatedUnion("action", [
-  z.strictObject({ action: z.literal("enableModel"), model: z.string().min(1).max(180) }),
   z.strictObject({ action: z.literal("upload"), source: z.string().min(1).max(16000) }),
   z.strictObject({
     action: z.literal("activate"),
@@ -72,9 +71,7 @@ export function mountExecutionRouter(
         };
         if (command) {
           await tx.$queryRaw`SELECT id FROM public.organization WHERE id=${org} FOR UPDATE`;
-          if (command.action === "enableModel") {
-            await enable(command.model);
-          } else if (command.action === "upload") {
+          if (command.action === "upload") {
             const source = command.source.replaceAll("\r\n", "\n");
             let plugin;
             try {

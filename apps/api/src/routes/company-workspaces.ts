@@ -310,11 +310,8 @@ export function mountCompanyWorkspaces(
       if (mutation?.action==="chatModel" || (!mutation && c.req.query("view")==="models")) {
         const result=await chatModel(tx,org,uid,session.actor.spaceId,mutation?.bot??c.req.query("bot")??"",mutation?.connection);
         if (!result) throw new Denied("当前对话或模型不可用");
-        const modelAdminSpace = admin
-          ? (await tx.query<{id:string}>("SELECT id FROM torchling_governance.visible_workspaces($1,$2) WHERE kind='private'",[org,uid])).rows[0]?.id
-          : null;
         await tx.query("COMMIT");
-        return c.json({ ...result, modelAdminSpace: modelAdminSpace ?? null });
+        return c.json(result);
       }
       if (reporting) {
         if (c.req.query("organization") && c.req.query("organization") !== org)
