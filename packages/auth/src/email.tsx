@@ -117,7 +117,7 @@ export async function message(
           .email-card { background-color: ${webDarkTokens.dialog} !important; color: ${webDarkTokens.foreground} !important; border-color: ${webDarkTokens.border} !important; }
           .email-card p, .email-card a { color: ${webDarkTokens.foreground} !important; }
           .email-card p.email-muted, .email-card p.email-muted a { color: ${webDarkTokens.mutedForeground} !important; }
-          .email-card a.email-button { background-color: ${webDarkTokens.primary} !important; color: ${webDarkTokens.primaryForeground} !important; }
+          .email-card a.email-button { background-color: #ffab69 !important; color: #291302 !important; }
         }`}</style>
       </Head>
       <Body
@@ -125,7 +125,7 @@ export async function message(
         style={{
           backgroundColor: lightTokens.muted,
           color: lightTokens.foreground,
-          fontFamily: "Arial, Helvetica, sans-serif",
+          fontFamily: "Arial, PingFang SC, Microsoft YaHei, sans-serif",
           margin: 0,
           padding: "32px 12px",
         }}
@@ -138,6 +138,7 @@ export async function message(
             color: lightTokens.foreground,
             borderRadius: "12px",
             border: `1px solid ${lightTokens.border}`,
+            borderTop: "4px solid #ee610e",
             overflow: "hidden",
           }}
         >
@@ -155,12 +156,13 @@ export async function message(
               <Text
                 style={{
                   margin: "0 0 24px",
+                  lineHeight: "30px",
                   fontSize: "22px",
                   fontWeight: 600,
                   letterSpacing: "-0.5px",
                 }}
               >
-                rakazo
+                {locale === "zh-CN" ? "炬灵 Torchling" : locale === "zh-TW" ? "炬靈 Torchling" : "Torchling"}
               </Text>
             )}
             {content}
@@ -205,8 +207,8 @@ export function Button({ href, children }: { href: string; children: ReactNode }
         href={href}
         className="email-button"
         style={{
-          backgroundColor: lightTokens.primary,
-          color: lightTokens.primaryForeground,
+          backgroundColor: "#bd4208",
+          color: "#ffffff",
           borderRadius: "8px",
           padding: "11px 20px",
           fontSize: "15px",
@@ -268,10 +270,10 @@ export function verificationEmail(
   return message(
     email,
     locale,
-    say("Verify your Rakazo email"),
+    say("Verify your Torchling email"),
     <>
       <Button href={url}>{say("Verify email")}</Button>
-      <Text>{say("Then return to Rakazo to sign in.")}</Text>
+      <Text>{say("Then return to Torchling to sign in.")}</Text>
       <FinePrint>
         {say("This link expires in one hour. If you did not register, ignore this email.")}
       </FinePrint>
@@ -288,9 +290,9 @@ export function signInCodeEmail(
   return message(
     email,
     locale,
-    say("Your Rakazo sign-in code"),
+    say("Your Torchling sign-in code"),
     <>
-      <Text>{say("Enter this code to sign in to Rakazo:")}</Text>
+      <Text>{say("Enter this code to sign in to Torchling:")}</Text>
       <Code>{code}</Code>
       <FinePrint>
         {say("This code expires in ten minutes. If you did not request it, ignore this email.")}
@@ -308,11 +310,21 @@ export function passwordResetEmail(
   return message(
     user.email,
     locale,
-    say("Reset your Rakazo password"),
+    say("Reset your Torchling password"),
     <>
       <Text>{greeting(say, user.name)}</Text>
-      <Text>{say("Reset your Rakazo password:")}</Text>
+      <Text>{say("Reset your Torchling password:")}</Text>
       <Button href={resetUrl}>{say("Reset password")}</Button>
+      {/* The text renderer already prints the URL after the button label. */}
+      <div data-skip-in-text="true">
+        <FinePrint>
+          {say("If the button does not work, copy this link into your browser.")}
+          <br />
+          <Link href={resetUrl} dir="ltr" style={{ ...linkStyle, wordBreak: "break-all" }}>
+            {resetUrl}
+          </Link>
+        </FinePrint>
+      </div>
       <FinePrint>
         {say(
           "This link expires in one hour. If you did not request this, you can ignore this email.",
@@ -331,9 +343,9 @@ export function accountDeletionEmail(
   return message(
     email,
     locale,
-    say("Confirm Rakazo account deletion"),
+    say("Confirm Torchling account deletion"),
     <>
-      <Text>{say("Enter this code in Rakazo to delete your account:")}</Text>
+      <Text>{say("Enter this code in Torchling to delete your account:")}</Text>
       <Code>{code}</Code>
       <FinePrint>
         {say(
@@ -353,9 +365,9 @@ export function identityCodeEmail(
   return message(
     email,
     locale,
-    say("Your Rakazo confirmation code"),
+    say("Your Torchling confirmation code"),
     <>
-      <Text>{say("Enter this code in Rakazo to confirm it's you:")}</Text>
+      <Text>{say("Enter this code in Torchling to confirm it's you:")}</Text>
       <Code>{code}</Code>
       <FinePrint>
         {say("This code expires in ten minutes. If you did not request it, ignore this email.")}

@@ -55,6 +55,40 @@ describe("account email templates", () => {
     expect(message.html).toContain(`href="${url.replaceAll("&", "&amp;")}"`);
   });
 
+  it("shows a copyable reset link and a Chinese Torchling heading without remote images", async () => {
+    const reset = await passwordResetEmail(
+      { id: "user-1", email: "user@example.test", name: "Alex" },
+      url,
+      "zh-CN",
+    );
+    expect(reset.subject).toBe("【炬灵 Torchling】重置账号密码");
+    expect(reset.html).toContain("炬灵 Torchling");
+    expect(reset.html).not.toContain("<img");
+    expect(reset.html).toContain(">" + url.replaceAll("&", "&amp;") + "</a>");
+    expect(reset.text).toContain("1 小时");
+    expect(reset.text.split(url)).toHaveLength(2);
+  });
+
+  it.each(["en", ...Object.keys(CATALOGS)])("brands account and invitation emails in %s", async (locale) => {
+    const user = { id: "user-1", email: "user@example.test", name: "Alex" };
+    const invitation = { inviterName: "Sam", organizationName: "Team", spaceName: "Lab", url };
+    const messages = await Promise.all([
+      verificationEmail(user.email, url, locale),
+      passwordResetEmail(user, url, locale),
+      signInCodeEmail(user.email, "123456", locale),
+      identityCodeEmail(user.email, "123456", locale),
+      accountDeletionEmail(user.email, "123456", locale),
+      organizationInvitationEmail(user.email, invitation, locale),
+      spaceInvitationEmail(user.email, invitation, locale),
+    ]);
+    for (const email of messages) {
+      expect(email.subject).toMatch(/Torchling|炬灵|炬靈/);
+      expect(email.html).toContain("Torchling");
+      expect(email.text).toContain("Torchling");
+      expect([email.subject, email.html, email.text].join(" ")).not.toMatch(/rakazo/i);
+    }
+  });
+
   it.each([signInCodeEmail, accountDeletionEmail])(
     "escapes code content and includes a plain-text fallback",
     async (create) => {
@@ -237,9 +271,9 @@ describe("email languages", () => {
 
   it("writes a code email in Spanish", async () => {
     const message = await signInCodeEmail("user@example.test", "123456", "es");
-    expect(message.subject).toBe("Tu código para iniciar sesión en Rakazo");
+    expect(message.subject).toBe("Tu código para iniciar sesión en Torchling");
     expect(message.html).toContain('lang="es"');
-    expect(message.text).toContain("Introduce este código para iniciar sesión en Rakazo:");
+    expect(message.text).toContain("Introduce este código para iniciar sesión en Torchling:");
     expect(message.html).toContain('dir="ltr"');
   });
 
@@ -263,11 +297,11 @@ describe("email languages", () => {
   it("names a Space invitation's Space, never an organization, in every language", async () => {
     const invitation = { spaceName: "Clients", inviterName: "Ana", url: "https://example.test/i" };
     const english = await spaceInvitationEmail("guest@example.test", invitation);
-    expect(english.subject).toBe("Ana invited you to Clients on Rakazo");
+    expect(english.subject).toBe("Ana invited you to Clients on Torchling");
     expect(english.text).toContain("This invitation expires in 7 days.");
     expect(english.text).not.toContain("Sign in with this email address");
     const turkish = await spaceInvitationEmail("guest@example.test", invitation, "tr");
-    expect(turkish.subject).toBe("Ana sizi Rakazo'da Clients alanına davet etti");
+    expect(turkish.subject).toBe("Ana sizi Torchling'de Clients alanına davet etti");
     expect(turkish.text).not.toContain("kuruluş");
   });
 
