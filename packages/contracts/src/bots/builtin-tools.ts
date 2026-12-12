@@ -118,6 +118,8 @@ export const BUILTIN_TOOL_NAMES = [
   "connect_agent",
   "respond_agent_connection",
   "message_agent",
+  "read_company_spec",
+  "request_company_spec",
 ] as const;
 
 export const BuiltinToolNameSchema = z.enum(BUILTIN_TOOL_NAMES);

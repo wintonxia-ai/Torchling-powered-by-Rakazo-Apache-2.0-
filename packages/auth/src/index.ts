@@ -25,6 +25,8 @@ import {
 import type { PrismaClient, SecurityEventType } from "@rakazo/db";
 import {
   bootstrapUserSpace,
+  companyWorkspaceOrg,
+  ensureCompanyHome,
   clearAccountIdentity,
   OwnedOrganizationHasMembersError,
   recordSecurityEvent,
@@ -844,6 +846,11 @@ export function createAuth(prisma: PrismaClient, env: AuthEnv) {
               });
             }
             // Only admitted sessions provision a workspace; never assign administration.
+            const company = companyWorkspaceOrg();
+            if (company) {
+              // Initial admission still requires an existing, active company membership.
+              await ensureCompanyHome(prisma,company,user.id);
+            }
             const membership = await prisma.spaceMember.findFirst({ where: { userId: user.id } });
             if (!membership) {
               if (

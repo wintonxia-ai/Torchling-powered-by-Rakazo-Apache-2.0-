@@ -38,6 +38,7 @@ import {
 } from "../../components/computers/ComputersUnavailableHint";
 import { DesktopUpdateSection } from "../../components/DesktopUpdates";
 import { AccountDataSettings } from "../../components/settings/AccountDataSettings";
+import { DirectoryCredentialsSettings } from "../../components/settings/DirectoryCredentialsSettings";
 import { ApiKeysSettings } from "../../components/settings/ApiKeysSettings";
 import { McpClientsSettings } from "../../components/settings/McpClientsSettings";
 import {
@@ -46,6 +47,7 @@ import {
   SettingsSwitchRow,
 } from "../../components/settings/SettingsRows";
 import { TrustedLinkSitesSettings } from "../../components/settings/TrustedLinkSitesSettings";
+import { MemberAvatar } from "./MemberAvatar";
 import { authClient } from "../../lib/auth/auth";
 import { fetchAuthCapabilities } from "../../lib/auth/auth-capabilities";
 import { usePasskeysSupported } from "../../lib/auth/passkeys";
@@ -74,6 +76,7 @@ import { CustomAvatarsOption } from "../shell/bots/custom-avatars-option";
 import { AppIconPicker } from "./AppIconPicker";
 
 export type SettingsGeneralProps = {
+  accountControls?: boolean;
   email?: string | null;
   name: string;
   onNameSaved?: () => Promise<void>;
@@ -90,6 +93,7 @@ export type SettingsGeneralProps = {
 };
 
 export function GeneralSettingsPanels({
+  accountControls = true,
   email,
   name,
   onNameSaved,
@@ -102,6 +106,7 @@ export function GeneralSettingsPanels({
   onOpenBot,
 }: SettingsGeneralProps) {
   const { t } = useLingui();
+  const avatar = authClient.useSession().data?.user.image ?? null;
   const account = accountDisplay({ name, email }, t`You`);
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState("");
@@ -286,12 +291,12 @@ export function GeneralSettingsPanels({
         ) : (
           <SettingsRow
             label={
-              <>
+              <div className="flex items-center gap-3"><MemberAvatar name={account.label} image={avatar}/><div>
                 <p className="break-words">{account.label}</p>
                 {email && account.label !== email ? (
                   <p className="mt-0.5 break-words text-body-sm text-muted-foreground">{email}</p>
                 ) : null}
-              </>
+              </div></div>
             }
             control={
               <Button
@@ -350,7 +355,7 @@ export function GeneralSettingsPanels({
                   <Trans>Original</Trans>
                 </ToggleGroupItem>
                 <ToggleGroupItem value="rakazo">
-                  <Trans>Rakazo</Trans>
+                  炬灵
                 </ToggleGroupItem>
                 {onOpenBot ? <CustomAvatarsOption onOpenBot={onOpenBot} /> : null}
               </ToggleGroup>
@@ -440,13 +445,13 @@ export function GeneralSettingsPanels({
           checked={enterToSend}
           onCheckedChange={(checked) => composerEnterToSendPreference.set(checked)}
         />
-        <SettingsSwitchRow
+        {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE !== "1" && <SettingsSwitchRow
           label={<Trans>Model picker in chat</Trans>}
           data-testid="composer-model-picker-toggle"
           checked={chat.composerModelPicker}
           disabled={chatSaveDisabled}
           onCheckedChange={(checked) => changeChatPreference("composerModelPicker", checked)}
-        />
+        />}
         <SettingsSwitchRow
           label={<Trans>Stream replies</Trans>}
           data-testid="response-streaming-toggle"
@@ -479,7 +484,7 @@ export function GeneralSettingsPanels({
         </SettingsGroup>
       ) : null}
 
-      <TrustedLinkSitesSettings />
+      {accountControls && <TrustedLinkSitesSettings />}
 
       {showPassword || canLinkSso || passkeysSupported || unlinkedProviders.length > 0 ? (
         <SettingsGroup title={<Trans>Security</Trans>}>
@@ -499,6 +504,8 @@ export function GeneralSettingsPanels({
         </SettingsGroup>
       ) : null}
 
+      {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" && <DirectoryCredentialsSettings key={queryUserId} />}
+      {accountControls && <>
       <ApiKeysSettings />
       <McpClientsSettings />
 
@@ -506,6 +513,7 @@ export function GeneralSettingsPanels({
         <AccountDataSettings onImported={onAccountImported} onImportAgent={onImportAgent} />
         <AccountAccess onSecurity={setAccountSecurity} />
       </SettingsGroup>
+      </>}
     </div>
   );
 }

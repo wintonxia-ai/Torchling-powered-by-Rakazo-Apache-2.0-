@@ -154,7 +154,7 @@ export function useShellShortcutActions({
           setPanel("create-group");
           return true;
         case "integrations":
-          setOverlay({ kind: "integrations" });
+          setOverlay({ kind: import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" ? "templates" : "integrations" });
           return true;
         case "chat-panel":
           // A form in the side panel (a new group, an import) keeps its unsaved input.

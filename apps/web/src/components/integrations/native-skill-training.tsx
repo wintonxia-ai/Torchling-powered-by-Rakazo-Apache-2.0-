@@ -1,0 +1,305 @@
+import { Button, Checkbox, Field, FieldLabel, Textarea } from "@rakazo/ui-web";
+import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import type { Bot } from "@rakazo/contracts";
+import { selectedSpaceId } from "../../lib/query/rpc";
+import { useQueryUserId } from "../../lib/query/query";
+import { useBoundSpaceId } from "../../lib/query/space-rpc";
+import { AgentSkills } from "../../pages/space/KnowledgeSection";
+
+type Trial = {
+  id: string;
+  state: string;
+  input: string;
+  expected: string;
+  output: string | null;
+  model: string | null;
+  version: string;
+  at: string;
+  evaluation: "pass" | "revise" | null;
+};
+type Detail = {
+  roles: { id: string; name: string }[];
+  selected: string[];
+  revision: number;
+  author: string | null;
+  digest: string;
+  trials: Trial[];
+  canPractice: boolean;
+};
+const states: Record<string, string> = {
+  queued: "等待练习",
+  running: "练习中",
+  ready: "已取得输出",
+  failed: "练习失败",
+};
+async function request<T>(
+  space: string,
+  skill?: string,
+  signal?: AbortSignal,
+  op?: object,
+): Promise<T> {
+  const response = await fetch(
+    "/api/v1/torchling/personal-skills" + (skill ? "?skill=" + encodeURIComponent(skill) : ""),
+    {
+      signal,
+      cache: "no-store",
+      method: op ? "POST" : "GET",
+      headers: {
+        ...(space ? { "x-rakazo-space-id": space } : {}),
+        ...(op ? { "Content-Type": "application/json" } : {}),
+      },
+      body: op ? JSON.stringify(op) : undefined,
+    },
+  );
+  const result = await response.json().catch(() => null);
+  if (!response.ok || !result) throw Error(result?.error || "无法读取训练记录，请重试");
+  return result;
+}
+type Index = { items: { skill: string; name: string; bot: string; author: string | null }[] };
+function useTrainingIndex(space: string) {
+  const user = useQueryUserId();
+  return useQuery({
+    queryKey: ["native-training", user, space],
+    enabled: !!user,
+    retry: false,
+    refetchInterval: 6000,
+    queryFn: ({ signal }) => request<Index>(space, undefined, signal),
+    refetchOnMount: "always",
+  });
+}
+function useTrainingSpace() {
+  const bound = useBoundSpaceId();
+  return (bound === undefined ? selectedSpaceId() : bound) ?? "";
+}
+
+export function BotAuthoredSkills({ bot, space }: { bot: string; space: string }) {
+  const list = useTrainingIndex(space);
+  if (!list.data) return list.error ? <p role="alert">{list.error.message}</p> : null;
+  const names = list.data.items.filter((i) => i.bot === bot).map((i) => i.name);
+  return (
+    <section>
+      <h3 className="font-medium">Bot 自训练技能</h3>
+      <p className="text-muted-foreground">{names.join("、") || "暂无记录"}</p>
+    </section>
+  );
+}
+export function BotTrainingIndex({ bots, activeBotId, openChat }: {
+  bots: Bot[]; activeBotId?: string; openChat?: (bot: Bot) => void;
+}) {
+  const space = useTrainingSpace();
+  const list = useTrainingIndex(space);
+  const [chosen, choose] = useState("");
+  const selected = bots.find(b => b.id === (chosen || activeBotId)) ?? bots[0];
+  const items = list.data?.items ?? [];
+  const groups = new Map<string, typeof items>();
+  for (const item of items) {
+    const group = groups.get(item.bot);
+    if (group) group.push(item);
+    else groups.set(item.bot, [item]);
+  }
+  return <section className="space-y-5">
+    <div className="space-y-2">
+      <h3 className="text-body-lg font-medium">在对话中开发技能</h3>
+      <p className="text-body-sm text-muted-foreground">告诉 Bot 希望重复使用的工作方法。它会使用炬灵官方「技能开发与进化」编写技能，你可以在同一对话中继续修改、提供样例并查看实际输出。</p>
+      <p className="text-body-sm">例如：“帮我做一个会议纪要技能，从记录里提取决定、负责人和截止日期。”</p>
+      {openChat && selected && <div className="flex items-center gap-2">
+        <select aria-label="选择开发技能的 Bot" value={selected.id} onChange={e=>choose(e.target.value)} className="rounded-md border bg-background p-2">
+          {bots.map(b=><option key={b.id} value={b.id}>{b.name}</option>)}
+        </select>
+        <Button size="sm" onClick={()=>openChat(selected)}>去 Bot 对话</Button>
+      </div>}
+    </div>
+    <div className="space-y-3">
+      <h3 className="text-body-lg font-medium">Bot 开发的技能{list.data ? `（${items.length}）` : ""}</h3>
+      {list.error ? <div role="alert">{list.error.message} <Button variant="ghost" size="xs" onClick={()=>void list.refetch()}>重试</Button></div> :
+       !list.data ? <p role="status">正在读取训练技能…</p> :
+       !items.length ? <p className="text-muted-foreground">当前空间还没有 Bot 开发的技能。Bot 首次保存技能后，会出现在这里。</p> :
+       [...groups].map(([id, entries]) => {
+         const author = bots.find(b=>b.id===id);
+         return <section key={id} className="rounded-xl border p-3">
+           <div className="mb-2 flex items-center justify-between">
+             <h4 className="font-medium">{entries[0]?.author || "历史 Bot"} · {entries.length} 项</h4>
+             {openChat && author && <Button variant="ghost" size="xs" onClick={()=>openChat(author)}>继续在对话中调试</Button>}
+           </div>
+           <AgentSkills key={space+id} sourceFilter="user" trainedIds={entries.map(i=>i.skill)}/>
+         </section>;
+       })}
+    </div>
+  </section>;
+}
+export function NativeSkillTraining({ skill, dirty }: { skill: string; dirty: boolean }) {
+  const user = useQueryUserId(),
+    space = useTrainingSpace();
+  const info = useQuery({
+    queryKey: ["native-training", user, space, skill],
+    queryFn: ({ signal }) => request<Detail>(space, skill, signal),
+    enabled: !!user,
+    retry: false,
+    refetchInterval: (q) =>
+      q.state.data?.trials.some((t) => t.state === "queued" || t.state === "running")
+        ? 3500
+        : false,
+  });
+  const [edit, setEdit] = useState<{ roles: string[]; base: number } | null>(null),
+    [input, setInput] = useState(""),
+    [expected, setExpected] = useState(""),
+    [notice, setNotice] = useState(""),
+    [busy, setBusy] = useState(false);
+  async function write(op: object) {
+    setBusy(true);
+    setNotice("");
+    try {
+      await request(space, skill, undefined, { ...op, skill });
+      setEdit(null);
+      await info.refetch();
+      setNotice("已保存");
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "保存失败");
+      await info.refetch();
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (info.error) return <p className="text-caption text-muted-foreground">{info.error.message}</p>;
+  const d = info.data;
+  if (!d) return <p>正在读取训练记录…</p>;
+  const chosen = edit?.roles ?? d.selected;
+  return (
+    <section className="my-3 space-y-3 rounded-xl border p-3">
+      {d.author && <p className="text-body-sm">开发 Bot · {d.author}</p>}
+      <details>
+        <summary className="cursor-pointer font-medium">推荐岗位 · {d.selected.length}</summary>
+        <div className="my-2 space-y-2">
+          {d.roles.map((r) => (
+            <label key={r.id} className="flex items-center gap-2">
+              <Checkbox
+                checked={chosen.includes(r.id)}
+                disabled={busy}
+                onCheckedChange={(on) =>
+                  setEdit({
+                    base: edit?.base ?? d.revision,
+                    roles: on ? [...chosen, r.id] : chosen.filter((id) => id !== r.id),
+                  })
+                }
+              />
+              {r.name}
+            </label>
+          ))}
+        </div>
+        {d.selected.some((id) => !d.roles.some((r) => r.id === id)) && (
+          <Button
+            size="xs"
+            variant="ghost"
+            onClick={() =>
+              setEdit({
+                base: edit?.base ?? d.revision,
+                roles: chosen.filter((id) => d.roles.some((r) => r.id === id)),
+              })
+            }
+          >
+            移除失效岗位
+          </Button>
+        )}
+        {!d.roles.length && <p className="text-muted-foreground">当前私人 Bot 暂无有效任职。</p>}
+        {edit && (
+          <Button
+            size="xs"
+            disabled={busy}
+            onClick={() => void write({ action: "bind", roles: chosen, revision: edit.base })}
+          >
+            保存岗位关联
+          </Button>
+        )}
+      </details>
+      <details>
+        <summary className="cursor-pointer font-medium">样例练习与结果</summary>
+        <div className="mt-3 space-y-2">
+          <Field>
+            <FieldLabel htmlFor="practice-input">练习输入</FieldLabel>
+            <Textarea
+              id="practice-input"
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              maxLength={4000}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="practice-expected">预期结果</FieldLabel>
+            <Textarea
+              id="practice-expected"
+              value={expected}
+              onChange={(e) => setExpected(e.target.value)}
+              maxLength={4000}
+            />
+          </Field>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={busy || dirty || !d.canPractice || !input.trim() || !expected.trim()}
+            onClick={() =>
+              void write({
+                action: "practice",
+                input,
+                expected,
+                id: crypto.randomUUID(),
+                digest: d.digest,
+              })
+            }
+          >
+            用已保存版本练习
+          </Button>
+          {dirty && <p className="text-caption">请先保存技能正文。</p>}
+          {!d.trials.length && <p className="text-muted-foreground">暂无练习记录</p>}
+          {d.trials.map((t) => (
+            <details key={t.id} className="border-t py-2">
+              <summary>
+                {states[t.state]} · {new Date(t.at).toLocaleString()} ·{" "}
+                {t.version === d.digest ? "当前正文" : "历史正文"}
+                {t.evaluation === "pass"
+                  ? " · 人工确认通过"
+                  : t.evaluation === "revise"
+                    ? " · 需改进"
+                    : ""}
+              </summary>
+              <dl className="my-2 space-y-1 whitespace-pre-wrap break-words">
+                <dt>输入</dt>
+                <dd>{t.input}</dd>
+                <dt>预期结果</dt>
+                <dd>{t.expected}</dd>
+                {t.output && (
+                  <>
+                    <dt>实际结果{t.model ? " · " + t.model : ""}</dt>
+                    <dd>{t.output}</dd>
+                  </>
+                )}
+              </dl>
+              {t.state === "ready" && !t.evaluation && (
+                <div className="flex gap-2">
+                  <Button
+                    size="xs"
+                    disabled={busy}
+                    onClick={() => void write({ action: "evaluate", id: t.id, evaluation: "pass" })}
+                  >
+                    确认通过
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() =>
+                      void write({ action: "evaluate", id: t.id, evaluation: "revise" })
+                    }
+                  >
+                    需要改进
+                  </Button>
+                </div>
+              )}
+            </details>
+          ))}
+        </div>
+      </details>
+      {notice && <p role="status">{notice}</p>}
+    </section>
+  );
+}

@@ -6,6 +6,8 @@ import {
   cloudAgentsForActor,
   findEffectiveMemoryProvider,
   modelAiRecipient,
+  routerSettings,
+  routerConnection,
   resolveMemberMainModel,
   selectConfiguredModel,
 } from "@rakazo/adapters";
@@ -27,6 +29,7 @@ import {
   modelRoleTarget,
   voicePreferenceTarget,
 } from "@rakazo/db";
+import { companyChatModel, companyWorkspaceOrg, companyVoiceInfo } from "@rakazo/db";
 import { includedVoice, voiceCredentialServer } from "../calls/voice.js";
 import { getPageRevisionRecipient } from "../content/page-revisions.js";
 import type { RouterDeps } from "../router.js";
@@ -104,6 +107,7 @@ export async function aiConsentStatus(
             ...(botIds ? { id: { in: botIds } } : {}),
           },
           select: {
+            id: true,
             modelProvider: true,
             modelId: true,
             modelCredentialId: true,
@@ -129,7 +133,7 @@ export async function aiConsentStatus(
         })
       : [],
     uses.includes("voice")
-      ? query.uses
+      ? companyWorkspaceOrg()?companyVoiceInfo(deps.prisma,actor).then(v=>v?[{credential:{provider:v.provider,secretId:""},isDefault:true}]:[]):query.uses
         ? findDefaultVoiceCredential(deps.prisma, actor, query.settingsScope).then((credential) =>
             credential ? [{ credential, isDefault: true }] : [],
           )
@@ -163,6 +167,17 @@ export async function aiConsentStatus(
     });
   };
   if (modelsEnabled) {
+    const org = companyWorkspaceOrg();
+    if (org) {
+      const { base } = await routerSettings(deps.prisma, org);
+      const connection = base ? await routerConnection(deps.prisma, org, base) : undefined;
+      const choices = await Promise.all(bots.map(bot => companyChatModel(deps.prisma, org, {...actor, botId:bot.id})));
+      const requiredConnections = new Map(choices.flatMap(c => c ? [[c.id,c] as const] : []));
+      if(connection && (!target || choices.some(c => !c?.manual))) requiredConnections.set(connection.id, {...connection,manual:false});
+      for(const c of requiredConnections.values()) add(await modelAiRecipient({prisma:deps.prisma,secretStore:deps.secrets}, actor, {
+        provider: c.provider, id: c.modelId, connectionId: "organization:" + c.id,
+      }));
+    }
     const deployment = deps.env.deploymentModelConfigured
       ? { provider: deps.env.defaultProvider, model: deps.env.defaultModel }
       : null;

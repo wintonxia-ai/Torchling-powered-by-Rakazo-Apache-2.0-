@@ -49,7 +49,9 @@ import { completeSsoCallback, SSO_CALLBACK_PATH } from "./lib/auth/sso-flow";
 import { getLabs, subscribeLabs } from "./lib/bootstrap";
 import { syncWebLogoAvatarIdentity } from "./lib/bots/logo-avatar-activity";
 import { syncCallIdentity } from "./lib/calls/call-session";
-import { analyticsSurface } from "./lib/platform/desktop";
+import { analyticsSurface, desktopBridge } from "./lib/platform/desktop";
+import { isStandalone } from "./pwa/standalone";
+import { TorchlingHomePage } from "./pages/TorchlingHomePage";
 import { identifyMonitoringUser } from "./lib/platform/monitoring";
 import { markAfterPaint, markOnce } from "./lib/platform/performance";
 import { lazyComponent } from "./lib/platform/preload-recovery";
@@ -62,6 +64,7 @@ import { McpOAuthCallbackPage } from "./pages/integrations/McpOAuthCallback";
 import { SlackInstallCallbackPage } from "./pages/integrations/SlackInstallCallback";
 import { SharedPagePage } from "./pages/SharedPage";
 import { ShellPage } from "./pages/Shell";
+import { localWorkbenchEnabled, roleWorkbenchPath } from "./pages/role-workbench/entry";
 import { ComputerSignInCallbackPage } from "./pages/settings/ComputerSignInCallback";
 import { AppRailLayout } from "./pages/shell/app-rail";
 
@@ -101,6 +104,14 @@ const AdminPage = lazyComponent(() =>
 );
 const AdminPluginsPage = lazyComponent(() =>
   import("./pages/plugins/AdminPluginsPage").then((module) => module.AdminPluginsPage),
+);
+const CompanySpaceEntry = lazyComponent(() => import("./pages/auth/CompanySpaceEntry").then(module=>module.CompanySpaceEntry));
+const CompanyWorkspacesPage = lazyComponent(() => import("./pages/auth/CompanyWorkspacesPage").then(module=>module.CompanyWorkspacesPage));
+const AppointmentsPage = lazyComponent(() =>
+  import("./pages/auth/AppointmentsPage").then((module) => module.AppointmentsPage),
+);
+const ProjectDecisionPage = lazyComponent(() =>
+  import("./pages/auth/ProjectDecisionPage").then((module) => module.ProjectDecisionPage),
 );
 const AdminAccessPage = lazyComponent(() =>
   import("./pages/auth/AdminAccessPage").then((module) => module.AdminAccessPage),
@@ -151,7 +162,9 @@ function pageAppSignIn(pathname: string, search: string): string {
 }
 
 export function App() {
+  const { pathname } = useLocation();
   const loadRemoteImages = remoteImagesPreference.use();
+  if (pathname === "/" && !desktopBridge() && !isStandalone()) return <TorchlingHomePage />;
   return (
     <RemoteImagesContext.Provider value={loadRemoteImages}>
       <LinkFaviconsContext.Provider value={linkFavicons}>
@@ -243,6 +256,7 @@ function SessionApp() {
         <div className="h-full" data-rakazo-app-state="ready">
           <Suspense fallback={<PageLoading />}>
             <Routes>
+              {localWorkbenchEnabled() && <Route path={roleWorkbenchPath} element={<Navigate replace to="/app?role-workbench" />} />}
               <Route
                 path="/"
                 element={
@@ -440,6 +454,31 @@ function SessionApp() {
                   )
                 }
               />
+              {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" && (
+                <Route
+                  path="/governance/project-trace"
+                  element={
+                    user ? (
+                      <ProjectDecisionPage key={user.id} />
+                    ) : (
+                      <Navigate to="/sign-in?next=/governance/project-trace" replace />
+                    )
+                  }
+                />
+              )}
+              {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" && (
+                <Route
+                  path="/governance/appointments"
+                  element={
+                    user ? (
+                      <AppointmentsPage key={user.id} />
+                    ) : (
+                      <Navigate to="/sign-in?next=/governance/appointments" replace />
+                    )
+                  }
+                />
+              )}
+              {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" && <Route path="/governance/workspaces" element={user ? <CompanyWorkspacesPage key={user.id}/> : <Navigate to="/sign-in?next=/governance/workspaces" replace/>}/>}
               <Route
                 path="/admin/access"
                 element={
@@ -470,7 +509,11 @@ function SessionApp() {
                 }
               >
                 <Route element={<AppRailLayout boardEnabled={boardEnabled} />}>
-                  <Route path="/app" element={<ShellPage />} />
+                  <Route path="/app" element={import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" ? <CompanySpaceEntry key={user?.id}/> : <ShellPage />} />
+                  {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" && <>
+                    <Route path="/app/project/:projectId" element={<CompanySpaceEntry key={user?.id}/>} />
+                    <Route path="/app/public/:publicId" element={<CompanySpaceEntry key={user?.id}/>} />
+                  </>}
                   <Route path="/app/g/:groupId" element={<ShellPage />} />
                   <Route path="/app/:botId" element={<ShellPage />} />
                   {boardEnabled ? (

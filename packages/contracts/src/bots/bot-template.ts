@@ -11,13 +11,56 @@ const slug = z
   .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
   .max(64);
 
+const templateId = z.union([slug, z.string().regex(/^BOT-(?:[0-9]{3}|E0[1-4]|C01)$/)]);
+const reference = z.strictObject({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  version: z.string().min(1),
+});
+/** Immutable setup guidance captured at creation. Runtime memory and grants live with their owners. */
+const capabilityDefaults = z.strictObject({
+  version: z.literal(1),
+  workflow: z.array(z.string()),
+  memory: z.literal("empty"),
+  requestedApps: z.array(slug),
+});
+export const BotTemplateOriginSchema = z.strictObject({
+  templateId,
+  name: z.string().min(1),
+  release: z.string().min(1),
+  revision: z.number().int().positive(),
+  source: z.enum(["platform", "enterprise", "personal"]),
+  maintainer: z.string().min(1),
+  role: reference,
+  defaults: capabilityDefaults.optional(),
+  requiredSkills: z.array(reference),
+  recommendedSkills: z.array(reference),
+});
+export type BotTemplateOrigin = z.infer<typeof BotTemplateOriginSchema>;
+const templateProfile = BotTemplateOriginSchema.omit({
+  defaults: true,
+  templateId: true,
+  name: true,
+  revision: true,
+}).extend({
+  goal: z.string().min(1),
+  capabilities: z.array(z.string()),
+  outputs: z.array(z.string()).min(1),
+  boundaries: z.array(z.string()).min(1),
+  quality: z.string().min(1),
+  methods: z.array(z.string()),
+  workflow: z.array(z.string()).min(1),
+  examples: z.array(z.strictObject({ name: z.string(), trigger: z.string() })),
+});
+
 /**
  * A reviewed, ready-made bot: instructions, skills and routines that install paused, plus the
  * apps it works best with. Strict, and with no field for keys, memory, history, models or
  * servers, so a template cannot carry anything personal or secret.
  */
 export const BotTemplateSchema = z.strictObject({
-  id: slug,
+  id: templateId,
+  profile: templateProfile.optional(),
   /** Bumped on any content change, so a create from an older preview is refused. */
   version: z.number().int().positive(),
   name: z.string().min(1).max(BOT_NAME_MAX_LENGTH),
@@ -57,11 +100,12 @@ export type BotTemplate = z.infer<typeof BotTemplateSchema>;
 export const BotTemplateListingSchema = BotTemplateSchema.extend({
   /** The bot an earlier create made, while it exists. */
   botId: z.string().nullable(),
+  createdFrom: BotTemplateOriginSchema.extend({ createdAt: z.iso.datetime() }).optional(),
 });
 export type BotTemplateListing = z.infer<typeof BotTemplateListingSchema>;
 
 export const CreateBotFromTemplateInput = z.strictObject({
-  templateId: slug,
+  templateId,
   /** The version the user saw. */
   version: z.number().int().positive(),
   /** The bot's name as the preview showed it, in the user's language. */

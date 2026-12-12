@@ -2,13 +2,9 @@ import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import type { CapabilityInstall, PluginMarketplaceEntry } from "@rakazo/contracts";
 import { PluginPreviewSchema } from "@rakazo/contracts";
 import { installedPluginParts, installedPluginSelection, matchesPluginQuery } from "@rakazo/core";
+import { pluginDescriptionLabel } from "@rakazo/i18n/plugin-catalog";
 import {
   Button,
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
   Field,
   FieldLabel,
   Input,
@@ -16,10 +12,13 @@ import {
   Spinner,
 } from "@rakazo/ui-web";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, LayoutTemplate, X } from "lucide-react";
+import { ChevronLeft } from "lucide-react";
 import { useState } from "react";
 import { useSpaceQueries } from "../../lib/query/query";
+import type { Bot } from "@rakazo/contracts";
 import { AgentSkills } from "../../pages/space/KnowledgeSection";
+import { BotTrainingIndex } from "./native-skill-training";
+import { OfficialSkills } from "./official-skills";
 import type { PluginSelection } from "./plugin-marketplace";
 import {
   PluginDetail,
@@ -39,26 +38,21 @@ function skillCount(install: CapabilityInstall) {
 }
 
 /** Your skills in this space, the skills plugins added, and skill packs to browse. */
-export function SkillsDialog({
-  onClose,
-  onOpenTemplates,
-}: {
-  onClose: () => void;
-  onOpenTemplates?: () => void;
-}) {
+export function SkillsPanel({ bots = [], activeBotId, openChat }: { bots?: Bot[]; activeBotId?: string; openChat?: (bot: Bot) => void } = {}) {
   const { t } = useLingui();
   const queries = useSpaceQueries();
   const queryClient = useQueryClient();
+  const center = import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1";
+  const [source, setSource] = useState<"官方" | "第三方" | "自建" | "Bot 自训练">("官方");
   const [query, setQuery] = useState("");
   const [selection, setSelection] = useState<PluginSelection | null>(null);
   const [importing, setImporting] = useState(false);
   const [gitSource, setGitSource] = useState("");
-  const catalog = useQuery(
-    queries.marketplace.catalog.queryOptions({ input: { query: "" }, staleTime: 60_000 }),
-  );
-  const installs = useQuery(queries.capabilities.list.queryOptions());
+  const browsePacks = !center || source === "第三方" || importing || Boolean(selection);
+  const catalog = useQuery({ ...queries.marketplace.catalog.queryOptions({ input: { query: "" }, staleTime: 60_000 }), enabled: browsePacks });
+  const installs = useQuery({...queries.capabilities.list.queryOptions(), enabled: browsePacks});
   const packs = (catalog.data?.entries ?? NO_ENTRIES).filter(
-    (entry) => !entry.hasConnector && matchesPluginQuery(entry, query),
+    (entry) => !entry.hasConnector && matchesPluginQuery(entry, query, "", pluginDescriptionLabel),
   );
   const pluginInstalls = (installs.data ?? []).filter((row) => row.kind === "plugin");
   const skillSets = pluginInstalls.filter(
@@ -146,16 +140,19 @@ export function SkillsDialog({
           </form>
         </div>
       );
+    if (center && source === "官方") return <OfficialSkills/>;
+    if (center && source === "Bot 自训练") return <BotTrainingIndex bots={bots} activeBotId={activeBotId} openChat={openChat}/>;
+    if (center && source === "自建") return <AgentSkills key="user-skills" sourceFilter="user"/>;
     return (
       <div className="space-y-8">
-        <section data-testid="your-skills">
+        {!center && <section data-testid="your-skills">
           <h3 className="mb-2 px-2.5 text-body font-medium text-muted-foreground">
             <Trans>Your skills</Trans>
           </h3>
           <div className="px-2.5">
             <AgentSkills />
           </div>
-        </section>
+        </section>}
         {installs.isLoadingError ? (
           <div
             role="alert"
@@ -263,44 +260,11 @@ export function SkillsDialog({
     );
   }
 
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-    >
-      <DialogContent showCloseButton={false} size="xl" className="bg-card">
-        <DialogHeader className="flex-row items-start justify-between px-8 pt-7">
-          <DialogTitle className="text-heading2 text-foreground">
-            <Trans>Skills</Trans>
-          </DialogTitle>
-          <div className="flex items-center gap-2">
-            {!selection && !importing && onOpenTemplates ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                data-testid="open-bot-templates"
-                onClick={onOpenTemplates}
-              >
-                <LayoutTemplate />
-                <Trans>Templates</Trans>
-              </Button>
-            ) : null}
-            {!selection && !importing ? (
-              <Button variant="ghost" size="sm" onClick={() => setImporting(true)}>
-                <Trans>From GitHub</Trans>
-              </Button>
-            ) : null}
-            <DialogClose
-              render={<Button variant="ghost" size="icon-sm" aria-label={t`Close skills`} />}
-            >
-              <X />
-            </DialogClose>
-          </div>
-        </DialogHeader>
-        <div className="min-h-0 flex-1 overflow-y-auto px-8 pt-5 pb-8">{content()}</div>
-      </DialogContent>
-    </Dialog>
-  );
+  return <>
+    {!selection && !importing && <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 pt-4 sm:px-7">
+      {center && <nav aria-label="技能来源" className="flex items-center gap-1">{(["官方","第三方","自建","Bot 自训练"] as const).map(tab=><Button type="button" key={tab} variant={source===tab?"secondary":"ghost"} size="sm" aria-pressed={source===tab} onClick={()=>setSource(tab)}>{tab==="Bot 自训练"?tab:tab+"技能"}</Button>)}</nav>}
+      {(!center || source==="第三方") && <Button className="ms-auto" variant="ghost" size="sm" onClick={()=>setImporting(true)}><Trans>From GitHub</Trans></Button>}
+    </div>}
+    <div className="rk-scroll min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-7 sm:py-5">{content()}</div>
+  </>;
 }

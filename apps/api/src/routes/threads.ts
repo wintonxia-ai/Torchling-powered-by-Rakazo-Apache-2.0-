@@ -40,6 +40,7 @@ import {
   routineTestRunNonce,
   routineTestTarget,
 } from "../routines/routines.js";
+import { checkWholeThread } from "../threads/project-thread-history.js";
 import { purgeClearedThreadMemory } from "../threads/thread-memory.js";
 import {
   createThreadRunClassifier,
@@ -152,13 +153,17 @@ export function threadsRoutes(ctx: RouterContext) {
         const target = await resolveThreadTarget(deps.prisma, context.actor, input, {
           includeArchived: true,
         });
-        return threadSnapshot(deps, target, context.actor.userId);
+        await checkWholeThread(deps.prisma, context.actor.userId, target.threadId);
+        const snapshot = await threadSnapshot(deps, target, context.actor.userId);
+        await checkWholeThread(deps.prisma, context.actor.userId, target.threadId);
+        return snapshot;
       }),
       messages: authed.threads.messages.handler(async ({ context, input }) => {
         const target = await resolveThreadTarget(deps.prisma, context.actor, input, {
           includeArchived: true,
         });
-        return loadMessagePage(
+        await checkWholeThread(deps.prisma, context.actor.userId, target.threadId);
+        const page = await loadMessagePage(
           deps.prisma,
           target.threadId,
           input.before,
@@ -167,9 +172,12 @@ export function threadsRoutes(ctx: RouterContext) {
           input.includePeerRuns,
           input.includePeerReceipts,
         );
+        await checkWholeThread(deps.prisma, context.actor.userId, target.threadId);
+        return page;
       }),
       subscribe: authed.threads.subscribe.handler(async function* ({ context, input }) {
         const target = await resolveThreadTarget(deps.prisma, context.actor, input);
+        await checkWholeThread(deps.prisma, context.actor.userId, target.threadId);
         const classifyRun = createThreadRunClassifier(deps.prisma);
         // Filter before the event becomes a frame. A dropped peer or background event still
         // re-checks the session, and it must not restart the silence window.
@@ -188,6 +196,7 @@ export function threadsRoutes(ctx: RouterContext) {
           },
         );
         for await (const event of events) {
+          await checkWholeThread(deps.prisma, context.actor.userId, target.threadId);
           if (event === HEARTBEAT) {
             yield {
               id: "heartbeat",

@@ -7,6 +7,8 @@ import {
   botLookWithColor,
   botLookWithShape,
   SHIPPED_BOT_AVATAR_SHAPE_KEYS,
+  TORCHLING_AVATAR_ROLES,
+  torchlingAvatarRole,
 } from "@rakazo/core";
 import {
   BOT_COLORS,
@@ -71,91 +73,111 @@ export function BotLookPicker({
               <Trans>Original</Trans>
             </TabsTrigger>
             <TabsTrigger value="rakazo" className="flex-1">
-              <Trans>Rakazo</Trans>
+              炬灵
             </TabsTrigger>
           </TabsList>
         </Tabs>
       ) : null}
-      {avatarSet === "organic" ? (
-        <div>
-          {organicIdentities ? null : (
-            <div className="mb-2 flex items-center justify-between">
-              <div className="text-caption font-medium tracking-wider text-muted-foreground uppercase">
-                <Trans>Shape</Trans>
-              </div>
-              <Button
-                variant="ghost"
-                size="sm"
-                type="button"
-                data-testid="avatar-studio-default"
-                aria-pressed={isDefaultLook}
-                onClick={() => {
-                  const next = defaultBotAvatarValue(value);
-                  if (next !== value) onChange(next);
-                }}
-                className={`px-3 py-1 text-label font-medium transition-colors ${
-                  isDefaultLook
-                    ? "bg-secondary text-foreground"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                <Trans>Default</Trans>
-              </Button>
-            </div>
-          )}
-          <div
-            className={`grid place-items-center gap-2 ${organicIdentities ? "grid-cols-4 sm:grid-cols-8 sm:gap-1" : "grid-cols-4"}`}
-          >
-            {organicIdentities?.map((organicIdentity, index) => (
-              <BotShapePreview
-                key={organicIdentity}
-                identity={organicIdentity}
-                label={t`Shape ${index + 1}`}
-                color={currentColor}
-                selected={isDefaultLook && identity === organicIdentity}
-                onClick={() => onChange(currentColor, organicIdentity)}
-              />
-            ))}
-            {SHIPPED_BOT_AVATAR_SHAPE_KEYS.map((key, index) => (
-              <BotShapePreview
-                key={key}
-                shapeIndex={index}
-                color={currentColor}
-                selected={shapeIndex === index}
-                onClick={() => onChange(botLookWithShape(currentColor, index))}
-              />
-            ))}
-          </div>
-        </div>
-      ) : null}
-
-      <div>
-        {organicIdentities ? null : (
-          <div className="mb-2 text-caption font-medium tracking-wider text-muted-foreground uppercase">
-            <Trans>Color</Trans>
-          </div>
-        )}
-        <div className="grid grid-cols-6 place-items-center gap-2">
-          {BOT_COLORS.map((color) => {
-            const selected = currentColor.toLowerCase() === color.toLowerCase() && !photo;
+      {avatarSet === "rakazo" ? (
+        <fieldset className="grid grid-cols-3 gap-2" aria-label="炬灵头像">
+          {TORCHLING_AVATAR_ROLES.map((role) => {
+            const selected = isDefaultLook && torchlingAvatarRole(value, identity).id === role.id;
             return (
               <button
-                key={color}
+                key={role.id}
                 type="button"
-                onClick={() => onChange(botLookWithColor(value, color))}
-                aria-label={t`Color ${color}`}
                 aria-pressed={selected}
-                className={`size-6 rounded-full border transition-transform hover:scale-110 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
-                  selected
-                    ? "scale-105 border-transparent ring-2 ring-foreground ring-offset-2 ring-offset-popover"
-                    : "border-border"
-                }`}
-                style={{ backgroundColor: color }}
-              />
+                onClick={() => onChange(role.color)}
+                className="flex min-h-16 flex-col items-center justify-center gap-1 rounded-xl border border-transparent px-2 py-2 text-label text-muted-foreground hover:bg-secondary focus-visible:ring-2 focus-visible:ring-ring aria-pressed:border-border aria-pressed:bg-secondary aria-pressed:font-medium aria-pressed:text-foreground"
+              >
+                <BotAvatar color={role.color} size={36} avatarSet="rakazo" activity="idle" />
+                {role.name}
+              </button>
             );
           })}
-        </div>
-      </div>
+        </fieldset>
+      ) : (
+        <>
+          <div>
+            {organicIdentities ? null : (
+              <div className="mb-2 flex items-center justify-between">
+                <div className="text-caption font-medium tracking-wider text-muted-foreground uppercase">
+                  <Trans>Shape</Trans>
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  type="button"
+                  data-testid="avatar-studio-default"
+                  aria-pressed={isDefaultLook}
+                  onClick={() => {
+                    const next = defaultBotAvatarValue(value);
+                    if (next !== value) onChange(next);
+                  }}
+                  className={`px-3 py-1 text-label font-medium transition-colors ${
+                    isDefaultLook
+                      ? "bg-secondary text-foreground"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  <Trans>Default</Trans>
+                </Button>
+              </div>
+            )}
+            <div
+              className={`grid place-items-center gap-2 ${organicIdentities ? "grid-cols-4 sm:grid-cols-8 sm:gap-1" : "grid-cols-4"}`}
+            >
+              {organicIdentities?.map((organicIdentity, index) => (
+                <BotShapePreview
+                  key={organicIdentity}
+                  identity={organicIdentity}
+                  label={t`Shape ${index + 1}`}
+                  color={currentColor}
+                  selected={isDefaultLook && identity === organicIdentity}
+                  onClick={() => onChange(currentColor, organicIdentity)}
+                />
+              ))}
+              {SHIPPED_BOT_AVATAR_SHAPE_KEYS.map((key, index) => (
+                <BotShapePreview
+                  key={key}
+                  shapeIndex={index}
+                  color={currentColor}
+                  selected={shapeIndex === index}
+                  onClick={() => onChange(botLookWithShape(currentColor, index))}
+                />
+              ))}
+            </div>
+          </div>
+
+          <div>
+            {organicIdentities ? null : (
+              <div className="mb-2 text-caption font-medium tracking-wider text-muted-foreground uppercase">
+                <Trans>Color</Trans>
+              </div>
+            )}
+            <div className="grid grid-cols-6 place-items-center gap-2">
+              {BOT_COLORS.map((color) => {
+                const selected = currentColor.toLowerCase() === color.toLowerCase() && !photo;
+                return (
+                  <button
+                    key={color}
+                    type="button"
+                    onClick={() => onChange(botLookWithColor(value, color))}
+                    aria-label={t`Color ${color}`}
+                    aria-pressed={selected}
+                    className={`size-6 rounded-full border transition-transform hover:scale-110 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
+                      selected
+                        ? "scale-105 border-transparent ring-2 ring-foreground ring-offset-2 ring-offset-popover"
+                        : "border-border"
+                    }`}
+                    style={{ backgroundColor: color }}
+                  />
+                );
+              })}
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }

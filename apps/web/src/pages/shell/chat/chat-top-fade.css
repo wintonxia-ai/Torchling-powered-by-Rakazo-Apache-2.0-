@@ -21,6 +21,10 @@
   mask-image: linear-gradient(to bottom, #000, transparent 50%);
 }
 
+@media (max-width: 47.999rem) {
+  .chat-top-fade { display: none; }
+}
+
 @media (prefers-reduced-transparency: reduce) {
   .chat-top-fade::before {
     backdrop-filter: none;

@@ -31,11 +31,13 @@ import { PersonRow } from "./PersonRow";
 type Confirm = { spaceId: string } & ({ kind: "remove"; member: SpaceMember } | { kind: "leave" });
 
 export function SpaceMembersSettings({
+  managedMembership = false,
   space,
   onLeft,
 }: {
   space: { id: string; name: string };
   /** After leaving, with the space the server moved this person to. */
+  managedMembership?: boolean;
   onLeft: (activeSpaceId: string) => void;
 }) {
   const { t } = useLingui();
@@ -169,7 +171,7 @@ export function SpaceMembersSettings({
     confirming.reset();
     setConfirm(next);
   }
-  const canManage = members?.canManage === true;
+  const canManage = !managedMembership && members?.canManage === true;
   const memberName =
     confirm?.kind === "remove" ? accountDisplay(confirm.member, confirm.member.email).label : "";
   const addable = members?.addable ?? [];
@@ -179,7 +181,7 @@ export function SpaceMembersSettings({
       <Trans>Invite</Trans>
     </>
   );
-  const action = !members ? null : canManage ? (
+  const action = !members || managedMembership ? null : canManage ? (
     <div className="flex items-center gap-1">
       {/* People already in the organization come first; an email or a link is for anyone else. */}
       <DropdownMenu>

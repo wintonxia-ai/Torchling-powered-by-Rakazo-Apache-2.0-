@@ -8,6 +8,8 @@ import type {
 import { backupChoiceKey, modelRoleConnectionId, usableModelId } from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
 import {
+  companyWorkspaceOrg,
+  companyChatModel,
   appliedModelRole,
   holdsUnspentCreditGrant,
   organizationForMember,
@@ -123,23 +125,45 @@ export type MemberMainModel = ModelRoleChoice & {
   /** The connection that serves it; null when only the deployment can. */
   credential: ModelCredential;
   organizationConnectionId?: string;
+  manualChatSelection?: boolean;
 };
 
 export async function selectedOrganizationModelConnection(
   prisma: PrismaClient,
-  scope: { userId: string; spaceId: string },
+  scope: { userId: string; spaceId: string; botId?: string },
   connectionId: string,
   provider: string,
   modelId: string,
 ) {
   if (!connectionId.startsWith(ORGANIZATION_MODEL_CONNECTION_PREFIX)) return null;
   const id = connectionId.slice(ORGANIZATION_MODEL_CONNECTION_PREFIX.length);
-  return runAsSystem("authorize the selected organization model", () =>
-    prisma.organizationModelConnection.findFirst({
-      where: { id, provider, modelId, ...organizationModelConnectionIn(scope, id) },
+  return runAsSystem("authorize the selected organization model", async () => {
+    let membershipScope = scope;
+    const org = companyWorkspaceOrg();
+    if (org && scope.botId) {
+      const [access] = await prisma.$queryRaw<{space: string | null}[]>`SELECT torchling_governance.bot_access_workspace(${org},${scope.userId},${scope.botId},${scope.spaceId}) AS space`;
+      if (!access?.space) return null;
+      membershipScope = {...scope, spaceId:access.space};
+    }
+    const row = await prisma.organizationModelConnection.findFirst({
+      where: { id, provider, modelId, ...(companyWorkspaceOrg()?{organizationId:companyWorkspaceOrg()}:{}),
+        ...organizationModelConnectionIn(membershipScope, org?undefined:id) },
       select: { ciphertext: true, secretId: true, supportsImages: true },
-    }),
-  );
+    });
+    if (!row || row.ciphertext || !org) return row;
+    // A linked model can use only the publisher's saved model connection while the
+    // organization grant, membership, model and requesting member are all still valid.
+    const [linked] = await prisma.$queryRaw<{ciphertext:string; secretId:string; supportsImages:boolean}[]>`
+      SELECT s.ciphertext,s.id AS "secretId",model."supportsImages" FROM public.organization_model_connections model
+      JOIN torchling_governance.available_router_models visible ON visible.id=model.id
+      JOIN public.user_model_credentials c ON c.id=model."torchlingCredentialId" AND c.provider=model.provider
+      JOIN public.secrets s ON s.id=c."secretId" AND s."userId"=c."userId" AND s.kind='model' AND s."spaceId" IS NULL AND s."organizationId" IS NULL
+      JOIN public.member consumer ON consumer."organizationId"=model."organizationId" AND consumer."userId"=${scope.userId}
+      JOIN public."user" u ON u.id=consumer."userId" AND u."deactivatedAt" IS NULL
+      JOIN public.spaces space ON space.id=${scope.spaceId} AND space."organizationId"=consumer."organizationId"
+      WHERE model.id=${id} AND model."organizationId"=${org} AND model.provider=${provider} AND model."modelId"=${modelId}`;
+    return linked ?? null;
+  });
 }
 
 /** The member's explicit organization selection, before checking connection access. */
@@ -175,6 +199,11 @@ export async function resolveMemberMainModel(
   deps: { prisma: PrismaClient; secretStore: Pick<SecretStore, "load"> },
   scope: { userId: string; spaceId: string },
 ): Promise<MemberMainModel | null> {
+  const org=companyWorkspaceOrg();
+  if(org){
+    const choice=await companyChatModel(deps.prisma,org,scope);
+    return choice ? {provider:choice.provider,modelId:choice.modelId,credential:null,organizationConnectionId:choice.id,manualChatSelection:choice.manual} : null;
+  }
   const organization = await memberOrganizationMainModel(deps.prisma, scope);
   if (organization) return organization;
   const { primary } = await appliedModelRole(deps.prisma, scope, "main");

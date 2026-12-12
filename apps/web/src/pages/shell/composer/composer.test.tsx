@@ -301,6 +301,18 @@ function pressEnter(textarea: HTMLTextAreaElement) {
 }
 
 describe("Composer", () => {
+  it("sends normally without advancing a returning browser's old star counter", async () => {
+    const key = "rakazo.githubStarPrompt.sent";
+    localStorage.setItem(key, "5");
+    const onSend = vi.fn().mockResolvedValue(true);
+    const textarea = renderComposer(onSend);
+    type(textarea, "A normal chat message");
+    pressEnter(textarea);
+    await act(async () => {});
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem(key)).toBe("5");
+  });
+
   it.each(["Enter", "Tab", "pointer"])(
     "completes an inline bot at the caret with %s",
     async (method) => {

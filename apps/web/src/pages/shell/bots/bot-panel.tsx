@@ -43,6 +43,7 @@ import {
   ToolsGroup,
   VoiceRow,
 } from "./bot-settings-sections";
+import { BotProfile } from "./bot-profile";
 import { InstructionSettings } from "./instruction-settings";
 
 const ScratchpadSection = lazyComponent(() =>
@@ -131,6 +132,8 @@ export function BotSettings({
   // compare against the description last saved here; otherwise a model or
   // voice change treats that stale text as an edit and overwrites instructions.
   const savedDescriptionRef = useRef(bot.description ?? "");
+  const [cardFeedback, setCardFeedback] = useState("");
+  const cardEdit = useRef(0);
   const [color, setColor] = useState(bot.color);
   const [avatarSet, setAvatarSet] = useState(() => resolveBotAvatarSet(bot.avatarSet));
   const [notifyOnFinish, setNotifyOnFinish] = useState(bot.notifyOnFinish ?? true);
@@ -322,30 +325,37 @@ export function BotSettings({
         await onSave({ fleetManagement: patchOverrides.fleetManagement });
         return;
       }
+      if (patchOverrides?.color !== undefined || patchOverrides?.avatarSet !== undefined) {
+        // Appearance is one independent edit. Model and voice settings have different owners.
+        const { color, avatarSet } = patchOverrides;
+        const appearance = {
+          ...(color !== undefined && color !== acceptedAutomatic.current.color ? { color } : {}),
+          ...(avatarSet !== undefined && avatarSet !== acceptedAutomatic.current.avatarSet
+            ? { avatarSet }
+            : {}),
+        };
+        if (Object.keys(appearance).length) {
+          await onSave(appearance);
+          Object.assign(acceptedAutomatic.current, appearance);
+        }
+        return;
+      }
       const selected = selectedModel;
       const nextName = (patchOverrides?.name !== undefined ? patchOverrides.name : name).trim();
       const nextDescription = (
         patchOverrides?.description !== undefined ? patchOverrides.description : description
       ).trim();
-      const nextColor = patchOverrides?.color !== undefined ? patchOverrides.color : color;
-      const nextAvatarSet = patchOverrides?.avatarSet ?? avatarSet;
       const nextNotify =
         patchOverrides?.notifyOnFinish !== undefined
           ? patchOverrides.notifyOnFinish
           : notifyOnFinish;
 
       if (nextName) setName(nextName);
-      setDescription(nextDescription);
+      setDescription((draft) => (draft.trim() === nextDescription ? nextDescription : draft));
       const patch = {
         ...(nextName && nextName !== savedNameRef.current.trim() ? { name: nextName } : {}),
         // Keep untouched profile fields off the wire.
         ...botProfilePatch(savedDescriptionRef.current, nextDescription),
-        // Unchanged color stays off the wire so a legacy named value cannot fail a name save.
-        ...(nextColor !== acceptedAutomatic.current.color ? { color: nextColor } : {}),
-        ...(patchOverrides?.avatarSet !== undefined ||
-        nextAvatarSet !== acceptedAutomatic.current.avatarSet
-          ? { avatarSet: nextAvatarSet }
-          : {}),
         notifyOnFinish: nextNotify,
         computerMode,
         autoSpeak,
@@ -397,11 +407,7 @@ export function BotSettings({
         persistedDisabledToolsRef.current = nextTools;
         break;
       }
-      acceptedAutomatic.current = {
-        color: nextColor,
-        avatarSet: nextAvatarSet,
-        notifyOnFinish: nextNotify,
-      };
+      acceptedAutomatic.current.notifyOnFinish = nextNotify;
       if (nextName) savedNameRef.current = nextName;
       savedDescriptionRef.current = nextDescription;
       setSavedAdvanced(JSON.stringify([modelKey, thinkingLevel, computerMode, autoSpeak, voiceId]));
@@ -511,6 +517,47 @@ export function BotSettings({
     </Button>
   );
 
+  const companyProfile = import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1";
+  const instructions = <InstructionSettings key={bot.id} bot={bot} profile={companyProfile} />;
+  const memory = (
+    <ErrorBoundary fallback={<SectionLoadFailed />}>
+      <Suspense fallback={null}>
+        <KnowledgeSection botId={bot.id} profile={companyProfile} />
+      </Suspense>
+    </ErrorBoundary>
+  );
+  const card = (
+    <DescriptionGroup
+      ids={ids}
+      description={description}
+      profile={companyProfile}
+      feedback={cardFeedback}
+      onDescriptionChange={(value) => {
+        cardEdit.current += 1;
+        setDescription(value);
+        if (companyProfile)
+          setCardFeedback(value.trim() === savedDescriptionRef.current ? "" : "有未保存的修改");
+      }}
+      onCommit={() => {
+        if (!companyProfile) {
+          void enqueueSave();
+          return;
+        }
+        const value = description.trim();
+        if (value === savedDescriptionRef.current) return;
+        const revision = ++cardEdit.current;
+        setCardFeedback("正在保存…");
+        void enqueueSave({ description: value }).then(() => {
+          if (cardEdit.current !== revision) return;
+          setCardFeedback(
+            savedDescriptionRef.current === value
+              ? "协作名片已保存"
+              : "保存失败，修改仍保留在输入框中",
+          );
+        });
+      }}
+    />
+  );
   return (
     <div data-testid="bot-settings">
       {view !== "settings" ? (
@@ -605,6 +652,16 @@ export function BotSettings({
             </div>
           ) : null}
         </div>
+        {companyProfile ? (
+          <BotProfile
+            key={bot.id}
+            bot={bot}
+            instructions={instructions}
+            memory={memory}
+            card={card}
+            cardSummary={savedDescriptionRef.current}
+          />
+        ) : null}
         <div className="space-y-6">
           {computer ? (
             <PanelSection label={<Trans>Computer</Trans>}>{computer}</PanelSection>
@@ -755,18 +812,13 @@ export function BotSettings({
               ) : null}
             </SettingsCard>
             <LoginBotSettings botId={bot.id} />
-            <InstructionSettings key={bot.id} bot={bot} />
-            <ErrorBoundary fallback={<SectionLoadFailed />}>
-              <Suspense fallback={null}>
-                <KnowledgeSection botId={bot.id} />
-              </Suspense>
-            </ErrorBoundary>
-            <DescriptionGroup
-              ids={ids}
-              description={description}
-              onDescriptionChange={setDescription}
-              onCommit={() => void enqueueSave()}
-            />
+            {companyProfile ? null : (
+              <>
+                {instructions}
+                {memory}
+                {card}
+              </>
+            )}
             {changed.tools ? (
               <ToolsGroup
                 ids={ids}

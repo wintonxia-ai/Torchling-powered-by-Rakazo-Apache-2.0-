@@ -102,7 +102,7 @@ describe("CreateBotDialog", () => {
     await typeName("Scout");
     await click(button("Create"));
     const input = onCreate.mock.lastCall![0];
-    const preview = document.querySelector(".rakazo-logo-avatar")!;
+    const preview = document.querySelector(".torchling-avatar")!;
     expect(input).toMatchObject({ name: "Scout" });
     expect(input).not.toHaveProperty("avatarFamily");
     expect(input.id).toMatch(/^c[a-z0-9]{24}$/);
@@ -114,12 +114,12 @@ describe("CreateBotDialog", () => {
       .fn(async (_input: CreateBotDialogInput) => undefined)
       .mockRejectedValueOnce(new Error("Try again"));
     await render(onCreate, "rakazo");
-    await click(button("Color #00C972"));
+    await click(button("策划"));
     await typeName("Scout");
     await click(button("Create"));
-    expect(onCreate.mock.lastCall?.[0]).toMatchObject({ color: "#00C972" });
+    expect(onCreate.mock.lastCall?.[0]).toMatchObject({ color: "#79B82A" });
     await click(button("Create"));
-    expect(onCreate.mock.lastCall?.[0]).toMatchObject({ color: "#00C972" });
+    expect(onCreate.mock.lastCall?.[0]).toMatchObject({ color: "#79B82A" });
   });
 
   it("sends the organic family the preview draws", async () => {
@@ -176,10 +176,10 @@ it("retains the preview identity and colour through rerenders and a retry", asyn
     .fn(async (_input: CreateBotDialogInput) => undefined)
     .mockRejectedValueOnce(new Error("Try again"));
   await render(onCreate, "rakazo");
-  const colour = document.querySelector(".rakazo-logo-avatar")!.getAttribute("data-color");
+  const colour = document.querySelector(".torchling-avatar")!.getAttribute("data-color");
   await typeName("First name");
   await render(onCreate, "rakazo");
-  expect(document.querySelector(".rakazo-logo-avatar")!.getAttribute("data-color")).toBe(colour);
+  expect(document.querySelector(".torchling-avatar")!.getAttribute("data-color")).toBe(colour);
   await click(button("Create"));
   const first = onCreate.mock.lastCall![0];
   await typeName("Retry name");

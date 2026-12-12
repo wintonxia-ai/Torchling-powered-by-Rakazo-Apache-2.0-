@@ -7,6 +7,7 @@ import {
   redactSecrets,
   renderBotDirectory,
 } from "@rakazo/core";
+import { loadTorchRoleSkills } from "@rakazo/db";
 import { bestEffort } from "@rakazo/logging";
 import { loadBotGroupDirectory } from "../../bots/group-handoff.js";
 import { parsePlaybook } from "../../bots/teaching-session.js";
@@ -320,11 +321,17 @@ export async function buildTurnPrompt(
     ? undefined
     : connectedPluginsInstruction(connectedPlugins);
   const runSavedSkills = nonOwnerChatRun || ownerComputerRoutine ? [] : savedSkills;
-  const runAgentSkills = ownerComputerRoutine
+  const routed = ["user","messaging","bot_message"].includes(run.trigger) ||
+    (run.trigger === "follow_up" && parts.capabilities.sourceMessage?.role === "user");
+  const governed = routed && !ownerComputerRoutine
+    ? { required: [], available: [], privateRoles: "" }
+    : await loadTorchRoleSkills(deps.prisma, run, ownerComputerRoutine);
+  const nativeSkills = ownerComputerRoutine
     ? []
     : nonOwnerChatRun
       ? builtinAgentSkillRecords()
       : agentSkills;
+  const runAgentSkills = governed.available.length ? [...governed.available, ...nativeSkills] : nativeSkills;
   const taughtSkillIndex = runSavedSkills.slice(0, 20);
   const taughtSkillsLine = taughtSkillsInstruction(
     taughtSkillIndex.map((skill) => ({
@@ -332,7 +339,11 @@ export async function buildTurnPrompt(
       whenToUse: parsePlaybook(skill.playbook).whenToUse || skill.goal,
     })),
   );
-  const agentSkillsLine = formatSkillsCatalogInstruction(runAgentSkills);
+  const catalogInstruction = formatSkillsCatalogInstruction(runAgentSkills);
+  const skillInstructions = governed.required.length
+    ? [catalogInstruction, ...governed.required.map(content => "本轮岗位必需技能\n" + content)].filter(Boolean).join("\n\n")
+    : catalogInstruction;
+  const agentSkillsLine = [governed.privateRoles && ('用户设置的当前任职岗位\n' + governed.privateRoles),skillInstructions].filter(Boolean).join('\n\n');
   const missingImagesInstruction = missingTurnImagesInstruction(turnBlocks, currentTurnImages);
   const taskPrompt = expandSkillReferencesInPrompt(
     [task.prompt, attachedFilesPrompt, missingImagesInstruction].filter(Boolean).join("\n\n"),

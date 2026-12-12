@@ -18,7 +18,10 @@ import {
   SHIPPED_BOT_AVATAR_SHAPE_KEYS,
   SHIPPED_BOT_AVATAR_SHAPES,
   SHIPPED_BOT_AVATAR_VIEWBOX,
+  seededLogoAvatarColor,
   shippedBotAvatarShapePath,
+  torchlingAvatarRole,
+  torchlingAvatarSrc,
 } from "@rakazo/core";
 import type { ComponentProps, CSSProperties } from "react";
 import { memo, useLayoutEffect, useMemo, useSyncExternalStore } from "react";
@@ -26,7 +29,6 @@ import { useBotAvatarActivity } from "./bot-avatar-activity.js";
 import { useAvatarMotionVisibility } from "./hooks/use-avatar-motion-visibility.js";
 import { syncAvatarAnimations } from "./lib/sync-avatar-animations.js";
 import { cn } from "./lib/utils.js";
-import { LogoAvatar } from "./logo-avatar.js";
 import "./styles.css";
 
 export type { BotColorDef };
@@ -146,12 +148,11 @@ export const BotAvatar = memo(function BotAvatar({
   }
 
   if (parsed.shapeIndex === undefined && avatarSet === "rakazo") {
-    const Avatar = activity === undefined ? LiveLogoAvatar : LogoAvatar;
+    const Avatar = activity === undefined ? LiveLogoAvatar : TorchlingAvatar;
     return (
       <Avatar
-        // Another bot brings new CSS loops; a fresh avatar joins them to the shared clock.
         key={effectiveId}
-        avatarValue={color ? colorDef.hex : undefined}
+        avatarValue={color ? colorDef.hex : seededLogoAvatarColor(effectiveId)}
         identity={effectiveId}
         size={size}
         activity={activity}
@@ -186,13 +187,44 @@ export const BotAvatar = memo(function BotAvatar({
   );
 });
 
-/** Only live Rakazo consumers subscribe to public activity updates. */
+function TorchlingAvatar({
+  avatarValue,
+  identity,
+  size,
+  activity = "idle",
+  className,
+}: {
+  avatarValue: string;
+  identity: string;
+  size: number;
+  activity?: LogoAvatarActivity;
+  className?: string;
+}) {
+  const role = torchlingAvatarRole(avatarValue, identity);
+  const src = useMemo(() => torchlingAvatarSrc(role.id, activity), [role.id, activity]);
+  return (
+    <img
+      alt=""
+      draggable={false}
+      className={cn("torchling-avatar shrink-0 select-none object-contain", className)}
+      width={size}
+      height={size}
+      data-avatar-role={role.id}
+      data-activity={activity}
+      data-working={activity !== "idle" && activity !== "error"}
+      data-color={avatarValue}
+      src={src}
+    />
+  );
+}
+
+/** A static picker preview does not subscribe to live run activity. */
 function LiveLogoAvatar({
   status,
   ...props
-}: ComponentProps<typeof LogoAvatar> & { status?: string }) {
+}: ComponentProps<typeof TorchlingAvatar> & { status?: string }) {
   const activity = useBotAvatarActivity(props.identity ?? "", status);
-  return <LogoAvatar {...props} activity={activity} />;
+  return <TorchlingAvatar {...props} activity={activity} />;
 }
 
 function OrganicAvatar({

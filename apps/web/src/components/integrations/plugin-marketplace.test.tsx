@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { i18n } from "@lingui/core";
 import type { CapabilityInstall, McpServer } from "@rakazo/contracts";
 import type { ComponentProps, ReactNode } from "react";
 import { act } from "react";
@@ -137,7 +138,12 @@ const click = (name: string) =>
     button(name).click();
   });
 async function render(
-  props: { install?: CapabilityInstall; servers?: McpServer[]; pasted?: string } = {},
+  props: {
+    install?: CapabilityInstall;
+    servers?: McpServer[];
+    pasted?: string;
+    description?: string;
+  } = {},
 ) {
   await act(async () =>
     root.render(
@@ -146,6 +152,7 @@ async function render(
           source: props.pasted ?? source,
           installedSource: props.pasted ?? source,
           name: "Notes",
+          description: props.description,
         }}
         installs={props.install ? [props.install] : []}
         servers={props.servers ?? []}
@@ -173,6 +180,23 @@ afterEach(() => {
 });
 
 describe("plugin detail", () => {
+  it("keeps the catalog introduction in Chinese after a differently worded preview loads", async () => {
+    const previousLocale = i18n.locale || "en";
+    i18n.activate("zh-CN");
+    try {
+      await render({ description: "Search, read, draft, and manage email." });
+      expect(api.preview).toHaveBeenCalledWith({ source });
+      expect(container.querySelector("h2")?.textContent).toBe("Notes");
+      expect(container.querySelector("[data-testid='plugin-detail'] > p")?.textContent).toBe(
+        "搜索、阅读、起草和管理邮件。",
+      );
+      expect(container.textContent).toContain("https://notes.example.test/mcp");
+      expect(container.textContent).not.toContain(preview.description);
+    } finally {
+      i18n.activate(previousLocale);
+    }
+  });
+
   it("previews what a plugin adds and confirms the previewed digest", async () => {
     await render();
     expect(api.preview).toHaveBeenCalledWith({ source });

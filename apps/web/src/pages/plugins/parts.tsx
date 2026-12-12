@@ -1,3 +1,4 @@
+import { useReadOnlyCatalog } from "../../components/capability-center/catalog-access";
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { ConnectionCatalogItem, McpServer, PluginMarketplaceEntry } from "@rakazo/contracts";
 import { mcpServerConnection } from "@rakazo/contracts";
@@ -120,6 +121,8 @@ export function CatalogTile({
       ) : null}
     </div>
   );
+  const readOnly = useReadOnlyCatalog();
+  if (readOnly) return <div className="flex items-center gap-3 px-2.5 py-2">{icon}{title}</div>;
   const tile = (
     <div
       data-testid={tileTestId ? `connection-tile-${item.slug.toLowerCase()}` : undefined}

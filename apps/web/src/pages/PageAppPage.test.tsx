@@ -78,7 +78,7 @@ async function open(path: string) {
       ),
     ),
   );
-  await vi.waitFor(() => expect(document.title).toBe("Trip plan"));
+  await vi.waitFor(() => expect(document.title).toBe("Trip plan · 炬灵 Torchling"));
 }
 
 it("installs as the page itself, and gives Rakazo its manifest back on leaving", async () => {
@@ -89,7 +89,7 @@ it("installs as the page itself, and gives Rakazo its manifest back on leaving",
   expect(document.head.querySelector('link[rel="apple-touch-icon"]')?.getAttribute("href")).toBe(
     "/api/v1/pages/p1/app-icon/180.png?space=s1",
   );
-  expect(document.title).toBe("Trip plan");
+  expect(document.title).toBe("Trip plan · 炬灵 Torchling");
   expect(container.querySelector("h1")?.textContent).toBe("Trip plan");
 
   act(() => root.unmount());

@@ -12664,6 +12664,9 @@ msgid "The owner may have turned off its link or deleted it."
 msgstr "所有者可能已关闭其链接或删除了它。"
 
 #: packages/i18n/src/page-review.ts
+msgid "Your message and relevant conversation context will be sent to this model provider."
+msgstr "你的消息和相关对话上下文将发送给此模型提供商。"
+
 msgid "The page and selected comment are sent to draft a revision."
 msgstr "页面和所选评论将被发送，用于起草修订。"
 

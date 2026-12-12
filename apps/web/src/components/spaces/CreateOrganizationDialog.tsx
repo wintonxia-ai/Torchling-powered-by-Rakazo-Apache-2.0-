@@ -38,7 +38,7 @@ export function CreateOrganizationDialog({
       if (
         !(await openOrganizationSpace(userId, created.defaultSpaceId, "/onboarding", openSpaceChat))
       )
-        window.location.assign("/");
+        window.location.assign("/app");
     },
   });
   const saving = create.pending;

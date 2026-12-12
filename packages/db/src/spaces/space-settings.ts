@@ -1,4 +1,5 @@
 import type { SettingsScope, SpaceSetting } from "@rakazo/contracts";
+import { companyWorkspaceOrg } from "./company-workspace.js";
 import { SpaceSettingSchema } from "@rakazo/contracts";
 import type { PrismaClient } from "../database/client.js";
 import { Prisma } from "../database/client.js";
@@ -30,7 +31,7 @@ export async function spaceSettingOverrides(
     select: { setting: true },
   });
   const saved = new Set(rows.map((row) => row.setting));
-  return SpaceSettingSchema.options.filter((setting) => saved.has(setting));
+  return SpaceSettingSchema.options.filter((setting) => saved.has(setting) && (!companyWorkspaceOrg() || setting==="credentials"));
 }
 
 /**
@@ -43,6 +44,7 @@ export async function settingsTarget(
   setting: SpaceSetting,
   requested?: SettingsScope,
 ): Promise<SettingsScope> {
+  if(companyWorkspaceOrg() && setting!=="credentials")return "account";
   if (requested) return requested;
   const row = await prisma.spaceSettingOverride.findUnique({
     where: { spaceId_userId_setting: { spaceId: scope.spaceId, userId: scope.userId, setting } },

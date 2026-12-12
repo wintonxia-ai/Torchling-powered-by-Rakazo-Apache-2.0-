@@ -20,7 +20,7 @@ import {
 } from "@rakazo/core";
 import { BotAvatar, cn, resolvePersonaColorDef } from "@rakazo/ui-web";
 import { UserRound } from "lucide-react";
-import { memo, useCallback, useMemo } from "react";
+import { memo, useCallback, useContext, useMemo } from "react";
 import { CollaborationMarker } from "../../../components/ai/CollaborationMarker";
 import { BuiCard } from "../../../components/ai/primitives";
 import { ComputerCard } from "../../../components/computers/ComputerCard";
@@ -49,6 +49,7 @@ import {
 import { messageProviderLabel } from "../../../lib/integrations/messaging";
 import type { ArtifactTarget } from "../../../lib/pages/artifact-open";
 import type { PageBlock } from "../../../lib/pages/page-cards";
+import { MessageSharing } from "../../../lib/pages/message-sharing";
 import { useOpenPage } from "../../../lib/pages/pages";
 import type { createSpaceRpc } from "../../../lib/query/rpc";
 import type { ImportSetupTarget } from "../bots/import-setup-card";
@@ -185,6 +186,21 @@ export const MessageView = memo(function MessageView({
       : own;
   }, [message.blocks, message.replyQuotes, mentions]);
   const openPage = useOpenPage();
+  const canShare = useContext(MessageSharing);
+  const attachedPages = new Map([...pages ?? [], ...blocks.filter(block => block.kind === "page")].map(page => [page.pageId, page.title]));
+  const shareItems = canShare ? [...attachedPages].map(([id, title]) => ({
+    id, title, open: async () => openPage(id, { share: true }),
+  })) : [];
+  if (canShare && !shareItems.length && (message.role === "bot" || message.role === "user") &&
+      blocks.some(block => (block.kind === "text" || block.kind === "ask") && block.text.trim())) {
+    shareItems.push({
+      id: message.id, title: "",
+      open: async () => {
+        const { pageId } = await rpc.pages.fromMessage({ ...artifactTarget, messageId: message.id });
+        openPage(pageId, { share: true });
+      },
+    });
+  }
   const pageCards = pages?.length ? (
     <div className="mt-3 flex flex-col gap-3">
       {pages.map((page) => (
@@ -235,6 +251,7 @@ export const MessageView = memo(function MessageView({
     <MessageHoverActions
       message={message}
       side={message.role === "user" ? "start" : "end"}
+      shareItems={shareItems}
       speakerName={speakerName ?? author?.name}
       onReply={onReply}
       onMarkUnread={onMarkUnread}
@@ -325,10 +342,13 @@ export const MessageView = memo(function MessageView({
           <div className="flex w-fit max-w-full justify-start [@media(hover:none)]:w-full">
             <div
               data-testid="message-bot-bubble"
-              className="max-w-full space-y-2.5 rounded-2xl bg-muted px-4 py-2.5 text-body-lg text-foreground"
+              className="min-w-0 max-w-full rounded-2xl bg-muted px-4 py-2.5 text-body-lg leading-relaxed text-foreground space-y-2.5"
               dir="auto"
             >
-              {visibleNarrationBlocks.map((block, i) => {
+              {(isLive ? visibleNarrationBlocks : [
+                ...visibleNarrationBlocks.filter((block) => block.kind !== "steps"),
+                ...visibleNarrationBlocks.filter((block) => block.kind === "steps"),
+              ]).map((block, i) => {
                 if (block.kind === "steps") {
                   return (
                     <ToolActivityDisclosure
@@ -475,7 +495,7 @@ export const MessageView = memo(function MessageView({
               >
                 <div
                   data-testid="message-bot-bubble"
-                  className="max-w-full rounded-2xl bg-muted px-4 py-2.5 text-body-lg text-foreground"
+                  className="min-w-0 max-w-full rounded-2xl bg-muted px-4 py-2.5 text-body-lg leading-relaxed text-foreground"
                   dir="auto"
                 >
                   <ChatMarkdown streaming renderMention={renderMention} onOpenPage={openPage}>
@@ -691,7 +711,7 @@ export const MessageView = memo(function MessageView({
               >
                 <div
                   data-testid="message-bot-bubble"
-                  className="max-w-full rounded-2xl bg-muted px-4 py-2.5 text-body-lg text-foreground"
+                  className="min-w-0 max-w-full rounded-2xl bg-muted px-4 py-2.5 text-body-lg leading-relaxed text-foreground"
                   dir="auto"
                 >
                   <div data-quote-message-id={quoteMessageId}>

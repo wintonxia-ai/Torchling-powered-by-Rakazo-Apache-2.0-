@@ -56,6 +56,12 @@ export function AdminPage() {
             <>
               {freshness.data ? <ReleaseFreshnessNotice {...freshness.data} /> : null}
               <nav className="space-y-1">
+                {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" && (
+                  <Link to="/governance/project-trace" className={linkClass}>
+                    项目任务审计
+                    <ChevronRight aria-hidden="true" />
+                  </Link>
+                )}
                 <Link to="/admin/access" className={linkClass}>
                   <Trans>Free access</Trans>
                   <ChevronRight

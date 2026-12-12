@@ -1,0 +1,39 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>发送第一项任务 · 炬灵文档</title><link rel="icon" href="../yansheng/torchling/torchling-logo.png"><link rel="stylesheet" href="docs.css"><script src="docs.js" defer></script></head><body>
+<a class="skip" href="#article">跳到正文</a><header><a class="brand" href="../" aria-label="炬灵官网首页"><img src="../yansheng/torchling/torchling-logo.png" alt="">炬灵 <strong>Torchling</strong></a><div class="tools"><button id="menu" aria-controls="chapters" aria-expanded="false">章节</button><button id="search"><span aria-hidden="true">⌕</span> 搜索文档 <kbd>Ctrl K</kbd></button><nav aria-label="文档分类"><a href="index.html" >认识炬灵</a><a href="first-task.html" class="selected">使用指南</a><a href="skill.html" >开发与参考</a></nav><button id="theme" aria-label="切换阅读主题" title="切换阅读主题">☀</button><a class="repo" href="https://github.com/wintonxia-ai/Torchling-powered-by-Rakazo-Apache-2.0-" aria-label="GitHub 项目仓库"><img src="../yansheng/torchling/github.svg" alt=""></a></div></header>
+<div class="layout"><nav id="chapters" aria-label="章节导航"><section><h2>认识炬灵</h2><a href="index.html" >为什么建设炬灵</a></section><section><h2>使用指南</h2><a href="first-task.html" aria-current="page">发送第一项任务</a><a href="bot-profile.html" >Bot 档案</a><a href="roles.html" >设置岗位职责</a><a href="spaces.html" >选择项目资料</a><a href="workflow.html" >编写工作流</a><a href="review.html" >验收任务成果</a></section><section><h2>开发与参考</h2><a href="skill.html" >编写技能</a><a href="execution.html" >执行计划与运行实例</a><a href="evidence.html" >工程任务与交付记录</a><a href="baseline-list.html" >基线文档</a></section><section><h2>设计基线</h2><a href="design-00.html" >产品总纲</a><a href="design-01.html" >身份、岗位与空间</a><a href="design-02.html" >岗位模板</a><a href="design-03.html" >技能目录</a><a href="design-04.html" >技能开发标准</a><a href="design-05.html" >执行路由（TIER）</a><a href="design-06.html" >Bot 调试</a><a href="design-07.html" >工作流定义与实例</a><a href="design-08.html" >工程执行网关</a><a href="design-09.html" >Rakazo 兼容性</a><a href="design-10.html" >任务状态与事件</a></section></nav><main id="article"><div class="article-tools"><span>探索项目 <i>/</i> 使用指南</span><button id="copy">复制正文</button></div><article><h1>发送第一项任务</h1><p>已有组织账号的成员可以在项目所属的工作空间中练习。以下示例使用虚构的会议记录。</p>
+<h2 id="选择-bot">选择 Bot</h2>
+<p>进入项目所属的工作空间，选择负责整理会议记录的 Bot，打开对话。</p>
+<h2 id="发送任务">发送任务</h2>
+<p>把任务要求和会议记录放在同一条消息中发送：</p>
+<blockquote>
+<p>请把会议记录整理成待办表，列出事项、负责人、截止时间和原文依据。缺少的信息填“待确认”。</p>
+<p>会议记录：小林在周五前核对设备清单。安装日期留到下次会议确定。</p>
+</blockquote>
+<h2 id="检查结果">检查结果</h2>
+<table>
+<thead>
+<tr>
+<th>事项</th>
+<th>负责人</th>
+<th>截止时间</th>
+<th>原文依据</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>核对设备清单</td>
+<td>小林</td>
+<td>周五前</td>
+<td>小林在周五前核对设备清单</td>
+</tr>
+<tr>
+<td>确定安装日期</td>
+<td>待确认</td>
+<td>下次会议（日期待确认）</td>
+<td>安装日期留到下次会议确定</td>
+</tr>
+</tbody></table>
+<p>“下次会议”是确定日期的时间。实际安装日仍待确认。</p>
+<h2 id="补充信息">补充信息</h2>
+<p>在原对话中发送“由小周协调安装日期，请更新第二行”。检查修改后的表格：第二行负责人应为小周，第一行和实际安装日期均沿用原记录。</p>
+</article><div class="source"><a href="https://github.com/wintonxia-ai/Torchling-powered-by-Rakazo-Apache-2.0-/blob/company/dev/docs/torchling/guide.zh-CN.md" >在 GitHub 查看文档 ↗</a></div><nav class="turn" aria-label="上下篇"><a href="index.html" >上一篇 · 为什么建设炬灵</a><a href="bot-profile.html" >下一篇 · Bot 档案</a></nav></main><aside aria-label="文章索引"><b>本页目录</b><a href="#选择-bot" >选择 Bot</a><a href="#发送任务" >发送任务</a><a href="#检查结果" >检查结果</a><a href="#补充信息" >补充信息</a></aside></div>
+<dialog id="finder" aria-label="搜索文档"><div class="query"><input id="query" aria-label="搜索关键词" placeholder="搜索章节或正文" autocomplete="off"><button id="close">关闭</button></div><div id="results"></div></dialog></body></html>

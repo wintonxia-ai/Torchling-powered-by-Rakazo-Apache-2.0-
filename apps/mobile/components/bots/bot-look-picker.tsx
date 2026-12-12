@@ -7,6 +7,8 @@ import {
   botLookWithColor,
   botLookWithShape,
   SHIPPED_BOT_AVATAR_SHAPE_KEYS,
+  TORCHLING_AVATAR_ROLES,
+  torchlingAvatarRole,
 } from "@rakazo/core";
 import type { ReactNode } from "react";
 import { Pressable, Text, View } from "react-native";
@@ -38,49 +40,67 @@ export function BotLookPicker({
   const tokens = useMobileTokens();
   const { photo, shapeIndex: shape, color, defaultLook } = botLookState(value);
   const labeled = !organicIdentities;
+  if (avatarSet === "rakazo") {
+    return (
+      <View accessibilityRole="radiogroup" accessibilityLabel="炬灵头像" style={grid}>
+        {TORCHLING_AVATAR_ROLES.map((role) => (
+          <Choice
+            key={role.id}
+            disabled={disabled}
+            label={role.name}
+            selected={defaultLook && torchlingAvatarRole(value, identity).id === role.id}
+            onPress={() => onChange(role.color)}
+          >
+            <View style={{ alignItems: "center", gap: 4, minWidth: 60 }}>
+              <BotAvatar color={role.color} size={40} avatarSet="rakazo" activity="idle" />
+              <Text style={{ color: tokens.foreground, fontSize: 13 }}>{role.name}</Text>
+            </View>
+          </Choice>
+        ))}
+      </View>
+    );
+  }
 
   return (
     <View style={{ gap: 20 }}>
-      {avatarSet === "organic" ? (
-        <View>
-          {labeled ? <Label>{t`Shape`}</Label> : null}
-          <View accessibilityRole="radiogroup" style={grid}>
-            {organicIdentities ? (
-              organicIdentities.map((organic, index) => (
-                <Choice
-                  disabled={disabled}
-                  key={organic}
-                  label={t`Shape ${ph({ number: index + 1 })}`}
-                  selected={defaultLook && identity === organic}
-                  onPress={() => onChange(color, organic)}
-                >
-                  <BotAvatar color={color} identity={organic} size={40} />
-                </Choice>
-              ))
-            ) : (
+      <View>
+        {labeled ? <Label>{t`Shape`}</Label> : null}
+        <View accessibilityRole="radiogroup" style={grid}>
+          {organicIdentities ? (
+            organicIdentities.map((organic, index) => (
               <Choice
                 disabled={disabled}
-                label={t`Default`}
-                selected={defaultLook}
-                onPress={() => onChange(color)}
+                key={organic}
+                label={t`Shape ${ph({ number: index + 1 })}`}
+                selected={defaultLook && identity === organic}
+                onPress={() => onChange(color, organic)}
               >
-                <BotAvatar color={color} identity={identity} size={40} />
+                <BotAvatar color={color} identity={organic} size={40} />
               </Choice>
-            )}
-            {SHIPPED_BOT_AVATAR_SHAPE_KEYS.map((key, index) => (
-              <Choice
-                disabled={disabled}
-                key={key}
-                label={t`Shape ${ph({ number: index + 1 + (organicIdentities?.length ?? 0) })}`}
-                selected={shape === index}
-                onPress={() => onChange(botLookWithShape(color, index))}
-              >
-                <BotAvatar color={botLookWithShape(color, index)} identity={identity} size={40} />
-              </Choice>
-            ))}
-          </View>
+            ))
+          ) : (
+            <Choice
+              disabled={disabled}
+              label={t`Default`}
+              selected={defaultLook}
+              onPress={() => onChange(color)}
+            >
+              <BotAvatar color={color} identity={identity} size={40} />
+            </Choice>
+          )}
+          {SHIPPED_BOT_AVATAR_SHAPE_KEYS.map((key, index) => (
+            <Choice
+              disabled={disabled}
+              key={key}
+              label={t`Shape ${ph({ number: index + 1 + (organicIdentities?.length ?? 0) })}`}
+              selected={shape === index}
+              onPress={() => onChange(botLookWithShape(color, index))}
+            >
+              <BotAvatar color={botLookWithShape(color, index)} identity={identity} size={40} />
+            </Choice>
+          ))}
         </View>
-      ) : null}
+      </View>
       <View>
         {labeled ? <Label>{t`Color`}</Label> : null}
         <View accessibilityRole="radiogroup" style={grid}>

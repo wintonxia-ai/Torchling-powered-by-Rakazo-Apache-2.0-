@@ -11,6 +11,7 @@ import {
   createExternalConversationRepos,
   createSpaceForMember,
   createSpaceInvite,
+  companySpaces,
   fallbackSpaceForMember,
   GUEST_ROLE,
   homeOrganizationId,
@@ -376,10 +377,26 @@ async function memberSpaceNavigation(
 ): Promise<SpaceNavigation> {
   // The member's own organization, plus every Space shared with them from someone else's.
   const organizationId = await homeOrganizationId(deps.prisma, actor);
+  const visible = await companySpaces(deps.prisma,actor.userId);
+  const leaders = visible?.some(s=>s.kind==="ai-organization")
+    ? await deps.prisma.$queryRaw<{space:string;leader:string}[]>`
+      SELECT a.space_id AS space,a.leader FROM torchling_governance.ai_organizations a
+      JOIN torchling_governance.ai_org_members am ON am.ai_org=a.id AND am.bot=a.leader
+      JOIN torchling_governance.workflow_coordinators w ON w.org=a.org AND w.owner_id=a.owner_id
+        AND w.space_id=a.space_id AND w.bot=a.leader AND w.active
+      JOIN public.bots b ON b.id=a.leader AND b."userId"=a.owner_id AND b."spaceId"=a.space_id AND b."archivedAt" IS NULL
+      JOIN public.spaces s ON s.id=a.space_id AND s."organizationId"=a.org AND s."pausedAt" IS NULL AND s."deletingAt" IS NULL
+      JOIN public.space_members sm ON sm."spaceId"=s.id AND sm."userId"=a.owner_id AND sm."organizationId"=a.org AND sm.role='owner'
+      WHERE a.org=${organizationId} AND a.owner_id=${actor.userId}
+        AND NOT EXISTS(SELECT FROM public.space_members extra WHERE extra."spaceId"=s.id AND extra."userId"<>a.owner_id)
+        AND torchling_governance.bot_access_workspace(a.org,a.owner_id,b.id,s.id) IS NOT NULL`
+    : [];
+  const leaderBySpace = new Map(leaders.map(row=>[row.space,row.leader]));
   const memberships = await deps.prisma.spaceMember.findMany({
     where: {
       userId: actor.userId,
       OR: [{ organizationId }, { member: { role: GUEST_ROLE } }],
+      ...(visible ? {spaceId:{in:visible.map(s=>s.id)}} : {}),
     },
     select: {
       spaceId: true,
@@ -482,19 +499,23 @@ async function memberSpaceNavigation(
     spaces: memberships.map((membership) => {
       const spaceBots = botsFor(membership.spaceId);
       const spaceGroups = groupsFor(membership.spaceId);
-      const owner = isOwnerRole(membership.role);
+      const policy = visible?.find(s=>s.id===membership.spaceId);
+      const owner = policy ? policy.manager : isOwnerRole(membership.role);
       return {
         id: membership.spaceId,
         name: membership.space.name,
+        ...(policy?.kind === 'shared' ? {privateBotChats:true} : {}),
+        ...(policy?.kind === 'private' ? {personalVault:true} : {}),
+        ...(policy?.kind === "ai-organization" ? {aiLeaderBotId:leaderBySpace.get(membership.spaceId)} : {}),
         // Another person's default Space is not this member's default.
-        isDefault: membership.space.isDefault && owner,
+        isDefault: policy ? policy.kind === "private" : membership.space.isDefault && owner,
         hasContent: spacesWithContent.has(membership.spaceId),
         shared: (spaceMemberCounts.get(membership.spaceId) ?? 0) > 1,
         hasGuests: withGuests.has(membership.spaceId),
         botCount: botCounts.get(membership.spaceId) ?? 0,
         canRename: owner && membership.space.deletingAt === null,
         canDelete:
-          owner &&
+          !policy && owner &&
           !membership.space.isDefault &&
           memberships.length > 1 &&
           (membership.space.deletingAt === null || membership.space.deletingAt < staleClaimBefore),

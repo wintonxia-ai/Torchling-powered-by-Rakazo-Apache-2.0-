@@ -42,7 +42,6 @@ import { rpcQuery } from "../../lib/query/query";
 import { useScreenQuery } from "../../lib/query/screen-query";
 import { useInboxBot } from "../../lib/search/search-inbox";
 import {
-  THREAD_HEADER_PILL_BOTTOM_INSET,
   threadColumnPadding,
   threadHeaderClearance,
   threadHeaderFloats,
@@ -86,7 +85,6 @@ import { createThreadHeaderStyles } from "./header/thread-header-styles";
 import { QuoteSheet } from "./quote-sheet";
 import { SelectionBar } from "./selection-bar";
 import { ThreadComposerDock } from "./thread-composer-dock";
-import { ThreadEdgeFade } from "./thread-edge-fade";
 import { ThreadErrorNotice, ThreadFetchErrorNotice } from "./thread-error-notice";
 import { useThreadHeader } from "./thread-header";
 import { LoadEarlierButton, ThreadWorkingFooter } from "./thread-list-controls";
@@ -648,10 +646,9 @@ export function Thread({ sessionEpoch, userId }: { sessionEpoch: number; userId:
             />
           </NewestPageCards.Provider>
           {headerHeight > 0 ? (
-            // Ends halfway down the floating header's 44pt pills.
-            <ThreadEdgeFade
-              edge="top"
-              style={{ height: headerHeight - THREAD_HEADER_PILL_BOTTOM_INSET - 22 }}
+            <View
+              pointerEvents="none"
+              style={{ position: "absolute", top: 0, left: 0, right: 0, height: headerHeight, backgroundColor: tokens.background }}
             />
           ) : null}
           {/* Shrinks (the suggestion lists scroll) so the input and Send stay above the keyboard. */}

@@ -3,6 +3,7 @@ import type { ExportManifest, UsageRecord } from "@rakazo/contracts";
 import { attachmentMaxBytes, resolveBotAvatarSet } from "@rakazo/contracts";
 import { AttachmentValidationError, ClientError } from "@rakazo/core";
 import { IsolationError, LISTED_ARTIFACT, parseComputerMode } from "@rakazo/db";
+import { allowWholeExport } from "../account/project-export-guard.js";
 import { requireIdentityConfirmation } from "../auth/identity-confirmation.js";
 import { MEDIA_OPERATION_KINDS, readUsageBreakdown } from "../billing/usage-breakdown.js";
 import {
@@ -234,6 +235,7 @@ export function contentRoutes(ctx: RouterContext) {
       bot: authed.export.bot.handler(async ({ context, input }) => {
         const bot = await repos.getBot(context.actor, input.botId);
         if (!bot.thread || !bot.computer) throw new IsolationError();
+        await allowWholeExport(deps.prisma, context.actor.userId, bot.id);
         const homeKey = bot.computer.homeKey;
         const computerMode = parseComputerMode(bot.computer.scope);
         const exportContext = {
@@ -264,6 +266,7 @@ export function contentRoutes(ctx: RouterContext) {
           })(),
           loadAllMessages(deps.prisma, bot.thread.id, EXPORT_MESSAGE_PAGE_SIZE),
         ]);
+        await allowWholeExport(deps.prisma, context.actor.userId, bot.id);
         return {
           version: 1 as const,
           exportedAt: new Date().toISOString(),
@@ -287,6 +290,7 @@ export function contentRoutes(ctx: RouterContext) {
       }),
       accountToken: authed.export.accountToken.handler(async ({ context }) => {
         await requireIdentityConfirmation(deps.auth, context);
+        await allowWholeExport(deps.prisma, context.actor.userId);
         return { token: await deps.auth.issueAccountExportToken(context.actor.userId) };
       }),
     },

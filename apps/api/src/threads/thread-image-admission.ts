@@ -16,6 +16,7 @@ import {
   resolveMemberMainModel,
   runModelChoice,
   runtimeModelAcceptsImages,
+  routerVisionConnection,
   selectConfiguredModel,
   selectedOrganizationModelConnection,
 } from "@rakazo/adapters";
@@ -23,7 +24,7 @@ import type { Actor, MessageBlock } from "@rakazo/contracts";
 import { OPENAI_COMPATIBLE_PROVIDER_ID } from "@rakazo/contracts";
 import { MODEL_IMAGE_INPUT_ERROR, MODEL_IMAGE_INPUT_UNKNOWN } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
-import { appliedModelRole, findModelCredential, findModelCredentialById } from "@rakazo/db";
+import { companyChatModel, companyWorkspaceOrg, appliedModelRole, findModelCredential, findModelCredentialById } from "@rakazo/db";
 
 type ModelChoice = {
   modelProvider: string | null;
@@ -150,11 +151,18 @@ export async function assertThreadImageInput(
   const unknownInput =
     organizationConnection === null ||
     (supportsImages === undefined && !runtimeModelAcceptsImages(provider, id));
-  if (supportsImages === false || unknownInput)
+  if (supportsImages === false || unknownInput) {
+    const org = companyWorkspaceOrg();
+    if (org && !running && configuration) {
+      const scope = {...actor,botId};
+      const route = await companyChatModel(prisma,org,scope);
+      if (route && !route.manual && await routerVisionConnection(prisma,org,scope)) return;
+    }
     throw new ORPCError("CONFLICT", {
       message: unknownInput ? MODEL_IMAGE_INPUT_UNKNOWN : MODEL_IMAGE_INPUT_ERROR,
       data: { reason: "model_image_input_unsupported" },
     });
+  }
 }
 
 /** An unreadable secret describes nothing, so the model's image input stays unknown. */

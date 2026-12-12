@@ -80,10 +80,14 @@ export async function createOrganizationForUser(
  * only a guest in stays out: its Spaces shared with them show with their own, and so does their
  * untouched sign-up organization once they belong to another, unless they are in it now.
  */
+import { companySpaces, companyWorkspaceOrg } from './company-workspace.js';
+
 export async function listMemberOrganizations(
   prisma: PrismaClient,
   actor: Pick<Actor, "userId" | "spaceId">,
 ): Promise<OrganizationList> {
+  const visible = await companySpaces(prisma,actor.userId);
+  const org = companyWorkspaceOrg();
   const [activeOrganizationId, hidden, listed, memberships, unread] = await Promise.all([
     homeOrganizationId(prisma, actor),
     hiddenPersonalOrganizationId(prisma, actor.userId),
@@ -98,7 +102,7 @@ export async function listMemberOrganizations(
       },
     }),
     prisma.spaceMember.findMany({
-      where: { userId: actor.userId, space: { deletingAt: null } },
+      where: { userId: actor.userId, space: { deletingAt: null }, ...(visible?{spaceId:{in:visible.map(s=>s.id)}}:{}) },
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
       select: {
         spaceId: true,
@@ -110,7 +114,7 @@ export async function listMemberOrganizations(
     organizationsWithUnread(prisma, actor.userId),
   ]);
   const organizations = listed.filter(
-    (organization) => organization.id !== hidden || organization.id === activeOrganizationId,
+    (organization) => (!org || organization.id === org) && (organization.id !== hidden || organization.id === activeOrganizationId),
   );
   const memberCounts = await prisma.member.groupBy({
     by: ["organizationId"],

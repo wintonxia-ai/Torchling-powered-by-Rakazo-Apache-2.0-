@@ -70,7 +70,7 @@ import { useReplyAnnouncement } from "./use-reply-announcement";
 export function bubbleFrameWidth(role: ThreadMessage["role"]) {
   return role === "user"
     ? "max-w-[min(84%,calc(100%_-_8rem),39rem)] [@media(hover:none)]:max-w-[min(84%,39rem)]"
-    : "max-w-[min(88%,calc(100%_-_8rem),39rem)] [@media(hover:none)]:max-w-[min(88%,39rem)]";
+    : "max-w-[min(calc(100%_-_8rem),48rem)] max-md:max-w-full [@media(hover:none)]:max-w-[min(100%,48rem)]";
 }
 
 /** Rows drawn in the frame a chat opens; the rest mount right after without blocking input. */
@@ -183,6 +183,7 @@ export const Transcript = memo(function Transcript({
   rpc: ReturnType<typeof createSpaceRpc>;
 }) {
   const { t } = useLingui();
+  const readingHistory = useRef(false);
   const [atEnd, setAtEnd] = useState(true);
   const following = useRef(true);
   // The messages loaded when the reader last sent: following stops at the first reply row after them.
@@ -413,6 +414,7 @@ export const Transcript = memo(function Transcript({
     const element = scrollRef.current;
     if (
       element &&
+      !readingHistory.current &&
       !jumpScrolling.current &&
       !isHeld(element, heldAt.current) &&
       transcriptIsNearEnd(element)
@@ -470,6 +472,7 @@ export const Transcript = memo(function Transcript({
   const jumpToLatest = useCallback(() => {
     const element = scrollRef.current;
     if (!element) return;
+    readingHistory.current = false;
     const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     previewWheelTop.current = null;
     following.current = true;
@@ -539,6 +542,7 @@ export const Transcript = memo(function Transcript({
   useLayoutEffect(() => {
     if (followedRequest.current === followRequest) return;
     followedRequest.current = followRequest;
+    readingHistory.current = false;
     messagesBeforeReply.current = new Set(messages.map((message) => message.id));
     heldAt.current = null;
     snapToEnd();
@@ -573,7 +577,7 @@ export const Transcript = memo(function Transcript({
     }
     // Content can grow below a reader who is not following without any scroll event.
     else if (element) {
-      setAtEnd(transcriptIsNearEnd(element) && !isHeld(element, heldAt.current));
+      setAtEnd(!readingHistory.current && transcriptIsNearEnd(element) && !isHeld(element, heldAt.current));
     }
   }, [messages, running, showTail, scrollRef, snapToEnd]);
 
@@ -654,6 +658,9 @@ export const Transcript = memo(function Transcript({
           }}
           onScroll={(event) => {
             const top = event.currentTarget.scrollTop;
+            if (!jumpScrolling.current && lastScrollTop.current !== null && top < lastScrollTop.current && !transcriptIsNearEnd(event.currentTarget)) {
+              readingHistory.current = true;
+            }
             const scrolledDown = transcriptMovedDown(lastScrollTop.current, top);
             const wheelTop = previewWheelTop.current;
             if (wheelTop !== null && top < wheelTop) pauseFollowing(top);
@@ -663,12 +670,12 @@ export const Transcript = memo(function Transcript({
             }
             const nearEnd = transcriptIsNearEnd(event.currentTarget);
             const held = isHeld(event.currentTarget, heldAt.current);
-            setAtEnd(nearEnd && !held);
+            setAtEnd(!readingHistory.current && nearEnd && !held);
             // A jump scroll owns the viewport until its animation settles; its
             // own near-end crossings must not re-arm tail-following.
             if (jumpScrolling.current || held) return;
             if (nearEnd) {
-              if (scrolledDown) following.current = true;
+              if (scrolledDown && !readingHistory.current) following.current = true;
               if (autoScrolling.current) {
                 autoScrolling.current = false;
                 setAutoScrollFallback(null);

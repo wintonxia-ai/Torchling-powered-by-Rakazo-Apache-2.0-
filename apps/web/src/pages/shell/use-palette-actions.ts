@@ -1,3 +1,4 @@
+import { capabilityCenterName } from "../../components/capability-center/sections";
 import { useLingui } from "@lingui/react/macro";
 import type { Me } from "@rakazo/contracts";
 import {
@@ -21,9 +22,12 @@ import { useSettingsNavItems } from "../settings/settings-nav";
 import type { CommandPaletteAction } from "./command-palette";
 import type { SettingsSection, ShellOverlay } from "./shell-overlay-url";
 
+import type { WorkspaceControls } from "./workspace-controls";
+
 /** What the command menu offers: create, connect, settings sections, and appearance. */
 export function usePaletteActions({
   me,
+  controls,
   messagingEnabled,
   onNewBot,
   onNewGroup,
@@ -33,6 +37,7 @@ export function usePaletteActions({
   openSettings,
 }: {
   me: Me | null | undefined;
+  controls?: WorkspaceControls;
   messagingEnabled: boolean;
   onNewBot: () => void;
   onNewGroup: () => void;
@@ -49,6 +54,7 @@ export function usePaletteActions({
     billing: me?.billingEnabled === true,
     updates: Boolean(desktopBridge()?.update),
     labs: Boolean(me?.labsAvailable.length),
+    enterpriseStandards: controls?.showsSection("enterprise-standards"),
   });
   return [
     {
@@ -71,9 +77,9 @@ export function usePaletteActions({
     },
     {
       id: "integrations",
-      label: t`Connect apps`,
+      label: capabilityCenterName,
       icon: Plug,
-      onSelect: () => setOverlay({ kind: "integrations" }),
+      onSelect: () => setOverlay({ kind: import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" ? "templates" : "integrations" }),
     },
     {
       id: "bot-templates",
@@ -99,7 +105,7 @@ export function usePaletteActions({
       icon: ScrollText,
       onSelect: () => setOverlay({ kind: "skills" }),
     },
-    ...settingsNavItems.map(({ id, label, icon }) => ({
+    ...settingsNavItems.filter(item => !controls || controls.showsSection(item.id)).map(({ id, label, icon }) => ({
       id: `settings-${id}`,
       label: t`Settings: ${label}`,
       icon,
@@ -118,5 +124,9 @@ export function usePaletteActions({
       checked: getUiAppearancePreference() === value,
       onSelect: () => setUiAppearance(value),
     })),
-  ];
+  ].filter(action => {
+    if (!controls?.governed) return true;
+    if (action.id === "new-space") return false;
+    return controls.canManage || !["new-bot", "new-group", "import-agent", "bot-templates", "integrations"].includes(action.id);
+  });
 }

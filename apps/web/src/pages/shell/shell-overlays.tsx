@@ -1,3 +1,6 @@
+import { lazyComponent } from "../../lib/platform/preload-recovery";
+import { CapabilityCenter } from "../../components/capability-center/capability-center";
+import { isCapabilitySection, type CapabilitySection } from "../../components/capability-center/sections";
 import type { Bot, BotAvatarSet, LabFeature, Me, Space } from "@rakazo/contracts";
 import { parseLabs } from "@rakazo/contracts";
 import type { connectedAppMarks } from "@rakazo/core";
@@ -11,23 +14,29 @@ import type { createSpaceRpc, RpcClient } from "../../lib/query/rpc";
 import { FALLBACK_BOT_COLOR } from "./chat/chat-shared";
 import type { ShellOverlay } from "./shell-overlay-url";
 
+const CollaborationDialog = lazyOverlay(() => import("../settings/CollaborationDialog").then(module => module.CollaborationDialog));
 const SettingsOverlay = lazyOverlay(() =>
   import("../settings/SettingsOverlay").then((module) => module.SettingsOverlay),
 );
 const PeerMessagesOverlay = lazyOverlay(() =>
   import("../settings/PeerMessagesOverlay").then((module) => module.PeerMessagesOverlay),
 );
-const PluginsOverlay = lazyOverlay(() =>
-  import("../plugins/PluginsOverlay").then((module) => module.PluginsOverlay),
+const PluginsPanel = lazyComponent(() =>
+  import("../plugins/PluginsOverlay").then((module) => module.PluginsPanel),
 );
-const SkillsDialog = lazyOverlay(() =>
-  import("../../components/integrations/skills-dialog").then((module) => module.SkillsDialog),
+const SkillsPanel = lazyComponent(() =>
+  import("../../components/integrations/skills-dialog").then((module) => module.SkillsPanel),
 );
-const BotTemplatesDialog = lazyOverlay(() =>
+const BotTemplatesPanel = lazyComponent(() =>
   import("../../components/bot-templates/bot-templates-dialog").then(
-    (module) => module.BotTemplatesDialog,
+    (module) => module.BotTemplatesPanel,
   ),
 );
+const AiOrganizations = lazyComponent(() => import("../role-workbench/ai-organizations").then(m=>m.AiOrganizations));
+const WorkflowManager = lazyComponent(() => import("../workflows/workflow-manager").then(m=>m.WorkflowManager));
+const RoleLibrary = lazyComponent(() => import("../role-workbench/private-roles").then(m=>m.RoleLibrary));
+const StandardsReader = lazyComponent(() => import("../role-workbench/private-roles").then(m=>m.StandardsReader));
+const RoleWorkbenchPanel = lazyComponent(() => import("../role-workbench/role-workbench-panel").then(module=>module.RoleWorkbenchPanel));
 const AgentImportDialog = lazyOverlay(() =>
   import("./bots/agent-import-dialog").then((module) => module.AgentImportDialog),
 );
@@ -40,6 +49,8 @@ export function AppOverlays({
   overlay,
   setOverlay,
   activeBotId,
+  bots,
+  openTeamChat,
   stdioEnabled,
   messagingEnabled,
   onConnectedAppsChange,
@@ -48,41 +59,30 @@ export function AppOverlays({
   overlay: ShellOverlay;
   setOverlay: (next: ShellOverlay) => void;
   activeBotId: string | undefined;
+  bots: Bot[];
+  openTeamChat: (space:string,bot:string)=>void;
   stdioEnabled: boolean;
   /** Messaging settings can be opened; a link there is shown only then. */
   messagingEnabled: boolean;
   onConnectedAppsChange: (apps: ReturnType<typeof connectedAppMarks>) => void;
   onOpenBot: (bot: Bot) => void;
 }) {
-  const openTemplates = () => setOverlay({ kind: "templates" });
+  const center = overlay && isCapabilitySection(overlay.kind) ? overlay.kind : null;
+  const specifiedBot = overlay && "botId" in overlay ? overlay.botId : undefined;
+  const selectSection = (kind:CapabilitySection) => setOverlay(specifiedBot ? {kind,botId:specifiedBot} : {kind});
   return (
     <>
-      {overlay?.kind === "integrations" ? (
-        <PluginsOverlay
-          onConnectedAppsChange={onConnectedAppsChange}
-          activeBotId={activeBotId}
-          onClose={() => setOverlay(null)}
-          onOpenMcp={() => setOverlay({ kind: "mcp" })}
-          onOpenTemplates={openTemplates}
-          onOpenMessaging={
-            messagingEnabled
-              ? () => setOverlay({ kind: "settings", section: "messaging", spaceId: null })
-              : undefined
-          }
-        />
-      ) : null}
-      {overlay?.kind === "skills" ? (
-        <SkillsDialog onClose={() => setOverlay(null)} onOpenTemplates={openTemplates} />
-      ) : null}
-      {overlay?.kind === "templates" ? (
-        <BotTemplatesDialog
-          onClose={() => setOverlay(null)}
-          onOpenBot={(bot) => {
-            setOverlay(null);
-            onOpenBot(bot);
-          }}
-        />
-      ) : null}
+      {overlay?.kind === "collaboration" && <CollaborationDialog onClose={() => setOverlay(null)} />}
+      {center && <CapabilityCenter section={center} onSectionChange={selectSection} onClose={()=>setOverlay(null)}>
+        {center==="ai-organizations" && <AiOrganizations openChat={openTeamChat}/>}
+        {center==="integrations" && <PluginsPanel activeBotId={activeBotId} onConnectedAppsChange={onConnectedAppsChange} onOpenMcp={()=>setOverlay({kind:"mcp"})} onOpenMessaging={messagingEnabled?()=>setOverlay({kind:"settings",section:"messaging",spaceId:null}):undefined}/>}
+        {center==="enterprise-rules" && <StandardsReader/>}
+        {center==="role-library" && <RoleLibrary bots={bots} botId={specifiedBot ?? activeBotId} creating={overlay?.kind==="role-library" && !!overlay.createTemplate} onCreate={botId=>setOverlay({kind:"role-library",botId,createTemplate:true})} onClose={()=>selectSection("role-library")}/>}
+        {center==="workflows" && <WorkflowManager bots={bots} draftId={overlay?.kind === "workflows" ? overlay.draftId : undefined}/>}
+        {center==="skills" && <SkillsPanel bots={bots} activeBotId={activeBotId} openChat={bot=>{setOverlay(null);onOpenBot(bot);}}/>}
+        {center==="templates" && <BotTemplatesPanel onOpenBot={bot=>{setOverlay(null);onOpenBot(bot);}}/>}
+        {center==="role-workbench" && <RoleWorkbenchPanel bots={bots} botId={specifiedBot??activeBotId} onSelectBot={botId=>setOverlay({kind:"role-workbench",botId})} />}
+      </CapabilityCenter>}
       {overlay?.kind === "import" ? (
         <AgentImportDialog
           onClose={() => setOverlay(null)}

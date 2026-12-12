@@ -120,6 +120,35 @@ it("loads history through the single-bot read and restores with the current base
   expect(host.querySelector("textarea")?.value).toBe("Earlier");
 });
 
+it("compares the affected passage before blur and confirms the server save in the profile", async () => {
+  const original = "Shared heading\nOld responsibility\nSame ending";
+  const revised = "Shared heading\nNew responsibility\nSame ending";
+  const fixture = { ...bot, instructions: original };
+  api.get.mockResolvedValue({ ...detail, instructions: original });
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={new QueryClient()}>
+        <InstructionSettings key="profile" bot={fixture} profile />
+      </QueryClientProvider>,
+    ),
+  );
+  const saving = deferred<Bot>();
+  api.update.mockReturnValue(saving.promise);
+  await edit(revised);
+  const diff = host.querySelector('[aria-label="文字改动对照"]')!;
+  expect(diff.textContent).toContain("Old responsibility");
+  expect(diff.textContent).toContain("New responsibility");
+  expect(diff.textContent).not.toContain("Same ending");
+  expect(host.querySelector('[role="status"]')?.textContent).toBe("有未保存的修改");
+  expect(api.update).not.toHaveBeenCalled();
+  await leave();
+  expect(host.querySelector('[role="status"]')?.textContent).toBe("正在读取或保存…");
+  await act(async () => saving.resolve({ ...fixture, instructions: revised } as Bot));
+  await vi.waitFor(() =>
+    expect(host.querySelector('[role="status"]')?.textContent).toBe("长期指令已保存"),
+  );
+});
+
 it("names the history dialog after its trigger", async () => {
   const trigger = await vi.waitFor(() => {
     const button = host.querySelector<HTMLButtonElement>('[aria-label="Instruction history"]');

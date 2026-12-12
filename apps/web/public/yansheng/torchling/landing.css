@@ -1,0 +1,115 @@
+@scope (.torchling-promo) {
+.hero {
+  --paper: #faf5ec;
+  --gold: #e3bf74;
+  --muted: #e2dfd7;
+  --curve: 12px;
+  --edge: clamp(48px, 3.8vw, 64px);
+  --latin: Inter, "Segoe UI", sans-serif;
+  font: 400 16px/1.6 "HarmonyOS Sans SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  color: var(--paper);
+  position: relative;
+  isolation: isolate;
+  min-height: 100svh;
+  text-align: center;
+  background: radial-gradient(ellipse 48% 38% at 50% 73%, rgba(5,20,27,.45), transparent),
+    linear-gradient(180deg, rgba(8,17,23,.14), transparent 30%, transparent 75%, rgba(9,21,28,.12)),
+    #11252e url("/yansheng/torchling/torchling-landscape.webp") center / cover no-repeat;
+}
+.hero *, .hero { box-sizing: border-box; }
+.hero p { margin: 0; }
+.hero a { text-decoration: none; }
+.masthead {
+  position: absolute; inset: 0 0 auto; z-index: 1;
+  display: flex; align-items: baseline; justify-content: space-between;
+  padding: clamp(28px,3vh,36px) var(--edge) 0; gap: 16px;
+}
+.wordmark { display: inline-flex; align-items: center; gap: 6px; font-size: 24px; font-weight: 700; line-height: 1.2; white-space: nowrap; }
+.wordmark::before { content: ""; flex: none; width: 38px; height: 38px; margin-inline-end: 3px; background: url("/yansheng/torchling/torchling-logo.png") center / contain no-repeat; }
+.wordmark span { font: 600 20px/1.2 var(--latin); }
+.hero-content {
+  width: min(100%,960px); min-height: 100svh; margin-inline: auto;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  padding: clamp(36px,5svh,58px) 20px clamp(32px,6svh,72px);
+}
+.hero-mark { position: relative; flex: none; height: clamp(162px,min(35.5svh,31vw),444px); aspect-ratio: 881 / 940; }
+.hero-mark img { position: absolute; width: 142.34%; height: auto; max-width: none; top: -11.06%; left: -21.34%; pointer-events: none; filter: drop-shadow(0 0 6px #ffc25a36); }
+.hero h1 { margin: clamp(23px,3.1svh,36px) 0 0; font-size: clamp(40px,min(3.65vw,7svh),56px); font-weight: 700; line-height: 1.15; letter-spacing: .005em; }
+.hero h1 span { display: inline-block; }
+.wordmark small { font-family: inherit; font-size: clamp(13px, 1.05vw, 17px); font-weight: 500; color: var(--muted); }
+.hero .hero-values { margin-top: clamp(13px,1.8svh,22px); color: var(--gold); font-size: clamp(24px,1.85vw,32px); font-weight: 500; line-height: 1.5; }
+.hero-values span { margin-inline: .14em; }
+.hero .hero-lead { margin-top: clamp(16px,2.2svh,26px); max-width: 740px; font-size: clamp(18px,1.15vw,20px); line-height: 1.75; color: var(--muted); }
+.hero-lead span { display: block; }
+.hero-actions { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px 16px; width: min(100%,366px); margin-top: clamp(22px,3.3svh,38px); }
+.hero-button {
+  display: inline-flex; justify-content: center; align-items: center; gap: 8px; min-height: 54px;
+  border-radius: var(--curve); border: 1px solid transparent;
+  font-size: 20px; font-weight: 600; line-height: 1.2;
+  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
+}
+.hero-actions .action-primary { background: #f3d38e; color: #35220c; border-color: #f6dca6; box-shadow: 0 3px 14px #22180838; }
+.hero-actions .action-github { background: #0d222bbd; color: var(--paper); border-color: #d8e4e156; }
+.hero-actions a[href^="https://github.com/"] {
+  grid-column: 1/-1; justify-self: center; padding-inline: 10px; min-height: 42px;
+  background: transparent; color: #e0ded7; border: 0; border-radius: 6px;
+  font: 500 15px/1.4 var(--latin);
+}
+.hero-actions img { width: 16px; height: 16px; filter: brightness(0) invert(1); }
+.hero-actions a:focus-visible { outline: 2px solid #ffe2aa; outline-offset: 4px; }
+@media (hover: hover) {
+  .hero-actions .action-primary:hover { background: #ffe1a5; }
+  .hero-actions .action-github:hover { background: #1d3640; border-color: #d8e4e197; }
+  .hero-actions a[href^="https://github.com/"]:hover { background: transparent; color: white; text-decoration: underline; text-underline-offset: 4px; }
+}
+.hero .signature { margin-top: clamp(13px,2.1svh,24px); font-size: 14px; line-height: 1.5; color: #d4d5d1; }
+.signature [lang] { font-family: var(--latin); }
+@media (max-width: 900px) {
+  .masthead { padding: 24px 5% 0; }
+  .hero-content { padding: 68px 5% 48px; }
+  .hero h1 { font-size: clamp(32px,5.2vw,46px); }
+  .hero-mark { height: min(29.5svh,51vw); }
+}
+@media (max-width: 520px) {
+  .masthead { padding-top: 20px; }
+  .wordmark { font-size: 20px; gap: 5px; }
+  .wordmark::before { width: 30px; height: 30px; margin-inline-end: 2px; }
+  .wordmark span { font-size: 16px; }
+  .wordmark small { font-size: clamp(11px, 3.2vw, 14px); }
+  .hero-content { padding-block: 100px 26px; }
+  .hero-mark { height: min(26svh,49vw); }
+  .hero h1 { font-size: clamp(29px, 8.6vw, 36px); margin-top: 22px; }
+  .hero h1 span { display: block; }
+  .hero .hero-values { margin-top: 12px; font-size: 18px; }
+  .hero .hero-lead { margin-top: 15px; font-size: 15px; max-width: 21em; text-wrap: balance; }
+  .hero-lead span { display: inline; }
+  .hero-actions { width: min(100%,290px); margin-top: 22px; gap: 4px 12px; }
+  .hero-button { min-height: 48px; font-size: 17px; }
+  .hero .signature { font-size: 12px; margin-top: 10px; }
+}
+@media (max-height: 700px) {
+  .hero-content { padding-block: 55px 16px; }
+  .hero-mark { height: min(24svh,38vw); }
+  .hero h1 { margin-top: 12px; }
+  .hero .hero-values, .hero .hero-lead, .hero .signature { margin-top: 7px; }
+  .hero-actions { margin-top: 13px; }
+}
+@media (max-height: 520px) and (min-aspect-ratio: 4/3) {
+  .masthead { padding: 10px 4% 0; }
+  .hero-content { padding-block: 18px 8px; }
+  .hero-mark { height: 19svh; }
+  .hero h1 { font-size: 28px; }
+  .hero .hero-values { font-size: 16px; }
+  .hero .hero-lead { font-size: 14px; line-height: 1.4; }
+  .hero-button { min-height: 36px; font-size: 16px; }
+  .hero-actions a[href^="https://github.com/"] { min-height: 30px; }
+  .hero .signature { font-size: 12px; }
+}
+@media (prefers-reduced-motion: reduce) { .hero-button { transition: none; } }
+
+.hero .brand-belief { max-width: 46em; margin: clamp(18px, 2.6svh, 30px) auto 0; font-size: clamp(14px, 1.05vw, 17px); color: #e2dfd7; line-height: 1.65; text-wrap: balance; }
+@media (max-width: 520px) {
+  .hero .brand-belief { margin-top: 15px; font-size: 13px; max-width: 25em; }
+}
+@media (max-height: 650px) { .hero .brand-belief { margin-top: 7px; } }
+}

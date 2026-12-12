@@ -1,3 +1,4 @@
+import { t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import type { PageImageSource, SharedPage } from "@rakazo/contracts";
 import { pageShareTokenFromSlug, SHARED_PAGE_PATH_PREFIX } from "@rakazo/contracts";
@@ -6,6 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { useParams } from "react-router-dom";
 import { PublicPageShell } from "../components/pages/PublicPageShell";
+import { torchlingProductText } from "../lib/locale/product-name";
 import { usePageContent, usePageDocument } from "../lib/pages/pages";
 
 async function readSharedPage(token: string): Promise<SharedPage | null> {
@@ -57,14 +59,23 @@ function SharedPageBody() {
   const viewer = usePageDocument(content);
   const title = shared.data?.title;
   useEffect(() => {
-    if (title) document.title = title;
+    if (!title) return;
+    const previous = document.title;
+    document.title = `${title} · 炬灵 Torchling`;
+    return () => {
+      document.title = previous;
+    };
   }, [title]);
 
   if (token === null || shared.data === null) {
     return (
       <main className="grid min-h-dvh place-items-center bg-background px-6 text-center">
         <div className="flex max-w-[360px] flex-col items-center gap-3">
-          <img src="/favicon-32x32.png" alt="" className="size-8 rounded-full" />
+          <img
+            src="/favicon-32x32.png?v=torchling-flame-1"
+            alt=""
+            className="size-8 rounded-full"
+          />
           <h1 className="text-heading3 font-medium text-foreground">
             <Trans>This page isn't available</Trans>
           </h1>
@@ -72,7 +83,7 @@ function SharedPageBody() {
             <Trans>The owner may have turned off its link or deleted it.</Trans>
           </p>
           <a href="/" className={`${buttonVariants({ variant: "outline", size: "sm" })} mt-1`}>
-            <Trans>Open Rakazo</Trans>
+            {torchlingProductText(t`Open Rakazo`)}
           </a>
         </div>
       </main>

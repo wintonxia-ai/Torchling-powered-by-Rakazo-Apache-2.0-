@@ -1,6 +1,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import sharp from "sharp";
+import { exportTorchlingWeb } from "./export-torchling-web.ts";
 import { darkTokens } from "../src/index.ts";
 
 const root = new URL("../../../", import.meta.url);
@@ -52,8 +53,9 @@ async function ico(input: Buffer, name: string, sizes: number[]) {
   await writeFile(path(name), Buffer.concat([header, ...frames]));
 }
 
-for (const app of ["web", "www"]) {
-  const publicDir = `apps/${app}/public`;
+await exportTorchlingWeb();
+{
+  const publicDir = "apps/www/public";
   await png(rounded, `${publicDir}/favicon-16x16.png`, 16);
   await png(rounded, `${publicDir}/favicon-32x32.png`, 32);
   await png(rounded, `${publicDir}/favicon.png`, 128);

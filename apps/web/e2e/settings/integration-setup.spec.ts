@@ -85,9 +85,9 @@ test("GitHub is discoverable without a managed app catalog", async ({ page }, te
   await signup(page, `direct-mcp-${Date.now()}@rakazo.test`, "password12", "Direct MCP");
   await completeOnboarding(page);
   await page.route("**/rpc/connections/catalog", (route) => route.fulfill({ json: { json: [] } }));
-  await page.getByRole("button", { name: "Connect apps", exact: true }).click();
+  await page.getByRole("button", { name: "Torchling能力中心", exact: true }).click();
   await page
-    .getByRole("dialog", { name: "Integrations" })
+    .getByRole("dialog", { name: "Torchling能力中心" })
     .getByRole("textbox", { name: "Search apps" })
     .fill("GitHub");
   const github = page.getByRole("button", { name: "Add GitHub", exact: true });

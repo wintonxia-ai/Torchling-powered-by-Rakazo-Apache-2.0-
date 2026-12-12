@@ -21,7 +21,7 @@ import {
   pluginBrands,
   pluginCategories,
 } from "@rakazo/core";
-import { pluginCategoryLabel } from "@rakazo/i18n/plugin-catalog";
+import { pluginCategoryLabel, pluginDescriptionLabel } from "@rakazo/i18n/plugin-catalog";
 import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, useWindowDimensions, View } from "react-native";
@@ -283,8 +283,15 @@ export default function Integrations() {
     query,
     category || null,
     pluginCategoryLabel,
+    pluginDescriptionLabel,
   );
-  const pluginMatches = filterPlugins(plugins, query, category || null, pluginCategoryLabel);
+  const pluginMatches = filterPlugins(
+    plugins,
+    query,
+    category || null,
+    pluginCategoryLabel,
+    pluginDescriptionLabel,
+  );
   const installedSources = new Set(pluginInstalls.map((install) => install.source));
   const standaloneServers = mcpServers.filter((server) => !server.installId);
   const savedServerMatches =

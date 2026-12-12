@@ -16,6 +16,8 @@ const STROKE = 1.75;
 
 export function SidebarHeader({
   mini = false,
+  canCreate = true,
+  canCreateSpace = true,
   createMenuOpen,
   setCreateMenuOpen,
   activityMode,
@@ -32,6 +34,8 @@ export function SidebarHeader({
   setCreateBotOpen,
 }: {
   mini?: boolean;
+  canCreate?: boolean;
+  canCreateSpace?: boolean;
   createMenuOpen: boolean;
   setCreateMenuOpen: (open: boolean) => void;
   activityMode: boolean;
@@ -124,7 +128,7 @@ export function SidebarHeader({
             </Button>
           </IconTooltip>
         )}
-        <Popover open={createMenuOpen} onOpenChange={setCreateMenuOpen}>
+        {canCreate && <Popover open={createMenuOpen} onOpenChange={setCreateMenuOpen}>
           <IconTooltip label={t`Create`} side={labelSide}>
             <PopoverTrigger
               render={
@@ -168,7 +172,7 @@ export function SidebarHeader({
                   setMobileSidebarOpen(false);
                   setPanel("create-group");
                 }}
-                onCreateSpace={() => {
+                onCreateSpace={!canCreateSpace ? undefined : () => {
                   setCreateMenuOpen(false);
                   setMobileSidebarOpen(false);
                   setNewSpaceOpen(true);
@@ -176,7 +180,7 @@ export function SidebarHeader({
               />
             </PopoverContent>
           ) : null}
-        </Popover>
+        </Popover>}
       </div>
     </div>
   );

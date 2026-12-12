@@ -52,11 +52,14 @@ describe("bot template translations", () => {
     }
   });
 
-  it("translates the server's English for every template", () => {
-    const ids = new Set(catalog("en").map((entry) => entry.id));
-    const missing = BOT_TEMPLATES.flatMap((template) =>
-      [template.name, template.summary, template.sample].filter((text) => !ids.has(text)),
-    );
-    expect(missing).toEqual([]);
+  it("keeps the shared company catalog in its published language across clients", () => {
+    for (const template of BOT_TEMPLATES) {
+      expect(template.profile?.source).toBe("platform");
+      expect(
+        [template.name, template.summary, template.sample].every((text) =>
+          /\p{Script=Han}/u.test(text),
+        ),
+      ).toBe(true);
+    }
   });
 });

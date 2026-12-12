@@ -12,7 +12,45 @@ import { errorText } from "../../../lib/query/user-error";
 
 type Change = { kind: "edit" } | { kind: "restore"; versionId: string } | { kind: "reload" };
 
-export function InstructionSettings({ bot }: { bot: ListedBot }) {
+/** Keep just the affected passage when the surrounding instructions are unchanged. */
+function InstructionComparison({ before, after }: { before: string; after: string }) {
+  const oldLines = before.split(/\r?\n/);
+  const newLines = after.split(/\r?\n/);
+  let start = 0;
+  let oldEnd = oldLines.length;
+  let newEnd = newLines.length;
+  while (start < oldEnd && start < newEnd && oldLines[start] === newLines[start]) start++;
+  while (oldEnd > start && newEnd > start && oldLines[oldEnd - 1] === newLines[newEnd - 1]) {
+    oldEnd--;
+    newEnd--;
+  }
+  return (
+    <dl
+      className="space-y-2 rounded-lg bg-muted/50 px-3 py-2 text-body-sm"
+      aria-label="文字改动对照"
+    >
+      {[
+        ["修改前", oldLines.slice(start, oldEnd).join("\n")],
+        ["修改后", newLines.slice(start, newEnd).join("\n")],
+      ].map(([label, passage]) => (
+        <div key={label}>
+          <dt className="text-caption font-medium text-muted-foreground">{label}</dt>
+          <dd className="max-h-28 overflow-auto whitespace-pre-wrap break-words" dir="auto">
+            {passage || "（空）"}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+export function InstructionSettings({
+  bot,
+  profile = false,
+}: {
+  bot: ListedBot;
+  profile?: boolean;
+}) {
   const { i18n, t } = useLingui();
   const queries = useSpaceQueries();
   const queryClient = useQueryClient();
@@ -31,6 +69,17 @@ export function InstructionSettings({ bot }: { bot: ListedBot }) {
   const [baseline, setBaseline] = useState(bot.instructions);
   const [instructions, setInstructions] = useState(bot.instructions);
   const [conflict, setConflict] = useState(false);
+  const [saved, setSaved] = useState(false);
+  // Another open profile may save this Bot while our roster is unchanged.
+  const [lastDetail, setLastDetail] = useState(detail);
+  if (detail !== lastDetail) {
+    setLastDetail(detail);
+    if (detail?.id === bot.id && Date.parse(detail.updatedAt) > Date.parse(current.updatedAt) && instructions === baseline && bot === previousBot) {
+      setInstructions(detail.instructions);
+      setBaseline(detail.instructions);
+      setCurrent(detail);
+    }
+  }
   if (bot !== previousBot) {
     setPreviousBot(bot);
     if (instructions === baseline) {
@@ -51,7 +100,8 @@ export function InstructionSettings({ bot }: { bot: ListedBot }) {
           ? rpc.bots.get({ botId: bot.id })
           : rpc.bots.update({ botId: bot.id, instructions, expectedInstructions: baseline }),
     stale: (input) => (input.kind === "reload" ? [] : [queries.bots.list.key()]),
-    onSaved: async (updated) => {
+    onSaved: async (updated, input) => {
+      setSaved(input.kind !== "reload");
       await queryClient.cancelQueries({ queryKey: detailOptions.queryKey });
       queryClient.setQueryData(detailOptions.queryKey, updated);
       setConflict(false);
@@ -64,6 +114,9 @@ export function InstructionSettings({ bot }: { bot: ListedBot }) {
     },
   });
   const pending = change.pending;
+  const previousVersion = profile
+    ? history?.find((version) => version.instructions !== baseline)
+    : undefined;
   return (
     <div className="space-y-2">
       <div className="flex items-center justify-between pe-1">
@@ -71,7 +124,7 @@ export function InstructionSettings({ bot }: { bot: ListedBot }) {
           htmlFor={`${id}-instructions`}
           className="text-label font-medium text-muted-foreground"
         >
-          <Trans>Instructions</Trans>
+          {profile ? "长期指令" : <Trans>Instructions</Trans>}
         </label>
         {history?.length ? (
           <Popover>
@@ -79,18 +132,19 @@ export function InstructionSettings({ bot }: { bot: ListedBot }) {
               render={
                 <Button
                   variant="ghost"
-                  size="icon-xs"
-                  aria-label={t`Instruction history`}
+                  size={profile ? "xs" : "icon-xs"}
+                  aria-label={profile ? "版本记录" : t`Instruction history`}
                   title={t`Instruction history`}
                 />
               }
             >
               <History className="size-4 text-muted-foreground" />
+              {profile ? "版本记录" : null}
             </PopoverTrigger>
             <PopoverContent
               align="end"
               className="max-h-96 overflow-y-auto"
-              aria-label={t`Instruction history`}
+              aria-label={profile ? "版本记录" : t`Instruction history`}
             >
               {history.map((version) => (
                 <div key={version.id} className="mt-2 text-body">
@@ -125,11 +179,39 @@ export function InstructionSettings({ bot }: { bot: ListedBot }) {
         value={instructions}
         maxLength={BOT_INSTRUCTIONS_MAX_LENGTH}
         disabled={pending}
-        onChange={(event) => setInstructions(event.target.value)}
+        aria-describedby={profile ? `${id}-instruction-feedback` : undefined}
+        onChange={(event) => {
+          setInstructions(event.target.value);
+          setSaved(false);
+        }}
         onBlur={() => {
           if (!conflict && instructions !== current.instructions) change.run({ kind: "edit" });
         }}
       />
+      {profile ? (
+        <p
+          id={`${id}-instruction-feedback`}
+          role="status"
+          className="text-caption text-muted-foreground"
+        >
+          {pending
+            ? "正在读取或保存…"
+            : change.error
+              ? "修改尚未保存"
+              : instructions !== baseline
+                ? "有未保存的修改"
+                : saved
+                  ? "长期指令已保存"
+                  : "离开输入框时保存到此 Bot。"}
+        </p>
+      ) : null}
+      {profile && instructions !== baseline ? (
+        <InstructionComparison before={baseline} after={instructions} />
+      ) : previousVersion ? (
+        <Disclosure summary="对照上一版">
+          <InstructionComparison before={previousVersion.instructions} after={baseline} />
+        </Disclosure>
+      ) : null}
       {change.error ? (
         <p className="text-body text-destructive">{errorText(change.error)}</p>
       ) : null}

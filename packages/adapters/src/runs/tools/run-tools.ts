@@ -1,3 +1,4 @@
+import { isTrainingTool } from "@rakazo/db";
 import type { AgentToolExecutionObserver } from "@rakazo/adapter-kit";
 import { BACKGROUND_HELPER_TRIGGER, toolResultTaintsRun } from "@rakazo/core";
 import {
@@ -239,6 +240,31 @@ async function dispatchTool(
       ctx.state.resultOrigins.set(executionId, new Set());
     return logRefusal(refused, target);
   };
+  const draftTool = ctx.deps.projectDraftTool;
+  const invokeProjectTool = (replayOnly = false) =>
+    draftTool!({
+      replayOnly,
+      runId: ctx.runId,
+      taskId: ctx.task.id,
+      userId: ctx.run.userId,
+      spaceId: ctx.run.spaceId,
+      botId: ctx.bot.id,
+      leaseOwner: ctx.workerId,
+      fence: ctx.fence,
+      executionId,
+      tool: name,
+      body: Object.keys(args).length === 1 && typeof args.body === "string" ? args.body : undefined,
+    });
+  const coordinatorMessage=name==="message_bot" && ctx.tools.offered.some(t=>t.name===name&&!t.route) && !args.files;
+  const privateTraining=isTrainingTool(name) && ctx.tools.offered.some(t=>t.name===name && !t.route);
+  if (draftTool && name !== "project_draft_append" && !coordinatorMessage && !privateTraining) return refuse(await invokeProjectTool());
+  if (
+    name === "project_draft_append" &&
+    (!draftTool || !ctx.tools.offered.some((t) => t.name === name && !t.route))
+  )
+    return refuse(
+      refusal("tool_not_offered", "Project drafts are unavailable in this conversation."),
+    );
   if (!strategicInitiativeToolAllowed(name, ctx.run)) {
     return refuse(
       refusal(
@@ -305,6 +331,7 @@ async function dispatchTool(
   noteComputerTaskStep(ctx.state.reply, request.name);
   const gate = await gateToolCall(ctx, request, observer);
   if ("result" in gate) {
+    if (gate.replayed && name === "project_draft_append") return invokeProjectTool(true);
     const ownProfile = name === "update_bot" && !argumentGiven(args.bot_id);
     if (gate.replayed && toolResultTaintsRun(request.name) && !ownProfile) {
       await markReadOutsideContent(ctx, gate.result, {
@@ -320,7 +347,10 @@ async function dispatchTool(
   const runHandler = async () => {
     let result: unknown;
     try {
-      result = await toolHandler(gate.call.name)(ctx, gate.call);
+      result =
+        gate.call.name === "project_draft_append"
+          ? await gate.call.finish(await invokeProjectTool())
+          : await toolHandler(gate.call.name)(ctx, gate.call);
       return result;
     } finally {
       // Editing its own profile returns only what this run wrote; a child's profile is another

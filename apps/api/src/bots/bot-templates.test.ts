@@ -9,7 +9,7 @@ const entry = (connectorId: string, slug: string, name: string, connected: boole
   ({ connectorId, slug, name, logo: null, connected, noAuth: false }) as ConnectionCatalogItem;
 
 describe("templateAppCards", () => {
-  const briefing = findBotTemplate("morning-briefing")!;
+  const briefing = { ...findBotTemplate("BOT-001")!, apps: ["gmail", "googlecalendar"] };
 
   it("asks only for apps no provider has connected, and skips apps the server lacks", () => {
     const cards = templateAppCards(briefing, [

@@ -79,16 +79,27 @@ describe("selectable bot icon sets", () => {
     expect(button("Original").getAttribute("aria-selected")).toBe("true");
     expect(document.querySelector(".rakazo-organic-avatar")).not.toBeNull();
     expect(changed).not.toHaveBeenCalled();
-    await click("Rakazo");
+    await click("炬灵");
     expect(changed).toHaveBeenLastCalledWith("#10B981", "rakazo");
-    expect(document.querySelector(".rakazo-logo-avatar")).not.toBeNull();
+    expect(document.querySelector('.torchling-avatar[data-avatar-role="planning"]')).not.toBeNull();
     await render("#10B981", "rakazo", "reload");
     await click("Customize bot avatar");
-    expect(button("Rakazo").getAttribute("aria-selected")).toBe("true");
+    expect(button("炬灵").getAttribute("aria-selected")).toBe("true");
     await click("Original");
     expect(changed).toHaveBeenLastCalledWith("#10B981", "organic");
     expect(document.querySelector(".rakazo-organic-avatar")).not.toBeNull();
     expect(button("wedge")).toBeDefined();
+  });
+
+  it("saves the selected Torchling portrait and restores it in the editor after a reload", async () => {
+    await render("#10B981", "rakazo");
+    await click("Customize bot avatar");
+    await click("工程");
+    expect(changed).toHaveBeenLastCalledWith("#00AFA0", undefined);
+    await render("#00AFA0", "rakazo", "saved-engineering");
+    await click("Customize bot avatar");
+    expect(button("工程").getAttribute("aria-pressed")).toBe("true");
+    expect(document.querySelectorAll('[aria-label="炬灵头像"] button')).toHaveLength(6);
   });
 
   it("leaves a photo intact until the user explicitly selects another set", async () => {
@@ -98,7 +109,7 @@ describe("selectable bot icon sets", () => {
     await click("Customize bot avatar");
     expect(changed).not.toHaveBeenCalled();
     expect(document.querySelector(`img[src="${photo}"]`)).not.toBeNull();
-    await click("Rakazo");
+    await click("炬灵");
     expect(changed).toHaveBeenLastCalledWith(DEFAULT_BOT_AVATAR_COLOR, "rakazo");
     expect(document.querySelector(`img[src="${photo}"]`)).toBeNull();
   });
@@ -110,7 +121,7 @@ describe("selectable bot icon sets", () => {
     await click("Color #00C972");
     expect(changed).toHaveBeenLastCalledWith("#00C972::shape_2", undefined);
     expect(button("Original").getAttribute("aria-selected")).toBe("true");
-    await click("Rakazo");
+    await click("炬灵");
     expect(changed).toHaveBeenLastCalledWith("#00C972", "rakazo");
   });
 });

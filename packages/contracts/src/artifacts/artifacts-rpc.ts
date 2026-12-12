@@ -153,6 +153,7 @@ export const artifactsRpc = {
   },
   /** Pages bots built for the caller in this Space. */
   pages: {
+    fromMessage: oc.input(threadTarget.and(z.object({messageId: Id}))).output(z.object({pageId: Id})),
     /** Pinned first, then most recently updated. */
     list: oc
       .input(

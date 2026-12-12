@@ -1,3 +1,4 @@
+import { checkCompanyRpc } from "./company-workspace-policy.js";
 import { implement, ORPCError } from "@orpc/server";
 import { SecretStoreUnavailableError } from "@rakazo/adapter-kit";
 import type { CatalogReads } from "@rakazo/adapters";
@@ -641,6 +642,7 @@ export function createRouterContext(deps: RouterDeps) {
   });
 
   const authed = os.use(signedIn).use(async ({ context, next, path }, input) => {
+    await checkCompanyRpc(deps.prisma,context.actor,path,input);
     const result = await next();
     const event = procedureSecurityEvent(path, input, context.actor, result.output);
     if (event) await recordSecurityEvent(event);

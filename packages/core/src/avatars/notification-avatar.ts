@@ -15,14 +15,7 @@ import {
   SHIPPED_BOT_AVATAR_VIEWBOX,
   shippedBotAvatarShapePath,
 } from "./bot-avatar-shapes.js";
-import {
-  LOGO_AVATAR_BODY_Y,
-  LOGO_AVATAR_EYES,
-  LOGO_AVATAR_VIEWBOX,
-  LOGO_BODY_PATH,
-  logoAvatarEyeInk,
-} from "./logo-avatar-art.js";
-import { logoAvatarTraits } from "./logo-avatar-traits.js";
+import { torchlingAvatarRole, torchlingAvatarSrc } from "./torchling-avatar.js";
 
 /** A static notification portrait, with the same identity, saved photo and silhouette as chat. */
 export function notificationAvatarSource(bot: {
@@ -45,13 +38,7 @@ export function notificationAvatarSource(bot: {
     viewBox = SHIPPED_BOT_AVATAR_VIEWBOX;
     body = `<path d="${shippedBotAvatarShapePath(parsed.shapeIndex)}" fill="${color}"/>${barEyes(SHIPPED_BOT_AVATAR_EYES, botEyeInk(color, lightTokens))}`;
   } else if (bot.avatarSet === "rakazo") {
-    const fill = logoAvatarTraits(bot.id, color).color;
-    const { width, height, leftCx, rightCx, cy } = LOGO_AVATAR_EYES;
-    const eyes = [leftCx, rightCx]
-      .map((cx) => `<ellipse cx="${cx}" cy="${cy}" rx="${width / 2}" ry="${height / 2}"/>`)
-      .join("");
-    viewBox = LOGO_AVATAR_VIEWBOX;
-    body = `<g transform="translate(0 ${LOGO_AVATAR_BODY_Y})"><path d="${LOGO_BODY_PATH}" fill="${fill}"/><g fill="${logoAvatarEyeInk(fill, lightTokens)}">${eyes}</g></g>`;
+    return torchlingAvatarSrc(torchlingAvatarRole(bot.color, bot.id).id, "idle");
   } else {
     const seed = avatarIdentitySeed(bot.id);
     viewBox = ORGANIC_AVATAR_VIEWBOX;

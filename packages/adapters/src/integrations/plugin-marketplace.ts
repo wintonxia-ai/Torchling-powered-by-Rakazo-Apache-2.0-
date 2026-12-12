@@ -232,7 +232,7 @@ export function createPluginMarketplace(read: PluginTextReader = readPublicPlugi
   async function withDetails(
     registry: Registry,
     entries: PluginMarketplaceEntry[],
-  ): Promise<PluginMarketplaceEntry[]> {
+  ) {
     const raw = `https://raw.githubusercontent.com${new URL(registry.repository).pathname}/HEAD/`;
     const prefix = `${registry.repository}#`;
     const signal = AbortSignal.timeout(15_000);
@@ -250,16 +250,15 @@ export function createPluginMarketplace(read: PluginTextReader = readPublicPlugi
       string,
       { manifest?: z.infer<typeof manifestSchema>; parts: PluginCompleteness | null }
     >();
+    // Spend the bounded fetch window on compatibility checks first. A slow optional
+    // title or logo must not crowd a later connector out of the catalog.
+    let transientFailure = false;
     const queue = [...entries];
     const workers = Array.from({ length: MANIFEST_CONCURRENCY }, async () => {
       for (let entry = queue.shift(); entry; entry = queue.shift()) {
         const dir = entry.installedSource.startsWith(prefix)
           ? entry.installedSource.slice(prefix.length)
           : null;
-        const manifestText = dir
-          ? await cachedText(`${raw}${dir}/${registry.manifest}`, 64_000, signal)
-          : undefined;
-        const manifest = manifestText ? parseManifest(manifestText) : undefined;
         let parts: PluginCompleteness | null = null;
         if (index) {
           const indexed = index.plugins[entry.name];
@@ -274,17 +273,27 @@ export function createPluginMarketplace(read: PluginTextReader = readPublicPlugi
           const mcpText = mcpPath
             ? await cachedText(`${raw}${dir}/${mcpPath}`, 256_000, signal)
             : undefined;
+          if (mcpPath && mcpText === undefined) transientFailure = true;
           const ownSizes = new Map(
             own.map((path) => [path, sizes.get(`${dir}/${path}`) ?? 0] as const),
           );
           const classified = classifyPluginFiles(own, mcpText ?? undefined, ownSizes);
           parts = classified === "incomplete" ? null : classified;
         }
-        details.set(entry.id, { manifest, parts });
+        details.set(entry.id, { parts });
       }
     });
     await Promise.all(workers);
-    return entries.flatMap((entry) => {
+    const labels = entries.filter(e => details.get(e.id)?.parts && e.installedSource.startsWith(prefix));
+    await Promise.all(Array.from({ length: MANIFEST_CONCURRENCY }, async () => {
+      for (let entry = labels.shift(); entry; entry = labels.shift()) {
+        if (signal.aborted) break;
+        const dir = entry.installedSource.slice(prefix.length);
+        const text = await cachedText(`${raw}${dir}/${registry.manifest}`, 64_000, signal);
+        if (text) details.get(entry.id)!.manifest = parseManifest(text);
+      }
+    }));
+    const available = entries.flatMap((entry) => {
       const detail = details.get(entry.id);
       if (!detail?.parts) return [];
       const dir = entry.installedSource.slice(prefix.length);
@@ -299,6 +308,7 @@ export function createPluginMarketplace(read: PluginTextReader = readPublicPlugi
         },
       ];
     });
+    return { entries: available, transientFailure };
   }
   async function registryData(registry: Registry) {
     const cached = cache.get(registry.name);
@@ -322,12 +332,13 @@ export function createPluginMarketplace(read: PluginTextReader = readPublicPlugi
       );
       if (Buffer.byteLength(text) > 2_000_000) throw new Error("Marketplace index is too large");
       const parsed = parsePluginMarketplace(text, registry);
-      const entries = await withDetails(registry, parsed.entries);
+      const { entries, transientFailure } = await withDetails(registry, parsed.entries);
       const data = {
         entries,
         skipped: parsed.skipped + parsed.entries.length - entries.length,
       };
-      cache.set(registry.name, { data, expires: Date.now() + CATALOG_TTL_MS });
+      // Retry missing evidence soon without admitting unverified entries.
+      cache.set(registry.name, { data, expires: Date.now() + (transientFailure ? 30_000 : CATALOG_TTL_MS) });
       return data;
     })();
     pending.set(registry.name, request);

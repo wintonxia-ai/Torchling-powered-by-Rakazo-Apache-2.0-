@@ -23,7 +23,7 @@ import {
   resolveBotAvatarSet,
   resolveLabs,
 } from "@rakazo/contracts";
-import { chatPreferencesSelect } from "@rakazo/db";
+import { chatPreferencesSelect, companyChatModel, companyWorkspaceOrg } from "@rakazo/db";
 import { isAdmin } from "../auth/admins.js";
 import { effectiveSandboxProvider } from "../computers/computer-provider-config.js";
 import type { RouterDeps } from "../router.js";
@@ -175,6 +175,11 @@ export async function modelSetup(deps: RouterDeps, actor: Actor) {
 
 /** Whether every bot runs its own model on one of the member's connections, as a run selects it. */
 export async function botsRunOwnModels(deps: RouterDeps, actor: Actor, botIds: string[]) {
+  const org = companyWorkspaceOrg();
+  if (org && botIds.length) {
+    const choices = await Promise.all(botIds.map(botId => companyChatModel(deps.prisma, org, {...actor, botId})));
+    if (choices.every(Boolean)) return true;
+  }
   const bots = await deps.prisma.bot.findMany({
     where: { id: { in: botIds }, spaceId: actor.spaceId },
     select: { modelProvider: true, modelId: true, modelCredentialId: true, thinkingLevel: true },

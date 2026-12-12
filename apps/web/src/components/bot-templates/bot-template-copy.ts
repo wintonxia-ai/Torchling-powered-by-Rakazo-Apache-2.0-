@@ -4,8 +4,7 @@ import type { BotTemplate } from "@rakazo/contracts";
 export type BotTemplateCopy = Pick<BotTemplate, "name" | "summary" | "sample">;
 
 /**
- * Each template's name, summary and sample in the app's language. The English here must match
- * `BOT_TEMPLATES` (a test checks); a template without copy here shows the server's English.
+ * Keep translations for legacy servers. Company-managed catalog copy is rendered as authored.
  */
 export function useBotTemplateCopy(): (template: BotTemplate) => BotTemplateCopy {
   const { t } = useLingui();
@@ -75,7 +74,7 @@ Looks good. Suggested review: approve.`,
 Nothing new on battery recycling.`,
         };
       default:
-        return template;
+        return { name: template.name, summary: template.summary, sample: template.sample };
     }
   };
 }

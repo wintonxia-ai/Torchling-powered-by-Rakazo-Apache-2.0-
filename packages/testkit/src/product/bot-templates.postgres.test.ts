@@ -2,9 +2,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { ComposioConnector, FakeComposioClient } from "@rakazo/adapters";
-import type { Bot, BotTemplateListing, MessageBlock } from "@rakazo/contracts";
+import type { Bot, BotTemplateListing } from "@rakazo/contracts";
 import { BOT_TEMPLATE_CHANGED } from "@rakazo/contracts";
-import { buildSkillMd, findBotTemplate } from "@rakazo/core";
+import { botTemplateOrigin, buildSkillMd, findBotTemplate } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
 import { createDb } from "@rakazo/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -17,8 +17,8 @@ type Created = { bot: Bot; created: boolean };
 const hasDb = process.env.VERIFY_DATABASE === "1" && Boolean(process.env.DATABASE_URL);
 const describeIntegration = hasDb ? describe : describe.skip;
 
-const briefing = findBotTemplate("morning-briefing")!;
-const triage = findBotTemplate("inbox-triage")!;
+const briefing = findBotTemplate("BOT-001")!;
+const triage = findBotTemplate("BOT-007")!;
 
 describeIntegration("bot templates", () => {
   let app: App;
@@ -52,23 +52,12 @@ describeIntegration("bot templates", () => {
     }
   });
 
-  it("creates the bot, its skill and a paused routine, and asks only for missing apps", async () => {
+  it("creates a working Bot with versioned references in the same transaction and zero active resources", async () => {
     const cookie = await signup(app, `template-${stamp}@rakazo.test`);
     const owner = await ownerOf(cookie);
-    // Gmail is already connected, so only the calendar is asked for.
-    await composio.begin(
-      { provider: "gmail", redirectUrl: "http://127.0.0.1.invalid/callback" },
-      {
-        operationId: "template-test",
-        traceId: "template-test",
-        ...owner,
-        signal: new AbortController().signal,
-      },
-    );
-
     const before = await rpc<BotTemplateListing[]>(app, cookie, "bots/templates");
+    expect(before).toHaveLength(8);
     expect(before.find((item) => item.id === briefing.id)).toEqual({ ...briefing, botId: null });
-
     const { bot, created } = await rpc<Created>(app, cookie, "bots/createFromTemplate", {
       templateId: briefing.id,
       version: briefing.version,
@@ -79,36 +68,24 @@ describeIntegration("bot templates", () => {
       briefing.description,
       briefing.instructions,
     ]);
-
-    const skills = await db.agentSkill.findMany({ where: owner });
-    expect(skills.map((row) => [row.name, row.content, row.source])).toEqual([
-      ["Morning briefing", buildSkillMd(briefing.skills[0]!), "user"],
-    ]);
-    const routines = await db.routine.findMany({ where: { botId: bot.id } });
-    expect(routines.map((row) => [row.name, row.prompt, row.crons, row.active])).toEqual([
-      ["Morning briefing", briefing.routines[0]!.prompt, ["30 7 * * 1-5"], false],
-    ]);
-    expect(routines[0]!.nextRunAt).toBeNull();
-    // Nothing runs for the user: no intro, and no routine until they turn it on.
+    expect(await db.routine.count({ where: { botId: bot.id } })).toBe(0);
+    expect(await db.agentSkill.count({ where: owner })).toBe(0);
     expect(await db.run.count({ where: { botId: bot.id } })).toBe(0);
-
-    const messages = await db.message.findMany({
-      where: { threadId: bot.threadId! },
-      orderBy: { createdAt: "asc" },
+    const row = await db.agentImport.findFirstOrThrow({ where: { ...owner, botId: bot.id } });
+    expect(row.created).toMatchObject({ templateOrigin: botTemplateOrigin(briefing) });
+    const list = await rpc<BotTemplateListing[]>(app, cookie, "bots/templates");
+    expect(list.find((t) => t.id === briefing.id)).toMatchObject({
+      botId: bot.id,
+      createdFrom: { ...botTemplateOrigin(briefing), createdAt: row.createdAt.toISOString() },
     });
-    const blocks = messages.flatMap((message) => message.blocks as MessageBlock[]);
-    expect(blocks.map((block) => block.kind)).toEqual(["app_connect", "import_setup"]);
-    expect(blocks[0]).toMatchObject({ kind: "app_connect", name: "Google Calendar" });
-    expect(blocks[1]).toEqual({
-      kind: "import_setup",
-      items: [{ kind: "routine", routineId: routines[0]!.id, name: "Morning briefing" }],
-    });
-
-    const after = await rpc<BotTemplateListing[]>(app, cookie, "bots/templates");
-    expect(after.find((item) => item.id === briefing.id)?.botId).toBe(bot.id);
-    expect(await db.agentImport.findMany({ where: owner, select: { source: true } })).toEqual([
-      { source: "template" },
-    ]);
+    expect(
+      (
+        await raw(app, cookie, "bots/createFromTemplate", {
+          templateId: "morning-briefing",
+          version: 1,
+        })
+      ).status,
+    ).toBe(404);
   });
 
   it("returns the existing bot on a repeat, even from an older preview, until it is deleted", async () => {
@@ -132,7 +109,7 @@ describeIntegration("bot templates", () => {
     });
     expect([again.bot.id, again.created]).toEqual([results[0]!.bot.id, false]);
     expect(await db.bot.count({ where: owner })).toBe(1);
-    expect(await db.routine.count({ where: owner })).toBe(1);
+    expect(await db.routine.count({ where: owner })).toBe(0);
 
     // An archived bot no longer counts: the listing offers Create, which makes a new bot.
     await rpc(app, cookie, "bots/archive", { botId: again.bot.id });
@@ -156,41 +133,27 @@ describeIntegration("bot templates", () => {
     const fresh = await rpc<Created>(app, cookie, "bots/createFromTemplate", input);
     expect(fresh.created).toBe(true);
     expect(fresh.bot.id).not.toBe(replacement.bot.id);
-    // Each new copy reuses the unchanged skill the first one added instead of adding another.
-    const skills = await db.agentSkill.findMany({ where: owner, select: { name: true } });
-    expect(skills.map((row) => row.name)).toEqual(["Inbox triage"]);
-    const routine = await db.routine.findFirstOrThrow({ where: { botId: fresh.bot.id } });
-    expect(routine.prompt).toBe("Triage my new email with @Inbox triage.");
+    const archived = await db.agentImport.findFirstOrThrow({
+      where: { ...owner, botId: again.bot.id },
+    });
+    expect(archived.importKey).toBeNull();
+    expect(archived.created).toMatchObject({ templateOrigin: botTemplateOrigin(triage) });
   });
 
-  it("renames its skill on a clash and points the routine at the new name", async () => {
+  it("preserves an existing user's skill and supports a user-chosen name", async () => {
     const cookie = await signup(app, `template-clash-${stamp}@rakazo.test`);
-    const existing = buildSkillMd({ name: "Inbox triage", description: "Mine", body: "Mine." });
+    const existing = buildSkillMd({ name: "Review", description: "Mine", body: "Mine." });
     await rpc(app, cookie, "agentSkills/create", { content: existing });
-    // The name the preview showed in the user's language is the one the bot gets.
     const { bot } = await rpc<Created>(app, cookie, "bots/createFromTemplate", {
       templateId: triage.id,
       version: triage.version,
-      name: "Posteingang sortieren",
+      name: "我的评审助理",
     });
-    expect(bot.name).toBe("Posteingang sortieren");
+    expect(bot.name).toBe("我的评审助理");
     const owner = await ownerOf(cookie);
-    const skills = await db.agentSkill.findMany({ where: owner, orderBy: { name: "asc" } });
-    expect(skills.map((row) => row.name)).toEqual(["Inbox triage", "Inbox triage-2"]);
-    expect(skills[0]!.content).toBe(existing);
-    const routine = await db.routine.findFirstOrThrow({ where: { botId: bot.id } });
-    expect(routine.prompt).toBe("Triage my new email with @Inbox triage-2.");
-
-    // Made again after the first copy goes, it reuses the renamed, unchanged skill.
-    await rpc(app, cookie, "bots/remove", { botId: bot.id });
-    const again = await rpc<Created>(app, cookie, "bots/createFromTemplate", {
-      templateId: triage.id,
-      version: triage.version,
-    });
-    const after = await db.agentSkill.findMany({ where: owner, orderBy: { name: "asc" } });
-    expect(after.map((row) => row.name)).toEqual(["Inbox triage", "Inbox triage-2"]);
-    const next = await db.routine.findFirstOrThrow({ where: { botId: again.bot.id } });
-    expect(next.prompt).toBe("Triage my new email with @Inbox triage-2.");
+    const skills = await db.agentSkill.findMany({ where: owner });
+    expect(skills.map((s) => s.content)).toEqual([existing]);
+    expect(await db.routine.count({ where: { botId: bot.id } })).toBe(0);
   });
 
   it("writes nothing when the last write fails", async () => {

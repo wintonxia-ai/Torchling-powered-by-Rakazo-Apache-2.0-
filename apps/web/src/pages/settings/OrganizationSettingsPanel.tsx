@@ -22,6 +22,7 @@ import { SpaceRpcProvider } from "../../lib/query/space-rpc";
 import { errorText } from "../../lib/query/user-error";
 import type { Organization } from "../../lib/spaces/organizations";
 import { organizationsQuery, useOrganizations } from "../../lib/spaces/organizations";
+import { CompanyUsageTable } from "../auth/CompanyUsageTable";
 import { OrganizationModelsSettings } from "./OrganizationModelsSettings";
 import { OrganizationVaultSettings } from "./OrganizationVaultSettings";
 
@@ -243,6 +244,7 @@ function OrganizationSettings({
           </button>
         )}
       </SettingsGroup>
+      {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE==="1" && canManageOrganizationMembers(organization) && <CompanyUsageTable organizationId={organization.id}/>}
     </div>
   );
 }
@@ -251,7 +253,7 @@ function OrganizationSettings({
 export async function removeOrganization(organization: Organization): Promise<void> {
   const { activeSpaceId } = await rpc.organizations.remove({ organizationId: organization.id });
   if (!selectSpace(activeSpaceId)) clearSpaceSelection();
-  window.location.assign("/");
+  window.location.assign("/app");
 }
 
 export function DeleteOrganizationDialog({

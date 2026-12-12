@@ -42,6 +42,40 @@ export class ScriptedAgentRuntime implements AgentRuntime {
     running.set(request.runId, controller);
     const signal = context?.signal ?? controller.signal;
     try {
+      if (
+        request.usageOperationKind === "setup" &&
+        request.runId.endsWith("/tier") &&
+        !request.tools.length
+      ) {
+        const { message, context } = JSON.parse(request.prompt) as {
+          message: string;
+          context: { roles: { id: string; name: string }[]; tools: string[] };
+        };
+        const role = context.roles.find((r) => message.includes(r.name));
+        const mode = /转交|交给主助手/.test(message)
+          ? "HANDOFF"
+          : /多人协作|协作完成/.test(message)
+            ? "COLLABORATION"
+            : /按工作流/.test(message)
+              ? "WORKFLOW"
+              : role
+                ? "ROLE_SWITCH"
+                : message.trim()
+                  ? "DIRECT"
+                  : "CLARIFY";
+        const plan = {
+          mode,
+          role: role?.id ?? null,
+          intent: message.slice(0, 240) || "确认目标",
+          confidence: 0.85,
+          skills: [],
+          capabilities: context.tools.filter((name) => message.includes(name)).slice(0, 30),
+          reason: "本机脚本运行时的可重复测试判断",
+          question: mode === "CLARIFY" ? "需要交付什么结果？" : "",
+        };
+        yield { type: "done", text: JSON.stringify(plan) };
+        return;
+      }
       const relaysOutcome = helperOutcome(request.prompt) !== undefined;
       if (!relaysOutcome && shouldFail(request.prompt)) {
         throw new Error(scriptedFailure(request.prompt));
@@ -198,6 +232,22 @@ export function inferScript(
   // keyword by chance ("crm" inside a cuid), so the branches key on the words alone.
   const words = peerMessage(prompt)?.text ?? prompt.replace(REPLY_CONTEXT, "");
   const lower = words.toLowerCase();
+  if (
+    process.env.NODE_ENV === "test" &&
+    process.env.TORCHLING_ISOLATED_DRAFTS === "1" &&
+    words.startsWith("fixture project draft: ")
+  )
+    return [
+      {
+        toolCalls: [
+          {
+            name: "project_draft_append",
+            args: { body: words.slice("fixture project draft: ".length) },
+          },
+        ],
+        complete: true,
+      },
+    ];
   // In a group the words open with the mention that picked this bot.
   const page = /^(?:@\S+\s+)?call save_page with (.+?)(?:\nthen say ([\s\S]+))?$/s.exec(
     words.trim(),

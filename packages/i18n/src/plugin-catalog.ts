@@ -1,11 +1,29 @@
 import { i18n } from "@lingui/core";
 import type { McpServerConnection } from "@rakazo/contracts";
 import type { PluginCategory } from "@rakazo/core";
+import chineseDescriptions from "./plugin-descriptions.zh-CN.json";
 
 /**
  * Plugin catalog text both apps show, kept here so it can't drift between them. Static
  * descriptors keep it in Lingui extraction.
  */
+
+// The keys are the published registry summaries. Different sources can use the same product name.
+const simplifiedChinese = new Map<string, string>(Object.entries(chineseDescriptions));
+
+/** Prefer the preview text when localized, then the catalog introduction for the same plugin. */
+export function pluginDescriptionLabel(
+  description?: string | null,
+  catalogDescription?: string | null,
+): string {
+  const text = description || catalogDescription || "";
+  if (!text || !/^zh(?:$|-(?:CN|SG|Hans)(?:-|$))/i.test(i18n.locale ?? "")) return text;
+  const translated = simplifiedChinese.get(text.trim());
+  if (translated) return translated;
+  if (!catalogDescription || /\p{Script=Han}/u.test(text)) return text;
+  if (/\p{Script=Han}/u.test(catalogDescription)) return catalogDescription;
+  return simplifiedChinese.get(catalogDescription.trim()) ?? text;
+}
 
 /** A plugin category's name, or the name itself when it is not one of ours. */
 export function pluginCategoryLabel(name: string): string {

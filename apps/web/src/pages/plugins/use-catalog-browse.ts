@@ -11,7 +11,7 @@ import {
   pluginBrands,
   pluginCategories,
 } from "@rakazo/core";
-import { pluginCategoryLabel } from "@rakazo/i18n/plugin-catalog";
+import { pluginCategoryLabel, pluginDescriptionLabel } from "@rakazo/i18n/plugin-catalog";
 import { useMemo, useState } from "react";
 import type { PluginConnections } from "./use-plugin-connections";
 
@@ -70,9 +70,21 @@ export function useCatalogBrowse({
     ...plugins,
     ...mergedBrands.map(({ entry }) => entry),
   ]);
-  const brandMatches = filterPluginBrands(mergedBrands, query, category, pluginCategoryLabel);
+  const brandMatches = filterPluginBrands(
+    mergedBrands,
+    query,
+    category,
+    pluginCategoryLabel,
+    pluginDescriptionLabel,
+  );
   const searching = query.trim().length > 0;
-  const pluginMatches = filterPlugins(plugins, query, category, pluginCategoryLabel);
+  const pluginMatches = filterPlugins(
+    plugins,
+    query,
+    category,
+    pluginCategoryLabel,
+    pluginDescriptionLabel,
+  );
 
   return {
     query,

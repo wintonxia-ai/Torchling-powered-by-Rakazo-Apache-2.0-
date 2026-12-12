@@ -1,3 +1,6 @@
+import { privateRoutingPeers } from "../models/torchling-router/routing-peers.js";
+import { createHash } from "node:crypto";
+import { bindDelegatedTask, planDelegation } from "../models/torchling-router/delegation-plan.js";
 import type { BotMessageIntent, MessageBlock } from "@rakazo/contracts";
 import {
   BOT_MESSAGE_MAX_LENGTH,
@@ -14,6 +17,7 @@ import {
 } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
 import {
+  companyWorkspaceOrg,
   appendEventInTransaction,
   createThreadMessageInTransaction,
   isUniqueViolation,
@@ -66,7 +70,9 @@ export async function loadBotMessageContext(
         block.toBotId === context.fromBotId &&
         (block.intent === undefined || block.intent === "request" || block.intent === "question"),
     );
-  return { ...context, repliesToRequest };
+  const repliesToQuestion = context.intent === "result" && replyBlocks.some(block =>
+    block.kind === "bot_message_sent" && block.intent === "question" && block.toBotId === context.fromBotId);
+  return { ...context, repliesToRequest, ...(repliesToQuestion ? {repliesToQuestion:true} : {}) };
 }
 
 /** Bots named in a resolution error; a large Space must not turn one tool result into a wall. */
@@ -112,6 +118,7 @@ export async function messageBot(
     message: string;
     intent?: BotMessageIntent;
     deliveryKey?: string;
+    plannedTask?: string;
     /** Attachments filed under the recipient's chat, shown there and copied to its computer. */
     files?: Array<Extract<MessageBlock, { kind: "image" | "file" }>>;
   },
@@ -248,6 +255,22 @@ export async function messageBot(
         if (!stillAddressable)
           return { ok: false as const, error: `${target.name} is no longer available` };
 
+        const org = companyWorkspaceOrg();
+        if (org && intent === "question") {
+          const peers = await privateRoutingPeers(tx, org, run);
+          const userRun = await tx.run.findFirst({where:{id:run.id,trigger:"user",thread:{groupId:null,externalConversationId:null}},
+            select:{bot:{select:{disabledBuiltinTools:true}}}});
+          if (!userRun || userRun.bot.disabledBuiltinTools.includes("message_bot") || files.length || !peers.some(peer=>peer.self) || !peers.some(peer=>peer.id===target.id))
+            return {ok:false as const,error:"当前会话无权向该 Bot 发起咨询。"};
+        }
+        const prepared = org && intent === "request"
+          ? await planDelegation(tx,org,run,{kind:"bot",id:target.id,task:input.plannedTask ?? message,
+              key:input.deliveryKey ?? "bot/"+target.id+"/"+createHash("sha256").update(message).digest("hex")})
+          : undefined;
+        if (prepared && "error" in prepared) return {ok:false as const,error:prepared.error!};
+        if (prepared?.plan?.decision === "denied") return {ok:false as const,error:prepared.plan.decision_reason};
+        if (prepared?.replay) return {ok:true as const,replayed:true as const};
+
         // Echo into the sender's chat in the same transaction so a failed notify
         // cannot leave one side delivered and the other blank.
         const outbound = await createThreadMessageInTransaction(tx, {
@@ -304,6 +327,15 @@ export async function messageBot(
           select: { id: true },
         });
         await tx.message.update({ where: { id: inbound.id }, data: { runId: nextRun.id } });
+        if (org && prepared?.plan) {
+          await bindDelegatedTask(tx,prepared.plan,org,run.userId,task.id);
+          await tx.$executeRaw`UPDATE torchling_governance.task_delegations SET sent_message=${outbound.id},child_run=${nextRun.id}
+            WHERE id=${prepared.plan.id}::uuid`;
+        } else if (org && (intent === "result" || (intent === "status" && returnFrom === "ended")) && sourceContext?.returnToMessageId) {
+          await tx.$executeRaw`UPDATE torchling_governance.task_delegations SET result_message=${inbound.id},return_run=${nextRun.id},returned_at=now()
+            WHERE org=${org} AND uid=${run.userId} AND space=${run.spaceId} AND sent_message=${sourceContext.returnToMessageId}
+            AND initiator=${target.id} AND executor=${run.botId} AND child_run=${run.id} AND result_message IS NULL`;
+        }
         const inboundEvent = await appendEventInTransaction(tx, {
           spaceId: run.spaceId,
           threadId: targetThreadId,

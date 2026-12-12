@@ -24,23 +24,27 @@ import {
   organicAvatarPath,
   SHIPPED_BOT_AVATAR_EYES,
   SHIPPED_BOT_AVATAR_VIEWBOX,
+  seededLogoAvatarColor,
+  torchlingAvatarRole,
+  torchlingAvatarXml,
   usesLogoAvatar,
 } from "@rakazo/core";
-import { memo, useSyncExternalStore } from "react";
+import { memo, useState, useSyncExternalStore } from "react";
 import { Image, Pressable, View } from "react-native";
 import Animated, {
   useAnimatedProps,
   useAnimatedStyle,
   useReducedMotion,
 } from "react-native-reanimated";
-import Svg, { G, Path, Rect } from "react-native-svg";
+import Svg, { G, Path, Rect, SvgXml } from "react-native-svg";
 import type { AvatarLife } from "../../lib/bots/avatar-life";
 import { useAvatarOnScreen, useLife, usePoke, useSettling } from "../../lib/bots/avatar-life";
 import { mobileBotAvatarPresentation } from "../../lib/bots/bot-avatar";
 import { mobileLogoAvatarActivity } from "../../lib/bots/logo-avatar-activity";
 import { useMobileTokens } from "../../lib/native/native";
 import { NativeSymbol } from "../native/native-symbol";
-import { LogoAvatar } from "./logo-avatar";
+
+import { PokeableLogoAvatar } from "./logo-avatar";
 
 const AnimatedRect = Animated.createAnimatedComponent(Rect);
 
@@ -149,6 +153,7 @@ function RakazoBotAvatar({
   motion = "static",
   pokeable = false,
 }: BotAvatarProps) {
+  const [pressed, setPressed] = useState(false);
   const liveActivity = useSyncExternalStore(
     mobileLogoAvatarActivity.subscribe,
     () => mobileLogoAvatarActivity.getActivity(identity ?? "", status),
@@ -162,16 +167,26 @@ function RakazoBotAvatar({
         : liveActivity),
   );
   const working = isRunWorking(status) && resolved !== "writing" && motion !== "running";
+  const role = torchlingAvatarRole(color || seededLogoAvatarColor(identity || "agent"), identity);
+  const reduced = useReducedMotion();
+  const onScreen = useAvatarOnScreen();
+  const canMove = size >= 24 && motion !== "static" && (motion !== "lazy" || resolved !== "idle");
+  const portrait = (
+    <SvgXml xml={torchlingAvatarXml(role.id, resolved, pressed)} width={size} height={size} />
+  );
   return (
     <View style={{ width: size, height: size }}>
-      <LogoAvatar
-        color={color}
-        identity={identity}
-        size={size}
-        activity={resolved}
-        motion={motion}
-        pokeable={pokeable}
-      />
+      {pokeable ? (
+        <PokeableLogoAvatar
+          enabled={canMove && onScreen && !reduced}
+          size={size}
+          onPressedChange={setPressed}
+        >
+          {portrait}
+        </PokeableLogoAvatar>
+      ) : (
+        portrait
+      )}
       {working ? <WorkingDot size={size} muted={muted} /> : null}
       {muted ? <MutedBadge size={size} /> : null}
     </View>

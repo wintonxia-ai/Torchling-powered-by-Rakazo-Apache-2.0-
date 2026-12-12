@@ -1,3 +1,5 @@
+import { companyVoiceInfo, companyWorkspaceOrg } from "@rakazo/db";
+import { changeCompanyVoice } from "../calls/company-voice.js";
 import { ORPCError } from "@orpc/server";
 import {
   changeUserTimezone,
@@ -684,6 +686,10 @@ export function accountRoutes(ctx: RouterContext) {
         return effectiveVoiceStatus(deps, context.actor, input?.scope);
       }),
       credentials: authed.voice.credentials.handler(async ({ context, input }) => {
+        if(companyWorkspaceOrg()){
+          const row=await companyVoiceInfo(deps.prisma,context.actor);
+          return row?[toVoiceCredential({...row,isDefault:true,server:await voiceCredentialServer(deps,context.actor,{provider:row.provider,secretId:""})})]:[];
+        }
         const target = await voicePreferenceTarget(deps.prisma, context.actor, input?.scope);
         const [rows, preferences] = await Promise.all([
           deps.prisma.userVoiceCredential.findMany({
@@ -723,10 +729,15 @@ export function accountRoutes(ctx: RouterContext) {
           signal: context.signal,
         }),
       ),
-      disconnect: authed.voice.disconnect.handler(async ({ context, input }) =>
-        disconnectVoiceCredential(deps, context.actor, { provider: input.provider }),
-      ),
+      disconnect: authed.voice.disconnect.handler(async ({context,input})=>{
+        if(companyWorkspaceOrg()){
+          await changeCompanyVoice(deps,context.actor,input.provider,{remove:true});
+          return {ok:true as const};
+        }
+        return disconnectVoiceCredential(deps,context.actor,{provider:input.provider});
+      }),
       setVoice: authed.voice.setVoice.handler(async ({ context, input }) => {
+        if(companyWorkspaceOrg())return toVoiceStatus(await changeCompanyVoice(deps,context.actor,input.provider,{voiceId:input.voiceId}));
         const cred = await withTransactionRetry(() =>
           deps.prisma.$transaction(
             async (tx) => {

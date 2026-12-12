@@ -1,3 +1,4 @@
+import { ReadOnlyCatalog } from "../components/capability-center/catalog-access";
 import { Trans } from "@lingui/react/macro";
 import type { Bot } from "@rakazo/contracts";
 import { DEFAULT_NEW_BOT_AVATAR_SET, hasLab } from "@rakazo/contracts";
@@ -26,11 +27,14 @@ import { chatPreferencesQuery, useChatPreferences } from "../lib/preferences/cha
 import { queryClient, spaceQueries } from "../lib/query/query";
 import type { RpcClient } from "../lib/query/rpc";
 import { createSpaceRpc, selectedSpaceId } from "../lib/query/rpc";
+import { MessageSharing } from "../lib/pages/message-sharing";
 import { SpaceRpcProvider } from "../lib/query/space-rpc";
 import { InboundOriginProvider } from "../lib/routines/inbound-url";
+import { workspaceControls } from "./shell/workspace-controls";
 import { useRailSpaceSwitch } from "./shell/app-rail";
 import type { CreateBotDialogInput } from "./shell/bots/create-bot-dialog";
 import { useTeaching } from "./shell/bots/use-teaching";
+import { CompanyPrivateChat } from "./shell/chat/CompanyPrivateChat";
 import { ChatColumn } from "./shell/chat/chat-column";
 import { useChatMenu } from "./shell/chat/chat-context-menu";
 import { ChatHeader } from "./shell/chat/chat-header";
@@ -92,6 +96,8 @@ import { useShellStatus } from "./shell/use-shell-status";
 import { useSpaceActions } from "./shell/use-space-actions";
 import { useOpenSpaceChat } from "./shell/use-space-switch";
 
+import { fetchMainBot, mainBotKey } from "../lib/query/main-bot";
+
 export function ShellPage() {
   // Reset the Space's shell while keeping the scroll position of the shared roster.
   const spaceEpoch = useSpaceEpoch();
@@ -141,6 +147,12 @@ function SpaceShell({ sidebarScrollRef }: { sidebarScrollRef: Ref<HTMLDivElement
     setBootstrapMe,
     refreshBots,
   } = roster;
+  const { data: mainBotId } = useQuery({
+    queryKey: mainBotKey(userId ?? ""),
+    queryFn: ({ signal }) => fetchMainBot(userId ?? "", signal),
+    enabled: import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" && Boolean(userId && bootstrapMe?.userId === userId),
+    retry: false,
+  });
   const snoozeNow = useSnoozeClock([
     ...bots,
     ...groups,
@@ -299,7 +311,6 @@ function SpaceShell({ sidebarScrollRef }: { sidebarScrollRef: Ref<HTMLDivElement
     deleteDialogProps: deleteRoutineDialogProps,
     editingRoutine,
     restoreRoutine,
-    editRoutine,
     startRoutine,
     resetRoutineTarget,
     leaveRoutine,
@@ -382,7 +393,7 @@ function SpaceShell({ sidebarScrollRef }: { sidebarScrollRef: Ref<HTMLDivElement
     refreshActiveThread,
   });
 
-  const openSpaceChat = useOpenSpaceChat({
+  const switchToSpaceChat = useOpenSpaceChat({
     bootstrapSpaceId: bootstrapMe?.spaceId,
     userId,
     navigate,
@@ -391,6 +402,14 @@ function SpaceShell({ sidebarScrollRef }: { sidebarScrollRef: Ref<HTMLDivElement
     closeMobileSidebar: () => setMobileSidebarOpen(false),
     beginSpaceSwitch: roster.beginSpaceSwitch,
   });
+  const openSpaceChat = useCallback((spaceId:string,path:string)=>{
+    const shared=spaces.find(s=>s.id===spaceId && s.privateBotChats);
+    const bot=shared?.bots.find(b=>path==="/app/"+b.id);
+    if(import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE==="1" && bot){
+      navigate("/app/public/"+encodeURIComponent(bot.id));return;
+    }
+    switchToSpaceChat(spaceId,path);
+  },[spaces,navigate,switchToSpaceChat]);
   useLayoutEffect(() => {
     openSpaceChatRef.current = openSpaceChat;
   }, [openSpaceChat]);
@@ -458,7 +477,7 @@ function SpaceShell({ sidebarScrollRef }: { sidebarScrollRef: Ref<HTMLDivElement
     setSearchParams,
     setPanel,
     setPanelState: rightPanel.setPanelState,
-    editRoutine,
+    editRoutine: startRoutine,
     resetRoutineTarget,
   });
   const computerControls = useComputerControls({
@@ -573,7 +592,10 @@ function SpaceShell({ sidebarScrollRef }: { sidebarScrollRef: Ref<HTMLDivElement
     closeComputer: () => setComputerOpen(false),
   });
 
+  const controls = workspaceControls(spaces, shellSpaceId ?? bootstrapMe?.spaceId);
+  const activeProject = controls.governed && spaces.find(s=>s.id===(shellSpaceId??bootstrapMe?.spaceId) && !s.personalVault && !s.privateBotChats);
   const paletteActions = usePaletteActions({
+    controls,
     me: bootstrapMe,
     messagingEnabled: messagingSurfaceEnabled,
     onNewBot: () => dialogs.setCreateBotOpen(true),
@@ -608,6 +630,7 @@ function SpaceShell({ sidebarScrollRef }: { sidebarScrollRef: Ref<HTMLDivElement
   }
 
   const chatMenu = useChatMenu({
+    conversationOnly: !controls.canManage,
     bots,
     groups,
     rpc,
@@ -649,6 +672,7 @@ function SpaceShell({ sidebarScrollRef }: { sidebarScrollRef: Ref<HTMLDivElement
         />
       ) : null}
       <ShellSidebar
+        controls={controls}
         scrollRef={sidebarScrollRef}
         isMobile={isMobileSidebar}
         mobileOpen={mobileSidebarOpen}
@@ -671,6 +695,7 @@ function SpaceShell({ sidebarScrollRef }: { sidebarScrollRef: Ref<HTMLDivElement
         chatMenu={chatMenu}
         roster={
           <SidebarRoster
+            mainBotId={mainBotId}
             mini={sidebar.mini}
             sidebarGroups={sidebar.sidebarGroups}
             collapsedSidebarSections={collapsedSidebarSections}
@@ -724,13 +749,16 @@ function SpaceShell({ sidebarScrollRef }: { sidebarScrollRef: Ref<HTMLDivElement
         boardEnabled={hasLab(bootstrapMe?.labs, "board")}
         navLinks={desktopBridge() ? [] : (bootstrapMe?.navLinks ?? [])}
         openSettings={openSettings}
-        openIntegrations={() => setOverlay({ kind: "integrations" })}
+        openIntegrations={() => setOverlay({ kind: import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" ? "templates" : "integrations" })}
         openSkills={() => setOverlay({ kind: "skills" })}
+        openCollaboration={import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" ? () => setOverlay({ kind: "collaboration" }) : undefined}
         openAgentImport={() => setOverlay({ kind: "import" })}
         openSpaceChat={openSpaceChat}
       />
 
-      <ChatColumn
+      {!inGroup && active && spaces.some(s=>s.privateBotChats && s.bots.some(b=>b.id===active.id)) ? (
+        <CompanyPrivateChat key={userId+":"+active.id} bot={active.id} name={active.name} openMenu={()=>setMobileSidebarOpen(true)}/>
+      ) : <ChatColumn
         drawerOpen={mobileSidebarOpen}
         covered={panelCoversChat}
         findOpen={findOpen}
@@ -836,7 +864,7 @@ function SpaceShell({ sidebarScrollRef }: { sidebarScrollRef: Ref<HTMLDivElement
             rpc={rpc}
           />
         )}
-      </ChatColumn>
+      </ChatColumn>}
 
       <PageViewHost />
       <CallCard onSettings={() => openSettings("voice")} />
@@ -906,10 +934,13 @@ function SpaceShell({ sidebarScrollRef }: { sidebarScrollRef: Ref<HTMLDivElement
           deleteRoutineDialogProps={deleteRoutineDialogProps}
           paletteActions={paletteActions}
         />
+        <ReadOnlyCatalog.Provider value={!controls.canManage}>
         <AppOverlays
           overlay={overlay}
           setOverlay={setOverlay}
-          activeBotId={activeBotId.current}
+          activeBotId={inGroup ? undefined : active?.id}
+          bots={bots}
+          openTeamChat={(space,bot)=>{setOverlay(null);openSpaceChat(space,"/app/"+encodeURIComponent(bot));}}
           stdioEnabled={bootstrapMe?.mcpStdioEnabled === true}
           messagingEnabled={messagingSurfaceEnabled}
           onConnectedAppsChange={setFooterLogos}
@@ -918,6 +949,7 @@ function SpaceShell({ sidebarScrollRef }: { sidebarScrollRef: Ref<HTMLDivElement
             void bestEffort("refresh bots after opening one", refreshBots());
           }}
         />
+        </ReadOnlyCatalog.Provider>
       </Suspense>
 
       <Suspense fallback={null}>
@@ -987,7 +1019,9 @@ function SpaceShell({ sidebarScrollRef }: { sidebarScrollRef: Ref<HTMLDivElement
     <SpaceRpcProvider spaceId={shellSpaceId}>
       {initialBotsLoaded || initialLoadFailed ? (
         <InboundOriginProvider value={bootstrapMe?.inboundOrigin}>
-          <PagesProvider value={pages}>{shell}</PagesProvider>
+          <MessageSharing.Provider value={controls.canManage && import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1"}>
+            <PagesProvider value={pages}>{activeProject ? <div className="flex h-full min-h-0 flex-col"><header data-testid="project-identity" className="flex items-center justify-between border-b px-5 py-2"><span>{activeProject.name} · {activeProject.canRename?"项目负责人":"项目成员"}</span><button type="button" className="text-sm hover:underline" onClick={()=>navigate("/app")}>返回私人工作台</button></header><div className="min-h-0 flex-1">{shell}</div></div> : shell}</PagesProvider>
+          </MessageSharing.Provider>
         </InboundOriginProvider>
       ) : (
         <PageLoading />

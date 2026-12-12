@@ -215,13 +215,16 @@ function searchWords(text: string): string[] {
     .filter(Boolean);
 }
 
-/** Every query word starts a word of the text, or the text with its separators removed. */
-export function matchesWordPrefixes(text: string, query: string): boolean {
+/** Match word starts; Han queries can also occur inside an unspaced description. */
+export function matchesWordPrefixes(text: string, query: string, description = ""): boolean {
   const wanted = searchWords(query);
   const words = searchWords(text);
   const compact = words.join("");
   return wanted.every(
-    (term) => compact.startsWith(term) || words.some((word) => word.startsWith(term)),
+    (term) =>
+      compact.startsWith(term) ||
+      words.some((word) => word.startsWith(term)) ||
+      (/\p{Script=Han}/u.test(term) && description.includes(term)),
   );
 }
 
@@ -229,18 +232,23 @@ export function matchesPluginQuery(
   entry: PluginMarketplaceEntry,
   query: string,
   categoryLabel = "",
+  descriptionLabel?: (description: string) => string,
 ): boolean {
+  if (!query.trim()) return true;
+  const description = descriptionLabel?.(entry.description) ?? entry.description;
   return matchesWordPrefixes(
     [
       entry.name,
       entry.displayName,
       entry.description,
+      description === entry.description ? "" : description,
       entry.category ?? "",
       categoryLabel,
       ...entry.keywords,
       ...entry.domains,
     ].join(" "),
     query,
+    description.normalize("NFC").toLowerCase(),
   );
 }
 
@@ -319,8 +327,14 @@ function matchesPluginSearch(
   entry: PluginMarketplaceEntry,
   query: string,
   categoryLabel: (name: string) => string,
+  descriptionLabel?: (description: string) => string,
 ): boolean {
-  return matchesPluginQuery(entry, query, entry.category ? categoryLabel(entry.category) : "");
+  return matchesPluginQuery(
+    entry,
+    query,
+    entry.category ? categoryLabel(entry.category) : "",
+    descriptionLabel,
+  );
 }
 
 /** Plugins in the category, if one is chosen, that match the query or their category's label. */
@@ -329,11 +343,12 @@ export function filterPlugins(
   query: string,
   category: string | null,
   categoryLabel: (name: string) => string,
+  descriptionLabel?: (description: string) => string,
 ): PluginMarketplaceEntry[] {
   return entries.filter(
     (entry) =>
       (!category || inCategory(entry, category)) &&
-      matchesPluginSearch(entry, query, categoryLabel),
+      matchesPluginSearch(entry, query, categoryLabel, descriptionLabel),
   );
 }
 
@@ -343,12 +358,14 @@ export function filterPluginBrands(
   query: string,
   category: string | null,
   categoryLabel: (name: string) => string,
+  descriptionLabel?: (description: string) => string,
 ): PluginBrand[] {
   if (!category) return [];
   return brands.filter(
     ({ item, entry }) =>
       inCategory(entry, category) &&
-      (matchesWordPrefixes(item.name, query) || matchesPluginSearch(entry, query, categoryLabel)),
+      (matchesWordPrefixes(item.name, query) ||
+        matchesPluginSearch(entry, query, categoryLabel, descriptionLabel)),
   );
 }
 

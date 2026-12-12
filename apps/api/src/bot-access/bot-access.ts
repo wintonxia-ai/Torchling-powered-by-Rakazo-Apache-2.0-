@@ -75,6 +75,13 @@ export type BotAccessDeps = {
   auth: Pick<Auth, "verifyApiKey">;
   router: ReturnType<typeof createRouter>;
   jobs: Pick<JobPublisher, "enqueue" | "enqueueIn">;
+  checkTaskAccess?: (
+    taskId: string,
+    userId: string,
+    spaceId: string,
+    keyId: string | null,
+    operation: "read" | "reply",
+  ) => Promise<{ allowed: boolean; traceId?: string }>;
   /** Derives each callback's signing secret; see `taskCallbackRootKey`. */
   taskCallbackRootKey: string;
 };
@@ -231,11 +238,34 @@ export function createBotAccess(deps: BotAccessDeps) {
     return { actor, botId: task.botId };
   }
 
-  async function readTask(actor: Actor, taskId: string, beforeSeq?: number): Promise<PublicTask> {
+  async function guardTask(
+    caller: BotCaller,
+    actor: Actor,
+    taskId: string,
+    operation: "read" | "reply" = "read",
+  ) {
+    const checked = await deps.checkTaskAccess?.(
+      taskId,
+      actor.userId,
+      actor.spaceId,
+      "keyId" in caller ? caller.keyId : null,
+      operation,
+    );
+    if (checked && !checked.allowed)
+      throw new ClientError("FORBIDDEN", `Project task access denied (${checked.traceId})`);
+  }
+  async function readTask(
+    caller: BotCaller,
+    actor: Actor,
+    taskId: string,
+    beforeSeq?: number,
+  ): Promise<PublicTask> {
+    await guardTask(caller, actor, taskId);
     const task = await runAsTenant(actor, () =>
       readPublicTask(prisma, { taskId, userId: actor.userId, spaceId: actor.spaceId }, beforeSeq),
     );
     if (!task) throw new ClientError("NOT_FOUND", "No task with that id");
+    await guardTask(caller, actor, taskId);
     return task;
   }
 
@@ -299,10 +329,12 @@ export function createBotAccess(deps: BotAccessDeps) {
     const { taskId, messageSeq, cursor } = await send(caller, bot.actor, bot.id, input.text);
     if (input.callbackUrl && keyId) await watchTask(keyId, bot.actor, taskId, input.callbackUrl);
     return {
-      task: await readTask(bot.actor, taskId),
+      task: await readTask(caller, bot.actor, taskId),
       // What the task said before this message, when the message joined a task already going.
       earlierOutput:
-        messageSeq === undefined ? "" : (await readTask(bot.actor, taskId, messageSeq)).output,
+        messageSeq === undefined
+          ? ""
+          : (await readTask(caller, bot.actor, taskId, messageSeq)).output,
       actor: bot.actor,
       cursor,
       callbackSecret:
@@ -318,6 +350,7 @@ export function createBotAccess(deps: BotAccessDeps) {
    */
   async function sendToTask(caller: BotCaller, taskId: string, text: string) {
     const { actor, botId } = await taskActor(caller, taskId);
+    await guardTask(caller, actor, taskId, "reply");
     const sent = await send(caller, actor, botId, text);
     const [callback, joined] = await runAsTenant(actor, () =>
       Promise.all(
@@ -337,17 +370,17 @@ export function createBotAccess(deps: BotAccessDeps) {
       // that already reports somewhere keeps its own address.
       await watchTask(callback.issuerKeyId, actor, sent.taskId, callback.url);
     }
-    return { task: await readTask(actor, sent.taskId), actor, cursor: sent.cursor };
+    return { task: await readTask(caller, actor, sent.taskId), actor, cursor: sent.cursor };
   }
 
   async function getTask(caller: BotCaller, taskId: string) {
     const { actor, botId } = await taskActor(caller, taskId);
     // A settled task is never followed, so it needs no cursor and stays readable once its bot
     // is archived.
-    const settled = await readTask(actor, taskId);
+    const settled = await readTask(caller, actor, taskId);
     if (taskSettled(settled.status)) return { task: settled, actor, cursor: 0 };
     const { cursor } = await client(caller, actor).threads.head({ botId });
-    return { task: await readTask(actor, taskId), actor, cursor };
+    return { task: await readTask(caller, actor, taskId), actor, cursor };
   }
 
   /**
@@ -360,6 +393,7 @@ export function createBotAccess(deps: BotAccessDeps) {
     signal?: AbortSignal,
   ): AsyncGenerator<PublicTask | null> {
     let last = start.task;
+    await guardTask(caller, start.actor, last.id);
     yield last;
     if (taskSettled(last.status)) return;
     assertCanFollow(caller);
@@ -374,11 +408,12 @@ export function createBotAccess(deps: BotAccessDeps) {
     try {
       for await (const event of events) {
         if (event.type === "heartbeat") {
+          await guardTask(caller, start.actor, last.id);
           yield null;
           continue;
         }
         if (!TASK_EVENTS.has(event.type)) continue;
-        const next = await readTask(start.actor, last.id);
+        const next = await readTask(caller, start.actor, last.id);
         if (
           next.output === last.output &&
           next.status === last.status &&
@@ -403,7 +438,10 @@ export function createBotAccess(deps: BotAccessDeps) {
     parent?: AbortSignal,
   ): Promise<PublicTask> {
     let last = start.task;
-    if (waitMs <= 0 || taskSettled(last.status)) return last;
+    if (waitMs <= 0 || taskSettled(last.status)) {
+      await guardTask(caller, start.actor, last.id);
+      return last;
+    }
     const signal = deadlineSignal(waitMs, parent);
     try {
       for await (const task of followTask(caller, start, signal)) if (task) last = task;
@@ -413,6 +451,7 @@ export function createBotAccess(deps: BotAccessDeps) {
     // The wait may end just as access does; the snapshot goes only to a caller still allowed it.
     if (!(await stillGrants(caller, start.actor.spaceId)))
       throw new ApiKeyRefusal("UNAUTHORIZED", "Access has expired");
+    await guardTask(caller, start.actor, last.id);
     return last;
   }
 

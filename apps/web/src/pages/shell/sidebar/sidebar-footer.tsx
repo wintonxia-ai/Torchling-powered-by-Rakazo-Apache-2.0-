@@ -1,3 +1,5 @@
+import { torchlingServiceLinks } from "../../../lib/torchling-service-links";
+import { capabilityCenterName } from "../../../components/capability-center/sections";
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { NavLink } from "@rakazo/contracts";
 import { ANDROID_APP_STORE_URL, IOS_APP_STORE_URL } from "@rakazo/contracts";
@@ -17,6 +19,7 @@ import {
   Download,
   FolderOpen,
   Gauge,
+  KeyRound,
   Link2,
   LogOut,
   Plug,
@@ -25,6 +28,8 @@ import {
   Settings,
   Smartphone,
   SquareKanban,
+  Terminal,
+  UsersRound,
   UserPlus,
   UserRound,
 } from "lucide-react";
@@ -42,13 +47,14 @@ type Props = {
   email?: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onIntegrations: () => void;
-  onSkills: () => void;
+  onIntegrations?: () => void;
+  onSkills?: () => void;
   onBoard?: () => void;
   links?: NavLink[];
   onLink?: (link: NavLink) => void;
   onArtifacts: () => void;
   onSharedPages?: () => void;
+  onCollaboration?: () => void;
   onSettings: () => void;
   /** How much of the member's allowance is used; the Usage row shows only with one. */
   usage?: string | null;
@@ -84,6 +90,7 @@ export function SidebarFooter({
   onLink,
   onArtifacts,
   onSharedPages,
+  onCollaboration,
   onSettings,
   usage,
   onUsage,
@@ -168,7 +175,13 @@ export function SidebarFooter({
               onSwitch={onSwitchOrganization}
               onCreate={onCreateOrganization}
             />
-            {mini ? (
+            {onCollaboration && (
+              <Button variant="ghost" size="lg" className="w-full justify-start gap-2.5 font-normal" onClick={onCollaboration}>
+                <UsersRound className="text-muted-foreground" strokeWidth={1.75} />
+                协作管理
+              </Button>
+            )}
+            {mini && onIntegrations ? (
               <Button
                 variant="ghost"
                 size="lg"
@@ -176,7 +189,7 @@ export function SidebarFooter({
                 onClick={onIntegrations}
               >
                 <Plug className="text-muted-foreground" strokeWidth={1.75} />
-                <Trans>Connect apps</Trans>
+                {capabilityCenterName}
               </Button>
             ) : null}
             {usage ? (
@@ -203,15 +216,17 @@ export function SidebarFooter({
               <Settings className="text-muted-foreground" strokeWidth={1.75} />
               <Trans>Settings</Trans>
             </Button>
-            <Button
-              variant="ghost"
-              size="lg"
-              className="w-full justify-start gap-2.5 font-normal"
-              onClick={onSkills}
-            >
-              <ScrollText className="text-muted-foreground" strokeWidth={1.75} />
-              <Trans>Skills</Trans>
-            </Button>
+            {onSkills && (
+              <Button
+                variant="ghost"
+                size="lg"
+                className="w-full justify-start gap-2.5 font-normal"
+                onClick={onSkills}
+              >
+                <ScrollText className="text-muted-foreground" strokeWidth={1.75} />
+                <Trans>Skills</Trans>
+              </Button>
+            )}
             <Button
               variant="ghost"
               size="lg"
@@ -244,6 +259,28 @@ export function SidebarFooter({
                 <Trans>Board</Trans>
               </Button>
             ) : null}
+            {import.meta.env.VITE_TORCHLING_OPENHANDS_URL && (
+              <>
+                {torchlingServiceLinks.yseesGrants && <a
+                  className={`${buttonVariants({ variant: "ghost", size: "lg" })} w-full justify-start gap-2.5 font-normal`}
+                  href={torchlingServiceLinks.yseesGrants}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <KeyRound className="text-muted-foreground" strokeWidth={1.75} />
+                  YSEES（私网权限）
+                </a>}
+                <a
+                  className={`${buttonVariants({ variant: "ghost", size: "lg" })} w-full justify-start gap-2.5 font-normal`}
+                  href={torchlingServiceLinks.openHandsCanvas}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <Terminal className="text-muted-foreground" strokeWidth={1.75} />
+                  openhands（证书登录）
+                </a>
+              </>
+            )}
             {links.map((link) => (
               <Button
                 key={link.id}
@@ -281,7 +318,7 @@ export function SidebarFooter({
             ) : null}
             <a
               className={`${buttonVariants({ variant: "ghost", size: "lg" })} w-full justify-start gap-2.5 font-normal`}
-              href="https://github.com/elie222/rakazo/blob/main/docs/self-host.md"
+              href={torchlingServiceLinks.explore}
               target="_blank"
               rel="noreferrer"
             >
@@ -307,7 +344,7 @@ export function SidebarFooter({
           </PopoverContent>
         ) : null}
       </Popover>
-      {!mini ? (
+      {!mini && onIntegrations ? (
         <Button
           variant="secondary"
           ref={pillRef}
@@ -318,7 +355,7 @@ export function SidebarFooter({
           <span ref={labelRef} className="flex min-w-0 items-center gap-2">
             <Plug className="text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
             <span className="truncate">
-              <Trans>Connect apps</Trans>
+              {capabilityCenterName}
             </span>
           </span>
           <AppMarkStack

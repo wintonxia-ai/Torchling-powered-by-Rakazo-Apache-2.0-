@@ -536,6 +536,7 @@ export class PiAgentRuntime implements AgentRuntime {
                     },
                   ),
                 target.config.cacheCapabilities?.retentionMode,
+                request.onProviderDispatch ? {run:request.runId,provider:target.model.provider,model:target.model.id,captureVisibleOutput:request.captureVisibleOutput,observe:request.onProviderDispatch} : undefined,
               ),
               setThinking,
             );

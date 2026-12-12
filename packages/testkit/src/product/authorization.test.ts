@@ -394,7 +394,7 @@ describeWithDatabase("API authorization and resource isolation", () => {
       ],
       ["bots/importSetupState"],
       ["bots/templates"],
-      ["bots/createFromTemplate", { templateId: "morning-briefing", version: 1 }],
+      ["bots/createFromTemplate", { templateId: "BOT-001", version: 1 }],
       ["bots/reorder"],
       ["bots/restoreInstructions"],
       ["bots/setComputer"],

@@ -449,6 +449,7 @@ export function DeleteBotDialog({
 
 /** The space the Space settings section acts on. */
 export type SettingsSpace = {
+  personalVault?: boolean;
   id: string;
   name: string;
   canRename?: boolean;

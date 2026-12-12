@@ -10,6 +10,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { createRoot } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../lib/query/rpc", () => {
@@ -207,13 +208,13 @@ async function render(description = "Billing", overrides: Partial<Bot> = {}, foc
   await act(async () => {
     root.render(
       <QueryClientProvider client={queryClient}>
-        <BotSettings
+        <MemoryRouter><BotSettings
           focusModel={focusModel}
           bot={bot(description, overrides)}
           onSave={onSave}
           onExport={onExport}
           onClear={() => undefined}
-        />
+        /></MemoryRouter>
       </QueryClientProvider>,
     );
   });
@@ -320,6 +321,46 @@ it("shows the profile and folds the settings away", async () => {
       (node) => node.firstChild?.textContent,
     ),
   ).toEqual(["Model", "Notifications", "Own computer"]);
+});
+
+it("shows the company profile beside the avatar with independent sources and no save on open", async () => {
+  vi.stubEnv("VITE_TORCHLING_ISOLATED_GOVERNANCE", "1");
+  try {
+    await render("Helps colleagues find reports");
+    const profile = container.querySelector('[data-testid="bot-profile"]')!;
+    expect(profile).toBeTruthy();
+    expect(settingsButton().getAttribute("aria-expanded")).toBe("false");
+    expect([...profile.querySelectorAll("summary")].map((row) => row.textContent)).toEqual([
+      expect.stringContaining("基础人设"),
+      "技能与能力",
+      "工作流",
+      "应用权限",
+      expect.stringContaining("Bot 记忆"),
+      expect.stringContaining("协作名片"),
+    ]);
+    const rows = [...profile.querySelectorAll("summary")];
+    const summaries = rows.map((row) => row.textContent);
+    const guide = [...profile.querySelectorAll("button")].find((button) =>
+      button.textContent?.includes("使用说明"),
+    )!;
+    expect(guide.getAttribute("aria-pressed")).toBe("false");
+    expect(profile.textContent).not.toContain("改了什么");
+    await act(async () => guide.click());
+    expect(guide.getAttribute("aria-pressed")).toBe("true");
+    expect(rows[0]?.textContent).toContain("先写进展");
+    expect(rows[4]?.textContent).toContain("点文件名读笔记");
+    expect(rows[5]?.textContent).toContain("会议纪要");
+    expect(profile.querySelector('[data-testid="profile-positions"] a')?.textContent).toContain("打开岗位工作台");
+    expect(profile.querySelector("details[open]")).toBeNull();
+    await act(async () => guide.click());
+    expect(rows.map((row) => row.textContent)).toEqual(summaries);
+    expect(profile.querySelector('textarea[id$="-instructions"]')).not.toBeNull();
+    expect(profile.querySelector('textarea[id$="-description"]')).not.toBeNull();
+    expect(container.querySelectorAll('textarea[id$="-instructions"]')).toHaveLength(1);
+    expect(onSave).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 
 describe("BotSettings model choices", () => {
@@ -856,7 +897,7 @@ describe("BotSettings avatar set persistence", () => {
     await render("Billing", { color: "#10B981" });
     const control = () => container.querySelector<HTMLButtonElement>('[aria-label="Avatar set"]')!;
     await act(async () => control().click());
-    expect(onSave.mock.lastCall?.[0]).toMatchObject({ avatarSet: "rakazo", color: "#F97316" });
+    expect(onSave.mock.lastCall?.[0]).toEqual({ avatarSet: "rakazo", color: "#F97316" });
     expect(control().getAttribute("data-avatar-set")).toBe("rakazo");
     await act(async () => root.unmount());
     root = createRoot(container);
@@ -881,7 +922,7 @@ describe("BotSettings avatar set persistence", () => {
     await act(async () =>
       container.querySelector<HTMLButtonElement>('[aria-label="Avatar color"]')!.click(),
     );
-    expect(onSave.mock.lastCall?.[0]).not.toHaveProperty("avatarSet");
+    expect(onSave.mock.lastCall?.[0]).toEqual({ color: "blue" });
     expect(
       container.querySelector('[aria-label="Avatar set"]')?.getAttribute("data-avatar-set"),
     ).toBe("rakazo");

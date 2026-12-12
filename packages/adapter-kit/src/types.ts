@@ -727,6 +727,9 @@ export type AgentContextStrategy = "current" | "retrieval" | "snapshots" | "cach
 export const DEFAULT_CONTEXT_STRATEGY: AgentContextStrategy = "retrieval";
 
 export interface AgentRunRequest {
+  /** Opt-in transport observer. It receives serialized bodies transiently, never headers or URLs. */
+  captureVisibleOutput?: boolean;
+  onProviderDispatch?: (event:{run:string;id:string;provider:string;model:string;phase:"dispatch"|"response"|"transport_error"|"sdk_result"|"unsupported"; previousAttempt?:string; endpoint?:string; finishReason?:string; visibleOutput?:string; outputTruncated?:boolean; usage?:{input:number;output:number;cacheRead:number;cacheWrite:number}; toolNames?:string[];status?:number;body?:string})=>Promise<void>;
   /** Awaited producer-side accounting, independent of event-consumer cancellation. */
   onUsage?: (event: Extract<AgentRuntimeEvent, { type: "usage" }>) => void | Promise<void>;
   contextStrategy?: AgentContextStrategy;

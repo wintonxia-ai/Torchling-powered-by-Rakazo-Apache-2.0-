@@ -1,6 +1,7 @@
 import type { Bot, BotSection, Group } from "@rakazo/contracts";
 import { chatSnoozed } from "@rakazo/core";
-import { ContextMenu } from "@rakazo/ui-web";
+import { Trans } from "@lingui/react/macro";
+import { ContextMenu, ContextMenuContent, ContextMenuItem } from "@rakazo/ui-web";
 import type { ComponentProps, Dispatch, ReactNode, SetStateAction } from "react";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { lazyOverlay } from "../../../components/ErrorBoundary";
@@ -95,6 +96,7 @@ export function ChatMenu({
 
 /** The right-click menu for a bot or group in the roster or search results. */
 export function ChatContextMenu({
+  conversationOnly = false,
   rpc,
   bot,
   group,
@@ -108,6 +110,7 @@ export function ChatContextMenu({
   openChatSettings,
   navigate,
 }: {
+  conversationOnly?: boolean;
   rpc: ReturnType<typeof createSpaceRpc>;
   bot: Bot | undefined;
   group: Group | undefined;
@@ -123,6 +126,15 @@ export function ChatContextMenu({
 }) {
   const chat = bot ?? group;
   if (!chat) return null;
+  if (conversationOnly) return (
+    <ContextMenuContent>
+      <ContextMenuItem onClick={() => {
+        onClose();
+        if (bot) void (chat.unread ? read.markBotRead(bot.id) : read.markBotUnread(bot.id)).catch(() => undefined);
+        else if (group) read.toggleGroupUnread(group.id, !chat.unread);
+      }}>{chat.unread ? <Trans>Mark as read</Trans> : <Trans>Mark as unread</Trans>}</ContextMenuItem>
+    </ContextMenuContent>
+  );
   const target = bot
     ? { kind: "bot" as const, chat: bot }
     : { kind: "group" as const, chat: group! };

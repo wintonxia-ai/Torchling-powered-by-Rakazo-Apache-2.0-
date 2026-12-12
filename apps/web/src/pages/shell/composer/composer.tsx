@@ -63,7 +63,6 @@ import {
 } from "./composer-parts";
 import type { QuoteActions } from "./composer-quotes";
 import { ComposerQuotes } from "./composer-quotes";
-import { recordMessageSent } from "./github-star-prompt";
 import { HoldToTalkStrip, useHoldToTalk } from "./hold-to-talk";
 import type { ArmedQuote } from "./use-composer-actions";
 import { useComposerFileDrop } from "./use-composer-file-drop";
@@ -511,10 +510,7 @@ const ComposerBody = memo(function Composer({
           ? onSend(text, mentions, clientNonce, imageHandling)
           : onSend(text, mentions, clientNonce))) !== false;
       settleComposerDraftSubmission(draftKey, submission, accepted);
-      if (accepted) {
-        recordMessageSent();
-        return;
-      }
+      if (accepted) return;
     } catch {
       settleComposerDraftSubmission(draftKey, submission, false);
       // A rejected callback leaves acceptance unknown; do not restore a possible

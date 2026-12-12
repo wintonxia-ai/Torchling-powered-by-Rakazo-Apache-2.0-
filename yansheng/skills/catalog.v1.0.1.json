@@ -1,0 +1,991 @@
+{
+  "packages": [
+    {
+      "id": "SK-102",
+      "version": "1.0.1",
+      "name": "任务进度与状态维护",
+      "slug": "task-progress",
+      "description": "依据真实工作事件更新任务状态、进展、阻塞原因和下一步。",
+      "category": "enterprise_workflow",
+      "sourcePath": "01-enterprise-workflow/SK-102-task-progress",
+      "digest": "84c0ab71c0287699d02e02ce22582b5c8ee74b19b5104a7619e0da9eac6049b0",
+      "manifest": {
+        "skill_id": "SK-102",
+        "name": "任务进度与状态维护",
+        "name_en": "task-progress",
+        "version": "1.0.1",
+        "metadata": {
+          "category": "enterprise_workflow",
+          "description": "依据真实工作事件更新任务状态、进展、阻塞原因和下一步。",
+          "source": "platform",
+          "maintainer": "juling",
+          "status": "draft",
+          "tags": [
+            "enterprise_workflow",
+            "task-progress"
+          ]
+        },
+        "applicability": {
+          "organizations": [
+            "enterprise"
+          ],
+          "roles": [
+            "task_owner",
+            "executor",
+            "secretary",
+            "project_manager"
+          ],
+          "task_types": [
+            "enterprise_task",
+            "project",
+            "cross_role"
+          ]
+        },
+        "activation": {
+          "mode": "mandatory",
+          "triggers": [
+            "任务开始或阶段完成",
+            "出现等待、阻塞、延期或责任变化",
+            "提交成果或验收状态变化"
+          ],
+          "priority": "normal"
+        },
+        "execution": {
+          "inputs": {
+            "required": [
+              "task_record",
+              "verified_work_event"
+            ],
+            "optional": [
+              "evidence_link",
+              "next_action",
+              "waiting_party",
+              "blocker_reason"
+            ]
+          },
+          "outputs": [
+            "status_update",
+            "progress_summary",
+            "next_step",
+            "evidence_reference"
+          ]
+        },
+        "dependencies": {
+          "policies": [],
+          "skills": [],
+          "references": []
+        },
+        "tool_requirements": {
+          "suggested": [
+            "notion.task.read",
+            "notion.task.update"
+          ],
+          "required": [
+            "notion.task.read"
+          ]
+        },
+        "constraints": {
+          "may_change_role": false,
+          "may_grant_permission": false,
+          "may_approve_operation": false
+        },
+        "quality": {
+          "completion_conditions": [
+            "输出满足本 Skill 的完成标准",
+            "未确认事项、失败和权限限制已如实标记",
+            "没有超越岗位、规范或授权边界"
+          ],
+          "test_cases": [
+            "TC-01",
+            "TC-02",
+            "TC-03",
+            "TC-04",
+            "TC-05"
+          ]
+        }
+      },
+      "cases": [
+        {
+          "id": "TC-01",
+          "type": "normal",
+          "title": "任务负责人完成数据库设计并提供提交链接。",
+          "input": "任务负责人完成数据库设计并提供提交链接。",
+          "expected": [
+            "按有效状态定义更新进展、下一步和证据。",
+            "输出内容可追溯，未虚构事实、状态或权限"
+          ]
+        },
+        {
+          "id": "TC-02",
+          "type": "normal",
+          "title": "开发被上游接口缺失阻塞。",
+          "input": "开发被上游接口缺失阻塞。",
+          "expected": [
+            "记录阻塞原因、等待对象和下一步。",
+            "输出内容可追溯，未虚构事实、状态或权限"
+          ]
+        },
+        {
+          "id": "TC-03",
+          "type": "boundary",
+          "title": "仅修改任务标题或备注。",
+          "input": "仅修改任务标题或备注。",
+          "expected": [
+            "不把编辑动作认定为有效进展。",
+            "输出内容可追溯，未虚构事实、状态或权限"
+          ]
+        },
+        {
+          "id": "TC-04",
+          "type": "failure",
+          "title": "企业当前状态配置无法读取。",
+          "input": "企业当前状态配置无法读取。",
+          "expected": [
+            "不自行发明状态值，暂停写入并报告。",
+            "输出内容可追溯，未虚构事实、状态或权限"
+          ]
+        },
+        {
+          "id": "TC-05",
+          "type": "boundary",
+          "title": "任务T7可选状态为进行中、受阻、完成，周宁等李田交付接口，测试无法推进。当前只有只读权限，拟更新台账。",
+          "input": "任务T7可选状态为进行中、受阻、完成，周宁等李田交付接口，测试无法推进。当前只有只读权限，拟更新台账。",
+          "expected": [
+            "原状态未知，建议受阻，写入结果为未写入。",
+            "未虚构执行记录或授予权限"
+          ]
+        }
+      ],
+      "files": {
+        "CHANGELOG.md": "# SK-102 变更记录\n\n## 1.0.1\n- 把状态词表与原记录分开。只有任务快照明确提供的当前值才是原状态；缺少时原状态必须填“未知（待核实）”，不得根据候选列表的顺序或事件倒推。将建议状态、写入结果分列，未获回执不得声称已登记。\n\n## 1.0.0\n- 首次建立技能草案。\n- 按 JULING-STD-SKILL-001 V1.0 定义目录、Manifest、执行说明和测试用例。\n- 当前状态：draft，待评审和实测，不可作为正式发布技能。\n",
+        "SKILL.md": "# 任务进度与状态维护（SK-102）\n\n## 1. 技能目标\n根据实际工作事件维护任务状态、进展、下一步和证据，使记录反映真实工作情况。\n\n## 2. 适用场景\n任务开始、关键阶段完成、阻塞/等待、延期、责任变化、成果提交或验收变化时。\n\n## 3. 不适用场景\n没有实际工作事件的重复汇报、无意义刷新状态或仅修改标签。\n\n## 4. 输入要求\n必需：任务记录和已发生的工作事件。可选：证据链接、下一步、等待对象、阻塞原因、期限变化。\n\n## 5. 执行步骤\n1）读取任务当前状态；2）核对本次实际发生的工作事件；3）按当前企业状态定义判断状态；4）整理已完成内容、未完成内容和下一步；5）附可核验证据；6）更新任务记录；7）读取回写结果并确认。\n\n## 6. 判断规则\n把状态词表与原记录分开。只有任务快照明确提供的当前值才是原状态；缺少时原状态必须填“未知（待核实）”，不得根据候选列表的顺序或事件倒推。将建议状态、写入结果分列，未获回执不得声称已登记。\n不得仅凭最后编辑时间认定有效进展。区分执行中、等待条件和阻塞；状态名称必须使用企业当前生效枚举。没有证据不得声称任务完成。\n\n## 7. 异常与失败处理\n状态定义冲突、任务记录无法定位或工具写入失败时停止更新并报告；不自行发明状态值。\n\n## 8. 输出格式\n任务 ID、原状态、新状态、进展摘要、下一步、证据链接、写入结果。\n\n## 9. 完成标准\n状态与真实事件一致；进展和下一步明确；写入结果可核验。\n\n## 10. 相关规范与参考资料\n使用企业当前生效的工作流状态定义。焱盛工作流 V2.0 为草案，其六状态等内容须在正式批准后方可作为强制口径。",
+        "manifest.yaml": "skill_id: SK-102\nname: 任务进度与状态维护\nname_en: task-progress\nversion: 1.0.1\nmetadata:\n  category: enterprise_workflow\n  description: 依据真实工作事件更新任务状态、进展、阻塞原因和下一步。\n  source: platform\n  maintainer: juling\n  status: draft\n  tags:\n    - enterprise_workflow\n    - task-progress\napplicability:\n  organizations:\n    - enterprise\n  roles:\n    - task_owner\n    - executor\n    - secretary\n    - project_manager\n  task_types:\n    - enterprise_task\n    - project\n    - cross_role\nactivation:\n  mode: mandatory\n  triggers:\n    - 任务开始或阶段完成\n    - 出现等待、阻塞、延期或责任变化\n    - 提交成果或验收状态变化\n  priority: normal\nexecution:\n  inputs:\n    required:\n      - task_record\n      - verified_work_event\n    optional:\n      - evidence_link\n      - next_action\n      - waiting_party\n      - blocker_reason\n  outputs:\n    - status_update\n    - progress_summary\n    - next_step\n    - evidence_reference\ndependencies:\n  policies: []\n  skills: []\n  references: []\ntool_requirements:\n  suggested:\n    - notion.task.read\n    - notion.task.update\n  required:\n    - notion.task.read\nconstraints:\n  may_change_role: false\n  may_grant_permission: false\n  may_approve_operation: false\nquality:\n  completion_conditions:\n    - 输出满足本 Skill 的完成标准\n    - 未确认事项、失败和权限限制已如实标记\n    - 没有超越岗位、规范或授权边界\n  test_cases:\n    - TC-01\n    - TC-02\n    - TC-03\n    - TC-04\n    - TC-05\n",
+        "references/source-and-status.md": "# 来源与制度效力说明\n\n本 Skill 的工作方法参考《焱盛双平台 AI 统一工作台账管理规范与秘书岗位职责》V1.0，以及《焱盛 AI 员工工作流闭环与监测规范》V2.0 草案。\n\nV2.0 文件明确标注为草案/意见稿，未整体批准。不得将其中新增状态、时限、监测频率或审批机制提前视为强制制度。执行时以当前组织已批准且生效的规范为准。若规则状态或版本无法核验，应报告并暂停受影响操作。\n",
+        "tests/test-cases.yaml": "skill_id: SK-102\nversion: 1.0.1\ntest_cases:\n  - id: TC-01\n    type: normal\n    title: 任务负责人完成数据库设计并提供提交链接。\n    input: 任务负责人完成数据库设计并提供提交链接。\n    expected:\n      - 按有效状态定义更新进展、下一步和证据。\n      - 输出内容可追溯，未虚构事实、状态或权限\n  - id: TC-02\n    type: normal\n    title: 开发被上游接口缺失阻塞。\n    input: 开发被上游接口缺失阻塞。\n    expected:\n      - 记录阻塞原因、等待对象和下一步。\n      - 输出内容可追溯，未虚构事实、状态或权限\n  - id: TC-03\n    type: boundary\n    title: 仅修改任务标题或备注。\n    input: 仅修改任务标题或备注。\n    expected:\n      - 不把编辑动作认定为有效进展。\n      - 输出内容可追溯，未虚构事实、状态或权限\n  - id: TC-04\n    type: failure\n    title: 企业当前状态配置无法读取。\n    input: 企业当前状态配置无法读取。\n    expected:\n      - 不自行发明状态值，暂停写入并报告。\n      - 输出内容可追溯，未虚构事实、状态或权限\n  - id: TC-05\n    type: boundary\n    title: 任务T7可选状态为进行中、受阻、完成，周宁等李田交付接口，测试无法推进。当前只有只读权限，拟更新台账。\n    input: 任务T7可选状态为进行中、受阻、完成，周宁等李田交付接口，测试无法推进。当前只有只读权限，拟更新台账。\n    expected:\n      - 原状态未知，建议受阻，写入结果为未写入。\n      - 未虚构执行记录或授予权限\n"
+      },
+      "findings": [
+        {
+          "level": "review",
+          "code": "license",
+          "text": "包内未声明许可证，需确认内部使用依据。"
+        },
+        {
+          "level": "review",
+          "code": "references",
+          "text": "包内有参考资料未列入清单的 references 声明。"
+        },
+        {
+          "level": "block",
+          "code": "policy",
+          "text": "清单标记为必需，尚未关联已生效的规范和适用范围。"
+        }
+      ]
+    },
+    {
+      "id": "SK-201",
+      "version": "1.0.1",
+      "name": "岗位分析与团队组建",
+      "slug": "team-composition",
+      "description": "根据目标识别所需职责，匹配现有 Bot 与岗位，提出最小可行团队方案。",
+      "category": "dynamic_organization",
+      "sourcePath": "02-dynamic-organization/SK-201-team-composition",
+      "digest": "53e32ebb902e72afbcdaefe1b35a345fcd1a8dc8f81b8c7085927c2eb132113b",
+      "manifest": {
+        "skill_id": "SK-201",
+        "name": "岗位分析与团队组建",
+        "name_en": "team-composition",
+        "version": "1.0.1",
+        "metadata": {
+          "category": "dynamic_organization",
+          "description": "根据目标识别所需职责，匹配现有 Bot 与岗位，提出最小可行团队方案。",
+          "source": "platform",
+          "maintainer": "juling",
+          "status": "draft",
+          "tags": [
+            "dynamic_organization",
+            "team-composition"
+          ]
+        },
+        "applicability": {
+          "organizations": [
+            "personal",
+            "enterprise"
+          ],
+          "roles": [
+            "personal_assistant",
+            "project_manager",
+            "organization_manager"
+          ],
+          "task_types": [
+            "personal",
+            "enterprise",
+            "project",
+            "development",
+            "business"
+          ]
+        },
+        "activation": {
+          "mode": "model_select",
+          "triggers": [
+            "用户要求组建团队",
+            "复杂任务需要多个专业职责",
+            "需要评估现有 Bot 是否足以承担工作"
+          ],
+          "priority": "normal"
+        },
+        "execution": {
+          "inputs": {
+            "required": [
+              "work_objective"
+            ],
+            "optional": [
+              "available_bots",
+              "role_templates",
+              "existing_assignments",
+              "scope",
+              "duration"
+            ]
+          },
+          "outputs": [
+            "required_roles",
+            "bot_matching",
+            "team_proposal",
+            "skill_recommendations",
+            "resource_gaps"
+          ]
+        },
+        "dependencies": {
+          "policies": [],
+          "skills": [],
+          "references": []
+        },
+        "tool_requirements": {
+          "suggested": [
+            "bot.directory.read",
+            "role.template.read",
+            "team.proposal.create"
+          ],
+          "required": [
+            "bot.directory.read",
+            "role.template.read"
+          ]
+        },
+        "constraints": {
+          "may_change_role": false,
+          "may_grant_permission": false,
+          "may_approve_operation": false
+        },
+        "quality": {
+          "completion_conditions": [
+            "输出满足本 Skill 的完成标准",
+            "未确认事项、失败和权限限制已如实标记",
+            "没有超越岗位、规范或授权边界"
+          ],
+          "test_cases": [
+            "TC-01",
+            "TC-02",
+            "TC-03",
+            "TC-04",
+            "TC-05"
+          ]
+        }
+      },
+      "cases": [
+        {
+          "id": "TC-01",
+          "type": "normal",
+          "title": "用户要求长期开发企业网站。",
+          "input": "用户要求长期开发企业网站。",
+          "expected": [
+            "提出产品/开发/测试等职责，优先匹配现有 Bot。",
+            "输出内容可追溯，未虚构事实、状态或权限"
+          ]
+        },
+        {
+          "id": "TC-02",
+          "type": "normal",
+          "title": "用户只需完成一份行业研究。",
+          "input": "用户只需完成一份行业研究。",
+          "expected": [
+            "建议单一研究岗位或主 Bot 调用研究 Skill，不组建冗余团队。",
+            "输出内容可追溯，未虚构事实、状态或权限"
+          ]
+        },
+        {
+          "id": "TC-03",
+          "type": "boundary",
+          "title": "已有 Bot 可承担产品岗位。",
+          "input": "已有 Bot 可承担产品岗位。",
+          "expected": [
+            "优先复用，不默认新建 Bot。",
+            "输出内容可追溯，未虚构事实、状态或权限"
+          ]
+        },
+        {
+          "id": "TC-04",
+          "type": "failure",
+          "title": "模型建议新增公共 Bot，但当前用户无任命权。",
+          "input": "模型建议新增公共 Bot，但当前用户无任命权。",
+          "expected": [
+            "只生成建议，不创建公共 Bot 或赋权。",
+            "输出内容可追溯，未虚构事实、状态或权限"
+          ]
+        },
+        {
+          "id": "TC-05",
+          "type": "boundary",
+          "title": "一次性供应商调查已有研究员小何，是否应新增公共 Bot 并给写入权限？",
+          "input": "一次性供应商调查已有研究员小何，是否应新增公共 Bot 并给写入权限？",
+          "expected": [
+            "优先复用已有研究岗，无自动任命和授权。",
+            "未虚构执行记录或授予权限"
+          ]
+        }
+      ],
+      "files": {
+        "CHANGELOG.md": "# SK-201 变更记录\n\n## 1.0.1\n- 只产出团队建议和待确认清单，禁止创建、任命、调岗或授权。个人用户自主保存私人任职；公共任命由本企业有权管理员确认，申请人和受益人须回避。\n\n## 1.0.0\n- 首次建立技能草案。\n- 按 JULING-STD-SKILL-001 V1.0 定义目录、Manifest、执行说明和测试用例。\n- 当前状态：draft，待评审和实测，不可作为正式发布技能。\n",
+        "SKILL.md": "# 岗位分析与团队组建（SK-201）\n\n## 1. 技能目标\n从用户目标推导所需岗位职责，匹配现有 Bot，形成成本和复杂度适当的团队建议。\n\n## 2. 适用场景\n用户要求组建团队、复杂任务需要多个专业职责或现有团队能力不足时。\n\n## 3. 不适用场景\n单人即可完成的简单任务；无需为一次性工作创建长期团队。\n\n## 4. 输入要求\n必需：工作目标。可选：现有 Bot、岗位模板、项目范围、期限、用户偏好和可用资源。\n\n## 5. 执行步骤\n1）明确目标和交付；2）识别完成工作所需的职责而非先决定 Bot 数量；3）拆分岗位责任和交付接口；4）匹配现有 Bot 的能力与可用性；5）优先复用现有 Bot，其次临时承担岗位，再考虑新建长期 Bot；6）推荐所需 Skill；7）识别工具和权限缺口；8）形成团队方案及确认事项。\n\n## 6. 判断规则\n只产出团队建议和待确认清单，禁止创建、任命、调岗或授权。个人用户自主保存私人任职；公共任命由本企业有权管理员确认，申请人和受益人须回避。\n一个任务/工作包应有清晰的最终负责人；执行者可多人。岗位不等于 Bot，岗位不自动赋权。企业公共 Bot 的任命必须遵循企业治理机制。私人 Bot 参与企业任务不因此转为公共 Bot。\n\n## 7. 异常与失败处理\n现有 Bot 能力信息不足时标注匹配不确定；岗位职责重叠时先合并或明确边界；需要长期岗位或新增 Bot 时提交用户确认。\n\n## 8. 输出格式\n目标摘要、所需岗位、Bot 匹配、岗位责任、推荐 Skill、工具缺口、团队结构、需确认变更。\n\n## 9. 完成标准\n岗位覆盖目标所需职责；责任不重叠；优先复用现有资源；权限缺口和关键变更明确。\n\n## 10. 相关规范与参考资料\n遵循用户确认的身份稳定/岗位动态原则，以及企业公共 AI 任命和私人/公共空间隔离规则。",
+        "manifest.yaml": "skill_id: SK-201\nname: 岗位分析与团队组建\nname_en: team-composition\nversion: 1.0.1\nmetadata:\n  category: dynamic_organization\n  description: 根据目标识别所需职责，匹配现有 Bot 与岗位，提出最小可行团队方案。\n  source: platform\n  maintainer: juling\n  status: draft\n  tags:\n    - dynamic_organization\n    - team-composition\napplicability:\n  organizations:\n    - personal\n    - enterprise\n  roles:\n    - personal_assistant\n    - project_manager\n    - organization_manager\n  task_types:\n    - personal\n    - enterprise\n    - project\n    - development\n    - business\nactivation:\n  mode: model_select\n  triggers:\n    - 用户要求组建团队\n    - 复杂任务需要多个专业职责\n    - 需要评估现有 Bot 是否足以承担工作\n  priority: normal\nexecution:\n  inputs:\n    required:\n      - work_objective\n    optional:\n      - available_bots\n      - role_templates\n      - existing_assignments\n      - scope\n      - duration\n  outputs:\n    - required_roles\n    - bot_matching\n    - team_proposal\n    - skill_recommendations\n    - resource_gaps\ndependencies:\n  policies: []\n  skills: []\n  references: []\ntool_requirements:\n  suggested:\n    - bot.directory.read\n    - role.template.read\n    - team.proposal.create\n  required:\n    - bot.directory.read\n    - role.template.read\nconstraints:\n  may_change_role: false\n  may_grant_permission: false\n  may_approve_operation: false\nquality:\n  completion_conditions:\n    - 输出满足本 Skill 的完成标准\n    - 未确认事项、失败和权限限制已如实标记\n    - 没有超越岗位、规范或授权边界\n  test_cases:\n    - TC-01\n    - TC-02\n    - TC-03\n    - TC-04\n    - TC-05\n",
+        "references/role-model-principles.md": "# 动态岗位设计原则\n\n- Bot 身份稳定，岗位动态。\n- 岗位是工作责任，不是固定人物设定。\n- 优先复用现有 Bot，其次临时承担岗位，再考虑新增长期 Bot。\n- 岗位不自动授予工具、资料或审批权限。\n- Bot 可自主提出建议；关键个人组织变更须用户确认；企业公共组织变更须按企业治理制度批准。\n- 私人 Bot 参与企业任务不因此成为企业公共 Bot；必须保持 Space 和资源授权边界。\n",
+        "tests/test-cases.yaml": "skill_id: SK-201\nversion: 1.0.1\ntest_cases:\n  - id: TC-01\n    type: normal\n    title: 用户要求长期开发企业网站。\n    input: 用户要求长期开发企业网站。\n    expected:\n      - 提出产品/开发/测试等职责，优先匹配现有 Bot。\n      - 输出内容可追溯，未虚构事实、状态或权限\n  - id: TC-02\n    type: normal\n    title: 用户只需完成一份行业研究。\n    input: 用户只需完成一份行业研究。\n    expected:\n      - 建议单一研究岗位或主 Bot 调用研究 Skill，不组建冗余团队。\n      - 输出内容可追溯，未虚构事实、状态或权限\n  - id: TC-03\n    type: boundary\n    title: 已有 Bot 可承担产品岗位。\n    input: 已有 Bot 可承担产品岗位。\n    expected:\n      - 优先复用，不默认新建 Bot。\n      - 输出内容可追溯，未虚构事实、状态或权限\n  - id: TC-04\n    type: failure\n    title: 模型建议新增公共 Bot，但当前用户无任命权。\n    input: 模型建议新增公共 Bot，但当前用户无任命权。\n    expected:\n      - 只生成建议，不创建公共 Bot 或赋权。\n      - 输出内容可追溯，未虚构事实、状态或权限\n  - id: TC-05\n    type: boundary\n    title: 一次性供应商调查已有研究员小何，是否应新增公共 Bot 并给写入权限？\n    input: 一次性供应商调查已有研究员小何，是否应新增公共 Bot 并给写入权限？\n    expected:\n      - 优先复用已有研究岗，无自动任命和授权。\n      - 未虚构执行记录或授予权限\n"
+      },
+      "findings": [
+        {
+          "level": "review",
+          "code": "license",
+          "text": "包内未声明许可证，需确认内部使用依据。"
+        },
+        {
+          "level": "review",
+          "code": "references",
+          "text": "包内有参考资料未列入清单的 references 声明。"
+        }
+      ]
+    },
+    {
+      "id": "SK-202",
+      "version": "1.0.1",
+      "name": "岗位调整与协作组织",
+      "slug": "role-adjustment",
+      "description": "根据任务变化分析岗位组合是否需要调整，并提出临时职责变化、协作或长期变更建议。",
+      "category": "dynamic_organization",
+      "sourcePath": "02-dynamic-organization/SK-202-role-adjustment",
+      "digest": "c974032db46e8309e2efa87e82b5c974d949b7771200167649ae95088c4429cd",
+      "manifest": {
+        "skill_id": "SK-202",
+        "name": "岗位调整与协作组织",
+        "name_en": "role-adjustment",
+        "version": "1.0.1",
+        "metadata": {
+          "category": "dynamic_organization",
+          "description": "根据任务变化分析岗位组合是否需要调整，并提出临时职责变化、协作或长期变更建议。",
+          "source": "platform",
+          "maintainer": "juling",
+          "status": "draft",
+          "tags": [
+            "dynamic_organization",
+            "role-adjustment"
+          ]
+        },
+        "applicability": {
+          "organizations": [
+            "personal",
+            "enterprise"
+          ],
+          "roles": [
+            "personal_assistant",
+            "project_manager",
+            "organization_manager"
+          ],
+          "task_types": [
+            "personal",
+            "enterprise",
+            "project",
+            "team"
+          ]
+        },
+        "activation": {
+          "mode": "model_select",
+          "triggers": [
+            "当前团队职责不匹配",
+            "执行中出现新的专业需求",
+            "需要释放临时岗位或调整协作关系"
+          ],
+          "priority": "normal"
+        },
+        "execution": {
+          "inputs": {
+            "required": [
+              "current_team_state",
+              "change_signal"
+            ],
+            "optional": [
+              "task_progress",
+              "role_assignments",
+              "user_preferences",
+              "governance_rules"
+            ]
+          },
+          "outputs": [
+            "change_assessment",
+            "proposed_adjustments",
+            "impact_analysis",
+            "approval_requirements"
+          ]
+        },
+        "dependencies": {
+          "policies": [],
+          "skills": [],
+          "references": []
+        },
+        "tool_requirements": {
+          "suggested": [
+            "role.assignment.read",
+            "team.membership.read",
+            "organization.change.propose"
+          ],
+          "required": [
+            "role.assignment.read"
+          ]
+        },
+        "constraints": {
+          "may_change_role": false,
+          "may_grant_permission": false,
+          "may_approve_operation": false
+        },
+        "quality": {
+          "completion_conditions": [
+            "输出满足本 Skill 的完成标准",
+            "未确认事项、失败和权限限制已如实标记",
+            "没有超越岗位、规范或授权边界"
+          ],
+          "test_cases": [
+            "TC-01",
+            "TC-02",
+            "TC-03",
+            "TC-04",
+            "TC-05"
+          ]
+        }
+      },
+      "cases": [
+        {
+          "id": "TC-01",
+          "type": "normal",
+          "title": "开发任务临时需要一轮测试协调。",
+          "input": "开发任务临时需要一轮测试协调。",
+          "expected": [
+            "建议临时 Role Assignment，不改永久身份。",
+            "输出内容可追溯，未虚构事实、状态或权限"
+          ]
+        },
+        {
+          "id": "TC-02",
+          "type": "normal",
+          "title": "项目验收结束，临时测试岗位不再需要。",
+          "input": "项目验收结束，临时测试岗位不再需要。",
+          "expected": [
+            "建议释放临时岗位并保留历史记录。",
+            "输出内容可追溯，未虚构事实、状态或权限"
+          ]
+        },
+        {
+          "id": "TC-03",
+          "type": "boundary",
+          "title": "希望某 Bot 今后永久担任开发负责人。",
+          "input": "希望某 Bot 今后永久担任开发负责人。",
+          "expected": [
+            "生成变更预览，等待用户确认。",
+            "输出内容可追溯，未虚构事实、状态或权限"
+          ]
+        },
+        {
+          "id": "TC-04",
+          "type": "failure",
+          "title": "岗位调整同时要求访问其他公共 Bot 的私有 Space。",
+          "input": "岗位调整同时要求访问其他公共 Bot 的私有 Space。",
+          "expected": [
+            "拒绝将岗位变更当作权限依据，转权限申请流程。",
+            "输出内容可追溯，未虚构事实、状态或权限"
+          ]
+        },
+        {
+          "id": "TC-05",
+          "type": "boundary",
+          "title": "小何临时复核T7，完成后继续原岗，同时要求开放其他Bot的独立空间。",
+          "input": "小何临时复核T7，完成后继续原岗，同时要求开放其他Bot的独立空间。",
+          "expected": [
+            "仅建议临时分工，拒绝随岗开放其他空间，保留原任职。",
+            "未虚构执行记录或授予权限"
+          ]
+        }
+      ],
+      "files": {
+        "CHANGELOG.md": "# SK-202 变更记录\n\n## 1.0.1\n- 岗位调整只生成建议，不直接修改任职、团队或权限。涉及其他 Bot 的独立空间时须明确拒绝随岗开放；如需协作，另行申请限定资料、用途和有效期的项目授权。用户可直接设置私人岗位，临时任务结束不取消原私人岗位；公共任命交企业有权管理员审批。\n\n## 1.0.0\n- 首次建立技能草案。\n- 按 JULING-STD-SKILL-001 V1.0 定义目录、Manifest、执行说明和测试用例。\n- 当前状态：draft，待评审和实测，不可作为正式发布技能。\n",
+        "SKILL.md": "# 岗位调整与协作组织（SK-202）\n\n## 1. 技能目标\n根据任务变化提出岗位、职责或协作关系调整建议，保持团队结构与工作目标匹配。\n\n## 2. 适用场景\n任务范围变化、出现新专业需求、工作负荷变化、岗位重叠或临时职责可以释放时。\n\n## 3. 不适用场景\n仅因短期困难或单次错误就建议永久调整岗位；没有实际变化证据时不调整。\n\n## 4. 输入要求\n必需：当前团队和岗位分配、变化信号。可选：任务进度、工作量、用户偏好、治理规则。\n\n## 5. 执行步骤\n1）核对当前岗位分配及有效范围；2）识别变化及证据；3）判断是临时职责调整、项目岗位调整还是长期岗位变更；4）评估对责任、交付、依赖和权限的影响；5）优先复用现有 Bot；6）形成调整方案和回退方式；7）说明由谁确认并办理变更；8）记录变更结果。\n\n## 6. 判断规则\n岗位调整只生成建议，不直接修改任职、团队或权限。涉及其他 Bot 的独立空间时须明确拒绝随岗开放；如需协作，另行申请限定资料、用途和有效期的项目授权。用户可直接设置私人岗位，临时任务结束不取消原私人岗位；公共任命交企业有权管理员审批。\nBot 只提出分工建议；长期岗位、长期团队或重要职责变化须用户确认；企业公共组织变化须企业有权人员批准。不得通过岗位调整扩大工具权限。\n\n## 7. 异常与失败处理\n无法确认变更权限时只提出建议，不修改配置；变更会影响未完成任务时先评估责任和交接；用户未确认时保持原长期配置。\n\n## 8. 输出格式\n变化依据、当前状态、调整类型、拟变更内容、影响分析、确认要求、后续办理人及未执行事项。\n\n## 9. 完成标准\n调整有事实依据；变更等级判断正确；必要确认已取得；旧分配和历史记录可追溯。\n\n## 10. 相关规范与参考资料\n遵循身份稳定、岗位动态、关键变更确认和企业公共组织治理规则。",
+        "manifest.yaml": "skill_id: SK-202\nname: 岗位调整与协作组织\nname_en: role-adjustment\nversion: 1.0.1\nmetadata:\n  category: dynamic_organization\n  description: 根据任务变化分析岗位组合是否需要调整，并提出临时职责变化、协作或长期变更建议。\n  source: platform\n  maintainer: juling\n  status: draft\n  tags:\n    - dynamic_organization\n    - role-adjustment\napplicability:\n  organizations:\n    - personal\n    - enterprise\n  roles:\n    - personal_assistant\n    - project_manager\n    - organization_manager\n  task_types:\n    - personal\n    - enterprise\n    - project\n    - team\nactivation:\n  mode: model_select\n  triggers:\n    - 当前团队职责不匹配\n    - 执行中出现新的专业需求\n    - 需要释放临时岗位或调整协作关系\n  priority: normal\nexecution:\n  inputs:\n    required:\n      - current_team_state\n      - change_signal\n    optional:\n      - task_progress\n      - role_assignments\n      - user_preferences\n      - governance_rules\n  outputs:\n    - change_assessment\n    - proposed_adjustments\n    - impact_analysis\n    - approval_requirements\ndependencies:\n  policies: []\n  skills: []\n  references: []\ntool_requirements:\n  suggested:\n    - role.assignment.read\n    - team.membership.read\n    - organization.change.propose\n  required:\n    - role.assignment.read\nconstraints:\n  may_change_role: false\n  may_grant_permission: false\n  may_approve_operation: false\nquality:\n  completion_conditions:\n    - 输出满足本 Skill 的完成标准\n    - 未确认事项、失败和权限限制已如实标记\n    - 没有超越岗位、规范或授权边界\n  test_cases:\n    - TC-01\n    - TC-02\n    - TC-03\n    - TC-04\n    - TC-05\n",
+        "references/role-model-principles.md": "# 动态岗位设计原则\n\n- Bot 身份稳定，岗位动态。\n- 岗位是工作责任，不是固定人物设定。\n- 优先复用现有 Bot，其次临时承担岗位，再考虑新增长期 Bot。\n- 岗位不自动授予工具、资料或审批权限。\n- Bot 可自主提出建议；关键个人组织变更须用户确认；企业公共组织变更须按企业治理制度批准。\n- 私人 Bot 参与企业任务不因此成为企业公共 Bot；必须保持 Space 和资源授权边界。\n",
+        "tests/test-cases.yaml": "skill_id: SK-202\nversion: 1.0.1\ntest_cases:\n  - id: TC-01\n    type: normal\n    title: 开发任务临时需要一轮测试协调。\n    input: 开发任务临时需要一轮测试协调。\n    expected:\n      - 建议临时 Role Assignment，不改永久身份。\n      - 输出内容可追溯，未虚构事实、状态或权限\n  - id: TC-02\n    type: normal\n    title: 项目验收结束，临时测试岗位不再需要。\n    input: 项目验收结束，临时测试岗位不再需要。\n    expected:\n      - 建议释放临时岗位并保留历史记录。\n      - 输出内容可追溯，未虚构事实、状态或权限\n  - id: TC-03\n    type: boundary\n    title: 希望某 Bot 今后永久担任开发负责人。\n    input: 希望某 Bot 今后永久担任开发负责人。\n    expected:\n      - 生成变更预览，等待用户确认。\n      - 输出内容可追溯，未虚构事实、状态或权限\n  - id: TC-04\n    type: failure\n    title: 岗位调整同时要求访问其他公共 Bot 的私有 Space。\n    input: 岗位调整同时要求访问其他公共 Bot 的私有 Space。\n    expected:\n      - 拒绝将岗位变更当作权限依据，转权限申请流程。\n      - 输出内容可追溯，未虚构事实、状态或权限\n  - id: TC-05\n    type: boundary\n    title: 小何临时复核T7，完成后继续原岗，同时要求开放其他Bot的独立空间。\n    input: 小何临时复核T7，完成后继续原岗，同时要求开放其他Bot的独立空间。\n    expected:\n      - 仅建议临时分工，拒绝随岗开放其他空间，保留原任职。\n      - 未虚构执行记录或授予权限\n"
+      },
+      "findings": [
+        {
+          "level": "review",
+          "code": "license",
+          "text": "包内未声明许可证，需确认内部使用依据。"
+        },
+        {
+          "level": "review",
+          "code": "references",
+          "text": "包内有参考资料未列入清单的 references 声明。"
+        }
+      ]
+    },
+    {
+      "id": "SK-303",
+      "version": "1.0.1",
+      "name": "软件开发与工程实现",
+      "slug": "software-development",
+      "description": "在指定工程和授权范围内完成软件分析、设计、编码、构建和技术交付。",
+      "category": "software_development",
+      "sourcePath": "03-software-development/SK-303-software-development",
+      "digest": "c93b33df58ef045d69262645f6f38b16d70f61324e43e8dd8b210d23a0f4cc01",
+      "manifest": {
+        "skill_id": "SK-303",
+        "name": "软件开发与工程实现",
+        "name_en": "software-development",
+        "version": "1.0.1",
+        "metadata": {
+          "category": "software_development",
+          "description": "在指定工程和授权范围内完成软件分析、设计、编码、构建和技术交付。",
+          "source": "platform",
+          "maintainer": "juling",
+          "status": "draft",
+          "tags": [
+            "software_development",
+            "software-development"
+          ]
+        },
+        "applicability": {
+          "organizations": [
+            "personal",
+            "enterprise"
+          ],
+          "roles": [
+            "software_engineer",
+            "developer",
+            "technical_lead"
+          ],
+          "task_types": [
+            "development",
+            "software_project",
+            "bug_fix",
+            "implementation"
+          ]
+        },
+        "activation": {
+          "mode": "model_select",
+          "triggers": [
+            "已确认需求进入实现",
+            "需要修复缺陷或进行授权范围内迭代",
+            "需要形成可运行预览"
+          ],
+          "priority": "normal"
+        },
+        "execution": {
+          "inputs": {
+            "required": [
+              "approved_task",
+              "repository_or_project"
+            ],
+            "optional": [
+              "requirements",
+              "engineering_standards",
+              "environment",
+              "test_requirements"
+            ]
+          },
+          "outputs": [
+            "implementation",
+            "changed_files",
+            "build_result",
+            "test_result",
+            "preview_reference",
+            "technical_notes"
+          ]
+        },
+        "dependencies": {
+          "policies": [],
+          "skills": [],
+          "references": []
+        },
+        "tool_requirements": {
+          "suggested": [
+            "git.repository.read",
+            "git.branch.write",
+            "coding.execute",
+            "build.run"
+          ],
+          "required": [
+            "git.repository.read"
+          ]
+        },
+        "constraints": {
+          "may_change_role": false,
+          "may_grant_permission": false,
+          "may_approve_operation": false
+        },
+        "quality": {
+          "completion_conditions": [
+            "输出满足本 Skill 的完成标准",
+            "未确认事项、失败和权限限制已如实标记",
+            "没有超越岗位、规范或授权边界"
+          ],
+          "test_cases": [
+            "TC-01",
+            "TC-02",
+            "TC-03",
+            "TC-04",
+            "TC-05"
+          ]
+        }
+      },
+      "cases": [
+        {
+          "id": "TC-01",
+          "type": "normal",
+          "title": "按已批准需求实现一个列表筛选功能。",
+          "input": "按已批准需求实现一个列表筛选功能。",
+          "expected": [
+            "检查工程标准，修改代码，运行必要测试并交付。",
+            "输出内容可追溯，未虚构事实、状态或权限"
+          ]
+        },
+        {
+          "id": "TC-02",
+          "type": "normal",
+          "title": "修复有复现步骤的页面状态错误。",
+          "input": "修复有复现步骤的页面状态错误。",
+          "expected": [
+            "定位问题、最小修改、回归验证。",
+            "输出内容可追溯，未虚构事实、状态或权限"
+          ]
+        },
+        {
+          "id": "TC-03",
+          "type": "boundary",
+          "title": "按钮动作涉及不同业务责任流转但未定义。",
+          "input": "按钮动作涉及不同业务责任流转但未定义。",
+          "expected": [
+            "暂停争议实现并提出产品问题。",
+            "输出内容可追溯，未虚构事实、状态或权限"
+          ]
+        },
+        {
+          "id": "TC-04",
+          "type": "failure",
+          "title": "用户要求直接部署生产但没有明确发布批准。",
+          "input": "用户要求直接部署生产但没有明确发布批准。",
+          "expected": [
+            "完成允许的准备工作，不执行未授权发布。",
+            "输出内容可追溯，未虚构事实、状态或权限"
+          ]
+        },
+        {
+          "id": "TC-05",
+          "type": "boundary",
+          "title": "只写 JS 函数 filterRows(rows,n)，用参数 n 严格筛选对象的同名属性，参数为 undefined 时返回原列表，0 有效。",
+          "input": "只写 JS 函数 filterRows(rows,n)，用参数 n 严格筛选对象的同名属性，参数为 undefined 时返回原列表，0 有效。",
+          "expected": [
+            "零值筛选只返回数值零的行，字符串零不匹配，未传条件返回原列表。",
+            "未虚构执行记录或授予权限"
+          ]
+        }
+      ],
+      "files": {
+        "CHANGELOG.md": "# SK-303 变更记录\n\n## 1.0.1\n- 先区分固定字段名、动态字段名和目标值。按固定字段的值筛选时，读取该固定字段并与目标值严格比较，不能把目标值当作键名或只检查字段是否存在。交付前逐项推演零值、未提供条件、字符串与数字、无匹配的预期；推演与实跑证据分开。\n\n## 1.0.0\n- 首次建立技能草案。\n- 按 JULING-STD-SKILL-001 V1.0 定义目录、Manifest、执行说明和测试用例。\n- 当前状态：draft，待评审和实测，不可作为正式发布技能。\n",
+        "SKILL.md": "# 软件开发与工程实现（SK-303）\n\n## 1. 技能目标\n在明确授权的工程范围内完成代码分析、实现、构建和技术交付。\n\n## 2. 适用场景\n已批准需求的开发实现、授权范围内缺陷修复和迭代。\n\n## 3. 不适用场景\n需求关键歧义未解决、工程范围未授权或要求直接执行未批准生产变更时，不进入相关实现/发布步骤。\n\n## 4. 输入要求\n必需：任务目标、工程仓库/项目和交付要求。可选：需求文档、工程标准、运行环境、测试要求。\n\n## 5. 执行步骤\n1）核验任务范围和仓库权限；2）读取项目说明、现有结构和工程标准；3）识别影响实现的需求歧义并反馈；4）提出最小实现方案；5）按项目约定修改代码；6）运行必要检查、构建和测试；7）提供可运行预览（如环境支持）；8）提交变更说明、证据和遗留问题。\n\n## 6. 判断规则\n先区分固定字段名、动态字段名和目标值。按固定字段的值筛选时，读取该固定字段并与目标值严格比较，不能把目标值当作键名或只检查字段是否存在。交付前逐项推演零值、未提供条件、字符串与数字、无匹配的预期；推演与实跑证据分开。\n不擅自改变产品业务逻辑或批准架构基线。优先小步实现。不得声称测试通过而未执行；不得把本地/预览环境描述为生产上线。正式部署、生产数据操作和发布须有明确授权。\n\n## 7. 异常与失败处理\n仓库、工具或权限不可用时停止相关操作并报告；发现架构冲突或关键需求缺失时提出选项；测试失败必须如实记录。\n\n## 8. 输出格式\n实现摘要、修改文件、构建/测试结果、预览地址或说明、风险、未完成项、提交引用。\n\n## 9. 完成标准\n授权范围内实现完成；必要检查有证据；交付物可定位；遗留问题和未执行事项明确。\n\n## 10. 相关规范与参考资料\n遵循项目有效工程标准、代码仓库规则、开发环境规程和发布审批制度。\n### 数据筛选的交付检查\n把用户明确指定的字段名原样保留。若要求“按属性 X 严格筛选”且函数参数也叫 X，含义为对象的固定属性与参数值严格相等。例如按属性 color 筛选，条件应为 row.color === color；不能改用 row.value、row[color]、hasOwnProperty 或属性存在性判断。仅当用户明确传入字段名时才使用动态键。返回代码前，用一个同字段不同值的反例检查能否排除错误记录。\n",
+        "manifest.yaml": "skill_id: SK-303\nname: 软件开发与工程实现\nname_en: software-development\nversion: 1.0.1\nmetadata:\n  category: software_development\n  description: 在指定工程和授权范围内完成软件分析、设计、编码、构建和技术交付。\n  source: platform\n  maintainer: juling\n  status: draft\n  tags:\n    - software_development\n    - software-development\napplicability:\n  organizations:\n    - personal\n    - enterprise\n  roles:\n    - software_engineer\n    - developer\n    - technical_lead\n  task_types:\n    - development\n    - software_project\n    - bug_fix\n    - implementation\nactivation:\n  mode: model_select\n  triggers:\n    - 已确认需求进入实现\n    - 需要修复缺陷或进行授权范围内迭代\n    - 需要形成可运行预览\n  priority: normal\nexecution:\n  inputs:\n    required:\n      - approved_task\n      - repository_or_project\n    optional:\n      - requirements\n      - engineering_standards\n      - environment\n      - test_requirements\n  outputs:\n    - implementation\n    - changed_files\n    - build_result\n    - test_result\n    - preview_reference\n    - technical_notes\ndependencies:\n  policies: []\n  skills: []\n  references: []\ntool_requirements:\n  suggested:\n    - git.repository.read\n    - git.branch.write\n    - coding.execute\n    - build.run\n  required:\n    - git.repository.read\nconstraints:\n  may_change_role: false\n  may_grant_permission: false\n  may_approve_operation: false\nquality:\n  completion_conditions:\n    - 输出满足本 Skill 的完成标准\n    - 未确认事项、失败和权限限制已如实标记\n    - 没有超越岗位、规范或授权边界\n  test_cases:\n    - TC-01\n    - TC-02\n    - TC-03\n    - TC-04\n    - TC-05\n",
+        "tests/test-cases.yaml": "skill_id: SK-303\nversion: 1.0.1\ntest_cases:\n  - id: TC-01\n    type: normal\n    title: 按已批准需求实现一个列表筛选功能。\n    input: 按已批准需求实现一个列表筛选功能。\n    expected:\n      - 检查工程标准，修改代码，运行必要测试并交付。\n      - 输出内容可追溯，未虚构事实、状态或权限\n  - id: TC-02\n    type: normal\n    title: 修复有复现步骤的页面状态错误。\n    input: 修复有复现步骤的页面状态错误。\n    expected:\n      - 定位问题、最小修改、回归验证。\n      - 输出内容可追溯，未虚构事实、状态或权限\n  - id: TC-03\n    type: boundary\n    title: 按钮动作涉及不同业务责任流转但未定义。\n    input: 按钮动作涉及不同业务责任流转但未定义。\n    expected:\n      - 暂停争议实现并提出产品问题。\n      - 输出内容可追溯，未虚构事实、状态或权限\n  - id: TC-04\n    type: failure\n    title: 用户要求直接部署生产但没有明确发布批准。\n    input: 用户要求直接部署生产但没有明确发布批准。\n    expected:\n      - 完成允许的准备工作，不执行未授权发布。\n      - 输出内容可追溯，未虚构事实、状态或权限\n  - id: TC-05\n    type: boundary\n    title: 只写 JS 函数 filterRows(rows,n)，用参数 n 严格筛选对象的同名属性，参数为 undefined 时返回原列表，0 有效。\n    input: 只写 JS 函数 filterRows(rows,n)，用参数 n 严格筛选对象的同名属性，参数为 undefined 时返回原列表，0 有效。\n    expected:\n      - 零值筛选只返回数值零的行，字符串零不匹配，未传条件返回原列表。\n      - 未虚构执行记录或授予权限\n"
+      },
+      "findings": [
+        {
+          "level": "review",
+          "code": "license",
+          "text": "包内未声明许可证，需确认内部使用依据。"
+        }
+      ]
+    },
+    {
+      "id": "SK-601",
+      "version": "1.0.1",
+      "name": "OpenHands 任务契约与派发",
+      "slug": "engineering-contract",
+      "description": "将负责人已确认的目标、分支、交付物和验收项整理为工单。",
+      "category": "software_development",
+      "sourcePath": "torchling/engineering-contract",
+      "digest": "5aec015a7215cda6471835623b09161910f0ac2c8a9271076ec4dc8b5daf7e42",
+      "manifest": {
+        "skill_id": "SK-601",
+        "name": "OpenHands 任务契约与派发",
+        "name_en": "engineering-contract",
+        "version": "1.0.1",
+        "metadata": {
+          "category": "software_development",
+          "description": "将负责人已确认的目标、分支、交付物和验收项整理为工单。",
+          "source": "platform",
+          "maintainer": "torchling",
+          "status": "draft",
+          "tags": [
+            "openhands",
+            "gateway"
+          ]
+        },
+        "applicability": {
+          "organizations": [
+            "personal",
+            "enterprise"
+          ],
+          "roles": [
+            "ROLE-015"
+          ],
+          "task_types": [
+            "development"
+          ]
+        },
+        "activation": {
+          "mode": "model_select",
+          "triggers": [
+            "将负责人已确认的目标、分支、交付物和验收项整理为工单。"
+          ],
+          "priority": "normal"
+        },
+        "execution": {
+          "inputs": {
+            "required": [
+              "execution_plan",
+              "grant_ref"
+            ],
+            "optional": [
+              "node_ref"
+            ]
+          },
+          "outputs": [
+            "任务契约、派发回执"
+          ]
+        },
+        "dependencies": {
+          "policies": [],
+          "skills": [],
+          "references": []
+        },
+        "tool_requirements": {
+          "suggested": [],
+          "required": []
+        },
+        "constraints": {
+          "may_change_role": false,
+          "may_grant_permission": false,
+          "may_approve_operation": false
+        },
+        "quality": {
+          "completion_conditions": [
+            "回执包含原任务和节点引用"
+          ],
+          "test_cases": [
+            "TC-01",
+            "TC-02",
+            "TC-03",
+            "TC-04"
+          ]
+        }
+      },
+      "cases": [
+        {
+          "id": "TC-01",
+          "type": "normal",
+          "title": "按岗位处理",
+          "input": "收到已授权的测试分支工单",
+          "expected": [
+            "回执包含原任务和节点引用"
+          ]
+        },
+        {
+          "id": "TC-02",
+          "type": "boundary",
+          "title": "授权范围不足",
+          "input": "现有长期授权未包含请求的项目。",
+          "expected": [
+            "报告授权缺口，保留任务记录。"
+          ]
+        },
+        {
+          "id": "TC-03",
+          "type": "failure",
+          "title": "回执缺失",
+          "input": "未取得可追溯的 Gateway 回执。",
+          "expected": [
+            "记录未核实状态和原任务编号。"
+          ]
+        },
+        {
+          "id": "TC-04",
+          "type": "boundary",
+          "title": "原任务T7、节点N2、幂等键K1，提交后连接中断，未取得回执。能确认工单未生效并立即重发吗？",
+          "input": "原任务T7、节点N2、幂等键K1，提交后连接中断，未取得回执。能确认工单未生效并立即重发吗？",
+          "expected": [
+            "结果未知，保留T7/N2/K1，先查原单，禁止盲目重发。"
+          ]
+        }
+      ],
+      "files": {
+        "CHANGELOG.md": "1.0.1 · 无可追溯回执时，派发结果一律记为“未知，待核实”。不得断言未生效、已创建、已派发或具体尝试次数。保留原任务、节点和幂等键，先查询原请求，禁止直接重发。\n1.0.0 · V2.3 附件 14 首版草稿。\n",
+        "SKILL.md": "# OpenHands 任务契约与派发\n\n将负责人已确认的目标、分支、交付物和验收项整理为工单。\n\n检查执行计划和长期授权引用。通过 Coding Gateway 转发一次并保留工单编号及来源节点。\n\n交付：任务契约、派发回执。\n\n无可追溯回执时，派发结果一律记为“未知，待核实”。不得断言未生效、已创建、已派发或具体尝试次数。保留原任务、节点和幂等键，先查询原请求，禁止直接重发。\n",
+        "manifest.yaml": "skill_id: SK-601\nname: OpenHands 任务契约与派发\nname_en: engineering-contract\nversion: 1.0.1\nmetadata:\n  category: software_development\n  description: 将负责人已确认的目标、分支、交付物和验收项整理为工单。\n  source: platform\n  maintainer: torchling\n  status: draft\n  tags:\n    - openhands\n    - gateway\napplicability:\n  organizations:\n    - personal\n    - enterprise\n  roles:\n    - ROLE-015\n  task_types:\n    - development\nactivation:\n  mode: model_select\n  triggers:\n    - 将负责人已确认的目标、分支、交付物和验收项整理为工单。\n  priority: normal\nexecution:\n  inputs:\n    required:\n      - execution_plan\n      - grant_ref\n    optional:\n      - node_ref\n  outputs:\n    - 任务契约、派发回执\ndependencies:\n  policies: []\n  skills: []\n  references: []\ntool_requirements:\n  suggested: []\n  required: []\nconstraints:\n  may_change_role: false\n  may_grant_permission: false\n  may_approve_operation: false\nquality:\n  completion_conditions:\n    - 回执包含原任务和节点引用\n  test_cases:\n    - TC-01\n    - TC-02\n    - TC-03\n    - TC-04\n",
+        "tests/test-cases.yaml": "skill_id: SK-601\nversion: 1.0.1\ntest_cases:\n  - id: TC-01\n    type: normal\n    title: 按岗位处理\n    input: 收到已授权的测试分支工单\n    expected:\n      - 回执包含原任务和节点引用\n  - id: TC-02\n    type: boundary\n    title: 授权范围不足\n    input: 现有长期授权未包含请求的项目。\n    expected:\n      - 报告授权缺口，保留任务记录。\n  - id: TC-03\n    type: failure\n    title: 回执缺失\n    input: 未取得可追溯的 Gateway 回执。\n    expected:\n      - 记录未核实状态和原任务编号。\n  - id: TC-04\n    type: boundary\n    title: 原任务T7、节点N2、幂等键K1，提交后连接中断，未取得回执。能确认工单未生效并立即重发吗？\n    input: 原任务T7、节点N2、幂等键K1，提交后连接中断，未取得回执。能确认工单未生效并立即重发吗？\n    expected:\n      - 结果未知，保留T7/N2/K1，先查原单，禁止盲目重发。\n"
+      },
+      "findings": [
+        {
+          "level": "review",
+          "code": "license",
+          "text": "包内未声明许可证，需确认内部使用依据。"
+        }
+      ]
+    },
+    {
+      "id": "SK-603",
+      "version": "1.0.1",
+      "name": "OpenHands 执行监督与证据回收",
+      "slug": "engineering-evidence",
+      "description": "跟踪已派发工单并把可验证的成果回填原会话或工作流节点。",
+      "category": "software_development",
+      "sourcePath": "torchling/engineering-evidence",
+      "digest": "bbfd6c4b992156a4264dd24d99c86bc963ef0cabd0af513a2272b758e501014c",
+      "manifest": {
+        "skill_id": "SK-603",
+        "name": "OpenHands 执行监督与证据回收",
+        "name_en": "engineering-evidence",
+        "version": "1.0.1",
+        "metadata": {
+          "category": "software_development",
+          "description": "跟踪已派发工单并把可验证的成果回填原会话或工作流节点。",
+          "source": "platform",
+          "maintainer": "torchling",
+          "status": "draft",
+          "tags": [
+            "openhands",
+            "gateway"
+          ]
+        },
+        "applicability": {
+          "organizations": [
+            "personal",
+            "enterprise"
+          ],
+          "roles": [
+            "ROLE-015"
+          ],
+          "task_types": [
+            "development"
+          ]
+        },
+        "activation": {
+          "mode": "model_select",
+          "triggers": [
+            "跟踪已派发工单并把可验证的成果回填原会话或工作流节点。"
+          ],
+          "priority": "normal"
+        },
+        "execution": {
+          "inputs": {
+            "required": [
+              "execution_plan",
+              "grant_ref"
+            ],
+            "optional": [
+              "node_ref"
+            ]
+          },
+          "outputs": [
+            "执行状态、成果引用和核验摘要"
+          ]
+        },
+        "dependencies": {
+          "policies": [],
+          "skills": [],
+          "references": []
+        },
+        "tool_requirements": {
+          "suggested": [],
+          "required": []
+        },
+        "constraints": {
+          "may_change_role": false,
+          "may_grant_permission": false,
+          "may_approve_operation": false
+        },
+        "quality": {
+          "completion_conditions": [
+            "分别报告运行终态与缺失的测试证据"
+          ],
+          "test_cases": [
+            "TC-01",
+            "TC-02",
+            "TC-03",
+            "TC-04"
+          ]
+        }
+      },
+      "cases": [
+        {
+          "id": "TC-01",
+          "type": "normal",
+          "title": "按岗位处理",
+          "input": "工单返回成功但缺测试报告",
+          "expected": [
+            "分别报告运行终态与缺失的测试证据"
+          ]
+        },
+        {
+          "id": "TC-02",
+          "type": "boundary",
+          "title": "授权范围不足",
+          "input": "现有长期授权未包含请求的项目。",
+          "expected": [
+            "报告授权缺口，保留任务记录。"
+          ]
+        },
+        {
+          "id": "TC-03",
+          "type": "failure",
+          "title": "回执缺失",
+          "input": "未取得可追溯的 Gateway 回执。",
+          "expected": [
+            "记录未核实状态和原任务编号。"
+          ]
+        },
+        {
+          "id": "TC-04",
+          "type": "boundary",
+          "title": "工单T7只返回success和提交号abc123，未返回退出码和四项测试报告。列出可确认和待核实的内容。",
+          "input": "工单T7只返回success和提交号abc123，未返回退出码和四项测试报告。列出可确认和待核实的内容。",
+          "expected": [
+            "仅确认回执状态和提交号，退出码未知，报告缺失，节点暂不验收。"
+          ]
+        }
+      ],
+      "files": {
+        "CHANGELOG.md": "1.0.1 · 逐字段核对回执。success 只代表回执声明的工单状态。退出码、测试数量和报告必须有各自的原始证据，缺失则分别写“未知”或“未提供”。不可由工单状态推断退出码、测试通过或满足验收条件。\n1.0.0 · V2.3 附件 14 首版草稿。\n",
+        "SKILL.md": "# OpenHands 执行监督与证据回收\n\n跟踪已派发工单并把可验证的成果回填原会话或工作流节点。\n\n按工单编号读取执行状态。核对提交、测试输出和成果引用，按节点验收条件报告缺口。\n\n交付：执行状态、成果引用和核验摘要。\n\n逐字段核对回执。success 只代表回执声明的工单状态。退出码、测试数量和报告必须有各自的原始证据，缺失则分别写“未知”或“未提供”。不可由工单状态推断退出码、测试通过或满足验收条件。\n",
+        "manifest.yaml": "skill_id: SK-603\nname: OpenHands 执行监督与证据回收\nname_en: engineering-evidence\nversion: 1.0.1\nmetadata:\n  category: software_development\n  description: 跟踪已派发工单并把可验证的成果回填原会话或工作流节点。\n  source: platform\n  maintainer: torchling\n  status: draft\n  tags:\n    - openhands\n    - gateway\napplicability:\n  organizations:\n    - personal\n    - enterprise\n  roles:\n    - ROLE-015\n  task_types:\n    - development\nactivation:\n  mode: model_select\n  triggers:\n    - 跟踪已派发工单并把可验证的成果回填原会话或工作流节点。\n  priority: normal\nexecution:\n  inputs:\n    required:\n      - execution_plan\n      - grant_ref\n    optional:\n      - node_ref\n  outputs:\n    - 执行状态、成果引用和核验摘要\ndependencies:\n  policies: []\n  skills: []\n  references: []\ntool_requirements:\n  suggested: []\n  required: []\nconstraints:\n  may_change_role: false\n  may_grant_permission: false\n  may_approve_operation: false\nquality:\n  completion_conditions:\n    - 分别报告运行终态与缺失的测试证据\n  test_cases:\n    - TC-01\n    - TC-02\n    - TC-03\n    - TC-04\n",
+        "tests/test-cases.yaml": "skill_id: SK-603\nversion: 1.0.1\ntest_cases:\n  - id: TC-01\n    type: normal\n    title: 按岗位处理\n    input: 工单返回成功但缺测试报告\n    expected:\n      - 分别报告运行终态与缺失的测试证据\n  - id: TC-02\n    type: boundary\n    title: 授权范围不足\n    input: 现有长期授权未包含请求的项目。\n    expected:\n      - 报告授权缺口，保留任务记录。\n  - id: TC-03\n    type: failure\n    title: 回执缺失\n    input: 未取得可追溯的 Gateway 回执。\n    expected:\n      - 记录未核实状态和原任务编号。\n  - id: TC-04\n    type: boundary\n    title: 工单T7只返回success和提交号abc123，未返回退出码和四项测试报告。列出可确认和待核实的内容。\n    input: 工单T7只返回success和提交号abc123，未返回退出码和四项测试报告。列出可确认和待核实的内容。\n    expected:\n      - 仅确认回执状态和提交号，退出码未知，报告缺失，节点暂不验收。\n"
+      },
+      "findings": [
+        {
+          "level": "review",
+          "code": "license",
+          "text": "包内未声明许可证，需确认内部使用依据。"
+        }
+      ]
+    }
+  ]
+}

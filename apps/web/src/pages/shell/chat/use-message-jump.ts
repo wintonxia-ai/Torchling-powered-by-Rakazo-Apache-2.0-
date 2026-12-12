@@ -48,7 +48,7 @@ export function useMessageJump({
   setSearchParams: SetURLSearchParams;
   setPanel: (panel: Panel) => void;
   setPanelState: Dispatch<SetStateAction<Panel>>;
-  editRoutine: (routine: Routine) => void;
+  editRoutine: (routine?: Routine) => void;
   resetRoutineTarget: () => void;
 }) {
   const {
@@ -189,9 +189,10 @@ export function useMessageJump({
       return;
     }
     if (!active) return;
-    if (routineId && routinesBotId === active.id) {
+    const routineBot = searchParams.get("routineBot");
+    if (routineId && (!routineBot || routineBot === active.id) && routinesBotId === active.id) {
       const routine = routines.find((item) => item.id === routineId);
-      if (routine) {
+      if (routine || (routineId === "new" && routineBot === active.id)) {
         editRoutine(routine);
         setPanel("routine");
       } else {
@@ -199,6 +200,7 @@ export function useMessageJump({
       }
       const next = new URLSearchParams(searchParams);
       next.delete("routine");
+      next.delete("routineBot");
       setSearchParams(next, { replace: true });
     }
     if (messageId) {

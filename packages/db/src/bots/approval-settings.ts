@@ -4,8 +4,10 @@ import { ClientError, toolAllowsStandingApproval } from "@rakazo/core";
 import type { PrismaClient } from "../database/client.js";
 import { Prisma } from "../database/client.js";
 import { storedText } from "../database/text-sanitization.js";
+import { companyPolicyOrg, policySql } from "../spaces/company-policy.js";
 import { lockSpaceSettings, settingsTarget } from "../spaces/space-settings.js";
 
+type CompanyRule = ApprovalRuleInput & {id:string;createdAt:Date};
 type Scope = { userId: string; spaceId: string };
 /** A write runs in a transaction: it locks the member's settings before picking a copy. */
 type ConfirmationsTx = ConfirmationsClient & Pick<Prisma.TransactionClient, "$queryRaw">;
@@ -80,6 +82,8 @@ export async function listApprovalRules(
   scope: Scope,
   requested?: SettingsScope,
 ) {
+  const org=await companyPolicyOrg(prisma,scope);
+  if(org)return policySql(prisma).$queryRaw<CompanyRule[]>`SELECT id,effect,"matchKind","matchValue","createdAt" FROM torchling_governance.company_approval_rule WHERE org=${org} ORDER BY "createdAt",id`;
   const orderBy = { createdAt: "asc" } as const;
   return (await confirmationsTarget(prisma, scope, requested)) === "account"
     ? prisma.userActionApprovalRule.findMany({ where: { userId: scope.userId }, orderBy })
@@ -114,6 +118,13 @@ export async function saveApprovalRule(
     );
   }
   const account = (await approvalRuleWriteTarget(tx, scope, requested, expected)) === "account";
+  const org=await companyPolicyOrg(tx,scope,true);
+  if(org){
+    const rows=await tx.$queryRaw<CompanyRule[]>`INSERT INTO torchling_governance.company_approval_rule(org,effect,"matchKind","matchValue")
+      VALUES(${org},${rule.effect},${rule.matchKind},${rule.matchValue}) ON CONFLICT(org,"matchKind",lower("matchValue"))
+      DO UPDATE SET effect=excluded.effect,"matchValue"=excluded."matchValue" RETURNING id,effect,"matchKind","matchValue","createdAt"`;
+    return rows[0]!;
+  }
   const owner = account ? `account:${scope.userId}` : `${scope.spaceId}:${scope.userId}`;
   const value = rule.matchValue.toLowerCase();
   await tx.$queryRaw(Prisma.sql`
@@ -161,6 +172,12 @@ export async function removeApprovalRule(
   expected?: EffectiveApprovalTarget,
 ) {
   const target = await approvalRuleWriteTarget(prisma, scope, requested, expected);
+  const org=await companyPolicyOrg(prisma,scope,true);
+  if(org){
+    const removed=await prisma.$queryRaw<{id:string}[]>`DELETE FROM torchling_governance.company_approval_rule WHERE org=${org} AND id=${id} RETURNING id`;
+    if(expected && !removed.length)throw new ApprovalRulesChangedError();
+    return;
+  }
   const { count } =
     target === "account"
       ? await prisma.userActionApprovalRule.deleteMany({ where: { id, userId: scope.userId } })
@@ -175,6 +192,11 @@ export async function findAutoReviewPreference(
   scope: Scope,
   requested?: SettingsScope,
 ): Promise<AutoReviewPreference | null> {
+  const org=await companyPolicyOrg(prisma,scope);
+  if(org){
+    const rows=await policySql(prisma).$queryRaw<AutoReviewPreference[]>`SELECT enabled,"skipApprovals" FROM torchling_governance.company_review_mode WHERE org=${org}`;
+    return rows[0]??null;
+  }
   const select = { enabled: true, skipApprovals: true } as const;
   return (await confirmationsTarget(prisma, scope, requested)) === "account"
     ? prisma.userActionAutoReviewPreference.findUnique({
@@ -199,6 +221,14 @@ export async function saveAutoReviewPreference(
     enabled: update.enabled ?? defaults.enabled,
     skipApprovals: update.skipApprovals ?? defaults.skipApprovals,
   };
+  const org=await companyPolicyOrg(prisma,scope,true);
+  if(org){
+    await prisma.$queryRaw`INSERT INTO torchling_governance.company_review_mode(org,enabled,"skipApprovals")
+      VALUES(${org},${create.enabled},${create.skipApprovals}) ON CONFLICT(org) DO UPDATE SET
+      enabled=coalesce(${update.enabled??null}::boolean,company_review_mode.enabled),
+      "skipApprovals"=coalesce(${update.skipApprovals??null}::boolean,company_review_mode."skipApprovals") RETURNING org`;
+    return;
+  }
   await lockSpaceSettings(prisma, scope);
   if ((await confirmationsTarget(prisma, scope, requested)) === "account") {
     await prisma.userActionAutoReviewPreference.upsert({

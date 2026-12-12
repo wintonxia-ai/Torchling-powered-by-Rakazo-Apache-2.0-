@@ -1,0 +1,27 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync, renameSync, unlinkSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { inspectUpgrade } from "./inspect-upgrade.mjs";
+test("upgrade inventory retains overlaps, renames, additions, deletions and same-path changes", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "torchling-upgrade-"));
+  t.after(() => rmSync(dir, {recursive:true, force:true}));
+  const git = (...args) => execFileSync("git", ["-C",dir,"-c","user.name=Fixture","-c","user.email=test@example.invalid",...args], {encoding:"utf8"}).trim();
+  const write = (path, text) => writeFileSync(join(dir,path),text);
+  const commit = () => {git("add","-A");git("commit","-qm","fixture");return git("rev-parse","HEAD");};
+  git("init","-q");
+  write("router","route\n");write("worker","old\n");write("removed","unused\n");
+  const old=commit();
+  renameSync(join(dir,"router"),join(dir,"gateway"));
+  write("worker","new\n");write("hook","hook\n");unlinkSync(join(dir,"removed"));
+  const next=commit();
+  git("checkout","--detach",old);
+  write("router","checked route\n");const current=commit();
+  const report=inspectUpgrade(dir,old,next,current);
+  assert.deepEqual(report.revisions,{old,next,current});
+  assert.deepEqual(report.upstream.map(x=>x.status).sort(),["A","D","M","R100"]);
+  assert.deepEqual(report.upstreamOverlaps,[{status:"R100",source:"router",target:"gateway"}]);
+  assert.equal(report.reviewStatus,"requires_call_path_review");
+});

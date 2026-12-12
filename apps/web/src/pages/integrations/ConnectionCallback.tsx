@@ -1,8 +1,10 @@
+import { t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import { Button } from "@rakazo/ui-web";
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { PageLoading } from "../../components/PageLoading";
+import { torchlingProductText } from "../../lib/locale/product-name";
 
 /**
  * Where a provider sends the browser back after the signed-in user approved a connection:
@@ -42,7 +44,7 @@ export function ConnectionCallbackPage({
           <Trans>Could not connect</Trans>
         </div>
         <Button type="button" className="mt-5" onClick={() => navigate(settingsPath)}>
-          <Trans>Return to Rakazo</Trans>
+          {torchlingProductText(t`Return to Rakazo`)}
         </Button>
       </div>
     </div>

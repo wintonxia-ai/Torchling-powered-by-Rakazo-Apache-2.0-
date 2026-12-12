@@ -2,6 +2,7 @@ import { AI_CONSENT_REQUIRED } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
 import { aiConsentStatus } from "../account/ai-consent.js";
 import { installPageApp, removePageApp } from "../content/page-apps.js";
+import { messageReviewPage } from "../content/message-review-page.js";
 import { askFromPage } from "../content/page-ask.js";
 import {
   addPageComment,
@@ -91,6 +92,7 @@ export function pagesRoutes(ctx: RouterContext) {
       ),
     },
     pages: {
+      fromMessage: authed.pages.fromMessage.handler(({context, input}) => messageReviewPage(deps.prisma, context.actor, input)),
       list: authed.pages.list.handler(({ context, input }) =>
         listPages(deps.prisma, context.actor, input),
       ),

@@ -141,6 +141,7 @@ async function createSpaceDefaults(
 export async function createOwnSpace(
   tx: Prisma.TransactionClient,
   input: { organizationId: string; userId: string; name: string },
+  scopeNewTeam = false,
 ): Promise<string> {
   const spaceId = randomUUID();
   await createSpace(tx, {
@@ -149,6 +150,11 @@ export async function createOwnSpace(
     spaceMembershipId: randomUUID(),
     createdAt: new Date(),
   });
+  if (scopeNewTeam) {
+    // Only the freshly generated space and its authenticated owner, until this transaction ends.
+    await tx.$queryRaw`SELECT set_config('app.space_id', ${spaceId}, true),
+      set_config('app.user_id', ${input.userId}, true), set_config('app.rls_bypass', 'off', true)`;
+  }
   await createSpaceDefaults(tx, {
     spaceId,
     userId: input.userId,

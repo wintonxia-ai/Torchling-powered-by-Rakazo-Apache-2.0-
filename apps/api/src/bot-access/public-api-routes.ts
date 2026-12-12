@@ -4,10 +4,11 @@ import { mcpOAuthConfig } from "@rakazo/auth/mcp-oauth-config";
 import type { PublicTask } from "@rakazo/contracts";
 import { CreateTaskInputSchema, TaskMessageInputSchema } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
-import type { PrismaClient } from "@rakazo/db";
+import type { Pool, PrismaClient } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import type { Context, Hono } from "hono";
 import type * as z from "zod";
+import { nativeTaskAccess } from "../../../../yansheng/governance/bot-drafts.js";
 import { requestBodyLimit } from "../http/request-body-limit.js";
 import type { BotAccess, BotAccessDeps, KeyCaller } from "./bot-access.js";
 import { createBotAccess, publicApiFailure } from "./bot-access.js";
@@ -24,6 +25,7 @@ import {
   unsentText,
 } from "./openai-compat.js";
 import { PUBLIC_API_OPENAPI } from "./openapi.js";
+import { mountProjectDraftRoute } from "./project-draft-route.js";
 
 /** Messages are text; this bounds a body before it is parsed. */
 const MAX_PUBLIC_API_BODY_BYTES = 1024 * 1024;
@@ -277,17 +279,47 @@ export async function prepareMcpAuthorization(
   };
 }
 
+async function withProjectAuthority<T>(result: Promise<T>): Promise<T> {
+  try {
+    return await result;
+  } catch (error) {
+    const code = error && typeof error === "object" && "code" in error ? error.code : null;
+    if (
+      typeof code === "string" &&
+      (/^08/.test(code) ||
+        ["42P01", "3F000", "55P03", "40P01", "57P01", "ECONNREFUSED", "ECONNRESET"].includes(code))
+    ) {
+      throw new ClientError(
+        "SERVICE_UNAVAILABLE",
+        "Project authorization is temporarily unavailable",
+      );
+    }
+    throw error;
+  }
+}
+
 /** The public API and MCP server for accessing a person's bots. */
 export function mountBotAccess(
   app: Hono,
   deps: Omit<BotAccessDeps, "taskCallbackRootKey" | "auth"> & { encryptionKey: string; auth: Auth },
   oauth: Awaited<ReturnType<typeof prepareMcpAuthorization>>,
+  draftPool?: Pool,
 ) {
   const { encryptionKey, ...rest } = deps;
+  const taskGuard = draftPool ? nativeTaskAccess(draftPool) : undefined;
   const access = createBotAccess({
     ...rest,
+    checkTaskAccess: taskGuard ? (...args) => withProjectAuthority(taskGuard(...args)) : undefined,
     taskCallbackRootKey: taskCallbackRootKey(encryptionKey),
   });
+  if (draftPool)
+    mountProjectDraftRoute(
+      app,
+      draftPool,
+      (c, next) =>
+        withCaller(access, taskError, (_c, caller) => withProjectAuthority(next(caller)))(c),
+      access.resolveBot,
+    );
   mountPublicApiRoutes(app, access);
   mountMcpOAuthMetadata(app, oauth && deps.auth.handler);
   mountMcpRoute(app, access, oauth?.access(deps.auth));

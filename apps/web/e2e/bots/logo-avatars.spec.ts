@@ -807,7 +807,7 @@ test("seed colours persist through rerenders and reloads at actual avatar sizes"
 }, testInfo) => {
   for (const theme of ["light", "dark"]) {
     await page.goto(`/e2e/fixtures/logo-avatars.html?seeded=1&count=18&theme=${theme}`);
-    const avatars = page.getByTestId("seeded-fleet").locator(".rakazo-logo-avatar");
+    const avatars = page.getByTestId("seeded-fleet").locator(".torchling-avatar");
     await expect(avatars).toHaveCount(72);
     const before = await avatars.evaluateAll((nodes) =>
       nodes.map((node) => node.getAttribute("data-color")),

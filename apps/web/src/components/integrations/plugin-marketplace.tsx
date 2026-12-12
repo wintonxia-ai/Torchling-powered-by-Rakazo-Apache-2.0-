@@ -1,3 +1,4 @@
+import { useReadOnlyCatalog } from "../../components/capability-center/catalog-access";
 import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import { useLinkFavicon } from "@rakazo/chat-ui/web";
 import type {
@@ -17,6 +18,7 @@ import {
   pluginSite,
   selectPluginInstall,
 } from "@rakazo/core";
+import { pluginDescriptionLabel } from "@rakazo/i18n/plugin-catalog";
 import { Button, Checkbox, Field, FieldLabel, Spinner } from "@rakazo/ui-web";
 import { ArrowUpRight, Check, ChevronLeft, FileText, Plug } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
@@ -67,7 +69,8 @@ export function PluginLogo({
   const { ready, placeholderRef } = useCatalogIconVisibility(defer && Boolean(logo || site));
   const [logoFailed, setLogoFailed] = useState(false);
   const useLogo = Boolean(logo) && !logoFailed;
-  const favicon = useLinkFavicon(ready && !useLogo ? (site ?? "") : "");
+  const readOnly = useReadOnlyCatalog();
+  const favicon = useLinkFavicon(!readOnly && ready && !useLogo ? (site ?? "") : "");
   const src = ready ? (useLogo ? logo : favicon.icon) : null;
   const box = large ? "h-14 w-14 rounded-2xl text-heading2" : "h-10 w-10 rounded-xl text-body";
   return src ? (
@@ -116,6 +119,20 @@ export function PluginRow({
   onOpen: () => void;
 }) {
   const { t } = useLingui();
+  const readOnly = useReadOnlyCatalog();
+  if (readOnly) return (
+    <details data-testid="plugin-row" className="min-w-0 rounded-xl open:bg-accent/40">
+      <summary className={`${ROW_SHELL} ${ROW_HOVER} cursor-pointer`}>
+        <PluginLogo name={name} logo={logo} site={site} defer />
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-body-lg font-medium">{name}</span>
+          <span className="block truncate text-body-sm text-muted-foreground">{pluginDescriptionLabel(description)}</span>
+        </span>
+        <span className="text-body-sm text-muted-foreground">{installed ? "已添加 · 简介" : "简介"}</span>
+      </summary>
+      <p className="px-3 pb-3 text-body-sm">{description ? pluginDescriptionLabel(description) : "暂无应用简介"}</p>
+    </details>
+  );
   return (
     <div data-testid="plugin-row" className={`${ROW_SHELL} ${ROW_HOVER}`}>
       <button type="button" onClick={onOpen} className={ROW_BUTTON}>
@@ -123,7 +140,9 @@ export function PluginRow({
         <span className="min-w-0 flex-1">
           <span className="block truncate text-body-lg font-medium text-foreground">{name}</span>
           {description ? (
-            <span className="block truncate text-body-sm text-muted-foreground">{description}</span>
+            <span className="block truncate text-body-sm text-muted-foreground">
+              {pluginDescriptionLabel(description)}
+            </span>
           ) : null}
         </span>
       </button>
@@ -218,6 +237,7 @@ export function PluginDetail({
       : [];
   const parsed = install ? PluginPreviewSchema.safeParse(install.config) : null;
   const detail = parsed?.success ? parsed.data : preview;
+  const description = pluginDescriptionLabel(detail?.description, selection.description);
   const installed = Boolean(install);
 
   useEffect(() => {
@@ -458,10 +478,8 @@ export function PluginDetail({
         <div className="flex shrink-0 gap-2 pt-2">{headerAction()}</div>
       </div>
 
-      {detail?.description || selection.description ? (
-        <p className="text-body-lg leading-6 text-muted-foreground">
-          {detail?.description || selection.description}
-        </p>
+      {description ? (
+        <p className="text-body-lg leading-6 text-muted-foreground">{description}</p>
       ) : null}
 
       {!managed && canShare && !selection.installId ? (

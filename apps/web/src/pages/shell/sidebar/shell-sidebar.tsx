@@ -28,6 +28,7 @@ import { useAppRail } from "../app-rail";
 import type { ChatMenuState } from "../chat/chat-context-menu";
 import type { Panel } from "../right-panel-state";
 import type { SettingsSection } from "../shell-overlay-url";
+import type { WorkspaceControls } from "../workspace-controls";
 import { SidebarFooter } from "./sidebar-footer";
 import { SidebarHeader } from "./sidebar-header";
 import type { SidebarSearch } from "./use-sidebar-search";
@@ -58,6 +59,7 @@ type User = { name?: string | null; email?: string; image?: string | null };
 
 /** The bots sidebar: a drawer on phones, collapsible to icons elsewhere. */
 export function ShellSidebar({
+  controls,
   scrollRef,
   isMobile,
   mobileOpen,
@@ -88,8 +90,10 @@ export function ShellSidebar({
   openSettings,
   openIntegrations,
   openSkills,
+  openCollaboration,
   openSpaceChat,
 }: {
+  controls: WorkspaceControls;
   scrollRef: Ref<HTMLDivElement>;
   isMobile: boolean;
   mobileOpen: boolean;
@@ -120,6 +124,7 @@ export function ShellSidebar({
   openSettings: (section: SettingsSection) => void;
   openIntegrations: () => void;
   openSkills: () => void;
+  openCollaboration?: () => void;
   openSpaceChat: (spaceId: string, path: string) => void;
 }) {
   const { t } = useLingui();
@@ -174,6 +179,8 @@ export function ShellSidebar({
         }
       >
         <SidebarHeader
+          canCreate={controls.canManage}
+          canCreateSpace={!controls.governed}
           mini={mini}
           createMenuOpen={createMenuOpen}
           setCreateMenuOpen={setCreateMenuOpen}
@@ -315,6 +322,7 @@ export function ShellSidebar({
           <PasskeyOffer />
         </div>
         <ShellSidebarFooter
+          controls={controls}
           mini={mini}
           logos={footerLogos}
           user={user}
@@ -325,6 +333,7 @@ export function ShellSidebar({
           openSettings={openSettings}
           openIntegrations={openIntegrations}
           openSkills={openSkills}
+          openCollaboration={openCollaboration}
           openSpaceChat={openSpaceChat}
         />
       </Sidebar>
@@ -333,6 +342,7 @@ export function ShellSidebar({
 }
 
 function ShellSidebarFooter({
+  controls,
   mini,
   logos,
   user,
@@ -343,8 +353,10 @@ function ShellSidebarFooter({
   openSettings,
   openIntegrations,
   openSkills,
+  openCollaboration,
   openSpaceChat,
 }: {
+  controls: WorkspaceControls;
   mini: boolean;
   logos: Array<{ name: string; logo?: string | null }>;
   user: User | undefined;
@@ -355,6 +367,7 @@ function ShellSidebarFooter({
   openSettings: (section: SettingsSection) => void;
   openIntegrations: () => void;
   openSkills: () => void;
+  openCollaboration?: () => void;
   openSpaceChat: (spaceId: string, path: string) => void;
 }) {
   const { t, i18n } = useLingui();
@@ -379,6 +392,8 @@ function ShellSidebarFooter({
     setLogOutError(message);
   });
   const { label: userName, initial: initials } = accountDisplay(user ?? {}, t`You`);
+  const hasCapabilityCenter = import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1";
+  const openCenter = controls.canManage ? openIntegrations : hasCapabilityCenter ? openSkills : undefined;
   const day = freeUntil ? formatBillingDate(freeUntil, i18n.locale || "en") : "";
   return (
     <>
@@ -406,11 +421,11 @@ function ShellSidebarFooter({
           setMenuOpen(open);
           if (!open) setLogOutError(null);
         }}
-        onIntegrations={() => {
+        onIntegrations={!openCenter ? undefined : () => {
           setMenuOpen(false);
-          openIntegrations();
+          openCenter();
         }}
-        onSkills={() => {
+        onSkills={hasCapabilityCenter ? undefined : () => {
           setMenuOpen(false);
           openSkills();
         }}
@@ -439,11 +454,15 @@ function ShellSidebarFooter({
           closeMobileSidebar();
           navigate("/app/artifacts");
         }}
+        onCollaboration={openCollaboration && (() => {
+          setMenuOpen(false);
+          openCollaboration();
+        })}
         onSettings={() => {
           setMenuOpen(false);
           openSettings("general");
         }}
-        usage={usage}
+        usage={controls.showsSection("usage") ? usage : undefined}
         onUsage={() => {
           setMenuOpen(false);
           openSettings("usage");
@@ -469,7 +488,7 @@ function ShellSidebarFooter({
           if (organization.id !== activeOrganizationId)
             void switchOrganization(userId, organization, openSpaceChat);
         }}
-        onCreateOrganization={() => {
+        onCreateOrganization={controls.governed ? undefined : () => {
           setMenuOpen(false);
           setCreatingOrganization(true);
         }}

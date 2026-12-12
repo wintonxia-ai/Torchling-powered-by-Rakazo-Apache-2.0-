@@ -1,7 +1,12 @@
 import { unlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { getLogger, logSinkHealth } from "@rakazo/logging";
 
-export const WORKER_HEALTH_FILE = "/tmp/rakazo-worker-health.json";
+export const WORKER_HEALTH_FILE =
+  process.platform === "win32"
+    ? join(tmpdir(), "rakazo-worker-health.json")
+    : "/tmp/rakazo-worker-health.json";
 
 /** Longer than the relaunches a database blip causes, so those never count as down. */
 export const JOBS_DOWN_LIMIT_MS = 5 * 60_000;

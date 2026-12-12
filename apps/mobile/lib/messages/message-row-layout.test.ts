@@ -14,6 +14,12 @@ describe("messageRowLayout", () => {
     expect(row.menuFullWidth).toBe(true);
   });
 
+  it("gives private Bot prose the full reading column while keeping user bubbles compact", () => {
+    const blocks = [{ kind: "text" as const, text: "An update" }];
+    expect(messageRowLayout(blocks, { role: "bot", inGroup: false, columnWidth: 390 }).menuMaxWidth).toBe(350);
+    expect(messageRowLayout(blocks, { role: "user", inGroup: false, columnWidth: 390 }).width).toBeUndefined();
+  });
+
   it("keeps an ordinary text bubble to its content", () => {
     expect(layout([{ kind: "text", text: "Hi" }]).menuFullWidth).toBe(false);
   });

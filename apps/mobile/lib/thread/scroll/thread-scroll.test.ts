@@ -261,11 +261,13 @@ describe("mobile thread initial scroll", () => {
     expect(behavior.onUserMomentumEnd()).toBe(null);
     expect(behavior.isTrackingUserScroll()).toBe(false);
     expect(behavior.state()).toEqual({ detached: true, unread: true });
-    // Catching up clears the button and does not replay the deferred arrival.
+    // A second drag near latest still leaves the explicit jump in control.
     behavior.onUserDragStart();
     behavior.onUserScroll(80);
     behavior.onUserDragEnd();
     expect(behavior.onUserMomentumEnd()).toBe(null);
+    expect(behavior.state()).toEqual({ detached: true, unread: true });
+    behavior.jumpToLatest();
     expect(behavior.state()).toEqual({ detached: false, unread: false });
   });
 
@@ -291,7 +293,7 @@ describe("mobile thread initial scroll", () => {
     expect(behavior.isTrackingUserScroll()).toBe(false);
   });
 
-  it("catches up after an arrival while detached when the same fling ends near latest", () => {
+  it("holds the reading position when a fling ends near latest until the reader jumps back", () => {
     const behavior = createScrollBehavior();
     behavior.onLayout();
     behavior.onContentChanged(false, latestThreadRowKey("m1"));
@@ -301,7 +303,9 @@ describe("mobile thread initial scroll", () => {
     expect(behavior.onContentChanged(false, latestThreadRowKey("m2"))).toBe(null);
     expect(behavior.state()).toEqual({ detached: true, unread: true });
     behavior.onUserScroll(80);
-    expect(behavior.onUserMomentumEnd()).toBe("smooth");
+    expect(behavior.onUserMomentumEnd()).toBe(null);
+    expect(behavior.state()).toEqual({ detached: true, unread: true });
+    expect(behavior.jumpToLatest()).toBe("smooth");
     expect(behavior.state()).toEqual({ detached: false, unread: false });
     expect(behavior.isTrackingUserScroll()).toBe(false);
   });

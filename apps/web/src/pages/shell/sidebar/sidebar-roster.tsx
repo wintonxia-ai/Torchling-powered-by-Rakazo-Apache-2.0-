@@ -20,10 +20,12 @@ import {
 import {
   ChevronDown,
   CircleAlert,
+  Crown,
   Globe,
   Lock,
   Pencil,
   Settings,
+  Star,
   Trash2,
   Users,
 } from "lucide-react";
@@ -35,12 +37,14 @@ import {
 } from "../../../lib/chat/roster-status";
 import type { BotsSidebarDensity } from "../../../lib/preferences/bots-sidebar-density-pref";
 import type { ChatMenuState } from "../chat/chat-context-menu";
+import { workspaceControls } from "../workspace-controls";
 import { ChatMenu } from "../chat/chat-context-menu";
 import { useRedrawAtMidnight } from "../chat/use-redraw-at-midnight";
 import type { RosterDropAction, RosterDropTarget } from "./roster-drop";
 import type { sidebarGroupsForSpaces } from "./space-sidebar";
 
 export function SidebarRoster({
+  mainBotId,
   sidebarGroups,
   collapsedSidebarSections,
   bootstrapMe,
@@ -68,6 +72,7 @@ export function SidebarRoster({
   activeSnapshot,
   mini = false,
 }: {
+  mainBotId?: string | null;
   sidebarGroups: ReturnType<
     typeof sidebarGroupsForSpaces<Space["bots"][number], Space["groups"][number]>
   >;
@@ -106,19 +111,21 @@ export function SidebarRoster({
         const groupBotIds = group.bots.flatMap((item) =>
           item.kind === "bot" ? [item.chat.id] : [],
         );
-        const settingsLabel = group.canOpenSpaceSettings
+        const { canManage } = workspaceControls(spaces, group.spaceId);
+        const leaderId = spaces.find(space=>space.id===group.spaceId)?.aiLeaderBotId;
+        const settingsLabel = canManage && group.canOpenSpaceSettings
           ? t`Settings for ${group.spaceName}`
           : null;
         const chatCount = collapsed ? group.bots.length : 0;
         const tiles = group.tiles && !mini;
         const headerDropTarget: RosterDropTarget | null =
-          group.spaceId === bootstrapMe?.spaceId &&
+          canManage && group.spaceId === bootstrapMe?.spaceId &&
           !group.emptySpaceId &&
           (group.sectionId || group.key.endsWith("unassigned"))
             ? { kind: "section", sectionId: group.sectionId }
             : null;
         const headerDropKey = `header:${group.key}`;
-        const section = group.sectionId
+        const section = canManage && group.sectionId
           ? (group.spaceId === bootstrapMe?.spaceId
               ? botSections
               : (spaces.find((space) => space.id === group.spaceId)?.botSections ?? [])
@@ -160,7 +167,7 @@ export function SidebarRoster({
                     render={group.emptySpaceId ? <button type="button" /> : <CollapsibleTrigger />}
                     className="col-start-1 row-start-1 flex w-full min-w-0 items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-start text-body-sm text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
                     onClick={() => {
-                      if (group.emptySpaceId) {
+                      if (canManage && group.emptySpaceId) {
                         openSpaceChat(group.emptySpaceId, "/onboarding");
                       }
                     }}
@@ -281,7 +288,7 @@ export function SidebarRoster({
                       item.chat.members.map((member) => member.name).join(", "));
                 const rosterLine = compact ? compactStatusLabel : previewLine;
                 const rowDropTarget: RosterDropTarget | null =
-                  item.chat.spaceId !== bootstrapMe?.spaceId
+                  !canManage || item.chat.spaceId !== bootstrapMe?.spaceId
                     ? null
                     : item.kind === "bot"
                       ? { kind: "bot", chat: item.chat }
@@ -302,7 +309,10 @@ export function SidebarRoster({
                       ? item.chat.members
                       : [];
                 const avatarSize = tiles ? 56 : mini ? 40 : compact ? 28 : 38;
-                const avatar =
+                const isMain = item.kind === "bot" && item.chat.id === mainBotId;
+                const isLeader = item.kind === "bot" && item.chat.id === leaderId && item.chat.spaceId === group.spaceId;
+                const badge = isMain ? "主 Bot" : isLeader ? "AI 组织负责人" : null;
+                const plainAvatar =
                   item.kind === "bot" ? (
                     <BotAvatar
                       avatarSet={item.chat.avatarSet}
@@ -314,15 +324,31 @@ export function SidebarRoster({
                   ) : (
                     <GroupAvatar members={groupMembers} size={avatarSize} />
                   );
+                const avatar = badge ? (
+                  <span className="relative inline-flex shrink-0 align-middle">
+                    {plainAvatar}
+                    <span
+                      role="img"
+                      aria-label={badge}
+                      title={badge}
+                      data-main-bot-badge={isMain || undefined}
+                      data-ai-leader-badge={isLeader || undefined}
+                      className={`absolute -bottom-px -end-px grid place-items-center rounded-full text-white ring-2 ring-sidebar ${isMain ? "bg-amber-500" : "bg-violet-600"}`}
+                      style={{ width: Math.round(avatarSize * 0.34), height: Math.round(avatarSize * 0.34) }}
+                    >
+                      {isMain ? <Star aria-hidden="true" size="65%" fill="currentColor" /> : <Crown aria-hidden="true" size="70%" strokeWidth={2.5} fill="currentColor" />}
+                    </span>
+                  </span>
+                ) : plainAvatar;
                 const chatTrigger = (
                   <ContextMenuTrigger
                     render={<button type="button" />}
-                    draggable={item.kind === "bot"}
+                    draggable={canManage && item.kind === "bot"}
                     data-roster-bot-id={item.kind === "bot" ? item.chat.id : undefined}
                     data-roster-unread={item.chat.unread ? "true" : undefined}
                     data-roster-error={rowError && (compact || mini || tiles) ? "true" : undefined}
                     aria-current={selected ? "page" : undefined}
-                    aria-label={mini ? item.chat.name : undefined}
+                    aria-label={mini ? (badge ? item.chat.name + " · " + badge : item.chat.name) : undefined}
                     aria-describedby={
                       mini || tiles
                         ? [
@@ -366,7 +392,7 @@ export function SidebarRoster({
                     onKeyDown={(event) => {
                       if (
                         item.kind !== "bot" ||
-                        !event.altKey ||
+                        !canManage || !event.altKey ||
                         (event.key !== "ArrowUp" && event.key !== "ArrowDown")
                       )
                         return;
@@ -405,7 +431,7 @@ export function SidebarRoster({
                         {rowError ? (
                           <span
                             aria-hidden="true"
-                            className="absolute -end-0.5 bottom-0 size-2 rounded-full bg-destructive ring-2 ring-sidebar"
+                            className={`absolute ${isMain ? "-start-0.5" : "-end-0.5"} bottom-0 size-2 rounded-full bg-destructive ring-2 ring-sidebar`}
                           />
                         ) : null}
                         {compactStatusLabel ? (

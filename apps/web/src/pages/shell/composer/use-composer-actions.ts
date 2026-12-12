@@ -28,9 +28,11 @@ import {
   newClientId,
   replyTextWithComments,
   resolveComposerSendPlan,
+  parseMessagingCommand,
 } from "@rakazo/core";
 import type { RefObject } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ensureChatModelConsent } from "../../../lib/calls/voice-consent";
 import { readSeenRunErrorIds, rememberSeenRunErrorId } from "../../../lib/chat/run-error-storage";
 import { setComposerUnsavedWork } from "../../../lib/composer/composer-draft";
 import { scheduleFocusPrompt } from "../../../lib/composer/focus-prompt";
@@ -251,7 +253,10 @@ export function useComposerActions({
       : activeBotId.current === target.botId;
   const queries = useSpaceQueries();
   const retrySave = useSave({
-    save: (target: RetryTarget, client) => client.threads.retry(target),
+    save: async (target: RetryTarget, client) => {
+      await ensureChatModelConsent(client, target);
+      return client.threads.retry(target);
+    },
     stale: (target) => [
       queries.threads.get.queryKey({
         input: target.groupId !== undefined ? { groupId: target.groupId } : { botId: target.botId },
@@ -552,6 +557,13 @@ export function useComposerActions({
       // Keep the draft cleared once the submission is confirmed accepted.
       let accepted = false;
       try {
+        const stopOnly = !attachments.length && parseMessagingCommand(trimmed) === "stop";
+        if (plan.shouldRunRoutines || (plan.shouldSend && !stopOnly)) {
+          await ensureChatModelConsent(rpc, {
+            ...(groupTarget ? {groupId: groupTarget} : {botId: botTarget!}),
+            routineIds: plan.routineIds,
+          });
+        }
         if (!plan.shouldSend) {
           if (plan.shouldRunRoutines) {
             await rpc.threads.sendWithRoutines({

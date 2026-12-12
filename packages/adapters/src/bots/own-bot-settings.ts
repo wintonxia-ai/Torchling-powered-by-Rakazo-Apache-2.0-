@@ -3,7 +3,7 @@ import { VoiceAccountError } from "@rakazo/adapter-kit";
 import type { Actor, BotSettingsValues, VoiceInfo } from "@rakazo/contracts";
 import { ThinkingLevelSchema } from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
-import { findDefaultVoiceCredential } from "@rakazo/db";
+import { companyWorkspaceOrg, findDefaultVoiceCredential } from "@rakazo/db";
 import {
   connectedModelChoices,
   echoedQuery,
@@ -249,6 +249,7 @@ export async function prepareOwnBotSettings(
     data.autoSpeak = args.readAloud;
   }
   if (typeof args.voice === "string" && args.voice.trim()) {
+    if(companyWorkspaceOrg())return {error:"语音由企业管理员统一设置"};
     let voices: VoiceInfo[] | null;
     try {
       voices = args.voice.trim().toLowerCase() === "default" ? [] : await listVoices();

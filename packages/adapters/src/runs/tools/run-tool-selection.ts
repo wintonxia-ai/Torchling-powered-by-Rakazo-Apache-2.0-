@@ -1,3 +1,4 @@
+import { companyWorkspaceOrg } from "@rakazo/db";
 import {
   disabledBuiltinToolSet,
   FLEET_TOOL_NAMES,
@@ -232,6 +233,7 @@ export function selectBuiltinToolsForRun(options: {
   ).filter(
     (tool) =>
       !disabled.has(tool.name) &&
+      (!["read_company_spec","request_company_spec"].includes(tool.name) || (Boolean(companyWorkspaceOrg()) && options.trigger==="user" && !options.groupId && !options.messagingChannelRun)) &&
       (options.trigger !== "created" || CREATED_RUN_TOOL_NAMES.has(tool.name)) &&
       (options.trigger !== BACKGROUND_HELPER_TRIGGER || !SUBAGENT_HIDDEN_TOOLS.has(tool.name)) &&
       // A run nobody is watching is offered them too; its writes wait for the owner's approval.

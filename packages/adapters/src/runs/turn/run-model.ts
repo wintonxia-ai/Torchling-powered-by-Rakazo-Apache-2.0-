@@ -265,7 +265,7 @@ export async function resolveModelKey(...args: Parameters<typeof resolveModelKey
 
 export async function resolveOrganizationModelKey(
   deps: Pick<ExecutorDeps, "prisma" | "secretStore" | "mcpAllowPrivateEndpoint">,
-  scope: { userId: string; spaceId: string },
+  scope: { userId: string; spaceId: string; botId?: string },
   connectionId: string,
   provider: string,
   modelId: string,

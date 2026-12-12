@@ -1,6 +1,7 @@
 import { FLEET_WRITE_TOOL_NAMES } from "@rakazo/contracts";
 import { runReadsThreadHistory, toolRequiresExplicitApproval } from "@rakazo/core";
 import { MODEL_CANNOT_SEE_MESSAGE } from "../../models/model-vision.prompt.js";
+import { usesTorchlingSkillCatalog } from "../../tools/builtin-skills.prompt.js";
 import { SCHEDULE_TOOL_NAMES } from "../../tools/schedule-tools.js";
 import type { UserComputerState } from "../tools/run-tools-user-computer.js";
 import { DESKTOP_HELD_FOR_TAKEOVER_MESSAGE } from "../turn/takeover-resume.prompt.js";
@@ -395,8 +396,9 @@ export function formatSharedSpaceNote(memberNames: string[], requesterName?: str
 }
 
 /** Bots otherwise learn only their own name, and ask the user what Rakazo is. */
-export const RAKAZO_PLATFORM_INSTRUCTION =
-  "You run on Rakazo, the open-source platform where the user creates and chats with bots like you. You know Rakazo, so never ask the user to explain it; read the Rakazo skill when you need details.";
+export const RAKAZO_PLATFORM_INSTRUCTION = usesTorchlingSkillCatalog
+  ? "你运行在炬灵 Torchling。需要平台帮助时，读取内置 Torchling 技能。"
+  :   "You run on Rakazo, the open-source platform where the user creates and chats with bots like you. You know Rakazo, so never ask the user to explain it; read the Rakazo skill when you need details.";
 
 const CURRENT_TURN_DATA_LABEL = "Current turn data from Rakazo";
 
@@ -491,7 +493,7 @@ export function userTurnInstructions(parts: {
       offeredBuiltinClause(
         parts.disabledBuiltinTools,
         "skill_read",
-        "For anything about Rakazo itself (what it is, how it or you work, setup, its source code), read the Rakazo skill first.",
+        usesTorchlingSkillCatalog ? "用户询问炬灵文档或登录入口时，先用 skill_read 读取名为 Torchling 的内置指南。" : "For anything about Rakazo itself (what it is, how it or you work, setup, its source code), read the Rakazo skill first.",
       ),
     parts.taughtSkillsLine,
     offeredBuiltinClause(

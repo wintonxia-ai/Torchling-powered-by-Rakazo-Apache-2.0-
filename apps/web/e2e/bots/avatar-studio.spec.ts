@@ -51,14 +51,21 @@ test("bot settings open Avatar Studio on the Bot tab", async ({ page }, testInfo
   await expect(studio.locator(".rakazo-organic-avatar")).toHaveCount(1);
 
   await captureScreenshot(page, testInfo, "avatar-studio-bot-tab");
-  await studio.getByRole("tab", { name: "Rakazo", exact: true }).click();
-  await expect(studio.locator(".rakazo-logo-avatar").first()).toBeVisible();
+  await studio.getByRole("tab", { name: "炬灵", exact: true }).click();
+  await studio.getByRole("button", { name: "工程", exact: true }).click();
+  await expect(studio.getByRole("button", { name: "工程", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
   await studio.getByRole("button", { name: "Done", exact: true }).click();
   await page.reload();
   await openBotPanel(page);
   await page.getByTestId("bot-settings").getByTestId("avatar-studio-trigger").click();
   await expect(
-    page.getByTestId("avatar-studio").getByRole("tab", { name: "Rakazo", exact: true }),
+    page.getByTestId("avatar-studio").getByRole("tab", { name: "炬灵", exact: true }),
   ).toHaveAttribute("aria-selected", "true");
-  await captureScreenshot(page, testInfo, "avatar-studio-rakazo-set");
+  await expect(
+    page.getByTestId("avatar-studio").getByRole("button", { name: "工程", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await captureScreenshot(page, testInfo, "avatar-studio-torchling-set");
 });

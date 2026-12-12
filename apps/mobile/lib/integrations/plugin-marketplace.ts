@@ -11,6 +11,8 @@ import {
   pluginSite,
 } from "@rakazo/core";
 
+import { pluginDescriptionLabel } from "@rakazo/i18n/plugin-catalog";
+
 /** What the plugin screen needs, from a catalog entry or a pasted GitHub URL. */
 export type PluginParams = {
   source: string;
@@ -45,7 +47,9 @@ export function gitImportParams(url: string): PluginParams {
 }
 
 export function skillPacks(entries: PluginMarketplaceEntry[], query: string) {
-  return entries.filter((entry) => !entry.hasConnector && matchesPluginQuery(entry, query));
+  return entries.filter(
+    (entry) => !entry.hasConnector && matchesPluginQuery(entry, query, "", pluginDescriptionLabel),
+  );
 }
 
 /** The plugin screen connects this managed app instead of the plugin's own connector. */

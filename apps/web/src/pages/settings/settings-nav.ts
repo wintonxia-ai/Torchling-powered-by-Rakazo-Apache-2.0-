@@ -1,5 +1,7 @@
 import { useLingui } from "@lingui/react/macro";
 import {
+  BookOpenCheck,
+  ScanLine,
   Brain,
   Building2,
   CloudDownload,
@@ -35,12 +37,17 @@ export function useSettingsNavItems(available: {
   billing: boolean;
   updates: boolean;
   labs: boolean;
+  enterpriseStandards?: boolean;
+  botDebug?: boolean;
 }): SettingsNavItem[] {
   const { t } = useLingui();
   return [
     // Ordered by how many people need each page: the essentials, then optional features, then
     // the account's usage and admin pages.
     { id: "general", label: t`General`, icon: Settings },
+    ...(available.enterpriseStandards
+      ? [{ id: "enterprise-standards" as const, label: "企业规范", icon: BookOpenCheck }]
+      : []),
     { id: "models", label: t`Models`, icon: Cpu, description: t`Which LLMs your bots use.` },
     {
       id: "confirmations",
@@ -99,6 +106,7 @@ export function useSettingsNavItems(available: {
       description: t`Spaces keep work apart. Bots, chats, memory and computers never cross between them.`,
     },
     { id: "organization", label: t`Organization`, icon: Building2 },
+    ...(available.botDebug ? [{ id: "bot-debug" as const, label: "Bot 上下文调试", icon: ScanLine }] : []),
     ...(available.updates
       ? [{ id: "updates" as const, label: t`Updates`, icon: CloudDownload }]
       : []),

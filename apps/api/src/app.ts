@@ -78,6 +78,8 @@ import { encryptionKeyWarning } from "@rakazo/core/node/secrets-guard";
 import type { Pool, PrismaClient } from "@rakazo/db";
 import {
   configureProviderTransactionPool,
+  companyWorkspaceOrg,
+  runAsTenant,
   createBoardEvents,
   createDb,
   createPool,
@@ -96,6 +98,7 @@ import { requestLogging } from "@rakazo/logging/hono";
 import { MarkdownMemoryStore } from "@rakazo/memory";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import { chatDraftService } from "../../../yansheng/governance/bot-drafts.js";
 import { finishStalledOrganizationDeletions } from "./account/account-deletion.js";
 import { mountAccountExportRoute } from "./account/account-export.js";
 import { mountAccountImportRoute } from "./account/account-import.js";
@@ -160,12 +163,32 @@ import { settleWithTimeout } from "./messaging/team-chat-startup.js";
 import { recordSignInEnded } from "./models/model-connect-analytics.js";
 import type { RouterDeps } from "./router.js";
 import { createRouter, routerEnv } from "./router.js";
+import { mountHoldRoute } from "./routes/isolated-governance.js";
+import { mountCompanyPrivateChat } from "./routes/company-private-chat.js";
+import { mountCompanyWorkspaces } from "./routes/company-workspaces.js";
+import { mountSkillRoles } from "./routes/skill-role-configuration.js";
+import { mountPersonalSkillTraining } from "./routes/personal-skill-training.js";
+import { mountSkillCenter } from "./routes/skill-center.js";
+import { mountEnterpriseStandards } from "./routes/enterprise-standards.js";
+import { mountExecutionRouter } from "./routes/execution-router.js";
+import {mountDirectoryCredentials} from "./routes/directory-credentials.js";
+import {mountBotDebug} from "./routes/bot-debug.js";
+import {mountEngineeringFiles} from "./routes/engineering-files.js";
+import {mountEngineeringCallback} from "./routes/engineering-callback.js";
+import { mountBusinessSync } from "./routes/business-sync.js";
+import { mountWorkflowRuns } from "./routes/workflow-runs.js";
+import { mountWorkflowDrafts } from "./routes/workflow-drafts.js";
+import { mountEngineeringCapabilities } from "./routes/engineering-capabilities.js";
+import { mountAiOrganizations } from './routes/ai-organizations.js';
+import { mountPrivatePositions } from './routes/private-positions.js';
+import { mountPublicAppointments } from "./routes/public-appointments.js";
 import { handleHttpError } from "./rpc-errors.js";
 import { organizationLoginBrowser } from "./spaces/organization-login-browser.js";
 import type { SpaceDeletionDeps } from "./spaces/space-deletion.js";
 import { afterSpaceDeparture } from "./spaces/space-departure.js";
 import { cspReportRoutes } from "./telemetry/csp-report.js";
 import { monitoringRoutes } from "./telemetry/monitoring.js";
+import { mountProjectAuthority } from "./webhooks/project-authority.js";
 import { mountWebhookHttpRoutes } from "./webhooks/webhook.js";
 
 // A stop that hands runs back is allowed 30 seconds before the process is killed.
@@ -296,6 +319,9 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     });
   }
   const jobPool = created.pool ?? ownedJobPool;
+  const isolatedDrafts =
+    process.env.NODE_ENV === "test" && process.env.TORCHLING_ISOLATED_DRAFTS === "1";
+  if (isolatedDrafts && !jobPool) throw new Error("Isolated project drafts require PostgreSQL");
   const shutdown = new AbortController();
   const runDrain = drainRuns(shutdown.signal, RUN_DRAIN_MS);
   // Chat starts in the process that receives it; the worker only takes what this one can't.
@@ -540,6 +566,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     });
   const { runtime, executor, jobHandlers, messagingDelivery, teamChat, pageRevisions } =
     createRunRuntime(runtimeEnv, connectors, {
+      projectDraftTool: isolatedDrafts && jobPool ? chatDraftService(jobPool) : undefined,
       billingEnabled: modelCreditsEnabled,
       analytics,
       mediaGeneration,
@@ -869,7 +896,44 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     });
   }
   mountRpcRoute(app, router, requestSession, env);
-  mountBotAccess(app, { ...routerDeps, router, encryptionKey: env.encryptionKey }, mcpAuth);
+  mountBotAccess(
+    app,
+    { ...routerDeps, router, encryptionKey: env.encryptionKey },
+    mcpAuth,
+    isolatedDrafts ? jobPool : undefined,
+  );
+  if ((isolatedDrafts || companyWorkspaceOrg()) && jobPool) {
+    if (isolatedDrafts) mountProjectAuthority(app, jobPool);
+    if (companyWorkspaceOrg()) {
+      // Keep token-based integrations separate from browser sessions.
+      app.use("/api/v1/torchling/*", async (c, next) => {
+        const route = c.req.path.slice("/api/v1/torchling/".length);
+        if (["bot-directory", "engineering-callback", "business-sync"].includes(route)) return next();
+        const session = await requestSession(c.req.raw);
+        if (!session) return c.json({ error: "请先登录炬灵" }, 401);
+        return runAsTenant(session.actor, next);
+      });
+    }
+    mountCompanyWorkspaces(app,jobPool,env.webOrigin,prisma,requestSession);
+    mountSkillRoles(app, prisma, env.webOrigin, requestSession);
+    mountSkillCenter(app, prisma, env.webOrigin, requestSession);
+    mountPersonalSkillTraining(app, prisma, env.webOrigin, requestSession);
+    mountAiOrganizations(app, prisma, env.webOrigin, requestSession);
+    mountPrivatePositions(app, prisma, env.webOrigin, requestSession);
+    mountDirectoryCredentials(app,prisma,env.webOrigin,auth,requestSession);
+    mountBotDebug(app,prisma,env.webOrigin,requestSession);
+    mountEngineeringFiles(app,prisma,requestSession);
+    mountEngineeringCallback(app,prisma);
+    mountBusinessSync(app, prisma);
+    mountWorkflowRuns(app, prisma, env.webOrigin, requestSession);
+    mountWorkflowDrafts(app, prisma, env.webOrigin, requestSession);
+    mountEngineeringCapabilities(app, prisma, requestSession);
+    mountExecutionRouter(app, prisma, secrets, env.webOrigin, requestSession);
+    mountEnterpriseStandards(app, prisma, env.webOrigin, requestSession);
+    mountCompanyPrivateChat(app,jobPool,env.webOrigin,requestSession,routerDeps);
+    mountHoldRoute(app, jobPool, env.webOrigin, auth, requestSession);
+    mountPublicAppointments(app, jobPool, env.webOrigin, auth, requestSession);
+  }
   mountAccountExportRoute(app, { prisma, auth, artifacts, home });
   mountAuditExportRoute(app, { prisma, sessionActor });
   mountVoiceHttpRoutes(app, { prisma, secrets, env }, (c) => sessionActor(c.req.raw), env);

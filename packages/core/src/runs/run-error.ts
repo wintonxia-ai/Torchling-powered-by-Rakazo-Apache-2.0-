@@ -438,6 +438,9 @@ export function normalizeRunError(
       providerMessage: message,
     };
   }
+  if (/^请先确认(?:路由基础模型|协调模型|所选模型|答复模型)的数据使用授权[。！]?$/.test(message)) {
+    return {summary: message + "。请重新发送，并在弹窗中确认。", details, providerMessage: message};
+  }
   const metadata = asRecord(payload.metadata ?? record.metadata);
   const signals = [
     message,

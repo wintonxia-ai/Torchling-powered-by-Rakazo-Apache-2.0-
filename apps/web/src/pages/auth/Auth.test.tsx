@@ -176,7 +176,7 @@ it.each(["in", "up"] as const)("offers providers before the email form on %s", a
   expect(provider.className).toContain("w-full");
   expect(emailChoice.dataset.variant).toBe("outline");
   expect(emailChoice.className).toContain("w-full");
-  expect(host.querySelector('img[src="/yansheng/sign-in-logo.png"][alt="炬灵"]')).not.toBeNull();
+  expect(host.querySelector('img[src="/yansheng/torchling-flame-v1.png"][alt="炬灵 Torchling"]')).not.toBeNull();
   expect(
     provider.compareDocumentPosition(emailChoice) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
@@ -212,8 +212,9 @@ it("shows a configured provider beside the password form and hides the rest", as
   expect(apple.querySelector("svg")).not.toBeNull();
   expect(emailChoice.dataset.variant).toBe("outline");
   expect(emailChoice.className).toContain("w-full");
-  expect(host.textContent).toContain("炬灵");
-  expect(host.querySelector('img[src="/yansheng/sign-in-logo.png"]')).not.toBeNull();
+  expect(host.querySelector("h1")?.textContent).toBe("炬灵 Torchling");
+  expect(host.textContent).toContain("让智慧成为组织的力量");
+  expect(host.querySelector('img[src="/yansheng/torchling-flame-v1.png"]')).not.toBeNull();
   await act(async () => google.click());
   expect(authClient.signIn.social).toHaveBeenCalledWith(
     expect.objectContaining({ provider: "google" }),

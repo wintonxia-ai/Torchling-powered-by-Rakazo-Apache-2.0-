@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { lingui } from "@lingui/vite-plugin";
 import { buildIdAt } from "@rakazo/contracts/client-build";
@@ -29,6 +30,10 @@ export default defineConfig(({ command, mode }) => {
   // Names this build in every API request; the dev server has none, so the handshake stays off.
   const buildId = command === "build" ? buildIdAt(new Date()) : "";
   const rootEnv = loadEnv(mode, path.resolve(import.meta.dirname, "../.."), "");
+  const cert = process.env.TORCHLING_DEV_CERT;
+  const key = process.env.TORCHLING_DEV_KEY;
+  if (command === "serve" && Boolean(cert) !== Boolean(key))
+    throw new Error("Set both TORCHLING_DEV_CERT and TORCHLING_DEV_KEY");
   const webPort = Number(process.env.WEB_PORT ?? rootEnv.WEB_PORT ?? 5173);
   const settings = webServerSettings(
     (name) => process.env[name] ?? rootEnv[name],
@@ -39,6 +44,9 @@ export default defineConfig(({ command, mode }) => {
   // leave the last one's list.
   let proxyHosts: readonly string[] | true = [];
   const proxy = apiProxy(api, () => proxyHosts);
+  if (process.env.TORCHLING_LOCAL_OPENHANDS_PORTAL === "1") {
+    proxy["^/openhands-access/"] = { target: "http://127.0.0.1:18784", changeOrigin: false };
+  }
   return {
     build: {
       sourcemap: true,
@@ -129,7 +137,8 @@ export default defineConfig(({ command, mode }) => {
       },
     ],
     server: {
-      host: process.env.RAKAZO_DEV_HOST ?? rootEnv.RAKAZO_DEV_HOST ?? "127.0.0.1",
+      https: command === "serve" && cert && key ? { cert: readFileSync(cert), key: readFileSync(key) } : undefined,
+      host: cert ? "127.0.0.1" : process.env.RAKAZO_DEV_HOST ?? rootEnv.RAKAZO_DEV_HOST ?? "127.0.0.1",
       port: webPort,
       strictPort: true,
       allowedHosts,

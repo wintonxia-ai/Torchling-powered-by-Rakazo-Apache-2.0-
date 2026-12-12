@@ -49,6 +49,7 @@ export class ThreadScrollBehavior {
   private dragging = false;
   private userScrolling = false;
   private pendingFollow = false;
+  private readingHistory = false;
   private latestRowKey: ThreadRowKey | null = null;
   private followingOwnSend: ThreadScrollAction = null;
   private currentState: ThreadScrollState = { detached: false, unread: false };
@@ -56,6 +57,7 @@ export class ThreadScrollBehavior {
   openThread(threadKey: string): void {
     if (this.threadKey === threadKey) return;
     this.threadKey = threadKey;
+    this.readingHistory = false;
     this.laidOut = false;
     this.contentReady = false;
     this.latestRowKey = null;
@@ -160,7 +162,8 @@ export class ThreadScrollBehavior {
         ? Number.POSITIVE_INFINITY
         : Math.max(0, this.contentHeight - this.viewportHeight);
     this.distanceFromEnd = Math.min(maxDistance, Math.max(0, distanceFromEnd));
-    const detached = this.distanceFromEnd > 80;
+    if (this.userScrolling && this.distanceFromEnd > 80) this.readingHistory = true;
+    const detached = this.readingHistory || this.distanceFromEnd > 80;
     this.currentState = {
       detached,
       unread: detached ? this.currentState.unread || this.pendingFollow : false,
@@ -169,6 +172,7 @@ export class ThreadScrollBehavior {
   }
 
   jumpToLatest(): ThreadScrollAction {
+    this.readingHistory = false;
     this.distanceFromEnd = 0;
     this.currentState = { detached: false, unread: false };
     return "smooth";

@@ -1,16 +1,12 @@
+import { useReadOnlyCatalog } from "../../components/capability-center/catalog-access";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { ChatMarkdown } from "@rakazo/chat-ui/web";
 import type { Bot, BotTemplateListing, ConnectionCatalogItem } from "@rakazo/contracts";
 import { isBotTemplateChanged } from "@rakazo/contracts";
-import { botTemplateApps, formatCron } from "@rakazo/core";
+import { botTemplateApps, botTemplateProfileRows, formatCron } from "@rakazo/core";
 import { cronLabels } from "@rakazo/i18n/cron";
 import {
   Button,
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
   SectionHeading,
   Spinner,
 } from "@rakazo/ui-web";
@@ -18,17 +14,21 @@ import { useQuery } from "@tanstack/react-query";
 import type { LucideIcon } from "lucide-react";
 import {
   Bot as BotIcon,
+  BriefcaseBusiness,
   Check,
   ChevronDown,
   ChevronLeft,
+  ChevronRight,
   Clock,
-  GitPullRequest,
-  Inbox,
+  Code2,
+  FilePenLine,
+  FlaskConical,
+  FolderKanban,
   LayoutTemplate,
+  ListChecks,
+  PanelsTopLeft,
   ScrollText,
-  Sun,
-  Telescope,
-  X,
+  UserRound,
 } from "lucide-react";
 import { useId, useState } from "react";
 import { useSave, useSpaceQueries } from "../../lib/query/query";
@@ -38,10 +38,14 @@ import { PluginLogo, ROW_HOVER } from "../integrations/plugin-marketplace";
 import { useBotTemplateCopy } from "./bot-template-copy";
 
 const ICONS: Record<string, LucideIcon> = {
-  "morning-briefing": Sun,
-  "inbox-triage": Inbox,
-  "pr-reviewer": GitPullRequest,
-  "topic-watch": Telescope,
+  "BOT-001": UserRound,
+  "BOT-002": FolderKanban,
+  "BOT-003": FlaskConical,
+  "BOT-004": BriefcaseBusiness,
+  "BOT-005": Code2,
+  "BOT-006": PanelsTopLeft,
+  "BOT-007": ListChecks,
+  "BOT-008": FilePenLine,
 };
 
 function TemplateIcon({ id, large = false }: { id: string; large?: boolean }) {
@@ -67,11 +71,9 @@ function Sample({ text }: { text: string }) {
 }
 
 /** Ready-made bots. Creating one opens it; its routines stay paused until the user turns them on. */
-export function BotTemplatesDialog({
-  onClose,
+export function BotTemplatesPanel({
   onOpenBot,
 }: {
-  onClose: () => void;
   onOpenBot: (bot: Bot) => void;
 }) {
   const { t } = useLingui();
@@ -102,6 +104,7 @@ export function BotTemplatesDialog({
       return (
         <TemplateDetail
           template={open}
+          key={open.id}
           onBack={() => setOpenId(null)}
           onOpenBot={onOpenBot}
           onChanged={() => void templates.refetch()}
@@ -110,7 +113,7 @@ export function BotTemplatesDialog({
     return (
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         {templates.data.map((template, index) => {
-          const { name, summary, sample } = copy(template);
+          const { name, summary } = copy(template);
           const titleId = `${cardId}-${index}-title`;
           const summaryId = `${cardId}-${index}-summary`;
           return (
@@ -121,29 +124,18 @@ export function BotTemplatesDialog({
               aria-labelledby={titleId}
               aria-describedby={summaryId}
               onClick={() => setOpenId(template.id)}
-              className={`flex min-w-0 flex-col gap-3 rounded-2xl border border-border/70 p-4 text-start focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 ${ROW_HOVER}`}
+              className={`flex min-w-0 items-center gap-3 rounded-2xl border border-border/70 p-4 text-start focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 ${ROW_HOVER}`}
             >
-              <span className="flex min-w-0 items-center gap-3">
-                <TemplateIcon id={template.id} />
-                <span className="min-w-0 flex-1">
-                  <span
-                    id={titleId}
-                    className="block truncate text-body-lg font-medium text-foreground"
-                  >
-                    {name}
-                  </span>
-                  <span
-                    id={summaryId}
-                    className="block truncate text-body-sm text-muted-foreground"
-                  >
-                    {summary}
-                  </span>
+              <TemplateIcon id={template.id} />
+              <span className="min-w-0 flex-1">
+                <span id={titleId} className="block text-body-lg font-medium text-foreground">
+                  {name}
+                </span>
+                <span id={summaryId} className="mt-1 block text-body-sm text-muted-foreground">
+                  {summary}
                 </span>
               </span>
-              {/* A glimpse of the example; the template's page shows all of it. */}
-              <span className="block h-40 overflow-hidden rounded-xl border border-border/60 bg-background px-3.5 py-2.5 text-body-sm mask-b-from-60%">
-                <ChatMarkdown>{sample}</ChatMarkdown>
-              </span>
+              <ChevronRight aria-hidden size={16} className="shrink-0 text-muted-foreground" />
             </button>
           );
         })}
@@ -151,33 +143,7 @@ export function BotTemplatesDialog({
     );
   }
 
-  return (
-    <Dialog
-      open
-      onOpenChange={(next) => {
-        if (!next) onClose();
-      }}
-    >
-      <DialogContent
-        showCloseButton={false}
-        data-testid="bot-templates-dialog"
-        size="lg"
-        className="bg-card"
-      >
-        <DialogHeader className="flex-row items-start justify-between px-8 pt-7">
-          <DialogTitle className="text-heading2 text-foreground">
-            <Trans>Bot templates</Trans>
-          </DialogTitle>
-          <DialogClose
-            render={<Button variant="ghost" size="icon-sm" aria-label={t`Close bot templates`} />}
-          >
-            <X />
-          </DialogClose>
-        </DialogHeader>
-        <div className="min-h-0 flex-1 overflow-y-auto px-8 pt-5 pb-8">{content()}</div>
-      </DialogContent>
-    </Dialog>
-  );
+  return <div className="rk-scroll min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-7 sm:py-5" data-testid="bot-templates-dialog">{content()}</div>;
 }
 
 function TemplateDetail({
@@ -228,6 +194,7 @@ function TemplateDetail({
     enabled: template.apps.length > 0,
   });
   const apps = botTemplateApps(template, catalog.data ?? []);
+  const readOnly = useReadOnlyCatalog();
   const schedule = (crons: string[]) =>
     crons.map((cron) => formatCron(cron, cronLabels(i18n.locale))).join(", ");
 
@@ -235,10 +202,14 @@ function TemplateDetail({
     {
       key: "bot",
       icon: BotIcon,
-      title: name,
-      detail: t`Instructions`,
+      title: template.profile ? "基础人设" : t`Instructions`,
+      detail: "",
       body: template.instructions,
     },
+    ...botTemplateProfileRows(template).map((row) => ({
+      ...row,
+      icon: row.key === "role" ? BriefcaseBusiness : ScrollText,
+    })),
     ...template.skills.map((skill) => ({
       key: `skill:${skill.name}`,
       icon: ScrollText,
@@ -257,7 +228,7 @@ function TemplateDetail({
 
   return (
     <div data-testid="bot-template-detail" className="space-y-7">
-      <div className="flex items-start gap-4">
+      <div className="flex flex-wrap items-start gap-3 sm:gap-4">
         <Button
           type="button"
           variant="ghost"
@@ -270,12 +241,14 @@ function TemplateDetail({
           <ChevronLeft />
         </Button>
         <TemplateIcon id={template.id} large />
-        <div className="min-w-0 flex-1 pt-1">
-          <h2 className="truncate text-heading2 font-semibold text-foreground">{name}</h2>
-          <p className="truncate text-body text-muted-foreground">{summary}</p>
+        <div className="min-w-32 flex-1 pt-1">
+          <h2 className="text-heading2 font-semibold text-foreground">{name}</h2>
+          <p className="text-body text-muted-foreground">{summary}</p>
         </div>
-        <div className="shrink-0 pt-2">
-          {template.botId ? (
+        <div className="ms-auto shrink-0 pt-2">
+          {readOnly && !template.botId ? (
+            <p className="text-body-sm text-muted-foreground">当前空间仅供浏览。请切换到私人工作台创建 Bot。</p>
+          ) : template.botId ? (
             <Button
               variant="secondary"
               disabled={pending}
@@ -302,7 +275,7 @@ function TemplateDetail({
 
       <section className="space-y-2">
         <SectionHeading className="px-1">
-          <Trans>Adds</Trans>
+          {template.profile ? "初始配置" : <Trans>Adds</Trans>}
         </SectionHeading>
         <ul className="divide-y divide-border/60 rounded-xl border border-border/70">
           {rows.map((row) => {
@@ -319,9 +292,9 @@ function TemplateDetail({
                   <Icon size={16} className="shrink-0 text-muted-foreground" />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-body-lg font-medium">{row.title}</span>
-                    <span className="block truncate text-body-sm text-muted-foreground">
-                      {row.detail}
-                    </span>
+                    {row.detail ? (
+                      <span className="block text-body-sm text-muted-foreground">{row.detail}</span>
+                    ) : null}
                   </span>
                   <ChevronDown
                     size={16}

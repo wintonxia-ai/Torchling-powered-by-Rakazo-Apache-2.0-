@@ -1,3 +1,4 @@
+import { permitsPrivateAppointment } from "./private-role-scope.js";
 import { ORPCError } from "@orpc/server";
 import type {
   Actor,
@@ -11,18 +12,20 @@ import type {
 import {
   BOT_TEMPLATE_CHANGED,
   BOT_TEMPLATE_IMPORT_KEY_PREFIX,
+  BotTemplateOriginSchema,
   CreateRoutineInput,
 } from "@rakazo/contracts";
 import {
   appConnectCard,
   BOT_TEMPLATES,
   botTemplateApps,
+  botTemplateOrigin,
   buildSkillMd,
   findBotTemplate,
   renameRoutineSkillMentions,
   renameSkillMd,
 } from "@rakazo/core";
-import { availableInSpace, Prisma } from "@rakazo/db";
+import { availableInSpace, companyWorkspaceOrg, Prisma } from "@rakazo/db";
 import type { AgentImportServices, Built } from "./agent-import.js";
 import { requestDigest, savedTimeZone, writeImportedBot } from "./agent-import.js";
 
@@ -43,13 +46,24 @@ export async function listBotTemplates(
       source: "template",
       bot: { archivedAt: null },
     },
-    select: { importKey: true, botId: true },
+    select: { importKey: true, botId: true, createdAt: true, created: true },
   });
-  const bots = new Map(made.map((row) => [row.importKey, row.botId]));
-  return BOT_TEMPLATES.map((template) => ({
-    ...template,
-    botId: bots.get(importKey(template.id)) ?? null,
-  }));
+  const bots = new Map(made.map((row) => [row.importKey, row]));
+  return BOT_TEMPLATES.map((template) => {
+    const row = bots.get(importKey(template.id));
+    const record = row?.created;
+    const saved =
+      record && typeof record === "object" && !Array.isArray(record)
+        ? BotTemplateOriginSchema.safeParse(record.templateOrigin)
+        : undefined;
+    return {
+      ...template,
+      botId: row?.botId ?? null,
+      ...(row && saved?.success
+        ? { createdFrom: { ...saved.data, createdAt: row.createdAt.toISOString() } }
+        : {}),
+    };
+  });
 }
 
 /** The same plan an agent import writes: instructions, skills, and routines that start paused. */
@@ -148,6 +162,7 @@ export async function createBotFromTemplate<PreparedKey>(
     digest: requestDigest({ templateId: template.id }),
     name: input.name ?? template.name,
     description: template.description,
+    templateOrigin: botTemplateOrigin(template),
     selection: {
       instructions: ["instructions"],
       memory: [],
@@ -166,7 +181,11 @@ export async function createBotFromTemplate<PreparedKey>(
         });
       }
       request.cards = templateAppCards(template, template.apps.length ? await appCatalog() : []);
-      const built = templatePlan(template, await savedTimeZone(services.prisma, actor));
+      const built = templatePlan(
+        template,
+        template.routines.length ? await savedTimeZone(services.prisma, actor) : "UTC",
+      );
+      if (!template.skills.length) return built;
       // A skill an earlier copy of this bot added, still unchanged (perhaps renamed on a clash),
       // is reused rather than added again; the routines' mentions are pointed at it.
       const kept = await services.prisma.agentSkill.findMany({
@@ -206,8 +225,25 @@ export async function createBotFromTemplate<PreparedKey>(
       }
       return built;
     },
-    // An archived bot no longer counts as the template's bot: its record makes way for the new
-    // one, in the same transaction, so a failed create leaves the archived bot's record in place.
+    afterTemplateCreate: async (tx, botId) => {
+      const org = companyWorkspaceOrg();
+      const role = template.profile?.role.id;
+      if (!org || !role || !permitsPrivateAppointment(role)) return;
+      // Seed a real private appointment in the creation transaction. Shared seats use public governance.
+      await tx.$executeRaw`INSERT INTO torchling_governance.private_bot_positions
+        (bot, owner_id, space_id, roles, revision)
+        SELECT b.id, h.uid, h.space,
+          CASE WHEN h.main_bot = b.id AND ${role}::text <> 'ROLE-001'
+            THEN ARRAY['ROLE-001', ${role}::text] ELSE ARRAY[${role}::text] END, 1
+        FROM public.bots b JOIN torchling_governance.personal_workspaces h
+          ON h.space=b."spaceId" AND h.uid=b."userId"
+        WHERE b.id=${botId} AND h.org=${org} AND h.uid=${actor.userId} AND h.space=${actor.spaceId}
+          AND NOT EXISTS (SELECT 1 FROM torchling_governance.principals p
+            WHERE p.bot_id=b.id AND p.platform='rakazo' AND p.kind='public_ai')
+          AND NOT EXISTS (SELECT 1 FROM torchling_governance.representative_posts r WHERE r.bot=b.id)
+        ON CONFLICT (bot) DO NOTHING`;
+    },
+    // Release the active key in the same transaction, keeping the archived Bot's original provenance.
     beforeWrite: async (tx) => {
       // A reused skill stays as planned until the bot is written: deleting or editing it waits.
       if (reusedRows.length) {
@@ -226,7 +262,8 @@ export async function createBotFromTemplate<PreparedKey>(
           });
         }
       }
-      await tx.agentImport.deleteMany({
+      await tx.agentImport.updateMany({
+        data: { importKey: null },
         where: {
           spaceId: actor.spaceId,
           userId: actor.userId,

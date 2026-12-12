@@ -1,6 +1,7 @@
 import { useLingui } from "@lingui/react/macro";
 import type { ConnectionCatalogItem, PluginMarketplaceEntry } from "@rakazo/contracts";
 import { OTHER_PLUGINS, pluginSite } from "@rakazo/core";
+import { pluginDescriptionLabel } from "@rakazo/i18n/plugin-catalog";
 import type { ReactNode } from "react";
 import { ActivityIndicator, Pressable, Text, View } from "react-native";
 import type { PluginParams } from "../../lib/integrations/plugin-marketplace";
@@ -179,7 +180,7 @@ function PluginRow({
         </Text>
         {entry.description ? (
           <Text numberOfLines={1} style={styles.secondary}>
-            {entry.description}
+            {pluginDescriptionLabel(entry.description)}
           </Text>
         ) : null}
       </View>

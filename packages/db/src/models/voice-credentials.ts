@@ -1,5 +1,6 @@
 import type { SettingsScope } from "@rakazo/contracts";
 import type { PrismaClient } from "../database/client.js";
+import { companyWorkspaceOrg } from "../spaces/company-workspace.js";
 import { settingsTarget } from "../spaces/space-settings.js";
 import { newestCredentialOrder } from "./model-credentials.js";
 
@@ -168,6 +169,7 @@ export async function findDefaultVoiceCredential(
   requested?: SettingsScope,
 ) {
   const target = await voicePreferenceTarget(prisma, scope, requested);
+  if(companyWorkspaceOrg())return null;
   const preference = await findPreferenceWithCredential(prisma, target, { isDefault: true });
   return preference ? withVoicePreference(preference) : null;
 }
@@ -191,6 +193,7 @@ export async function findVoiceCredential(
   requested?: SettingsScope,
 ) {
   const target = await voicePreferenceTarget(prisma, scope, requested);
+  if(companyWorkspaceOrg())return null;
   const preference = await findPreferenceWithCredential(prisma, target, {
     credential: { provider },
   });

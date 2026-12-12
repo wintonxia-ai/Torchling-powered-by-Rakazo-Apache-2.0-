@@ -1,3 +1,5 @@
+import { namedDelegatedSkills } from "../../models/torchling-router/delegated-skill.js";
+import { isTrainingTool } from "@rakazo/db";
 import type { AgentRunRequest } from "@rakazo/adapter-kit";
 import type { MessageBlock } from "@rakazo/contracts";
 import { APP_USAGE_TODAY, disabledBuiltinToolSet } from "@rakazo/contracts";
@@ -12,7 +14,7 @@ import {
   messagingDmSurfaceNote,
   nonOwnerChatPrivacyBlock,
 } from "@rakazo/core";
-import { mayBeChannelMessage, parseComputerMode } from "@rakazo/db";
+import { companyVoiceInfo, companyWorkspaceOrg, mayBeChannelMessage, parseComputerMode } from "@rakazo/db";
 import { bestEffort, getLogger } from "@rakazo/logging";
 import { createApprovedEffectReplayQueue } from "../../approvals/approval-effect.js";
 import { appendOutsideText, taskPromptIsOutside } from "../../approvals/review-target-sources.js";
@@ -142,8 +144,8 @@ export async function startTurnModel(
         connectionId: pinnedComputerModels.main.connectionId,
       }
     : selectConfiguredModel({
-        override: modelChoice,
-        overrideCredential,
+        override: companyWorkspaceOrg() ? null : modelChoice,
+        overrideCredential: companyWorkspaceOrg() ? null : overrideCredential,
         main,
         hostedProvider: (await modelCreditBillingEnabled(deps))
           ? resolveDeploymentModel().provider
@@ -196,7 +198,7 @@ export async function startTurnModel(
     defaults,
     scripted,
     registerRunSecrets,
-    (pinnedComputerModels?.main.connectionId ?? selected.connectionId)?.startsWith(
+    Boolean(companyWorkspaceOrg()) || (pinnedComputerModels?.main.connectionId ?? selected.connectionId)?.startsWith(
       ORGANIZATION_MODEL_CONNECTION_PREFIX,
     ),
   );
@@ -765,7 +767,7 @@ export async function selectRunTools(
         run.userId === bot.userId &&
         !conversationThread.externalConversationId &&
         Boolean(
-          await deps.prisma.userVoiceCredential.findFirst({
+          companyWorkspaceOrg()?await companyVoiceInfo(deps.prisma,run):await deps.prisma.userVoiceCredential.findFirst({
             where: { userId: run.userId },
             select: { id: true },
           }),
@@ -867,8 +869,19 @@ export async function selectRunTools(
   ].reduce<string>(appendOutsideText, "");
   // The creation intro only asks what the bot is for (see selectBuiltinToolsForRun),
   // so it gets no connector tools either.
-  const tools =
-    run.trigger === "created"
+  const org=companyWorkspaceOrg();
+  const personalChat=deps.projectDraftTool && org && ownerStartedRun && run.trigger==="user" && !conversationThread.groupId && !conversationThread.externalConversationId
+    ? (await deps.prisma.$queryRaw<{main:boolean}[]>`SELECT (h.main_bot=b.id) AS main FROM torchling_governance.private_skill_workspaces h
+      JOIN public.bots b ON b."userId"=h.uid AND b."spaceId"=h.space AND b."archivedAt" IS NULL
+      JOIN public.threads t ON t."botId"=b.id AND t."spaceId"=h.space AND t."userId"=h.uid
+      JOIN public.spaces s ON s.id=h.space AND s."deletingAt" IS NULL AND s."pausedAt" IS NULL
+      JOIN public.member m ON m."organizationId"=h.org AND m."userId"=h.uid
+      JOIN public."user" u ON u.id=h.uid AND u."deactivatedAt" IS NULL
+      WHERE h.org=${org} AND h.uid=${run.userId} AND h.space=${run.spaceId} AND b.id=${bot.id} AND t.id=${run.threadId}`)[0] : undefined;
+  const assignedSkill = org && deps.projectDraftTool && run.trigger === "bot_message" && !conversationThread.groupId && !conversationThread.externalConversationId && (await namedDelegatedSkills(deps.prisma,org,run)).length > 0;
+  const tools = deps.projectDraftTool
+    ? strategicBuiltins.filter((tool) => !tool.route && (tool.name === "project_draft_append" || (personalChat?.main && tool.name==="message_bot") || (personalChat && isTrainingTool(tool.name)) || (assignedSkill && tool.name==="skill_read")))
+    : run.trigger === "created"
       ? strategicBuiltins
       : [...strategicBuiltins, ...strategicConnectorTools];
   // Reasons come from the bot's own settings, not the handoff_to_bot entry added above.

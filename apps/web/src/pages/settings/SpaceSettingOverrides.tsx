@@ -25,6 +25,7 @@ import { VoiceSettingsOverlay } from "./VoiceSettingsOverlay";
 export function SpaceSettingOverrides({
   onClose,
   onBusyChange,
+  personalVault = false,
   hideUntilCustomized = false,
   onUpgrade,
   ownsSpace = false,
@@ -33,6 +34,7 @@ export function SpaceSettingOverrides({
   onBusyChange?: (busy: boolean) => void;
   /** Shows nothing while the Space follows every account setting. */
   hideUntilCustomized?: boolean;
+  personalVault?: boolean;
   /** Opens billing, offered when a size above the plan is picked. */
   onUpgrade?: () => void;
   /** The memory provider is the whole Space's, so only its owner customizes it. */
@@ -142,6 +144,9 @@ export function SpaceSettingOverrides({
     <div className="space-y-3">
       <SettingsGroup title={t`Settings for this Space`} data-testid="space-setting-overrides">
         {settings.map(({ id, label, panel, resetConfirmation, busy }) => {
+          if (personalVault && id === "credentials") {
+            return <div key={id} className="px-4 py-3"><h3 className="mb-3 font-medium">私人保管库</h3>{panel()}</div>;
+          }
           const custom = customized.includes(id);
           return (
             <div key={id} data-testid={`space-setting-${id}`}>

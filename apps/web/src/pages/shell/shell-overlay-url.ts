@@ -1,3 +1,8 @@
+import {
+  capabilitySections,
+  isCapabilitySection,
+  type CapabilitySection,
+} from "../../components/capability-center/sections";
 import { carryPlanSelection } from "../../lib/billing/plan-selection";
 
 const SETTINGS_SECTIONS = [
@@ -9,6 +14,8 @@ const SETTINGS_SECTIONS = [
   "memory",
   "voice",
   "confirmations",
+  "enterprise-standards",
+  "bot-debug",
   "vault",
   "messaging",
   "wallet",
@@ -24,9 +31,8 @@ export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 /** The shell overlay a URL opens; the URL is its only source of truth so links and reloads keep it. */
 export type ShellOverlay =
   | { kind: "settings"; section: SettingsSection; spaceId: string | null }
-  | { kind: "integrations" }
-  | { kind: "skills" }
-  | { kind: "templates" }
+  | { kind: "collaboration" }
+  | { kind: CapabilitySection; botId?: string; draftId?: string; createTemplate?: boolean }
   | { kind: "import" }
   | { kind: "mcp"; serverId?: string }
   | null;
@@ -34,9 +40,11 @@ export type ShellOverlay =
 const OVERLAY_KEYS = [
   "settings",
   "space",
-  "integrations",
-  "skills",
-  "templates",
+  ...capabilitySections.map((section) => section.key),
+  "capability-bot",
+  "workflow-draft",
+  "role-template-new",
+  "collaboration",
   "import",
   "mcp",
   "messaging",
@@ -55,9 +63,17 @@ export function readShellOverlay(params: URLSearchParams): ShellOverlay {
       spaceId: params.get("space") || null,
     };
   }
-  if (params.has("integrations")) return { kind: "integrations" };
-  if (params.has("skills")) return { kind: "skills" };
-  if (params.has("templates")) return { kind: "templates" };
+  if (params.has("collaboration") && import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1")
+    return { kind: "collaboration" };
+  for (const { key } of capabilitySections) {
+    if (params.has(key)) {
+      const botId = params.get("capability-bot");
+      if (key==="role-library" && params.has("role-template-new")) return {kind:key,botId:botId || undefined,createTemplate:true};
+      const draftId = params.get("workflow-draft");
+      if(key==="workflows" && draftId && /^[a-f0-9-]{36}$/i.test(draftId)) return {kind:key,draftId};
+      return botId ? { kind: key, botId } : { kind: key };
+    }
+  }
   if (params.has("import")) return { kind: "import" };
   if (params.has("mcp")) {
     const serverId = params.get("mcp");
@@ -79,6 +95,10 @@ export function withShellOverlay(params: URLSearchParams, overlay: ShellOverlay)
     next.set("mcp", overlay.serverId ?? "");
   } else if (overlay) {
     next.set(overlay.kind, "");
+    if (overlay.kind === "role-library" && overlay.createTemplate) next.set("role-template-new","");
+    if (overlay.kind === "workflows" && overlay.draftId) next.set("workflow-draft",overlay.draftId);
+    if (isCapabilitySection(overlay.kind) && "botId" in overlay && overlay.botId)
+      next.set("capability-bot", overlay.botId);
   }
   return next;
 }

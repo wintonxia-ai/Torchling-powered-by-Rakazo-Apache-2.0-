@@ -13,6 +13,7 @@ import {
   pluginInstallScope,
   selectPluginInstall,
 } from "@rakazo/core";
+import { pluginDescriptionLabel } from "@rakazo/i18n/plugin-catalog";
 import { useQuery } from "@tanstack/react-query";
 import {
   Redirect,
@@ -326,7 +327,7 @@ function PluginScreen() {
         },
   });
 
-  const description = detail?.description || params.description;
+  const description = pluginDescriptionLabel(detail?.description, params.description);
   const skills = detail?.skills ?? [];
   const shownSkills = allSkills ? skills : skills.slice(0, SKILLS_SHOWN);
   const prefix = `${detail?.name ?? ""}: `;

@@ -25,7 +25,7 @@ import {
 } from "@rakazo/core";
 import { normalizedHttpUrl, urlSite } from "@rakazo/core/egress";
 import { approvalEffectKey, toolEffectIdempotencyKey } from "@rakazo/core/node/approval-effect-key";
-import { readJsonColumn, runSecretKind } from "@rakazo/db";
+import { companyWorkspaceOrg, readJsonColumn, runSecretKind } from "@rakazo/db";
 import { z } from "zod";
 import type { ApprovalCardOptions } from "../../approvals/approval-ask.js";
 import {
@@ -144,6 +144,16 @@ export async function gateToolCall(
   const { deps, run, runId, context } = ctx;
   const { name, executionId, connectorCall, resolvedTool, nextApprovedTool, approvedEffectKey } =
     request;
+  // Shared chat runs may execute under the Bot owner. Never use that owner's
+  // credentials to change settings on behalf of another employee in a chat.
+  const companyOrg = companyWorkspaceOrg();
+  if(companyOrg){
+    const restricted = await deps.prisma.$queryRaw<Array<{locked:boolean}>>`SELECT EXISTS (
+      SELECT 1 FROM torchling_governance.company_workspaces WHERE org=${companyOrg} AND shared=${run.spaceId}
+      UNION ALL SELECT 1 FROM torchling_governance.workspace_requests WHERE org=${companyOrg} AND kind='project' AND result_id=${run.spaceId}
+    ) AS locked`;
+    if(restricted[0]?.locked)return {result:refusal("workspace_chat_only","此共享对话仅支持交谈。请通过空间管理入口调整配置。")};
+  }
   const { replayEffectToolName } = request;
   let { args, effectRequest } = request;
   const viaConnector = !BUILTIN_AGENT_TOOL_NAMES.has(name);

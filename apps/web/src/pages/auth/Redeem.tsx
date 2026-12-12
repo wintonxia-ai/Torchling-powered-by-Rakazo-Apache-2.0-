@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { EMAIL_CODE_LENGTH, EmailCodeInput } from "../../components/account/EmailCodeInput";
 import { authClient } from "../../lib/auth/auth";
+import { torchlingProductText } from "../../lib/locale/product-name";
 import { useSave, useSpaceQueries } from "../../lib/query/query";
 import { authErrorText, errorCode, errorText } from "../../lib/query/user-error";
 import { AuthFrame, submitClass } from "./Auth";
@@ -66,7 +67,7 @@ export function RedeemPage() {
         }}
       >
         <Button type="submit" size="xl" className={submitClass}>
-          <Trans>Open Rakazo</Trans>
+          {torchlingProductText(t`Open Rakazo`)}
         </Button>
       </AuthFrame>
     );

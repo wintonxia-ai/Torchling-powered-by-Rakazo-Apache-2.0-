@@ -6,7 +6,7 @@ import type { ReactElement, ReactNode } from "react";
 import { act, cloneElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { PluginsOverlay } from "./PluginsOverlay";
+import { PluginsPanel } from "./PluginsOverlay";
 import { SourceFormView, useSourceForm } from "./source-form";
 
 const api = vi.hoisted(() => ({
@@ -197,7 +197,7 @@ it("shows public catalog results inline and sends nothing there until asked", as
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
-        <PluginsOverlay onClose={() => {}} />
+        <PluginsPanel />
       </QueryClientProvider>,
     ),
   );
@@ -239,7 +239,7 @@ it("shows progress while retrying a failed public directory search", async () =>
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
-        <PluginsOverlay onClose={() => {}} />
+        <PluginsPanel />
       </QueryClientProvider>,
     ),
   );
@@ -273,7 +273,7 @@ it("opens Manage for an already-added direct MCP source", async () => {
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
-        <PluginsOverlay onClose={() => {}} />
+        <PluginsPanel />
       </QueryClientProvider>,
     ),
   );
@@ -303,7 +303,7 @@ it("keeps complete Unicode initials in the connected-app marks", async () => {
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
-        <PluginsOverlay onClose={() => {}} />
+        <PluginsPanel />
       </QueryClientProvider>,
     ),
   );
@@ -350,7 +350,7 @@ it("opens both Unicode fallback screenshot targets through browse and manage", a
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
-        <PluginsOverlay onClose={() => {}} />
+        <PluginsPanel />
       </QueryClientProvider>,
     ),
   );
@@ -421,7 +421,7 @@ it("leads from an app that is also a chat app here to messaging, and says nothin
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
-        <PluginsOverlay onClose={() => {}} onOpenMessaging={onOpenMessaging} />
+        <PluginsPanel onOpenMessaging={onOpenMessaging} />
       </QueryClientProvider>,
     ),
   );
@@ -435,29 +435,11 @@ it("leads from an app that is also a chat app here to messaging, and says nothin
   expect(onOpenMessaging).toHaveBeenCalledOnce();
 });
 
-it("keeps Close outside the wrapping action group so narrow screens still reach it", async () => {
-  await act(async () =>
-    root.render(
-      <QueryClientProvider client={client}>
-        <PluginsOverlay onClose={() => {}} onOpenTemplates={() => {}} />
-      </QueryClientProvider>,
-    ),
-  );
-  await vi.waitFor(() => expect(searchBox().disabled).toBe(false));
-  const close = host.querySelector('button[aria-label="Close integrations"]');
-  expect(close).not.toBeNull();
-  const templates = Array.from(host.querySelectorAll("button")).find((button) =>
-    button.textContent?.includes("Templates"),
-  )!;
-  expect(templates.parentElement!.contains(close!)).toBe(false);
-  expect(close!.compareDocumentPosition(templates) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-});
-
 it("leaves no empty action row above a form that has no header actions", async () => {
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
-        <PluginsOverlay onClose={() => {}} />
+        <PluginsPanel />
       </QueryClientProvider>,
     ),
   );
@@ -466,7 +448,6 @@ it("leaves no empty action row above a form that has no header actions", async (
     (item) => item.textContent === "From GitHub",
   )!;
   await act(async () => (github as HTMLElement).click());
-  const close = host.querySelector('button[aria-label="Close integrations"]')!;
-  expect(close.parentElement!.querySelector(":scope > div:empty")).toBeNull();
+  expect(host.querySelector("#integration-list")).not.toBeNull();
   expect(host.querySelector('button[aria-label="Add custom"]')).toBeNull();
 });

@@ -17,6 +17,7 @@ import { SpaceSettingOverrides } from "./SpaceSettingOverrides";
 export function SpaceSettingsPanel({
   space,
   lone = false,
+  managedMembership = false,
   onRename,
   onDelete,
   onLeft,
@@ -27,6 +28,7 @@ export function SpaceSettingsPanel({
   space: SettingsSpace;
   /** The only Space follows the account, so its overrides show only once one was customized. */
   lone?: boolean;
+  managedMembership?: boolean;
   onRename: (name: string, client: RpcClient) => Promise<void>;
   onDelete: () => Promise<void>;
   /** After leaving, with the space the server moved this person to. */
@@ -100,8 +102,9 @@ export function SpaceSettingsPanel({
           />
         </SettingsGroup>
       ) : null}
-      <SpaceMembersSettings space={space} onLeft={onLeft} />
+      <SpaceMembersSettings managedMembership={managedMembership} space={space} onLeft={onLeft} />
       <SpaceSettingOverrides
+        personalVault={space.personalVault}
         hideUntilCustomized={lone}
         onUpgrade={onUpgrade}
         ownsSpace={space.canRename}

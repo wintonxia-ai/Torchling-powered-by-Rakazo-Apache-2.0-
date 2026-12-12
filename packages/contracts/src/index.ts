@@ -30,6 +30,7 @@ export * from "./bots/bot-memory.js";
 export * from "./bots/bot-secrets.js";
 export * from "./bots/bot-settings-layout.js";
 export * from "./bots/bot-template.js";
+export * from "./bots/engineering-capabilities.js";
 export * from "./bots/builtin-tools.js";
 export * from "./bots/external-credentials.js";
 export * from "./bots/scratchpad.js";
@@ -92,6 +93,7 @@ export * from "./skills/taught-skills.js";
 export * from "./spaces/groups.js";
 export * from "./spaces/organization.js";
 export * from "./spaces/space.js";
+export type * from "./skills/torchling-skill-center.js";
 export * from "./text/link-label.js";
 export * from "./text/markdown-text.js";
 export * from "./text/trim-chars.js";
@@ -107,3 +109,9 @@ export * from "./threads/thread-message.js";
 export type { ReplyQuoteInput } from "./threads/thread-send.js";
 export { sendHasContent, threadSendInput } from "./threads/thread-send.js";
 export type { CardAnswer } from "./threads/threads-rpc.js";
+
+export * from "./workflow-drafts.js";
+export * from "./engineering-work-order.js";
+export * from "./role-template-definition.js";
+
+export { launchIssues } from "./workflow-launch.js";

@@ -402,7 +402,8 @@ export function LogoAvatar({
 }
 
 /** Reuse the existing tap clips without allocating a second continuous clock. */
-function PokeableLogoAvatar({
+export function PokeableLogoAvatar({
+  onPressedChange,
   enabled,
   size,
   children,
@@ -410,6 +411,7 @@ function PokeableLogoAvatar({
   enabled: boolean;
   size: number;
   children: ReactNode;
+  onPressedChange?: (pressed: boolean) => void;
 }) {
   const poke = useSharedValue<AvatarPoke | null>(null);
   const pokeProgress = useSharedValue(1);
@@ -434,7 +436,12 @@ function PokeableLogoAvatar({
   }, [enabled, poke, pokeProgress]);
   // Like the original avatar, this is a visual toy rather than an accessible action.
   return (
-    <Pressable accessible={false} onPress={play}>
+    <Pressable
+      accessible={false}
+      onPress={play}
+      onPressIn={() => onPressedChange?.(true)}
+      onPressOut={() => onPressedChange?.(false)}
+    >
       <Animated.View style={style}>{children}</Animated.View>
     </Pressable>
   );

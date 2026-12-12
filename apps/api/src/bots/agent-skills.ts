@@ -80,7 +80,7 @@ export function mapAgentSkill(row: AgentSkillRow, managedId?: string | null): Ag
 
 function builtinCatalog(): AgentSkill[] {
   return BUILTIN_AGENT_SKILLS.map((skill) => ({
-    id: `builtin:${skill.name}`,
+    id: skill.id,
     name: skill.name,
     description: skill.description,
     content: skill.content,
@@ -406,6 +406,7 @@ export function createAgentSkillsService(
               source: "user",
               // A rename that lost a race must not leave routines pointing at a stale name.
               name: previousName,
+              ...(input.expectedUpdatedAt ? { updatedAt: new Date(input.expectedUpdatedAt) } : {}),
             },
             data: {
               name: resolved.name,

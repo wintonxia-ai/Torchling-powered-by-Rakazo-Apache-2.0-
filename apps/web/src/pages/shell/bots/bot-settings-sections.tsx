@@ -185,27 +185,43 @@ export function DescriptionGroup({
   description,
   onDescriptionChange,
   onCommit,
+  profile = false,
+  feedback,
 }: {
   ids: string;
   description: string;
+  profile?: boolean;
+  feedback?: string;
   onDescriptionChange: (description: string) => void;
   /** Saves the description when the field loses focus. */
   onCommit: () => void;
 }) {
   const { t } = useLingui();
   return (
-    <PanelSection label={t`How other bots see it`}>
+    <PanelSection label={profile ? "介绍给其他 Bot" : t`How other bots see it`}>
       <Textarea
         id={`${ids}-description`}
-        aria-label={t`How other bots see it`}
+        aria-label={profile ? "介绍给其他 Bot" : t`How other bots see it`}
+        aria-describedby={profile ? `${ids}-card-feedback` : undefined}
         value={description}
         maxLength={BOT_DESCRIPTION_MAX_LENGTH}
         onChange={(e) => onDescriptionChange(e.target.value)}
         onBlur={onCommit}
-        placeholder={t`What this bot is for`}
+        placeholder={
+          profile ? "例如：整理岗位调整建议或跟踪协作进度时，可以找我。" : t`What this bot is for`
+        }
         rows={2}
         className="min-h-16 max-h-96 resize-none field-sizing-content"
       />
+      {profile ? (
+        <p
+          id={`${ids}-card-feedback`}
+          role="status"
+          className="mt-1 text-caption text-muted-foreground"
+        >
+          {feedback || "在可发现此 Bot 的范围内展示。离开输入框时保存。"}
+        </p>
+      ) : null}
     </PanelSection>
   );
 }

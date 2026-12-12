@@ -2,12 +2,12 @@
 
 import {
   avatarIdentitySeed,
-  LOGO_BODY_PATH,
-  logoAvatarFrame,
-  logoAvatarTraits,
   organicAvatarPath,
   seededLogoAvatarColor,
   shippedBotAvatarShapePath,
+  TORCHLING_AVATAR_ROLES,
+  torchlingAvatarRole,
+  torchlingAvatarXml,
 } from "@rakazo/core";
 import type { ColorTokens } from "@rakazo/ui-tokens";
 import { tokensForAppearance } from "@rakazo/ui-tokens";
@@ -20,6 +20,7 @@ import { AvatarScreenFocus } from "../../lib/bots/avatar-life";
 import { mobileLogoAvatarActivity } from "../../lib/bots/logo-avatar-activity";
 import type { BotAvatarProps } from "./bot-avatar";
 import { BotAvatar } from "./bot-avatar";
+import { LogoAvatar } from "./logo-avatar";
 
 const nativeProps = vi.hoisted(() => [] as Array<() => Record<string, unknown>>);
 const mobileTokens = vi.hoisted(() => ({ current: undefined as ColorTokens | undefined }));
@@ -117,6 +118,7 @@ vi.mock("react-native-svg", () => {
       );
   return {
     default: element("svg"),
+    SvgXml: ({ xml }: { xml: string }) => createElement("svg", { "data-portrait": xml }),
     Ellipse: element("ellipse"),
     G: element("g"),
     Path: element("path"),
@@ -153,12 +155,8 @@ describe("BotAvatar", () => {
       botId: "bot-1",
       run: { id: "native-run", botId: "bot-1", status: "running", trigger: "user" },
     });
-    render("#10B981", "rakazo");
-    const latestEye = () =>
-      nativeProps
-        .map((sample) => sample())
-        .filter((props) => typeof props.cx === "number")
-        .slice(-2)[0]!;
+    const node = render("#10B981", "rakazo");
+    const current = () => node.querySelector("svg")?.getAttribute("data-portrait");
     const send = (seq: number, thinking: boolean) =>
       act(() =>
         mobileLogoAvatarActivity.apply("native-test", {
@@ -171,17 +169,17 @@ describe("BotAvatar", () => {
         }),
       );
     send(1, true);
-    const frame = logoAvatarFrame("thinking", logoAvatarTraits("bot-1", "#10B981"), 0, true);
-    expect(latestEye()).toMatchObject({ cx: 40.5 + frame.eyeX, cy: 49 + frame.eyeY });
+    expect(current()).toBe(torchlingAvatarXml("planning", "thinking"));
     send(2, false);
-    expect(latestEye()).toMatchObject({ cx: 40.5, cy: 49 });
+    expect(current()).toBe(torchlingAvatarXml("planning", "working"));
   });
 
   it("uses the same shared seed colour as SSR for a bot without a saved colour", () => {
     const node = render("", "rakazo");
-    expect(
-      node.querySelector(`stop[data-stop-color="${seededLogoAvatarColor("bot-1").toLowerCase()}"]`),
-    ).not.toBeNull();
+    const role = torchlingAvatarRole(seededLogoAvatarColor("bot-1"), "bot-1");
+    expect(node.querySelector("svg")?.getAttribute("data-portrait")).toBe(
+      torchlingAvatarXml(role.id, "idle"),
+    );
   });
   let root: Root | undefined;
   let container: HTMLDivElement | undefined;
@@ -206,13 +204,17 @@ describe("BotAvatar", () => {
     props: Partial<BotAvatarProps> = {},
     focused = true,
   ) {
+    const avatar = (
+      <BotAvatar color={color} avatarSet={avatarSet} identity="bot-1" size={42} {...props} />
+    );
+    return mount(avatar, focused);
+  }
+
+  function mount(avatar: ReactNode, focused = true) {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     container = document.createElement("div");
     document.body.append(container);
     root = createRoot(container);
-    const avatar = (
-      <BotAvatar color={color} avatarSet={avatarSet} identity="bot-1" size={42} {...props} />
-    );
     act(() =>
       root?.render(
         focused ? (
@@ -245,8 +247,8 @@ describe("BotAvatar", () => {
     ]);
     act(() => button!.click());
     expect(nativeMotion.timings.filter((ms) => ms < 1000)).toEqual([800, 700]);
-    // The taps reuse the one long avatar clock instead of starting another.
-    expect(nativeMotion.timings.filter((ms) => ms >= 1000)).toEqual([24 * 60 * 60 * 1000]);
+    // Vector role portraits use discrete expression frames; tapping needs no continuous clock.
+    expect(nativeMotion.timings.filter((ms) => ms >= 1000)).toEqual([]);
   });
 
   it("settles an active tap when reduced motion becomes enabled", () => {
@@ -313,14 +315,15 @@ describe("BotAvatar", () => {
     expect(view.querySelectorAll("rect")).toHaveLength(2);
     expect(view.querySelector("ellipse")).toBeNull();
   });
-  it("draws the explicitly selected Rakazo set as paths and gradients without a raster image", () => {
-    const view = render("#3EC5A8", "rakazo");
-    expect(bodies(view)).toContain(LOGO_BODY_PATH);
-    expect(bodies(view)).not.toContain(organicAvatarPath(avatarIdentitySeed("bot-1")));
-    expect(view.querySelector("img, image")).toBeNull();
-    expect(view.querySelectorAll("ellipse")).toHaveLength(2);
-    expect(view.querySelector("radialGradient")).not.toBeNull();
-  });
+  it.each(TORCHLING_AVATAR_ROLES)(
+    "renders the supplied $name SVG for its persisted colour",
+    ({ id, color }) => {
+      const view = render(color, "rakazo");
+      expect(view.querySelector("svg")?.getAttribute("data-portrait")).toBe(
+        torchlingAvatarXml(id, "idle"),
+      );
+    },
+  );
 
   it("keeps a custom picture when the stored set is Rakazo", () => {
     const view = render("data:image/png;base64,abc", "rakazo");
@@ -333,7 +336,9 @@ describe("BotAvatar", () => {
     expect(bodies(view)).toEqual([shippedBotAvatarShapePath(3)]);
   });
   it("updates native SVG hosts with finite six-value matrices and numeric eye props", () => {
-    render("#3EC5A8", "rakazo");
+    mount(
+      <LogoAvatar color="#3EC5A8" identity="bot-1" size={42} motion="static" activity="idle" />,
+    );
     const updates = nativeProps.map((sample) => sample());
     const matrices = updates.flatMap((update) =>
       Array.isArray(update.matrix) ? [update.matrix] : [],
@@ -348,7 +353,9 @@ describe("BotAvatar", () => {
   });
 
   it("keeps eyes legible on a saved dark body in the light theme", () => {
-    const view = render("#101014", "rakazo");
+    const view = mount(
+      <LogoAvatar color="#101014" identity="bot-1" size={42} motion="static" activity="idle" />,
+    );
     expect(
       Array.from(view.querySelectorAll("ellipse"), (eye) => eye.getAttribute("data-fill")),
     ).toEqual(["#FFF", "#FFF"]);

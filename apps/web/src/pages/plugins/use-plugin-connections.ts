@@ -1,3 +1,4 @@
+import { useReadOnlyCatalog } from "../../components/capability-center/catalog-access";
 import { useLingui } from "@lingui/react/macro";
 import type {
   CapabilityInstall,
@@ -67,15 +68,20 @@ export function usePluginConnections({
   const queries = useSpaceQueries();
   const spaceRpc = useSpaceRpc();
   const queryClient = useQueryClient();
+  const readOnly = useReadOnlyCatalog();
   const mcpOptions = queries.mcp.servers.list.queryOptions();
-  const mcpQuery = useQuery(mcpOptions);
-  const mcpServers = mcpQuery.data ?? [];
+  const mcpQuery = useQuery({ ...mcpOptions, enabled: !readOnly });
+  const mcpServers = readOnly ? [] : mcpQuery.data ?? [];
   const sourcePresets =
-    useQuery(queries.capabilities.sourcePresets.queryOptions()).data ?? NO_PRESETS;
+    useQuery({ ...queries.capabilities.sourcePresets.queryOptions(), enabled: !readOnly }).data ?? NO_PRESETS;
   const mcpError = mcpQuery.error ? errorText(mcpQuery.error, t`Could not load MCP servers`) : null;
   async function loadIntegrations() {
     // The catalog call reconciles connection rows, so list them after it settles.
     const catalog = spaceRpc.connections.catalog({});
+    if (readOnly) return {
+      catalog: await catalog, connections: NO_CONNECTIONS, sources: NO_SOURCES,
+      plugins: NO_SOURCES, catalogFeedEnabled: false,
+    };
     const [items, installs, rows, catalogFeed] = await Promise.all([
       catalog,
       spaceRpc.capabilities.list(),
@@ -93,7 +99,7 @@ export function usePluginConnections({
     };
   }
   const integrationsOptions = queryOptions({
-    queryKey: [...queries.connections.catalog.queryKey({ input: {} }), "integrations"],
+    queryKey: [...queries.connections.catalog.queryKey({ input: {} }), readOnly ? "browse-only" : "integrations"],
     queryFn: loadIntegrations,
   });
   const integrations = useQuery(integrationsOptions);
@@ -108,7 +114,7 @@ export function usePluginConnections({
   );
   const assignmentsQuery = useQuery(
     queries.mcp.assignments.list.queryOptions({
-      input: activeBotId ? { botId: activeBotId } : skipToken,
+      input: !readOnly && activeBotId ? { botId: activeBotId } : skipToken,
     }),
   );
   const assigned = useMemo(
@@ -164,8 +170,8 @@ export function usePluginConnections({
   }, []);
 
   useEffect(() => {
-    if (catalogLoaded) onConnectedAppsChange?.(connectedAppMarks(catalog, connections));
-  }, [catalog, catalogLoaded, connections, onConnectedAppsChange]);
+    if (!readOnly && catalogLoaded) onConnectedAppsChange?.(connectedAppMarks(catalog, connections));
+  }, [catalog, catalogLoaded, connections, onConnectedAppsChange, readOnly]);
 
   function itemConnected(item: ConnectionCatalogItem) {
     return isCatalogItemConnected(connections, item);

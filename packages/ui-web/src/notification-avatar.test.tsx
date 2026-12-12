@@ -1,7 +1,20 @@
-import { notificationAvatarSource } from "@rakazo/core";
+import { notificationAvatarSource, TORCHLING_AVATAR_ROLES } from "@rakazo/core";
 import { renderToString } from "react-dom/server";
 import { expect, it } from "vitest";
 import { BotAvatar } from "./bot-avatar.js";
+
+it.each(TORCHLING_AVATAR_ROLES)(
+  "uses the same $name portrait for notifications and chat",
+  ({ id, color }) => {
+    const source = notificationAvatarSource({ id: "bot", avatarSet: "rakazo", color });
+    const chat = renderToString(
+      <BotAvatar identity="bot" avatarSet="rakazo" activity="idle" color={color} />,
+    );
+    expect(source).toMatch(/^data:image\/png;base64,iVBORw0KGgo/);
+    expect(chat).toContain(`data-avatar-role="${id}"`);
+    expect(chat).toContain(`src="${source}"`);
+  },
+);
 
 type Attributes = Record<string, string>;
 
@@ -19,7 +32,6 @@ function tags(svg: string, name: string): Attributes[] {
 it.each<[string, { color: string; avatarSet?: "rakazo" }]>([
   ["organic", { color: "#14b8a6" }],
   ["shipped shape", { color: "#8B5CF6::shape_3" }],
-  ["rakazo", { color: "#14b8a6", avatarSet: "rakazo" }],
 ])("draws the %s notification portrait from the chat avatar's geometry", (_, avatar) => {
   const bot = { id: "agent-1", ...avatar };
   const source = notificationAvatarSource(bot);
@@ -31,9 +43,7 @@ it.each<[string, { color: string; avatarSet?: "rakazo" }]>([
   const [svg] = tags(portrait, "svg");
   expect(tags(chat, "svg")).toContainEqual(expect.objectContaining({ viewBox: svg!.viewBox }));
   const [body] = tags(portrait, "path");
-  const bodyGeometry = bot.avatarSet === "rakazo" ? { d: body!.d } : body!;
-  expect(tags(chat, "path")).toContainEqual(expect.objectContaining(bodyGeometry));
-  if (bot.avatarSet === "rakazo") expect(chat).toContain(`data-color="${body!.fill}"`);
+  expect(tags(chat, "path")).toContainEqual(expect.objectContaining(body!));
   for (const transform of tags(portrait, "g").flatMap((group) => group.transform ?? [])) {
     expect(chat).toContain(`transform="${transform}"`);
   }

@@ -1,10 +1,11 @@
 import { t } from "@lingui/core/macro";
 import type { AiRecipient, SettingsScope } from "@rakazo/contracts";
-import { ensureAiDataConsent } from "@rakazo/core";
+import { aiConsentTargets, ensureAiDataConsent } from "@rakazo/core";
 import { createSpaceRpc } from "../query/rpc";
 
 export type VoiceConsentRequest = {
   recipient: AiRecipient;
+  chat?: boolean;
   privacyUrl?: string;
   finish(allowed: boolean): void;
 };
@@ -37,12 +38,14 @@ export function promptDataConsent(
   recipient: AiRecipient,
   privacyUrl?: string,
   signal?: AbortSignal,
+  chat = false,
 ): Promise<boolean> {
   signal?.throwIfAborted();
   return new Promise((resolve) => {
     const cancel = () => request.finish(false);
     const request: VoiceConsentRequest = {
       recipient,
+      chat,
       privacyUrl,
       finish(allowed) {
         if (!requests.includes(request)) return;
@@ -56,6 +59,22 @@ export function promptDataConsent(
     signal?.addEventListener("abort", cancel, { once: true });
     emit();
   });
+}
+
+export async function ensureChatModelConsent(
+  client: ReturnType<typeof createSpaceRpc>,
+  target: { botId?: string; groupId?: string; routineIds?: readonly string[] },
+) {
+  if (import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE !== "1") return;
+  for (const scope of aiConsentTargets(target)) {
+    await ensureAiDataConsent({
+      uses: ["model"],
+      status: () => client.aiConsent.status({ ...scope, uses: ["model"] }),
+      prompt: (recipient, privacyUrl) => promptDataConsent(recipient, privacyUrl, undefined, true),
+      allow: input => client.aiConsent.allow(input),
+      decline: input => client.aiConsent.decline({ ...input, ...scope }),
+    });
+  }
 }
 
 /** Pin disclosure and its grant to the same Space as the pending speech request. */

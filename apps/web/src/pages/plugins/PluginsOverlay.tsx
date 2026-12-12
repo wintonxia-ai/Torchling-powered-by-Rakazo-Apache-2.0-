@@ -1,3 +1,4 @@
+import { useReadOnlyCatalog } from "../../components/capability-center/catalog-access";
 import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import type {
   CapabilityInstall,
@@ -21,11 +22,6 @@ import {
 } from "@rakazo/core";
 import {
   Button,
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -33,7 +29,7 @@ import {
   Input,
   Spinner,
 } from "@rakazo/ui-web";
-import { ChevronDown, ChevronRight, LayoutTemplate, X } from "lucide-react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { IntegrationSetup } from "../../components/integrations/IntegrationSetup";
 import type {
@@ -64,18 +60,14 @@ type OverlayView = "browse" | "manage" | "github" | "source" | "browseMcp" | "do
 
 const CHIP_COUNT = 6;
 
-export function PluginsOverlay({
+export function PluginsPanel({
   onConnectedAppsChange,
-  onClose,
   onOpenMcp,
-  onOpenTemplates,
   onOpenMessaging,
   activeBotId,
 }: {
   onConnectedAppsChange?: (apps: ReturnType<typeof connectedAppMarks>) => void;
-  onClose: () => void;
   onOpenMcp?: () => void;
-  onOpenTemplates?: () => void;
   onOpenMessaging?: () => void;
   activeBotId?: string;
 }) {
@@ -404,32 +396,8 @@ export function PluginsOverlay({
     setView(sourceBack);
   }
 
-  return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-    >
-      <DialogContent showCloseButton={false} size="2xl" className="bg-card">
-        <DialogHeader className="flex-row flex-wrap items-start gap-2 px-8 pt-7">
-          <DialogTitle className="mr-auto text-heading2 text-foreground">
-            <Trans>Integrations</Trans>
-          </DialogTitle>
-          <DialogClose
-            render={
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="sm:hidden"
-                aria-label={t`Close integrations`}
-              />
-            }
-          >
-            <X />
-          </DialogClose>
-          {browsing || view === "manage" ? (
-            <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+  const readOnly = useReadOnlyCatalog();
+  const actions = readOnly ? <span className="text-body-sm text-muted-foreground">仅浏览</span> : (<div className="flex shrink-0 items-center justify-end gap-1">
               {browsing && appCount > 0 ? (
                 <Button
                   variant="ghost"
@@ -458,18 +426,6 @@ export function PluginsOverlay({
                   <ChevronRight />
                 </Button>
               ) : null}
-              {browsing && onOpenTemplates ? (
-                <Button
-                  variant="ghost"
-                  size="lg"
-                  className="-my-1 gap-2 px-2.5 text-body text-muted-foreground"
-                  data-testid="open-bot-templates"
-                  onClick={onOpenTemplates}
-                >
-                  <LayoutTemplate />
-                  <Trans>Templates</Trans>
-                </Button>
-              ) : null}
               <AddMenu
                 presets={sourcePresets}
                 onGithub={() => openAddView("github")}
@@ -478,24 +434,12 @@ export function PluginsOverlay({
                 onDomainSearch={catalogFeedEnabled ? () => openAddView("domain") : undefined}
                 onOpenMcp={onOpenMcp}
               />
-            </div>
-          ) : null}
-          <DialogClose
-            render={
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                className="hidden sm:inline-flex"
-                aria-label={t`Close integrations`}
-              />
-            }
-          >
-            <X />
-          </DialogClose>
-        </DialogHeader>
-
+            </div>);
+  return (
+    <>
         {browsing ? (
-          <div className="space-y-4 px-8 pt-4">
+          <div className="shrink-0 space-y-3 px-4 pt-4 sm:px-7 sm:pt-5">
+            <div className="flex items-center gap-2">
             <Input
               disabled={loading}
               value={query}
@@ -505,8 +449,10 @@ export function PluginsOverlay({
               }}
               aria-label={t`Search apps`}
               placeholder={t`Search apps`}
-              size="xl"
+              size="xl" className="min-w-0 flex-1"
             />
+            {actions}
+            </div>
             {categories.length >= 2 || category ? (
               <div className="flex flex-wrap gap-2" data-testid="integration-categories">
                 {[null, ...categories.slice(0, CHIP_COUNT)].map((name) => (
@@ -566,6 +512,7 @@ export function PluginsOverlay({
           </div>
         ) : null}
 
+        {view==="manage" && !plugin && !detailItem && <div className="flex justify-end px-4 pt-3 sm:px-7">{actions}</div>}
         {loading ? (
           <div className="grid flex-1 place-items-center" aria-busy="true">
             <Spinner
@@ -578,8 +525,9 @@ export function PluginsOverlay({
         <div
           id="integration-list"
           hidden={loading}
-          className="rk-scroll flex-1 overflow-y-auto px-8 py-6"
+          className="rk-scroll min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-7 sm:py-5"
         >
+          {readOnly && <p className="mb-4 text-body-sm text-muted-foreground">可搜索应用并展开简介。请在私人工作台添加应用，组织成员的使用权限需单独授权。</p>}
           {catalogError || loadError ? (
             <div className="mb-4 flex items-center gap-3">
               <p className="text-body text-destructive">{catalogError ?? loadError}</p>
@@ -686,7 +634,6 @@ export function PluginsOverlay({
             />
           )}
         </div>
-      </DialogContent>
-    </Dialog>
+    </>
   );
 }

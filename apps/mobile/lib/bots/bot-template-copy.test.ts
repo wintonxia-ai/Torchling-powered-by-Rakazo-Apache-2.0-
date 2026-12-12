@@ -6,7 +6,7 @@ import { botTemplateCopy } from "./bot-template-copy";
 afterEach(() => resetI18nForTests());
 
 describe("botTemplateCopy", () => {
-  it("matches the server's English for every template", () => {
+  it("shows the approved platform copy for every template", () => {
     resetI18nForTests("en");
     for (const template of BOT_TEMPLATES) {
       expect(botTemplateCopy(template)).toEqual({
@@ -17,13 +17,11 @@ describe("botTemplateCopy", () => {
     }
   });
 
-  it("translates every template", () => {
+  it("preserves company-authored content and can still translate a legacy server", () => {
     resetI18nForTests("de");
-    for (const template of BOT_TEMPLATES) {
-      const copy = botTemplateCopy(template);
-      expect(copy.summary).not.toBe(template.summary);
-      expect(copy.sample).not.toBe(template.sample);
-    }
+    for (const t of BOT_TEMPLATES) expect(botTemplateCopy(t).summary).toBe(t.summary);
+    const older = { ...BOT_TEMPLATES[0]!, id: "morning-briefing", name: "Morning briefing" };
+    expect(botTemplateCopy(older).name).not.toBe(older.name);
   });
 
   it("shows the server's English for a template it does not know", () => {

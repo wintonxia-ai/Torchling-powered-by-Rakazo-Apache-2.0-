@@ -39,6 +39,8 @@ export function signInNext(next: string | null): string | null {
     next === "/admin" ||
     next === "/admin/plugins" ||
     next === "/admin/access" ||
+    (import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" &&
+      (/^\/app\/(?:public|project)\/[A-Za-z0-9_-]{1,200}$/.test(next) || next === "/governance/project-trace" || next === "/governance/appointments" || next === "/governance/workspaces")) ||
     next === "/admin/defaults" ||
     // The model-connection email opens the connect step.
     next === "/onboarding/model" ||

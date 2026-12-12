@@ -76,7 +76,7 @@ vi.mock("@rakazo/ui-web", () => {
   };
 });
 
-import { SkillsDialog } from "./skills-dialog";
+import { SkillsPanel } from "./skills-dialog";
 
 function entry(id: string, displayName: string) {
   return {
@@ -154,7 +154,7 @@ async function render() {
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
-        <SkillsDialog onClose={vi.fn()} />
+        <SkillsPanel />
       </QueryClientProvider>,
     ),
   );

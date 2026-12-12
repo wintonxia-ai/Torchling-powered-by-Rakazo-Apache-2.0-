@@ -35,21 +35,21 @@ test("Integrations installs a plugin, completes real broker OAuth against a fake
     return route.fulfill({ status: 302, headers: { location: redirect.toString() } });
   });
 
-  await page.getByRole("button", { name: "Connect apps", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Integrations", exact: true });
+  await page.getByRole("button", { name: "Torchling能力中心", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Torchling能力中心", exact: true });
   const section = dialog.getByTestId("plugin-section").filter({ hasText: "Productivity" });
   await expect(section.getByText("Planning Notes", { exact: true })).toBeVisible();
   // A skill pack has nothing to connect, so it is offered under Skills instead.
   await expect(dialog.getByText("Review Kit", { exact: true })).toHaveCount(0);
-  const heading = dialog.getByRole("heading", { name: "Integrations", exact: true });
+  const search = dialog.getByRole("textbox", { name: "Search apps", exact: true });
   const addCustom = dialog.getByRole("button", { name: "Add custom", exact: true });
-  const headingBox = await heading.boundingBox();
+  const searchBox = await search.boundingBox();
   const addBox = await addCustom.boundingBox();
-  expect(Math.abs(headingBox!.y - addBox!.y)).toBeLessThan(32);
+  expect(Math.abs(searchBox!.y - addBox!.y)).toBeLessThan(32);
   await captureScreenshot(page, testInfo, "integrations-plugins");
   const originalViewport = page.viewportSize();
   await page.setViewportSize({ width: 390, height: 844 });
-  const close = dialog.getByRole("button", { name: "Close integrations", exact: true });
+  const close = dialog.getByRole("button", { name: "关闭能力中心", exact: true });
   await expect(close).toBeInViewport();
   await expect(dialog.getByRole("button", { name: "Add custom", exact: true })).toBeInViewport();
   await captureScreenshot(page, testInfo, "integrations-plugins-phone");
@@ -131,9 +131,9 @@ test("Integrations installs a plugin, completes real broker OAuth against a fake
   );
   await captureScreenshot(page, testInfo, "integrations-plugin-connected");
 
-  await dialog.getByRole("button", { name: "Close integrations", exact: true }).click();
+  await dialog.getByRole("button", { name: "关闭能力中心", exact: true }).click();
   await page.reload();
-  await page.getByRole("button", { name: "Connect apps", exact: true }).click();
+  await page.getByRole("button", { name: "Torchling能力中心", exact: true }).click();
   await dialog.getByRole("button", { name: /^\d+ connected$/ }).click();
   const apps = dialog.getByTestId("connected-apps").getByTestId("installed-plugin");
   await expect(apps).toContainText("Planning Notes");
@@ -155,10 +155,10 @@ test("Integrations installs a plugin, completes real broker OAuth against a fake
   await expect(dialog.getByRole("button", { name: "Add skills", exact: true })).toBeVisible();
   expect(await rpc(page, "capabilities/list", undefined)).toEqual([]);
   expect(await skillNames()).not.toContain("planning-notes");
-  await dialog.getByRole("button", { name: "Close integrations", exact: true }).click();
+  await dialog.getByRole("button", { name: "关闭能力中心", exact: true }).click();
   await page.getByTestId("user-menu-trigger").click();
   await page.getByRole("button", { name: "Skills", exact: true }).click();
-  const skillsDialog = page.getByRole("dialog", { name: "Skills", exact: true });
+  const skillsDialog = page.getByRole("dialog", { name: "Torchling能力中心", exact: true });
   await page.setViewportSize({ width: 390, height: 844 });
   const packs = skillsDialog.getByTestId("skill-packs");
   await packs.scrollIntoViewIfNeeded();
@@ -193,7 +193,7 @@ test("shows directly registered MCP servers in Integrations without catalog conn
   });
   await page.goto("/app");
   await page.waitForURL(/\/app\/[^/]+$/);
-  await page.getByRole("button", { name: "Connect apps", exact: true }).click();
+  await page.getByRole("button", { name: "Torchling能力中心", exact: true }).click();
   await openIntegrationsAdd(page, "Manage MCP servers");
   await expect(page.getByRole("textbox", { name: "Server name", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Close MCP servers", exact: true }).click();
@@ -270,7 +270,7 @@ test("shows directly registered MCP servers in Integrations without catalog conn
     );
     await route.fulfill({ response, json: { ...body, json: [...body.json, ...plugins] } });
   });
-  await page.getByRole("button", { name: "Connect apps", exact: true }).click();
+  await page.getByRole("button", { name: "Torchling能力中心", exact: true }).click();
   // Of six saved servers and three plugins, only Dropbox is connected: Docs has a failing
   // server. The plugin rows show once installs have loaded, so the count is read after that.
   await page.getByRole("button", { name: /^\d+ connected$/ }).click();
@@ -334,14 +334,14 @@ test("shows directly registered MCP servers in Integrations without catalog conn
   // Once both of its servers are connected, Docs counts once.
   phase = "all";
   await page.getByRole("button", { name: "Close MCP servers", exact: true }).click();
-  await page.getByRole("button", { name: "Connect apps", exact: true }).click();
+  await page.getByRole("button", { name: "Torchling能力中心", exact: true }).click();
   await expect(page.getByRole("button", { name: "2 connected", exact: true })).toBeVisible();
   await expect(marks("2 connected")).toHaveText("D");
-  await page.getByRole("button", { name: "Close integrations", exact: true }).click();
+  await page.getByRole("button", { name: "关闭能力中心", exact: true }).click();
 
   // With nothing connected, the count still opens the saved apps.
   phase = "down";
-  await page.getByRole("button", { name: "Connect apps", exact: true }).click();
+  await page.getByRole("button", { name: "Torchling能力中心", exact: true }).click();
   await expect(marks("0 connected")).toHaveText("");
   await page.getByRole("button", { name: "0 connected", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Your apps", exact: true })).toBeVisible();
@@ -349,11 +349,11 @@ test("shows directly registered MCP servers in Integrations without catalog conn
   await expect(
     servers.getByTestId("registered-mcp-server").filter({ hasText: "Dropbox" }),
   ).toContainText("Not working");
-  await page.getByRole("button", { name: "Close integrations", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "Integrations", exact: true })).toBeHidden();
+  await page.getByRole("button", { name: "关闭能力中心", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Torchling能力中心", exact: true })).toBeHidden();
   role = "admin";
   await page.reload();
-  await page.getByRole("button", { name: "Connect apps", exact: true }).click();
+  await page.getByRole("button", { name: "Torchling能力中心", exact: true }).click();
   await openIntegrationsAdd(page, "Manage MCP servers");
   await mcpDialog.getByRole("button", { name: "Add server", exact: true }).click();
   await mcpDialog.getByText("Available to", { exact: true }).waitFor();
@@ -413,8 +413,8 @@ test("integration fallback icons preserve non-BMP initials", async ({ page }, te
   );
   await signup(page, `unicode-icons-${Date.now()}@rakazo.test`, "password12", "Unicode Icons");
   await completeOnboarding(page);
-  await page.getByRole("button", { name: "Connect apps", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Integrations", exact: true });
+  await page.getByRole("button", { name: "Torchling能力中心", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Torchling能力中心", exact: true });
   await expect(dialog.getByText("🦞", { exact: true })).toBeVisible();
   await captureScreenshot(page, testInfo, "integrations-unicode-plugin");
   const connected = dialog.getByRole("button", { name: /^\d+ connected$/ });
@@ -456,8 +456,8 @@ test("an app that is also a chat app here leads to messaging settings", async ({
   );
   await signup(page, `chat-app-hint-${Date.now()}@rakazo.test`, "password12", "Chat App Hint");
   await completeOnboarding(page);
-  await page.getByRole("button", { name: "Connect apps", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Integrations", exact: true });
+  await page.getByRole("button", { name: "Torchling能力中心", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Torchling能力中心", exact: true });
   const hint = dialog.getByTestId("chat-app-hint");
   await expect(hint).toHaveCount(1);
   await expect(hint).toHaveText("Tools for your bot.Chat from Chatty");
@@ -471,7 +471,7 @@ test("Skills search explains an empty result", async ({ page }, testInfo) => {
   await completeOnboarding(page);
   await page.getByTestId("user-menu-trigger").click();
   await page.getByRole("button", { name: "Skills", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Skills", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Torchling能力中心", exact: true });
   await dialog
     .getByRole("textbox", { name: "Search skills", exact: true })
     .fill("zzzz-no-matching-skill");

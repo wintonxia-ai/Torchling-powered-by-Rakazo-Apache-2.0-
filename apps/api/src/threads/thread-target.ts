@@ -1,3 +1,8 @@
+import {
+  bindProjectDispatch,
+  dispatchPrefix,
+  isolatedDraftMode,
+} from "./project-draft-dispatch.js";
 import { ORPCError } from "@orpc/server";
 import type {
   JobPublisher,
@@ -546,12 +551,25 @@ export async function sendThreadMessage(
   /** Runs saved with the message, after the thread lock and before the message is routed. */
   startRoutines?: (tx: Prisma.TransactionClient) => Promise<Array<{ id: string; status: string }>>,
 ) {
-  const existing = await replayExistingSend(
-    deps,
-    target.threadId,
-    input.clientNonce,
-    releaseTakeover,
-  );
+  const governed = isolatedDraftMode() && !!input.clientNonce?.startsWith(dispatchPrefix);
+  if (
+    governed &&
+    (target.kind !== "bot" ||
+      !input.text?.trim() ||
+      input.artifactIds?.length ||
+      input.mentions?.length ||
+      input.replyToMessageId ||
+      input.replyQuote ||
+      input.replyQuotes?.length ||
+      input.fromPage ||
+      startRoutines)
+  )
+    throw new ORPCError("BAD_REQUEST", {
+      message: "A project dispatch requires a standalone text task",
+    });
+  const existing = governed
+    ? undefined
+    : await replayExistingSend(deps, target.threadId, input.clientNonce, releaseTakeover);
   if (existing) return existing;
   // Live events carry the call id so a spoken turn joins the call card on first
   // paint; without it the bubble shows loose until a refetch reads the nonce.
@@ -680,6 +698,16 @@ export async function sendThreadMessage(
         );
         // Match message counter locking before inspecting runs, without changing counters on rejection.
         await tx.$queryRaw`SELECT id FROM threads WHERE id = ${target.threadId} FOR UPDATE`;
+        if (
+          governed &&
+          (await tx.message.findUnique({
+            where: {
+              threadId_clientNonce: { threadId: target.threadId, clientNonce: input.clientNonce! },
+            },
+            select: { id: true },
+          }))
+        )
+          throw new ORPCError("CONFLICT", { message: "Project dispatch already used" });
         routineRuns = (await startRoutines?.(tx)) ?? [];
         const activeRuns = await tx.run.findMany({
           where: {
@@ -700,6 +728,10 @@ export async function sendThreadMessage(
             routine: { select: { inChat: true } },
           },
         });
+        if (governed && activeRuns.length)
+          throw new ORPCError("CONFLICT", {
+            message: "Bot is busy; retry this dispatch after its active task",
+          });
         if (input.imageHandling === "confirm") {
           await assertImageRecipients(tx, actor, target, text, attachmentBlocks, {
             botId: target.botId,
@@ -730,6 +762,15 @@ export async function sendThreadMessage(
           !routineRuns.length &&
           !input.replyQuotes &&
           isStopMessage(input);
+        if (isolatedDraftMode() && activeRuns.length && !stopping) {
+          const bound = await tx.$queryRaw<
+            { id: string }[]
+          >`SELECT native_task_id AS id FROM torchling_governance.chat_task_grants WHERE native_task_id=ANY(${activeRuns.map((r) => r.taskId)}::text[]) LIMIT 1`;
+          if (bound.length)
+            throw new ORPCError("CONFLICT", {
+              message: "Wait until the project task completes before sending another message",
+            });
+        }
         if (input.noModel && !stopping) {
           throw new ORPCError("BAD_REQUEST", { message: MODEL_REQUIRED_SEND_ERROR });
         }
@@ -859,6 +900,15 @@ export async function sendThreadMessage(
             status: "queued",
           },
         });
+        if (governed)
+          await bindProjectDispatch(
+            tx,
+            input.clientNonce!,
+            actor,
+            target.botId,
+            input.text!,
+            task.id,
+          );
         const run = await tx.run.create({
           data: {
             spaceId: actor.spaceId,
@@ -1188,6 +1238,11 @@ export async function sendThreadMessage(
     }, THREAD_LOCK_TRANSACTION_OPTIONS);
 
   const committed = await withTransactionRetry(commit).catch(async (error) => {
+    if (governed) {
+      if (await findSendReceipt(deps.prisma, target.threadId, input.clientNonce!))
+        throw new ORPCError("CONFLICT", { message: "Project dispatch already used" });
+      throw error;
+    }
     const winner = await replayExistingSend(
       deps,
       target.threadId,

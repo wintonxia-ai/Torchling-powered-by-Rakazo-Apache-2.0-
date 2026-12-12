@@ -7,10 +7,14 @@ import { NativeSymbol } from "../native/native-symbol";
 type TemplateSymbol = { ios: string; android: ComponentProps<typeof Ionicons>["name"] };
 
 const SYMBOLS: Record<string, TemplateSymbol> = {
-  "morning-briefing": { ios: "sun.max", android: "sunny-outline" },
-  "inbox-triage": { ios: "tray", android: "file-tray-outline" },
-  "pr-reviewer": { ios: "arrow.triangle.pull", android: "git-pull-request-outline" },
-  "topic-watch": { ios: "binoculars", android: "telescope-outline" },
+  "BOT-001": { ios: "person", android: "person-outline" },
+  "BOT-002": { ios: "folder", android: "folder-outline" },
+  "BOT-003": { ios: "magnifyingglass", android: "search-outline" },
+  "BOT-004": { ios: "briefcase", android: "briefcase-outline" },
+  "BOT-005": { ios: "chevron.left.forwardslash.chevron.right", android: "code-slash-outline" },
+  "BOT-006": { ios: "rectangle.3.group", android: "grid-outline" },
+  "BOT-007": { ios: "checklist", android: "list-outline" },
+  "BOT-008": { ios: "doc.text", android: "document-text-outline" },
 };
 
 /** The mark for bot templates as a whole. */

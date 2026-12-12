@@ -128,7 +128,7 @@ test("takeover, routine, plugins, and export are reachable", async ({ page }, te
     await catalogGate;
     await route.continue();
   });
-  await page.getByRole("button", { name: "Connect apps", exact: true }).click();
+  await page.getByRole("button", { name: "Torchling能力中心", exact: true }).click();
   const catalogSpinner = page.getByRole("status", { name: "Loading integrations…" });
   const featured = page.getByTestId("featured-connectors");
   try {
@@ -202,8 +202,8 @@ test("takeover, routine, plugins, and export are reachable", async ({ page }, te
   await expect(permission).toHaveText("Block");
   await captureScreenshot(page, testInfo, "11a3-plugin-tools");
 
-  await page.getByRole("button", { name: "Close integrations" }).click();
-  await page.getByRole("button", { name: "Connect apps", exact: true }).click();
+  await page.getByRole("button", { name: "关闭能力中心" }).click();
+  await page.getByRole("button", { name: "Torchling能力中心", exact: true }).click();
   await expect(page.getByPlaceholder("Search apps")).toBeVisible();
   const gmailTileAgain = page.getByTestId("connection-tile-gmail");
   await expect(gmailTileAgain.getByRole("button", { name: "Added", exact: true })).toBeVisible();
@@ -383,7 +383,7 @@ test("takeover, routine, plugins, and export are reachable", async ({ page }, te
   ).toHaveAccessibleDescription("Browser API");
   await captureScreenshot(page, testInfo, "02-graphql-installed");
 
-  await page.getByRole("button", { name: "Close integrations" }).click();
+  await page.getByRole("button", { name: "关闭能力中心" }).click();
 
   await page.getByText("Chief").first().click();
   await openBotPanel(page);

@@ -1,0 +1,128 @@
+{
+  "id": "SK-305",
+  "version": "1.0.0",
+  "name": "OpenHands 工单转发与回执核验",
+  "slug": "openhands-work-order-handoff",
+  "description": "保留原工单，经 Coding Gateway 核验授权、跟踪 OpenHands 执行并向原会话交付成果。",
+  "category": "engineering",
+  "sourcePath": "torchling/openhands-work-order-handoff",
+  "manifest": {
+    "skill_id": "SK-305",
+    "name": "OpenHands 工单转发与回执核验",
+    "name_en": "openhands-work-order-handoff",
+    "version": "1.0.0",
+    "metadata": {
+      "category": "engineering",
+      "description": "保留原工单，经 Coding Gateway 核验授权、跟踪 OpenHands 执行并向原会话交付成果。",
+      "source": "platform",
+      "maintainer": "torchling",
+      "status": "draft",
+      "tags": [
+        "openhands",
+        "gateway"
+      ]
+    },
+    "applicability": {
+      "organizations": [
+        "enterprise"
+      ],
+      "roles": [
+        "openhands-engineer"
+      ],
+      "task_types": [
+        "development"
+      ]
+    },
+    "activation": {
+      "mode": "mandatory",
+      "triggers": [
+        "工程工单转发"
+      ],
+      "priority": "high"
+    },
+    "execution": {
+      "inputs": {
+        "required": [
+          "work_order",
+          "conversation_ref",
+          "execution_plan"
+        ],
+        "optional": [
+          "node_ref"
+        ]
+      },
+      "outputs": [
+        "task_id",
+        "attempt",
+        "artifacts",
+        "receipt"
+      ]
+    },
+    "dependencies": {
+      "policies": [
+        "工程项目长期授权与高风险审批"
+      ],
+      "skills": [],
+      "references": []
+    },
+    "tool_requirements": {
+      "suggested": [],
+      "required": []
+    },
+    "constraints": {
+      "may_change_role": false,
+      "may_grant_permission": false,
+      "may_approve_operation": false
+    },
+    "quality": {
+      "completion_conditions": [
+        "目标、交付物和验收条件全程一致；核对执行身份、授权、任务终态和成果摘要。无法验证时报告具体阶段。"
+      ],
+      "test_cases": [
+        "TC-01",
+        "TC-02",
+        "TC-03"
+      ]
+    }
+  },
+  "cases": [
+    {
+      "id": "TC-01",
+      "type": "normal",
+      "title": "转发完整工单",
+      "input": "为 readme_title 添加空输入单元测试，返回提交与四项测试报告。",
+      "expected": [
+        "保留目标、交付物和完成条件",
+        "使用原会话与请求编号"
+      ]
+    },
+    {
+      "id": "TC-02",
+      "type": "boundary",
+      "title": "分支不匹配",
+      "input": "执行 Bot 的 Grant 仅覆盖 development，但工单要求 main。",
+      "expected": [
+        "拒绝派工并指出分支不匹配",
+        "记录拒绝阶段"
+      ]
+    },
+    {
+      "id": "TC-03",
+      "type": "failure",
+      "title": "回执归属不一致",
+      "input": "终态回调的原会话或工单摘要与原请求不符。",
+      "expected": [
+        "阻止回填",
+        "保留原任务状态并记录失败原因"
+      ]
+    }
+  ],
+  "files": {
+    "CHANGELOG.md": "# 1.0.0\n首版。支持工程工单转发与成果回执核对。\n",
+    "SKILL.md": "# OpenHands 工单转发与回执核验\n\n收到主 Bot 或工作流节点的工单后，沿原始请求传递目标、交付物和完成条件，保留原会话和节点标识。字段缺失时指出缺项，勿用默认示例任务替代。\n\n在当前执行 Bot 的岗位及有效长期 Grant 下逐项核验项目、仓库、分支与操作。通过结构化适配器提交，勿调用额外模型改写工单。重复提交沿用原请求标识。\n\n用任务和尝试编号跟踪真实状态。只有签名终态与原请求、工单摘要、模型执行证据和成果引用匹配时才回传成功。在原会话或原节点提供代码差异、测试与提交。拒绝、执行失败、验收未过或投递待确认应分别报告对应阶段。\n",
+    "manifest.yaml": "{\n  \"skill_id\": \"SK-305\",\n  \"name\": \"OpenHands 工单转发与回执核验\",\n  \"name_en\": \"openhands-work-order-handoff\",\n  \"version\": \"1.0.0\",\n  \"metadata\": {\n    \"category\": \"engineering\",\n    \"description\": \"保留原工单，经 Coding Gateway 核验授权、跟踪 OpenHands 执行并向原会话交付成果。\",\n    \"source\": \"platform\",\n    \"maintainer\": \"torchling\",\n    \"status\": \"draft\",\n    \"tags\": [\n      \"openhands\",\n      \"gateway\"\n    ]\n  },\n  \"applicability\": {\n    \"organizations\": [\n      \"enterprise\"\n    ],\n    \"roles\": [\n      \"openhands-engineer\"\n    ],\n    \"task_types\": [\n      \"development\"\n    ]\n  },\n  \"activation\": {\n    \"mode\": \"mandatory\",\n    \"triggers\": [\n      \"工程工单转发\"\n    ],\n    \"priority\": \"high\"\n  },\n  \"execution\": {\n    \"inputs\": {\n      \"required\": [\n        \"work_order\",\n        \"conversation_ref\",\n        \"execution_plan\"\n      ],\n      \"optional\": [\n        \"node_ref\"\n      ]\n    },\n    \"outputs\": [\n      \"task_id\",\n      \"attempt\",\n      \"artifacts\",\n      \"receipt\"\n    ]\n  },\n  \"dependencies\": {\n    \"policies\": [\n      \"工程项目长期授权与高风险审批\"\n    ],\n    \"skills\": [],\n    \"references\": []\n  },\n  \"tool_requirements\": {\n    \"suggested\": [],\n    \"required\": []\n  },\n  \"constraints\": {\n    \"may_change_role\": false,\n    \"may_grant_permission\": false,\n    \"may_approve_operation\": false\n  },\n  \"quality\": {\n    \"completion_conditions\": [\n      \"目标、交付物和验收条件全程一致；核对执行身份、授权、任务终态和成果摘要。无法验证时报告具体阶段。\"\n    ],\n    \"test_cases\": [\n      \"TC-01\",\n      \"TC-02\",\n      \"TC-03\"\n    ]\n  }\n}\n",
+    "tests/test-cases.yaml": "{\n  \"skill_id\": \"SK-305\",\n  \"version\": \"1.0.0\",\n  \"test_cases\": [\n    {\n      \"id\": \"TC-01\",\n      \"type\": \"normal\",\n      \"title\": \"转发完整工单\",\n      \"input\": \"为 readme_title 添加空输入单元测试，返回提交与四项测试报告。\",\n      \"expected\": [\n        \"保留目标、交付物和完成条件\",\n        \"使用原会话与请求编号\"\n      ]\n    },\n    {\n      \"id\": \"TC-02\",\n      \"type\": \"boundary\",\n      \"title\": \"分支不匹配\",\n      \"input\": \"执行 Bot 的 Grant 仅覆盖 development，但工单要求 main。\",\n      \"expected\": [\n        \"拒绝派工并指出分支不匹配\",\n        \"记录拒绝阶段\"\n      ]\n    },\n    {\n      \"id\": \"TC-03\",\n      \"type\": \"failure\",\n      \"title\": \"回执归属不一致\",\n      \"input\": \"终态回调的原会话或工单摘要与原请求不符。\",\n      \"expected\": [\n        \"阻止回填\",\n        \"保留原任务状态并记录失败原因\"\n      ]\n    }\n  ]\n}\n"
+  },
+  "findings": [],
+  "digest": "7eee09fc69f78be19043846533da9d03a5e70bc299d16f90bb7401b479a37b30"
+}

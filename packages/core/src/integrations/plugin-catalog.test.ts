@@ -80,6 +80,17 @@ describe("matchesPluginQuery", () => {
     expect(matchesPluginQuery(calcom, "work", "Productivity work")).toBe(true);
     expect(matchesPluginQuery(calcom, "")).toBe(true);
   });
+  it("finds Han terms within translated summaries together with names and original English words", () => {
+    const label = () => "查询空闲时间，安排会议";
+    expect(matchesPluginQuery(calcom, "空闲", "", label)).toBe(true);
+    expect(matchesPluginQuery(calcom, "cal 会议", "", label)).toBe(true);
+    expect(matchesPluginQuery(calcom, "sched 空闲", "", label)).toBe(true);
+    expect(matchesPluginQuery(calcom, "开票", "", label)).toBe(false);
+    expect(filterPlugins([calcom], "空闲", "productivity", (name) => name, label)).toEqual([
+      calcom,
+    ]);
+    expect(filterPlugins([calcom], "空闲", "finance", (name) => name, label)).toEqual([]);
+  });
   it("does not match the middle of a word", () => {
     expect(matchesPluginQuery(calcom, "endar")).toBe(false);
     expect(matchesPluginQuery(calcom, "cal invoices")).toBe(false);

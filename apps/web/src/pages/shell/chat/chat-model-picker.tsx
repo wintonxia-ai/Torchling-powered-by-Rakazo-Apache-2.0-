@@ -39,6 +39,7 @@ export function ChatModelPicker({
   compact = false,
   selectedLabel,
   mark,
+  choiceIcon,
   detail,
   aside,
   staysOpen,
@@ -58,6 +59,8 @@ export function ChatModelPicker({
   selectedLabel?: string;
   /** The selected model's maker, marked on the compact button. */
   mark?: ModelMark;
+  /** A product model may use its own artwork in the list and on the trigger. */
+  choiceIcon?: (choice: ChatModelChoice, className: string) => ReactNode;
   /** Shown after the model on the compact button, such as its thinking level. */
   detail?: string;
   /** More of the model's settings beside the list (`compact` only); `close` shuts the panel. */
@@ -110,7 +113,12 @@ export function ChatModelPicker({
       aria-keyshortcuts={keyShortcuts}
       className="flex h-8 min-w-0 max-w-64 items-center gap-1.5 rounded-full px-2.5 text-body-sm text-muted-foreground outline-none transition-colors hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
     >
-      <ModelMarkIcon mark={mark} className="size-3.5 shrink-0 text-foreground" />
+      {(selected && choiceIcon?.(selected, "size-4 shrink-0 object-contain")) ?? (
+        <ModelMarkIcon
+          mark={mark ?? (selected && modelMark(selected))}
+          className="size-3.5 shrink-0 text-foreground"
+        />
+      )}
       <span className="min-w-0 truncate text-foreground">{model}</span>
       {detail ? <span className="shrink-0">{detail}</span> : null}
       {textOnly ? <TextOnlyMark /> : null}
@@ -204,6 +212,7 @@ export function ChatModelPicker({
                         if (!staysOpen?.(choice.key)) openChange(false);
                       }}
                     >
+                      {choiceIcon?.(choice, "size-4 shrink-0 object-contain")}
                       <span className="min-w-0 flex-1 truncate">
                         {choice.title ?? choice.label}
                       </span>

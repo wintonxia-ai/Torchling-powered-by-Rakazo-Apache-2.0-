@@ -1,3 +1,4 @@
+import { capabilityCenterName } from "../../components/capability-center/sections";
 import { useLingui } from "@lingui/react/macro";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, Kbd, KbdGroup } from "@rakazo/ui-web";
 import type { ShortcutHost } from "./shell-shortcuts";
@@ -38,7 +39,7 @@ export function KeyboardShortcutsDialog({
     modelPicker && { label: t`Switch model`, keys: [[mod, shift, "M"]] },
     modelPicker && { label: t`Next thinking level`, keys: [[mod, shift, "E"]] },
     { label: t`Chat details`, keys: [[mod, shift, ","]] },
-    host.desktop && { label: t`Connect apps`, keys: [[mod, shift, "A"]] },
+    host.desktop && { label: capabilityCenterName, keys: [[mod, shift, "A"]] },
     host.desktop && { label: t`Go to bot`, keys: [[mod, "1–9"]] },
     {
       label: t`Next or previous bot`,

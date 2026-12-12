@@ -14,6 +14,7 @@ import {
   ToggleGroupItem,
 } from "@rakazo/ui-web";
 import { useId, useState } from "react";
+import { torchlingProductText } from "../../lib/locale/product-name";
 import { rpc } from "../../lib/query/rpc";
 
 type Use = NonNullable<SignupSurveyAnswers["use"]>;
@@ -53,10 +54,10 @@ export function SignupSurvey({ onDone }: { onDone: () => void }) {
       }}
     >
       <h1 className="text-display font-medium text-foreground">
-        <Trans>Welcome to Rakazo</Trans>
+        {torchlingProductText(t`Welcome to Rakazo`)}
       </h1>
       <p id={`${fieldId}-use`} className="mt-8 text-body font-medium text-foreground">
-        <Trans>How will you use Rakazo?</Trans>
+        {torchlingProductText(t`How will you use Rakazo?`)}
       </p>
       <ToggleGroup
         aria-labelledby={`${fieldId}-use`}
@@ -110,7 +111,7 @@ export function SignupSurvey({ onDone }: { onDone: () => void }) {
         htmlFor={`${fieldId}-reason`}
         className="mt-6 block text-body font-medium text-foreground"
       >
-        <Trans>What do you most want Rakazo to help with?</Trans>
+        {torchlingProductText(t`What do you most want Rakazo to help with?`)}
       </label>
       <Textarea
         id={`${fieldId}-reason`}

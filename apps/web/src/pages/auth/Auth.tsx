@@ -7,13 +7,14 @@ import {
   signupRequiresEmailVerification,
   suggestEmailCorrection,
 } from "@rakazo/core";
-import { Button, Field, FieldGroup, FieldLabel, Input, Label, SectionHeading } from "@rakazo/ui-web";
+import { Button, Field, FieldGroup, FieldLabel, Input, Label, buttonVariants } from "@rakazo/ui-web";
 import { ChevronLeft } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { EMAIL_CODE_LENGTH, EmailCodeInput } from "../../components/account/EmailCodeInput";
 import { SocialSignInButtons } from "../../components/account/SocialSignInButtons";
 import { WindowChrome } from "../../components/WindowChrome";
+import { torchlingServiceLinks } from "../../lib/torchling-service-links";
 import { authClient } from "../../lib/auth/auth";
 import type { AuthCapabilities } from "../../lib/auth/auth-capabilities";
 import { fetchAuthCapabilities } from "../../lib/auth/auth-capabilities";
@@ -127,7 +128,7 @@ export function AuthPage({
     sent || codeStep ? (
       <Trans>Check your email</Trans>
     ) : mode === "in" ? (
-      "炬灵"
+      "炬灵 Torchling"
     ) : mode === "up" ? (
       <Trans>Create your account</Trans>
     ) : (
@@ -424,7 +425,7 @@ export function AuthPage({
       </p>
     ) : null;
     return (
-      <AuthFrame title={<Trans>Set up Rakazo</Trans>} onSubmit={submit}>
+      <AuthFrame title={"设置炬灵 Torchling"} onSubmit={submit}>
         {setupToken ? (
           <>
             <FieldGroup>
@@ -857,7 +858,6 @@ export function AuthFrame({
   onSubmit: (event: React.FormEvent) => void;
   children: React.ReactNode;
 }) {
-  const capabilitiesDialog = useRef<HTMLDialogElement>(null);
   const desktop = desktopBridge();
   const server = desktop?.server;
   const hasWindowChrome = windowChromeKind(desktop) !== "none";
@@ -882,7 +882,7 @@ export function AuthFrame({
         >
           {leading ? <div className="mb-4 self-start">{leading}</div> : null}
           <div className={surface ? "flex w-full flex-col items-center" : "contents"}>
-            <img src="/yansheng/sign-in-logo.png" alt="炬灵" width={84} height={84} className="rounded-2xl" />
+            <img src="/yansheng/torchling-flame-v1.png" alt="炬灵 Torchling" width={84} height={84} className="object-contain" />
             <h1
               aria-live="polite"
               className={
@@ -897,7 +897,7 @@ export function AuthFrame({
             </h1>
             {yanshengSignIn ? (
               <p lang="zh-CN" className="mt-2 mb-4 max-w-prose text-center text-body text-muted-foreground">
-                Torchling（炬灵）是焱盛基于开源 Rakazo（Apache-2.0）深度定制的企业级 AI 队友平台。它面向公司内部流程适配了专属模型、连接器与审批策略，为每位员工提供可长期运行、可记忆、可自主执行任务的智能体。
+                让智慧成为组织的力量
               </p>
             ) : null}
           </div>
@@ -905,29 +905,11 @@ export function AuthFrame({
         </form>
       </div>
       {yanshengSignIn ? (
-        <section lang="zh-CN" aria-label="核心能力" className="mx-auto w-full max-w-3xl px-6 pb-2 text-center">
-          <Button type="button" variant="text" size="sm" aria-haspopup="dialog" onClick={() => capabilitiesDialog.current?.showModal()}>核心能力</Button>
-          <dialog ref={capabilitiesDialog} aria-labelledby="torchling-capabilities" className="fixed inset-0 m-auto max-h-[80dvh] w-[min(36rem,90vw)] overflow-y-auto rounded-2xl border border-border bg-card p-6 text-left text-foreground backdrop:bg-black/60">
-            <div className="flex items-center justify-between gap-4">
-              <SectionHeading as="h2" id="torchling-capabilities" variant="heading">核心能力</SectionHeading>
-              <Button type="button" variant="text" size="sm" onClick={() => capabilitiesDialog.current?.close()}>关闭</Button>
-            </div>
-            <dl className="mt-4 divide-y divide-border border-t border-border">
-              {[
-                ["长期记忆", "跨会话记住你的偏好、项目背景与待办，不用反复交代。"],
-                ["自主执行", "拆解任务、调用内部系统工具、按流程推进，关键节点由人确认。"],
-                ["例行任务", "支持定时与事件触发，日报、监测、提醒等重复工作一次配置、长期运行。"],
-                ["企业接入", "可按岗位权限接入公司知识库、审批、工单与数据系统。"],
-                ["安全可控", "内部服务在公司环境运行。启用外部模型或记忆服务时，相关数据会发送至所选服务。敏感操作按已配置的策略审批。"],
-              ].map(([label, copy]) => (
-                <div key={label} className="grid gap-1 py-3 last:pb-0 sm:grid-cols-[5rem_1fr] sm:gap-4">
-                  <dt className="font-medium">{label}</dt>
-                  <dd className="text-body leading-relaxed text-muted-foreground">{copy}</dd>
-                </div>
-              ))}
-            </dl>
-          </dialog>
-        </section>
+        <div lang="zh-CN" className="mx-auto pb-2 text-center">
+          <a href={torchlingServiceLinks.explore} target="_blank" rel="noopener noreferrer" className={buttonVariants({ variant: "text", size: "sm" })}>
+            了解炬灵
+          </a>
+        </div>
       ) : null}
       {server ? (
         <div className="flex justify-center pb-6">

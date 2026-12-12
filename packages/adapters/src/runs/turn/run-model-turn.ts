@@ -1,7 +1,10 @@
+import { forwardOwnerLetter } from "../../messaging/owner-leader-letter.js";
 import type { AgentRunRequest } from "@rakazo/adapter-kit";
 import { modelRoleConnectionId } from "@rakazo/contracts";
 import { BACKGROUND_HELPER_TRIGGER, isAppConnectionFollowUp, redactSecrets } from "@rakazo/core";
-import { isDatabaseUnavailable, recordUsage } from "@rakazo/db";
+import { loadBotMessageContext, messageBot } from "../../messaging/bot-messages.js";
+import { runTorchlingTurn } from "../../models/torchling-router/route.js";
+import { companyWorkspaceOrg, isDatabaseUnavailable, recordUsage } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import { noteToolLookup } from "../../credential-providers/external-login-use.js";
 import { isStrategicInitiativeRun } from "../../routines/strategic-initiative.js";
@@ -65,10 +68,21 @@ export async function runModelTurn(
         }),
       )
       .catch((error: unknown) => getLogger().warn("run.prompt_version_failed", { error }));
-    const runtimeEvents = deps.runtime.run(modelTurnRequest(services, hold, turn), {
-      ...context,
-      signal: AbortSignal.any([context.signal, ctx.runtimeAbortController.signal]),
-    });
+    const request = modelTurnRequest(services, hold, turn);
+    const runtimeContext = { ...context, signal: AbortSignal.any([context.signal, ctx.runtimeAbortController.signal]) };
+    const { run } = hold;
+    const userTurn = ["user", "messaging", "bot_message"].includes(run.trigger) ||
+      (run.trigger === "follow_up" && turn.capabilities.sourceMessage?.role === "user");
+    const peerMessage = companyWorkspaceOrg() && run.trigger === "bot_message"
+      ? await loadBotMessageContext(deps.prisma,run.sourceMessageId) : undefined;
+    const runtimeEvents = companyWorkspaceOrg() && userTurn
+      ? runTorchlingTurn(deps, { ...run, peerMessage,
+          forwardLetter: letter => forwardOwnerLetter(deps, companyWorkspaceOrg()!, run, letter),
+          consult: (target, question) => messageBot(deps,run,turn.records.bot,
+            {bot_id:target,message:question,intent:"question",deliveryKey:"router-consult/"+run.id}),
+          dispatchTool:(name,args,id)=>applyTool(ctx,name,args,id), directModel:turn.records.main?.manualChatSelection, allowHandoff:run.trigger==="user" && !turn.records.conversationThread.groupId && !turn.records.conversationThread.externalConversationId, messageRef: run.sourceMessageId ?? run.taskId },
+          request, turn.records.task.prompt, runtimeContext)
+      : deps.runtime.run(request, runtimeContext);
     if (await consumeRunEvents(ctx, runtimeEvents)) return;
     if (await interruptedByShutdown()) return;
     await completeRun(ctx);

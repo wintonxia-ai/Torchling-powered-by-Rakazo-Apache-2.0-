@@ -1,4 +1,7 @@
 import { buildSkillMd } from "@rakazo/core";
+import { companyWorkspaceOrg } from "@rakazo/db";
+
+export const usesTorchlingSkillCatalog = Boolean(companyWorkspaceOrg());
 
 const RAKAZO_DOCS: ReadonlyArray<readonly [topics: string, url: string]> = [
   ["Getting started, first bot, what Rakazo does", "https://rakazo.com/docs.md"],
@@ -38,7 +41,7 @@ const RAKAZO_DOCS: ReadonlyArray<readonly [topics: string, url: string]> = [
 ];
 
 /** Fixed URLs, so fetching one can't carry anything out of a run. */
-export const RAKAZO_DOCS_URLS = RAKAZO_DOCS.map(([, url]) => url);
+export const RAKAZO_DOCS_URLS = usesTorchlingSkillCatalog ? [] : RAKAZO_DOCS.map(([, url]) => url);
 
 /**
  * Built-in Agent Skills (SKILL.md recipes) available to every user.
@@ -76,8 +79,12 @@ export const BUILTIN_AGENT_SKILLS: Array<{
   name: string;
   description: string;
   content: string;
-}> = SKILLS.map(({ name, description, body }) => ({
-  name,
-  description,
-  content: buildSkillMd({ name, description, body }),
-}));
+  id: string;
+}> = SKILLS.map((source) => {
+  const id = "builtin:" + source.name;
+  const skill = usesTorchlingSkillCatalog && source.name === "Rakazo"
+    ? { name: "Torchling", description: "炬灵平台使用指南与官方文档入口",
+        body: "炬灵 Torchling 的官方文档和产品介绍位于 https://torchling.yansheng99.com/explore/ 。用户询问了解炬灵或帮助文档时，直接提供这个地址。登录入口为 https://torchling.yansheng99.com/sign-in 。账号用量、连接状态和权限以当前账号实际记录为准。" }
+    : source;
+  return { id, name: skill.name, description: skill.description, content: buildSkillMd(skill) };
+});

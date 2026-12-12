@@ -7,7 +7,9 @@ import {
   signup,
 } from "../helpers/helpers";
 
-test("asks for a GitHub star after a few messages", async ({ page }, testInfo) => {
+test("keeps the chat clear when an existing browser reaches the old star threshold", async ({
+  page,
+}, testInfo) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await signup(page, `star-prompt-${Date.now()}@rakazo.test`, "password12", "Sample");
   await completeOnboarding(page);
@@ -19,15 +21,14 @@ test("asks for a GitHub star after a few messages", async ({ page }, testInfo) =
   await composer.press("Enter");
 
   const prompt = page.getByRole("complementary", { name: "Star on GitHub" });
-  await expect(prompt).toBeVisible();
-  await expect(prompt.getByRole("link", { name: "Star on GitHub" })).toHaveAttribute(
-    "href",
-    "https://github.com/elie222/rakazo",
-  );
-  await captureScreenshot(page, testInfo, "github-star-prompt");
-
-  await prompt.getByRole("button", { name: "Not now" }).click();
-  await expect(prompt).toBeHidden();
+  await expect(
+    page.getByTestId("transcript").getByText("What should I work on today?", { exact: true }),
+  ).toBeVisible();
+  await expect(prompt).toHaveCount(0);
+  await expect
+    .poll(() => page.evaluate(() => localStorage.getItem("rakazo.githubStarPrompt.sent")))
+    .toBe("5");
+  await captureScreenshot(page, testInfo, "chat-without-star-prompt");
   await page.reload();
   await composer.fill("And tomorrow?");
   await composer.press("Enter");

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { isBuildId } from "@rakazo/contracts/client-build";
 import { webDarkTokens } from "@rakazo/ui-tokens";
@@ -10,17 +12,18 @@ const PRECACHE_PLACEHOLDER = "__RAKAZO_SW_PRECACHE__";
 const CACHE_PLACEHOLDER = "__RAKAZO_SW_CACHE__";
 
 export function webManifest() {
-  const icons = [192, 512].map((size) => ({
-    src: `/icon-${size}.png`,
-    sizes: `${size}x${size}`,
-    type: "image/png",
-  }));
+  const icons = [192, 512].map((size) => {
+    const name = `icon-${size}.png`;
+    const image = readFileSync(new URL(`../public/${name}`, import.meta.url));
+    const version = createHash("sha256").update(image).digest("hex").slice(0, 16);
+    return { src: `/${name}?v=${version}`, sizes: `${size}x${size}`, type: "image/png" };
+  });
   return {
     id: "/",
     // Yansheng customization: installed web app identity.
-    name: "炬灵",
-    short_name: "炬灵",
-    description: "Torchling（炬灵）是焱盛基于开源 Rakazo（Apache-2.0）深度定制的企业级 AI 队友平台。它面向公司内部流程适配了专属模型、连接器与审批策略，为每位员工提供可长期运行、可记忆、可自主执行任务的智能体。",
+    name: "炬灵 Torchling",
+    short_name: "炬灵 Torchling",
+    description: "让智慧成为组织的力量",
     start_url: "/",
     scope: "/",
     display: "standalone",

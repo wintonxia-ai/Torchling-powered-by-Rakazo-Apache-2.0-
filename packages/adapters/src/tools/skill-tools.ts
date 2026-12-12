@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from "node:crypto";
 import type { SkillRecord, SkillSource } from "@rakazo/core";
 import {
   buildSkillMd,
@@ -12,6 +13,11 @@ import {
 import type { Prisma, PrismaClient, ThreadEvents } from "@rakazo/db";
 import {
   AVAILABILITY_SELECT,
+  companyWorkspaceOrg,
+  parseSkillPractice,
+  registerBotSkill,
+  skillEngineeringGuide,
+  queueSkillPractice,
   assertNameFreeWhereAvailable,
   availableInSpace,
   lockOwner,
@@ -20,6 +26,7 @@ import {
   runAsSystemInTransaction,
   spaceAvailability,
 } from "@rakazo/db";
+import { recordTorchlingSkillRead, type SkillTrace } from "./torchling-skill-read.js";
 import { BUILTIN_AGENT_SKILLS } from "./builtin-skills.prompt.js";
 
 export const SKILL_TOOL_NAMES = new Set([
@@ -67,7 +74,7 @@ function toRecord(row: AgentSkillRow): SkillRecord & { id: string } {
 
 export function builtinAgentSkillRecords(): Array<SkillRecord & { id: string }> {
   return BUILTIN_AGENT_SKILLS.map((skill) => ({
-    id: `builtin:${skill.name}`,
+    id: skill.id,
     name: skill.name,
     description: skill.description,
     content: skill.content,
@@ -250,14 +257,22 @@ export async function skillReadFromTool(
   prisma: PrismaClient,
   owner: SkillOwner,
   input: { name?: string; skillId?: string; file?: string },
+  trace?: SkillTrace,
+  privateTraining = false,
 ): Promise<Record<string, unknown>> {
+  const org = companyWorkspaceOrg();
+  if (org && trace && input.name === "torchling/skill-engineering" && !input.skillId && !input.file) {
+    const [guide] = await prisma.$queryRaw<{title:string; content:string}[]>`SELECT g.title,g.content FROM torchling_governance.skill_center_guides g JOIN torchling_governance.private_skill_workspaces h ON h.org=g.org JOIN public.bots b ON b."spaceId"=h.space AND b."userId"=h.uid AND b."archivedAt" IS NULL WHERE g.org=${org} AND h.uid=${owner.userId} AND h.space=${owner.spaceId} AND b.id=${trace.botId} ORDER BY g.imported_at DESC,g.digest LIMIT 1`;
+    return guide ? { name: input.name, content: skillEngineeringGuide(guide.content) } : {error:"当前工作台没有可用的技能开发方法"};
+  }
   const keys = await prisma.agentSkill.findMany({
-    ...(await visibleSkillListQuery(prisma, owner)),
+    where: privateTraining ? { ...owner, organizationId:null,source:"user",allSpaces:false,availableIn:{none:{}} } : (await visibleSkillListQuery(prisma,owner)).where,
+    orderBy: VISIBLE_SKILL_ORDER,
     select: { id: true, name: true },
   });
   // Builtins already have a document. Stored entries have only a name and ID here.
   const catalog = mergeBuiltinSkills<SkillKey | (SkillRecord & { id: string })>(
-    builtinAgentSkillRecords(),
+    !privateTraining || (org && trace) ? builtinAgentSkillRecords() : [],
     keys,
   );
   const key = matchSkill(catalog, input);
@@ -269,7 +284,7 @@ export async function skillReadFromTool(
     : await prisma.agentSkill.findFirst({
         where: {
           id: key.id,
-          ...personalOrOrganizationItemIn(owner),
+          ...(privateTraining ? { ...owner, organizationId:null,source:"user",allSpaces:false,availableIn:{none:{}} } : personalOrOrganizationItemIn(owner)),
           ...(input.skillId ? {} : { name: key.name }),
         },
         select: {
@@ -287,13 +302,20 @@ export async function skillReadFromTool(
   const files = skillFiles(row?.files);
   const paths = Object.keys(files).sort();
   const wanted = input.file?.trim().replace(/^\.\//, "");
+  if (row?.id.startsWith("torchskill-")) {
+    const outcome = wanted && !Object.hasOwn(files, wanted) ? "missing_file" : "loaded";
+    if (!(await recordTorchlingSkillRead(prisma, owner, row.id, trace, outcome))) return { error: "Skill not available in this workspace." };
+  }
   if (wanted) {
     // Only exact stored paths resolve, so no path can reach outside the skill.
     const text = Object.hasOwn(files, wanted) ? files[wanted] : undefined;
     if (text === undefined) return { error: `No file "${wanted}" in this skill.`, files: paths };
     return { name: skill.name, file: wanted, content: text };
   }
+  const practice = org && trace && row?.source === "user" && !row.organizationId
+    ? await prisma.$queryRaw`SELECT r.state,r.practice_input AS input,r.expected_output AS expected,r.output,r.evaluation,r.digest AS version FROM torchling_governance.skill_case_runs r JOIN torchling_governance.private_skill_workspaces h ON h.org=r.org AND h.uid=r.uid AND h.space=r.space JOIN public.bots b ON b.id=${trace.botId} AND b."userId"=h.uid AND b."spaceId"=h.space AND b."archivedAt" IS NULL WHERE r.native_skill=${row.id} AND r.uid=${owner.userId} AND r.space=${owner.spaceId} AND r.org=${org} ORDER BY r.created_at DESC LIMIT 1` : undefined;
   return {
+    ...(practice ? {latestPractice:practice} : {}),
     name: skill.name,
     description: skill.description,
     source: skill.source,
@@ -306,7 +328,8 @@ export async function skillReadFromTool(
 export async function skillCreateFromTool(
   prisma: PrismaClient,
   owner: SkillOwner,
-  input: { name?: string; description?: string; body?: string; content?: string },
+  input: { name?: string; description?: string; body?: string; content?: string; practiceInput?:string; expectedOutput?:string },
+  run?: { id:string; botId:string; taskId:string },
 ): Promise<Record<string, unknown>> {
   let name = "";
   let description = "";
@@ -338,25 +361,27 @@ export async function skillCreateFromTool(
   if (existing) return { error: `A skill named "${existing.name}" already exists.` };
 
   try {
-    const row = await prisma.agentSkill.create({
-      data: {
-        spaceId: owner.spaceId,
-        userId: owner.userId,
-        name,
-        description,
-        content,
-        source: "user",
-      },
-    });
+    const org=companyWorkspaceOrg();
+    const practice=parseSkillPractice(input.practiceInput,input.expectedOutput);
+    if(practice && !(org && run))return {error:"此运行没有私人岗位练习环境"};
+    const data={...owner,name,description,content,source:"user"};
+    let practiceId: string | undefined;
+    const row=org && run ? await prisma.$transaction(async tx=>{
+      const native=await tx.agentSkill.create({data});
+      if (!(await registerBotSkill(tx,org,{...owner,...run},native.id))) throw new ClientError("FORBIDDEN","请在本人的私人空间或 AI 组织中开发技能");
+      if(practice)practiceId=await queueSkillPractice(tx,org,{...owner,...run},native.id,practice,randomUUID());
+      return native;
+    }) : await prisma.agentSkill.create({data});
     return {
       ok: true,
       id: row.id,
       name: row.name,
       description: row.description,
+      ...(practiceId ? {practiceId,state:"queued"} : {}),
       hint: `Created skill. Mention /${row.name} so the user can open it.`,
     };
   } catch {
-    return { error: "Could not create skill (name may already exist)." };
+    return { error: "Could not create skill (check the name, practice input and workspace)." };
   }
 }
 
@@ -367,11 +392,15 @@ export async function skillUpdateFromTool(
     name?: string;
     skillId?: string;
     newName?: string;
+    practiceInput?: string;
+    expectedOutput?: string;
     description?: string;
     body?: string;
     content?: string;
   },
   events?: Pick<ThreadEvents, "publishSpaceChange">,
+  run?: { id:string; botId:string; taskId:string },
+  privateTraining = false,
 ): Promise<Record<string, unknown>> {
   const existing = await findOwnedSkill(prisma, owner, {
     skillId: input.skillId,
@@ -424,6 +453,27 @@ export async function skillUpdateFromTool(
   }
 
   try {
+    const org=companyWorkspaceOrg();
+    const practice=parseSkillPractice(input.practiceInput,input.expectedOutput);
+    if(practice && !(org && run))return {error:"此运行没有私人岗位练习环境"};
+    // Practising an existing private skill must not reserialize its markdown
+    // or make it appear newly edited. Recheck the visibility and pin the digest.
+    if (privateTraining && practice && org && run && input.content===undefined &&
+        input.newName===undefined && input.body===undefined && input.description===undefined) {
+      const practiceId=await prisma.$transaction(async tx=>{
+        const target=await tx.agentSkill.findFirst({
+          where:{id:existing.id,...owner,organizationId:null,source:"user",allSpaces:false,
+            availableIn:{none:{}},name:existing.name,content:existing.content},
+          select:{id:true},
+        });
+        if (!target) return;
+        return queueSkillPractice(tx,org,{...owner,...run},target.id,practice,randomUUID(),
+          createHash("sha256").update(existing.content).digest("hex"));
+      });
+      if (!practiceId) return {error:"技能已变更或当前不可用，请重新读取。"};
+      return {ok:true,id:existing.id,name:existing.name,practiceId,state:"queued"};
+    }
+    let practiceId:string|undefined;
     // Re-scope mutate to owner + user source so a stale id cannot cross tenants.
     const changed = await prisma.$transaction(async (tx) => {
       // Held before the read, so a change to where the skill is available can't slip in between.
@@ -444,6 +494,8 @@ export async function skillUpdateFromTool(
           source: "user",
           // A rename that lost a race must not leave routines pointing at a stale name.
           name: existing.name,
+          content: existing.content,
+          ...(privateTraining ? { ...owner, organizationId:null,source:"user",allSpaces:false,availableIn:{none:{}} } : {}),
         },
         data: {
           name: nextName,
@@ -452,6 +504,7 @@ export async function skillUpdateFromTool(
         },
       });
       if (updated.count !== 1) return null;
+      if(practice && org && run)practiceId=await queueSkillPractice(tx,org,{...owner,...run},existing.id,practice,randomUUID());
       if (!renamed) return [];
       // The owner's routines in the other spaces the skill is available in sit outside this run's
       // space, so read them by owner as the settings screen does.
@@ -474,7 +527,7 @@ export async function skillUpdateFromTool(
     if (!changed)
       return { error: "Could not update skill. It may have changed; read it and try again." };
     await signalRenamedRoutines(events, changed);
-    return { ok: true, id: existing.id, name: nextName, description: nextDescription };
+    return { ok: true, id: existing.id, name: nextName, description: nextDescription, ...(practiceId ? {practiceId,state:"queued"} : {}) };
   } catch (error) {
     if (error instanceof ClientError) return { error: error.message };
     return { error: "Could not update skill." };

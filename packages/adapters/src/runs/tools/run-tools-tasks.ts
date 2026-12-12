@@ -1,3 +1,5 @@
+import { namedDelegatedSkills } from "../../models/torchling-router/delegated-skill.js";
+import { companyWorkspaceOrg, readTorchRoleSkill } from "@rakazo/db";
 import { redactSecrets, textEditsGiven } from "@rakazo/core";
 import type { FleetCardSummary } from "../../approvals/approval-ask.js";
 import { approvalDetailLength, MAX_APPROVAL_SUMMARY_LENGTH } from "../../approvals/approval-ask.js";
@@ -265,18 +267,20 @@ export const taskTools: ToolHandlers = {
   async skill_read(ctx, call) {
     const { deps, run } = ctx;
     const { args } = call;
-    return skillReadFromTool(
-      deps.prisma,
-      {
-        spaceId: run.spaceId,
-        userId: run.userId,
-      },
-      {
-        name: args.name ? String(args.name) : undefined,
-        skillId: args.skillId ? String(args.skillId) : undefined,
-        file: args.file ? String(args.file) : undefined,
-      },
-    );
+    const input = {
+      name: args.name ? String(args.name) : undefined,
+      skillId: args.skillId ? String(args.skillId) : undefined,
+      file: args.file ? String(args.file) : undefined,
+    };
+    const org = companyWorkspaceOrg();
+    if (org && deps.projectDraftTool && run.trigger==="bot_message") {
+      if (input.file || (!input.name && !input.skillId) || (input.name && input.skillId)) return {error:"请指定本次任务的一项岗位技能正文。"};
+      const [item]=await namedDelegatedSkills(deps.prisma,org,run,input);
+      return item?.content ? {name:item.name,skillId:item.id,content:item.content} : {error:"本次委派没有这项岗位技能的读取权限。"};
+    }
+    const governed = await readTorchRoleSkill(deps.prisma, run, input);
+    if (governed) return governed;
+    return skillReadFromTool(deps.prisma, {spaceId:run.spaceId,userId:run.userId}, input, {runId:run.id,botId:ctx.bot.id}, !!deps.projectDraftTool);
   },
   async skill_create(ctx, call) {
     const { deps, run } = ctx;
@@ -293,7 +297,9 @@ export const taskTools: ToolHandlers = {
           description: args.description ? String(args.description) : undefined,
           body: args.body ? String(args.body) : undefined,
           content: args.content ? String(args.content) : undefined,
+          practiceInput: args.practiceInput as string | undefined, expectedOutput: args.expectedOutput as string | undefined,
         },
+        {id:run.id,botId:ctx.bot.id,taskId:run.taskId},
       ),
     );
   },
@@ -314,8 +320,11 @@ export const taskTools: ToolHandlers = {
           description: args.description !== undefined ? String(args.description) : undefined,
           body: args.body !== undefined ? String(args.body) : undefined,
           content: args.content ? String(args.content) : undefined,
+          practiceInput: args.practiceInput as string | undefined, expectedOutput: args.expectedOutput as string | undefined,
         },
         deps.events,
+        {id:run.id,botId:ctx.bot.id,taskId:run.taskId},
+        !!deps.projectDraftTool,
       ),
     );
   },

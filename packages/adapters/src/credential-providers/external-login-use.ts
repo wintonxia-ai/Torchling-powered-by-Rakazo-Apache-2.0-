@@ -182,6 +182,8 @@ export const NOT_CODE_CAPABLE_TOOLS: ReadonlySet<string> = new Set([
   "connect_agent",
   "respond_agent_connection",
   "message_agent",
+  "read_company_spec",
+  "request_company_spec",
 ]);
 
 export function toolsHash(disabledBuiltinTools: readonly string[]): string {

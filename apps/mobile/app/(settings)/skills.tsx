@@ -2,6 +2,7 @@ import { plural } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
 import type { CapabilityInstall } from "@rakazo/contracts";
 import { pluginSite } from "@rakazo/core";
+import { pluginDescriptionLabel } from "@rakazo/i18n/plugin-catalog";
 import { useRouter } from "expo-router";
 import { useState } from "react";
 import {
@@ -254,7 +255,7 @@ export default function SkillsScreen() {
                 </Text>
                 {entry.description ? (
                   <Text numberOfLines={1} style={styles.secondary}>
-                    {entry.description}
+                    {pluginDescriptionLabel(entry.description)}
                   </Text>
                 ) : null}
               </View>

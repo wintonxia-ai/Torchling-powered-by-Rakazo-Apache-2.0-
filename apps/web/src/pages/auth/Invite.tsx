@@ -1,3 +1,4 @@
+import { t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import { ORPCError } from "@orpc/client";
 import type { SpaceInvitePreview } from "@rakazo/contracts";
@@ -5,6 +6,7 @@ import { Button, cn } from "@rakazo/ui-web";
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { SharedSpaceRules } from "../../components/spaces/SharedSpaceRules";
+import { torchlingProductText } from "../../lib/locale/product-name";
 import { rpc, selectSpace } from "../../lib/query/rpc";
 import { errorText } from "../../lib/query/user-error";
 import { AuthFrame, submitClass } from "./Auth";
@@ -101,7 +103,7 @@ export function InvitePage() {
         }}
       >
         <Button type="submit" size="xl" className={submitClass}>
-          {state.kind === "invalid" ? <Trans>Open Rakazo</Trans> : <Trans>Retry</Trans>}
+          {state.kind === "invalid" ? torchlingProductText(t`Open Rakazo`) : <Trans>Retry</Trans>}
         </Button>
       </AuthFrame>
     );

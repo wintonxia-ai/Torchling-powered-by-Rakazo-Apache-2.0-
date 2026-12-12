@@ -38,6 +38,7 @@ import { useSpaceQueries } from "../../lib/query/query";
 import { CompatibleModelFields } from "./compatible-model-fields";
 import { CompatibleKeyInput, ConnectionControls } from "./connection-controls";
 import type { ModelRoleConnectIntent } from "./ModelRoleSettings";
+import { TorchlingRouterSettings } from "./torchling-router-settings";
 import { ModelRoleSettings, useModelRole } from "./ModelRoleSettings";
 import { MediaModelSettings } from "./media-model-settings";
 import { ModelSettingsPanel } from "./model-settings-panel";
@@ -55,11 +56,13 @@ type SettingsPage =
 export function ModelSettingsOverlay({
   onClose,
   embedded = false,
+  showTorchlingRouter=false,
   scope,
 }: {
   onClose: () => void;
   /** Render the content only, inside the shared Settings shell's scroller. */
   embedded?: boolean;
+  showTorchlingRouter?:boolean;
   /**
    * The account's models, or the bound Space's own when it overrides them. Connections are
    * account-wide, so a Space shows only its role lists.
@@ -449,6 +452,8 @@ export function ModelSettingsOverlay({
               connectionIds={credentials.map((credential) => credential.id)}
             />
           )}
+          {scope === "account" && showTorchlingRouter && import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" ?
+            <TorchlingRouterSettings key={me.spaceId} userId={me.userId} spaceId={me.spaceId} /> : null}
           {scope === "space" || firstConnection ? null : (
             <ProvidersSection
               credentials={credentials}

@@ -13,6 +13,7 @@ import {
   lockSpaceSettings,
   runAsSystemInTransaction,
   settingsTarget,
+  companyWorkspaceOrg,
 } from "@rakazo/db";
 import { accountVaultSpaces } from "./vault-spaces.js";
 
@@ -32,7 +33,17 @@ export type BotSecretScope = {
    */
   everySpace?: boolean;
 };
-type VaultClient = Pick<PrismaClient, "spaceSettingOverride">;
+type VaultClient = Pick<PrismaClient, "spaceSettingOverride" | "$queryRaw">;
+
+async function vaultTarget(client: VaultClient, scope: BotSecretScope, requested?: SettingsScope) {
+  if (companyWorkspaceOrg()) {
+    const [row] = await client.$queryRaw<{isolated:boolean}[]>`SELECT EXISTS(
+      SELECT 1 FROM torchling_governance.public_bot_resource_spaces WHERE space=${scope.spaceId}
+    ) AS isolated`;
+    if (row?.isolated) return "space";
+  }
+  return settingsTarget(client, scope, "credentials", requested);
+}
 
 /**
  * Orders a vault write after any change of vault (the member's settings lock) and after every
@@ -103,14 +114,14 @@ export class SecretAlreadySavedError extends Error {
  */
 export async function assertVaultInUse(client: VaultClient, scope: BotSecretScope) {
   if (scope.vault !== "space") return;
-  if ((await settingsTarget(client, scope, "credentials")) !== "space") {
+  if ((await vaultTarget(client, scope)) !== "space") {
     throw new SpaceVaultNotInUseError();
   }
 }
 
 /** The vault rows a call reads and writes: the account's (no Space) or the Space's own. */
 export async function vaultFields(client: VaultClient, scope: BotSecretScope) {
-  const target = await settingsTarget(client, scope, "credentials", scope.vault);
+  const target = await vaultTarget(client, scope, scope.vault);
   return { userId: scope.userId, spaceId: target === "space" ? scope.spaceId : null };
 }
 

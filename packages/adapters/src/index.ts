@@ -1,4 +1,9 @@
+export {engineeringTrialConfig,engineeringTrialProfiles,engineeringGrantIssue,engineeringSignature,matchesEngineeringSignature} from "./engineering-trial.js";
 export { botMemoryMaxBytes } from "@rakazo/core/node/bot-memory-limit";
+export * from "./models/torchling-router/plugin.js";
+export * from "./models/torchling-router/catalog.js";
+export { runTorchlingTurn } from "./models/torchling-router/route.js";
+export { resolveOrganizationModelKey } from "./runs/turn/run-model.js";
 export * from "./analytics/product-analytics.js";
 export * from "./approvals/auto-review.js";
 export {

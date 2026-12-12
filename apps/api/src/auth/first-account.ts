@@ -6,6 +6,7 @@ import type { Db, HeldLease } from "@rakazo/db";
 import {
   assertLeaseHeld,
   bootstrapUserSpace,
+  companyWorkspaceOrg,
   LeaseHeldError,
   LeaseLostError,
   recordSecurityEvent,
@@ -34,6 +35,9 @@ async function claimFirstAccount(
 ) {
   return withFirstAccountSetupTransaction(prisma, async (tx) => {
     if (!(await firstAccountAvailable(tx))) return { status: 409 } as const;
+    const org = process.env.NODE_ENV === "production" ? companyWorkspaceOrg() : undefined;
+    if (org && email !== process.env.TORCHLING_FIRST_ADMIN_EMAIL?.trim().toLowerCase())
+      return { status: 403 } as const;
     const consumed = await tx.verification.deleteMany({ where: firstAccountTokenWhere(token) });
     if (!consumed.count) return { status: 403 } as const;
 
@@ -41,7 +45,7 @@ async function claimFirstAccount(
     const user = await tx.user.create({
       data: {
         id,
-        name: "Account",
+        name: org ? email.split("@")[0]! : "Account",
         email,
         emailVerified: true,
         accounts: {
@@ -50,7 +54,17 @@ async function claimFirstAccount(
       },
       select: { id: true },
     });
-    await bootstrapUserSpace(tx, user);
+    if (org) {
+      // The pre-provisioned company has no members until the one-time setup token is redeemed.
+      const company = await tx.$queryRaw<{ org: string }[]>`SELECT org FROM torchling_governance.company_workspaces
+        WHERE org=${org} AND NOT EXISTS (SELECT FROM public.member WHERE "organizationId"=${org}) FOR UPDATE`;
+      if (!company.length) throw new Error("Expected a new Torchling company");
+      await tx.member.create({
+        data: { id: randomUUID(), organizationId: org, userId: user.id, role: "owner", createdAt: new Date() },
+      });
+    } else {
+      await bootstrapUserSpace(tx, user);
+    }
     await tx.deploymentSettings.update({
       where: { id: "default" },
       data: { firstAccountCreatedAt: new Date() },

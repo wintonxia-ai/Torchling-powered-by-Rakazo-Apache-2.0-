@@ -1,3 +1,4 @@
+import { ORPCError } from "@orpc/server";
 import type { AdapterContext, AgentHomeStore, ArtifactStore } from "@rakazo/adapter-kit";
 import { ObjectStorageUnavailableError, resolveBotWorkspacePath } from "@rakazo/adapters";
 import type { Auth } from "@rakazo/auth";
@@ -31,6 +32,7 @@ import {
   MAX_CENTRAL_DIRECTORY_BYTES,
   withZip64EntryCount,
 } from "./account-zip-format.js";
+import { allowWholeExport } from "./project-export-guard.js";
 
 export type AccountExportStores = {
   artifacts: Pick<ArtifactStore, "get">;
@@ -56,7 +58,7 @@ export const ACCOUNT_EXPORT_MAX_ARCHIVE_BYTES = 2 ** 32 - 64 * 1024 * 1024;
  */
 export function zipStream(
   files: AsyncIterable<ArchiveFile>,
-  options: { maxBytes?: number; signal?: AbortSignal } = {},
+  options: { maxBytes?: number; signal?: AbortSignal; authorize?: () => Promise<void> } = {},
 ): ReadableStream<Uint8Array> {
   const maxBytes = options.maxBytes ?? ACCOUNT_EXPORT_MAX_ARCHIVE_BYTES;
   const zip = new Zip();
@@ -126,6 +128,7 @@ export function zipStream(
     {
       async pull(controller) {
         try {
+          await options.authorize?.();
           while (!output.length && !finished) {
             const step = await producer.next();
             // A cancel during this read ends the producer early; the client is gone.
@@ -134,7 +137,9 @@ export function zipStream(
             if (step.done && !finished) throw new Error("Zip ended without its last chunk");
           }
           if (failure) throw failure;
+          await options.authorize?.();
         } catch (error) {
+          await producer.return(undefined);
           if (error === failure || (!cancelled && !options.signal?.aborted)) {
             // An outage was already logged as a warning where the store failed.
             if (!(error instanceof ObjectStorageUnavailableError))
@@ -293,9 +298,20 @@ export function mountAccountExportRoute(
     if (!userId || (await accountDeactivated(deps.prisma, userId)))
       return c.text("Export link expired", 410, { "cache-control": "no-store" });
     const now = new Date();
+    const authorize = () => allowWholeExport(deps.prisma, userId);
+    try {
+      await authorize();
+    } catch (error) {
+      if (error instanceof ORPCError && error.code === "FORBIDDEN")
+        return c.text(error.message, 403, { "cache-control": "no-store" });
+      throw error;
+    }
     const source = await readAccountExport(deps.prisma, userId);
     const signal = c.req.raw.signal;
-    const body = zipStream(accountArchiveFiles(source, deps, { signal, now }), { signal });
+    const body = zipStream(accountArchiveFiles(source, deps, { signal, now }), {
+      signal,
+      authorize,
+    });
     return new Response(body, {
       headers: {
         "content-type": "application/zip",

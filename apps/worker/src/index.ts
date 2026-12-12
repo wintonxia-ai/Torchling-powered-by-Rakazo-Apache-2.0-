@@ -3,7 +3,16 @@ import type { JobPublisher, JobQueueOrder, JobWorkerHost } from "@rakazo/adapter
 import { liveModelCatalogEnabled, unwrapEnvFromKeyManager } from "@rakazo/adapters";
 import { loadRootEnv } from "@rakazo/core/node/load-root-env";
 import { stopOnShutdownSignals } from "@rakazo/core/node/shutdown-signals";
+import { chatDraftService } from "../../../yansheng/governance/bot-drafts.js";
 import { startWorkerHealth } from "./health.js";
+import { companyWorkspaceOrg } from "@rakazo/db";
+import { runSkillCases } from "./skill-case-runner.js";
+import {relayEngineering} from "./delegation-returns.js";
+import {sendEngineering} from "./engineering-dispatch.js";
+import {dispatchRoutineWorkflows} from "./workflow-routines.js";
+import { runWorkflows } from "./workflow-runner.js";
+import { runPrivateChats } from "./company-private-chat.js";
+import { runDraftWorker } from "./project-draft-worker.js";
 
 loadRootEnv();
 await unwrapEnvFromKeyManager();
@@ -218,6 +227,10 @@ async function main() {
     webOrigin: env.webOrigin,
   });
   const { executor, jobHandlers, messagingDelivery, teamChat } = createRunRuntime(env, connectors, {
+    projectDraftTool:
+      process.env.NODE_ENV === "test" && process.env.TORCHLING_ISOLATED_DRAFTS === "1"
+        ? chatDraftService(pool)
+        : undefined,
     analytics,
     pageRevisionRuntime: new PiAgentRuntime(),
     mediaGeneration,
@@ -300,6 +313,12 @@ async function main() {
     { messagingDelivery, teamChat },
   );
   let stopHealth: (() => Promise<void>) | undefined;
+  let draftWorker: Promise<void> | undefined;
+  let routineWorkflowWorker:Promise<void>|undefined;
+  let engineeringWorker:Promise<void>|undefined;
+  let skillCaseWorker: Promise<void> | undefined;
+  let workflowWorker: Promise<void> | undefined;
+  let privateChatWorker: Promise<void> | undefined;
   let stopping = false;
   let stopped: Promise<void> | undefined;
   const stop = () =>
@@ -309,6 +328,12 @@ async function main() {
       stopStallWatch();
       try {
         await stopHealth?.();
+        await draftWorker;
+        await privateChatWorker;
+        await workflowWorker;
+        await skillCaseWorker;
+        await engineeringWorker;
+        await routineWorkflowWorker;
         await reconciler.stop();
         await jobHost.stop();
         await email?.drain?.();
@@ -379,6 +404,17 @@ async function main() {
     }
   }
   if (stopping) return;
+  if (process.env.NODE_ENV === "test" && process.env.TORCHLING_ISOLATED_DRAFTS === "1")
+    draftWorker = runDraftWorker(pool, shutdown.signal, (error) =>
+      logger.error("project draft worker retry", error),
+    );
+  if(companyWorkspaceOrg() && (process.env.AGENT_RUNTIME==="scripted" || process.env.AGENT_RUNTIME==="pi")){
+    routineWorkflowWorker=dispatchRoutineWorkflows(prisma,shutdown.signal,()=>logger.warn("Routine workflow dispatch retry"));
+    engineeringWorker=Promise.all([sendEngineering(pool,shutdown.signal,()=>logger.warn("Engineering gateway retry")),relayEngineering(prisma,companyWorkspaceOrg()!,shutdown.signal,()=>logger.warn("Engineering delegation return retry"))]).then(()=>undefined);
+    skillCaseWorker=runSkillCases(runtime,{prisma,secretStore:secrets},shutdown.signal,()=>logger.warn("Skill case worker retry"));
+    workflowWorker=runWorkflows(pool,runtime,{prisma,secretStore:secrets},shutdown.signal,()=>logger.warn("Workflow worker retry"));
+    privateChatWorker=runPrivateChats(pool,runtime,{prisma,secretStore:secrets},shutdown.signal,()=>logger.warn("Private chat worker retry"));
+  }
   reconciler.start();
   // Docker restarts an exited worker but not an unhealthy one. A runner that stays down while the
   // database answers gets a fresh process; during an outage the runner relaunches by itself, and

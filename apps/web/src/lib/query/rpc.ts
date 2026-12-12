@@ -20,7 +20,11 @@ type RpcClientContext = {
   keepalive?: boolean;
 };
 
+// Company visits are local to this open tab. A new workbench starts in the signed-in member private space.
+const companyVisits = import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1";
+let visitingSpace: string | null = null;
 export function selectedSpaceId(): string | null {
+  if (companyVisits) return visitingSpace;
   if (typeof window === "undefined") return null;
   try {
     return window.localStorage.getItem(SPACE_STORAGE_KEY);
@@ -33,6 +37,11 @@ export function selectedSpaceId(): string | null {
 export const SPACE_SELECTED_EVENT = "rakazo:space-selected";
 
 export function selectSpace(id: string): boolean {
+  if (companyVisits) {
+    visitingSpace = id;
+    window.dispatchEvent(new Event(SPACE_SELECTED_EVENT));
+    return true;
+  }
   let selected: boolean;
   try {
     window.localStorage.setItem(SPACE_STORAGE_KEY, id);
@@ -50,6 +59,7 @@ export function selectSpace(id: string): boolean {
 }
 
 export function clearSpaceSelection(): void {
+  visitingSpace = null;
   try {
     window.localStorage.removeItem(SPACE_STORAGE_KEY);
     window.localStorage.removeItem(ORGANIZATION_SPACES_STORAGE_KEY);

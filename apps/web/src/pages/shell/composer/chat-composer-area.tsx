@@ -12,6 +12,7 @@ import type { ArtifactTarget } from "../../../lib/pages/artifact-open";
 import type { Panel } from "../right-panel-state";
 import type { SettingsSection } from "../shell-overlay-url";
 import { Composer } from "./composer";
+import { EnterpriseModelPicker } from "../chat/EnterpriseModelPicker";
 import { ComposerModelPicker } from "./composer-model-picker";
 import type { useComposerActions } from "./use-composer-actions";
 
@@ -97,7 +98,7 @@ export function ChatComposerArea({
         enterToSend={enterToSend}
         sendColors={sendColors}
         modelPicker={
-          modelPicker && active && !inGroup ? (
+          import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" && active && !inGroup ? <EnterpriseModelPicker key={active.id} bot={active.id}/> : modelPicker && active && !inGroup ? (
             <ComposerModelPicker
               bot={active}
               disabled={recordingSkill}

@@ -8,7 +8,7 @@ import {
 } from "@rakazo/adapters";
 import type { Actor, VoiceCatalogEntry } from "@rakazo/contracts";
 import { connectionDisplayName } from "@rakazo/contracts";
-import { modelCredentialProviderFilter, newestModelCredentialOrder } from "@rakazo/db";
+import { companyWorkspaceOrg, modelCredentialProviderFilter, newestModelCredentialOrder } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import type { VoiceDeps } from "./voice.js";
 
@@ -21,6 +21,7 @@ export async function accountVoiceCatalog(
   actor: Pick<Actor, "userId">,
 ): Promise<VoiceCatalogEntry[]> {
   const catalog = listVoiceCatalog({ allowPrivateEndpoint: deps.env?.mcpAllowPrivateEndpoint });
+  if(companyWorkspaceOrg())return catalog.map(({modelConnection:_,...provider})=>provider);
   const allowlist = modelProviderAllowlist();
   return Promise.all(
     catalog.map(async ({ modelConnection, ...entry }) => {

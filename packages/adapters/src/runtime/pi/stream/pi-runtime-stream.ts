@@ -1,3 +1,4 @@
+import type {AgentRunRequest} from "@rakazo/adapter-kit";
 import { randomUUID } from "node:crypto";
 import type {
   Api,
@@ -190,10 +191,12 @@ function boundRetryableErrorBody(response: Response, idleTimeoutMs: number): Res
 
 let modelDispatcher: Dispatcher | undefined;
 
+type WireObserver={captureVisibleOutput?:boolean;run:string;provider:string;model:string;observe:NonNullable<AgentRunRequest["onProviderDispatch"]>};
 function modelRequestFetch(
   fetchImpl: ModelsSimpleStreamOptions["fetch"],
   idleTimeoutMs: number,
   streamSignal: AbortSignal,
+  wire?:WireObserver,
 ): NonNullable<ModelsSimpleStreamOptions["fetch"]> {
   return async (input, init) => {
     // Compatible providers attach a package undici Agent after this wrapper is installed.
@@ -207,9 +210,23 @@ function modelRequestFetch(
       request && "dispatcher" in request
         ? fetchPairedWithDispatcher(fetchImpl)
         : (fetchImpl ?? globalThis.fetch);
+    const id=wire?randomUUID():"";
+    let endpoint: string | undefined;
+    if(wire)try{
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      const suffix = url.pathname.match(/\/(?:chat\/completions|messages|responses)$/)?.[0] ?? "";
+      endpoint = url.origin + suffix;
+    }catch{}
+    const trace=async(phase:"dispatch"|"response"|"transport_error",status?:number)=>{
+      if(wire)await wire.observe({id,run:wire.run,model:wire.model,provider:wire.provider,phase,status,endpoint,body:phase==="dispatch" && typeof init?.body==="string"?init.body:undefined}).catch(() => undefined);
+    };
+    await trace("dispatch");
     try {
-      return boundRetryableErrorBody(await transport(input, request), idleTimeoutMs);
+      const response=await transport(input,request);
+      await trace("response",response.status);
+      return boundRetryableErrorBody(response, idleTimeoutMs);
     } catch (error) {
+      await trace("transport_error");
       const requestSignal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
       // The SDK's per-request timer aborts its fetch while the stream's signal is still live.
       // Keep that distinction before the SDK flattens both the error and its cause into text.
@@ -238,8 +255,19 @@ export function reliableModelStream(
   accessToken?: string | (() => string | undefined),
   runStream?: (options: ModelsSimpleStreamOptions) => AssistantMessageEventStream,
   cacheRetention?: ModelsSimpleStreamOptions["cacheRetention"],
+  wire?:WireObserver,
 ): AssistantMessageEventStream {
   const watchdog = modelStreamIdleWatchdog(options?.signal);
+  let lastAttempt: string | undefined;
+  const observer: WireObserver | undefined = wire && {...wire, observe: async event => {
+    const previousAttempt = lastAttempt;
+    if (event.phase === "dispatch") lastAttempt = event.id;
+    await wire.observe({...event, previousAttempt: event.phase === "dispatch" ? previousAttempt : undefined});
+  }};
+  if (wire && APIS_WITHOUT_CUSTOM_FETCH.has(model.api)) {
+    lastAttempt = randomUUID();
+    void wire.observe({id:lastAttempt,run:wire.run,model:wire.model,provider:wire.provider,phase:"unsupported"}).catch(()=>undefined);
+  }
   try {
     const preparedOptions = reliableStreamOptions(
       model,
@@ -248,7 +276,7 @@ export function reliableModelStream(
         signal: watchdog.signal,
         fetch: APIS_WITHOUT_CUSTOM_FETCH.has(model.api)
           ? options?.fetch
-          : modelRequestFetch(options?.fetch, modelStreamIdleTimeoutMs(), watchdog.signal),
+          : modelRequestFetch(options?.fetch, modelStreamIdleTimeoutMs(), watchdog.signal,observer),
         // Only a 2xx arms the shared watchdog. Error bodies are bounded by
         // the fetch wrapper where supported; caller hooks still see every status.
         onResponse: (response, requestModel) => {
@@ -263,6 +291,15 @@ export function reliableModelStream(
     const stream = runStream
       ? runStream(preparedOptions)
       : models.streamSimple(model, context, preparedOptions);
+    if(wire) void stream.result().then(async message => {
+      if(!lastAttempt)return;
+      const {input,output,cacheRead,cacheWrite}=message.usage;
+      const visible=wire.captureVisibleOutput ? message.content.filter(part=>part.type==="text").map(part=>part.text).join("") : undefined;
+      await wire.observe({id:lastAttempt,run:wire.run,model:wire.model,provider:wire.provider,phase:"sdk_result",
+        visibleOutput:visible?.slice(0,500_000),outputTruncated:visible!==undefined && visible.length>500_000,
+        finishReason:message.stopReason,usage:{input,output,cacheRead,cacheWrite},
+        toolNames:message.content.flatMap(part=>part.type==="toolCall"?[part.name]:[]).slice(0,128)});
+    }).catch(()=>undefined);
     return watchdog.wrap(stream);
   } catch (error) {
     watchdog.dispose();

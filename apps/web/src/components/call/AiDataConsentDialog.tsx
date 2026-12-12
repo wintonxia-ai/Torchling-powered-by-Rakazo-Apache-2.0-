@@ -20,7 +20,7 @@ export function AiDataConsentDialog({ request }: { request: VoiceConsentRequest 
             <span className="mb-2 block break-words">{request.recipient.detail}</span>
           ) : null}
           {request.recipient.use === "model" ? (
-            pageRevisionDataDisclosure()
+            request.chat ? t`Your message and relevant conversation context will be sent to this model provider.` : pageRevisionDataDisclosure()
           ) : (
             <Trans>
               Your recordings are sent for transcription, and text you play is sent to generate

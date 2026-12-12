@@ -167,7 +167,7 @@ function usePageAppHead(pageId: string, spaceId: string | null, title: string | 
   useEffect(() => {
     if (!title) return;
     const previous = document.title;
-    document.title = title;
+    document.title = `${title} · 炬灵 Torchling`;
     const undo = setHead("meta", "apple-mobile-web-app-title", "content", title);
     return () => {
       document.title = previous;

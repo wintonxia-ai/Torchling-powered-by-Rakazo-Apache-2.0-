@@ -39,6 +39,11 @@ const fleetGroupTargetProperties = {
   group_name: { type: "string", description: "Exact name of the group." },
 };
 
+const practiceFields = {
+  practiceInput: { type: "string", description: "Optional isolated example for a Torchling personal skill. Supply expectedOutput as well." },
+  expectedOutput: { type: "string", description: "Observable expected result of this example." },
+};
+
 /** Skill, helper, bot, group, preference and feedback tools. */
 export const fleetTools: ConnectorTool[] = [
   {
@@ -64,6 +69,7 @@ export const fleetTools: ConnectorTool[] = [
     inputSchema: {
       type: "object",
       properties: {
+        ...practiceFields,
         name: { type: "string", description: "Short skill name." },
         description: {
           type: "string",
@@ -88,6 +94,7 @@ export const fleetTools: ConnectorTool[] = [
     inputSchema: {
       type: "object",
       properties: {
+        ...practiceFields,
         name: { type: "string", description: "Current exact skill name." },
         skillId: { type: "string" },
         newName: { type: "string" },

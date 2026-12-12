@@ -1,3 +1,4 @@
+import { NativeSkillTraining } from "../../components/integrations/native-skill-training";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { ORPCError } from "@orpc/client";
 import type { AgentSkill, AgentSkillCatalogEntry, MemoryDocument } from "@rakazo/contracts";
@@ -42,12 +43,13 @@ function rowClass(open: boolean): string {
  * Bot memory. Skills belong to the person in a space, not to one bot, so they live in
  * the Skills dialog; memory shared across bots lives in the Memory settings overlay.
  */
-export function KnowledgeSection({ botId }: { botId: string }) {
+export function KnowledgeSection({ botId, profile = false }: { botId: string; profile?: boolean }) {
   return (
     <MemoryDocumentList
       key={botId}
       input={{ botId, scope: "bot" }}
       testId="bot-knowledge-memory"
+      profile={profile}
       compact
     />
   );
@@ -94,10 +96,12 @@ function MemoryDocumentList({
   input,
   testId,
   compact = false,
+  profile = false,
 }: {
   input: { botId?: string; scope: "bot" | "user" };
   testId: string;
   compact?: boolean;
+  profile?: boolean;
 }) {
   const { t } = useLingui();
   const queries = useSpaceQueries();
@@ -209,10 +213,17 @@ function MemoryDocumentList({
     else setConfirmingDelete(true);
   }
 
-  if (compact && !memoryVisible && !error) return null;
+  if (compact && !memoryVisible && !error) {
+    if (!profile) return null;
+    return (
+      <p className="text-body-sm text-muted-foreground" role="status">
+        {loading ? "正在读取记忆文档…" : "这个 Bot 还没有写下记忆。"}
+      </p>
+    );
+  }
   return (
-    <section className={compact ? "mt-6" : undefined}>
-      {compact ? (
+    <section className={compact && !profile ? "mt-6" : undefined}>
+      {compact && !profile ? (
         <SectionHeading variant="label" className="mb-2">
           <Trans>Memory</Trans>
         </SectionHeading>
@@ -354,7 +365,7 @@ Steps the agent should follow.
 `;
 
 /** Your own skills in this space, plus the built-in ones; plugin skills are listed by plugin. */
-export function AgentSkills() {
+export function AgentSkills({sourceFilter,trainedIds}: {sourceFilter?: "builtin" | "user";trainedIds?:string[]} = {}) {
   const organizationList = useOrganizations();
   const canShare = canShareWithOrganization(activeOrganizationForSpace(organizationList));
   const organizationScopeId = useId();
@@ -366,8 +377,8 @@ export function AgentSkills() {
   const queryClient = useQueryClient();
   // The same list the composer offers as skill mentions, so a change here shows there at once.
   const list = queries.agentSkills.list.queryOptions();
-  const listQuery = useQuery({ ...list, refetchOnMount: "always" });
-  const skills = (listQuery.data ?? NO_SKILLS).filter((skill) => skill.source !== "plugin");
+  const listQuery = useQuery({ ...list, refetchOnMount: "always", refetchInterval: trainedIds ? 6000 : false });
+  const skills = (listQuery.data ?? NO_SKILLS).filter((skill) => (!trainedIds || trainedIds.includes(skill.id)) && (sourceFilter ? skill.source === sourceFilter : skill.source !== "plugin"));
   const loading = listQuery.isPending;
   const [open, setOpen] = useState<AgentSkill | null>(null);
   const [creating, setCreating] = useState(false);
@@ -419,7 +430,7 @@ export function AgentSkills() {
           ...(forOrganization ? { organization: true } : {}),
         });
       } else if (open) {
-        await rpc.agentSkills.update({ skillId: open.id, content: draft });
+        await rpc.agentSkills.update({ skillId: open.id, content: draft, ...(sourceFilter==="user"?{expectedUpdatedAt:open.updatedAt}:{}) });
       }
       setOpen(null);
       setCreating(false);
@@ -552,6 +563,7 @@ export function AgentSkills() {
               ) : null}
             </div>
           ) : null}
+          {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE==="1" && sourceFilter==="user" && open && !open.organization && !open.readOnly && <NativeSkillTraining key={open.id} skill={open.id} dirty={draft!==open.content}/>}
           <Textarea
             aria-label="SKILL.md"
             disabled={busy}
@@ -611,7 +623,7 @@ export function AgentSkills() {
             ) : null}
           </div>
         </div>
-      ) : (
+      ) : sourceFilter === "builtin" || trainedIds ? null : (
         <Button
           variant="ghost"
           type="button"

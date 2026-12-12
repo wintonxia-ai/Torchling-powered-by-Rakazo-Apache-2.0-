@@ -3,7 +3,7 @@ import type { CodexLiveCatalog } from "@rakazo/adapters";
 import { nativeCalendarDeviceDigest } from "@rakazo/adapters";
 import type { Actor } from "@rakazo/contracts";
 import { AttachmentValidationError, ClientError, MODEL_REQUIRED_SEND_ERROR } from "@rakazo/core";
-import type { PrismaClient } from "@rakazo/db";
+import { companyWorkspaceOrg, confirmAiCharter, type PrismaClient } from "@rakazo/db";
 import { assertTeachingSendAllowed } from "../bots/taught-skills.js";
 import type { RouterDeps } from "../router.js";
 import { botsRunOwnModels, modelSetup } from "../routes/shared.js";
@@ -53,7 +53,7 @@ export async function sendAsUser(
     ? { provider: deps.env.defaultProvider, model: deps.env.defaultModel }
     : null;
   const deviceKey = nativeSessionId && target.kind === "bot" && input.nativeCalendarDeviceKey;
-  return sendThreadMessage(
+  const sent = await sendThreadMessage(
     {
       ...deps,
       maxAttachmentsPerMessage: deps.env.maxAttachmentsPerMessage,
@@ -82,6 +82,13 @@ export async function sendAsUser(
     }
     throw error;
   });
+  const confirmation = /^确认组织纲领 ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(input.text?.trim() ?? "");
+  const org=companyWorkspaceOrg();
+  if(org && confirmation && target.kind==="bot" && input.clientNonce){
+    const applied=await confirmAiCharter(deps.prisma,actor,org,target.botId,target.threadId,input.clientNonce,confirmation[1]!);
+    if(!applied) throw new ClientError("CONFLICT","未应用组织纲领。请在当前负责人的对话中确认最新草稿。");
+  }
+  return sent;
 }
 
 /** Thread events after which a task may read differently. Progress and activity change nothing. */

@@ -3,7 +3,7 @@ import { useLingui } from "@lingui/react/macro";
 import { ChatMarkdown } from "@rakazo/chat-ui/native";
 import type { Bot, BotTemplateListing } from "@rakazo/contracts";
 import { isBotTemplateChanged } from "@rakazo/contracts";
-import { botTemplateApps, formatCron } from "@rakazo/core";
+import { botTemplateApps, botTemplateProfileRows, formatCron } from "@rakazo/core";
 import { cronLabels } from "@rakazo/i18n/cron";
 import { useQuery } from "@tanstack/react-query";
 import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
@@ -98,11 +98,15 @@ function TemplateDetail({
   const rows: AddedRow[] = [
     {
       key: "bot",
-      title: name,
-      detail: t`Instructions`,
+      title: t`Instructions`,
+      detail: "",
       body: template.instructions,
       icon: <NativeSymbol ios="text.alignleft" android="reader-outline" size={16} />,
     },
+    ...botTemplateProfileRows(template).map((row) => ({
+      ...row,
+      icon: <BotTemplateIcon id={template.id} size={22} />,
+    })),
     ...template.skills.map((skill) => ({
       key: `skill:${skill.name}`,
       title: skill.name,
@@ -178,7 +182,7 @@ function TemplateDetail({
           {sample}
         </ChatMarkdown>
       </View>
-      <SettingsGroup label={t`Adds`}>
+      <SettingsGroup label={template.profile ? "初始配置" : t`Adds`}>
         {rows.flatMap((row) => {
           const open = expanded === row.key;
           return [

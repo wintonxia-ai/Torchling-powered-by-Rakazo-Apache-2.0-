@@ -39,6 +39,8 @@ import {
   voicePreferenceTarget,
   withTransactionRetry,
 } from "@rakazo/db";
+import { loadCompanyVoice, saveCompanyVoice, changeCompanyVoice } from "./company-voice.js";
+import { companyPolicyOrg, companyVoiceInfo, companyWorkspaceOrg } from "@rakazo/db";
 import { bestEffort, getLogger } from "@rakazo/logging";
 import { markExpectedFailure } from "@rakazo/logging/hono";
 import type { Context, Hono } from "hono";
@@ -147,6 +149,10 @@ export async function voiceCredentialServer(
   row: { provider: string; secretId: string },
 ) {
   if (row.provider !== OPENAI_COMPATIBLE_VOICE_PROVIDER_ID) return undefined;
+  if(companyWorkspaceOrg()){
+    const loaded=await loadCompanyVoice(deps,actor,row.provider);
+    return loaded?openAiCompatibleVoiceServer(loaded.apiKey):undefined;
+  }
   try {
     const secret = await deps.prisma.secret.findFirst({
       where: { id: row.secretId, userId: actor.userId, spaceId: null },
@@ -257,7 +263,7 @@ export async function includedVoice(
 
 /** Status must not decrypt a user's saved connection just to advertise capabilities. */
 export async function effectiveVoiceStatus(deps: VoiceDeps, actor: Actor, scope?: SettingsScope) {
-  const cred = await findDefaultVoiceCredential(deps.prisma, actor, scope);
+  const cred = companyWorkspaceOrg()?await companyVoiceInfo(deps.prisma,actor):await findDefaultVoiceCredential(deps.prisma, actor, scope);
   if (cred) return toVoiceStatus(cred);
   const included = await includedVoice(deps, actor, scope);
   if (!included || (!included.synthesize && !included.transcribe)) return toVoiceStatus(null);
@@ -339,7 +345,11 @@ export async function loadVoiceCredential(
   signal?: AbortSignal,
   operation: "synthesize" | "transcribe" = "synthesize",
 ) {
-  const cred = provider
+  if(companyWorkspaceOrg()){
+    const enterprise=await loadCompanyVoice(deps,actor,provider);
+    if(enterprise)return enterprise;
+  }
+  const cred = companyWorkspaceOrg()?null:provider
     ? await findVoiceCredential(deps.prisma, actor, provider, scope)
     : await findDefaultVoiceCredential(deps.prisma, actor, scope);
   if (!cred) {
@@ -403,7 +413,7 @@ export async function resolveVoiceTarget(
   }
   const loaded = await loadDefaultVoiceCredential(deps, actor, input.scope, input.signal);
   if (!loaded) throw new NoVoiceConfigured("key");
-  const voiceId = input.voiceId || botVoiceId || loaded.cred.voiceId;
+  const voiceId = companyWorkspaceOrg()?loaded.cred.voiceId:input.voiceId || botVoiceId || loaded.cred.voiceId;
   if (!voiceId) throw new NoVoiceConfigured("voice");
   return { ...loaded, voiceId };
 }
@@ -429,6 +439,10 @@ export async function persistVoiceCredential(
     signal?: AbortSignal;
   },
 ): Promise<VoiceCredential> {
+  if(companyWorkspaceOrg()) {
+    await companyPolicyOrg(deps.prisma,actor,true);
+    if(input.modelCredentialId)throw new ORPCError("BAD_REQUEST",{message:"请使用企业专用的语音连接"});
+  }
   if (!isVoiceProviderId(input.provider)) {
     throw new ORPCError("BAD_REQUEST", { message: "Unknown voice provider." });
   }
@@ -448,6 +462,7 @@ export async function persistVoiceCredential(
       ? openAiCompatibleVoiceServer(plaintext)
       : undefined;
   const choicesChanged = voiceChoicesChanged(previous?.apiKey, plaintext);
+  if(companyWorkspaceOrg() && isModelConnectionVoiceSecret(plaintext))throw new ORPCError("BAD_REQUEST",{message:"企业语音需要独立连接"});
   const requestedSpeechModel =
     voiceCatalogEntry(input.provider)?.speechModel && input.speechModel !== undefined
       ? speechModelValue(input.speechModel)
@@ -507,6 +522,10 @@ export async function persistVoiceCredential(
     );
     voiceId = voices[0]?.id ?? "";
     validVoiceIds = voices.map((voice) => voice.id);
+  }
+  if(companyWorkspaceOrg()){
+    const row=await saveCompanyVoice(deps,actor,input.provider,voiceId,requestedSpeechModel??"",plaintext,input.signal);
+    return toVoiceCredential(row);
   }
   const stored = await deps.secrets.put(plaintext, voiceContext(actor, input.signal));
   const cred = await withTransactionRetry(() =>
@@ -646,6 +665,10 @@ export async function updateVoiceSpeechModel(
     throw new ORPCError("BAD_REQUEST", { message: "This voice provider has no speech model." });
   }
   const speechModel = speechModelValue(input.speechModel);
+  if(companyWorkspaceOrg()){
+    const row=await changeCompanyVoice(deps,actor,input.provider,{speechModel:speechModel??""});
+    return toVoiceCredential(row!);
+  }
   // A model has its own voices, so one the new model lacks is replaced in the same save.
   // The voices only pick a replacement, so a listing that fails does not block saving the model.
   const modelVoices = entry.speechModels

@@ -179,6 +179,20 @@ export const scheduleCreateWithTeammates = scheduleCreateTool(true);
 
 /** Task, scratchpad, board, schedule and call tools. */
 export const workTools: ConnectorTool[] = [
+  ...(process.env.NODE_ENV === "test" && process.env.TORCHLING_ISOLATED_DRAFTS === "1"
+    ? [
+        {
+          name: "project_draft_append",
+          description: "Append a draft to the project task assigned to this conversation.",
+          inputSchema: {
+            type: "object" as const,
+            properties: { body: { type: "string", minLength: 1, maxLength: 8192 } },
+            required: ["body"],
+            additionalProperties: false,
+          },
+        },
+      ]
+    : []),
   {
     name: "task_catalog",
     description:

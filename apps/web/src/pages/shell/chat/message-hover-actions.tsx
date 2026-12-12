@@ -20,11 +20,13 @@ import {
   MessageSquareDot,
   MoreHorizontal,
   Reply,
+  Share,
   Smile,
   Square,
   Volume2,
 } from "lucide-react";
 import { useState } from "react";
+import { IconTooltip } from "../../../components/IconTooltip";
 import { MessageHoverMetadata } from "../../../components/messages/MessageHoverMetadata";
 import { isPendingSendMessage } from "../../../lib/composer/pending-send";
 
@@ -37,6 +39,7 @@ export function MessageHoverActions({
   markedUnread = false,
   onReact,
   speech,
+  shareItems = [],
 }: {
   message: ThreadMessage;
   side: "start" | "end";
@@ -46,6 +49,7 @@ export function MessageHoverActions({
   onMarkUnread: (message: ThreadMessage) => void;
   markedUnread?: boolean;
   onReact: (message: ThreadMessage, reaction: MessageReaction) => Promise<void>;
+  shareItems?: readonly { id: string; title: string; open: () => Promise<void> }[];
   speech?: { speaking: boolean; disabled: boolean; onSpeak: () => void };
 }) {
   const { t } = useLingui();
@@ -53,6 +57,8 @@ export function MessageHoverActions({
   // The text the last successful copy put on the clipboard: a message that changes during the
   // confirmation no longer shows as copied.
   const [copiedText, setCopiedText] = useState("");
+  const [sharing, setSharing] = useState(false);
+  const [shareError, setShareError] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [reactionsOpen, setReactionsOpen] = useState(false);
 
@@ -80,11 +86,11 @@ export function MessageHoverActions({
   }
 
   const iconButtonClass =
-    "grid h-11 w-11 place-items-center text-muted-foreground transition-colors hover:text-foreground [@media(hover:hover)_and_(pointer:fine)]:h-7 [@media(hover:hover)_and_(pointer:fine)]:w-7";
+    "grid h-11 w-11 place-items-center text-muted-foreground rounded-full transition-colors hover:bg-accent hover:text-foreground focus-visible:bg-accent [@media(hover:hover)_and_(pointer:fine)]:h-7 [@media(hover:hover)_and_(pointer:fine)]:w-7";
 
   return (
     <MessageHoverMetadata
-      pinned={moreOpen || reactionsOpen || copied || Boolean(speech?.speaking)}
+      pinned={shareError || sharing || moreOpen || reactionsOpen || copied || Boolean(speech?.speaking)}
       side={side}
     >
       {/* biome-ignore lint/a11y/useSemanticElements: a fieldset brings form styling the rail does not want */}
@@ -96,9 +102,9 @@ export function MessageHoverActions({
       >
         {canReactToThreadMessage(message) ? (
           <Popover open={reactionsOpen} onOpenChange={setReactionsOpen}>
-            <PopoverTrigger aria-label={t`React`} className={iconButtonClass}>
+            <IconTooltip side="bottom" label={t`React`}><PopoverTrigger aria-label={t`React`} className={iconButtonClass}>
               <Smile size={15} strokeWidth={1.7} />
-            </PopoverTrigger>
+            </PopoverTrigger></IconTooltip>
             <PopoverContent
               align={side === "end" ? "start" : "end"}
               className="w-auto flex-row gap-0 rounded-2xl p-1.5"
@@ -122,31 +128,31 @@ export function MessageHoverActions({
           </Popover>
         ) : null}
         {speech?.speaking ? (
-          <button
+          <IconTooltip side="bottom" label={t`Stop reading aloud`}><button
             type="button"
             aria-label={t`Stop reading aloud`}
             onClick={speech.onSpeak}
             className={iconButtonClass}
           >
             <Square size={13} strokeWidth={1.7} />
-          </button>
+          </button></IconTooltip>
         ) : null}
-        <button
+        <IconTooltip side="bottom" label={t`Reply`}><button
           type="button"
           aria-label={t`Reply`}
           onClick={() => onReply(message)}
           className={iconButtonClass}
         >
           <Reply size={15} strokeWidth={1.7} />
-        </button>
+        </button></IconTooltip>
         <DropdownMenu open={moreOpen} onOpenChange={setMoreOpen}>
-          <DropdownMenuTrigger aria-label={t`More`} className={iconButtonClass}>
+          <IconTooltip side="bottom" label={t`More`}><DropdownMenuTrigger aria-label={t`More`} className={iconButtonClass}>
             {copied ? (
               <Check size={15} strokeWidth={1.7} />
             ) : (
               <MoreHorizontal size={15} strokeWidth={1.7} />
             )}
-          </DropdownMenuTrigger>
+          </DropdownMenuTrigger></IconTooltip>
           <DropdownMenuContent align={side === "end" ? "start" : "end"} className="w-auto">
             <DropdownMenuItem
               onClick={() => {
@@ -172,6 +178,18 @@ export function MessageHoverActions({
               <Copy size={14} strokeWidth={1.7} />
               <Trans>Copy</Trans>
             </DropdownMenuItem>
+            {shareItems.map(item => (
+              <DropdownMenuItem key={item.id} disabled={sharing} onClick={async () => {
+                setSharing(true);
+                setShareError(false);
+                try { await item.open(); }
+                catch { setShareError(true); }
+                finally { setSharing(false); }
+              }}>
+                <Share size={14} strokeWidth={1.7} />
+                {shareItems.length === 1 ? "共享页面" : "共享页面 · " + item.title}
+              </DropdownMenuItem>
+            ))}
             {speech && !speech.speaking ? (
               <DropdownMenuItem
                 disabled={speech.disabled}
@@ -186,6 +204,7 @@ export function MessageHoverActions({
             ) : null}
           </DropdownMenuContent>
         </DropdownMenu>
+        {shareError && <span role="alert" className="text-label text-destructive">未能打开共享页面，请重试</span>}
         <span role="status" className="sr-only">
           {copied ? t`Copied` : null}
         </span>

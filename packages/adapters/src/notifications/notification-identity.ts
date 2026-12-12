@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { notificationAvatarSource } from "@rakazo/core";
+import { notificationAvatarSource, usesLogoAvatar } from "@rakazo/core";
 import { getLogger } from "@rakazo/logging";
 
 /** Installed apps drop an avatar over 1400 base64 characters, and Android one over 96px. */
@@ -25,8 +25,23 @@ async function renderAvatar(bot: { id: string; color: string; avatarSet?: string
     : Buffer.from(source.slice(comma + 1), "base64");
   const { default: sharp } = await import("sharp");
   const image = sharp(bytes, { limitInputPixels: 16_777_216 }).rotate();
-  // Palette PNG keeps drawn edges sharp and transparent within the push payload budget.
+  const torchling = usesLogoAvatar({ color: bot.color, avatarSet: bot.avatarSet ?? undefined });
+  // The role master keeps its alpha. The notification thumbnail has a separate payload budget.
   const encode = (size: number) => {
+    if (torchling) {
+      const inset = Math.round(size / 20);
+      const side = size - 2 * inset;
+      return (
+        image
+          .clone()
+          .resize(side, side)
+          .extend({ top: inset, bottom: inset, left: inset, right: inset, background: "#0000" })
+          // An indexed PNG must retain one entirely transparent entry for the outer edge.
+          .linear([1, 1, 1, 255], [0, 0, 0, -127 * 255])
+          .png({ palette: true, colours: 4, dither: 0, compressionLevel: 9, effort: 10 })
+          .toBuffer()
+      );
+    }
     const resized = image.clone().resize(size, size, { fit: "cover" });
     return (
       drawn

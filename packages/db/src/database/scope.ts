@@ -1,8 +1,10 @@
 import type { Actor } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
+import { ensureCompanyHome, ensureTeamComputers } from "../spaces/private-ai-organizations.js";
+import { companySpaces, companyWorkspaceOrg } from "../spaces/company-workspace.js";
 import { hiddenPersonalOrganizationId } from "../spaces/personal-organization.js";
 import type { PrismaClient } from "./client.js";
-import { runAsSystem } from "./row-security.js";
+import { runAsSystem, runAsTenant } from "./row-security.js";
 
 export class IsolationError extends Error {
   constructor(message = "Resource not found") {
@@ -36,6 +38,23 @@ export async function requireMembership(
   requestedSpaceId?: string | null,
   session?: MembershipSession,
 ): Promise<Actor> {
+  const org = companyWorkspaceOrg();
+  if (org) {
+    // Production admission already provisions the home inside the sign-in transaction.
+    // Resolving a request must not write to another space before selecting its tenant.
+    if (process.env.NODE_ENV === "test") await ensureCompanyHome(prisma, org, user.id);
+    const spaces = await companySpaces(prisma,user.id);
+    const selected = requestedSpaceId ? spaces?.find(s=>s.id===requestedSpaceId) : spaces?.find(s=>s.kind==="private");
+    // Members discover public Bots via their own home. The enterprise listing
+    // is not a selectable work context for an ordinary member.
+    if(!selected || (selected.kind==="shared" && !selected.manager)) throw new IsolationError();
+    if (selected.kind === "ai-organization") {
+      await runAsTenant({ userId: user.id, spaceId: selected.id }, () =>
+        prisma.$transaction(tx => ensureTeamComputers(tx, org, user.id, selected.id)),
+      );
+    }
+    return {userId:user.id,spaceId:selected.id,email:user.email,isDeploymentOwner:false};
+  }
   const membership = requestedSpaceId
     ? await prisma.spaceMember.findFirst({
         where: { userId: user.id, spaceId: requestedSpaceId },

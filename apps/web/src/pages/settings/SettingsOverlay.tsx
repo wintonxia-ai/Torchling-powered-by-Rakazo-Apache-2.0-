@@ -45,15 +45,26 @@ import { BillingSettingsPanel } from "./BillingSettingsPanel";
 import { LabsSettingsPanel } from "./LabsSettingsPanel";
 import { MemorySettingsOverlay } from "./MemorySettingsOverlay";
 import { MessagingSettingsPanel } from "./MessagingSettingsPanel";
+import { BotDebugPanel, debugPath } from "./BotDebugPanel";
+import { useOrganizations } from "../../lib/spaces/organizations";
+import { withSpaceHeaders } from "../../lib/query/rpc";
 import type { OrganizationPage } from "./OrganizationSettingsPanel";
 import { OrganizationOptionsMenu, OrganizationSettingsPanel } from "./OrganizationSettingsPanel";
 import { PaymentWalletSettingsPanel } from "./PaymentWalletSettingsPanel";
 import { SpaceSettingsPanel } from "./SpaceSettingsPanel";
 import { SpacesSettingsPanel } from "./SpacesSettingsPanel";
+import { workspaceControls } from "../shell/workspace-controls";
+import { EnterpriseStandardsSettings } from "./EnterpriseStandardsSettings";
 import { useSettingsNavItems } from "./settings-nav";
 import { UsageSettingsPanel } from "./UsageSettingsPanel";
 import { VoiceSettingsOverlay } from "./VoiceSettingsOverlay";
 
+function debugWindowUrl(){
+  const url=new URL(location.href);
+  url.searchParams.set("settings","bot-debug");
+  url.searchParams.set("debugWindow","1");
+  return url.href;
+}
 export function SettingsOverlay({
   space,
   spaces = [],
@@ -89,7 +100,7 @@ export function SettingsOverlay({
 }: {
   /** The space the Space page edits; it need not be the selected space. */
   space?: SettingsSpace | null;
-  spaces?: { id: string; name: string }[];
+  spaces?: (SettingsSpace & { privateBotChats?: boolean })[];
   onOpenSpace?: (spaceId: string) => void;
   onNewSpace?: () => void;
   onRenameSpace?: (spaceId: string, name: string, client: RpcClient) => Promise<void>;
@@ -158,7 +169,24 @@ export function SettingsOverlay({
     plainHttp;
   const showUpdates = Boolean(desktopBridge()?.update);
   // A section that isn't available yet (billing before its flag loads) shows General until it is.
+  const access = workspaceControls(spaces, space?.id);
+  const { activeOrganizationId } = useOrganizations();
+  const userId = useQueryUserId();
+  const debugSpace = access.home?.id;
+  const debugAccess = useQuery({
+    queryKey: ["torchling", "debug-entry", userId, activeOrganizationId, debugSpace],
+    enabled: access.showsSection("bot-debug") && !!activeOrganizationId,
+    queryFn: async ({signal}) => {
+      const response = await fetch(debugPath(activeOrganizationId!), {headers: withSpaceHeaders(undefined,debugSpace), cache:"no-store", signal});
+      return response.ok && (await response.json()).allowed === true;
+    },
+    staleTime: 0,
+  });
+  const canDebug = access.showsSection("bot-debug") && !!activeOrganizationId && debugAccess.data === true;
+  const vaultSpace = space?.personalVault ? space : !access.accountAdmin ? access.home : undefined;
   const section =
+    !access.showsSection(requestedSection) ||
+    (requestedSection === "bot-debug" && !canDebug) ||
     (requestedSection === "computer" && !showComputer) ||
     (requestedSection === "billing" && !billingEnabled) ||
     (requestedSection === "messaging" && !messagingEnabled) ||
@@ -171,9 +199,9 @@ export function SettingsOverlay({
   // Settings are the account's, so they name no Space and the server reads the default one. Only
   // a Space's own page names its Space; billing and the organization follow the one open.
   const spaceId =
-    section === "space"
+    section === "vault" && vaultSpace ? vaultSpace.id : section === "space"
       ? (space?.id ?? null)
-      : section === "billing" || section === "organization"
+      : section === "billing" || section === "organization" || section === "bot-debug"
         ? undefined
         : null;
   const releaseComputerRecovery = useCallback(() => setRecoveryHold(null), []);
@@ -199,7 +227,9 @@ export function SettingsOverlay({
     billing: billingEnabled,
     updates: showUpdates,
     labs: labsAvailable.length > 0,
-  });
+    botDebug: canDebug,
+    enterpriseStandards: access.showsSection("enterprise-standards"),
+  }).filter(item => access.showsSection(item.id));
 
   const measureNav = () => {
     if (!nav) return;
@@ -244,7 +274,7 @@ export function SettingsOverlay({
   }
 
   const sectionTitle =
-    section === "space"
+    section === "vault" && vaultSpace ? "私人保管库" : section === "space"
       ? (space?.name ?? t`Space`)
       : (navItems.find((item) => item.id === section)?.label ??
         (section === "general" ? t`General` : t`Settings`));
@@ -276,6 +306,11 @@ export function SettingsOverlay({
     leaveSettings(onClose);
   }
 
+  if(section==="bot-debug" && canDebug && activeOrganizationId && new URLSearchParams(location.search).get("debugWindow")==="1") {
+    return <div role="dialog" aria-label="Bot 上下文调试" className="fixed inset-0 z-50 overflow-y-auto bg-background p-5 text-foreground">
+      <main className="mx-auto max-w-5xl"><BotDebugPanel key={[activeOrganizationId,userId,debugSpace].join("/")} org={activeOrganizationId} home={debugSpace}/></main>
+    </div>;
+  }
   return (
     <Dialog
       open
@@ -328,7 +363,21 @@ export function SettingsOverlay({
                     data-testid={`settings-nav-${item.id}`}
                     aria-current={active ? "page" : undefined}
                     disabled={panelBusy}
-                    onClick={() => onSectionChange(item.id)}
+                    onClick={() => {
+                      if(item.id === "bot-debug" && canDebug) {
+                        const scope=[activeOrganizationId,userId,debugSpace].join("/");
+                        const win=window.open("", "torchling_debug_"+encodeURIComponent(scope), "popup,width=980,height=820,resizable=yes,scrollbars=yes");
+                        if(win){
+                          try {
+                            const current=new URL(win.location.href);
+                            if(current.origin!==location.origin || current.searchParams.get("debugWindow")!=="1" || current.searchParams.get("settings")!=="bot-debug")
+                              win.location.replace(debugWindowUrl());
+                            win.focus();requestClose();return;
+                          } catch { /* A previously opened window navigated to another origin. */ }
+                        }
+                      }
+                      onSectionChange(item.id);
+                    }}
                     className={`flex shrink-0 items-center gap-2.5 rounded-lg px-2.5 py-2 text-start text-body transition-colors disabled:pointer-events-none disabled:opacity-50 ${
                       active
                         ? "bg-accent text-accent-foreground"
@@ -420,9 +469,10 @@ export function SettingsOverlay({
                       name={name}
                       onNameSaved={onNameSaved}
                       timezone={timezone}
-                      onTimezoneChange={onTimezoneChange}
+                      accountControls={access.accountAdmin}
+                      onTimezoneChange={access.accountAdmin ? onTimezoneChange : undefined}
                       botAvatarSet={botAvatarSet}
-                      onBotAvatarSetChange={onBotAvatarSetChange}
+                      onBotAvatarSetChange={access.accountAdmin ? onBotAvatarSetChange : undefined}
                       onAccountImported={onAccountImported}
                       onImportAgent={onImportAgent}
                       onOpenBot={onOpenBot}
@@ -430,13 +480,14 @@ export function SettingsOverlay({
                   ) : null}
                   {section === "spaces" ? (
                     <SpacesSettingsPanel
-                      spaces={spaces}
+                      spaces={spaces.filter(item => !access.governed || item.canRename)}
                       onOpenSpace={(spaceId) => onOpenSpace?.(spaceId)}
-                      onNewSpace={onNewSpace && (() => leaveSettings(onNewSpace))}
+                      onNewSpace={!access.governed && onNewSpace ? (() => leaveSettings(onNewSpace)) : undefined}
                     />
                   ) : null}
                   {section === "space" && space ? (
                     <SpaceSettingsPanel
+                      managedMembership={access.governed}
                       key={space.id}
                       space={space}
                       lone={spaces.length <= 1}
@@ -455,6 +506,9 @@ export function SettingsOverlay({
                       }
                     />
                   ) : null}
+                  {section === "bot-debug" && canDebug && activeOrganizationId && (
+                    <a className="inline-flex rounded-lg border px-4 py-2 font-medium" href={debugWindowUrl()} target="_blank" rel="noopener" onClick={()=>setTimeout(requestClose,0)}>打开独立调试窗口</a>
+                  )}
                   {section === "organization" ? (
                     <OrganizationSettingsPanel
                       page={organizationPage}
@@ -462,8 +516,11 @@ export function SettingsOverlay({
                       onBusyChange={setVoiceBusy}
                     />
                   ) : null}
-                  {section === "confirmations" ? <ApprovalRulesSettings scope="account" /> : null}
-                  {section === "vault" ? <VaultSettings scope="account" /> : null}
+                  {section === "enterprise-standards" ? (
+                    <EnterpriseStandardsSettings key={space?.id} spaceId={space?.id} />
+                  ) : null}
+                  {section === "confirmations" ? <>{import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE==="1" && <h2 className="mb-4 font-medium">企业审批策略</h2>}<ApprovalRulesSettings scope="account" /></> : null}
+                  {section === "vault" ? <VaultSettings scope={vaultSpace ? "space" : "account"} /> : null}
                   {section === "messaging" && messagingEnabled ? <MessagingSettingsPanel /> : null}
                   {section === "wallet" && paymentWalletProvider ? (
                     <PaymentWalletSettingsPanel provider={paymentWalletProvider} />
@@ -505,18 +562,19 @@ export function SettingsOverlay({
                   ) : null}
                   {section === "updates" && showUpdates ? <UpdatesSettingsPanel /> : null}
                   {section === "models" ? (
-                    <ModelSettingsOverlay embedded scope="account" onClose={requestClose} />
+                    <ModelSettingsOverlay embedded showTorchlingRouter={access.accountAdmin} scope="account" onClose={requestClose} />
                   ) : null}
                   {section === "memory" ? (
                     <MemorySettingsOverlay onBusyChange={setMemoryBusy} />
                   ) : null}
-                  {section === "voice" ? (
+                  {section === "voice" ? (<>
+                    {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE==="1" && <div className="mb-5"><h2 className="font-medium">企业语音</h2><p className="mt-1 text-sm text-muted-foreground">全体成员使用此处选定的语音。连接时请填写企业专用凭据。</p></div>}
                     <VoiceSettingsOverlay
                       embedded
                       scope="account"
                       onClose={requestClose}
                       onBusyChange={setVoiceBusy}
-                    />
+                    /></>
                   ) : null}
                 </div>
               </div>

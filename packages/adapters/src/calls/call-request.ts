@@ -16,6 +16,7 @@ import {
 } from "@rakazo/core";
 import type { PrismaClient, ThreadEvents } from "@rakazo/db";
 import {
+  companyVoiceInfo, companyWorkspaceOrg,
   appendEventInTransaction,
   changeMessageBlocks,
   createThreadMessageInTransaction,
@@ -37,10 +38,10 @@ type CallRequestStatus = CallRequestBlock["status"];
 /** Why the bot may not ring the user right now, or null when it may. */
 export async function callRequestRefusal(
   prisma: Pick<PrismaClient, "message" | "userVoiceCredential">,
-  input: { userId: string; groupChat: boolean; now?: number; phoneCallCooldownMinutes?: number },
+  input: { userId: string; spaceId?:string; groupChat: boolean; now?: number; phoneCallCooldownMinutes?: number },
 ): Promise<string | null> {
   if (input.groupChat) return "Calls work in a one-to-one chat only. Send a message instead.";
-  const voice = await prisma.userVoiceCredential.findFirst({
+  const voice = companyWorkspaceOrg() ? (input.spaceId ? await companyVoiceInfo(prisma,{userId:input.userId,spaceId:input.spaceId}):null) : await prisma.userVoiceCredential.findFirst({
     where: { userId: input.userId },
     select: { id: true },
   });

@@ -430,7 +430,7 @@ export const MessageRow = memo(function MessageRow({
     [message],
   );
   const quotesOnly = ownMessage !== message && ownMessage.blocks.length === 0;
-  const layout = messageRowLayout(message.blocks, { activityBotId, inGroup, columnWidth });
+  const layout = messageRowLayout(message.blocks, { role: message.role, activityBotId, inGroup, columnWidth });
   const choosable = selecting && canSelectMessage(message);
   const selectionInset = choosable ? 30 : 0;
   return (

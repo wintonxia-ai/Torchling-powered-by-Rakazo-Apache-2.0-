@@ -22,6 +22,7 @@ import type {
   AgentImportWarning,
   Bot,
   BotAvatarSet,
+  BotTemplateOrigin,
   CreateRoutineInput as CreateRoutineInputType,
   McpServerConfigInput,
   MessageBlock,
@@ -468,7 +469,9 @@ export type ImportedBotRequest = Pick<
   build: () => Promise<Built>;
   /** Posted before the checklist, such as cards for apps the bot works with. */
   cards?: MessageBlock[];
+  templateOrigin?: BotTemplateOrigin;
   /** Runs first in the create's transaction. */
+  afterTemplateCreate?: (tx: Prisma.TransactionClient, botId: string) => Promise<void>;
   beforeWrite?: (tx: Prisma.TransactionClient) => Promise<void>;
 };
 
@@ -791,6 +794,7 @@ export async function writeImportedBot<PreparedKey>(
       });
       await announceAdded(tx, botId, message, thread.id, blocks);
     }
+    await input.afterTemplateCreate?.(tx, botId);
     await tx.agentImport.create({
       data: {
         ...owner,
@@ -798,7 +802,10 @@ export async function writeImportedBot<PreparedKey>(
         source: plan.source,
         importKey: importKey ?? null,
         requestDigest: digest,
-        created: record as unknown as Prisma.InputJsonValue,
+        created: {
+          ...record,
+          ...(input.templateOrigin ? { templateOrigin: input.templateOrigin } : {}),
+        } as Prisma.InputJsonValue,
       },
     });
   };

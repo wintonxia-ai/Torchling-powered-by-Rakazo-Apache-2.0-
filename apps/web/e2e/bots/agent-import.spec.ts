@@ -427,7 +427,7 @@ test("an import and its MCP server stay in their tab's Space when another tab sw
   const card = page.getByTestId("mcp-approval-card");
   await card.getByRole("button", { name: "Approve", exact: true }).click();
   await expect(card.getByText("Connected")).toBeVisible();
-  await page.getByRole("button", { name: "Connect apps", exact: true }).click();
+  await page.getByRole("button", { name: "Torchling能力中心", exact: true }).click();
   await openIntegrationsAdd(page, "Manage MCP servers");
   await page.getByRole("button", { name: "Actions for docs" }).click();
   await page.getByRole("menuitem", { name: "Edit" }).click();

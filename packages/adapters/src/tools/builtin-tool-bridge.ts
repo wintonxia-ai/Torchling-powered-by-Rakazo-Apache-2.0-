@@ -102,6 +102,12 @@ export function partitionTools(tools: readonly ConnectorTool[]): {
   listed: ConnectorTool[];
   deferred: ConnectorTool[];
 } {
+  // A narrowly routed skill task already selected its tools. Show their real schemas
+  // directly so the Bot can supply the body or sample without a discovery round.
+  if (tools.length && tools.every(({ name, route }) =>
+    !route && ["skill_read", "skill_create", "skill_update"].includes(name))) {
+    return { listed: [...tools], deferred: [] };
+  }
   const deferred = tools.filter((tool) => isDeferredTool(tool.name));
   const listed = tools.filter((tool) => !isDeferredTool(tool.name));
   const canSearchPaid = listed.some((tool) => tool.name === "service_call");

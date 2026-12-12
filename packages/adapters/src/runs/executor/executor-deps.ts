@@ -35,6 +35,19 @@ import type { CodexLiveCatalog } from "../../runtime/pi/models/pi-codex-catalog.
 import type { TicketChangeNotifier } from "../../tasks/ticket-changes.js";
 
 export interface ExecutorDeps {
+  projectDraftTool?: (call: {
+    runId: string;
+    taskId: string;
+    botId: string;
+    userId: string;
+    spaceId: string;
+    leaseOwner: string;
+    fence: number;
+    executionId: string;
+    tool: string;
+    body?: string;
+    replayOnly?: boolean;
+  }) => Promise<{ traceId: string; queued?: boolean; error?: string }>;
   /** The present moment the agent is told; evals move it to a follow-up's due time. */
   now?: () => Date;
   maxUploadSizeBytes?: number;

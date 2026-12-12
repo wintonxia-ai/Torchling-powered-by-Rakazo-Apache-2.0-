@@ -87,3 +87,10 @@ describe("shellOverlaySearch", () => {
     expect(shellOverlaySearch(new URLSearchParams("?routine=r_1"))).toBe("");
   });
 });
+
+it("keeps the chosen bot across capability tabs, reloads and shell redirects", () => {
+  for (const kind of ["role-workbench","integrations","templates","skills"] as const) {
+    const requested={kind,botId:"bot-A"};const p=withShellOverlay(new URLSearchParams("?focus=other&settings=general"),requested);
+    expect(readShellOverlay(p)).toEqual(requested);expect(shellOverlaySearch(p)).toBe("?"+kind+"&capability-bot=bot-A");expect(searchString(withShellOverlay(p,null))).toBe("?focus=other");
+  }
+});

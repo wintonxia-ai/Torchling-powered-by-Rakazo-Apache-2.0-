@@ -7,7 +7,7 @@ import { BotAvatar } from "./bot-avatar.js";
 beforeEach(() => vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true));
 afterEach(() => vi.unstubAllGlobals());
 
-it("gives another bot a fresh Rakazo avatar, so its new loops join the shared clock", () => {
+it("keeps the same portrait element for a bot and remounts it when the bot changes", () => {
   const container = document.createElement("div");
   const root = createRoot(container);
   // Small enough to stay still, which keeps motion observers out of jsdom.
@@ -15,10 +15,11 @@ it("gives another bot a fresh Rakazo avatar, so its new loops join the shared cl
     <BotAvatar avatarSet="rakazo" identity={identity} color={color} size={20} />
   );
   act(() => root.render(avatar("bot-a", "#8B5CF6")));
-  const first = container.querySelector("svg");
+  const first = container.querySelector("img.torchling-avatar");
+  expect(first).not.toBeNull();
   act(() => root.render(avatar("bot-a", "#3EC5A8")));
-  expect(container.querySelector("svg")).toBe(first);
+  expect(container.querySelector("img.torchling-avatar")).toBe(first);
   act(() => root.render(avatar("bot-b", "#3EC5A8")));
-  expect(container.querySelector("svg")).not.toBe(first);
+  expect(container.querySelector("img.torchling-avatar")).not.toBe(first);
   act(() => root.unmount());
 });

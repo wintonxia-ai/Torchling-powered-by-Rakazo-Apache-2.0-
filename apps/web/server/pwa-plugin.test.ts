@@ -54,5 +54,7 @@ describe("PWA build", () => {
       theme_color: webDarkTokens.background,
     });
     expect(manifest.icons.filter((icon) => icon.purpose === "maskable")).toHaveLength(2);
+    for (const icon of manifest.icons)
+      expect(icon.src).toMatch(/^\/icon-(192|512)\.png\?v=[a-f0-9]{16}$/);
   });
 });

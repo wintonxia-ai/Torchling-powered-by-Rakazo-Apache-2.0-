@@ -101,6 +101,7 @@ const AgentSkillFileInput = z.strictObject({
 export const UpdateAgentSkillInput = z
   .object({
     skillId: Id,
+    expectedUpdatedAt: z.iso.datetime().optional(),
     content: z.string().min(1).max(100_000).optional(),
     name: z.string().min(1).max(80).optional(),
     description: z.string().min(1).max(2000).optional(),
