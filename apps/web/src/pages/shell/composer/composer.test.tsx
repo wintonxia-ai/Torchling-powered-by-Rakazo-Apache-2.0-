@@ -257,6 +257,17 @@ it.each([MODEL_REQUIRED_SEND_ERROR, `  ${MODEL_REQUIRED_SEND_ERROR}  `])(
   },
 );
 
+it("explains the Torchling model prerequisite without asking for a per-space key", () => {
+  vi.stubEnv("VITE_TORCHLING_ISOLATED_GOVERNANCE", "1");
+  onTestFinished(() => { vi.unstubAllEnvs(); });
+  const onOpenConnections = vi.fn();
+  renderComposer(async () => true, { sendError: MODEL_REQUIRED_SEND_ERROR, onOpenConnections });
+  const link = container?.querySelector<HTMLButtonElement>('[data-testid="composer-error-open-models"]');
+  expect(link?.textContent).toContain("设置 → 模型");
+  act(() => link?.click());
+  expect(onOpenConnections).toHaveBeenCalledOnce();
+});
+
 function pickAttachment() {
   const input = container?.querySelector<HTMLInputElement>('input[type="file"]');
   if (!input) throw new Error("attachment input not found");

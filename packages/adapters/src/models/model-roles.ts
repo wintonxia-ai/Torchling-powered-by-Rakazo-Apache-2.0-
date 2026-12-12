@@ -197,12 +197,56 @@ export async function memberOrganizationMainModel(
 /** The member's main model and the connection that serves it, resolved as validation does. */
 export async function resolveMemberMainModel(
   deps: { prisma: PrismaClient; secretStore: Pick<SecretStore, "load"> },
-  scope: { userId: string; spaceId: string },
+  scope: { userId: string; spaceId: string; botId?: string },
 ): Promise<MemberMainModel | null> {
-  const org=companyWorkspaceOrg();
-  if(org){
-    const choice=await companyChatModel(deps.prisma,org,scope);
-    return choice ? {provider:choice.provider,modelId:choice.modelId,credential:null,organizationConnectionId:choice.id,manualChatSelection:choice.manual} : null;
+  const org = companyWorkspaceOrg();
+  if (org) {
+    const choice = await companyChatModel(deps.prisma, org, scope);
+    if (choice) return {
+      provider: choice.provider,
+      modelId: choice.modelId,
+      credential: null,
+      organizationConnectionId: choice.id,
+      manualChatSelection: choice.manual,
+    };
+
+    // "Follow this reply" may use the administrator's own account model in their
+    // private spaces. Never publish it, or replace a missing explicit selection.
+    const bot = scope.botId ?? null;
+    const [owner] = await deps.prisma.$queryRaw<{ ok: number }[]>`
+      SELECT 1 AS ok FROM torchling_governance.visible_workspaces(${org},${scope.userId}) w
+      JOIN public.spaces s ON s.id=w.id AND s."organizationId"=${org}
+        AND s."pausedAt" IS NULL AND s."deletingAt" IS NULL
+      JOIN public.space_members sm ON sm."spaceId"=s.id AND sm."organizationId"=${org}
+        AND sm."userId"=${scope.userId} AND sm.role='owner'
+      JOIN public.member m ON m."organizationId"=${org} AND m."userId"=sm."userId"
+        AND m.role IN ('owner','admin')
+      JOIN public."user" u ON u.id=m."userId" AND u."deactivatedAt" IS NULL
+      WHERE w.id=${scope.spaceId} AND w.kind IN ('private','ai-organization')
+        AND NOT EXISTS (SELECT 1 FROM public.space_members other
+          WHERE other."spaceId"=s.id AND other."userId"<>u.id)
+        AND NOT EXISTS (SELECT 1 FROM torchling_governance.router_settings rs
+          WHERE rs.org=${org} AND rs.base_connection IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM torchling_governance.chat_model_choice c
+          WHERE c.org=${org} AND c.uid=u.id AND c.bot=${bot})
+        AND (${bot}::text IS NULL OR EXISTS (
+          SELECT 1 FROM public.bots b WHERE b.id=${bot} AND b."userId"=u.id
+            AND b."spaceId"=s.id AND b."archivedAt" IS NULL
+            AND torchling_governance.bot_access_workspace(${org},u.id,b.id,s.id)=s.id
+            AND (w.kind='private' OR EXISTS (
+              SELECT 1 FROM torchling_governance.ai_organizations a
+              JOIN torchling_governance.ai_org_members am ON am.ai_org=a.id AND am.bot=b.id
+              WHERE a.org=${org} AND a.owner_id=u.id AND a.space_id=s.id
+            ))
+        ))`;
+    if (!owner) return null;
+    const { primary } = await appliedModelRole(deps.prisma, scope, "main", "account");
+    if (!primary?.credentialId || primary.creditOfferingId) return null;
+    const credential = await findConnectedModelCredential(
+      deps.prisma, deps.secretStore, scope, primary.provider, primary.modelId,
+      { credentialId: primary.credentialId },
+    );
+    return credential ? { ...primary, credential } : null;
   }
   const organization = await memberOrganizationMainModel(deps.prisma, scope);
   if (organization) return organization;

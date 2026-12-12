@@ -168,7 +168,9 @@ export function ComposerError({
             onClick={onOpenConnections}
             className="text-left underline underline-offset-2 hover:text-foreground"
           >
-            {sendError}
+            {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1"
+              ? "消息未发送。当前会话没有可用模型，请检查「设置 → 模型」或联系企业管理员。"
+              : sendError}
           </button>
         ) : (
           (sendError ?? hoursOutSummary ?? normalizedRunError?.summary ?? null)

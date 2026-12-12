@@ -349,6 +349,43 @@ describe("model roles", () => {
 });
 
 afterEach(() => vi.unstubAllEnvs());
+
+describe("Torchling reply model", () => {
+  const scope = { userId: "user-1", spaceId: "team", botId: "leader" };
+  function fixture(selected: object[], owned: boolean, connected = true) {
+    vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+    vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "company");
+    const stored = credential("deepseek", "deepseek-flash");
+    const roles = vi.fn(async () => [{
+      role: "main", position: 0, provider: stored.provider, modelId: stored.defaultModel,
+      credentialId: stored.id, creditOfferingId: null, thinkingLevel: null,
+    }]);
+    const lookup = vi.fn(async () => connected ? { ...stored, userPreferences: [] } : null);
+    const prisma = {
+      $queryRaw: vi.fn().mockResolvedValueOnce(selected).mockResolvedValueOnce(owned ? [{ ok: 1 }] : []),
+      userModelRoleChoice: { findMany: roles }, userModelCredential: { findFirst: lookup },
+    } as unknown as PrismaClient;
+    return { roles, lookup, resolve: () => resolveMemberMainModel({ prisma, secretStore: { load: vi.fn() } }, scope) };
+  }
+  it("follows only the selected account credential for a verified owner", async () => {
+    const f = fixture([], true);
+    expect(await f.resolve()).toMatchObject({ credential: { id: "credential-deepseek" } });
+    expect(f.lookup).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ userId: scope.userId, id: "credential-deepseek" }),
+    }));
+    expect(await fixture([], true, false).resolve()).toBeNull();
+  });
+  it("does not consult account credentials for an ineligible scope or a revoked selection", async () => {
+    const f = fixture([], false);
+    expect(await f.resolve()).toBeNull();
+    expect(f.roles).not.toHaveBeenCalled();
+  });
+  it.each([true, false])("keeps published selections ahead of personal settings, manual=%s", async manual => {
+    const f = fixture([{ id: "published", provider: "deepseek", modelId: "deepseek-flash", manual }], true);
+    expect(await f.resolve()).toMatchObject({ organizationConnectionId: "published", manualChatSelection: manual });
+    expect(f.roles).not.toHaveBeenCalled();
+  });
+});
 it("falls back from an unapproved bot override even on an approved provider", () => {
   vi.stubEnv(
     "MODEL_CREDIT_OFFERINGS",
