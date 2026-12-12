@@ -137,20 +137,6 @@ export default function OrganizationSettings() {
               })
             }
           />
-          {canManageOrganizationMembers(current) ? (
-            <SettingsRow
-              key="models"
-              accessibilityRole="button"
-              title={t`Models`}
-              chevron="right"
-              onPress={() =>
-                router.push({
-                  pathname: "/organization/models",
-                  params: { organizationId: current.id },
-                })
-              }
-            />
-          ) : null}
         </SettingsGroup>
         {canDelete ? (
           <SettingsGroup>

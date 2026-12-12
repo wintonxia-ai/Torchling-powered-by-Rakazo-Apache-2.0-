@@ -24,7 +24,7 @@ import { settingsTarget } from "../../lib/query/settings-target";
 import { useApprovalSettings } from "../../lib/settings/approval-settings";
 
 /**
- * A Space follows the account's models, voice, approvals and vault until one is customized for it.
+ * A Space follows the account's voice, approvals and vault until one is customized for it.
  * Customizing opens the same screen the account uses, editing the Space's own copy; customized
  * approvals show the same rows as the account's, right here.
  */
@@ -156,7 +156,6 @@ export default function SpaceSettings() {
           accessibilityLabel={t`Settings for this Space`}
           label={t`Settings for this Space`}
         >
-          {row("models", t`Models`)}
           {row("voice", t`Voice`)}
           {row("confirmations", t`Approvals`)}
           {row("credentials", t`Vault`)}

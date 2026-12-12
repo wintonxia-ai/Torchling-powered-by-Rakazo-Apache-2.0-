@@ -210,41 +210,42 @@ it("follows the account until a setting is customized, then opens the same scree
     ...spaceContext,
     signal: expect.any(AbortSignal),
   });
-  for (const name of ["Models", "Voice", "Approvals", "Vault"])
+  for (const name of ["Voice", "Approvals", "Vault"])
     expect(control(`Customize ${name}`)?.checked).toBe(false);
   expect(container.querySelector("button")).toBeNull();
   expect(container.querySelector("section")?.getAttribute("aria-label")).toBe(
     "Settings for this Space",
   );
-  expect(detail("Models")).toBe("Same as your account");
+  expect(control("Customize Models")).toBeNull();
+  expect(detail("Voice")).toBe("Same as your account");
 
-  await press(control("Customize Models")!);
+  await press(control("Customize Voice")!);
   expect(state.rpc).toHaveBeenCalledWith(
     "spaceSettings/setOverride",
-    { setting: "models", enabled: true },
+    { setting: "voice", enabled: true },
     spaceContext,
   );
   expect(state.push).toHaveBeenCalledWith({
-    pathname: "/models",
+    pathname: "/voice",
     params: { spaceId: "space-other" },
   });
-  expect(control("Customize Models")?.checked).toBe(true);
-  expect(detail("Models")).toBeNull();
+  expect(control("Customize Voice")?.checked).toBe(true);
+  expect(detail("Voice")).toBeNull();
 
   state.push.mockReset();
   await act(async () => container.querySelector("button")!.click());
   expect(state.push).toHaveBeenCalledWith({
-    pathname: "/models",
+    pathname: "/voice",
     params: { spaceId: "space-other" },
   });
 
-  await press(control("Customize Models")!);
+  await press(control("Customize Voice")!);
   expect(state.rpc).toHaveBeenLastCalledWith(
     "spaceSettings/setOverride",
-    { setting: "models", enabled: false },
+    { setting: "voice", enabled: false },
     spaceContext,
   );
-  expect(control("Customize Models")?.checked).toBe(false);
+  expect(control("Customize Voice")?.checked).toBe(false);
 });
 
 it("sizes the Space's computers like the account's until a size is chosen for it", async () => {
@@ -282,7 +283,7 @@ it("sizes the Space's computers like the account's until a size is chosen for it
 it("shows the Space's approval mode and rules right here once approvals are customized", async () => {
   const rows = () =>
     Array.from(container.querySelectorAll("[data-row]"), (row) => row.getAttribute("data-row"));
-  expect(rows()).toEqual(["Models", "Voice", "Approvals", "Vault"]);
+  expect(rows()).toEqual(["Voice", "Approvals", "Vault"]);
   expect(state.rpc).not.toHaveBeenCalledWith("autoReview/get", expect.anything(), spaceContext);
 
   state.rules = [{ id: "rule-1" }];
@@ -296,7 +297,6 @@ it("shows the Space's approval mode and rules right here once approvals are cust
   expect(state.rpc).toHaveBeenCalledWith("autoReview/get", { scope: "space" }, spaceContext);
   expect(state.rpc).toHaveBeenCalledWith("approvalRules/list", { scope: "space" }, spaceContext);
   expect(rows()).toEqual([
-    "Models",
     "Voice",
     "Approvals",
     "Vault",
@@ -311,7 +311,7 @@ it("shows the Space's approval mode and rules right here once approvals are cust
   });
 
   await press(control("Customize Approvals")!);
-  expect(rows()).toEqual(["Models", "Voice", "Approvals", "Vault"]);
+  expect(rows()).toEqual(["Voice", "Approvals", "Vault"]);
 });
 
 it("holds the Approvals switch while the Space's mode is saving", async () => {
@@ -335,7 +335,7 @@ it("holds the Approvals switch while the Space's mode is saving", async () => {
     spaceContext,
   );
   expect(control("Customize Approvals")?.disabled).toBe(true);
-  expect(control("Customize Models")?.disabled).toBe(false);
+  expect(control("Customize Voice")?.disabled).toBe(false);
 
   await act(async () => finish());
   expect(control("Customize Approvals")?.disabled).toBe(false);
@@ -427,7 +427,7 @@ it("keeps a failed save's error when a read that was pending then succeeds", asy
   state.focusCount += 1;
   await render();
 
-  await press(control("Customize Models")!);
+  await press(control("Customize Voice")!);
   expect(container.textContent).toContain("Could not save that preference");
 
   await act(async () => finishRead.resolve());
@@ -440,9 +440,9 @@ it("reads each failed save out, so a repeat of the same failure is heard again",
     if (proc === "spaceSettings/setOverride") throw new Error("offline");
     return base(proc, input);
   });
-  await press(control("Customize Models")!);
+  await press(control("Customize Voice")!);
   expect(state.announce.mock.calls).toEqual([["Could not save that preference"]]);
-  await press(control("Customize Models")!);
+  await press(control("Customize Voice")!);
   expect(state.announce.mock.calls).toEqual([
     ["Could not save that preference"],
     ["Could not save that preference"],
@@ -496,43 +496,43 @@ function holdSave() {
 
 it("does not start a second save while one runs", async () => {
   const save = holdSave();
-  await press(control("Customize Models")!);
-  for (const name of ["Models", "Voice", "Approvals", "Vault"]) {
+  await press(control("Customize Voice")!);
+  for (const name of ["Voice", "Approvals", "Vault"]) {
     expect(control(`Customize ${name}`)?.disabled).toBe(true);
     await press(control(`Customize ${name}`)!);
   }
   expect(save.saves()).toBe(1);
 
   await act(async () => save.finish());
-  expect(control("Customize Models")?.checked).toBe(true);
-  expect(control("Customize Voice")?.disabled).toBe(false);
+  expect(control("Customize Voice")?.checked).toBe(true);
+  expect(control("Customize Vault")?.disabled).toBe(false);
 });
 
 it("opens nothing when the save ends after the screen has gone", async () => {
   const save = holdSave();
-  await press(control("Customize Models")!);
+  await press(control("Customize Voice")!);
   await act(async () => root.render(createElement("div")));
   await act(async () => save.finish());
   expect(state.push).not.toHaveBeenCalled();
 
   // The Space's list is its own, so the answer is still kept for the next visit.
   await render();
-  expect(control("Customize Models")?.checked).toBe(true);
+  expect(control("Customize Voice")?.checked).toBe(true);
 });
 
 it("runs one save, and opens its screen, when two switches are tapped in the same tick", async () => {
   const save = holdSave();
   await act(async () => {
-    control("Customize Models")!.click();
     control("Customize Voice")!.click();
+    control("Customize Vault")!.click();
   });
   expect(save.saves()).toBe(1);
   await act(async () => save.finish());
   expect(state.push.mock.calls).toEqual([
-    [{ pathname: "/models", params: { spaceId: "space-other" } }],
+    [{ pathname: "/voice", params: { spaceId: "space-other" } }],
   ]);
-  expect(control("Customize Models")?.checked).toBe(true);
-  expect(control("Customize Voice")?.checked).toBe(false);
+  expect(control("Customize Voice")?.checked).toBe(true);
+  expect(control("Customize Vault")?.checked).toBe(false);
 });
 
 it.each([
@@ -542,23 +542,23 @@ it.each([
   "holds the switches for a save that %s after another space was selected, and shows how it ended",
   async (_how, outcome) => {
     const save = holdSave();
-    await press(control("Customize Models")!);
+    await press(control("Customize Voice")!);
     state.selectedSpace = "space-elsewhere";
     await render();
-    for (const name of ["Models", "Voice", "Approvals", "Vault"]) {
+    for (const name of ["Voice", "Approvals", "Vault"]) {
       expect(control(`Customize ${name}`)?.disabled).toBe(true);
       await press(control(`Customize ${name}`)!);
     }
     expect(save.saves()).toBe(1);
 
     await act(async () => save.finish(outcome));
-    expect(control("Customize Voice")?.disabled).toBe(false);
+    expect(control("Customize Vault")?.disabled).toBe(false);
     if (outcome) {
       expect(container.textContent).toContain("Could not save that preference");
       expect(state.push).not.toHaveBeenCalled();
     } else {
       expect(state.push.mock.calls).toEqual([
-        [{ pathname: "/models", params: { spaceId: "space-other" } }],
+        [{ pathname: "/voice", params: { spaceId: "space-other" } }],
       ]);
     }
   },
@@ -566,7 +566,7 @@ it.each([
 
 it("reads nothing out when a save fails after the screen has gone", async () => {
   const save = holdSave();
-  await press(control("Customize Models")!);
+  await press(control("Customize Voice")!);
   await act(async () => root.render(createElement("div")));
   await act(async () => save.finish(new Error("offline")));
   expect(state.announce).not.toHaveBeenCalled();

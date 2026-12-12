@@ -225,6 +225,19 @@ describe("renaming the organization", () => {
     organizations.list.mockReset().mockResolvedValue(listed("Work"));
   });
 
+  it("keeps the enterprise panel free of a second key editor for owners", async () => {
+    vi.stubEnv("VITE_TORCHLING_ISOLATED_GOVERNANCE", "1");
+    try {
+      await render();
+      const panel = container.querySelector('[data-testid="organization-settings"]')!;
+      expect(panel.textContent).toContain("Members");
+      expect(panel.textContent).toContain("Shared logins");
+      expect(panel.textContent).not.toContain("Models");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("renames once for two commits in one tick, in the window's space, and holds the field until every list shows the name", async () => {
     await render();
     const reread = deferred<ReturnType<typeof listed>>();

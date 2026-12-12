@@ -18,7 +18,7 @@ import {
 import { thinkingLevelLabel } from "@rakazo/i18n/thinking-level";
 import type { DataTag, QueryFunction, QueryKey } from "@tanstack/react-query";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import {
   AccessibilityInfo,
   ActivityIndicator,
@@ -40,9 +40,9 @@ import { useScreenHeader } from "../../lib/navigation/screen-header";
 import { formRead, queryClient, targetRpcQuery, useSave } from "../../lib/query/query";
 import { useScreenQuery } from "../../lib/query/screen-query";
 import type { SettingsTarget } from "../../lib/query/settings-target";
-import { settingsTarget } from "../../lib/query/settings-target";
+import { ACCOUNT_SETTINGS } from "../../lib/query/settings-target";
 
-type ModelRoute = { credentialId: string; modelId: string; spaceId?: string };
+type ModelRoute = { credentialId: string; modelId: string };
 
 /** The connection and the model's catalog entry, or null once the connection no longer runs the model. */
 type ModelRead = { credential: MobileModelCredential; entry: MobileModel | undefined } | null;
@@ -81,29 +81,26 @@ export default function ModelSettingsScreen() {
   const {
     credentialId = "",
     modelId = "",
-    spaceId,
   } = useLocalSearchParams<{
     credentialId?: string;
     modelId?: string;
-    spaceId?: string;
   }>();
   // Keyed by what it edits, so another model never starts from this one's unsaved edits.
   return (
     <ModelSettingsForm
-      key={JSON.stringify([spaceId, credentialId, modelId])}
+      key={JSON.stringify([credentialId, modelId])}
       credentialId={credentialId}
       modelId={modelId}
-      spaceId={spaceId}
     />
   );
 }
 
 function ModelSettingsForm(route: ModelRoute) {
-  const { credentialId, modelId, spaceId } = route;
+  const { credentialId, modelId } = route;
   const styles = useThemedStyles(createModelsStyles);
   const router = useRouter();
   const { t } = useLingui();
-  const target = useMemo(() => settingsTarget(spaceId), [spaceId]);
+  const target = ACCOUNT_SETTINGS;
   // Every read answers with its own object, so an edit can tell which read it was made on.
   const read = {
     ...formRead(modelRead(target, route, t`Connection not found`)),
@@ -127,8 +124,8 @@ function ModelSettingsForm(route: ModelRoute) {
 
   const removed = loaded === null;
   useEffect(() => {
-    if (removed) router.replace({ pathname: "/models", params: spaceId ? { spaceId } : {} });
-  }, [removed, router, spaceId]);
+    if (removed) router.replace("/models");
+  }, [removed, router]);
 
   function announce(next: { error?: string; notice?: string }) {
     setError(next.error ?? null);

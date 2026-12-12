@@ -2,6 +2,7 @@ import { validateModelAuthAvailability } from "@rakazo/adapters";
 import { ClientError } from "@rakazo/core";
 import {
   accountPreferencesChangesScope,
+  companyWorkspaceOrg,
   lockOrganizationMembers,
   managedOrganizationId,
   OrganizationAdminRequiredError,
@@ -32,6 +33,9 @@ export function organizationModelConnectionRoutes({ deps, authed, codexCatalog }
   return {
     available: procedures.available.handler(({ context: { actor } }) =>
       runAsSystem("read organization model choices for a Space member", async () => {
+        // The company picker uses the account router. A legacy Space assignment
+        // cannot be selected here, even by an older client.
+        if (companyWorkspaceOrg()) return { connections: [], selectedId: null, canManage: false };
         const membership = await deps.prisma.spaceMember.findUnique({
           where: membershipKey(actor),
           select: { organizationModelConnectionId: true },

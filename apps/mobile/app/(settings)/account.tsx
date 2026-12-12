@@ -52,7 +52,7 @@ type SettingsLink = { title: string; href: Href; icon: Icon };
 export default function Account() {
   useRestoreSpaces();
   const sideInsets = useSideInsets();
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const locale = useUiLocale();
   const router = useRouter();
   const tokens = useMobileTokens();
@@ -417,11 +417,11 @@ export default function Account() {
               <SettingsRow
                 accessible
                 accessibilityRole="button"
-                accessibilityLabel={t`Organization`}
+                accessibilityLabel={i18n.locale?.startsWith("zh") ? "企业" : t`Enterprise`}
                 accessibilityValue={{ text: activeOrganization(organizations)?.name }}
                 chevron="down"
                 leading={icon({ ios: "building.2", android: "business-outline" })}
-                title={t`Organization`}
+                title={i18n.locale?.startsWith("zh") ? "企业" : t`Enterprise`}
                 value={activeOrganization(organizations)?.name}
               />
             </OrganizationRowMenu>

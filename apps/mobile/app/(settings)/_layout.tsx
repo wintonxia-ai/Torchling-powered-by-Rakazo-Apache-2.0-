@@ -9,7 +9,7 @@ import { registerSettingsSheet, settingsSheetCloser } from "../../lib/settings/s
 
 /** Settings pages share one stack, which the root layout presents as a sheet on iOS. */
 export default function SettingsLayout() {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const tokens = useMobileTokens();
   const sheet = useNavigation();
   const close = settingsSheetCloser(sheet);
@@ -140,7 +140,7 @@ export default function SettingsLayout() {
       <Stack.Screen
         name="organization/index"
         options={{
-          ...glassHeaderOptions(t`Organization`),
+          ...glassHeaderOptions(i18n.locale?.startsWith("zh") ? "企业" : t`Enterprise`),
           contentStyle: { backgroundColor: native.groupedPage },
         }}
       />

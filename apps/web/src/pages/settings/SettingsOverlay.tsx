@@ -201,6 +201,7 @@ export function SettingsOverlay({
   // Settings are the account's, so they name no Space and the server reads the default one. Only
   // a Space's own page names its Space; billing and the organization follow the one open.
   const spaceId =
+    section === "models" && access.governed ? (access.home?.id ?? null) :
     section === "vault" && vaultSpace ? vaultSpace.id : section === "space"
       ? (space?.id ?? null)
       : section === "billing" || section === "organization" || section === "bot-debug"

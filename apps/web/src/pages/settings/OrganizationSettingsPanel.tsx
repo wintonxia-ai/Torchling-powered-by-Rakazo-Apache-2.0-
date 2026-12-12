@@ -112,6 +112,7 @@ function OrganizationSettings({
   const { t } = useLingui();
   const userId = useQueryUserId();
   const nameId = useId();
+  const showLegacyModels = import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE !== "1" && canManageOrganizationMembers(organization);
   const [draft, setDraft] = useState(organization.name);
   const rename = useSave({
     save: (name: string, rpc) =>
@@ -160,7 +161,7 @@ function OrganizationSettings({
       </SpaceRpcProvider>
     );
 
-  if (page === "models" && canManageOrganizationMembers(organization))
+  if (page === "models" && showLegacyModels)
     return (
       <SpaceRpcProvider spaceId={organization.defaultSpaceId}>
         <OrganizationModelsSettings onBack={() => onPageChange("main")} />
@@ -216,7 +217,7 @@ function OrganizationSettings({
             <ChevronRight aria-hidden="true" className="size-4 rtl:rotate-180" />
           </span>
         </button>
-        {canManageOrganizationMembers(organization) && (
+        {showLegacyModels && (
           <button
             type="button"
             className={settingsLinkClassName}

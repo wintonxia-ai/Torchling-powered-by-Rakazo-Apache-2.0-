@@ -5,7 +5,7 @@ import { checkCompanyRpc } from "./company-workspace-policy.js";
 vi.mock("@rakazo/db",()=>({
   companyWorkspaceOrg:()=>"org",
   companySpaces:async()=>[{id:"team",kind:"ai-organization",manager:false},{id:"other",kind:"private",manager:true},
-    {id:"shared",kind:"shared",manager:false},{id:"project",kind:"project",manager:false}]
+    {id:"managed",kind:"shared",manager:true},{id:"shared",kind:"shared",manager:false},{id:"project",kind:"project",manager:false}]
 }));
 const actor={userId:"member",spaceId:"team"} as Actor;
 function run(path:string,owner=true,input:unknown={}){
@@ -36,5 +36,35 @@ describe("AI organization catalog access",()=>{
       await expect(run("capabilities.catalogSearch",true,input)).rejects.toMatchObject({code:"FORBIDDEN"});
     for(const op of ["capabilities.sourcePresets","capabilities.list","mcp.servers.list","mcp.assignments.list","bots.createFromTemplate","capabilities.install","capabilities.remove","mcp.servers.create","mcp.assignments.set","marketplace.review","vault.list"])
       await expect(run(op)).rejects.toMatchObject({code:"FORBIDDEN"});
+  });
+});
+
+describe("company model settings", () => {
+  const check = (spaceId: string, op: string, input: unknown, admin = true) =>
+    checkCompanyRpc(
+      { member: { findFirst: async () => admin ? { id: "admin" } : null } } as unknown as PrismaClient,
+      { ...actor, spaceId }, op.split("."), input,
+    );
+  it("rejects separate keys and overrides, including managed public spaces", async () => {
+    for (const space of ["other", "team", "managed", "project"]) {
+      for (const op of ["models.organizationConnections.create", "models.organizationConnections.select",
+        "models.setDefault", "models.setBackups", "spaceSettings.setOverride", "bots.update"]) {
+        await expect(check(space, op, { modelCredentialId: "test" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      }
+      for (const op of ["models.connect", "models.beginOAuth", "models.setRole", "models.setMedia"]) {
+        for (const input of [{}, { scope: "space" }])
+          await expect(check(space, op, input)).rejects.toMatchObject({ code: "FORBIDDEN" });
+        if (space !== "other")
+          await expect(check(space, op, { scope: "account" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+      }
+    }
+  });
+  it("preserves administrator account settings and read access", async () => {
+    for (const op of ["models.connect", "models.beginOAuth", "models.setRole", "models.setMedia",
+      "models.finishOAuth", "models.rename", "models.saveModelSettings", "models.disconnect"]) {
+      await expect(check("other", op, { scope: "account" })).resolves.toBeUndefined();
+      await expect(check("other", op, { scope: "account" }, false)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+    await expect(check("team", "models.list", {}, false)).resolves.toBeUndefined();
   });
 });

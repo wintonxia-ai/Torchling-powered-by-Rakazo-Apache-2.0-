@@ -8,11 +8,11 @@ name: Organizations
       RAKAZO_ACTIVE_EMAIL: ${RAKAZO_SCREENSHOT_EMAIL}
 - openLink: "rakazo:///account"
 - scrollUntilVisible:
-    element: "Organization.*"
+    element: "Enterprise.*"
     direction: DOWN
     timeout: 15000
 # The row opens a menu: the organizations, a new one, and the active one's settings.
-- tapOn: "Organization.*"
+- tapOn: "Enterprise.*"
 - extendedWaitUntil:
     visible: "New organization"
     timeout: 15000
@@ -53,9 +53,9 @@ name: Organizations
 - takeScreenshot: 05-organization-inbox
 - openLink: "rakazo:///account"
 - extendedWaitUntil:
-    visible: "Organization.*"
+    visible: "Enterprise.*"
     timeout: 15000
-- tapOn: "Organization.*"
+- tapOn: "Enterprise.*"
 - extendedWaitUntil:
     visible: "Organization settings"
     timeout: 15000
@@ -83,9 +83,9 @@ name: Organizations
 - takeScreenshot: 08-organization-menu
 - openLink: "rakazo:///account"
 - extendedWaitUntil:
-    visible: "Organization.*"
+    visible: "Enterprise.*"
     timeout: 15000
-- tapOn: "Organization.*"
+- tapOn: "Enterprise.*"
 - extendedWaitUntil:
     visible: "Members.*"
     timeout: 15000
@@ -98,8 +98,8 @@ name: Organizations
 - takeScreenshot: 09-organization-members
 - openLink: "rakazo:///organization/models"
 - extendedWaitUntil:
-    visible: "Add model"
+    visible: "Main model"
     timeout: 15000
 - waitForAnimationToEnd:
     timeout: 3000
-- takeScreenshot: 10-organization-models
+- takeScreenshot: 10-account-models

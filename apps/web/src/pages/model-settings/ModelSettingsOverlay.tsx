@@ -390,7 +390,7 @@ export function ModelSettingsOverlay({
             onChanged={() => void refresh()}
             headerAction={
               // Waits for the main role so its first key is what was already saved.
-              mainRole && !me.needsModel ? (
+              mainRole && !me.needsModel && import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE !== "1" ? (
                 <SpaceBotsModelButton
                   mainModelKey={`${me.spaceId}:${
                     mainChoice

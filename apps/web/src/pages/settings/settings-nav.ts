@@ -40,7 +40,7 @@ export function useSettingsNavItems(available: {
   enterpriseStandards?: boolean;
   botDebug?: boolean;
 }): SettingsNavItem[] {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   return [
     // Ordered by how many people need each page: the essentials, then optional features, then
     // the account's usage and admin pages.
@@ -105,7 +105,7 @@ export function useSettingsNavItems(available: {
       icon: Layers,
       description: t`Spaces keep work apart. Bots, chats, memory and computers never cross between them.`,
     },
-    { id: "organization", label: t`Organization`, icon: Building2 },
+    { id: "organization", label: i18n.locale?.startsWith("zh") ? "企业" : t`Enterprise`, icon: Building2 },
     ...(available.botDebug ? [{ id: "bot-debug" as const, label: "Bot 上下文调试", icon: ScanLine }] : []),
     ...(available.updates
       ? [{ id: "updates" as const, label: t`Updates`, icon: CloudDownload }]

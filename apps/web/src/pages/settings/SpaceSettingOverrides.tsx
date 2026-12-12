@@ -115,6 +115,10 @@ export function SpaceSettingOverrides({
     },
   ];
 
+  const visibleSettings = import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1"
+    ? settings.filter(({ id }) => id !== "models")
+    : settings;
+
   if (overrides.data === undefined) {
     return overrides.isError ? (
       <Notice tone="error">
@@ -131,7 +135,7 @@ export function SpaceSettingOverrides({
   const memoryUnknown = ownsSpace && memory.isError;
   if (
     hideUntilCustomized &&
-    customized.length === 0 &&
+    !visibleSettings.some(({ id }) => customized.includes(id)) &&
     !memoryCustomized &&
     !memoryUnknown &&
     !computerSize.data?.savedSize
@@ -143,7 +147,7 @@ export function SpaceSettingOverrides({
   return (
     <div className="space-y-3">
       <SettingsGroup title={t`Settings for this Space`} data-testid="space-setting-overrides">
-        {settings.map(({ id, label, panel, resetConfirmation, busy }) => {
+        {visibleSettings.map(({ id, label, panel, resetConfirmation, busy }) => {
           if (personalVault && id === "credentials") {
             return <div key={id} className="px-4 py-3"><h3 className="mb-3 font-medium">私人保管库</h3>{panel()}</div>;
           }

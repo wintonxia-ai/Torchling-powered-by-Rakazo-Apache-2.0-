@@ -12,8 +12,8 @@ import { localizeModelEntry } from "@rakazo/i18n/model-provider";
 import { bestEffort } from "@rakazo/logging/best-effort";
 import { isCancelledError, useQuery } from "@tanstack/react-query";
 import type { Href } from "expo-router";
-import { useFocusEffect, useIsFocused, useLocalSearchParams, useRouter } from "expo-router";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useFocusEffect, useIsFocused, useRouter } from "expo-router";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ActivityIndicator, ScrollView, StyleSheet, Text } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { MediaModelSettings } from "../../components/models/media-model-settings";
@@ -23,9 +23,8 @@ import type {
   ModelConnectIntent,
 } from "../../components/models/model-role-settings";
 import { ModelRoleSettings } from "../../components/models/model-role-settings";
-import { SpaceBotsModel } from "../../components/settings/space-bots-model";
 import { LoadFailure } from "../../components/ui/load-failure";
-import type { MobileBot, MobileModel, MobileModelCredential } from "../../lib/api/mobile-types";
+import type { MobileModel, MobileModelCredential } from "../../lib/api/mobile-types";
 import { useSpaceChanges } from "../../lib/api/roster-signals";
 import { errorText } from "../../lib/api/user-error";
 import { mobileTokens } from "../../lib/appearance/appearance";
@@ -40,42 +39,32 @@ import { closeModelPicker, openModelPicker } from "../../lib/models/model-picker
 import { native, useThemedStyles } from "../../lib/native/native";
 import type { SaveSend } from "../../lib/query/query";
 import { queryClient, rpcQuery, useSave } from "../../lib/query/query";
-import { ACCOUNT_SETTINGS, settingsTarget } from "../../lib/query/settings-target";
+import { ACCOUNT_SETTINGS } from "../../lib/query/settings-target";
 
 const noModels: MobileModel[] = [];
 const noCredentials: MobileModelCredential[] = [];
-const noBots: MobileBot[] = [];
 
-/**
- * The main and approval model lists; connecting a provider opens its own screen. Opened with a
- * Space, it edits that Space's override instead of the account's.
- */
+/** Always manage the account, including old links with a Space parameter. */
 export default function Models() {
-  const params = useLocalSearchParams<{ spaceId?: string }>();
-  const target = useMemo(() => settingsTarget(params.spaceId), [params.spaceId]);
-  // A Space's override is read from that Space even when another one is selected.
-  const spaceId = target.scope === "space" ? target.spaceId : undefined;
+  const target = ACCOUNT_SETTINGS;
   const sideInsets = useSideInsets();
   const styles = useThemedStyles(createModelsStyles);
   const router = useRouter();
   const { t } = useLingui();
   const me =
-    useQuery({ ...rpcQuery("me", undefined, spaceId), enabled: false }, queryClient).data ?? null;
+    useQuery({ ...rpcQuery("me", undefined), enabled: false }, queryClient).data ?? null;
   const catalog =
-    useQuery({ ...rpcQuery("models/list", undefined, spaceId), enabled: false }, queryClient)
+    useQuery({ ...rpcQuery("models/list", undefined), enabled: false }, queryClient)
       .data ?? noModels;
   const credentials =
     useQuery(
       {
-        ...rpcQuery("models/credentials", undefined, spaceId),
+        ...rpcQuery("models/credentials", undefined),
         enabled: false,
       },
       queryClient,
     ).data ?? noCredentials;
-  const bots =
-    useQuery({ ...rpcQuery("bots/list", undefined, spaceId), enabled: false }, queryClient).data ??
-    noBots;
-  const mediaRead = rpcQuery("models/media", { scope: target.scope }, spaceId);
+  const mediaRead = rpcQuery("models/media", { scope: target.scope });
   const media = useQuery({ ...mediaRead, enabled: false }, queryClient).data ?? null;
   const [loadError, setLoadError] = useState<string | null>(null);
   const openedRef = useRef(false);
@@ -96,21 +85,17 @@ export default function Models() {
     async (reuse = false) => {
       try {
         await Promise.all([
-          fetchFresh(queryClient, rpcQuery("me", undefined, spaceId), { reuse }),
-          fetchFresh(queryClient, rpcQuery("models/list", undefined, spaceId), {
+          fetchFresh(queryClient, rpcQuery("me", undefined), { reuse }),
+          fetchFresh(queryClient, rpcQuery("models/list", undefined), {
             reuse,
           }),
-          fetchFresh(queryClient, rpcQuery("models/credentials", undefined, spaceId), {
+          fetchFresh(queryClient, rpcQuery("models/credentials", undefined), {
             reuse,
           }),
-          // Without the bot list only the bot model notice is missing.
-          fetchFresh(queryClient, rpcQuery("bots/list", undefined, spaceId), { reuse }).catch(
-            () => undefined,
-          ),
           // Without it only the image and video model rows are missing.
           bestEffort(
             "read the image and video models",
-            fetchFresh(queryClient, rpcQuery("models/media", { scope: target.scope }, spaceId), {
+            fetchFresh(queryClient, rpcQuery("models/media", { scope: target.scope }), {
               reuse,
             }),
           ),
@@ -121,7 +106,7 @@ export default function Models() {
         if (!isCancelledError(err)) setLoadError(errorText(err, t`Could not load model settings`));
       }
     },
-    [spaceId, target.scope, t],
+    [target.scope, t],
   );
 
   // A connection can land while this screen is open, such as a sign-in finished in the browser.
@@ -183,7 +168,7 @@ export default function Models() {
   const manageModel = (credential: MobileModelCredential, modelId: string) =>
     router.push({
       pathname: "/model-settings",
-      params: { credentialId: credential.id, modelId, ...(spaceId ? { spaceId } : {}) },
+      params: { credentialId: credential.id, modelId },
     });
 
   /** Every provider, popular first, plus the hosted presets of the compatible one. */
@@ -271,7 +256,7 @@ export default function Models() {
 
   // Only the first visit waits; a revisit paints what it saw last and refreshes behind it.
   if (
-    (!me || (me.needsModel && target.scope === "account" && credentials === noCredentials)) &&
+    (!me || (me.needsModel && credentials === noCredentials)) &&
     !loadError
   ) {
     return (
@@ -293,7 +278,7 @@ export default function Models() {
     onManage: manage,
     onManageModel: manageModel,
     userId: me?.userId ?? "",
-    spaceId: target.scope === "space" ? target.spaceId : (me?.spaceId ?? ""),
+    spaceId: me?.spaceId ?? "",
     scope: target.scope,
   };
   return (
@@ -327,9 +312,6 @@ export default function Models() {
               defaultLabel={firstConnection ? t`Connect a model` : t`Choose a model`}
               onChanged={() => void load()}
             />
-            {me.needsModel ? null : (
-              <SpaceBotsModel bots={bots} spaceId={spaceId} onSwitched={() => load()} />
-            )}
             {firstConnection ? null : (
               <ModelRoleSettings
                 {...shared}
@@ -355,8 +337,7 @@ export default function Models() {
                 openPicker={pushModelPicker}
               />
             ) : null}
-            {/* Connections are the account's in every Space, so a Space's override lists only its models. */}
-            {target.scope === "account" && !firstConnection ? (
+            {!firstConnection ? (
               <ModelProviders
                 catalog={catalog}
                 credentials={credentials}

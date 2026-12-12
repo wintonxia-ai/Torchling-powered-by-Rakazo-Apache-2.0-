@@ -78,8 +78,8 @@ export default function ModelConnection() {
   const { requestId = "" } = useLocalSearchParams<{ requestId?: string }>();
   const [request] = useState(() => modelConnectionRequest(requestId));
   const makeDefault = request?.makeDefault ?? false;
-  const target = request?.target ?? ACCOUNT_SETTINGS;
-  // A Space's override connects through that Space, where makeDefault and sign-in apply.
+  // A request from an older screen cannot attach the key to a Space.
+  const target = ACCOUNT_SETTINGS;
   const rpc = useMemo(() => settingsRpc(target), [target]);
   // A new connection is managed by its id once it is saved, so later saves update it.
   const [credentialId, setCredentialId] = useState(request?.credentialId ?? null);

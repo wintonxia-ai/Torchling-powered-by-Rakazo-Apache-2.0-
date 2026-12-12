@@ -14,7 +14,6 @@ import type { ReactNode } from "react";
 import { act, createElement, useEffect } from "react";
 import type { Root } from "react-dom/client";
 import { createRoot } from "react-dom/client";
-import { Alert } from "react-native";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ModelConnection from "../../app/(settings)/model-connection";
 import ModelSettingsScreen from "../../app/(settings)/model-settings";
@@ -562,148 +561,54 @@ it("hands a connected model back to the slot that asked for it", async () => {
   expect(back).toHaveBeenCalledOnce();
 });
 
-describe("a Space's model override", () => {
-  const otherSpace = pinnedTo("space-other");
-
-  it("edits that Space's lists in that Space and leaves connections to the account", async () => {
+describe("account-only model settings", () => {
+  it("ignores a legacy Space parameter for both the list and connection picker", async () => {
     params.spaceId = "space-other";
     await notConnectedChoices();
-    expect(rpcCalls).toContainEqual([
-      "models/role",
-      { role: "main", expectedUserId: "user-fixture", scope: "space" },
-      { requestContext: otherSpace },
-    ]);
-    expect(container.textContent).not.toContain("Add provider");
+    const read = rpcCalls.find(([name]) => name === "models/role");
+    expect(read?.[1]).toMatchObject({ role: "main", scope: "account" });
+    expect(read?.[2]?.requestContext?.headers).not.toEqual({ "x-rakazo-space-id": "space-other" });
     const picker = modelPickerRequest(
       (push.mock.calls.at(-1)![0] as { params: { requestId: string } }).params.requestId,
     )!;
     const connect = picker.continueTo?.(picker.connectChoices![0]!) as unknown as {
       params: { requestId: string };
     };
-    expect(modelConnectionRequest(connect.params.requestId)?.target).toEqual({
-      scope: "space",
-      spaceId: "space-other",
-    });
+    expect(modelConnectionRequest(connect.params.requestId)?.target).toEqual({ scope: "account" });
   });
 
-  it("connects through that Space so a new main model lands in its override", async () => {
-    const onConnected = vi.fn(async () => undefined);
+  it("saves a connection at account scope even with an old Space request", async () => {
     await remount(() =>
       renderConnection({
         makeDefault: true,
         target: { scope: "space", spaceId: "space-other" },
-        onConnected,
+        onConnected: vi.fn(async () => undefined),
       }),
     );
-    const save = [...container.querySelectorAll("button")].find(
-      (button) => button.textContent === "Save",
-    )!;
-    await act(async () => save.click());
+    await saveConnection();
     const connect = rpcCalls.find(([procedure]) => procedure === "models/connect");
-    expect(connect?.[1]).toMatchObject({ makeDefault: true, scope: "space" });
-    expect(connect?.[2]).toEqual({
-      requestContext: otherSpace,
-      timeoutMs: MODEL_CONNECT_TIMEOUT_MS,
-    });
+    expect(connect?.[1]).toMatchObject({ makeDefault: true, scope: "account" });
+    expect(connect?.[2]?.timeoutMs).toBe(MODEL_CONNECT_TIMEOUT_MS);
+    expect(connect?.[2]?.requestContext?.headers).not.toEqual({ "x-rakazo-space-id": "space-other" });
   });
 
-  it("moves that Space's bots onto the main model in that Space", async () => {
-    params.spaceId = "space-other";
+  it.each([undefined, "space-other"])("exposes no per-Bot override in %s", async (spaceId) => {
+    if (spaceId) params.spaceId = spaceId;
     saved.bots = [
       { id: "bot-own", name: "Archie", modelProvider: "anthropic", modelId: "claude-fixture" },
     ];
     try {
+      rpcCalls.length = 0;
       await remount(async () => {
         await act(async () => root.render(createElement(Models)));
       });
-      rpcCalls.length = 0;
-      await switchToSpaceDefault("Switch 1 bot to the space default?");
-      const sent = (procedure: string) => rpcCalls.find(([name]) => name === procedure)?.[2];
-      expect(sent("bots/update")).toEqual({ requestContext: otherSpace });
-      expect(sent("bots/list")).toMatchObject({ requestContext: otherSpace });
-      expect(container.textContent).toContain("1 bot now uses the space default.");
+      expect(container.textContent).toContain("Main model");
+      expect(container.textContent).not.toMatch(/Use space default|Archie/);
+      expect(rpcCalls.some(([procedure]) => procedure === "bots/update")).toBe(false);
     } finally {
       saved.bots = [];
     }
   });
-});
-
-async function switchToSpaceDefault(confirmTitle: string) {
-  const button = [...container.querySelectorAll("button")].find(
-    (node) => node.textContent === "Use space default",
-  );
-  await act(async () => button!.click());
-  expect(rpcCalls.some(([procedure]) => procedure === "bots/update")).toBe(false);
-  const [title, , buttons] = vi.mocked(Alert.alert).mock.calls.at(-1)!;
-  expect(title).toBe(confirmTitle);
-  await act(async () => buttons!.find((choice) => choice.text === "Switch")!.onPress!());
-}
-
-it("moves bots off their own model onto the main model, keeping failed ones listed", async () => {
-  const pinned = (id: string, name: string) => ({
-    id,
-    name,
-    modelProvider: "anthropic",
-    modelId: "claude-fixture",
-  });
-  saved.bots = [
-    pinned("bot-archie", "Archie"),
-    pinned("bot-basil", "Basil"),
-    pinned("bot-nova", "Nova"),
-    pinned("bot-inbox", "Inbox"),
-    { id: "bot-default", name: "Scout", modelProvider: null, modelId: null },
-  ];
-  const renderModels = () =>
-    remount(async () => {
-      await act(async () => root.render(createElement(Models)));
-    });
-  try {
-    // An unreadable bot list hides only the bot group.
-    saved.failBotList = true;
-    await renderModels();
-    expect(container.textContent).toContain("Main model");
-    expect(container.textContent).not.toContain("Bot models");
-    expect(container.textContent).not.toContain("Could not load model settings");
-    saved.failBotList = false;
-    // Without a main model there is no default to move bots onto.
-    saved.needsModel = true;
-    await renderModels();
-    expect(container.textContent).toContain("Main model");
-    expect(container.textContent).not.toContain("Archie");
-    saved.needsModel = false;
-    await renderModels();
-    expect(container.textContent).toContain(
-      "4 bots have their own model: Archie, Basil, Nova, Inbox",
-    );
-    expect(container.textContent).not.toContain("Scout");
-
-    saved.failBotUpdates = { "bot-inbox": "kept", "bot-nova": "changed elsewhere" };
-    rpcCalls.length = 0;
-    await switchToSpaceDefault("Switch 4 bots to the space default?");
-    expect(container.textContent).toContain("2 bots now use the space default.");
-    expect(container.textContent).toContain("Could not switch Inbox. Try again.");
-    expect(container.textContent).toContain("1 bot has its own model: Inbox");
-    expect(container.textContent).not.toMatch(/Archie|Basil|Nova/);
-
-    saved.failBotUpdates = {};
-    rpcCalls.length = 0;
-    await switchToSpaceDefault("Switch 1 bot to the space default?");
-    expect(rpcCalls.filter(([procedure]) => procedure === "bots/update")).toEqual([
-      [
-        "bots/update",
-        { botId: "bot-inbox", modelProvider: null, modelId: null, thinkingLevel: null },
-        { requestContext: pinnedTo("space-fixture") },
-      ],
-    ]);
-    expect(container.textContent).toContain("1 bot now uses the space default.");
-    expect(container.textContent).not.toContain("Could not switch");
-    expect(container.textContent).not.toContain("Use space default");
-  } finally {
-    saved.bots = [];
-    saved.failBotList = false;
-    saved.failBotUpdates = {};
-    saved.needsModel = false;
-  }
 });
 
 const PROTOCOL_LABELS = ["Chat Completions", "Responses", "Anthropic Messages"] as const;
@@ -822,7 +727,7 @@ it("saves a model's own limits and capabilities from its Manage model screen", a
   }
 });
 
-it("leaves a removed model's settings and preserves the selected Space", async () => {
+it("returns to account models when a model from an old link is gone", async () => {
   params.credentialId = "credential-fixture";
   params.modelId = "removed-model";
   params.spaceId = "space-override";
@@ -831,10 +736,7 @@ it("leaves a removed model's settings and preserves the selected Space", async (
     await remount(async () => {
       await act(async () => root.render(createElement(ModelSettingsScreen)));
     });
-    expect(replace).toHaveBeenCalledWith({
-      pathname: "/models",
-      params: { spaceId: "space-override" },
-    });
+    expect(replace).toHaveBeenCalledWith("/models");
     expect(field("Maximum output tokens")).toBeNull();
     expect(rpcCalls.some(([procedure]) => procedure === "models/saveModelSettings")).toBe(false);
   } finally {
@@ -844,7 +746,7 @@ it("leaves a removed model's settings and preserves the selected Space", async (
   }
 });
 
-it("reads and saves a Space override's model settings in that Space", async () => {
+it("ignores a legacy Space id when reading and saving model settings", async () => {
   params.credentialId = "credential-fixture";
   params.modelId = "model-fixture";
   params.spaceId = "space-override";
@@ -858,7 +760,7 @@ it("reads and saves a Space override's model settings in that Space", async () =
     for (const procedure of ["models/credentials", "models/list", "models/saveModelSettings"])
       expect(
         rpcCalls.find(([called]) => called === procedure)?.[2]?.requestContext?.headers,
-      ).toEqual({ "x-rakazo-space-id": "space-override" });
+      ).toEqual({ "x-rakazo-space-id": "space-fixture" });
   } finally {
     delete params.credentialId;
     delete params.modelId;
