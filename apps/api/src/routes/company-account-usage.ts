@@ -1,12 +1,14 @@
 import type { Pool } from "@rakazo/db";
 
-export async function accountUsage(tx: Pick<Pool, "query">, org: string, uid: string | null) {
+export async function accountUsage(tx: Pick<Pool, "query">, org: string, uid: string | null, days: number | null = null) {
   // Cache writes include the one-hour bucket. Output already includes reasoning.
   const {rows} = await tx.query(`WITH calls AS (
     SELECT u."userId" AS uid, CASE WHEN lower(model) ~ '(^|/)(xiaomi[-/]?)?mimo([.-]|$)' OR lower(provider) IN ('xiaomi','xiaomi-token-plan') THEN '小米 MiMo'
       WHEN lower(model) ~ '(^|/)glm([.-]|$)' OR lower(provider) IN ('zai','zai-coding-plan','zhipu') THEN 'GLM'
       WHEN lower(model) ~ '(^|/)deepseek([.-]|$)' OR lower(provider)='deepseek' THEN 'DeepSeek'
       ELSE '其他模型' END family, u.model,
+      CASE WHEN lower(u.currency)='usd' AND u."costUsd" >= 0 AND u."costUsd" < 'Infinity'::float8
+        THEN u."costUsd"::numeric END AS usd,
       coalesce("totalTokens", "inputTokens"::bigint + "outputTokens" + coalesce("cacheReadTokens",0) + coalesce("cacheWriteTokens",0)) AS tokens,
       CASE WHEN u.provider='scripted' AND u.model='scripted' THEN 0
         WHEN jsonb_typeof("pricingSnapshot"->'costCny')='number' AND ("pricingSnapshot"->>'costCny')::numeric>=0
@@ -37,8 +39,11 @@ export async function accountUsage(tx: Pick<Pool, "query">, org: string, uid: st
         AND (p.v='xiaomi' OR coalesce(u."cacheWriteTokens",0)=0)
       ) prices ORDER BY starts_at DESC LIMIT 1) r ON true
     WHERE ($2::text IS NULL OR u."userId"=$2)
+      AND ($3::int IS NULL OR u."createdAt" >=
+        date_trunc('day',now() AT TIME ZONE 'Asia/Shanghai') - ($3::int - 1)*interval '1 day' - interval '8 hours')
   ) SELECT uid,family,model,count(*)::int calls,coalesce(sum(tokens),0)::text tokens,coalesce(sum(cny),0)::text cny,
-    count(*) FILTER(WHERE tokens IS NULL)::int AS "missingTokens",count(*) FILTER(WHERE cny IS NULL)::int AS "unpriced"
-    FROM calls GROUP BY uid,family,model ORDER BY family,model`, [org,uid]);
+    count(*) FILTER(WHERE tokens IS NULL)::int AS "missingTokens",count(*) FILTER(WHERE cny IS NULL AND usd IS NULL)::int AS "unpriced",
+    coalesce(sum(usd) FILTER(WHERE cny IS NULL),0)::text AS usd
+    FROM calls GROUP BY uid,family,model ORDER BY family,model`, [org,uid,days]);
   return {rows};
 }

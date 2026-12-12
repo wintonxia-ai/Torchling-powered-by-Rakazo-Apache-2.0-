@@ -9,6 +9,13 @@ import {
 const read = (search: string) => readShellOverlay(new URLSearchParams(search));
 
 describe("readShellOverlay", () => {
+  it("retains standalone debug through chat redirects, but never leaks it to other settings", () => {
+    const q = new URLSearchParams("settings=bot-debug&debugWindow=1");
+    expect(shellOverlaySearch(q)).toBe("?settings=bot-debug&debugWindow=1");
+    expect(withShellOverlay(q, read("settings=usage")).toString()).toBe("settings=usage");
+    expect(shellOverlaySearch(new URLSearchParams("settings=general&debugWindow=1"))).toBe("?settings=general");
+  });
+
   it("opens nothing without overlay params", () => {
     expect(read("")).toBeNull();
     expect(read("?m=msg_1&routine=r_1")).toBeNull();

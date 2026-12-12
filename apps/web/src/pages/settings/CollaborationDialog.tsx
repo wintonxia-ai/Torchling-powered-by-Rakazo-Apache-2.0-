@@ -1,5 +1,5 @@
 import { Button, Dialog, DialogClose, DialogContent, DialogTitle } from "@rakazo/ui-web";
-import { BriefcaseBusiness, PanelsTopLeft, FolderPlus, ContactRound, ChartColumn, ClipboardCheck, XIcon } from "lucide-react";
+import { BriefcaseBusiness, PanelsTopLeft, FolderPlus, ContactRound, ClipboardCheck, XIcon } from "lucide-react";
 import { useState } from "react";
 import { CompanyWorkspacesPage } from "../auth/CompanyWorkspacesPage";
 
@@ -7,7 +7,6 @@ const sections = [
   { id: "workspaces", label: "我的空间", icon: PanelsTopLeft },
   { id: "project", label: "项目空间申请", icon: FolderPlus },
   { id: "bot", label: "公共 AI 岗位申请", icon: BriefcaseBusiness },
-  {id:"enterpriseUsage",label:"企业用量",icon:ChartColumn},
   { id: "directory", label: "成员通讯录", icon: ContactRound },
   { id: "approvals", label: "审批", icon: ClipboardCheck },
 ] as const;
@@ -32,7 +31,7 @@ export function CollaborationDialog({ onClose }: { onClose: () => void }) {
             aria-label="协作管理分类"
             className="flex shrink-0 flex-wrap md:flex-nowrap gap-1 border-b border-border bg-sidebar p-3 md:w-[200px] md:flex-col md:border-e md:border-b-0 md:py-4"
           >
-            {sections.filter(item=>admin || (item.id !== "enterpriseUsage" && item.id !== "approvals")).map(({ id, label, icon: Icon }) => (
+            {sections.filter(item=>admin || item.id !== "approvals").map(({ id, label, icon: Icon }) => (
               <Button
                 key={id}
                 variant="ghost"

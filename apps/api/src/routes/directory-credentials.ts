@@ -3,7 +3,7 @@ import type { Hono } from "hono";
 import type { Auth } from "@rakazo/auth";
 import { IDENTITY_CONFIRMATION_REQUIRED, type Actor } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
-import { companyPolicyOrg, companyWorkspaceOrg, type PrismaClient } from "@rakazo/db";
+import { companyPolicyOrg, companyWorkspaceOrg, runAsSystemInTransaction, type PrismaClient } from "@rakazo/db";
 import { z } from "zod";
 import { requestBodyLimit } from "../http/request-body-limit.js";
 
@@ -74,11 +74,14 @@ export function mountDirectoryCredentials(app:Hono, db:PrismaClient, origin:stri
         JOIN public."user" u ON u.id=k.uid WHERE k.digest=${digest(bearer)} AND k.revoked_at IS NULL
         AND k.org=${companyWorkspaceOrg()} AND m.role IN ('owner','admin','member') AND u."deactivatedAt" IS NULL FOR SHARE OF k,m,u`;
       if(!credential) return c.json({error:"凭据无效或已撤销"},401);
-      const rows=await tx.$queryRaw<Row[]>`SELECT b.id,b.name,jsonb_build_object('id',u.id,'name',u.name) AS owner
+      // A directory credential spans multiple native Spaces. Only project metadata
+      // visible to its verified owner, with membership and credential locked above.
+      const rows=await runAsSystemInTransaction(tx, "list visible Bot metadata for a verified directory credential", async () =>
+        tx.$queryRaw<Row[]>`SELECT b.id,b.name,jsonb_build_object('id',u.id,'name',u.name) AS owner
         FROM public.bots b JOIN public."user" u ON u.id=b."userId"
         WHERE torchling_governance.bot_access_workspace(${credential.org},${credential.uid},b.id,b."spaceId") IS NOT NULL
           AND (${cursor??null}::text IS NULL OR b.id>${cursor??null})
-        ORDER BY b.id LIMIT ${limit+1}`;
+        ORDER BY b.id LIMIT ${limit+1}`);
       return c.json({bots:rows.slice(0,limit),next_cursor:rows.length>limit?rows[limit-1]!.id:null});
     });
   });

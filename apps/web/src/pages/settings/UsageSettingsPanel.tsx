@@ -31,11 +31,12 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { RefObject } from "react";
 import { useEffect, useMemo, useState } from "react";
 import { useOwnSpaces } from "../../components/integrations/space-availability";
+import { currency } from "../auth/AccountUsage";
 import { Notice } from "../../components/Notice";
 import { SettingsCard } from "../../components/settings/SettingsRows";
 import { useSpaceQueries } from "../../lib/query/query";
 
-export function UsageSettingsPanel({ panelRef }: { panelRef?: RefObject<HTMLDivElement | null> }) {
+export function UsageSettingsPanel({ panelRef, cnyRate }: { panelRef?: RefObject<HTMLDivElement | null>; cnyRate?: number }) {
   const { t, i18n } = useLingui();
   const queries = useSpaceQueries();
   const [range, setRange] = useState<UsageDateRange>("30d");
@@ -80,9 +81,12 @@ export function UsageSettingsPanel({ panelRef }: { panelRef?: RefObject<HTMLDivE
 
   const {
     count: number,
-    cost,
+    cost: usdCost,
     date: dayLabel,
   } = usageFormatters(i18n.locale, data?.overTimeUnit ?? "day");
+
+  const cost = (value: number | null | undefined) => cnyRate === undefined
+    ? usdCost(value) : value == null ? "—" : currency.format(value * cnyRate);
 
   const ranges: { id: UsageDateRange; label: string }[] = [
     { id: "today", label: t`Today` },

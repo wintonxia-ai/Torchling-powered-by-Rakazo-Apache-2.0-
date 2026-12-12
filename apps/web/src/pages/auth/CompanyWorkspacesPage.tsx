@@ -2,8 +2,6 @@ import { buttonVariants, Button, Field, FieldGroup, FieldLabel, Input, OptionSel
 import { designatedBot, mainBotKey } from "../../lib/query/main-bot";
 import { queryClient } from "../../lib/query/query";
 import { useCallback, useEffect, useState } from "react";
-import { CompanyUsageTable } from "./CompanyUsageTable";
-import { AccountUsage } from "./AccountUsage";
 import { AppointmentsPage, AppointmentWorkspace } from "./AppointmentsPage";
 import { MemberAvatar } from "../settings/MemberAvatar";
 import { RoleTemplateCatalog } from "./RoleTemplateCatalog";
@@ -34,7 +32,7 @@ type Application = {
   decided_at: string | null;
   decided_by: string | null;
 };
-type Section = "workspaces" | "project" | "bot" | "directory" | "enterpriseUsage" | "approvals";
+type Section = "workspaces" | "project" | "bot" | "directory" | "approvals";
 type Post = Item & {
   applicant: string;
   owner: string;
@@ -276,7 +274,6 @@ export function CompanyWorkspacesPage({
                 {["我的空间", "项目空间申请", "公共 AI 岗位申请", "成员通讯录"][i]}
               </Button>
             ))}
-            {data?.admin && <Button onClick={()=>navigate("enterpriseUsage")}>企业用量</Button>}
             {data?.admin && <Button variant={approving ? "default" : "outline"} onClick={()=>navigate("approvals")}>审批</Button>}
           </nav>
         </>
@@ -287,7 +284,6 @@ export function CompanyWorkspacesPage({
           {section === "workspaces" && (
             <section>
               <h2 className="mb-3 font-medium">我的空间</h2>
-              <AccountUsage key={data.uid}/>
               {data.spaces.map((s) => (
                 <div key={s.id} className="space-y-2 border-b py-3">
                   <div className="flex items-center justify-between">
@@ -332,7 +328,6 @@ export function CompanyWorkspacesPage({
               ))}
             </section>
           )}
-          {section==="enterpriseUsage" && data.admin && <CompanyUsageTable/>}
           {section==="directory" && <section><h2 className="mb-3 font-medium">成员通讯录</h2><ul className="divide-y">{data.people.map(p=><li key={p.id} className="flex min-w-0 items-center gap-3 py-3"><MemberAvatar name={p.name||p.email} image={p.image}/><div className="min-w-0"><p className="truncate font-medium">{p.name||p.email}</p><a className="break-all text-sm text-muted-foreground hover:underline" href={"mailto:"+p.email}>{p.email}</a></div></li>)}</ul></section>}
           {section === "bot" && (
             <section>

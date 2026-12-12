@@ -940,6 +940,7 @@ function SpaceShell({ sidebarScrollRef }: { sidebarScrollRef: Ref<HTMLDivElement
           setOverlay={setOverlay}
           activeBotId={inGroup ? undefined : active?.id}
           bots={bots}
+          refreshTeamSpaces={() => refreshBots()}
           openTeamChat={(space,bot)=>{setOverlay(null);openSpaceChat(space,"/app/"+encodeURIComponent(bot));}}
           stdioEnabled={bootstrapMe?.mcpStdioEnabled === true}
           messagingEnabled={messagingSurfaceEnabled}

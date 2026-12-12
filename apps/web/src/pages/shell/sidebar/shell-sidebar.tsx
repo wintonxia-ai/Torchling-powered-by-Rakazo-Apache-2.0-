@@ -462,7 +462,7 @@ function ShellSidebarFooter({
           setMenuOpen(false);
           openSettings("general");
         }}
-        usage={controls.showsSection("usage") ? usage : undefined}
+        usage={!controls.governed && controls.showsSection("usage") ? usage : undefined}
         onUsage={() => {
           setMenuOpen(false);
           openSettings("usage");

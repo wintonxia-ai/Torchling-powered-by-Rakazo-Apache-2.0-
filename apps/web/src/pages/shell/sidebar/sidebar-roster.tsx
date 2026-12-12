@@ -16,6 +16,7 @@ import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
+  toast,
 } from "@rakazo/ui-web";
 import {
   ChevronDown,
@@ -111,9 +112,9 @@ export function SidebarRoster({
         const groupBotIds = group.bots.flatMap((item) =>
           item.kind === "bot" ? [item.chat.id] : [],
         );
-        const { canManage } = workspaceControls(spaces, group.spaceId);
+        const { canManage, governed, canStartOnboarding } = workspaceControls(spaces, group.spaceId);
         const leaderId = spaces.find(space=>space.id===group.spaceId)?.aiLeaderBotId;
-        const settingsLabel = canManage && group.canOpenSpaceSettings
+        const settingsLabel = !governed && canManage && group.canOpenSpaceSettings
           ? t`Settings for ${group.spaceName}`
           : null;
         const chatCount = collapsed ? group.bots.length : 0;
@@ -167,7 +168,13 @@ export function SidebarRoster({
                     render={group.emptySpaceId ? <button type="button" /> : <CollapsibleTrigger />}
                     className="col-start-1 row-start-1 flex w-full min-w-0 items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-start text-body-sm text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-ring"
                     onClick={() => {
-                      if (canManage && group.emptySpaceId) {
+                      if (governed && group.emptySpaceId) {
+                        toast.info(spaces.find(s => s.id === group.spaceId)?.privateBotChats
+                          ? "当前没有可见的公共 Bot，请在协作管理中查看公共 AI 岗位申请。"
+                          : "当前没有可见的对话，请在能力中心管理 Bot。");
+                        return;
+                      }
+                      if (canStartOnboarding && group.emptySpaceId) {
                         openSpaceChat(group.emptySpaceId, "/onboarding");
                       }
                     }}

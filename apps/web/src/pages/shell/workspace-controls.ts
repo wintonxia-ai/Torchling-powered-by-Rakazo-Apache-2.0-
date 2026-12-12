@@ -15,7 +15,8 @@ export function workspaceControls(spaces: readonly SpaceAccess[], spaceId?: stri
   const canManage = !governed || spaces.some(space => space.id === spaceId && space.canRename);
   const accountAdmin = !governed || shared?.canRename === true;
   function showsSection(id: SettingsSection) {
-    if (id === "bot-debug") return import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" && Boolean(home);
+    if (id === "usage") return true;
+    if (id === "bot-debug") return import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1";
     if (id === "enterprise-standards") {
       return import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" && shared?.canRename === true;
     }
@@ -24,7 +25,9 @@ export function workspaceControls(spaces: readonly SpaceAccess[], spaceId?: stri
     if (id === "vault") return accountAdmin || Boolean(home);
     return accountAdmin || id === "general" || id === "updates";
   }
-  return { governed, home, accountAdmin, canManage, showsSection };
+  // A company roster is a directory, even when no public Bot is visible.
+  const canStartOnboarding = canManage && !governed;
+  return { governed, home, accountAdmin, canManage, showsSection, canStartOnboarding };
 }
 
 export type WorkspaceControls = ReturnType<typeof workspaceControls>;

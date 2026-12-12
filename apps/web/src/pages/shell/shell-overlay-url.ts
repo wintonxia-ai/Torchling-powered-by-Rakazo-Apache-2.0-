@@ -30,7 +30,7 @@ export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 /** The shell overlay a URL opens; the URL is its only source of truth so links and reloads keep it. */
 export type ShellOverlay =
-  | { kind: "settings"; section: SettingsSection; spaceId: string | null }
+  | { kind: "settings"; section: SettingsSection; spaceId: string | null; debugWindow?: true }
   | { kind: "collaboration" }
   | { kind: CapabilitySection; botId?: string; draftId?: string; createTemplate?: boolean }
   | { kind: "import" }
@@ -39,6 +39,7 @@ export type ShellOverlay =
 
 const OVERLAY_KEYS = [
   "settings",
+  "debugWindow",
   "space",
   ...capabilitySections.map((section) => section.key),
   "capability-bot",
@@ -61,6 +62,7 @@ export function readShellOverlay(params: URLSearchParams): ShellOverlay {
       kind: "settings",
       section: isSettingsSection(section) ? section : "general",
       spaceId: params.get("space") || null,
+      ...(section === "bot-debug" && params.get("debugWindow") === "1" ? { debugWindow: true as const } : {}),
     };
   }
   if (params.has("collaboration") && import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1")
@@ -90,6 +92,7 @@ export function withShellOverlay(params: URLSearchParams, overlay: ShellOverlay)
   for (const key of OVERLAY_KEYS) next.delete(key);
   if (overlay?.kind === "settings") {
     next.set("settings", overlay.section);
+    if (overlay.section === "bot-debug" && overlay.debugWindow) next.set("debugWindow", "1");
     if (overlay.spaceId) next.set("space", overlay.spaceId);
   } else if (overlay?.kind === "mcp") {
     next.set("mcp", overlay.serverId ?? "");

@@ -1,3 +1,4 @@
+import { approvalToolLabel } from "./approval-tool-label";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { useListSearch } from "@rakazo/chat-ui/hooks";
 import type {
@@ -47,7 +48,7 @@ type Change =
 
 /** Approvals for the account, or for the bound Space when it customizes them. */
 export function ApprovalRulesSettings({ scope }: { scope: SettingsScope }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const queries = useSpaceQueries();
   const queryClient = useQueryClient();
   const input = { scope };
@@ -199,7 +200,7 @@ export function ApprovalRulesSettings({ scope }: { scope: SettingsScope }) {
                   {matching.map((rule) => (
                     <SettingsRow
                       key={rule.id}
-                      label={approvalRuleLabel(rule)}
+                      label={approvalToolLabel(i18n?.locale, rule, approvalRuleLabel(rule))}
                       control={
                         <RuleControls
                           rule={rule}
@@ -235,11 +236,11 @@ function AddRulePicker({
   disabled: boolean;
   onPick: (choice: ApprovalRuleChoice) => void;
 }) {
-  const { t } = useLingui();
+  const { t, i18n } = useLingui();
   const searchRef = useRef<HTMLInputElement>(null);
   const [open, setOpen] = useState(false);
   const { query, setQuery, visible } = useListSearch(choices, {
-    text: (choice) => [choice.label, choice.matchValue],
+    text: (choice) => [approvalToolLabel(i18n?.locale, choice, choice.label), choice.label, choice.matchValue],
   });
   const item = (choice: ApprovalRuleChoice) => (
     <CommandItem
@@ -251,7 +252,7 @@ function AddRulePicker({
         onPick(choice);
       }}
     >
-      {choice.label}
+      {approvalToolLabel(i18n?.locale, choice, choice.label)}
     </CommandItem>
   );
   return (
@@ -305,8 +306,8 @@ function RuleControls({
   onEffect: (effect: ActionApprovalRule["effect"]) => void;
   onRemove: () => void;
 }) {
-  const { t } = useLingui();
-  const label = approvalRuleLabel(rule);
+  const { t, i18n } = useLingui();
+  const label = approvalToolLabel(i18n?.locale, rule, approvalRuleLabel(rule));
   const effects = approvalRuleEffectChoices(rule);
   const options: Record<ActionApprovalRule["effect"], string> = {
     always_allow: t`Allow`,

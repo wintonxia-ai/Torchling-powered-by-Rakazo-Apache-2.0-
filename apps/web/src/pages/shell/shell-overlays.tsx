@@ -51,6 +51,7 @@ export function AppOverlays({
   activeBotId,
   bots,
   openTeamChat,
+  refreshTeamSpaces,
   stdioEnabled,
   messagingEnabled,
   onConnectedAppsChange,
@@ -61,6 +62,7 @@ export function AppOverlays({
   activeBotId: string | undefined;
   bots: Bot[];
   openTeamChat: (space:string,bot:string)=>void;
+  refreshTeamSpaces: () => Promise<void>;
   stdioEnabled: boolean;
   /** Messaging settings can be opened; a link there is shown only then. */
   messagingEnabled: boolean;
@@ -74,7 +76,7 @@ export function AppOverlays({
     <>
       {overlay?.kind === "collaboration" && <CollaborationDialog onClose={() => setOverlay(null)} />}
       {center && <CapabilityCenter section={center} onSectionChange={selectSection} onClose={()=>setOverlay(null)}>
-        {center==="ai-organizations" && <AiOrganizations openChat={openTeamChat}/>}
+        {center==="ai-organizations" && <AiOrganizations openChat={openTeamChat} refreshSpaces={refreshTeamSpaces}/>}
         {center==="integrations" && <PluginsPanel activeBotId={activeBotId} onConnectedAppsChange={onConnectedAppsChange} onOpenMcp={()=>setOverlay({kind:"mcp"})} onOpenMessaging={messagingEnabled?()=>setOverlay({kind:"settings",section:"messaging",spaceId:null}):undefined}/>}
         {center==="enterprise-rules" && <StandardsReader/>}
         {center==="role-library" && <RoleLibrary bots={bots} botId={specifiedBot ?? activeBotId} creating={overlay?.kind==="role-library" && !!overlay.createTemplate} onCreate={botId=>setOverlay({kind:"role-library",botId,createTemplate:true})} onClose={()=>selectSection("role-library")}/>}

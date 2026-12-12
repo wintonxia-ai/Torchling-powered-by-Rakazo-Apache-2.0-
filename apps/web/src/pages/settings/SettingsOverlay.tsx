@@ -56,11 +56,13 @@ import { SpacesSettingsPanel } from "./SpacesSettingsPanel";
 import { workspaceControls } from "../shell/workspace-controls";
 import { EnterpriseStandardsSettings } from "./EnterpriseStandardsSettings";
 import { useSettingsNavItems } from "./settings-nav";
+import { CompanyUsageTable } from "../auth/CompanyUsageTable";
 import { UsageSettingsPanel } from "./UsageSettingsPanel";
 import { VoiceSettingsOverlay } from "./VoiceSettingsOverlay";
 
 function debugWindowUrl(){
   const url=new URL(location.href);
+  url.searchParams.delete("space");
   url.searchParams.set("settings","bot-debug");
   url.searchParams.set("debugWindow","1");
   return url.href;
@@ -175,10 +177,11 @@ export function SettingsOverlay({
   const debugSpace = access.home?.id;
   const debugAccess = useQuery({
     queryKey: ["torchling", "debug-entry", userId, activeOrganizationId, debugSpace],
-    enabled: access.showsSection("bot-debug") && !!activeOrganizationId,
+    enabled: requestedSection === "bot-debug" && access.showsSection("bot-debug") && !!activeOrganizationId && !!debugSpace,
     queryFn: async ({signal}) => {
       const response = await fetch(debugPath(activeOrganizationId!), {headers: withSpaceHeaders(undefined,debugSpace), cache:"no-store", signal});
-      return response.ok && (await response.json()).allowed === true;
+      if (!response.ok) throw Error("无法核验调试权限");
+      return (await response.json()).allowed === true;
     },
     staleTime: 0,
   });
@@ -186,7 +189,6 @@ export function SettingsOverlay({
   const vaultSpace = space?.personalVault ? space : !access.accountAdmin ? access.home : undefined;
   const section =
     !access.showsSection(requestedSection) ||
-    (requestedSection === "bot-debug" && !canDebug) ||
     (requestedSection === "computer" && !showComputer) ||
     (requestedSection === "billing" && !billingEnabled) ||
     (requestedSection === "messaging" && !messagingEnabled) ||
@@ -227,7 +229,7 @@ export function SettingsOverlay({
     billing: billingEnabled,
     updates: showUpdates,
     labs: labsAvailable.length > 0,
-    botDebug: canDebug,
+    botDebug: access.showsSection("bot-debug"),
     enterpriseStandards: access.showsSection("enterprise-standards"),
   }).filter(item => access.showsSection(item.id));
 
@@ -306,9 +308,21 @@ export function SettingsOverlay({
     leaveSettings(onClose);
   }
 
-  if(section==="bot-debug" && canDebug && activeOrganizationId && new URLSearchParams(location.search).get("debugWindow")==="1") {
+  const debugPanel = section === "bot-debug" && (
+    canDebug && activeOrganizationId && debugSpace
+      ? <BotDebugPanel key={[activeOrganizationId,userId,debugSpace].join("/")} org={activeOrganizationId} home={debugSpace}/>
+      : <section className="space-y-4">
+          <h2 className="text-lg font-semibold">Bot 上下文调试</h2>
+          <p role="status">{!debugSpace || !activeOrganizationId ? "尚未载入本账号的私人空间。"
+            : debugAccess.isFetching ? "正在核验调试权限…"
+            : debugAccess.isError ? "无法核验调试权限，请重试。" : "当前账号没有该空间的调试权限。"}</p>
+          {!debugAccess.isFetching && <button className="rounded-lg border px-4 py-2"
+            onClick={() => debugSpace && activeOrganizationId ? void debugAccess.refetch() : location.reload()}>重试</button>}
+        </section>
+  );
+  if(section==="bot-debug" && new URLSearchParams(location.search).get("debugWindow")==="1") {
     return <div role="dialog" aria-label="Bot 上下文调试" className="fixed inset-0 z-50 overflow-y-auto bg-background p-5 text-foreground">
-      <main className="mx-auto max-w-5xl"><BotDebugPanel key={[activeOrganizationId,userId,debugSpace].join("/")} org={activeOrganizationId} home={debugSpace}/></main>
+      <main className="mx-auto max-w-5xl">{debugPanel}</main>
     </div>;
   }
   return (
@@ -364,7 +378,7 @@ export function SettingsOverlay({
                     aria-current={active ? "page" : undefined}
                     disabled={panelBusy}
                     onClick={() => {
-                      if(item.id === "bot-debug" && canDebug) {
+                      if(item.id === "bot-debug") {
                         const scope=[activeOrganizationId,userId,debugSpace].join("/");
                         const win=window.open("", "torchling_debug_"+encodeURIComponent(scope), "popup,width=980,height=820,resizable=yes,scrollbars=yes");
                         if(win){
@@ -506,7 +520,8 @@ export function SettingsOverlay({
                       }
                     />
                   ) : null}
-                  {section === "bot-debug" && canDebug && activeOrganizationId && (
+                  {debugPanel}
+                  {section === "bot-debug" && (
                     <a className="inline-flex rounded-lg border px-4 py-2 font-medium" href={debugWindowUrl()} target="_blank" rel="noopener" onClick={()=>setTimeout(requestClose,0)}>打开独立调试窗口</a>
                   )}
                   {section === "organization" ? (
@@ -527,8 +542,12 @@ export function SettingsOverlay({
                   ) : null}
                   {section === "usage" ? (
                     <>
-                      <PlanUsage />
-                      <UsageSettingsPanel panelRef={usageRef} />
+                      {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" ? (
+                        activeOrganizationId && userId
+                          ? <CompanyUsageTable key={JSON.stringify([activeOrganizationId,userId])}
+                              organizationId={activeOrganizationId} panelRef={usageRef} />
+                          : <p role="status">正在读取当前组织…</p>
+                      ) : <><PlanUsage /><UsageSettingsPanel panelRef={usageRef} /></>}
                     </>
                   ) : null}
                   {section === "computer" && showComputer ? (

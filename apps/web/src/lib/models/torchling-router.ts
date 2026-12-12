@@ -25,8 +25,15 @@ export async function callRouter<T = RouterSnapshot>(
       cache: "no-store",
     },
   );
-  const json = await response.json();
-  if (!response.ok) throw Error(json.error || "未能读取路由设置");
+  const json = await response.json().catch(() => null);
+  if (!response.ok || !json || typeof json !== "object") {
+    const action = command ? "保存路由设置" : "读取路由设置";
+    if (response.status === 401) throw Error("登录已失效，请重新登录炬灵");
+    if (response.status === 503) throw Error("路由服务暂不可用，请稍后重试");
+    if (response.status < 500 && !response.ok && typeof json?.error === "string")
+      throw Error(json.error);
+    throw Error(`${action}失败（HTTP ${response.status}），请刷新后重试`);
+  }
   return json as T;
 }
 

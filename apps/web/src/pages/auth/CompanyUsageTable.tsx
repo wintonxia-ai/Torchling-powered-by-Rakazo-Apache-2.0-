@@ -1,39 +1,106 @@
-import { Fragment, useEffect, useState } from "react";
-import type { UsageRow } from "./AccountUsage";
-type Member = {id:string;name:string;email:string};
-type Report = {people:Member[];rows:(UsageRow & {uid:string})[]};
-const currency = new Intl.NumberFormat("zh-CN",{style:"currency",currency:"CNY",maximumFractionDigits:8});
-function totals(rows:UsageRow[]) {
-  return rows.reduce((a,r)=>({tokens:a.tokens+BigInt(r.tokens),calls:a.calls+r.calls,
-    cny:a.cny+Number(r.cny),pending:a.pending+r.unpriced,missing:a.missing+r.missingTokens}),
-    {tokens:0n,calls:0,cny:0,pending:0,missing:0});
-}
-function Figures({rows}:{rows:UsageRow[]}) {
-  const t=totals(rows);
+import { Button, OptionSelect } from "@rakazo/ui-web";
+import { Fragment, type RefObject, useEffect, useState } from "react";
+import { UsageSettingsPanel } from "../settings/UsageSettingsPanel";
+import { currency, usageTotals, type UsageRow } from "./AccountUsage";
+
+type Member = { id:string; name:string; email:string };
+type Report = { people: Member[]; rows: UsageRow[]; enterprise: boolean; self: string };
+const ranges = [
+  {value:"today",label:"今天"}, {value:"7d",label:"近 7 天"},
+  {value:"30d",label:"近 30 天"}, {value:"all",label:"全部时间"},
+];
+
+function Figures({rows,rate}:{rows:UsageRow[];rate:number}) {
+  const t=usageTotals(rows,rate);
   return <><td>{t.calls.toLocaleString("zh-CN")}</td><td>{t.tokens.toLocaleString("zh-CN")}{t.missing>0 && <small className="block">另有 {t.missing} 笔缺用量</small>}</td>
-    <td>{t.pending>0 && t.calls===t.pending ? "待计价" : currency.format(t.cny)}{t.pending>0 && <small className="block">{t.pending} 笔待计价</small>}</td></>;
+    <td>{t.pending>0 && t.calls===t.pending ? "待计价" : currency.format(t.cny)}{t.pending>0 && t.pending<t.calls && <small className="block">{t.pending} 笔待计价</small>}</td></>;
 }
-export function CompanyUsageTable({organizationId}:{organizationId?:string}={}){
-  const [report,setReport]=useState<Report|null>(null),[error,setError]=useState(""),[version,setVersion]=useState(0),[expanded,setExpanded]=useState<string|null>(null);
+
+export function CompanyUsageTable({organizationId,panelRef}:{organizationId:string; panelRef:RefObject<HTMLDivElement|null>}) {
+  const [report,setReport]=useState<Report|null>(null);
+  const [error,setError]=useState("");
+  const [version,setVersion]=useState(0);
+  const [expanded,setExpanded]=useState("");
+  const [member,setMember]=useState("");
+  const [range,setRange]=useState("all");
+  const [rate,setRate]=useState(7);
+  const [draft,setDraft]=useState("7");
   useEffect(()=>{
-    const ac=new AbortController();setReport(null);setError("");
-    fetch("/api/v1/torchling/workspaces?view=enterpriseUsage"+(organizationId?"&organization="+encodeURIComponent(organizationId):""),{signal:ac.signal,cache:"no-store"})
-      .then(async r=>{if(!r.ok)throw Error(r.status===403?"仅企业管理员可查看":"读取用量失败"); return r.json();})
-      .then(result=>{if(!ac.signal.aborted)setReport(result);}).catch(e=>{if(!ac.signal.aborted)setError(e.message);});
+    const ac=new AbortController();
+    setError("");
+    const params = new URLSearchParams({view:"usageReport",organization:organizationId,range});
+    fetch("/api/v1/torchling/workspaces?"+params,{signal:ac.signal,cache:"no-store"})
+      .then(async r=>{
+        if(!r.ok) throw Error(r.status===403?"当前账号无权查看该企业的用量":"读取用量失败，请重试");
+        const data:Report=await r.json();
+        if(!data.self || !Array.isArray(data.people) || !Array.isArray(data.rows)) throw Error("用量服务未返回完整记录，请重试");
+        if(ac.signal.aborted) return;
+        setReport(data);
+        if (!data.enterprise) setMember("");
+        else setMember(id=>data.people.some(p=>p.id===id)||data.rows.some(r=>r.uid===id)?id:"");
+      }).catch(e=>{if(!ac.signal.aborted)setError(e instanceof SyntaxError?"无法读取用量记录，请重试":e.message);});
     return ()=>ac.abort();
-  },[version,organizationId]);
+  },[version,organizationId,range]);
   const groups=new Map<string,UsageRow[]>();
-  for(const row of report?.rows??[]){const existing=groups.get(row.uid);if(existing)existing.push(row);else groups.set(row.uid,[row]);}
+  for(const row of report?.rows??[]){
+    const items=groups.get(row.uid)??[];
+    items.push(row);groups.set(row.uid,items);
+  }
   const members=new Map((report?.people??[]).map(p=>[p.id,p]));
+  if(report && !report.enterprise)members.set(report.self,{id:report.self,name:"我的账户",email:""});
   for(const id of groups.keys())if(!members.has(id))members.set(id,{id,name:"历史账户",email:""});
-  return <section><div className="mb-4 flex items-center justify-between"><h2 className="font-medium">企业用量</h2>
-    <button className="text-sm underline" onClick={()=>setVersion(v=>v+1)}>刷新</button></div>
-    {report ? <div className="overflow-x-auto"><table className="w-full text-left text-sm tabular-nums [&_td]:border-b [&_td]:py-2 [&_th]:py-2 [&_td]:pr-3">
-      <thead><tr><th>账户</th><th>调用次数</th><th>累计 Token</th><th>人民币估算</th></tr></thead>
-      <tbody><tr className="font-semibold"><td>企业合计</td><Figures rows={report.rows}/></tr>
-        {[...members.values()].map(p=><Fragment key={p.id}><tr><td><button aria-expanded={expanded===p.id} className="text-left hover:underline" onClick={()=>setExpanded(expanded===p.id?null:p.id)}>{p.name||p.email}<span className="block text-xs text-muted-foreground">{p.email||p.id}</span></button></td><Figures rows={groups.get(p.id)??[]}/></tr>
-          {expanded===p.id && ((groups.get(p.id)??[]).length ? groups.get(p.id)!.map(r=><tr className="text-muted-foreground" key={r.family+r.model}><td className="pl-3">{r.family} · {r.model}</td><Figures rows={[r]}/></tr>) : <tr><td colSpan={4}>暂无调用</td></tr>)}
-        </Fragment>)}
-      </tbody></table></div> : <p role="status">{error||"正在读取企业用量…"}</p>}
-  </section>;
+  const people=[...members.values()];
+  const figures=(rows:UsageRow[])=><Figures rows={rows} rate={rate}/>;
+  return <div ref={panelRef} tabIndex={-1} className="space-y-5 outline-none">
+    <div className="flex items-center justify-between">
+      <h2 className="font-semibold">{report?.enterprise?"企业用量":"用量记录"}</h2>
+      <Button variant="outline" size="sm" onClick={()=>{setReport(null);setVersion(v=>v+1);}}>刷新</Button>
+    </div>
+    {report ? <>
+      <div className="flex flex-wrap gap-3">
+        {report.enterprise && <div className="min-w-0 flex-auto space-y-1">
+          <div className="text-sm text-muted-foreground">用户</div>
+          <OptionSelect aria-label="用户" className="w-full" value={member||"all"}
+            onValueChange={id=>{setMember(id==="all"?"":id);setExpanded("");}}
+            options={[{value:"all",label:"全部用户"},...people.map(p=>({value:p.id,label:[p.name,p.email||p.id].filter(Boolean).join(" · ")}))]} />
+        </div>}
+        <div className="min-w-36 space-y-1">
+          <div className="text-sm text-muted-foreground">日期范围（北京时间）</div>
+          <OptionSelect aria-label="日期范围" className="w-full" value={range} options={ranges}
+            onValueChange={id=>{if(id!==range){setReport(null);setRange(id);}}}/>
+        </div>
+      </div>
+      <div className="overflow-x-auto rounded-xl border px-4">
+        <table className="w-full text-left text-sm tabular-nums [&_td]:border-b [&_td]:py-3 [&_th]:py-3 [&_td]:pr-3">
+          <thead className="text-muted-foreground"><tr><th>账户 / 模型</th><th>调用次数</th><th>Token</th><th>费用估算（CNY）</th></tr></thead>
+          <tbody>
+            {report.enterprise && <tr className="font-semibold"><td>企业总量</td>{figures(report.rows)}</tr>}
+            {people.filter(p=>!member||member===p.id).map(p=>{
+              const rows=groups.get(p.id)??[];
+              const open=expanded===p.id || (!expanded && (!!member || !report.enterprise));
+              return <Fragment key={p.id}><tr><td>
+                <button aria-expanded={open} className="text-left hover:underline" onClick={()=>setExpanded(open?"-":p.id)}>
+                  {open?"▾":"▸"} {p.name||p.email}
+                  {report.enterprise && <span className="block text-xs text-muted-foreground">{p.email||p.id}</span>}
+                </button></td>{figures(rows)}</tr>
+                {open && (rows.length ? rows.map(r=><tr className="text-muted-foreground" key={JSON.stringify([r.family,r.model])}><td className="pl-3">{r.family} · {r.model}</td>{figures([r])}</tr>) : <tr><td colSpan={4}>暂无调用</td></tr>)}
+              </Fragment>;
+            })}
+          </tbody>
+        </table>
+      </div>
+      <div className="space-y-1 text-sm text-muted-foreground">
+        {report.enterprise && <p>企业总量包含所选日期内的全部用户。选择用户可查看其模型明细。</p>}
+        <p>优先采用人民币计价。缺少价格的调用标为待计价。</p>
+        <label>美元费用按 1 USD ≈ <input className="w-20 rounded border bg-background px-2 py-1 text-foreground" aria-label="美元折算汇率" type="number" min="0.0001" max="100" step="any" value={draft}
+          onChange={e=>{setDraft(e.target.value);if(e.target.validity.valid && e.target.valueAsNumber>0)setRate(e.target.valueAsNumber);}}
+          onBlur={()=>setDraft(String(rate))}/> CNY 估算（可调整，非实时汇率，仅影响本页显示）。</label>
+      </div>
+      {(!member || member===report.self) && <details className="border-t pt-4">
+        <summary className="cursor-pointer font-medium">我的空间与 Bot 明细</summary>
+        <p className="my-3 text-sm text-muted-foreground">以下为本人可访问空间的运行记录，单独筛选日期，费用按原始美元记录折算。</p>
+        <UsageSettingsPanel cnyRate={rate}/>
+      </details>}
+    </> : <p role="status">{error||"正在读取用量记录…"}</p>}
+  </div>;
 }

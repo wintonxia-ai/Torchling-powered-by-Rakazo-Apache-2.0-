@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Actor } from "@rakazo/contracts";
-import { companyWorkspaceOrg, type Pool, type PrismaClient } from "@rakazo/db";
+import { companyWorkspaceOrg, runAsSystem, type Pool, type PrismaClient } from "@rakazo/db";
 import type { Hono } from "hono";
 import { z } from "zod";
 import { publicBotGuideFields } from "./company-bot-guide.js";
@@ -296,7 +296,13 @@ export function mountCompanyWorkspaces(
       const ok=await pushMainBot(prisma,org,uid,mutation.bot,mutation.recipient,mutation.nonce,mutation.revision);
       return ok ? c.json({ok:true}) : c.json({error:"岗位信息已变更或当前不可向该成员推送"},403);
     }
-    const tx = await pool.connect();
+    const view = !mutation ? c.req.query("view") : undefined;
+    const reporting = view === "enterpriseUsage" || view === "usage" || view === "usageReport";
+    // Spend spans spaces. Only the report branch may use this connection and it
+    // returns before any workspace operations. Recheck membership under lock.
+    const tx = reporting
+      ? await runAsSystem("aggregate usage for a verified company member", () => pool.connect())
+      : await pool.connect();
     try {
       await tx.query("BEGIN");
       const who = (await lockMembers(tx, org, [uid]))[0];
@@ -307,18 +313,21 @@ export function mountCompanyWorkspaces(
         await tx.query("COMMIT");
         return c.json({ ...result, modelAdminSpace: admin ? session.actor.spaceId : null });
       }
-      if (!mutation && c.req.query("view") === "enterpriseUsage") {
-        if(!admin || (c.req.query("organization") && c.req.query("organization")!==org))throw new Denied("仅企业管理员可查看本企业用量");
-        const result=await accountUsage(tx,org,null);
-        const {rows:people}=await tx.query(`SELECT u.id,u.name,u.email FROM public.member m JOIN public."user" u ON u.id=m."userId"
-          WHERE m."organizationId"=$1 AND m.role IN ('member','admin','owner') AND u."deactivatedAt" IS NULL ORDER BY u.name,u.id`,[org]);
+      if (reporting) {
+        if (c.req.query("organization") && c.req.query("organization") !== org)
+          throw new Denied("仅可查看当前企业用量");
+        if (view === "enterpriseUsage" && !admin) throw new Denied("仅企业管理员可查看本企业用量");
+        const enterprise = admin && view !== "usage";
+        const days = new Map([["today",1],["7d",7],["30d",30],["all",null]]);
+        const range = c.req.query("range") ?? "all";
+        if (!days.has(range)) throw new Denied("日期范围无效");
+        const result = await accountUsage(tx, org, enterprise ? null : uid, days.get(range));
+        const people = enterprise ? (await tx.query(
+          `SELECT u.id,u.name,u.email FROM public.member m JOIN public."user" u ON u.id=m."userId"
+           WHERE m."organizationId"=$1 AND m.role IN ('member','admin','owner') AND u."deactivatedAt" IS NULL
+           ORDER BY u.name,u.id`, [org])).rows : [];
         await tx.query("COMMIT");
-        return c.json({...result,people});
-      }
-      if (!mutation && c.req.query("view") === "usage") {
-        const result=await accountUsage(tx,org,uid);
-        await tx.query("COMMIT");
-        return c.json(result);
+        return c.json({ ...result, enterprise, people, self: uid });
       }
       if (mutation) {
         const out = await apply(tx, org, uid, admin, mutation);

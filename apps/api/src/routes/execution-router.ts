@@ -8,7 +8,7 @@ import type { Hono } from "hono";
 import { z } from "zod";
 import type { Actor } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
-import { companyPolicyOrg, companyWorkspaceOrg, type PrismaClient } from "@rakazo/db";
+import { companyPolicyOrg, companyWorkspaceOrg, runAsSystemInTransaction, type PrismaClient } from "@rakazo/db";
 import {
   compileRouter,
   routerSettings,
@@ -63,7 +63,12 @@ export function mountExecutionRouter(
           (accountChoices ??= accountRouterModels(tx, secrets, org, adminId));
         const enable = async (id: string) => {
           const source = (await candidates()).find((m) => m.id === id);
-          await enableAccountRouterModel(tx, org, adminId, source);
+          if (!source) throw new ClientError("BAD_REQUEST", "这条模型连接已不可用，请重新选择");
+          // The administrator and their credential were checked in tenant context.
+          // Only the guarded organization link write needs the native model service scope.
+          await runAsSystemInTransaction(tx, "link one verified admin model to its organization", () =>
+            enableAccountRouterModel(tx, org, adminId, source),
+          );
         };
         if (command) {
           await tx.$queryRaw`SELECT id FROM public.organization WHERE id=${org} FOR UPDATE`;
