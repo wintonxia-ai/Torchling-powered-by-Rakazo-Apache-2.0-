@@ -52,6 +52,8 @@ export default defineConfig(({ command, mode }) => {
       sourcemap: true,
       rolldownOptions: {
         output: {
+          // Keep generated URLs independent of module names that can be rejected by proxies.
+          chunkFileNames: "assets/chunk-[hash].js",
           codeSplitting: {
             // Shared chunks that build schemas run before the entry chunk's body, so the Zod
             // config only lands in time when it ships inside Zod's own chunk.
