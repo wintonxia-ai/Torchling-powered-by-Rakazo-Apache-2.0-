@@ -133,6 +133,7 @@ export function BotDebugPanel({ org, home }: { org: string; home?: string }) {
   const withSpaceHeaders = (init?: HeadersInit) => scopedHeaders(init,home);
   const [reason, setReason] = useState("核对本人 Bot 的对话与执行过程"),
     [rows, setRows] = useState<Row[] | null>(null);
+  const [retryLoad,reload]=useState(0);
   const [chats,setChats]=useState<{id:string;bot:string;name:string}[]>([]);
   const [thread,setThread]=useState(""),[count,setCount]=useState(5);
   const [mode,setMode]=useState<"history"|"live">("history");
@@ -153,10 +154,14 @@ export function BotDebugPanel({ org, home }: { org: string; home?: string }) {
     [query, setQuery] = useState("");
   useEffect(() => {
     const ctrl = new AbortController();
-    fetch(debugPath(org), { headers: withSpaceHeaders(), cache: "no-store", signal: ctrl.signal })
+    setError("");
+    fetch(debugPath(org), { headers: withSpaceHeaders(), cache: "no-store",
+      signal: AbortSignal.any([ctrl.signal, AbortSignal.timeout(15000)]) })
       .then(debugResponse)
       .then((d) => {
-        if (!ctrl.signal.aborted && d.allowed) {
+        if (ctrl.signal.aborted) return;
+        if (!d.allowed) { setError("当前账号没有该私人空间的调试权限。"); return; }
+        if (d.allowed) {
           setSettings(d); setChats(d.conversations);
           const currentBot=location.pathname.match(/^\/app\/([^/]+)\/?$/)?.[1];
           const live=d.captureUntil && Date.parse(d.captureUntil)>Date.now();
@@ -164,9 +169,9 @@ export function BotDebugPanel({ org, home }: { org: string; home?: string }) {
           if(live){setCount(d.captureRounds);setMode("live");}
         }
       })
-      .catch(() => {if(!ctrl.signal.aborted)setError("无法读取调试会话");});
+      .catch(() => {if(!ctrl.signal.aborted)setError("暂时无法读取调试会话，请稍后重试。");});
     return () => ctrl.abort();
-  }, [org]);
+  }, [org,home,retryLoad]);
   useEffect(()=>{
     function stopOnClose(){
       const id=ownedSession.current;
@@ -310,6 +315,11 @@ export function BotDebugPanel({ org, home }: { org: string; home?: string }) {
     }catch(e){setError(e instanceof Error?e.message:"读取失败");}finally{setBusy(false);}
   }
   const active = settings?.captureUntil && Date.parse(settings.captureUntil) > Date.now();
+  if (!settings) return <section className="space-y-3">
+    <h2 className="text-heading3 font-semibold">Bot 上下文调试</h2>
+    <p role="status">{error || "正在核验调试权限…"}</p>
+    {error && <Button onClick={()=>reload(v=>v+1)}>重试</Button>}
+  </section>;
   const disabled = busy || !reason.trim() || !thread;
   return (
     <section className="space-y-4" data-testid="bot-debug-center">

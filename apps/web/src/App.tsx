@@ -105,6 +105,7 @@ const AdminPage = lazyComponent(() =>
 const AdminPluginsPage = lazyComponent(() =>
   import("./pages/plugins/AdminPluginsPage").then((module) => module.AdminPluginsPage),
 );
+const DebugWindow = lazyComponent(() => import("./pages/settings/DebugWindow").then(m => m.DebugWindow));
 const CompanySpaceEntry = lazyComponent(() => import("./pages/auth/CompanySpaceEntry").then(module=>module.CompanySpaceEntry));
 const CompanyWorkspacesPage = lazyComponent(() => import("./pages/auth/CompanyWorkspacesPage").then(module=>module.CompanyWorkspacesPage));
 const AppointmentsPage = lazyComponent(() =>
@@ -508,7 +509,12 @@ function SessionApp() {
                   )
                 }
               >
-                <Route element={<AppRailLayout boardEnabled={boardEnabled} />}>
+                <Route element={
+                  import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" &&
+                  searchParams.get("settings") === "bot-debug" && searchParams.get("debugWindow") === "1"
+                    ? <DebugWindow key={user?.id} />
+                    : <AppRailLayout boardEnabled={boardEnabled} />
+                }>
                   <Route path="/app" element={import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" ? <CompanySpaceEntry key={user?.id}/> : <ShellPage />} />
                   {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" && <>
                     <Route path="/app/project/:projectId" element={<CompanySpaceEntry key={user?.id}/>} />
