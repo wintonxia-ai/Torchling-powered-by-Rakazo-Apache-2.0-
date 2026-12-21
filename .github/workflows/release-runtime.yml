@@ -1,0 +1,32 @@
+name: Runtime release checks
+
+# H0 only verifies a candidate. Distribution requires OS signing and a detached signature.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24.24.0
+          package-manager-cache: false
+      - run: pnpm install --frozen-lockfile --ignore-scripts --filter "@rakazo/local-runtime..."
+      - run: node --test scripts/stage-a/runtime/package.test.mjs
+      - shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $dir = Join-Path $env:RUNNER_TEMP "runtime-candidate"
+          $built = node scripts/stage-a/runtime/package.mjs --out $dir | ConvertFrom-Json
+          node scripts/stage-a/runtime/verify-package.mjs --dir $dir --sha256 $built.sha256
+          node scripts/stage-a/runtime/install-smoke.mjs --dir $dir --sha256 $built.sha256

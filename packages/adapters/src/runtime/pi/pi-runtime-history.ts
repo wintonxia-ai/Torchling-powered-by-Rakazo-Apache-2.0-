@@ -335,7 +335,7 @@ export function speakerText(speaker: string, text: string): string {
  */
 export function toHistory(
   history: AgentRunRequest["history"],
-  prompt: string,
+  prompt: string | undefined,
   sourceMessageId?: string | null,
   /**
    * The tools this run offers, by the name the model calls them. Earlier tool steps replay as
@@ -346,7 +346,7 @@ export function toHistory(
   deferred: ReadonlySet<string> = new Set(),
 ): HistoryMessage[] {
   let duplicatePromptIndex = -1;
-  for (let index = history.length - 1; index >= 0; index -= 1) {
+  for (let index = history.length - 1; prompt !== undefined && index >= 0; index -= 1) {
     const message = history[index];
     if (
       message?.role === "user" &&

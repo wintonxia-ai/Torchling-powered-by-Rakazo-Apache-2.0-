@@ -11,7 +11,7 @@ import {
   verifyMcpInstall,
 } from "@rakazo/adapters";
 import type { Actor } from "@rakazo/contracts";
-import { ConnectionSetupError } from "@rakazo/contracts";
+import { ConnectionSetupError, McpExposureModeSchema } from "@rakazo/contracts";
 import {
   ClientError,
   comparePlugins,
@@ -51,6 +51,11 @@ export function capabilitiesRoutes(ctx: RouterContext) {
   const onOrganizationChange = (id: string) =>
     signalOrganizationCapabilities(deps.prisma, deps.events, id);
   const pluginMarketplace = createPluginMarketplace(deps.pluginMarketplaceRead);
+  const offline = process.env.STAGE_A_RUNTIME_OFFLINE_MARKETPLACE === "1";
+  function checkExternalImport() {
+    if (offline)
+      throw new ClientError("FORBIDDEN", "尚未启用外部 GitHub 连接，请联系管理员配置后再导入。");
+  }
   /** Removes an install and, for a plugin, the servers, secrets and skills it added. */
   const removeInstall = async (actor: Actor, id: string) => {
     const notify: Array<{ threadId: string; seq: number }> = [];
@@ -97,7 +102,17 @@ export function capabilitiesRoutes(ctx: RouterContext) {
     marketplace: {
       catalog: authed.marketplace.catalog.handler(async ({ input }) => {
         const [catalog, approved] = await Promise.all([
-          pluginMarketplace.catalog(input.query),
+          offline ||
+          (!deps.pluginMarketplaceRead &&
+            process.env.NODE_ENV === "test" &&
+            process.env.TORCHLING_ISOLATED_DRAFTS === "1")
+            ? {
+                entries: [],
+                unavailableRegistries: [],
+                skippedEntries: 0,
+                externalCatalogStatus: "isolated" as const,
+              }
+            : pluginMarketplace.catalog(input.query),
           approvedPluginEntries(deps.prisma),
         ]);
         // A plugin also listed by another registry shows once, as the version we reviewed.
@@ -124,7 +139,20 @@ export function capabilitiesRoutes(ctx: RouterContext) {
         const managedId = await managedOrganizationId(deps.prisma, context.actor);
         const rows = await deps.prisma.capabilityInstall.findMany({
           where: personalOrOrganizationItemIn(context.actor),
-          include: { availableIn: AVAILABILITY_SELECT },
+          include: {
+            availableIn: AVAILABILITY_SELECT,
+            mcpServers: {
+              where: personalOrOrganizationItemIn(context.actor),
+              select: {
+                id: true,
+                slug: true,
+                enabled: true,
+                defaultExposureMode: true,
+                readOnlyOnly: true,
+              },
+              orderBy: { slug: "asc" },
+            },
+          },
         });
         return rows.map((row) => ({
           id: row.id,
@@ -135,6 +163,14 @@ export function capabilitiesRoutes(ctx: RouterContext) {
           digest: row.digest,
           secretConfigured: Boolean(row.secretId),
           config: installConfig(row),
+          ...(row.mcpServers?.length
+            ? {
+                mcpServers: row.mcpServers.map((server) => ({
+                  ...server,
+                  defaultExposureMode: McpExposureModeSchema.parse(server.defaultExposureMode),
+                })),
+              }
+            : {}),
           ...(row.organizationId
             ? { organization: true, manageable: row.organizationId === managedId }
             : { availability: spaceAvailability(row) }),
@@ -159,6 +195,7 @@ export function capabilitiesRoutes(ctx: RouterContext) {
       }),
       install: authed.capabilities.install.handler(async ({ context, input }) => {
         if (input.kind === "plugin") {
+          checkExternalImport();
           return installPlugin(
             {
               prisma: deps.prisma,
@@ -289,6 +326,7 @@ export function capabilitiesRoutes(ctx: RouterContext) {
         };
       }),
       pluginPreview: authed.capabilities.pluginPreview.handler(async ({ context, input }) => {
+        checkExternalImport();
         try {
           const preview = await previewPluginInstall({
             source: input.source,

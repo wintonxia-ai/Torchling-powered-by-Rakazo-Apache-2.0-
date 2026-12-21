@@ -6,6 +6,7 @@ import { defineConfig } from "vitest/config";
 import { isolatedTestFiles } from "./scripts/vitest-project-paths.ts";
 
 const include = [
+  "scripts/stage-a/runtime/a5b-*.test.mts",
   ".agents/skills/*/*.test.ts",
   "packages/*/src/**/*.test.{ts,tsx}",
   "infra/sandboxes/supervisor/src/**/*.test.ts",
@@ -53,6 +54,11 @@ export default defineConfig({
   plugins: [lingui({ configPath: path.join(root, "lingui.config.ts") })],
   resolve: {
     alias: [
+      ...Object.entries({
+        "#a5b-gateway": "apps/api/src/torchling/stage-a-gateway/gateway.ts",
+        "#a5b-fixtures": "packages/local-runtime/src/queue/fixtures.ts",
+        "@rakazo/local-runtime": "packages/local-runtime/src/bootstrap/index.ts",
+      }).map(([find, file]) => ({ find, replacement: path.resolve(root, file) })),
       {
         // The published dist keeps JSX inside .js files, which vite cannot parse;
         // tests load the package's shipped TypeScript source instead.

@@ -56,7 +56,7 @@ export function BotCreatePicker({
         shouldFilter={false}
         className="h-auto max-h-(--available-height) rounded-none border-0 bg-transparent p-0"
       >
-        <label className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
+        <label className="flex shrink-0 items-center gap-2 rounded-t-xl border-b border-border px-3 py-2 focus-within:ring-2 focus-within:ring-inset focus-within:ring-focus-accent">
           <span className="shrink-0 text-body-sm text-muted-foreground">
             <Trans>To:</Trans>
           </span>
@@ -65,7 +65,7 @@ export function BotCreatePicker({
             onChange={(event) => setQuery(event.target.value)}
             placeholder={t`Search`}
             aria-label={t`Search`}
-            className="min-w-0 flex-1 bg-transparent text-body text-foreground outline-none placeholder:text-muted-foreground"
+            className="min-w-0 flex-1 bg-transparent text-body text-foreground outline-hidden placeholder:text-muted-foreground"
           />
         </label>
         <CommandList className="flex min-h-0 max-h-none flex-col overflow-hidden p-1 [&>[cmdk-list-sizer]]:flex [&>[cmdk-list-sizer]]:min-h-0 [&>[cmdk-list-sizer]]:flex-col">
@@ -110,23 +110,25 @@ export function BotCreatePicker({
               </span>
               <Trans>New group chat</Trans>
             </CommandItem>
-            {onCreateSpace && <CommandItem
-              value="create-space"
-              data-testid="create-new-space"
-              onSelect={() => onCreateSpace()}
-              className="gap-2"
-            >
-              <span className="flex size-[22px] shrink-0 items-center justify-center">
-                <Lock size={16} strokeWidth={1.8} aria-hidden="true" />
-              </span>
-              <span className="min-w-0 flex-1 truncate">
-                <Trans>New private space</Trans>
-              </span>
-              <PickerInfo
-                testId="picker-info-space"
-                label={t`Private workspace with its own bots and groups.`}
-              />
-            </CommandItem>}
+            {onCreateSpace && (
+              <CommandItem
+                value="create-space"
+                data-testid="create-new-space"
+                onSelect={() => onCreateSpace()}
+                className="gap-2"
+              >
+                <span className="flex size-[22px] shrink-0 items-center justify-center">
+                  <Lock size={16} strokeWidth={1.8} aria-hidden="true" />
+                </span>
+                <span className="min-w-0 flex-1 truncate">
+                  <Trans>New private space</Trans>
+                </span>
+                <PickerInfo
+                  testId="picker-info-space"
+                  label={t`Private workspace with its own bots and groups.`}
+                />
+              </CommandItem>
+            )}
           </CommandGroup>
           <CommandSeparator className="shrink-0" />
           <CommandGroup className="min-h-0 max-h-60 overflow-y-auto">

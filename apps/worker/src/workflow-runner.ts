@@ -1,21 +1,22 @@
 import { createHash, randomUUID } from "node:crypto";
-import { setTimeout as delay } from "node:timers/promises";
 import type { AgentRunModel, AgentRuntime, SecretStore } from "@rakazo/adapter-kit";
 import { builtinAgentTools, resolveOrganizationModelKey, runTorchlingTurn } from "@rakazo/adapters";
-import { workflowTableRules, workflowMethodNames, WorkflowDraftSchema, type DraftNode, type WorkflowDraft } from "@rakazo/contracts";
+import type { DraftNode, WorkflowDraft } from "@rakazo/contracts";
+import { WorkflowDraftSchema, workflowMethodNames, workflowTableRules } from "@rakazo/contracts";
+import { readOnlyNode } from "@rakazo/contracts/public-ledger";
+import { abortableDelay, deadlineSignal } from "@rakazo/core";
+import type { Pool, PrismaClient } from "@rakazo/db";
 import {
   bindTaskRole,
-  readTorchRoleSkill,
   companyChatModel,
   companyWorkspaceOrg,
   effectiveTaskRoles,
+  readTorchRoleSkill,
   recordUsage,
-  type Pool,
-  type PrismaClient,
+  startPrivateWorkflow,
 } from "@rakazo/db";
-
-import {checkWorkflowTable} from "./workflow-table.js";
-import {queueWorkflowEngineering, workflowEngineeringReceipt} from "./workflow-engineering.js";
+import { queueWorkflowEngineering, workflowEngineeringReceipt } from "./workflow-engineering.js";
+import { checkWorkflowTable } from "./workflow-table.js";
 
 type Tx = Pick<Pool, "query">;
 type Instance = {
@@ -25,6 +26,7 @@ type Instance = {
   space_id: string;
   coordinator: string;
   grant_revision: number;
+  revision: number;
   definition: WorkflowDraft;
 };
 type NodeRow = {
@@ -37,7 +39,7 @@ type NodeRow = {
   target: string | null;
 };
 type Work = { run: Instance; node: DraftNode; attempt: number; lease: string; input: string };
-type Deps = { prisma: PrismaClient; secretStore: SecretStore };
+type Deps = { prisma: PrismaClient; secretStore: SecretStore; mcpAllowPrivateEndpoint: boolean };
 async function transaction<T>(pool: Pool, fn: (tx: Tx) => Promise<T>): Promise<T> {
   const tx = await pool.connect();
   try {
@@ -109,6 +111,17 @@ async function next(pool: Pool, org: string): Promise<Work | undefined> {
     ).rows[0];
     if (!i) return;
     const d = WorkflowDraftSchema.parse(i.definition);
+    if (
+      (
+        await tx.query(
+          "SELECT torchling_governance.public_workflow_node($1,$2::jsonb) AS blocked",
+          [i.org, JSON.stringify(d.nodes)],
+        )
+      ).rows[0]?.blocked
+    ) {
+      await fail(tx, i, null, readOnlyNode);
+      return;
+    }
     if (!(await authorized(tx, i))) {
       await fail(tx, i, null, "流程协调授权已撤销或主 Bot 已变更");
       return;
@@ -117,11 +130,12 @@ async function next(pool: Pool, org: string): Promise<Work | undefined> {
       "UPDATE torchling_governance.workflow_instances SET updated_at=now() WHERE id=$1",
       [i.id],
     );
-    const receipt=await workflowEngineeringReceipt(tx,i.id);
+    const receipt = await workflowEngineeringReceipt(tx, i.id);
     if (receipt) {
-      const node=d.nodes.find(n=>n.id===receipt.node && n.kind==="ENGINEERING_TASK");
-      if (!node || !receipt.body) await fail(tx,i,receipt.node,receipt.error ?? "工程回执与节点不符");
-      else await deliver(tx,i,node,receipt.attempt,receipt.body);
+      const node = d.nodes.find((n) => n.id === receipt.node && n.kind === "ENGINEERING_TASK");
+      if (!node || !receipt.body)
+        await fail(tx, i, receipt.node, receipt.error ?? "工程回执与节点不符");
+      else await deliver(tx, i, node, receipt.attempt, receipt.body);
       return;
     }
     const expired = (
@@ -205,8 +219,11 @@ async function next(pool: Pool, org: string): Promise<Work | undefined> {
         return;
       }
       const input = inputs
-        .map((p) => n.kind==="BOT_TASK" && n.nodeTools?.includes("read_workflow_input")
-          ? p.artifact+" · "+p.label : p.body ?? "")
+        .map((p) =>
+          n.kind === "BOT_TASK" && n.nodeTools?.includes("read_workflow_input")
+            ? `${p.artifact} · ${p.label}`
+            : (p.body ?? ""),
+        )
         .filter(Boolean)
         .join("\n\n");
       const attempt = row.attempt + 1;
@@ -214,12 +231,28 @@ async function next(pool: Pool, org: string): Promise<Work | undefined> {
         await fail(tx, i, n.id, "节点输入超过限制，请通过较小的成果重新运行");
         return;
       }
+      if (n.kind === "ENGINEERING_TASK" || n.kind === "BOT_TASK") {
+        await startPrivateWorkflow.intent.checkEntry({
+          kind: "workflow",
+          trigger: attempt > 1 ? "11" : "09",
+          phase: "execute",
+          org: i.org,
+          actor: i.owner_id,
+          space: i.space_id,
+          tx,
+          version: String(i.revision),
+          data: { root: i.id, node: n, attempt },
+        });
+      }
       if (n.kind === "ENGINEERING_TASK") {
-        const reason=await queueWorkflowEngineering(tx,i,n,attempt);
-        if (reason) await fail(tx,i,n.id,reason);
+        const reason = await queueWorkflowEngineering(tx, i, n, attempt);
+        if (reason) await fail(tx, i, n.id, reason);
         else {
-          await tx.query("UPDATE torchling_governance.workflow_node_runs SET state='running',attempt=$3,expires_at=now()+interval '1 hour',updated_at=now() WHERE instance=$1 AND node=$2",[i.id,n.id,attempt]);
-          await event(tx,i,n.id,"engineering_queued");
+          await tx.query(
+            "UPDATE torchling_governance.workflow_node_runs SET state='running',attempt=$3,expires_at=now()+interval '1 hour',updated_at=now() WHERE instance=$1 AND node=$2",
+            [i.id, n.id, attempt],
+          );
+          await event(tx, i, n.id, "engineering_queued");
         }
         return;
       }
@@ -260,7 +293,7 @@ async function next(pool: Pool, org: string): Promise<Work | undefined> {
 }
 async function execute(deps: Deps, runtime: AgentRuntime, w: Work, signal: AbortSignal) {
   const { run: i, node: n } = w,
-    scope = { userId: i.owner_id, spaceId: i.space_id, botId: n.botId, taskId: i.id + "/" + n.id };
+    scope = { userId: i.owner_id, spaceId: i.space_id, botId: n.botId, taskId: `${i.id}/${n.id}` };
   const roles = await effectiveTaskRoles(deps.prisma, i.org, scope),
     role = roles.find((r) => r.id === n.assignmentRoleId);
   if (!role) throw Error("执行岗位已失效");
@@ -275,7 +308,7 @@ async function execute(deps: Deps, runtime: AgentRuntime, w: Work, signal: Abort
     const material = await resolveOrganizationModelKey(
       deps,
       scope,
-      "organization:" + connection.id,
+      `organization:${connection.id}`,
       connection.provider,
       connection.modelId,
     );
@@ -294,26 +327,40 @@ async function execute(deps: Deps, runtime: AgentRuntime, w: Work, signal: Abort
   const runId = w.lease;
   const prompt = [
     n.name,
-    "任务输入：" + n.input,
-    "交付物：" + n.output,
-    "完成标准：" + n.criteria,
-    workflowTableRules(n.criteria).columns.length>0 && "只交付一张 Markdown 表格，分隔行每列用三个短横线。核对列名为："+workflowTableRules(n.criteria).columns.join("、")+"。乘积核对的数值列只填十进制数字，不附加单位。按原始资料如实填写，缺资料时写待确认，不可臆造换算或以零填充。",
-    w.input && "上游已交付内容：\n" + w.input,
+    `任务输入：${n.input}`,
+    `交付物：${n.output}`,
+    `完成标准：${n.criteria}`,
+    workflowTableRules(n.criteria).columns.length > 0 &&
+      "只交付一张 Markdown 表格，分隔行每列用三个短横线。核对列名为：" +
+        workflowTableRules(n.criteria).columns.join("、") +
+        "。乘积核对的数值列只填十进制数字，不附加单位。按原始资料如实填写，缺资料时写待确认，不可臆造换算或以零填充。",
+    w.input && `上游已交付内容：\n${w.input}`,
   ]
     .filter(Boolean)
     .join("\n");
-  const nodeTools=n.nodeTools ?? [];
-  const methods=workflowMethodNames(n.input);
-  if(methods.length && (!nodeTools.includes("skill_read") || methods.includes("")))throw Error("WORKFLOW_METHOD_UNAVAILABLE");
-  const tools=builtinAgentTools.filter(t=>t.name==="skill_read" && nodeTools.includes("skill_read"));
-  if (nodeTools.includes("read_workflow_input")) tools.push({
-    name:"read_workflow_input",description:"按成果编号读取本节点直接上游已交付的内容。",
-    inputSchema:{type:"object",properties:{id:{type:"string"}},required:["id"],additionalProperties:false}
-  });
+  const nodeTools = n.nodeTools ?? [];
+  const methods = workflowMethodNames(n.input);
+  if (methods.length && (!nodeTools.includes("skill_read") || methods.includes("")))
+    throw Error("WORKFLOW_METHOD_UNAVAILABLE");
+  const tools = builtinAgentTools.filter(
+    (t) => t.name === "skill_read" && nodeTools.includes("skill_read"),
+  );
+  if (nodeTools.includes("read_workflow_input"))
+    tools.push({
+      name: "read_workflow_input",
+      description: "按成果编号读取本节点直接上游已交付的内容。",
+      inputSchema: {
+        type: "object",
+        properties: { id: { type: "string" } },
+        required: ["id"],
+        additionalProperties: false,
+      },
+    });
   let output = "";
+  signal.throwIfAborted();
   const stream = runTorchlingTurn(
     { ...deps, runtime },
-    { ...scope, directModel: true, workflowMethods:methods, messageRef: runId },
+    { ...scope, directModel: true, workflowMethods: methods, messageRef: runId },
     {
       botId: n.botId,
       runId,
@@ -323,9 +370,11 @@ async function execute(deps: Deps, runtime: AgentRuntime, w: Work, signal: Abort
       instructions: bot.instructions ?? "",
       history: [],
       tools,
-      executeTool:async(name,args)=>{
-        return deps.prisma.$transaction(async tx=>{
-          const [allowed]=await tx.$queryRaw<unknown[]>`SELECT 1 FROM torchling_governance.workflow_instances i
+      executeTool: async (name, args) => {
+        return deps.prisma.$transaction(async (tx) => {
+          const [allowed] = await tx.$queryRaw<
+            unknown[]
+          >`SELECT 1 FROM torchling_governance.workflow_instances i
             JOIN torchling_governance.current_private_coordinators g ON g.org=i.org AND g.owner_id=i.owner_id
               AND g.space_id=i.space_id AND g.revision=i.grant_revision AND g.bot=i.coordinator
             JOIN torchling_governance.workflow_node_runs nr ON nr.instance=i.id
@@ -334,10 +383,17 @@ async function execute(deps: Deps, runtime: AgentRuntime, w: Work, signal: Abort
             WHERE i.id=${i.id}::uuid AND i.state='running' AND nr.node=${n.id}::uuid AND nr.lease=${w.lease}::uuid
               AND nr.state='running' AND nr.expires_at>now() AND EXISTS(SELECT FROM torchling_governance.skill_center_bot_roles(i.org,i.owner_id,i.space_id,b.bot) r WHERE r.id=b.role_key)
             FOR SHARE OF i,nr,b`;
-          let result:Record<string,unknown>={error:"节点、任职、工具或资料授权无效"};
-          if (allowed && tools.some(t=>t.name===name)) {
-            if(name==="skill_read" && typeof args.name==="string" && methods.includes(args.name) && args.file===undefined) {
-              const matches=await tx.$queryRaw<{skillId:string;name:string;content:string;digest:string}[]>`
+          let result: Record<string, unknown> = { error: "节点、任职、工具或资料授权无效" };
+          if (allowed && tools.some((t) => t.name === name)) {
+            if (
+              name === "skill_read" &&
+              typeof args.name === "string" &&
+              methods.includes(args.name) &&
+              args.file === undefined
+            ) {
+              const matches = await tx.$queryRaw<
+                { skillId: string; name: string; content: string; digest: string }[]
+              >`
                 SELECT s.id AS "skillId",s.name,s.content,encode(sha256(convert_to(s.content,'UTF8')),'hex') AS digest
                 FROM torchling_governance.personal_skill_training t
                 JOIN torchling_governance.private_skill_workspaces h USING(org,uid,space)
@@ -348,23 +404,38 @@ async function execute(deps: Deps, runtime: AgentRuntime, w: Work, signal: Abort
                   AND ${role.key}=ANY(t.roles) AND s.name=${args.name}
                   AND NOT EXISTS(SELECT 1 FROM public.agent_skill_spaces other WHERE other."skillId"=s.id)
                 LIMIT 2`;
-              const pin=n.methodPins?.find(s=>s.name===args.name);
-              if(matches.length===1 && matches[0]?.content.trim() && pin && pin.skillId===matches[0].skillId && pin.digest===matches[0].digest)
-                result=matches[0];
-            } else if(name==="skill_read" && typeof args.name==="string")
-              result=await readTorchRoleSkill(tx,{...scope,id:w.lease},{name:args.name,file:typeof args.file==="string"?args.file:undefined}) ?? result;
-            if(name==="read_workflow_input" && typeof args.id==="string"){
-              const upstream=i.definition.edges.filter(e=>!e.maxReturns && e.to===n.id).map(e=>e.from);
-              const [artifact]=await tx.$queryRaw<{id:string;body:string;sha256:string}[]>`SELECT a.id::text,a.body,a.sha256
+              const pin = n.methodPins?.find((s) => s.name === args.name);
+              if (
+                matches.length === 1 &&
+                matches[0]?.content.trim() &&
+                pin &&
+                pin.skillId === matches[0].skillId &&
+                pin.digest === matches[0].digest
+              )
+                result = matches[0];
+            } else if (name === "skill_read" && typeof args.name === "string")
+              result =
+                (await readTorchRoleSkill(
+                  tx,
+                  { ...scope, id: w.lease },
+                  { name: args.name, file: typeof args.file === "string" ? args.file : undefined },
+                )) ?? result;
+            if (name === "read_workflow_input" && typeof args.id === "string") {
+              const upstream = i.definition.edges
+                .filter((e) => !e.maxReturns && e.to === n.id)
+                .map((e) => e.from);
+              const [artifact] = await tx.$queryRaw<
+                { id: string; body: string; sha256: string }[]
+              >`SELECT a.id::text,a.body,a.sha256
                 FROM torchling_governance.workflow_node_runs p JOIN torchling_governance.workflow_artifacts a
                 ON a.instance=p.instance AND a.node=p.node AND a.id=p.artifact AND a.version=p.attempt
                 WHERE p.instance=${i.id}::uuid AND p.node::text=ANY(${upstream}::text[]) AND a.id::text=${args.id}
                   AND p.state='completed' AND (p.target IS NULL OR p.target=${n.id}::uuid)`;
-              if(artifact)result=artifact;
+              if (artifact) result = artifact;
             }
           }
           await tx.$executeRaw`INSERT INTO torchling_governance.workflow_events(instance,node,kind,actor,note)
-            VALUES(${i.id}::uuid,${n.id}::uuid,${result.error?"tool_denied":"tool_read"},${n.botId},${JSON.stringify({tool:name,attempt:w.attempt,role:role.key,artifact:result.id??null,skill:result.skillId,digest:result.digest})})`;
+            VALUES(${i.id}::uuid,${n.id}::uuid,${result.error ? "tool_denied" : "tool_read"},${n.botId},${JSON.stringify({ tool: name, attempt: w.attempt, role: role.key, artifact: result.id ?? null, skill: result.skillId, digest: result.digest })})`;
           return result;
         });
       },
@@ -377,14 +448,20 @@ async function execute(deps: Deps, runtime: AgentRuntime, w: Work, signal: Abort
   );
   let ended = false;
   for await (const e of stream) {
+    signal.throwIfAborted();
     if (e.type === "text") output += e.text;
     if (e.type === "done") {
       output = e.text || output;
       ended = true;
     }
-    if ((e.type==="tool" && !tools.some(t=>t.name===e.name)) || ["takeover", "ask"].includes(e.type) || output.length > 48000)
+    if (
+      (e.type === "tool" && !tools.some((t) => t.name === e.name)) ||
+      ["takeover", "ask"].includes(e.type) ||
+      output.length > 48000
+    )
       throw Error("节点输出不符合交付约定");
   }
+  signal.throwIfAborted();
   if (!ended || !output.trim()) throw Error("没有收到完整成果");
   return output;
 }
@@ -404,16 +481,13 @@ export async function runWorkflows(
         const work = await next(pool, org);
         if (work) {
           const { run: i, node: n } = work;
-          let output: string | undefined, methodUnavailable=false;
+          let output: string | undefined,
+            methodUnavailable = false;
           try {
-            output = await execute(
-              deps,
-              runtime,
-              work,
-              AbortSignal.any([signal, AbortSignal.timeout(90000)]),
-            );
+            output = await execute(deps, runtime, work, deadlineSignal(90000, signal));
           } catch (error) {
-            methodUnavailable=error instanceof Error && error.message==="WORKFLOW_METHOD_UNAVAILABLE";
+            methodUnavailable =
+              error instanceof Error && error.message === "WORKFLOW_METHOD_UNAVAILABLE";
             if (signal.aborted) return;
           }
           await transaction(pool, async (tx) => {
@@ -430,18 +504,25 @@ export async function runWorkflows(
               [org, scope.userId, scope.spaceId, scope.botId],
             );
             const key =
-              n.assignmentRoleId === "ROLE-001" ? "personal-main" : "private/" + n.assignmentRoleId;
+              n.assignmentRoleId === "ROLE-001" ? "personal-main" : `private/${n.assignmentRoleId}`;
             if (!(await authorized(tx, i)) || !role.rows.some((r) => r.id === key)) {
               await fail(tx, i, n.id, "协调授权或节点任职已失效");
               return;
             }
             if (!output) {
-              await fail(tx, i, n.id, methodUnavailable?"指定的自训技能不可用，请核对技能版本、创建 Bot、执行岗位和节点读取授权。更换版本需重新保存和发布。":"模型调用未完成，请检查任职、模型授权与连接后重试");
+              await fail(
+                tx,
+                i,
+                n.id,
+                methodUnavailable
+                  ? "指定的自训技能不可用，请核对技能版本、创建 Bot、执行岗位和节点读取授权。更换版本需重新保存和发布。"
+                  : "模型调用未完成，请检查任职、模型授权与连接后重试",
+              );
               return;
             }
-            const issue=checkWorkflowTable(n.criteria,output);
-            if(issue){
-              await fail(tx,i,n.id,issue);
+            const issue = checkWorkflowTable(n.criteria, output);
+            if (issue) {
+              await fail(tx, i, n.id, issue);
               return;
             }
             await deliver(tx, i, n, work.attempt, output);
@@ -450,7 +531,7 @@ export async function runWorkflows(
       } catch {
         if (!signal.aborted) onError();
       }
-      await delay(500, undefined, { signal }).catch(() => {});
+      await abortableDelay(500, signal);
     }
   }
 }

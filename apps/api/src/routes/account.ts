@@ -1,5 +1,3 @@
-import { companyVoiceInfo, companyWorkspaceOrg } from "@rakazo/db";
-import { changeCompanyVoice } from "../calls/company-voice.js";
 import { ORPCError } from "@orpc/server";
 import {
   changeUserTimezone,
@@ -23,7 +21,6 @@ import type {
   SettingsScope,
   SpaceChangeKind,
 } from "@rakazo/contracts";
-import { parseLabs } from "@rakazo/contracts";
 import {
   abortableDelay,
   approvalModeFromPreference,
@@ -37,6 +34,8 @@ import {
   auditLogAccess,
   auditLogScope,
   commitBotUpdate,
+  companyVoiceInfo,
+  companyWorkspaceOrg,
   deploymentModelChangesScope,
   findAutoReviewPreference,
   findDefaultVoiceCredential,
@@ -66,6 +65,7 @@ import { aiConsentStatus, allowAiConsent, declineAiConsent } from "../account/ai
 import { createAccessGrant, listAccessGrants, revokeAccessGrant } from "../auth/access-grants.js";
 import { requireAdmin } from "../auth/admins.js";
 import type { BillingService } from "../billing/billing.js";
+import { changeCompanyVoice } from "../calls/company-voice.js";
 import {
   disconnectVoiceCredential,
   effectiveVoiceStatus,
@@ -90,6 +90,7 @@ import {
 import type { RouterDeps } from "../router.js";
 import type { RouterContext } from "./context.js";
 import { HEARTBEAT, meDto, mergeStreams, withHeartbeats } from "./shared.js";
+import { dialogueScope } from "./torchling-dialogues/index.js";
 
 const ROSTER_CHANGED = Symbol("roster changed");
 const ORGANIZATIONS_CHANGED = Symbol("organizations changed");
@@ -261,15 +262,9 @@ export function accountRoutes(ctx: RouterContext) {
         const userId = context.actor.userId;
         const botAvatarSet = input.botAvatarSet;
         // A feature the deployment turns on is not the account's choice, so it is not saved with it.
-        const deploymentLabs = deps.env?.deploymentLabs ?? [];
-        const labs =
-          input.labs === undefined
-            ? undefined
-            : parseLabs(input.labs).filter((feature) => !deploymentLabs.includes(feature));
         const data = {
           ...(input.locale === undefined ? {} : { locale: input.locale }),
           ...(botAvatarSet === undefined ? {} : { botAvatarSet }),
-          ...(labs === undefined ? {} : { labs }),
           ...input.chatPreferences,
         };
         if (input.timezone !== undefined) {
@@ -477,6 +472,7 @@ export function accountRoutes(ctx: RouterContext) {
           signal: AbortSignal,
           special?:
             | "meetingCalendar"
+            | "directMessage"
             | "nativeCalendar"
             | "deviceWork"
             | "pages"
@@ -486,7 +482,9 @@ export function accountRoutes(ctx: RouterContext) {
         ): AsyncGenerator<{ spaceChange: SpaceChangeKind }> {
           if (!followSpaceChanges) return;
           let scope = spaceId;
-          if (special === "meetingCalendar") {
+          if (special === "directMessage") {
+            scope = dialogueScope(userId);
+          } else if (special === "meetingCalendar") {
             if (!deps.meetingCalendar) return;
             scope = meetingCalendarScope(spaceId, userId);
           } else if (special === "nativeCalendar") {
@@ -512,6 +510,7 @@ export function accountRoutes(ctx: RouterContext) {
                 special
                   ? spaceChange === special
                   : spaceChange !== "meetingCalendar" &&
+                    spaceChange !== "directMessage" &&
                     spaceChange !== "nativeCalendar" &&
                     spaceChange !== "deviceWork" &&
                     spaceChange !== "pages" &&
@@ -544,6 +543,7 @@ export function accountRoutes(ctx: RouterContext) {
             rosterChanges(signal),
             spaceChanges(signal),
             spaceChanges(signal, "meetingCalendar"),
+            ...(companyWorkspaceOrg() ? [spaceChanges(signal, "directMessage")] : []),
             spaceChanges(signal, "nativeCalendar"),
             // Only a paired phone acts on it; it reads its work with its own credential.
             ...(context.nativeSessionId ? [spaceChanges(signal, "deviceWork")] : []),
@@ -686,9 +686,20 @@ export function accountRoutes(ctx: RouterContext) {
         return effectiveVoiceStatus(deps, context.actor, input?.scope);
       }),
       credentials: authed.voice.credentials.handler(async ({ context, input }) => {
-        if(companyWorkspaceOrg()){
-          const row=await companyVoiceInfo(deps.prisma,context.actor);
-          return row?[toVoiceCredential({...row,isDefault:true,server:await voiceCredentialServer(deps,context.actor,{provider:row.provider,secretId:""})})]:[];
+        if (companyWorkspaceOrg()) {
+          const row = await companyVoiceInfo(deps.prisma, context.actor);
+          return row
+            ? [
+                toVoiceCredential({
+                  ...row,
+                  isDefault: true,
+                  server: await voiceCredentialServer(deps, context.actor, {
+                    provider: row.provider,
+                    secretId: "",
+                  }),
+                }),
+              ]
+            : [];
         }
         const target = await voicePreferenceTarget(deps.prisma, context.actor, input?.scope);
         const [rows, preferences] = await Promise.all([
@@ -729,15 +740,20 @@ export function accountRoutes(ctx: RouterContext) {
           signal: context.signal,
         }),
       ),
-      disconnect: authed.voice.disconnect.handler(async ({context,input})=>{
-        if(companyWorkspaceOrg()){
-          await changeCompanyVoice(deps,context.actor,input.provider,{remove:true});
-          return {ok:true as const};
+      disconnect: authed.voice.disconnect.handler(async ({ context, input }) => {
+        if (companyWorkspaceOrg()) {
+          await changeCompanyVoice(deps, context.actor, input.provider, { remove: true });
+          return { ok: true as const };
         }
-        return disconnectVoiceCredential(deps,context.actor,{provider:input.provider});
+        return disconnectVoiceCredential(deps, context.actor, { provider: input.provider });
       }),
       setVoice: authed.voice.setVoice.handler(async ({ context, input }) => {
-        if(companyWorkspaceOrg())return toVoiceStatus(await changeCompanyVoice(deps,context.actor,input.provider,{voiceId:input.voiceId}));
+        if (companyWorkspaceOrg())
+          return toVoiceStatus(
+            await changeCompanyVoice(deps, context.actor, input.provider, {
+              voiceId: input.voiceId,
+            }),
+          );
         const cred = await withTransactionRetry(() =>
           deps.prisma.$transaction(
             async (tx) => {

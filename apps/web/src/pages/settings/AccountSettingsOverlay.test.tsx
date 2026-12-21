@@ -136,7 +136,7 @@ vi.mock("../../components/computers/ComputerDeviceSettings", () => ({
 }));
 vi.mock("../../components/DesktopUpdates", () => ({ DesktopUpdateSection: () => null }));
 vi.mock("../../lib/auth/auth", () => ({
-  authClient: { changePassword: vi.fn(), updateUser: vi.fn() },
+  authClient: { changePassword: vi.fn(), updateUser: vi.fn(), useSession: () => ({ data: null }) },
 }));
 vi.mock("../../lib/locale/i18n", () => ({
   getActiveUiLocale: () => "en",

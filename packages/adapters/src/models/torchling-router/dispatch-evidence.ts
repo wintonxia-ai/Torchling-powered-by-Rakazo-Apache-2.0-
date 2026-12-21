@@ -1,15 +1,19 @@
 import { createHash } from "node:crypto";
 import type { AgentRunRequest } from "@rakazo/adapter-kit";
-import { sealDebugPayload, type PrismaClient } from "@rakazo/db";
-import { redactWirePayload } from "./redact-wire-payload.js";
+import type { PositionPin } from "@rakazo/contracts/stage-a";
+import type { PrismaClient } from "@rakazo/db";
+import { sealDebugPayload } from "@rakazo/db";
 import { bestEffort } from "@rakazo/logging";
+import { inspectPosition } from "../../stage-a/schedule/inference-trace.js";
+import { redactWirePayload } from "./redact-wire-payload.js";
+
 type Scope = { spaceId: string; botId: string; userId: string; taskId: string };
 export type EvidenceSource = { kind: string; id: string; text: string };
 type Match = { pointer: string; start: number; end: number };
 // A tool result may itself be serialized JSON in a provider message.
 // Match the exact escaped body and keep offsets in the provider string.
 function skillWireText(text: string) {
-  return JSON.stringify(text).slice(1,-1);
+  return JSON.stringify(text).slice(1, -1);
 }
 /** JSON Pointer plus UTF-16 offsets into the provider string. No source text is stored. */
 function locate(value: unknown, text: string, pointer: string, matches: Match[], depth = 0) {
@@ -27,7 +31,7 @@ function locate(value: unknown, text: string, pointer: string, matches: Match[],
       locate(
         child,
         text,
-        pointer + "/" + key.replaceAll("~", "~0").replaceAll("/", "~1"),
+        `${pointer}/${key.replaceAll("~", "~0").replaceAll("/", "~1")}`,
         matches,
         depth + 1,
       );
@@ -91,11 +95,24 @@ export async function withDispatchEvidence(
               }))
           : [];
       const observed = sources.filter((s) => s.text.length > 0).slice(0, 64);
-      const escapedSkills = fragments.map((f,i)=>f.kind==="岗位私有技能" ? skillWireText(observed[i]!.text) : undefined);
+      const escapedSkills = fragments.map((f, i) =>
+        f.kind === "岗位私有技能" ? skillWireText(observed[i]!.text) : undefined,
+      );
       if (e.phase === "sdk_result" && eligible[0]?.capture && e.visibleOutput !== undefined) {
-        const reply = {role:"assistant", content:e.visibleOutput, truncated:e.outputTruncated ?? false};
-        sealed = await bestEffort("torchling.debug_seal_output", sealDebugPayload(db,
-          {org,uid:scope.userId,space:scope.spaceId,attempt:e.id}, JSON.stringify(redactWirePayload(reply,new Set([reply.content]))))) ?? null;
+        const reply = {
+          role: "assistant",
+          content: e.visibleOutput,
+          truncated: e.outputTruncated ?? false,
+        };
+        sealed =
+          (await bestEffort(
+            "torchling.debug_seal_output",
+            sealDebugPayload(
+              db,
+              { org, uid: scope.userId, space: scope.spaceId, attempt: e.id },
+              JSON.stringify(redactWirePayload(reply, new Set([reply.content]))),
+            ),
+          )) ?? null;
         state = sealed ? "captured" : "key_unavailable";
       }
       if (typeof e.body === "string") {
@@ -117,7 +134,9 @@ export async function withDispatchEvidence(
               const visible = new Set(
                 observed
                   .filter(
-                    (s) => s.kind === "本次任职" || (!eligible[0]?.workflow && (s.kind === "用户输入" || s.kind === "对话历史")),
+                    (s) =>
+                      s.kind === "本次任职" ||
+                      (!eligible[0]?.workflow && (s.kind === "用户输入" || s.kind === "对话历史")),
                   )
                   .map((s) => s.text),
               );
@@ -127,7 +146,13 @@ export async function withDispatchEvidence(
                   sealDebugPayload(
                     db,
                     { org, uid: scope.userId, space: scope.spaceId, attempt: e.id },
-                    JSON.stringify(redactWirePayload(json, visible, observed.filter(s => s.kind === "本次任职").map(s => s.text))),
+                    JSON.stringify(
+                      redactWirePayload(
+                        json,
+                        visible,
+                        observed.filter((s) => s.kind === "本次任职").map((s) => s.text),
+                      ),
+                    ),
                   ),
                 )) ?? null;
               state = sealed ? "captured" : "key_unavailable";
@@ -139,27 +164,32 @@ export async function withDispatchEvidence(
             const list = Array.isArray(value) ? value : [value];
             // Preserve system instructions and the newest turn, using original wire offsets.
             const tail = name === "messages" || name === "contents" || name === "input";
-            for (let i=0; i<Math.min(list.length,256); i++) {
-              const j = tail && list.length>256 && i>=32 ? list.length-256+i : i;
+            for (let i = 0; i < Math.min(list.length, 256); i++) {
+              const j = tail && list.length > 256 && i >= 32 ? list.length - 256 + i : i;
               const part = list[j];
               const data = JSON.stringify(part);
-              const field = Array.isArray(value) ? name + "[" + j + "]" : name;
+              const field = Array.isArray(value) ? `${name}[${j}]` : name;
               for (const [index, f] of fragments.entries()) {
                 const before = f.locations.length;
                 locate(
                   part,
                   observed[index]!.text,
-                  "/" + name + (Array.isArray(value) ? "/" + j : ""),
+                  `/${name}${Array.isArray(value) ? `/${j}` : ""}`,
                   f.locations,
                 );
                 const escaped = escapedSkills[index];
                 if (escaped && escaped !== observed[index]!.text && f.locations.length === before) {
-                  locate(part, escaped, "/" + name + (Array.isArray(value) ? "/" + j : ""), f.locations);
+                  locate(
+                    part,
+                    escaped,
+                    `/${name}${Array.isArray(value) ? `/${j}` : ""}`,
+                    f.locations,
+                  );
                 }
                 if (f.locations.length > before) f.fields.push(field);
               }
               sections.push({
-                field: Array.isArray(value) ? name + "[" + j + "]" : name,
+                field: Array.isArray(value) ? `${name}[${j}]` : name,
                 bytes: Buffer.byteLength(data),
                 digest: createHash("sha256").update(data).digest("hex"),
               });
@@ -178,6 +208,31 @@ export async function withDispatchEvidence(
       ,${JSON.stringify({ previousAttempt: e.previousAttempt, endpoint: e.endpoint, finishReason: e.finishReason, usage: e.usage, toolNames: e.toolNames })}::jsonb
       FROM torchling_governance.active_bot_debuggers g JOIN torchling_governance.bot_debug_grants d USING(org,uid) JOIN torchling_governance.private_skill_workspaces h ON h.org=g.org AND h.uid=g.uid JOIN public.bots b ON b."spaceId"=h.space AND b."userId"=h.uid WHERE g.org=${org} AND g.uid=${scope.userId} AND h.space=${scope.spaceId} AND b.id=${scope.botId} AND b."archivedAt" IS NULL ON CONFLICT DO NOTHING`,
       );
+    },
+  };
+}
+
+/** Independent of optional legacy capture. Only the per-attempt six-field projection leaves this adapter. */
+export function withPositionEvidence(
+  request: AgentRunRequest,
+  pin: PositionPin,
+  record: (attempt: string, proof: ReturnType<typeof inspectPosition> | null) => Promise<void>,
+): AgentRunRequest {
+  return {
+    ...request,
+    onProviderDispatch: async (event) => {
+      if (event.phase === "dispatch" && event.run === request.runId) {
+        let proof: ReturnType<typeof inspectPosition> | null = null;
+        if (typeof event.body === "string") {
+          try {
+            proof = inspectPosition(event.body, pin);
+          } catch {
+            /* Opaque provider encoding. */
+          }
+        }
+        await record(event.id, proof);
+      }
+      await request.onProviderDispatch?.({ ...event, body: undefined, visibleOutput: undefined });
     },
   };
 }

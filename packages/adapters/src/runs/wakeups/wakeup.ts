@@ -600,27 +600,30 @@ export class GraphileJobWorkerHost implements JobWorkerHost {
   }
 }
 
-/**
- * Scheduled and maintenance jobs mostly wait on the network, so each starts as soon as it
- * is due. A slow job only occupies its own slot; per-entity safety comes from job keys
- * and row claims, never from running jobs one at a time.
- */
-const MAINTENANCE_JOB_CONCURRENCY = 100;
-const MAINTENANCE_LOCAL_QUEUE_SIZE = 10;
-
 /** Long agent turns cannot occupy the capacity reserved for other workloads. */
 export function createReservedGraphileJobWorkerHost(
   pool: Pool,
-  options: { concurrency?: number; pollInterval?: number } = {},
+  options: {
+    concurrency?: number;
+    pollInterval?: number;
+    maintenanceConcurrency?: number;
+    maintenanceLocalQueueSize?: number;
+    maintenancePollInterval?: number;
+  } = {},
 ): JobWorkerHost {
+  const maintenanceConcurrency = options.maintenanceConcurrency ?? 4;
   const hosts = (["interactive", "background", "maintenance"] as const).map(
     (workload) =>
       new GraphileJobWorkerHost(pool, {
-        ...options,
+        pollInterval: options.pollInterval,
         ...(workload === "maintenance"
           ? {
-              concurrency: MAINTENANCE_JOB_CONCURRENCY,
-              localQueueSize: MAINTENANCE_LOCAL_QUEUE_SIZE,
+              concurrency: maintenanceConcurrency,
+              localQueueSize: Math.max(
+                maintenanceConcurrency,
+                options.maintenanceLocalQueueSize ?? 4,
+              ),
+              pollInterval: options.maintenancePollInterval ?? 2000,
             }
           : { concurrency: workload === "interactive" ? options.concurrency : 1 }),
         workload,

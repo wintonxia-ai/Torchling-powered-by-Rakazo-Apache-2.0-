@@ -429,6 +429,7 @@ export const MessageBlock = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("handoff"),
+    routeKind: z.enum(["invite", "call", "result"]).optional(),
     fromBotId: Id,
     toBotId: Id,
     text: z.string(),

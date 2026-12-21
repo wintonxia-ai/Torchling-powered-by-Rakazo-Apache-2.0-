@@ -23,6 +23,7 @@ import {
   AnswerTooLongError,
   answerToolQuestion,
   appendEventInTransaction,
+  companyWorkspaceOrg,
   createExternalConversationRepos,
   createThreadMessageInTransaction,
   IsolationError,
@@ -31,6 +32,7 @@ import {
   lockSpaceGroup,
   THREAD_LOCK_TRANSACTION_OPTIONS,
   touchGroupUpdatedAt,
+  unifiedActionInbox,
   withTransactionRetry,
 } from "@rakazo/db";
 import { HANG_UP_PROMPT } from "../bots/hidden-turns.prompt.js";
@@ -40,6 +42,7 @@ import {
   routineTestRunNonce,
   routineTestTarget,
 } from "../routines/routines.js";
+import { isolatedDraftMode } from "../threads/project-draft-dispatch.js";
 import { checkWholeThread } from "../threads/project-thread-history.js";
 import { purgeClearedThreadMemory } from "../threads/thread-memory.js";
 import {
@@ -114,7 +117,18 @@ export function threadsRoutes(ctx: RouterContext) {
     input: UserSendInput,
     startRoutines?: Parameters<typeof sendAsUser>[3],
     nativeSessionId?: string,
-  ) => sendAsUser({ ...deps, codexCatalog }, actor, input, startRoutines, nativeSessionId);
+    workTicketDigest?: string,
+    runtimeSessionId?: string,
+  ) =>
+    sendAsUser(
+      { ...deps, codexCatalog },
+      actor,
+      input,
+      startRoutines,
+      nativeSessionId,
+      workTicketDigest,
+      runtimeSessionId,
+    );
   const answerCard = async (actor: Actor, threadId: string, input: CardAnswer) => {
     const answered = await deps.events
       .answerRunInput({
@@ -145,6 +159,9 @@ export function threadsRoutes(ctx: RouterContext) {
   };
   return {
     threads: {
+      actionInbox: authed.threads.actionInbox.handler(({ context }) =>
+        unifiedActionInbox(deps.prisma, context.actor, isolatedDraftMode()),
+      ),
       head: authed.threads.head.handler(async ({ context, input }) => {
         const target = await resolveThreadTarget(deps.prisma, context.actor, input);
         return threadHead(deps.prisma, target);
@@ -185,6 +202,22 @@ export function threadsRoutes(ctx: RouterContext) {
           context,
           (signal) => deps.events.follow(target.threadId, input.cursor, signal),
           async (event) => {
+            // A reconnect can replay old message events after the corresponding
+            // topic has been purged. Apply the same read policy as history pages.
+            if (
+              companyWorkspaceOrg() &&
+              (event.type === "thread.message.created" || event.type === "thread.message.updated")
+            ) {
+              const id = event.payload.messageId;
+              if (
+                typeof id === "string" &&
+                !(await deps.prisma.message.findFirst({
+                  where: { id, threadId: target.threadId },
+                  select: { id: true },
+                }))
+              )
+                return false;
+            }
             switch (await classifyRun(event.runId)) {
               case "peer":
                 return shouldForwardPeerThreadEvent(event);
@@ -215,7 +248,14 @@ export function threadsRoutes(ctx: RouterContext) {
         }
       }),
       send: authed.threads.send.handler(({ context, input }) =>
-        send(context.actor, input, undefined, context.nativeSessionId),
+        send(
+          context.actor,
+          input,
+          undefined,
+          context.nativeSessionId,
+          context.workTicketDigest,
+          context.sessionId,
+        ),
       ),
       nativeCalendarPending: authed.threads.nativeCalendarPending.handler(({ context, input }) => {
         const device = calendarDevice(context, input.deviceKey);

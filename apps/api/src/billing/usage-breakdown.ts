@@ -1,8 +1,8 @@
 import type { Actor, UsageBreakdown, UsageBreakdownInput } from "@rakazo/contracts";
 import { MediaModelRoleSchema } from "@rakazo/contracts";
-import { validTimezoneOrUtc, wallClock, zonedDateTime } from "@rakazo/core";
+import { ClientError, validTimezoneOrUtc, wallClock, zonedDateTime } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
-import { Prisma, runAsSystem } from "@rakazo/db";
+import { companyWorkspaceOrg, Prisma, runAsSystem } from "@rakazo/db";
 
 /**
  * Images and videos made on a member's own key. They count no tokens, and one without a known cost
@@ -58,13 +58,53 @@ const totalsOf = (row: Measures, nothing: 0 | null = null) => ({
  * Days are cut in JavaScript and handed to the query as instants, so the database never needs
  * to know the member's timezone, whose name it may not recognise.
  */
-export function readUsageBreakdown(
+export async function readUsageBreakdown(
   prisma: PrismaClient,
-  actor: Pick<Actor, "userId">,
+  actor: Pick<Actor, "userId" | "spaceId">,
   input: UsageBreakdownInput,
 ): Promise<UsageBreakdown> {
+  const org = companyWorkspaceOrg();
+  // Company membership alone is insufficient. An employee can lose a project's audience
+  // or own a Space in a different company. Check both the active context and the filter.
+  const visible = org
+    ? Prisma.sql`
+    SELECT w.id, w.kind, w.manager
+    FROM torchling_governance.visible_workspaces(${org},${actor.userId}) w
+    JOIN public.spaces s ON s.id=w.id AND s."organizationId"=${org}
+    JOIN public."user" employee ON employee.id=${actor.userId}
+    WHERE s."pausedAt" IS NULL AND s."deletingAt" IS NULL AND employee."deactivatedAt" IS NULL
+  `
+    : null;
+  const spaces = visible
+    ? await prisma.$queryRaw<{ id: string; kind: string; manager: boolean }[]>(visible)
+    : null;
+  if (
+    spaces &&
+    (!spaces.some((s) => s.id === actor.spaceId && (s.kind !== "shared" || s.manager)) ||
+      (input.spaceId !== undefined && !spaces.some((s) => s.id === input.spaceId)))
+  ) {
+    throw new ClientError("FORBIDDEN", "当前空间权限不允许此操作");
+  }
   // Every statement below is limited to the member's own rows in Spaces they belong to.
   return runAsSystem("a member's usage across their Spaces", async () => {
+    if (org && spaces && visible) {
+      const ids = spaces.filter((s) => !input.spaceId || s.id === input.spaceId).map((s) => s.id);
+      // Recheck visibility in the aggregate snapshot. A shared Bot may record calls in
+      // its storage Space. Only its authorized calls belong to the public listing.
+      const companyScope = Prisma.sql`EXISTS (
+        WITH allowed AS (${visible})
+        SELECT 1 FROM torchling_governance.usage_record_org a
+        JOIN allowed w ON w.id=ANY(${ids}::text[])
+        WHERE a.usage_id=u.id AND a.org=${org}
+          AND EXISTS (SELECT FROM allowed c WHERE c.id=${actor.spaceId} AND (c.kind<>'shared' OR c.manager))
+          AND (CASE WHEN w.kind='shared' AND u."botId" IS NOT NULL THEN
+            EXISTS (SELECT FROM torchling_governance.public_bot_catalog p
+              WHERE p.org=a.org AND p.catalog=w.id AND p.space=u."spaceId" AND p.bot=u."botId"
+                AND torchling_governance.bot_access_workspace(a.org,${actor.userId},p.bot,p.space)=w.id)
+            ELSE u."spaceId"=w.id END)
+      )`;
+      return breakdown(prisma, actor.userId, ids, input, companyScope);
+    }
     const memberships = await prisma.spaceMember.findMany({
       where: { userId: actor.userId, ...(input.spaceId ? { spaceId: input.spaceId } : {}) },
       select: { spaceId: true },
@@ -83,6 +123,7 @@ async function breakdown(
   userId: string,
   spaceIds: string[],
   input: UsageBreakdownInput,
+  companyScope?: Prisma.Sql,
 ): Promise<UsageBreakdown> {
   const inSpaces = Prisma.sql`ANY(${spaceIds}::text[])`;
   const now = new Date();
@@ -94,7 +135,8 @@ async function breakdown(
   const localDay = (at: Date) => wallClock(at, timezone).slice(0, 10);
   const lastDay = localDay(now);
 
-  const owned = Prisma.sql`u."spaceId" = ${inSpaces} AND u."userId" = ${userId} AND u."fundingSource" = 'customer'`;
+  const spaceScope = companyScope ?? Prisma.sql`u."spaceId" = ${inSpaces}`;
+  const owned = Prisma.sql`u."userId" = ${userId} AND u."fundingSource" = 'customer' AND ${spaceScope}`;
   const selection = Prisma.sql`
     ${input.provider ? Prisma.sql`AND u.provider = ${input.provider}` : Prisma.empty}
     ${input.model ? Prisma.sql`AND u.model = ${input.model}` : Prisma.empty}

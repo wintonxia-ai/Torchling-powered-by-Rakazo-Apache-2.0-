@@ -1,4 +1,3 @@
-import { companyWorkspaceOrg } from "@rakazo/db";
 import {
   disabledBuiltinToolSet,
   FLEET_TOOL_NAMES,
@@ -10,11 +9,13 @@ import {
   isBackgroundRunTrigger,
   isOwnerStartedRun,
 } from "@rakazo/core";
+import { companyWorkspaceOrg } from "@rakazo/db";
 import { selectCloudAgentTools } from "../../cloud-agents/cloud-agent-tools-select.js";
 import { PHONE_APP_USAGE_TOOL } from "../../devices/tools/phone-app-usage.tool-definition.js";
 import { READ_MEETING_TRANSCRIPT } from "../../meetings/meeting-chat.tool-definition.js";
 import { selectMemoryTools } from "../../memory/memory-tools.js";
 import { filterImageReturningComputerTools } from "../../models/model-vision.js";
+import { spaceTools, storageNames, storageTools } from "../../storage/storage.tool-definition.js";
 import { agentConnectionTools, builtinAgentTools } from "../../tools/builtin.tool-definition.js";
 import { shellDescription } from "../../tools/builtin-computer.tool-definition.js";
 import { searchHistoryThisChat } from "../../tools/builtin-memory.tool-definition.js";
@@ -26,6 +27,8 @@ import {
   SCHEDULE_TOOL_NAMES,
 } from "../../tools/schedule-tools.js";
 import { SKILL_TOOL_NAMES } from "../../tools/skill-tools.js";
+import type { RunRecords } from "../assembly/run-assembly-records.js";
+import type { RunHold } from "../lifecycle/run-attempt.js";
 import {
   backgroundRunToolUnavailableReason,
   createdRunToolUnavailableReason,
@@ -34,8 +37,12 @@ import {
   routineRunToolUnavailableReason,
 } from "./run-tool-selection.prompt.js";
 import { USER_COMPUTER_SCREEN_TOOLS, USER_COMPUTER_TOOLS } from "./run-tools-user-computer.js";
+import { boundOrders } from "./run-tools-work-decision.js";
 
+export { selectStorageTools } from "../../storage/run-storage.js";
+export { storageNames };
 export const READ_ONLY_AGENT_TOOLS = new Set([
+  ...[...storageTools, ...spaceTools].filter((t) => t.readOnly).map((t) => t.name),
   "computer_observe",
   "list_files",
   "list_fleet",
@@ -85,7 +92,10 @@ const EMAIL_INBOX_TOOL_NAMES = new Set(["read_email", "delete_email"]);
 /** Offered only to a user who connected a wallet. */
 const PURCHASE_TOOL_NAMES = new Set(["request_purchase", "purchase_status", "paid_request"]);
 
-export const BUILTIN_AGENT_TOOL_NAMES = new Set(builtinAgentTools.map((tool) => tool.name));
+export const BUILTIN_AGENT_TOOL_NAMES = new Set([
+  ...storageNames,
+  ...builtinAgentTools.map((tool) => tool.name),
+]);
 const BUILTIN_REASON_TOOL_NAMES: ReadonlySet<string> = new Set([
   ...BUILTIN_AGENT_TOOL_NAMES,
   ...agentConnectionTools.map((tool) => tool.name),
@@ -141,8 +151,42 @@ export function offersAgentConnectionTools(options: {
   );
 }
 
+export async function hasBoundOrder(
+  { deps, run, runId }: RunHold,
+  { conversationThread, nonOwnerChatRun, ownerComputerRoutine, bot }: RunRecords,
+  org: string | undefined,
+) {
+  if (
+    !org ||
+    conversationThread.groupId ||
+    conversationThread.externalConversationId ||
+    nonOwnerChatRun ||
+    ownerComputerRoutine ||
+    run.trigger === "created" ||
+    disabledBuiltinToolSet(bot.disabledBuiltinTools).has("work_request_decision")
+  )
+    return false;
+  const actor = {
+    org,
+    spaceId: run.spaceId,
+    userId: run.userId,
+    botId: bot.id,
+    threadId: conversationThread.id,
+    messageId: run.sourceMessageId,
+    runId,
+  };
+  return deps.prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SET LOCAL ROLE rakazo_app`;
+    await tx.$queryRaw`SELECT set_config('app.org_id',${actor.org},true),set_config('app.user_id',${actor.userId},true),
+      set_config('app.space_id',${actor.spaceId},true),set_config('app.rls_bypass','off',true),set_config('app.exec_bot_id','',true)`;
+    const orders = await boundOrders((sql, args) => tx.$queryRawUnsafe(sql, ...args), actor);
+    return orders.length === 1;
+  });
+}
+
 export function selectBuiltinToolsForRun(options: {
-  ticketBoardEnabled?: boolean;
+  strictTaskMode?: boolean;
+  workOrderBound?: boolean;
   phoneCallsEnabled?: boolean;
   historyRetrievalEnabled?: boolean;
   /** See historyMyChatsAllowed; otherwise search_history offers only this chat. */
@@ -193,6 +237,7 @@ export function selectBuiltinToolsForRun(options: {
   /** The inbox may be read and this server can send email. */
   emailSend?: boolean;
 }) {
+  if (options.strictTaskMode) return [];
   const disabled = disabledBuiltinToolSet(options.disabledBuiltinTools);
   const ownerStartedRun = isOwnerStartedRun(
     options.trigger,
@@ -233,7 +278,17 @@ export function selectBuiltinToolsForRun(options: {
   ).filter(
     (tool) =>
       !disabled.has(tool.name) &&
-      (!["read_company_spec","request_company_spec"].includes(tool.name) || (Boolean(companyWorkspaceOrg()) && options.trigger==="user" && !options.groupId && !options.messagingChannelRun)) &&
+      (!["read_company_spec", "request_company_spec"].includes(tool.name) ||
+        (Boolean(companyWorkspaceOrg()) &&
+          options.trigger === "user" &&
+          !options.groupId &&
+          !options.messagingChannelRun)) &&
+      (tool.name !== "work_request_decision" ||
+        (Boolean(options.workOrderBound) &&
+          options.trigger !== "created" &&
+          !options.ownPromptOnly &&
+          !options.groupId &&
+          !options.messagingChannelRun)) &&
       (options.trigger !== "created" || CREATED_RUN_TOOL_NAMES.has(tool.name)) &&
       (options.trigger !== BACKGROUND_HELPER_TRIGGER || !SUBAGENT_HIDDEN_TOOLS.has(tool.name)) &&
       // A run nobody is watching is offered them too; its writes wait for the owner's approval.
@@ -249,8 +304,6 @@ export function selectBuiltinToolsForRun(options: {
       // from spawn_bot, and its reply starts a run that offers message_bot.
       (options.hasTeammates !== false || tool.name !== "message_bot") &&
       (options.hasGroups === true || tool.name !== "post_to_group") &&
-      (options.ticketBoardEnabled ||
-        (tool.name !== "board_tickets" && !tool.name.startsWith("ticket_"))) &&
       (!isBackgroundRunTrigger(options.trigger) || !BACKGROUND_DROPPED_TOOL_NAMES.has(tool.name)) &&
       (options.voiceCall || tool.name !== "end_call") &&
       (emailMailbox || !EMAIL_INBOX_TOOL_NAMES.has(tool.name)) &&
@@ -387,5 +440,13 @@ export function followUpsOffered(
     ownerStartedRun &&
     trigger !== "routine" &&
     FOLLOW_UP_TOOL_NAMES.every((name) => tools.some((tool) => tool.name === name))
+  );
+}
+
+// Only the two external read adapters have an implementation. Internal tools
+// cannot enter through a policy, even if an administrator lists their names.
+export function strictReadTools(registered: readonly string[], allowed: readonly string[]) {
+  return ["read_project", "verify_site_evidence"].filter(
+    (id) => registered.includes(id) && allowed.includes(id),
   );
 }

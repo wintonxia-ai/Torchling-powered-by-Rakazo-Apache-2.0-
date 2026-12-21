@@ -1,0 +1,435 @@
+import { Trans } from "@lingui/react/macro";
+import { bestEffort } from "@rakazo/logging/best-effort";
+import { BotAvatar, Button } from "@rakazo/ui-web";
+import { History, Plus } from "lucide-react";
+import { useContext, useLayoutEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { SkillReadScope } from "../../components/messages/SkillReadReceipt";
+import { DeskFiles } from "../../components/rich-preview/ChatFileZone";
+import { composerDraftKey, offerComposerText } from "../../lib/composer/composer-draft";
+import { queryClient } from "../../lib/query/query";
+import { MemberInbox } from "../../pages/role-workbench/member-confirmation";
+import { CompanyPrivateChat } from "../../pages/shell/chat/CompanyPrivateChat";
+import { ChatColumn } from "../../pages/shell/chat/chat-column";
+import { ChatHeader } from "../../pages/shell/chat/chat-header";
+import { Transcript } from "../../pages/shell/chat/transcript";
+import { ChatComposerArea } from "../../pages/shell/composer/chat-composer-area";
+import { GroupPauseBar } from "../../pages/space/GroupRouting";
+import { GoalPrompt } from "../../pages/torchling/goals/GoalPrompt";
+import { cancelHighlight, useHistoryAction } from "../../pages/torchling/history-jump";
+import { ThreadMeetingCard } from "../../pages/torchling/meetings/MeetingPreFlightCard";
+import { EvolutionProposalInbox } from "../../stage-a/evolution/EvolutionProposalInbox";
+import { DeskContext } from "./target";
+import type { WorkbenchController } from "./use-workbench-controller";
+export function WorkbenchChatArea({
+  embedded,
+  groupId,
+  rpc,
+  queries,
+  userId,
+  setBots,
+  spaces,
+  bootstrapMe,
+  refreshBots,
+  chatPreferences,
+  enterToSend,
+  showToolActivity,
+  thread,
+  setPanel,
+  setModelFocusRequest,
+  agentSkills,
+  refreshAgentSkills,
+  voiceStatus,
+  call,
+  callBot,
+  openCall,
+  mobileSidebarOpen,
+  setMobileSidebarOpen,
+  panelCoversChat,
+  inGroup,
+  active,
+  activeGroup,
+  userBubble,
+  dialogs,
+  speakingMessageId,
+  speakMessage,
+  callHoldsSpeaker,
+  read,
+  refreshActiveThread,
+  loadOlder,
+  loadingOlder,
+  addSkillRoutine,
+  recordingSkill,
+  modelShortcuts,
+  chatPanelOpen,
+  toggleChatPanel,
+  focusComposer,
+  registerQuoteShortcut,
+  findOpen,
+  setFindOpen,
+  findInputRef,
+  openSettings,
+  openImportSetup,
+  openAgentImport,
+  view,
+  activeSnapshot,
+  composerRunning,
+  composerMentionTargets,
+  showNewBotPrompt,
+  scrollRequest,
+  clearScrollRequest,
+  jumpToReplyMessage,
+  computerControls,
+  composer,
+  openChatSettings,
+  openBot,
+  replyToMessage,
+  quoteMessage,
+  markMessageUnread,
+  openPeerMessages,
+}: WorkbenchController & { embedded: boolean }) {
+  const desk = useContext(DeskContext);
+  const space = spaces?.find((s) => s.id === active?.spaceId);
+
+  const personal =
+    userId &&
+    active &&
+    !inGroup &&
+    !groupId &&
+    activeSnapshot?.threadId === active.threadId &&
+    !activeSnapshot.groupId &&
+    (!activeSnapshot.botId || activeSnapshot.botId === active.id) &&
+    space &&
+    "personalMainBotId" in space &&
+    space.personalMainBotId === active.id;
+  const [reading, readTopic] = useState<string>();
+  function resume() {
+    thread.resetHistory();
+    clearScrollRequest();
+    cancelHighlight(thread.messageScroll.current);
+    readTopic(undefined);
+    bestEffort(
+      "refresh after topic",
+      refreshActiveThread().then(() => {
+        const el = thread.messageScroll.current;
+        if (el) el.scrollTop = el.scrollHeight;
+      }),
+    );
+  }
+  useLayoutEffect(() => {
+    if (composer.sending && reading) {
+      thread.resetHistory();
+      clearScrollRequest();
+      readTopic(undefined);
+    }
+  }, [composer.sending, thread, reading, clearScrollRequest]);
+  useHistoryAction(
+    userId ?? null,
+    "thread",
+    !inGroup ? activeSnapshot?.threadId : undefined,
+    active?.id,
+    (action) => {
+      if (action.removed) {
+        const ids = new Set(action.removed);
+        thread.updateSnapshot((s) =>
+          s && s.threadId === action.conversation
+            ? {
+                ...s,
+                messages: s.messages
+                  .filter((msg) => !ids.has(msg.id))
+                  .map((msg) =>
+                    msg.replyToMessageId && ids.has(msg.replyToMessageId)
+                      ? {
+                          ...msg,
+                          replyToMessageId: undefined,
+                          replyPreview: undefined,
+                          replyQuote: undefined,
+                          replyQuotes: undefined,
+                        }
+                      : msg,
+                  ),
+              }
+            : s,
+        );
+        if (active)
+          queryClient.removeQueries({
+            queryKey: queries.threads.get.queryKey({ input: { botId: active.id } }),
+            exact: true,
+          });
+        resume();
+        return;
+      }
+      readTopic(action.conversation);
+      jumpToReplyMessage(action.id);
+    },
+  );
+  return (
+    <>
+      {!embedded &&
+      !inGroup &&
+      active &&
+      spaces.some((s) => s.privateBotChats && s.bots.some((b) => b.id === active.id)) ? (
+        <CompanyPrivateChat
+          key={`${userId}:${active.id}`}
+          bot={active.id}
+          name={active.name}
+          openMenu={() => setMobileSidebarOpen(true)}
+        />
+      ) : (
+        <DeskFiles
+          active={!inGroup && active?.spaceId ? active : undefined}
+          company={
+            !!spaces?.some((s) => s.privateBotChats && s.bots.some((b) => b.id === active?.id))
+          }
+          className={
+            embedded
+              ? "torch-main-canvas @container/workbench flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden [&_[data-testid=bot-settings-trigger]]:shrink [&_[data-testid=bot-settings-trigger]+div]:shrink-0 @max-md/workbench:[&_[data-testid=message-hover-rail]]:static @max-md/workbench:[&_[data-testid=message-hover-rail]]:translate-y-0 @max-md/workbench:[&_[data-testid=message-hover-actions]_button]:min-h-9 @max-md/workbench:[&_[data-testid=composer-bar]]:gap-y-2 @max-md/workbench:[&_[data-testid=composer-field]]:col-span-full @max-md/workbench:[&_[data-testid=composer-field]]:row-start-1 @max-md/workbench:[&_[data-testid=composer-field]]:px-1.5"
+              : "torch-main-canvas flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+          }
+        >
+          {embedded &&
+            active &&
+            !inGroup &&
+            activeSnapshot?.threadId === active.threadId &&
+            userId &&
+            activeSnapshot.messages.length > 0 && (
+              <ThreadMeetingCard
+                key={active.threadId}
+                scope={{ uid: userId, space: active.spaceId }}
+                thread={active.threadId}
+                message={activeSnapshot.messages.at(-1)?.id}
+              />
+            )}
+          {embedded && active && !inGroup && (
+            <GoalPrompt
+              botId={active.id}
+              insert={(text) => {
+                offerComposerText(composerDraftKey({ botId: active.id }), text);
+                focusComposer();
+              }}
+            />
+          )}
+          <ChatColumn
+            drawerOpen={mobileSidebarOpen}
+            covered={panelCoversChat}
+            findOpen={findOpen}
+            findInputRef={findInputRef}
+            onCloseFind={() => {
+              setFindOpen(false);
+              focusComposer();
+            }}
+            header={
+              <ChatHeader
+                // ChatHeader also uses the truthiness of this node to identify the embedded layout.
+                embeddedActions={
+                  embedded && personal && active ? (
+                    <Link
+                      aria-label="治理提案与审计记录"
+                      title="治理提案与审计记录"
+                      className="shrink-0 rounded-lg p-2 text-muted-foreground hover:bg-accent hover:text-foreground"
+                      state={{ userId, leader: active.id, threadId: active.threadId }}
+                      to={
+                        "/w/org/ai-workflow?" +
+                        new URLSearchParams({ scope: "personal_home", spaceId: active.spaceId })
+                      }
+                    >
+                      <History className="size-5" aria-hidden />
+                    </Link>
+                  ) : (
+                    embedded
+                  )
+                }
+                inGroup={inGroup}
+                active={active}
+                activeGroup={activeGroup}
+                activeSnapshot={activeSnapshot}
+                phoneCallsEnabled={Boolean(bootstrapMe?.phoneCallsEnabled)}
+                meetingsEnabled={Boolean(bootstrapMe?.meetingsEnabled)}
+                voiceReady={Boolean(voiceStatus?.ready)}
+                inCall={Boolean(active) && call?.botId === active?.id}
+                panelOpen={chatPanelOpen}
+                onOpenNavigation={desk?.open ?? (() => setMobileSidebarOpen(true))}
+                onTogglePanel={toggleChatPanel}
+                onCall={openCall}
+              />
+            }
+            composer={
+              <>
+                {inGroup && activeGroup?.pauseState && (
+                  <GroupPauseBar key={activeGroup.id} group={activeGroup} />
+                )}
+                {userId &&
+                  !inGroup &&
+                  !groupId &&
+                  active &&
+                  activeSnapshot?.threadId === active.threadId &&
+                  !activeSnapshot.groupId &&
+                  (!activeSnapshot.botId || activeSnapshot.botId === active.id) &&
+                  space &&
+                  (personal ? (
+                    <EvolutionProposalInbox
+                      view="composer"
+                      scopeKind="personal_home"
+                      user={userId}
+                      space={active.spaceId}
+                      leader={active.id}
+                      threadId={active.threadId}
+                      refresh={refreshBots}
+                    />
+                  ) : (
+                    space.aiLeaderBotId === active.id && (
+                      <MemberInbox
+                        key={JSON.stringify([userId, active.spaceId, active.id, active.threadId])}
+                        user={userId}
+                        space={active.spaceId}
+                        leader={active.id}
+                        threadId={active.threadId}
+                        refresh={refreshBots}
+                      />
+                    )
+                  ))}
+                {reading && reading === activeSnapshot?.threadId && (
+                  <div className="absolute end-5 top-4 z-20">
+                    <Button size="sm" variant="outline" onClick={resume}>
+                      回到最新
+                    </Button>
+                  </div>
+                )}
+                <ChatComposerArea
+                  composer={composer}
+                  inGroup={inGroup}
+                  groupId={groupId}
+                  active={active}
+                  activeGroup={activeGroup}
+                  activeSnapshot={activeSnapshot}
+                  meId={userId}
+                  memberName={view.resolveMemberName}
+                  recordingSkill={Boolean(recordingSkill)}
+                  running={composerRunning}
+                  enterToSend={enterToSend}
+                  sendColors={userBubble}
+                  modelPicker={
+                    chatPreferences.composerModelPicker ? modelShortcuts.pickerProps : null
+                  }
+                  onBotSaved={(updated) =>
+                    setBots((current) =>
+                      current.map((bot) => (bot.id === updated.id ? updated : bot)),
+                    )
+                  }
+                  phoneCallsEnabled={bootstrapMe?.phoneCallsEnabled === true}
+                  dictationTranscribe={voiceStatus ? Boolean(voiceStatus.transcribe) : undefined}
+                  artifactTarget={view.artifactTarget}
+                  mentionTargets={composerMentionTargets}
+                  agentSkills={agentSkills}
+                  onSlashOpen={refreshAgentSkills}
+                  openSettings={openSettings}
+                  openChatSettings={openChatSettings}
+                  setPanel={setPanel}
+                  setModelFocusRequest={setModelFocusRequest}
+                />
+              </>
+            }
+          >
+            {embedded &&
+            !inGroup &&
+            active &&
+            activeSnapshot?.threadId === active.threadId &&
+            activeSnapshot?.messages.length === 0 &&
+            !activeSnapshot.run &&
+            !composer.sending &&
+            !composerRunning &&
+            !composer.transcriptProps.transcript ? (
+              <div className="mt-16 flex min-h-0 flex-1 overflow-y-auto px-4 py-5">
+                <div className="torch-chat-intro m-auto flex w-full flex-col items-center gap-4 text-center">
+                  <BotAvatar
+                    size={56}
+                    identity={active.id}
+                    color={active.color}
+                    avatarSet={active.avatarSet}
+                  />
+                  <strong className="wrap-anywhere text-heading3">和{active.name}开始对话</strong>
+                  <Button type="button" variant="ghost" onClick={focusComposer}>
+                    写第一条消息
+                  </Button>
+                  <div className="flex max-w-full flex-wrap justify-center gap-2">
+                    {["整理本周风险清单", "查看待验收任务", "总结今天的空间产物"].map((prompt) => (
+                      <Button
+                        key={prompt}
+                        type="button"
+                        variant="outline"
+                        size="lg"
+                        className="rounded-xl"
+                        onClick={() => {
+                          offerComposerText(composerDraftKey({ botId: active.id }), prompt);
+                          focusComposer();
+                        }}
+                      >
+                        {prompt}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            ) : showNewBotPrompt ? (
+              <div className="grid flex-1 place-items-center">
+                <Button onClick={() => dialogs.setCreateBotOpen(true)}>
+                  <Plus size={16} aria-hidden="true" />
+                  <Trans>New bot</Trans>
+                </Button>
+              </div>
+            ) : (
+              <SkillReadScope
+                user={userId}
+                bot={inGroup ? null : active}
+                thread={activeSnapshot?.threadId}
+                messages={activeSnapshot?.messages ?? []}
+              >
+                <Transcript
+                  key={activeSnapshot?.threadId}
+                  meId={userId}
+                  scrollRef={thread.messageScroll}
+                  scrollRequest={scrollRequest}
+                  onScrollRequestHandled={clearScrollRequest}
+                  {...view.transcriptProps}
+                  {...composer.transcriptProps}
+                  markedUnreadMessageId={read.markedUnreadMessageId}
+                  showToolActivity={showToolActivity}
+                  unreadAfterSeq={read.unreadAfterSeq}
+                  loadingOlder={loadingOlder}
+                  userBubble={userBubble}
+                  onCallBack={
+                    bootstrapMe?.phoneCallsEnabled && !inGroup && active
+                      ? () => callBot(active)
+                      : undefined
+                  }
+                  onLoadOlder={loadOlder}
+                  onOpenBot={openBot}
+                  onAnswer={composer.answerMessage}
+                  onReply={replyToMessage}
+                  onMarkUnread={markMessageUnread}
+                  onQuote={quoteMessage}
+                  onQuoteShortcutChange={registerQuoteShortcut}
+                  onReact={composer.reactToMessage}
+                  onJumpToMessage={jumpToReplyMessage}
+                  onOpenPeerMessages={openPeerMessages}
+                  onRefresh={refreshActiveThread}
+                  onBotChanged={refreshBots}
+                  onAddRoutine={addSkillRoutine}
+                  voiceReady={Boolean(voiceStatus?.ready)}
+                  speakingMessageId={speakingMessageId}
+                  callHoldsSpeaker={callHoldsSpeaker}
+                  onSpeak={speakMessage}
+                  onOpenComputer={computerControls.onOpenComputer}
+                  onReleaseComputer={computerControls.onReleaseComputer}
+                  onOpenImportSetup={openImportSetup}
+                  onOpenAgentImport={openAgentImport}
+                  rpc={rpc}
+                />
+              </SkillReadScope>
+            )}
+          </ChatColumn>
+        </DeskFiles>
+      )}
+    </>
+  );
+}

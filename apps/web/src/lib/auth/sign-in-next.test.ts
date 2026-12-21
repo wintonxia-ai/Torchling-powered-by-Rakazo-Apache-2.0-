@@ -22,14 +22,17 @@ it("returns to integration setup, plugin admin, MCP sign-in and invite links onl
   expect(signInNext("/invite/")).toBeNull();
 });
 
-it("starts a new account in onboarding unless it came for an invite, invitation or code", () => {
+it("routes new accounts by shell and preserves invite, invitation and code links", () => {
   expect(newAccountDestination("/invite/abc_DEF-123")).toBe("/invite/abc_DEF-123");
   expect(newAccountDestination("/redeem/SPRING-CODE")).toBe("/redeem/SPRING-CODE");
   expect(newAccountDestination("/redeem")).toBe("/redeem");
   expect(newAccountDestination("/redeem/SPRING-CODE/")).toBe("/redeem/SPRING-CODE/");
   expect(newAccountDestination("/join/abc_DEF-123")).toBe("/join/abc_DEF-123");
-  expect(newAccountDestination("/integrations/setup")).toBe("/onboarding");
-  expect(newAccountDestination(null)).toBe("/onboarding");
+  const v3 = import.meta.env.VITE_TORCHLING_V3 === "1";
+  expect(newAccountDestination("/integrations/setup")).toBe(
+    v3 ? "/integrations/setup" : "/onboarding",
+  );
+  expect(newAccountDestination(null)).toBe(v3 ? "/w/messages" : "/onboarding");
 });
 
 it("returns to a Page review or the shared Pages list, including a trailing slash", () => {

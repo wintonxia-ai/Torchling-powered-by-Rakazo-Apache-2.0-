@@ -287,6 +287,40 @@ const MALFORMED_KEY_HEADER =
 const MODEL_UNAVAILABLE =
   /^(?:unsupported|unknown|unrecognized)[ _-]model\b(?![ :]+(?:parameters?|fields?|options?|settings?)\b)|\bmodel\b(?:(?!\.\s)[\s\S]){0,80}?\b(?:not found|does not exist|unavailable|not available|not supported|isn['\u2019]t supported|(?:is|has been) deprecated|does(?: not|n['\u2019]t) support|requires the use of|requires [\w -]{1,30}\bregions?|is hosted outside\b|is not a chat model|only supports (?:the )?(?:\/|[\w ./-]{1,40}\b(?:endpoint|API)\b))|\bnot supported (?:with|by|for) (?:this|the) model\b|^feature 'tool calls' is not (?:currently )?supported\b|^Invalid inference request\. Check the model's supported parameters\b|\bDEGRADED function cannot be invoked\b/i;
 
+export const TORCHLING_APP_BLOCK_PREFIX = "[TORCHLING_APP_BLOCK] ";
+const OUTBOUND_PREFLIGHT_ERRORS = new Set([
+  "Internal content in model data",
+  "Internal model field",
+  "Duplicate position",
+  "Excessive model data nesting",
+  "Current user must precede the tool chain",
+  "Missing or duplicate system position",
+  "出站历史与本轮输入不一致",
+  "发送协议未获准",
+  "未获准的工具",
+]);
+const TORCHLING_APP_BLOCK_PATTERNS = [
+  /^(?:组织配置待完成|岗位快照已变化|人格快照已变化|岗位缺失或版本不匹配|执行授权已撤回|工作区无权访问|模型未在本企业和工作区获准|当前组织模型配置不可用|企业或会话已失效|督导任职或轮次已失效|督导会话无效|会话已停止|会话不可读|会话归属无效|无权在此空间执行|本组织已归档|模型、模式或岗位已变化|未配置督导答复模型|督导答复模型已变化|缺少模型连接)(?:[，。！：、][\p{Script=Han}，。！：、（） ]{0,140})?$/u,
+];
+function sanitizeRunError(message: string) {
+  return message
+    .replace(/[\p{Cc}\p{Cf}]/gu, " ")
+    .replace(/(?:bearer\s+|(?:api[_-]?key|token|password)\s*[:=]\s*)\S+/gi, "[已隐藏]")
+    .trim()
+    .slice(0, 240);
+}
+export function formatTorchlingAppBlockError(message: string) {
+  return TORCHLING_APP_BLOCK_PREFIX + sanitizeRunError(message);
+}
+export function isTorchlingAppBlockMessage(message: string) {
+  return (
+    message.length <= 280 &&
+    ((message.startsWith(TORCHLING_APP_BLOCK_PREFIX) &&
+      !!message.slice(TORCHLING_APP_BLOCK_PREFIX.length).trim()) ||
+      TORCHLING_APP_BLOCK_PATTERNS.some((pattern) => pattern.test(message)))
+  );
+}
+
 export type RunErrorRecovery = "connection" | "model" | "plan";
 
 /**
@@ -315,6 +349,21 @@ export function normalizeRunError(
   providerMessage?: string;
 } {
   const trimmed = details.trim();
+  const localWindow = trimmed.match(
+    /本地上下文超限，(?:无可压缩的早期历史|压缩后仍超窗)。模型上限 [0-9.%，、（） 系统及工具岗位历史输入输出预留估算token]{1,280}。请缩短输入、移除旧主题或切换更大窗口的模型。/u,
+  );
+  if (localWindow) return { summary: localWindow[0], details };
+  const missingComputer = /^(?:Error:\s*)?Bot has no computer\.?$/iu.test(trimmed);
+  if (missingComputer || /^setup_failed$/iu.test(trimmed)) {
+    return {
+      summary: missingComputer
+        ? "Bot 运行环境未就绪，请检查电脑配置后重试。"
+        : "运行环境准备失败，请稍后重试。",
+      details: missingComputer
+        ? "尚未为 Bot 绑定运行电脑，未向模型发送请求。\n" + trimmed
+        : trimmed,
+    };
+  }
   if ([MODEL_IMAGE_INPUT_ERROR, MODEL_IMAGE_INPUT_UNKNOWN].includes(trimmed)) {
     return {
       summary: translate(trimmed),
@@ -414,7 +463,15 @@ export function normalizeRunError(
   if (Object.keys(wrapped).length) payload = wrapped;
   const message = typeof payload.message === "string" ? payload.message : body;
   const status =
-    [prefix?.[1], prefix?.[2], record.status, record.code, payload.code, payload.httpCode]
+    [
+      prefix?.[1],
+      prefix?.[2],
+      record.status,
+      record.code,
+      payload.code,
+      payload.httpCode,
+      payload.status,
+    ]
       .map(Number)
       .find((value) => Number.isInteger(value) && value >= 100 && value <= 599) ??
     // Bedrock names its modeled exception instead of reporting the HTTP status.
@@ -438,8 +495,26 @@ export function normalizeRunError(
       providerMessage: message,
     };
   }
-  if (/^请先确认(?:路由基础模型|协调模型|所选模型|答复模型)的数据使用授权[。！]?$/.test(message)) {
-    return {summary: message + "。请重新发送，并在弹窗中确认。", details, providerMessage: message};
+  if (status === undefined && payload.type === undefined && payload.code === undefined) {
+    const local = message.trim().replace(/^Error:\s*/, "");
+    if (OUTBOUND_PREFLIGHT_ERRORS.has(local)) {
+      return { summary: "本次请求未通过本地安全与内容预检，未发送到外部模型。", details };
+    }
+    if (/^请先确认(?:路由基础模型|协调模型|所选模型|答复模型)的数据使用授权[。！]?$/.test(local)) {
+      return {
+        summary: local.replace(/[。！]$/, "") + "。请重新发送，并在弹窗中确认。",
+        details,
+        providerMessage: message,
+      };
+    }
+    if (isTorchlingAppBlockMessage(message)) {
+      const clean = sanitizeRunError(
+        message.startsWith(TORCHLING_APP_BLOCK_PREFIX)
+          ? message.slice(TORCHLING_APP_BLOCK_PREFIX.length)
+          : message,
+      );
+      return { summary: clean, details: clean, providerMessage: clean };
+    }
   }
   const metadata = asRecord(payload.metadata ?? record.metadata);
   const signals = [

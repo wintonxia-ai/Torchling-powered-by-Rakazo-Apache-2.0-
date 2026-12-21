@@ -1,6 +1,7 @@
 import { FLEET_WRITE_TOOL_NAMES } from "@rakazo/contracts";
 import { runReadsThreadHistory, toolRequiresExplicitApproval } from "@rakazo/core";
 import { MODEL_CANNOT_SEE_MESSAGE } from "../../models/model-vision.prompt.js";
+import { currentAccess } from "../../stage-a/access/dispatch-guard.js";
 import { usesTorchlingSkillCatalog } from "../../tools/builtin-skills.prompt.js";
 import { SCHEDULE_TOOL_NAMES } from "../../tools/schedule-tools.js";
 import type { UserComputerState } from "../tools/run-tools-user-computer.js";
@@ -304,10 +305,13 @@ function listWords(words: readonly string[]): string {
   return words.length > 1 ? `${words.slice(0, -1).join(", ")} and ${words.at(-1)}` : words[0]!;
 }
 
+export const STRUCTURED_DECISION_DISCIPLINE =
+  "【结构化决策纪律】已绑定工作单的任务或工作流遇到路径分歧、风险与成本取舍、范围不明或人工拍板节点时，禁止只在对话里丢开放问答题，必须调用 work_request_decision 提交 2 至 4 个大白话对比方案（写清利弊后果）与 1 个明确推荐项，挂入任务中心「需要我」；收到决策回执后再按所选方案与补充说明自动续推。日常闲聊、信息查询、无分歧常规任务、或未绑定有效 work_order 时禁止调用 work_request_decision。";
+
 function offeredBuiltinClause(
   disabled: ReadonlySet<string> | undefined,
   name: string,
-  text: string,
+  text: string | undefined,
 ): string | undefined {
   return builtinOffered(disabled, name) ? text : undefined;
 }
@@ -395,10 +399,7 @@ export function formatSharedSpaceNote(memberNames: string[], requesterName?: str
     .join(" ");
 }
 
-/** Bots otherwise learn only their own name, and ask the user what Rakazo is. */
-export const RAKAZO_PLATFORM_INSTRUCTION = usesTorchlingSkillCatalog
-  ? "你运行在炬灵 Torchling。需要平台帮助时，读取内置 Torchling 技能。"
-  :   "You run on Rakazo, the open-source platform where the user creates and chats with bots like you. You know Rakazo, so never ask the user to explain it; read the Rakazo skill when you need details.";
+export const RAKAZO_PLATFORM_INSTRUCTION = "你运行在炬灵平台。";
 
 const CURRENT_TURN_DATA_LABEL = "Current turn data from Rakazo";
 
@@ -412,6 +413,8 @@ export function currentTurnDataPrompt(durableMemory?: string, openScratchpad?: s
 
 // Ordering matters: stable blocks first, volatile ones last, so the prefix stays cacheable.
 export function userTurnInstructions(parts: {
+  personaIdentity?: string;
+  workOrderBound?: boolean;
   botInstructions: string;
   groupContext: string | undefined;
   messagingContext: string | undefined;
@@ -442,8 +445,18 @@ export function userTurnInstructions(parts: {
   backgroundHelpersAllowed?: boolean;
   userComputer?: UserComputerState;
 }): (string | undefined)[] {
+  const access = currentAccess();
+  if (access) return [access.initial.system];
   return [
     RAKAZO_PLATFORM_INSTRUCTION,
+    ...(parts.personaIdentity ? [parts.personaIdentity] : []),
+    offeredBuiltinClause(
+      parts.disabledBuiltinTools,
+      "work_request_decision",
+      parts.workOrderBound === true && usesTorchlingSkillCatalog
+        ? STRUCTURED_DECISION_DISCIPLINE
+        : undefined,
+    ),
     parts.botInstructions,
     parts.historyRetrievalEnabled &&
     builtinOffered(parts.disabledBuiltinTools, "search_history") &&
@@ -493,7 +506,7 @@ export function userTurnInstructions(parts: {
       offeredBuiltinClause(
         parts.disabledBuiltinTools,
         "skill_read",
-        usesTorchlingSkillCatalog ? "用户询问炬灵文档或登录入口时，先用 skill_read 读取名为 Torchling 的内置指南。" : "For anything about Rakazo itself (what it is, how it or you work, setup, its source code), read the Rakazo skill first.",
+        "用户询问炬灵功能、文档或登录入口时，先用 skill_read 读取「炬灵使用指南」。",
       ),
     parts.taughtSkillsLine,
     offeredBuiltinClause(

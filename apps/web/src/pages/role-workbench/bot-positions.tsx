@@ -31,7 +31,15 @@ async function publicPosition(bot: BotRef, signal: AbortSignal) {
 }
 
 /** Both surfaces read the same account-, space- and bot-scoped facts. */
-export function BotPositions({ bot, compact = false }: { bot: BotRef; compact?: boolean }) {
+export function BotPositions({
+  bot,
+  compact = false,
+  kind,
+}: {
+  bot: BotRef;
+  compact?: boolean;
+  kind?: "private" | "project" | "team" | "public";
+}) {
   const uid = useQueryUserId();
   const settings = usePosition(bot);
   const seat = useQuery({
@@ -40,12 +48,15 @@ export function BotPositions({ bot, compact = false }: { bot: BotRef; compact?: 
     enabled: !!uid && settings.data?.kind === "shared" && settings.isSuccess,
     retry: false,
   });
+  const title = { team: "组织任职", project: "项目任职", public: "公共任职", private: "私人任职" }[
+    kind ?? (settings.data?.kind === "shared" ? "public" : "private")
+  ];
   const rows: { name: string; detail: string }[] = [];
   if (settings.isSuccess && settings.data.kind === "private")
     for (const role of settings.data.options.filter((o) => settings.data.roles.includes(o.id)))
-      rows.push({ name: role.name, detail: "私人任职" });
+      rows.push({ name: role.name, detail: title });
   if (settings.isSuccess && settings.data.kind === "shared" && seat.isSuccess && seat.data)
-    rows.push({ name: seat.data.name, detail: `公共任职 · 第 ${seat.data.revision} 版` });
+    rows.push({ name: seat.data.name, detail: `${title}第 ${seat.data.revision} 版` });
   const issue =
     settings.error?.message ?? (settings.data?.kind === "shared" ? seat.error?.message : undefined);
   const pending = settings.isPending || (settings.data?.kind === "shared" && seat.isPending);

@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
+
 import { deferred } from "@rakazo/core/test-async";
 import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AttachmentPlaybackPausedContext } from "../../lib/pages/attachment-playback-context";
+import { authorizedArtifact, waitHost } from "../doc-host/artifact-host-fixture";
 
 const mocks = vi.hoisted(() => ({
   fetch: vi.fn(),
@@ -261,7 +263,7 @@ it("aligns filenames and the download divider with the reading direction", async
 });
 
 it("previews plain text in the app instead of only offering a download", async () => {
-  mocks.fetch.mockResolvedValue(new TextEncoder().encode("1. Confirm the pricing page copy."));
+  const network = authorizedArtifact("1. Confirm the pricing page copy.", "text/plain", false);
   await act(async () =>
     root?.render(
       <ArtifactFileCard
@@ -276,11 +278,14 @@ it("previews plain text in the app instead of only offering a download", async (
   await act(async () =>
     container.querySelector<HTMLButtonElement>('button[aria-label="Preview notes.txt"]')?.click(),
   );
-  await vi.waitFor(() =>
-    expect(document.body.querySelector("pre")?.textContent).toBe(
-      "1. Confirm the pricing page copy.",
-    ),
-  );
+  expect((await waitHost(".cm-content")).textContent).toBe("1. Confirm the pricing page copy.");
+  expect(network.mock.calls.slice(0, 3).map(([url]) => url)).toEqual([
+    "/api/v1/torchling/documents/resolve-legacy",
+    "/api/v1/torchling/documents/doc/tickets",
+    "/api/v1/torchling/doc-stream/doc/content?rev=rev3",
+  ]);
+  expect(document.querySelector('[aria-label="下载原件"],[aria-label="复制原文"]')).toBeNull();
+  expect(mocks.fetch).not.toHaveBeenCalled();
 });
 
 it("retries failed audio loads in place without duplicate requests", async () => {
@@ -357,7 +362,7 @@ async function openFilePreview(mimeType = "text/markdown") {
   await act(async () =>
     container.querySelector<HTMLButtonElement>('button[aria-label="Preview notes.md"]')!.click(),
   );
-  const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
+  const dialog = await waitHost('[role="dialog"]');
   expect(dialog).not.toBeNull();
   return dialog!;
 }
@@ -367,38 +372,41 @@ it.each(["text/markdown", "text/plain"])(
   async (mimeType) => {
     const source = "# Notes\n\n**Raw** source";
     const loading = deferred<Uint8Array>();
-    mocks.fetch.mockReturnValue(loading.promise);
+    authorizedArtifact(loading.promise, mimeType);
     const dialog = await openFilePreview(mimeType);
-    expect(dialog.querySelector('button[aria-label="Copy notes.md"]')).toBeNull();
+    expect(dialog.querySelector('button[aria-label="复制原文"]')).toBeNull();
     await act(async () => loading.resolve(new TextEncoder().encode(source)));
-    const copy = dialog.querySelector<HTMLButtonElement>('button[aria-label="Copy notes.md"]');
+    await waitHost('button[aria-label="复制原文"]');
+    const copy = dialog.querySelector<HTMLButtonElement>('button[aria-label="复制原文"]');
     expect(copy).not.toBeNull();
     await act(async () => copy!.click());
     expect(mocks.writeText).toHaveBeenCalledExactlyOnceWith(source);
-    expect(copy!.getAttribute("aria-label")).toBe("Copied");
+    expect(copy!.getAttribute("aria-label")).toBe("已复制");
   },
 );
 
 it("offers the source to copy by hand when the browser refuses", async () => {
   const source = "# Notes";
-  mocks.fetch.mockResolvedValue(new TextEncoder().encode(source));
+  authorizedArtifact(source);
   mocks.writeText.mockRejectedValue(new Error("denied"));
   Object.defineProperty(document, "execCommand", { configurable: true, value: () => false });
   const dialog = await openFilePreview("text/markdown");
+  await waitHost('button[aria-label="复制原文"]');
   await act(async () =>
-    dialog.querySelector<HTMLButtonElement>('button[aria-label="Copy notes.md"]')!.click(),
+    dialog.querySelector<HTMLButtonElement>('button[aria-label="复制原文"]')!.click(),
   );
   await vi.waitFor(() =>
     expect(
-      document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Copy notes.md"]')?.value,
+      document.querySelector<HTMLTextAreaElement>('textarea[aria-label="手动复制原文"]')?.value,
     ).toBe(source),
   );
 });
 
 it.each(["text/html", "application/pdf"])("does not offer copy for %s", async (mimeType) => {
-  mocks.fetch.mockResolvedValue(new TextEncoder().encode("<h1>Notes</h1>"));
+  authorizedArtifact("Notes", mimeType);
   const dialog = await openFilePreview(mimeType);
-  expect(dialog.querySelector('button[aria-label^="Copy"]')).toBeNull();
+  await waitHost(".ProseMirror");
+  expect(dialog.querySelector('button[aria-label="复制原文"]')).toBeNull();
 });
 
 it("keeps a video downloadable and offers to retry when its codec cannot play", async () => {
@@ -474,9 +482,10 @@ it("pauses a video when the chat is covered and leaves it paused when uncovered"
 it.each(["metaKey", "ctrlKey"])(
   "scopes %s+A from the dialog header to the file body",
   async (modifier) => {
-    mocks.fetch.mockResolvedValue(new TextEncoder().encode("File contents"));
+    authorizedArtifact("File contents");
     const dialog = await openFilePreview();
-    const button = dialog.querySelector<HTMLButtonElement>('button[aria-label="Close preview"]')!;
+    await waitHost(".ProseMirror");
+    const button = dialog.querySelector<HTMLButtonElement>('button[aria-label="关闭预览"]')!;
     button.focus();
     const event = new KeyboardEvent("keydown", {
       key: "a",
@@ -488,7 +497,7 @@ it.each(["metaKey", "ctrlKey"])(
     expect(event.defaultPrevented).toBe(true);
     expect(window.getSelection()?.toString()).toBe("File contents");
     expect(window.getSelection()?.getRangeAt(0).commonAncestorContainer).toBe(
-      dialog.querySelector("article"),
+      dialog.querySelector(".ProseMirror"),
     );
   },
 );
@@ -496,7 +505,7 @@ it.each(["metaKey", "ctrlKey"])(
 it.each(["input", "textarea", "contenteditable"])(
   "preserves select-all inside %s",
   async (kind) => {
-    mocks.fetch.mockResolvedValue(new TextEncoder().encode("File contents"));
+    authorizedArtifact("File contents");
     const dialog = await openFilePreview();
     const editable = document.createElement(kind === "contenteditable" ? "div" : kind);
     if (kind === "contenteditable") editable.setAttribute("contenteditable", "true");

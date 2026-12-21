@@ -20,6 +20,7 @@ import {
   SHIPPED_BOT_AVATAR_VIEWBOX,
   seededLogoAvatarColor,
   shippedBotAvatarShapePath,
+  torchlingAvatarReaction,
   torchlingAvatarRole,
   torchlingAvatarSrc,
 } from "@rakazo/core";
@@ -201,7 +202,32 @@ function TorchlingAvatar({
   className?: string;
 }) {
   const role = torchlingAvatarRole(avatarValue, identity);
-  const src = useMemo(() => torchlingAvatarSrc(role.id, activity), [role.id, activity]);
+  const portrait = torchlingAvatarSrc(role.id, "idle");
+  const external = portrait.startsWith("/");
+  const src = useMemo(
+    () => (external ? portrait : torchlingAvatarSrc(role.id, activity)),
+    [external, portrait, role.id, activity],
+  );
+  // An SVG loaded through an img data URL cannot fetch nested external images.
+  // Keep both image elements in the document when the web build splits the PNGs.
+  if (external) {
+    const reaction = torchlingAvatarReaction(activity);
+    return (
+      <svg
+        aria-hidden="true"
+        className={cn("torchling-avatar shrink-0 select-none object-contain", className)}
+        style={{ width: size, height: size }}
+        viewBox="0 0 128 128"
+        data-avatar-role={role.id}
+        data-activity={activity}
+        data-working={activity !== "idle" && activity !== "error"}
+        data-color={avatarValue}
+      >
+        <image href={src} width="128" height="128" />
+        {reaction && <image href={reaction} x="86" y="0" width="42" height="42" />}
+      </svg>
+    );
+  }
   return (
     <img
       alt=""

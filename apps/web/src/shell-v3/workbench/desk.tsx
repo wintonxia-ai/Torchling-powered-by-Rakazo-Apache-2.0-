@@ -1,0 +1,272 @@
+import { Button, Input } from "@rakazo/ui-web";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Menu, Search, X } from "lucide-react";
+import type { ReactNode } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { useParams, useSearchParams } from "react-router-dom";
+import { ErrorBoundary, SectionLoadFailed } from "../../components/ErrorBoundary";
+import { createSpaceRpc } from "../../lib/query/rpc";
+import { SpaceRpcProvider } from "../../lib/query/space-rpc";
+import { AiOrgInternalWorkflowPanel } from "../../pages/torchling/workflows/AiOrgInternalWorkflowPanel";
+import { useLiveRefresh } from "../../stage-a/live/transport";
+import { useServiceStatus } from "../service-status";
+import { deniedAssignments } from "../space-selection";
+import { useWorkspace } from "../workspace-context";
+import { AvatarGrid } from "./avatar-grid";
+import { Divider, directoryStyle, PaneLayout } from "./columns";
+import { SpaceTasks } from "./space-tasks";
+import { Supervision } from "./supervision";
+import type { Card, Roster } from "./target";
+import { AccessLost, DeskContext, readWorkbench, selectCard, withoutRevoked } from "./target";
+
+function Directory({
+  roster,
+  selected,
+  open,
+  close,
+  error,
+  retry,
+}: {
+  roster?: Roster;
+  selected?: Card;
+  open: boolean;
+  close: () => void;
+  error: boolean;
+  retry: () => void;
+}) {
+  const [filter, setFilter] = useState("");
+  return (
+    <>
+      {open && (
+        <button
+          type="button"
+          aria-label="收起会话目录"
+          className="absolute inset-0 z-40 bg-foreground/20 md:hidden"
+          onClick={close}
+        />
+      )}
+      <aside
+        aria-label="工作台会话"
+        data-testid="workbench-directory"
+        className={`${directoryStyle} min-h-0 max-w-full border-t-2 border-t-tone-gold/50 bg-sidebar bg-linear-to-b from-tone-gold/10 via-transparent to-tone-jade/5 md:relative md:flex md:[&+hr]:z-30 ${open ? "absolute inset-y-0 start-0 z-50 flex" : "hidden"}`}
+      >
+        <div className="flex shrink-0 items-center gap-2 px-2.5 pt-2.5 pb-1.5">
+          <div className="relative min-w-0 flex-1">
+            <Search
+              aria-hidden="true"
+              className="pointer-events-none absolute start-2.5 top-1/2 z-10 size-3.5 -translate-y-1/2 text-muted-foreground"
+            />
+            <Input
+              type="search"
+              aria-label="搜索工作台"
+              placeholder="搜索 Bot 或空间"
+              className="ps-8"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+            />
+          </div>
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="收起目录"
+            className="md:hidden"
+            onClick={close}
+          >
+            <X />
+          </Button>
+        </div>
+        <div
+          data-workbench-scroll=""
+          data-testid="workbench-scroll"
+          className="@container min-h-0 flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none]"
+        >
+          {error && (
+            <p role="alert" className="px-4 text-body-sm">
+              目录暂时不可用{" "}
+              <Button size="xs" onClick={retry}>
+                重试
+              </Button>
+            </p>
+          )}
+          {roster ? (
+            <AvatarGrid roster={roster} selected={selected} filter={filter} close={close} />
+          ) : (
+            !error && <p className="px-4 py-1.5 text-label text-muted-foreground">正在读取目录…</p>
+          )}
+        </div>
+        {selected && roster && (
+          <SpaceTasks
+            key={JSON.stringify([roster.uid, selected.spaceId])}
+            uid={roster.uid}
+            card={selected}
+          />
+        )}
+      </aside>
+      <Divider side="left" />
+    </>
+  );
+}
+
+export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
+  const { data, activeSpaceId, rememberedBot, rememberedAssignment, assignmentUnavailable } =
+    useWorkspace();
+  const { uid, spaces } = data;
+  const { assignmentId: explicitAssignment, botId, groupId } = useParams();
+  const assignmentId = explicitAssignment ?? rememberedAssignment;
+  const [params] = useSearchParams();
+  const [open, setOpen] = useState(false);
+  const [drafts] = useState(() => new Map<string, string>());
+  const client = useQueryClient();
+  const rosterKey = ["torchling", "workbench", uid];
+  const denied = deniedAssignments(uid);
+  const deniedKey = denied.queryKey;
+  // A new mandate always has a new ID. Mask the denied ID even when a stale
+  // directory response arrives after the detail endpoint reported access loss.
+  const { data: revoked } = useQuery(denied);
+  const revoke = (id: string) => {
+    drafts.delete(id);
+    const previous = client.getQueryData<string[]>(deniedKey) ?? [];
+    if (previous.includes(id)) return;
+    const removed = [...previous, id];
+    client.setQueryData(deniedKey, removed);
+    void client.cancelQueries({ queryKey: rosterKey, exact: true }, { revert: false });
+    client.setQueryData<Roster>(rosterKey, (old) => old && withoutRevoked(old, removed));
+    client.removeQueries({ queryKey: ["torchling", "supervision", uid, id], exact: true });
+    void client.invalidateQueries({ queryKey: rosterKey, exact: true });
+  };
+  useLiveRefresh(
+    () => {
+      if (query.isEnabled) void query.refetch({ cancelRefetch: false });
+      if (overview.isEnabled) void overview.refetch({ cancelRefetch: false });
+    },
+    () => {
+      drafts.clear();
+      setOpen(false);
+    },
+  );
+  const query = useQuery({
+    queryKey: rosterKey,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: "always",
+    queryFn: async ({ signal }) => {
+      const fresh = await readWorkbench<Roster>(uid, "", signal);
+      return withoutRevoked(fresh, client.getQueryData<string[]>(deniedKey) ?? []);
+    },
+  });
+  const { states, overview } = useServiceStatus(
+    data,
+    query.data?.supervision.map((card) => card.botId) ?? [],
+  );
+  const roster = useMemo(() => {
+    if (query.error instanceof AccessLost || !query.data) return undefined;
+    const fresh = withoutRevoked(query.data, revoked);
+    const names = new Map(spaces?.map((s) => [s.id, s.name]));
+    const rename = (card: Card) => ({
+      ...card,
+      workspace: names.get(card.spaceId) ?? card.workspace,
+    });
+    return {
+      ...fresh,
+      supervision: fresh.supervision.filter((card) => states.get(card.botId) === "active"),
+      personal: fresh.personal.map(rename),
+      organizations: fresh.organizations.map((t) => ({ ...t, bots: t.bots.map(rename) })),
+    };
+  }, [query.error, query.data, revoked, spaces, states]);
+  const card =
+    roster && !assignmentUnavailable
+      ? selectCard(
+          roster,
+          activeSpaceId,
+          botId ?? params.get("privateBot") ?? rememberedBot,
+          assignmentId,
+        )
+      : undefined;
+  const spaceId = card?.spaceId ?? activeSpaceId;
+  const rpc = useMemo(() => createSpaceRpc(spaceId), [spaceId]);
+  const target = card?.assignmentId ?? card?.botId ?? groupId;
+  useEffect(() => {
+    if (!roster) return;
+    const available = new Set(
+      [...roster.supervision, ...roster.organizations.flatMap((t) => t.bots)].map(
+        (c) => c.assignmentId,
+      ),
+    );
+    for (const k of drafts.keys()) if (!available.has(k)) drafts.delete(k);
+  }, [drafts, roster]);
+  const openMenu = () => setOpen(true);
+  const loading = (
+    <p role="status" className="m-auto text-body-sm text-muted-foreground">
+      正在打开会话…
+    </p>
+  );
+  return (
+    <div
+      data-testid="workbench-shell"
+      className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden"
+    >
+      <PaneLayout>
+        <Directory
+          roster={roster}
+          selected={card}
+          open={open}
+          close={() => setOpen(false)}
+          error={query.isError || overview.isError}
+          retry={() => {
+            if (overview.isError) void overview.refetch();
+            void query.refetch();
+          }}
+        />
+        <div
+          className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+          data-testid="shell-root"
+          data-target={target}
+        >
+          {card?.teamId && (
+            <AiOrgInternalWorkflowPanel teamId={card.teamId} spaceId={card.spaceId} compact />
+          )}
+          <ErrorBoundary key={target} fallback={<SectionLoadFailed />}>
+            <Suspense fallback={loading}>
+              {spaceId &&
+              roster &&
+              (card || groupId) &&
+              (!assignmentId || !revoked.includes(assignmentId)) ? (
+                card?.assignmentId ? (
+                  <Supervision
+                    uid={uid}
+                    assignment={card.assignmentId}
+                    card={card}
+                    drafts={drafts}
+                    openMenu={openMenu}
+                    refresh={() => void query.refetch()}
+                    revoke={revoke}
+                  />
+                ) : (
+                  <DeskContext.Provider value={{ uid, card, spaceId, rpc, open: openMenu }}>
+                    <SpaceRpcProvider spaceId={spaceId}>{renderChat()}</SpaceRpcProvider>
+                  </DeskContext.Provider>
+                )
+              ) : query.isPending || overview.isLoading ? (
+                loading
+              ) : (
+                <div className="m-auto p-4 text-body-sm">
+                  <Button variant="ghost" className="md:hidden" onClick={openMenu}>
+                    <Menu />
+                    选择会话
+                  </Button>
+                  <p role="status">
+                    {assignmentUnavailable || (assignmentId && revoked.includes(assignmentId))
+                      ? "当前会话不可用，已无权访问该岗位。"
+                      : query.isError
+                        ? "工作台暂时不可用"
+                        : "当前会话不可用，请选择其他 Bot。"}
+                  </p>
+                </div>
+              )}
+            </Suspense>
+          </ErrorBoundary>
+        </div>
+      </PaneLayout>
+    </div>
+  );
+}

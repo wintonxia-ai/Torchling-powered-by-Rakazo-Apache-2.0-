@@ -248,7 +248,7 @@ function ProductCard({ item, loads }: { item: ProductItem; loads: (src: string) 
               aria-current={index === current}
               onClick={() => show(index)}
               className={cn(
-                "h-1.5 rounded-full transition-all duration-150 outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                "h-1.5 rounded-full motion-safe:transition-colors duration-150 outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
                 index === current
                   ? "w-4 bg-foreground"
                   : "w-1.5 bg-foreground/50 hover:bg-foreground/80",

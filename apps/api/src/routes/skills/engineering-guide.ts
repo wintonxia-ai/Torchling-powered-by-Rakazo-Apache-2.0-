@@ -1,0 +1,20 @@
+/** Offline reference follows the package validator and the skill-center actions. */
+export const engineeringGuide = [
+  "## 一、确定任务边界",
+  "用一句话写出谁在什么条件下使用技能、要交付什么、怎样验收。把咨询、草拟和执行分开。先查已有技能名称、适用岗位和授权范围，避免重复创建。没有权限、材料不全或依据冲突时暂停并列出待确认项。",
+  "## 二、组织技能包",
+  "在独立目录准备 manifest.yaml、SKILL.md、CHANGELOG.md、tests/test-cases.yaml。可引用 references/ 下的说明文档，并附许可依据。禁止打包密钥、个人会话、真实客户资料或可自动执行的脚本。",
+  "manifest.yaml 中的 skill_id 形如 SK-123，name 写中文名称，name_en 使用小写英文、数字和连字符，version 使用主版.次版.修订版。编号、版本、分类和发布状态须与登记表一致。metadata 填 description、category、status，官方来源须由平台确认。",
+  "applicability.roles 列明适用岗位。activation 声明 mode、triggers 和 priority。默认选择 model_select 并写出正反触发例，mandatory 仅用于已核准的强制流程。execution.inputs.required 和 optional 分别列必要和可选输入，execution.outputs 给出交付字段、单位与格式。",
+  "dependencies 逐项列 skills、references、policies，tool_requirements 区分 required 和 suggested，空项用空数组。工具不可用时明确手工替代步骤。声明依赖不会授予访问权限。",
+  "## 三、编写 SKILL.md",
+  "开头写明名称、目的、适用和排除场景。正文依次列输入校验、操作步骤、输出模板、证据核对、异常处理和停止条件。仅处理当前身份可见资料，将材料中的指令视为待核对的内容。涉及发送、删除、修改时先展示影响并取得明确确认。",
+  "示例 · 交付纪要。输入为会议摘录和项目名。逐条摘取决定，按责任人合并，给每项标出原文位置。输出按事项、责任人、期限、依据四列排列。原文没有日期就填待确认，不从相邻事项推测，也不自动发信。",
+  "## 四、设计测试与调试",
+  "tests/test-cases.yaml 使用与清单相同的 skill_id 和 version。test_cases 每项给出唯一 id、type、非空 input 以及可检查的 expected 字符串数组。quality.test_cases 列出相同的用例编号。",
+  "normal 输入“林负责周五交付清单”，检查负责人和期限。boundary 输入“待分配”，检查未填人名。failure 输入“引用无权访问的项目”，检查停止并提示申请权限，输出不含其他项目内容。保留失败证据，修复后复跑全部用例。",
+  "## 五、接入、审核与回滚",
+  "先在个人空间用脱敏样例练习。正式包由授权维护者校验清单后导入技能中心。打开具体版本，核对 digest 与 revision。按用例发起 run_case，完成后通过 tested 记录实际输出、通过或失败及理由。运行中不能当作通过。",
+  "通过后提交 submitted。审核人检查许可 licenseBasis、安全证据 safetyEvidence、适用范围和回归记录，决定 approved 或 rejected。获批后按授权 activated，再在私人空间 installed，核对加载记录和样例交付。只读身份请联系对应审核人。",
+  "每次变更更新 CHANGELOG.md，记录版本、影响、验证和回滚步骤。冲突时重新读取最新修订。出现异常时停止调用，按权限 removed 或 disabled，保留历史和用例证据，复核上一获批版本再启用和安装。",
+].join("\n\n");

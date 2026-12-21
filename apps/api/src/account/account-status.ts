@@ -7,6 +7,7 @@ import {
   recordSecurityEvent,
   runAsSystem,
 } from "@rakazo/db";
+import { fenceSource, lockDocMembers } from "@rakazo/db/doc-engine";
 import type { DeviceStore } from "../auth/user-devices.js";
 import { revokeUserDevices } from "../auth/user-devices.js";
 
@@ -65,9 +66,18 @@ export async function setAccountActive(
       const on = links.some((link) => link.active);
       if (on ? !active : active && links.length + deleted > 0) return "directory";
     }
-    const { count } = await deps.prisma.user.updateMany({
-      where: { id: userId, deactivatedAt: active ? { not: null } : null },
-      data: { deactivatedAt: active ? null : new Date() },
+    const { count } = await deps.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`select id from public."user" where id=${userId} for update`;
+      const members = await lockDocMembers(tx, userId);
+      await tx.$queryRaw`select id from public.member where "userId"=${userId} order by "organizationId",id for update`;
+      const result = await tx.user.updateMany({
+        where: { id: userId, deactivatedAt: active ? { not: null } : null },
+        data: { deactivatedAt: active ? null : new Date() },
+      });
+      if (result.count && !active)
+        for (const m of members)
+          await fenceSource(tx, m.org, [["user_all", userId]], userId, "deactivated");
+      return result;
     });
     await finishStatusChange(deps, userId, active, count > 0, "operator");
     return count ? "changed" : "unchanged";

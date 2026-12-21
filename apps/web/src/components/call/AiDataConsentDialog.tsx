@@ -11,16 +11,27 @@ export function AiDataConsentDialog({ request }: { request: VoiceConsentRequest 
     <ConfirmDialog
       title={
         request.recipient.use === "model"
-          ? t`Share data with ${name}?`
+          ? request.chat
+            ? t`允许模型服务处理本次对话？`
+            : t`Share data with ${name}?`
           : t`Share voice data with ${name}?`
       }
       description={
         <>
-          {request.recipient.detail ? (
-            <span className="mb-2 block break-words">{request.recipient.detail}</span>
+          {request.chat && (
+            <span className="mb-1 block whitespace-normal wrap-anywhere font-medium">{name}</span>
+          )}
+          {request.recipient.detail && (!request.chat || name !== request.recipient.detail) ? (
+            <span className="mb-2 block whitespace-normal wrap-anywhere">
+              {request.recipient.detail}
+            </span>
           ) : null}
           {request.recipient.use === "model" ? (
-            request.chat ? t`Your message and relevant conversation context will be sent to this model provider.` : pageRevisionDataDisclosure()
+            request.chat ? (
+              t`将把本次消息和相关对话上下文发送给上述模型服务方，用于生成回复。`
+            ) : (
+              pageRevisionDataDisclosure()
+            )
           ) : (
             <Trans>
               Your recordings are sent for transcription, and text you play is sent to generate

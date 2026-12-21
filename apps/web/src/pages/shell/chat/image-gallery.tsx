@@ -1,9 +1,10 @@
 import { plural } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
-import { Button, cn, Dialog, DialogClose, DialogContent, DialogTitle } from "@rakazo/ui-web";
-import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { Button, cn } from "@rakazo/ui-web";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { TorchlingModal } from "../../../components/TorchlingModal";
 import type { ArtifactTarget } from "../../../lib/pages/artifact-open";
 import type { ArtifactImageKeeper } from "../../../lib/pages/use-artifact-image";
 import { useArtifactImage, useArtifactImageKeeper } from "../../../lib/pages/use-artifact-image";
@@ -216,90 +217,77 @@ export function ImageLightbox({
   if (!current) return null;
 
   return (
-    <Dialog open onOpenChange={(next) => !next && onClose()}>
-      <DialogContent
-        showCloseButton={false}
-        onClick={(event) => {
-          if (!(event.target as Element).closest("button")) onClose();
-        }}
-        className="flex h-[min(88vh,52rem)] w-[min(94vw,60rem)] max-w-none flex-col gap-0 bg-transparent p-0 shadow-none ring-0 sm:max-w-none"
-      >
-        <DialogTitle className="sr-only">{current.name}</DialogTitle>
-        <div className="relative flex min-h-0 flex-1 items-center justify-center">
-          <LightboxPicture key={selectedKey} image={current} keeper={keeper} />
-          <DialogClose
-            ref={close}
-            render={
-              <Button
-                variant="floating"
-                size="icon-sm"
-                aria-label={t`Close image preview`}
-                className="absolute end-2 top-2"
-              />
-            }
-          >
-            <X strokeWidth={1.8} />
-          </DialogClose>
-          {single ? null : (
-            <>
-              <Button
-                variant="floating"
-                size="icon-lg"
-                aria-label={t`Previous image`}
-                onClick={() => step(-1)}
-                className="absolute left-1 top-1/2 -translate-y-1/2 sm:-left-6"
-              >
-                <ChevronLeft strokeWidth={1.8} />
-              </Button>
-              <Button
-                variant="floating"
-                size="icon-lg"
-                aria-label={t`Next image`}
-                onClick={() => step(1)}
-                className="absolute right-1 top-1/2 -translate-y-1/2 sm:-right-6"
-              >
-                <ChevronRight strokeWidth={1.8} />
-              </Button>
-            </>
-          )}
-        </div>
+    <TorchlingModal
+      size="xl"
+      layout="reader"
+      title={current.name}
+      onClose={onClose}
+      closeRef={close}
+      closeLabel={t`Close image preview`}
+      closeOnImageClick
+    >
+      <div className="relative flex min-h-0 flex-1 items-center justify-center">
+        <LightboxPicture key={selectedKey} image={current} keeper={keeper} />
+
         {single ? null : (
-          <div className="mt-4 shrink-0 pb-1">
-            <div className="relative h-24 overflow-hidden [perspective:900px]">
-              {images.map((image, position) => {
-                const offset = position - index;
-                const distance = Math.abs(offset);
-                if (distance > 3) return null;
-                return (
-                  <div
-                    key={`${galleryImageKey(image)}-${position}`}
-                    className="absolute left-1/2 top-1/2 transition-[transform,opacity] duration-300 ease-out motion-reduce:transition-none"
-                    style={{
-                      transform: `translate(-50%, -50%) translateX(${offset * 88}px) translateZ(${-distance * 28}px) scale(${1 - distance * 0.2})`,
-                      opacity: distance === 0 ? 1 : 0.35,
-                      zIndex: images.length - distance,
-                    }}
-                  >
-                    <GalleryThumb
-                      image={image}
-                      active={distance === 0}
-                      onSelect={() => onSelect(galleryImageKey(image))}
-                      // Clipped neighbours stay out of the tab order; the arrows reach every image.
-                      tabIndex={distance > 1 ? -1 : undefined}
-                    />
-                  </div>
-                );
-              })}
-            </div>
-            <div className="mt-1 flex justify-center gap-2 text-label text-muted-foreground">
-              <span className="max-w-[60%] truncate">{current.name}</span>
-              <span className="tabular-nums">
-                {index + 1} / {images.length}
-              </span>
-            </div>
-          </div>
+          <>
+            <Button
+              variant="floating"
+              size="icon-lg"
+              aria-label={t`Previous image`}
+              onClick={() => step(-1)}
+              className="absolute left-1 top-1/2 -translate-y-1/2"
+            >
+              <ChevronLeft strokeWidth={1.8} />
+            </Button>
+            <Button
+              variant="floating"
+              size="icon-lg"
+              aria-label={t`Next image`}
+              onClick={() => step(1)}
+              className="absolute right-1 top-1/2 -translate-y-1/2"
+            >
+              <ChevronRight strokeWidth={1.8} />
+            </Button>
+          </>
         )}
-      </DialogContent>
-    </Dialog>
+      </div>
+      {single ? null : (
+        <div className="mt-4 shrink-0 pb-1">
+          <div className="relative h-24 overflow-hidden [perspective:900px]">
+            {images.map((image, position) => {
+              const offset = position - index;
+              const distance = Math.abs(offset);
+              if (distance > 3) return null;
+              return (
+                <div
+                  key={`${galleryImageKey(image)}-${position}`}
+                  className="absolute left-1/2 top-1/2 transition-[transform,opacity] duration-300 ease-out motion-reduce:transition-none"
+                  style={{
+                    transform: `translate(-50%, -50%) translateX(${offset * 88}px) translateZ(${-distance * 28}px) scale(${1 - distance * 0.2})`,
+                    opacity: distance === 0 ? 1 : 0.35,
+                    zIndex: images.length - distance,
+                  }}
+                >
+                  <GalleryThumb
+                    image={image}
+                    active={distance === 0}
+                    onSelect={() => onSelect(galleryImageKey(image))}
+                    // Clipped neighbours stay out of the tab order; the arrows reach every image.
+                    tabIndex={distance > 1 ? -1 : undefined}
+                  />
+                </div>
+              );
+            })}
+          </div>
+          <div className="mt-1 flex justify-center gap-2 text-label text-muted-foreground">
+            <span className="max-w-[60%] truncate">{current.name}</span>
+            <span className="tabular-nums">
+              {index + 1} / {images.length}
+            </span>
+          </div>
+        </div>
+      )}
+    </TorchlingModal>
   );
 }

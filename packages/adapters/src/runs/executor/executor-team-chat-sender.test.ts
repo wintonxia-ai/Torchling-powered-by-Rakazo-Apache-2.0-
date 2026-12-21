@@ -521,8 +521,8 @@ describe("private skills in shared-channel prompts", () => {
     const result = await teamChatRun({ senders: [{ senderId: "member" }], sharedChannel: true });
     expect(result.context).not.toContain("PRIVATE_SKILL");
     expect(result.context).not.toContain("PRIVATE_TAUGHT");
-    expect(result.context).toContain("Use skill: Rakazo");
-    expect(result.context).toContain("Use skill: Interrogate");
+    expect(result.context).toContain("Use skill: 炬灵使用指南");
+    expect(result.context).toContain("Use skill: 方案与变更独立审校");
   });
 
   it("keeps private skills available to the owner", async () => {

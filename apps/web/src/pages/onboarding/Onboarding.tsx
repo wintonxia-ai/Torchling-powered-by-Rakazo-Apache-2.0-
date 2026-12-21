@@ -1,3 +1,4 @@
+import { signedInHome, torchlingV3 } from "../../lib/auth/sign-in-next";
 import { useLingui } from "@lingui/react/macro";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
@@ -92,7 +93,7 @@ export function OnboardingPage() {
       // the app shows the Space as it is.
       const { botId } = await rpc.onboarding.firstBot();
       navigate({
-        pathname: botId ? `/app/${botId}` : "/app",
+        pathname: !torchlingV3 && botId ? `/app/${botId}` : signedInHome,
         search: linkedPlanSearch(currentSearch.current),
       });
     } catch (err) {

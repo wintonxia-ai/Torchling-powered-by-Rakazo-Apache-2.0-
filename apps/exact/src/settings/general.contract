@@ -1,4 +1,4 @@
-// General: how the app looks and behaves for this account; Labs, the features it opts into; and
+// General: how the app looks and behaves for this account; and
 // AI data sharing, which services the server may send its data to.
 use Page, Time, Reply from "../shapes.contract"
 use Preferences, AiSharing, AiRecipient from "./shapes.contract"
@@ -106,41 +106,6 @@ component ChoiceRow
         text label flex-shrink=0
         row flex-grow=1 justify-content="flex-end"
           children
-
-// A switch per finished feature the account can opt into.
-component LabsPane
-  props
-    inset: number
-  state switching = ""
-  state switchingTo = false
-  resource page = exactPage() as shape Page
-  resource time = exactTime() as shape Time
-  resource prefs = preferences(time.timeZone) as shape Preferences else empty()
-  mutation saved as shape Reply refreshes prefs then afterSave
-  derive problem = pending(saved) ? "" : replyError(saved)
-  action flip(key: string, on: bool)
-    if not pending(saved)
-      switching = key
-      switchingTo = on
-      send saved = setLab(key, on)
-  action afterSave
-    switching = ""
-  view
-    SettingsPage(inset=inset, testId="labs-pane")
-      if prefs.labs.length > 0
-        SettingsSection(title="")
-          for l, i in prefs.labs key=l.key
-            column
-              if i > 0
-                box height=1 background-color="border"
-              row min-height="row.default" padding="8px 16px" gap=16 align-items="center" box-sizing="border-box"
-                column flex=1 min-width=0 gap=2
-                  text l.title
-                  text l.detail font="-exact-footnote" color="muted-foreground"
-                Switch(checked=(switching == l.key ? switchingTo : l.on), label=l.title, enabled=(not pending(saved)),
-                  native=(page.platform == "ios"), toggle=flip(l.key), testId=`lab-${l.key}`)
-      if problem != ""
-        SettingsError(message=problem, testId="labs-error")
 
 // Which services the server may send this account's data to, each allowed or withdrawn here.
 component AiSharingPane

@@ -17,6 +17,7 @@ import {
   ListTicketsInput,
   ListTicketsOutput,
   MoveTicketInput,
+  RemoveTicketInput,
   RenameBoardInput,
   TicketCommentSchema,
   TicketSchema,
@@ -58,6 +59,7 @@ export const artifactsRpc = {
     create: oc.input(CreateTicketInput).output(TicketSchema),
     update: oc.input(UpdateTicketInput).output(TicketSchema),
     move: oc.input(MoveTicketInput).output(TicketSchema),
+    remove: oc.input(RemoveTicketInput).output(z.object({ ok: z.literal(true) })),
     comment: oc.input(CommentTicketInput).output(TicketCommentSchema),
     comments: oc.input(z.object({ ticketId: Id })).output(z.array(TicketCommentSchema)),
   },
@@ -153,7 +155,9 @@ export const artifactsRpc = {
   },
   /** Pages bots built for the caller in this Space. */
   pages: {
-    fromMessage: oc.input(threadTarget.and(z.object({messageId: Id}))).output(z.object({pageId: Id})),
+    fromMessage: oc
+      .input(threadTarget.and(z.object({ messageId: Id })))
+      .output(z.object({ pageId: Id })),
     /** Pinned first, then most recently updated. */
     list: oc
       .input(

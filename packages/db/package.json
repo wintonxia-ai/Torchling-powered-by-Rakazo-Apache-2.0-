@@ -4,11 +4,20 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
+    "./external-ai-org": "./src/external-ai-org/index.ts",
+    "./doc-engine": "./src/doc-engine/index.ts",
+    "./torchling-bot-drafts": "./src/torchling/bot-drafts.ts",
     ".": {
       "types": "./src/index.ts",
       "development": "./src/index.ts",
       "default": "./src/index.ts"
-    }
+    },
+    "./stage-a": {
+      "types": "./src/stage-a/composition/index.ts",
+      "development": "./src/stage-a/composition/index.ts",
+      "default": "./src/stage-a/composition/index.ts"
+    },
+    "./stage-a/runtime": "./src/stage-a/runtime/index.ts"
   },
   "scripts": {
     "generate": "prisma generate",
@@ -26,11 +35,11 @@
     "@rakazo/logging": "workspace:*",
     "pg": "8.23.1",
     "dotenv": "17.4.2",
-    "prisma": "7.10.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/pg": "8.23.1",
+    "prisma": "7.10.1",
     "typescript": "7.0.2",
     "vitest": "5.1.0"
   }

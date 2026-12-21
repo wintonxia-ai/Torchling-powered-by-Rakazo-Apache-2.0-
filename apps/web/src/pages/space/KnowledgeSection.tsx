@@ -1,43 +1,66 @@
-import { NativeSkillTraining } from "../../components/integrations/native-skill-training";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { ORPCError } from "@orpc/client";
+import { useLinkPrompt } from "@rakazo/chat-ui/web";
 import type { AgentSkill, AgentSkillCatalogEntry, MemoryDocument } from "@rakazo/contracts";
-import { isDeletableMemoryDocument, isEmptyBotMemory } from "@rakazo/contracts";
-import { activeOrganizationForSpace, canShareWithOrganization } from "@rakazo/core";
-import { fetchFresh, writeSaved } from "@rakazo/core/query";
 import {
-  Badge,
+  isDeletableMemoryDocument,
+  isEmptyBotMemory,
+  MEMORY_DOCUMENT_MAX_BYTES,
+  MEMORY_SEARCH_DEFAULT_LIMIT,
+} from "@rakazo/contracts";
+import type { ParsedSkillMd } from "@rakazo/core";
+import {
+  activeOrganizationForSpace,
+  buildSkillMd,
+  canShareWithOrganization,
+  parseSkillMd,
+  skillReferenceNames,
+} from "@rakazo/core";
+import { fetchFresh, writeSaved } from "@rakazo/core/query";
+import { catalogText } from "@rakazo/i18n/plugin-catalog";
+import {
   Button,
   Checkbox,
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
   Field,
+  FieldGroup,
   FieldLabel,
+  Input,
   SectionHeading,
   Skeleton,
   Textarea,
 } from "@rakazo/ui-web";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@rakazo/ui-web/components/ui/tooltip";
-import { skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
+import { skipToken, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Download, Plus } from "lucide-react";
+import type { ChangeEvent } from "react";
 import { useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { NativeSkillTraining } from "../../components/integrations/native-skill-training";
 import {
   AvailabilityControl,
-  AvailabilityLabel,
   reachesOtherSpaces,
   useOwnSpaces,
 } from "../../components/integrations/space-availability";
+import { Notice } from "../../components/Notice";
 import { downloadArtifactBytes } from "../../lib/pages/artifact-open";
 import { useSave, useSpaceQueries } from "../../lib/query/query";
 import { SpaceRpcProvider, useSpaceRpc } from "../../lib/query/space-rpc";
+import { errorText } from "../../lib/query/user-error";
 import { useOrganizations } from "../../lib/spaces/organizations";
+import { useEventListener } from "../../lib/use-event-listener";
+import { SkillCard, SkillSourceBadge } from "./skill-card";
 
 const NO_DOCS: MemoryDocument[] = [];
 const NO_SKILLS: AgentSkillCatalogEntry[] = [];
 
 const fieldClass = "mt-2 w-full font-mono text-body-sm leading-relaxed";
-
-function rowClass(open: boolean): string {
-  return `h-auto w-full justify-start whitespace-normal px-2.5 py-2.5 text-start ${open ? "bg-muted" : ""}`;
-}
 
 /**
  * Bot memory. Skills belong to the person in a space, not to one bot, so they live in
@@ -86,13 +109,41 @@ export function SharedNotesSettings() {
   );
 }
 
-type MemoryChange = { kind: "save" | "remove" | "download"; doc: MemoryDocument };
+type MemoryChange = {
+  kind: "save" | "remove" | "download";
+  doc: Pick<MemoryDocument, "id" | "path">;
+};
 
 function isConflict(error: unknown): boolean {
   return error instanceof ORPCError && error.code === "CONFLICT";
 }
 
-function MemoryDocumentList({
+type DisplayMemoryDocument = Pick<
+  MemoryDocument,
+  "id" | "scope" | "botId" | "path" | "revision" | "updatedAt"
+> & { content?: string; snippet?: string };
+
+function readTextFile(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(typeof reader.result === "string" ? reader.result : "");
+    reader.onerror = () => reject(reader.error ?? new Error("Failed to read file"));
+    reader.readAsText(file);
+  });
+}
+
+function importMarkdownPath(fileName: string): string {
+  const stem = fileName.replace(/\.[^.]+$/, "");
+  const cleaned = stem
+    .replace(/[^a-zA-Z0-9_\u4e00-\u9fa5./-]/g, "-")
+    .split("/")
+    .filter((segment) => segment.length > 0 && segment !== "." && segment !== "..")
+    .join("/")
+    .slice(0, 110);
+  return `${cleaned || "imported"}.md`;
+}
+
+export function MemoryDocumentList({
   input,
   testId,
   compact = false,
@@ -134,6 +185,60 @@ function MemoryDocumentList({
   const [loadedRevision, setLoadedRevision] = useState<number | undefined>();
   const [conflicted, setConflicted] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [searchInput, setSearchInput] = useState("");
+  const searchText = searchInput.trim();
+  const [docDialogOpen, setDocDialogOpen] = useState(false);
+  const [docPath, setDocPath] = useState("");
+  const [docContent, setDocContent] = useState("");
+  const [importError, setImportError] = useState<string | null>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
+  const docFormId = useId();
+  const screenRpc = useSpaceRpc();
+  const searchQuery = useInfiniteQuery({
+    queryKey: ["memory-search", ...list.queryKey, input.scope, input.botId ?? null, searchText],
+    queryFn: ({ pageParam, signal }) =>
+      screenRpc.memory.search(
+        {
+          query: searchText,
+          scope: input.scope,
+          ...(input.botId ? { botId: input.botId } : {}),
+          limit: MEMORY_SEARCH_DEFAULT_LIMIT,
+          ...(pageParam ? { cursor: pageParam } : {}),
+        },
+        { signal },
+      ),
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
+    enabled: searchText.length > 0,
+    retry: false,
+    gcTime: 0,
+  });
+  const create = useSave<{ path: string; content: string }, MemoryDocument>({
+    save: ({ path, content }, rpc) =>
+      rpc.memory.create({
+        scope: input.scope,
+        ...(input.botId ? { botId: input.botId } : {}),
+        path: path.trim(),
+        content,
+      }),
+    stale: [
+      list.queryKey,
+      ["memory-search", ...list.queryKey],
+      ...(budgetOptions ? [budgetOptions.queryKey] : []),
+    ],
+    failed: t`Could not create document`,
+    onSaved: async (created) => {
+      await setDocs((current) => [
+        ...current.filter((entry) => entry.id !== created.id && entry.path !== created.path),
+        created,
+      ]);
+      setDocDialogOpen(false);
+      setDocPath("");
+      setDocContent("");
+      setImportError(null);
+      openDoc(created);
+    },
+  });
   const change = useSave({
     save: async ({ kind, doc }: MemoryChange, rpc) => {
       if (kind === "download") {
@@ -147,12 +252,16 @@ function MemoryDocumentList({
         return;
       }
       if (kind === "remove") {
-        await rpc.memory.remove({ documentId: doc.id });
+        await rpc.memory.remove({
+          documentId: doc.id,
+          ...(input.botId ? { botId: input.botId } : {}),
+        });
         await setDocs((current) => current.filter((entry) => entry.id !== doc.id));
         return;
       }
       const updated = await rpc.memory.update({
         documentId: doc.id,
+        ...(input.botId ? { botId: input.botId } : {}),
         content: draft,
         expectedRevision: loadedRevision,
       });
@@ -163,7 +272,11 @@ function MemoryDocumentList({
     stale: ({ kind }) =>
       kind === "download"
         ? []
-        : [list.queryKey, ...(budgetOptions ? [budgetOptions.queryKey] : [])],
+        : [
+            list.queryKey,
+            ["memory-search", ...list.queryKey],
+            ...(budgetOptions ? [budgetOptions.queryKey] : []),
+          ],
     onSaved: (_saved, { kind }) => {
       if (kind !== "download") closeDoc();
     },
@@ -208,17 +321,175 @@ function MemoryDocumentList({
     setConfirmingDelete(false);
   }
 
-  function remove(doc: MemoryDocument) {
+  function remove(doc: Pick<MemoryDocument, "id" | "path">) {
     if (confirmingDelete) change.run({ kind: "remove", doc });
     else setConfirmingDelete(true);
   }
 
+  function openCreateDialog(path = "", content = "") {
+    setDocPath(path);
+    setDocContent(content);
+    setImportError(null);
+    create.reset();
+    setDocDialogOpen(true);
+  }
+
+  async function importMarkdown(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!file) return;
+    if (file.size > MEMORY_DOCUMENT_MAX_BYTES) {
+      setImportError(t`Markdown 文件不能超过 200 KB。`);
+      return;
+    }
+    try {
+      const content = await readTextFile(file);
+      openCreateDialog(importMarkdownPath(file.name), content);
+    } catch {
+      setImportError(t`读取文件失败，请重试。`);
+    }
+  }
+
+  const localMatches = searchText
+    ? docs.filter(
+        (doc) =>
+          doc.path.toLowerCase().includes(searchText.toLowerCase()) ||
+          doc.content.toLowerCase().includes(searchText.toLowerCase()),
+      )
+    : docs;
+  const searchHits = searchQuery.data?.pages.flatMap((page) => page.items);
+  const displayedDocs: DisplayMemoryDocument[] = searchText ? (searchHits ?? localMatches) : docs;
+  const openDocContent = openId ? docs.find((entry) => entry.id === openId)?.content : undefined;
+  const shownDocs = compact && !showAll && !searchText ? displayedDocs.slice(0, 5) : displayedDocs;
+  const toolbar = (
+    <div className="mb-3 flex flex-wrap items-center gap-2">
+      <Input
+        aria-label={t`搜索知识库`}
+        placeholder={t`搜索知识库…`}
+        value={searchInput}
+        disabled={loading}
+        onChange={(event) => setSearchInput(event.currentTarget.value)}
+        className="w-56 max-w-full"
+      />
+      {searchInput ? (
+        <Button variant="ghost" size="sm" type="button" onClick={() => setSearchInput("")}>
+          {t`清空搜索`}
+        </Button>
+      ) : null}
+      <Button
+        variant="secondary"
+        size="sm"
+        type="button"
+        disabled={busy}
+        onClick={() => openCreateDialog()}
+      >
+        {t`新建文档`}
+      </Button>
+      <input
+        ref={importInputRef}
+        type="file"
+        accept=".md,.txt,text/markdown,text/plain"
+        aria-label={t`导入 Markdown 文件`}
+        className="sr-only"
+        onChange={(event) => void importMarkdown(event)}
+      />
+      <Button
+        variant="secondary"
+        size="sm"
+        type="button"
+        disabled={busy}
+        onClick={() => importInputRef.current?.click()}
+      >
+        {t`导入 Markdown`}
+      </Button>
+    </div>
+  );
+  const createDialog = (
+    <Dialog
+      open={docDialogOpen}
+      onOpenChange={(open) => {
+        if (!open && create.pending) return;
+        if (!open) create.reset();
+        setDocDialogOpen(open);
+      }}
+    >
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{t`新建文档`}</DialogTitle>
+        </DialogHeader>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (create.pending || !docPath.trim() || !docContent.trim()) return;
+            create.run({ path: docPath, content: docContent });
+          }}
+        >
+          <div className="flex flex-col gap-3">
+            <FieldLabel htmlFor={`${docFormId}-path`}>{t`文档路径`}</FieldLabel>
+            <Input
+              id={`${docFormId}-path`}
+              aria-label={t`文档路径`}
+              placeholder="notes/说明.md"
+              value={docPath}
+              disabled={create.pending}
+              onChange={(event) => setDocPath(event.currentTarget.value)}
+              required
+            />
+            <FieldLabel htmlFor={`${docFormId}-body`}>{t`文档正文`}</FieldLabel>
+            <Textarea
+              id={`${docFormId}-body`}
+              aria-label={t`文档正文`}
+              value={docContent}
+              rows={10}
+              disabled={create.pending}
+              onChange={(event) => setDocContent(event.currentTarget.value)}
+              className={fieldClass}
+              required
+            />
+            {create.error ? (
+              <Notice tone="error">{errorText(create.error, t`Could not create document`)}</Notice>
+            ) : null}
+          </div>
+          <DialogFooter>
+            <Button
+              variant="secondary"
+              type="button"
+              disabled={create.pending}
+              onClick={() => {
+                create.reset();
+                setDocDialogOpen(false);
+              }}
+            >
+              {t`取消`}
+            </Button>
+            <Button
+              type="submit"
+              disabled={create.pending || !docPath.trim() || !docContent.trim()}
+            >
+              {t`保存文档`}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+  const importErrorNotice = importError ? (
+    <Notice tone="error" className="mb-2">
+      {importError}
+    </Notice>
+  ) : null;
+
   if (compact && !memoryVisible && !error) {
     if (!profile) return null;
     return (
-      <p className="text-body-sm text-muted-foreground" role="status">
-        {loading ? "正在读取记忆文档…" : "这个 Bot 还没有写下记忆。"}
-      </p>
+      <section className={compact && !profile ? "mt-6" : undefined}>
+        {toolbar}
+        {importErrorNotice}
+        <p className="text-body-sm text-muted-foreground" role="status">
+          {loading ? "正在读取记忆文档…" : "这个 Bot 还没有写下记忆。"}
+        </p>
+        {createDialog}
+      </section>
     );
   }
   return (
@@ -228,6 +499,8 @@ function MemoryDocumentList({
           <Trans>Memory</Trans>
         </SectionHeading>
       ) : null}
+      {toolbar}
+      {importErrorNotice}
       <div
         data-testid={testId}
         className={compact ? "rounded-xl bg-muted/50 p-4" : "rounded-xl bg-muted/50 px-4 py-1.5"}
@@ -244,28 +517,48 @@ function MemoryDocumentList({
           </div>
         ) : null}
         {loading ? <Skeleton className="h-10 w-full" /> : null}
-        {!compact && !loading && docs.length === 0 && !error ? (
+        {!compact && !loading && docs.length === 0 && !error && !searchText ? (
           <div className="py-1 text-body-sm text-muted-foreground">
             <Trans>Nothing remembered yet</Trans>
           </div>
         ) : null}
+        {searchText && searchQuery.isError ? (
+          <div className="pb-2 text-body-sm text-muted-foreground">
+            {t`服务端检索失败，已按本地筛选显示。`}
+          </div>
+        ) : null}
+        {searchText && !loading && shownDocs.length === 0 ? (
+          <div className="py-1 text-body-sm text-muted-foreground">{t`没有匹配的知识文档`}</div>
+        ) : null}
         <div>
-          {(compact && !showAll ? docs.slice(0, 5) : docs).map((doc) => (
+          {shownDocs.map((doc) => (
             <div key={doc.id} className="border-b border-border last:border-0">
               <div className="flex items-center gap-2">
                 <Button
                   variant="ghost"
                   type="button"
                   disabled={busy}
-                  onClick={() => (openId === doc.id ? closeDoc() : openDoc(doc))}
+                  onClick={() => {
+                    if (openId === doc.id) {
+                      closeDoc();
+                      return;
+                    }
+                    const full = docs.find((entry) => entry.id === doc.id);
+                    if (full) openDoc(full);
+                  }}
                   className="-ms-2 h-auto min-w-0 flex-1 justify-start whitespace-normal px-2 py-2.5 text-start"
                 >
                   <span
                     className="min-w-0 truncate text-body font-normal text-foreground"
                     dir="auto"
                   >
-                    {doc.path}
+                    {displayKnowledgePath(doc.path)}
                   </span>
+                  {searchText && doc.snippet ? (
+                    <span className="mt-0.5 block line-clamp-2 text-label font-normal text-muted-foreground">
+                      {doc.snippet}
+                    </span>
+                  ) : null}
                 </Button>
                 <Tooltip>
                   <TooltipTrigger
@@ -284,7 +577,7 @@ function MemoryDocumentList({
               {openId === doc.id ? (
                 <div className="pb-2">
                   <Textarea
-                    aria-label={doc.path}
+                    aria-label={displayKnowledgePath(doc.path)}
                     disabled={busy}
                     value={draft}
                     onChange={(event) => setDraft(event.target.value)}
@@ -297,7 +590,7 @@ function MemoryDocumentList({
                       variant="secondary"
                       size="sm"
                       type="button"
-                      disabled={busy || conflicted || draft === doc.content}
+                      disabled={busy || conflicted || draft === (openDocContent ?? "")}
                       onClick={() => change.run({ kind: "save", doc })}
                     >
                       <Trans>Save</Trans>
@@ -312,16 +605,23 @@ function MemoryDocumentList({
                       <Trans>Cancel</Trans>
                     </Button>
                     {isDeletableMemoryDocument(doc.path) ? (
-                      <Button
-                        variant="ghost"
-                        type="button"
-                        disabled={busy}
-                        onClick={() => remove(doc)}
-                        size="sm"
-                        className="ml-auto text-destructive"
-                      >
-                        {confirmingDelete ? <Trans>Confirm delete</Trans> : <Trans>Delete</Trans>}
-                      </Button>
+                      <>
+                        {confirmingDelete ? (
+                          <span className="self-center text-label text-muted-foreground">
+                            {t`删除后不可恢复。`}
+                          </span>
+                        ) : null}
+                        <Button
+                          variant="ghost"
+                          type="button"
+                          disabled={busy}
+                          onClick={() => remove(doc)}
+                          size="sm"
+                          className="ml-auto text-destructive"
+                        >
+                          {confirmingDelete ? <Trans>Confirm delete</Trans> : <Trans>Delete</Trans>}
+                        </Button>
+                      </>
                     ) : null}
                   </div>
                 </div>
@@ -329,7 +629,18 @@ function MemoryDocumentList({
             </div>
           ))}
         </div>
-        {compact && docs.length > 5 && !showAll ? (
+        {searchText && searchQuery.hasNextPage ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="w-full text-muted-foreground"
+            disabled={searchQuery.isFetchingNextPage}
+            onClick={() => void searchQuery.fetchNextPage()}
+          >
+            {searchQuery.isFetchingNextPage ? t`正在继续检索…` : t`继续检索`}
+          </Button>
+        ) : null}
+        {compact && docs.length > 5 && !showAll && !searchText ? (
           <Button
             variant="ghost"
             size="sm"
@@ -340,32 +651,144 @@ function MemoryDocumentList({
           </Button>
         ) : null}
       </div>
+      {createDialog}
     </section>
   );
 }
 
-function SkillSourceBadge({ source }: { source: AgentSkillCatalogEntry["source"] }) {
-  if (source !== "builtin" && source !== "plugin") return null;
+const emptySkill: ParsedSkillMd = { name: "", description: "", body: "", frontmatter: {} };
+
+// The shared serializer requires both metadata fields. Incomplete drafts are previews only.
+function skillPreview(fields: ParsedSkillMd) {
+  if (fields.name.trim() && fields.description.trim()) return buildSkillMd(fields);
+  if (Object.keys(fields.frontmatter).some((key) => key !== "name" && key !== "description"))
+    return null;
+  return `---\nname: ${JSON.stringify(fields.name)}\ndescription: ${JSON.stringify(fields.description)}\n---\n\n${fields.body}`;
+}
+const blankSource = skillPreview(emptySkill);
+
+function SkillReader({ skill }: { skill: AgentSkill }) {
+  const article = useRef<HTMLElement>(null);
+  const prompt = useLinkPrompt(article);
+  const parsed = parseSkillMd(skill.content);
+  const body = "error" in parsed ? skill.content : parsed.body;
   return (
-    <Badge
-      variant="secondary"
-      className="rounded-full px-1.5 py-0 text-caption font-normal text-muted-foreground"
-    >
-      {source === "builtin" ? <Trans>Built-in</Trans> : <Trans>Plugin</Trans>}
-    </Badge>
+    <>
+      <article
+        ref={article}
+        className="space-y-4 wrap-anywhere text-body leading-7 [&_li]:my-1 [&_ol]:list-decimal [&_ol]:ps-6 [&_ul]:list-disc [&_ul]:ps-6 [&_pre]:whitespace-pre-wrap [&_h2]:font-semibold [&_h3]:font-medium"
+      >
+        <Markdown
+          skipHtml
+          remarkPlugins={[remarkGfm]}
+          urlTransform={(value, key) => {
+            if (key !== "href" || !/^https?:\/\//i.test(value)) return;
+            if (!URL.canParse(value)) return;
+            const url = new URL(value);
+            return !url.username && !url.password ? url.href : undefined;
+          }}
+          components={{
+            a: ({ children, href }) =>
+              href ? (
+                <a
+                  className="text-link underline underline-offset-4"
+                  href={href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  {children}
+                </a>
+              ) : (
+                <>{children}</>
+              ),
+            img: ({ alt }) => <>{alt}</>,
+          }}
+        >
+          {skill.source === "user" ? body : catalogText(body)}
+        </Markdown>
+      </article>
+      {prompt}
+      <details className="mt-3 border-t pt-4 text-body-sm">
+        <summary className="cursor-pointer text-muted-foreground hover:text-foreground">
+          查看 SKILL.md 源码
+        </summary>
+        <pre
+          className="mt-3 rounded-lg bg-muted/50 p-4 whitespace-pre-wrap wrap-anywhere"
+          dir="auto"
+        >
+          {skill.content}
+        </pre>
+      </details>
+    </>
   );
 }
 
-const NEW_SKILL_TEMPLATE = `---
-name: my-skill
-description: What this skill does and when the agent should use it.
----
-
-Steps the agent should follow.
-`;
+function SkillFields({
+  fields,
+  change,
+  busy,
+}: {
+  fields: ParsedSkillMd;
+  change: (value: ParsedSkillMd) => void;
+  busy: boolean;
+}) {
+  const id = useId();
+  return (
+    <FieldGroup>
+      <Field>
+        <FieldLabel htmlFor={id + "-name"}>技能名称</FieldLabel>
+        <Input
+          id={id + "-name"}
+          disabled={busy}
+          value={fields.name}
+          maxLength={80}
+          placeholder="例如，会议纪要整理"
+          onChange={(e) => change({ ...fields, name: e.target.value })}
+        />
+      </Field>
+      <Field>
+        <FieldLabel htmlFor={id + "-purpose"}>一句话用途</FieldLabel>
+        <Input
+          id={id + "-purpose"}
+          disabled={busy}
+          value={fields.description}
+          maxLength={2000}
+          placeholder="例如，从会议记录中提取决定和待办事项"
+          onChange={(e) => change({ ...fields, description: e.target.value })}
+        />
+      </Field>
+      <Field>
+        <FieldLabel htmlFor={id + "-steps"}>执行步骤与注意事项</FieldLabel>
+        <Textarea
+          id={id + "-steps"}
+          disabled={busy}
+          value={fields.body}
+          rows={8}
+          className="min-h-40 leading-relaxed"
+          placeholder={
+            "1. 核对会议主题和参会人。\n2. 逐项列出决定、负责人和期限。\n\n注意：未确认的信息标记为待核实。"
+          }
+          onChange={(e) => change({ ...fields, body: e.target.value })}
+        />
+      </Field>
+    </FieldGroup>
+  );
+}
 
 /** Your own skills in this space, plus the built-in ones; plugin skills are listed by plugin. */
-export function AgentSkills({sourceFilter,trainedIds}: {sourceFilter?: "builtin" | "user";trainedIds?:string[]} = {}) {
+export function AgentSkills({
+  search = "",
+  actionSlot,
+  onViewChange,
+  sourceFilter,
+  trainedIds,
+}: {
+  search?: string;
+  actionSlot?: HTMLElement | null;
+  onViewChange?: (viewing: boolean) => void;
+  sourceFilter?: "builtin" | "user";
+  trainedIds?: string[];
+} = {}) {
   const organizationList = useOrganizations();
   const canShare = canShareWithOrganization(activeOrganizationForSpace(organizationList));
   const organizationScopeId = useId();
@@ -377,11 +800,29 @@ export function AgentSkills({sourceFilter,trainedIds}: {sourceFilter?: "builtin"
   const queryClient = useQueryClient();
   // The same list the composer offers as skill mentions, so a change here shows there at once.
   const list = queries.agentSkills.list.queryOptions();
-  const listQuery = useQuery({ ...list, refetchOnMount: "always", refetchInterval: trainedIds ? 6000 : false });
-  const skills = (listQuery.data ?? NO_SKILLS).filter((skill) => (!trainedIds || trainedIds.includes(skill.id)) && (sourceFilter ? skill.source === sourceFilter : skill.source !== "plugin"));
+  const listQuery = useQuery({
+    ...list,
+    refetchOnMount: "always",
+    refetchInterval: trainedIds ? 6000 : false,
+  });
+  const skills = (listQuery.data ?? NO_SKILLS).filter(
+    (skill) =>
+      [...skillReferenceNames(skill), skill.description]
+        .join(" ")
+        .toLowerCase()
+        .includes(search.trim().toLowerCase()) &&
+      (!trainedIds || trainedIds.includes(skill.id)) &&
+      (sourceFilter ? skill.source === sourceFilter : skill.source !== "plugin"),
+  );
   const loading = listQuery.isPending;
   const [open, setOpen] = useState<AgentSkill | null>(null);
   const [creating, setCreating] = useState(false);
+  const [fields, setFields] = useState(emptySkill);
+  const [sourceMode, setSourceMode] = useState(false);
+  const editorOpen = creating || Boolean(open);
+  useEffect(() => {
+    onViewChange?.(editorOpen);
+  }, [onViewChange, editorOpen]);
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [actionError, setError] = useState<string | null>(null);
@@ -389,6 +830,56 @@ export function AgentSkills({sourceFilter,trainedIds}: {sourceFilter?: "builtin"
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const selection = useRef(0);
   const spaceCount = useOwnSpaces().length;
+  const dirty = creating
+    ? Boolean(fields.name || fields.description || fields.body || (draft && draft !== blankSource))
+    : draft !== open?.content;
+  const ready =
+    creating && !sourceMode
+      ? Boolean(fields.name.trim() && fields.description.trim() && fields.body.trim())
+      : Boolean(dirty && draft.trim());
+  function toggleSource() {
+    setError(null);
+    if (!sourceMode) {
+      const source = draft || skillPreview(fields);
+      if (source === null) {
+        setError("请先补全技能名称和用途，以保留源码中的其他配置。");
+        return;
+      }
+      setDraft(source);
+    } else if (!draft.trim() || draft === blankSource) {
+      setFields(emptySkill);
+      setDraft("");
+    } else if (draft !== skillPreview(fields)) {
+      const parsed = parseSkillMd(draft);
+      if ("error" in parsed) {
+        setError(parsed.error);
+        return;
+      }
+      setFields(parsed);
+    }
+    setSourceMode(!sourceMode);
+  }
+  function leaveEditor() {
+    if (busy) return;
+    if (dirty && !window.confirm("技能内容尚未保存，确定放弃修改并返回技能列表？")) return;
+    selection.current += 1;
+    setOpen(null);
+    setCreating(false);
+    setConfirmingDelete(false);
+    setError(null);
+  }
+  useEventListener(open || creating ? window : null, "keydown", (event) => {
+    if (
+      event.key !== "Escape" ||
+      event.defaultPrevented ||
+      event.repeat ||
+      event.isComposing ||
+      document.querySelector('[role="alertdialog"],[role="listbox"]')
+    )
+      return;
+    event.preventDefault();
+    leaveEditor();
+  });
 
   async function refresh() {
     return fetchFresh(queryClient, list);
@@ -420,17 +911,29 @@ export function AgentSkills({sourceFilter,trainedIds}: {sourceFilter?: "builtin"
   }
 
   async function save() {
-    if (busy || !draft.trim()) return;
+    if (busy || !ready) return;
     setBusy(true);
     setError(null);
     try {
       if (creating) {
+        const content = draft || buildSkillMd(fields);
+        if (sourceMode) {
+          const parsed = parseSkillMd(content);
+          if ("error" in parsed || !parsed.body.trim()) {
+            setError("error" in parsed ? parsed.error : "请填写执行步骤与注意事项。");
+            return;
+          }
+        }
         await rpc.agentSkills.create({
-          content: draft,
+          content,
           ...(forOrganization ? { organization: true } : {}),
         });
       } else if (open) {
-        await rpc.agentSkills.update({ skillId: open.id, content: draft, ...(sourceFilter==="user"?{expectedUpdatedAt:open.updatedAt}:{}) });
+        await rpc.agentSkills.update({
+          skillId: open.id,
+          content: draft,
+          ...(sourceFilter === "user" ? { expectedUpdatedAt: open.updatedAt } : {}),
+        });
       }
       setOpen(null);
       setCreating(false);
@@ -474,64 +977,69 @@ export function AgentSkills({sourceFilter,trainedIds}: {sourceFilter?: "builtin"
     }
   }
 
-  const editorOpen = creating || open;
+  const renderAction = (button: React.ReactNode) =>
+    actionSlot ? createPortal(button, actionSlot) : button;
   return (
     <div data-testid="bot-knowledge-skills">
-      {error ? <div className="px-2.5 pb-2 text-body-sm text-destructive">{error}</div> : null}
+      {error && (
+        <Notice tone="error" className={editorOpen ? "mx-auto max-w-2xl" : "mb-2"}>
+          {error}
+        </Notice>
+      )}
       {loading ? <Skeleton className="h-10 w-full" /> : null}
       {!loading && skills.length === 0 && !editorOpen && !error ? (
         <div className="px-2.5 py-1 text-body text-muted-foreground">
           <Trans>No skills yet</Trans>
         </div>
       ) : null}
-      {!editorOpen
-        ? skills.map((entry) => (
-            <Button
-              variant="ghost"
-              key={entry.id}
-              type="button"
-              disabled={busy}
-              onClick={() => void openSkill(entry)}
-              className={`${rowClass(false)} -mx-2.5 w-[calc(100%+1.25rem)] block`}
-            >
-              <span className="flex w-full items-center justify-between gap-3">
-                <span className="min-w-0 truncate text-body font-normal text-foreground" dir="auto">
-                  {entry.name}
-                </span>
-                <span className="flex shrink-0 items-center gap-2">
-                  <AvailabilityLabel availability={entry.availability} />
-                  {entry.organization ? (
-                    <Trans>Organization</Trans>
-                  ) : (
-                    <SkillSourceBadge source={entry.source} />
-                  )}
-                </span>
-              </span>
-              <span className="mt-0.5 block truncate text-body-sm text-muted-foreground" dir="auto">
-                {entry.description}
-              </span>
-            </Button>
-          ))
-        : null}
-      {creating && (canShare || forOrganization) ? (
-        <Field orientation="horizontal" className="mb-3">
-          <Checkbox
-            id={organizationScopeId}
-            checked={forOrganization}
-            onCheckedChange={setForOrganization}
-            disabled={busy}
-          />
-          <FieldLabel htmlFor={organizationScopeId}>
-            <Trans>Share with organization</Trans>
-          </FieldLabel>
-        </Field>
+      {!editorOpen ? (
+        <div className="flex flex-wrap items-stretch gap-3 [&>*]:min-w-0 [&>*]:grow [&>*]:basis-80">
+          {skills.map((entry) => (
+            <SkillCard key={entry.id} entry={entry} busy={busy} openSkill={openSkill} />
+          ))}
+        </div>
       ) : null}
       {editorOpen ? (
-        <div className="pb-2">
+        <div className="mx-auto flex w-full max-w-2xl flex-col gap-4 py-3">
+          {creating && (
+            <>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <SectionHeading as="h2" variant="heading">
+                  新建技能
+                </SectionHeading>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  type="button"
+                  aria-expanded={sourceMode}
+                  disabled={busy}
+                  onClick={toggleSource}
+                >
+                  {sourceMode ? "返回表单编辑" : "切换到 Markdown 源码编辑"}
+                </Button>
+              </div>
+              {canShare || forOrganization ? (
+                <Field orientation="horizontal">
+                  <Checkbox
+                    id={organizationScopeId}
+                    checked={forOrganization}
+                    onCheckedChange={setForOrganization}
+                    disabled={busy}
+                  />
+                  <FieldLabel htmlFor={organizationScopeId}>
+                    <Trans>Share with organization</Trans>
+                  </FieldLabel>
+                </Field>
+              ) : null}
+            </>
+          )}
           {open ? (
             <div className="flex min-h-7 items-center gap-2">
-              <div className="min-w-0 truncate text-body font-normal text-foreground" dir="auto">
-                {open.name}
+              <div
+                className="min-w-0 wrap-anywhere text-heading3 font-medium text-foreground"
+                dir="auto"
+              >
+                {open.source === "user" ? open.name : catalogText(open.name)}
               </div>
               {open.organization ? (
                 <Trans>Organization</Trans>
@@ -563,26 +1071,47 @@ export function AgentSkills({sourceFilter,trainedIds}: {sourceFilter?: "builtin"
               ) : null}
             </div>
           ) : null}
-          {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE==="1" && sourceFilter==="user" && open && !open.organization && !open.readOnly && <NativeSkillTraining key={open.id} skill={open.id} dirty={draft!==open.content}/>}
-          <Textarea
-            aria-label="SKILL.md"
-            disabled={busy}
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            rows={Math.min(20, Math.max(8, draft.split("\n").length + 1))}
-            readOnly={Boolean(open?.readOnly)}
-            className={fieldClass}
-            dir="auto"
-          />
-          <div className="mt-2 flex items-center gap-2">
+          {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" &&
+            sourceFilter === "user" &&
+            open &&
+            !open.organization &&
+            !open.readOnly && (
+              <NativeSkillTraining key={open.id} skill={open.id} dirty={draft !== open.content} />
+            )}
+          {open?.readOnly ? (
+            <SkillReader skill={open} />
+          ) : creating && !sourceMode ? (
+            <SkillFields
+              busy={busy}
+              fields={fields}
+              change={(next) => {
+                setFields(next);
+                setDraft("");
+                setError(null);
+              }}
+            />
+          ) : (
+            <Textarea
+              aria-label="SKILL.md"
+              disabled={busy}
+              value={draft}
+              onChange={(event) => {
+                setDraft(event.target.value);
+                setError(null);
+              }}
+              rows={Math.min(20, Math.max(12, draft.split("\n").length + 1))}
+              className={fieldClass}
+              dir="auto"
+            />
+          )}
+          <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 bg-background py-3">
+            {creating && (
+              <span className="me-auto text-body-sm text-muted-foreground">
+                {forOrganization ? "保存并共享给组织" : "保存到「我的技能」"}
+              </span>
+            )}
             {!open?.readOnly ? (
-              <Button
-                variant="ghost"
-                type="button"
-                disabled={busy || !draft.trim() || (!creating && draft === open?.content)}
-                onClick={() => void save()}
-                className="bg-muted px-3 py-1.5 text-body-sm text-foreground disabled:opacity-50"
-              >
+              <Button type="button" disabled={busy || !ready} onClick={() => void save()}>
                 <Trans>Save</Trans>
               </Button>
             ) : null}
@@ -590,15 +1119,20 @@ export function AgentSkills({sourceFilter,trainedIds}: {sourceFilter?: "builtin"
               variant="ghost"
               type="button"
               disabled={busy}
-              onClick={() => {
-                selection.current += 1;
-                setOpen(null);
-                setCreating(false);
-                setConfirmingDelete(false);
-              }}
+              onClick={leaveEditor}
               className="px-3 py-1.5 text-body-sm text-muted-foreground"
             >
-              {open?.readOnly ? <Trans>Close</Trans> : <Trans>Cancel</Trans>}
+              {import.meta.env.VITE_TORCHLING_V3 === "1" ? (
+                open?.readOnly ? (
+                  "返回技能列表"
+                ) : (
+                  "取消"
+                )
+              ) : open?.readOnly ? (
+                <Trans>Close</Trans>
+              ) : (
+                <Trans>Cancel</Trans>
+              )}
             </Button>
             {open && !open.readOnly ? (
               <Button
@@ -623,26 +1157,37 @@ export function AgentSkills({sourceFilter,trainedIds}: {sourceFilter?: "builtin"
             ) : null}
           </div>
         </div>
-      ) : sourceFilter === "builtin" || trainedIds ? null : (
-        <Button
-          variant="ghost"
-          type="button"
-          disabled={busy}
-          onClick={() => {
-            selection.current += 1;
-            setOpen(null);
-            setForOrganization(false);
-            setCreating(true);
-            setConfirmingDelete(false);
-            setDraft(NEW_SKILL_TEMPLATE);
-            setError(null);
-          }}
-          className="-mx-2.5 mt-2 h-auto min-h-11 w-[calc(100%+1.25rem)] justify-between px-2.5 py-2.5 text-body font-normal text-foreground"
-        >
-          <Trans>New skill</Trans>
-          <Plus aria-hidden="true" className="size-4 text-muted-foreground" />
-        </Button>
+      ) : (sourceFilter === "builtin" && !actionSlot) || trainedIds ? null : (
+        renderAction(
+          <Button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              selection.current += 1;
+              setOpen(null);
+              setForOrganization(false);
+              setCreating(true);
+              setConfirmingDelete(false);
+              setDraft("");
+              setSourceMode(false);
+              setFields(emptySkill);
+              setError(null);
+            }}
+            size="sm"
+          >
+            <Plus aria-hidden="true" className="size-4" />
+            <Trans>New skill</Trans>
+          </Button>,
+        )
       )}
     </div>
   );
+}
+
+export function displayKnowledgePath(path: string) {
+  if (!path.startsWith("Archived bots/")) return path;
+  return path
+    .replace(/^Archived bots\//, "已归档 Bot/")
+    .replace(/\s*\([a-zA-Z0-9_-]{12,}\)(?=\/|$)/gu, "")
+    .replace(/\bc[a-z0-9]{20,}\b/giu, "归档记录");
 }

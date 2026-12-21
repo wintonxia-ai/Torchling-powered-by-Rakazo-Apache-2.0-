@@ -1,16 +1,19 @@
 import { Button, OptionSelect, toast } from "@rakazo/ui-web";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useRef, useState } from "react";
+import { TorchlingMark } from "../../components/models/TorchlingMark";
 import { Notice } from "../../components/Notice";
 import { SettingsGroup, SettingsRow } from "../../components/settings/SettingsRows";
-import { TorchlingMark } from "../../components/models/TorchlingMark";
+import type {
+  RouterConfig as Config,
+  RouterSnapshot as Snapshot,
+} from "../../lib/models/torchling-router";
 import {
   accountModelLabel,
   callRouter as call,
   enableModelDescription,
-  type RouterConfig as Config,
-  type RouterSnapshot as Snapshot,
 } from "../../lib/models/torchling-router";
+import { downloadArtifactBytes } from "../../lib/pages/artifact-open";
 
 export function TorchlingRouterSettings({ userId, spaceId }: { userId: string; spaceId: string }) {
   const key = ["torchling-router", userId, spaceId],
@@ -64,14 +67,11 @@ export function TorchlingRouterSettings({ userId, spaceId }: { userId: string; s
         undefined,
         config.version,
       );
-      const url = URL.createObjectURL(
-        new Blob([source], { type: "text/javascript;charset=utf-8" }),
+      downloadArtifactBytes(
+        `torchling-v${version}.mjs`,
+        "text/javascript;charset=utf-8",
+        new TextEncoder().encode(source),
       );
-      const link = document.createElement("a");
-      link.href = url;
-      link.download = "torchling-v" + version + ".mjs";
-      link.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -82,13 +82,13 @@ export function TorchlingRouterSettings({ userId, spaceId }: { userId: string; s
   if (!data || !config) return null;
   const dirty = draft && (draft.version !== data.config.version || draft.base !== data.config.base);
   const candidates = data.candidates ?? [];
-  const pendingBase = candidates.find((m) => config.base === "account:" + m.id);
+  const pendingBase = candidates.find((m) => config.base === `account:${m.id}`);
   const models = [
     { value: "", label: "跟随本轮答复模型" },
     ...data.models.map((m) => ({ value: m.id, label: m.label || m.modelId })),
     ...candidates.map((m) => ({
-      value: "account:" + m.id,
-      label: accountModelLabel(m, candidates) + "（可用于路由）",
+      value: `account:${m.id}`,
+      label: `${accountModelLabel(m, candidates)}（可用于路由）`,
     })),
   ];
   if (config.base && !pendingBase && !data.models.some((m) => m.id === config.base))
@@ -106,13 +106,13 @@ export function TorchlingRouterSettings({ userId, spaceId }: { userId: string; s
     >
       <SettingsRow
         label="基础模型"
-        labelFor={id + "-base"}
+        labelFor={`${id}-base`}
         description={
           pendingBase ? enableModelDescription : "用于识别意图、匹配岗位并生成执行计划。"
         }
         control={
           <OptionSelect
-            id={id + "-base"}
+            id={`${id}-base`}
             className="w-56"
             value={config.base ?? ""}
             disabled={write.isPending}
@@ -123,15 +123,15 @@ export function TorchlingRouterSettings({ userId, spaceId }: { userId: string; s
       />
       <SettingsRow
         label="路由代码版本"
-        labelFor={id + "-release"}
+        labelFor={`${id}-release`}
         control={
           <OptionSelect
-            id={id + "-release"}
+            id={`${id}-release`}
             className="w-56"
             value={config.version}
             options={data.versions.map((v) => ({
               value: v.version,
-              label: "Torchling V" + v.version,
+              label: `Torchling V${v.version}`,
             }))}
             disabled={write.isPending}
             onValueChange={(v) => setDraft({ ...config, version: v })}

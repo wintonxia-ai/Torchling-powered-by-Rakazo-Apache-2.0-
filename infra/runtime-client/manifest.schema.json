@@ -1,0 +1,137 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Torchling runtime manifest",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "runtimeVersion",
+    "protocolVersion",
+    "nodeVersion",
+    "platform",
+    "arch",
+    "files"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "runtimeVersion": {
+      "type": "string",
+      "pattern": "^\\d+\\.\\d+\\.\\d+(?:-[\\w.-]+)?$"
+    },
+    "protocolVersion": {
+      "const": 1
+    },
+    "nodeVersion": {
+      "const": "24.24.0"
+    },
+    "platform": {
+      "enum": ["win32", "darwin", "linux"]
+    },
+    "arch": {
+      "enum": ["x64", "arm64"]
+    },
+    "files": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "main.mjs",
+        "torchling-runtime",
+        "LICENSE",
+        "NOTICE",
+        "NODE-LICENSE",
+        "ZOD-LICENSE",
+        "sbom.json"
+      ],
+      "properties": {
+        "node.exe": {
+          "$ref": "#/$defs/file"
+        },
+        "main.mjs": {
+          "$ref": "#/$defs/file"
+        },
+        "torchling-runtime.cmd": {
+          "$ref": "#/$defs/file"
+        },
+        "torchling-runtime": {
+          "$ref": "#/$defs/file"
+        },
+        "LICENSE": {
+          "$ref": "#/$defs/file"
+        },
+        "NOTICE": {
+          "$ref": "#/$defs/file"
+        },
+        "NODE-LICENSE": {
+          "$ref": "#/$defs/file"
+        },
+        "ZOD-LICENSE": {
+          "$ref": "#/$defs/file"
+        },
+        "sbom.json": {
+          "$ref": "#/$defs/file"
+        },
+        "node": {
+          "$ref": "#/$defs/file"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["size", "sha256"],
+      "properties": {
+        "size": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 167772160
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        }
+      }
+    }
+  },
+  "if": {
+    "properties": {
+      "platform": {
+        "const": "win32"
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "files": {
+        "type": "object",
+        "required": ["node.exe", "torchling-runtime.cmd"],
+        "maxProperties": 9,
+        "properties": {
+          "node.exe": {
+            "$ref": "#/$defs/file"
+          },
+          "torchling-runtime.cmd": {
+            "$ref": "#/$defs/file"
+          }
+        }
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "files": {
+        "type": "object",
+        "required": ["node"],
+        "maxProperties": 8,
+        "properties": {
+          "node": {
+            "$ref": "#/$defs/file"
+          }
+        }
+      }
+    }
+  }
+}

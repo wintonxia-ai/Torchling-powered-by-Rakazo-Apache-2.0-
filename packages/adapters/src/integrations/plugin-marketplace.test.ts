@@ -152,27 +152,33 @@ const remoteMcp = JSON.stringify({
 describe("marketplace service", () => {
   it("checks connector compatibility before loading optional manifests", async () => {
     const read = registryReader({
-      cursor: [{name:"app",source:"app"}],
+      cursor: [{ name: "app", source: "app" }],
       tree: ["app/mcp.json"],
-      text: { "app/mcp.json":remoteMcp },
+      text: { "app/mcp.json": remoteMcp },
     });
     const result = await createPluginMarketplace(read).catalog("");
-    expect(result.entries.map(e=>e.name)).toEqual(["app"]);
-    const paths = read.mock.calls.map(([url])=>url);
-    const first = paths.findIndex(p=>p.endsWith("app/mcp.json"));
+    expect(result.entries.map((e) => e.name)).toEqual(["app"]);
+    const paths = read.mock.calls.map(([url]) => url);
+    const first = paths.findIndex((p) => p.endsWith("app/mcp.json"));
     expect(first).toBeGreaterThanOrEqual(0);
-    expect(paths.findIndex(p=>p.endsWith("app/.cursor-plugin/plugin.json"))).toBeGreaterThan(first);
+    expect(paths.findIndex((p) => p.endsWith("app/.cursor-plugin/plugin.json"))).toBeGreaterThan(
+      first,
+    );
   });
   it("withholds an unverified connector, then retries a transient failure", async () => {
     const now = vi.spyOn(Date, "now").mockReturnValue(1000);
-    const text: Record<string,string> = {};
-    const read=registryReader({cursor:[{name:"app",source:"app"}],tree:["app/mcp.json"],text});
-    const service=createPluginMarketplace(read);
+    const text: Record<string, string> = {};
+    const read = registryReader({
+      cursor: [{ name: "app", source: "app" }],
+      tree: ["app/mcp.json"],
+      text,
+    });
+    const service = createPluginMarketplace(read);
     expect((await service.catalog("")).entries).toHaveLength(0);
-    text["app/mcp.json"]=remoteMcp;
+    text["app/mcp.json"] = remoteMcp;
     now.mockReturnValue(32_000);
     await service.catalog("");
-    await vi.waitFor(async()=>expect((await service.catalog("")).entries).toHaveLength(1));
+    await vi.waitFor(async () => expect((await service.catalog("")).entries).toHaveLength(1));
   });
   it("filters metadata, caches success, and does not cache provider failures", async () => {
     const files: Parameters<typeof registryReader>[0] = {
@@ -350,12 +356,22 @@ describe("marketplace service", () => {
     expect(entries.map((entry) => entry.name)).toEqual(["lookalike"]);
     expect(skippedEntries).toBe(4);
   });
+  it("returns an empty catalog without manufacturing matches when registries are empty", async () => {
+    const service = createPluginMarketplace(registryReader({ cursor: [] }));
+    expect(await service.catalog("")).toEqual({
+      entries: [],
+      externalCatalogStatus: "empty",
+      unavailableRegistries: [],
+      skippedEntries: 0,
+    });
+  });
   it("returns explicit unavailability without leaking provider errors", async () => {
     const service = createPluginMarketplace(async () => {
       throw new Error("private diagnostic");
     });
     expect(await service.catalog("")).toEqual({
       entries: [],
+      externalCatalogStatus: "offline",
       unavailableRegistries: ["Cursor", "xAI"],
       skippedEntries: 0,
     });

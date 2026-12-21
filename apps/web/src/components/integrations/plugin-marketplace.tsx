@@ -1,4 +1,3 @@
-import { useReadOnlyCatalog } from "../../components/capability-center/catalog-access";
 import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import { useLinkFavicon } from "@rakazo/chat-ui/web";
 import type {
@@ -18,15 +17,17 @@ import {
   pluginSite,
   selectPluginInstall,
 } from "@rakazo/core";
-import { pluginDescriptionLabel } from "@rakazo/i18n/plugin-catalog";
-import { Button, Checkbox, Field, FieldLabel, Spinner } from "@rakazo/ui-web";
+import { catalogText, pluginDescriptionLabel, pluginNameLabel } from "@rakazo/i18n/plugin-catalog";
+import { Button, Checkbox, Field, FieldLabel, SectionHeading, Spinner } from "@rakazo/ui-web";
 import { ArrowUpRight, Check, ChevronLeft, FileText, Plug } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
+import { useReadOnlyCatalog } from "../../components/capability-center/catalog-access";
 import { connectMcpOauth } from "../../lib/integrations/mcp-connect";
 import { rpc } from "../../lib/query/rpc";
 import type { ErrorDetails } from "../../lib/query/user-error";
 import { errorDetails } from "../../lib/query/user-error";
 import { useOrganizations } from "../../lib/spaces/organizations";
+import { ConnectorState } from "../../stage-a/live/Experience";
 import { ErrorNotice } from "../ErrorNotice";
 import { AvailabilityControl, reachesOtherSpaces, useOwnSpaces } from "./space-availability";
 import { useCatalogIconVisibility } from "./use-catalog-icon-visibility";
@@ -104,7 +105,8 @@ export const ROW_BUTTON =
 export const ROW_HOVER = "hover:bg-accent/60 has-[button:focus-visible]:bg-accent/60";
 
 export function PluginRow({
-  name,
+  card = false,
+  name: rawName,
   description,
   logo,
   site,
@@ -117,22 +119,55 @@ export function PluginRow({
   site?: string | null;
   installed: boolean;
   onOpen: () => void;
+  card?: boolean;
 }) {
+  const name = card ? pluginNameLabel(rawName, description) : catalogText(rawName);
   const { t } = useLingui();
   const readOnly = useReadOnlyCatalog();
-  if (readOnly) return (
-    <details data-testid="plugin-row" className="min-w-0 rounded-xl open:bg-accent/40">
-      <summary className={`${ROW_SHELL} ${ROW_HOVER} cursor-pointer`}>
-        <PluginLogo name={name} logo={logo} site={site} defer />
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-body-lg font-medium">{name}</span>
-          <span className="block truncate text-body-sm text-muted-foreground">{pluginDescriptionLabel(description)}</span>
+  if (readOnly)
+    return (
+      <details data-testid="plugin-row" className="min-w-0 rounded-xl open:bg-accent/40">
+        <summary className={`${ROW_SHELL} ${ROW_HOVER} cursor-pointer`}>
+          <PluginLogo name={name} logo={logo} site={site} defer />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-body-lg font-medium">{name}</span>
+            <span className="block truncate text-body-sm text-muted-foreground">
+              {pluginDescriptionLabel(description)}
+            </span>
+          </span>
+          <span className="text-body-sm text-muted-foreground">
+            {installed && <span className="me-2">已添加</span>}简介
+          </span>
+        </summary>
+        <p className="px-3 pb-3 text-body-sm">
+          {description ? pluginDescriptionLabel(description) : "暂无应用简介"}
+        </p>
+      </details>
+    );
+  if (card)
+    return (
+      <button
+        data-testid="plugin-row"
+        type="button"
+        onClick={onOpen}
+        className="flex min-w-0 flex-col items-stretch gap-3 rounded-xl border bg-card p-4 text-start hover:border-foreground/25 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <span className="flex w-full items-center justify-between gap-3">
+          <span className="min-w-0 truncate text-body font-medium text-foreground" dir="auto">
+            {name}
+          </span>
+          <span className="shrink-0 rounded-full bg-muted px-1.5 text-caption text-muted-foreground">
+            第三方
+          </span>
         </span>
-        <span className="text-body-sm text-muted-foreground">{installed ? "已添加 · 简介" : "简介"}</span>
-      </summary>
-      <p className="px-3 pb-3 text-body-sm">{description ? pluginDescriptionLabel(description) : "暂无应用简介"}</p>
-    </details>
-  );
+        <span className="line-clamp-2 h-10 text-body-sm leading-5 text-muted-foreground" dir="auto">
+          {description ? pluginDescriptionLabel(description) : "暂无技能简介"}
+        </span>
+        <span className="mt-auto text-label text-tone-jade">
+          {installed ? <Trans>Added</Trans> : <Trans>Add</Trans>}
+        </span>
+      </button>
+    );
   return (
     <div data-testid="plugin-row" className={`${ROW_SHELL} ${ROW_HOVER}`}>
       <button type="button" onClick={onOpen} className={ROW_BUTTON}>
@@ -364,6 +399,9 @@ export function PluginDetail({
   const connectorCount = detail?.mcpServers.length ?? 0;
   // Without a connector there is nothing to connect, so the page adds the skills instead.
   const skillPack = skillsOnly || (!managed && !connectorCount && Boolean(detail));
+  const heading = skillPack
+    ? pluginNameLabel(selection.name, selection.description ?? detail?.description)
+    : catalogText(managed?.name ?? selection.name);
   const headerPart: PluginPart = skillPack ? "skills" : "connector";
   const headerOn = parts.includes(headerPart);
   const skillsOn = parts.includes("skills");
@@ -455,15 +493,15 @@ export function PluginDetail({
           <ChevronLeft />
         </Button>
         <PluginLogo
-          name={selection.name}
+          name={heading}
           logo={managed?.logo ?? selection.logo}
           site={selection.site}
           large
         />
         <div className="min-w-0 flex-1 pt-1">
-          <h2 className="truncate text-heading2 font-semibold text-foreground">
-            {managed?.name ?? selection.name}
-          </h2>
+          <SectionHeading as="h2" variant="heading" className="truncate">
+            {heading}
+          </SectionHeading>
           <a
             href={sourceHref(selection.installedSource, detail?.resolvedSha)}
             target="_blank"
@@ -527,19 +565,17 @@ export function PluginDetail({
 
       {!skillsOnly && (managed || connectorCount) ? (
         <section>
-          <h3 className="mb-2 flex gap-2 px-1 text-body font-medium text-foreground">
+          <SectionHeading className="mb-2 flex gap-2 px-1">
             <Trans>Apps</Trans>
             <span className="text-muted-foreground">{managed ? 1 : connectorCount}</span>
-          </h3>
+          </SectionHeading>
           <ul className="divide-y divide-border/60 rounded-xl border border-border/70">
             {managed ? (
               <li className="flex items-center gap-3 px-4 py-3">
                 <Plug size={16} className="shrink-0 text-muted-foreground" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-body-lg font-medium">{managed.name}</span>
-                  <span className="block truncate text-body-sm text-muted-foreground">
-                    <Trans>Connector</Trans>
-                  </span>
+                  <ConnectorState connected={managed.connected} added={installed} />
                 </span>
                 {managed.connected ? (
                   <Check role="img" aria-label={t`Connected`} className="size-4 text-success" />
@@ -560,7 +596,13 @@ export function PluginDetail({
                         : server.name}
                     </span>
                     <span className="block truncate text-body-sm text-muted-foreground">
-                      {server.endpoint}
+                      {mcpServerConnection(server) === "connected"
+                        ? "已连接"
+                        : server.manageable === false
+                          ? "已添加，请联系管理员启用"
+                          : mcpServerNeedsSignIn(server)
+                            ? "已添加，待登录"
+                            : "已添加，无需登录"}
                     </span>
                   </span>
                   {mcpServerConnection(server) === "connected" ? (
@@ -621,10 +663,10 @@ export function PluginDetail({
       {skills.length ? (
         <section data-testid="plugin-skills">
           <div className="mb-2 flex items-center justify-between gap-3 px-1">
-            <h3 className="flex gap-2 text-body font-medium text-foreground">
+            <SectionHeading className="flex gap-2">
               <Trans>Skills</Trans>
               <span className="text-muted-foreground">{skills.length}</span>
-            </h3>
+            </SectionHeading>
             {skillPack || readOnly ? null : (
               <Button
                 variant="secondary"
@@ -658,9 +700,11 @@ export function PluginDetail({
                 <>
                   <FileText size={16} className="shrink-0 text-muted-foreground" />
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-body-lg font-medium">{skill.name}</span>
+                    <span className="block truncate text-body-lg font-medium">
+                      {pluginNameLabel(skill.name, skill.description)}
+                    </span>
                     <span className="block truncate text-body-sm text-muted-foreground">
-                      {skill.description}
+                      {skill.description && pluginDescriptionLabel(skill.description)}
                     </span>
                   </span>
                   {skill.files?.length ? (

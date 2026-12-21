@@ -1,6 +1,4 @@
-import { privateRoutingPeers } from "../models/torchling-router/routing-peers.js";
 import { createHash } from "node:crypto";
-import { bindDelegatedTask, planDelegation } from "../models/torchling-router/delegation-plan.js";
 import type { BotMessageIntent, MessageBlock } from "@rakazo/contracts";
 import {
   BOT_MESSAGE_MAX_LENGTH,
@@ -17,8 +15,8 @@ import {
 } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
 import {
-  companyWorkspaceOrg,
   appendEventInTransaction,
+  companyWorkspaceOrg,
   createThreadMessageInTransaction,
   isUniqueViolation,
   spaceTakesWork,
@@ -27,6 +25,8 @@ import {
   withTransactionRetry,
 } from "@rakazo/db";
 import { bestEffort, getLogger } from "@rakazo/logging";
+import { bindDelegatedTask, planDelegation } from "../models/torchling-router/delegation-plan.js";
+import { privateRoutingPeers } from "../models/torchling-router/routing-peers.js";
 import { runLeaseFor } from "../runs/assembly/run-messages.js";
 import type { ExecutorDeps } from "../runs/executor/executor-deps.js";
 import { wakeRun } from "../runs/wakeups/wake-run.js";
@@ -70,9 +70,19 @@ export async function loadBotMessageContext(
         block.toBotId === context.fromBotId &&
         (block.intent === undefined || block.intent === "request" || block.intent === "question"),
     );
-  const repliesToQuestion = context.intent === "result" && replyBlocks.some(block =>
-    block.kind === "bot_message_sent" && block.intent === "question" && block.toBotId === context.fromBotId);
-  return { ...context, repliesToRequest, ...(repliesToQuestion ? {repliesToQuestion:true} : {}) };
+  const repliesToQuestion =
+    (context.intent === "result" || context.intent === "status") &&
+    replyBlocks.some(
+      (block) =>
+        block.kind === "bot_message_sent" &&
+        block.intent === "question" &&
+        block.toBotId === context.fromBotId,
+    );
+  return {
+    ...context,
+    repliesToRequest,
+    ...(repliesToQuestion ? { repliesToQuestion: true } : {}),
+  };
 }
 
 /** Bots named in a resolution error; a large Space must not turn one tool result into a wall. */
@@ -258,18 +268,38 @@ export async function messageBot(
         const org = companyWorkspaceOrg();
         if (org && intent === "question") {
           const peers = await privateRoutingPeers(tx, org, run);
-          const userRun = await tx.run.findFirst({where:{id:run.id,trigger:"user",thread:{groupId:null,externalConversationId:null}},
-            select:{bot:{select:{disabledBuiltinTools:true}}}});
-          if (!userRun || userRun.bot.disabledBuiltinTools.includes("message_bot") || files.length || !peers.some(peer=>peer.self) || !peers.some(peer=>peer.id===target.id))
-            return {ok:false as const,error:"当前会话无权向该 Bot 发起咨询。"};
+          const userRun = await tx.run.findFirst({
+            where: {
+              id: run.id,
+              trigger: "user",
+              thread: { groupId: null, externalConversationId: null },
+            },
+            select: { bot: { select: { disabledBuiltinTools: true } } },
+          });
+          if (
+            !userRun ||
+            userRun.bot.disabledBuiltinTools.includes("message_bot") ||
+            files.length ||
+            !peers.some((peer) => peer.self) ||
+            !peers.some((peer) => peer.id === target.id)
+          )
+            return { ok: false as const, error: "当前会话无权向该 Bot 发起咨询。" };
         }
-        const prepared = org && intent === "request"
-          ? await planDelegation(tx,org,run,{kind:"bot",id:target.id,task:input.plannedTask ?? message,
-              key:input.deliveryKey ?? "bot/"+target.id+"/"+createHash("sha256").update(message).digest("hex")})
-          : undefined;
-        if (prepared && "error" in prepared) return {ok:false as const,error:prepared.error!};
-        if (prepared?.plan?.decision === "denied") return {ok:false as const,error:prepared.plan.decision_reason};
-        if (prepared?.replay) return {ok:true as const,replayed:true as const};
+        const prepared =
+          org && intent === "request"
+            ? await planDelegation(tx, org, run, {
+                kind: "bot",
+                id: target.id,
+                task: input.plannedTask ?? message,
+                key:
+                  input.deliveryKey ??
+                  "bot/" + target.id + "/" + createHash("sha256").update(message).digest("hex"),
+              })
+            : undefined;
+        if (prepared && "error" in prepared) return { ok: false as const, error: prepared.error! };
+        if (prepared?.plan?.decision === "denied")
+          return { ok: false as const, error: prepared.plan.decision_reason };
+        if (prepared?.replay) return { ok: true as const, replayed: true as const };
 
         // Echo into the sender's chat in the same transaction so a failed notify
         // cannot leave one side delivered and the other blank.
@@ -328,10 +358,14 @@ export async function messageBot(
         });
         await tx.message.update({ where: { id: inbound.id }, data: { runId: nextRun.id } });
         if (org && prepared?.plan) {
-          await bindDelegatedTask(tx,prepared.plan,org,run.userId,task.id);
+          await bindDelegatedTask(tx, prepared.plan, org, run.userId, task.id);
           await tx.$executeRaw`UPDATE torchling_governance.task_delegations SET sent_message=${outbound.id},child_run=${nextRun.id}
             WHERE id=${prepared.plan.id}::uuid`;
-        } else if (org && (intent === "result" || (intent === "status" && returnFrom === "ended")) && sourceContext?.returnToMessageId) {
+        } else if (
+          org &&
+          (intent === "result" || (intent === "status" && returnFrom === "ended")) &&
+          sourceContext?.returnToMessageId
+        ) {
           await tx.$executeRaw`UPDATE torchling_governance.task_delegations SET result_message=${inbound.id},return_run=${nextRun.id},returned_at=now()
             WHERE org=${org} AND uid=${run.userId} AND space=${run.spaceId} AND sent_message=${sourceContext.returnToMessageId}
             AND initiator=${target.id} AND executor=${run.botId} AND child_run=${run.id} AND result_message IS NULL`;
@@ -399,10 +433,7 @@ type DelegatedRun = {
 };
 
 /** The bot that handed this run its request or question, while it can still take a reply. */
-async function requesterBotId(
-  prisma: PrismaClient,
-  run: DelegatedRun,
-): Promise<string | undefined> {
+async function requesterBot(prisma: PrismaClient, run: DelegatedRun) {
   const source = await loadBotMessageContext(prisma, run.sourceMessageId);
   if (!source) return undefined;
   const sourceIntent = source.intent ?? "request";
@@ -413,7 +444,7 @@ async function requesterBotId(
     where: { id: source.fromBotId, spaceId: run.spaceId, archivedAt: null },
     select: { id: true },
   });
-  return requester?.id;
+  return requester && { id: requester.id, intent: sourceIntent };
 }
 
 /** Return a delegated run's terminal outcome unless it already sent one explicitly. */
@@ -421,11 +452,12 @@ export async function returnBotMessageOutcome(
   deps: Pick<ExecutorDeps, "prisma" | "events" | "jobs">,
   run: DelegatedRun,
   sender: { id: string; name: string },
-  text: string,
+  text: string | { question: string; request: string },
   intent: "result" | "status" = "result",
   options?: { forceUnread?: boolean },
 ) {
-  const requesterId = await requesterBotId(deps.prisma, run);
+  const requester = await requesterBot(deps.prisma, run);
+  const requesterId = requester?.id;
   if (!requesterId) {
     await markBotOutcomeReturned(deps.prisma, run.id);
     // Handled: nothing to deliver. Return true so callers do not release a reservation.
@@ -455,7 +487,13 @@ export async function returnBotMessageOutcome(
     sender,
     {
       bot_id: requesterId,
-      message: clampBotMessage(text),
+      message: clampBotMessage(
+        typeof text === "string"
+          ? text
+          : requester.intent === "question"
+            ? text.question
+            : text.request,
+      ),
       intent,
       // One key per run so status vs result (executor vs reconciler) cannot double-deliver.
       deliveryKey: `auto-outcome:${run.id}`,
@@ -495,7 +533,7 @@ async function sendWaitNotice(
   ask: string,
   waitId: string,
 ) {
-  const requesterId = await requesterBotId(deps.prisma, run);
+  const requesterId = (await requesterBot(deps.prisma, run))?.id;
   if (!requesterId) return;
   const sent = await messageBot(
     deps,

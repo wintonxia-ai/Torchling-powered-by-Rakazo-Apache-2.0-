@@ -43,12 +43,25 @@ x-app-environment: &app-environment # Runtime
   OBJECT_STORAGE_FEDERATED_TOKEN_FILE:
   WAKEUP_DRIVER: graphile
   AGENT_RUNTIME: pi
-  API_URL:
+  API_URL: https://api:3100
+  NODE_EXTRA_CA_CERTS: /run/torchling/internal-ca.pem
+  TORCHLING_PRODUCTION_GOVERNANCE: "1"
+  TORCHLING_COMPANY_WORKSPACE_ORG: ${TORCHLING_COMPANY_WORKSPACE_ORG:?Set company}
+  TORCHLING_WORK_ONE_HOP_DELEGATION:
+  TORCHLING_AI_ORG_EVOLUTION_PROPOSALS:
+  MODEL_ADAPTER: pi
+  RAKAZO_ENV_FILE: none
+  STAGE_A_BOOT_PLAN: /run/torchling/plan.json
+  STAGE_A_WEB_INVENTORY: /run/torchling/web.json
+  STAGE_A_MODEL_CONNECTOR: ${STAGE_A_MODEL_CONNECTOR:?Set connector}
+  STAGE_A_SIGNER_FINGERPRINT: ${STAGE_A_SIGNER_FINGERPRINT:?Set signer}
+  STAGE_A_BILLING_URL:
+  STAGE_A_EVOLUTION_DB_URL:
+  TORCHLINK_BOT_MAIL_DOMAIN:
   MAX_UPLOAD_SIZE_MB:
   MAX_ATTACHMENTS_PER_MESSAGE:
   WORKSPACE_SAVE_MAX_GB:
   RAKAZO_UPDATE_RESTART_SUPERVISOR:
-  TICKET_BOARD_ENABLED:
   AUTH_RATE_LIMIT_ENABLED:
   USER_DEVICES_ENABLED:
   RAKAZO_MESSAGE_USER_MAX_CHARS:
@@ -544,17 +557,30 @@ services:
     pids_limit: 512
     mem_limit: ${RAKAZO_API_MEMORY_LIMIT:-2g}
     deploy:
-      replicas: ${RAKAZO_API_REPLICAS:-1}
+      replicas: 1 # Native binding ownership is single-active until failover is qualified.
+    env_file:
+      - path: ${API_INTEGRATION_FILE:-./api-integration.env}
+        required: false
+        format: raw
     environment:
       <<: *app-environment
       # Sign-in, sessions, billing and inbound webhooks: API only.
       # Where the ingress forwards to: the inbound listener, never the app port.
       INGRESS_UPSTREAM_URL: http://api:${INGRESS_PORT:-3101}
       API_HOST: "0.0.0.0"
-      API_PORT:
-      BETTER_AUTH_SECRET:
-      BETTER_AUTH_URL:
-      WEB_ORIGIN:
+      API_PORT: "3100"
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Inject independent auth secret}
+      BETTER_AUTH_URL: https://${RAKAZO_HOST:?Set approved public host}
+      WEB_ORIGIN: https://${RAKAZO_HOST:?Set approved public host}
+      STAGE_A_PLAN_PUBLIC_KEY: ${API_PLAN_PUBLIC_KEY:?Set trusted public key}
+      STAGE_A_PLAN_SIGNATURE: ${API_PLAN_SIGNATURE:?Set detached signature}
+      # Optional signing values come only from a restricted, service-specific env_file.
+      # Never pass an empty key to the signed environment.
+      STAGE_A_RUNTIME_TLS_CERT: ${STAGE_A_RUNTIME_TLS_CERT:?Inject PEM chain}
+      STAGE_A_RUNTIME_TLS_KEY: ${STAGE_A_RUNTIME_TLS_KEY:?Inject API-only PEM key}
+      STAGE_A_RUNTIME_DB_URL:
+      STAGE_A_RUNTIME_W5_SEAL_DB_URL:
+      DOCUMENT_PROMOTION_HMAC_SECRET:
       RAKAZO_EXTRA_AUTH_ORIGINS:
       AUTH_PASSWORD_ENABLED: ${AUTH_PASSWORD_ENABLED:-true}
       AUTH_BREACHED_PASSWORD_CHECK_ENABLED: ${AUTH_BREACHED_PASSWORD_CHECK_ENABLED:-false}
@@ -580,7 +606,7 @@ services:
       APPLE_PRIVATE_KEY: ${APPLE_PRIVATE_KEY:-}
       APPLE_PRIVATE_KEY_FILE: ${APPLE_PRIVATE_KEY_FILE:-}
       SCIM_BEARER_TOKEN: ${SCIM_BEARER_TOKEN:-}
-      SIGNUPS_ENABLED:
+      SIGNUPS_ENABLED: ${SIGNUPS_ENABLED:-false}
       RAKAZO_FIRST_ACCOUNT_SETUP:
       SIGNUP_ALLOWLIST:
       SCREEN_PROXY_SECRET: ${SCREEN_PROXY_SECRET:?Set SCREEN_PROXY_SECRET in .env}
@@ -608,6 +634,9 @@ services:
     expose:
       - "3100"
     volumes:
+      - ${STAGE_A_INTERNAL_CA_FILE:?Provision internal CA}:/run/torchling/internal-ca.pem:ro
+      - ${API_BOOT_PLAN_FILE:?Set signed plan path}:/run/torchling/plan.json:ro
+      - ${STAGE_A_WEB_FILE:?Set verified web manifest path}:/run/torchling/web.json:ro
       - appdata:/data
       - ingress:/run/ingress
     networks:
@@ -624,7 +653,7 @@ services:
         - CMD
         - node
         - -e
-        - fetch('http://127.0.0.1:3100/health').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))
+        - require('node:https').get('https://127.0.0.1:3100/ready',{servername:'api',headers:{host:'api'}},r=>{r.resume();if(r.statusCode!==200)process.exit(1)}).on('error',()=>process.exit(1))
       interval: 10s
       timeout: 5s
       retries: 20
@@ -666,14 +695,29 @@ services:
     mem_limit: ${RAKAZO_WORKER_MEMORY_LIMIT:-2g}
     deploy:
       replicas: ${RAKAZO_WORKER_REPLICAS:-1}
+    env_file:
+      - path: ${WORKER_INTEGRATION_FILE:-./worker-integration.env}
+        required: false
+        format: raw
     environment:
       <<: *app-environment
-      WEB_ORIGIN:
+      WEB_ORIGIN: https://${RAKAZO_HOST:?Set approved public host}
+      STAGE_A_PLAN_PUBLIC_KEY: ${WORKER_PLAN_PUBLIC_KEY:?Set trusted public key}
+      STAGE_A_PLAN_SIGNATURE: ${WORKER_PLAN_SIGNATURE:?Set detached signature}
+      # Optional signing values come only from a restricted, service-specific env_file.
+      # Never pass an empty key to the signed environment.
+      # Enable delivery only with a dedicated tl_torchlink_delivery login.
+      # WORKER_INTEGRATION_FILE supplies the approved HTTPS BFF and its Ed25519 identity.
+      TORCHLINK_OUTBOX_DATABASE_URL:
+      TORCHLINK_OUTBOX_POLL_MS:
       GRAPHILE_WORKER_CONCURRENCY:
       # A stopping worker ends the turns it is running before it hands them back, which fits
       # inside stop_grace_period. The deploy starts its replacement first, so nothing waits.
       RUN_DRAIN_ENABLED: ${RUN_DRAIN_ENABLED:-true}
     volumes:
+      - ${STAGE_A_INTERNAL_CA_FILE:?Provision internal CA}:/run/torchling/internal-ca.pem:ro
+      - ${WORKER_BOOT_PLAN_FILE:?Set signed plan path}:/run/torchling/plan.json:ro
+      - ${STAGE_A_WEB_FILE:?Set verified web manifest path}:/run/torchling/web.json:ro
       - appdata:/data
     networks:
       - app
@@ -697,6 +741,7 @@ services:
     command: ["node_modules/.bin/vite", "preview", "--host", "0.0.0.0", "--port", "5173"]
     # Recent builds' hashed assets, so tabs still running one keep loading chunks after a deploy.
     volumes:
+      - ${STAGE_A_INTERNAL_CA_FILE:?Provision internal CA}:/run/torchling/internal-ca.pem:ro
       - webassets:/app/apps/web/asset-archive
     init: true
     logging: *logging
@@ -711,7 +756,8 @@ services:
       # vite preview bundles its config with Rolldown, which starts one thread per host CPU.
       # Keep that fixed so pids_limit holds on many-core hosts (#2430).
       RAYON_NUM_THREADS: "4"
-      API_PROXY_TARGET: http://api:3100
+      API_PROXY_TARGET: https://api:3100
+      NODE_EXTRA_CA_CERTS: /run/torchling/internal-ca.pem
       RAKAZO_HOST: ${RAKAZO_HOST:-app.example.com}
       RAKAZO_ALLOWED_HOSTS: ${RAKAZO_ALLOWED_HOSTS:-}
       SCREEN_PROXY_SECRET: ${SCREEN_PROXY_SECRET:?Set SCREEN_PROXY_SECRET in .env}
@@ -859,6 +905,7 @@ services:
       - "443:443"
       - "443:443/udp"
     volumes:
+      - ${STAGE_A_INTERNAL_CA_FILE:?Provision internal CA}:/run/torchling/internal-ca.pem:ro
       - ${CADDYFILE_PATH:-./Caddyfile.prod}:/etc/caddy/Caddyfile:ro
       - caddydata:/data
       - caddyconfig:/config

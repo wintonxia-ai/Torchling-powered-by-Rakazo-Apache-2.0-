@@ -40,7 +40,11 @@ const fleetGroupTargetProperties = {
 };
 
 const practiceFields = {
-  practiceInput: { type: "string", description: "Optional isolated example for a Torchling personal skill. Supply expectedOutput as well." },
+  practiceInput: {
+    type: "string",
+    description:
+      "Optional isolated example for a Torchling personal skill. Supply expectedOutput as well.",
+  },
   expectedOutput: { type: "string", description: "Observable expected result of this example." },
 };
 
@@ -440,7 +444,7 @@ export const fleetTools: ConnectorTool[] = [
   {
     name: "handoff_to_bot",
     description:
-      "Transfer a genuinely distinct next stage to another current group member, or return a completed stage to the member that handed it to you when that member is coordinating the work. In a group, stay in that group. Outside a group, supply group_id from your groups list to coordinate there. Appends a visible handoff and starts that bot asynchronously. Never hand back unfinished work; otherwise post results in the shared thread.",
+      "Delegate a distinct stage to a group member or use bot_ids for parallel work. Stay in the current group, or supply group_id outside a group. Report results in the shared thread. The caller is woken once after all replies. Do not hand work back to the caller.",
     inputSchema: {
       type: "object",
       properties: {
@@ -448,6 +452,15 @@ export const fleetTools: ConnectorTool[] = [
           type: "string",
           description:
             "Explicit destination from your groups list; required outside a group, omitted in a group.",
+        },
+        bot_ids: {
+          type: "array",
+          items: { type: "string" },
+          minItems: 1,
+          maxItems: 9,
+          uniqueItems: true,
+          description:
+            "Group members to work in parallel on the message. Omit bot_id, confirm_name and files.",
         },
         bot_id: { type: "string", description: "Target member bot id." },
         confirm_name: {

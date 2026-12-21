@@ -1,3 +1,22 @@
+import type { z } from "zod";
+import { createOrder } from "../routes/torchling-work/creation.js";
+import type { Context } from "../routes/torchling-work/model.js";
+import { check } from "../routes/torchling-work/model.js";
+import type { triggerInput } from "../torchling/wave5/routine-derivation.js";
+import { derive } from "../torchling/wave5/routine-derivation.js";
+// The trigger receipt, confirmed rule and optional new order commit together.
+export async function runConfirmedRoutine(
+  ctx: Context,
+  id: string,
+  input: z.infer<typeof triggerInput>,
+) {
+  return derive(ctx, id, input, async (order) => {
+    const result = await createOrder(ctx, order, true);
+    check(!result.replayed);
+    return result.workId;
+  });
+}
+
 import { ORPCError } from "@orpc/server";
 import type { Actor, RoutineHistory, RoutineRun, RoutineRunCursor } from "@rakazo/contracts";
 import { ROUTINE_HISTORY_PAGE_SIZE } from "@rakazo/contracts";

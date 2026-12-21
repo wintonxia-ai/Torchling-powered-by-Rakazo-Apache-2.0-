@@ -8,7 +8,14 @@ import { cancelRunsInTransaction } from "../runs/cancel-runs.js";
 import type { ThreadEvents } from "../threads/events.js";
 import { appendEventInTransaction, transientRunEventsWhere } from "../threads/events.js";
 import { createPendingSteeringRun, releaseUnreadHandovers } from "../threads/thread-steering.js";
-import { lockSpaceDeletion, SpacePausedError } from "./spaces.js";
+import {
+  ACTIVE_SPACE,
+  lockOrganizationSpaces,
+  lockSpaceDeletion,
+  MAX_SPACES_PER_MEMBER,
+  SpaceLimitError,
+  SpacePausedError,
+} from "./spaces.js";
 
 /** Whether an operator has paused the Space. A missing Space is not paused. */
 export async function spacePaused(
@@ -34,11 +41,28 @@ export async function setSpacePaused(
   paused: boolean,
 ): Promise<boolean> {
   return prisma.$transaction(async (tx) => {
+    if (!paused) {
+      const space = await tx.space.findUnique({
+        where: { id: spaceId },
+        select: { organizationId: true },
+      });
+      if (!space) return false;
+      await lockOrganizationSpaces(tx, space.organizationId);
+    }
     await lockSpaceDeletion(tx, spaceId);
     const { count } = await tx.space.updateMany({
       where: { id: spaceId, pausedAt: paused ? null : { not: null } },
       data: { pausedAt: paused ? new Date() : null },
     });
+    if (count && !paused) {
+      // Roll back the whole resume if any member would exceed the active limit.
+      const overflow = await tx.spaceMember.groupBy({
+        by: ["organizationId", "userId"],
+        where: { space: ACTIVE_SPACE, member: { spaceMemberships: { some: { spaceId } } } },
+        having: { spaceId: { _count: { gt: MAX_SPACES_PER_MEMBER } } },
+      });
+      if (overflow.length) throw new SpaceLimitError();
+    }
     return count > 0;
   });
 }

@@ -20,6 +20,11 @@ const CONVERSATION_ASKS_PATH = /^\/app\/c\/[A-Za-z0-9_-]{1,200}(?:\?space=[A-Za-
 const INVITE_PATH =
   /^\/(?:(?:invite|join)\/[A-Za-z0-9_-]{1,200}|redeem(?:\/[A-Za-z0-9_-]{1,64})?\/?)$/;
 
+export const torchlingV3 = import.meta.env.VITE_TORCHLING_V3 === "1";
+export const signedInHome = torchlingV3 ? "/w/messages" : "/app";
+
+const workspacePath =
+  /^\/(?:w|torchling)\/(?:messages|workbench|tasks|calendar|mail|org|space|capability|manage)(?:\/[A-Za-z0-9_-]{1,200}){0,2}\/?(?:\?[^\\#\s]*)?$/;
 const BOT_CHAT_PREFIX = "/app/";
 
 function isPlansDestination(next: string) {
@@ -35,12 +40,19 @@ export function signInNext(next: string | null): string | null {
   if (!next) return null;
   // A connector sign-in started on another device lands here signed out; finish it after sign-in.
   if (
+    (torchlingV3 &&
+      (workspacePath.test(next) ||
+        next === "/admin/torchling" ||
+        /^\/app\/(?:g|artifacts)\/[A-Za-z0-9_-]{1,200}$/.test(next))) ||
     next === "/integrations/setup" ||
     next === "/admin" ||
     next === "/admin/plugins" ||
     next === "/admin/access" ||
     (import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" &&
-      (/^\/app\/(?:public|project)\/[A-Za-z0-9_-]{1,200}$/.test(next) || next === "/governance/project-trace" || next === "/governance/appointments" || next === "/governance/workspaces")) ||
+      (/^\/app\/(?:public|project)\/[A-Za-z0-9_-]{1,200}$/.test(next) ||
+        next === "/governance/project-trace" ||
+        next === "/governance/appointments" ||
+        next === "/governance/workspaces")) ||
     next === "/admin/defaults" ||
     // The model-connection email opens the connect step.
     next === "/onboarding/model" ||
@@ -64,6 +76,7 @@ export function signInNext(next: string | null): string | null {
 
 /** Where a new account starts, carrying a selected plan into onboarding. */
 export function newAccountDestination(next: string | null): string {
+  if (torchlingV3 && (!next || !isPlansDestination(next))) return next ?? signedInHome;
   if (next && (INVITE_PATH.test(next) || isMcpConsentDestination(next))) return next;
   return next && isPlansDestination(next)
     ? `/onboarding${next.slice("/app".length)}`

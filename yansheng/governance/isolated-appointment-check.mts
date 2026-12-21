@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
-import type { Pool } from "../../packages/db/src/database/client.js";
+import type { Pool } from "@rakazo/db";
+import { field, record, records } from "./isolated/isolated-draft-responses.mts";
 
 export async function checkAppointments(
   pool: Pool,
@@ -51,10 +52,11 @@ export async function checkAppointments(
       "UPDATE torchling_governance.principals SET verification_reference='fixture',status='active' WHERE principal_id=$1",
       [id],
     );
-    if (enroll) await pool.query(
-      "INSERT INTO torchling_governance.appointment_people VALUES($1,$2,'employee',null,$3,true)",
-      [id, personId, fingerprint],
-    );
+    if (enroll)
+      await pool.query(
+        "INSERT INTO torchling_governance.appointment_people VALUES($1,$2,'employee',null,$3,true)",
+        [id, personId, fingerprint],
+      );
     const login = await fetch(origin + "/api/auth/sign-in/email", {
       method: "POST",
       headers: { origin, "content-type": "application/json" },
@@ -77,7 +79,8 @@ export async function checkAppointments(
     return { id, headers };
   }
   const admin = await person(randomUUID(), "admin");
-  const other = await person(), ownerAlias = await person(ownerPerson, "admin", true);
+  const other = await person(),
+    ownerAlias = await person(ownerPerson, "admin", true);
   const append = { resource: "project-draft", tool: "drafts", action: "append" },
     read = { resource: "task-transcript", tool: "tasks", action: "read" };
   for (const [id, version, op] of [
@@ -117,7 +120,7 @@ export async function checkAppointments(
   const command = (headers: Record<string, string>, body: unknown) =>
     fetch(api, { method: "POST", headers, body: JSON.stringify(body) });
   const check = async (r: Response, status: number, reason?: string) => {
-    const value = await r.json();
+    const value = record(await r.json());
     assert.equal(r.status, status, JSON.stringify(value));
     if (reason) assert.equal(value.error, reason);
     return value;
@@ -135,14 +138,15 @@ export async function checkAppointments(
         reason: "隔离岗位验收",
       };
     const v = await check(await command(ownerHeaders, body), 200);
-    return { id, digest: v.digest, body };
+    return { id, digest: field(v, "digest"), body };
   }
-  const step = (actor: typeof admin, r: { id: string; digest: string }, action: string) => command(actor.headers, {id:r.id, digest:r.digest, action});
+  const step = (actor: typeof admin, r: { id: string; digest: string }, action: string) =>
+    command(actor.headers, { id: r.id, digest: r.digest, action });
   const r = await propose("appoint", 0, role);
   assert.equal((await fetch(api + "/" + r.id, { headers: ownerHeaders })).status, 200);
   assert.equal((await fetch(api + "/" + r.id, { headers: other.headers })).status, 404);
   const pending = await check(await fetch(api + "/" + r.id, { headers: admin.headers }), 200);
-  assert.equal(pending.position.revision, 1);
+  assert.equal(record(pending.position).revision, 1);
   await check(
     await command(ownerHeaders, { ...r.body, reason: "changed" }),
     409,
@@ -152,7 +156,11 @@ export async function checkAppointments(
   await check(await step(ownerAlias, r, "approve"), 403, "PERSON_CONFLICT");
   await check(await step(admin, r, "review"), 400);
   await check(await step(admin, r, "apply"), 400);
-  await check(await command(admin.headers, {action:"approve", id:r.id, digest:"0".repeat(64)}), 409, "PROPOSAL_MISMATCH");
+  await check(
+    await command(admin.headers, { action: "approve", id: r.id, digest: "0".repeat(64) }),
+    409,
+    "PROPOSAL_MISMATCH",
+  );
   assert.deepEqual(await roster(), []);
   await check(await step(admin, r, "approve"), 403, "ADMISSION_FAILED");
   assert.deepEqual(await roster(), []);
@@ -164,7 +172,7 @@ export async function checkAppointments(
   await check(await step(admin, r, "approve"), 403, "ADMISSION_FAILED");
   assert.deepEqual(await roster(), []);
   await pool.query("UPDATE public.api_keys SET enabled=true WHERE id='public-key'");
-  const apply = { action: "approve", id:r.id, digest:r.digest };
+  const apply = { action: "approve", id: r.id, digest: r.digest };
   const parallel = await Promise.all([
     command(admin.headers, apply),
     command(admin.headers, apply),
@@ -208,7 +216,7 @@ export async function checkAppointments(
   assert.equal(
     (
       await pool.query("SELECT state FROM torchling_governance.bot_draft_jobs WHERE trace_id=$1", [
-        queued.traceId,
+        field(queued, "traceId"),
       ])
     ).rows[0].state,
     "queued",
@@ -236,7 +244,7 @@ export async function checkAppointments(
     workerReason = (
       await pool.query(
         "SELECT reason FROM torchling_governance.bot_draft_audit WHERE trace_id=$1 AND phase='write'",
-        [queued.traceId],
+        [field(queued, "traceId")],
       )
     ).rows[0]?.reason;
     if (workerReason) break;
@@ -247,7 +255,7 @@ export async function checkAppointments(
     (
       await pool.query(
         "SELECT count(*) AS n FROM torchling_governance.project_drafts WHERE trace_id=$1",
-        [queued.traceId],
+        [field(queued, "traceId")],
       )
     ).rows[0].n,
     "0",
@@ -261,32 +269,37 @@ export async function checkAppointments(
   assert.equal(await guard(2, read), false);
   const timeline = await check(await fetch(api + "/" + r.id, { headers: ownerHeaders }), 200);
   assert.deepEqual(
-    timeline.timeline.map((x: { action: string }) => x.action),
+    records(timeline.timeline).map((x) => x.action),
     ["request", "approve"],
   );
   const audit = (
     await pool.query(
       "SELECT action,reason FROM torchling_governance.appointment_audit WHERE trace_id=$1",
-      [denied.traceId],
+      [field(denied, "traceId")],
     )
   ).rows[0];
   assert.equal(audit.reason, "ADMIN_REQUIRED");
-  const decision = (await pool.query("SELECT platform_user_id,mandate FROM torchling_governance.appointment_audit WHERE request_id=$1 AND action='approve' AND reason='ACCEPTED'",[r.id])).rows;
-  assert.deepEqual(decision,[{platform_user_id:admin.id,mandate:"admin"}]);
+  const decision = (
+    await pool.query(
+      "SELECT platform_user_id,mandate FROM torchling_governance.appointment_audit WHERE request_id=$1 AND action='approve' AND reason='ACCEPTED'",
+      [r.id],
+    )
+  ).rows;
+  assert.deepEqual(decision, [{ platform_user_id: admin.id, mandate: "admin" }]);
   return {
     scope: "isolated synthetic enrolled people",
     requestId: r.id,
-    missingApprovalTrace: denied.traceId,
+    missingApprovalTrace: field(denied, "traceId"),
     missingApprovalReason: audit.reason,
     employeeWrite: 403,
     selfThroughSecondAccount: 403,
     decisionAccount: admin.id,
     registeredApprovalKeys: 0,
-    acceptedSteps: timeline.timeline.map((e: {action:string})=>e.action),
+    acceptedSteps: records(timeline.timeline).map((e) => e.action),
     failedAdmissionChangedRoster: false,
     concurrentApplies: 1,
     roleChangeInvalidatedGrant: true,
-    queuedBeforeChange: { traceId: queued.traceId, reason: workerReason, writes: 0 },
+    queuedBeforeChange: { traceId: field(queued, "traceId"), reason: workerReason, writes: 0 },
     retiredVersion: 3,
     unrelatedMemberQuery: 404,
   };

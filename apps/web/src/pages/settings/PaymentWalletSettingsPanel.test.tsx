@@ -63,6 +63,13 @@ vi.mock("@rakazo/ui-web", () => {
     Button: ButtonLike,
     cn: (...classes: unknown[]) => classes.filter(Boolean).join(" "),
     toast: { error: toastError },
+    Dialog: ({ open, children }: { open?: boolean; children?: ReactNode }) =>
+      open ? <div>{children}</div> : null,
+    DialogContent: ({ children, role }: { children?: ReactNode; role?: string }) => (
+      <div role={role}>{children}</div>
+    ),
+    DialogTitle: ({ children }: { children?: ReactNode }) => <h2>{children}</h2>,
+    DialogDescription: ({ children }: { children?: ReactNode }) => <p>{children}</p>,
     AlertDialog: ({ children }: { children?: ReactNode }) => (
       <div role="alertdialog">{children}</div>
     ),

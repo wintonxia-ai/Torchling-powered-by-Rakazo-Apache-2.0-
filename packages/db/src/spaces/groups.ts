@@ -20,9 +20,19 @@ import {
   primaryActiveRun,
 } from "../threads/thread-listing.js";
 import { readStateFor, snoozedUntilFor, unreadFor } from "../threads/thread-reads.js";
+import { clearGroupPause, groupPauseStates } from "./group-delegation.js";
 import { lockSpaceForContentCreation } from "./spaces.js";
 
+export {
+  evaluateStagnationGuard,
+  hasDelegationCycle,
+  openGroupBatch,
+  recordGroupChild,
+  settleGroupChild,
+} from "./group-delegation.js";
+
 type GroupRecord = {
+  pauseState?: Group["pauseState"];
   id: string;
   spaceId: string;
   userId: string;
@@ -78,6 +88,7 @@ function mapGroup(group: GroupRecord): Group {
   const preview = previewFromBlocks(group.thread.messages[0]?.blocks);
   return {
     id: group.id,
+    pauseState: group.pauseState ?? null,
     spaceId: group.spaceId,
     name: group.name,
     pinned: group.pinned,
@@ -181,6 +192,7 @@ const groupMembersInclude = {
 /** A group as `userId` sees it: their own read state. */
 function groupInclude(userId: string) {
   return {
+    space: { select: { organizationId: true } },
     thread: { include: { reads: readStateFor(userId) } },
     members: groupMembersInclude,
   } as const;
@@ -189,6 +201,7 @@ function groupInclude(userId: string) {
 // Every member, archived bots included, so a group that can't be opened still names its bots.
 function archivedGroupInclude(userId: string) {
   return {
+    space: groupInclude(userId).space,
     thread: groupInclude(userId).thread,
     members: {
       include: {
@@ -295,6 +308,20 @@ async function attachNewestGroupMessage<T extends { thread: { id: string } | nul
 }
 
 export function createGroupRepos(prisma: PrismaClient) {
+  async function withPauses<
+    T extends { id: string; spaceId: string; space: { organizationId: string } },
+  >(groups: T[]) {
+    const first = groups[0];
+    if (!first?.space) return groups;
+    const states = await groupPauseStates(
+      prisma,
+      first.spaceId,
+      first.space.organizationId,
+      groups.map((g) => g.id),
+    );
+    return groups.map((g) => ({ ...g, pauseState: states.get(g.id) ?? null }));
+  }
+
   async function listSpaceGroupsForSpaces(
     spaceIds: string[],
     userId: string,
@@ -346,7 +373,7 @@ export function createGroupRepos(prisma: PrismaClient) {
       }),
       1,
     );
-    return groups
+    return (await withPauses(groups))
       .filter(
         (group) =>
           group.archivedAt !== null ||
@@ -370,7 +397,7 @@ export function createGroupRepos(prisma: PrismaClient) {
         }),
         1,
       );
-      return groups
+      return (await withPauses(groups))
         .filter((group) => hasMinimumActiveMembers(group.members))
         .map((group) => mapGroup(group as GroupRecord));
     },
@@ -387,7 +414,26 @@ export function createGroupRepos(prisma: PrismaClient) {
         include: groupInclude(actor.userId),
       });
       if (!group || !hasMinimumActiveMembers(group.members)) throw new IsolationError();
-      return (await attachNewestGroupMessage(prisma, group)) as GroupRecord;
+      return (await withPauses([await attachNewestGroupMessage(prisma, group)]))[0] as GroupRecord;
+    },
+
+    async resumePausedGroup(actor: Actor, groupId: string) {
+      return prisma.$transaction(async (tx) => {
+        await lockSpaceGroup(tx, actor, groupId);
+        const group = await tx.chatGroup.findFirst({
+          where: { id: groupId, spaceId: actor.spaceId, archivedAt: null },
+          include: groupTargetInclude,
+        });
+        const botId = group?.members[0]?.bot?.id;
+        if (!group?.thread || !botId || !hasMinimumActiveMembers(group.members))
+          throw new IsolationError();
+        await tx.$queryRaw`SELECT id FROM threads WHERE id = ${group.thread.id} FOR UPDATE`;
+        return clearGroupPause(
+          tx,
+          { spaceId: actor.spaceId, groupId, threadId: group.thread.id },
+          botId,
+        );
+      });
     },
 
     async getGroupTarget(actor: Actor, groupId: string) {
@@ -543,7 +589,7 @@ export function createGroupRepos(prisma: PrismaClient) {
       });
       if (!updated.group.thread) throw new IsolationError();
       return {
-        group: mapGroup(updated.group as GroupRecord),
+        group: mapGroup((await withPauses([updated.group]))[0] as GroupRecord),
         cancelledRunIds: updated.cancelledRunIds,
         computers: updated.computers,
       };

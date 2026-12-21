@@ -8,7 +8,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { Link, MemoryRouter } from "react-router-dom";
+import { Link, MemoryRouter, Outlet } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -27,8 +27,13 @@ vi.mock("@lingui/react/macro", () => ({
       "message" in parts ? parts.message : String.raw(parts, ...values),
   }),
 }));
+vi.mock("./components/IconTooltip", () => ({
+  IconTooltip: ({ children }: { children: ReactNode }) => children,
+}));
 vi.mock("@rakazo/ui-web", () => ({
+  buttonVariants: () => "",
   BotAvatar: () => null,
+  Spinner: () => null,
   cn: (...classes: unknown[]) => classes.filter(Boolean).join(" "),
   defaultBotAvatarValue: () => "",
   Button: ({ children, ...props }: { children: ReactNode }) => (
@@ -63,10 +68,7 @@ vi.mock("./lib/auth/auth", () => ({
     }),
   },
 }));
-vi.mock("./lib/bootstrap", () => ({
-  getLabs: () => [],
-  subscribeLabs: () => () => {},
-}));
+vi.mock("./lib/bootstrap", () => ({}));
 vi.mock("./lib/query/rpc", () => {
   const client = {
     me: mocks.me,
@@ -101,8 +103,21 @@ vi.mock("./pages/Shell", () => ({
 }));
 vi.mock("./pages/space/Artifacts", () => ({ ArtifactsPage: () => <div>Artifacts page</div> }));
 
+// In V3 artifacts belong to TorchlingHome. Conversation requests still use App's real CallLayout.
+vi.mock("./shell-v3/TorchlingAppShell", () => ({ TorchlingAppShell: () => <Outlet /> }));
+vi.mock("./pages/torchling/Home", () => ({
+  TorchlingHome: () => <Link to="/app/c/conv-1">Open requests</Link>,
+}));
+vi.mock("./pages/ConversationAsksPage", () => ({
+  default: () => <div>Conversation requests</div>,
+}));
+
 import { App } from "./App";
 import { endCall, startCall } from "./lib/calls/call-session";
+
+const v3 = import.meta.env.VITE_TORCHLING_V3 === "1";
+const callPage = v3 ? "/app/c/conv-1" : "/app/artifacts";
+const heading = v3 ? "Conversation requests" : "Artifacts page";
 
 let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
@@ -186,10 +201,12 @@ afterEach(async () => {
 
 it("keeps an ongoing call in reach after leaving the shell", async () => {
   startCall({ botId: "bot-1", botName: "Test bot" });
-  await render("/app/bot-1");
-  await act(async () => find('a[href="/app/artifacts"]')?.click());
+  await render(v3 ? "/w/workbench/bot-1" : "/app/bot-1");
+  const link = find(`a[href="${callPage}"]`);
+  expect(link).not.toBeNull();
+  await act(async () => link?.click());
   await settle();
-  expect(container.textContent).toContain("Artifacts page");
+  expect(container.textContent).toContain(heading);
   expect(find('[data-testid="call-view"]')).not.toBeNull();
   expect(button("Mute")).not.toBeNull();
 
@@ -218,8 +235,8 @@ const ringing = (callId: string, spaceId = "space-1") =>
   }) as IncomingBotCall;
 
 it("rings for an incoming call on a page outside the shell", async () => {
-  await render("/app/artifacts");
-  expect(container.textContent).toContain("Artifacts page");
+  await render(callPage);
+  expect(container.textContent).toContain(heading);
   expect(find('[data-testid="incoming-call"]')).toBeNull();
   await act(async () => pushCalls([ringing("call-1")]));
   await settle();
@@ -237,7 +254,7 @@ it("rings for an incoming call on a page outside the shell", async () => {
 });
 
 it("stops ringing when the call stream says the call ended, and ignores other Spaces", async () => {
-  await render("/app/artifacts");
+  await render(callPage);
   await act(async () => pushCalls([ringing("call-1", "space-2")]));
   await settle();
   expect(find('[data-testid="incoming-call"]')).toBeNull();

@@ -188,7 +188,7 @@ export async function resolveModelKey(...args: Parameters<typeof resolveModelKey
   if (selectedConnection?.startsWith(ORGANIZATION_MODEL_CONNECTION_PREFIX)) {
     return resolveOrganizationModelKey(
       deps,
-      { userId, spaceId },
+      { userId, spaceId, botId: args[7]?.botId },
       selectedConnection,
       provider,
       args[5],
@@ -382,6 +382,7 @@ async function resolveModelKeyMaterial(
     requireStoredSecret?: boolean;
     creditOfferingId?: string;
     connectionId?: string;
+    botId?: string;
     operatorFunded?: boolean;
     /** The same settings snapshot used to choose the deployment fallback. */
     adminSettings?: SavedDeploymentModel | null;
@@ -791,6 +792,7 @@ export async function resolveRunModel(
     undefined,
     {
       adminSettings: settings,
+      botId: scope.botId,
       connectionId: selected.connectionId,
       creditOfferingId: creditOfferingFromConnectionId(selected.connectionId),
       requireStoredSecret: Boolean(

@@ -22,6 +22,7 @@ vi.mock("@lingui/react/macro", () => ({
   Trans: ({ children }: { children: ReactNode }) => children,
 }));
 vi.mock("@rakazo/ui-web", () => ({
+  Spinner: () => <svg aria-hidden />,
   Button: ({
     children,
     variant,
@@ -32,9 +33,16 @@ vi.mock("@rakazo/ui-web", () => ({
       {children}
     </button>
   ),
-  SectionHeading: ({ as: Tag = "h3", children, id }: { as?: "h2" | "h3"; children: ReactNode; id?: string }) => (
-    <Tag id={id}>{children}</Tag>
-  ),
+  buttonVariants: () => "",
+  SectionHeading: ({
+    as: Tag = "h3",
+    children,
+    id,
+  }: {
+    as?: "h2" | "h3";
+    children: ReactNode;
+    id?: string;
+  }) => <Tag id={id}>{children}</Tag>,
   Input: (props: React.ComponentProps<"input">) => <input {...props} />,
   InputOTP: ({
     maxLength,
@@ -84,6 +92,8 @@ vi.mock("../../lib/auth/passkeys", async (importActual) => ({
   usePasskeysSupported: vi.fn(() => false),
   conditionalPasskeyAvailable: vi.fn(async () => false),
 }));
+const v3 = import.meta.env.VITE_TORCHLING_V3 === "1";
+const logo = v3 ? "/yansheng/torchling/torchling-logo.png" : "/yansheng/torchling-flame-v1.png";
 const capabilities: AuthCapabilities = {
   passwordAuth: false,
   sso: { name: "Example", availability: "unavailable" },
@@ -134,12 +144,14 @@ async function submit() {
   });
 }
 it.each(["in", "up", "forgot"] as const)(
-  "stays blank while capabilities load on %s",
+  "shows progress without exposing a form while capabilities load on %s",
   async (mode) => {
     vi.mocked(fetchAuthCapabilities).mockReturnValue(new Promise(() => undefined));
     await render(mode);
     expect(host.querySelector("input")).toBeNull();
-    expect(host.textContent).toBe("");
+    expect(host.querySelector('[role="status"]')?.textContent).toBe(
+      mode === "in" ? "正在打开炬灵登录页…" : "Loading…",
+    );
     expect(host.querySelector("form")).toBeNull();
   },
 );
@@ -176,7 +188,7 @@ it.each(["in", "up"] as const)("offers providers before the email form on %s", a
   expect(provider.className).toContain("w-full");
   expect(emailChoice.dataset.variant).toBe("outline");
   expect(emailChoice.className).toContain("w-full");
-  expect(host.querySelector('img[src="/yansheng/torchling-flame-v1.png"][alt="炬灵 Torchling"]')).not.toBeNull();
+  expect(host.querySelector('img[alt="炬灵 Torchling"]')?.getAttribute("src")).toBe(logo);
   expect(
     provider.compareDocumentPosition(emailChoice) & Node.DOCUMENT_POSITION_FOLLOWING,
   ).toBeTruthy();
@@ -214,7 +226,7 @@ it("shows a configured provider beside the password form and hides the rest", as
   expect(emailChoice.className).toContain("w-full");
   expect(host.querySelector("h1")?.textContent).toBe("炬灵 Torchling");
   expect(host.textContent).toContain("让智慧成为组织的力量");
-  expect(host.querySelector('img[src="/yansheng/torchling-flame-v1.png"]')).not.toBeNull();
+  expect(host.querySelector('img[alt="炬灵 Torchling"]')?.getAttribute("src")).toBe(logo);
   await act(async () => google.click());
   expect(authClient.signIn.social).toHaveBeenCalledWith(
     expect.objectContaining({ provider: "google" }),
@@ -323,7 +335,10 @@ it("starts the only provider from sign-up, where a first visit lands", async () 
   vi.mocked(fetchAuthCapabilities).mockResolvedValue(ssoOnly);
   await render("up", "/sign-up");
   expect(authClient.signIn.social).toHaveBeenCalledWith(
-    expect.objectContaining({ provider: "oidc", newUserCallbackURL: "/onboarding" }),
+    expect.objectContaining({
+      provider: "oidc",
+      newUserCallbackURL: v3 ? "/w/messages" : "/onboarding",
+    }),
   );
 });
 

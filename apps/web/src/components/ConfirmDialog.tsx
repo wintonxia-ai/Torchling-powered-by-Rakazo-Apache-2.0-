@@ -1,15 +1,7 @@
 import { Trans } from "@lingui/react/macro";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from "@rakazo/ui-web";
+import { Button, DialogDescription } from "@rakazo/ui-web";
 import type { ReactNode } from "react";
+import { TorchlingModal } from "./TorchlingModal";
 
 /**
  * A confirmation with Cancel and one action. While `busy`, both buttons are disabled and the
@@ -41,36 +33,32 @@ export function ConfirmDialog({
   variant?: "destructive" | "default";
 }) {
   return (
-    <AlertDialog
+    <TorchlingModal
+      urgent
+      title={title}
       open={open}
-      onOpenChange={(next) => {
-        if (!next && !busy) onCancel();
-      }}
-    >
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle className="break-words">{title}</AlertDialogTitle>
-          {description ? <AlertDialogDescription>{description}</AlertDialogDescription> : null}
-        </AlertDialogHeader>
-        {children}
-        {error ? (
-          <p role="alert" className="text-body text-destructive">
-            {error}
-          </p>
-        ) : null}
-        <AlertDialogFooter>
-          <AlertDialogCancel disabled={busy}>
+      onClose={onCancel}
+      size="sm"
+      busy={busy}
+      closeOnBackdrop={false}
+      footer={
+        <>
+          <Button variant="outline" disabled={busy} onClick={onCancel}>
             <Trans>Cancel</Trans>
-          </AlertDialogCancel>
-          <AlertDialogAction
-            variant={variant}
-            disabled={busy || confirmDisabled}
-            onClick={onConfirm}
-          >
+          </Button>
+          <Button variant={variant} disabled={busy || confirmDisabled} onClick={onConfirm}>
             {confirmLabel}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+          </Button>
+        </>
+      }
+    >
+      {description ? <DialogDescription>{description}</DialogDescription> : null}
+      {children}
+      {error ? (
+        <p role="alert" className="text-body text-destructive">
+          {error}
+        </p>
+      ) : null}
+    </TorchlingModal>
   );
 }

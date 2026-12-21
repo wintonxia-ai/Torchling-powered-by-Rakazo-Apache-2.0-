@@ -1,4 +1,4 @@
-import { mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -141,10 +141,24 @@ describe("instance theme", () => {
   });
 
   it("refuses a font symlink that points outside the theme's folder", () => {
-    const secret = path.join(mkdtempSync(path.join(tmpdir(), "rakazo-secret-")), "secret.txt");
+    const outside = mkdtempSync(path.join(tmpdir(), "rakazo-secret-"));
+    const secret = path.join(outside, "Onest.ttf");
     writeFileSync(secret, "not a font");
-    const file = themeFolder({ fonts: { files: [{ family: "Onest", file: "Onest.ttf" }] } });
-    symlinkSync(secret, path.join(path.dirname(file), "Onest.ttf"));
+    const theme = (file: string) => themeFolder({ fonts: { files: [{ family: "Onest", file }] } });
+    let file = theme("Onest.ttf");
+    let link = path.join(path.dirname(file), "Onest.ttf");
+    try {
+      symlinkSync(secret, link);
+    } catch (error) {
+      if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM")
+        throw error;
+      // A junction still resolves the font outside the theme without file symlink privileges.
+      file = theme("fonts/Onest.ttf");
+      const fonts = path.join(path.dirname(file), "fonts");
+      symlinkSync(outside, fonts, "junction");
+      link = path.join(fonts, "Onest.ttf");
+    }
+    expect(readFileSync(link, "utf8")).toBe("not a font");
     const { res, next, warn } = serve(file, "/instance-theme/font/0.ttf");
     expect(res.end).not.toHaveBeenCalled();
     expect(next).toHaveBeenCalled();

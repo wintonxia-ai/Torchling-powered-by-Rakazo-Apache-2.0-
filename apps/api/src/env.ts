@@ -9,7 +9,6 @@ import {
   absoluteHttpOrigin,
   apnsVoipConfig,
   autoReviewMinConfidence,
-  deploymentLabsFromEnv,
   inboundOrigin,
   liveModelCatalogEnabled,
   mcpStdioOptionsFromEnv,
@@ -25,7 +24,7 @@ import {
 } from "@rakazo/adapters";
 import type { OidcConfig, SocialAuthConfig } from "@rakazo/auth";
 import { oidcAuthorizationParams, socialAuthFromFields } from "@rakazo/auth";
-import type { LabFeature, MinimumClientBuilds, NavLink } from "@rakazo/contracts";
+import type { MinimumClientBuilds, NavLink } from "@rakazo/contracts";
 import {
   isPrivateNetworkHost,
   parseMinimumClientBuilds,
@@ -99,8 +98,6 @@ export interface AppEnv extends MessagingEnvironmentValues {
   dataDir: string;
   /** Opt-in Pi JSONL session recording under DATA_DIR/pi-sessions. Default off. */
   piSessionRecording: boolean;
-  /** Labs features this deployment turns on for every account. */
-  deploymentLabs: LabFeature[];
   /** USER_DEVICES_ENABLED=false stops users connecting their own computers. Default on. */
   userDevicesEnabled: boolean;
   /** Private address peers use to reach this instance's desktop sockets, if different from its bind address. */
@@ -352,7 +349,6 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     contentEncryption: resolveContentEncryption(source),
     dataDir: source.DATA_DIR ?? "./data",
     piSessionRecording: source.PI_SESSION_RECORDING === "true",
-    deploymentLabs: deploymentLabsFromEnv(source),
     userDevicesEnabled: parseEnvFlag("USER_DEVICES_ENABLED", source.USER_DEVICES_ENABLED, true),
     userDeviceForwardOrigin: userDeviceForwardOrigin(source.USER_DEVICE_FORWARD_ORIGIN),
     computerSettingsEnabled: source.COMPUTER_SETTINGS_ENABLED === "true",

@@ -33,7 +33,6 @@ function card(ticket: Ticket): Card {
 
 export const boardSources: Pick<
   Sources,
-  | "boardOn"
   | "boardTickets"
   | "ticketShown"
   | "createTicket"
@@ -41,11 +40,6 @@ export const boardSources: Pick<
   | "changeTicket"
   | "commentTicket"
 > = {
-  boardOn: async (_args, store) => {
-    const me = await rpc(store, "me", {}, { space: null });
-    return { on: (me.labs ?? []).includes("board") };
-  },
-
   // The bot names ride along so a rename or another Space reads the owners again.
   boardTickets: async ([_revision, _names], store) => {
     const { tickets } = await rpc(store, "tickets/list", {});

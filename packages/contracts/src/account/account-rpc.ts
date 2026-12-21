@@ -3,7 +3,6 @@ import * as z from "zod";
 import { ApiKeyNameSchema, ApiKeySchema, CreatedApiKeySchema } from "../bot-access/bot-access.js";
 import { BotAvatarSetSchema } from "../bots/bot-avatar.js";
 import { Id } from "../ids.js";
-import { LabFeatureSchema } from "../labs.js";
 import { botId } from "../rpc/inputs.js";
 import { SettingsScopeSchema } from "../settings-scope.js";
 import { ExportManifestSchema } from "./account-export.js";
@@ -91,8 +90,6 @@ export const accountRpc = {
             timezone: TimeZoneSchema.nullable().optional(),
             /** The language the app runs in, so emails can be written in it. */
             locale: AppLocaleSchema.optional(),
-            /** Replaces the account's Labs list. */
-            labs: z.array(LabFeatureSchema).optional(),
           })
           .refine(
             (input) =>
@@ -100,8 +97,7 @@ export const accountRpc = {
               input.botAvatarSet !== undefined ||
               input.chatPreferences !== undefined ||
               input.timezone !== undefined ||
-              input.locale !== undefined ||
-              input.labs !== undefined,
+              input.locale !== undefined,
             { message: "Nothing to update" },
           ),
       )

@@ -1,0 +1,1026 @@
+{
+  "date": "2026-12-15",
+  "task": "task_68554973c901",
+  "scope": "D3.07. Paths relative to dev/. SHA-256 over exact bytes. Frontend patches not applied to source.",
+  "inputs": {
+    "yansheng/governance/wave1/acl/fixture.mjs": "09f8e13544f55c185a346e31f46427562552eaec3ed90d63077d4fed0b194d68",
+    "yansheng/governance/wave1/acl/local.mjs": "6ddbcf6be17f6f753f8c7ae5f9af36216f183887e0fcb96813c793f650369a3d",
+    "yansheng/governance/wave1/acl/queue.mjs": "04e11342f60eefa9336009ca9f46993b61effe5ba3f8c5d1d461adfc01af3346",
+    "yansheng/governance/wave1/acl/01-runtime.sql": "46d6e35f17f1b205015484e4c1c9cf1a59c438c9f5081940df81c41784ab55d8",
+    "apps/api/src/routes/organization/ai-organizations.ts": "531cf2c080ad89aaf45f85d91312e504f291b29d9fe740c2469c77195885b921",
+    "apps/api/src/routes/organization/private-positions.ts": "267c1281ff1be8b2f0e90050d17b86fb8a7c57724f4c35f50a1e1c3f835d7675",
+    "apps/api/src/threads/thread-send.ts": "3b3ccc4e872b8d83336da183cc22a62c7ca544d42263762ca09a3b4e3ab1c950",
+    "apps/api/src/routes/company-workspace-policy.ts": "df2e3bee8952ed623087dabe9b5cd468ac108cc2678104f9d3d6339b98618010",
+    "apps/api/src/bots/private-role-scope.ts": "2e39af7694ece3ef608b98e8c473c2384fe275c40e4f2f8ad90a08c783706ef4",
+    "packages/db/src/spaces/company-policy.ts": "12bdffec79276e51b11f74d3ec23487fd6775f7425f8aaa36bfab463839ccc3d",
+    "packages/db/src/spaces/private-ai-organizations.ts": "f593b65606187185914af1ec71cda2e7c29048c30d3f2c936764ba93627f25e6",
+    "packages/db/src/database/database-access.ts": "043d593d3cd80eab6eadfccdc93c32bba97c6da5a1cd0c107aada6938c51b045",
+    "yansheng/governance/company-workspaces.sql": "07899abcffb41a3ece33c5f5000576e2fa3effb86b7eead291b54893c9c09af3",
+    "yansheng/governance/torchling-org.sql": "aa8f6714602303973c821caac8d2fe9d576f859a8c0a37a00fbb7a79aa2323b6",
+    "yansheng/governance/appointments/torchling-position-writes.sql": "1e395c19a3a2bb56f93b1934816c1cd98c0a1d5ba22276ea0e5ebf4632e1f6e6",
+    "apps/web/src/pages/role-workbench/private-roles.tsx": "ea340b4a7b2b97021d09dfd8a4c10a61c1bd147b38aa6f2956d4af9bdacc3635",
+    "apps/web/src/shell-v3/Organization.tsx": "8877a94d09a3afe1bd0c15f9317eefb70430d35b1f92d16bc5b9adcb094c0dbe",
+    "apps/api/src/routes/torchling-org/index.ts": "f79a8f31677ae04b2f09325e04dd093ddb698e6a6768c7b69f504df2316b5a2f",
+    "apps/api/src/routes/torchling-org/store.ts": "2eb36f6babda394afef9b984363445568933714d8de5657356f24955e232f644",
+    "apps/api/src/routes/torchling-customer/http.ts": "f56895b5e4db7e93e3a704d10e63cd9e1a555b8b1880cd6aff05bc5f8b9cbaf8",
+    "yansheng/governance/wave1/acl/03-dispatch.sql": "74876cf3269b9c5db41a4fccaf4fd45b1ebbe79b61cce20c96f509fe4c8b7b6c",
+    "apps/api/src/routes/organization/ai-team-members.ts": "44dfab14c26c940d6a8772c8817acee2f2687216ebe572b3f048bfc57cbe4bb1",
+    "yansheng/governance/wave1/organization/01-members.sql": "6bee721bf0e5c4d52305ca317b81bcc1bfc29e95ffe277806b29d3703232a2b7",
+    "packages/db/prisma/migrations/20270105140000_lease_change_signals/migration.sql": "d841bf983923d3e3dc92c441850f5b246763687972dce206d7b6841031c7196b",
+    "packages/adapters/src/models/torchling-router/routing-peers.ts": "19613e7f7c21e7a42d33998a168f6dec78830597cd0796a291d698aa02490f04",
+    "packages/contracts/src/threads/thread-send.ts": "074a54c0e6c2162a0cca978e90d01f20b9c3d954f9c8061eacea28c17ad45784",
+    "packages/db/src/spaces/spaces.ts": "45c60ded545a8acd41c55bc4a46de1ae483707951f27f8a2ceb967419b7a2b64",
+    "apps/api/src/auth/request-session.ts": "f7b860597e450608bc16700cb98d9f10533f3d5dfc389a71f6d6c1c473f613ae",
+    "packages/auth/src/index.ts": "6478ca85b995377e41ec598cbcf1bb9b63978b4b28a678e49e6af8e5934063cf",
+    "apps/api/src/torchling/mount.ts": "c7df5bcd4874bd1db63328329ee9c259336bc46693581d28b9dad4eee1195dd7",
+    "packages/core/src/bots/bot-templates.ts": "e77caee0723095549ab36a56b3f6031a7e10def94747a82d770ac2ed1fa0735f",
+    "packages/db/src/database/company-home-acl.test.ts": "5606e872ef3fd58d459dfee60275d3617399f8ab45c95b2306dd04aec73268a8",
+    "apps/api/src/routes/organization/ai-team-members.test.ts": "0ecfa1a96263bdaeaadb6d8979b87ac59f7a6044d3328abdc03c6a7bdb7c6f8b",
+    "yansheng/governance/torchling-governance-access.sql": "cf885ecba760f6d9458ac0eace1b31c0eb9cabe68d5ac53c20b1adaa0f212cb7",
+    "yansheng/governance/private-positions.sql": "04deacffe5843810086815f2052019f93882386817b5505990fd62414be5fc36",
+    "yansheng/governance/wave1/acl/04-publishing.sql": "699f54e118962b08164a7ac20dec1712fe3ca8123baf79226be8715e57b1ea71",
+    "yansheng/governance/wave1/acl/05-appointments.sql": "2c486ccc8a5501723b8c049e669518f1e09305621c8b7e5f5255798be5e08922",
+    "yansheng/governance/wave1/acl/06-appointment-reads.sql": "02a923c64c39187ab49d1cf2449f3a142eba3066a3531d3a06f19f96f243fc50",
+    "yansheng/governance/wave1/rehearsal/environment.cjs": "8fbef01a2eb642ca15f4b9edd40541fff8818ef5941d24fdb0994f4b7a590422"
+  },
+  "referenceHashes": {
+    "../acceptance/25-基线与原型全细节功能逐控件穷举缺口清单.md": "b3955aa15708b66ba9f949cf1df5985637b63d5bd25f4333ec93023098548f48",
+    "../org-contract.md": "e69d06d859a9b147d0bf45cbfba79f9530ad61a1c1596788f7968b0059f41f9d",
+    "../qa/independent/round13-deep-detail-audit-20261214/全细节功能真人逐按钮操作实测排雷报告-20261214.md": "bce07f05f149b53a2975ba2eb8dbac8f18a591618463e7b5df176b4df1c94f42",
+    "../qa/independent/round13-deep-detail-audit-20261214/R13-cc824b/network.jsonl": "4d430a7962300191bcd0f2f5360e5fa4ef005015164172ea08fac45e7fc3015e",
+    "../qa/independent/round13-deep-detail-audit-20261214/R13-cc824b/steps.jsonl": "6cf399fb5c4b95232e791a25a254b5f2cde0825c5725d7eb29b73e66cbf30c9e",
+    "../qa/independent/round13-deep-detail-audit-20261214/R13-8e03a8/network.jsonl": "31939b3082840a3c8d0f3859c38b5a6ee3086bc4c6166ebc4f038b02d4b4516e",
+    "../qa/independent/round13-deep-detail-audit-20261214/R13-8e03a8/steps.jsonl": "27e758aaac02729f0596ff329682ad3559a48bb38b45f7d9bf9808b3215942f9",
+    "docs/torchling/intro/index.md": "d6f803c0b13a15d5d9e76c08571c4a6d7510c4c0002bb158cac8b809cc20be6b",
+    "../acceptance/02-验收矩阵.md": "6fb5c93fdc99e36fbf6fc9cde94c55cdba91c2d8fbae913992505b6590e1d552",
+    "yansheng/standards/炬灵数字员工身份岗位空间与任务运行架构_V1.0修订版.docx": "8719c6600104b2cb17419ba188459bdd9385bae1547e5944c3f596a3dbe3a042",
+    "yansheng/standards/炬灵动态AI组织岗位模板库V1.0.docx": "0257785e94dea2a4f9a8897f11d72607d5491fde1b4c5d71229aa1e0bd26ad46",
+    "apps/api/src/routes/organization/governance-access.test.ts": "f5342e3fc4a2dc0876e0852004f14b4994f672c027637d58eb3e5df1af178eb7",
+    "packages/db/prisma/schema.prisma": "3999a071406cca4577652a3575ede2397dc029d5e02829fb7702977d8d5beadf"
+  },
+  "targets": [
+    {
+      "path": "packages/db/src/spaces/private-ai-organizations.ts",
+      "before": "d5efbe8bfa19c5767e51da086e55dc21753ce1e99fb12e3ba8d0e288b8dad4cc",
+      "after": "f593b65606187185914af1ec71cda2e7c29048c30d3f2c936764ba93627f25e6"
+    },
+    {
+      "path": "apps/api/src/routes/organization/ai-team-members.ts",
+      "before": null,
+      "after": "44dfab14c26c940d6a8772c8817acee2f2687216ebe572b3f048bfc57cbe4bb1"
+    },
+    {
+      "path": "apps/api/src/routes/organization/ai-organizations.ts",
+      "before": "082e1d49ea5487655bd7941f687b2a62f7e002f04f4112e9b1bf2c4ab0efe24c",
+      "after": "531cf2c080ad89aaf45f85d91312e504f291b29d9fe740c2469c77195885b921"
+    },
+    {
+      "path": "apps/api/src/routes/organization/private-positions.ts",
+      "before": "e469929e188fa63645fd37fc3b6b813114c84ae3448b0691d871a46c055b6c2c",
+      "after": "267c1281ff1be8b2f0e90050d17b86fb8a7c57724f4c35f50a1e1c3f835d7675"
+    },
+    {
+      "path": "apps/api/src/threads/thread-send.ts",
+      "before": "8080e5cd576a5a507c1cc10c0589f6d40662fb097362d5c742162a0062c68b8c",
+      "after": "3b3ccc4e872b8d83336da183cc22a62c7ca544d42263762ca09a3b4e3ab1c950"
+    },
+    {
+      "path": "yansheng/governance/wave1/organization/01-members.sql",
+      "before": null,
+      "after": "6bee721bf0e5c4d52305ca317b81bcc1bfc29e95ffe277806b29d3703232a2b7"
+    },
+    {
+      "path": "packages/db/src/database/company-home-acl.test.ts",
+      "before": "9a0f830810bfd67f48c85cd63ae38c93a858ccf372e41ee5b0a9002368fc49ff",
+      "after": "5606e872ef3fd58d459dfee60275d3617399f8ab45c95b2306dd04aec73268a8"
+    },
+    {
+      "path": "apps/api/src/routes/organization/ai-team-members.test.ts",
+      "before": null,
+      "after": "0ecfa1a96263bdaeaadb6d8979b87ac59f7a6044d3328abdc03c6a7bdb7c6f8b"
+    }
+  ],
+  "candidate": [
+    {
+      "path": "yansheng/governance/wave1/web-candidate/01-workflows.patch",
+      "sha256": "1405d1b673f782bfcf3642812c5473838d0cc242cb79f7d91dda482aa2dd34a9"
+    },
+    {
+      "path": "yansheng/governance/wave1/web-candidate/02-ai-organizations.patch",
+      "sha256": "83e9595bb1d77238602b3f653763c39e31ef3ddb1e6938424cbc5416da572211"
+    }
+  ],
+  "priorCandidate": [
+    {
+      "path": "yansheng/governance/wave1/web-candidate/01-workflows.patch",
+      "sha256": "1405d1b673f782bfcf3642812c5473838d0cc242cb79f7d91dda482aa2dd34a9"
+    },
+    {
+      "path": "yansheng/governance/wave1/web-candidate/02-ai-organizations.patch",
+      "sha256": "09eee954713c25bad8be755f24fb8ef3bc6646b6558fffaa583eaf521551bc51"
+    }
+  ],
+  "preflight": {
+    "A": {
+      "fixture.mjs": "09f8e13544f55c185a346e31f46427562552eaec3ed90d63077d4fed0b194d68",
+      "local.mjs": "6ddbcf6be17f6f753f8c7ae5f9af36216f183887e0fcb96813c793f650369a3d",
+      "queue.mjs": "04e11342f60eefa9336009ca9f46993b61effe5ba3f8c5d1d461adfc01af3346",
+      "01-runtime.sql": "46d6e35f17f1b205015484e4c1c9cf1a59c438c9f5081940df81c41784ab55d8",
+      "../rehearsal/environment.cjs": "8fbef01a2eb642ca15f4b9edd40541fff8818ef5941d24fdb0994f4b7a590422"
+    },
+    "dispatch": "74876cf3269b9c5db41a4fccaf4fd45b1ebbe79b61cce20c96f509fe4c8b7b6c",
+    "C": {
+      "path": "packages/db/src/spaces/private-ai-organizations.ts",
+      "beforeBiome": "67146836be9582e15e72626d97a530f4d2d2355b2a58c2f9256906faa36d2364",
+      "afterBiome": "d5efbe8bfa19c5767e51da086e55dc21753ce1e99fb12e3ba8d0e288b8dad4cc",
+      "normalized": {
+        "before": {
+          "imports": "d56785e895b41b20c4936ee17a7a4ccd4a2ea8d96084dc9db4ff1ee1d85436d3",
+          "logic": "902a25af3367ea75995baa7e6dd4a253d8067717fe1a69f1477228445ad00939"
+        },
+        "after": {
+          "imports": "d56785e895b41b20c4936ee17a7a4ccd4a2ea8d96084dc9db4ff1ee1d85436d3",
+          "logic": "902a25af3367ea75995baa7e6dd4a253d8067717fe1a69f1477228445ad00939"
+        },
+        "index": -1,
+        "diff": null
+      },
+      "afterInteractiveCreation": "f593b65606187185914af1ec71cda2e7c29048c30d3f2c936764ba93627f25e6"
+    },
+    "policy": {
+      "old": "55e411e40bd0030f473f0719a519a20fce1395e638d2afc5c311cb7d48552cd1",
+      "observed": "df2e3bee8952ed623087dabe9b5cd468ac108cc2678104f9d3d6339b98618010"
+    },
+    "aclOrder": {
+      "yansheng/governance/wave1/acl/01-runtime.sql": "46d6e35f17f1b205015484e4c1c9cf1a59c438c9f5081940df81c41784ab55d8",
+      "yansheng/governance/wave1/acl/03-dispatch.sql": "74876cf3269b9c5db41a4fccaf4fd45b1ebbe79b61cce20c96f509fe4c8b7b6c",
+      "yansheng/governance/wave1/acl/04-publishing.sql": "699f54e118962b08164a7ac20dec1712fe3ca8123baf79226be8715e57b1ea71",
+      "yansheng/governance/wave1/acl/05-appointments.sql": "2c486ccc8a5501723b8c049e669518f1e09305621c8b7e5f5255798be5e08922",
+      "yansheng/governance/wave1/acl/06-appointment-reads.sql": "02a923c64c39187ab49d1cf2449f3a142eba3066a3531d3a06f19f96f243fc50"
+    }
+  },
+  "isolated": {
+    "source": "local torchling3, PG15 utilities, pg_dump -w -Fc --lock-wait-timeout=2s. In-memory snapshot only. Local role and cluster verification by Wave 1 A helpers.",
+    "command": "from dev/ for D_MEMBER_MODE=upgrade then D_MEMBER_MODE=fresh, TSX_DISABLE_CACHE=1 NODE_ENV=test TORCHLING_ISOLATED_DRAFTS=1 node --import tsx --input-type=module - (stdin program in membership-review.md)",
+    "testMode": "In-process Better Auth sign-in plus Hono and actual requestSessions/runAsTenant. Synthetic accounts only, random transient credentials inside the clone, no service listener.",
+    "migrationOrder": [
+      "wave1/acl/01-runtime.sql",
+      "wave1/acl/03-dispatch.sql",
+      "wave1/acl/04-publishing.sql",
+      "wave1/acl/05-appointments.sql",
+      "wave1/acl/06-appointment-reads.sql",
+      "wave1/organization/01-members.sql"
+    ],
+    "rounds": 2,
+    "concurrency": "Two independent requests attach distinct updated visible role lists to the same version. One confirmation succeeds and the peer receives 409.",
+    "expectedFault": "P0001 d_fixture_failure after audit insert. Fault injected only for rollback verification in the disposable clone, then removed before retry.",
+    "upgrade": "Before both current rounds, reconstruct previous D SQL in memory, verify SHA-256, install after A 01/03/04/05/06, create existing teams and pending proposal through current API, reapply all migrations twice, then confirm old proposal and test existing ordinary owner."
+  },
+  "programSha256": "45256a8746d864fd8c8099a2b12ba45fda3aca9456714482fea1c0ebde88e9ab",
+  "exploration": {
+    "previousDispatchRemoved": [
+      {
+        "name": "torchling_acl_ee59491c17d9e54a2d19",
+        "oid": 343520,
+        "removed": true
+      },
+      {
+        "name": "torchling_acl_06e42c62e2074d005dec",
+        "oid": 382936,
+        "removed": true
+      },
+      {
+        "name": "torchling_acl_8de60d6482ab6fd891be",
+        "oid": 501705,
+        "removed": true
+      }
+    ],
+    "attempts": [
+      {
+        "tag": "base1",
+        "stage": "login",
+        "name": "torchling_acl_da2be5e8fa8cfbbe9bd7",
+        "oid": 597307,
+        "dump": "550d0b9d2ddf2aac656f35a9248d852f73a6a9eb1e17eb696b8b92036d8b214a",
+        "removed": true
+      },
+      {
+        "tag": "base2",
+        "stage": "login",
+        "name": "torchling_acl_5f1f7ef44b0742cf463b",
+        "oid": 607155,
+        "dump": "f3c921de09cf2dcb409ec569e33a965e3b796ecda82a5944b84591d085e08d9d",
+        "removed": true
+      },
+      {
+        "tag": "base3",
+        "stage": "finished",
+        "name": "torchling_acl_ec34cc1e9f213a2aa6c0",
+        "oid": 613719,
+        "dump": "83f252fd35e7987b597b5100d8abcf83b9ddfead516ce2d288b2b47397916e31",
+        "removed": true
+      },
+      {
+        "tag": "trial1",
+        "stage": "finished",
+        "name": "torchling_acl_9329d89b8ad5fad983dd",
+        "oid": 666380,
+        "dump": "9e81606955606e9f04393a867730c81d28a23e0c5ccd737a059a0d93b8416b8f",
+        "sql": "a1e246db1407d0a43d5cb31f522c96a2759f16afbc309feb57ec4826ea17844a",
+        "removed": true
+      },
+      {
+        "tag": "trial2",
+        "stage": "removed",
+        "name": "torchling_acl_ccf2ab78e7288148a610",
+        "oid": 712661,
+        "dump": "4cf4dca400804c66e2967b4152b694fcbf1b11562f2de4d69284dcb28f0a8d55",
+        "sql": "307f75dc30ace1a8a2750dccb65e9154b62671913ee80dfe9f2af80de90b0f4f",
+        "removed": true
+      },
+      {
+        "tag": "trial3",
+        "stage": "members",
+        "name": "torchling_acl_d82787ee5cca224fc698",
+        "oid": 732524,
+        "dump": "41697e007b34aff5650f497f16c22a959f33dbc8315fd1af649a45a0a42417bb",
+        "sql": "f4ba6148ee1381648ae754a11d57c933b25f3c804477c9ec0e7ed951e5364428",
+        "removed": true
+      },
+      {
+        "tag": "trial4",
+        "stage": "rollback",
+        "name": "torchling_acl_10138c185c51e81119cf",
+        "oid": 748351,
+        "dump": "32c5c734fe442863f9d94f164acee34b32c5259248df2b24d94da7807a9cbb8e",
+        "sql": "96d6eb44996653102611d1887fbb46390c2355050ce38e6e9e865f9610992702",
+        "removed": true
+      },
+      {
+        "tag": "trial5",
+        "stage": "recheck",
+        "name": "torchling_acl_69fb79367fc096120a8f",
+        "oid": 765643,
+        "dump": "3f2891ae0ab3c139708d1a31cf5efa01b76945b383f67acaa4fc12eab857a7b1",
+        "sql": "96d6eb44996653102611d1887fbb46390c2355050ce38e6e9e865f9610992702",
+        "removed": true
+      },
+      {
+        "tag": "trial6",
+        "stage": "finished",
+        "name": "torchling_acl_b7ec60d9cdcbff15f7aa",
+        "oid": 792122,
+        "dump": "93c59ab91987ee6e0ea8979e02044d6344246f41ceef8f4af99e062ef75cb5c5",
+        "sql": "96d6eb44996653102611d1887fbb46390c2355050ce38e6e9e865f9610992702",
+        "removed": true
+      },
+      {
+        "tag": "trial7",
+        "stage": "finished",
+        "name": "torchling_acl_e0df3225b34aec60f387",
+        "oid": 845068,
+        "dump": "5b6ade5a4b26e16c4918724db81d8c34ffdd522cc98b84571b90906e842e2655",
+        "sql": "96d6eb44996653102611d1887fbb46390c2355050ce38e6e9e865f9610992702",
+        "removed": true
+      },
+      {
+        "tag": "finalRun",
+        "stage": "finished",
+        "name": "torchling_acl_0d2d6d8524599d258f4b",
+        "oid": 951035,
+        "dump": "f5fc0b240c0f1ae54a4d16e2c6de89d059da7c0b08d7815eb78a5983e4f3e6fb",
+        "sql": "96d6eb44996653102611d1887fbb46390c2355050ce38e6e9e865f9610992702",
+        "removed": true
+      }
+    ],
+    "notes": {
+      "base1": "Missing login context in first harness attempt.",
+      "base2": "Corrected fixture login options next.",
+      "base3": "Measured 500 and filtered role loss before source changes.",
+      "trial1": "First successful add path.",
+      "trial2": "Removal hit native lease notification lookup 42883.",
+      "trial3": "SQL delimiter caught in migration preflight.",
+      "trial4": "Quoting error in test-only injected fault DDL.",
+      "trial5": "Second enterprise correctly rejected but extra owner check assumed a single enterprise. Final session verified before adding the disposable enterprise.",
+      "trial6": "First complete rollback and permission suite.",
+      "trial7": "Existing eligible bot attach path added.",
+      "finalRun": "Final pins, additional administrator and member scope assertions."
+    },
+    "previousRun": {
+      "previousSQL": "96d6eb44996653102611d1887fbb46390c2355050ce38e6e9e865f9610992702",
+      "sourceHash": "524f88a7a099a63a1dda4699869e67ee0d7311cdc4ba49c2b8c30259532999e8",
+      "evidenceHash": "cf4e7fc819b262189877aceeda2477ed59f123f3e6b4aec0ff90a89e242a4175",
+      "previousProgram": "c36a63df0442325047e8dc9b828ab4cd24d832e27d153f3e03ac12ee34286d28",
+      "verified": {
+        "stage": "finished",
+        "acl": "46d6e35f17f1b205015484e4c1c9cf1a59c438c9f5081940df81c41784ab55d8",
+        "dispatch": "74876cf3269b9c5db41a4fccaf4fd45b1ebbe79b61cce20c96f509fe4c8b7b6c",
+        "members": "96d6eb44996653102611d1887fbb46390c2355050ce38e6e9e865f9610992702",
+        "rounds": 2,
+        "snapshot": {
+          "bytes": 4489649,
+          "sha256": "f5fc0b240c0f1ae54a4d16e2c6de89d059da7c0b08d7815eb78a5983e4f3e6fb"
+        },
+        "clone": {
+          "name": "torchling_acl_0d2d6d8524599d258f4b",
+          "oid": 951035
+        },
+        "version": 150019,
+        "eligible": 15,
+        "guards": {
+          "context_gate": true,
+          "default_only": true,
+          "no_member_payload": true,
+          "guarded": true,
+          "template_read": true,
+          "revision_read": true,
+          "assign": true,
+          "direct_role_write": false,
+          "tenant": "42501"
+        },
+        "logins": [200, 200],
+        "steps": {
+          "A598": 200,
+          "createReplay": 200,
+          "A599": 200,
+          "B67": 200,
+          "B75": 200,
+          "B120": 200,
+          "A612": 200,
+          "memberDesignDenied": 403,
+          "otherOwner": 403,
+          "adminForeignTeam": 403,
+          "space": 403,
+          "leaderRemoval": 403,
+          "foreignBot": 403,
+          "cycle": 400,
+          "mixed": 400,
+          "pending": 200,
+          "review": 200,
+          "wrongChat": 403,
+          "wrongLeader": 403,
+          "wrongUser": 403,
+          "mixedConfirmation": 400,
+          "competing": 200,
+          "expireDraft": 200,
+          "expired": 409,
+          "added": 200,
+          "retry": 200,
+          "replay": 409,
+          "outdated": 409,
+          "oldVersion": 409,
+          "duplicate": 409,
+          "attachTwice": 409,
+          "filteredRead": 200,
+          "legacyDirect": 403,
+          "hiddenRole": 400,
+          "duplicateRole": 400,
+          "stalePosition": 409,
+          "roleA": 200,
+          "roleB": 200,
+          "visibleAfter": 200,
+          "remove": 200,
+          "nonceReuse": 409,
+          "rollback": 500,
+          "removed": 200,
+          "once": 409,
+          "attach": 200,
+          "attachConfirmed": 200,
+          "otherAttach": 403,
+          "otherCompany": 403
+        },
+        "rosters": {
+          "A598": {
+            "n": 3,
+            "ready": true,
+            "lead": true
+          },
+          "A599": {
+            "n": 2,
+            "ready": true,
+            "lead": true
+          },
+          "B67": {
+            "n": 1,
+            "ready": true,
+            "lead": true
+          },
+          "B75": {
+            "n": 4,
+            "ready": true,
+            "lead": true
+          },
+          "B120": {
+            "n": 2,
+            "ready": true,
+            "lead": true
+          }
+        },
+        "dispatchBefore": true,
+        "race": [200, 409],
+        "kept": true,
+        "sqlFault": {
+          "state": "P0001",
+          "fn": "d_fixture_failure",
+          "line": "1"
+        },
+        "rollback": true,
+        "leaseSignals": 1,
+        "dispatchAfter": false,
+        "audit": {
+          "n": 3,
+          "decisions": 3
+        },
+        "evidence": {
+          "archived": true,
+          "history": true,
+          "revoked": true
+        },
+        "noChatWrites": true,
+        "defaultUnchanged": true,
+        "soleClient": true,
+        "removed": true
+      },
+      "other": {
+        "checks": [
+          "apps/api/tsconfig.json exit 0",
+          "packages/db/tsconfig.json exit 0",
+          "Checked 7 files in 23ms. No fixes applied.",
+          "Found 7 infos."
+        ],
+        "apiTests": "4/4 Vitest; auth payload, role masks, input shape, legacy send short-circuit",
+        "web": "12/12 overlay, 69/69 tests",
+        "unverified": [
+          "online deployment and permissions",
+          "non-isolated real users",
+          "browser and screenshots",
+          "new legacy database test assertion on its original embedded database",
+          "full web project build",
+          "actual workflow expiry not returned by current API"
+        ],
+        "slowTest": "One intermediate rerun timed out waiting for the organization navigation. Kept both assertions together in a five-second conditional wait for that test case. Full run 69/69 on the final patches.",
+        "independentChecks": {
+          "A": "Reported replay order 01,03,04,05,06,D and 06 on existing 05,D. 06 SHA-256 02a923c64c39187ab49d1cf2449f3a142eba3066a3531d3a06f19f96f243fc50.",
+          "C": "Reported 01,03,04,05,D and integrated Worker dispatch before and after removal. Old assignment retained, archived member excluded, remaining member able to return results."
+        }
+      }
+    },
+    "privateTeamFirstAttempt": {
+      "stage": "selfRemove",
+      "acl": "46d6e35f17f1b205015484e4c1c9cf1a59c438c9f5081940df81c41784ab55d8",
+      "dispatch": "74876cf3269b9c5db41a4fccaf4fd45b1ebbe79b61cce20c96f509fe4c8b7b6c",
+      "members": "6bee721bf0e5c4d52305ca317b81bcc1bfc29e95ffe277806b29d3703232a2b7",
+      "rounds": 2,
+      "previous": "96d6eb44996653102611d1887fbb46390c2355050ce38e6e9e865f9610992702",
+      "extraHashes": [
+        "699f54e118962b08164a7ac20dec1712fe3ca8123baf79226be8715e57b1ea71",
+        "2c486ccc8a5501723b8c049e669518f1e09305621c8b7e5f5255798be5e08922",
+        "02a923c64c39187ab49d1cf2449f3a142eba3066a3531d3a06f19f96f243fc50"
+      ],
+      "mode": "fresh",
+      "snapshot": {
+        "bytes": 4489649,
+        "sha256": "b9179384599a391a1c03c013a9136ddaba72922ef534e874445b1e6b413d6f9a"
+      },
+      "clone": {
+        "name": "torchling_acl_28aa326bf23ef007d0d8",
+        "oid": 1097086
+      },
+      "version": 150019,
+      "eligible": 15,
+      "guards": {
+        "context_gate": true,
+        "default_only": true,
+        "no_member_payload": true,
+        "guarded": true,
+        "template_read": true,
+        "revision_read": true,
+        "assign": true,
+        "direct_role_write": false,
+        "tenant": "42501"
+      },
+      "logins": [200, 200],
+      "steps": {
+        "A598": 200,
+        "createReplay": 200,
+        "A599": 200,
+        "B67": 200,
+        "B75": 200,
+        "B120": 200,
+        "A612": 200,
+        "memberDesignDenied": 403,
+        "memberList": 200,
+        "selfCreate": 200,
+        "selfPropose": 200,
+        "selfProposeInbox": 200,
+        "defaultInbox": 403,
+        "defaultConfirm": 403,
+        "selfForeignOwner": 403,
+        "selfForeignConfirm": 403,
+        "selfWrongChat": 403,
+        "selfLeaderProtected": 403,
+        "lostOwnerPropose": 403,
+        "lostOwnerInbox": 403,
+        "lostOwnerConfirm": 403,
+        "nonExclusivePropose": 403,
+        "nonExclusiveInbox": 403,
+        "nonExclusiveConfirm": 403,
+        "guestPropose": 403,
+        "guestConfirm": 403,
+        "selfAdded": 200,
+        "selfRetry": 200,
+        "selfReplay": 409,
+        "selfPosition": 200,
+        "selfNoDirect": 403,
+        "selfAssign": 200,
+        "selfAssignInbox": 200,
+        "selfAssigned": 200,
+        "selfRecheck": 200,
+        "selfRemove": 400
+      },
+      "rosters": {
+        "A598": {
+          "n": 3,
+          "ready": true,
+          "lead": true
+        },
+        "A599": {
+          "n": 2,
+          "ready": true,
+          "lead": true
+        },
+        "B67": {
+          "n": 1,
+          "ready": true,
+          "lead": true
+        },
+        "B75": {
+          "n": 4,
+          "ready": true,
+          "lead": true
+        },
+        "B120": {
+          "n": 2,
+          "ready": true,
+          "lead": true
+        }
+      },
+      "removed": true,
+      "error": {
+        "state": "unclassified"
+      },
+      "note": "Extra positionRevision on remove rejected by strict API, retained as selfRemoveExtraField 400 in both final runs. No production code change."
+    }
+  },
+  "baseline": {
+    "stage": "finished",
+    "acl": "46d6e35f17f1b205015484e4c1c9cf1a59c438c9f5081940df81c41784ab55d8",
+    "snapshot": {
+      "bytes": 4489649,
+      "sha256": "83f252fd35e7987b597b5100d8abcf83b9ddfead516ce2d288b2b47397916e31"
+    },
+    "clone": {
+      "name": "torchling_acl_ec34cc1e9f213a2aa6c0",
+      "oid": 613719
+    },
+    "version": 150019,
+    "eligible": 15,
+    "guards": {
+      "context_gate": true,
+      "default_only": true,
+      "no_member_payload": true,
+      "guarded": true,
+      "template_read": true,
+      "revision_read": true,
+      "assign": true,
+      "direct_role_write": false,
+      "tenant": "42501"
+    },
+    "logins": [200],
+    "baseline": {
+      "list": 200,
+      "create": 500,
+      "createIssue": {
+        "state": "P2010"
+      },
+      "prop": 200
+    },
+    "filtered": {
+      "read": 200,
+      "visibleOnly": true,
+      "write": 200,
+      "kept": false,
+      "advanced": true
+    },
+    "organizationUnchanged": false,
+    "soleClient": true,
+    "removed": true
+  },
+  "verified": {
+    "stage": "finished",
+    "acl": "46d6e35f17f1b205015484e4c1c9cf1a59c438c9f5081940df81c41784ab55d8",
+    "dispatch": "74876cf3269b9c5db41a4fccaf4fd45b1ebbe79b61cce20c96f509fe4c8b7b6c",
+    "members": "6bee721bf0e5c4d52305ca317b81bcc1bfc29e95ffe277806b29d3703232a2b7",
+    "rounds": 2,
+    "previous": "96d6eb44996653102611d1887fbb46390c2355050ce38e6e9e865f9610992702",
+    "extraHashes": [
+      "699f54e118962b08164a7ac20dec1712fe3ca8123baf79226be8715e57b1ea71",
+      "2c486ccc8a5501723b8c049e669518f1e09305621c8b7e5f5255798be5e08922",
+      "02a923c64c39187ab49d1cf2449f3a142eba3066a3531d3a06f19f96f243fc50"
+    ],
+    "mode": "fresh",
+    "snapshot": {
+      "bytes": 4489649,
+      "sha256": "8c54c99f8df685dd02a422f45ce9718cfba0706bec6945d47d3e62587ada9942"
+    },
+    "clone": {
+      "name": "torchling_acl_97bf899ae63df04319e6",
+      "oid": 1396822
+    },
+    "version": 150019,
+    "eligible": 15,
+    "guards": {
+      "context_gate": true,
+      "default_only": true,
+      "no_member_payload": true,
+      "guarded": true,
+      "template_read": true,
+      "revision_read": true,
+      "assign": true,
+      "direct_role_write": false,
+      "tenant": "42501"
+    },
+    "logins": [200, 200],
+    "steps": {
+      "A598": 200,
+      "createReplay": 200,
+      "A599": 200,
+      "B67": 200,
+      "B75": 200,
+      "B120": 200,
+      "A612": 200,
+      "memberDesignDenied": 403,
+      "memberList": 200,
+      "selfCreate": 200,
+      "selfPropose": 200,
+      "selfProposeInbox": 200,
+      "defaultInbox": 403,
+      "defaultConfirm": 403,
+      "selfForeignOwner": 403,
+      "selfForeignConfirm": 403,
+      "selfWrongChat": 403,
+      "selfLeaderProtected": 403,
+      "lostOwnerPropose": 403,
+      "lostOwnerInbox": 403,
+      "lostOwnerConfirm": 403,
+      "nonExclusivePropose": 403,
+      "nonExclusiveInbox": 403,
+      "nonExclusiveConfirm": 403,
+      "guestPropose": 403,
+      "guestConfirm": 403,
+      "selfAdded": 200,
+      "selfRetry": 200,
+      "selfReplay": 409,
+      "selfPosition": 200,
+      "selfNoDirect": 403,
+      "selfAssign": 200,
+      "selfAssignInbox": 200,
+      "selfAssigned": 200,
+      "selfRecheck": 200,
+      "selfRemoveExtraField": 400,
+      "selfRemove": 200,
+      "selfRemoveInbox": 200,
+      "selfRemoved": 200,
+      "selfAttach": 200,
+      "selfAttachInbox": 200,
+      "selfAttached": 200,
+      "otherOwner": 403,
+      "adminForeignTeam": 403,
+      "space": 403,
+      "leaderRemoval": 403,
+      "foreignBot": 403,
+      "cycle": 400,
+      "mixed": 400,
+      "pending": 200,
+      "review": 200,
+      "wrongChat": 403,
+      "wrongLeader": 403,
+      "wrongUser": 403,
+      "mixedConfirmation": 400,
+      "competing": 200,
+      "expireDraft": 200,
+      "expired": 409,
+      "added": 200,
+      "retry": 200,
+      "replay": 409,
+      "outdated": 409,
+      "oldVersion": 409,
+      "duplicate": 409,
+      "attachTwice": 409,
+      "filteredRead": 200,
+      "legacyDirect": 403,
+      "hiddenRole": 400,
+      "duplicateRole": 400,
+      "stalePosition": 409,
+      "roleA": 200,
+      "roleB": 200,
+      "visibleAfter": 200,
+      "remove": 200,
+      "nonceReuse": 409,
+      "rollback": 500,
+      "removed": 200,
+      "once": 409,
+      "attach": 200,
+      "attachConfirmed": 200,
+      "otherAttach": 403,
+      "otherCompany": 403,
+      "memberOtherCompany": 403,
+      "memberOtherCompanyPropose": 403
+    },
+    "rosters": {
+      "A598": {
+        "n": 3,
+        "ready": true,
+        "lead": true
+      },
+      "A599": {
+        "n": 2,
+        "ready": true,
+        "lead": true
+      },
+      "B67": {
+        "n": 1,
+        "ready": true,
+        "lead": true
+      },
+      "B75": {
+        "n": 4,
+        "ready": true,
+        "lead": true
+      },
+      "B120": {
+        "n": 2,
+        "ready": true,
+        "lead": true
+      }
+    },
+    "self": {
+      "revision": 5,
+      "audits": 4,
+      "runs": 0,
+      "messages": 0,
+      "revoked": true
+    },
+    "dispatchBefore": true,
+    "race": [200, 409],
+    "kept": true,
+    "sqlFault": {
+      "state": "P0001",
+      "fn": "d_fixture_failure",
+      "line": "1"
+    },
+    "rollback": true,
+    "leaseSignals": 1,
+    "dispatchAfter": false,
+    "audit": {
+      "n": 3,
+      "decisions": 3
+    },
+    "evidence": {
+      "archived": true,
+      "history": true,
+      "revoked": true
+    },
+    "noChatWrites": true,
+    "defaultUnchanged": true,
+    "soleClient": true,
+    "removed": true
+  },
+  "other": {
+    "checks": [
+      "apps/api/tsconfig.json exit 0",
+      "packages/db/tsconfig.json exit 0",
+      "Biome 7 files checked, no changes, 7 infos."
+    ],
+    "apiTests": "4/4 Vitest; auth payload, role masks, input shape, legacy send short-circuit",
+    "web": "13/13 overlay, 71/71 tests, TS 0 diagnostics, Biome exact. First UI test attempt mocked usePosition away (66/71), removed the unnecessary module mock.",
+    "unverified": [
+      "online deployment and permissions",
+      "non-isolated real users",
+      "browser and screenshots",
+      "new legacy database test assertion on its original embedded database",
+      "full web project build",
+      "actual workflow expiry not returned by current API",
+      "new version live Worker and repository-wide checks by other workstations not included in this probe"
+    ],
+    "privateChecks": "Run as enterprise member on a private, non-default, exclusively owned team. Enterprise role never elevated. Role and exclusivity denials injected only on local clone. 4 decisions, zero chat messages/runs. Member/administrator default-team policy unchanged."
+  },
+  "backendDelta": [
+    {
+      "path": "apps/api/src/routes/organization/ai-team-members.ts",
+      "before": "cc2173968fa6b0e40020bc00487f3a07dca6d0d11e21bf9dd0dd8974bfb4112d",
+      "after": "44dfab14c26c940d6a8772c8817acee2f2687216ebe572b3f048bfc57cbe4bb1"
+    },
+    {
+      "path": "apps/api/src/routes/organization/ai-organizations.ts",
+      "before": "cfa3a1edbaae56c119f55918deb60278e568d24f60fcacf6d872b2ad6a664f01",
+      "after": "531cf2c080ad89aaf45f85d91312e504f291b29d9fe740c2469c77195885b921"
+    },
+    {
+      "path": "yansheng/governance/wave1/organization/01-members.sql",
+      "before": "96d6eb44996653102611d1887fbb46390c2355050ce38e6e9e865f9610992702",
+      "after": "6bee721bf0e5c4d52305ca317b81bcc1bfc29e95ffe277806b29d3703232a2b7"
+    }
+  ],
+  "verifiedUpgrade": {
+    "stage": "finished",
+    "acl": "46d6e35f17f1b205015484e4c1c9cf1a59c438c9f5081940df81c41784ab55d8",
+    "dispatch": "74876cf3269b9c5db41a4fccaf4fd45b1ebbe79b61cce20c96f509fe4c8b7b6c",
+    "members": "6bee721bf0e5c4d52305ca317b81bcc1bfc29e95ffe277806b29d3703232a2b7",
+    "rounds": 2,
+    "previous": "96d6eb44996653102611d1887fbb46390c2355050ce38e6e9e865f9610992702",
+    "extraHashes": [
+      "699f54e118962b08164a7ac20dec1712fe3ca8123baf79226be8715e57b1ea71",
+      "2c486ccc8a5501723b8c049e669518f1e09305621c8b7e5f5255798be5e08922",
+      "02a923c64c39187ab49d1cf2449f3a142eba3066a3531d3a06f19f96f243fc50"
+    ],
+    "mode": "upgrade",
+    "snapshot": {
+      "bytes": 4489649,
+      "sha256": "59786de96043b4098611e38f1491896440377385674b2e7a1fa39324edf2e493"
+    },
+    "clone": {
+      "name": "torchling_acl_08e8700cd509098da853",
+      "oid": 1390177
+    },
+    "version": 150019,
+    "eligible": 15,
+    "guards": {
+      "context_gate": true,
+      "default_only": true,
+      "no_member_payload": true,
+      "guarded": true,
+      "template_read": true,
+      "revision_read": true,
+      "assign": true,
+      "direct_role_write": false,
+      "tenant": "42501"
+    },
+    "logins": [200, 200, 200, 200],
+    "previousPolicy": {
+      "admin": 200,
+      "member": 403
+    },
+    "steps": {
+      "A598": 200,
+      "createReplay": 200,
+      "A599": 200,
+      "B67": 200,
+      "B75": 200,
+      "B120": 200,
+      "A612": 200,
+      "memberDesignDenied": 403,
+      "memberList": 200,
+      "selfCreate": 200,
+      "selfPropose": 200,
+      "selfProposeInbox": 200,
+      "defaultInbox": 403,
+      "defaultConfirm": 403,
+      "selfForeignOwner": 403,
+      "selfForeignConfirm": 403,
+      "selfWrongChat": 403,
+      "selfLeaderProtected": 403,
+      "lostOwnerPropose": 403,
+      "lostOwnerInbox": 403,
+      "lostOwnerConfirm": 403,
+      "nonExclusivePropose": 403,
+      "nonExclusiveInbox": 403,
+      "nonExclusiveConfirm": 403,
+      "guestPropose": 403,
+      "guestConfirm": 403,
+      "selfAdded": 200,
+      "selfRetry": 200,
+      "selfReplay": 409,
+      "selfPosition": 200,
+      "selfNoDirect": 403,
+      "selfAssign": 200,
+      "selfAssignInbox": 200,
+      "selfAssigned": 200,
+      "selfRecheck": 200,
+      "selfRemoveExtraField": 400,
+      "selfRemove": 200,
+      "selfRemoveInbox": 200,
+      "selfRemoved": 200,
+      "selfAttach": 200,
+      "selfAttachInbox": 200,
+      "selfAttached": 200,
+      "oldPlanApplied": 200,
+      "oldTeamNewPropose": 200,
+      "otherOwner": 403,
+      "adminForeignTeam": 403,
+      "space": 403,
+      "leaderRemoval": 403,
+      "foreignBot": 403,
+      "cycle": 400,
+      "mixed": 400,
+      "pending": 200,
+      "review": 200,
+      "wrongChat": 403,
+      "wrongLeader": 403,
+      "wrongUser": 403,
+      "mixedConfirmation": 400,
+      "competing": 200,
+      "expireDraft": 200,
+      "expired": 409,
+      "added": 200,
+      "retry": 200,
+      "replay": 409,
+      "outdated": 409,
+      "oldVersion": 409,
+      "duplicate": 409,
+      "attachTwice": 409,
+      "filteredRead": 200,
+      "legacyDirect": 403,
+      "hiddenRole": 400,
+      "duplicateRole": 400,
+      "stalePosition": 409,
+      "roleA": 200,
+      "roleB": 200,
+      "visibleAfter": 200,
+      "remove": 200,
+      "nonceReuse": 409,
+      "rollback": 500,
+      "removed": 200,
+      "once": 409,
+      "attach": 200,
+      "attachConfirmed": 200,
+      "otherAttach": 403,
+      "otherCompany": 403,
+      "memberOtherCompany": 403,
+      "memberOtherCompanyPropose": 403
+    },
+    "rosters": {
+      "A598": {
+        "n": 3,
+        "ready": true,
+        "lead": true
+      },
+      "A599": {
+        "n": 2,
+        "ready": true,
+        "lead": true
+      },
+      "B67": {
+        "n": 1,
+        "ready": true,
+        "lead": true
+      },
+      "B75": {
+        "n": 4,
+        "ready": true,
+        "lead": true
+      },
+      "B120": {
+        "n": 2,
+        "ready": true,
+        "lead": true
+      }
+    },
+    "self": {
+      "revision": 5,
+      "audits": 4,
+      "runs": 0,
+      "messages": 0,
+      "revoked": true
+    },
+    "dispatchBefore": true,
+    "race": [200, 409],
+    "kept": true,
+    "sqlFault": {
+      "state": "P0001",
+      "fn": "d_fixture_failure",
+      "line": "1"
+    },
+    "rollback": true,
+    "leaseSignals": 1,
+    "dispatchAfter": false,
+    "audit": {
+      "n": 3,
+      "decisions": 3
+    },
+    "evidence": {
+      "archived": true,
+      "history": true,
+      "revoked": true
+    },
+    "noChatWrites": true,
+    "defaultUnchanged": true,
+    "soleClient": true,
+    "removed": true
+  },
+  "freeze": {
+    "scope": "Only verified and verifiedUpgrade are from the new run. Earlier baseline, exploration, frontend and unit evidence retain their original dates and scope.",
+    "prior": "../freeze/pre-biome.zip",
+    "inputs": 39
+  }
+}

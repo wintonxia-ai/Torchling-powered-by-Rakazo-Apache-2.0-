@@ -3,10 +3,16 @@ import type { CodexLiveCatalog } from "@rakazo/adapters";
 import { nativeCalendarDeviceDigest } from "@rakazo/adapters";
 import type { Actor } from "@rakazo/contracts";
 import { AttachmentValidationError, ClientError, MODEL_REQUIRED_SEND_ERROR } from "@rakazo/core";
-import { companyWorkspaceOrg, confirmAiCharter, type PrismaClient } from "@rakazo/db";
+import type { PrismaClient } from "@rakazo/db";
+import { companyWorkspaceOrg } from "@rakazo/db";
 import { assertTeachingSendAllowed } from "../bots/taught-skills.js";
 import type { RouterDeps } from "../router.js";
 import { botsRunOwnModels, modelSetup } from "../routes/shared.js";
+import { confirmChatCharter } from "../routes/stage-a/live/org-confirm.js";
+import { parse } from "../routes/torchling-work/model.js";
+import { manualSend } from "../routes/torchling-work-binding/ticket.js";
+import { localChat } from "../torchling/stage-a-gateway/chat.js";
+import { dispatchPrefix } from "./project-draft-dispatch.js";
 import { isStopMessage } from "./thread-stop.js";
 import { takeoverReleaser } from "./thread-takeover.js";
 import {
@@ -32,9 +38,29 @@ export async function sendAsUser(
   input: UserSendInput,
   startRoutines?: Parameters<typeof sendThreadMessage>[5],
   nativeSessionId?: string,
+  workTicketDigest?: string,
+  runtimeSessionId?: string,
 ) {
-  const setup = await modelSetup(deps, actor);
+  // Reserved instructions must never create a model run, message or optimistic receipt.
+  if (/^确认组织成员(?:\s|$)/u.test(input.text?.trim() ?? "") && companyWorkspaceOrg()) {
+    throw new ClientError("BAD_REQUEST", "请在当前负责人的单独会话中使用成员提案的确认按钮");
+  }
+  if (workTicketDigest) parse(manualSend, input);
   const target = await resolveThreadTarget(deps.prisma, actor, input);
+  if (target.kind === "bot") {
+    await assertTeachingSendAllowed(deps.prisma, actor.spaceId, target.botId);
+    if (
+      !workTicketDigest &&
+      !startRoutines &&
+      !isStopMessage(input) &&
+      !input.clientNonce?.startsWith(dispatchPrefix) &&
+      !/^确认组织纲领(?:\s|$)/u.test(input.text?.trim() ?? "")
+    ) {
+      const sent = await localChat(deps, actor, target, input, runtimeSessionId ?? nativeSessionId);
+      if (sent) return sent;
+    }
+  }
+  const setup = await modelSetup(deps, actor);
   // A bot with its own runnable model needs no main model, and stopping work needs none.
   const replied =
     target.kind === "group" ? await replyParentBotId(deps.prisma, target, input) : undefined;
@@ -43,9 +69,6 @@ export async function sendAsUser(
     !(await botsRunOwnModels(deps, actor, sendTargetBotIds(target, input, replied)));
   if (noModel && !isStopMessage(input)) {
     throw new ORPCError("BAD_REQUEST", { message: MODEL_REQUIRED_SEND_ERROR });
-  }
-  if (target.kind === "bot") {
-    await assertTeachingSendAllowed(deps.prisma, actor.spaceId, target.botId);
   }
   const confirmingImages = input.imageHandling === "confirm" && Boolean(input.artifactIds?.length);
   // Reuse the funding modelSetup resolved; a send never asks billing twice.
@@ -76,17 +99,29 @@ export async function sendAsUser(
     },
     takeoverReleaser(deps, actor, target),
     startRoutines,
+    workTicketDigest,
   ).catch((error: unknown) => {
     if (error instanceof AttachmentValidationError) {
       throw new ClientError("BAD_REQUEST", error.message);
     }
     throw error;
   });
-  const confirmation = /^确认组织纲领 ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(input.text?.trim() ?? "");
-  const org=companyWorkspaceOrg();
-  if(org && confirmation && target.kind==="bot" && input.clientNonce){
-    const applied=await confirmAiCharter(deps.prisma,actor,org,target.botId,target.threadId,input.clientNonce,confirmation[1]!);
-    if(!applied) throw new ClientError("CONFLICT","未应用组织纲领。请在当前负责人的对话中确认最新草稿。");
+  if (workTicketDigest) return sent;
+  const confirmation =
+    /^确认组织纲领 ([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i.exec(
+      input.text?.trim() ?? "",
+    );
+  const org = companyWorkspaceOrg();
+  if (org && confirmation && target.kind === "bot" && input.clientNonce) {
+    if (!nativeSessionId) throw new ClientError("FORBIDDEN", "请通过负责人会话的确认按钮核对纲领");
+    await confirmChatCharter(
+      deps.prisma,
+      { actor, sessionId: nativeSessionId },
+      target.botId,
+      target.threadId,
+      input.clientNonce,
+      confirmation[1]!,
+    );
   }
   return sent;
 }

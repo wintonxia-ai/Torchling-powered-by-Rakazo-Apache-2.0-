@@ -17,6 +17,12 @@ import type {
 export const MESSAGING_INBOUND_SETTLE_MAX_ATTACHMENTS = 20;
 
 const payloadSchemas = {
+  "work_decision.deliver": z.strictObject({
+    decisionId: z.uuid(),
+    orgId: z.string().min(1),
+    spaceId: z.string().min(1),
+    actorUserId: z.string().min(1),
+  }),
   "page.revise": z.object({ requestId: z.string().min(1) }),
   "page.app-unused": z.object({ appId: z.string().min(1) }),
   "run.continue": z.object({ runId: z.string().min(1) }),
@@ -39,6 +45,9 @@ const payloadSchemas = {
   "call.expire": z.object({ threadId: z.string().min(1), callId: z.string().min(1) }),
   // The member whose turn asked for it, who pays; older jobs name only the thread.
   "history.compact": z.object({
+    pressure: z
+      .object({ runId: z.string().min(1), generation: z.number().int().nonnegative() })
+      .optional(),
     threadId: z.string().min(1),
     userId: z.string().min(1).optional(),
   }),
@@ -200,6 +209,7 @@ export async function dispatchBackgroundJob(
   attempt?: BackgroundJobAttempt,
 ): Promise<void> {
   const job = parseBackgroundJob(name, payload);
+  if (!handlers[job.name]) throw new Error(`No handler registered for ${job.name}`);
   const handler = handlers[job.name] as (
     payload: typeof job.payload,
     execution?: BackgroundJobExecution,
@@ -482,10 +492,18 @@ export function teamChatAmbientJob(conversationId: string, availableAt: Date): B
   };
 }
 
-export function historyCompactJob(threadId: string, userId?: string): BackgroundJob {
+export function historyCompactPressure(payload: BackgroundJobPayloads["history.compact"]) {
+  return payloadSchemas["history.compact"].parse(payload).pressure;
+}
+
+export function historyCompactJob(
+  threadId: string,
+  userId?: string,
+  pressure?: ReturnType<typeof historyCompactPressure>,
+): BackgroundJob {
   return {
     name: "history.compact",
-    payload: userId ? { threadId, userId } : { threadId },
+    payload: userId ? { threadId, userId, ...(pressure ? { pressure } : {}) } : { threadId },
     replaceKey: historyCompactJobKey(threadId),
     maxAttempts: HISTORY_COMPACT_MAX_ATTEMPTS,
   };

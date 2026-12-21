@@ -27,7 +27,7 @@ import {
 import type { GroupAvatarMember } from "@rakazo/ui-web";
 import { Button, cn, Spinner } from "@rakazo/ui-web";
 import { ArrowDown } from "lucide-react";
-import type { CSSProperties, RefObject } from "react";
+import type { RefObject } from "react";
 import {
   Fragment,
   memo,
@@ -57,6 +57,7 @@ import type { ArtifactTarget } from "../../../lib/pages/artifact-open";
 import { projectPageCards } from "../../../lib/pages/page-cards";
 import type { createSpaceRpc } from "../../../lib/query/rpc";
 import { useEventListener } from "../../../lib/use-event-listener";
+import { highlightMessage } from "../../torchling/history-jump";
 import type { ImportSetupTarget } from "../bots/import-setup-card";
 import { isEditableTarget } from "../shell-shortcuts";
 import { TimeSeparator, UnreadDivider } from "./chat-context";
@@ -69,8 +70,8 @@ import { useReplyAnnouncement } from "./use-reply-announcement";
 /** Bubbles stop at a readable line length instead of stretching with wide windows. */
 export function bubbleFrameWidth(role: ThreadMessage["role"]) {
   return role === "user"
-    ? "max-w-[min(84%,calc(100%_-_8rem),39rem)] [@media(hover:none)]:max-w-[min(84%,39rem)]"
-    : "max-w-[min(calc(100%_-_8rem),48rem)] max-md:max-w-full [@media(hover:none)]:max-w-[min(100%,48rem)]";
+    ? "max-w-[min(84%,calc(100%_-_8rem),39rem)] [@media(hover:none)]:max-w-[min(84%,39rem)] @max-lg/message:max-w-[94%]!"
+    : "max-w-[min(calc(100%_-_8rem),48rem)] @max-lg/message:max-w-full! [@media(hover:none)]:max-w-[min(100%,48rem)]";
 }
 
 /** Rows drawn in the frame a chat opens; the rest mount right after without blocking input. */
@@ -94,7 +95,6 @@ export const Transcript = memo(function Transcript({
   running,
   workingBots,
   workingRoutine,
-  userBubble,
   onCallBack,
   onLoadOlder,
   onOpenBot,
@@ -140,7 +140,7 @@ export const Transcript = memo(function Transcript({
   running: boolean;
   workingBots: GroupAvatarMember[];
   workingRoutine?: string;
-  /** Your bubbles take the bot's color in its own chat. */
+  /** Kept for callers that also use the bot color for the composer. Bubbles inherit theme tokens. */
   userBubble?: { background: string; foreground: string };
   /** Calls the bot back from a missed call in the transcript. */
   onCallBack?: () => void;
@@ -522,19 +522,13 @@ export const Transcript = memo(function Transcript({
     autoScrolling.current = false;
     jumpScrolling.current = true;
     setJumpScroll(scrollRequest.nonce);
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    // Streaming layout updates can interrupt a smooth jump before it reaches the row.
-    row.scrollIntoView({ behavior: "auto", block: "center" });
-    row.animate(
-      reducedMotion
-        ? [{ backgroundColor: "var(--muted)" }, { backgroundColor: "var(--muted)" }]
-        : [
-            { backgroundColor: "transparent" },
-            { backgroundColor: "var(--muted)" },
-            { backgroundColor: "transparent" },
-          ],
-      { duration: 1200 },
-    );
+    const bubble = row.querySelector("[data-history-bubble]") ?? row;
+    const rect = bubble.getBoundingClientRect();
+    element.scrollTop +=
+      rect.top -
+      element.getBoundingClientRect().top -
+      Math.max(0, (element.clientHeight - rect.height) / 2);
+    highlightMessage(element, row);
     onScrollRequestHandled();
   }, [messages, scrollRequest, scrollRef, onScrollRequestHandled, exchanges.lineOf]);
 
@@ -577,7 +571,9 @@ export const Transcript = memo(function Transcript({
     }
     // Content can grow below a reader who is not following without any scroll event.
     else if (element) {
-      setAtEnd(!readingHistory.current && transcriptIsNearEnd(element) && !isHeld(element, heldAt.current));
+      setAtEnd(
+        !readingHistory.current && transcriptIsNearEnd(element) && !isHeld(element, heldAt.current),
+      );
     }
   }, [messages, running, showTail, scrollRef, snapToEnd]);
 
@@ -658,7 +654,12 @@ export const Transcript = memo(function Transcript({
           }}
           onScroll={(event) => {
             const top = event.currentTarget.scrollTop;
-            if (!jumpScrolling.current && lastScrollTop.current !== null && top < lastScrollTop.current && !transcriptIsNearEnd(event.currentTarget)) {
+            if (
+              !jumpScrolling.current &&
+              lastScrollTop.current !== null &&
+              top < lastScrollTop.current &&
+              !transcriptIsNearEnd(event.currentTarget)
+            ) {
               readingHistory.current = true;
             }
             const scrolledDown = transcriptMovedDown(lastScrollTop.current, top);
@@ -684,15 +685,7 @@ export const Transcript = memo(function Transcript({
               following.current = false;
             }
           }}
-          className={`rk-scroll isolate flex min-h-0 flex-1 flex-col gap-2 overflow-x-hidden overflow-y-auto scroll-pt-(--chat-top-clearance) scroll-pb-7 pt-(--chat-top-clearance) pb-12 md:pb-13 ${TRANSCRIPT_CONTENT_PADDING}`}
-          style={
-            userBubble
-              ? ({
-                  "--chat-user": userBubble.background,
-                  "--chat-user-foreground": userBubble.foreground,
-                } as CSSProperties)
-              : undefined
-          }
+          className={`rk-scroll isolate flex min-h-0 overscroll-contain flex-1 flex-col gap-2 overflow-x-hidden overflow-y-auto scroll-pt-(--chat-top-clearance) scroll-pb-7 pt-(--chat-top-clearance) pb-12 md:pb-13 ${TRANSCRIPT_CONTENT_PADDING}`}
         >
           {olderCursor != null && !showTail ? (
             <Button
@@ -745,7 +738,11 @@ export const Transcript = memo(function Transcript({
                 ) : null}
                 <div
                   data-message-id={message.id}
-                  className={peerReceipt ? "relative" : "group/message relative hover:z-[1]"}
+                  className={
+                    peerReceipt
+                      ? "relative"
+                      : "group/message @container/message relative hover:z-[1]"
+                  }
                 >
                   <div
                     className={
@@ -755,6 +752,7 @@ export const Transcript = memo(function Transcript({
                     }
                   >
                     <div
+                      data-history-bubble=""
                       data-testid={peerReceipt ? undefined : "message-bubble-frame"}
                       className={
                         peerReceipt
@@ -765,11 +763,11 @@ export const Transcript = memo(function Transcript({
                                   block.kind === "mcp_approval" ||
                                   block.kind === "tool_question",
                               )
-                            ? "relative w-full min-w-0 max-w-[min(calc(100%_-_8rem),36rem)] [@media(hover:none)]:max-w-xl"
+                            ? "relative w-full min-w-0 max-w-[min(calc(100%_-_8rem),36rem)] [@media(hover:none)]:max-w-xl @max-lg/message:max-w-full!"
                             : // Product cards scroll across the transcript, wider than a bubble, but
                               // still leave room for the actions beside them.
                               message.blocks.some((block) => block.kind === "products")
-                              ? "relative w-full min-w-0 max-w-[calc(100%_-_8rem)] [@media(hover:none)]:max-w-none"
+                              ? "relative w-full min-w-0 max-w-[calc(100%_-_8rem)] [@media(hover:none)]:max-w-none @max-lg/message:max-w-full!"
                               : `relative ${
                                   message.blocks.some(
                                     (block) =>

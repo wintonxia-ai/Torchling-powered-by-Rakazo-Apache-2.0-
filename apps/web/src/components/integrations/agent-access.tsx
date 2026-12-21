@@ -65,7 +65,11 @@ export function AgentAccessControl({
       {picked.length > SHOWN_AVATARS ? (
         <span className="text-muted-foreground">+{picked.length - SHOWN_AVATARS}</span>
       ) : null}
-      <span className="sr-only">{picked.map((bot) => bot.name).join(", ")}</span>
+      <span className="sr-only">
+        {picked
+          .map((bot) => (bot.spaceName ? bot.name + "　" + bot.spaceName : bot.name))
+          .join(", ")}
+      </span>
     </>
   );
   const toggle = (botId: string) =>
@@ -102,6 +106,7 @@ export function AgentAccessControl({
           {bots.map((bot) => (
             <DropdownMenuCheckboxItem
               key={bot.id}
+              aria-label={bot.spaceName ? bot.name + "　" + bot.spaceName : bot.name}
               disabled={disabled}
               checked={chosen.includes(bot.id)}
               onCheckedChange={() => toggle(bot.id)}

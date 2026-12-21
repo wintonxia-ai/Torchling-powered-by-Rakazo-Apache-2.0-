@@ -4,6 +4,8 @@ sources:
   colors: packages/ui-tokens/src/index.ts # webDarkTokens / webLightTokens (web, Electron); darkTokens / lightTokens (mobile)
   colors-css: packages/ui-tokens/src/tokens.css # generated, do not edit
   tailwind-theme: packages/ui-web/src/styles.css # @theme: type scale, radius, color utilities
+  torchling-theme: apps/web/src/styles.css # V3 action and focus utilities
+  torchling-workspace: apps/web/src/shell-v3/workspace.css # V3 control states
   sizes: packages/ui-tokens/src/layout.ts # control and row heights, corner radii (web reads control heights through packages/ui-web/src/lib/control-size.ts)
   icons: packages/ui-tokens/src/icons.ts # icon roles: the web's Lucide name, mobile's SF Symbol, Exact's symbol
   components: packages/ui-web/src/components/ui
@@ -22,17 +24,23 @@ ink:
   foreground: primary text
   muted-foreground: secondary text
   faint-foreground: tertiary text
-  primary: the one strong action (ink, not a hue)
+  primary: the one strong action (Torchling V3 uses action-fill)
 status: [destructive, success, warning]
-identity: botColors # the only hues in app chrome
+identity: botColors # bot identity
 type-scale: [caption, label, body-sm, body, body-lg, heading3, heading2, heading1, display]
 control-sizes: [xs, sm, default, lg, xl]
 radius: [sm, md, lg, xl, 2xl] # all derived from --radius
 ---
 
-# Rakazo design
+# Torchling 3.0 V3 design
 
-How Rakazo looks and why. Read this before writing or changing UI on any surface. The rules
+**冷静中性基底 + 局部燃橙主按钮。** 主操作统一走 `<Button variant="default">`。
+在同一操作区只突出一个主操作。底色、正文与次要操作保持中性，禁用态和占位符使用组件默认样式。
+由 V3 工作区主题处理按钮填色、悬停和禁用态，组件内不覆写反色或直接指定填色。
+行内待决策提示和选择控件使用 `text-action-fill`、`bg-action-fill/10` 或 `accent-action-fill`，
+键盘焦点使用 `ring-focus-accent`。危险操作在确认弹窗中使用 `variant="destructive"`。
+
+This guide covers the shared Rakazo components and Torchling's V3 theme. Read this before writing or changing UI on any surface. The rules
 here sit alongside the engineering rules in [AGENTS.md](AGENTS.md) and the review pass in
 [ux-declutter](.agents/skills/ux-declutter/SKILL.md). If this file and code disagree, the code
 is the source of truth for values and this file should be fixed.
@@ -41,8 +49,8 @@ is the source of truth for values and this file should be fixed.
 
 1. **Calm.** Fewest elements that do the job. Progressive disclosure over persistent
    explanation. Read first, edit second.
-2. **Monochrome.** Primary is ink. Colour means status (destructive, success, warning) or
-   identity (a bot). Nothing else gets a hue.
+2. **Neutral surfaces.** Use the V3 burnt orange accent for the primary action, decision cues
+   and focus. Keep status colours and bot identity distinct.
 3. **One product, three surfaces.** Web and Electron share `packages/ui-web`. Mobile is
    native-first and may diverge when the native pattern is better.
 4. **Tokens, not values.** Every colour is a semantic token. No hex values, no `[var(--…)]`
@@ -106,7 +114,7 @@ Shared Tabs does the same with `dark:data-active:bg-input/30` and a border.
 | ----------------------------------- | ---------------------------------------------------------------------- |
 | Hover, menu highlight, open trigger | `accent`                                                               |
 | Selected in a track                 | `background` (light), `input/50` (dark)                                |
-| Focus                               | `ring` at 50%, 3px (`focus-visible:ring-3 focus-visible:ring-ring/50`) |
+| Focus                               | V3 keyboard focus uses a 2px `focus-accent` ring or outline           |
 | Disabled                            | `opacity-50`, or `primary-disabled` for the primary button             |
 | Invalid                             | `destructive` border and ring                                          |
 
@@ -239,7 +247,7 @@ prop only (`control-size.ts`), so controls side by side line up:
 
 | Variant                 | Use                                                                                      |
 | ----------------------- | ---------------------------------------------------------------------------------------- |
-| `default`               | The one primary action on a screen (ink fill)                                            |
+| `default`               | The primary action in a view (burnt orange in Torchling V3)                              |
 | `secondary`             | Row actions, header actions, Edit, Rename, Change password. The usual choice             |
 | `outline`               | Rare: a secondary action that needs an edge on a busy surface                            |
 | `ghost`                 | Toolbars and icon-only actions                                                           |
@@ -354,7 +362,7 @@ media variant sits on `bg-muted`.
 
 ### Bot identity
 
-Bots carry the only hue in app chrome, from `botColors`. Use the avatar components in
+Bot identity colours come from `botColors`. Use the avatar components in
 `packages/ui-web/src` (`bot-avatar`, `group-avatar`, `logo-avatar`, `notification-avatar`).
 Never tint other UI with a bot colour.
 

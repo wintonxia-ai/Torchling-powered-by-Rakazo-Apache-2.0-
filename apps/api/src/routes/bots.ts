@@ -56,6 +56,7 @@ import {
   botModelCredentialAfter,
   botProfileLabelsChanged,
   commitBotUpdate,
+  enqueueBotTorchLinkLifecycle,
   IsolationError,
   isRecordNotFound,
   recordSecurityEvent,
@@ -63,6 +64,7 @@ import {
   runAsSystem,
   settingsTarget,
   THREAD_LOCK_TRANSACTION_OPTIONS,
+  torchLinkArchiveScope,
 } from "@rakazo/db";
 import { bestEffort, getLogger } from "@rakazo/logging";
 import { managedAppCatalog } from "../account/onboarding.js";
@@ -89,6 +91,7 @@ import { changedBotSettings } from "../telemetry/bot-setting-analytics.js";
 import { purgeClearedThreadMemory } from "../threads/thread-memory.js";
 import { loadMessagePage } from "../threads/thread-message-pages.js";
 import type { RouterContext } from "./context.js";
+import { resumePauseRoute } from "./groups.js";
 import { computerContext, modelSetup, THREAD_MESSAGE_PAGE_SIZE } from "./shared.js";
 
 function vaultScope(actor: Actor, vault?: SettingsScope, everySpace?: boolean) {
@@ -358,7 +361,11 @@ export function botsRoutes(ctx: RouterContext) {
       create: authed.bots.create.handler(async ({ context, input }) => {
         // Older apps always send Original, which would pin every new bot to it.
         const { avatarSet: _ignored, ...request } = input;
-        const bot = await repos.createBot(context.actor, request);
+        const bot = await repos.createBot(context.actor, {
+          ...request,
+          seed: (tx, botId) =>
+            enqueueBotTorchLinkLifecycle(tx, { ...context.actor, botId, action: "create" }),
+        });
         await enqueueBotIntroRun(deps, context.actor, bot).catch((error) => {
           getLogger().error("bot intro run enqueue", error);
         });
@@ -383,11 +390,22 @@ export function botsRoutes(ctx: RouterContext) {
       // Like an import, the bot starts inert: no intro run, and its routines are paused.
       createFromTemplate: authed.bots.createFromTemplate.handler(async ({ context, input }) =>
         createBotFromTemplate(
-          agentImportServices,
+          {
+            ...agentImportServices,
+            createBot: (actor, request) =>
+              agentImportServices.createBot(actor, {
+                ...request,
+                seed: async (tx, botId) => {
+                  await request.seed(tx, botId);
+                  await enqueueBotTorchLinkLifecycle(tx, { ...actor, botId, action: "create" });
+                },
+              }),
+          },
           () => managedAppCatalog(deps.connectors, context.actor, "bots.createFromTemplate"),
           context.actor,
           input,
           context.signal,
+          context.sessionId,
         ),
       ),
       duplicate: authed.bots.duplicate.handler(async ({ context, input }) => {
@@ -585,6 +603,7 @@ export function botsRoutes(ctx: RouterContext) {
           },
           bot,
           computerContext(context.actor, bot.id, "archive"),
+          await torchLinkArchiveScope(deps.prisma, context.actor),
         );
         return { ok: true as const };
       }),
@@ -766,6 +785,7 @@ export function botsRoutes(ctx: RouterContext) {
           ).messages,
         };
       }),
+      resumePause: resumePauseRoute(ctx),
       duplicate: authed.groups.duplicate.handler(async ({ context, input }) => {
         const source = await groupRepos.getGroup(context.actor, input.groupId);
         return groupRepos.createGroup(context.actor, {

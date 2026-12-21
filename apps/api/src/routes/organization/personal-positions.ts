@@ -1,0 +1,261 @@
+import type { Actor } from "@rakazo/contracts";
+import type { Pool, PoolClient } from "@rakazo/db";
+import { companyWorkspaceOrg, runAsTenant } from "@rakazo/db";
+import { isPlatformSkill, platformReadonly } from "@rakazo/db/stage-a";
+import type { Hono } from "hono";
+import { z } from "zod";
+import { parseJson } from "../../http/http-body.js";
+import { requestBodyLimit } from "../../http/request-body-limit.js";
+
+export type BrowserSession = (r: Request) => Promise<{ actor: Actor; sessionId: string } | null>;
+export const key = z
+  .string()
+  .trim()
+  .min(1)
+  .max(160)
+  .refine((s) => !s.includes("\0"));
+const fields = {
+  name: key.pipe(z.string().max(80)),
+  duties: z.string().trim().min(1).max(1500),
+  rolePrompt: z.string().max(16000).default(""),
+  defaultModelConnection: key.nullable().default(null),
+  workflowRef: z
+    .strictObject({ id: z.uuid(), revision: z.int32().positive() })
+    .nullable()
+    .default(null),
+  skillRefs: z
+    .array(
+      z.strictObject({
+        skill: key,
+        version: key,
+        sourceKind: z.enum(["official", "custom", "trained"]).default("official"),
+        paramOverrides: z
+          .record(
+            z
+              .string()
+              .regex(/^[a-zA-Z][a-zA-Z0-9_]{0,39}$/)
+              .refine((k) => !["constructor", "prototype"].includes(k)),
+            z.union([z.boolean(), z.number(), z.string().max(200)]),
+          )
+          .refine((o) => Object.keys(o).length <= 16)
+          .default({}),
+      }),
+    )
+    .max(50)
+    .default([]),
+};
+const stamp = { id: z.uuid(), expectedRevision: z.int32().positive() };
+const schema = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("create"), ...fields, assignBotId: key.optional() }),
+  z.strictObject({ action: z.literal("update"), ...fields, ...stamp }),
+  z.strictObject({ action: z.enum(["pause", "resume", "archive"]), ...stamp }),
+]);
+
+export function mountManagement<T>(
+  app: Hono,
+  pool: Pool,
+  origin: string,
+  sessionFor: BrowserSession,
+  path: string,
+  input: z.ZodType<T>,
+  query: (
+    cmd: T | null,
+    bot: string | undefined,
+    sid: string,
+  ) => { text: string; values: unknown[] } | null,
+  execute?: (
+    db: PoolClient,
+    actor: Actor,
+    org: string,
+    sid: string,
+    bot: string,
+    cmd: T | null,
+  ) => Promise<unknown>,
+) {
+  const org = companyWorkspaceOrg();
+  if (!org) return;
+  app.use(path, requestBodyLimit(96000));
+  app.on(["GET", "POST"], path, async (c) => {
+    c.header("Cache-Control", "private, no-store");
+    const r = c.req.raw,
+      h = r.headers,
+      post = r.method === "POST";
+    if (
+      !h.get("cookie") ||
+      ["authorization", "x-api-key", "x-bot-token"].some((k) => h.has(k)) ||
+      ((post || h.has("origin")) && h.get("origin") !== new URL(origin).origin) ||
+      (post && h.get("content-type")?.split(";")[0] !== "application/json")
+    )
+      return c.json({ error: "来源无效" }, 403);
+    const session = await sessionFor(r);
+    if (!session?.sessionId) return c.json({ error: "请先登录" }, 401);
+    const { actor, sessionId } = session;
+    if (
+      !actor.userId ||
+      !actor.spaceId ||
+      actor.spaceId !== h.get("x-rakazo-space-id") ||
+      companyWorkspaceOrg() !== org
+    )
+      return c.json({ error: "无权管理此空间" }, 403);
+    const raw = post ? parseJson(await c.req.text()) : null;
+    const reserved = (item: unknown) =>
+      !!item &&
+      typeof item === "object" &&
+      isPlatformSkill(
+        "skill" in item ? item.skill : undefined,
+        "sourceKind" in item ? item.sourceKind : undefined,
+      );
+    if (
+      reserved(raw) ||
+      (raw &&
+        typeof raw === "object" &&
+        "skillRefs" in raw &&
+        Array.isArray(raw.skillRefs) &&
+        raw.skillRefs.some(reserved))
+    )
+      return c.json(platformReadonly, 403);
+    const value = post ? input.safeParse(raw) : null;
+    if (value && !value.success) return c.json({ error: "参数无效" }, 400);
+    const statement = query(value?.data ?? null, c.req.query("bot"), sessionId);
+    if (!statement) return c.json({ error: "参数无效" }, 400);
+    try {
+      const result = await runAsTenant(actor, async () => {
+        if (execute) {
+          const tx = await pool.connect();
+          try {
+            await tx.query("BEGIN");
+            const outcome = await execute(
+              tx,
+              actor,
+              org,
+              sessionId,
+              String(statement.values[1]),
+              value?.data ?? null,
+            );
+            await tx.query("COMMIT");
+            return { rows: [{ value: outcome }] };
+          } catch (error) {
+            await tx.query("ROLLBACK");
+            throw error;
+          } finally {
+            tx.release();
+          }
+        }
+        return pool.query(
+          statement.text +
+            " WHERE EXISTS(SELECT FROM torchling_governance.gov_employee($1) e WHERE e.org_id=$" +
+            (statement.values.length + 1) +
+            ")",
+          [...statement.values, org],
+        );
+      });
+      const data = result.rows[0]?.value;
+      if (!data) return c.json({ error: "无权管理此项目" }, 403);
+      if (data.code === "PLATFORM_SKILL_READONLY") return c.json(data, 403);
+      if (data.code)
+        return c.json(
+          {
+            ...data,
+            error:
+              data.code === "POSITION_IN_USE"
+                ? "请先迁移任职、未结工作单及引用工作流"
+                : data.code === "REQUIRED_BY_ROLE"
+                  ? "岗位必需技能不可单 Bot 停用"
+                  : "配置已变化或不可用，请刷新",
+          },
+          409,
+        );
+      return c.json(data);
+    } catch (e) {
+      const code = e instanceof Error && "code" in e ? String(e.code) : "";
+      if (code === "42501") return c.json({ error: "无权修改此任职" }, 403);
+      if (["23505", "55P03", "40P01", "40001"].includes(code))
+        return c.json({ error: code === "23505" ? "同名岗位已存在" : "请刷新后重试" }, 409);
+      if (["22021", "22P05", "23514"].includes(code)) return c.json({ error: "内容无效" }, 400);
+      throw new Error("管理请求失败");
+    }
+  });
+}
+export function mountPersonalPositions(
+  app: Hono,
+  pool: Pool,
+  origin: string,
+  sessionFor: BrowserSession,
+) {
+  mountManagement(
+    app,
+    pool,
+    origin,
+    sessionFor,
+    "/api/v1/torchling/positions/workflow",
+    z
+      .strictObject({
+        action: z.literal("set"),
+        botId: key,
+        stamp: z.int().nonnegative(),
+        draft: z.uuid().nullable(),
+        revision: z.int32().positive().nullable(),
+      })
+      .refine((v) => (v.draft === null) === (v.revision === null)),
+    (cmd, bot, sid) => {
+      const id = key.safeParse(cmd?.botId ?? bot);
+      return id.success
+        ? {
+            text: "SELECT torchling_governance.profile_workflow($1,$2,$3::jsonb) AS value",
+            values: [sid, id.data, JSON.stringify(cmd ?? { action: "read" })],
+          }
+        : null;
+    },
+  );
+  const identity = { botId: key, baseline: key };
+  const profile = z.discriminatedUnion("action", [
+    z.strictObject({
+      ...identity,
+      action: z.literal("serviceNote"),
+      section: z.enum(["workflow", "memory"]),
+      content: z.string().trim().min(1).max(6000),
+      revision: z.int().nonnegative(),
+    }),
+    z.strictObject({
+      ...identity,
+      action: z.literal("card"),
+      name: z.string().trim().min(1).max(80),
+      description: z.string().trim().max(4000),
+    }),
+    z.strictObject({
+      ...identity,
+      action: z.literal("persona"),
+      instructions: z.string().trim().max(20000),
+    }),
+    z.strictObject({ ...identity, action: z.literal("restore"), version: z.uuid() }),
+  ]);
+  mountManagement(
+    app,
+    pool,
+    origin,
+    sessionFor,
+    "/api/v1/torchling/positions/enterprise",
+    profile,
+    (cmd, bot, sid) => {
+      const id = key.safeParse(cmd?.botId ?? bot);
+      return id.success
+        ? {
+            text: "SELECT torchling_governance.enterprise_bot_profile($1,$2,$3::jsonb) AS value",
+            values: [sid, id.data, JSON.stringify(cmd ?? { action: "read" })],
+          }
+        : null;
+    },
+  );
+  mountManagement(
+    app,
+    pool,
+    origin,
+    sessionFor,
+    "/api/v1/torchling/personal-positions",
+    schema,
+    (cmd, _bot, sid) => ({
+      text: "SELECT torchling_governance.personal_command($1,$2::jsonb) AS value",
+      values: [sid, JSON.stringify(cmd ?? { action: "list" })],
+    }),
+  );
+}

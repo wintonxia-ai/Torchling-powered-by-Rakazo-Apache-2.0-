@@ -1,4 +1,4 @@
-import { Button } from "@rakazo/ui-web";
+import { Button, OptionSelect } from "@rakazo/ui-web";
 import {
   ArrowLeft,
   ArrowRight,
@@ -13,9 +13,10 @@ import {
   Plus,
   Waypoints,
 } from "lucide-react";
-import { useState } from "react";
-import { ChangeForm, type Edit } from "./ChangeForm";
-import { Fold, Records, Skills, Standards, Templates, Trial, belongs, visible } from "./Sections";
+import { useId, useState } from "react";
+import type { Edit } from "./ChangeForm";
+import { ChangeForm } from "./ChangeForm";
+import type { Actor, BotKey, Change, Ledger, Request } from "./ledger";
 import {
   activeSeats,
   applicable,
@@ -25,12 +26,8 @@ import {
   roleFor,
   seatState,
   submit,
-  type Actor,
-  type BotKey,
-  type Change,
-  type Ledger,
-  type Request,
 } from "./ledger";
+import { belongs, Fold, Records, Skills, Standards, Templates, Trial, visible } from "./Sections";
 import "./workbench.css";
 
 const key = "torchling.role-workbench.demo.v1";
@@ -62,15 +59,25 @@ function restore(): Ledger {
         Array.isArray(parsed.skills) &&
         Array.isArray(parsed.teams) &&
         Array.isArray(parsed.auxiliary)
-      )
+      ) {
+        // The proposal owner used to include punctuation between the name and role.
+        const names = new Intl.Collator("zh-CN", { ignorePunctuation: true });
+        for (const request of parsed.requests) {
+          const author = Object.values(people).find(
+            (person) => names.compare(person, request.by) === 0,
+          );
+          if (author) request.by = author;
+        }
         return parsed;
+      }
     }
   } catch {
     /* The demo can also run with session storage disabled. */
   }
   return initial();
 }
-export default function RoleWorkbench({onExit}: {onExit:()=>void}) {
+export default function RoleWorkbench({ onExit }: { onExit: () => void }) {
+  const fieldId = useId();
   const [s, setS] = useState<Ledger>(restore),
     [bot, setBot] = useState<BotKey>("chief"),
     [actor, setActor] = useState<Actor>("employee");
@@ -96,7 +103,7 @@ export default function RoleWorkbench({onExit}: {onExit:()=>void}) {
       sessionStorage.setItem(key, JSON.stringify(next));
       setNotice(message);
     } catch {
-      setNotice(message + " 本标签页关闭后演示记录将清除。");
+      setNotice(`${message} 本标签页关闭后演示记录将清除。`);
     }
   }
   function go(v: Tab) {
@@ -145,27 +152,30 @@ export default function RoleWorkbench({onExit}: {onExit:()=>void}) {
   return (
     <div className="role-workbench">
       <header className="rw-top">
-        <button type="button" className="rw-back" onClick={onExit}><ArrowLeft/>返回实际岗位</button>
+        <button type="button" className="rw-back" onClick={onExit}>
+          <ArrowLeft />
+          返回实际岗位
+        </button>
         <div className="rw-preview">
           <span>方案演练</span>
-          <label>
+          <label htmlFor={`${fieldId}-actor`}>
             模拟身份
-            <select
+            <OptionSelect
+              id={`${fieldId}-actor`}
               aria-label="模拟身份"
               value={actor}
-              onChange={(e) => {
-                setActor(e.target.value as Actor);
+              onValueChange={(value) => {
+                setActor(value);
                 setForm(null);
                 setRev(undefined);
                 setNotice("");
               }}
-            >
-              {Object.entries(people).map(([k, n]) => (
-                <option key={k} value={k}>
-                  {n}
-                </option>
-              ))}
-            </select>
+              options={(Object.keys(people) as Actor[]).map((value) => ({
+                value,
+                label: people[value],
+              }))}
+              className="w-auto"
+            />
           </label>
         </div>
       </header>
@@ -177,25 +187,25 @@ export default function RoleWorkbench({onExit}: {onExit:()=>void}) {
             </div>
             <div>
               <label htmlFor="rw-bot">示例 Bot</label>
-              <select
-                id="rw-bot"
+              <OptionSelect
+                aria-label="示例 Bot"
                 value={bot}
-                onChange={(e) => {
-                  setBot(e.target.value as BotKey);
+                onValueChange={(value) => {
+                  setBot(value);
                   go("seats");
                 }}
-              >
-                {Object.entries(bots).map(([k, n]) => (
-                  <option key={k} value={k}>
-                    {n}
-                  </option>
-                ))}
-              </select>
+                options={(Object.keys(bots) as BotKey[]).map((value) => ({
+                  value,
+                  label: bots[value],
+                }))}
+                id="rw-bot"
+              />
             </div>
           </div>
           <nav aria-label="岗位工作台导航">
             {tabs.map((item) => (
               <button
+                type="button"
                 key={item.key}
                 aria-current={tab === item.key ? "page" : undefined}
                 onClick={() => go(item.key)}
@@ -258,7 +268,7 @@ export default function RoleWorkbench({onExit}: {onExit:()=>void}) {
                           { label: "可见待办", value: mine.length, to: "records" },
                         ] as const
                       ).map((k) => (
-                        <button key={k.to} onClick={() => go(k.to)}>
+                        <button type="button" key={k.to} onClick={() => go(k.to)}>
                           <small>{k.label}</small>
                           <b>{k.value}</b>
                         </button>
@@ -272,7 +282,13 @@ export default function RoleWorkbench({onExit}: {onExit:()=>void}) {
                             <Fold
                               key={a.id}
                               title={roleFor(s, a).name}
-                              meta={a.type + "岗位 · " + a.scope + " · " + seatState(a)}
+                              meta={
+                                <>
+                                  {a.type}岗位
+                                  <span className="ms-2 text-muted-foreground">{a.scope}</span>
+                                  <span className="ms-2 text-muted-foreground">{seatState(a)}</span>
+                                </>
+                              }
                             >
                               <p>{roleFor(s, a).goal}</p>
                               <dl className="rw-facts">
@@ -289,7 +305,10 @@ export default function RoleWorkbench({onExit}: {onExit:()=>void}) {
                                 <div>
                                   <dt>岗位依据</dt>
                                   <dd>
-                                    模板 v{a.version} · {roleFor(s, a).output}
+                                    模板 v{a.version}
+                                    <span className="ms-2 text-muted-foreground">
+                                      {roleFor(s, a).output}
+                                    </span>
                                   </dd>
                                 </div>
                               </dl>
@@ -318,6 +337,7 @@ export default function RoleWorkbench({onExit}: {onExit:()=>void}) {
                         {inactive.length > 0 && (
                           <>
                             <button
+                              type="button"
                               className="rw-text"
                               aria-expanded={history}
                               onClick={() => setHistory(!history)}
@@ -327,7 +347,9 @@ export default function RoleWorkbench({onExit}: {onExit:()=>void}) {
                             {history &&
                               inactive.map((a) => (
                                 <p key={a.id}>
-                                  {roleFor(s, a).name} · {seatState(a)} · {a.scope}
+                                  {roleFor(s, a).name}
+                                  <span className="ms-2 text-muted-foreground">{seatState(a)}</span>
+                                  <span className="ms-2 text-muted-foreground">{a.scope}</span>
                                 </p>
                               ))}
                           </>
@@ -354,12 +376,20 @@ export default function RoleWorkbench({onExit}: {onExit:()=>void}) {
                             <Fold
                               key={t.ticket}
                               title={t.goal}
-                              meta={t.scope + " · " + t.term + "团队"}
+                              meta={
+                                <>
+                                  {t.scope}
+                                  <span className="ms-2 text-muted-foreground">{t.term}团队</span>
+                                </>
+                              }
                             >
                               <p>交付物　{t.output}</p>
                               {t.members.map((m) => (
                                 <p key={m.bot + m.role}>
-                                  {bots[m.bot]} · {m.responsibility}
+                                  {bots[m.bot]}
+                                  <span className="ms-2 text-muted-foreground">
+                                    {m.responsibility}
+                                  </span>
                                 </p>
                               ))}
                             </Fold>
@@ -380,7 +410,7 @@ export default function RoleWorkbench({onExit}: {onExit:()=>void}) {
                 {tab === "skills" && <Skills {...common} choose={choose} />}
                 {tab === "records" && (
                   <Records
-                    key={actor + "-" + String(viewing)}
+                    key={`${actor}-${String(viewing)}`}
                     {...common}
                     actor={actor}
                     focus={focus}

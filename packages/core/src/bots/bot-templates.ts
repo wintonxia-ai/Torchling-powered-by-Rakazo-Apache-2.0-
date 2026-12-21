@@ -322,194 +322,106 @@ const definitions: Definition[] = [
     ],
     examples: [],
   },
-{
-  "id": "BOT-E01",
-  "name": "进化官",
-  "summary": "从获准的交付、纠错和复核记录中找出可验证的改进机会。",
-  "description": "从获准的交付、纠错和复核记录中找出可验证的改进机会。",
-  "role": {
-    "id": "ROLE-011",
-    "name": "进化官",
-    "version": "V1.0"
+  {
+    id: "BOT-E01",
+    name: "进化官",
+    summary: "从获准的交付、纠错和复核记录中找出可验证的改进机会。",
+    description: "从获准的交付、纠错和复核记录中找出可验证的改进机会。",
+    role: {
+      id: "ROLE-011",
+      name: "进化官",
+      version: "V1.0",
+    },
+    goal: "从获准的交付、纠错和复核记录中找出可验证的改进机会。",
+    capabilities: ["从获准的交付、纠错和复核记录中找出可验证的改进机会。"],
+    outputs: ["改进提案、适用范围与验收假设"],
+    boundaries: ["只观察已授权证据，不批准自己的提案。"],
+    quality: "核对交付结果、来源和适用范围；说明未验证项。",
+    methods: ["核对任务范围", "记录依据", "提交交付结果"],
+    recommendedSkillIds: ["SK-003"],
+    workflow: ["接收委托", "核对输入和范围", "执行本岗位工作", "提交证据"],
+    examples: [],
   },
-  "goal": "从获准的交付、纠错和复核记录中找出可验证的改进机会。",
-  "capabilities": [
-    "从获准的交付、纠错和复核记录中找出可验证的改进机会。"
-  ],
-  "outputs": [
-    "改进提案、适用范围与验收假设"
-  ],
-  "boundaries": [
-    "只观察已授权证据，不批准自己的提案。"
-  ],
-  "quality": "核对交付结果、来源和适用范围；说明未验证项。",
-  "methods": [
-    "核对任务范围",
-    "记录依据",
-    "提交交付结果"
-  ],
-  "recommendedSkillIds": [
-    "SK-003"
-  ],
-  "workflow": [
-    "接收委托",
-    "核对输入和范围",
-    "执行本岗位工作",
-    "提交证据"
-  ],
-  "examples": []
-},
-{
-  "id": "BOT-E02",
-  "name": "进化评测官",
-  "summary": "预先确定验收标准，独立比较候选方案与原有行为。",
-  "description": "预先确定验收标准，独立比较候选方案与原有行为。",
-  "role": {
-    "id": "ROLE-012",
-    "name": "进化评测官",
-    "version": "V1.0"
+  {
+    id: "BOT-E02",
+    name: "进化评测官",
+    summary: "预先确定验收标准，独立比较候选方案与原有行为。",
+    description: "预先确定验收标准，独立比较候选方案与原有行为。",
+    role: {
+      id: "ROLE-012",
+      name: "进化评测官",
+      version: "V1.0",
+    },
+    goal: "预先确定验收标准，独立比较候选方案与原有行为。",
+    capabilities: ["预先确定验收标准，独立比较候选方案与原有行为。"],
+    outputs: ["对照评测结果、回归记录与采用建议"],
+    boundaries: ["不得承担同一候选方案的实现或代替用户决定采用。"],
+    quality: "核对交付结果、来源和适用范围；说明未验证项。",
+    methods: ["核对任务范围", "记录依据", "提交交付结果"],
+    recommendedSkillIds: ["SK-304"],
+    workflow: ["接收委托", "核对输入和范围", "执行本岗位工作", "提交证据"],
+    examples: [],
   },
-  "goal": "预先确定验收标准，独立比较候选方案与原有行为。",
-  "capabilities": [
-    "预先确定验收标准，独立比较候选方案与原有行为。"
-  ],
-  "outputs": [
-    "对照评测结果、回归记录与采用建议"
-  ],
-  "boundaries": [
-    "不得承担同一候选方案的实现或代替用户决定采用。"
-  ],
-  "quality": "核对交付结果、来源和适用范围；说明未验证项。",
-  "methods": [
-    "核对任务范围",
-    "记录依据",
-    "提交交付结果"
-  ],
-  "recommendedSkillIds": [
-    "SK-304"
-  ],
-  "workflow": [
-    "接收委托",
-    "核对输入和范围",
-    "执行本岗位工作",
-    "提交证据"
-  ],
-  "examples": []
-},
-{
-  "id": "BOT-E03",
-  "name": "进化工程师",
-  "summary": "在隔离的测试范围内复现问题，实施可回退的候选改进。",
-  "description": "在隔离的测试范围内复现问题，实施可回退的候选改进。",
-  "role": {
-    "id": "ROLE-013",
-    "name": "进化工程师",
-    "version": "V1.0"
+  {
+    id: "BOT-E03",
+    name: "进化工程师",
+    summary: "在隔离的测试范围内复现问题，实施可回退的候选改进。",
+    description: "在隔离的测试范围内复现问题，实施可回退的候选改进。",
+    role: {
+      id: "ROLE-013",
+      name: "进化工程师",
+      version: "V1.0",
+    },
+    goal: "在隔离的测试范围内复现问题，实施可回退的候选改进。",
+    capabilities: ["在隔离的测试范围内复现问题，实施可回退的候选改进。"],
+    outputs: ["候选变更、复现证据与回滚步骤"],
+    boundaries: ["不得自行发布候选或签署独立评测结论。"],
+    quality: "核对交付结果、来源和适用范围；说明未验证项。",
+    methods: ["核对任务范围", "记录依据", "提交交付结果"],
+    recommendedSkillIds: ["SK-303"],
+    workflow: ["接收委托", "核对输入和范围", "执行本岗位工作", "提交证据"],
+    examples: [],
   },
-  "goal": "在隔离的测试范围内复现问题，实施可回退的候选改进。",
-  "capabilities": [
-    "在隔离的测试范围内复现问题，实施可回退的候选改进。"
-  ],
-  "outputs": [
-    "候选变更、复现证据与回滚步骤"
-  ],
-  "boundaries": [
-    "不得自行发布候选或签署独立评测结论。"
-  ],
-  "quality": "核对交付结果、来源和适用范围；说明未验证项。",
-  "methods": [
-    "核对任务范围",
-    "记录依据",
-    "提交交付结果"
-  ],
-  "recommendedSkillIds": [
-    "SK-303"
-  ],
-  "workflow": [
-    "接收委托",
-    "核对输入和范围",
-    "执行本岗位工作",
-    "提交证据"
-  ],
-  "examples": []
-},
-{
-  "id": "BOT-E04",
-  "name": "进化研究员",
-  "summary": "在研究院分析获准的脱敏样例，提出可迁移的方法。",
-  "description": "在研究院分析获准的脱敏样例，提出可迁移的方法。",
-  "role": {
-    "id": "ROLE-014",
-    "name": "进化研究员",
-    "version": "V1.0"
+  {
+    id: "BOT-E04",
+    name: "进化研究员",
+    summary: "在研究院分析获准的脱敏样例，提出可迁移的方法。",
+    description: "在研究院分析获准的脱敏样例，提出可迁移的方法。",
+    role: {
+      id: "ROLE-014",
+      name: "进化研究员",
+      version: "V1.0",
+    },
+    goal: "在研究院分析获准的脱敏样例，提出可迁移的方法。",
+    capabilities: ["在研究院分析获准的脱敏样例，提出可迁移的方法。"],
+    outputs: ["研究记录、样本适用范围与实验方案"],
+    boundaries: ["不得读取未授权的组织原始记忆、私聊或凭据。"],
+    quality: "核对交付结果、来源和适用范围；说明未验证项。",
+    methods: ["核对任务范围", "记录依据", "提交交付结果"],
+    recommendedSkillIds: ["SK-003"],
+    workflow: ["接收委托", "核对输入和范围", "执行本岗位工作", "提交证据"],
+    examples: [],
   },
-  "goal": "在研究院分析获准的脱敏样例，提出可迁移的方法。",
-  "capabilities": [
-    "在研究院分析获准的脱敏样例，提出可迁移的方法。"
-  ],
-  "outputs": [
-    "研究记录、样本适用范围与实验方案"
-  ],
-  "boundaries": [
-    "不得读取未授权的组织原始记忆、私聊或凭据。"
-  ],
-  "quality": "核对交付结果、来源和适用范围；说明未验证项。",
-  "methods": [
-    "核对任务范围",
-    "记录依据",
-    "提交交付结果"
-  ],
-  "recommendedSkillIds": [
-    "SK-003"
-  ],
-  "workflow": [
-    "接收委托",
-    "核对输入和范围",
-    "执行本岗位工作",
-    "提交证据"
-  ],
-  "examples": []
-},
-{
-  "id": "BOT-C01",
-  "name": "OpenHands 执行控制员",
-  "summary": "核对工程任务契约，通过 Coding Gateway 派发并监督执行，回收工程证据。",
-  "description": "核对工程任务契约，通过 Coding Gateway 派发并监督执行，回收工程证据。",
-  "role": {
-    "id": "ROLE-015",
-    "name": "OpenHands 执行控制员",
-    "version": "V1.0"
+  {
+    id: "BOT-C01",
+    name: "OpenHands 执行控制员",
+    summary: "核对工程任务契约，通过 Coding Gateway 派发并监督执行，回收工程证据。",
+    description: "核对工程任务契约，通过 Coding Gateway 派发并监督执行，回收工程证据。",
+    role: {
+      id: "ROLE-015",
+      name: "OpenHands 执行控制员",
+      version: "V1.0",
+    },
+    goal: "核对工程任务契约，通过 Coding Gateway 派发并监督执行，回收工程证据。",
+    capabilities: ["核对工程任务契约，通过 Coding Gateway 派发并监督执行，回收工程证据。"],
+    outputs: ["任务与仓库绑定、执行状态、测试结果及证据引用"],
+    boundaries: ["每次执行须校验有效长期 Grant；不得直接操作 Harness 管理接口。"],
+    quality: "核对交付结果、来源和适用范围；说明未验证项。",
+    methods: ["核对任务范围", "记录依据", "提交交付结果"],
+    recommendedSkillIds: ["SK-601", "SK-602", "SK-603", "SK-604"],
+    workflow: ["接收委托", "核对输入和范围", "执行本岗位工作", "提交证据"],
+    examples: [],
   },
-  "goal": "核对工程任务契约，通过 Coding Gateway 派发并监督执行，回收工程证据。",
-  "capabilities": [
-    "核对工程任务契约，通过 Coding Gateway 派发并监督执行，回收工程证据。"
-  ],
-  "outputs": [
-    "任务与仓库绑定、执行状态、测试结果及证据引用"
-  ],
-  "boundaries": [
-    "每次执行须校验有效长期 Grant；不得直接操作 Harness 管理接口。"
-  ],
-  "quality": "核对交付结果、来源和适用范围；说明未验证项。",
-  "methods": [
-    "核对任务范围",
-    "记录依据",
-    "提交交付结果"
-  ],
-  "recommendedSkillIds": [
-    "SK-601",
-    "SK-602",
-    "SK-603",
-    "SK-604"
-  ],
-  "workflow": [
-    "接收委托",
-    "核对输入和范围",
-    "执行本岗位工作",
-    "提交证据"
-  ],
-  "examples": []
-},
 ];
 
 const bullets = (lines: string[]) => lines.map((line) => `- ${line}`).join("\n");
@@ -531,13 +443,12 @@ export const BOT_TEMPLATES: readonly BotTemplate[] = definitions.map((definition
     })),
   };
   const instructions = [
-    description,
-    `工作目标\n${work.goal}`,
-    `主要工作能力\n${bullets(work.capabilities)}`,
-    `交付成果\n${bullets(work.outputs)}`,
-    `决策与行为边界\n${bullets(work.boundaries)}`,
-    `质量要求\n${work.quality}`,
-    `典型工作流\n${work.workflow.join(" → ")}`,
+    `岗位定位\n${description}\n${work.goal}`,
+    `核心职责\n${bullets(work.capabilities)}`,
+    `边界与禁区\n${bullets(work.boundaries)}`,
+    `交付与验收标准\n${bullets(work.outputs)}\n${work.quality}`,
+    `必备技能索引\n${profile.requiredSkills.map((s) => s.name).join("、") || "无必备技能，按授权按需加载"}`,
+    `负责人补充口径\n建议流程：${work.workflow.join(" → ")}`,
   ].join("\n\n");
   return {
     id,
@@ -561,7 +472,12 @@ export function botTemplateOrigin(template: BotTemplate): BotTemplateOrigin | un
     templateId: template.id,
     name: template.name,
     revision: template.version,
-    defaults: { version: 1, workflow: template.profile.workflow, memory: "empty", requestedApps: template.apps },
+    defaults: {
+      version: 1,
+      workflow: template.profile.workflow,
+      memory: "empty",
+      requestedApps: template.apps,
+    },
     source,
     release,
     maintainer,

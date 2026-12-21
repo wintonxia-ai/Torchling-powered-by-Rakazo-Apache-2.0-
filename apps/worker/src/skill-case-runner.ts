@@ -1,9 +1,15 @@
 import { createHash } from "node:crypto";
-import { setTimeout as delay } from "node:timers/promises";
 import type { AgentRuntime, SecretStore } from "@rakazo/adapter-kit";
+import { resolveOrganizationModelKey, runTorchlingTurn } from "@rakazo/adapters";
 import type { TorchSkillPackage } from "@rakazo/contracts";
-import { companyChatModel, companyWorkspaceOrg, recordUsage, type PrismaClient } from "@rakazo/db";
-import { resolveOrganizationModelKey } from "@rakazo/adapters";
+import { abortableDelay, deadlineSignal } from "@rakazo/core";
+import type { PrismaClient } from "@rakazo/db";
+import {
+  companyChatModel,
+  companyWorkspaceOrg,
+  recordUsage,
+  startPrivateWorkflow,
+} from "@rakazo/db";
 
 type Job = {
   id: string;
@@ -20,7 +26,7 @@ type Job = {
 };
 export async function runSkillCases(
   runtime: AgentRuntime,
-  deps: { prisma: PrismaClient; secretStore: SecretStore },
+  deps: { prisma: PrismaClient; secretStore: SecretStore; mcpAllowPrivateEndpoint: boolean },
   signal: AbortSignal,
   log: () => void,
 ) {
@@ -41,24 +47,51 @@ export async function runSkillCases(
           success = false;
         try {
           const scope = { userId: job.uid, spaceId: job.space, botId: job.bot };
-          const [pkg] = job.native_skill ? [] : await db.$queryRaw<
-            { item: TorchSkillPackage }[]
-          >`SELECT v.package AS item FROM torchling_governance.skill_center_versions v JOIN torchling_governance.personal_workspaces h ON h.org=v.org JOIN public.member m ON m."organizationId"=h.org AND m."userId"=h.uid JOIN public."user" u ON u.id=h.uid WHERE v.org=${org} AND v.skill=${job.skill} AND v.version=${job.version} AND v.digest=${job.digest} AND h.uid=${job.uid} AND h.space=${job.space} AND h.main_bot=${job.bot} AND u."deactivatedAt" IS NULL`;
-          const [native] = job.native_skill ? await db.$queryRaw<{content:string}[]>`SELECT n.content FROM public.agent_skills n JOIN torchling_governance.private_skill_workspaces h ON h.uid=n."userId" AND h.space=n."spaceId" JOIN public.bots b ON b.id=${job.bot} AND b."userId"=h.uid AND b."spaceId"=h.space AND b."archivedAt" IS NULL JOIN public.member m ON m."userId"=h.uid AND m."organizationId"=h.org JOIN public."user" u ON u.id=h.uid AND u."deactivatedAt" IS NULL JOIN public.spaces s ON s.id=h.space AND s."pausedAt" IS NULL AND s."deletingAt" IS NULL WHERE h.org=${org} AND h.space=${job.space} AND h.uid=${job.uid} AND n.id=${job.native_skill} AND n.source='user' AND n."organizationId" IS NULL AND encode(sha256(convert_to(n.content,'UTF8')),'hex')=${job.digest}` : [];
-          const input = job.native_skill ? job.practice_input : pkg?.item.cases.find((c) => c.id === job.case_id)?.input;
+          const [pkg] = job.native_skill
+            ? []
+            : await db.$queryRaw<
+                { item: TorchSkillPackage }[]
+              >`SELECT v.package AS item FROM torchling_governance.skill_center_versions v JOIN torchling_governance.personal_workspaces h ON h.org=v.org JOIN public.member m ON m."organizationId"=h.org AND m."userId"=h.uid JOIN public."user" u ON u.id=h.uid WHERE v.org=${org} AND v.skill=${job.skill} AND v.version=${job.version} AND v.digest=${job.digest} AND h.uid=${job.uid} AND h.space=${job.space} AND h.main_bot=${job.bot} AND u."deactivatedAt" IS NULL`;
+          const [native] = job.native_skill
+            ? await db.$queryRaw<
+                { content: string }[]
+              >`SELECT n.content FROM public.agent_skills n JOIN torchling_governance.private_skill_workspaces h ON h.uid=n."userId" AND h.space=n."spaceId" JOIN public.bots b ON b.id=${job.bot} AND b."userId"=h.uid AND b."spaceId"=h.space AND b."archivedAt" IS NULL JOIN public.member m ON m."userId"=h.uid AND m."organizationId"=h.org JOIN public."user" u ON u.id=h.uid AND u."deactivatedAt" IS NULL JOIN public.spaces s ON s.id=h.space AND s."pausedAt" IS NULL AND s."deletingAt" IS NULL WHERE h.org=${org} AND h.space=${job.space} AND h.uid=${job.uid} AND n.id=${job.native_skill} AND n.source='user' AND n."organizationId" IS NULL AND encode(sha256(convert_to(n.content,'UTF8')),'hex')=${job.digest}`
+            : [];
+          const input = job.native_skill
+            ? job.practice_input
+            : pkg?.item.cases.find((c) => c.id === job.case_id)?.input;
           const instructions = job.native_skill ? native?.content : pkg?.item.files["SKILL.md"];
           if (!instructions || !input) throw Error();
+          await startPrivateWorkflow.intent.checkEntry({
+            kind: "skill",
+            trigger: "06",
+            phase: "execute",
+            org,
+            actor: scope.userId,
+            space: scope.spaceId,
+            data: {
+              id: job.id,
+              skill: job.skill,
+              version: job.version,
+              digest: job.digest,
+              case: job.case_id,
+            },
+          });
           const conn = await companyChatModel(db, org, scope);
           if (!conn || runtime.describe().capabilities.scripted) throw Error();
           const config = await resolveOrganizationModelKey(
             deps,
             scope,
-            "organization:" + conn.id,
+            `organization:${conn.id}`,
             conn.provider,
             conn.modelId,
           );
-          model = conn.provider + "/" + conn.modelId;
-          const stream = runtime.run(
+          model = `${conn.provider}/${conn.modelId}`;
+          const stop = deadlineSignal(90000, signal);
+          stop.throwIfAborted();
+          const stream = runTorchlingTurn(
+            { ...deps, runtime },
+            { ...scope, taskId: job.id, messageRef: job.id, skillCase: true },
             {
               runId: job.id,
               threadId: job.id,
@@ -68,7 +101,8 @@ export async function runSkillCases(
               instructions: [
                 instructions,
                 "本轮为隔离练习，只能根据样例作答。未连接外部工具，不得编造读取、写入、执行或验收记录。",
-                "练习开始时间（UTC）：" + new Date().toISOString() +
+                "练习开始时间（UTC）：" +
+                  new Date().toISOString() +
                   "。仅可用作本次练习时间。样例缺失的业务日期、状态和证据请标为未知，不得自行补齐。",
               ].join("\n\n"),
               prompt: input,
@@ -86,10 +120,12 @@ export async function runSkillCases(
                 await recordUsage(db, usage, { ...scope, runId: job.id });
               },
             },
-            { signal: AbortSignal.any([signal, AbortSignal.timeout(90000)]) },
+            input,
+            { signal: stop },
           );
           let done = false;
           for await (const e of stream) {
+            stop.throwIfAborted();
             if (e.type === "text") body += e.text;
             if (e.type === "done") {
               body = e.text || body;
@@ -97,6 +133,7 @@ export async function runSkillCases(
             }
             if (body.length > 48000 || ["takeover", "tool", "ask"].includes(e.type)) throw Error();
           }
+          stop.throwIfAborted();
           if (!done || !body.trim()) throw Error();
           success = true;
         } catch {
@@ -107,6 +144,6 @@ export async function runSkillCases(
     } catch {
       if (!signal.aborted) log();
     }
-    await delay(2500, undefined, { signal }).catch(() => {});
+    await abortableDelay(2500, signal);
   }
 }

@@ -8,7 +8,7 @@
   background: linear-gradient(
     to bottom,
     var(--background) 0%,
-    color-mix(in srgb, var(--background) 60%, transparent) 35%,
+    color-mix(in srgb, var(--background) 76%, transparent) 30%,
     transparent 100%
   );
 }
@@ -17,15 +17,20 @@
   content: "";
   position: absolute;
   inset: 0;
-  backdrop-filter: blur(20px);
-  mask-image: linear-gradient(to bottom, #000, transparent 50%);
+  backdrop-filter: blur(12px);
+  mask-image: linear-gradient(to bottom, var(--foreground), transparent 50%);
 }
 
 @media (max-width: 47.999rem) {
-  .chat-top-fade { display: none; }
+  .chat-top-fade {
+    display: none;
+  }
 }
 
 @media (prefers-reduced-transparency: reduce) {
+  .chat-top-fade {
+    background: var(--background);
+  }
   .chat-top-fade::before {
     backdrop-filter: none;
   }

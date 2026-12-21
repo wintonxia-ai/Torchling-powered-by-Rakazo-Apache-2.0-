@@ -1,0 +1,150 @@
+{
+  "at": "2026-12-14T17:38:52.003Z",
+  "fixedEntryRun": false,
+  "servicesStarted": false,
+  "audit": {
+    "main": "d60dd26135694ae823051ef5c5db91046f317084ee729aac8a2ee1e0bf9673a8",
+    "files": 163,
+    "bundle": "170626f42138e855f038fe08b408c6122c81cd65e30aebcaba7df8022fd22d8f",
+    "comparisons": [
+      {
+        "file": "sql/01-runtime.sql",
+        "bytes": 29070,
+        "equal": true
+      },
+      {
+        "file": "sql/03-dispatch.sql",
+        "bytes": 16022,
+        "equal": true
+      },
+      {
+        "file": "sql/04-publishing.sql",
+        "bytes": 5038,
+        "equal": true
+      },
+      {
+        "file": "sql/05-appointments.sql",
+        "bytes": 8923,
+        "equal": true
+      },
+      {
+        "file": "sql/06-appointment-reads.sql",
+        "bytes": 2710,
+        "equal": true
+      },
+      {
+        "file": "sql/01-members.sql",
+        "bytes": 18184,
+        "equal": true
+      }
+    ]
+  },
+  "reference": {
+    "checks": [
+      {
+        "fingerprint": "b51cf04da1a5476c46e1634aeef04d8b47cf6088ef805129ca359012ed1d3fef",
+        "parts": 2766
+      },
+      {
+        "fingerprint": "3640f0bb4e87250c46f4a6d751574749d2091aaffee5445282e3f3967f9ea6e5",
+        "parts": 2832
+      },
+      {
+        "fingerprint": "3640f0bb4e87250c46f4a6d751574749d2091aaffee5445282e3f3967f9ea6e5",
+        "parts": 2832
+      }
+    ],
+    "oid": 1450600,
+    "removed": true
+  },
+  "test": {
+    "oid": 1457226,
+    "version": 150019,
+    "profile": "snapshot-clone",
+    "queue": "1-20",
+    "policies": 4,
+    "jobs": 0,
+    "pending": 12,
+    "before": "b51cf04da1a5476c46e1634aeef04d8b47cf6088ef805129ca359012ed1d3fef",
+    "refusals": [
+      "missing-arguments",
+      "clone-name-on-fixed-parser",
+      "clone-oid-on-fixed-parser",
+      "missing-window",
+      "fixed-name-on-clone",
+      "wrong-oid",
+      "expired",
+      "not-started",
+      "changed-window",
+      "wrong-confirmation",
+      "second-session",
+      "standalone-stage",
+      "missing-policy",
+      "unexpected-migration",
+      "stale-initial-approval",
+      "after-archive-ledger"
+    ],
+    "rollbackVerified": true,
+    "passes": [
+      {
+        "stages": 6,
+        "after": "3640f0bb4e87250c46f4a6d751574749d2091aaffee5445282e3f3967f9ea6e5"
+      },
+      {
+        "stages": 6,
+        "after": "3640f0bb4e87250c46f4a6d751574749d2091aaffee5445282e3f3967f9ea6e5"
+      }
+    ],
+    "handoff": {
+      "archive": [12, 0, 12, 0],
+      "seeds": [[1, 1], [0, 0]]
+    },
+    "removed": true
+  },
+  "passed": true,
+  "snapshots": [
+    {
+      "oid": 1450600,
+      "bytes": 4489649,
+      "sha256": "5a0ff9ce2461f4257046cf9a2b994f1d99681400e3af73e2c2addf0bd478c928",
+      "removed": true
+    },
+    {
+      "oid": 1457226,
+      "bytes": 4489649,
+      "sha256": "fd93c20f506d80c00c72a6c9ba6e03d496b39123f51e36245d99bfc93c9d6bc4",
+      "removed": true
+    }
+  ],
+  "earlierRuns": [
+    {
+      "oid": 1430644,
+      "scope": "reference-only",
+      "removed": true
+    },
+    {
+      "oid": 1437270,
+      "scope": "rollback-only",
+      "removed": true
+    }
+  ],
+  "testInputs": {
+    "audit.mjs": "9d825091c0961ba6ca68213d1599af55dff16c52f06a967bf56f3034acc77bf0",
+    "bundle.mjs": "06b66c5fbde609b5c7980d876662c41ca18867e5db18fcfaaa3be0a7a2cd4b8c",
+    "controls.mjs": "6c7bf383d31d76d4f6a46af7723b36220c6794ce32783f70474ad5ea9859c56e",
+    "deploy.mjs": "6f62600bcc173ac77846252db6dbbbcde36718652dd28ec54724cc7c574f8aa1",
+    "migration.mjs": "09d0570b34cd55085d38622f37709028f25c510248e09794250ce4dfb774d2fe",
+    "order.json": "fc41a4bdde77cb093487dc30d168277dcd91fecee7efeba35b89b825be3a5aac",
+    "reference.mjs": "9c0d657c8694329115b7fdfe89491899b373dee853de7fc6af5d3ea905f56943",
+    "sql/00-queue.sql": "37fdd44844978fca77ef74906ccca61b3a2b5b2850127216af0abac75e55aadb",
+    "sql/01-members.sql": "90b23cb13c74cd0cffd3cfe2ac2fa608f364a350bafd57b4c5e20125d144654e",
+    "sql/01-runtime.sql": "4bb340c6ced72d277e5e89a27ab931d1987e5b5eb8c11e51e8fb0ad6de562652",
+    "sql/03-dispatch.sql": "d3632990cf60e6fec08ecbd001430410a3459d7e76e5c942fd94404b98097cad",
+    "sql/04-publishing.sql": "2bbdc91e7664f3db6e929f3e210e1273ca10c72c5de8f8f2ed3f95cf4df99bcc",
+    "sql/05-appointments.sql": "f4f3a51edbd027dfd533e5a5ea27a7fcc51c49a2e6498050e9ca32f9afa62915",
+    "sql/06-appointment-reads.sql": "8e9a939df97c5644ad4a20e008a61d7859f75e35b14f5b858fb0fdbf78ff6f07",
+    "sql/catalog.sql": "b7e626c72a366ed648a972653fe6ea3b2dd7cb39c1ee679a43ac7518da119010",
+    "sql/gate.sql": "560c87fdec69799091838b9b93af33125a813695d2e65ecbfa1d0700277db6e1",
+    "verify.mjs": "df64a365533da6d3ffe0dcad4e43f838b07223230107ace775b3d748adb2f483"
+  }
+}

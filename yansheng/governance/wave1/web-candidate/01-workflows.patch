@@ -1,0 +1,1434 @@
+diff --git a/apps/web/src/shell-v3/Embedded.tsx b/apps/web/src/shell-v3/Embedded.tsx
+--- a/apps/web/src/shell-v3/Embedded.tsx
++++ b/apps/web/src/shell-v3/Embedded.tsx
+@@ -1,7 +1,8 @@
++import { t } from "@lingui/core/macro";
+ import { OptionSelect } from "@rakazo/ui-web";
+ import { useQuery } from "@tanstack/react-query";
+ import type { ReactNode } from "react";
+-import { Link, useNavigate } from "react-router-dom";
++import { Link, useLocation, useNavigate } from "react-router-dom";
+ import { ReadOnlyCatalog } from "../components/capability-center/catalog-access";
+ import { useSpaceQueries } from "../lib/query/query";
+ import { useWorkspace, workingSpaces } from "./workspace-context";
+@@ -35,6 +36,7 @@
+   children?: ReactNode;
+   search?: string;
+ }) {
++  const location = useLocation();
+   return (
+     <nav
+       aria-label={label}
+@@ -43,7 +45,11 @@
+       {items.map(([id, text]) => (
+         <Link
+           key={id}
+-          to={`${root}/${id}${search}`}
++          to={
++            id === "workflows" && active === "workflows"
++              ? { search: location.search }
++              : `${root}/${id}${search}`
++          }
+           aria-current={active === id ? "page" : undefined}
+           className="flex shrink-0 items-center px-3 text-body-sm text-muted-foreground motion-safe:transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-[current=page]:font-medium aria-[current=page]:text-foreground"
+         >
+@@ -54,7 +60,13 @@
+     </nav>
+   );
+ }
+-export function SpaceSwitcher({ to }: { to: (id: string) => string }) {
++export function SpaceSwitcher({
++  to,
++  workflows = false,
++}: {
++  to: (id: string) => string;
++  workflows?: boolean;
++}) {
+   const { activeSpaceId, data } = useWorkspace();
+   const navigate = useNavigate();
+   return (
+@@ -63,9 +75,18 @@
+       aria-label="所在空间"
+       value={activeSpaceId}
+       options={workingSpaces(data)
+-        .filter((s) => s.kind !== "ai-organization")
++        .filter((s) => workflows || s.kind !== "ai-organization")
+         .map((s) => ({ label: s.name, value: s.id }))}
+-      onValueChange={(id) => navigate(to(id))}
++      onValueChange={(id) => {
++        if (id === activeSpaceId) return;
++        if (
++          workflows &&
++          document.querySelector('[data-testid="workflow-manager"][data-unsaved="true"]') &&
++          !window.confirm(t`放弃未保存的工作流修改？`)
++        )
++          return;
++        navigate(to(id));
++      }}
+     />
+   );
+ }
+diff --git a/apps/web/src/shell-v3/Services.tsx b/apps/web/src/shell-v3/Services.tsx
+--- a/apps/web/src/shell-v3/Services.tsx
++++ b/apps/web/src/shell-v3/Services.tsx
+@@ -31,18 +31,24 @@
+ }
+ 
+ export function Services({ section, tab }: { section: "capability" | "tasks"; tab?: string }) {
++  const { t } = useLingui();
+   const { data, activeSpaceId } = useWorkspace();
+   const [params] = useSearchParams();
+   const navigate = useNavigate();
+   const task = section === "tasks";
+   const items = task ? tasks : capabilities;
+   const workflows = tab === "workflows";
++  const kind = data.spaces.find((s) => s.id === activeSpaceId)?.kind;
+   const active =
+     !task && workflows ? "apps" : (items.find(([id]) => id === tab)?.[0] ?? items[0][0]);
+   const bots = useWorkspaceBots(active === "skills" || workflows);
+   const bot = data.bots.find((b) => b.isMain)?.id;
+   const root = `/w/${section}`;
+-  const search = `?spaceId=${encodeURIComponent(activeSpaceId ?? "")}`;
++  const taskSpace =
++    workflows && kind === "ai-organization"
++      ? data.spaces.find((s) => s.kind === "private")?.id
++      : activeSpaceId;
++  const search = `?spaceId=${encodeURIComponent(taskSpace ?? "")}`;
+   if (task && (!params.has("spaceId") || (tab && active !== tab))) {
+     const q = new URLSearchParams(params);
+     q.set("spaceId", activeSpaceId ?? "");
+@@ -58,13 +64,18 @@
+         root={root}
+         search={task ? search : ""}
+       >
+-        {task && (
+-          <SpaceSwitcher to={(id) => `${root}/${active}?spaceId=${encodeURIComponent(id)}`} />
++        {(task || workflows) && (
++          <SpaceSwitcher
++            workflows={workflows}
++            to={(id) =>
++              `${root}/${workflows ? "workflows" : active}?spaceId=${encodeURIComponent(id)}`
++            }
++          />
+         )}
+         {active === "apps" && (
+           <div className="rounded-full bg-tone-jade/10 px-3 py-1.5 text-body-sm text-tone-jade hover:bg-tone-jade/15">
+             <Link to={workflows ? "/w/capability/apps" : "/w/capability/workflows"}>
+-              {workflows ? "返回应用中心" : "工作流草稿"}
++              {workflows ? "返回应用中心" : t`工作流`}
+             </Link>
+           </div>
+         )}
+@@ -80,6 +91,7 @@
+       {workflows && (
+         <WorkflowManager
+           surface="embedded"
++          draftOnly={kind !== "private" && kind !== "ai-organization"}
+           bots={bots}
+           draftId={params.get("workflow-draft") ?? undefined}
+         />
+diff --git a/apps/web/src/pages/workflows/workflow-manager.tsx b/apps/web/src/pages/workflows/workflow-manager.tsx
+--- a/apps/web/src/pages/workflows/workflow-manager.tsx
++++ b/apps/web/src/pages/workflows/workflow-manager.tsx
+@@ -1,5 +1,7 @@
++import { t } from "@lingui/core/macro";
+ import type { DraftSummary, WorkflowDraft } from "@rakazo/contracts";
+-import { WorkflowDraftSchema, workflowMethodNames } from "@rakazo/contracts";
++import { DraftSaveSchema, workflowMethodNames } from "@rakazo/contracts";
++import { deadlineSignal } from "@rakazo/core";
+ import {
+   Badge,
+   Button,
+@@ -12,17 +14,41 @@
+ } from "@rakazo/ui-web";
+ import { ArrowLeft, ChevronRight, GitBranch, Plus, Search } from "lucide-react";
+ import { useCallback, useEffect, useState } from "react";
+-import { torchlingV3 } from "../../lib/auth/sign-in-next";
+-import { useQueryUserId } from "../../lib/query/query";
+-import { withSpaceHeaders } from "../../lib/query/rpc";
++import { z } from "zod";
++import { Notice } from "../../components/Notice";
++import { useQueryUserId, useSave } from "../../lib/query/query";
++import { selectedSpaceId, withSpaceHeaders } from "../../lib/query/rpc";
+ import { useBoundSpaceId } from "../../lib/query/space-rpc";
+ import { useEventListener } from "../../lib/use-event-listener";
+ import { makeNode, WorkflowCanvas } from "./workflow-canvas";
+ import type { PendingWorkflow } from "./workflow-confirmation.js";
+-import { WorkflowConfirmation } from "./workflow-confirmation.js";
++import { readConfirmation, WorkflowConfirmation } from "./workflow-confirmation.js";
+ import { WorkflowOperations } from "./workflow-operations";
+ 
+ type Entry = { id: string; revision: number; definition: WorkflowDraft };
++class PublicationFailure extends Error {
++  constructor(
++    readonly status: number,
++    message: string,
++    readonly issues: string[] | null = null,
++  ) {
++    super(message);
++  }
++}
++const summaries = z.array(
++  z.object({
++    id: z.uuid(),
++    name: z.string(),
++    category: z.string(),
++    revision: z.int().positive(),
++    updatedAt: z.string(),
++  }),
++);
++function savedEntry(id: string, body: { revision: number; definition: unknown }) {
++  const entry = DraftSaveSchema.parse({ id, revision: body.revision, definition: body.definition });
++  if (!entry.revision) throw Error(t`未能核实草稿修订，请重新读取。`);
++  return entry;
++}
+ const endpoint = "/api/v1/torchling/workflow-drafts";
+ function blank(): Entry {
+   return {
+@@ -41,18 +67,22 @@
+   bots,
+   draftId,
+   surface,
++  draftOnly = false,
+ }: {
++  draftOnly?: boolean;
+   surface?: "embedded" | "dialog";
+   draftId?: string;
+   bots: { id: string; name: string }[];
+ }) {
+-  const space = useBoundSpaceId(),
++  const bound = useBoundSpaceId(),
+     user = useQueryUserId();
++  const space = bound === undefined ? selectedSpaceId() : bound;
++  if (!space || !user) return <Notice tone="error">{t`请先登录并选择工作空间。`}</Notice>;
+   return (
+     <Manager
+-      key={JSON.stringify([space, user, draftId])}
++      key={JSON.stringify([space, user, draftId, draftOnly])}
+       embedded={surface === "embedded"}
+-      draftOnly={surface === "embedded" || torchlingV3}
++      draftOnly={draftOnly}
+       initialDraft={draftId}
+       space={space}
+       bots={bots}
+@@ -69,7 +99,7 @@
+   embedded: boolean;
+   draftOnly: boolean;
+   initialDraft?: string;
+-  space: string | null | undefined;
++  space: string;
+   bots: { id: string; name: string }[];
+ }) {
+   const [confirmation, setConfirmation] = useState<PendingWorkflow | null>(null);
+@@ -79,14 +109,21 @@
+   const [search, setSearch] = useState(""),
+     [error, setError] = useState(""),
+     [status, setStatus] = useState(""),
+-    [busy, setBusy] = useState(false);
+-  useEffect(() => setConfirmation(null), [entry?.id, entry?.revision]);
++    [readingOrSaving, setBusy] = useState(false);
+   const [dirty, setDirty] = useState(false),
+     [conflict, setConflict] = useState(false),
+     [issues, setIssues] = useState<string[] | null>(null);
+   const request = useCallback(
+     (url: string, init?: RequestInit) =>
+-      fetch(url, { ...init, cache: "no-store", headers: withSpaceHeaders(init?.headers, space) }),
++      fetch(url, {
++        ...init,
++        cache: "no-store",
++        credentials: "same-origin",
++        mode: "same-origin",
++        redirect: "error",
++        signal: deadlineSignal(30000, init?.signal ?? undefined),
++        headers: withSpaceHeaders(init?.headers, space),
++      }),
+     [space],
+   );
+   const list = useCallback(
+@@ -95,9 +132,13 @@
+       try {
+         const r = await request(endpoint, { signal });
+         if (!r.ok) throw Error();
+-        setRows((await r.json()).items);
++        const { items } = await r.json();
++        if (!signal?.aborted) setRows(summaries.parse(items));
+       } catch {
+-        if (!signal?.aborted) setError("读取草稿列表失败");
++        if (!signal?.aborted) {
++          setRows(null);
++          setError(t`读取草稿列表失败，请检查空间权限后重试。`);
++        }
+       }
+     },
+     [request],
+@@ -112,12 +153,7 @@
+         .then(async (r) => {
+           if (!r.ok) throw Error();
+           const b = await r.json();
+-          if (!controller.signal.aborted)
+-            setEntry({
+-              id: initialDraft,
+-              revision: b.revision,
+-              definition: WorkflowDraftSchema.parse(b.definition),
+-            });
++          if (!controller.signal.aborted) setEntry(savedEntry(initialDraft, b));
+         })
+         .catch(() => {
+           if (!controller.signal.aborted) setError("当前工作台无法打开这个草稿");
+@@ -136,6 +172,8 @@
+   const [undo, setUndo] = useState<WorkflowDraft[]>([]),
+     [redo, setRedo] = useState<WorkflowDraft[]>([]);
+   function reset(next: Entry | null) {
++    publication.reset();
++    setConfirmation(null);
+     setUndo([]);
+     setRedo([]);
+     setEntry(next);
+@@ -152,11 +190,7 @@
+       const r = await request(`${endpoint}?id=${encodeURIComponent(id)}`);
+       if (!r.ok) throw Error();
+       const body = await r.json();
+-      reset({
+-        id,
+-        revision: body.revision,
+-        definition: WorkflowDraftSchema.parse(body.definition),
+-      });
++      reset(savedEntry(id, body));
+     } catch {
+       setError("打开草稿失败");
+     } finally {
+@@ -182,6 +216,7 @@
+   }
+   function applyDefinition(definition: WorkflowDraft) {
+     if (!entry) return;
++    setConfirmation(null);
+     setEntry({ ...entry, definition });
+     setDirty(true);
+     setStatus("");
+@@ -206,33 +241,75 @@
+       setBusy(false);
+     }
+   }
+-  async function publish() {
+-    if (draftOnly || !entry || dirty || busy || !entry.revision) return;
+-    if (!window.confirm("发布当前已保存的工作流版本？")) return;
+-    setBusy(true);
+-    setError("");
+-    try {
+-      setConfirmation(null);
+-      const r = await request(`${endpoint}?publish=1`, {
++  const publication = useSave<Entry, PendingWorkflow | null>({
++    save: async (saved) => {
++      const response = await request(`${endpoint}?publish=1`, {
+         method: "POST",
+         headers: { "content-type": "application/json" },
+-        body: JSON.stringify(entry),
++        body: JSON.stringify(saved),
+       });
+-      const body = await r.json();
+-      if (body.confirmation) {
+-        setConfirmation(body.confirmation);
+-        return;
++      if ([401, 403].includes(response.status))
++        throw new PublicationFailure(
++          response.status,
++          t`没有发布权限，请核对当前空间和负责人协调授权。`,
++        );
++      const body = await response.json();
++      const pending = readConfirmation(response.status, body?.confirmation, "publish");
++      if (pending) return pending;
++      if (
++        !response.ok ||
++        body?.published !== true ||
++        body.revision !== saved.revision ||
++        body.confirmation
++      ) {
++        const issues =
++          Array.isArray(body?.issues) && body.issues.every((i: unknown) => typeof i === "string")
++            ? body.issues
++            : null;
++        const message =
++          response.status === 409
++            ? t`草稿或授权已变化，请读取最新版后重试。`
++            : response.status === 422
++              ? t`请先处理流程校验问题。`
++              : t`未能确认发布结果，请核对已发布版本。`;
++        throw new PublicationFailure(response.status, message, issues);
+       }
+-      if (!r.ok) {
+-        setIssues(body.issues ?? null);
+-        throw Error(body.error || "发布失败");
+-      }
+-      setStatus(`已发布，修订 ${body.revision}`);
+-    } catch (e) {
+-      setError(e instanceof Error ? e.message : "发布失败");
+-    } finally {
+-      setBusy(false);
+-    }
++      return null;
++    },
++    failed: t`发布失败，请核对已发布版本。`,
++    onSaved: (pending, saved) => {
++      if (pending) setConfirmation(pending);
++      else setStatus(t`已发布，修订 ${saved.revision}`);
++    },
++    onFailed: (failure) => {
++      if (failure instanceof PublicationFailure) {
++        setIssues(failure.issues);
++        setConflict(failure.status === 409);
++        setError(failure.message);
++      } else setError(t`未能确认发布结果，请核对已发布版本。`);
++    },
++  });
++  const busy = readingOrSaving || publication.pending;
++  const publicationDenied =
++    publication.error instanceof PublicationFailure &&
++    [401, 403].includes(publication.error.status);
++  function publish() {
++    if (
++      draftOnly ||
++      !entry ||
++      dirty ||
++      busy ||
++      conflict ||
++      publicationDenied ||
++      confirmation ||
++      !entry.revision
++    )
++      return;
++    if (!window.confirm(t`发布「${entry.definition.name}」修订 ${entry.revision}？`)) return;
++    setError("");
++    setStatus("");
++    setIssues(null);
++    publication.run(entry);
+   }
+   async function save(copy = false) {
+     if (!entry || busy) return;
+@@ -257,11 +334,8 @@
+         setConflict(r.status === 409);
+         throw Error(body.error || "保存失败");
+       }
+-      reset({
+-        ...next,
+-        definition: WorkflowDraftSchema.parse(body.definition),
+-        revision: body.revision,
+-      });
++      if (body.revision !== next.revision + 1) throw Error(t`保存结果未知，请读取最新版。`);
++      reset(savedEntry(next.id, body));
+       if (body.issues?.length) setIssues(body.issues);
+       setStatus(`已保存，修订 ${body.revision}`);
+     } catch (e) {
+@@ -289,7 +363,7 @@
+             role="status"
+             className="rounded-xl bg-tone-sky/10 px-4 py-3 text-body-sm text-foreground"
+           >
+-            仅开放草稿编辑与校验，发布与执行暂未开放。
++            {t`当前空间仅支持草稿编辑与校验。请切换至私人空间或 AI 组织发布和运行。`}
+           </p>
+         )}
+         {!entry && !draftOnly && (
+@@ -304,6 +378,7 @@
+             <Button
+               size="sm"
+               variant={operations ? "outline" : "ghost"}
++              disabled={busy || !rows}
+               onClick={() => setOperations(true)}
+             >
+               版本与运行
+@@ -357,7 +432,12 @@
+               >
+                 重做
+               </Button>
+-              <Button size="sm" variant="outline" disabled={busy} onClick={() => void validate()}>
++              <Button
++                size="sm"
++                variant="outline"
++                disabled={busy || conflict}
++                onClick={() => void validate()}
++              >
+                 校验结构
+               </Button>
+               <Button
+@@ -371,15 +451,19 @@
+                 <Button
+                   size="sm"
+                   variant="outline"
+-                  disabled={busy || dirty || conflict}
+-                  onClick={() => void publish()}
++                  disabled={busy || dirty || conflict || publicationDenied || !!confirmation}
++                  onClick={publish}
+                 >
+                   发布此版本
+                 </Button>
+               )}
+             </div>
+             {!draftOnly && confirmation && !dirty && (
+-              <WorkflowConfirmation key={confirmation.command} pending={confirmation} />
++              <WorkflowConfirmation
++                key={confirmation.command}
++                pending={confirmation}
++                dismiss={() => setConfirmation(null)}
++              />
+             )}
+             <fieldset
+               disabled={busy}
+@@ -446,7 +530,7 @@
+                   {filtered.length} 份草稿
+                 </Badge>
+               )}
+-              <Button size="sm" onClick={() => reset(blank())}>
++              <Button size="sm" disabled={busy || !rows} onClick={() => reset(blank())}>
+                 <Plus />
+                 新建工作流
+               </Button>
+@@ -496,8 +580,8 @@
+           </>
+         )}
+         {error && (
+-          <div role="alert" className="space-y-2 rounded-xl border p-3 text-body-sm">
+-            {error}
++          <div className="space-y-2">
++            <Notice tone="error">{error}</Notice>
+             {conflict && entry && (
+               <div className="flex gap-2">
+                 <Button size="sm" variant="outline" disabled={busy} onClick={() => void save(true)}>
+diff --git a/apps/web/src/pages/workflows/workflow-confirmation.tsx b/apps/web/src/pages/workflows/workflow-confirmation.tsx
+--- a/apps/web/src/pages/workflows/workflow-confirmation.tsx
++++ b/apps/web/src/pages/workflows/workflow-confirmation.tsx
+@@ -1,34 +1,138 @@
++import { t } from "@lingui/core/macro";
++import { useTimeout } from "@rakazo/chat-ui/hooks";
+ import { Button, SectionHeading } from "@rakazo/ui-web";
+ import { useState } from "react";
++import { useNavigate } from "react-router-dom";
++import { z } from "zod";
++import { Notice } from "../../components/Notice";
++import { useSave } from "../../lib/query/query";
++import { selectedSpaceId } from "../../lib/query/rpc";
++import { useBoundSpaceId } from "../../lib/query/space-rpc";
+ 
+-export type PendingWorkflow = { leader: string; summary: string; command: string };
+-export function WorkflowConfirmation({ pending }: { pending: PendingWorkflow }) {
++const confirmation = z.object({
++  leader: z.string().trim().min(1),
++  summary: z.string().trim().min(1),
++  command: z.string(),
++  expiresAt: z.iso.datetime({ offset: true }).nullish(),
++});
++export type PendingWorkflow = z.infer<typeof confirmation>;
++const commands: Record<string, string> = {
++  publish: "确认发布工作流",
++  start: "确认启动工作流",
++  bind_routine: "确认绑定例行任务工作流",
++};
++
++export function readConfirmation(
++  status: number,
++  value: unknown,
++  action: string,
++): PendingWorkflow | null {
++  if (status !== 409 || !Object.hasOwn(commands, action)) return null;
++  const parsed = confirmation.safeParse(value);
++  if (!parsed.success) return null;
++  const [verb, id, ...extra] = parsed.data.command.split(" ");
++  return verb === commands[action] && !extra.length && z.uuid().safeParse(id).success
++    ? parsed.data
++    : null;
++}
++
++export function WorkflowConfirmation({
++  pending,
++  dismiss,
++}: {
++  pending: PendingWorkflow;
++  dismiss: () => void;
++}) {
++  const navigate = useNavigate();
++  const bound = useBoundSpaceId();
++  const space = bound === undefined ? selectedSpaceId() : bound;
+   const [hint, show] = useState("");
++  const deadline = pending.expiresAt ? Date.parse(pending.expiresAt) : null;
++  const [now, setNow] = useState(Date.now);
++  const expired = deadline !== null && now >= deadline;
++  useTimeout(
++    () => setNow(Date.now()),
++    deadline === null || expired ? null : Math.min(deadline - now, 2_147_483_647),
++    deadline,
++  );
++  function active() {
++    const current = Date.now();
++    if (deadline === null || current < deadline) return true;
++    // A suspended tab may receive a click or RPC result before its timer fires.
++    setNow(current);
++    return false;
++  }
++  const open = useSave<void, string>({
++    save: async (_, rpc) => {
++      const { current, spaces } = await rpc.spaces.list();
++      const leader = spaces.find((s) => s.id === space)?.aiLeaderBotId;
++      if (
++        !space ||
++        current.id !== space ||
++        !leader ||
++        !current.bots.some(
++          (b) => b.id === leader && b.spaceId === space && b.name === pending.leader,
++        )
++      )
++        throw Error(t`负责人信息已变化，请重新申请确认。`);
++      return `/app/${encodeURIComponent(leader)}?spaceId=${encodeURIComponent(space)}`;
++    },
++    failed: t`无法核实当前负责人，请重试。`,
++    onSaved: (url) => {
++      if (active()) return navigate(url);
++    },
++  });
+   return (
+     <section className="my-3 space-y-2 rounded-xl border p-4 text-body-sm" aria-live="polite">
+       <SectionHeading as="h4">{pending.summary}</SectionHeading>
+-      <p>
+-        等待本人确认。请在 15 分钟内打开「{pending.leader}
+-        」的对话，单独发送下方指令。请先核对操作和版本。
+-      </p>
+-      <div className="flex flex-wrap items-center gap-2">
+-        <code className="select-all break-all rounded-lg bg-muted p-2">{pending.command}</code>
+-        <Button
+-          size="sm"
+-          variant="outline"
+-          onClick={async () => {
+-            try {
+-              await navigator.clipboard.writeText(pending.command);
+-              show("已复制，尚未执行");
+-            } catch {
+-              show("请选中并复制指令");
+-            }
+-          }}
+-        >
+-          复制确认指令
+-        </Button>
+-        {hint && <span>{hint}</span>}
+-      </div>
++      {expired ? (
++        <Notice tone="warning">{t`确认已过期，请收起指令，核对版本后重新申请。`}</Notice>
++      ) : (
++        <>
++          <p>{t`尚未执行。请核对版本，向负责人「${pending.leader}」单独发送下方指令。`}</p>
++          {deadline === null ? (
++            <p>{t`有效期由服务端校验。如已过期，请收起指令后重新申请。`}</p>
++          ) : (
++            <p>{t`截止时间　${new Date(deadline).toLocaleString()}`}</p>
++          )}
++          <div className="flex flex-wrap items-center gap-2">
++            <code className="select-all break-all rounded-lg bg-muted p-2">{pending.command}</code>
++            <Button
++              size="sm"
++              variant="outline"
++              onClick={async () => {
++                if (!active()) return;
++                try {
++                  await navigator.clipboard.writeText(pending.command);
++                  show(t`已复制，尚未执行`);
++                } catch {
++                  show(t`请选中并复制指令`);
++                }
++              }}
++            >
++              {t`复制确认指令`}
++            </Button>
++            <Button
++              size="sm"
++              variant="secondary"
++              disabled={open.pending || !space}
++              onClick={() => {
++                if (active()) open.run();
++              }}
++            >{t`进入负责人会话`}</Button>
++            {hint && <span>{hint}</span>}
++          </div>
++          {open.error && (
++            <Notice tone="error">{t`无法核实当前负责人，请重新读取组织信息。`}</Notice>
++          )}
++        </>
++      )}
++      <Button
++        size="xs"
++        variant="ghost"
++        disabled={!expired && open.pending}
++        onClick={dismiss}
++      >{t`收起指令`}</Button>
+     </section>
+   );
+ }
+diff --git a/apps/web/src/pages/workflows/workflow-operations.tsx b/apps/web/src/pages/workflows/workflow-operations.tsx
+--- a/apps/web/src/pages/workflows/workflow-operations.tsx
++++ b/apps/web/src/pages/workflows/workflow-operations.tsx
+@@ -1,12 +1,15 @@
++import { t } from "@lingui/core/macro";
+ import type { DraftNode, WorkflowDraft } from "@rakazo/contracts";
++import { WorkflowDraftSchema } from "@rakazo/contracts";
+ import { Button, Field, FieldLabel, OptionSelect, SectionHeading, Textarea } from "@rakazo/ui-web";
+-import { useEffect, useId, useState } from "react";
++import { useEffect, useId, useRef, useState } from "react";
++import { z } from "zod";
+ import { Notice } from "../../components/Notice";
+ import { useSave } from "../../lib/query/query";
+ import { useRunSignals } from "../../lib/query/use-run-signals";
+ import { releaseChanges } from "./release-changes.js";
+ import type { PendingWorkflow } from "./workflow-confirmation.js";
+-import { WorkflowConfirmation } from "./workflow-confirmation.js";
++import { readConfirmation, WorkflowConfirmation } from "./workflow-confirmation.js";
+ 
+ type Http = (url: string, init?: RequestInit) => Promise<Response>;
+ const paths = {
+@@ -23,33 +26,55 @@
+   waiting: "等待确认",
+   skipped: "分支已跳过",
+ };
+-type Row = { id: string; name: string; revision: number; state: string };
+-type Run = {
+-  business?: { id: string; state: string; version: number };
+-  deliveries: { id: string; version: number; disposition: string; tries: number }[];
+-  state: string;
+-  definition: WorkflowDraft;
+-  nodes: {
+-    node: string;
+-    state: string;
+-    attempt: number;
+-    reason: string | null;
+-    artifact: string | null;
+-    label: string | null;
+-    body: string | null;
+-    sha256: string | null;
+-  }[];
+-  events: { id: string; kind: string; note: string; at: string }[];
+-};
+-type Dashboard = {
+-  routines: { id: string; name: string; draft: string | null; revision: number | null }[];
+-  triggers: { id: string; outcome: string; instance: string | null }[];
+-  businessTasks: { id: string; state: string }[];
+-  coordinator: boolean;
+-  revision: number;
+-  runs: Row[];
+-};
+-type Release = { id: string; name: string; revision: number };
++const release = z.object({ id: z.uuid(), name: z.string(), revision: z.int().positive() });
++const dashboard = z.object({
++  routines: z.array(
++    z.object({
++      id: z.string(),
++      name: z.string(),
++      draft: z.uuid().nullable(),
++      revision: z.int().nullable(),
++    }),
++  ),
++  triggers: z.array(
++    z.object({ id: z.string(), outcome: z.string(), instance: z.uuid().nullable() }),
++  ),
++  businessTasks: z.array(z.object({ id: z.string(), state: z.string() })),
++  coordinator: z.boolean(),
++  revision: z.int().nonnegative(),
++  runs: z.array(release.extend({ state: z.string() })),
++});
++const detail = z.object({
++  business: z.object({ id: z.string(), state: z.string(), version: z.number() }).optional(),
++  deliveries: z.array(
++    z.object({ id: z.string(), version: z.number(), disposition: z.string(), tries: z.number() }),
++  ),
++  state: z.string(),
++  definition: WorkflowDraftSchema,
++  nodes: z.array(
++    z.object({
++      node: z.uuid(),
++      state: z.string(),
++      attempt: z.number(),
++      reason: z.string().nullable(),
++      artifact: z.string().nullable(),
++      label: z.string().nullable(),
++      body: z.string().nullable(),
++    }),
++  ),
++});
++type Dashboard = z.infer<typeof dashboard>;
++type Release = z.infer<typeof release>;
++type Run = z.infer<typeof detail>;
++type Command = { action: string; id?: string; [key: string]: unknown };
++class RunRefusal extends Error {
++  constructor(
++    readonly status: number,
++    message: string,
++  ) {
++    super(message);
++  }
++}
+ export function WorkflowOperations({
+   request,
+   copy,
+@@ -58,6 +83,7 @@
+   copy: (definition: WorkflowDraft) => void;
+ }) {
+   const fieldId = useId();
++  const starts = useRef(new Map<string, string>());
+   const [data, setData] = useState<Dashboard | null>(null),
+     [versions, setVersions] = useState<Release[]>([]);
+   const [confirmation, setConfirmation] = useState<PendingWorkflow | null>(null);
+@@ -88,55 +114,106 @@
+         const values = await Promise.all(
+           urls.map(async (url) => {
+             const r = await request(url, { signal: controller.signal });
+-            const v = await r.json();
+-            if (!r.ok) throw Error(v.error || "读取失败");
+-            return v;
++            if (!r.ok)
++              throw new RunRefusal(
++                r.status,
++                [401, 403].includes(r.status)
++                  ? t`没有运行权限，请核对当前空间。`
++                  : t`读取失败，请刷新重试。`,
++              );
++            return r.json();
+           }),
+         );
+         if (!controller.signal.aborted) {
+-          setData(values[0]);
+-          setVersions(values[1].versions);
+-          setRun(values[2] ?? null);
++          const next = dashboard.parse(values[0]);
++          const releases = z.array(release).parse(values[1]?.versions);
++          const current = selected ? detail.parse(values[2]) : null;
++          setData(next);
++          setVersions(releases);
++          setRun(current);
++          if (!next.coordinator) setConfirmation(null);
++          setRoutine((old) => (next.routines.some((r) => r.id === old) ? old : ""));
++          setBusinessTask((old) => (next.businessTasks.some((item) => item.id === old) ? old : ""));
+           setError("");
+         }
+       } catch (e) {
+-        if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "读取失败");
++        if (!controller.signal.aborted) {
++          setData(null);
++          setComparison(null);
++          setReasons({});
++          setVersions([]);
++          setRun(null);
++          setConfirmation(null);
++          setError(e instanceof RunRefusal ? e.message : t`无法核实版本与运行记录，请重试。`);
++        }
+       }
+     }
+     void read();
+     return () => controller.abort();
+   }, [request, selected, refresh]);
+   const operation = useSave({
+-    save: async (body: object) => {
++    save: async (body: Command) => {
+       const r = await request(paths.runs, {
+         method: "POST",
+         headers: { "content-type": "application/json" },
+         body: JSON.stringify(body),
+       });
++      if ([401, 403].includes(r.status))
++        throw new RunRefusal(r.status, t`当前空间或协调授权已失效，请重新读取。`);
+       const v = await r.json();
+-      if (!v.confirmation && !r.ok) throw Error(v.error || "操作失败");
+-      return v;
++      const pending = readConfirmation(r.status, v?.confirmation, body.action);
++      if (pending) return { pending };
++      if (
++        !r.ok ||
++        !v ||
++        v.confirmation ||
++        (body.action === "start" ? v.id !== body.id : v.ok !== true && typeof v.state !== "string")
++      ) {
++        const message =
++          r.status === 409
++            ? t`操作冲突，请刷新后核对版本和授权。`
++            : r.status === 400 || r.status === 404
++              ? t`操作不可用，请核对版本、任务和岗位。`
++              : t`未能确认操作结果，请先核对运行记录。`;
++        throw new RunRefusal(r.status, message);
++      }
++      return { id: body.action === "start" ? body.id : undefined };
+     },
+-    failed: "操作失败",
+-    onSaved(v) {
+-      if (v.confirmation) {
+-        setConfirmation(v.confirmation);
++    failed: t`操作失败，请先核对运行记录。`,
++    onSaved(v, body) {
++      if (body.action === "start") {
++        for (const [key, id] of starts.current) if (id === body.id) starts.current.delete(key);
++      }
++      if (v.pending) {
++        setConfirmation(v.pending);
+         return;
+       }
+-      if (v.id) setSelected(v.id);
++      if (v.id) {
++        setRun(null);
++        setSelected(v.id);
++      }
+       setReasons({});
+       update((x) => x + 1);
+     },
+   });
+-  function act(body: object) {
+-    setConfirmation(null);
++  function act(body: Command) {
++    if (!data || busy || confirmation) return;
+     operation.run(body);
+   }
++  function start(v: Release) {
++    if (!data?.coordinator || busy || confirmation) return;
++    if (!window.confirm(t`启动「${v.name}」修订 ${v.revision}，允许所选 Bot 处理输入？`)) return;
++    const target = { draft: v.id, revision: v.revision, businessTask: businessTask || undefined };
++    const key = JSON.stringify(target);
++    const id = starts.current.get(key) ?? crypto.randomUUID();
++    starts.current.set(key, id);
++    act({ action: "start", id, ...target });
++  }
+   async function loadRelease(v: Release): Promise<WorkflowDraft> {
+     const q = await request(`${paths.drafts}?id=${encodeURIComponent(v.id)}&release=${v.revision}`);
+     const result = await q.json();
+     if (!q.ok) throw Error(result.error || "打开版本失败");
+-    return result.definition;
++    return WorkflowDraftSchema.parse(result.definition);
+   }
+   function previousVersion(v: Release) {
+     return versions
+@@ -164,12 +241,48 @@
+   }
+   const duplicateRelease = useSave({ save: loadRelease, failed: "打开版本失败", onSaved: copy });
+   const duplicate = duplicateRelease.run;
+-  const busy = operation.pending || compareRelease.pending || duplicateRelease.pending;
++  const unavailable =
++    operation.error instanceof RunRefusal && [401, 403, 409].includes(operation.error.status);
++  const busy =
++    !!confirmation ||
++    !!error ||
++    unavailable ||
++    operation.pending ||
++    compareRelease.pending ||
++    duplicateRelease.pending;
+   const summary = (n: DraftNode) => run?.nodes.find((x) => x.node === n.id);
+   return (
+     <div className="space-y-4">
+-      {confirmation && <WorkflowConfirmation key={confirmation.command} pending={confirmation} />}
++      {confirmation && (
++        <WorkflowConfirmation
++          key={confirmation.command}
++          pending={confirmation}
++          dismiss={() => setConfirmation(null)}
++        />
++      )}
++      {operation.error && (
++        <Notice tone="error">
++          {operation.error instanceof RunRefusal
++            ? operation.error.message
++            : t`未能确认操作结果，请先核对运行记录。`}
++        </Notice>
++      )}
+       {error && <Notice tone="error">{error}</Notice>}
++      {(error || operation.error) && (
++        <Button
++          variant="secondary"
++          size="sm"
++          onClick={() => {
++            setSelected("");
++            setRun(null);
++            setData(null);
++            setVersions([]);
++            operation.reset();
++            refreshDashboard();
++          }}
++        >{t`重新读取`}</Button>
++      )}
++      {!error && !data && <p role="status">{t`正在读取版本与运行记录…`}</p>}
+       {data && (
+         <section className="flex flex-wrap items-center justify-between gap-2 rounded-xl border p-3">
+           <span>
+@@ -200,6 +313,7 @@
+                 id={`${fieldId}-routine`}
+                 aria-label="例行任务完成后启动"
+                 value={routine}
++                disabled={busy}
+                 onValueChange={setRoutine}
+                 options={[
+                   { value: "", label: "选择例行任务" },
+@@ -229,6 +343,7 @@
+               id={`${fieldId}-task`}
+               aria-label="关联业务任务"
+               value={businessTask}
++              disabled={busy}
+               onValueChange={setBusinessTask}
+               options={[
+                 { value: "", label: "仅在私人工作台运行" },
+@@ -240,7 +355,7 @@
+             />
+           </label>
+         )}
+-        {!versions.length && <p className="text-muted-foreground">暂无发布版本</p>}
++        {data && !versions.length && <p className="text-muted-foreground">暂无发布版本</p>}
+         {versions.map((v) => (
+           <div key={v.id + v.revision} className="flex flex-wrap items-center gap-2 border-b py-2">
+             <span className="mr-auto">
+@@ -249,7 +364,7 @@
+             </span>
+             {routine &&
+               data?.coordinator &&
+-              !data.routines.find((r) => r.id === routine)?.draft && (
++              data.routines.some((r) => r.id === routine && !r.draft) && (
+                 <Button
+                   size="xs"
+                   variant="outline"
+@@ -275,20 +390,7 @@
+             <Button size="xs" variant="ghost" disabled={busy} onClick={() => void duplicate(v)}>
+               用此版本创建草稿
+             </Button>
+-            <Button
+-              size="xs"
+-              disabled={!data?.coordinator || busy}
+-              onClick={() => {
+-                if (window.confirm("确认启动这个版本，允许节点使用所选 Bot 处理已交付的输入？"))
+-                  void act({
+-                    action: "start",
+-                    id: crypto.randomUUID(),
+-                    draft: v.id,
+-                    revision: v.revision,
+-                    businessTask: businessTask || undefined,
+-                  });
+-              }}
+-            >
++            <Button size="xs" disabled={!data?.coordinator || busy} onClick={() => start(v)}>
+               启动
+             </Button>
+           </div>
+@@ -323,7 +425,7 @@
+       <section>
+         <div className="flex items-center justify-between">
+           <SectionHeading>运行记录</SectionHeading>
+-          <Button variant="ghost" size="sm" onClick={refreshDashboard}>
++          <Button variant="ghost" size="sm" disabled={operation.pending} onClick={refreshDashboard}>
+             刷新
+           </Button>
+         </div>
+@@ -332,19 +434,23 @@
+             <summary>例行任务触发记录</summary>
+             {data.triggers.map((t) => (
+               <p key={t.id}>
+-                {t.id}
+                 <span className="ms-2 text-muted-foreground">{t.outcome}</span>
+               </p>
+             ))}
+           </details>
+         )}
+-        {!data?.runs.length && <p className="text-muted-foreground">暂无运行记录</p>}
++        {data && !data.runs.length && <p className="text-muted-foreground">暂无运行记录</p>}
+         {data?.runs.map((r) => (
+           <div key={r.id}>
+             <Button
+               size="sm"
+               variant="ghost"
++              disabled={busy}
+               onClick={() => {
++                if (r.id === selected) {
++                  refreshDashboard();
++                  return;
++                }
+                 setRun(null);
+                 setSelected(r.id);
+                 setReasons({});
+diff --git a/apps/web/src/pages/workflows/workflow-manager.test.tsx b/apps/web/src/pages/workflows/workflow-manager.test.tsx
+new file mode 100644
+--- /dev/null
++++ b/apps/web/src/pages/workflows/workflow-manager.test.tsx
+@@ -0,0 +1,319 @@
++// @vitest-environment jsdom
++import { deferred, flush } from "@rakazo/core/test-async";
++import { act } from "react";
++import { createMemoryRouter, RouterProvider } from "react-router-dom";
++import { afterEach, beforeEach, expect, it, vi } from "vitest";
++import { QueryUserProvider } from "../../lib/query/query";
++import { createQueryRoot } from "../../lib/query/query-root.test-support";
++import { SpaceRpcProvider } from "../../lib/query/space-rpc";
++import { readConfirmation, WorkflowConfirmation } from "./workflow-confirmation";
++import { WorkflowManager } from "./workflow-manager";
++
++const list = vi.hoisted(() => vi.fn());
++vi.mock("../../lib/query/follow-stream", () => ({ followStream: () => () => {} }));
++vi.mock("../../lib/query/rpc", async (original) => ({
++  ...(await original<typeof import("../../lib/query/rpc")>()),
++  rpcForSpace: () => ({ spaces: { list } }),
++}));
++const id = "40000000-0000-4000-8000-000000000001";
++const nonce = "40000000-0000-4000-8000-000000000002";
++const definition = { schemaVersion: 1, name: "周会", category: "", nodes: [], edges: [] };
++const version = { id, name: "周会", revision: 4 };
++const dashboard = {
++  runs: [],
++  routines: [],
++  triggers: [],
++  businessTasks: [],
++  coordinator: true,
++  revision: 2,
++};
++const pending = (action: "发布" | "启动") => ({
++  leader: "组长",
++  summary: `${action}「周会」修订 4`,
++  command: `确认${action}工作流 ${nonce}`,
++});
++const post = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
++let host: HTMLDivElement,
++  root: ReturnType<typeof createQueryRoot>,
++  router: ReturnType<typeof createMemoryRouter>;
++let authorized: boolean;
++let reads: string[];
++const button = (text: string) =>
++  [...host.querySelectorAll("button")].find((b) => b.textContent === text);
++const ready = async (text: string) =>
++  vi.waitFor(async () => {
++    await act(flush);
++    expect(host.textContent).toContain(text);
++  });
++const click = async (text: string) => {
++  await ready(text);
++  expect(button(text)?.disabled).toBe(false);
++  await act(async () => button(text)!.click());
++};
++beforeEach(() => {
++  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  vi.stubGlobal(
++    "ResizeObserver",
++    class {
++      observe() {}
++      disconnect() {}
++    },
++  );
++  vi.spyOn(window, "confirm").mockReturnValue(true);
++  host = document.body.appendChild(document.createElement("div"));
++  root = createQueryRoot(host);
++  authorized = true;
++  reads = [];
++  list.mockReset();
++  post.mockReset();
++  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
++    if (init.method === "POST") return post(url, init);
++    reads.push(url);
++    if (url.endsWith("?published=1")) return Response.json({ versions: [version] });
++    if (url.endsWith("/workflow-runs"))
++      return Response.json({ ...dashboard, coordinator: authorized });
++    if (url.includes("/workflow-runs?id="))
++      return Response.json({ state: "running", definition, nodes: [], deliveries: [] });
++    if (url.endsWith("?id=" + id)) return Response.json({ revision: 4, definition });
++    if (url.endsWith("/workflow-drafts")) return Response.json({ items: [] });
++    throw Error("unexpected read");
++  });
++});
++afterEach(async () => {
++  await act(async () => root.unmount());
++  router?.dispose();
++  host.remove();
++  root.queryClient.clear();
++  vi.restoreAllMocks();
++  vi.unstubAllGlobals();
++});
++async function render(draftId?: string) {
++  router = createMemoryRouter([
++    { path: "/", element: <WorkflowManager surface="embedded" draftId={draftId} bots={[]} /> },
++    { path: "/app/:bot", element: <p>会话</p> },
++  ]);
++  await act(async () =>
++    root.render(
++      <QueryUserProvider value="employee">
++        <SpaceRpcProvider spaceId="team">
++          <RouterProvider router={router} />
++        </SpaceRpcProvider>
++      </QueryUserProvider>,
++    ),
++  );
++  await ready(draftId ? "发布此版本" : "还没有草稿");
++}
++it("publishes only a saved head, pins the space and rejects edits during submission", async () => {
++  const wait = deferred<Response>();
++  post.mockReturnValue(wait.promise);
++  await render(id);
++  await click("发布此版本");
++  expect(button("发布此版本")!.disabled).toBe(true);
++  expect(post).toHaveBeenCalledTimes(1);
++  const [url, init] = post.mock.calls[0]!;
++  expect(url).toBe("/api/v1/torchling/workflow-drafts?publish=1");
++  expect(new Headers(init.headers).get("x-rakazo-space-id")).toBe("team");
++  expect(JSON.parse(String(init.body))).toEqual({ id, revision: 4, definition });
++  await act(async () => wait.resolve(Response.json({ published: true, revision: 4 })));
++  await ready("已发布，修订 4");
++});
++it("hides an unconfirmed publication when the draft changes", async () => {
++  post.mockResolvedValue(Response.json({ confirmation: pending("发布") }, { status: 409 }));
++  await render(id);
++  await click("发布此版本");
++  await ready(pending("发布").command);
++  expect(host.textContent).not.toContain("已发布，");
++  const input = host.querySelector<HTMLInputElement>("#wf-name")!;
++  await act(async () => {
++    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
++      input,
++      "下一版",
++    );
++    input.dispatchEvent(new Event("input", { bubbles: true }));
++  });
++  expect(host.querySelector("code")).toBeNull();
++  expect(button("发布此版本")!.disabled).toBe(true);
++});
++it("shows publish validation issues instead of a confirmation from a failed response", async () => {
++  post.mockResolvedValue(
++    Response.json({ issues: ["缺少开始节点"], confirmation: pending("发布") }, { status: 422 }),
++  );
++  await render(id);
++  await click("发布此版本");
++  await ready("缺少开始节点");
++  expect(host.querySelector("code")).toBeNull();
++});
++it("distinguishes a stale revision from an approval", async () => {
++  post.mockResolvedValue(Response.json({ error: "changed" }, { status: 409 }));
++  await render(id);
++  await click("发布此版本");
++  await ready("读取最新版");
++  expect(button("发布此版本")!.disabled).toBe(true);
++  expect(host.querySelector("code")).toBeNull();
++});
++it("keeps an unauthorized release disabled", async () => {
++  authorized = false;
++  await render();
++  await click("版本与运行");
++  await ready("未授权");
++  expect(button("启动")!.disabled).toBe(true);
++  expect(post).not.toHaveBeenCalled();
++});
++it("requires owner action in the verified leader chat without sending a message or starting twice", async () => {
++  post.mockResolvedValue(Response.json({ confirmation: pending("启动") }, { status: 409 }));
++  await render();
++  await click("版本与运行");
++  await click("启动");
++  await ready(pending("启动").command);
++  expect(button("启动")!.disabled).toBe(true);
++  expect(reads.some((s) => s.includes("/workflow-runs?id="))).toBe(false);
++  const [url, init] = post.mock.calls[0]!;
++  expect(url).toBe("/api/v1/torchling/workflow-runs");
++  expect(JSON.parse(String(init.body))).toEqual({
++    action: "start",
++    draft: id,
++    revision: 4,
++    id: expect.any(String),
++  });
++  const current = { id: "team", bots: [{ id: "lead", spaceId: "team", name: "组长" }] };
++  list.mockResolvedValueOnce({ current, spaces: [{ id: "another", aiLeaderBotId: "lead" }] });
++  await click("进入负责人会话");
++  await ready("无法核实当前负责人");
++  expect(router.state.location.pathname).toBe("/");
++  list.mockResolvedValueOnce({ current, spaces: [{ id: "team", aiLeaderBotId: "lead" }] });
++  await click("进入负责人会话");
++  expect(router.state.location.pathname + router.state.location.search).toBe(
++    "/app/lead?spaceId=team",
++  );
++  expect(post).toHaveBeenCalledTimes(1);
++});
++it("reuses the private start id after a lost reply and opens the acknowledged run", async () => {
++  post
++    .mockRejectedValueOnce(Error("offline"))
++    .mockImplementationOnce(async (_, init) =>
++      Response.json({ id: JSON.parse(String(init.body)).id }),
++    );
++  await render();
++  await click("版本与运行");
++  await click("启动");
++  await ready("未能确认操作结果");
++  await click("启动");
++  await ready("运行中");
++  expect(post.mock.calls[0]![1].body).toBe(post.mock.calls[1]![1].body);
++  expect(reads).toContain(
++    "/api/v1/torchling/workflow-runs?id=" + JSON.parse(String(post.mock.calls[0]![1].body)).id,
++  );
++});
++it("does not treat a refusal as an invitation to confirm", async () => {
++  post.mockResolvedValue(Response.json({ confirmation: pending("启动") }, { status: 403 }));
++  await render();
++  await click("版本与运行");
++  await click("启动");
++  await ready("协调授权已失效");
++  expect(host.querySelector("code")).toBeNull();
++  expect(button("启动")!.disabled).toBe(true);
++});
++it("rejects a mismatched operation and trailing content on confirmation commands", () => {
++  expect(readConfirmation(409, pending("发布"), "start")).toBeNull();
++  expect(
++    readConfirmation(
++      409,
++      { ...pending("启动"), command: pending("启动").command + " extra" },
++      "start",
++    ),
++  ).toBeNull();
++});
++
++it("does not promise a new lifetime when the server omitted a deadline", async () => {
++  post.mockImplementation(async () =>
++    Response.json({ confirmation: pending("发布") }, { status: 409 }),
++  );
++  await render(id);
++  for (let attempt = 0; attempt < 2; attempt++) {
++    await click("发布此版本");
++    await ready("有效期由服务端校验");
++    expect(host.textContent).not.toContain("15 分钟");
++    expect(host.textContent).not.toContain("截止时间");
++    expect(button("复制确认指令")?.disabled).toBe(false);
++    await click("收起指令");
++  }
++});
++it("expires at the same absolute instant after remount, even with an offset", async () => {
++  const start = Date.parse("2026-12-14T10:00:00Z");
++  const expiresAt = "2026-12-14T18:00:05+08:00";
++  const authorization = readConfirmation(409, { ...pending("启动"), expiresAt }, "start")!;
++  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: start });
++  try {
++    router = createMemoryRouter([
++      { path: "/", element: <WorkflowConfirmation pending={authorization} dismiss={() => {}} /> },
++    ]);
++    async function mount(key: string) {
++      await act(async () =>
++        root.render(
++          <QueryUserProvider value="employee">
++            <SpaceRpcProvider spaceId="team">
++              <RouterProvider key={key} router={router} />
++            </SpaceRpcProvider>
++          </QueryUserProvider>,
++        ),
++      );
++    }
++    await mount("first");
++    expect(host.textContent).toContain("截止时间");
++    await act(async () => {
++      await vi.advanceTimersByTimeAsync(4000);
++    });
++    await mount("reopened");
++    await act(async () => {
++      await vi.advanceTimersByTimeAsync(999);
++    });
++    expect(button("复制确认指令")).toBeDefined();
++    await act(async () => {
++      await vi.advanceTimersByTimeAsync(1);
++    });
++    expect(host.textContent).toContain("确认已过期");
++    expect(button("进入负责人会话")).toBeUndefined();
++    await mount("after-expiry");
++    expect(host.querySelector("code")).toBeNull();
++    expect(button("复制确认指令")).toBeUndefined();
++    expect(host.textContent).toContain("重新申请");
++    expect(button("收起指令")?.disabled).toBe(false);
++  } finally {
++    vi.useRealTimers();
++  }
++});
++it("does not navigate if the deadline passes while verifying the leader", async () => {
++  const until = Date.now() + 60000;
++  const wait = deferred<unknown>();
++  list.mockReturnValueOnce(wait.promise);
++  const confirmation = { ...pending("启动"), expiresAt: new Date(until).toISOString() };
++  post.mockResolvedValue(Response.json({ confirmation }, { status: 409 }));
++  await render();
++  await click("版本与运行");
++  await click("启动");
++  await click("进入负责人会话");
++  vi.spyOn(Date, "now").mockReturnValue(until);
++  const current = { id: "team", bots: [{ id: "lead", spaceId: "team", name: "组长" }] };
++  await act(async () => wait.resolve({ current, spaces: [{ id: "team", aiLeaderBotId: "lead" }] }));
++  await ready("确认已过期");
++  expect(router.state.location.pathname).toBe("/");
++  expect(host.querySelector("code")).toBeNull();
++});
++it("blocks a copy after suspension before the expiry timer runs", async () => {
++  const until = Date.now() + 60000;
++  const confirmation = { ...pending("发布"), expiresAt: new Date(until).toISOString() };
++  post.mockResolvedValue(Response.json({ confirmation }, { status: 409 }));
++  await render(id);
++  await click("发布此版本");
++  await ready("复制确认指令");
++  vi.spyOn(Date, "now").mockReturnValue(until);
++  const copy = vi.fn();
++  vi.stubGlobal("navigator", { clipboard: { writeText: copy } });
++  await act(async () => button("复制确认指令")!.click());
++  expect(copy).not.toHaveBeenCalled();
++  expect(host.textContent).toContain("确认已过期");
++});
++it("rejects invalid or offset-free deadline values", () => {
++  for (const expiresAt of ["bad", "2026-12-14T12:00:00", 0])
++    expect(readConfirmation(409, { ...pending("启动"), expiresAt }, "start")).toBeNull();
++});
+diff --git a/apps/web/src/shell-v3/TorchlingAppShell.test.tsx b/apps/web/src/shell-v3/TorchlingAppShell.test.tsx
+--- a/apps/web/src/shell-v3/TorchlingAppShell.test.tsx
++++ b/apps/web/src/shell-v3/TorchlingAppShell.test.tsx
+@@ -506,12 +506,12 @@
+ });
+ 
+ it.each(["/w/tasks/workflows", "/w/capability/workflows"])(
+-  "embeds the workflow editor in draft-only mode on %s",
++  "offers versions in a private workspace and defers reading runs until selected on %s",
+   async (path) => {
+     await start(path, true);
+     await ready('[data-surface="embedded"] [data-testid="workflow-manager"]');
+     expect(host.textContent).toContain("新建工作流");
+-    expect(host.textContent).not.toContain("版本与运行");
++    expect(host.textContent).toContain("版本与运行");
+     const buttons = Array.from(host.querySelectorAll("button"), (b) => b.textContent);
+     expect(buttons).not.toContain("启动");
+     expect(buttons).not.toContain("发布此版本");
+@@ -519,6 +519,29 @@
+   },
+ );
+ 
++it("keeps projects in draft mode and unlocks organization workflows for their owner", async () => {
++  directory.spaces.push(
++    { kind: "project", id: "project", name: "项目空间" },
++    { kind: "ai-organization", id: "team", name: "试验组" },
++  );
++  try {
++    await start("/w/tasks/workflows?spaceId=project");
++    await ready('[data-testid="workflow-manager"]', "仅支持草稿");
++    expect(host.textContent).not.toContain("版本与运行");
++    await act(async () => {
++      await router.navigate("/w/tasks/workflows?spaceId=team");
++    });
++    await ready('[data-testid="workflow-manager"]', "版本与运行");
++    expect(host.querySelector('[aria-label="所在空间"]')?.textContent).toContain("试验组");
++    const reads = request.mock.calls.filter(([url]) => String(url).endsWith("/workflow-drafts"));
++    expect(new Headers(reads.at(-1)?.[1]?.headers).get("x-rakazo-space-id")).toBe("team");
++    expect(host.querySelector('a[href="/w/tasks/list?spaceId=home"]')).toBeTruthy();
++    expect(host.querySelector('a[href="/w/tasks/workflows?spaceId=team"]')).toBeTruthy();
++  } finally {
++    directory.spaces.splice(1);
++  }
++});
++
+ it("shows the two disabled host paths without a direct connector", async () => {
+   await start("/w/capability/harness");
+   await ready('[data-surface="embedded"]');
+@@ -555,11 +578,17 @@
+       );
+     });
+     await start("/w/org");
+-    await ready('nav[aria-label="组织资料"]');
+-    await vi.waitFor(async () => {
+-      await act(flush);
+-      expect(structure).toHaveBeenCalled();
+-    });
++    await vi.waitFor(
++      async () => {
++        await act(flush);
++        expect(
++          host.querySelector('nav[aria-label="组织资料"]'),
++          host.textContent ?? "",
++        ).toBeTruthy();
++        expect(structure).toHaveBeenCalled();
++      },
++      { timeout: 5000 },
++    );
+     if (state === "error") await ready('[role="alert"]');
+     if (state === "ready") {
+       await ready('[data-primary="member"]');

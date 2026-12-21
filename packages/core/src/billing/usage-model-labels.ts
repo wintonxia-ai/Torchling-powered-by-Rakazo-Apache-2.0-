@@ -4,6 +4,7 @@ import type {
   UsageBreakdown,
   UsageBreakdownBot,
 } from "@rakazo/contracts";
+import { OPENAI_COMPATIBLE_PROVIDER_ID } from "@rakazo/contracts/model-connections";
 import { canonicalPiProviderId } from "@rakazo/contracts/model-provider";
 
 type ModelIdentity = UsageBreakdown["modelOptions"][number];
@@ -57,6 +58,7 @@ export function usageModelLabels(
   models: ModelIdentity[],
   catalog: readonly CatalogName[],
   fallbackLabel: string,
+  showConfiguredNames = false,
 ) {
   const catalogModels = new Map<string, CatalogName>();
   const providerNames = new Map<string, string>();
@@ -72,7 +74,14 @@ export function usageModelLabels(
     const canonical = canonicalPiProviderId(provider);
     const entry = catalogModels.get(usageModelKey({ provider: canonical, model }));
     return {
-      modelLabel: entry?.label ?? fallbackLabel,
+      modelLabel:
+        entry?.label ??
+        (showConfiguredNames &&
+        canonical === OPENAI_COMPATIBLE_PROVIDER_ID &&
+        /^[a-z][a-z0-9._-]{0,95}$/iu.test(model) &&
+        !/^(?:sk-|c[a-z0-9]{20,}$|[0-9a-f]{24,}$)/iu.test(model)
+          ? model
+          : fallbackLabel),
       providerLabel: entry?.providerName ?? providerNames.get(canonical),
     };
   };
@@ -101,6 +110,7 @@ export function usageModelLabels(
   );
   const options = candidates.map((model) => ({
     ...model,
+    name: model.label,
     label: needsReferences ? `${references.get(model.key)}. ${model.label}` : model.label,
   }));
   return { options, byKey: new Map(options.map((model) => [model.key, model])), labelsFor };

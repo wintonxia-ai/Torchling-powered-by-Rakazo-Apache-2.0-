@@ -6,6 +6,7 @@ import type { PrismaClient } from "../database/client.js";
 import { Prisma } from "../database/client.js";
 import { runAsSystem } from "../database/row-security.js";
 import { withTransactionRetry } from "../database/transaction-retry.js";
+import { fenceSpace, lockDocMembers } from "../doc-engine/asset-store.js";
 import { cancelRunsInTransaction } from "../runs/cancel-runs.js";
 import { appendEventInTransaction } from "../threads/events.js";
 import { activeRunStatuses } from "../threads/thread-listing.js";
@@ -20,6 +21,8 @@ import {
   recordInvitationEmail,
 } from "./organization-members.js";
 import {
+  countActiveSpacesForMember,
+  lockOrganizationSpaces,
   lockSpaceDeletion,
   MAX_SPACES_PER_MEMBER,
   personalOrganizationIds,
@@ -202,6 +205,13 @@ export async function addSpaceMember(
   input: SpaceRef & { memberUserId: string },
 ): Promise<boolean> {
   return prisma.$transaction(async (tx) => {
+    // Take the organization lock before the Space lock, as organization deletion does.
+    const target = await tx.spaceMember.findUnique({
+      where: { spaceId_userId: { spaceId: input.spaceId, userId: input.userId } },
+      select: { organizationId: true },
+    });
+    if (!target) throw new SpaceOwnerRequiredError();
+    await lockOrganizationSpaces(tx, target.organizationId);
     // Under the lock a deletion and a handover take, so the owner and the Space are current.
     await lockSpaceDeletion(tx, input.spaceId);
     await requireSpaceOwner(tx, input);
@@ -228,9 +238,7 @@ export async function addSpaceMember(
       select: { id: true },
     });
     if (already) return false;
-    const count = await tx.spaceMember.count({
-      where: { organizationId: space.organizationId, userId: input.memberUserId },
-    });
+    const count = await countActiveSpacesForMember(tx, space.organizationId, input.memberUserId);
     if (count >= MAX_SPACES_PER_MEMBER) throw new SpaceLimitError();
     await tx.spaceMember.upsert({
       where: { spaceId_userId: { spaceId: input.spaceId, userId: input.memberUserId } },
@@ -399,6 +407,7 @@ export async function acceptSpaceInvite(
         const { invite, alreadyMember } = await findInvite(tx, input.token, input.userId);
         const result = { spaceId: invite.spaceId, organizationId: invite.space.organizationId };
         if (alreadyMember) return { ...result, joined: false };
+        await lockOrganizationSpaces(tx, invite.space.organizationId);
         await lockSpaceDeletion(tx, invite.spaceId);
         const now = new Date();
         const claimed = await tx.spaceInvite.updateMany({
@@ -436,6 +445,14 @@ export async function acceptSpaceInvite(
             });
           }
         }
+        if (existing) {
+          await lockDocMembers(tx, input.userId, organizationId);
+          if (
+            (await countActiveSpacesForMember(tx, organizationId, input.userId)) >=
+            MAX_SPACES_PER_MEMBER
+          )
+            throw new SpaceLimitError();
+        }
         await tx.spaceMember.upsert({
           where: { spaceId_userId: { spaceId: invite.spaceId, userId: input.userId } },
           create: {
@@ -449,6 +466,7 @@ export async function acceptSpaceInvite(
           // An invite into the default Space finds the trigger's row, which copied the org role.
           update: { role: "member" },
         });
+        if (existing) await fenceSpace(tx, organizationId, invite.spaceId, input.userId);
         return { ...result, joined: true };
       },
       { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
@@ -679,6 +697,7 @@ async function departSpace(
             },
           });
           if (!departing) throw new SpaceMemberNotFoundError();
+          await lockDocMembers(tx, userId, departing.organizationId);
           // A removal from the organization stops for someone who has joined it again meanwhile:
           // they are a full member once more, and keep their Spaces.
           if (fallbackOwnerId && departing.member.role !== GUEST_ROLE)
@@ -866,6 +885,7 @@ async function departSpace(
               spaceMemberships: { none: {} },
             },
           });
+          await fenceSpace(tx, departing.organizationId, spaceId, userId);
           return {
             cancelledRunIds,
             continuationRunIds,

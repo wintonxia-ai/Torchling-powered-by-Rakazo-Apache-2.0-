@@ -1,14 +1,24 @@
-import { chatBoundaryOrder, engineeringTask, EngineeringWorkOrder } from "@rakazo/contracts";
 import { randomUUID } from "node:crypto";
-import { setTimeout as delay } from "node:timers/promises";
-import { engineeringGrantIssue, engineeringTrialConfig, engineeringTrialProfiles, engineeringSignature } from "@rakazo/adapters";
+import {
+  engineeringGrantIssue,
+  engineeringSignature,
+  engineeringTrialConfig,
+  engineeringTrialProfiles,
+} from "@rakazo/adapters";
+import { chatBoundaryOrder, EngineeringWorkOrder, engineeringTask } from "@rakazo/contracts";
+import { abortableDelay, deadlineSignal } from "@rakazo/core";
 import type { Pool } from "@rakazo/db";
 
 type Source = { org: string; bot: string; member_id: string; conversation: string; seq: string };
 export const engineeringCommand = "/工程联调 修复示例仓库 README";
 export async function queueEngineering(tx: Pick<Pool, "query">, r: Source) {
   const cfg = engineeringTrialConfig();
-  if (!cfg || cfg.task_kind!=="fix-readme-bom" || cfg.organization_id !== r.org || cfg.bot_id !== r.bot || cfg.user !== r.member_id)
+  if (
+    cfg?.task_kind !== "fix-readme-bom" ||
+    cfg.organization_id !== r.org ||
+    cfg.bot_id !== r.bot ||
+    cfg.user !== r.member_id
+  )
     return "当前会话尚未配置示例仓库工程授权。";
   const target = {
     project_id: cfg.project_id,
@@ -21,7 +31,12 @@ export async function queueEngineering(tx: Pick<Pool, "query">, r: Source) {
   );
   return "已排队，工程结果将回到这条消息。";
 }
-export async function directBoundaryOrder(tx: Pick<Pool, "query">, r: Source, space: string, prompt: string) {
+export async function directBoundaryOrder(
+  tx: Pick<Pool, "query">,
+  r: Source,
+  space: string,
+  prompt: string,
+) {
   const text = prompt.trim().replace(/^交给\s*OpenHands\s*[：:]\s*/iu, "");
   if (!/^空输入边界测试[：:]/u.test(text)) return null;
   const order = chatBoundaryOrder(text);
@@ -33,26 +48,49 @@ export async function directBoundaryOrder(tx: Pick<Pool, "query">, r: Source, sp
     "SELECT DISTINCT role_key,role_name FROM torchling_governance.workflow_engineering_roles WHERE org=$1 AND uid=$2 AND bot=$3 AND 'gateway:add-boundary-test'=ANY(task_capabilities)",
     [r.org, r.member_id, r.bot],
   );
-  if (roles.rows.length !== 1) return "此任务需要一个有效且唯一的 OpenHands 工程岗位，工单尚未发出。";
-  const {role_key, role_name} = roles.rows[0];
-  const issue = await engineeringGrantIssue(cfg,order);
-  const target = {project_id:cfg.project_id, repository_ref:cfg.repository_ref, branch:cfg.branch, direct_role:role_key};
+  if (roles.rows.length !== 1)
+    return "此任务需要一个有效且唯一的 OpenHands 工程岗位，工单尚未发出。";
+  const { role_key, role_name } = roles.rows[0];
+  const issue = await engineeringGrantIssue(cfg, order);
+  const target = {
+    project_id: cfg.project_id,
+    repository_ref: cfg.repository_ref,
+    branch: cfg.branch,
+    direct_role: role_key,
+  };
   await tx.query(
     "INSERT INTO torchling_governance.engineering_requests(request_id,conversation,turn_seq,org,bot,uid,target,work_order,state) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",
-    [randomUUID(), r.conversation, r.seq, r.org, r.bot, r.member_id, target, order, issue ? "rejected" : "queued"],
+    [
+      randomUUID(),
+      r.conversation,
+      r.seq,
+      r.org,
+      r.bot,
+      r.member_id,
+      target,
+      order,
+      issue ? "rejected" : "queued",
+    ],
   );
   if (issue) return issue;
   await tx.query(
     "INSERT INTO torchling_governance.task_role_bindings(org,uid,space,bot,task,role_key,role_name) VALUES($1,$2,$3,$4,$5,$6,$7)",
-    [r.org,r.member_id,space,r.bot,r.conversation+":"+r.seq,role_key,role_name],
+    [r.org, r.member_id, space, r.bot, `${r.conversation}:${r.seq}`, role_key, role_name],
   );
   return "工程任务已在炬灵排队，Gateway 收单和执行结果将回到这条消息。";
 }
 export async function sendEngineering(pool: Pool, signal: AbortSignal, log: () => void) {
-  await Promise.all(engineeringTrialProfiles().map(cfg => dispatchProfile(cfg, pool, signal, log)));
+  await Promise.all(
+    engineeringTrialProfiles().map((cfg) => dispatchProfile(cfg, pool, signal, log)),
+  );
 }
 
-async function dispatchProfile(cfg: NonNullable<ReturnType<typeof engineeringTrialConfig>>, pool: Pool, signal: AbortSignal, log: () => void) {
+async function dispatchProfile(
+  cfg: NonNullable<ReturnType<typeof engineeringTrialConfig>>,
+  pool: Pool,
+  signal: AbortSignal,
+  log: () => void,
+) {
   while (!signal.aborted) {
     try {
       const {
@@ -87,14 +125,25 @@ async function dispatchProfile(cfg: NonNullable<ReturnType<typeof engineeringTri
              AND job.conversation=$1 AND job.org=$2 AND job.bot=$3 AND job.uid=$4 AND job.turn_seq=$5
              AND job.work_order IS NOT NULL AND $8::text IS NULL AND $7='gateway:add-boundary-test'
              AND NOT EXISTS (SELECT 1 FROM torchling_governance.task_delegations d WHERE d.engineering_turn=job.turn_seq)`,
-          [q.conversation, q.org, q.bot, q.uid, q.turn_seq, q.request_id, "gateway:"+cfg.task_kind, q.target.direct_role ?? null],
+          [
+            q.conversation,
+            q.org,
+            q.bot,
+            q.uid,
+            q.turn_seq,
+            q.request_id,
+            `gateway:${cfg.task_kind}`,
+            q.target.direct_role ?? null,
+          ],
         );
         const target = q.target;
         const parsed = EngineeringWorkOrder.safeParse(q.work_order);
-        const kind = q.work_order===null ? "fix-readme-bom" : "add-boundary-test";
+        const kind = q.work_order === null ? "fix-readme-bom" : "add-boundary-test";
         let final: string | undefined;
         if (
-          !live.rowCount || cfg.task_kind!==kind || (kind==="add-boundary-test" && !parsed.success) ||
+          !live.rowCount ||
+          cfg.task_kind !== kind ||
+          (kind === "add-boundary-test" && !parsed.success) ||
           target.project_id !== cfg.project_id ||
           target.repository_ref !== cfg.repository_ref ||
           target.branch !== cfg.branch
@@ -118,13 +167,13 @@ async function dispatchProfile(cfg: NonNullable<ReturnType<typeof engineeringTri
           };
           const raw = JSON.stringify(payload),
             stamp = String(Math.floor(Date.now() / 1000));
-          const res = await fetch(cfg.base_url + "/api/v1/tasks", {
+          const res = await fetch(`${cfg.base_url}/api/v1/tasks`, {
             method: "POST",
             body: raw,
             redirect: "error",
-            signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
+            signal: deadlineSignal(8000, signal),
             headers: {
-              authorization: "Bearer " + cfg.connector_bearer,
+              authorization: `Bearer ${cfg.connector_bearer}`,
               "content-type": "application/json",
               "idempotency-key": q.request_id,
               "x-ys-timestamp": stamp,
@@ -152,7 +201,7 @@ async function dispatchProfile(cfg: NonNullable<ReturnType<typeof engineeringTri
               [q.request_id, v.task_id],
             );
           } else if ([400, 401, 403, 404, 409, 422].includes(res.status))
-            final = "工程网关未受理本次请求（HTTP " + res.status + "）。";
+            final = `工程网关未受理本次请求（HTTP ${res.status}）。`;
         }
         if (final)
           await pool.query(
@@ -163,6 +212,6 @@ async function dispatchProfile(cfg: NonNullable<ReturnType<typeof engineeringTri
     } catch {
       if (!signal.aborted) log();
     }
-    await delay(2200, undefined, { signal }).catch(() => {});
+    await abortableDelay(2200, signal);
   }
 }

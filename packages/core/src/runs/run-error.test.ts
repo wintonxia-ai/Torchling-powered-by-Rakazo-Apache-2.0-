@@ -11,6 +11,7 @@ import { expectLinearTime } from "@rakazo/contracts/test-timing";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   APPROVED_ACTION_NOT_RUN_ERROR,
+  formatTorchlingAppBlockError,
   HOSTED_MODEL_CREDITS_REQUIRED_ERROR,
   isImageInputConfirmation,
   isModelRequiredSendError,
@@ -1065,4 +1066,70 @@ it("reads a reset date after spacing and a separator, and stays fast on long spa
   expectLinearTime(() =>
     normalizeRunError(`429: weekly limit reached, resets${" \t".repeat(100_000)}x`),
   );
+});
+
+describe("应用预检阻断", () => {
+  const message = "组织配置待完成，请重新核对现行纲领、各席岗位和内部工作流";
+  const blocked = "Internal content in model data";
+  const consent = "请先确认所选模型的数据使用授权";
+  it.each([
+    blocked,
+    "Internal model field",
+    "Duplicate position",
+    "Excessive model data nesting",
+    "Current user must precede the tool chain",
+    "Missing or duplicate system position",
+    "出站历史与本轮输入不一致",
+    "发送协议未获准",
+    "未获准的工具",
+    "Error: " + blocked,
+    JSON.stringify({ error: { message: blocked } }),
+  ])("本地出站预检失败时保留诊断且不引导切换模型 %s", (details) => {
+    expect(normalizeRunError(details)).toStrictEqual({
+      summary: "本次请求未通过本地安全与内容预检，未发送到外部模型。",
+      details,
+    });
+  });
+  it("缺少模型数据授权时提示用户确认", () => {
+    expect(normalizeRunError(consent)).toStrictEqual({
+      summary: consent + "。请重新发送，并在弹窗中确认。",
+      details: consent,
+      providerMessage: consent,
+    });
+  });
+  it.each([message, "工作区无权访问", "会话已停止", formatTorchlingAppBlockError("本组织已归档")])(
+    "显示真实原因 %s",
+    (details) => {
+      const clean = details.replace("[TORCHLING_APP_BLOCK] ", "");
+      expect(normalizeRunError(details)).toEqual({
+        summary: clean,
+        details: clean,
+        providerMessage: clean,
+      });
+    },
+  );
+  it.each([401, 429, 500])("保留上游 %i 分类", (status) => {
+    const expected = normalizeRunError(status + ": provider failed");
+    for (const text of [message, blocked, consent]) {
+      for (const details of [
+        status + ": " + text,
+        JSON.stringify({ error: { status, message: text } }),
+      ]) {
+        expect(normalizeRunError(details)).toEqual({ ...expected, details, providerMessage: text });
+      }
+    }
+  });
+  it("不透传上游错误封装或任意中文", () => {
+    for (const details of [
+      JSON.stringify({ error: { message, type: "api_error" } }),
+      JSON.stringify({ message, code: "service_error" }),
+      JSON.stringify({ error: { message: blocked, type: "api_error" } }),
+      JSON.stringify({ message: blocked, code: "service_error" }),
+      JSON.stringify({ message: consent, type: "api_error" }),
+      blocked + " from upstream",
+      "外部错误",
+      message + "abc",
+    ])
+      expect(normalizeRunError(details).summary).toBe("The model provider returned an error.");
+  });
 });

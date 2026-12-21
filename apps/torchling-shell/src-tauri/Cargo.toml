@@ -1,0 +1,14 @@
+[package]
+name = "torchling-shell"
+version = "1.0.0"
+edition = "2021"
+build = "build.rs"
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-single-instance = "2"
+tauri-plugin-updater = "2"
+serde = { version = "1", features = ["derive"] }
+[features]
+custom-protocol = ["tauri/custom-protocol"]

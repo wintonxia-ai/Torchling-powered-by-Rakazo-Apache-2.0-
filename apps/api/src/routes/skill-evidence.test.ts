@@ -1,5 +1,5 @@
 import {describe,expect,it} from "vitest";
-import {skillEvidence} from "./skill-evidence.js";
+import {skillEvidence} from "./skills/skill-evidence.js";
 
 const pkg={id:"SK-001",version:"1.0.0",cases:[{id:"a"},{id:"b"}]};
 const a={action:"tested",caseId:"a",result:"pass" as const,verifiedOutput:true,runId:"one",outputHash:"1".repeat(64),note:"checked"};

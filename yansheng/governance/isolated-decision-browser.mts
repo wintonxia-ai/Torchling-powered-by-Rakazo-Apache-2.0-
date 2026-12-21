@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 import { isAbsolute, relative, resolve } from "node:path";
-import type { BrowserType, Page } from "../../apps/web/node_modules/@playwright/test/index.js";
+import type { BrowserType, Page } from "@playwright/test";
 
 const fromWeb = createRequire(new URL("../../apps/web/package.json", import.meta.url));
 type BrowserOptions = {

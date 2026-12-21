@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { lingui } from "@lingui/vite-plugin";
 import { buildIdAt } from "@rakazo/contracts/client-build";
@@ -7,6 +8,7 @@ import {
   COMPUTER_SCREEN_RUNTIME_PATH,
   contentSecurityPolicyFor,
 } from "@rakazo/contracts/content-security-policy";
+import { assertCleanWebBundleFlags } from "@rakazo/core/node/stage-a-validate";
 import babel from "@rolldown/plugin-babel";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
@@ -14,8 +16,9 @@ import { defineConfig, loadEnv } from "vite";
 import { wuyingScreenAssets } from "../../packages/adapters/src/providers/computer/wuying/wuying-screen-assets.ts";
 import { wuyingScreenPolicy } from "../../packages/adapters/src/providers/computer/wuying/wuying-screen-policy.ts";
 import { createServiceLogger } from "../../packages/logging/src/env.ts";
-import { apiProxy } from "./server/api-proxy.js";
+import { apiProxy, rejectUnknownUpgrade } from "./server/api-proxy.js";
 import { withInstanceThemeLink } from "./server/instance-theme.js";
+import { portraitAssets } from "./server/portrait-assets.js";
 import {
   attachDesktopStackProbe,
   attachNovncProxy,
@@ -28,6 +31,7 @@ import { dedupeTldtsTrie } from "./server/tldts-trie.js";
 
 export default defineConfig(({ command, mode }) => {
   // Names this build in every API request; the dev server has none, so the handshake stays off.
+  let inventory: Record<string, unknown> = {};
   const buildId = command === "build" ? buildIdAt(new Date()) : "";
   const rootEnv = loadEnv(mode, path.resolve(import.meta.dirname, "../.."), "");
   const cert = process.env.TORCHLING_DEV_CERT;
@@ -49,7 +53,7 @@ export default defineConfig(({ command, mode }) => {
   }
   return {
     build: {
-      sourcemap: true,
+      sourcemap: mode === "development" || process.env.VITE_BUILD_SOURCEMAP === "1",
       rolldownOptions: {
         output: {
           // Keep generated URLs independent of module names that can be rejected by proxies.
@@ -66,8 +70,48 @@ export default defineConfig(({ command, mode }) => {
     },
     define: { "import.meta.env.RAKAZO_BUILD": JSON.stringify(buildId) },
     plugins: [
+      {
+        name: "stage-a-web-inventory",
+        apply: "build",
+        configResolved(config) {
+          const flags = Object.fromEntries(
+            Object.entries({ ...rootEnv, ...config.env, ...process.env }).filter(([key]) =>
+              key.startsWith("VITE_TORCHLING_"),
+            ),
+          );
+          for (const key of Object.keys(config.define ?? {}))
+            if (key.includes("VITE_TORCHLING_")) throw Error("Unexpected build flag override");
+          assertCleanWebBundleFlags(flags, "production");
+          inventory = flags;
+        },
+        writeBundle: {
+          order: "post",
+          sequential: true,
+          handler(output, bundle) {
+            if (!output.dir) throw Error("Missing web output directory");
+            const files: Record<string, string> = {};
+            const testFlags = new Set<string>();
+            for (const [name, entry] of Object.entries(bundle)) {
+              if (entry.type !== "chunk" && !name.endsWith(".js")) continue;
+              const bytes = readFileSync(path.join(output.dir, name));
+              for (const flag of bytes
+                .toString("utf8")
+                .match(/VITE_TORCHLING_(?:ISOLATED|TEST|SCRIPTED|FAKE|MOCK|DEMO)\w*/g) ?? [])
+                testFlags.add(flag);
+              files[name] = createHash("sha256").update(bytes).digest("hex");
+            }
+            const checked = { flags: inventory, testFlags: [...testFlags] };
+            assertCleanWebBundleFlags(checked, "production");
+            writeFileSync(
+              path.join(output.dir, "stage-a-web.json"),
+              JSON.stringify({ ...checked, buildId, files }),
+            );
+          },
+        },
+      },
       // Rolldown pastes tldts's suffix trie into every charCodeAt call.
       dedupeTldtsTrie(),
+      portraitAssets(),
       {
         // The API reads this to name the deployed build, and a tab fetches it to confirm the
         // server already serves a newer build before it reloads.
@@ -119,6 +163,7 @@ export default defineConfig(({ command, mode }) => {
           attachNovncProxy(server, settings);
         },
         configurePreviewServer(server) {
+          server.httpServer.on("upgrade", rejectUnknownUpgrade);
           proxyHosts = server.config.preview.allowedHosts;
           const { config } = server;
           const outDir = path.resolve(config.root, config.build.outDir);
@@ -139,8 +184,13 @@ export default defineConfig(({ command, mode }) => {
       },
     ],
     server: {
-      https: command === "serve" && cert && key ? { cert: readFileSync(cert), key: readFileSync(key) } : undefined,
-      host: cert ? "127.0.0.1" : process.env.RAKAZO_DEV_HOST ?? rootEnv.RAKAZO_DEV_HOST ?? "127.0.0.1",
+      https:
+        command === "serve" && cert && key
+          ? { cert: readFileSync(cert), key: readFileSync(key) }
+          : undefined,
+      host: cert
+        ? "127.0.0.1"
+        : (process.env.RAKAZO_DEV_HOST ?? rootEnv.RAKAZO_DEV_HOST ?? "127.0.0.1"),
       port: webPort,
       strictPort: true,
       allowedHosts,

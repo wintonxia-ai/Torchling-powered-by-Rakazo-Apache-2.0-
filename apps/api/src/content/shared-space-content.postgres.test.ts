@@ -338,7 +338,7 @@ describePostgres("shared space content (PostgreSQL)", () => {
       const read = (actor: Actor) =>
         runAsTenant(actor, () => skillReadFromTool(prisma, actor, { skillId, file: file.path }));
       expect(await read(sameAccount)).toMatchObject({ content: file.content });
-      expect(await read(peer)).toEqual({ error: "Skill not found." });
+      expect(await read(peer)).toEqual({ error: "未找到该技能。" });
     }
   });
 });

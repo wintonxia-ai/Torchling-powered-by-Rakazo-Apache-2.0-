@@ -1,0 +1,148 @@
+{
+  "v": 1,
+  "rt18NoBusinessProcedures": true,
+  "phase1": ["10-access", "20-intent", "30-schedule", "40-live"],
+  "phase2": ["50-runtime"],
+  "files": [
+    {
+      "path": "10-access/01-position.sql",
+      "sha256": "0e6992fb329cc797ca99dee6567ba08e05cb32187c5be1288f8f6bdf1f051f53"
+    },
+    {
+      "path": "10-access/02-context.sql",
+      "sha256": "173a47d34afae2088e54491cb5002b82ada9dfeda44a5f04753c2bcf4e8d1455"
+    },
+    {
+      "path": "20-intent/01-review.sql",
+      "sha256": "01a6a8c2e44a2db61b0825fbb41382c890dc6f27930fe9afd080b7e8fabc6922"
+    },
+    {
+      "path": "20-intent/02-cost.sql",
+      "sha256": "7a0d8d576d8be315e4e82e151fef450b237fdb9f0d9e95114ada6407e8f91919"
+    },
+    {
+      "path": "30-schedule/01-mode.sql",
+      "sha256": "97dcd2c7b4dc1167bf8538b36dba92319c7e4e87ef80a86b8c32f837154f4f0a"
+    },
+    {
+      "path": "30-schedule/02-trace.sql",
+      "sha256": "8e548e597a45bd74afbe14e4416b5c95adc8df2b396e65e70029abb2b8017e42"
+    },
+    {
+      "path": "40-live/01-origin.sql",
+      "sha256": "170f53e5841e2cbb7c30b41e951f89e9e907dff5225db73c47ec4a381580f24b"
+    },
+    {
+      "path": "40-live/02-events.sql",
+      "sha256": "67e2c914eb85a0601a6a7ac1ea0b854f56598abd8b0d1087b20983a5c5f474a1"
+    },
+    {
+      "path": "45-delegation/01-work-delegations.sql",
+      "sha256": "34ec912404efc355bbcc5bbd16b0961bf91603799646e93a3251a8eb0d368802"
+    },
+    {
+      "path": "45-delegation/02-cross-org-workflows.sql",
+      "sha256": "47fb6211a68c58e91ab7fafbb25176b536992ed1c74ab304988ed288efc9bc70"
+    },
+    {
+      "path": "45-delegation/03-cross-org-workflow-grants.sql",
+      "sha256": "a4215d80ccb1bad81d65059a3afa02826a1a8f1dd74c050da1cf9f18010b0f8c"
+    },
+    {
+      "path": "45-delegation/04-cross-org-workflow-runs.sql",
+      "sha256": "d327e56a38033540f5cd6433060bfbcd0335cb322b6484c230ae20c347f8442e"
+    },
+    {
+      "path": "46-evolution/01-evolution-proposals.sql",
+      "sha256": "33f7685250d2dbff402ea7f5b857a712d8f9c10ccb4c7611dad3d0fbeda85adb"
+    },
+    {
+      "path": "50-runtime/01-run.sql",
+      "sha256": "a958b4630e455f8796bbe0d2f7dfe002a6995697d586306c3f44543e18490395"
+    },
+    {
+      "path": "50-runtime/02-events.sql",
+      "sha256": "15ebeb74c3882221e5adb777b1da8a27dcaacb8dca7ab3ae4d78f22f9d44af22"
+    },
+    {
+      "path": "50-runtime/03-runtime-harness-profiles.sql",
+      "sha256": "897e01a7c054f612116bd6eafedd0b78733f9cc7bc3c551862884338a27bacd1"
+    },
+    {
+      "path": "46-evolution/02-platform-governance-proposals.sql",
+      "sha256": "59cad4e4230fe428d0a06f46e1562df7df68875fdb75ca2cdfb5f6f4a002c882"
+    },
+    {
+      "path": "50-runtime/04-w5-serial-grants-intents.sql",
+      "sha256": "61778a1882e748143de124d897878996be39a14031d8bb559aaa0a1b31ca1356"
+    },
+    {
+      "path": "50-runtime/05-w5-work-extensions-routines.sql",
+      "sha256": "177e07c3ae32a298121ed4b088764ea41b08fe46b2c049348328077154e2d485"
+    },
+    {
+      "path": "50-runtime/06-w5-collab-config-seal.sql",
+      "sha256": "713c57fe9653f837c076375273e69358b99690d5405b76ace2cc8bcf60dece1e"
+    },
+    {
+      "path": "50-runtime/07-w5-collab-lineage-board.sql",
+      "sha256": "a6ec9b5094723ca05851a20a4f182254a178ffcc7a12e6610e48762da05acfd2"
+    },
+    {
+      "path": "50-runtime/08-w5-goals-core-criteria.sql",
+      "sha256": "07c034d17c686ede326121ac9f6dd801f6d5005e8218e5082f3f893d5a4b84fb"
+    },
+    {
+      "path": "50-runtime/09-w5-goals-evidence-snapshots.sql",
+      "sha256": "e075ec297d58eb91f03b87febd0eed5eee7e2c6079a896c5cc41c566c67be032"
+    },
+    {
+      "path": "50-runtime/10-w5-schedule-reschedule-reminders.sql",
+      "sha256": "7ce967c802dde17a0597dfa674073135e91a10bf9c45a615804cf0fff7ee0a54"
+    },
+    {
+      "path": "50-runtime/11-w5-execution-trace.sql",
+      "sha256": "834819e055c266dd9199046a00ddc5ed73790a7f154b4636010fd9977b2ea971"
+    },
+    {
+      "path": "50-runtime/12-w5-cross-delegation-replan.sql",
+      "sha256": "a4c4b6e1142d3685db8b6783db3d4d26181a0fd6386d7fac25f2a1a2d3577940"
+    },
+    {
+      "path": "50-runtime/13-doc-engine-assets-grants.sql",
+      "sha256": "c62d493b78c8ef7d4f5ceee52b08ae50797c1bc7ba3cef3721fe3da6f6ccdbeb"
+    },
+    {
+      "path": "50-runtime/14-doc-engine-tickets-audit.sql",
+      "sha256": "5d9a8468940bb97c67ec804b4453ab3ab5c9c31871ff16699c308596e112e04c"
+    },
+    {
+      "path": "50-runtime/15-doc-engine-collab-ai.sql",
+      "sha256": "987c5cecaeb319ed4d165d41572cf7326e27634437e7cbf9dc060da8c949631a"
+    },
+    {
+      "path": "50-runtime/16-doc-engine-uploads-promo.sql",
+      "sha256": "156b414832d9527297132227295eba5658067ffc5a3da6a55ed0b8c7764cdac7"
+    },
+    {
+      "path": "50-runtime/17-work-decisions.sql",
+      "sha256": "ea13ab089f37793755647ee9bac7649326dc7502448034758a5bd238ddcb416d"
+    },
+    {
+      "path": "50-runtime/18-bot-torchlink-outbox.sql",
+      "sha256": "0deaa46ccff9e4e0dcb8bfa614a022d5c41ba0a87f2953eaf5d59ddfe5185e8e"
+    },
+    {
+      "path": "50-runtime/19-skill-lifecycle.sql",
+      "sha256": "e7d468ea0641fb1716b2fd665eb24df641841cdff3bf0f0240f8e0d6de28246a"
+    },
+    {
+      "path": "50-runtime/20-wave1-runtime-closure.sql",
+      "sha256": "6ccd82d4413e9908b327a4894996924ee0683afb3b8eb446a75fbc8f38d2de09"
+    },
+    {
+      "path": "50-runtime/21-w5-base-access.sql",
+      "sha256": "7f6b6212de15ad17d38c3ef6d85be4ebdb5f08ee46737e6a5c1341bd90850b97"
+    }
+  ]
+}

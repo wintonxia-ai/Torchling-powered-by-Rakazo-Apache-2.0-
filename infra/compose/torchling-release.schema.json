@@ -1,0 +1,384 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Torchling production release (detached manifest)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schemaVersion",
+    "releaseId",
+    "target",
+    "configVersion",
+    "webBuildId",
+    "gitSha",
+    "images",
+    "previous",
+    "metadataSha256",
+    "orderSha256",
+    "verifierSha256",
+    "sql",
+    "application",
+    "files",
+    "archive"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "const": 1
+    },
+    "releaseId": {
+      "$ref": "#/$defs/id"
+    },
+    "target": {
+      "$ref": "#/$defs/id"
+    },
+    "configVersion": {
+      "$ref": "#/$defs/id"
+    },
+    "webBuildId": {
+      "$ref": "#/$defs/id"
+    },
+    "gitSha": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{40}$"
+    },
+    "images": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["api", "web", "worker", "edge"],
+      "properties": {
+        "api": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "web": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "worker": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        },
+        "edge": {
+          "type": "string",
+          "pattern": "^sha256:[0-9a-f]{64}$"
+        }
+      }
+    },
+    "previous": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["releaseId", "sha256"],
+      "properties": {
+        "releaseId": {
+          "$ref": "#/$defs/id"
+        },
+        "sha256": {
+          "$ref": "#/$defs/hash"
+        }
+      }
+    },
+    "metadataSha256": {
+      "$ref": "#/$defs/hash"
+    },
+    "orderSha256": {
+      "$ref": "#/$defs/hash"
+    },
+    "verifierSha256": {
+      "$ref": "#/$defs/hash"
+    },
+    "sql": {
+      "type": "array",
+      "minItems": 34,
+      "maxItems": 34,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "sha256"],
+        "properties": {
+          "path": {
+            "type": "string",
+            "pattern": "^[0-9]{2}-[a-z]+/[0-9]{2}-[a-z0-9-]+\\.sql$"
+          },
+          "sha256": {
+            "$ref": "#/$defs/hash"
+          }
+        }
+      }
+    },
+    "application": {
+      "type": "array",
+      "minItems": 7,
+      "maxItems": 7,
+      "prefixItems": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "size", "sha256"],
+          "properties": {
+            "path": {
+              "const": "api.js"
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "sha256": {
+              "$ref": "#/$defs/hash"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "size", "sha256"],
+          "properties": {
+            "path": {
+              "const": "worker.js"
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "sha256": {
+              "$ref": "#/$defs/hash"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "size", "sha256"],
+          "properties": {
+            "path": {
+              "const": "health-check.js"
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "sha256": {
+              "$ref": "#/$defs/hash"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "size", "sha256"],
+          "properties": {
+            "path": {
+              "const": "api.json"
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "sha256": {
+              "$ref": "#/$defs/hash"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "size", "sha256"],
+          "properties": {
+            "path": {
+              "const": "worker.json"
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "sha256": {
+              "$ref": "#/$defs/hash"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "size", "sha256"],
+          "properties": {
+            "path": {
+              "const": "Caddyfile.prod"
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "sha256": {
+              "$ref": "#/$defs/hash"
+            }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "size", "sha256"],
+          "properties": {
+            "path": {
+              "const": "docker-compose.prod.yml"
+            },
+            "size": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "sha256": {
+              "$ref": "#/$defs/hash"
+            }
+          }
+        }
+      ],
+      "items": false
+    },
+    "files": {
+      "type": "array",
+      "minItems": 6,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/record"
+      },
+      "allOf": [
+        {
+          "type": "array",
+          "contains": {
+            "type": "object",
+            "required": ["path", "size"],
+            "properties": {
+              "path": {
+                "type": "string",
+                "pattern": "^index\\.html$"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        },
+        {
+          "type": "array",
+          "contains": {
+            "type": "object",
+            "required": ["path", "size"],
+            "properties": {
+              "path": {
+                "type": "string",
+                "pattern": "^sw\\.js$"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        },
+        {
+          "type": "array",
+          "contains": {
+            "type": "object",
+            "required": ["path", "size"],
+            "properties": {
+              "path": {
+                "type": "string",
+                "pattern": "^build-id$"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        },
+        {
+          "type": "array",
+          "contains": {
+            "type": "object",
+            "required": ["path", "size"],
+            "properties": {
+              "path": {
+                "type": "string",
+                "pattern": "^stage-a-web\\.json$"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        },
+        {
+          "type": "array",
+          "contains": {
+            "type": "object",
+            "required": ["path", "size"],
+            "properties": {
+              "path": {
+                "type": "string",
+                "pattern": "^assets/.+\\.js$"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        },
+        {
+          "type": "array",
+          "contains": {
+            "type": "object",
+            "required": ["path", "size"],
+            "properties": {
+              "path": {
+                "type": "string",
+                "pattern": "^assets/.+\\.css$"
+              },
+              "size": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        }
+      ]
+    },
+    "archive": {
+      "type": "array",
+      "minItems": 0,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/record"
+      }
+    }
+  },
+  "$defs": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$"
+    },
+    "hash": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "size", "sha256"],
+      "properties": {
+        "path": {
+          "type": "string",
+          "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.?/)(?!.*\\.[mM][aA][pP](?:\\.|$))[^\\\\%?#:\\x00-\\x1f]+$"
+        },
+        "size": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sha256": {
+          "$ref": "#/$defs/hash"
+        }
+      }
+    }
+  }
+}

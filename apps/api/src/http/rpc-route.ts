@@ -7,6 +7,7 @@ import type { requestSessions } from "../auth/request-session.js";
 import { isTrustedOrigin } from "../auth/trusted-origins.js";
 import type { AppEnv } from "../env.js";
 import type { createRouter } from "../router.js";
+import { sessionDigest, takeTicket } from "../routes/torchling-work-binding/ticket.js";
 import {
   DATABASE_RETRY_AFTER_SECONDS,
   handleRpcError,
@@ -42,11 +43,37 @@ export function mountRpcRoute(
   );
   const limitRpcBody = rpcBodyLimit(env.maxUploadSizeBytes);
   app.use("/rpc/*", async (c, next) => {
+    const ticket = takeTicket(c.req.raw, env.webOrigin);
+    if (ticket === null) return c.json({ error: "Invalid work binding" }, 403);
     if (crossSiteCookieRequest(c.req.raw, env)) {
       return c.json({ error: "Request origin is not allowed." }, 403);
     }
     const session = await requestSession(c.req.raw);
     const actor = session?.actor ?? null;
+    // A valid account without membership of the requested Space must not be
+    // mistaken for an expired login. Never run the procedure with its home actor.
+    if (
+      !actor &&
+      c.req.header("x-rakazo-space-id") &&
+      (c.req.path.startsWith("/rpc/agentSkills/") ||
+        c.req.path === "/rpc/bots/archive" ||
+        c.req.path === "/rpc/bots/restore" ||
+        /^\/rpc\/memory\/(create|update|remove|list|search|budget)$/.test(c.req.path)) &&
+      (await requestSession(c.req.raw, true, null))?.actor
+    )
+      return c.json(
+        {
+          json: {
+            defined: false,
+            code: "FORBIDDEN",
+            status: 403,
+            message: "当前空间权限不允许此操作",
+          },
+        },
+        403,
+      );
+    if (ticket && (!session?.sessionId || actor?.spaceId !== c.req.header("x-rakazo-space-id")))
+      return c.json({ error: "Invalid work binding" }, 403);
     const tooLarge = await limitRpcBody(c, actor !== null);
     if (tooLarge) return tooLarge;
     if (actor) {
@@ -56,6 +83,7 @@ export function mountRpcRoute(
       prefix: "/rpc",
       context: {
         actor,
+        workTicketDigest: ticket && session ? sessionDigest(ticket, session.sessionId) : undefined,
         sessionId: session?.sessionId,
         browserSessionCookie: c.req.header("authorization") ? undefined : c.req.header("cookie"),
         nativeSessionId:

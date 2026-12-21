@@ -1,4 +1,3 @@
-import type {AgentRunRequest} from "@rakazo/adapter-kit";
 import { randomUUID } from "node:crypto";
 import type {
   Api,
@@ -11,9 +10,13 @@ import type {
   ProviderHeaders,
 } from "@earendil-works/pi-ai";
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
+import type { AgentRunRequest } from "@rakazo/adapter-kit";
+import { requestDeadline, withAbort } from "@rakazo/core";
+import { bestEffort } from "@rakazo/logging";
 import type { Dispatcher } from "undici";
 import { createNodeFetchDispatcher } from "../../../network/proxy-dispatcher.js";
 import { fetchPairedWithDispatcher, isNodeFetch } from "../../../network/undici-fetch.js";
+import { wireGuard } from "../../../stage-a/access/dispatch-guard.js";
 import { codexComputeResidency } from "../models/pi-oauth.js";
 import {
   modelStreamIdleTimeoutMs,
@@ -38,13 +41,17 @@ export function isCodexModel(model: Pick<Model<Api>, "api" | "provider">): boole
 
 /** Abort reason recorded when a model stream goes silent past the idle bound. */
 export const MODEL_STREAM_IDLE_TIMEOUT_MESSAGE = "Model stream idle timeout";
+const RESULT_OBSERVATION_TIMEOUT_MS = 10_000;
 
 export interface StreamIdleWatchdog {
   signal: AbortSignal;
   /** Re-arms the idle bound; invoke on response headers and each delivered event. */
   ping(): void;
   /** Wraps the provider stream so every delivered event re-arms the idle bound. */
-  wrap(stream: AssistantMessageEventStream): AssistantMessageEventStream;
+  wrap(
+    stream: AssistantMessageEventStream,
+    observation?: Promise<void>,
+  ): AssistantMessageEventStream;
   dispose(): void;
 }
 
@@ -79,10 +86,14 @@ export function modelStreamIdleWatchdog(
     timer.unref?.();
   };
 
-  const dispose = () => {
-    disposed = true;
+  const clearIdle = () => {
     if (timer !== undefined) clearTimeout(timer);
     timer = undefined;
+  };
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    clearIdle();
     upstream?.removeEventListener("abort", onUpstreamAbort);
   };
 
@@ -91,8 +102,7 @@ export function modelStreamIdleWatchdog(
   // by maxRetryDelayMs, so idle budget must not burn there and a retry always
   // starts from a fresh full budget.
   const ping = () => {
-    if (timer !== undefined) clearTimeout(timer);
-    timer = undefined;
+    clearIdle();
     arm();
   };
 
@@ -115,20 +125,52 @@ export function modelStreamIdleWatchdog(
     signal: controller.signal,
     ping,
     dispose,
-    wrap(inner) {
+    wrap(inner, observation) {
+      // The producer can finish before anyone reads the stream. Retain its observation
+      // once, and surface failures to both terminal-event and result-only consumers.
+      const recorded = observation && Promise.allSettled([observation]);
+      let completion: Promise<void> | undefined;
+      const waitForObservation = async () => {
+        clearIdle();
+        if (!recorded) return;
+        // The model has finished. Bound only the remaining write, independently of
+        // model idle time, and keep the caller's abort reason for both consumers.
+        const deadline = requestDeadline(
+          RESULT_OBSERVATION_TIMEOUT_MS,
+          "Model result observation timed out",
+          upstream,
+        );
+        try {
+          const [outcome] = await withAbort(recorded, deadline.signal);
+          if (outcome.status === "rejected") throw outcome.reason;
+        } finally {
+          deadline.dispose();
+        }
+      };
+      const finish = () => (completion ??= waitForObservation().finally(dispose));
       class Watched extends AssistantMessageEventStream {
         override async *[Symbol.asyncIterator](): AsyncGenerator<AssistantMessageEvent> {
           try {
             for await (const event of inner) {
-              ping();
+              if (event.type === "done" || event.type === "error") {
+                await finish();
+              } else if (!completion) {
+                ping();
+              }
               yield rewrite(event);
             }
           } finally {
             dispose();
           }
         }
-        override result(): Promise<AssistantMessage> {
-          return inner.result().then(describeTimeout).finally(dispose);
+        override async result(): Promise<AssistantMessage> {
+          try {
+            const message = await inner.result();
+            await finish();
+            return describeTimeout(message);
+          } finally {
+            dispose();
+          }
         }
       }
       return new Watched();
@@ -163,7 +205,7 @@ function boundRetryableErrorBody(response: Response, idleTimeoutMs: number): Res
       clear();
       if (outcome.kind === "timeout") {
         const error = new Error(MODEL_STREAM_IDLE_TIMEOUT_MESSAGE);
-        void reader.cancel(error).catch(() => undefined);
+        void bestEffort("cancel timed-out model error body", reader.cancel(error));
         controller.error(error);
         return;
       }
@@ -191,12 +233,19 @@ function boundRetryableErrorBody(response: Response, idleTimeoutMs: number): Res
 
 let modelDispatcher: Dispatcher | undefined;
 
-type WireObserver={captureVisibleOutput?:boolean;run:string;provider:string;model:string;observe:NonNullable<AgentRunRequest["onProviderDispatch"]>};
+type WireObserver = {
+  captureVisibleOutput?: boolean;
+  run: string;
+  provider: string;
+  model: string;
+  observe: NonNullable<AgentRunRequest["onProviderDispatch"]>;
+};
 function modelRequestFetch(
   fetchImpl: ModelsSimpleStreamOptions["fetch"],
   idleTimeoutMs: number,
   streamSignal: AbortSignal,
-  wire?:WireObserver,
+  wire?: WireObserver,
+  verify?: ReturnType<typeof wireGuard>,
 ): NonNullable<ModelsSimpleStreamOptions["fetch"]> {
   return async (input, init) => {
     // Compatible providers attach a package undici Agent after this wrapper is installed.
@@ -210,36 +259,58 @@ function modelRequestFetch(
       request && "dispatcher" in request
         ? fetchPairedWithDispatcher(fetchImpl)
         : (fetchImpl ?? globalThis.fetch);
-    const id=wire?randomUUID():"";
-    let endpoint: string | undefined;
-    if(wire)try{
-      const url = new URL(input instanceof Request ? input.url : String(input));
-      const suffix = url.pathname.match(/\/(?:chat\/completions|messages|responses)$/)?.[0] ?? "";
-      endpoint = url.origin + suffix;
-    }catch{}
-    const trace=async(phase:"dispatch"|"response"|"transport_error",status?:number)=>{
-      if(wire)await wire.observe({id,run:wire.run,model:wire.model,provider:wire.provider,phase,status,endpoint,body:phase==="dispatch" && typeof init?.body==="string"?init.body:undefined}).catch(() => undefined);
+    const id = wire ? randomUUID() : "";
+    const url = wire ? URL.parse(input instanceof Request ? input.url : String(input)) : null;
+    const suffix = url?.pathname.match(/\/(?:chat\/completions|messages|responses)$/)?.[0] ?? "";
+    const endpoint = url ? url.origin + suffix : undefined;
+    const trace = async (phase: "dispatch" | "response" | "transport_error", status?: number) => {
+      if (wire)
+        await wire.observe({
+          id,
+          run: wire.run,
+          model: wire.model,
+          provider: wire.provider,
+          phase,
+          status,
+          endpoint,
+          body: phase === "dispatch" && typeof init?.body === "string" ? init.body : undefined,
+        });
     };
+    const observed = await verify?.(init?.body, streamSignal);
     await trace("dispatch");
+    let response: Response;
     try {
-      const response=await transport(input,request);
-      await trace("response",response.status);
-      return boundRetryableErrorBody(response, idleTimeoutMs);
+      response = await transport(input, request);
     } catch (error) {
-      await trace("transport_error");
       const requestSignal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
-      // The SDK's per-request timer aborts its fetch while the stream's signal is still live.
-      // Keep that distinction before the SDK flattens both the error and its cause into text.
-      if (
+      // A per-request timeout aborts the SDK fetch while the caller's stream stays live.
+      const failure =
         error instanceof DOMException &&
         error.name === "AbortError" &&
         requestSignal?.aborted &&
         !streamSignal.aborted
-      ) {
-        throw new DOMException("Model request timed out", "TimeoutError");
+          ? new DOMException("Model request timed out", "TimeoutError")
+          : error;
+      try {
+        await trace("transport_error");
+      } catch (observerError) {
+        throw new AggregateError(
+          [failure, observerError],
+          "Model transport and observation failed",
+          { cause: failure },
+        );
       }
+      throw failure;
+    }
+    try {
+      await observed?.();
+      await trace("response", response.status);
+    } catch (error) {
+      if (response.body)
+        void bestEffort("cancel unconsumed model response", response.body.cancel(error));
       throw error;
     }
+    return boundRetryableErrorBody(response, idleTimeoutMs);
   };
 }
 
@@ -255,28 +326,54 @@ export function reliableModelStream(
   accessToken?: string | (() => string | undefined),
   runStream?: (options: ModelsSimpleStreamOptions) => AssistantMessageEventStream,
   cacheRetention?: ModelsSimpleStreamOptions["cacheRetention"],
-  wire?:WireObserver,
+  wire?: WireObserver,
+  denied?: (failure: Error) => void,
 ): AssistantMessageEventStream {
+  const verify = wireGuard(
+    { modelId: model.id, provider: model.provider },
+    APIS_WITHOUT_CUSTOM_FETCH.has(model.api),
+    model.api,
+    context.messages,
+  );
   const watchdog = modelStreamIdleWatchdog(options?.signal);
   let lastAttempt: string | undefined;
-  const observer: WireObserver | undefined = wire && {...wire, observe: async event => {
-    const previousAttempt = lastAttempt;
-    if (event.phase === "dispatch") lastAttempt = event.id;
-    await wire.observe({...event, previousAttempt: event.phase === "dispatch" ? previousAttempt : undefined});
-  }};
-  if (wire && APIS_WITHOUT_CUSTOM_FETCH.has(model.api)) {
-    lastAttempt = randomUUID();
-    void wire.observe({id:lastAttempt,run:wire.run,model:wire.model,provider:wire.provider,phase:"unsupported"}).catch(()=>undefined);
-  }
+  const observer: WireObserver | undefined = wire && {
+    ...wire,
+    observe: async (event) => {
+      const previousAttempt = lastAttempt;
+      if (event.phase === "dispatch") lastAttempt = event.id;
+      await wire.observe({
+        ...event,
+        previousAttempt: event.phase === "dispatch" ? previousAttempt : undefined,
+      });
+    },
+  };
   try {
     const preparedOptions = reliableStreamOptions(
       model,
       {
         ...options,
         signal: watchdog.signal,
+        ...(verify ? { maxRetries: 0 } : {}),
         fetch: APIS_WITHOUT_CUSTOM_FETCH.has(model.api)
           ? options?.fetch
-          : modelRequestFetch(options?.fetch, modelStreamIdleTimeoutMs(), watchdog.signal,observer),
+          : modelRequestFetch(
+              options?.fetch,
+              modelStreamIdleTimeoutMs(),
+              watchdog.signal,
+              observer,
+              verify
+                ? async (body, signal) => {
+                    try {
+                      return await verify(body, signal);
+                    } catch (error) {
+                      if (!signal.aborted)
+                        denied?.(error instanceof Error ? error : Error("出站检查未通过"));
+                      throw error;
+                    }
+                  }
+                : undefined,
+            ),
         // Only a 2xx arms the shared watchdog. Error bodies are bounded by
         // the fetch wrapper where supported; caller hooks still see every status.
         onResponse: (response, requestModel) => {
@@ -291,16 +388,43 @@ export function reliableModelStream(
     const stream = runStream
       ? runStream(preparedOptions)
       : models.streamSimple(model, context, preparedOptions);
-    if(wire) void stream.result().then(async message => {
-      if(!lastAttempt)return;
-      const {input,output,cacheRead,cacheWrite}=message.usage;
-      const visible=wire.captureVisibleOutput ? message.content.filter(part=>part.type==="text").map(part=>part.text).join("") : undefined;
-      await wire.observe({id:lastAttempt,run:wire.run,model:wire.model,provider:wire.provider,phase:"sdk_result",
-        visibleOutput:visible?.slice(0,500_000),outputTruncated:visible!==undefined && visible.length>500_000,
-        finishReason:message.stopReason,usage:{input,output,cacheRead,cacheWrite},
-        toolNames:message.content.flatMap(part=>part.type==="toolCall"?[part.name]:[]).slice(0,128)});
-    }).catch(()=>undefined);
-    return watchdog.wrap(stream);
+    if (!wire) return watchdog.wrap(stream);
+    const record = async () => {
+      if (APIS_WITHOUT_CUSTOM_FETCH.has(model.api)) {
+        lastAttempt = randomUUID();
+        await wire.observe({
+          id: lastAttempt,
+          run: wire.run,
+          model: wire.model,
+          provider: wire.provider,
+          phase: "unsupported",
+        });
+      }
+      const message = await stream.result();
+      if (!lastAttempt) return;
+      const { input, output, cacheRead, cacheWrite } = message.usage;
+      const visible = wire.captureVisibleOutput
+        ? message.content
+            .filter((part) => part.type === "text")
+            .map((part) => part.text)
+            .join("")
+        : undefined;
+      await wire.observe({
+        id: lastAttempt,
+        run: wire.run,
+        model: wire.model,
+        provider: wire.provider,
+        phase: "sdk_result",
+        visibleOutput: visible?.slice(0, 500_000),
+        outputTruncated: visible !== undefined && visible.length > 500_000,
+        finishReason: message.stopReason,
+        usage: { input, output, cacheRead, cacheWrite },
+        toolNames: message.content
+          .flatMap((part) => (part.type === "toolCall" ? [part.name] : []))
+          .slice(0, 128),
+      });
+    };
+    return watchdog.wrap(stream, record());
   } catch (error) {
     watchdog.dispose();
     throw error;

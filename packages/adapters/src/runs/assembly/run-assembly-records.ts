@@ -1,7 +1,7 @@
 import type { SemanticMemoryProvider } from "@rakazo/adapter-kit";
-import { hasLab, resolveLabs } from "@rakazo/contracts";
 import { BACKGROUND_HELPER_TRIGGER, isMessagingChannelRun, messagingChannelId } from "@rakazo/core";
 import {
+  companyWorkspaceOrg,
   connectionListIn,
   effectiveMemoryScope,
   expireRunToolQuestions,
@@ -40,6 +40,7 @@ import {
 } from "../../providers/integration/composio/composio-connector.js";
 import { routineRunUsesOwnerComputer } from "../../routines/routine-owner-computer.js";
 import { LEGACY_HISTORY_WINDOW_SIZE } from "../../runtime/context/history-compaction.js";
+import { assembleTopics, omittedMessages } from "../../runtime/context/torchling-topics.js";
 import { restoreComputerModels } from "../../runtime/pi/tools/pi-runtime-computer-mode.js";
 import {
   loadCommandVariables,
@@ -191,9 +192,9 @@ export async function loadRunRecords(
     nonOwnerChat: (isDelegatedRun(run.trigger) && !origin) || messagingChannelRun,
   });
   const [
-    { bot, ownerLabs },
+    bot,
     thread,
-    messages,
+    originalMessages,
     peerMessage,
     task,
     storedConnections,
@@ -208,20 +209,10 @@ export async function loadRunRecords(
     runLoginRedactions,
     runCodeRedactions,
   ] = await Promise.all([
-    deps.prisma.bot
-      .findUniqueOrThrow({
-        where: { id: run.botId },
-        include: { computer: true },
-      })
-      .then(async (bot) => ({
-        bot,
-        ownerLabs: (
-          await deps.prisma.user.findUnique({
-            where: { id: bot.userId },
-            select: { labs: true },
-          })
-        )?.labs,
-      })),
+    deps.prisma.bot.findUniqueOrThrow({
+      where: { id: run.botId },
+      include: { computer: true },
+    }),
     deps.prisma.thread.findUniqueOrThrow({
       where: { id: run.threadId },
       // Two members are enough to tell a shared Space from a personal one.
@@ -291,6 +282,39 @@ export async function loadRunRecords(
     loadRunLoginRedactions(deps.prisma, deps.secretStore, run, run.id),
     loadRunCodeRedactions(deps.prisma, deps.secretStore, run, run.id),
   ]);
+  const scoped =
+    companyWorkspaceOrg() &&
+    thread.userId === run.userId &&
+    thread.botId === run.botId &&
+    !thread.groupId &&
+    !thread.externalConversationId &&
+    !thread.helperBotId;
+  let excluded = scoped
+    ? await omittedMessages(deps.prisma, thread.id, run.userId, run.botId)
+    : new Set<string>();
+  // A ledger update clears the native summary and advances its generation
+  // atomically. Refresh after reading exclusions to reject a pre-change snapshot.
+  if (scoped && thread.historyCompactionSummary) {
+    const latest = await deps.prisma.thread.findUnique({
+      where: { id: thread.id },
+      select: { historyCompactionGeneration: true },
+    });
+    if (latest?.historyCompactionGeneration !== thread.historyCompactionGeneration) {
+      thread.historyCompactionSummary = null;
+      thread.historyCompactedUpToSeq = null;
+      // The actor may have changed the ledger between both reads.
+      excluded = await omittedMessages(deps.prisma, thread.id, run.userId, run.botId);
+    }
+  }
+  const messages =
+    scoped && run.trigger === "user"
+      ? assembleTopics(
+          originalMessages,
+          excluded,
+          run.sourceMessageId,
+          !!thread.historyCompactionSummary,
+        )
+      : originalMessages.filter((m) => !excluded.has(m.id));
   // Team chat reaches people besides the owner, so their runs get a group channel's limits.
   const conversationThread = origin?.thread ?? thread;
   const teamChatConversationId =
@@ -308,7 +332,6 @@ export async function loadRunRecords(
     fromUser: messages.find((message) => message.id === run.sourceMessageId)?.role === "user",
     nonOwnerChat: nonOwnerChatRun,
   });
-  const ticketBoardEnabled = hasLab(resolveLabs(ownerLabs, deps.deploymentLabs), "board");
   const historySearchBeforeSeq =
     contextStrategy !== "current" && conversationRun.sourceMessageId
       ? (messages.find((message) => message.id === conversationRun.sourceMessageId)?.seq ??
@@ -351,6 +374,9 @@ export async function loadRunRecords(
       : null;
   return {
     historyReach,
+    topicThread: Boolean(scoped && run.trigger === "user"),
+    hasExclusions: excluded.size > 0,
+    excludedSeqs: new Set(originalMessages.filter((m) => excluded.has(m.id)).map((m) => m.seq)),
     ownerComputerRoutine,
     origin,
     conversationRun,
@@ -372,7 +398,6 @@ export async function loadRunRecords(
     agentSkills,
     nonOwnerChatRun,
     replaysToolHistory,
-    ticketBoardEnabled,
     historySearchBeforeSeq,
     agentEnvironmentInstruction,
     modelChoice,

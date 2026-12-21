@@ -184,7 +184,21 @@ export const McpSourcePresetSchema = z.object({
 });
 export type McpSourcePreset = z.infer<typeof McpSourcePresetSchema>;
 
+export const McpExposureModeSchema = z.enum(["always", "catalog", "off"]);
+export type McpExposureMode = z.infer<typeof McpExposureModeSchema>;
+
+// Optional on the wire so existing clients can edit unrelated settings without resetting policy.
+const serverPolicy = {
+  defaultExposureMode: McpExposureModeSchema.optional(),
+  readOnlyOnly: z.boolean().optional(),
+};
+export const McpAssignmentPolicySchema = z.object({
+  exposureMode: McpExposureModeSchema.nullish(),
+  readOnlyOnly: z.boolean().nullish(),
+});
+
 const McpServerBaseInput = z.object({
+  ...serverPolicy,
   slug: z.string().regex(/^[a-z0-9][a-z0-9_-]{0,63}$/),
   name: z.string().trim().min(1).max(120),
   description: z.string().max(2000).default(""),
@@ -282,6 +296,7 @@ export const McpServerHealthSchema = z.object({
 export type McpServerHealth = z.infer<typeof McpServerHealthSchema>;
 
 export const McpServerSchema = z.object({
+  ...serverPolicy,
   id: Id,
   spaceId: Id,
   installId: Id.nullable().optional(),
@@ -346,6 +361,7 @@ export function mcpServerNeedsSignIn(server: Parameters<typeof mcpServerConnecti
 }
 
 export const BotMcpServerSchema = z.object({
+  ...McpAssignmentPolicySchema.shape,
   id: Id,
   botId: Id,
   serverId: Id,

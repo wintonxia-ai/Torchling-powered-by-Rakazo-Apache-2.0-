@@ -24,6 +24,7 @@ import {
   createThreadMessageInTransaction,
   deletePageShareSecrets,
   draftRecordingsOfLeaseInTransaction,
+  enqueueBotTorchLinkLifecycle,
   expireComputerExecutionLeases,
   legacyTeamHomeKey,
   pageImageStorageKeys,
@@ -304,7 +305,7 @@ export async function archiveBot(
   deps: BotLifecycleDeps,
   bot: LifecycleBot,
   context: AdapterContext,
-  options?: { keepRunId?: string },
+  options?: { keepRunId?: string; orgId?: string; actorRole?: "owner" | "admin" | "member" },
 ) {
   const [dedicated, activeRuns, activeRoutines] = await Promise.all([
     deps.prisma.computer.findUnique({
@@ -368,6 +369,14 @@ export async function archiveBot(
     await tx.bot.update({
       where: { id: bot.id },
       data: { archivedAt: bot.archivedAt ?? now, pinned: false },
+    });
+    await enqueueBotTorchLinkLifecycle(tx, {
+      action: "archive",
+      botId: bot.id,
+      spaceId: bot.spaceId,
+      userId: context.userId,
+      orgId: options?.orgId,
+      actorRole: options?.actorRole,
     });
     return cancelled;
   });

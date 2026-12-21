@@ -1,7 +1,19 @@
 import { ORPCError } from "@orpc/server";
-import { companyPolicyOrg, type PolicyActor, type EnterpriseVoiceInfo } from "@rakazo/db";
+import { ClientError } from "@rakazo/core";
+import type { EnterpriseVoiceInfo, PolicyActor } from "@rakazo/db";
+import { companyPolicyOrg, companyWorkspaceOrg } from "@rakazo/db";
 import type { VoiceDeps } from "./voice.js";
-import { voiceContext } from "./voice.js";
+import { putVoiceSecret, voiceContext } from "./voice.js";
+
+// Do not advertise a synthetic voice for an explicitly STT-only server.
+export function dictationOnly(input: { voiceId?: string; sttModel?: string; ttsModel?: string }) {
+  return Boolean(
+    companyWorkspaceOrg() &&
+      input.voiceId === "" &&
+      input.sttModel?.trim() &&
+      !input.ttsModel?.trim(),
+  );
+}
 
 export async function loadCompanyVoice(deps: VoiceDeps, actor: PolicyActor, provider?: string) {
   const org = await companyPolicyOrg(deps.prisma, actor);
@@ -30,14 +42,16 @@ export async function saveCompanyVoice(
   plaintext: string,
   signal?: AbortSignal,
 ) {
-  const sealed = await deps.secrets.put(plaintext, voiceContext(actor, signal), {
+  const sealed = await putVoiceSecret(deps.secrets, plaintext, voiceContext(actor, signal), {
     ephemeral: true,
   });
   return deps.prisma.$transaction(async (tx) => {
     const org = await companyPolicyOrg(tx, actor, true);
-    await tx.$executeRaw`INSERT INTO torchling_governance.company_voice(org,provider,"voiceId","speechModel","secretId",ciphertext)
-      VALUES(${org},${provider},${voiceId},${speechModel},${sealed.id},${sealed.ciphertext}) ON CONFLICT(org) DO UPDATE SET
-      provider=excluded.provider,"voiceId"=excluded."voiceId","speechModel"=excluded."speechModel","secretId"=excluded."secretId",ciphertext=excluded.ciphertext`;
+    const [result] = await tx.$queryRaw<
+      { ok: boolean }[]
+    >`SELECT torchling_governance.company_voice_change(
+      ${org},${actor.userId},${actor.spaceId},'connect',${provider},${voiceId},${speechModel},${sealed.id},${sealed.ciphertext}) AS ok`;
+    if (!result?.ok) throw new ClientError("FORBIDDEN", "无权设置企业语音");
     return { id: org!, provider, voiceId, speechModel, isDefault: true };
   });
 }
@@ -50,13 +64,16 @@ export async function changeCompanyVoice(
 ) {
   return deps.prisma.$transaction(async (tx) => {
     const org = await companyPolicyOrg(tx, actor, true);
-    if (change.remove) {
-      await tx.$executeRaw`DELETE FROM torchling_governance.company_voice WHERE org=${org} AND provider=${provider}`;
-      return null;
-    }
-    const rows = await tx.$queryRaw<EnterpriseVoiceInfo[]>`UPDATE torchling_governance.company_voice
-      SET "voiceId"=coalesce(${change.voiceId ?? null}::text,"voiceId"),"speechModel"=coalesce(${change.speechModel ?? null}::text,"speechModel")
-      WHERE org=${org} AND (${provider ?? null}::text IS NULL OR provider=${provider ?? null}) RETURNING org AS id,provider,"voiceId","speechModel"`;
+    const [result] = await tx.$queryRaw<
+      { ok: boolean }[]
+    >`SELECT torchling_governance.company_voice_change(
+      ${org},${actor.userId},${actor.spaceId},${change.remove ? "disconnect" : "update"},${provider ?? null},${change.voiceId ?? null},${change.speechModel ?? null},NULL,NULL) AS ok`;
+    if (!result?.ok) throw new ClientError("CONFLICT", "企业语音设置已变更，请刷新");
+    if (change.remove) return null;
+    const rows = await tx.$queryRaw<
+      EnterpriseVoiceInfo[]
+    >`SELECT org AS id,provider,"voiceId","speechModel"
+     FROM torchling_governance.company_voice WHERE org=${org}`;
     if (!rows[0]) throw new ORPCError("CONFLICT", { message: "请先连接企业语音服务" });
     return { ...rows[0], isDefault: true };
   });

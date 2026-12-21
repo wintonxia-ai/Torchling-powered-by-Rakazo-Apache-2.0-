@@ -729,7 +729,22 @@ export const DEFAULT_CONTEXT_STRATEGY: AgentContextStrategy = "retrieval";
 export interface AgentRunRequest {
   /** Opt-in transport observer. It receives serialized bodies transiently, never headers or URLs. */
   captureVisibleOutput?: boolean;
-  onProviderDispatch?: (event:{run:string;id:string;provider:string;model:string;phase:"dispatch"|"response"|"transport_error"|"sdk_result"|"unsupported"; previousAttempt?:string; endpoint?:string; finishReason?:string; visibleOutput?:string; outputTruncated?:boolean; usage?:{input:number;output:number;cacheRead:number;cacheWrite:number}; toolNames?:string[];status?:number;body?:string})=>Promise<void>;
+  onProviderDispatch?: (event: {
+    run: string;
+    id: string;
+    provider: string;
+    model: string;
+    phase: "dispatch" | "response" | "transport_error" | "sdk_result" | "unsupported";
+    previousAttempt?: string;
+    endpoint?: string;
+    finishReason?: string;
+    visibleOutput?: string;
+    outputTruncated?: boolean;
+    usage?: { input: number; output: number; cacheRead: number; cacheWrite: number };
+    toolNames?: string[];
+    status?: number;
+    body?: string;
+  }) => Promise<void>;
   /** Awaited producer-side accounting, independent of event-consumer cancellation. */
   onUsage?: (event: Extract<AgentRuntimeEvent, { type: "usage" }>) => void | Promise<void>;
   contextStrategy?: AgentContextStrategy;
@@ -1098,6 +1113,12 @@ export interface VoiceTranscribeRequest {
 }
 
 export interface BackgroundJobPayloads {
+  "work_decision.deliver": {
+    decisionId: string;
+    orgId: string;
+    spaceId: string;
+    actorUserId: string;
+  };
   "run.continue": { runId: string };
   "page.revise": { requestId: string };
   /** Removes an installed page app whose token was never used: its install never finished. */
@@ -1321,13 +1342,17 @@ export interface BackgroundJobAttempt {
   max: number;
 }
 
-export type BackgroundJobHandlers = {
+type RegisteredJobs = {
   [Name in BackgroundJobName]: (
     payload: BackgroundJobPayloads[Name],
     execution?: BackgroundJobExecution,
     attempt?: BackgroundJobAttempt,
   ) => Promise<void>;
 };
+
+// Hosts without the enterprise decision service may omit only this task.
+export type BackgroundJobHandlers = Omit<RegisteredJobs, "work_decision.deliver"> &
+  Partial<Pick<RegisteredJobs, "work_decision.deliver">>;
 
 export interface SecretRecord {
   id: string;

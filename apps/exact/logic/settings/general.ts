@@ -3,11 +3,9 @@ import type {
   AiDataUse,
   AiRecipient,
   BotAvatarSet,
-  LabFeature,
   Me,
   RpcInput,
 } from "@rakazo/contracts";
-import { withLab } from "@rakazo/contracts/labs";
 import { canonicalTimeZone, sameTimeZone } from "@rakazo/core/device-timezone";
 import { APP_LOCALE_LABELS } from "@rakazo/core/ui-locale";
 import type { Result, Sources, Store } from "../../app.contract.d.ts";
@@ -30,11 +28,6 @@ const NO_PREFERENCES: Preferences = {
   streamReplies: false,
   soundsOffered: false,
   sounds: false,
-  labs: [],
-};
-
-const LAB_COPY: Record<LabFeature, { title: string; detail: string }> = {
-  board: { title: "Board", detail: "A kanban board of tickets your bots can work on" },
 };
 
 const CHAT_KEYS = ["composerModelPicker", "streamReplies", "notificationSounds"] as const;
@@ -126,9 +119,6 @@ function preferencesOf(me: Me, deviceZone: string): Preferences {
     streamReplies: chat?.streamReplies === true,
     soundsOffered: chat?.notificationSounds !== undefined,
     sounds: chat?.notificationSounds === true,
-    labs: (me.labsAvailable ?? [])
-      .filter((key) => Object.hasOwn(LAB_COPY, key))
-      .map((key) => ({ key, ...LAB_COPY[key], on: (me.labs ?? []).includes(key) })),
   };
 }
 
@@ -143,7 +133,6 @@ export const generalSources: Pick<
   | "setLocale"
   | "setTimezone"
   | "setChatPreference"
-  | "setLab"
   | "aiSharing"
   | "allowAi"
   | "revokeAi"
@@ -180,14 +169,6 @@ export const generalSources: Pick<
       if (!name) throw new Refusal("Could not save");
       const patch: AccountChatPreferencesPatch = { [name]: on };
       await update(store, { chatPreferences: patch });
-    }),
-
-  setLab: ([feature, on], store) =>
-    reply(async () => {
-      const me = await rpc(store, "me", {}, { space: null });
-      const known = (me.labsAvailable ?? []).find((lab) => lab === feature);
-      if (!known) throw new Refusal("Couldn't update Labs");
-      await update(store, { labs: withLab(me.labs, known, on) });
     }),
 
   aiSharing: async (_args, store) => {

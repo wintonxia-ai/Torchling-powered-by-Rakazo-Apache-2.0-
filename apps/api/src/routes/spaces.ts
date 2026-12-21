@@ -8,10 +8,10 @@ import {
   addSpaceMember,
   assertSpaceNotPaused,
   cancelSpaceInvites,
+  companySpaces,
   createExternalConversationRepos,
   createSpaceForMember,
   createSpaceInvite,
-  companySpaces,
   fallbackSpaceForMember,
   GUEST_ROLE,
   homeOrganizationId,
@@ -377,9 +377,9 @@ async function memberSpaceNavigation(
 ): Promise<SpaceNavigation> {
   // The member's own organization, plus every Space shared with them from someone else's.
   const organizationId = await homeOrganizationId(deps.prisma, actor);
-  const visible = await companySpaces(deps.prisma,actor.userId);
-  const leaders = visible?.some(s=>s.kind==="ai-organization")
-    ? await deps.prisma.$queryRaw<{space:string;leader:string}[]>`
+  const visible = await companySpaces(deps.prisma, actor.userId);
+  const leaders = visible?.some((s) => s.kind === "ai-organization")
+    ? await deps.prisma.$queryRaw<{ space: string; leader: string }[]>`
       SELECT a.space_id AS space,a.leader FROM torchling_governance.ai_organizations a
       JOIN torchling_governance.ai_org_members am ON am.ai_org=a.id AND am.bot=a.leader
       JOIN torchling_governance.workflow_coordinators w ON w.org=a.org AND w.owner_id=a.owner_id
@@ -391,12 +391,17 @@ async function memberSpaceNavigation(
         AND NOT EXISTS(SELECT FROM public.space_members extra WHERE extra."spaceId"=s.id AND extra."userId"<>a.owner_id)
         AND torchling_governance.bot_access_workspace(a.org,a.owner_id,b.id,s.id) IS NOT NULL`
     : [];
-  const leaderBySpace = new Map(leaders.map(row=>[row.space,row.leader]));
+  const [home] = visible?.some((x) => x.kind === "private")
+    ? await deps.prisma.$queryRaw<
+        { space: string; main_bot: string }[]
+      >`SELECT h.space,h.main_bot FROM torchling_governance.personal_workspaces h JOIN public.bots b ON b.id=h.main_bot AND b."spaceId"=h.space AND b."userId"=h.uid AND b."archivedAt" IS NULL WHERE h.org=${organizationId} AND h.uid=${actor.userId}`
+    : [];
+  const leaderBySpace = new Map(leaders.map((row) => [row.space, row.leader]));
   const memberships = await deps.prisma.spaceMember.findMany({
     where: {
       userId: actor.userId,
       OR: [{ organizationId }, { member: { role: GUEST_ROLE } }],
-      ...(visible ? {spaceId:{in:visible.map(s=>s.id)}} : {}),
+      ...(visible ? { spaceId: { in: visible.map((s) => s.id) } } : {}),
     },
     select: {
       spaceId: true,
@@ -499,14 +504,21 @@ async function memberSpaceNavigation(
     spaces: memberships.map((membership) => {
       const spaceBots = botsFor(membership.spaceId);
       const spaceGroups = groupsFor(membership.spaceId);
-      const policy = visible?.find(s=>s.id===membership.spaceId);
+      const policy = visible?.find((s) => s.id === membership.spaceId);
       const owner = policy ? policy.manager : isOwnerRole(membership.role);
       return {
         id: membership.spaceId,
         name: membership.space.name,
-        ...(policy?.kind === 'shared' ? {privateBotChats:true} : {}),
-        ...(policy?.kind === 'private' ? {personalVault:true} : {}),
-        ...(policy?.kind === "ai-organization" ? {aiLeaderBotId:leaderBySpace.get(membership.spaceId)} : {}),
+        ...(policy?.kind === "shared" ? { privateBotChats: true } : {}),
+        ...(policy?.kind === "private"
+          ? {
+              personalVault: true,
+              personalMainBotId: home?.space === membership.spaceId ? home.main_bot : undefined,
+            }
+          : {}),
+        ...(policy?.kind === "ai-organization"
+          ? { aiLeaderBotId: leaderBySpace.get(membership.spaceId) }
+          : {}),
         // Another person's default Space is not this member's default.
         isDefault: policy ? policy.kind === "private" : membership.space.isDefault && owner,
         hasContent: spacesWithContent.has(membership.spaceId),
@@ -515,7 +527,8 @@ async function memberSpaceNavigation(
         botCount: botCounts.get(membership.spaceId) ?? 0,
         canRename: owner && membership.space.deletingAt === null,
         canDelete:
-          !policy && owner &&
+          !policy &&
+          owner &&
           !membership.space.isDefault &&
           memberships.length > 1 &&
           (membership.space.deletingAt === null || membership.space.deletingAt < staleClaimBefore),

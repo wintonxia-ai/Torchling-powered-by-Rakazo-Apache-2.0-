@@ -19,6 +19,7 @@ import {
   ComputerBusyError,
   ComputerRecoveryRequiredError,
 } from "../../computers/computer-lifecycle.js";
+import { returnBotMessageOutcome } from "../../messaging/bot-messages.js";
 import { VaultKeyUnavailableError } from "../../secrets/bot-secrets.js";
 import { returnHelperOutcome } from "../../tasks/background-helpers.js";
 import { RunComputerFailedError } from "../assembly/run-computer.js";
@@ -34,6 +35,9 @@ import {
 import { notifyRun } from "./run-notifications.js";
 import { RunOriginUnauthorizedError } from "./run-origin.js";
 
+vi.mock("../../messaging/bot-messages.js", () => ({
+  returnBotMessageOutcome: vi.fn(async () => true),
+}));
 vi.mock("./run-notifications.js", () => ({ notifyRun: vi.fn(async () => undefined) }));
 vi.mock("../../tasks/background-helpers.js", () => ({
   returnHelperOutcome: vi.fn(async () => undefined),
@@ -139,6 +143,38 @@ describe("parking a run until its bot's computer is released", () => {
 });
 
 describe("failing a run before its turn", () => {
+  it("keeps a question failure separate from formal work-order failure", async () => {
+    const deps = {
+      events: { finalizeRun: async () => ({ continuationRunId: null }) },
+    } as unknown as ExecutorDeps;
+    const run = {
+      id: "run",
+      spaceId: "home",
+      userId: "u",
+      botId: "peer",
+      threadId: "thread",
+      taskId: "task",
+      trigger: "bot_message",
+    };
+    await failRunBeforeTurn(
+      deps,
+      run,
+      "peer",
+      { attemptId: "attempt", workerId: "worker", fence: 1 },
+      "Bot has no computer",
+    );
+    expect(returnBotMessageOutcome).toHaveBeenCalledWith(
+      deps,
+      run,
+      expect.anything(),
+      {
+        question: expect.stringMatching(/^内部协作咨询未能完成。Bot 运行环境未就绪/),
+        request: expect.stringContaining("delegated request"),
+      },
+      "status",
+      { forceUnread: true },
+    );
+  });
   it("brings a background helper's failure back to its chat instead of pushing a notice", async () => {
     const finalizeRun = vi.fn(async () => ({ continuationRunId: null }));
     const deps = { events: { finalizeRun } } as unknown as ExecutorDeps;
@@ -236,6 +272,12 @@ describe("retrying a run whose setup failed", () => {
     };
   }
 
+  it("ends a missing computer before model dispatch without spending eight attempts", async () => {
+    const failed = await retry(new Error("Bot has no computer"));
+    expect(failed.failedWith).toBe("Bot has no computer");
+    expect(failed.priorAttempts).not.toHaveBeenCalled();
+    expect(failed.requeueRun).not.toHaveBeenCalled();
+  });
   it("records the redacted reason on the attempt and leaves the run's own text alone", async () => {
     const failed = await retry(new Error(`The model provider rejected the key ${SECRET}`));
 

@@ -314,6 +314,18 @@
       "types": "./src/account/first-bot.ts",
       "development": "./src/account/first-bot.ts",
       "default": "./src/account/first-bot.ts"
+    },
+    "./node/torchlink-assertion": "./src/node/torchlink-assertion.ts",
+    "./node/stage-a-validate": "./src/node/stage-a-preflight/validate.ts",
+    "./node/stage-a-preflight": {
+      "types": "./src/node/stage-a-preflight/index.ts",
+      "development": "./src/node/stage-a-preflight/index.ts",
+      "default": "./src/node/stage-a-preflight/index.ts"
+    },
+    "./node/stage-a-boot": {
+      "types": "./src/node/stage-a-preflight/snapshot.ts",
+      "development": "./src/node/stage-a-preflight/snapshot.ts",
+      "default": "./src/node/stage-a-preflight/snapshot.ts"
     }
   },
   "scripts": {

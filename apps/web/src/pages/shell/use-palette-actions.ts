@@ -1,4 +1,3 @@
-import { capabilityCenterName } from "../../components/capability-center/sections";
 import { useLingui } from "@lingui/react/macro";
 import type { Me } from "@rakazo/contracts";
 import {
@@ -14,6 +13,7 @@ import {
   Sun,
   Users,
 } from "lucide-react";
+import { capabilityCenterName } from "../../components/capability-center/sections";
 import { computersAreUnavailable } from "../../lib/computers/computer-sandbox";
 import { desktopBridge } from "../../lib/platform/desktop";
 import type { AppearancePreference } from "../../lib/preferences/ui-appearance";
@@ -53,7 +53,6 @@ export function usePaletteActions({
     computer: me?.computerSettingsEnabled === true && computersAreUnavailable(me?.sandboxProvider),
     billing: me?.billingEnabled === true,
     updates: Boolean(desktopBridge()?.update),
-    labs: Boolean(me?.labsAvailable.length),
     enterpriseStandards: controls?.showsSection("enterprise-standards"),
   });
   return [
@@ -79,7 +78,13 @@ export function usePaletteActions({
       id: "integrations",
       label: capabilityCenterName,
       icon: Plug,
-      onSelect: () => setOverlay({ kind: import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" ? "templates" : "integrations" }),
+      onSelect: () =>
+        setOverlay({
+          kind:
+            import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1"
+              ? "templates"
+              : "integrations",
+        }),
     },
     {
       id: "bot-templates",
@@ -105,12 +110,14 @@ export function usePaletteActions({
       icon: ScrollText,
       onSelect: () => setOverlay({ kind: "skills" }),
     },
-    ...settingsNavItems.filter(item => !controls || controls.showsSection(item.id)).map(({ id, label, icon }) => ({
-      id: `settings-${id}`,
-      label: t`Settings: ${label}`,
-      icon,
-      onSelect: () => openSettings(id),
-    })),
+    ...settingsNavItems
+      .filter((item) => !controls || controls.showsSection(item.id))
+      .map(({ id, label, icon }) => ({
+        id: `settings-${id}`,
+        label: t`Settings: ${label}`,
+        icon,
+        onSelect: () => openSettings(id),
+      })),
     ...(
       [
         { value: "system", label: t`System`, icon: Monitor },
@@ -124,9 +131,12 @@ export function usePaletteActions({
       checked: getUiAppearancePreference() === value,
       onSelect: () => setUiAppearance(value),
     })),
-  ].filter(action => {
+  ].filter((action) => {
     if (!controls?.governed) return true;
     if (action.id === "new-space") return false;
-    return controls.canManage || !["new-bot", "new-group", "import-agent", "bot-templates", "integrations"].includes(action.id);
+    return (
+      controls.canManage ||
+      !["new-bot", "new-group", "import-agent", "bot-templates", "integrations"].includes(action.id)
+    );
   });
 }

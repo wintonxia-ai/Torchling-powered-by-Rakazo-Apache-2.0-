@@ -1,0 +1,311 @@
+import { randomUUID } from "node:crypto";
+import { readonlyDiscovery, runtimeVersion } from "../discovery/probe-agents.js";
+import { jobReference } from "../evidence/collect.js";
+import { Turn } from "../harness/turn.js";
+import type { verifyIsolation } from "../platform/win32/isolation.js";
+import type { Dispatch, Frame, Identity, Proof } from "../transport/protocol.js";
+import { digest, verify } from "../transport/protocol.js";
+import { checkRoot } from "../workspace/readonly.js";
+import type { RuntimePorts } from "./index.js";
+
+// Keep the raw directory confined to the turn context. The durable identity
+// receives only the opaque reference.
+function withWorkspace<T extends object>(fields: T, value: string) {
+  const result = fields as T & { workspace: string };
+  result.workspace = value;
+  return result;
+}
+type Verified = NonNullable<Awaited<ReturnType<typeof verifyIsolation>>>;
+type Launch = Awaited<ReturnType<Verified["launch"]>>;
+function permitLatch() {
+  let resolve = () => {};
+  const promise = new Promise<void>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+type Attempt = {
+  frame: Dispatch;
+  identity: Identity;
+  until: number;
+  frozen: boolean;
+  permit: ReturnType<typeof permitLatch>;
+  timer?: NodeJS.Timeout;
+  process?: Launch;
+  done?: Promise<boolean>;
+  proof?: Proof;
+  turn?: Turn;
+};
+type Observe = (
+  run: string,
+  code: "permit" | "frozen" | "started" | "denied" | "exit" | "released",
+  value: number,
+) => void;
+
+export function readonlyHost(
+  sandbox: Verified,
+  observe?: Observe,
+  treeFixture = false,
+): RuntimePorts {
+  const attempts = new Map<string, Attempt>();
+  const root = sandbox.root;
+  function get(run: string) {
+    const a = attempts.get(run);
+    if (!a) throw Error("missing authority");
+    return a;
+  }
+  function freeze(a: Attempt) {
+    if (a.frozen) return;
+    a.frozen = true;
+    clearTimeout(a.timer);
+    observe?.(a.frame.runId, "frozen", 0);
+    a.permit.resolve();
+    const job = a.process?.task;
+    if (job) void job.stop(job.processRef, async () => {}, 0);
+  }
+  function watch(a: Attempt, until: number) {
+    clearTimeout(a.timer);
+    a.timer = setTimeout(() => freeze(a), Math.max(0, until - Date.now()));
+  }
+  return {
+    preflight() {
+      sandbox.check();
+    },
+    async discover() {
+      checkRoot(root);
+      return readonlyDiscovery(sandbox.agent);
+    },
+    prepare(f) {
+      const q = f.grant,
+        p = f.profile;
+      const { accountRef, deviceId, installationId, bindingId, bindingRevision } = f.lease;
+      if (
+        !q ||
+        !p ||
+        p.agentId !== sandbox.agent.agentId ||
+        !sandbox.agent.supportedPermissionModes.includes(p.permissionMode) ||
+        p.permissionMode !== "read_only" ||
+        p.deviceId !== deviceId ||
+        q.userId !== accountRef ||
+        q.rootRef !== root.ref ||
+        q.runtimeVersion !== runtimeVersion ||
+        Date.parse(q.expiresAt) < Date.parse(f.lease.expiresAt) ||
+        !sandbox.agent.models.some(
+          (m) => m.modelId === p.modelId && m.supportedReasoningEfforts.includes(p.reasoningEffort),
+        )
+      )
+        throw Error("read-only grant required");
+      checkRoot(root);
+      const identity = withWorkspace(
+        {
+          orgId: q.orgId,
+          botId: q.botId,
+          userId: q.userId,
+          spaceId: q.spaceId,
+          version: runtimeVersion,
+          accountRef,
+          deviceId,
+          installationId,
+          bindingId,
+          bindingRevision,
+          engine: p.agentId,
+        },
+        q.rootRef,
+      );
+      verify(f, f.lease, identity, Date.now());
+      const prior = attempts.get(f.runId);
+      if (prior) {
+        if (prior.frame.digest !== f.digest) freeze(prior);
+        return;
+      }
+      const a = { frame: f, identity, until: 0, permit: permitLatch(), frozen: false };
+      attempts.set(f.runId, a);
+      watch(a, Date.now() + 4000);
+    },
+    async resolve(run) {
+      const a = get(run);
+      return { live: a.frame.lease, identity: a.identity, authorized: !a.frozen };
+    },
+    async proof(run) {
+      const a = get(run);
+      if (!a.proof || a.frozen) throw Error("unverified attempt");
+      return a.proof;
+    },
+    permit(f) {
+      const a = get(f.runId);
+      if (a.frozen) return;
+      const until = Date.parse(f.permitUntil ?? "");
+      if (
+        f.connectionId !== a.frame.connectionId ||
+        digest(f.lease) !== digest(a.frame.lease) ||
+        !(
+          until > Date.now() &&
+          until <= Date.now() + 4100 &&
+          until <= Date.parse(f.lease.expiresAt)
+        ) ||
+        (a.until && Date.now() >= a.until)
+      ) {
+        freeze(a);
+        return;
+      }
+      if (until <= a.until) return;
+      try {
+        checkRoot(root);
+        a.process?.task.permit(until);
+        a.until = until;
+        watch(a, until);
+        observe?.(f.runId, "permit", until);
+        a.permit.resolve();
+      } catch {
+        freeze(a);
+      }
+    },
+    async interrupt(run) {
+      const a = get(run);
+      freeze(a);
+      return a.done ?? false;
+    },
+    async decide(frame) {
+      const turn = get(frame.runId).turn;
+      if (!turn) throw Error("no running turn");
+      await turn.decide(frame);
+    },
+    async cancelSubagent(frame) {
+      const turn = get(frame.runId).turn;
+      if (!turn) throw Error("no running turn");
+      await turn.cancelSubagent(frame);
+    },
+    async start(frame, guard, checkpoint, event, approval, update) {
+      const a = get(frame.runId);
+      const { runId, deviceId, connectionId, lease } = frame;
+      function report(code: "started" | "completed" | "stopped" | "failed") {
+        const e: Frame<"event"> = {
+          v: 1,
+          kind: "event",
+          connectionId,
+          deviceId,
+          runId,
+          seq: code === "started" ? "1" : "2",
+          eventId: randomUUID(),
+          code,
+          fence: lease.fence,
+          payload: jobReference(runId, frame.digest, code),
+        };
+        event(e);
+      }
+      function authorized() {
+        if (a.frozen || Date.now() >= a.until) throw Error("permit expired");
+        checkRoot(root);
+        guard();
+      }
+      async function run() {
+        await a.permit.promise;
+        const q = frame.grant,
+          p = frame.profile;
+        if (!q || !p || a.frozen) return false;
+        authorized();
+        const launched = await sandbox.launch(() => (a.frozen ? 0 : a.until), treeFixture);
+        a.process = launched;
+        const { task, snapshot } = launched;
+        let status: "completed" | "stopped" | "failed" = "failed";
+        try {
+          observe?.(runId, "started", task.pid);
+          report("started");
+          authorized();
+          task.permit(a.until);
+          const turn = new Turn(
+            sandbox.driver.createHarness(task, { work: snapshot.work, guard: authorized }),
+          );
+          a.turn = turn;
+          const header = {
+            v: 1 as const,
+            deviceId,
+            connectionId,
+            runId,
+            commandId: frame.commandId,
+            fence: lease.fence,
+          };
+          const result = await turn.run(
+            frame,
+            {
+              cwd: snapshot.work,
+              model: p.modelId,
+              profile: p,
+              identity: a.identity,
+              input: frame.step.layers[7].map((x) => x.body).join("\n"),
+              process: digest(task.processRef),
+              lock: digest(snapshot.job),
+              cursor: "0",
+              authorization: withWorkspace(
+                {
+                  rootRef: root.ref,
+                  workId: frame.workId,
+                  fence: lease.fence,
+                  expiresAt: q.expiresAt,
+                  write: false,
+                  isolationVerified: true,
+                  readOnlyVerified: true,
+                  approvalVerified: false,
+                },
+                snapshot.work,
+              ),
+            },
+            {
+              guard: authorized,
+              request: approval,
+              progress(value) {
+                update({ ...value, ...header });
+              },
+              delta({ channel, itemId, text }) {
+                // Reasoning and tool output stay on the local device.
+                if (channel !== "message") return;
+                for (let offset = 0; offset < text.length; ) {
+                  let end = Math.min(offset + 32768, text.length);
+                  if (end < text.length && /[\ud800-\udbff]/.test(text.charAt(end - 1))) end--;
+                  update({ ...header, kind: "reply_delta", itemId, text: text.slice(offset, end) });
+                  offset = end;
+                }
+              },
+              revalidate: async () => {
+                authorized();
+                return true;
+              },
+              checkpoint(proof) {
+                a.proof = { ...proof, session: digest(proof.session), turn: digest(proof.turn) };
+                checkpoint(a.proof);
+              },
+              refused() {
+                observe?.(runId, "denied", 1);
+              },
+            },
+          );
+          if (result.status === "completed" && (await task.exit).code === 0) status = "completed";
+        } catch {
+          status = "failed";
+        }
+        {
+          const outcome = await task.stop(task.processRef, async () => {}, 0);
+          if (outcome !== "exited") {
+            freeze(a);
+            throw Error("unknown process tree");
+          }
+        }
+        a.turn = undefined;
+        const exit = await task.exit;
+        observe?.(runId, "exit", exit.peak);
+        if (a.frozen) status = "stopped";
+        clearTimeout(a.timer);
+        a.frozen = true;
+        snapshot.release();
+        observe?.(runId, "released", 0);
+        report(status);
+        return true;
+      }
+      a.done = run().catch(() => {
+        freeze(a);
+        return false;
+      });
+      return a.done;
+    },
+  };
+}

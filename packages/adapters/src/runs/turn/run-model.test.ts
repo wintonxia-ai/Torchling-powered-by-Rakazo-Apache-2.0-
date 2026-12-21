@@ -1,10 +1,56 @@
 import type { ModelSettings } from "@rakazo/contracts";
-import { expect, it } from "vitest";
+import { runAsTenant } from "@rakazo/db";
+import { expect, it, vi } from "vitest";
 import { serializeModelSecret } from "../../models/model-secret.js";
 import type { ExecutorDeps } from "../executor/executor-deps.js";
-import { resolvedModelRunFields, resolveModelKey } from "./run-model.js";
+import { resolvedModelRunFields, resolveModelKey, resolveRunModel } from "./run-model.js";
 
 const resolved = { apiKey: "fixture-key", redact: [], callObserver: undefined, connectionId: "c" };
+
+it("rechecks the Bot's catalog membership before opening the enterprise model for a supervisor", async () => {
+  vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+  vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org");
+  const scope = { userId: "employee", spaceId: "storage", botId: "assigned" };
+  let allowed = true;
+  const load = vi.fn(async () => "fixture-key");
+  const deps = {
+    billingEnabled: false,
+    prisma: {
+      bot: { findFirst: async () => null },
+      deploymentSettings: { findUnique: async () => null },
+      organization: { findFirst: vi.fn(async () => ({ id: "org" })) },
+      $queryRaw: async (sql: TemplateStringsArray, ...params: unknown[]) => {
+        const query = sql.join("?");
+        if (query.includes("chat_reply_choice"))
+          return [{ id: "reply_main", provider: "openai", modelId: "test", manual: false }];
+        if (query.includes("SELECT torchling_governance.bot_access_workspace")) {
+          expect(params).toEqual(["org", "employee", "assigned", "storage"]);
+          return [{ space: allowed ? "catalog" : null }];
+        }
+        if (query.includes("platform_reply_source"))
+          return [{ secretId: "fixture", ciphertext: "sealed" }];
+        return [];
+      },
+    },
+    secretStore: { load },
+  };
+  const resolve = () =>
+    runAsTenant(scope, () => resolveRunModel(deps as unknown as ExecutorDeps, scope));
+  try {
+    await expect(resolve()).resolves.toMatchObject({
+      id: "test",
+      connectionId: "organization:reply_main",
+    });
+    expect(JSON.stringify(deps.prisma.organization.findFirst.mock.calls)).toContain(
+      '"id":"catalog"',
+    );
+    allowed = false;
+    await expect(resolve()).rejects.toThrow("Choose an available organization model");
+    expect(load).toHaveBeenCalledOnce();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
 
 it("runs at the level the model's settings chose when the run chose none", () => {
   const withLevel = { ...resolved, reasoning: true, thinkingLevel: "max" as const };

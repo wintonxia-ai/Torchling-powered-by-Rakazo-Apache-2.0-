@@ -290,7 +290,8 @@ describe("reserved Graphile workloads", () => {
     const host = createReservedGraphileJobWorkerHost({} as Pool, { concurrency: 4 });
     await host.start(handlers());
     const configurations = run.mock.calls.map(([options]) => options);
-    expect(configurations.map(({ concurrency }) => concurrency)).toEqual([4, 1, 100]);
+    expect(configurations.map(({ concurrency }) => concurrency)).toEqual([4, 1, 4]);
+    expect(configurations[2].pollInterval).toBe(2000);
     // The worker's own shutdown hands back runs first; Graphile must not kill the process.
     expect(configurations.map(({ noHandleSignals }) => noHandleSignals)).toEqual([
       true,
@@ -302,7 +303,7 @@ describe("reserved Graphile workloads", () => {
     expect(configurations.map(({ preset }) => preset)).toEqual([
       { worker: batched },
       { worker: batched },
-      { worker: { ...batched, localQueue: { size: 10 } } },
+      { worker: { ...batched, localQueue: { size: 4 } } },
     ]);
     expect(Object.keys(configurations[0].taskList)).toEqual(["run.interactive"]);
     expect(Object.keys(configurations[1].taskList)).toEqual(["run.continue"]);
@@ -313,6 +314,22 @@ describe("reserved Graphile workloads", () => {
     for (const { runner } of runners) expect(runner.stop).toHaveBeenCalled();
   });
 
+  it("bounds only maintenance prefetch by its configured concurrency", async () => {
+    for (const { runner } of [mockRunner(), mockRunner(), mockRunner()])
+      run.mockResolvedValueOnce(runner);
+    const host = createReservedGraphileJobWorkerHost({} as Pool, {
+      maintenanceConcurrency: 3,
+      maintenanceLocalQueueSize: 1,
+      maintenancePollInterval: 3100,
+    });
+    await host.start(handlers());
+    expect(run.mock.calls[2]![0]).toMatchObject({
+      concurrency: 3,
+      pollInterval: 3100,
+      preset: { worker: { localQueue: { size: 3 } } },
+    });
+    await host.stop();
+  });
   it("stops runners already started if another workload cannot start", async () => {
     const first = mockRunner();
     run.mockResolvedValueOnce(first.runner).mockRejectedValueOnce(tooMany);

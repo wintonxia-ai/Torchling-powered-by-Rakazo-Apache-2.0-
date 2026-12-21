@@ -85,7 +85,6 @@ export function ShellSidebar({
   archived,
   footerLogos,
   user,
-  boardEnabled,
   navLinks,
   openSettings,
   openIntegrations,
@@ -119,7 +118,6 @@ export function ShellSidebar({
   archived: ReactNode;
   footerLogos: Array<{ name: string; logo?: string | null }>;
   user: User | undefined;
-  boardEnabled: boolean;
   navLinks: NavLink[];
   openSettings: (section: SettingsSection) => void;
   openIntegrations: () => void;
@@ -326,7 +324,6 @@ export function ShellSidebar({
           mini={mini}
           logos={footerLogos}
           user={user}
-          boardEnabled={boardEnabled}
           navLinks={navLinks}
           closeMobileSidebar={() => setMobileOpen(false)}
           navigate={navigate}
@@ -346,7 +343,6 @@ function ShellSidebarFooter({
   mini,
   logos,
   user,
-  boardEnabled,
   navLinks,
   closeMobileSidebar,
   navigate,
@@ -360,7 +356,6 @@ function ShellSidebarFooter({
   mini: boolean;
   logos: Array<{ name: string; logo?: string | null }>;
   user: User | undefined;
-  boardEnabled: boolean;
   navLinks: NavLink[];
   closeMobileSidebar: () => void;
   navigate: (path: string) => void;
@@ -393,7 +388,11 @@ function ShellSidebarFooter({
   });
   const { label: userName, initial: initials } = accountDisplay(user ?? {}, t`You`);
   const hasCapabilityCenter = import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1";
-  const openCenter = controls.canManage ? openIntegrations : hasCapabilityCenter ? openSkills : undefined;
+  const openCenter = controls.canManage
+    ? openIntegrations
+    : hasCapabilityCenter
+      ? openSkills
+      : undefined;
   const day = freeUntil ? formatBillingDate(freeUntil, i18n.locale || "en") : "";
   return (
     <>
@@ -421,23 +420,27 @@ function ShellSidebarFooter({
           setMenuOpen(open);
           if (!open) setLogOutError(null);
         }}
-        onIntegrations={!openCenter ? undefined : () => {
-          setMenuOpen(false);
-          openCenter();
-        }}
-        onSkills={hasCapabilityCenter ? undefined : () => {
-          setMenuOpen(false);
-          openSkills();
-        }}
-        onBoard={
-          boardEnabled
-            ? () => {
+        onIntegrations={
+          !openCenter
+            ? undefined
+            : () => {
                 setMenuOpen(false);
-                closeMobileSidebar();
-                navigate("/app/board");
+                openCenter();
               }
-            : undefined
         }
+        onSkills={
+          hasCapabilityCenter
+            ? undefined
+            : () => {
+                setMenuOpen(false);
+                openSkills();
+              }
+        }
+        onBoard={() => {
+          setMenuOpen(false);
+          closeMobileSidebar();
+          navigate("/app/board");
+        }}
         links={navLinks}
         onLink={(link) => {
           setMenuOpen(false);
@@ -454,10 +457,13 @@ function ShellSidebarFooter({
           closeMobileSidebar();
           navigate("/app/artifacts");
         }}
-        onCollaboration={openCollaboration && (() => {
-          setMenuOpen(false);
-          openCollaboration();
-        })}
+        onCollaboration={
+          openCollaboration &&
+          (() => {
+            setMenuOpen(false);
+            openCollaboration();
+          })
+        }
         onSettings={() => {
           setMenuOpen(false);
           openSettings("general");
@@ -488,10 +494,14 @@ function ShellSidebarFooter({
           if (organization.id !== activeOrganizationId)
             void switchOrganization(userId, organization, openSpaceChat);
         }}
-        onCreateOrganization={controls.governed ? undefined : () => {
-          setMenuOpen(false);
-          setCreatingOrganization(true);
-        }}
+        onCreateOrganization={
+          controls.governed
+            ? undefined
+            : () => {
+                setMenuOpen(false);
+                setCreatingOrganization(true);
+              }
+        }
       />
       <CreateOrganizationDialog
         open={creatingOrganization}

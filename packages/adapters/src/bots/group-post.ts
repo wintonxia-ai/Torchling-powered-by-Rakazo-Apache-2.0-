@@ -124,7 +124,7 @@ export async function postToGroup(
         threadId,
         botId: run.botId,
         type: "thread.message.created",
-        payload: { messageId: message.id, role: "bot", blocks },
+        payload: { messageId: message.id, role: "bot", routeKind: "visible", blocks },
       });
       await touchGroupUpdatedAt(tx, group.id);
       return { messageId: message.id, threadId, eventSeq: event.seq };

@@ -6,6 +6,8 @@ import type { PrismaClient } from "../database/client.js";
 import { currentDbContext, runAsSystem } from "../database/row-security.js";
 import { storedText } from "../database/text-sanitization.js";
 
+export { correctVoiceTranscript } from "./asr-glossary.js";
+
 export interface SpeechPrice {
   model: string;
   unit: "characters" | "seconds" | "tokens";

@@ -674,3 +674,13 @@ it("announces the first reply in a thread that opened empty", () => {
   render(baseProps([{ ...textMessage("m1", "bot", "Hello there"), botId: "bot" }]));
   expect(liveRegion()).toBe("Atlas: Hello there");
 });
+
+it("keeps the theme's own-message colors when the bot changes", () => {
+  const props = baseProps([textMessage("own", "user", "A long message")]);
+  for (const background of ["teal", "purple"]) {
+    render({ ...props, userBubble: { background, foreground: "white" } });
+    const bubble = container.querySelector('[data-testid="message-user-bubble"]')!;
+    expect(bubble.classList.contains("bg-chat-user")).toBe(true);
+    expect(bubble.closest('[style*="--chat-user"]')).toBeNull();
+  }
+});

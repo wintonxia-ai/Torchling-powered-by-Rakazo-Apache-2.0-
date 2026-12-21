@@ -59,8 +59,6 @@ export type MobileMe = Pick<
   | "needsSignupSurvey"
   | "billingEnabled"
   | "paymentWalletProvider"
-  | "labs"
-  | "labsAvailable"
   | "botAvatarSet"
   | "chatPreferences"
 >;

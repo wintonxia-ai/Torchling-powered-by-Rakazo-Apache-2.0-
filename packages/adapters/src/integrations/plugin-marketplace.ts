@@ -229,10 +229,7 @@ export function createPluginMarketplace(read: PluginTextReader = readPublicPlugi
   /** Vendored plugins describe their title, category and logo in a manifest beside them, and
    * their MCP config decides whether the connector installs. Plugins that would not install
    * completely, or whose parts cannot be told, are left out. */
-  async function withDetails(
-    registry: Registry,
-    entries: PluginMarketplaceEntry[],
-  ) {
+  async function withDetails(registry: Registry, entries: PluginMarketplaceEntry[]) {
     const raw = `https://raw.githubusercontent.com${new URL(registry.repository).pathname}/HEAD/`;
     const prefix = `${registry.repository}#`;
     const signal = AbortSignal.timeout(15_000);
@@ -284,15 +281,19 @@ export function createPluginMarketplace(read: PluginTextReader = readPublicPlugi
       }
     });
     await Promise.all(workers);
-    const labels = entries.filter(e => details.get(e.id)?.parts && e.installedSource.startsWith(prefix));
-    await Promise.all(Array.from({ length: MANIFEST_CONCURRENCY }, async () => {
-      for (let entry = labels.shift(); entry; entry = labels.shift()) {
-        if (signal.aborted) break;
-        const dir = entry.installedSource.slice(prefix.length);
-        const text = await cachedText(`${raw}${dir}/${registry.manifest}`, 64_000, signal);
-        if (text) details.get(entry.id)!.manifest = parseManifest(text);
-      }
-    }));
+    const labels = entries.filter(
+      (e) => details.get(e.id)?.parts && e.installedSource.startsWith(prefix),
+    );
+    await Promise.all(
+      Array.from({ length: MANIFEST_CONCURRENCY }, async () => {
+        for (let entry = labels.shift(); entry; entry = labels.shift()) {
+          if (signal.aborted) break;
+          const dir = entry.installedSource.slice(prefix.length);
+          const text = await cachedText(`${raw}${dir}/${registry.manifest}`, 64_000, signal);
+          if (text) details.get(entry.id)!.manifest = parseManifest(text);
+        }
+      }),
+    );
     const available = entries.flatMap((entry) => {
       const detail = details.get(entry.id);
       if (!detail?.parts) return [];
@@ -338,7 +339,10 @@ export function createPluginMarketplace(read: PluginTextReader = readPublicPlugi
         skipped: parsed.skipped + parsed.entries.length - entries.length,
       };
       // Retry missing evidence soon without admitting unverified entries.
-      cache.set(registry.name, { data, expires: Date.now() + (transientFailure ? 30_000 : CATALOG_TTL_MS) });
+      cache.set(registry.name, {
+        data,
+        expires: Date.now() + (transientFailure ? 30_000 : CATALOG_TTL_MS),
+      });
       return data;
     })();
     pending.set(registry.name, request);
@@ -360,6 +364,14 @@ export function createPluginMarketplace(read: PluginTextReader = readPublicPlugi
           skippedEntries += result.value.skipped;
         } else unavailableRegistries.push(REGISTRIES[i]!.name);
       }
+      if (!entries.length)
+        return {
+          entries,
+          unavailableRegistries,
+          skippedEntries,
+          externalCatalogStatus:
+            unavailableRegistries.length === REGISTRIES.length ? "offline" : "empty",
+        };
       const now = Date.now();
       return {
         entries: entries

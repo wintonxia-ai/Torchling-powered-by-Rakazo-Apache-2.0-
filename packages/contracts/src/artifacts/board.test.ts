@@ -4,6 +4,7 @@ import {
   GetTicketInput,
   isTicketCompletedStatus,
   parseTicketRef,
+  RemoveTicketInput,
   TICKET_PRIORITIES,
   TICKET_STATUSES,
   TicketSchema,
@@ -112,5 +113,10 @@ describe("ticket contracts", () => {
       "bot-2",
     );
     expect(() => UpdateTicketInput.parse({ id: "ticket-1", assigneeBotId: null })).toThrow();
+  });
+
+  it("requires a ticket id to remove a board card", () => {
+    expect(RemoveTicketInput.parse({ id: "ticket-1" })).toEqual({ id: "ticket-1" });
+    expect(() => RemoveTicketInput.parse({})).toThrow();
   });
 });

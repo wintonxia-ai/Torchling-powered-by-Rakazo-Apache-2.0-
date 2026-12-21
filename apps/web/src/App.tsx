@@ -10,14 +10,7 @@ import {
 } from "@rakazo/contracts";
 import { analyticsScreen } from "@rakazo/core";
 import { Button } from "@rakazo/ui-web";
-import {
-  Suspense,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from "react";
+import { Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Navigate, Outlet, Route, Routes, useLocation, useSearchParams } from "react-router-dom";
 import { LoadingState } from "./components/ai/primitives";
 import { SubscriptionGate } from "./components/billing/SubscriptionGate";
@@ -41,17 +34,16 @@ import {
   newAccountDestination,
   PAGE_APP_SPACE_ID,
   SLACK_INSTALL_CALLBACK_PATH,
+  signedInHome,
   signInNext,
+  torchlingV3,
 } from "./lib/auth/sign-in-next";
 import { syncLogOutFailure } from "./lib/auth/sign-out";
 import { releaseSsoAutoStart } from "./lib/auth/sso-auto-start";
 import { completeSsoCallback, SSO_CALLBACK_PATH } from "./lib/auth/sso-flow";
-import { getLabs, subscribeLabs } from "./lib/bootstrap";
 import { syncWebLogoAvatarIdentity } from "./lib/bots/logo-avatar-activity";
 import { syncCallIdentity } from "./lib/calls/call-session";
 import { analyticsSurface, desktopBridge } from "./lib/platform/desktop";
-import { isStandalone } from "./pwa/standalone";
-import { TorchlingHomePage } from "./pages/TorchlingHomePage";
 import { identifyMonitoringUser } from "./lib/platform/monitoring";
 import { markAfterPaint, markOnce } from "./lib/platform/performance";
 import { lazyComponent } from "./lib/platform/preload-recovery";
@@ -63,7 +55,13 @@ import { IntegrationSetupPage } from "./pages/integrations/IntegrationSetup";
 import { McpOAuthCallbackPage } from "./pages/integrations/McpOAuthCallback";
 import { SlackInstallCallbackPage } from "./pages/integrations/SlackInstallCallback";
 import { SharedPagePage } from "./pages/SharedPage";
-import { ShellPage } from "./pages/Shell";
+import { TorchlingHomePage } from "./pages/TorchlingHomePage";
+import { isStandalone } from "./pwa/standalone";
+import { CustomerPortal } from "./shell-v3/CustomerPortal";
+import { isCustomerPath } from "./shell-v3/runtime";
+
+const ShellPage = lazyComponent(() => import("./pages/Shell").then((m) => m.ShellPage));
+
 import { localWorkbenchEnabled, roleWorkbenchPath } from "./pages/role-workbench/entry";
 import { ComputerSignInCallbackPage } from "./pages/settings/ComputerSignInCallback";
 import { AppRailLayout } from "./pages/shell/app-rail";
@@ -99,15 +97,27 @@ const BoardPage = lazyComponent(() =>
 const AdminDefaultsPage = lazyComponent(() =>
   import("./pages/auth/AdminDefaultsPage").then((module) => module.AdminDefaultsPage),
 );
+const TorchlingHome = lazyComponent(() =>
+  import("./pages/torchling/Home").then((m) => m.TorchlingHome),
+);
+const TorchlingAppShell = lazyComponent(() =>
+  import("./shell-v3/TorchlingAppShell").then((m) => m.TorchlingAppShell),
+);
 const AdminPage = lazyComponent(() =>
   import("./pages/auth/AdminPage").then((module) => module.AdminPage),
 );
 const AdminPluginsPage = lazyComponent(() =>
   import("./pages/plugins/AdminPluginsPage").then((module) => module.AdminPluginsPage),
 );
-const DebugWindow = lazyComponent(() => import("./pages/settings/DebugWindow").then(m => m.DebugWindow));
-const CompanySpaceEntry = lazyComponent(() => import("./pages/auth/CompanySpaceEntry").then(module=>module.CompanySpaceEntry));
-const CompanyWorkspacesPage = lazyComponent(() => import("./pages/auth/CompanyWorkspacesPage").then(module=>module.CompanyWorkspacesPage));
+const DebugWindow = lazyComponent(() =>
+  import("./pages/settings/DebugWindow").then((m) => m.DebugWindow),
+);
+const CompanySpaceEntry = lazyComponent(() =>
+  import("./pages/auth/CompanySpaceEntry").then((module) => module.CompanySpaceEntry),
+);
+const CompanyWorkspacesPage = lazyComponent(() =>
+  import("./pages/auth/CompanyWorkspacesPage").then((module) => module.CompanyWorkspacesPage),
+);
 const AppointmentsPage = lazyComponent(() =>
   import("./pages/auth/AppointmentsPage").then((module) => module.AppointmentsPage),
 );
@@ -165,7 +175,9 @@ function pageAppSignIn(pathname: string, search: string): string {
 export function App() {
   const { pathname } = useLocation();
   const loadRemoteImages = remoteImagesPreference.use();
-  if (pathname === "/" && !desktopBridge() && !isStandalone()) return <TorchlingHomePage />;
+  if (isCustomerPath(pathname)) return <CustomerPortal />;
+  if (pathname === "/" && window.location.pathname === "/" && !desktopBridge() && !isStandalone())
+    return <TorchlingHomePage />;
   return (
     <RemoteImagesContext.Provider value={loadRemoteImages}>
       <LinkFaviconsContext.Provider value={linkFavicons}>
@@ -186,11 +198,6 @@ export function App() {
 function SessionApp() {
   const [searchParams] = useSearchParams();
   const next = signInNext(searchParams.get("next"));
-  const boardEnabled = useSyncExternalStore(
-    subscribeLabs,
-    () => getLabs().includes("board"),
-    () => false,
-  );
   const session = authClient.useSession();
   const { pathname, search } = useLocation();
   const screen = analyticsScreen(pathname);
@@ -245,8 +252,9 @@ function SessionApp() {
   if (showSessionUnavailable(gate, nextHolding)) {
     return <SessionUnavailable refetch={session.refetch} />;
   }
+  const loadingScreen = pathname.startsWith("/sign-in") ? "login" : undefined;
   if (gate === "loading" && !nextHoldingAnonymous) {
-    return <PageLoading data-rakazo-app-state="session-pending" />;
+    return <PageLoading screen={loadingScreen} data-rakazo-app-state="session-pending" />;
   }
 
   const user = session.data?.user;
@@ -255,14 +263,25 @@ function SessionApp() {
       <AiDataConsentPrompt key={user?.id ?? "anonymous"} />
       <MarkdownLinkPrompt>
         <div className="h-full" data-rakazo-app-state="ready">
-          <Suspense fallback={<PageLoading />}>
+          <Suspense fallback={<PageLoading screen={loadingScreen} />}>
             <Routes>
-              {localWorkbenchEnabled() && <Route path={roleWorkbenchPath} element={<Navigate replace to="/app?role-workbench" />} />}
+              {localWorkbenchEnabled() && (
+                <Route
+                  path={roleWorkbenchPath}
+                  element={<Navigate replace to="/app?role-workbench" />}
+                />
+              )}
               <Route
                 path="/"
                 element={
                   <Navigate
-                    to={user ? "/app" : hasSignedInBefore() ? "/sign-in" : "/sign-up"}
+                    to={
+                      user
+                        ? signedInHome
+                        : torchlingV3 || hasSignedInBefore()
+                          ? "/sign-in"
+                          : "/sign-up"
+                    }
                     replace
                   />
                 }
@@ -273,7 +292,7 @@ function SessionApp() {
                   path={path}
                   element={
                     user ? (
-                      <Navigate to={next ?? "/app"} replace />
+                      <Navigate to={next ?? signedInHome} replace />
                     ) : (
                       <AuthPage key={path} mode="in" />
                     )
@@ -296,7 +315,11 @@ function SessionApp() {
               <Route
                 path="/forgot-password"
                 element={
-                  user ? <Navigate to="/app" replace /> : <AuthPage key="forgot" mode="forgot" />
+                  user ? (
+                    <Navigate to={next ?? signedInHome} replace />
+                  ) : (
+                    <AuthPage key="forgot" mode="forgot" />
+                  )
                 }
               />
               <Route path="/reset-password" element={<PasswordResetPage />} />
@@ -398,20 +421,24 @@ function SessionApp() {
                   )
                 }
               />
-              <Route
-                path="/admin"
-                element={user ? <AdminPage /> : <Navigate to="/sign-in?next=/admin" replace />}
-              />
-              <Route
-                path="/admin/plugins"
-                element={
-                  user ? (
-                    <AdminPluginsPage />
-                  ) : (
-                    <Navigate to="/sign-in?next=/admin/plugins" replace />
-                  )
-                }
-              />
+              {!torchlingV3 && (
+                <Route
+                  path="/admin"
+                  element={user ? <AdminPage /> : <Navigate to="/sign-in?next=/admin" replace />}
+                />
+              )}
+              {!torchlingV3 && (
+                <Route
+                  path="/admin/plugins"
+                  element={
+                    user ? (
+                      <AdminPluginsPage />
+                    ) : (
+                      <Navigate to="/sign-in?next=/admin/plugins" replace />
+                    )
+                  }
+                />
+              )}
               <Route
                 path="/join/:invitationId"
                 element={
@@ -445,17 +472,19 @@ function SessionApp() {
                   )
                 }
               />
-              <Route
-                path="/admin/defaults"
-                element={
-                  user ? (
-                    <AdminDefaultsPage />
-                  ) : (
-                    <Navigate to="/sign-in?next=/admin/defaults" replace />
-                  )
-                }
-              />
-              {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" && (
+              {!torchlingV3 && (
+                <Route
+                  path="/admin/defaults"
+                  element={
+                    user ? (
+                      <AdminDefaultsPage />
+                    ) : (
+                      <Navigate to="/sign-in?next=/admin/defaults" replace />
+                    )
+                  }
+                />
+              )}
+              {!torchlingV3 && import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" && (
                 <Route
                   path="/governance/project-trace"
                   element={
@@ -467,7 +496,7 @@ function SessionApp() {
                   }
                 />
               )}
-              {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" && (
+              {!torchlingV3 && import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" && (
                 <Route
                   path="/governance/appointments"
                   element={
@@ -479,13 +508,30 @@ function SessionApp() {
                   }
                 />
               )}
-              {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" && <Route path="/governance/workspaces" element={user ? <CompanyWorkspacesPage key={user.id}/> : <Navigate to="/sign-in?next=/governance/workspaces" replace/>}/>}
-              <Route
-                path="/admin/access"
-                element={
-                  user ? <AdminAccessPage /> : <Navigate to="/sign-in?next=/admin/access" replace />
-                }
-              />
+              {!torchlingV3 && import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" && (
+                <Route
+                  path="/governance/workspaces"
+                  element={
+                    user ? (
+                      <CompanyWorkspacesPage key={user.id} />
+                    ) : (
+                      <Navigate to="/sign-in?next=/governance/workspaces" replace />
+                    )
+                  }
+                />
+              )}
+              {!torchlingV3 && (
+                <Route
+                  path="/admin/access"
+                  element={
+                    user ? (
+                      <AdminAccessPage />
+                    ) : (
+                      <Navigate to="/sign-in?next=/admin/access" replace />
+                    )
+                  }
+                />
+              )}
               <Route
                 element={
                   user ? (
@@ -499,7 +545,8 @@ function SessionApp() {
                           ? `${hasSignedInBefore() ? "/sign-in" : "/sign-up"}?next=${encodeURIComponent(pathname + search)}`
                           : `/sign-in?next=${encodeURIComponent(
                               // A team-chat conversation's page keeps the Space it is in.
-                              pathname.startsWith(CONVERSATION_ASKS_PREFIX)
+                              pathname.startsWith(CONVERSATION_ASKS_PREFIX) ||
+                                (torchlingV3 && pathname.startsWith("/w/"))
                                 ? pathname + search
                                 : pathname,
                             )}`
@@ -509,31 +556,84 @@ function SessionApp() {
                   )
                 }
               >
-                <Route element={
-                  import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" &&
-                  searchParams.get("settings") === "bot-debug" && searchParams.get("debugWindow") === "1"
-                    ? <DebugWindow key={user?.id} />
-                    : <AppRailLayout boardEnabled={boardEnabled} />
-                }>
-                  <Route path="/app" element={import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" ? <CompanySpaceEntry key={user?.id}/> : <ShellPage />} />
-                  {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" && <>
-                    <Route path="/app/project/:projectId" element={<CompanySpaceEntry key={user?.id}/>} />
-                    <Route path="/app/public/:publicId" element={<CompanySpaceEntry key={user?.id}/>} />
-                  </>}
-                  <Route path="/app/g/:groupId" element={<ShellPage />} />
-                  <Route path="/app/:botId" element={<ShellPage />} />
-                  {boardEnabled ? (
+                {torchlingV3 && !user && <Route path="/w/*" element={null} />}
+                {torchlingV3 && user ? (
+                  <Route element={<TorchlingAppShell key={user.id} uid={user.id} />}>
+                    {[
+                      "/w",
+                      "/w/workbench/:botId?",
+                      "/w/workbench/g/:groupId",
+                      "/w/workbench/supervision/:assignmentId",
+                      "/w/:section/*",
+                      "/torchling/*",
+                      "/admin/*",
+                      "/governance/*",
+                      "/app",
+                      "/app/:botId",
+                      "/app/g/:groupId",
+                      "/app/project/:projectId",
+                      "/app/public/:publicId",
+                      "/app/artifacts/:artifactId?",
+                      "/app/board",
+                    ].map((path) => (
+                      <Route key={path} path={path} element={<TorchlingHome />} />
+                    ))}
+                    <Route element={<CallLayout />}>
+                      <Route path="/app/x/:linkId" element={<NavLinkPage />} />
+                      <Route path="/app/c/:conversationId" element={<ConversationAsksPage />} />
+                    </Route>
+                  </Route>
+                ) : (
+                  <Route
+                    element={
+                      import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" &&
+                      searchParams.get("settings") === "bot-debug" &&
+                      searchParams.get("debugWindow") === "1" ? (
+                        <DebugWindow key={user?.id} />
+                      ) : (
+                        <AppRailLayout />
+                      )
+                    }
+                  >
+                    <Route
+                      path="/app"
+                      element={
+                        import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" ? (
+                          <CompanySpaceEntry key={user?.id} />
+                        ) : (
+                          <ShellPage />
+                        )
+                      }
+                    />
+                    {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" && (
+                      <>
+                        <Route
+                          path="/app/project/:projectId"
+                          element={<CompanySpaceEntry key={user?.id} />}
+                        />
+                        <Route
+                          path="/app/public/:publicId"
+                          element={<CompanySpaceEntry key={user?.id} />}
+                        />
+                      </>
+                    )}
+                    <Route path="/app/g/:groupId" element={<ShellPage />} />
+                    <Route path="/app/:botId" element={<ShellPage />} />
                     <Route element={<CallLayout />}>
                       <Route path="/app/board" element={<BoardPage />} />
                     </Route>
-                  ) : null}
-                </Route>
+                  </Route>
+                )}
                 <Route element={<CallLayout />}>
                   <Route path="/onboarding/:step?" element={<OnboardingPage />} />
-                  <Route path="/app/artifacts" element={<ArtifactsPage />} />
-                  <Route path="/app/artifacts/:artifactId" element={<ArtifactsPage />} />
-                  <Route path="/app/x/:linkId" element={<NavLinkPage />} />
-                  <Route path="/app/c/:conversationId" element={<ConversationAsksPage />} />
+                  {!torchlingV3 && (
+                    <>
+                      <Route path="/app/artifacts" element={<ArtifactsPage />} />
+                      <Route path="/app/artifacts/:artifactId" element={<ArtifactsPage />} />
+                      <Route path="/app/x/:linkId" element={<NavLinkPage />} />
+                      <Route path="/app/c/:conversationId" element={<ConversationAsksPage />} />
+                    </>
+                  )}
                 </Route>
               </Route>
               <Route path="*" element={<NotFoundPage />} />

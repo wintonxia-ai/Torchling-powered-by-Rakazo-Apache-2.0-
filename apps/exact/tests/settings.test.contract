@@ -181,7 +181,7 @@ test "the account's passkeys are renamed and deleted" on web, macos
   expect tree missing "passkey-pk1"
 
 test "the General section saves bot style, language, timezone and chat preferences" on web, macos
-  answer fetch "https://rakazo.test/rpc/me" with 200 {"json": {"userId": "u1", "name": "Ada", "email": "ada@rakazo.test", "spaceId": "s1", "botAvatarSet": "organic", "locale": "en", "timezone": "Pacific/Auckland", "chatPreferences": {"composerModelPicker": false, "streamReplies": true}, "labs": [], "labsAvailable": []}}
+  answer fetch "https://rakazo.test/rpc/me" with 200 {"json": {"userId": "u1", "name": "Ada", "email": "ada@rakazo.test", "spaceId": "s1", "botAvatarSet": "organic", "locale": "en", "timezone": "Pacific/Auckland", "chatPreferences": {"composerModelPicker": false, "streamReplies": true}}}
   type "server" "rakazo.test"
   type "email" "ada@rakazo.test"
   type "password" "correct-password"
@@ -197,7 +197,7 @@ test "the General section saves bot style, language, timezone and chat preferenc
   clock data
   expect text "general-error" == "Couldn't update bot style"
   answer fetch "https://rakazo.test/rpc/preferences/update" with 200 {"json": {"userId": "u1", "name": "Ada", "email": "ada@rakazo.test", "spaceId": "s1", "timezone": "UTC"}}
-  answer fetch "https://rakazo.test/rpc/me" with 200 {"json": {"userId": "u1", "name": "Ada", "email": "ada@rakazo.test", "spaceId": "s1", "botAvatarSet": "rakazo", "locale": "de", "timezone": "UTC", "chatPreferences": {"composerModelPicker": true, "streamReplies": true, "notificationSounds": true}, "labs": [], "labsAvailable": []}}
+  answer fetch "https://rakazo.test/rpc/me" with 200 {"json": {"userId": "u1", "name": "Ada", "email": "ada@rakazo.test", "spaceId": "s1", "botAvatarSet": "rakazo", "locale": "de", "timezone": "UTC", "chatPreferences": {"composerModelPicker": true, "streamReplies": true, "notificationSounds": true}}}
   expect tree has "timezone-use-device"
   tap "timezone-use-device"
   clock data
@@ -210,27 +210,6 @@ test "the General section saves bot style, language, timezone and chat preferenc
   clock data
   expect tree missing "general-error"
   expect tree missing "settings-labs"
-
-test "Labs is listed when the server offers a feature, and switches it" on web, macos
-  answer fetch "https://rakazo.test/rpc/me" with 200 {"json": {"userId": "u1", "name": "Ada", "email": "ada@rakazo.test", "spaceId": "s1", "labs": [], "labsAvailable": ["board", "future"]}}
-  type "server" "rakazo.test"
-  type "email" "ada@rakazo.test"
-  type "password" "correct-password"
-  tap "sign-in-submit"
-  clock data
-  type "home" "/settings/labs"
-  clock data
-  clock settle
-  expect tree has "settings-labs"
-  expect tree missing "lab-future"
-  answer fetch "https://rakazo.test/rpc/preferences/update" with 400 {"json": {"message": "Couldn't update Labs"}}
-  tap "lab-board"
-  clock data
-  expect text "labs-error" == "Couldn't update Labs"
-  answer fetch "https://rakazo.test/rpc/preferences/update" with 200 {"json": {"userId": "u1", "name": "Ada", "email": "ada@rakazo.test", "spaceId": "s1"}}
-  tap "lab-board"
-  clock data
-  expect tree missing "labs-error"
 
 test "AI data sharing allows a service after asking, and withdraws them all" on web, macos
   answer fetch "https://rakazo.test/rpc/aiConsent/status" with 200 {"json": {"scope": "sc1", "version": "v1", "recipients": [{"key": "model:acme", "name": "Acme AI", "use": "model", "detail": "Runs your bots", "privacyUrl": "https://acme.example/privacy", "allowed": false}, {"key": "memory:recall", "name": "Recall", "use": "memory", "detail": "", "privacyUrl": "javascript:alert(1)", "allowed": true}]}}

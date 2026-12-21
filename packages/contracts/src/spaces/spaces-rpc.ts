@@ -112,6 +112,7 @@ export const spacesRpc = {
     list: oc.output(z.array(GroupSchema)),
     listArchived: oc.output(z.array(GroupSchema)),
     get: oc.input(groupId).output(GroupDetailSchema),
+    resumePause: oc.input(groupId).output(z.object({ ok: z.literal(true) })),
     duplicate: oc.input(groupId).output(GroupSchema),
     update: oc.input(UpdateGroupInput).output(GroupSchema),
     archive: oc.input(groupId).output(z.object({ ok: z.literal(true) })),

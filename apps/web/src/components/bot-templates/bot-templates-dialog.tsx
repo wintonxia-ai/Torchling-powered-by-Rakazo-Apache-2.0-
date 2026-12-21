@@ -1,15 +1,10 @@
-import { useReadOnlyCatalog } from "../../components/capability-center/catalog-access";
 import { Trans, useLingui } from "@lingui/react/macro";
 import { ChatMarkdown } from "@rakazo/chat-ui/web";
 import type { Bot, BotTemplateListing, ConnectionCatalogItem } from "@rakazo/contracts";
 import { isBotTemplateChanged } from "@rakazo/contracts";
 import { botTemplateApps, botTemplateProfileRows, formatCron } from "@rakazo/core";
 import { cronLabels } from "@rakazo/i18n/cron";
-import {
-  Button,
-  SectionHeading,
-  Spinner,
-} from "@rakazo/ui-web";
+import { Button, SectionHeading, Spinner } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -30,7 +25,9 @@ import {
   ScrollText,
   UserRound,
 } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
+import library from "../../../../api/src/routes/torchling-org/public-library/data.json";
+import { useReadOnlyCatalog } from "../../components/capability-center/catalog-access";
 import { useSave, useSpaceQueries } from "../../lib/query/query";
 import { errorDetails } from "../../lib/query/user-error";
 import { ErrorNotice } from "../ErrorNotice";
@@ -53,7 +50,7 @@ function TemplateIcon({ id, large = false }: { id: string; large?: boolean }) {
   return (
     <span
       aria-hidden
-      className={`grid shrink-0 place-items-center border border-border/60 bg-muted text-foreground ${
+      className={`grid shrink-0 place-items-center border border-tone-violet/20 bg-tone-violet/10 text-tone-violet ${
         large ? "h-14 w-14 rounded-2xl" : "h-10 w-10 rounded-xl"
       }`}
     >
@@ -71,11 +68,7 @@ function Sample({ text }: { text: string }) {
 }
 
 /** Ready-made bots. Creating one opens it; its routines stay paused until the user turns them on. */
-export function BotTemplatesPanel({
-  onOpenBot,
-}: {
-  onOpenBot: (bot: Bot) => void;
-}) {
+export function BotTemplatesPanel({ onOpenBot }: { onOpenBot: (bot: Bot) => void }) {
   const { t } = useLingui();
   const queries = useSpaceQueries();
   const copy = useBotTemplateCopy();
@@ -85,6 +78,13 @@ export function BotTemplatesPanel({
   const [openId, setOpenId] = useState<string | null>(null);
   const open = templates.data?.find((template) => template.id === openId);
 
+  const viewport = useRef<HTMLDivElement>(null);
+  const previous = useRef<{ scroll: number; card: HTMLButtonElement } | null>(null);
+  useLayoutEffect(() => {
+    if (!viewport.current) return;
+    viewport.current.scrollTop = open ? 0 : (previous.current?.scroll ?? 0);
+    if (!open) previous.current?.card.focus({ preventScroll: true });
+  }, [open?.id]);
   function content() {
     if (templates.error)
       return (
@@ -100,6 +100,7 @@ export function BotTemplatesPanel({
           <Spinner className="size-5 text-muted-foreground" aria-label={t`Loading…`} />
         </div>
       );
+
     if (open)
       return (
         <TemplateDetail
@@ -111,39 +112,86 @@ export function BotTemplatesPanel({
         />
       );
     return (
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        {templates.data.map((template, index) => {
-          const { name, summary } = copy(template);
-          const titleId = `${cardId}-${index}-title`;
-          const summaryId = `${cardId}-${index}-summary`;
-          return (
-            <button
-              key={template.id}
-              type="button"
+      <div className="grid grid-cols-1 gap-4 @2xl:grid-cols-2 @5xl:grid-cols-3">
+        {templates.data.some((t) => t.profile?.source === "platform") &&
+          library.families["bot-templates"].map((p) => (
+            <details
+              key={p.id}
               data-testid="bot-template-card"
-              aria-labelledby={titleId}
-              aria-describedby={summaryId}
-              onClick={() => setOpenId(template.id)}
-              className={`flex min-w-0 items-center gap-3 rounded-2xl border border-border/70 p-4 text-start focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/50 ${ROW_HOVER}`}
+              className="space-y-3 rounded-xl bg-card p-4"
             >
-              <TemplateIcon id={template.id} />
-              <span className="min-w-0 flex-1">
-                <span id={titleId} className="block text-body-lg font-medium text-foreground">
-                  {name}
+              <summary className="cursor-pointer font-medium">
+                {p.name}
+                <span className="mt-2 block text-body-sm text-muted-foreground">{p.tag}</span>
+              </summary>
+              <p>{p.portrait}</p>
+              <p>沟通　{p.communication}</p>
+              <p>擅长　{p.strength}</p>
+              <p>忌讳　{p.avoid}</p>
+              <p>探索 / 专注 / 行动 / 求证 / 审慎 / 协作</p>
+              {Object.entries(p.modes).map(([key, dims]) => (
+                <p key={key}>
+                  {key}　{dims.join(" / ")}
+                </p>
+              ))}
+              <a className="text-link" href={"/w/org/bot-templates?persona=" + p.id}>
+                用这个性格创建
+              </a>
+            </details>
+          ))}
+        {templates.data
+          .filter((t) => t.botId || t.profile?.source !== "platform")
+          .map((template, index) => {
+            const { name, summary } = copy(template);
+            const titleId = `${cardId}-${index}-title`;
+            const summaryId = `${cardId}-${index}-summary`;
+            return (
+              <button
+                key={template.id}
+                type="button"
+                data-testid="bot-template-card"
+                aria-labelledby={titleId}
+                aria-describedby={summaryId}
+                ref={(node) => {
+                  if (node && previous.current?.card.dataset.template === template.id)
+                    previous.current.card = node;
+                }}
+                data-template={template.id}
+                onClick={(event) => {
+                  previous.current = {
+                    scroll: viewport.current?.scrollTop ?? 0,
+                    card: event.currentTarget,
+                  };
+                  setOpenId(template.id);
+                }}
+                className={`flex min-w-0 items-center gap-3 torch-card-elevated rounded-2xl border border-border p-5 hover:border-tone-gold/60 focus:border-tone-gold focus-visible:border-tone-gold text-start focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-tone-gold/30 ${ROW_HOVER}`}
+              >
+                <TemplateIcon id={template.id} />
+                <span className="min-w-0 flex-1">
+                  <span id={titleId} className="block text-body-lg font-medium text-foreground">
+                    {name}
+                  </span>
+                  <span id={summaryId} className="mt-1 block text-body-sm text-muted-foreground">
+                    {summary}
+                  </span>
                 </span>
-                <span id={summaryId} className="mt-1 block text-body-sm text-muted-foreground">
-                  {summary}
-                </span>
-              </span>
-              <ChevronRight aria-hidden size={16} className="shrink-0 text-muted-foreground" />
-            </button>
-          );
-        })}
+                <ChevronRight aria-hidden size={16} className="shrink-0 text-muted-foreground" />
+              </button>
+            );
+          })}
       </div>
     );
   }
 
-  return <div className="rk-scroll min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-7 sm:py-5" data-testid="bot-templates-dialog">{content()}</div>;
+  return (
+    <div
+      ref={viewport}
+      className="rk-scroll @container min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-4 sm:px-7 sm:py-5"
+      data-testid="bot-templates-dialog"
+    >
+      {content()}
+    </div>
+  );
 }
 
 function TemplateDetail({
@@ -227,7 +275,7 @@ function TemplateDetail({
   ];
 
   return (
-    <div data-testid="bot-template-detail" className="space-y-7">
+    <div data-testid="bot-template-detail" className="mx-auto max-w-5xl space-y-6">
       <div className="flex flex-wrap items-start gap-3 sm:gap-4">
         <Button
           type="button"
@@ -242,12 +290,16 @@ function TemplateDetail({
         </Button>
         <TemplateIcon id={template.id} large />
         <div className="min-w-32 flex-1 pt-1">
-          <h2 className="text-heading2 font-semibold text-foreground">{name}</h2>
+          <SectionHeading as="h2" variant="heading">
+            {name}
+          </SectionHeading>
           <p className="text-body text-muted-foreground">{summary}</p>
         </div>
         <div className="ms-auto shrink-0 pt-2">
           {readOnly && !template.botId ? (
-            <p className="text-body-sm text-muted-foreground">当前空间仅供浏览。请切换到私人工作台创建 Bot。</p>
+            <p className="text-body-sm text-muted-foreground">
+              当前空间仅供浏览。请切换到私人工作台创建 Bot。
+            </p>
           ) : template.botId ? (
             <Button
               variant="secondary"
@@ -277,7 +329,7 @@ function TemplateDetail({
         <SectionHeading className="px-1">
           {template.profile ? "初始配置" : <Trans>Adds</Trans>}
         </SectionHeading>
-        <ul className="divide-y divide-border/60 rounded-xl border border-border/70">
+        <ul className="torch-card-elevated divide-y divide-border">
           {rows.map((row) => {
             const Icon = row.icon;
             const isOpen = expanded === row.key;
@@ -326,7 +378,7 @@ function AppsSection({ apps }: { apps: ConnectionCatalogItem[] }) {
       <SectionHeading className="px-1">
         <Trans>Works with</Trans>
       </SectionHeading>
-      <ul className="divide-y divide-border/60 rounded-xl border border-border/70">
+      <ul className="torch-card-elevated divide-y divide-border">
         {apps.map((app) => (
           <li key={app.slug} className="flex items-center gap-3 px-4 py-3">
             <PluginLogo name={app.name} logo={app.logo} />

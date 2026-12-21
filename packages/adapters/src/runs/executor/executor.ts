@@ -14,6 +14,7 @@ import {
   wakeRoutine,
 } from "../assembly/run-routines.js";
 import { holdRunForChat } from "../lifecycle/chat-wait.js";
+import { notifyNativeCompletion } from "../lifecycle/native-completion.js";
 import type { RunExecutorServices } from "../lifecycle/run-attempt.js";
 import {
   claimRunAttempt,
@@ -56,6 +57,8 @@ export function createRunExecutor(executorDeps: ExecutorDeps) {
       if (result || (await runEndedForThisWorker(executorDeps.prisma, input))) {
         endRunConnectorState(input.runId);
       }
+      if (result && executorDeps.onNativeRunCompleted)
+        await notifyNativeCompletion(executorDeps.onNativeRunCompleted, input);
       // A caller waiting on this task hears now rather than at its callback's next check.
       if (result)
         await bestEffort("prompt task callback", promptTaskCallback(executorDeps, input.taskId));

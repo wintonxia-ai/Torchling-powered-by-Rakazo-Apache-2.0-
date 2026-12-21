@@ -148,6 +148,9 @@ export const MoveTicketInput = z.object({
 });
 export type MoveTicketInput = z.infer<typeof MoveTicketInput>;
 
+export const RemoveTicketInput = z.object({ id: Id });
+export type RemoveTicketInput = z.infer<typeof RemoveTicketInput>;
+
 export const CommentTicketInput = z.object({
   ticketId: Id,
   body: z.string().trim().min(1).max(TICKET_COMMENT_MAX_LENGTH),

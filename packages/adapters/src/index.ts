@@ -1,9 +1,4 @@
-export {engineeringTrialConfig,engineeringTrialProfiles,engineeringGrantIssue,engineeringSignature,matchesEngineeringSignature} from "./engineering-trial.js";
 export { botMemoryMaxBytes } from "@rakazo/core/node/bot-memory-limit";
-export * from "./models/torchling-router/plugin.js";
-export * from "./models/torchling-router/catalog.js";
-export { runTorchlingTurn } from "./models/torchling-router/route.js";
-export { resolveOrganizationModelKey } from "./runs/turn/run-model.js";
 export * from "./analytics/product-analytics.js";
 export * from "./approvals/auto-review.js";
 export {
@@ -99,6 +94,13 @@ export * from "./email/email-emulator.js";
 export * from "./email/email-provider.js";
 export * from "./email/inbound-email.js";
 export * from "./email/lifecycle-email.js";
+export {
+  engineeringGrantIssue,
+  engineeringSignature,
+  engineeringTrialConfig,
+  engineeringTrialProfiles,
+  matchesEngineeringSignature,
+} from "./engineering-trial.js";
 export * from "./ingress/ingress-factory.js";
 export * from "./integrations/connection-cleanup.js";
 export {
@@ -178,6 +180,9 @@ export * from "./models/model-selection.js";
 export * from "./models/model-settings.js";
 export * from "./models/model-vision.js";
 export { MODEL_CANNOT_SEE_MESSAGE } from "./models/model-vision.prompt.js";
+export * from "./models/torchling-router/catalog.js";
+export * from "./models/torchling-router/plugin.js";
+export { runTorchlingTurn } from "./models/torchling-router/route.js";
 export { dispatcherFetch } from "./network/undici-fetch.js";
 export * from "./notifications/expo-push.js";
 export * from "./notifications/push-token-store.js";
@@ -222,6 +227,7 @@ export * from "./providers/messaging/sendblue/sendblue-emulator.js";
 export * from "./providers/messaging/slack/slack-install-provider.js";
 export * from "./providers/partner-program/dub/dub-partner-program.js";
 export * from "./providers/secret-store/infisical/infisical-secret-store.js";
+export { externalStorage } from "./providers/storage/google-drive/index.js";
 export * from "./providers/voice/cartesia/cartesia-voice.js";
 export * from "./providers/voice/elevenlabs/elevenlabs-voice.js";
 export * from "./providers/voice/fish-audio/fish-audio-voice.js";
@@ -258,10 +264,14 @@ export * from "./runs/assembly/current-time.prompt.js";
 export * from "./runs/assembly/run-runtime.js";
 export { createRunTrustLoaders } from "./runs/assembly/run-trust.js";
 export * from "./runs/executor/executor.js";
-export * from "./runs/labs-env.js";
 export { notifyMemberMessage } from "./runs/lifecycle/run-notifications.js";
 export { loadRunOrigin } from "./runs/lifecycle/run-origin.js";
+export {
+  torchlingWorkCompletion,
+  workBindingOrg,
+} from "./runs/lifecycle/torchling-work-completion.js";
 export * from "./runs/lifecycle/work-activity.js";
+export { resolvedModelRunFields, resolveOrganizationModelKey } from "./runs/turn/run-model.js";
 export * from "./runs/wakeups/background-job-handlers.js";
 export * from "./runs/wakeups/job-reconciler.js";
 export * from "./runs/wakeups/run-wakeup.js";
@@ -285,6 +295,7 @@ export type {
 export * from "./runtime/pi/models/pi-openai-compatible-provider.js";
 export * from "./runtime/pi/pi-runtime.js";
 export { TOOL_RESULT_TEXT_LIMIT } from "./runtime/pi/pi-runtime-limits.js";
+export { resolveRuntimeModel } from "./runtime/pi/pi-runtime-models.js";
 export * from "./runtime/pi/pi-session.js";
 export { serializeToolResult } from "./runtime/pi/tools/pi-runtime-tools.js";
 export { shutdownPiTelemetry } from "./runtime/pi/usage/pi-telemetry.js";
@@ -345,6 +356,7 @@ export * from "./server/release-freshness.js";
 export * from "./server/server-foundation.js";
 export * from "./storage/artifact-store-factory.js";
 export * from "./storage/artifacts.js";
+export { type StorageProvider, storageInput, storageVault } from "./storage/contracts.js";
 export { createObjectStorage } from "./storage/create-object-storage.js";
 export * from "./storage/home.js";
 export * from "./storage/home-object-store.js";

@@ -3,6 +3,7 @@ import { organizationInvitationEmail } from "@rakazo/auth";
 import {
   acceptOrganizationInvitation,
   cancelOrganizationInvitation,
+  companyWorkspaceOrg,
   createOrganizationForUser,
   createOrganizationInvitation,
   firstOrganizationSpace,
@@ -26,9 +27,32 @@ import type { RouterDeps } from "../router.js";
 import { afterSpaceDeparture } from "../spaces/space-departure.js";
 import type { RouterContext } from "./context.js";
 import { organizationVaultRoutes } from "./organization-vault.js";
+import {
+  enterprisePool,
+  revokeDemotedEnterpriseProposals,
+} from "./stage-a/evolution/standard-apply.js";
 
+async function finishDemotion(org: string, userId: string, epoch: bigint | undefined) {
+  if (!epoch) return;
+  try {
+    await revokeDemotedEnterpriseProposals(enterprisePool(org), org, userId, epoch);
+  } catch (cause) {
+    throw new ORPCError("SERVICE_UNAVAILABLE", {
+      status: 503,
+      message: "成员权限已变更，旧提案封存尚未完成，请重试。",
+      data: { code: "ENTERPRISE_ARCHIVE_UNAVAILABLE", retryable: true },
+      cause,
+    });
+  }
+}
 function invitationUrl(deps: RouterDeps, invitationId: string): string {
   return new URL(`/join/${invitationId}`, deps.env.webOrigin).toString();
+}
+
+// Signed-in RPCs already run as the requesting tenant. A system context would
+// invalidate gov_employee and needlessly bypass the company workspace fence.
+function readOrganizations<T>(reason: string, read: () => Promise<T>) {
+  return companyWorkspaceOrg() ? read() : runAsSystem(reason, read);
 }
 
 export function organizationsRoutes(ctx: RouterContext) {
@@ -37,8 +61,8 @@ export function organizationsRoutes(ctx: RouterContext) {
     organizations: {
       vault: organizationVaultRoutes(ctx),
       list: authed.organizations.list.handler(({ context }) =>
-        runAsSystem("list the organizations a user belongs to", () =>
-          listMemberOrganizations(deps.prisma, context.actor),
+        readOrganizations("list the organizations a user belongs to", () =>
+          listMemberOrganizations(deps.prisma, context.actor, context.sessionId),
         ),
       ),
       create: authed.organizations.create.handler(({ context, input }) =>
@@ -86,8 +110,9 @@ export function organizationsRoutes(ctx: RouterContext) {
       ),
       members: {
         list: authed.organizations.members.list.handler(({ context, input }) =>
-          runAsSystem("list an organization's members for one of them", async () => {
+          readOrganizations("list an organization's members for one of them", async () => {
             const listed = await listOrganizationMembers(deps.prisma, {
+              sessionId: context.sessionId,
               organizationId: input.organizationId,
               userId: context.actor.userId,
             });
@@ -104,12 +129,13 @@ export function organizationsRoutes(ctx: RouterContext) {
         ),
         setRole: authed.organizations.members.setRole.handler(({ context, input }) =>
           runAsSystem("change an organization member's role", async () => {
-            await setOrganizationMemberRole(deps.prisma, {
+            const { demotedEpoch } = await setOrganizationMemberRole(deps.prisma, {
               organizationId: input.organizationId,
               userId: context.actor.userId,
               memberUserId: input.userId,
               role: input.role,
             });
+            await finishDemotion(input.organizationId, input.userId, demotedEpoch);
             await recordAuditEvent({
               action: "organization.member.role_changed",
               actor: { type: "user", id: context.actor.userId },
@@ -127,7 +153,8 @@ export function organizationsRoutes(ctx: RouterContext) {
               userId: context.actor.userId,
               memberUserId: input.userId,
             };
-            await revokeOrganizationMember(deps.prisma, ref);
+            const { demotedEpoch } = await revokeOrganizationMember(deps.prisma, ref);
+            await finishDemotion(input.organizationId, input.userId, demotedEpoch);
             // The members changed once the revocation committed, so they hear it even if a later
             // step fails; the removed person's own list loses the organization too.
             try {

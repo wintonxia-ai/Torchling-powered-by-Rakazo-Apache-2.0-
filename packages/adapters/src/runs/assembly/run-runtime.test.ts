@@ -5,7 +5,6 @@ import { mcpStdioOptionsFromEnv } from "../../mcp/mcp-connector.js";
 import { resolveDeploymentModel } from "../../models/deployment-model.js";
 import { webOriginFromEnv } from "../../server/server-foundation.js";
 import { workspaceSaveLimits } from "../../storage/workspace-save-policy.js";
-import { deploymentLabsFromEnv } from "../labs-env.js";
 import { runRuntimeEnvFromProcess } from "./run-runtime.js";
 
 // What the worker read inline before it shared the runtime builder with the API.
@@ -34,7 +33,6 @@ function previousWorkerValues(source: NodeJS.ProcessEnv) {
     pipedreamClientSecret: source.PIPEDREAM_CLIENT_SECRET,
     pipedreamProjectId: source.PIPEDREAM_PROJECT_ID,
     pipedreamEnvironment: source.PIPEDREAM_ENVIRONMENT,
-    deploymentLabs: deploymentLabsFromEnv(source),
     ...phoneCallSettings(source),
     maxUploadSizeBytes: uploadSizeFromEnv(source),
     workspaceSaveLimits: workspaceSaveLimits(source),
@@ -62,7 +60,6 @@ describe("runRuntimeEnvFromProcess", () => {
       PIPEDREAM_CLIENT_SECRET: "secret",
       PIPEDREAM_PROJECT_ID: "project",
       PIPEDREAM_ENVIRONMENT: "production",
-      TICKET_BOARD_ENABLED: "true",
       PHONE_CALLS_ENABLED: "true",
       PHONE_CALL_RING_SECONDS: "30",
       MAX_UPLOAD_SIZE_MB: "20",

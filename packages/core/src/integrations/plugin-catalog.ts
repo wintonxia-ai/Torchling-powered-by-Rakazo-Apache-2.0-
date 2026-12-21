@@ -228,18 +228,24 @@ export function matchesWordPrefixes(text: string, query: string, description = "
   );
 }
 
+type PluginDescriptionLabel = ((description: string) => string) & {
+  nameLabel?: (name: string, description: string) => string;
+};
+
 export function matchesPluginQuery(
   entry: PluginMarketplaceEntry,
   query: string,
   categoryLabel = "",
-  descriptionLabel?: (description: string) => string,
+  descriptionLabel?: PluginDescriptionLabel,
 ): boolean {
   if (!query.trim()) return true;
   const description = descriptionLabel?.(entry.description) ?? entry.description;
+  const title = descriptionLabel?.nameLabel?.(entry.displayName, entry.description) ?? "";
   return matchesWordPrefixes(
     [
       entry.name,
       entry.displayName,
+      title,
       entry.description,
       description === entry.description ? "" : description,
       entry.category ?? "",
@@ -248,7 +254,7 @@ export function matchesPluginQuery(
       ...entry.domains,
     ].join(" "),
     query,
-    description.normalize("NFC").toLowerCase(),
+    [title, description].join(" ").normalize("NFC").toLowerCase(),
   );
 }
 
@@ -327,7 +333,7 @@ function matchesPluginSearch(
   entry: PluginMarketplaceEntry,
   query: string,
   categoryLabel: (name: string) => string,
-  descriptionLabel?: (description: string) => string,
+  descriptionLabel?: PluginDescriptionLabel,
 ): boolean {
   return matchesPluginQuery(
     entry,
@@ -343,7 +349,7 @@ export function filterPlugins(
   query: string,
   category: string | null,
   categoryLabel: (name: string) => string,
-  descriptionLabel?: (description: string) => string,
+  descriptionLabel?: PluginDescriptionLabel,
 ): PluginMarketplaceEntry[] {
   return entries.filter(
     (entry) =>
@@ -358,7 +364,7 @@ export function filterPluginBrands(
   query: string,
   category: string | null,
   categoryLabel: (name: string) => string,
-  descriptionLabel?: (description: string) => string,
+  descriptionLabel?: PluginDescriptionLabel,
 ): PluginBrand[] {
   if (!category) return [];
   return brands.filter(

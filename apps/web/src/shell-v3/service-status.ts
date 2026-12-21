@@ -1,0 +1,84 @@
+import { useQuery } from "@tanstack/react-query";
+import { useMemo } from "react";
+import type { OverviewSpace } from "../pages/auth/WorkspaceOverview";
+import type { Directory } from "./directory";
+import { client } from "./file-spaces/client";
+
+type State = "active" | "retired" | "suspended";
+
+// Posts are restricted to the applicant and eligible admins. For other members
+// intersect the existing workspace overview with the caller's service directory.
+// Neither source can add an otherwise inaccessible bot to the directory.
+export function useServiceStatus(data: Directory, ids: string[]) {
+  const posts = useMemo(() => {
+    const states = new Map<string, State>();
+    for (const post of data.posts ?? []) {
+      if (post.inactive !== undefined) states.set(post.id, post.inactive ?? "active");
+    }
+    return states;
+  }, [data.posts]);
+  const overview = useQuery({
+    queryKey: ["torchling", "service-status", data.uid],
+    enabled: ids.some((id) => !posts.has(id)),
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: "always",
+    queryFn: async ({ signal }) => {
+      const result = await client(
+        signal,
+        null,
+      )<{ uid: string; spaces: OverviewSpace[] }>("overview");
+      if (result.uid !== data.uid) throw Error("账号已变化");
+      const states = new Map<string, State>();
+      for (const space of result.spaces) {
+        if (space.kind !== "shared" && space.kind !== "project") continue;
+        for (const bot of space.bots) {
+          // A project retirement suspends its principal. Only public services
+          // have the more specific public_chat_state reason in this projection.
+          const retired =
+            bot.status === "已卸任" ||
+            bot.status === "已撤销" ||
+            (space.kind === "project" && bot.status === "已暂停");
+          states.set(bot.id, retired ? "retired" : bot.status === "在岗" ? "active" : "suspended");
+        }
+      }
+      return states;
+    },
+  });
+  const states = useMemo(
+    () => new Map([...(overview.data ?? []), ...posts]),
+    [overview.data, posts],
+  );
+  return { states, overview };
+}
+
+// Without a collaboration space there is no service-preview endpoint. Fetch
+// only presence for retired bots, never a transcript or a workbench header.
+export function useAccountHistory(uid: string, bots: string[]) {
+  return useQuery({
+    queryKey: ["torchling", "retired-history", uid, bots],
+    enabled: bots.length > 0,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: "always",
+    queryFn: async ({ signal }) => {
+      const history = new Set<string>();
+      const check = async (bot: string) => {
+        const response = await fetch(
+          `/api/v1/torchling/company-bots/${encodeURIComponent(bot)}/private-chat?view=presence`,
+          { signal, cache: "no-store" },
+        );
+        if (response.status === 403 || response.status === 404) return;
+        if (!response.ok) throw Error("历史会话暂不可用");
+        const result = await response.json();
+        if (result.uid !== uid || result.bot !== bot) throw Error("会话范围已变更");
+        if (result.hasHistory === true && result.readOnlyReason === "retired") history.add(bot);
+      };
+      for (let index = 0; index < bots.length; index += 4) {
+        signal.throwIfAborted();
+        await Promise.all(bots.slice(index, index + 4).map(check));
+      }
+      return history;
+    },
+  });
+}

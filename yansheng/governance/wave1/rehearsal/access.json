@@ -1,0 +1,414 @@
+{
+  "mode": "access",
+  "at": "2026-12-14T15:13:06.561Z",
+  "http": [
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/api/auth/sign-in/email",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "GET",
+      "path": "/api/auth/get-session",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/threads/head",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/threads/head",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/models/organizationConnections/create",
+      "status": 403
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/models/connect",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/models/connect",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/models/connect",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/models/setRole",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "GET",
+      "path": "/api/v1/torchling/router",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/api/v1/torchling/router",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/api/v1/torchling/router",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/api/v1/torchling/router",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/api/v1/torchling/router",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/api/auth/sign-in/email",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "GET",
+      "path": "/api/auth/get-session",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/api/v1/torchling/router",
+      "status": 403
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/aiConsent/status",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/aiConsent/allow",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/aiConsent/status",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/models/deployment/get",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/models/deployment/update",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "GET",
+      "path": "/api/v1/torchling/workspaces",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "GET",
+      "path": "/api/v1/torchling/ai-organizations",
+      "status": 200
+    }
+  ],
+  "stages": [
+    {
+      "id": "a",
+      "metadata": {
+        "prefix": true,
+        "kind": true,
+        "unscoped": true,
+        "personal": true
+      },
+      "models": [
+        {
+          "position": 0,
+          "id": "b70c35d3fe469f91",
+          "reply": "af1149b7fad3e9a6"
+        },
+        {
+          "position": 1,
+          "id": "fd774f242788d615",
+          "reply": "f8be57ca04671db6"
+        }
+      ],
+      "customTriggers": 0,
+      "enterprise": "ca7afacacfcd5e8b",
+      "router": {
+        "author": true,
+        "changes": 3,
+        "reads_author": false
+      },
+      "consent": 1,
+      "deployment": true,
+      "denied42501": 0,
+      "ok": true
+    }
+  ],
+  "source": {
+    "name": "torchling3",
+    "version": 150019,
+    "readOnly": true,
+    "local": true,
+    "utc": true
+  },
+  "clone": {
+    "name": "torchling_wave1_c_87549ac61a02f97dc5b0",
+    "oid": 529384,
+    "dropped": true,
+    "maintenanceUtc": false,
+    "utc": true,
+    "role": {
+      "user": "rakazo_app",
+      "superuser": false,
+      "bypassRls": false,
+      "version": 150019
+    }
+  },
+  "increment": [
+    {
+      "pass": 1,
+      "before": {
+        "pending": 12,
+        "jobs": 0
+      },
+      "routerInserted": 0,
+      "routerDigest": "b5d33fcb7a11607a747302505d77f43317ca39448a3570e48bce020ec9cd9be8",
+      "guideInserted": 1,
+      "guideDigest": "d1cd64b50408c34346243a8f047ed88bff62f2a24bf21280d300f7f13ad3e000",
+      "pending": 0,
+      "jobs": 0,
+      "versions": 1
+    },
+    {
+      "pass": 2,
+      "before": {
+        "pending": 0,
+        "jobs": 0
+      },
+      "routerInserted": 0,
+      "routerDigest": "b5d33fcb7a11607a747302505d77f43317ca39448a3570e48bce020ec9cd9be8",
+      "guideInserted": 0,
+      "guideDigest": "d1cd64b50408c34346243a8f047ed88bff62f2a24bf21280d300f7f13ad3e000",
+      "pending": 0,
+      "jobs": 0,
+      "versions": 1
+    }
+  ],
+  "inputs": {
+    "archive": "a7c3d9594c68389e6a04b297d8152beed9ed1d3c833dff439a439135c5973b76",
+    "acl": "46d6e35f17f1b205015484e4c1c9cf1a59c438c9f5081940df81c41784ab55d8",
+    "package": "880f7c3fd70d6a1ea608132220c680f9e9acfcdcbb41bf9e015267b7b4e0a0cd"
+  },
+  "quarantine": {
+    "before": {
+      "pending": 12,
+      "extra": 0,
+      "jobs": 0,
+      "others": 0,
+      "manifest": true
+    },
+    "remaining": 12,
+    "beforeServices": {
+      "isolated": 0,
+      "archived": 12,
+      "pending": 0,
+      "replay": 0
+    },
+    "afterServices": {
+      "isolated": 0,
+      "archived": 12,
+      "pending": 0,
+      "replay": 0
+    }
+  },
+  "baseline": {
+    "runs": 0,
+    "secrets": 0,
+    "models": 0,
+    "credentials": 0,
+    "consents": 0,
+    "deployment": 0,
+    "cases": 0,
+    "workflows": 0,
+    "delegations": 0,
+    "engineering": 0,
+    "drafts": 0,
+    "plans": 0,
+    "jobs": 0
+  },
+  "isolation": {
+    "routines": 0,
+    "connections": 2
+  },
+  "rawPlansVisible": false,
+  "httpStub": [
+    {
+      "phase": "setup",
+      "method": "GET",
+      "kind": "models"
+    },
+    {
+      "phase": "setup",
+      "method": "GET",
+      "kind": "models"
+    },
+    {
+      "phase": "setup",
+      "method": "GET",
+      "kind": "models"
+    },
+    {
+      "phase": "setup",
+      "method": "POST",
+      "protocol": "responses",
+      "stream": true,
+      "model": "catalog",
+      "kind": "probe",
+      "sent": true
+    }
+  ],
+  "ports": {
+    "api": 49868,
+    "stub": 49867
+  },
+  "processes": [
+    {
+      "kind": "api",
+      "sql": [],
+      "blocks": [],
+      "modelSockets": 2,
+      "checks": ["/v1/responses"],
+      "ready": true,
+      "process": "api",
+      "pid": 16428,
+      "pi": true,
+      "private": "true",
+      "observer": true,
+      "tsxLocalIpcRefused": true,
+      "appConnections": 4,
+      "probes": [
+        {
+          "probe": "workflow_releases",
+          "n": 1
+        }
+      ],
+      "draining": true,
+      "exit": {
+        "code": 0,
+        "signal": null
+      }
+    },
+    {
+      "kind": "access",
+      "sql": [],
+      "blocks": [],
+      "modelSockets": 0,
+      "checks": [],
+      "ready": true,
+      "process": "access",
+      "pid": 65164,
+      "pi": true,
+      "private": "unset",
+      "observer": true,
+      "tsxLocalIpcRefused": true,
+      "exit": {
+        "code": 0,
+        "signal": null
+      }
+    }
+  ],
+  "home": {
+    "before": 0,
+    "repaired": 1,
+    "stable": true,
+    "othersUnchanged": true
+  },
+  "accessChecks": {
+    "valid": {
+      "allowed": true,
+      "verified": 6
+    },
+    "foreign": {
+      "allowed": false,
+      "verified": 6
+    },
+    "hidden": {
+      "allowed": false,
+      "verified": 6
+    },
+    "guest": {
+      "allowed": false,
+      "verified": 6
+    },
+    "inactive": {
+      "allowed": false,
+      "verified": 6
+    },
+    "paused": {
+      "allowed": false,
+      "verified": 6
+    },
+    "deleting": {
+      "allowed": false,
+      "verified": 6
+    },
+    "wrongActor": {
+      "allowed": false,
+      "verified": 6
+    },
+    "wrongSpace": {
+      "allowed": false,
+      "verified": 6
+    },
+    "missingContext": {
+      "allowed": false,
+      "verified": 6
+    },
+    "ordinaryPolicy": {
+      "allowed": false,
+      "verified": 6
+    }
+  },
+  "processesStopped": true,
+  "denied42501": 0,
+  "blocked": [],
+  "passed": true,
+  "finished": "2026-12-14T15:13:28.830Z"
+}

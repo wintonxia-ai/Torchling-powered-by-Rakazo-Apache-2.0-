@@ -30,6 +30,7 @@ vi.mock("../../../lib/composer/prepare-image", () => ({
 }));
 
 type Rpc = {
+  aiConsent: { status: ReturnType<typeof vi.fn> };
   routines: { testRun: ReturnType<typeof vi.fn> };
   artifacts: { create: ReturnType<typeof vi.fn> };
   threads: {
@@ -121,12 +122,29 @@ beforeEach(() => {
   computerRef.current = null;
   pageSession = createPageSession();
   rpc = {
+    aiConsent: { status: vi.fn(async () => ({ scope: "space-1", version: "1", recipients: [] })) },
     routines: { testRun: vi.fn() },
     artifacts: { create: vi.fn() },
     threads: { get: vi.fn(), send: vi.fn(), sendWithRoutines: vi.fn(), retry: vi.fn() },
   };
   root = createQueryRoot(document.createElement("div"));
   act(() => root.render(<Harness />));
+});
+
+it("reports an artifact for the bound actor only after the server accepts the upload", async () => {
+  me = { userId: "user-1", spaceId: "space-1" } as Me;
+  const onCreatedArtifact = vi.fn();
+  act(() => root.render(<Harness extras={{ onCreatedArtifact }} />));
+  const file = new File(["a"], "a.txt", { type: "text/plain" });
+  act(() => void latest.onAttachmentPick([file]));
+  rpc.artifacts.create.mockRejectedValueOnce(Error("upload unavailable"));
+  await act(async () => void (await latest.sendMessage("hello", [], "first")));
+  expect(onCreatedArtifact).not.toHaveBeenCalled();
+  rpc.artifacts.create.mockResolvedValueOnce({ id: "accepted" });
+  rpc.threads.send.mockResolvedValueOnce({ runId: "r", taskId: "t" });
+  await act(async () => void (await latest.sendMessage("retry", [], "second")));
+  expect(onCreatedArtifact).toHaveBeenCalledTimes(1);
+  expect(onCreatedArtifact).toHaveBeenCalledWith("user-1", "space-1", "accepted");
 });
 
 afterEach(() => {
@@ -382,6 +400,8 @@ it.each(["bot-2", "bot-1"])(
     act(() => {
       submitted = latest.sendMessage("@Team hi all", [team], "nonce-1");
     });
+    // Model consent is asynchronous. Keep the send unresolved across the switch.
+    await act(flushTimer);
     expect(rpc.threads.send).toHaveBeenCalledWith(expect.objectContaining({ groupId: "group-2" }));
     switchChat("bot-2");
     if (selectedChat !== "bot-2") switchChat(selectedChat);
@@ -649,6 +669,7 @@ it("offers no retry anywhere while one is in flight, then offers another chat's"
   expect(latest.retryRun).toBeDefined();
   rpc.threads.retry.mockResolvedValue({ runId: "run-3" });
   act(() => void latest.retryRun?.());
+  await act(flushTimer);
   expect(rpc.threads.retry).toHaveBeenLastCalledWith({ botId: "bot-2", runId: "run-2" });
 });
 

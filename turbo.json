@@ -13,6 +13,7 @@
         "DATABASE_URL",
         "ENCRYPTION_KEY",
         "GIT_SHA",
+        "STAGE_A_TRUST_SHA256",
         "PUBLIC_CRISP_WEBSITE_ID",
         "PUBLIC_POSTHOG_HOST",
         "PUBLIC_POSTHOG_KEY"
@@ -23,6 +24,7 @@
       "dependsOn": ["^check", "^generate", "generate"]
     },
     "test": {
+      "env": ["COPY_TEST_DATABASE"],
       "dependsOn": ["^generate"],
       "outputs": ["coverage/**"]
     },

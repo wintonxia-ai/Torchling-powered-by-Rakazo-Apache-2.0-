@@ -1,0 +1,1726 @@
+{
+  "mode": "review",
+  "edition": "recheck-current",
+  "appointmentReads": true,
+  "at": "2026-12-14T18:06:44.541Z",
+  "http": [
+    {
+      "stage": "boot",
+      "method": "POST",
+      "path": "/api/auth/sign-in/email",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "boot",
+      "method": "GET",
+      "path": "/api/auth/get-session",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "boot",
+      "method": "POST",
+      "path": "/rpc/threads/head",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "boot",
+      "method": "POST",
+      "path": "/rpc/threads/head",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "appointments",
+      "method": "GET",
+      "path": "/api/v1/torchling/governance/appointments",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "appointments",
+      "method": "GET",
+      "path": "/api/v1/torchling/governance/appointments",
+      "query": ["queue"],
+      "status": 200
+    },
+    {
+      "stage": "appointments",
+      "method": "GET",
+      "path": "/api/v1/torchling/governance/appointments",
+      "query": ["queue"],
+      "status": 200
+    },
+    {
+      "stage": "appointments",
+      "method": "POST",
+      "path": "/api/auth/sign-in/email",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "appointments",
+      "method": "GET",
+      "path": "/api/auth/get-session",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "appointments",
+      "method": "GET",
+      "path": "/api/v1/torchling/governance/appointments",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "appointments",
+      "method": "GET",
+      "path": "/api/v1/torchling/governance/appointments",
+      "query": ["queue"],
+      "status": 403
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/models/organizationConnections/create",
+      "query": [],
+      "status": 403
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/models/connect",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/models/connect",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/models/connect",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/models/setRole",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "GET",
+      "path": "/api/v1/torchling/router",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/api/v1/torchling/router",
+      "query": [],
+      "action": "activate",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/api/v1/torchling/router",
+      "query": [],
+      "action": "activate",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/api/v1/torchling/router",
+      "query": [],
+      "action": "activate",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/api/v1/torchling/router",
+      "query": [],
+      "action": "activate",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/api/auth/sign-in/email",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "GET",
+      "path": "/api/auth/get-session",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/api/v1/torchling/router",
+      "query": [],
+      "action": "activate",
+      "status": 403
+    },
+    {
+      "stage": "setup",
+      "method": "GET",
+      "path": "/api/v1/torchling/router",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/aiConsent/status",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/aiConsent/allow",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/aiConsent/status",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/models/deployment/get",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/models/deployment/update",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "GET",
+      "path": "/api/v1/torchling/workspaces",
+      "query": ["view"],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "GET",
+      "path": "/api/v1/torchling/ai-organizations",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "remember",
+      "method": "GET",
+      "path": "/api/v1/torchling/company-bots/:bot/private-chat/consent",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "remember",
+      "method": "POST",
+      "path": "/api/v1/torchling/company-bots/:bot/private-chat/consent",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "remember",
+      "method": "GET",
+      "path": "/api/v1/torchling/company-bots/:bot/private-chat/consent",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "remember",
+      "method": "POST",
+      "path": "/api/v1/torchling/company-bots/:bot/private-chat",
+      "query": [],
+      "status": 202
+    },
+    {
+      "stage": "remember",
+      "method": "GET",
+      "path": "/api/v1/torchling/company-bots/:bot/private-chat",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "follow",
+      "method": "GET",
+      "path": "/api/v1/torchling/company-bots/:bot/private-chat/consent",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "follow",
+      "method": "GET",
+      "path": "/api/v1/torchling/company-bots/:bot/private-chat/consent",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "follow",
+      "method": "POST",
+      "path": "/api/v1/torchling/company-bots/:bot/private-chat",
+      "query": [],
+      "status": 202
+    },
+    {
+      "stage": "follow",
+      "method": "GET",
+      "path": "/api/v1/torchling/company-bots/:bot/private-chat",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "fresh",
+      "method": "POST",
+      "path": "/api/v1/torchling/ai-organizations",
+      "query": [],
+      "action": "create",
+      "status": 200
+    },
+    {
+      "stage": "fresh",
+      "method": "GET",
+      "path": "/api/v1/torchling/ai-organizations",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "fresh",
+      "method": "POST",
+      "path": "/rpc/aiConsent/status",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "fresh",
+      "method": "POST",
+      "path": "/rpc/aiConsent/allow",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "fresh",
+      "method": "POST",
+      "path": "/rpc/threads/head",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "fresh",
+      "method": "POST",
+      "path": "/rpc/threads/head",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "fresh",
+      "method": "POST",
+      "path": "/rpc/threads/send",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "fresh",
+      "method": "POST",
+      "path": "/rpc/threads/get",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "create",
+      "method": "GET",
+      "path": "/api/v1/torchling/skill-center",
+      "query": ["guide"],
+      "status": 200
+    },
+    {
+      "stage": "create",
+      "method": "POST",
+      "path": "/rpc/threads/head",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "create",
+      "method": "POST",
+      "path": "/rpc/threads/send",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "create",
+      "method": "POST",
+      "path": "/rpc/threads/get",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "create",
+      "method": "GET",
+      "path": "/api/v1/torchling/personal-skills",
+      "query": ["skill"],
+      "status": 200
+    },
+    {
+      "stage": "practice-v1",
+      "method": "POST",
+      "path": "/api/v1/torchling/personal-skills",
+      "query": [],
+      "action": "practice",
+      "status": 200
+    },
+    {
+      "stage": "practice-v1",
+      "method": "GET",
+      "path": "/api/v1/torchling/personal-skills",
+      "query": ["skill"],
+      "status": 200
+    },
+    {
+      "stage": "practice-v1",
+      "method": "POST",
+      "path": "/api/v1/torchling/personal-skills",
+      "query": [],
+      "action": "evaluate",
+      "status": 200
+    },
+    {
+      "stage": "revise",
+      "method": "POST",
+      "path": "/rpc/threads/head",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "revise",
+      "method": "POST",
+      "path": "/rpc/threads/send",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "revise",
+      "method": "POST",
+      "path": "/rpc/threads/get",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "revise",
+      "method": "GET",
+      "path": "/api/v1/torchling/personal-skills",
+      "query": ["skill"],
+      "status": 200
+    },
+    {
+      "stage": "revise",
+      "method": "POST",
+      "path": "/api/v1/torchling/personal-skills",
+      "query": [],
+      "action": "practice",
+      "status": 409
+    },
+    {
+      "stage": "practice-v2",
+      "method": "POST",
+      "path": "/api/v1/torchling/personal-skills",
+      "query": [],
+      "action": "practice",
+      "status": 200
+    },
+    {
+      "stage": "practice-v2",
+      "method": "GET",
+      "path": "/api/v1/torchling/personal-skills",
+      "query": ["skill"],
+      "status": 200
+    },
+    {
+      "stage": "practice-v2",
+      "method": "POST",
+      "path": "/api/v1/torchling/personal-skills",
+      "query": [],
+      "action": "evaluate",
+      "status": 200
+    },
+    {
+      "stage": "bind",
+      "method": "POST",
+      "path": "/api/v1/torchling/personal-skills",
+      "query": [],
+      "action": "bind",
+      "status": 200
+    },
+    {
+      "stage": "bind",
+      "method": "GET",
+      "path": "/api/v1/torchling/personal-skills",
+      "query": ["skill"],
+      "status": 200
+    },
+    {
+      "stage": "catalog-case",
+      "method": "GET",
+      "path": "/api/v1/torchling/skill-center",
+      "query": ["id", "version"],
+      "status": 200
+    },
+    {
+      "stage": "catalog-case",
+      "method": "POST",
+      "path": "/api/v1/torchling/skill-center",
+      "query": [],
+      "action": "run_case",
+      "status": 200
+    },
+    {
+      "stage": "catalog-case",
+      "method": "GET",
+      "path": "/api/v1/torchling/skill-center",
+      "query": ["id", "version"],
+      "status": 200
+    }
+  ],
+  "stages": [
+    {
+      "id": "06",
+      "admin": {
+        "positions": 1,
+        "subjects": 0
+      },
+      "member": {
+        "positions": 1,
+        "subjects": 0
+      },
+      "memberQueue": 403,
+      "denied42501": 0,
+      "ok": true
+    },
+    {
+      "id": "a",
+      "metadata": {
+        "prefix": true,
+        "kind": true,
+        "unscoped": true,
+        "personal": true
+      },
+      "models": [
+        {
+          "position": 0,
+          "id": "e6e2d3d667ad2383",
+          "reply": "a0d3931056d5459b"
+        },
+        {
+          "position": 1,
+          "id": "74c77061c4bd6798",
+          "reply": "55407a9e34204dfd"
+        }
+      ],
+      "customTriggers": 0,
+      "enterprise": "c1bd97296e5a2b10",
+      "router": {
+        "author": true,
+        "changes": 3,
+        "reads_author": false
+      },
+      "consent": 1,
+      "deployment": true,
+      "denied42501": 0,
+      "ok": true
+    }
+  ],
+  "order": [
+    "queue",
+    "01-runtime",
+    "03-dispatch",
+    "04-publishing",
+    "05-appointments",
+    "06-appointment-reads",
+    "organization/01-members",
+    "02-archive",
+    "router",
+    "seeds"
+  ],
+  "seal": {
+    "inputs": {
+      "yansheng/governance/wave1-recheck/access.mjs": "fb77e19ab79fd44c988d784e2ee82e4e0c548755a06bd9b851fc41ae4ace0116",
+      "yansheng/governance/wave1-recheck/cases.mjs": "d1168306ca871cd6e58b67530b70d05f8ae8bddf3f54950ab5032780a22b3a8c",
+      "yansheng/governance/wave1-recheck/conversation.mjs": "59100fd52475c34b5851feb9cfae9fddc9a600cdce476e4cf97cf25b892bff23",
+      "yansheng/governance/wave1-recheck/history.mjs": "95c709cb860cea0b9b154ee853ba997ea8bd129230d95b1d83e34b1f74141448",
+      "yansheng/governance/wave1-recheck/inputs.mjs": "6d95440cc56ff68c6b4c1c9a2a466a924fb4222cb9a1c1d4fd390b06aab4f536",
+      "yansheng/governance/wave1-recheck/integrate.mjs": "fd7a1d7261c79620f80e1f2c7db67bf57b930060349e8628e7fa9ecb611c6489",
+      "yansheng/governance/wave1-recheck/model.mjs": "2176279df321b9d8b6aa52fca02687a54321bab2eb9bd585528681f31d2a20a1",
+      "yansheng/governance/wave1-recheck/native.mjs": "469e259095e014cde9b0b3580546461b0388c13d2edc323f17255d8730ef3e20",
+      "yansheng/governance/wave1-recheck/services.mjs": "ab339b89c4f73770e719faba8e9edfc81e1d56941ca44b7f3aaf15ad91345061",
+      "yansheng/governance/wave1-recheck/training.mjs": "c462729358ddb092dd8120a49147cf6452d924ec5a43822062c1b526fdf07313",
+      "yansheng/skills/catalog.v1.json": "cd2b624337ff572d75fe91c35eb8719d3c286081ef13b87c58ac31286896ff35",
+      "yansheng/skills/import-catalog.mjs": "74d30e3ef66fc645599941081e1f019a2040bd26fa8e22a8099735226187b98e",
+      "apps/api/src/routes/company-private-chat.ts": "60e0102f177462f96d0842550342ebdb24de806d8cc0072139573879a915ca1b",
+      "apps/api/src/routes/skills/personal-skill-training.ts": "bf576669c045427761e89188fbdcd3a67c49d2c81571185d916dc94b15a596ab",
+      "apps/api/src/threads/thread-snapshot.ts": "d06fe742423d20826e3a8e87432450709e3b67fe7adbdc7cd166a3d52e8dcfeb",
+      "packages/db/src/spaces/personal-skill-training.ts": "4da1f956e30393a79ebff745c218bb5f97f7f9676756458602a74d6cc483f5a5",
+      "packages/adapters/src/runs/assembly/run-assembly-context.ts": "c504e6602cbff3c31ea14e9be295ad25fe6679e6d17eb75b900c8f1dc3ab3d14",
+      "yansheng/governance/wave1/rehearsal/appointment-reads.mjs": "7d4e30ff543fe9cfb6deabd0ebebf0c32586c304b8f954c57e9a106f0cddde7a",
+      "yansheng/governance/wave1/rehearsal/quarantine.mjs": "71b7d183e8bc9cd7c1cc10ae23056e33d4ccc0091e74a1773ed1e70c983cb838"
+    },
+    "frozen": [
+      {
+        "dir": "wave1",
+        "verified": 163,
+        "sha": "d60dd26135694ae823051ef5c5db91046f317084ee729aac8a2ee1e0bf9673a8"
+      },
+      {
+        "dir": "wave1-deploy",
+        "verified": 19,
+        "sha": "baddbdff5177bb42bce0d58c6147ad4b1914bc52f9429b5c3c80af0fdf44f647"
+      }
+    ]
+  },
+  "source": {
+    "name": "torchling3",
+    "version": 150019,
+    "readOnly": true,
+    "local": true,
+    "utc": true
+  },
+  "clone": {
+    "oid": 1503761,
+    "dropped": true,
+    "maintenanceUtc": false,
+    "utc": true,
+    "role": {
+      "user": "rakazo_app",
+      "superuser": false,
+      "bypassRls": false,
+      "version": 150019
+    }
+  },
+  "increment": [
+    {
+      "pass": 1,
+      "before": {
+        "pending": 12,
+        "jobs": 0
+      },
+      "appointmentPrivileges": {
+        "appointments": {
+          "whole": false,
+          "any_column": false
+        },
+        "appointment_audit": {
+          "whole": false,
+          "any_column": false
+        }
+      },
+      "routerInserted": 0,
+      "routerDigest": "b5d33fcb7a11607a747302505d77f43317ca39448a3570e48bce020ec9cd9be8",
+      "guideInserted": 1,
+      "guideDigest": "d1cd64b50408c34346243a8f047ed88bff62f2a24bf21280d300f7f13ad3e000",
+      "pending": 0,
+      "jobs": 0,
+      "versions": 1
+    },
+    {
+      "pass": 2,
+      "before": {
+        "pending": 0,
+        "jobs": 0
+      },
+      "appointmentPrivileges": {
+        "appointments": {
+          "whole": false,
+          "any_column": false
+        },
+        "appointment_audit": {
+          "whole": false,
+          "any_column": false
+        }
+      },
+      "routerInserted": 0,
+      "routerDigest": "b5d33fcb7a11607a747302505d77f43317ca39448a3570e48bce020ec9cd9be8",
+      "guideInserted": 0,
+      "guideDigest": "d1cd64b50408c34346243a8f047ed88bff62f2a24bf21280d300f7f13ad3e000",
+      "pending": 0,
+      "jobs": 0,
+      "versions": 1
+    }
+  ],
+  "inputs": {
+    "archive": "a7c3d9594c68389e6a04b297d8152beed9ed1d3c833dff439a439135c5973b76",
+    "acl": "46d6e35f17f1b205015484e4c1c9cf1a59c438c9f5081940df81c41784ab55d8",
+    "../../../../packages/adapters/src/tools/torchling-skill-guide.json": "b00101adf6160cc2237aa02f44f515d90699ccf1a8fc818b33b4a9eb05ac1cae",
+    "../rehearsal/access.mjs": "8b2fb64cc64c74fb21c7219a04a0068b50157811f19006ace33f9f94b14beb86",
+    "../rehearsal/clone.mjs": "9244baf61f15f74458460a9f7a4b4084d1148202a587aebc721950abf8636e6f",
+    "../rehearsal/environment.cjs": "8fbef01a2eb642ca15f4b9edd40541fff8818ef5941d24fdb0994f4b7a590422",
+    "../rehearsal/offline.cjs": "fa0f0e22d666bc31c433de9431d9713d6b92896dce70648d643e03a2359f2bf9",
+    "../rehearsal/services.mjs": "d8eaff8cbc01453ce73dd82097558e1af1cf7e9d24b0d040a93c1fd18c0c055c",
+    "../rehearsal/prepare.mjs": "e6f5eae2f4fb1d13970d14b3a15c6fe15902cc2512cc5c27db1e344cd85a0e8e",
+    "../rehearsal/run.mjs": "b6d1460517ddd94f7d812bb9487a4c9e94858ebe9d4b4a3ded221e18f427269f",
+    "../rehearsal/stages.mjs": "bcbd17a39b40e0b76622405eac1a3b792f2357ceeb1a283cc6a82b72c5db68a8",
+    "../rehearsal/members.mjs": "6582db4cac89851e11d3ef4018591f6f94c10092a1ff55305715248b60ca58c3",
+    "../rehearsal/model.mjs": "3469013deaad605d4a80aab0d806208e1f46e83bcfa6eccf426f695b3dbb342f",
+    "../acl/local.mjs": "6ddbcf6be17f6f753f8c7ae5f9af36216f183887e0fcb96813c793f650369a3d",
+    "../acl/fixture.mjs": "09f8e13544f55c185a346e31f46427562552eaec3ed90d63077d4fed0b194d68",
+    "../acl/queue.mjs": "04e11342f60eefa9336009ca9f46993b61effe5ba3f8c5d1d461adfc01af3346",
+    "../seeds/guide-releases.json": "e5e6573de142051140c77aee5b82cd4607d2cdbc44cb7875eb2f90e8d19ae716",
+    "../seeds/seed.mjs": "6dc152c61138136832830af91224b1222317a7bc0e879b233d9fb6a7cdebd258",
+    "../../../router/install.mjs": "8ab0ccce67d419e04d7a0ed1a9761003138513b00e9d156beacce95448b78988",
+    "../../../../packages/adapters/src/tools/torchling-skill-read.ts": "9ddbb3c4e11bac3eec17399811ee9c3476774c84f9e95486b7f0c269b7d060d3",
+    "../../../../packages/adapters/src/tools/skill-tools.ts": "682eb4067d6eb88fe4d1aff6c14c866a10165598d3239506af6b1a0a32b69703",
+    "../../../../apps/api/src/routes/skills/skill-center.ts": "34a10c496fd8974af9f1661485be94ffc312b97f11bbc0c9b134a63d730e0e8a",
+    "../../../../packages/adapters/src/models/torchling-router/route-plan.ts": "61890afcb5e0f44d33525dc00abb3035084dbf2c6825d1bd6d961ae19f10c7df",
+    "../../../../packages/adapters/src/models/torchling-router/route.ts": "3b26bda1726fcd943d57e6be5a48e7ac4f14830d689669cd179315b9e776c29a",
+    "../../../../packages/adapters/src/models/torchling-router/turn-routing.ts": "14d4e9c8e036cc969f6b42b7aaf659989276e4d0240e75894e5290204113c56c",
+    "../../../../packages/adapters/src/models/torchling-router/author-skill.ts": "c33580b05a9ac1ba901a96be992777765184f1aa76449c30c5166015e5de80eb",
+    "../acl/03-dispatch.sql": "74876cf3269b9c5db41a4fccaf4fd45b1ebbe79b61cce20c96f509fe4c8b7b6c",
+    "../acl/04-publishing.sql": "699f54e118962b08164a7ac20dec1712fe3ca8123baf79226be8715e57b1ea71",
+    "../acl/05-appointments.sql": "2c486ccc8a5501723b8c049e669518f1e09305621c8b7e5f5255798be5e08922",
+    "../acl/06-appointment-reads.sql": "02a923c64c39187ab49d1cf2449f3a142eba3066a3531d3a06f19f96f243fc50",
+    "../organization/01-members.sql": "6bee721bf0e5c4d52305ca317b81bcc1bfc29e95ffe277806b29d3703232a2b7",
+    "../../../../apps/api/src/routes/organization/public-appointments.ts": "ee999ca7c40c006d42117ffab5d16d10009cc191f53e44e030244e06356c223d",
+    "../../../../apps/api/src/routes/company-workspace-policy.ts": "df2e3bee8952ed623087dabe9b5cd468ac108cc2678104f9d3d6339b98618010",
+    "../../../../apps/api/src/billing/usage-breakdown.ts": "378f30122ec8242cd1a59bbe5fe39f0d8ddc39789ef39720841439e7743544b3",
+    "../../../../apps/api/src/routes/engineering/execution-router.ts": "64d70ba8cf9bdfef03fdcf309e0a81e2066713e2e52c4a7ec88a659225173d8e",
+    "../../../../apps/worker/src/index.ts": "ab9f33c657f20aa96ea087481cb42ab5e7f02b2b524a2032ac45507adcc14a52",
+    "../../../../apps/worker/src/company-private-chat.ts": "a4e69723cba9ac436b958e74514d687b6d48633abf2bd42119cf898322e8f383",
+    "../../../../apps/worker/src/skill-case-runner.ts": "373606769f6b67479bae8c8a34fac3ce057582d9813c58f7c6f9e248e9b284f4",
+    "../../../../apps/worker/src/workflow-runner.ts": "ebbf36c399ebd15f8d48021ba98b19f46d12facad4262c3791ef4008bdf8b5ca",
+    "../../../../apps/worker/src/worker-cancellation.test.ts": "83d94caa2220aee0ee7854f4d0b0e377fd6c513562233ac1c4e5a5cf0a8fcdae",
+    "../../../../packages/db/src/database/scope.ts": "29b0352e337fe9063260989743eb4933a6aec69cd24875ddafac66094f8b72f0",
+    "../../../../packages/db/src/spaces/private-ai-organizations.ts": "f593b65606187185914af1ec71cda2e7c29048c30d3f2c936764ba93627f25e6",
+    "../../../../packages/db/src/torchling/bot-drafts.ts": "526175138d099187b7416830dc183a03bf278fd7efb774cc94426c7cae7306e4",
+    "../../../../packages/db/src/torchling/bot-drafts.test.ts": "17afb96e034bc193354504acd40552a810e4ae9eb96b3ca51b5cceae6bf74e34",
+    "../../../../packages/adapters/src/models/model-roles.ts": "e41a6c834815ad8da1dd3ac6933335e3e4847db7a31cc3ea0fc8696d925e4b16",
+    "../../../../apps/api/src/routes/organization/ai-organizations.ts": "531cf2c080ad89aaf45f85d91312e504f291b29d9fe740c2469c77195885b921",
+    "../../../../apps/api/src/routes/organization/ai-team-members.ts": "44dfab14c26c940d6a8772c8817acee2f2687216ebe572b3f048bfc57cbe4bb1",
+    "../../../../apps/api/src/threads/thread-send.ts": "3b3ccc4e872b8d83336da183cc22a62c7ca544d42263762ca09a3b4e3ab1c950",
+    "../../../../apps/api/src/threads/project-draft-dispatch.ts": "c628ddfa2a33779ff5bfee0d61f923a5544d0f37e38d148f4fd40c241f7341a3",
+    "../../../../apps/api/src/routes/operations/workflow-drafts.ts": "b8a8880fe0509c9d6b98a74ab13fffa67d861e3b49c0dd3b70c3e92aa4798cb2",
+    "../../../../apps/api/src/routes/operations/workflow-runs.ts": "5aab7cbe2339430f2bd5c74b0b3f3cbf0147336341ac83975effd0f8c3357776",
+    "package": "880f7c3fd70d6a1ea608132220c680f9e9acfcdcbb41bf9e015267b7b4e0a0cd"
+  },
+  "quarantine": {
+    "before": {
+      "pending": 12,
+      "extra": 0,
+      "jobs": 0,
+      "others": 0,
+      "manifest": true
+    },
+    "remaining": 12,
+    "beforeServices": {
+      "isolated": 0,
+      "archived": 12,
+      "pending": 0,
+      "replay": 0
+    },
+    "afterServices": {
+      "isolated": 0,
+      "archived": 12,
+      "pending": 0,
+      "replay": 0
+    }
+  },
+  "initialPrivileges": {
+    "appointments": {
+      "whole": true,
+      "any_column": true
+    },
+    "appointment_audit": {
+      "whole": true,
+      "any_column": true
+    }
+  },
+  "expectedDirectDenials": {
+    "appointments": "42501",
+    "appointment_audit": "42501"
+  },
+  "baseline": {
+    "runs": 0,
+    "secrets": 0,
+    "models": 0,
+    "credentials": 0,
+    "consents": 0,
+    "deployment": 0,
+    "cases": 0,
+    "workflows": 0,
+    "delegations": 0,
+    "engineering": 0,
+    "drafts": 0,
+    "plans": 0,
+    "jobs": 0
+  },
+  "isolation": {
+    "routines": 0,
+    "connections": 2
+  },
+  "rawPlansVisible": false,
+  "otherClients": {
+    "before": 0,
+    "start": 0,
+    "after": 0
+  },
+  "access": {
+    "when": "after second members, archive and seeds, before startup",
+    "tables": [
+      {
+        "snapshot": {
+          "name": "appointment_audit",
+          "owner": "tlowner",
+          "rls": false,
+          "forced": false,
+          "policies": 0,
+          "select_table": false,
+          "insert_table": false,
+          "update_table": false,
+          "delete_table": false,
+          "select_column": false,
+          "insert_column": false,
+          "update_column": false,
+          "other": false,
+          "probe": "trace_id"
+        },
+        "results": {
+          "SELECT": {
+            "sql": "SELECT \"trace_id\" FROM torchling_governance.appointment_audit WHERE false",
+            "sqlstate": "42501",
+            "routine": "aclcheck_error",
+            "target": true,
+            "rolledBack": true
+          },
+          "INSERT": {
+            "sql": "INSERT INTO torchling_governance.appointment_audit (\"trace_id\") SELECT NULL WHERE false",
+            "sqlstate": "42501",
+            "routine": "aclcheck_error",
+            "target": true,
+            "rolledBack": true
+          },
+          "UPDATE": {
+            "sql": "UPDATE torchling_governance.appointment_audit SET \"trace_id\"=NULL WHERE false",
+            "sqlstate": "42501",
+            "routine": "aclcheck_error",
+            "target": true,
+            "rolledBack": true
+          },
+          "DELETE": {
+            "sql": "DELETE FROM torchling_governance.appointment_audit WHERE false",
+            "sqlstate": "42501",
+            "routine": "aclcheck_error",
+            "target": true,
+            "rolledBack": true
+          }
+        }
+      },
+      {
+        "snapshot": {
+          "name": "appointments",
+          "owner": "tlowner",
+          "rls": false,
+          "forced": false,
+          "policies": 0,
+          "select_table": false,
+          "insert_table": false,
+          "update_table": false,
+          "delete_table": false,
+          "select_column": false,
+          "insert_column": false,
+          "update_column": false,
+          "other": false,
+          "probe": "id"
+        },
+        "results": {
+          "SELECT": {
+            "sql": "SELECT \"id\" FROM torchling_governance.appointments WHERE false",
+            "sqlstate": "42501",
+            "routine": "aclcheck_error",
+            "target": true,
+            "rolledBack": true
+          },
+          "INSERT": {
+            "sql": "INSERT INTO torchling_governance.appointments (\"id\") SELECT NULL WHERE false",
+            "sqlstate": "42501",
+            "routine": "aclcheck_error",
+            "target": true,
+            "rolledBack": true
+          },
+          "UPDATE": {
+            "sql": "UPDATE torchling_governance.appointments SET \"id\"=NULL WHERE false",
+            "sqlstate": "42501",
+            "routine": "aclcheck_error",
+            "target": true,
+            "rolledBack": true
+          },
+          "DELETE": {
+            "sql": "DELETE FROM torchling_governance.appointments WHERE false",
+            "sqlstate": "42501",
+            "routine": "aclcheck_error",
+            "target": true,
+            "rolledBack": true
+          }
+        }
+      },
+      {
+        "snapshot": {
+          "name": "dm_review_scope",
+          "owner": "tlowner",
+          "rls": false,
+          "forced": false,
+          "policies": 0,
+          "select_table": false,
+          "insert_table": false,
+          "update_table": false,
+          "delete_table": false,
+          "select_column": false,
+          "insert_column": false,
+          "update_column": false,
+          "other": false,
+          "probe": "org"
+        },
+        "results": {
+          "SELECT": {
+            "sql": "SELECT \"org\" FROM torchling_governance.dm_review_scope WHERE false",
+            "sqlstate": "42501",
+            "routine": "aclcheck_error",
+            "target": true,
+            "rolledBack": true
+          },
+          "INSERT": {
+            "sql": "INSERT INTO torchling_governance.dm_review_scope (\"org\") SELECT NULL WHERE false",
+            "sqlstate": "42501",
+            "routine": "aclcheck_error",
+            "target": true,
+            "rolledBack": true
+          },
+          "UPDATE": {
+            "sql": "UPDATE torchling_governance.dm_review_scope SET \"org\"=NULL WHERE false",
+            "sqlstate": "42501",
+            "routine": "aclcheck_error",
+            "target": true,
+            "rolledBack": true
+          },
+          "DELETE": {
+            "sql": "DELETE FROM torchling_governance.dm_review_scope WHERE false",
+            "sqlstate": "42501",
+            "routine": "aclcheck_error",
+            "target": true,
+            "rolledBack": true
+          }
+        }
+      },
+      {
+        "snapshot": {
+          "name": "principals",
+          "owner": "tlowner",
+          "rls": false,
+          "forced": false,
+          "policies": 0,
+          "select_table": false,
+          "insert_table": false,
+          "update_table": false,
+          "delete_table": false,
+          "select_column": false,
+          "insert_column": false,
+          "update_column": false,
+          "other": false,
+          "probe": "principal_id"
+        },
+        "results": {
+          "SELECT": {
+            "sql": "SELECT \"principal_id\" FROM torchling_governance.principals WHERE false",
+            "sqlstate": "42501",
+            "routine": "aclcheck_error",
+            "target": true,
+            "rolledBack": true
+          },
+          "INSERT": {
+            "sql": "INSERT INTO torchling_governance.principals (\"principal_id\") SELECT NULL WHERE false",
+            "sqlstate": "42501",
+            "routine": "aclcheck_error",
+            "target": true,
+            "rolledBack": true
+          },
+          "UPDATE": {
+            "sql": "UPDATE torchling_governance.principals SET \"principal_id\"=NULL WHERE false",
+            "sqlstate": "42501",
+            "routine": "aclcheck_error",
+            "target": true,
+            "rolledBack": true
+          },
+          "DELETE": {
+            "sql": "DELETE FROM torchling_governance.principals WHERE false",
+            "sqlstate": "42501",
+            "routine": "aclcheck_error",
+            "target": true,
+            "rolledBack": true
+          }
+        }
+      },
+      {
+        "snapshot": {
+          "name": "project_sources",
+          "owner": "tlowner",
+          "rls": false,
+          "forced": false,
+          "policies": 0,
+          "select_table": false,
+          "insert_table": false,
+          "update_table": false,
+          "delete_table": false,
+          "select_column": false,
+          "insert_column": false,
+          "update_column": false,
+          "other": false,
+          "probe": "project_id"
+        },
+        "results": {
+          "SELECT": {
+            "sql": "SELECT \"project_id\" FROM torchling_governance.project_sources WHERE false",
+            "sqlstate": "42501",
+            "routine": "aclcheck_error",
+            "target": true,
+            "rolledBack": true
+          },
+          "INSERT": {
+            "sql": "INSERT INTO torchling_governance.project_sources (\"project_id\") SELECT NULL WHERE false",
+            "sqlstate": "42501",
+            "routine": "aclcheck_error",
+            "target": true,
+            "rolledBack": true
+          },
+          "UPDATE": {
+            "sql": "UPDATE torchling_governance.project_sources SET \"project_id\"=NULL WHERE false",
+            "sqlstate": "42501",
+            "routine": "aclcheck_error",
+            "target": true,
+            "rolledBack": true
+          },
+          "DELETE": {
+            "sql": "DELETE FROM torchling_governance.project_sources WHERE false",
+            "sqlstate": "42501",
+            "routine": "aclcheck_error",
+            "target": true,
+            "rolledBack": true
+          }
+        }
+      },
+      {
+        "snapshot": {
+          "name": "rakazo_organization_binding",
+          "owner": "tlowner",
+          "rls": false,
+          "forced": false,
+          "policies": 0,
+          "select_table": false,
+          "insert_table": false,
+          "update_table": false,
+          "delete_table": false,
+          "select_column": false,
+          "insert_column": false,
+          "update_column": false,
+          "other": false,
+          "probe": "organization_id"
+        },
+        "results": {
+          "SELECT": {
+            "sql": "SELECT \"organization_id\" FROM torchling_governance.rakazo_organization_binding WHERE false",
+            "sqlstate": "42501",
+            "routine": "aclcheck_error",
+            "target": true,
+            "rolledBack": true
+          },
+          "INSERT": {
+            "sql": "INSERT INTO torchling_governance.rakazo_organization_binding (\"organization_id\") SELECT NULL WHERE false",
+            "sqlstate": "42501",
+            "routine": "aclcheck_error",
+            "target": true,
+            "rolledBack": true
+          },
+          "UPDATE": {
+            "sql": "UPDATE torchling_governance.rakazo_organization_binding SET \"organization_id\"=NULL WHERE false",
+            "sqlstate": "42501",
+            "routine": "aclcheck_error",
+            "target": true,
+            "rolledBack": true
+          },
+          "DELETE": {
+            "sql": "DELETE FROM torchling_governance.rakazo_organization_binding WHERE false",
+            "sqlstate": "42501",
+            "routine": "aclcheck_error",
+            "target": true,
+            "rolledBack": true
+          }
+        }
+      },
+      {
+        "snapshot": {
+          "name": "router_plans",
+          "owner": "tlowner",
+          "rls": false,
+          "forced": false,
+          "policies": 0,
+          "select_table": false,
+          "insert_table": false,
+          "update_table": false,
+          "delete_table": false,
+          "select_column": false,
+          "insert_column": false,
+          "update_column": false,
+          "other": false,
+          "probe": "org"
+        },
+        "results": {
+          "SELECT": {
+            "sql": "SELECT \"org\" FROM torchling_governance.router_plans WHERE false",
+            "sqlstate": "42501",
+            "routine": "aclcheck_error",
+            "target": true,
+            "rolledBack": true
+          },
+          "INSERT": {
+            "sql": "INSERT INTO torchling_governance.router_plans (\"org\") SELECT NULL WHERE false",
+            "sqlstate": "42501",
+            "routine": "aclcheck_error",
+            "target": true,
+            "rolledBack": true
+          },
+          "UPDATE": {
+            "sql": "UPDATE torchling_governance.router_plans SET \"org\"=NULL WHERE false",
+            "sqlstate": "42501",
+            "routine": "aclcheck_error",
+            "target": true,
+            "rolledBack": true
+          },
+          "DELETE": {
+            "sql": "DELETE FROM torchling_governance.router_plans WHERE false",
+            "sqlstate": "42501",
+            "routine": "aclcheck_error",
+            "target": true,
+            "rolledBack": true
+          }
+        }
+      }
+    ],
+    "denials": 28,
+    "role": {
+      "login": "rakazo_app",
+      "direct": true,
+      "oid": 1503761,
+      "superuser": false,
+      "bypass": false,
+      "create_role": false,
+      "memberships": false,
+      "pg": 150019,
+      "row_security": "on",
+      "writable": true,
+      "schema_usage": true,
+      "schema_create": false,
+      "local": true
+    }
+  },
+  "httpStub": [
+    {
+      "method": "GET",
+      "phase": "setup",
+      "kind": "models",
+      "caller": "api",
+      "pid": 60200
+    },
+    {
+      "method": "GET",
+      "phase": "setup",
+      "kind": "models",
+      "caller": "api",
+      "pid": 60200
+    },
+    {
+      "method": "GET",
+      "phase": "setup",
+      "kind": "models",
+      "caller": "api",
+      "pid": 60200
+    },
+    {
+      "method": "POST",
+      "phase": "setup",
+      "protocol": "responses",
+      "stream": true,
+      "model": "probe",
+      "current": "e70bb2067ad4a37e11f91c2f5150737b6a7d17610250609a0a8c6d3bd0ca9314",
+      "lastRole": "user",
+      "kind": "probe",
+      "output": "565339bc4d33d72817b583024112eb7f5cdf3e5eef0252d6ec1b9c9a94e12bb3",
+      "sent": true,
+      "caller": "api",
+      "pid": 60200
+    },
+    {
+      "method": "POST",
+      "phase": "remember",
+      "protocol": "responses",
+      "stream": true,
+      "model": "wave-router",
+      "current": "f7fe0f2fe3b8a47fb7e2f4fa76b614ed680cb8123c9e5c9d3eb9dc83f50a13c4",
+      "lastRole": "user",
+      "kind": "route",
+      "output": "d70c26d84a2df60b9ed0dbdeb796f2b1c478729ccf24a00c4ea726d981a45e4f",
+      "sent": true,
+      "caller": "worker",
+      "pid": 121480
+    },
+    {
+      "method": "POST",
+      "phase": "remember",
+      "protocol": "chat-completions",
+      "stream": true,
+      "model": "wave-main",
+      "current": "5ce2af1661e3f3f462181ec16949a32d1cebade3d61546f8ce17961dce4c93fb",
+      "lastRole": "user",
+      "kind": "conversation",
+      "questionMetadata": false,
+      "proof": {
+        "messages": [
+          {
+            "role": "system",
+            "digest": "03aeabac2a895a4beff9aa25446e43519210419fc73c77d44a818c044ffe5868"
+          },
+          {
+            "role": "user",
+            "digest": "5ce2af1661e3f3f462181ec16949a32d1cebade3d61546f8ce17961dce4c93fb"
+          }
+        ],
+        "latest": "5ce2af1661e3f3f462181ec16949a32d1cebade3d61546f8ce17961dce4c93fb",
+        "withoutPriorUsers": null,
+        "previousUsers": 0,
+        "previousAssistants": 0,
+        "answer": "e672d75560312ba2f995f1fe062c8987dc26ba925fb4fed5c2e7e54c6ae25624",
+        "withoutHistory": null
+      },
+      "output": "e672d75560312ba2f995f1fe062c8987dc26ba925fb4fed5c2e7e54c6ae25624",
+      "sent": true,
+      "caller": "worker",
+      "pid": 121480
+    },
+    {
+      "method": "POST",
+      "phase": "follow",
+      "protocol": "responses",
+      "stream": true,
+      "model": "wave-router",
+      "current": "8ca8962bd6e4d7f2315eccc4c332369cbc7e17c2eec5f03a567f8b815a404355",
+      "lastRole": "user",
+      "kind": "route",
+      "output": "d70c26d84a2df60b9ed0dbdeb796f2b1c478729ccf24a00c4ea726d981a45e4f",
+      "sent": true,
+      "caller": "worker",
+      "pid": 121480
+    },
+    {
+      "method": "POST",
+      "phase": "follow",
+      "protocol": "chat-completions",
+      "stream": true,
+      "model": "wave-main",
+      "current": "fcaaa2173343345617509b33412afc2614520002f1dc3cd347e401fbfb509c93",
+      "lastRole": "user",
+      "kind": "conversation",
+      "questionMetadata": false,
+      "proof": {
+        "messages": [
+          {
+            "role": "system",
+            "digest": "03aeabac2a895a4beff9aa25446e43519210419fc73c77d44a818c044ffe5868"
+          },
+          {
+            "role": "user",
+            "digest": "5ce2af1661e3f3f462181ec16949a32d1cebade3d61546f8ce17961dce4c93fb"
+          },
+          {
+            "role": "assistant",
+            "digest": "e672d75560312ba2f995f1fe062c8987dc26ba925fb4fed5c2e7e54c6ae25624"
+          },
+          {
+            "role": "user",
+            "digest": "fcaaa2173343345617509b33412afc2614520002f1dc3cd347e401fbfb509c93"
+          }
+        ],
+        "latest": "fcaaa2173343345617509b33412afc2614520002f1dc3cd347e401fbfb509c93",
+        "withoutPriorUsers": "16a375a9d5a4ab6935baefd79abbf900cee5172fb995d9ca9599628ee915d1a1",
+        "previousUsers": 1,
+        "previousAssistants": 1,
+        "answer": "802b4a79c4d87861b3068fbb6306fd80f063ef8a20dfbdf446d5cbc28bbd3b29",
+        "withoutHistory": "16a375a9d5a4ab6935baefd79abbf900cee5172fb995d9ca9599628ee915d1a1"
+      },
+      "factOccurrences": 1,
+      "output": "802b4a79c4d87861b3068fbb6306fd80f063ef8a20dfbdf446d5cbc28bbd3b29",
+      "sent": true,
+      "caller": "worker",
+      "pid": 121480
+    },
+    {
+      "method": "POST",
+      "phase": "fresh",
+      "protocol": "responses",
+      "stream": true,
+      "model": "wave-router",
+      "current": "efbd68ffd36c9239bc36c6ac2dfe034efb54f1bd0546df7afedbc2662f285573",
+      "lastRole": "user",
+      "kind": "route",
+      "output": "fd581c6c7a1d45ddc0bf060f84c3f3a787246e72eeb827bbc9dddb28489d54a3",
+      "sent": true,
+      "caller": "worker",
+      "pid": 121480
+    },
+    {
+      "method": "POST",
+      "phase": "fresh",
+      "protocol": "chat-completions",
+      "stream": true,
+      "model": "wave-main",
+      "current": "21300b55725aef172c6060e4f17d076cd3b47731c494617c27a109e922cd97e7",
+      "lastRole": "user",
+      "kind": "conversation",
+      "questionMetadata": true,
+      "proof": {
+        "messages": [
+          {
+            "role": "system",
+            "digest": "f6cede9fb4a9293e9ff2b87e977f169bb5dd1b1088220baefee1f35037943731"
+          },
+          {
+            "role": "user",
+            "digest": "21300b55725aef172c6060e4f17d076cd3b47731c494617c27a109e922cd97e7"
+          }
+        ],
+        "latest": "fcaaa2173343345617509b33412afc2614520002f1dc3cd347e401fbfb509c93",
+        "withoutPriorUsers": "16a375a9d5a4ab6935baefd79abbf900cee5172fb995d9ca9599628ee915d1a1",
+        "previousUsers": 0,
+        "previousAssistants": 0,
+        "answer": "16a375a9d5a4ab6935baefd79abbf900cee5172fb995d9ca9599628ee915d1a1",
+        "withoutHistory": "16a375a9d5a4ab6935baefd79abbf900cee5172fb995d9ca9599628ee915d1a1"
+      },
+      "factOccurrences": 0,
+      "output": "16a375a9d5a4ab6935baefd79abbf900cee5172fb995d9ca9599628ee915d1a1",
+      "sent": true,
+      "caller": "worker",
+      "pid": 121480
+    },
+    {
+      "method": "POST",
+      "phase": "create",
+      "protocol": "responses",
+      "stream": true,
+      "model": "wave-router",
+      "current": "9bb88898374794306344364a0d417a93ba7a41cbadccd746a5bdf1f96bfb8b4d",
+      "lastRole": "user",
+      "kind": "route",
+      "output": "27176ce62ca9424f6e42aa7d764a25e776ce2d2ca828923a4f9b719bff7d533f",
+      "sent": true,
+      "caller": "api",
+      "pid": 91728
+    },
+    {
+      "method": "POST",
+      "phase": "create",
+      "protocol": "chat-completions",
+      "stream": true,
+      "model": "wave-main",
+      "current": "6cde04bb24ae31f308c091b37d78a166ed501dd0da28d5d49635c427057575f1",
+      "lastRole": "user",
+      "kind": "create",
+      "guide": true,
+      "request": "43ff2c24f12922d095884e31bf130e9afaae4455389ae9f3398de43a249efb72",
+      "output": "8cc6c604e5066ac229e3dffc5ff5925f44388e35b12ea4d00b90c5f378d102d0",
+      "sent": true,
+      "caller": "api",
+      "pid": 91728
+    },
+    {
+      "method": "POST",
+      "phase": "practice-v1",
+      "protocol": "chat-completions",
+      "stream": true,
+      "model": "wave-main",
+      "current": "a8abfdbeb3447913012714af9a70e1cdd7d614d65b850b81d9b2019b8ac252e5",
+      "lastRole": "user",
+      "preamble": "67f989586f125182a9e923d960be98480c328fa482ab3f5faa8b1da328715573",
+      "input": "a8abfdbeb3447913012714af9a70e1cdd7d614d65b850b81d9b2019b8ac252e5",
+      "roleCount": 2,
+      "kind": "practice-v1",
+      "document": "67f989586f125182a9e923d960be98480c328fa482ab3f5faa8b1da328715573",
+      "fullInstructions": true,
+      "output": "4d96d12403e1dede781adefba0bcad712ccf7f3530a9b8b9b66c5f4557ab9a99",
+      "sent": true,
+      "caller": "worker",
+      "pid": 121480
+    },
+    {
+      "method": "POST",
+      "phase": "revise",
+      "protocol": "responses",
+      "stream": true,
+      "model": "wave-router",
+      "current": "5ed29d4848edb1e69c5aa5a8ada4022307b5345a0f1be6afab5876e257c2187a",
+      "lastRole": "user",
+      "kind": "route",
+      "output": "79569e87036421ab2d1eb073844ac4ba8633406c2ce5c227df09e12cb3066b5d",
+      "sent": true,
+      "caller": "api",
+      "pid": 91728
+    },
+    {
+      "method": "POST",
+      "phase": "revise",
+      "protocol": "chat-completions",
+      "stream": true,
+      "model": "wave-main",
+      "current": "4ae1f727d30f1d5feb42be0ccc27040f038cac40fc9e7bd63a2d19043b5509d1",
+      "lastRole": "user",
+      "kind": "revise",
+      "guide": true,
+      "request": "294d549752d4f37d7b5eb7a031ded24b7a93feafacb005ece2df062a8464ad1a",
+      "original": "67f989586f125182a9e923d960be98480c328fa482ab3f5faa8b1da328715573",
+      "basis": "4d96d12403e1dede781adefba0bcad712ccf7f3530a9b8b9b66c5f4557ab9a99",
+      "output": "7484111969dd33a13805bde63901f09899e924bf2616717783a2eef8625c956c",
+      "sent": true,
+      "caller": "api",
+      "pid": 91728
+    },
+    {
+      "method": "POST",
+      "phase": "practice-v2",
+      "protocol": "chat-completions",
+      "stream": true,
+      "model": "wave-main",
+      "current": "a8abfdbeb3447913012714af9a70e1cdd7d614d65b850b81d9b2019b8ac252e5",
+      "lastRole": "user",
+      "preamble": "d4587a43d07d1490c3881fd67c5f43405c665b6f3e374eeff13acc5a09f0a036",
+      "input": "a8abfdbeb3447913012714af9a70e1cdd7d614d65b850b81d9b2019b8ac252e5",
+      "roleCount": 2,
+      "kind": "practice-v2",
+      "document": "d4587a43d07d1490c3881fd67c5f43405c665b6f3e374eeff13acc5a09f0a036",
+      "fullInstructions": true,
+      "output": "cdb0506b5e5e9cbc8f8a28ff5b6ae2759c293826f7c1c6774532049f2cbdd71b",
+      "sent": true,
+      "caller": "worker",
+      "pid": 121480
+    },
+    {
+      "method": "POST",
+      "phase": "catalog-case",
+      "protocol": "chat-completions",
+      "stream": true,
+      "model": "wave-main",
+      "current": "eb271241c85e72c46127ee92dbe5564485bead4e014c38a5682c5881eaae8595",
+      "lastRole": "user",
+      "preamble": "598dceb62c0be81e13c213f15575232aa3817b01db569e082a9878ddfa83e166",
+      "input": "eb271241c85e72c46127ee92dbe5564485bead4e014c38a5682c5881eaae8595",
+      "roleCount": 2,
+      "kind": "catalog-case",
+      "document": "598dceb62c0be81e13c213f15575232aa3817b01db569e082a9878ddfa83e166",
+      "fullInstructions": true,
+      "output": "f6f136586770b64608fc82b279efe876c91e0eed34b11fa79b7e788bb4028a13",
+      "sent": true,
+      "caller": "worker",
+      "pid": 121480
+    }
+  ],
+  "ports": {
+    "api": 44224,
+    "stub": 47962
+  },
+  "processes": [
+    {
+      "kind": "api",
+      "sql": [],
+      "blocks": [],
+      "modelSockets": 2,
+      "checks": ["/v1/responses"],
+      "ready": true,
+      "process": "api",
+      "pid": 60200,
+      "pi": true,
+      "private": "true",
+      "observer": true,
+      "tsxLocalIpcRefused": true,
+      "appConnections": 1,
+      "receiving": true,
+      "draining": true,
+      "exit": {
+        "code": 0,
+        "signal": null
+      }
+    },
+    {
+      "kind": "worker",
+      "sql": [],
+      "blocks": [],
+      "modelSockets": 9,
+      "checks": [],
+      "ready": true,
+      "process": "worker",
+      "pid": 121480,
+      "pi": true,
+      "private": "true",
+      "observer": true,
+      "tsxLocalIpcRefused": true,
+      "appConnections": 8,
+      "draftPolls": 21,
+      "planCalls": 7,
+      "draining": true,
+      "exit": {
+        "code": 0,
+        "signal": null
+      }
+    },
+    {
+      "kind": "api",
+      "sql": [],
+      "blocks": [],
+      "modelSockets": 4,
+      "checks": [],
+      "ready": true,
+      "process": "api",
+      "pid": 91728,
+      "pi": true,
+      "private": "true",
+      "observer": true,
+      "tsxLocalIpcRefused": true,
+      "appConnections": 4,
+      "receiving": true,
+      "planCalls": 6,
+      "draining": true,
+      "exit": {
+        "code": 0,
+        "signal": null
+      }
+    }
+  ],
+  "home": {
+    "before": 0,
+    "repaired": 1,
+    "stable": true,
+    "othersUnchanged": true
+  },
+  "conversation": {
+    "turns": [
+      {
+        "phase": "remember",
+        "bot": "11b052b080508418",
+        "actor": "3c893890dc81b2ba",
+        "conversation": "35dee5bec0286fdd",
+        "nonce": "a2ce62e8ad3801b3",
+        "turn": "b17ef6d19c7a5b1e",
+        "run": "bb90867313ea0a25",
+        "mode": "DIRECT",
+        "state": "done",
+        "prompt": "5ce2af1661e3f3f462181ec16949a32d1cebade3d61546f8ce17961dce4c93fb",
+        "storedInput": "5ce2af1661e3f3f462181ec16949a32d1cebade3d61546f8ce17961dce4c93fb",
+        "expected": "e672d75560312ba2f995f1fe062c8987dc26ba925fb4fed5c2e7e54c6ae25624",
+        "storedAnswer": "e672d75560312ba2f995f1fe062c8987dc26ba925fb4fed5c2e7e54c6ae25624",
+        "readback": "e672d75560312ba2f995f1fe062c8987dc26ba925fb4fed5c2e7e54c6ae25624",
+        "request": "5ce2af1661e3f3f462181ec16949a32d1cebade3d61546f8ce17961dce4c93fb"
+      },
+      {
+        "phase": "follow",
+        "bot": "11b052b080508418",
+        "actor": "3c893890dc81b2ba",
+        "conversation": "35dee5bec0286fdd",
+        "nonce": "0cc868692ffdc713",
+        "turn": "4523540f1504cd17",
+        "run": "cb158d20b12ed47b",
+        "mode": "DIRECT",
+        "state": "done",
+        "prompt": "fcaaa2173343345617509b33412afc2614520002f1dc3cd347e401fbfb509c93",
+        "storedInput": "fcaaa2173343345617509b33412afc2614520002f1dc3cd347e401fbfb509c93",
+        "expected": "802b4a79c4d87861b3068fbb6306fd80f063ef8a20dfbdf446d5cbc28bbd3b29",
+        "storedAnswer": "802b4a79c4d87861b3068fbb6306fd80f063ef8a20dfbdf446d5cbc28bbd3b29",
+        "readback": "802b4a79c4d87861b3068fbb6306fd80f063ef8a20dfbdf446d5cbc28bbd3b29",
+        "request": "fcaaa2173343345617509b33412afc2614520002f1dc3cd347e401fbfb509c93"
+      },
+      {
+        "phase": "fresh",
+        "bot": "230ecb2543969c20",
+        "actor": "3c893890dc81b2ba",
+        "conversation": "d556363e5d814949",
+        "nonce": "fb53cc79efe7e091",
+        "run": "cb1c6cc4b96aeb69",
+        "task": "e3aa1941393f705f",
+        "turn": "932cac1548c47898",
+        "reply": "86b05e28a2df65a0",
+        "storedBlocks": "1ed19fae282f04f48fdca0113a2119b08d5c6ab8650a022c741e414dcfa6f8ac",
+        "action": null,
+        "skill": null,
+        "prompt": "fcaaa2173343345617509b33412afc2614520002f1dc3cd347e401fbfb509c93",
+        "storedInput": "fcaaa2173343345617509b33412afc2614520002f1dc3cd347e401fbfb509c93",
+        "readback": "16a375a9d5a4ab6935baefd79abbf900cee5172fb995d9ca9599628ee915d1a1",
+        "mode": "DIRECT",
+        "state": "completed",
+        "attempts": 1,
+        "initialMessages": 0,
+        "request": "21300b55725aef172c6060e4f17d076cd3b47731c494617c27a109e922cd97e7"
+      }
+    ],
+    "sameBot": false,
+    "control": "new private team thread, same actor and model",
+    "available": true
+  },
+  "training": {
+    "guide": "d1cd64b50408c34346243a8f047ed88bff62f2a24bf21280d300f7f13ad3e000",
+    "input": "第一批 66 件，第二批未填。",
+    "expected": "请补充第二批件数。",
+    "create": {
+      "bot": "e230e9c16c9f18f8",
+      "actor": "3c893890dc81b2ba",
+      "conversation": "384bd3f523915e0c",
+      "nonce": "3f917e11b217ab8b",
+      "run": "03d669675a7d1b09",
+      "task": "023627e2d5c7d88f",
+      "turn": "966372c10641a264",
+      "reply": "9a8866e5d674731d",
+      "storedBlocks": "4cf6e3435b6561c6c66b3c428a71cf56573642940d1847667833f2696f32b034",
+      "action": "create",
+      "skill": "c2e0bc5261a58b4e",
+      "prompt": "43ff2c24f12922d095884e31bf130e9afaae4455389ae9f3398de43a249efb72",
+      "storedInput": "43ff2c24f12922d095884e31bf130e9afaae4455389ae9f3398de43a249efb72",
+      "readback": "fe1645fab89a028699c8f5367201d74709d04b84871fca21b3e3404b76215280",
+      "mode": "DIRECT",
+      "state": "completed",
+      "attempts": 1
+    },
+    "v1": {
+      "kind": "practice-v1",
+      "id": "87c8ce725b63ca81",
+      "skill": "c2e0bc5261a58b4e",
+      "native": "c2e0bc5261a58b4e",
+      "caseId": "bf33e15908bc9161",
+      "version": "67f989586f125182a9e923d960be98480c328fa482ab3f5faa8b1da328715573",
+      "digest": "67f989586f125182a9e923d960be98480c328fa482ab3f5faa8b1da328715573",
+      "document": "67f989586f125182a9e923d960be98480c328fa482ab3f5faa8b1da328715573",
+      "input": "a8abfdbeb3447913012714af9a70e1cdd7d614d65b850b81d9b2019b8ac252e5",
+      "output": "4d96d12403e1dede781adefba0bcad712ccf7f3530a9b8b9b66c5f4557ab9a99",
+      "verified": "4d96d12403e1dede781adefba0bcad712ccf7f3530a9b8b9b66c5f4557ab9a99",
+      "chars": 8,
+      "observed": ["queued", "running", "ready"],
+      "created": "2026-12-14T18:07:20.166Z",
+      "updated": "2026-12-14T18:07:21.373Z",
+      "model": "openai-compatible/wave-main",
+      "expected": "cdb0506b5e5e9cbc8f8a28ff5b6ae2759c293826f7c1c6774532049f2cbdd71b",
+      "readback": "4d96d12403e1dede781adefba0bcad712ccf7f3530a9b8b9b66c5f4557ab9a99",
+      "evaluation": "revise",
+      "matches": false,
+      "actual": "合计 66 件。"
+    },
+    "update": {
+      "bot": "e230e9c16c9f18f8",
+      "actor": "3c893890dc81b2ba",
+      "conversation": "384bd3f523915e0c",
+      "nonce": "e63d4bf07453a7f9",
+      "run": "cb69eda1592ac093",
+      "task": "fa254158d790864f",
+      "turn": "d64f491c7770eb01",
+      "reply": "3b086d7b894979d4",
+      "storedBlocks": "f54b634f7999e362ad9919bf85ab655243bb81f4ff13b56242260ab18beb2f48",
+      "action": "revise",
+      "skill": "c2e0bc5261a58b4e",
+      "prompt": "294d549752d4f37d7b5eb7a031ded24b7a93feafacb005ece2df062a8464ad1a",
+      "storedInput": "294d549752d4f37d7b5eb7a031ded24b7a93feafacb005ece2df062a8464ad1a",
+      "readback": "516f4589a44f908a35ad6a1f8e7d117ca8c6977cb4e7aafd53c38bfbfc58fc18",
+      "mode": "DIRECT",
+      "state": "completed",
+      "attempts": 1
+    },
+    "basis": {
+      "original": "67f989586f125182a9e923d960be98480c328fa482ab3f5faa8b1da328715573",
+      "feedback": "4d96d12403e1dede781adefba0bcad712ccf7f3530a9b8b9b66c5f4557ab9a99",
+      "request": "294d549752d4f37d7b5eb7a031ded24b7a93feafacb005ece2df062a8464ad1a"
+    },
+    "stale": {
+      "status": 409,
+      "absent": true
+    },
+    "v2": {
+      "kind": "practice-v2",
+      "id": "42b46e3cc8e8c187",
+      "skill": "c2e0bc5261a58b4e",
+      "native": "c2e0bc5261a58b4e",
+      "caseId": "e1446584900fc369",
+      "version": "d4587a43d07d1490c3881fd67c5f43405c665b6f3e374eeff13acc5a09f0a036",
+      "digest": "d4587a43d07d1490c3881fd67c5f43405c665b6f3e374eeff13acc5a09f0a036",
+      "document": "d4587a43d07d1490c3881fd67c5f43405c665b6f3e374eeff13acc5a09f0a036",
+      "input": "a8abfdbeb3447913012714af9a70e1cdd7d614d65b850b81d9b2019b8ac252e5",
+      "output": "cdb0506b5e5e9cbc8f8a28ff5b6ae2759c293826f7c1c6774532049f2cbdd71b",
+      "verified": "cdb0506b5e5e9cbc8f8a28ff5b6ae2759c293826f7c1c6774532049f2cbdd71b",
+      "chars": 9,
+      "observed": ["queued", "running", "ready"],
+      "created": "2026-12-14T18:07:22.234Z",
+      "updated": "2026-12-14T18:07:24.056Z",
+      "model": "openai-compatible/wave-main",
+      "expected": "cdb0506b5e5e9cbc8f8a28ff5b6ae2759c293826f7c1c6774532049f2cbdd71b",
+      "readback": "cdb0506b5e5e9cbc8f8a28ff5b6ae2759c293826f7c1c6774532049f2cbdd71b",
+      "evaluation": "pass",
+      "matches": true,
+      "actual": "请补充第二批件数。"
+    },
+    "binding": {
+      "skill": "c2e0bc5261a58b4e",
+      "role": "3b8515c4fc982f49",
+      "before": 0,
+      "after": 1,
+      "digest": "d4587a43d07d1490c3881fd67c5f43405c665b6f3e374eeff13acc5a09f0a036",
+      "retained": 2
+    }
+  },
+  "catalog": {
+    "kind": "catalog-case",
+    "id": "7ca3d817bb4d4316",
+    "skill": "825e86f16a997ec9",
+    "native": null,
+    "caseId": "eea0222aa67b1b1c",
+    "version": "1.0.0",
+    "digest": "880f7c3fd70d6a1ea608132220c680f9e9acfcdcbb41bf9e015267b7b4e0a0cd",
+    "document": "598dceb62c0be81e13c213f15575232aa3817b01db569e082a9878ddfa83e166",
+    "input": "eb271241c85e72c46127ee92dbe5564485bead4e014c38a5682c5881eaae8595",
+    "output": "f6f136586770b64608fc82b279efe876c91e0eed34b11fa79b7e788bb4028a13",
+    "verified": "f6f136586770b64608fc82b279efe876c91e0eed34b11fa79b7e788bb4028a13",
+    "chars": 64,
+    "observed": ["queued", "running", "ready"],
+    "created": "2026-12-14T18:07:24.274Z",
+    "updated": "2026-12-14T18:07:26.676Z",
+    "model": "openai-compatible/wave-main",
+    "packageId": "SK-001",
+    "case": "TC-01",
+    "readback": "f6f136586770b64608fc82b279efe876c91e0eed34b11fa79b7e788bb4028a13"
+  },
+  "processesStopped": true,
+  "denied42501": 0,
+  "blocked": [],
+  "passed": true,
+  "finished": "2026-12-14T18:07:27.935Z"
+}

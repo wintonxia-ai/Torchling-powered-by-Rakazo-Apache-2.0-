@@ -2,8 +2,9 @@ import { useLingui } from "@lingui/react/macro";
 import type { Bot, Group, ThreadSnapshot } from "@rakazo/contracts";
 import { MEETING_CALENDAR_RETURN_PARAM } from "@rakazo/contracts";
 import { BotAvatar, Button, GroupAvatar } from "@rakazo/ui-web";
-import { Gift, Menu, Phone, Video } from "lucide-react";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { ChevronRight, Gift, Menu, Phone, Repeat, Video } from "lucide-react";
+import type { ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useParams, useSearchParams } from "react-router-dom";
 import { useBilling } from "../../../components/billing/SubscriptionGate";
 import { IconTooltip } from "../../../components/IconTooltip";
@@ -27,7 +28,9 @@ export function ChatHeader({
   onOpenNavigation,
   onTogglePanel,
   onCall,
+  embeddedActions,
 }: {
+  embeddedActions?: ReactNode;
   inGroup: boolean;
   active: Bot | undefined;
   activeGroup: Group | undefined;
@@ -43,16 +46,83 @@ export function ChatHeader({
   onCall: (bot: Bot) => void;
 }) {
   const { t } = useLingui();
-  const referral = useBilling().status?.referral;
+  const billing = useBilling();
+  const referral = embeddedActions ? null : billing.status?.referral;
   const [inviteOpen, setInviteOpen] = useState(false);
   const macChrome = windowChromeKind(desktopBridge()) === "darwin";
+  const header = useRef<HTMLDivElement>(null);
+  const embedded = Boolean(embeddedActions);
+  const embeddedBot = embedded && active && !inGroup;
+  const openDrawer = useRef<HTMLElement | null>(null);
+  const returnToSettings = useRef(false);
+  // The shell's rails live outside the viewport-based panel width calculation.
+  useLayoutEffect(() => {
+    if (!embedded) return;
+    const shell = header.current?.closest<HTMLElement>('[data-testid="shell-root"]');
+    const drawer = shell?.querySelector<HTMLElement>('[data-testid="side-panel"]');
+    const trigger = header.current?.querySelector<HTMLButtonElement>(
+      inGroup ? '[data-testid="bot-settings-trigger"]' : '[data-testid="routines-trigger"]',
+    );
+    if (!shell || !trigger) return;
+    if (!panelOpen) {
+      if (!returnToSettings.current) return;
+      returnToSettings.current = false;
+      const covered = trigger.closest("main[inert]");
+      if (!covered) {
+        trigger.focus({ preventScroll: true });
+        return;
+      }
+      // A full-width panel releases the main column in the shell's next commit.
+      const release = new MutationObserver(() => {
+        if (covered.hasAttribute("inert")) return;
+        release.disconnect();
+        if (document.activeElement === document.body || drawer?.contains(document.activeElement))
+          trigger.focus({ preventScroll: true });
+      });
+      release.observe(covered, { attributeFilter: ["inert"] });
+      return () => release.disconnect();
+    }
+    if (!drawer || (!inGroup && !drawer.matches('[data-panel="routine"], [data-panel="routines"]')))
+      return;
+    openDrawer.current = drawer;
+    const resize = () => {
+      const overlay = shell.clientWidth < 960;
+      drawer.classList.toggle("absolute!", overlay);
+      drawer.classList.toggle("max-w-full!", overlay);
+      drawer.classList.toggle("shadow-2xl", overlay);
+      drawer.classList.toggle("max-w-1/2!", !overlay);
+    };
+    resize();
+    // Let the shell remember the opener before moving focus to a floating drawer.
+    let mounted = true;
+    queueMicrotask(() => {
+      if (mounted && shell.clientWidth < 960 && document.activeElement === trigger)
+        drawer.focus({ preventScroll: true });
+    });
+    const observer = typeof ResizeObserver !== "undefined" ? new ResizeObserver(resize) : null;
+    observer?.observe(shell);
+    return () => {
+      mounted = false;
+      openDrawer.current = null;
+      observer?.disconnect();
+      returnToSettings.current =
+        drawer.contains(document.activeElement) ||
+        (document.activeElement === document.body && !!trigger?.closest("main[inert]"));
+      drawer.classList.remove("absolute!", "max-w-full!", "shadow-2xl", "max-w-1/2!");
+    };
+  }, [embedded, panelOpen, inGroup]);
   return (
     <div
+      ref={header}
       data-testid="chat-header"
-      className="pointer-events-none absolute inset-x-0 top-0 z-10 grid max-md:bg-background grid-cols-[1fr_minmax(0,auto)_1fr] items-center gap-2 px-3 pt-2 pb-3 md:px-[22px] [&_button]:pointer-events-auto"
+      className={
+        embeddedActions
+          ? "absolute inset-x-0 top-0 z-10 flex min-w-0 items-center gap-1 border-b bg-dialog/95 px-2 py-2 backdrop-blur-md sm:gap-2 sm:px-4 [&>div:last-child]:ms-auto [&>div:last-child]:min-w-0 [&>div:last-child]:overflow-x-auto [&~div_[data-testid=message-bot-bubble]]:rounded-tl-sm [&~div_[data-testid=message-bot-bubble]]:border [&~div_[data-testid=message-bot-bubble]]:bg-card [&~div_[data-testid=message-user-bubble]]:rounded-tr-sm [&~div_[data-testid=message-user-bubble]]:border [&~div_[data-testid=message-user-bubble]]:border-tone-jade/25"
+          : "pointer-events-none absolute inset-x-0 top-0 z-10 grid max-md:bg-background grid-cols-[1fr_minmax(0,auto)_1fr] items-center gap-2 px-3 pt-2 pb-3 md:px-[22px] [&_button]:pointer-events-auto"
+      }
     >
       <div className="flex items-center">
-        {macChrome ? <WindowChrome className="md:hidden" /> : null}
+        {macChrome && !embeddedActions ? <WindowChrome className="md:hidden" /> : null}
         <Button
           variant="floating"
           size="icon-lg"
@@ -65,13 +135,36 @@ export function ChatHeader({
         </Button>
       </div>
       {/* With no bot or group the chip has nothing to open, so it is left out. */}
-      {inGroup || active ? (
+      {embeddedBot ? (
+        <div
+          data-testid="workbench-bot-identity"
+          className="flex min-w-0 items-center gap-2 rounded-full bg-card px-2 py-1"
+        >
+          <BotAvatar
+            avatarSet={active.avatarSet}
+            color={active.color}
+            identity={active.id}
+            size={26}
+            status={active.status}
+          />
+          <span className="truncate text-body-lg font-medium" dir="auto">
+            {active.name}
+          </span>
+        </div>
+      ) : inGroup || active ? (
         <Button
           variant="floating"
           data-testid="bot-settings-trigger"
           aria-expanded={panelOpen}
           onClick={onTogglePanel}
-          className="app-no-drag h-auto min-w-0 gap-2 py-1 ps-1 pe-3.5"
+          aria-label={
+            embedded
+              ? `${inGroup ? (activeGroup?.name ?? t`Group`) : active?.name}，资料与设置`
+              : undefined
+          }
+          title={panelOpen ? "收起资料与设置" : "打开资料与设置"}
+          size="lg"
+          className="app-no-drag min-w-0 gap-2 rounded-full ps-1 pe-3 aria-expanded:bg-accent aria-expanded:ring-1 aria-expanded:ring-tone-jade/50"
         >
           {inGroup ? (
             <GroupAvatar
@@ -94,11 +187,47 @@ export function ChatHeader({
                 : active?.name}
             </span>
           </span>
+          {embedded && (
+            <ChevronRight
+              aria-hidden="true"
+              className={panelOpen ? "rotate-180 text-tone-jade" : "text-muted-foreground"}
+            />
+          )}
         </Button>
       ) : (
         <div />
       )}
-      <div className="flex items-center justify-self-end gap-2">
+      <div
+        className={
+          embeddedBot
+            ? "flex max-w-3/5 shrink-0 items-center gap-1 sm:gap-2"
+            : "flex items-center justify-self-end gap-2"
+        }
+      >
+        {embeddedBot ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            data-testid="routines-trigger"
+            aria-expanded={panelOpen}
+            className="app-no-drag shrink-0 text-muted-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
+            onClick={() => {
+              // Only the editor's own Back and Close controls can discard a draft.
+              const drawer = openDrawer.current;
+              if (drawer?.dataset.panel === "routine") drawer.focus({ preventScroll: true });
+              else onTogglePanel();
+            }}
+          >
+            <Repeat
+              aria-hidden
+              data-icon="inline-start"
+              strokeWidth={1.75}
+              className="@max-xs/workbench:hidden"
+            />
+            {t`Routines`}
+          </Button>
+        ) : null}
+        {embeddedActions}
         {phoneCallsEnabled && !inGroup && active ? (
           <IconTooltip label={inCall ? t`Open call` : t`Call`}>
             <Button

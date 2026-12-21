@@ -12,7 +12,7 @@ import type {
 import { reorderBotTo } from "@rakazo/core";
 import { replaceEqualDeep } from "@tanstack/react-query";
 import type { RefObject } from "react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { linkedPlanSearch } from "../../../lib/billing/plan-selection";
 import {
@@ -37,6 +37,7 @@ import {
 import type { createSpaceRpc } from "../../../lib/query/rpc";
 import { errorText } from "../../../lib/query/user-error";
 import { useEventListener } from "../../../lib/use-event-listener";
+import { DeskContext } from "../../../shell-v3/workbench/target";
 import type { ThreadState } from "../chat/use-thread-state";
 import type { useShellNavigation } from "../use-shell-navigation";
 import { firstThreadRoute } from "../use-shell-navigation";
@@ -59,9 +60,10 @@ export function useSpaceRosterSeed(
   spaceId: string | null,
   botId: string | undefined,
   groupId: string | undefined,
+  scoped = false,
 ) {
   const [initial] = useState(() => {
-    const primed = peekBootstrapSeed(botId);
+    const primed = scoped ? undefined : peekBootstrapSeed(botId);
     if (primed) return { seed: primed, startChat: undefined };
     const seed = queryClient.getQueryData(spaceSeedKey(userId, spaceId));
     const lastChat = queryClient.getQueryData(lastChatKey(userId, spaceId));
@@ -102,7 +104,7 @@ export function useSpaceRoster({
   const [initialLoadFailed, setInitialLoadFailed] = useState(false);
   const [bootstrapMe, setBootstrapMe] = useState<Me | null | undefined>(seed?.me);
   // Set when the first load failed without a seed: roster re-reads then fetch the account too,
-  // or what it decides (Labs, Billing, ...) would stay hidden until a reload.
+  // or what it decides (Billing, ...) would stay hidden until a reload.
   const meMissingRef = useRef(false);
   const accountLoadFailed = useCallback(() => {
     meMissingRef.current = true;
@@ -134,7 +136,11 @@ export function useSpaceRoster({
   /** The chat the URL names now, not at the shell's last render; null on another page's URL. */
   const liveRoute = useCallback((): ChatRoute | null => {
     const { pathname } = window.location;
-    if (import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" && pathname.startsWith("/app/project/")) return null;
+    if (
+      import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" &&
+      pathname.startsWith("/app/project/")
+    )
+      return null;
     const route = initialBootstrapTarget(pathname, false);
     if (!route || route.botId || route.groupId) return route;
     // Only the router knows which chatless paths under /app are the shell's: those it rendered.
@@ -384,6 +390,7 @@ export function useSpaceBootstrap({
     liveRoute,
     refreshBots,
   } = roster;
+  const desk = useContext(DeskContext);
   const { snapshotRef, commitSnapshot, setRoutines, setRoutinesBotId, bootstrappedThread } = thread;
   // Until the route names the chat reopened from cache, that chat stands in for it.
   const routeChat = botId || groupId ? undefined : startChat;
@@ -434,11 +441,24 @@ export function useSpaceBootstrap({
   useEffect(() => {
     let cancelled = false;
     const appliedAtStart = botsRefreshApplied.current;
-    void takeInitialBootstrap(botId ?? startChat?.botId, groupId)
+    const controller = new AbortController();
+    const initial = desk
+      ? desk.rpc.bootstrap({ botId, groupId }, { signal: controller.signal })
+      : takeInitialBootstrap(botId ?? startChat?.botId, groupId);
+    void initial
       .then((bootstrap) => {
         // Kept for the space it belongs to, so switching back to it can paint at once.
-        saveSeed(bootstrap);
         if (cancelled) return;
+        if (
+          desk &&
+          (bootstrap.me.spaceId !== desk.spaceId ||
+            bootstrap.me.userId !== desk.uid ||
+            (botId && !bootstrap.bots.some((b) => b.id === botId)))
+        ) {
+          setInitialLoadFailed(true);
+          return;
+        }
+        saveSeed(bootstrap);
         const groupList = bootstrap.groups;
         setBootstrapMe(bootstrap.me);
         // Skip list/route writes only if a later refreshBots() successfully
@@ -465,6 +485,7 @@ export function useSpaceBootstrap({
           markOnce("rk:renderer:thread-response");
         }
         // The user may have opened another chat while this loaded, so the route is read now.
+        if (desk) return;
         const route = liveRoute();
         // A switch begun meanwhile is taking the user elsewhere, and moving the route cancels it.
         if (!route || switchingSpace.current?.()) return;
@@ -521,6 +542,7 @@ export function useSpaceBootstrap({
     };
     return () => {
       cancelled = true;
+      controller.abort();
       refreshRosterRef.current = () => {};
       window.clearTimeout(refreshTimer);
     };

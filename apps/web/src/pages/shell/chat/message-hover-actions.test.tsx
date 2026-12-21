@@ -6,6 +6,8 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { LiveSlots } from "../../../stage-a/live/slots";
+import { DebugAction } from "../../../stage-a/schedule/DebugAction";
 import { MessageHoverActions } from "./message-hover-actions";
 
 vi.mock("@lingui/react/macro", () => ({
@@ -211,4 +213,53 @@ it.each([undefined, "Ada"])("omits a missing time from the action label for %s",
   expect(container.querySelector('[role="group"]')?.getAttribute("aria-label")).toBe(
     speakerName ? "Message actions, Ada" : "Message actions",
   );
+});
+
+it("closes More before showing a reply snapshot and returns focus on Escape", async () => {
+  const request = vi.fn(async () => Response.json([]));
+  vi.stubGlobal("fetch", request);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    },
+  );
+  await act(async () =>
+    root.render(
+      <LiveSlots.Provider
+        value={{
+          DebugAction,
+          debug: (replyId) => ({ action: "positionDebug", replyId, turnId: "turn" }),
+        }}
+      >
+        <MessageHoverActions
+          message={message}
+          side="end"
+          onReply={vi.fn()}
+          onMarkUnread={vi.fn()}
+          onReact={vi.fn()}
+        />
+      </LiveSlots.Provider>,
+    ),
+  );
+  const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="More"]')!;
+  await click(trigger);
+  await click(menuItem("查看本轮调试快照"));
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
+  expect(document.querySelector('[role="menu"]')).toBeNull();
+  expect(request).toHaveBeenCalledWith(
+    expect.stringContaining("/turns/turn/inferences?entry=bubble&replyId=m1"),
+    expect.anything(),
+  );
+  await act(async () => {
+    document.activeElement?.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
+    );
+  });
+  await vi.waitFor(() => {
+    expect(document.querySelector('[role="dialog"],[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
 });

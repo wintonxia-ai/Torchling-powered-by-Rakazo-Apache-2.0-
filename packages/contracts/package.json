@@ -5,6 +5,26 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
+    "./external-ai-org": "./src/external-ai-org/index.ts",
+    "./public-ledger": "./src/public-ledger.ts",
+    "./doc-engine": "./src/doc-engine/core.ts",
+    "./stage-a": {
+      "types": "./src/stage-a/index.ts",
+      "development": "./src/stage-a/index.ts",
+      "default": "./src/stage-a/index.ts"
+    },
+    "./stage-a/fixtures": {
+      "types": "./src/stage-a/fixtures/index.ts",
+      "development": "./src/stage-a/fixtures/index.ts",
+      "default": "./src/stage-a/fixtures/index.ts"
+    },
+    "./stage-a/dto": {
+      "types": "./src/stage-a/dto.ts",
+      "development": "./src/stage-a/dto.ts",
+      "default": "./src/stage-a/dto.ts"
+    },
+    "./role-templates.v1.json": "./src/torchling/role-templates.v1.json",
+    "./bot-profile.zh-CN.json": "./src/torchling/bot-profile.zh-CN.json",
     ".": {
       "types": "./src/index.ts",
       "development": "./src/index.ts",
@@ -70,11 +90,6 @@
       "types": "./src/models/model-provider.ts",
       "development": "./src/models/model-provider.ts",
       "default": "./src/models/model-provider.ts"
-    },
-    "./labs": {
-      "types": "./src/labs.ts",
-      "development": "./src/labs.ts",
-      "default": "./src/labs.ts"
     },
     "./user-devices": {
       "types": "./src/devices/user-devices.ts",

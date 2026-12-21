@@ -1,8 +1,9 @@
 import * as z from "zod";
+import { TORCHLING_PUBLIC_LINKS } from "../clients/nav-links.js";
 import { SettingsScopeSchema } from "../settings-scope.js";
 
 export const AI_DISCLOSURE_VERSION = "2026-11-12";
-export const AI_PRIVACY_URL = "https://rakazo.com/privacy/";
+export const AI_PRIVACY_URL = TORCHLING_PUBLIC_LINKS.explore;
 export const AiDataUseSchema = z.enum(["model", "voice", "memory"]);
 export type AiDataUse = z.infer<typeof AiDataUseSchema>;
 export const AiConsentQuerySchema = z

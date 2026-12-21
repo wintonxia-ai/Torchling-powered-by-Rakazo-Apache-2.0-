@@ -1,16 +1,47 @@
-import { companyChatConsent } from "./company-chat-model-consent.js";
-import type { RouterDeps } from "../router.js";
-import { companyWorkspaceOrg, type Pool } from "@rakazo/db";
-import { ATTACHMENT_MAX_BYTES, type Actor } from "@rakazo/contracts";
-import { manageSpecs, mountCompanySpecRead } from "./company-specs.js";
-import { handleSharedFiles } from "./company-bot-files.js";
+import type { Actor } from "@rakazo/contracts";
+import type { Pool } from "@rakazo/db";
+import { companyWorkspaceOrg, projectChatAccessSql } from "@rakazo/db";
 import type { Hono } from "hono";
 import { z } from "zod";
-import { publicBotGuideFields } from "./company-bot-guide.js";
 import { requestBodyLimit } from "../http/request-body-limit.js";
+import type { RouterDeps } from "../router.js";
+import { handleSharedFiles } from "./company-bot-files.js";
+import { publicBotGuideFields } from "./company-bot-guide.js";
+import { companyChatConsent } from "./company-chat-model-consent.js";
+import { manageSpecs, mountCompanySpecRead } from "./company-specs.js";
+import { chatFiles } from "./governance/chat-files.js";
+import { maxUpload } from "./governance/rich-file-preview.js";
+import { auditReader } from "./torchling-bot-access/model.js";
+import { botFileReaders } from "./torchling-dialogues/bot-file-readers.js";
+
+export { auditReader };
+
+// History is scoped to the current viewer, the approved post and the current
+// audience. Do not re-enable bot_access_workspace or any mutation for it.
+export const retiredHistorySql = `EXISTS (
+ SELECT FROM torchling_governance.public_chat_state history
+ JOIN torchling_governance.representative_posts post ON post.bot=history.bot
+ JOIN torchling_governance.workspace_requests req ON req.id=post.request AND req.org=history.org
+   AND req.kind='bot' AND req.state='approved' AND req.result_id=history.bot
+ JOIN torchling_governance.bot_dm own ON own.org=history.org AND own.bot=history.bot
+ WHERE history.org=c.org AND history.bot=c.bot AND history.space=c.space AND history.reason='retired'
+   AND own.member_id=current_setting('app.user_id',true)
+   AND (post.recipients IS NULL OR own.member_id=ANY(post.recipients) OR req.applicant=own.member_id)
+   AND EXISTS (SELECT FROM torchling_governance.bot_dm_turn ht WHERE ht.conversation=own.id
+     AND NOT torchling_governance.workbench_hidden('service',own.id::text,ht.seq::text)))`;
+
 const route = "/api/v1/torchling/company-bots/:bot/private-chat";
-const reader = process.env.TORCHLING_AUDIT_READER_EMAIL?.trim().toLowerCase() || null;
-const send = z.strictObject({ nonce: z.uuid(), text: z.string().trim().min(1).max(8000) });
+// The verified mailbox alone never exposes a Bot, even on an empty directory.
+export const reviewBotScope = `EXISTS (SELECT FROM torchling_governance.bot_dm dm
+ WHERE dm.org=c.org AND dm.bot=c.bot AND torchling_governance.gov_review_scope(c.org,u.id,dm.id))`;
+const auditFlags = { reviewer: true, canSend: false, readOnly: true } as const;
+const send = z.strictObject({
+  nonce: z.uuid(),
+  reply: z
+    .strictObject({ id: z.string().regex(/^[1-9][0-9]{0,17}$/), answer: z.boolean() })
+    .optional(),
+  text: z.string().trim().min(1).max(8000),
+});
 const guideInput = publicBotGuideFields.extend({
   revision: z.number().int().nonnegative(),
 });
@@ -27,29 +58,57 @@ async function messages(tx: Tx, conversation: string | undefined, before?: strin
   if (!conversation) return [];
   return (
     await tx.query(
-      `SELECT seq::text AS id, prompt AS text, answer, state, created_at AS "createdAt"
- FROM (SELECT * FROM torchling_governance.bot_dm_turn WHERE conversation=$1 AND ($2::bigint IS NULL OR seq<$2)
- ORDER BY seq DESC LIMIT 60) t ORDER BY seq`,
+      `SELECT seq::text AS id, prompt AS text, answer, state, created_at AS "createdAt",
+       reply_to::text AS "replyTo",
+       (SELECT left(CASE WHEN t.reply_answer THEN q.answer ELSE q.prompt END,120)
+          FROM torchling_governance.bot_dm_turn q WHERE q.conversation=t.conversation AND q.seq=t.reply_to AND NOT torchling_governance.workbench_hidden('service',q.conversation::text,q.seq::text)) AS quote
+       FROM torchling_governance.bot_dm_turn t
+       WHERE conversation=$1 AND NOT torchling_governance.workbench_hidden('service',conversation::text,seq::text) AND ($2::bigint IS NULL OR seq<$2)
+       ORDER BY seq DESC LIMIT 60`,
       [conversation, before ?? null],
     )
-  ).rows;
+  ).rows.reverse();
 }
 export function mountCompanyPrivateChat(
   app: Hono,
   pool: Pool,
   origin: string,
   sessionFor: (r: Request) => Promise<{ actor: Actor; sessionId: string } | null>,
-  deps:Pick<RouterDeps,"prisma"|"secrets"|"env">,
+  deps: Pick<RouterDeps, "prisma" | "secrets" | "env">,
+  live?: { register: true },
 ) {
   const org = companyWorkspaceOrg();
   if (!org) return;
-  mountCompanySpecRead(app,pool,org);
-  for (const action of ["consent","specs","mine", "directory", "review", "guide", "files", "files/:file"] as const) {
-    const path = action === "mine" ? route : route + "/" + action;
+  mountCompanySpecRead(app, pool, org);
+  for (const action of [
+    "consent",
+    "specs",
+    "mine",
+    "uploads",
+    "directory",
+    "directory/:conversation",
+    "review",
+    "guide",
+    "files",
+    "files/:file",
+    "files/:file/readers",
+  ] as const) {
+    const path = action === "mine" ? route : `${route}/${action}`;
     const filesRoute = action === "files" || action === "files/:file";
-    app.use(path, requestBodyLimit(action === "files" ? ATTACHMENT_MAX_BYTES : 36000));
+    app.use(path, requestBodyLimit(action === "files" || action === "uploads" ? maxUpload : 36000));
     app.on(
-      action === "mine" || action === "consent" || action === "files" || action === "specs" ? ["GET", "POST"] : action === "files/:file" ? ["GET","DELETE"] : action === "directory" ? ["GET"] : ["POST"],
+      action === "files/:file/readers" ||
+        action === "uploads" ||
+        action === "mine" ||
+        action === "consent" ||
+        action === "files" ||
+        action === "specs"
+        ? ["GET", "POST"]
+        : action === "files/:file"
+          ? ["GET", "DELETE"]
+          : action === "directory" || action === "directory/:conversation"
+            ? ["GET"]
+            : ["POST"],
       path,
       async (c) => {
         c.header("Cache-Control", "private, no-store");
@@ -62,80 +121,250 @@ export function mountCompanyPrivateChat(
         if (
           (post || c.req.method === "DELETE") &&
           (c.req.header("origin") !== new URL(origin).origin ||
-            (post && c.req.header("content-type")?.split(";")[0] !== (filesRoute ? "application/octet-stream" : "application/json")))
+            (post &&
+              c.req.header("content-type")?.split(";")[0] !==
+                (filesRoute || action === "uploads"
+                  ? "application/octet-stream"
+                  : "application/json")))
         )
           return c.json({ error: "请求来源无效" }, 403);
-        const body = post && !filesRoute ? await c.req.json().catch(() => null) : null;
+        const body =
+          post && !filesRoute && action !== "uploads"
+            ? await c.req.json().catch((error: unknown) => {
+                if (error instanceof SyntaxError) return null;
+                throw error;
+              })
+            : null;
         const before = c.req.query("before");
         if (before && !/^[1-9][0-9]{0,17}$/.test(before)) return c.json({ error: "页码无效" }, 400);
         const tx = await pool.connect();
         try {
           await tx.query("BEGIN");
           const access = await tx.query(
-             `SELECT s.id AS space,b.name,b.description,b.color,b."avatarSet",g.responsibilities,g.collaboration,g.example,coalesce(g.revision,0) AS revision,
-        (m.role IN ('owner','admin') OR w.applicant=u.id) IS TRUE AS can_edit,
-        (u."emailVerified" AND lower(u.email)=$5) IS TRUE AS reviewer,
-        p.bot IS NOT NULL AS representative, (p.recipients IS NULL OR u.id=ANY(p.recipients) OR w.applicant=u.id) AS can_send FROM torchling_governance.public_bot_catalog c
+            `SELECT s.id AS space,b.name,b.description,b.color,b."avatarSet",b."archivedAt" AS archived,g.responsibilities,g.collaboration,g.example,coalesce(g.revision,0) AS revision,
+        m.role IN ('owner','admin') AS admin,
+        (u."emailVerified" AND lower(u.email)=$5 AND ${action === "directory" || (auditReader() && action === "mine" && !post) ? reviewBotScope : "true"}) IS TRUE AS reviewer
+      FROM torchling_governance.public_bot_catalog c
       JOIN public.bots b ON b.id=c.bot AND b."spaceId"=c.space JOIN public.spaces s ON s.id=b."spaceId"
       JOIN public.member m ON m."organizationId"=c.org JOIN public."user" u ON u.id=m."userId" JOIN public.session ss ON ss."userId"=u.id
-      LEFT JOIN torchling_governance.representative_posts p ON p.bot=b.id
-      LEFT JOIN torchling_governance.workspace_requests w ON w.id=p.request AND w.org=c.org AND w.result_id=b.id AND w.state='approved'
       LEFT JOIN torchling_governance.public_bot_guides g ON g.bot=b.id
       WHERE c.org=$1 AND b.id=$2 AND u.id=$3 AND ss.id=$4 AND ss."expiresAt">now() AND m.role IN ('owner','admin','member')
-      AND b."archivedAt" IS NULL AND s."deletingAt" IS NULL AND s."pausedAt" IS NULL AND u."deactivatedAt" IS NULL FOR SHARE OF b,m,u,s,ss`,
-            [org, bot, uid, session.sessionId, reader],
+      AND s."organizationId"=c.org AND (ss."activeOrganizationId" IS NULL OR ss."activeOrganizationId"=c.org)
+      ${action === "mine" && !post ? "" : 'AND b."archivedAt" IS NULL'} AND s."deletingAt" IS NULL AND s."pausedAt" IS NULL AND u."deactivatedAt" IS NULL FOR SHARE OF b,m,u,s,ss`,
+            [org, bot, uid, session.sessionId, auditReader()],
           );
-          const granted = access.rows[0];
-          const refuse = async () => {
+          let granted = access.rows[0];
+          if (
+            !granted &&
+            (action === "mine" ||
+              action === "consent" ||
+              action === "specs" ||
+              action === "uploads") &&
+            c.req.header("x-rakazo-space-id") === session.actor.spaceId
+          ) {
+            const project = await tx.query(
+              `${projectChatAccessSql}
+               AND s.id=$4 AND current_setting('app.space_id',true)=$4
+               AND current_setting('app.user_id',true)=$3 AND current_setting('app.rls_bypass',true)='off'
+               AND EXISTS (SELECT FROM public.session ss
+                 WHERE ss.id=$5 AND ss."userId"=$3 AND ss."expiresAt">now()
+                   AND (ss."activeOrganizationId" IS NULL OR ss."activeOrganizationId"=$1) FOR SHARE OF ss)
+               FOR SHARE OF b,m,u,s,sm`,
+              [org, bot, uid, session.actor.spaceId, session.sessionId],
+            );
+            if (project.rowCount === 1)
+              granted = { ...project.rows[0], admin: false, reviewer: false };
+          }
+          const refuse = async (auditOnly = false) => {
             await tx.query("ROLLBACK");
-            return c.json({ error: "无法访问此私聊" }, 403);
+            return c.json(
+              { error: "无法访问此私聊", ...(auditOnly ? { reviewer: true } : {}) },
+              403,
+            );
           };
           if (!bot || !granted) return await refuse();
-          if(action==="consent"){
-            if(!granted.can_send)return await refuse();
-            const result=await companyChatConsent(tx,deps,org,{userId:uid,spaceId:granted.space,botId:bot},post,body);
-            await tx.query("COMMIT");
-            return c.json(result.body,result.status);
+          // configure locks the Bot FOR UPDATE. Take a fresh statement snapshot AFTER
+          // obtaining its share lock, so a writer we waited for cannot leave a stale
+          // recipient projection. An old DM and a matching nonce confer no permission.
+          const reviewFile = filesRoute && c.req.query("conversation") !== undefined;
+          const audit =
+            action === "directory" ||
+            action === "directory/:conversation" ||
+            action === "review" ||
+            reviewFile;
+          if (
+            reviewFile &&
+            (c.req.method !== "GET" ||
+              c.req.queries("conversation")?.length !== 1 ||
+              c.req.query("project") !== undefined)
+          )
+            return await refuse();
+          if (audit && granted.reviewer !== true) return await refuse();
+          const audience = audit
+            ? null
+            : granted.project
+              ? (
+                  await tx.query(
+                    `SELECT false AS representative, false AS applicant, true AS can_send
+                   FROM (${projectChatAccessSql}) p WHERE p.space=$4`,
+                    [org, bot, uid, granted.space],
+                  )
+                ).rows[0]
+              : (
+                  await tx.query(
+                    `SELECT p.bot IS NOT NULL AS representative, (w.applicant=$3) IS TRUE AS applicant, c.reason,
+             (p.recipients IS NULL OR $3=ANY(p.recipients) OR w.applicant=$3) IS TRUE AS can_send
+             FROM torchling_governance.public_chat_state c
+             LEFT JOIN torchling_governance.representative_posts p ON p.bot=c.bot
+             LEFT JOIN torchling_governance.workspace_requests w ON w.id=p.request AND w.org=c.org
+               AND w.result_id=c.bot AND w.state='approved'
+             WHERE c.org=$1 AND c.bot=$2 AND c.space=$4`,
+                    [org, bot, uid, granted.space],
+                  )
+                ).rows[0];
+          if (!audit && audience?.can_send !== true)
+            return await refuse(action === "mine" && !post && granted.reviewer === true);
+          const reason = audience?.reason;
+          if (granted.archived && (reason !== "retired" || !audience?.representative))
+            return await refuse();
+          if (
+            reason &&
+            post &&
+            (action === "mine" || action === "uploads" || action === "consent")
+          ) {
+            await tx.query("ROLLBACK");
+            return c.json(
+              {
+                error:
+                  reason === "retired"
+                    ? "当前岗位已卸任，仅可查阅历史对话。"
+                    : "当前岗位已暂停，仅可查阅历史对话。",
+                readOnlyReason: reason,
+              },
+              409,
+            );
           }
-          if (action==="specs") {
-            if(!granted.can_send)return await refuse();
-            const response=await manageSpecs(c,tx,org,bot,uid,granted.can_edit,body);
-            await tx.query("COMMIT");return response;
+          const canEdit = !audit && (granted.admin || audience?.applicant === true);
+          let conversation: string | undefined;
+          if (reviewFile || action === "directory/:conversation") {
+            const selected = z
+              .uuid()
+              .safeParse(reviewFile ? c.req.query("conversation") : c.req.param("conversation"));
+            if (!selected.success) return await refuse();
+            conversation = selected.data;
+            const { rows } = await tx.query(
+              'SELECT d.id,u.name FROM torchling_governance.bot_dm d JOIN public."user" u ON u.id=d.member_id WHERE d.org=$1 AND d.bot=$2 AND d.id=$3 AND torchling_governance.gov_review_scope(d.org,$4,d.id)',
+              [org, bot, conversation, uid],
+            );
+            if (!rows.length) return await refuse();
+            if (!reviewFile) {
+              await tx.query("COMMIT");
+              return c.json({ ...auditFlags, bot, conversation: rows[0] });
+            }
+          }
+          if (action === "consent") {
+            const result = await companyChatConsent(
+              tx,
+              deps,
+              org,
+              { userId: uid, spaceId: granted.space, botId: bot },
+              post,
+              body,
+            );
+            await tx.query("COMMIT");
+            return c.json(result.body, result.status);
+          }
+          if (action === "specs") {
+            const response = await manageSpecs(c, tx, org, bot, session.sessionId, canEdit, body);
+            await tx.query("COMMIT");
+            return response;
+          }
+          if (action === "files/:file/readers") {
+            if (!granted.admin || audit || c.req.query("conversation") !== undefined)
+              return await refuse();
+            const response = await botFileReaders(c, tx, org, bot, uid, body);
+            await tx.query("COMMIT");
+            return response;
+          }
+          if (action === "uploads") {
+            if (post)
+              await tx.query(
+                "insert into torchling_governance.bot_dm(org,bot,member_id) values($1,$2,$3) on conflict(org,bot,member_id) do nothing",
+                [org, bot, uid],
+              );
+            const conversationId = (
+              await tx.query(
+                "select id from torchling_governance.bot_dm where org=$1 and bot=$2 and member_id=$3",
+                [org, bot, uid],
+              )
+            ).rows[0]?.id;
+            if (!conversationId) return await refuse();
+            const response = await chatFiles(
+              c,
+              tx,
+              org,
+              granted.space,
+              uid,
+              bot,
+              "bot",
+              session.sessionId,
+              conversationId,
+            );
+            await tx.query("COMMIT");
+            return response;
           }
           if (filesRoute) {
-            if (!granted.can_send) return await refuse();
-            const response = await handleSharedFiles(c,tx,bot,uid,granted.can_edit);
+            const response = await handleSharedFiles(
+              c,
+              tx,
+              bot,
+              uid,
+              canEdit,
+              conversation,
+              session.sessionId,
+            );
             await tx.query("COMMIT");
             return response;
           }
           if (action === "guide") {
-            if (!granted.can_edit || !granted.can_send) return await refuse();
+            if (!canEdit) return await refuse();
             const parsed = guideInput.safeParse(body);
             if (!parsed.success) {
               await tx.query("ROLLBACK");
               return c.json({ error: "岗位介绍格式无效" }, 400);
             }
-            const {responsibilities, collaboration, example, revision} = parsed.data;
+            const { responsibilities, collaboration, example, revision } = parsed.data;
             const args = [bot, responsibilities, collaboration, example];
-            const saved = revision === 0
-              ? await tx.query(`INSERT INTO torchling_governance.public_bot_guides(bot,responsibilities,collaboration,example,revision)
-                  VALUES($1,$2,$3,$4,1) ON CONFLICT DO NOTHING RETURNING revision`, args)
-              : await tx.query(`UPDATE torchling_governance.public_bot_guides SET responsibilities=$2,collaboration=$3,example=$4,revision=revision+1
-                  WHERE bot=$1 AND revision=$5 RETURNING revision`, [...args,revision]);
+            const saved =
+              revision === 0
+                ? await tx.query(
+                    `INSERT INTO torchling_governance.public_bot_guides(bot,responsibilities,collaboration,example,revision)
+                  VALUES($1,$2,$3,$4,1) ON CONFLICT DO NOTHING RETURNING revision`,
+                    args,
+                  )
+                : await tx.query(
+                    `UPDATE torchling_governance.public_bot_guides SET responsibilities=$2,collaboration=$3,example=$4,revision=revision+1
+                  WHERE bot=$1 AND revision=$5 RETURNING revision`,
+                    [...args, revision],
+                  );
             await tx.query("COMMIT");
-            if (!saved.rowCount) return c.json({error:"岗位介绍已更新，请重新打开后编辑"},409);
-            return c.json({revision:saved.rows[0].revision});
+            if (!saved.rowCount) return c.json({ error: "岗位介绍已更新，请重新打开后编辑" }, 409);
+            return c.json({ revision: saved.rows[0].revision });
           }
-          if (action !== "mine" && !granted.reviewer) return await refuse();
           if (action === "directory") {
             const rows = (
               await tx.query(
-                `SELECT d.id,u.name FROM torchling_governance.bot_dm d JOIN public."user" u ON u.id=d.member_id WHERE d.org=$1 AND d.bot=$2 ORDER BY u.name,d.id`,
+                `SELECT d.id,u.name FROM torchling_governance.bot_dm d JOIN public."user" u ON u.id=d.member_id WHERE d.org=$1 AND d.bot=$2 AND torchling_governance.gov_review_scope(d.org,current_setting('app.user_id',true),d.id) ORDER BY u.name,d.id`,
                 [org, bot],
               )
             ).rows;
             await tx.query("COMMIT");
-            return c.json({ conversations: rows });
+            return c.json({
+              ...auditFlags,
+              bot,
+              botName: granted.name,
+              conversations: rows.map((row) => ({ ...row, ...auditFlags })),
+            });
           }
           if (action === "review") {
             const v = inspect.safeParse(body);
@@ -144,8 +373,8 @@ export function mountCompanyPrivateChat(
               return c.json({ error: "请选择会话并填写查看原因" }, 400);
             }
             const exists = await tx.query(
-              "SELECT 1 FROM torchling_governance.bot_dm WHERE id=$1 AND org=$2 AND bot=$3",
-              [v.data.conversation, org, bot],
+              "SELECT 1 FROM torchling_governance.bot_dm WHERE id=$1 AND org=$2 AND bot=$3 AND torchling_governance.gov_review_scope(org,$4,id)",
+              [v.data.conversation, org, bot, uid],
             );
             if (!exists.rowCount) return await refuse();
             const turns = await messages(tx, v.data.conversation, v.data.before);
@@ -154,10 +383,9 @@ export function mountCompanyPrivateChat(
               [uid, v.data.conversation, v.data.reason],
             );
             await tx.query("COMMIT");
-            return c.json({ turns });
+            return c.json({ ...auditFlags, bot, conversation: v.data.conversation, turns });
           }
           if (post) {
-            if (!granted.can_send) return await refuse();
             const data = send.safeParse(body);
             if (!data.success) {
               await tx.query("ROLLBACK");
@@ -173,19 +401,53 @@ export function mountCompanyPrivateChat(
                 [org, bot, uid],
               )
             ).rows[0].id;
+            const reply = data.data.reply;
+            if (
+              reply &&
+              !(
+                await tx.query(
+                  "SELECT 1 FROM torchling_governance.bot_dm_turn WHERE conversation=$1 AND seq=$2 AND NOT torchling_governance.workbench_hidden('service',conversation::text,seq::text) AND (NOT $3 OR (state='done' AND answer IS NOT NULL))",
+                  [convo, reply.id, reply.answer],
+                )
+              ).rowCount
+            ) {
+              await tx.query("ROLLBACK");
+              return c.json({ error: "引用已不可读" }, 404);
+            }
             await tx.query(
-              "INSERT INTO torchling_governance.bot_dm_turn(conversation,nonce,prompt,model_connection) VALUES($1,$2,$3,(SELECT connection FROM torchling_governance.chat_reply_choice WHERE org=$4 AND uid=$5 AND bot=$6)) ON CONFLICT(conversation,nonce) DO NOTHING",
-              [convo, data.data.nonce, data.data.text,org,uid,bot],
+              "INSERT INTO torchling_governance.bot_dm_turn(conversation,nonce,prompt,reply_to,reply_answer,model_connection) VALUES($1,$2,$3,$7,$8,(SELECT connection FROM torchling_governance.chat_reply_choice WHERE org=$4 AND uid=$5 AND bot=$6)) ON CONFLICT(conversation,nonce) DO NOTHING",
+              [
+                convo,
+                data.data.nonce,
+                data.data.text,
+                org,
+                uid,
+                bot,
+                reply?.id ?? null,
+                reply?.answer ?? false,
+              ],
             );
             const t = (
               await tx.query(
-                "SELECT seq::text AS id,prompt FROM torchling_governance.bot_dm_turn WHERE conversation=$1 AND nonce=$2",
-                [convo, data.data.nonce],
+                "SELECT seq::text AS id,prompt FROM torchling_governance.bot_dm_turn WHERE conversation=$1 AND nonce=$2 AND reply_to IS NOT DISTINCT FROM $3::bigint AND reply_answer=$4",
+                [convo, data.data.nonce, reply?.id ?? null, reply?.answer ?? false],
               )
             ).rows[0];
-            if (t.prompt !== data.data.text) {
+            if (t?.prompt !== data.data.text) {
               await tx.query("ROLLBACK");
               return c.json({ error: "消息编号已使用" }, 409);
+            }
+            if (live?.register) {
+              await tx.query(
+                "SELECT set_config('app.org_id',$1,true),set_config('app.space_id',$2,true),set_config('app.user_id',$3,true),set_config('app.rls_bypass','off',true)",
+                [org, granted.space, uid],
+              );
+              await tx.query(
+                `INSERT INTO torchling_governance.a_turn_control(org,space_id,channel,conversation_id,message_id,turn_id,sender_id,root_turn)
+ SELECT $1,$2,'service',$3,$4,$5,$6,$5 WHERE EXISTS(SELECT FROM torchling_governance.bot_dm_turn WHERE seq=$4::text::bigint AND state='pending') ON CONFLICT DO NOTHING`,
+                [org, granted.space, convo, t.id, `${convo}:${t.id}`, uid],
+              );
+              await tx.query("SELECT pg_notify('a_live',$1)", [convo]);
             }
             await tx.query("COMMIT");
             return c.json({ id: t.id }, 202);
@@ -194,18 +456,83 @@ export function mountCompanyPrivateChat(
             "SELECT id FROM torchling_governance.bot_dm WHERE org=$1 AND bot=$2 AND member_id=$3",
             [org, bot, uid],
           );
+          const term = c.req.query("q")?.trim();
+          if (granted.archived && !d.rows.length) return await refuse();
+          if (term) {
+            if (term.length > 120 || term.includes("\0")) {
+              await tx.query("ROLLBACK");
+              return c.json({ error: "请缩短关键词" }, 400);
+            }
+            const found = await tx.query(
+              `SELECT seq::text AS "messageId",created_at AS "createdAt",
+             substring(body from greatest(1,strpos(lower(body),lower($2))-18) for 180) AS summary
+             FROM (SELECT seq,created_at,CASE WHEN strpos(lower(prompt),lower($2))>0 THEN prompt
+               WHEN state='done' THEN answer END AS body
+               FROM torchling_governance.bot_dm_turn WHERE conversation=$1 AND NOT torchling_governance.workbench_hidden('service',conversation::text,seq::text)) t
+             WHERE strpos(lower(body),lower($2))>0 ORDER BY seq DESC LIMIT 1`,
+              [d.rows[0]?.id ?? null, term],
+            );
+            await tx.query("COMMIT");
+            return c.json({ uid, items: found.rows });
+          }
           const turns = await messages(tx, d.rows[0]?.id, before);
+          if (granted.archived && !before && !turns.length) return await refuse();
+          const presence = c.req.query("view") === "presence" && !before;
+          if (!presence && live?.register && turns.length && !reason) {
+            await tx.query(
+              "SELECT set_config('app.org_id',$1,true),set_config('app.space_id',$2,true),set_config('app.user_id',$3,true),set_config('app.rls_bypass','off',true)",
+              [org, granted.space, uid],
+            );
+            const controls = await tx.query<{
+              id: string;
+              requestId: string;
+              dispositionId: string;
+              state: string;
+              expectedRevision: string;
+            }>(
+              `SELECT DISTINCT ON(c.message_id) c.message_id AS id,e.operation_id AS "requestId",c.disposition_id AS "dispositionId",c.stop_state AS state,e.rev_before::text AS "expectedRevision"
+              FROM torchling_governance.a_turn_control c JOIN torchling_governance.a_event e
+              ON e.org=c.org AND e.space_id=c.space_id AND e.stream_id=c.root_turn AND e.actor=c.sender_id AND e.kind='recall' AND e.detail_ref=c.disposition_id
+              WHERE c.org=$1 AND c.space_id=$2 AND c.conversation_id=$3 AND c.sender_id=$4 AND c.channel='service' AND c.root_turn=c.turn_id
+              AND c.message_id=ANY($5::text[]) ORDER BY c.message_id,e.seq`,
+              [org, granted.space, d.rows[0]?.id, uid, turns.map((t) => t.id)],
+            );
+            const map = new Map(controls.rows.map((x) => [x.id, x]));
+            for (const t of turns) if (map.has(t.id)) t.disposition = map.get(t.id);
+          }
           await tx.query("COMMIT");
+          // Account-only message lists have no space-scoped preview feed. Return
+          // presence only, after the same audience and hidden-turn checks as history.
+          if (presence) {
+            return c.json({
+              uid,
+              bot,
+              hasHistory: turns.length > 0,
+              readOnlyReason: reason ?? null,
+            });
+          }
           return c.json({
             turns,
+            conversationId: d.rows[0]?.id,
             reviewer: granted.reviewer,
-            representative: granted.representative,
-            canSend: granted.can_send,
-            guide: granted.can_send ? {
-              description: granted.description, color: granted.color, avatarSet: granted.avatarSet, responsibilities: granted.responsibilities ?? "",
-              collaboration: granted.collaboration ?? "", example: granted.example ?? "",
-              revision: granted.revision, canEdit: granted.can_edit,
-            } : null,
+            representative: audience.representative,
+            canSend: !reason,
+            canUpload: !reason,
+            readOnly: Boolean(reason),
+            ...(reason ? { readOnlyReason: reason } : {}),
+            guide: granted.project
+              ? null
+              : {
+                  description: granted.description,
+                  color: granted.color,
+                  avatarSet: granted.avatarSet,
+                  responsibilities: granted.responsibilities ?? "",
+                  collaboration: granted.collaboration ?? "",
+                  example: granted.example ?? "",
+                  revision: granted.revision,
+                  canManageReaders: Boolean(granted.admin),
+                  canEdit,
+                },
           });
         } catch (e) {
           await tx.query("ROLLBACK");

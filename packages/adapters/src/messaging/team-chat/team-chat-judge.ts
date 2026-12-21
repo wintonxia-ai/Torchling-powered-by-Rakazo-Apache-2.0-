@@ -49,6 +49,9 @@ const MAX_REASON_CHARS = 240;
 const DEFAULT_TIMEOUT_MS = 20_000;
 
 export interface TeamChatEngagementMessage {
+  /** Only trusted delivery metadata can mark a message as informational. */
+  routeKind?: "visible" | "invite" | "call" | "result";
+  settled?: boolean;
   eventId: string;
   senderId: string;
   senderName: string;
@@ -126,6 +129,14 @@ export class ModelTeamChatEngagementJudge implements TeamChatEngagementJudge {
   constructor(private readonly deps: ModelTeamChatEngagementJudgeDeps) {}
 
   async decide(input: TeamChatEngagementInput): Promise<TeamChatEngagementDecision> {
+    if (
+      input.messages.length &&
+      input.messages.every(
+        (m) => m.routeKind === "visible" || (m.routeKind === "result" && m.settled === true),
+      )
+    ) {
+      return { act: false };
+    }
     const secretsToRedact: string[] = [];
     try {
       const resolved = await this.resolveModel(input.bot, (values) =>

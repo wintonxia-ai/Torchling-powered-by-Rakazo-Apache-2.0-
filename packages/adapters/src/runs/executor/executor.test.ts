@@ -1568,7 +1568,7 @@ describe("userTurnInstructions", () => {
       archiveBot,
       "Connected plugins: none",
       "Agent skills",
-      expect.stringContaining("read the Rakazo skill"),
+      expect.stringContaining("读取「炬灵使用指南」"),
       "Taught skills",
       ...stableTail,
       "Group context",
@@ -4883,32 +4883,17 @@ describe("ticket board tool capability", () => {
     "ticket_update",
     "ticket_comment",
   ];
-  it("omits ticket tools by default and when disabled", () => {
-    for (const ticketBoardEnabled of [undefined, false]) {
-      const names = selectBuiltinToolsForRun({ ...options, ticketBoardEnabled }).map(
-        (tool) => tool.name,
-      );
-      expect(
-        names.filter((name) => name === "board_tickets" || name.startsWith("ticket_")),
-      ).toEqual([]);
-    }
-  });
   it("offers ticket tools and keeps ticket work out of chat tools", () => {
-    const names = selectBuiltinToolsForRun({ ...options, ticketBoardEnabled: true }).map(
-      (tool) => tool.name,
-    );
+    const names = selectBuiltinToolsForRun({ ...options }).map((tool) => tool.name);
     expect(names.filter((name) => name === "board_tickets" || name.startsWith("ticket_"))).toEqual(
       ticketNames,
     );
     expect(
-      selectBuiltinToolsForRun({ ...options, trigger: "tickets", ticketBoardEnabled: true }).map(
-        (tool) => tool.name,
-      ),
+      selectBuiltinToolsForRun({ ...options, trigger: "tickets" }).map((tool) => tool.name),
     ).not.toContain("message_user");
     const backgroundNames = selectBuiltinToolsForRun({
       ...options,
       trigger: "tickets",
-      ticketBoardEnabled: true,
     }).map((tool) => tool.name);
     for (const name of ["message_bot", "handoff_to_bot", "message_agent"])
       expect(backgroundNames).not.toContain(name);

@@ -1,0 +1,59 @@
+.runtime-title {
+  display: flex;
+  height: 38px;
+  align-items: center;
+  user-select: none;
+  background: var(--background, #fafafa);
+  color: var(--foreground, #262626);
+  font:
+    13px / 1.4 "Segoe UI",
+    "Microsoft YaHei",
+    sans-serif;
+  border-bottom: 1px solid var(--border, #dfdfdf);
+}
+.runtime-drag {
+  background: transparent;
+  border: none;
+  color: inherit;
+  flex: 1;
+  height: 100%;
+  padding-inline: 16px;
+  display: flex;
+  align-items: center;
+  font-weight: 600;
+  touch-action: none;
+}
+.runtime-title button:not(.runtime-drag) {
+  font: inherit;
+  background: transparent;
+  border: 0;
+  color: inherit;
+  height: 100%;
+  min-width: 46px;
+  padding-inline: 12px;
+}
+.runtime-title button[aria-label] {
+  font-size: 17px;
+}
+.runtime-title button:not(.runtime-drag):hover {
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+.runtime-title button:last-child:hover {
+  background: #c42b1c;
+  color: white;
+}
+.runtime-title button:focus-visible {
+  outline: 2px solid var(--primary, #3671d4);
+  outline-offset: -3px;
+}
+@media (prefers-color-scheme: dark) {
+  .runtime-title {
+    background: var(--background, #202124);
+    color: var(--foreground, #eee);
+    border-color: var(--border, #383838);
+  }
+}
+
+.runtime-title + .torch-viewport {
+  height: calc(100dvh - 38px);
+}

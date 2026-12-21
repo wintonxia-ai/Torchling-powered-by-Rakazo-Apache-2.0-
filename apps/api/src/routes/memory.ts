@@ -9,9 +9,15 @@ import {
   memoryProviderDescriptors,
   readAgentMemory,
 } from "@rakazo/adapters";
-import { isDeletableMemoryDocument } from "@rakazo/contracts";
+import {
+  isDeletableMemoryDocument,
+  MEMORY_DOCUMENT_MAX_BYTES,
+  MEMORY_SEARCH_DEFAULT_LIMIT,
+  MEMORY_SEARCH_MAX_LIMIT,
+  MEMORY_SEARCH_SNIPPET_MAX,
+} from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
-import { IsolationError } from "@rakazo/db";
+import { IsolationError, Prisma } from "@rakazo/db";
 import {
   disconnectMemoryProvider,
   persistMemoryProviderConfig,
@@ -20,6 +26,89 @@ import {
   updateMemoryProviderDefaultScope,
 } from "../integrations/memory-provider-config.js";
 import type { RouterContext } from "./context.js";
+
+function memoryDocumentDto(doc: {
+  id: string;
+  scope: string;
+  botId: string | null;
+  path: string;
+  content: string;
+  revision: number;
+  updatedAt: Date;
+}) {
+  return {
+    id: doc.id,
+    scope: doc.scope as "bot" | "user",
+    botId: doc.botId,
+    path: doc.path,
+    content: doc.content,
+    revision: doc.revision,
+    updatedAt: doc.updatedAt.toISOString(),
+  };
+}
+
+const MEMORY_SEARCH_BATCH_SIZE = 20;
+const MEMORY_SEARCH_MAX_SCAN = 100;
+
+type SearchableMemoryDoc = {
+  id: string;
+  scope: string;
+  botId: string | null;
+  path: string;
+  content: string | null;
+  revision: number;
+  updatedAt: Date;
+};
+
+function memorySnippet(content: string, needle: string): string {
+  const index = content.toLowerCase().indexOf(needle);
+  const raw =
+    index < 0
+      ? content.slice(0, 140)
+      : content.slice(Math.max(0, index - 40), index + needle.length + 80);
+  return raw.slice(0, MEMORY_SEARCH_SNIPPET_MAX);
+}
+
+function encodeSearchCursor(doc: { updatedAt: Date; id: string }): string {
+  return Buffer.from(
+    JSON.stringify({ u: doc.updatedAt.toISOString(), i: doc.id }),
+    "utf8",
+  ).toString("base64url");
+}
+
+function decodeSearchCursor(raw: string): { updatedAt: Date; id: string } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(raw, "base64url").toString("utf8"));
+  } catch {
+    throw new ClientError("BAD_REQUEST", "检索游标无效", "INVALID_CURSOR");
+  }
+  const cursor = parsed as { u?: unknown; i?: unknown } | null;
+  if (
+    !cursor ||
+    typeof cursor.u !== "string" ||
+    typeof cursor.i !== "string" ||
+    Number.isNaN(Date.parse(cursor.u))
+  ) {
+    throw new ClientError("BAD_REQUEST", "检索游标无效", "INVALID_CURSOR");
+  }
+  return { updatedAt: new Date(cursor.u), id: cursor.i };
+}
+
+function isCreateConflict(error: unknown): boolean {
+  if (error instanceof MemoryRevisionConflictError) return true;
+  if (error instanceof ClientError && error.kind === "CONFLICT") return true;
+  if (!error || typeof error !== "object") return false;
+  const record = error as {
+    code?: unknown;
+    cause?: { originalCode?: unknown };
+    meta?: { driverAdapterError?: { cause?: { originalCode?: unknown } } };
+  };
+  if (record.code === "P2002" || record.code === "P2034") return true;
+  const driverCode =
+    record.meta?.driverAdapterError?.cause?.originalCode ?? record.cause?.originalCode;
+  return driverCode === "40001" || driverCode === "40P01" || driverCode === "23505";
+}
 
 export function memoryRoutes(ctx: RouterContext) {
   const { deps, repos, taughtSkills, agentSkills, authed } = ctx;
@@ -33,15 +122,7 @@ export function memoryRoutes(ctx: RouterContext) {
             ...(input.scope ? { scope: input.scope } : {}),
           },
         });
-        return docs.map((doc) => ({
-          id: doc.id,
-          scope: doc.scope as "bot" | "user",
-          botId: doc.botId,
-          path: doc.path,
-          content: doc.content,
-          revision: doc.revision,
-          updatedAt: doc.updatedAt.toISOString(),
-        }));
+        return docs.map((doc) => memoryDocumentDto(doc));
       }),
       budget: authed.memory.budget.handler(async ({ context, input }) => {
         await repos.getBot(context.actor, input.botId);
@@ -66,6 +147,7 @@ export function memoryRoutes(ctx: RouterContext) {
           where: {
             id: input.documentId,
             spaceId: context.actor.spaceId,
+            ...(input.botId ? { botId: input.botId, scope: "bot" } : {}),
           },
         });
         if (!doc) throw new IsolationError();
@@ -107,6 +189,7 @@ export function memoryRoutes(ctx: RouterContext) {
           where: {
             id: input.documentId,
             spaceId: context.actor.spaceId,
+            ...(input.botId ? { botId: input.botId, scope: "bot" } : {}),
           },
         });
         if (!doc) throw new IsolationError();
@@ -131,6 +214,243 @@ export function memoryRoutes(ctx: RouterContext) {
           },
         );
         return { ok: true as const };
+      }),
+      create: authed.memory.create.handler(async ({ context, input }) => {
+        if (new TextEncoder().encode(input.content).length > MEMORY_DOCUMENT_MAX_BYTES) {
+          throw new ClientError("BAD_REQUEST", "Document exceeds the 200 KB limit");
+        }
+        if (input.scope === "bot") {
+          if (!input.botId) {
+            throw new ORPCError("BAD_REQUEST", {
+              message: "botId is required for bot memory documents.",
+            });
+          }
+          await repos.getBot(context.actor, input.botId);
+        } else if (input.botId) {
+          throw new ORPCError("BAD_REQUEST", {
+            message: "Shared memory documents have no botId.",
+          });
+        }
+        const botId = input.scope === "bot" ? input.botId : undefined;
+        let created: {
+          id: string;
+          path: string;
+          content: string;
+          revision: number;
+          updatedAt: Date;
+        };
+        try {
+          // Create-only in one transaction: a database advisory lock per
+          // (space, scope, botId, path) serializes same-name concurrent creates
+          // across processes, then the existence check and insert happen on the
+          // same connection. There is no update/upsert path here, so the loser
+          // always gets a conflict and the first content/revision is preserved.
+          const lockKey = [
+            "memory-create",
+            context.actor.spaceId,
+            input.scope,
+            botId ?? "",
+            input.path,
+          ].join(":");
+          created = await deps.prisma.$transaction(
+            async (tx) => {
+              await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${lockKey}, 0))`;
+              const existing = await tx.memoryDocument.findFirst({
+                where: {
+                  spaceId: context.actor.spaceId,
+                  scope: input.scope,
+                  botId: botId ?? null,
+                  path: input.path,
+                },
+              });
+              if (existing) throw new MemoryRevisionConflictError();
+              const doc = await tx.memoryDocument.create({
+                data: {
+                  spaceId: context.actor.spaceId,
+                  userId: context.actor.userId,
+                  botId: botId ?? null,
+                  scope: input.scope,
+                  path: input.path,
+                  content: input.content,
+                },
+              });
+              await tx.memoryRevision.create({
+                data: {
+                  documentId: doc.id,
+                  revision: doc.revision,
+                  content: input.content,
+                },
+              });
+              return {
+                id: doc.id,
+                path: doc.path,
+                content: doc.content,
+                revision: doc.revision,
+                updatedAt: doc.updatedAt,
+              };
+            },
+            {
+              isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+              maxWait: 10_000,
+              timeout: 15_000,
+            },
+          );
+        } catch (error) {
+          if (isCreateConflict(error)) {
+            throw new ClientError("CONFLICT", "同名知识文档已存在，请更换路径。", "CONFLICT");
+          }
+          throw error;
+        }
+        return {
+          id: created.id,
+          scope: input.scope,
+          botId: botId ?? null,
+          path: created.path,
+          content: created.content,
+          revision: created.revision,
+          updatedAt: created.updatedAt.toISOString(),
+        };
+      }),
+      search: authed.memory.search.handler(async ({ context, input }) => {
+        const needle = input.query.trim().toLowerCase();
+        const limit = Math.max(
+          1,
+          Math.min(input.limit ?? MEMORY_SEARCH_DEFAULT_LIMIT, MEMORY_SEARCH_MAX_LIMIT),
+        );
+        let cursor = input.cursor ? decodeSearchCursor(input.cursor) : null;
+        const items: Array<{
+          id: string;
+          scope: "bot" | "user";
+          botId: string | null;
+          path: string;
+          revision: number;
+          updatedAt: string;
+          snippet: string;
+        }> = [];
+        let scanned = 0;
+        let exhausted = false;
+        const orderBy = [{ updatedAt: "desc" as const }, { id: "asc" as const }];
+        while (items.length < limit && scanned < MEMORY_SEARCH_MAX_SCAN) {
+          context.signal?.throwIfAborted();
+          const where = {
+            spaceId: context.actor.spaceId,
+            ...(input.scope ? { scope: input.scope } : {}),
+            ...(input.botId ? { botId: input.botId } : {}),
+            ...(cursor
+              ? {
+                  OR: [
+                    { updatedAt: { lt: cursor.updatedAt } },
+                    { updatedAt: cursor.updatedAt, id: { gt: cursor.id } },
+                  ],
+                }
+              : {}),
+          };
+          let batch: SearchableMemoryDoc[];
+          try {
+            const rows = await deps.prisma.memoryDocument.findMany({
+              where,
+              orderBy,
+              take: MEMORY_SEARCH_BATCH_SIZE,
+            });
+            batch = rows.map((row) => ({
+              id: row.id,
+              scope: row.scope,
+              botId: row.botId,
+              path: row.path,
+              content: row.content,
+              revision: row.revision,
+              updatedAt: row.updatedAt,
+            }));
+          } catch (error) {
+            if (context.signal?.aborted) throw error;
+            // A corrupt/unreadable row must not fail the whole search. Read the
+            // page metadata without decrypting content, then decrypt one row at
+            // a time; unreadable rows are skipped (never echoed or logged) while
+            // the cursor still advances so scanning can finish.
+            const metadata = await deps.prisma.memoryDocument.findMany({
+              where,
+              orderBy,
+              take: MEMORY_SEARCH_BATCH_SIZE,
+              select: {
+                id: true,
+                scope: true,
+                botId: true,
+                path: true,
+                revision: true,
+                updatedAt: true,
+              },
+            });
+            batch = [];
+            for (const meta of metadata) {
+              context.signal?.throwIfAborted();
+              try {
+                const full = await deps.prisma.memoryDocument.findFirst({
+                  where: { id: meta.id, spaceId: context.actor.spaceId },
+                  select: { content: true },
+                });
+                batch.push({
+                  id: meta.id,
+                  scope: meta.scope,
+                  botId: meta.botId,
+                  path: meta.path,
+                  revision: meta.revision,
+                  updatedAt: meta.updatedAt,
+                  content: full?.content ?? null,
+                });
+              } catch (inner) {
+                if (context.signal?.aborted) throw inner;
+                batch.push({
+                  id: meta.id,
+                  scope: meta.scope,
+                  botId: meta.botId,
+                  path: meta.path,
+                  revision: meta.revision,
+                  updatedAt: meta.updatedAt,
+                  content: null,
+                });
+              }
+            }
+          }
+          if (batch.length === 0) {
+            exhausted = true;
+            break;
+          }
+          let stoppedEarly = false;
+          for (let index = 0; index < batch.length; index += 1) {
+            const doc = batch[index]!;
+            scanned += 1;
+            cursor = { updatedAt: doc.updatedAt, id: doc.id };
+            if (doc.content === null) continue;
+            const pathMatch = doc.path.toLowerCase().includes(needle);
+            const contentMatch = doc.content.toLowerCase().includes(needle);
+            if (!pathMatch && !contentMatch) continue;
+            items.push({
+              id: doc.id,
+              scope: doc.scope as "bot" | "user",
+              botId: doc.botId,
+              path: doc.path,
+              revision: doc.revision,
+              updatedAt: doc.updatedAt.toISOString(),
+              snippet: memorySnippet(doc.content, needle),
+            });
+            if (items.length >= limit) {
+              stoppedEarly = index < batch.length - 1;
+              break;
+            }
+          }
+          // Only a short batch whose every row was processed proves the table
+          // is exhausted. If the page filled mid-batch, or the batch was full,
+          // keep the cursor of the last processed row so the rest is reachable.
+          if (!stoppedEarly && batch.length < MEMORY_SEARCH_BATCH_SIZE) {
+            exhausted = true;
+            break;
+          }
+          if (items.length >= limit) break;
+        }
+        return {
+          items,
+          nextCursor: !exhausted && cursor ? encodeSearchCursor(cursor) : null,
+        };
       }),
       exportMarkdown: authed.memory.exportMarkdown.handler(async ({ context, input }) => {
         const docs = await deps.prisma.memoryDocument.findMany({

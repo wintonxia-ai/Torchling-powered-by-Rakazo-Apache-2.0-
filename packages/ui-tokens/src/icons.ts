@@ -37,7 +37,6 @@ export const iconRoles = {
   /** No Exact symbol draws a key, so Exact draws Lucide's. */
   key: { lucide: "key-round", sf: "key" },
   keyboard: { lucide: "keyboard", sf: "keyboard" },
-  labs: { lucide: "flask-conical", sf: "flask", exact: "package" },
   light: { lucide: "sun", sf: "sun.max" },
   lock: { lucide: "lock", sf: "lock", exact: "lock" },
   memory: { lucide: "brain", sf: "brain", exact: "bookmark" },

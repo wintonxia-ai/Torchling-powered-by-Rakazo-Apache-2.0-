@@ -4,12 +4,7 @@ import { botRemovalWarning } from "@rakazo/i18n/bot-removal";
 import {
   Button,
   Checkbox,
-  Dialog,
-  DialogContent,
   DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
   Input,
   RadioGroup,
   RadioGroupItem,
@@ -18,18 +13,10 @@ import { useQuery } from "@tanstack/react-query";
 import { Lock } from "lucide-react";
 import { useId, useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { TorchlingModal } from "../../components/TorchlingModal";
 import { useSave, useSpaceQueries } from "../../lib/query/query";
 import type { RpcClient } from "../../lib/query/rpc";
 import { errorText } from "../../lib/query/user-error";
-
-/** Each dialog is mounted only while open, so `open` is always true and the
- * parent unmounts it from `onCancel`. Escape and backdrop presses are ignored
- * while a request is in flight. */
-function closeUnlessBusy(busy: boolean, onCancel: () => void) {
-  return (open: boolean) => {
-    if (!open && !busy) onCancel();
-  };
-}
 
 export function NewSpaceDialog({
   onCancel,
@@ -89,98 +76,101 @@ export function NewSpaceDialog({
 
   if (created)
     return (
-      <Dialog open onOpenChange={closeUnlessBusy(true, onCancel)}>
-        <DialogContent showCloseButton={false}>
-          <DialogHeader>
-            <DialogTitle>
-              <Trans>What can this space use?</Trans>
-            </DialogTitle>
-          </DialogHeader>
-          <div data-testid="new-space-items" className="max-h-80 space-y-1 overflow-y-auto">
-            {created.items.map((item) => (
-              <div
-                key={key(item)}
-                className="flex items-center gap-3 rounded-lg px-1 py-1.5 text-body text-foreground"
-              >
-                <Checkbox
-                  id={`new-space-item-${key(item)}`}
-                  checked={chosen.has(key(item))}
-                  onCheckedChange={(checked) =>
-                    setChosen((current) => {
-                      const next = new Set(current);
-                      if (checked) next.add(key(item));
-                      else next.delete(key(item));
-                      return next;
-                    })
-                  }
-                />
-                <label htmlFor={`new-space-item-${key(item)}`} className="min-w-0 flex-1 truncate">
-                  {item.name}
-                </label>
-              </div>
-            ))}
-          </div>
-          {error ? (
-            <p role="alert" className="text-body text-destructive">
-              {error}
-            </p>
-          ) : null}
-          <DialogFooter>
+      <TorchlingModal
+        size="md"
+        title={
+          <span className="flex items-center gap-2">
+            <Trans>What can this space use?</Trans>
+          </span>
+        }
+        onClose={onCancel}
+        busy={true}
+        footer={
+          <>
             <Button disabled={saving} onClick={finish}>
               {saving ? <Trans>Saving…</Trans> : <Trans>Continue</Trans>}
             </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    );
-
-  return (
-    <Dialog open onOpenChange={closeUnlessBusy(saving, onCancel)}>
-      <DialogContent showCloseButton={false}>
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2.5">
-            <Lock
-              size={17}
-              strokeWidth={1.8}
-              className="text-muted-foreground"
-              aria-hidden="true"
-            />
-            <Trans>New space</Trans>
-          </DialogTitle>
-        </DialogHeader>
-        <label htmlFor={nameId} className="block text-body text-foreground/75">
-          <Trans>Name</Trans>
-          <Input
-            id={nameId}
-            maxLength={60}
-            value={name}
-            onChange={(event) => setName(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing || event.keyCode === 229) {
-                if (event.key === "Escape") event.stopPropagation();
-                return;
-              }
-              if (event.key === "Enter") create();
-            }}
-            placeholder={t`Customer support`}
-            className="mt-2"
-          />
-        </label>
+          </>
+        }
+      >
+        <div data-testid="new-space-items" className="max-h-80 space-y-1 overflow-y-auto">
+          {created.items.map((item) => (
+            <div
+              key={key(item)}
+              className="flex items-center gap-3 rounded-lg px-1 py-1.5 text-body text-foreground"
+            >
+              <Checkbox
+                id={`new-space-item-${key(item)}`}
+                checked={chosen.has(key(item))}
+                onCheckedChange={(checked) =>
+                  setChosen((current) => {
+                    const next = new Set(current);
+                    if (checked) next.add(key(item));
+                    else next.delete(key(item));
+                    return next;
+                  })
+                }
+              />
+              <label htmlFor={`new-space-item-${key(item)}`} className="min-w-0 flex-1 truncate">
+                {item.name}
+              </label>
+            </div>
+          ))}
+        </div>
         {error ? (
           <p role="alert" className="text-body text-destructive">
             {error}
           </p>
         ) : null}
-        <DialogFooter>
+      </TorchlingModal>
+    );
+
+  return (
+    <TorchlingModal
+      size="md"
+      title={
+        <span className="flex items-center gap-2">
+          <Lock size={17} strokeWidth={1.8} className="text-muted-foreground" aria-hidden="true" />
+          <Trans>New space</Trans>
+        </span>
+      }
+      onClose={onCancel}
+      busy={saving}
+      footer={
+        <>
           <Button variant="outline" disabled={saving} onClick={onCancel}>
             <Trans>Cancel</Trans>
           </Button>
           <Button disabled={saving || !name.trim()} onClick={create}>
             {saving ? <Trans>Creating…</Trans> : <Trans>Create space</Trans>}
           </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+        </>
+      }
+    >
+      <label htmlFor={nameId} className="block text-body text-foreground/75">
+        <Trans>Name</Trans>
+        <Input
+          id={nameId}
+          maxLength={60}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.nativeEvent.isComposing || event.keyCode === 229) {
+              if (event.key === "Escape") event.stopPropagation();
+              return;
+            }
+            if (event.key === "Enter") create();
+          }}
+          placeholder={t`Customer support`}
+          className="mt-2"
+        />
+      </label>
+      {error ? (
+        <p role="alert" className="text-body text-destructive">
+          {error}
+        </p>
+      ) : null}
+    </TorchlingModal>
   );
 }
 
@@ -202,51 +192,57 @@ export function NewBotSectionDialog({
   const error = save.error && errorText(save.error, t`Could not create section`);
 
   return (
-    <Dialog open onOpenChange={closeUnlessBusy(saving, onCancel)}>
-      <DialogContent showCloseButton={false}>
-        <form
-          className="contents"
-          onSubmit={(event) => {
-            event.preventDefault();
-            const trimmed = name.trim();
-            if (!trimmed || saving) return;
-            save.run(trimmed);
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>
-              <Trans>New section</Trans>
-            </DialogTitle>
-            <DialogDescription>
-              <Trans>Create a section and move {bot.name} into it.</Trans>
-            </DialogDescription>
-          </DialogHeader>
-          <label htmlFor={nameId} className="block text-body text-foreground/75">
-            <Trans>Name</Trans>
-            <Input
-              id={nameId}
-              maxLength={60}
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              className="mt-2"
-            />
-          </label>
-          {error ? (
-            <p role="alert" className="text-body text-destructive">
-              {error}
-            </p>
-          ) : null}
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={saving} onClick={onCancel}>
-              <Trans>Cancel</Trans>
-            </Button>
-            <Button type="submit" disabled={saving || !name.trim()}>
-              {saving ? <Trans>Creating…</Trans> : <Trans>Create</Trans>}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <TorchlingModal
+      size="md"
+      title={
+        <span className="flex items-center gap-2">
+          <Trans>New section</Trans>
+        </span>
+      }
+      onClose={onCancel}
+      busy={saving}
+      footer={
+        <>
+          <Button type="button" variant="outline" disabled={saving} onClick={onCancel}>
+            <Trans>Cancel</Trans>
+          </Button>
+          <Button type="submit" form={nameId + "-form"} disabled={saving || !name.trim()}>
+            {saving ? <Trans>Creating…</Trans> : <Trans>Create</Trans>}
+          </Button>
+        </>
+      }
+    >
+      <form
+        id={nameId + "-form"}
+        className="contents"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const trimmed = name.trim();
+          if (!trimmed || saving) return;
+          save.run(trimmed);
+        }}
+      >
+        <DialogDescription>
+          <Trans>Create a section and move {bot.name} into it.</Trans>
+        </DialogDescription>
+
+        <label htmlFor={nameId} className="block text-body text-foreground/75">
+          <Trans>Name</Trans>
+          <Input
+            id={nameId}
+            maxLength={60}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            className="mt-2"
+          />
+        </label>
+        {error ? (
+          <p role="alert" className="text-body text-destructive">
+            {error}
+          </p>
+        ) : null}
+      </form>
+    </TorchlingModal>
   );
 }
 
@@ -269,48 +265,53 @@ export function RenameBotSectionDialog({
   const unchanged = trimmed === section.name;
 
   return (
-    <Dialog open onOpenChange={closeUnlessBusy(saving, onCancel)}>
-      <DialogContent showCloseButton={false} aria-describedby={undefined}>
-        <form
-          className="contents"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!trimmed || saving || unchanged) return;
-            save.run(trimmed);
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>
-              <Trans>Rename section</Trans>
-            </DialogTitle>
-          </DialogHeader>
-          <label htmlFor={nameId} className="block text-body text-foreground/75">
-            <Trans>Name</Trans>
-            <Input
-              id={nameId}
-              maxLength={60}
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              className="mt-2"
-              autoFocus
-            />
-          </label>
-          {error ? (
-            <p role="alert" className="text-body text-destructive">
-              {error}
-            </p>
-          ) : null}
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={saving} onClick={onCancel}>
-              <Trans>Cancel</Trans>
-            </Button>
-            <Button type="submit" disabled={saving || !trimmed || unchanged}>
-              {saving ? <Trans>Saving…</Trans> : <Trans>Save</Trans>}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+    <TorchlingModal
+      size="md"
+      title={
+        <span className="flex items-center gap-2">
+          <Trans>Rename section</Trans>
+        </span>
+      }
+      onClose={onCancel}
+      busy={saving}
+      footer={
+        <>
+          <Button type="button" variant="outline" disabled={saving} onClick={onCancel}>
+            <Trans>Cancel</Trans>
+          </Button>
+          <Button type="submit" form={nameId + "-form"} disabled={saving || !trimmed || unchanged}>
+            {saving ? <Trans>Saving…</Trans> : <Trans>Save</Trans>}
+          </Button>
+        </>
+      }
+    >
+      <form
+        id={nameId + "-form"}
+        className="contents"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!trimmed || saving || unchanged) return;
+          save.run(trimmed);
+        }}
+      >
+        <label htmlFor={nameId} className="block text-body text-foreground/75">
+          <Trans>Name</Trans>
+          <Input
+            id={nameId}
+            maxLength={60}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            className="mt-2"
+            autoFocus
+          />
+        </label>
+        {error ? (
+          <p role="alert" className="text-body text-destructive">
+            {error}
+          </p>
+        ) : null}
+      </form>
+    </TorchlingModal>
   );
 }
 

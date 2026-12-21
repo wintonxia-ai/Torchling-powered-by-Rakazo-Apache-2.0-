@@ -1,0 +1,70 @@
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it } from "vitest";
+import { command, event, header, identity, live } from "./fixtures.js";
+import { Queue } from "./store.js";
+
+it("recovers a committed WAL after abrupt process exit without second execution", () => {
+  const dir = mkdtempSync(join(tmpdir(), "a5b-wal-")),
+    path = join(dir, "queue.db");
+  const child = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      "tsx",
+      "--input-type=module",
+      "-e",
+      `
+ import {Queue} from './packages/local-runtime/src/queue/store.ts';
+ import {command,live,identity,event} from './packages/local-runtime/src/queue/fixtures.ts';
+ const q=new Queue(process.argv[1]); q.accept(command(),live,identity);q.claim("r");
+ for(let i=1;i<=3;i++)q.append(event(i));process.exit(79)`,
+      path,
+    ],
+    { windowsHide: true, encoding: "utf8" },
+  );
+  expect(child.status, child.stderr).toBe(79);
+  const q = new Queue(path);
+  try {
+    expect(q.accept(command(), live, identity).replay).toBe(true);
+    expect(q.claim("r")).toBe(false);
+    expect(q.replay({ ...header, kind: "gap", fromSeq: "2" })).toEqual([event(2), event(3)]);
+    expect(() => q.replay({ ...header, kind: "ack", throughSeq: "4" })).toThrow();
+    for (const seq of ["1", "3", "2"]) q.replay({ ...header, kind: "ack", throughSeq: seq });
+    expect(q.cursors()).toEqual([{ runId: "r", ack: "3" }]);
+  } finally {
+    q.close();
+    rmSync(dir, { recursive: true });
+  }
+});
+it("PG15 persists 1,3,2 with ACK 1,1,3 and freezes an altered receipt", () => {
+  const child = spawnSync(
+    process.execPath,
+    [
+      "--import",
+      "tsx",
+      "scripts/stage-a/runtime/a5b-postgres.mjs",
+      process.env.A5B_PG_BIN ?? "D:/Program Files/pg15/bin",
+    ],
+    {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 50000,
+      env: {
+        SystemRoot: process.env.SystemRoot,
+        Path: process.env.Path,
+        ComSpec: process.env.ComSpec,
+        TEMP: tmpdir(),
+        TMP: tmpdir(),
+        PATHEXT: process.env.PATHEXT,
+        USERNAME: process.env.USERNAME,
+        USERDOMAIN: process.env.USERDOMAIN,
+      },
+    },
+  );
+  expect(child.status, child.stderr).toBe(0);
+  expect(child.stdout).toContain('"acks":["1","1","3"]');
+  expect(child.stdout).toContain("Cluster removed true");
+}, 60000);

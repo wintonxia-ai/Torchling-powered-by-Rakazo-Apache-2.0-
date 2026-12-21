@@ -1,6 +1,7 @@
+import { TORCHLING_PUBLIC_LINKS } from "@rakazo/contracts";
+
 export const torchlingServiceLinks = {
-  signIn: "https://torchling.yansheng99.com/sign-in",
-  explore: "https://torchling.yansheng99.com/explore/",
+  ...TORCHLING_PUBLIC_LINKS,
   yseesGrants: import.meta.env.VITE_TORCHLING_YSEES_URL?.startsWith("https://")
     ? import.meta.env.VITE_TORCHLING_YSEES_URL
     : undefined,

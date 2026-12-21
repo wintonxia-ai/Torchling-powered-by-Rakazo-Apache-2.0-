@@ -1,0 +1,407 @@
+import { randomUUID } from "node:crypto";
+import type { Prisma, PrismaClient } from "@rakazo/db";
+import { measurePosition, SpaceLimitError } from "@rakazo/db";
+import { describe, expect, it, vi } from "vitest";
+import { requestDigest } from "../../../bots/agent-import.js";
+import { createBotFromTemplate } from "../../../bots/bot-templates.js";
+import type { Session } from "../../torchling-customer/http.js";
+import { platformCatalog } from "../catalog.js";
+import { command, studio, studioRoutes } from "../studio.js";
+import { validPlatform } from "../template-source.js";
+import { compatible, guardLegacy, libraryCommand } from "./apply.js";
+import {
+  digest,
+  exactRef,
+  fields,
+  item,
+  publicCatalog,
+  source,
+  technicalTemplate,
+} from "./data.js";
+import { presets } from "./modes.js";
+import { registerPolicies } from "./positions.js";
+import { library, v2 } from "./schema.js";
+import { teamInput, workflowInput } from "./workflow.js";
+
+describe("TL-PUBLIC-2", () => {
+  it("returns an actionable conflict when applyV2 reaches the active Space limit", async () => {
+    const origin = "https://example.invalid";
+    const session = { sessionId: "sid", actor: { userId: "owner", spaceId: "home" } } as Session;
+    const db = { $transaction: vi.fn().mockRejectedValue(new SpaceLimitError()) };
+    const app = studioRoutes(origin, async () => session, db as unknown as PrismaClient, "org");
+    const response = await app.request("/api/v1/torchling/org/studio", {
+      method: "POST",
+      headers: { origin, cookie: "session=sid", "content-type": "application/json" },
+      body: JSON.stringify({
+        action: "applyV2",
+        ref: exactRef(publicCatalog.find((x) => x.family === "ai-org-templates")!),
+        requestId: randomUUID(),
+        confirm: true,
+        previewDigest: "a".repeat(64),
+        target: {
+          type: "team",
+          name: "新组织",
+          members: ["A", "B", "C", "D"].map((key) => ({
+            key,
+            name: `成员${key}`,
+            mode: "日常均衡",
+          })),
+        },
+      }),
+    });
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({
+      code: "SPACE_LIMIT",
+      error: "当前活跃空间数量已达上限（32 个），请先归档或关闭不用的空间后再创建。",
+    });
+  });
+  it.each([undefined, "0", "1"])(
+    "preserves receipts and gates new platform appointments with READ=%s",
+    async (readFlag) => {
+      vi.stubEnv("TORCHLING_PUBLIC_LIBRARY_READ", readFlag);
+      vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+      vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org");
+      vi.stubEnv("COMPUTER_DEFAULT_MODE", "team");
+      try {
+        const legacy = readFlag === "0";
+        const actor = { userId: "owner", spaceId: "home" };
+        const session = { sessionId: "sid", actor } as Session;
+        const created = vi.fn(async () => ({ id: "new" }));
+        const createdImport = vi.fn(async () => ({}));
+        const appointed = vi.fn();
+        let replay = true;
+        const tx = {
+          $queryRaw: async (sql: TemplateStringsArray, ...params: unknown[]) => {
+            const q = sql.join("");
+            if (q.includes("org_studio")) {
+              const op = JSON.parse(String(params[2]));
+              if (op.action === "catalog") return [{ value: { editable: true, items: [] } }];
+              if (op.action === "reserve")
+                return [
+                  { value: replay ? { team: null, bot: "old", replayed: true } : { team: null } },
+                ];
+              if (op.action === "record") return [{ value: { bot: "new", team: null } }];
+              throw Error("unexpected studio command");
+            }
+            if (q.includes("gov_save_roles")) {
+              appointed(params[2]);
+              return [{ revision: 1 }];
+            }
+            if (q.includes("gov_private_roles")) return [{ revision: 1, roles: ["ROLE-002"] }];
+            if (q.includes("AS main")) return [{ main: false }];
+            return [{ id: "new" }];
+          },
+          bot: { create: created, update: async () => ({}) },
+          agentImport: { create: createdImport },
+          deploymentSettings: { findUnique: async () => null },
+          computer: {
+            findUnique: async () => null,
+            upsert: async ({ create }: { create: object }) => ({ ...create, id: "computer" }),
+          },
+        } as unknown as Prisma.TransactionClient;
+        const op = command.parse({
+          action: "create",
+          requestId: randomUUID(),
+          template: "BOT-002",
+          name: "协调员",
+          instructions: "核实",
+          templateRef: { kind: "platform", id: "BOT-002", revision: 1 },
+          appointTemplateRole: true,
+        });
+        const create = () => studio(tx, "org", session, op);
+        expect(await studio(tx, "org", session, { action: "catalogV2" })).toMatchObject({
+          edition: legacy ? "legacy" : "TL-PUBLIC-2",
+        });
+        await expect(create()).resolves.toMatchObject({ bot: "old", replayed: true });
+        expect(appointed).not.toHaveBeenCalled();
+        expect(created).not.toHaveBeenCalled();
+        replay = false;
+        if (legacy) {
+          await expect(create()).resolves.toMatchObject({ bot: "new" });
+          expect(appointed).toHaveBeenCalledExactlyOnceWith(["ROLE-002"]);
+        } else {
+          await expect(create()).rejects.toMatchObject({ code: "CONFLICT" });
+          expect(appointed).not.toHaveBeenCalled();
+          expect(created).not.toHaveBeenCalled();
+          expect(createdImport).not.toHaveBeenCalled();
+        }
+        const findFirst = vi
+          .fn()
+          .mockResolvedValueOnce({
+            botId: "existing",
+            requestDigest: requestDigest({ templateId: "BOT-002" }),
+          })
+          .mockResolvedValue(null);
+        const services = {
+          prisma: { agentImport: { findFirst } },
+          findBot: async () => ({ id: "existing" }),
+        } as unknown as Parameters<typeof createBotFromTemplate>[0];
+        // A stale version exercises the creation guard without opening any import transaction.
+        const imported = (templateId: string) =>
+          createBotFromTemplate(
+            services,
+            async () => [],
+            actor as Parameters<typeof createBotFromTemplate>[2],
+            { templateId, version: 0 },
+          );
+        await expect(imported("BOT-002")).resolves.toMatchObject({
+          created: false,
+          bot: { id: "existing" },
+        });
+        await expect(imported("BOT-002")).rejects.toMatchObject({
+          code: legacy ? "PRECONDITION_FAILED" : "CONFLICT",
+        });
+        await expect(imported("BOT-001")).rejects.toMatchObject({ code: "PRECONDITION_FAILED" });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
+  it("serves all 24 immutable projections in appendix order without reassigning historical keys", async () => {
+    const tx = {
+      $queryRaw: vi.fn().mockResolvedValue([{ value: { editable: false, items: [] } }]),
+    } as unknown as Prisma.TransactionClient;
+    const read = () =>
+      studio(tx, "org", { sessionId: "session" } as Session, { action: "catalogV2" });
+    const a = await read();
+    expect(a).toEqual(await read());
+    expect(a).toMatchObject({ platform: publicCatalog, edition: "TL-PUBLIC-2" });
+    expect(publicCatalog.map((x) => x.id)).toEqual(
+      Object.values(source.families)
+        .flat()
+        .map((x) => x.id),
+    );
+    expect(new Set(publicCatalog.map((x) => x.id)).size).toBe(24);
+    for (const row of platformCatalog) {
+      expect(
+        validPlatform(
+          { kind: "platform", id: row.id, revision: row.revision },
+          row.family,
+          row.design.base,
+        ),
+      ).toBe(true);
+      expect(publicCatalog.map((p) => p.id)).not.toContain(row.id);
+    }
+    expect(digest({ a: "x\r\ny", b: [1, 2] })).toBe(digest({ b: [1, 2], a: "x\ny" }));
+  });
+  it("keeps a versioned enterprise snapshot read-only for legacy saves", async () => {
+    const original = publicCatalog[17]!;
+    const id = randomUUID();
+    const stored = {
+      ...original.design,
+      design: original.design,
+      payload: original.payload,
+      schemaVersion: 2,
+    };
+    const c = {
+      tx: {} as Prisma.TransactionClient,
+      org: "tenant",
+      session: {} as Session,
+      invoke: async () => ({
+        editable: true,
+        items: [{ id, revision: 3, family: original.family, archived: false, design: stored }],
+      }),
+    };
+    expect((await compatible(c, true)).items[0]).toMatchObject({
+      kind: "enterprise",
+      id,
+      revision: 3,
+      payload: original.payload,
+    });
+    expect((await compatible(c, false)).items[0]?.design).toEqual(original.design);
+    await expect(guardLegacy(c, id)).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+  it("rejects unknown or missing data and spoofed authority", () => {
+    for (const mutate of [
+      (s: typeof source) => {
+        s.families["bot-templates"][0]!.modes.日常均衡[0] = 51 as 50;
+      },
+      (s: typeof source) => {
+        s.families["role-templates"][0]!.recommendedSkillIds = ["SK-999"];
+      },
+      (s: typeof source) => {
+        s.families["ai-org-templates"][0]!.seats[2]!.key = "A";
+      },
+      (s: typeof source) => {
+        const n = s.families["ai-org-templates"][0]!.nodes;
+        n[0]!.nodeId = n[1]!.nodeId;
+      },
+      (s: typeof source) => {
+        Reflect.deleteProperty(s.families["bot-templates"][0]!.modes, "极速出稿");
+      },
+    ]) {
+      const bad = structuredClone(source);
+      mutate(bad);
+      expect(library.safeParse(bad).success).toBe(false);
+    }
+    const request = {
+      action: "applyV2",
+      ref: exactRef(publicCatalog[2]!),
+      requestId: randomUUID(),
+      confirm: true,
+      previewDigest: "a".repeat(64),
+      target: { type: "bot", mode: "日常均衡", name: "新成员 1" },
+    };
+    expect(command.safeParse(request).success).toBe(true);
+    for (const patch of [
+      { appointTemplateRole: true },
+      { owner: "other" },
+      { template: "BOT-003" },
+      { space: "elsewhere" },
+    ])
+      expect(v2.safeParse({ ...request, ...patch }).success).toBe(false);
+  });
+  it("converts all 168 values to real named dimensions with versioned references", () => {
+    const modes = source.families["bot-templates"].flatMap((p) => presets(p, 1));
+    expect(modes).toHaveLength(28);
+    expect(new Set(modes.map((m) => m.source.digest)).size).toBe(28);
+    expect(modes.flatMap((m) => Object.values(m.dims))).toHaveLength(168);
+    expect(modes[8]?.dims).toEqual({
+      exploration: 0,
+      focus: 100,
+      action: 100,
+      verification: 25,
+      caution: 0,
+      collaboration: 0,
+    });
+    expect(modes[14]?.dims).toMatchObject({ verification: 100, caution: 100 });
+  });
+  it("projects six fields without treating recommendations as installed skills", () => {
+    for (const j of source.families["role-templates"]) {
+      const r = fields(j);
+      expect(Object.keys(r)).toHaveLength(5);
+      expect(
+        measurePosition(
+          [r.positioning, r.responsibilities, r.boundaries, r.acceptanceCriteria, [], r.supplement],
+          8192,
+        ).six[4],
+      ).toEqual([]);
+      expect(item(j).design.base).toBe(j.base);
+    }
+    expect(
+      new Set(
+        source.families["role-templates"]
+          .filter((j) => technicalTemplate(j) === "BOT-003")
+          .map((j) => digest(fields(j))),
+      ).size,
+    ).toBe(3);
+  });
+  it("counts all rendered headings and Unicode code points up to the 8192 boundary", () => {
+    const j = source.families["role-templates"][0]!;
+    const lines = Array.from({ length: 18 }, () => "核".repeat(400));
+    const render = (extra: string) =>
+      measurePosition([j.positioning, lines, j.boundaries, j.acceptanceCriteria, [], extra], 8192);
+    const fill = "📌".repeat(8192 - render("").length);
+    expect(render(fill).length).toBe(8192);
+    expect(() => render(fill + "字")).toThrow("8193/8192");
+    expect(() => render("【必备技能索引】")).toThrow("重复岗位栏位");
+  });
+  it("locks nested member revisions and refuses structural changes from copy editors", () => {
+    const original = publicCatalog.find((x) => x.id === "O01")!;
+    const p = structuredClone(original.payload);
+    if (!("seats" in p)) throw Error("missing blueprint");
+    p.members[0]!.position.name = "替换岗位";
+    expect(() => item(p)).toThrow("席位引用摘要不匹配");
+    const request = {
+      action: "previewV2",
+      ref: exactRef(original),
+      target: { type: "copy", edits: { purpose: p.purpose, charter: p.charter } },
+    };
+    expect(v2.safeParse(request).success).toBe(true);
+    expect(
+      v2.safeParse({
+        ...request,
+        target: { type: "copy", edits: { ...request.target.edits, members: p.members } },
+      }).success,
+    ).toBe(false);
+  });
+  it("binds four verified people and five ordered handoffs to each default workflow update", () => {
+    const teams = publicCatalog.filter((x) => x.family === "ai-org-templates");
+    expect(teams).toHaveLength(5);
+    for (const { payload: p } of teams) {
+      if (!("seats" in p)) throw Error("missing seats");
+      const members = p.seats.map(({ key }) => ({
+        key,
+        name: "成员" + key,
+        mode: "日常均衡" as const,
+        bot: "bot-" + key,
+        link: 0,
+        membership: randomUUID(),
+      }));
+      const group = teamInput(p, { type: "team", name: p.name, members }, randomUUID());
+      expect(group.charter).toBe(p.charter);
+      expect(group.members.map((x) => x.template)).toEqual(
+        p.members.map((x) => technicalTemplate(x.position)),
+      );
+      const id = randomUUID();
+      const plan = workflowInput(p, members, id, p.name, 7, true);
+      expect(plan).toMatchObject({
+        workflowId: id,
+        mode: "update",
+        baseVersion: 7,
+        routeSource: "default",
+        enabled: true,
+      });
+      expect(plan.nodes).toEqual(
+        p.nodes.map(({ seat, ...n }) => ({ ...n, assigneeBotId: "bot-" + seat })),
+      );
+      members[3]!.bot = members[2]!.bot;
+      expect(() => workflowInput(p, members, id, p.name, 7, true)).toThrow();
+    }
+  });
+});
+
+it.each(publicCatalog.filter((t) => t.family === "norms"))(
+  "$id 只按本企业载入策略和预览正文匹配规则，不改变模板摘要",
+  async (template) => {
+    const org = "test-" + template.id;
+    const c = {
+      org,
+      session: { actor: { userId: "owner", spaceId: "home" } } as Session,
+      tx: {
+        $queryRaw: vi.fn().mockResolvedValue([{ ok: org }]),
+      } as unknown as Prisma.TransactionClient,
+      invoke: async () => ({ editable: true, items: [] }),
+    };
+    const catalog = async () =>
+      (await compatible(c, true)).platform.find((t) => t.id === template.id);
+    expect(await catalog()).toMatchObject({ reviewRuleMatched: false, digest: template.digest });
+    const standards = [
+      {
+        digest: digest(template.design.body),
+        rules: ["动机", "目标", "价值", "边界", "路径", "一致性"].map((dimension, i) => ({
+          dimension,
+          constraint: {
+            id: "test-" + i,
+            requirement: "核对",
+            passWhen: "已复核",
+            evidenceKind: "复核单",
+          },
+          requiredFacts: [],
+          forbiddenFacts: ["missing"],
+          reason: "需复核",
+        })),
+      },
+    ];
+    registerPolicies(org, { org: "other", standards });
+    expect(await catalog()).toMatchObject({ reviewRuleMatched: false });
+    registerPolicies(org, { org, standards: [{ ...standards[0], rules: [] }] });
+    expect(await catalog()).toMatchObject({ reviewRuleMatched: false });
+    registerPolicies(org, { org, standards });
+    expect(await catalog()).toMatchObject({ reviewRuleMatched: true, digest: template.digest });
+    const preview = (content: string) =>
+      libraryCommand(c, {
+        action: "previewV2",
+        ref: exactRef(template),
+        target: { type: "copy", edits: { scope: "新范围", content } },
+      });
+    expect(await preview(template.design.body)).toMatchObject({
+      preview: { reviewRuleMatched: true },
+    });
+    expect(await preview(template.design.body + "改动")).toMatchObject({
+      preview: { reviewRuleMatched: false },
+    });
+    expect(template).not.toHaveProperty("reviewRuleMatched");
+  },
+);

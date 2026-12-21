@@ -7,14 +7,23 @@ import {
   signupRequiresEmailVerification,
   suggestEmailCorrection,
 } from "@rakazo/core";
-import { Button, Field, FieldGroup, FieldLabel, Input, Label, buttonVariants } from "@rakazo/ui-web";
+import {
+  Button,
+  buttonVariants,
+  Field,
+  FieldGroup,
+  FieldLabel,
+  Input,
+  Label,
+} from "@rakazo/ui-web";
 import { ChevronLeft } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { EMAIL_CODE_LENGTH, EmailCodeInput } from "../../components/account/EmailCodeInput";
 import { SocialSignInButtons } from "../../components/account/SocialSignInButtons";
+import { Notice } from "../../components/Notice";
+import { PageLoading } from "../../components/PageLoading";
 import { WindowChrome } from "../../components/WindowChrome";
-import { torchlingServiceLinks } from "../../lib/torchling-service-links";
 import { authClient } from "../../lib/auth/auth";
 import type { AuthCapabilities } from "../../lib/auth/auth-capabilities";
 import { fetchAuthCapabilities } from "../../lib/auth/auth-capabilities";
@@ -22,17 +31,25 @@ import {
   readFirstAccountSetupToken,
   storeFirstAccountSetupToken,
 } from "../../lib/auth/first-account-token";
-import { newAccountDestination, signInNext } from "../../lib/auth/sign-in-next";
+import {
+  newAccountDestination,
+  signedInHome,
+  signInNext,
+  torchlingV3,
+} from "../../lib/auth/sign-in-next";
 import { holdSsoAutoStart, ssoAutoStartAllowed } from "../../lib/auth/sso-auto-start";
 import { runSsoFlow } from "../../lib/auth/sso-flow";
 import { desktopBridge, windowChromeKind } from "../../lib/platform/desktop";
 import { clearSpaceSelection } from "../../lib/query/rpc";
 import { authErrorText, credentialIssueText } from "../../lib/query/user-error";
+import { torchlingServiceLinks } from "../../lib/torchling-service-links";
+import { AuthBrand, PublicAppearance, PublicLandscape } from "./PublicBrand";
+import { useAuthAction } from "./use-auth-action";
 
 type AuthMode = "in" | "up" | "forgot";
 
-const fieldClass = "mt-2";
-export const submitClass = "mt-3 w-full";
+const fieldClass = "mt-2 bg-background/65 focus-visible:ring-2 focus-visible:ring-tone-jade/40";
+export const submitClass = "torch-btn-gold mt-4 w-full";
 
 export function AuthPage({
   mode,
@@ -71,8 +88,7 @@ export function AuthPage({
     if (!code) return null;
     return authErrorText({ code }, t`Could not continue`);
   });
-  const [pending, setPending] = useState(false);
-  const entering = useRef(false);
+  const { pending, run, enter } = useAuthAction();
   const [resetSent, setResetSent] = useState(false);
   // Signup triggers a session refresh that remounts the anonymous auth page.
   const sent = resetSent || searchParams.get("verify") === "email";
@@ -214,162 +230,158 @@ export function AuthPage({
       setEmailBlurred(true);
       return;
     }
-    setPending(true);
-    setError(null);
-    let setupAccountCreated = false;
-    try {
-      if (firstAccountSetup) {
-        if (!setupToken) return;
-        const response = await fetch("/api/auth/first-account", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ email: email.trim(), password, token: setupToken }),
-        });
-        if (response.status === 409) {
-          clearSetupToken();
-          setReset({ ...reset, firstAccountSetup: false });
-          goToSetupSignIn(false);
+    run(async () => {
+      setError(null);
+      let setupAccountCreated = false;
+      try {
+        if (firstAccountSetup) {
+          if (!setupToken) return;
+          const response = await fetch("/api/auth/first-account", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ email: email.trim(), password, token: setupToken }),
+          });
+          if (response.status === 409) {
+            clearSetupToken();
+            setReset({ ...reset, firstAccountSetup: false });
+            goToSetupSignIn(false);
+            return;
+          }
+          if (response.status === 403) {
+            clearSetupToken();
+            setPassword("");
+            setError(t`This setup link is invalid or expired.`);
+            return;
+          }
+          if (!response.ok) {
+            const problem =
+              response.status === 400 &&
+              response.headers.get("content-type")?.includes("application/json")
+                ? await response.json()
+                : null;
+            setError(
+              response.status === 429
+                ? t`Setup is busy. Try again shortly.`
+                : authErrorText(problem, t`Could not create your account`),
+            );
+            return;
+          }
+          setupAccountCreated = true;
+          storeFirstAccountSetupToken(null);
+          const result = await authClient.signIn.email({ email: email.trim(), password });
+          setCapturedSetupToken(null);
+          if (result.error) {
+            goToSetupSignIn(true);
+            return;
+          }
+          enterApp();
           return;
         }
-        if (response.status === 403) {
-          clearSetupToken();
-          setPassword("");
-          setError(t`This setup link is invalid or expired.`);
+        if (mode === "forgot") {
+          if (!reset?.passwordReset || !reset.resetUrl) {
+            setError(t`Password recovery is not configured for this server`);
+            return;
+          }
+          const result = await authClient.requestPasswordReset({
+            email: email.trim(),
+            redirectTo: reset.resetUrl,
+          });
+          if (result.error) {
+            setError(authErrorText(result.error, t`Could not send reset email`));
+            return;
+          }
+          setResetSent(true);
           return;
         }
-        if (!response.ok) {
-          const problem =
-            response.status === 400 &&
-            response.headers.get("content-type")?.includes("application/json")
-              ? await response.json()
-              : null;
-          setError(
-            response.status === 429
-              ? t`Setup is busy. Try again shortly.`
-              : authErrorText(problem, t`Could not create your account`),
-          );
+        const trimmedEmail = email.trim();
+        if (codeMode) {
+          const request = await authClient.emailOtp.sendVerificationOtp({
+            email: trimmedEmail,
+            type: "sign-in",
+          });
+          if (request.error) {
+            setError(authErrorText(request.error, t`Could not continue`));
+            return;
+          }
+          setCode("");
+          setCodeSent(true);
           return;
         }
-        setupAccountCreated = true;
-        storeFirstAccountSetupToken(null);
-        const result = await authClient.signIn.email({ email: email.trim(), password });
-        setCapturedSetupToken(null);
+        const result =
+          mode === "up"
+            ? await authClient.signUp.email({
+                email: trimmedEmail,
+                password,
+                name: name || trimmedEmail.split("@")[0] || "User",
+              })
+            : await authClient.signIn.email({ email: trimmedEmail, password });
         if (result.error) {
-          goToSetupSignIn(true);
+          setError(authErrorText(result.error, t`Could not continue`));
+          return;
+        }
+        if (mode === "up" && signupRequiresEmailVerification(result.data)) {
+          setSearchParams({ verify: "email", ...(next ? { next } : {}) });
           return;
         }
         enterApp();
-        return;
-      }
-      if (mode === "forgot") {
-        if (!reset?.passwordReset || !reset.resetUrl) {
-          setError(t`Password recovery is not configured for this server`);
-          return;
+      } catch {
+        if (setupAccountCreated) {
+          clearSetupToken();
+          goToSetupSignIn(true);
+        } else {
+          setError(t`Could not reach the server`);
         }
-        const result = await authClient.requestPasswordReset({
-          email: email.trim(),
-          redirectTo: reset.resetUrl,
-        });
-        if (result.error) {
-          setError(authErrorText(result.error, t`Could not send reset email`));
-          return;
-        }
-        setResetSent(true);
-        return;
       }
-      const trimmedEmail = email.trim();
-      if (codeMode) {
-        const request = await authClient.emailOtp.sendVerificationOtp({
-          email: trimmedEmail,
-          type: "sign-in",
-        });
-        if (request.error) {
-          setError(authErrorText(request.error, t`Could not continue`));
-          return;
-        }
-        setCode("");
-        setCodeSent(true);
-        return;
-      }
-      const result =
-        mode === "up"
-          ? await authClient.signUp.email({
-              email: trimmedEmail,
-              password,
-              name: name || trimmedEmail.split("@")[0] || "User",
-            })
-          : await authClient.signIn.email({ email: trimmedEmail, password });
-      if (result.error) {
-        setError(authErrorText(result.error, t`Could not continue`));
-        return;
-      }
-      if (mode === "up" && signupRequiresEmailVerification(result.data)) {
-        setSearchParams({ verify: "email", ...(next ? { next } : {}) });
-        return;
-      }
-      enterApp();
-    } catch {
-      if (setupAccountCreated) {
-        clearSetupToken();
-        goToSetupSignIn(true);
-      } else {
-        setError(t`Could not reach the server`);
-      }
-    } finally {
-      if (!entering.current) setPending(false);
-    }
+    });
   }
 
   async function verifyCode(otp: string) {
     if (pending) return;
-    setPending(true);
-    setError(null);
-    try {
-      const trimmedEmail = email.trim();
-      const result = await authClient.signIn.emailOtp({
-        email: trimmedEmail,
-        otp,
-        // Only used when this creates the account.
-        name: mode === "up" ? name || trimmedEmail.split("@")[0] || "User" : undefined,
-      });
-      if (result.error) {
-        setError(authErrorText(result.error, t`Could not continue`));
-        setCode("");
-        return;
+    run(async () => {
+      setError(null);
+      try {
+        const trimmedEmail = email.trim();
+        const result = await authClient.signIn.emailOtp({
+          email: trimmedEmail,
+          otp,
+          // Only used when this creates the account.
+          name: mode === "up" ? name || trimmedEmail.split("@")[0] || "User" : undefined,
+        });
+        if (result.error) {
+          setError(authErrorText(result.error, t`Could not continue`));
+          setCode("");
+          return;
+        }
+        enterApp();
+      } catch {
+        setError(t`Could not reach the server`);
       }
-      enterApp();
-    } catch {
-      setError(t`Could not reach the server`);
-    } finally {
-      if (!entering.current) setPending(false);
-    }
+    });
   }
 
   function enterApp() {
     clearSpaceSelection();
     // The routes move a signed-in user on once the session refetch lands. Navigating
     // first beats it, so the guards bounce through sign-in and the shell.
-    entering.current = true;
-    setPending(true);
+    enter();
   }
 
   async function signInAsDemo(account: { email: string; password: string }) {
-    setPending(true);
-    setError(null);
-    try {
-      const result = await authClient.signIn.email(account);
-      if (result.error) {
-        setError(authErrorText(result.error, t`Could not continue`));
-        return;
+    run(async () => {
+      setError(null);
+      try {
+        const result = await authClient.signIn.email(account);
+        if (result.error) {
+          setError(authErrorText(result.error, t`Could not continue`));
+          return;
+        }
+        // Sign-up sends a signed-in user to new-account onboarding; the demo account already exists.
+        if (mode === "up") navigate(`/sign-in${nextQuery}`, { replace: true });
+        enterApp();
+      } catch {
+        setError(t`Could not reach the server`);
       }
-      // Sign-up sends a signed-in user to new-account onboarding; the demo account already exists.
-      if (mode === "up") navigate(`/sign-in${nextQuery}`, { replace: true });
-      enterApp();
-    } catch {
-      setError(t`Could not reach the server`);
-    } finally {
-      if (!entering.current) setPending(false);
-    }
+    });
   }
 
   function leaveCodeStep() {
@@ -387,10 +399,10 @@ export function AuthPage({
             disableRedirect,
             provider,
             newUserCallbackURL: callbackURL(newAccountDestination(next)),
-            callbackURL: callbackURL(next ?? "/app"),
+            callbackURL: callbackURL(next ?? signedInHome),
             errorCallbackURL: callbackURL(at ? `${at}${nextQuery}` : "/sign-in"),
           }),
-        ["/app", "/onboarding", "/integrations/setup", "/sign-in", ...(next ? [next] : [])],
+        [signedInHome, "/onboarding", "/integrations/setup", "/sign-in", ...(next ? [next] : [])],
       );
       if (result.error) setError(authErrorText(result.error, t`Could not continue`));
     } catch {
@@ -416,13 +428,13 @@ export function AuthPage({
     ) : null;
 
   if (!sent && !reset && !capabilityError) {
-    return <div className="h-full bg-background" />;
+    return <PageLoading screen={mode === "in" ? "login" : undefined} />;
   }
   if (firstAccountSetup) {
     const setupError = error ? (
-      <p role="alert" className="mt-3 text-body-sm text-destructive">
+      <Notice tone="error" className="mt-3 w-full">
         {error}
-      </p>
+      </Notice>
     ) : null;
     return (
       <AuthFrame title={"设置炬灵 Torchling"} onSubmit={submit}>
@@ -520,7 +532,7 @@ export function AuthPage({
       ) : null}
       {sent ? (
         <div className="w-full text-center">
-          <Link to={`/sign-in${nextQuery}`} className="font-medium text-foreground">
+          <Link to={`/sign-in${nextQuery}`} className="font-medium text-tone-jade hover:underline">
             <Trans>Back to sign in</Trans>
           </Link>
         </div>
@@ -548,12 +560,9 @@ export function AuthPage({
             />
           ) : null}
           {error && !reset?.passwordAuth ? (
-            <p
-              role="alert"
-              className="mx-auto mt-4 w-full max-w-sm text-center text-body-sm text-destructive"
-            >
+            <Notice tone="error" className="mt-3 w-full">
               {error}
-            </p>
+            </Notice>
           ) : null}
           {chooser ? (
             <>
@@ -567,26 +576,29 @@ export function AuthPage({
                 }}
               />
               {error ? (
-                <p
-                  role="alert"
-                  className="mx-auto mt-4 w-full max-w-sm text-center text-body-sm text-destructive"
-                >
+                <Notice tone="error" className="mt-3 w-full">
                   {error}
-                </p>
+                </Notice>
               ) : null}
               {showAccountSwitch ? (
                 <p className="mt-8 text-center text-muted-foreground">
                   {mode === "in" ? (
                     <>
                       <Trans>Don’t have an account?</Trans>{" "}
-                      <Link to={`/sign-up${nextQuery}`} className="font-medium text-foreground">
+                      <Link
+                        to={`/sign-up${nextQuery}`}
+                        className="font-medium text-tone-jade hover:underline"
+                      >
                         <Trans>Sign up</Trans>
                       </Link>
                     </>
                   ) : (
                     <>
                       <Trans>Already have an account?</Trans>{" "}
-                      <Link to={`/sign-in${nextQuery}`} className="font-medium text-foreground">
+                      <Link
+                        to={`/sign-in${nextQuery}`}
+                        className="font-medium text-tone-jade hover:underline"
+                      >
                         <Trans>Sign in</Trans>
                       </Link>
                     </>
@@ -664,7 +676,7 @@ export function AuthPage({
                     <div className="mt-2 text-right text-body">
                       <Link
                         to={`/forgot-password${next ? `?next=${encodeURIComponent(next)}` : ""}`}
-                        className="font-medium text-foreground"
+                        className="font-medium text-tone-jade hover:underline"
                       >
                         <Trans>Forgot password?</Trans>
                       </Link>
@@ -673,9 +685,9 @@ export function AuthPage({
                 </div>
               ) : null}
               {error ? (
-                <p role="alert" className="mt-3 w-full text-body text-destructive">
+                <Notice tone="error" className="mt-3 w-full">
                   {error}
-                </p>
+                </Notice>
               ) : null}
               <Button
                 type="submit"
@@ -728,7 +740,7 @@ export function AuthPage({
                         to={`/sign-up${presented ? "/email" : ""}${nextQuery}`}
                         replace={presented}
                         state={location.state}
-                        className="font-medium text-foreground"
+                        className="font-medium text-tone-jade hover:underline"
                       >
                         <Trans>Sign up</Trans>
                       </Link>
@@ -740,13 +752,16 @@ export function AuthPage({
                         to={`/sign-in${presented ? "/email" : ""}${nextQuery}`}
                         replace={presented}
                         state={location.state}
-                        className="font-medium text-foreground"
+                        className="font-medium text-tone-jade hover:underline"
                       >
                         <Trans>Sign in</Trans>
                       </Link>
                     </>
                   ) : (
-                    <Link to={`/sign-in${nextQuery}`} className="font-medium text-foreground">
+                    <Link
+                      to={`/sign-in${nextQuery}`}
+                      className="font-medium text-tone-jade hover:underline"
+                    >
                       <Trans>Back to sign in</Trans>
                     </Link>
                   )}
@@ -765,7 +780,7 @@ export function PasswordResetPage() {
   const [params] = useSearchParams();
   const [password, setPassword] = useState("");
   const [confirmation, setConfirmation] = useState("");
-  const [pending, setPending] = useState(false);
+  const { pending, run } = useAuthAction();
   const [complete, setComplete] = useState(false);
   const [error, setError] = useState<string | null>(
     params.get("error") || !params.get("token") ? t`This reset link is invalid or expired` : null,
@@ -779,20 +794,19 @@ export function PasswordResetPage() {
       setError(t`Passwords do not match`);
       return;
     }
-    setPending(true);
-    setError(null);
-    try {
-      const result = await authClient.resetPassword({ newPassword: password, token });
-      if (result.error) {
-        setError(authErrorText(result.error, t`Could not reset password`));
-        return;
+    run(async () => {
+      setError(null);
+      try {
+        const result = await authClient.resetPassword({ newPassword: password, token });
+        if (result.error) {
+          setError(authErrorText(result.error, t`Could not reset password`));
+          return;
+        }
+        setComplete(true);
+      } catch {
+        setError(t`Could not reach the server`);
       }
-      setComplete(true);
-    } catch {
-      setError(t`Could not reach the server`);
-    } finally {
-      setPending(false);
-    }
+    });
   }
 
   return (
@@ -822,9 +836,9 @@ export function PasswordResetPage() {
             className="mt-4"
           />
           {error ? (
-            <p role="alert" className="mt-3 w-full text-body text-destructive">
+            <Notice tone="error" className="mt-3 w-full">
               {error}
-            </p>
+            </Notice>
           ) : null}
           <Button
             type="submit"
@@ -863,40 +877,42 @@ export function AuthFrame({
   const hasWindowChrome = windowChromeKind(desktop) !== "none";
   return (
     <div
-      className="flex min-h-full flex-col bg-background text-foreground"
+      className="relative isolate flex min-h-full flex-col bg-background text-foreground [&_a:focus-visible]:ring-2 [&_a:focus-visible]:ring-tone-jade"
       data-rakazo-surface="auth"
     >
+      <PublicLandscape />
       {hasWindowChrome ? (
         <div className="app-drag flex items-center gap-2 px-5 py-[18px]">
           <WindowChrome />
         </div>
       ) : null}
-      <div className={yanshengSignIn ? "flex flex-1 items-center justify-center px-6 py-3" : "flex flex-1 items-center justify-center px-6 pb-16"}>
+      <div className="mx-auto grid w-full max-w-5xl flex-1 place-items-center gap-10 px-4 py-16 lg:grid-cols-2">
+        <AuthBrand />
         <form
           onSubmit={onSubmit}
-          className={
-            surface
-              ? "flex w-full max-w-[520px] flex-col rounded-3xl border border-border bg-card px-8 pt-8 pb-9 shadow-sm"
-              : "flex w-full max-w-[460px] flex-col items-center"
-          }
+          className={`flex w-full flex-col rounded-3xl bg-card/85! backdrop-blur-xl ${surface ? "max-w-[520px]" : "max-w-[460px] items-center"}`}
         >
           {leading ? <div className="mb-4 self-start">{leading}</div> : null}
           <div className={surface ? "flex w-full flex-col items-center" : "contents"}>
-            <img src="/yansheng/torchling-flame-v1.png" alt="炬灵 Torchling" width={84} height={84} className="object-contain" />
-            <h1
-              aria-live="polite"
-              className={
-                yanshengSignIn
-                  ? "mt-5 text-balance text-center text-display font-medium tracking-tight"
-                  : surface
-                  ? "mt-5 mb-6 text-balance text-center text-display font-medium tracking-tight"
-                  : "mt-7 mb-9 text-balance text-center text-display font-medium tracking-tight"
+            <img
+              src={
+                torchlingV3
+                  ? "/yansheng/torchling/torchling-logo.png"
+                  : "/yansheng/torchling-flame-v1.png"
               }
-            >
-              {title}
-            </h1>
+              alt="炬灵 Torchling"
+              width={84}
+              height={84}
+              className="size-14 rounded-full object-contain shadow-lg shadow-tone-gold/15 ring-4 ring-tone-gold/10"
+            />
+            <div className={yanshengSignIn ? "mt-4 text-center lg:mb-5" : "my-5 text-center"}>
+              <h1 aria-live="polite">{title}</h1>
+            </div>
             {yanshengSignIn ? (
-              <p lang="zh-CN" className="mt-2 mb-4 max-w-prose text-center text-body text-muted-foreground">
+              <p
+                lang="zh-CN"
+                className="mt-2 mb-4 max-w-prose text-center text-body text-muted-foreground lg:hidden"
+              >
                 让智慧成为组织的力量
               </p>
             ) : null}
@@ -904,9 +920,17 @@ export function AuthFrame({
           {children}
         </form>
       </div>
+      <div className={hasWindowChrome ? "absolute end-4 top-12" : "absolute end-4 top-4"}>
+        <PublicAppearance />
+      </div>
       {yanshengSignIn ? (
         <div lang="zh-CN" className="mx-auto pb-2 text-center">
-          <a href={torchlingServiceLinks.explore} target="_blank" rel="noopener noreferrer" className={buttonVariants({ variant: "text", size: "sm" })}>
+          <a
+            href={torchlingServiceLinks.explore}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={buttonVariants({ variant: "text", size: "sm" })}
+          >
             了解炬灵
           </a>
         </div>
@@ -919,7 +943,9 @@ export function AuthFrame({
         </div>
       ) : null}
       {yanshengSignIn ? (
-        <footer className="px-6 pb-3 text-center text-xs text-muted-foreground">Torchling — powered by Rakazo (Apache-2.0)</footer>
+        <footer className="px-6 pb-3 text-center text-caption text-muted-foreground">
+          Torchling powered by Rakazo (Apache-2.0)
+        </footer>
       ) : null}
     </div>
   );

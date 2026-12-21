@@ -180,10 +180,13 @@ export function routinesRoutes(ctx: RouterContext) {
         });
         const botOwners = new Map(bots.map((bot) => [bot.id, bot.userId]));
         const views = await routineViews(deps, actor, rows, botOwners);
-        return bots.map((bot) => ({
-          botId: bot.id,
-          routines: views.filter((routine) => routine.botId === bot.id),
-        }));
+        // The database does not preserve the caller's order for an IN predicate.
+        return [...new Set(input.botIds)]
+          .filter((id) => botOwners.has(id))
+          .map((botId) => ({
+            botId,
+            routines: views.filter((routine) => routine.botId === botId),
+          }));
       }),
       history: authed.routines.history.handler(async ({ context, input }) =>
         listRoutineRuns(deps.prisma, context.actor, input.routineId, input.before, input.limit),

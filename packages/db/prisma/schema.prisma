@@ -2730,6 +2730,8 @@ model McpServer {
   installId     String?
   install       CapabilityInstall? @relation(fields: [installId], references: [id], onDelete: Cascade)
   enabled       Boolean           @default(true)
+  defaultExposureMode String      @default("always") @map("default_exposure_mode")
+  readOnlyOnly  Boolean           @default(false) @map("read_only_only")
   /// Tool results from this server stay whole. A result that cannot fit fails the turn.
   verbatimResults Boolean         @default(false)
   revision      Int               @default(1)
@@ -2806,6 +2808,8 @@ model BotMcpServer {
   serverId      String
   server        McpServer @relation(fields: [serverId], references: [id], onDelete: Cascade)
   userId        String
+  exposureMode  String?    @map("exposure_mode")
+  readOnlyOnly  Boolean?   @map("read_only_only")
   allowAllTools Boolean   @default(true)
   allowedTools  Json      @default("[]")
   createdAt     DateTime  @default(now())

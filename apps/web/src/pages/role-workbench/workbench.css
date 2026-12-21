@@ -8,7 +8,7 @@
   color: var(--foreground);
   font: inherit;
 }
-.role-workbench :is(h1, h2, h3, p, ol, dl) {
+:where(.role-workbench) :where(h1, h2, h3, p, ol, dl) {
   margin: 0;
 }
 .role-workbench :is(button, select, summary) {
@@ -26,7 +26,7 @@
 .rw-preview,
 .rw-preview label,
 .rw-identity,
-.rw-side nav button,
+.rw-side :where(nav) button,
 .rw-actions,
 .rw-line,
 .rw-record,
@@ -71,8 +71,8 @@
   color: var(--muted-foreground);
 }
 .rw-preview > span {
-  border: 1px solid var(--border);
-  border-radius: 20px;
+  background: var(--muted);
+  border-radius: var(--torch-control-radius);
   padding: 3px 9px;
   white-space: nowrap;
 }
@@ -80,9 +80,9 @@
 .role-workbench input:not([type="checkbox"]),
 .role-workbench textarea {
   color: var(--foreground);
-  background: var(--background);
-  border: 1px solid var(--border);
-  border-radius: 9px;
+  background: var(--card);
+  border: 1px solid var(--input);
+  border-radius: var(--torch-control-radius);
   padding: 8px 10px;
   font: inherit;
   min-width: 0;
@@ -100,7 +100,6 @@
   gap: 20px;
   padding: 27px 14px 22px;
   background: var(--sidebar, var(--background));
-  border-right: 1px solid var(--border);
   overflow: auto;
 }
 .rw-identity {
@@ -110,7 +109,7 @@
 .rw-face {
   height: 46px;
   width: 46px;
-  border-radius: 14px;
+  border-radius: var(--radius);
   background: var(--muted);
   display: grid;
   place-items: center;
@@ -130,23 +129,23 @@
   border: none;
   padding: 2px 0;
   font-size: 17px;
-  font-weight: 650;
+  font-weight: 600;
 }
-.rw-side nav {
+.rw-side :where(nav) {
   display: grid;
   gap: 4px;
 }
-.rw-side nav button,
+.rw-side :where(nav) button,
 .rw-back {
   width: 100%;
   text-align: left;
   gap: 12px;
   padding: 11px 13px;
   color: var(--muted-foreground);
-  border-radius: 10px;
+  border-radius: var(--torch-control-radius);
   font-size: 14px;
 }
-.rw-side nav svg,
+.rw-side :where(nav) svg,
 .rw-back svg,
 .rw-context-title svg,
 .rw-notice svg {
@@ -154,12 +153,12 @@
   height: 17px;
   flex-shrink: 0;
 }
-.rw-side nav button[aria-current] {
-  color: var(--foreground);
+.rw-side :where(nav) button[aria-current] {
+  color: var(--sidebar-accent-foreground);
   font-weight: 600;
-  background: var(--muted);
+  background: var(--sidebar-accent);
 }
-.rw-side nav button:hover,
+.rw-side :where(nav) button:hover,
 .rw-record:hover,
 .rw-fold summary:hover,
 .rw-stats button:hover,
@@ -214,7 +213,7 @@
 }
 .role-workbench h1 {
   font-size: clamp(25px, 2.5vw, 34px);
-  font-weight: 650;
+  font-weight: 600;
   line-height: 1.3;
   letter-spacing: -0.035em;
   margin: 8px 0;
@@ -223,7 +222,7 @@
   font-size: 18px;
   line-height: 1.4;
   letter-spacing: -0.02em;
-  font-weight: 620;
+  font-weight: 600;
   margin: 24px 0 12px;
 }
 .role-workbench h3 {
@@ -243,8 +242,8 @@
 .rw-stats {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  border: 1px solid var(--border);
-  border-radius: 15px;
+  background: var(--muted);
+  border-radius: var(--radius);
   overflow: hidden;
 }
 .rw-stats button {
@@ -254,9 +253,6 @@
   justify-content: space-between;
   gap: 7px;
   padding: 17px clamp(10px, 2vw, 25px);
-}
-.rw-stats button + button {
-  border-inline-start: 1px solid var(--border);
 }
 .rw-stats small {
   color: var(--muted-foreground);
@@ -277,7 +273,7 @@
   align-self: start;
   margin-top: 24px;
   background: var(--muted);
-  border-radius: 16px;
+  border-radius: var(--radius);
   padding: 17px 19px;
 }
 .rw-context-title {
@@ -301,7 +297,7 @@
   color: var(--muted-foreground);
 }
 .rw-trial p {
-  font-weight: 550;
+  font-weight: 500;
 }
 .rw-trial > button {
   margin-top: 13px;
@@ -314,7 +310,7 @@
   gap: 13px;
   background: var(--muted);
   padding: 18px;
-  border-radius: 15px;
+  border-radius: var(--radius);
 }
 .rw-goal > svg {
   margin-top: 2px;
@@ -326,9 +322,8 @@
   margin: 4px 0 14px;
 }
 .rw-list {
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  overflow: hidden;
+  display: grid;
+  gap: 4px;
 }
 .rw-list > * + * {
   border-top: 1px solid var(--border);
@@ -344,26 +339,26 @@
 .rw-fold summary::-webkit-details-marker {
   display: none;
 }
-.rw-fold summary > span,
+.rw-fold :where(summary) > span,
 .rw-record > span {
   flex: 1;
   min-width: 0;
 }
-.rw-fold summary svg,
+.rw-fold :where(summary) svg,
 .rw-record svg {
   width: 16px;
   height: 16px;
   flex-shrink: 0;
   color: var(--muted-foreground);
 }
-.rw-fold[open] > summary > svg {
+.rw-fold:where([open]) > :where(summary) > svg {
   transform: rotate(180deg);
 }
 .rw-fold strong,
 .rw-record strong,
 .rw-line strong {
   display: block;
-  font-weight: 550;
+  font-weight: 500;
 }
 .rw-fold small,
 .rw-record small,
@@ -382,13 +377,13 @@
 }
 .rw-fold-body .rw-fold {
   margin-top: 12px;
-  border: 1px solid var(--border);
-  border-radius: 9px;
+  padding-inline-start: 10px;
+  border-inline-start: 1px solid var(--border);
 }
 .rw-facts {
   display: grid;
   gap: 8px;
-  margin: 10px 0 !important;
+  margin: 10px 0;
 }
 .rw-facts > div {
   display: grid;
@@ -404,7 +399,7 @@
   white-space: pre-line;
   overflow-wrap: anywhere;
 }
-.rw-trial .rw-facts > div {
+:where(.rw-trial) .rw-facts > div {
   display: block;
 }
 .rw-actions {
@@ -452,21 +447,21 @@
 .rw-segment {
   display: inline-flex;
   background: var(--muted);
-  border-radius: 11px;
+  border-radius: var(--torch-control-radius);
   padding: 3px;
   gap: 2px;
   margin-bottom: 16px;
 }
 .rw-segment button {
   padding: 5px 12px;
-  border-radius: 9px;
+  border-radius: var(--torch-control-radius);
   font-size: 13px;
   color: var(--muted-foreground);
 }
 .rw-segment button[aria-pressed="true"] {
-  background: var(--background);
+  background: var(--card);
   color: var(--foreground);
-  box-shadow: 0 1px 4px #0001;
+  box-shadow: var(--torch-shadow);
 }
 .rw-editor {
   max-width: 740px;
@@ -518,7 +513,7 @@
 .rw-decision {
   padding: 14px 16px;
   background: var(--muted);
-  border-radius: 12px;
+  border-radius: var(--radius);
 }
 .rw-subpanel h3 {
   margin-top: 0;
@@ -532,9 +527,9 @@
 }
 .rw-notice {
   gap: 8px;
-  margin-bottom: 16px !important;
+  margin-bottom: 16px;
   background: var(--muted);
-  border-radius: 9px;
+  border-radius: var(--torch-control-radius);
   padding: 8px 11px;
 }
 .rw-error {
@@ -555,7 +550,7 @@
   gap: 12px;
   flex-wrap: wrap;
   padding: 0;
-  margin: 10px 0 14px !important;
+  margin: 10px 0 14px;
 }
 .rw-process li {
   border-inline-start: 2px solid var(--border);
@@ -588,7 +583,7 @@
 .rw-diff > div {
   padding: 12px;
   background: var(--muted);
-  border-radius: 10px;
+  border-radius: var(--torch-control-radius);
 }
 .rw-diff small {
   display: block;
@@ -639,7 +634,7 @@
     max-width: 120px;
   }
   .rw-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     grid-template-rows: auto minmax(0, 1fr);
   }
   .rw-side {
@@ -661,7 +656,7 @@
   .rw-face {
     width: 25px;
     height: 25px;
-    border-radius: 7px;
+    border-radius: var(--torch-control-radius);
   }
   .rw-face img {
     width: 21px;
@@ -670,19 +665,19 @@
   .role-workbench .rw-identity select {
     font-size: 14px;
   }
-  .rw-side nav {
+  .rw-side :where(nav) {
     display: flex;
     overflow: auto;
     gap: 1px;
   }
-  .rw-side nav button {
+  .rw-side :where(nav) button {
     width: auto;
     flex-shrink: 0;
     padding: 6px 8px;
     gap: 4px;
     font-size: 12px;
   }
-  .rw-side nav svg {
+  .rw-side :where(nav) svg {
     display: none;
   }
   .rw-side-note {

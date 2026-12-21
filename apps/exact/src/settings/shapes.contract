@@ -83,12 +83,6 @@ shape Passkeys
 shape TrustedSites
   sites: string[]
 
-shape Lab
-  key: string
-  title: string
-  detail: string
-  on: bool
-
 // What the account keeps about how the app behaves. `chatSaved` is false on a server that keeps
 // chat preferences only per device.
 shape Preferences
@@ -105,7 +99,6 @@ shape Preferences
   streamReplies: bool
   soundsOffered: bool
   sounds: bool
-  labs: Lab[]
 
 // A service the server sends data to. `summary` is what asking to allow it says.
 shape AiRecipient

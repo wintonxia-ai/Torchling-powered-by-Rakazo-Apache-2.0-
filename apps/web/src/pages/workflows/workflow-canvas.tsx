@@ -1,13 +1,9 @@
-import {
-  type DraftNode,
-  type NodeKind,
-  type WorkflowDraft,
-  workflowMethodNames,
-  workflowNodeNames,
-} from "@rakazo/contracts";
+import type { DraftNode, NodeKind, WorkflowDraft } from "@rakazo/contracts";
+import { workflowMethodNames, workflowNodeNames } from "@rakazo/contracts";
 import { Button, Field, FieldLabel, Input, OptionSelect, Textarea } from "@rakazo/ui-web";
 import { ArrowRight, LayoutGrid, Plus, Unlink } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+
 const width = 142,
   height = 52;
 export function makeNode(kind: NodeKind, x: number, y: number): DraftNode {
@@ -37,16 +33,28 @@ function layout(d: WorkflowDraft) {
     }
     if (layers.size === before) break;
   }
-  const connected = new Set(d.edges.flatMap(edge => [edge.from, edge.to]));
-  let nextColumn = Math.max(-1, ...d.nodes.filter(n => connected.has(n.id)).map(n => layers.get(n.id) ?? 0)) + 1;
+  const connected = new Set(d.edges.flatMap((edge) => [edge.from, edge.to]));
+  let nextColumn =
+    Math.max(-1, ...d.nodes.filter((n) => connected.has(n.id)).map((n) => layers.get(n.id) ?? 0)) +
+    1;
   for (const node of d.nodes) if (!connected.has(node.id)) layers.set(node.id, nextColumn++);
   const rows = new Map<number, number>();
-  const bandHeight = Math.max(1, ...Array.from(new Set(layers.values()), level => d.nodes.filter(n => (layers.get(n.id) ?? 0) === level).length));
+  const bandHeight = Math.max(
+    1,
+    ...Array.from(
+      new Set(layers.values()),
+      (level) => d.nodes.filter((n) => (layers.get(n.id) ?? 0) === level).length,
+    ),
+  );
   return d.nodes.map((n) => {
     const column = layers.get(n.id) ?? 0,
       row = rows.get(column) ?? 0;
     rows.set(column, row + 1);
-    return { ...n, x: 24 + (column % 32) * 180, y: 24 + (row + Math.floor(column / 32) * bandHeight) * 92 };
+    return {
+      ...n,
+      x: 24 + (column % 32) * 180,
+      y: 24 + (row + Math.floor(column / 32) * bandHeight) * 92,
+    };
   });
 }
 export function WorkflowCanvas({
@@ -60,11 +68,12 @@ export function WorkflowCanvas({
   bots: { id: string; name: string }[];
   request: (url: string, init?: RequestInit) => Promise<Response>;
 }) {
+  const fieldId = useId();
   const [active, select] = useState<string | null>(null),
     [link, setLink] = useState(false);
   const [zoom, setZoom] = useState(1);
   const pan = useRef<{ x: number; y: number; left: number; top: number } | null>(null);
-  const board = useRef<HTMLDivElement>(null);
+  const board = useRef<HTMLFieldSetElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const [viewportWidth, setViewportWidth] = useState(0);
   useEffect(() => {
@@ -76,46 +85,89 @@ export function WorkflowCanvas({
     observer.observe(el);
     return () => observer.disconnect();
   }, []);
-  const drag = useRef<{id:string; pointer:number; startX:number; startY:number; offsetX:number; offsetY:number; moved:boolean} | null>(null);
-  const [preview, setPreview] = useState<{id:string; x:number; y:number} | null>(null);
-  const displayed = preview ? d.nodes.map(node => node.id === preview.id ? {...node, x:preview.x, y:preview.y} : node) : d.nodes;
+  const drag = useRef<{
+    id: string;
+    pointer: number;
+    startX: number;
+    startY: number;
+    offsetX: number;
+    offsetY: number;
+    moved: boolean;
+  } | null>(null);
+  const [preview, setPreview] = useState<{ id: string; x: number; y: number } | null>(null);
+  const displayed = preview
+    ? d.nodes.map((node) =>
+        node.id === preview.id ? { ...node, x: preview.x, y: preview.y } : node,
+      )
+    : d.nodes;
   const skipClick = useRef(false);
   function draggedPosition(event: React.PointerEvent) {
-    const item = drag.current, rect = board.current?.getBoundingClientRect();
+    const item = drag.current,
+      rect = board.current?.getBoundingClientRect();
     if (!item || !rect || item.pointer !== event.pointerId) return null;
-    if (!item.moved && Math.hypot(event.clientX-item.startX,event.clientY-item.startY) < 4) return null;
+    if (!item.moved && Math.hypot(event.clientX - item.startX, event.clientY - item.startY) < 4)
+      return null;
     item.moved = true;
-    const limit = (v:number) => Math.max(0, Math.min(8000, Math.round(v)));
-    return {id:item.id, x:limit((event.clientX-rect.left)/zoom-item.offsetX), y:limit((event.clientY-rect.top)/zoom-item.offsetY)};
+    const limit = (v: number) => Math.max(0, Math.min(8000, Math.round(v)));
+    return {
+      id: item.id,
+      x: limit((event.clientX - rect.left) / zoom - item.offsetX),
+      y: limit((event.clientY - rect.top) / zoom - item.offsetY),
+    };
   }
   const n = d.nodes.find((n) => n.id === active);
-  type GatewayOption={kind:NonNullable<DraftNode["gatewayKind"]>;output:string;criteria:string;bot:string;name:string;roleId:string;role:string;target:NonNullable<DraftNode["gatewayTarget"]>};
-  const [gatewayOptions,setGatewayOptions]=useState<GatewayOption[]|null>(null);
-  const [gatewayNotices,setGatewayNotices]=useState<string[]>([]);
-  const [gatewayError,setGatewayError]=useState(false);
-  const engineering=n?.kind==="ENGINEERING_TASK";
-  useEffect(()=>{
+  type GatewayOption = {
+    kind: NonNullable<DraftNode["gatewayKind"]>;
+    output: string;
+    criteria: string;
+    bot: string;
+    name: string;
+    roleId: string;
+    role: string;
+    target: NonNullable<DraftNode["gatewayTarget"]>;
+  };
+  const [gatewayOptions, setGatewayOptions] = useState<GatewayOption[] | null>(null);
+  const [gatewayNotices, setGatewayNotices] = useState<string[]>([]);
+  const [gatewayError, setGatewayError] = useState(false);
+  const engineering = n?.kind === "ENGINEERING_TASK";
+  useEffect(() => {
     if (!engineering) return;
-    const abort=new AbortController();
+    const abort = new AbortController();
     setGatewayOptions(null);
     setGatewayError(false);
     setGatewayNotices([]);
-    void request("/api/v1/torchling/workflow-drafts?gateway=1",{signal:abort.signal})
-      .then(async res=>{if(!res.ok) throw Error();return res.json()})
-      .then(data=>{if(!abort.signal.aborted){setGatewayOptions(data.options);setGatewayNotices(data.notices??[])}})
-      .catch(()=>{if(!abort.signal.aborted)setGatewayError(true)});
-    return ()=>abort.abort();
-  },[engineering,request]);
+    void request("/api/v1/torchling/workflow-drafts?gateway=1", { signal: abort.signal })
+      .then(async (res) => {
+        if (!res.ok) throw Error();
+        return res.json();
+      })
+      .then((data) => {
+        if (!abort.signal.aborted) {
+          setGatewayOptions(data.options);
+          setGatewayNotices(data.notices ?? []);
+        }
+      })
+      .catch(() => {
+        if (!abort.signal.aborted) setGatewayError(true);
+      });
+    return () => abort.abort();
+  }, [engineering, request]);
   const botId = n?.kind === "BOT_TASK" ? n.botId : "";
   const [result, setResult] = useState<{
     botId: string;
-    roles: { id: string; name: string; output:string; criteria:string; methods?: {name:string;digest:string}[] }[];
+    roles: {
+      id: string;
+      name: string;
+      output: string;
+      criteria: string;
+      methods?: { name: string; digest: string }[];
+    }[];
     failed: boolean;
   } | null>(null);
   useEffect(() => {
     if (!botId) return;
     const controller = new AbortController();
-    void request("/api/v1/torchling/workflow-drafts?bot=" + encodeURIComponent(botId), {
+    void request(`/api/v1/torchling/workflow-drafts?bot=${encodeURIComponent(botId)}`, {
       signal: controller.signal,
     })
       .then(async (response) => {
@@ -131,17 +183,20 @@ export function WorkflowCanvas({
     return () => controller.abort();
   }, [botId, request]);
   const choices = result?.botId === botId ? result.roles : [];
-  function roleDefaults(node: DraftNode, next?: Pick<DraftNode,"output"|"criteria">) {
-    const previous = node.kind === "ENGINEERING_TASK"
-      ? gatewayOptions?.find(o=>o.bot===node.botId && o.roleId===node.assignmentRoleId)
-      : choices.find(r=>r.id===node.assignmentRoleId);
-    const overrides = node.roleFieldOverrides ?? (["output","criteria"] as const).filter(
-      key=>Boolean(node[key]) && node[key]!==previous?.[key],
-    );
+  function roleDefaults(node: DraftNode, next?: Pick<DraftNode, "output" | "criteria">) {
+    const previous =
+      node.kind === "ENGINEERING_TASK"
+        ? gatewayOptions?.find((o) => o.bot === node.botId && o.roleId === node.assignmentRoleId)
+        : choices.find((r) => r.id === node.assignmentRoleId);
+    const overrides =
+      node.roleFieldOverrides ??
+      (["output", "criteria"] as const).filter(
+        (key) => Boolean(node[key]) && node[key] !== previous?.[key],
+      );
     return {
       roleFieldOverrides: overrides,
-      output: overrides.includes("output") ? node.output : next?.output ?? "",
-      criteria: overrides.includes("criteria") ? node.criteria : next?.criteria ?? "",
+      output: overrides.includes("output") ? node.output : (next?.output ?? ""),
+      criteria: overrides.includes("criteria") ? node.criteria : (next?.criteria ?? ""),
     };
   }
   function edit(p: Partial<DraftNode>) {
@@ -163,17 +218,25 @@ export function WorkflowCanvas({
       setLink(false);
     }
   }
-  const w = Math.max(580, Math.floor(viewportWidth / zoom), ...displayed.map((n) => n.x + width + 48)),
+  const w = Math.max(
+      580,
+      Math.floor(viewportWidth / zoom),
+      ...displayed.map((n) => n.x + width + 48),
+    ),
     h = Math.max(290, ...displayed.map((n) => n.y + height + 48));
   const nodes = new Map(displayed.map((n) => [n.id, n]));
-  const botNames = new Map(bots.map(b => [b.id, b.name]));
-  const available=choices.find(r=>r.id===n?.assignmentRoleId)?.methods??[];
-  const wanted=workflowMethodNames(n?.input??"");
-  function toggleMethod(name:string,checked:boolean){
-    if(!n)return;
-    const input=checked?["使用自训技能："+name,n.input].filter(Boolean).join("\n"):
-      n.input.split(/\r?\n/).filter(line=>!workflowMethodNames(line).includes(name)).join("\n");
-    edit({input});
+  const botNames = new Map(bots.map((b) => [b.id, b.name]));
+  const available = choices.find((r) => r.id === n?.assignmentRoleId)?.methods ?? [];
+  const wanted = workflowMethodNames(n?.input ?? "");
+  function toggleMethod(name: string, checked: boolean) {
+    if (!n) return;
+    const input = checked
+      ? [`使用自训技能：${name}`, n.input].filter(Boolean).join("\n")
+      : n.input
+          .split(/\r?\n/)
+          .filter((line) => !workflowMethodNames(line).includes(name))
+          .join("\n");
+    edit({ input });
   }
   const inspector = useRef<HTMLElement>(null);
   function inspect(id: string) {
@@ -195,7 +258,7 @@ export function WorkflowCanvas({
   }
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap items-center gap-1" aria-label="节点面板">
+      <fieldset className="flex flex-wrap items-center gap-1" aria-label="节点面板">
         {Object.entries(workflowNodeNames).map(([k, label]) => (
           <Button
             key={k}
@@ -220,16 +283,21 @@ export function WorkflowCanvas({
           <LayoutGrid />
           横向排列
         </Button>
-      </div>
-      <label className="inline-flex items-center gap-2 text-caption">
+      </fieldset>
+      <label htmlFor={`${fieldId}-zoom`} className="inline-flex items-center gap-2 text-caption">
         画布缩放
-        <select value={zoom} onChange={(e) => setZoom(Number(e.target.value))}>
-          {[0.5, 0.75, 1, 1.25, 1.5].map((z) => (
-            <option value={z} key={z}>
-              {z * 100}%
-            </option>
-          ))}
-        </select>
+        <OptionSelect
+          id={`${fieldId}-zoom`}
+          aria-label="画布缩放"
+          value={String(zoom)}
+          onValueChange={(value) => setZoom(Number(value))}
+          options={[0.5, 0.75, 1, 1.25, 1.5].map((z) => ({
+            value: String(z),
+            label: `${z * 100}%`,
+          }))}
+          className="w-auto"
+          size="sm"
+        />
       </label>
       <div
         ref={viewport}
@@ -258,14 +326,14 @@ export function WorkflowCanvas({
         }}
       >
         <div style={{ width: w * zoom, height: h * zoom, overflow: "hidden" }}>
-          <div
+          <fieldset
             ref={board}
             aria-label="流程画布"
             className="relative"
             style={{
               width: w,
               height: h,
-              transform: "scale(" + zoom + ")",
+              transform: `scale(${zoom})`,
               transformOrigin: "top left",
             }}
             onDragOver={(e) => e.preventDefault()}
@@ -316,23 +384,48 @@ export function WorkflowCanvas({
                 key={a.id}
                 onPointerDown={(e) => {
                   if (!e.isPrimary || e.button !== 0) return;
-                  const rect=e.currentTarget.getBoundingClientRect();
-                  drag.current={id:a.id,pointer:e.pointerId,startX:e.clientX,startY:e.clientY,offsetX:(e.clientX-rect.left)/zoom,offsetY:(e.clientY-rect.top)/zoom,moved:false};
-                  skipClick.current=false;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  drag.current = {
+                    id: a.id,
+                    pointer: e.pointerId,
+                    startX: e.clientX,
+                    startY: e.clientY,
+                    offsetX: (e.clientX - rect.left) / zoom,
+                    offsetY: (e.clientY - rect.top) / zoom,
+                    moved: false,
+                  };
+                  skipClick.current = false;
                   e.currentTarget.setPointerCapture(e.pointerId);
                 }}
-                onPointerMove={(e) => { const pos=draggedPosition(e); if(pos) setPreview(pos); }}
-                onPointerUp={(e) => {
-                  const pos=draggedPosition(e);
-                  if(pos) {
-                    skipClick.current=true; select(a.id); setLink(false);
-                    change({...d,nodes:d.nodes.map(node => node.id === pos.id ? {...node,x:pos.x,y:pos.y} : node)});
-                  }
-                  drag.current=null; setPreview(null);
+                onPointerMove={(e) => {
+                  const pos = draggedPosition(e);
+                  if (pos) setPreview(pos);
                 }}
-                onLostPointerCapture={() => {drag.current=null; setPreview(null);}}
+                onPointerUp={(e) => {
+                  const pos = draggedPosition(e);
+                  if (pos) {
+                    skipClick.current = true;
+                    select(a.id);
+                    setLink(false);
+                    change({
+                      ...d,
+                      nodes: d.nodes.map((node) =>
+                        node.id === pos.id ? { ...node, x: pos.x, y: pos.y } : node,
+                      ),
+                    });
+                  }
+                  drag.current = null;
+                  setPreview(null);
+                }}
+                onLostPointerCapture={() => {
+                  drag.current = null;
+                  setPreview(null);
+                }}
                 aria-pressed={a.id === active}
-                onClick={(e) => { if (!skipClick.current || e.detail === 0) choose(a.id); skipClick.current=false; }}
+                onClick={(e) => {
+                  if (!skipClick.current || e.detail === 0) choose(a.id);
+                  skipClick.current = false;
+                }}
                 className={
                   "absolute grid touch-none select-none cursor-grab active:cursor-grabbing place-content-center truncate rounded-xl border bg-card px-2 text-body-sm shadow-sm hover:bg-muted " +
                   (active === a.id ? "border-primary" : "border-border")
@@ -340,38 +433,73 @@ export function WorkflowCanvas({
                 style={{ left: a.x, top: a.y, width, height }}
               >
                 <span className="truncate">{a.name || workflowNodeNames[a.kind]}</span>
-                {a.kind === "BOT_TASK" && <span className="truncate text-caption text-muted-foreground">
-                  {botNames.get(a.botId) ?? "待指定 Bot"}
-                </span>}
+                {a.kind === "BOT_TASK" && (
+                  <span className="truncate text-caption text-muted-foreground">
+                    {botNames.get(a.botId) ?? "待指定 Bot"}
+                  </span>
+                )}
               </button>
             ))}
-          </div>
+          </fieldset>
         </div>
       </div>
       <details className="rounded-xl border p-3">
         <summary className="cursor-pointer text-body-sm font-medium">分工与交接</summary>
         <ul className="mt-2 divide-y">
-          {d.nodes.filter(node => node.kind !== "END").map(node => {
-            const outgoing = d.edges.filter(edge => edge.from === node.id);
-            return <li className="py-2 text-body-sm" key={node.id}>
-              <Button variant="ghost" size="xs" onClick={() => inspect(node.id)}>{node.name || workflowNodeNames[node.kind]}</Button>
-              {node.kind === "BOT_TASK" && <span className="ml-2">{botNames.get(node.botId) ?? "待指定 Bot"} · {node.role || "待选岗位"}</span>}
-              {node.output && <p className="break-words text-muted-foreground">交付物：{node.output}</p>}
-              {outgoing.length ? outgoing.map(edge => {
-                const next = nodes.get(edge.to);
-                return <p key={edge.to} className="break-words text-muted-foreground">
-                  {edge.condition || (node.kind === "CONDITION" ? "默认分支" : "下一步")} → {next?.name || (next ? workflowNodeNames[next.kind] : "目标节点缺失")}
-                  {next?.kind === "BOT_TASK" && " · " + (botNames.get(next.botId) ?? "待指定 Bot")}
-                  {edge.maxReturns > 0 && " · 最多返工 " + edge.maxReturns + " 次"}
-                </p>;
-              }) : <p className="text-muted-foreground">待连接下一步</p>}
-            </li>;
-          })}
+          {d.nodes
+            .filter((node) => node.kind !== "END")
+            .map((node) => {
+              const outgoing = d.edges.filter((edge) => edge.from === node.id);
+              return (
+                <li className="py-2 text-body-sm" key={node.id}>
+                  <Button variant="ghost" size="xs" onClick={() => inspect(node.id)}>
+                    {node.name || workflowNodeNames[node.kind]}
+                  </Button>
+                  {node.kind === "BOT_TASK" && (
+                    <span className="ml-2">
+                      {botNames.get(node.botId) ?? "待指定 Bot"}
+                      <span className="ms-2 text-muted-foreground">{node.role || "待选岗位"}</span>
+                    </span>
+                  )}
+                  {node.output && (
+                    <p className="break-words text-muted-foreground">交付物：{node.output}</p>
+                  )}
+                  {outgoing.length ? (
+                    outgoing.map((edge) => {
+                      const next = nodes.get(edge.to);
+                      return (
+                        <p key={edge.to} className="break-words text-muted-foreground">
+                          {edge.condition || (node.kind === "CONDITION" ? "默认分支" : "下一步")} →{" "}
+                          {next?.name || (next ? workflowNodeNames[next.kind] : "目标节点缺失")}
+                          {next?.kind === "BOT_TASK" && (
+                            <span className="ms-2 text-muted-foreground">
+                              {botNames.get(next.botId) ?? "待指定 Bot"}
+                            </span>
+                          )}
+                          {edge.maxReturns > 0 && (
+                            <span className="ms-2 text-muted-foreground">
+                              最多返工 {edge.maxReturns} 次
+                            </span>
+                          )}
+                        </p>
+                      );
+                    })
+                  ) : (
+                    <p className="text-muted-foreground">待连接下一步</p>
+                  )}
+                </li>
+              );
+            })}
         </ul>
       </details>
       {link && <p role="status">点选目标节点以完成连线。</p>}
       {n && (
-        <section ref={inspector} tabIndex={-1} aria-label="节点属性" className="space-y-3 rounded-xl border p-4">
+        <section
+          ref={inspector}
+          tabIndex={-1}
+          aria-label="节点属性"
+          className="space-y-3 rounded-xl border p-4"
+        >
           <div className="flex flex-wrap items-center gap-2">
             <strong className="mr-auto">{workflowNodeNames[n.kind]}属性</strong>
             <Button
@@ -412,24 +540,82 @@ export function WorkflowCanvas({
             {n.kind === "ENGINEERING_TASK" && (
               <Field>
                 <FieldLabel htmlFor="wf-engineering-role">工程 Bot 与执行岗位</FieldLabel>
-                <OptionSelect id="wf-engineering-role"
-                  value={gatewayOptions?.some(o=>o.bot===n.botId && o.roleId===n.assignmentRoleId)?n.botId+"|"+n.assignmentRoleId:null}
-                  placeholder={gatewayError?"工程授权读取失败":gatewayOptions===null?"读取授权中…":gatewayOptions.length?"选择执行岗位":"没有可用的工程任职或目标授权"}
-                  options={(gatewayOptions??[]).map(o=>({value:o.bot+"|"+o.roleId,label:o.name+" · "+o.role}))}
-                  onValueChange={key=>{const o=gatewayOptions?.find(o=>o.bot+"|"+o.roleId===key);if(o)edit({...roleDefaults(n,o),botId:o.bot,role:o.role,assignmentRoleId:o.roleId,gatewayTarget:o.target,gatewayKind:o.kind})}}/>
-                {gatewayNotices.map((notice,i)=><p key={i} className="text-caption text-muted-foreground">{notice}</p>)}
-                <p className="text-caption text-muted-foreground">{!n.gatewayTarget?"仅可使用执行 Bot 本人的长期授权。":n.gatewayKind==="add-boundary-test" ? "在授权分支为 readme_title 添加空输入测试，返回变更、测试和提交记录。" : "当前工程类型用于修复示例仓库 README 的 BOM。"}</p>
-                {n.gatewayTarget && <p className="text-caption">{n.gatewayTarget.project} · {n.gatewayTarget.repository} · {n.gatewayTarget.branch}</p>}
+                <OptionSelect
+                  id="wf-engineering-role"
+                  value={
+                    gatewayOptions?.some(
+                      (o) => o.bot === n.botId && o.roleId === n.assignmentRoleId,
+                    )
+                      ? `${n.botId}|${n.assignmentRoleId}`
+                      : null
+                  }
+                  placeholder={
+                    gatewayError
+                      ? "工程授权读取失败"
+                      : gatewayOptions === null
+                        ? "读取授权中…"
+                        : gatewayOptions.length
+                          ? "选择执行岗位"
+                          : "没有可用的工程任职或目标授权"
+                  }
+                  options={(gatewayOptions ?? []).map((o) => ({
+                    value: `${o.bot}|${o.roleId}`,
+                    label: `${o.name}（${o.role}）`,
+                  }))}
+                  onValueChange={(key) => {
+                    const o = gatewayOptions?.find((o) => `${o.bot}|${o.roleId}` === key);
+                    if (o)
+                      edit({
+                        ...roleDefaults(n, o),
+                        botId: o.bot,
+                        role: o.role,
+                        assignmentRoleId: o.roleId,
+                        gatewayTarget: o.target,
+                        gatewayKind: o.kind,
+                      });
+                  }}
+                />
+                {gatewayNotices.map((notice, i) => (
+                  <p key={i} className="text-caption text-muted-foreground">
+                    {notice}
+                  </p>
+                ))}
+                <p className="text-caption text-muted-foreground">
+                  {!n.gatewayTarget
+                    ? "仅可使用执行 Bot 本人的长期授权。"
+                    : n.gatewayKind === "add-boundary-test"
+                      ? "在授权分支为 readme_title 添加空输入测试，返回变更、测试和提交记录。"
+                      : "当前工程类型用于修复示例仓库 README 的 BOM。"}
+                </p>
+                {n.gatewayTarget && (
+                  <p className="text-caption">
+                    {n.gatewayTarget.project}
+                    <span className="ms-2 text-muted-foreground">{n.gatewayTarget.repository}</span>
+                    <span className="ms-2 text-muted-foreground">{n.gatewayTarget.branch}</span>
+                  </p>
+                )}
               </Field>
             )}
             {n.kind === "BOT_TASK" && (
               <>
                 <Field>
                   <FieldLabel>允许本节点使用的工具</FieldLabel>
-                  {(["skill_read","read_workflow_input"] as const).map(tool=><label key={tool} className="flex items-center gap-2 text-body-sm">
-                    <input type="checkbox" checked={n.nodeTools?.includes(tool) ?? false} onChange={e=>edit({nodeTools:e.target.checked?[...(n.nodeTools??[]),tool]:(n.nodeTools??[]).filter(k=>k!==tool)})}/>
-                    {tool==="skill_read"?"读取本岗位可用技能":"按需读取直接上游成果"}
-                  </label>)}
+                  {(["skill_read", "read_workflow_input"] as const).map((tool) => (
+                    <label key={tool} className="flex items-center gap-2 text-body-sm">
+                      <input
+                        type="checkbox"
+                        checked={n.nodeTools?.includes(tool) ?? false}
+                        onChange={(e) =>
+                          edit({
+                            nodeTools: e.target.checked
+                              ? [...(n.nodeTools ?? []), tool]
+                              : (n.nodeTools ?? []).filter((k) => k !== tool),
+                          })
+                        }
+                      />
+                      {tool === "skill_read" ? "读取本岗位可用技能" : "按需读取直接上游成果"}
+                    </label>
+                  ))}
                 </Field>
                 <Field>
                   <FieldLabel htmlFor="wf-bot">执行 Bot</FieldLabel>
@@ -465,11 +651,23 @@ export function WorkflowCanvas({
                     }
                     options={choices.map((r) => ({ value: r.id, label: r.name }))}
                     onValueChange={(id) => {
-                      const choice = choices.find(r=>r.id===id);
-                      if (choice) edit({...roleDefaults(n,choice),assignmentRoleId:id,role:choice.name});
+                      const choice = choices.find((r) => r.id === id);
+                      if (choice)
+                        edit({
+                          ...roleDefaults(n, choice),
+                          assignmentRoleId: id,
+                          role: choice.name,
+                        });
                     }}
                   />
-                  {n.assignmentRoleId && choices.some(r=>r.id===n.assignmentRoleId && (r.output || r.criteria)) && <p className="text-caption text-muted-foreground">输出和完成标准可按本次任务修改。</p>}
+                  {n.assignmentRoleId &&
+                    choices.some(
+                      (r) => r.id === n.assignmentRoleId && (r.output || r.criteria),
+                    ) && (
+                      <p className="text-caption text-muted-foreground">
+                        输出和完成标准可按本次任务修改。
+                      </p>
+                    )}
                   {n.role &&
                     (!n.assignmentRoleId ||
                       (result?.botId === botId &&
@@ -488,61 +686,116 @@ export function WorkflowCanvas({
                 [
                   ["input", "输入", "例如：根据上一步提交的三份供应商报价，比较价格和交期。"],
                   ["output", "输出", "例如：交付一张对比表，列出供应商、报价、交期和资料出处。"],
-                  ["criteria", "完成标准", "例如：三家供应商均有记录；未提供的价格或交期标为「待确认」。"],
+                  [
+                    "criteria",
+                    "完成标准",
+                    "例如：三家供应商均有记录；未提供的价格或交期标为「待确认」。",
+                  ],
                 ] as const
-              ).filter(([key])=>n.kind!=="ENGINEERING_TASK" || n.gatewayKind==="add-boundary-test" || key!=="input").map(([key, label, example]) => (
-                <Field key={key}>
-                  <FieldLabel htmlFor={"wf-" + key}>{engineering && key==="input" ? "本次工程目标" : label}</FieldLabel>
-                  <Textarea
-                    id={"wf-" + key}
-                    rows={2}
-                    placeholder={engineering && key==="input" ? "例如：覆盖 Markdown 为空字符串时的标题解析结果。" : example}
-                    maxLength={1500}
-                    value={n[key]}
-                    onChange={(e) => {
-                      const roleNode = n.kind === "BOT_TASK" || n.kind === "ENGINEERING_TASK";
-                      const overrides = key !== "input" && roleNode
-                        ? [...new Set([...roleDefaults(n).roleFieldOverrides, key])] : n.roleFieldOverrides;
-                      edit({ [key]: e.target.value, roleFieldOverrides: overrides });
-                    }}
-                  />
-                </Field>
-              ))}
+              )
+                .filter(
+                  ([key]) =>
+                    n.kind !== "ENGINEERING_TASK" ||
+                    n.gatewayKind === "add-boundary-test" ||
+                    key !== "input",
+                )
+                .map(([key, label, example]) => (
+                  <Field key={key}>
+                    <FieldLabel htmlFor={`wf-${key}`}>
+                      {engineering && key === "input" ? "本次工程目标" : label}
+                    </FieldLabel>
+                    <Textarea
+                      id={`wf-${key}`}
+                      rows={2}
+                      placeholder={
+                        engineering && key === "input"
+                          ? "例如：覆盖 Markdown 为空字符串时的标题解析结果。"
+                          : example
+                      }
+                      maxLength={1500}
+                      value={n[key]}
+                      onChange={(e) => {
+                        const roleNode = n.kind === "BOT_TASK" || n.kind === "ENGINEERING_TASK";
+                        const overrides =
+                          key !== "input" && roleNode
+                            ? [...new Set([...roleDefaults(n).roleFieldOverrides, key])]
+                            : n.roleFieldOverrides;
+                        edit({ [key]: e.target.value, roleFieldOverrides: overrides });
+                      }}
+                    />
+                  </Field>
+                ))}
           </div>
-          {n.kind==="BOT_TASK" && n.assignmentRoleId && n.nodeTools?.includes("skill_read") && result?.botId===n.botId && !result.failed && (
-            <fieldset className="mt-3 space-y-2 rounded-xl border p-3">
-              <legend className="px-1 text-body-sm font-medium">本岗位的自训技能</legend>
-              <div className="flex flex-wrap gap-2">
-                {[...new Set([...available.map(m=>m.name),...wanted])].map(name=>{
-                  const candidates=available.filter(x=>x.name===name);
-                  const current=candidates.length===1?candidates[0]:undefined;
-                  const saved=n.methodPins?.find(s=>s.name===name);
-                  const checked=wanted.includes(name);
-                  return <label key={name} className="flex items-center gap-2 rounded-lg border px-3 py-2 text-body-sm">
-                    <input type="checkbox" checked={checked} disabled={!checked && (!current || n.input.length+name.length+8>1500)}
-                      onChange={e=>toggleMethod(name,e.target.checked)}/>
-                    <span className="break-all">{name||"未填技能名"}</span>
-                    {!current?<span>不可用</span>:checked && saved && saved.digest!==current.digest?<span>有新版本</span>:null}
-                  </label>;
-                })}
-                {!available.length && !wanted.length && <p className="text-caption text-muted-foreground">当前 Bot 尚未为此岗位绑定自训技能。</p>}
-              </div>
-              <p className="text-caption text-muted-foreground">可多选。勾选后自动写入节点输入，取消勾选会移除对应指令。</p>
-            </fieldset>
-          )}
-          {n.kind==="BOT_TASK" && workflowMethodNames(n.input).length>0 && (
+          {n.kind === "BOT_TASK" &&
+            n.assignmentRoleId &&
+            n.nodeTools?.includes("skill_read") &&
+            result?.botId === n.botId &&
+            !result.failed && (
+              <fieldset className="mt-3 space-y-2 rounded-xl border p-3">
+                <legend className="px-1 text-body-sm font-medium">本岗位的自训技能</legend>
+                <div className="flex flex-wrap gap-2">
+                  {[...new Set([...available.map((m) => m.name), ...wanted])].map((name) => {
+                    const candidates = available.filter((x) => x.name === name);
+                    const current = candidates.length === 1 ? candidates[0] : undefined;
+                    const saved = n.methodPins?.find((s) => s.name === name);
+                    const checked = wanted.includes(name);
+                    return (
+                      <label
+                        key={name}
+                        className="flex items-center gap-2 rounded-lg border px-3 py-2 text-body-sm"
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          disabled={
+                            !checked && (!current || n.input.length + name.length + 8 > 1500)
+                          }
+                          onChange={(e) => toggleMethod(name, e.target.checked)}
+                        />
+                        <span className="break-all">{name || "未填技能名"}</span>
+                        {!current ? (
+                          <span>不可用</span>
+                        ) : checked && saved && saved.digest !== current.digest ? (
+                          <span>有新版本</span>
+                        ) : null}
+                      </label>
+                    );
+                  })}
+                  {!available.length && !wanted.length && (
+                    <p className="text-caption text-muted-foreground">
+                      当前 Bot 尚未为此岗位绑定自训技能。
+                    </p>
+                  )}
+                </div>
+                <p className="text-caption text-muted-foreground">
+                  可多选。勾选后自动写入节点输入，取消勾选会移除对应指令。
+                </p>
+              </fieldset>
+            )}
+          {n.kind === "BOT_TASK" && workflowMethodNames(n.input).length > 0 && (
             <div className="mt-2 space-y-1 text-body-sm">
               <strong>上次保存的自训技能版本</strong>
-              {workflowMethodNames(n.input).map(name=>{
-                const pin=n.methodPins?.find(s=>s.name===name);
-                return <div className="flex flex-wrap items-center gap-2" key={name}>
-                  <span>{name}</span><code title={pin?.digest}>{pin?pin.digest.slice(0,12):"待保存"}</code>
-                </div>;
+              {workflowMethodNames(n.input).map((name) => {
+                const pin = n.methodPins?.find((s) => s.name === name);
+                return (
+                  <div className="flex flex-wrap items-center gap-2" key={name}>
+                    <span>{name}</span>
+                    <code title={pin?.digest}>{pin ? pin.digest.slice(0, 12) : "待保存"}</code>
+                  </div>
+                );
               })}
-              <p className="text-muted-foreground">保存将锁定当前版本。技能有更新时，旧版本将无法启动，请复核后保存并发布新修订。</p>
+              <p className="text-muted-foreground">
+                保存将锁定当前版本。技能有更新时，旧版本将无法启动，请复核后保存并发布新修订。
+              </p>
             </div>
           )}
-          {n.kind==="BOT_TASK" && <p className="text-body-sm text-muted-foreground">需要自动核对表格时，请在完成标准中单独写一行「必填列：品名、数量、单位、来源」。还可逐行写「单位一致：采购单位=报价单位」「乘积核对：金额=数量×单价」。只提交一张 Markdown 表格，金额按纯数字精确核对，不做舍入或单位换算。未通过会阻止下游执行。其他要求由复核人判断。</p>}
+          {n.kind === "BOT_TASK" && (
+            <p className="text-body-sm text-muted-foreground">
+              需要自动核对表格时，请在完成标准中单独写一行「必填列：品名、数量、单位、来源」。还可逐行写「单位一致：采购单位=报价单位」「乘积核对：金额=数量×单价」。只提交一张
+              Markdown
+              表格，金额按纯数字精确核对，不做舍入或单位换算。未通过会阻止下游执行。其他要求由复核人判断。
+            </p>
+          )}
           {d.edges
             .filter((e) => e.from === active)
             .map((edge) => {
@@ -553,18 +806,18 @@ export function WorkflowCanvas({
                 <div className="flex flex-wrap items-end gap-2 border-t pt-3" key={edge.to}>
                   <span className="self-center text-body-sm">→ {nodes.get(edge.to)?.name}</span>
                   <Field className="min-w-32 flex-1">
-                    <FieldLabel htmlFor={"cond-" + edge.to}>通过条件（空白为默认）</FieldLabel>
+                    <FieldLabel htmlFor={`cond-${edge.to}`}>通过条件（空白为默认）</FieldLabel>
                     <Input
-                      id={"cond-" + edge.to}
+                      id={`cond-${edge.to}`}
                       maxLength={120}
                       value={edge.condition}
                       onChange={(e) => patch({ condition: e.target.value })}
                     />
                   </Field>
                   <Field className="w-28">
-                    <FieldLabel htmlFor={"limit-" + edge.to}>返工次数上限</FieldLabel>
+                    <FieldLabel htmlFor={`limit-${edge.to}`}>返工次数上限</FieldLabel>
                     <Input
-                      id={"limit-" + edge.to}
+                      id={`limit-${edge.to}`}
                       type="number"
                       min={0}
                       max={100}

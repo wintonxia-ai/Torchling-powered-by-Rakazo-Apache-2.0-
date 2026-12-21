@@ -36,7 +36,6 @@ describe.skipIf(!enabled)("board prefix rename (PostgreSQL)", () => {
           name: "Board rename",
           email: `${userId}@rakazo.test`,
           emailVerified: false,
-          labs: ["board"],
         },
       });
       await prisma.organization.create({

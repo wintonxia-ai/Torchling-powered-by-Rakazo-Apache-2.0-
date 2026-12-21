@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
 import { i18n } from "@lingui/core";
+import { mcpSourcePresetsFor } from "@rakazo/core";
 import { deferred, flush } from "@rakazo/core/test-async";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactElement, ReactNode } from "react";
 import { act, cloneElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ReadOnlyCatalog } from "../../components/capability-center/catalog-access";
 import { PluginsPanel } from "./PluginsOverlay";
 import { SourceFormView, useSourceForm } from "./source-form";
 
@@ -15,7 +17,7 @@ const api = vi.hoisted(() => ({
     list: vi.fn(),
     tools: vi.fn(),
   },
-  capabilities: { list: vi.fn(), catalogSearch: vi.fn(), sourcePresets: vi.fn() },
+  capabilities: { list: vi.fn(), catalogSearch: vi.fn(), sourcePresets: vi.fn(), install: vi.fn() },
   mcp: { servers: { list: vi.fn() }, assignments: { list: vi.fn() } },
   marketplace: { catalog: vi.fn() },
 }));
@@ -56,7 +58,6 @@ vi.mock("@rakazo/ui-web", async () => {
       "DropdownMenu",
       "DropdownMenuContent",
       "DropdownMenuSeparator",
-      "DropdownMenuTrigger",
       "Field",
       "FieldDescription",
       "FieldLabel",
@@ -64,6 +65,11 @@ vi.mock("@rakazo/ui-web", async () => {
       "SectionHeading",
       "Spinner",
     ].map((name) => [name, container]),
+    [
+      "DropdownMenuTrigger",
+      ({ children, render }: { children?: ReactNode; render: ReactElement }) =>
+        cloneElement(render, undefined, children),
+    ],
     [
       "DropdownMenuItem",
       ({ children, onClick }: { children?: ReactNode; onClick?: () => void }) =>
@@ -129,6 +135,7 @@ beforeEach(() => {
   api.connections.list.mockReset().mockResolvedValue([]);
   api.connections.tools.mockReset().mockResolvedValue([]);
   api.capabilities.list.mockReset().mockResolvedValue([]);
+  api.capabilities.install.mockReset().mockResolvedValue({});
   api.capabilities.sourcePresets.mockReset().mockResolvedValue([]);
   api.capabilities.catalogSearch
     .mockReset()
@@ -192,6 +199,152 @@ function publicSearches() {
     .map(([input]) => input as { usePublicCatalog?: boolean })
     .filter((input) => input.usePublicCatalog);
 }
+
+it("shows usable connectors and search without preview cards when the marketplace is isolated", async () => {
+  api.capabilities.sourcePresets.mockResolvedValue(mcpSourcePresetsFor("https://example.test"));
+  api.marketplace.catalog.mockResolvedValue({
+    entries: [],
+    unavailableRegistries: [],
+    skippedEntries: 0,
+    externalCatalogStatus: "isolated",
+  });
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <PluginsPanel />
+      </QueryClientProvider>,
+    ),
+  );
+  const list = host.querySelector("#integration-list")!;
+  const add = (name: string) =>
+    list.querySelector<HTMLButtonElement>(`button[aria-label="Add ${name}"]`);
+  await vi.waitFor(() => expect(add("GitHub")).toBeTruthy());
+  expect(add("Linear")).toBeTruthy();
+  expect(list.textContent).not.toMatch(
+    /本机精选|内置目录|仅供预览|采购比价|值班交接|Managed apps haven/,
+  );
+  expect(host.querySelector('button[aria-label="Add custom"]')).toBeTruthy();
+  await type(searchBox(), "采购比价");
+  expect(list.querySelector('[data-testid="plugin-row"]')).toBeNull();
+  expect(list.querySelector('[role="status"]')?.textContent).toContain("No matches");
+  await type(searchBox(), "linEAR");
+  expect(add("GitHub")).toBeNull();
+  await act(async () => add("Linear")!.click());
+  expect(list.textContent).toContain("Save and sign in");
+  await act(async () =>
+    list.querySelector<HTMLButtonElement>('button[aria-label="Back"]')!.click(),
+  );
+  await type(searchBox(), "git");
+  await act(async () => add("GitHub")!.click());
+  expect(list.textContent).toContain("Personal access token");
+  expect(publicSearches()).toHaveLength(0);
+});
+
+it("lists connected apps without filling missing featured slots", async () => {
+  api.connections.catalog.mockResolvedValue([
+    {
+      connectorId: "fixture",
+      slug: "slack",
+      name: "Slack",
+      logo: null,
+      connected: true,
+      noAuth: false,
+    },
+  ]);
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <PluginsPanel />
+      </QueryClientProvider>,
+    ),
+  );
+  await vi.waitFor(() =>
+    expect(host.querySelector('[data-testid="connection-tile-slack"]')).toBeTruthy(),
+  );
+  const list = host.querySelector("#integration-list")!;
+  expect(list.textContent).toContain("Slack");
+  expect(list.textContent).not.toMatch(/Not in the plugin catalog|More apps|Gmail/);
+});
+
+it.each([
+  ["MCP server", "mcp", "https://example.test/mcp"],
+  ["OpenAPI", "api", "https://example.test/openapi.json"],
+])("submits a custom %s from the add menu without a marketplace", async (label, kind, source) => {
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <PluginsPanel />
+      </QueryClientProvider>,
+    ),
+  );
+  await vi.waitFor(() => expect(searchBox().disabled).toBe(false));
+  const menuItem = [...host.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+    (item) => item.textContent === label,
+  );
+  await act(async () => menuItem!.click());
+  const form = host.querySelector("form")!;
+  const [name, address] = form.querySelectorAll("input");
+  await type(name!, "Tracker");
+  await type(address!, source);
+  await act(async () => form.requestSubmit());
+  expect(api.capabilities.install).toHaveBeenCalledWith(
+    expect.objectContaining({ kind, source, name: "Tracker" }),
+  );
+});
+
+it("keeps a partial registry failure visible until a successful catalog retry", async () => {
+  api.marketplace.catalog.mockResolvedValueOnce({
+    entries: [],
+    unavailableRegistries: ["offline"],
+  });
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={client}>
+        <PluginsPanel />
+      </QueryClientProvider>,
+    ),
+  );
+  await vi.waitFor(async () => {
+    await act(flush);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(
+      "Some plugins could not be loaded.",
+    );
+  });
+  await act(async () => host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
+  await vi.waitFor(async () => {
+    await act(flush);
+    expect(host.textContent).not.toContain("Some plugins could not be loaded.");
+  });
+  expect(api.marketplace.catalog).toHaveBeenCalledTimes(2);
+});
+
+it("only offers plugin submission in an editable catalog", async () => {
+  async function renderCatalog(readOnly: boolean) {
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <ReadOnlyCatalog.Provider value={readOnly}>
+            <PluginsPanel />
+          </ReadOnlyCatalog.Provider>
+        </QueryClientProvider>,
+      ),
+    );
+    await act(flush);
+  }
+  const submit = (selector: string) =>
+    [...host.querySelectorAll(selector)].filter((el) =>
+      (el.getAttribute("aria-label") ?? el.textContent)?.includes("Submit a plugin"),
+    );
+  await renderCatalog(false);
+  await vi.waitFor(() => expect(submit("a[href]")).toHaveLength(1));
+  await renderCatalog(true);
+  expect(host.textContent).toContain("仅浏览");
+  expect(submit("a[href], [role=link]")).toHaveLength(0);
+  expect(submit("button, [role=button]")).toHaveLength(0);
+  await vi.waitFor(() => expect(searchBox().disabled).toBe(false));
+  await renderCatalog(false);
+  expect(submit("a[href]")).toHaveLength(1);
+});
 
 it("shows public catalog results inline and sends nothing there until asked", async () => {
   await act(async () =>

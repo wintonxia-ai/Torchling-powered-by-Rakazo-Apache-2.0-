@@ -1,0 +1,436 @@
+import { once } from "node:events";
+import { createServer } from "node:http";
+import type { AgentRunRequest } from "@rakazo/adapter-kit";
+import {
+  createFailClosedStageAPorts,
+  ExecutionContextSchema,
+  StepLayersSchema,
+} from "@rakazo/contracts/stage-a";
+import { positionLabels } from "@rakazo/db";
+import { expect, it, vi } from "vitest";
+import { PiAgentRuntime } from "../../runtime/pi/pi-runtime.js";
+import { checkAction } from "../access/check-action.js";
+import { stageAHooks, withAuthorizedTurn } from "../access/dispatch-guard.js";
+import {
+  action,
+  body,
+  entry,
+  facts,
+  limit,
+  ref,
+  scope,
+  signal,
+  subject,
+} from "../access/fixture.js";
+import { PositionCache, systemSlot } from "../access/position.prompt.js";
+import { planSteps } from "../schedule/planner.js";
+import { ample, group, levels5, ctx as planning, state } from "../schedule/samples.js";
+import { buildStepRequest } from "../schedule/step-request.js";
+import { checkBody, conversation, encodeConversation } from "./outbound.js";
+import { guardSources } from "./source-guard.js";
+
+type Row = { role: string; content: string; tool_call_id?: string; tool_calls?: unknown[] };
+type Payload = { messages: Row[]; extra?: unknown };
+const prior = [
+  { role: "user", id: "one", content: "第一轮问题" },
+  { role: "assistant", id: "two", content: "先前答复" },
+  { role: "user", id: "three", content: "补充背景" },
+] as const;
+const sources = [
+  {
+    content:
+      "企业标准长段落用于核对企业验收范围及说明\n\n禁止随意更改验证结果和审查依据" +
+      "核对每一条企业标准的适用范围和对应版本".repeat(4),
+  },
+  { content: "组织纲领要求逐条确认责任事项\n\n所有组织成员依据统一计划执行" },
+];
+const atoms = Array.from({ length: 12 }, (_, i) => ({
+  id: "rule-" + i,
+  requirement: "核对条款[" + i + "]",
+  passWhen: "已核对",
+  evidenceKind: "凭据",
+}));
+const tool = {
+  name: "skill_read",
+  description: "读取",
+  inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
+};
+
+async function loopback(useTool = false) {
+  const requests: string[] = [];
+  const server = createServer(async (req, res) => {
+    if (req.url !== "/v1/chat/completions" || req.method !== "POST")
+      return res.writeHead(404).end();
+    const chunks: Buffer[] = [];
+    for await (const part of req) chunks.push(Buffer.from(part));
+    requests.push(Buffer.concat(chunks).toString());
+    const call = useTool && requests.length === 1;
+    const delta = call
+      ? {
+          role: "assistant",
+          tool_calls: [
+            {
+              index: 0,
+              id: "call_A",
+              type: "function",
+              function: { name: "skill_read", arguments: JSON.stringify({ name: "a" }) },
+            },
+          ],
+        }
+      : { role: "assistant", content: "已完成" };
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.end(
+      "data: " +
+        JSON.stringify({
+          id: "fixture",
+          choices: [{ index: 0, delta, finish_reason: call ? "tool_calls" : "stop" }],
+        }) +
+        "\n\ndata: [DONE]\n\n",
+    );
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  if (!address || typeof address === "string") throw Error();
+  const { port } = address;
+  const attempts = vi.fn();
+  const initialPrompt = "请核对";
+  const executeTool = vi.fn(async () => ({ content: "技能资料" }));
+  async function run(
+    history: AgentRunRequest["history"],
+    work = false,
+    mutate?: (data: Payload) => void,
+  ) {
+    const position = await new PositionCache().resolve(
+      scope,
+      [entry("A")],
+      { required: true },
+      "zh",
+      limit,
+      async (r) => body(r.id),
+    );
+    const model = ref("deepseek-chat");
+    const { actorMode, ...base } = subject;
+    const actor = { ...base, actorMode, position, eligibleModels: [model] };
+    const read = action("read");
+    const factsForRead = facts(read);
+    const permission = checkAction(actor, read, factsForRead);
+    const ctx = ExecutionContextSchema.parse({
+      ...base,
+      position,
+      eligibleModels: [model],
+      selectedModel: model,
+      permission,
+    });
+    const sourceMessageId = "current";
+    const projected = conversation({
+      history: [...history, { role: "user", content: initialPrompt, id: sourceMessageId }],
+      prompt: initialPrompt,
+      sourceMessageId,
+    });
+    const tools = useTool ? [tool] : [];
+    const step = buildStepRequest(
+      StepLayersSchema.parse([
+        "平台",
+        "身份",
+        position?.six,
+        { goal: "核对", procedure: "", constraints: work ? atoms : [], evidence: [] },
+        [],
+        [],
+        projected.history,
+        projected.latest,
+      ]),
+      tools,
+    );
+    const system = systemSlot(ctx, step);
+    const input: AgentRunRequest = {
+      botId: "bot",
+      threadId: "t",
+      runId: "r",
+      instructions: system,
+      sourceMessageId,
+      ...encodeConversation(step),
+      tools,
+      executeTool,
+      model: {
+        provider: "openai-compatible",
+        id: model.id,
+        allowPrivateEndpoint: true,
+        baseUrl: "http://127.0.0.1:" + port + "/v1",
+        contextWindow: 128000,
+        maxTokens: 4096,
+      },
+    };
+    await withAuthorizedTurn(
+      {
+        signal,
+        initial: { ctx, system, step },
+        ports: { ...createFailClosedStageAPorts(), verifyOutbound: async () => permission },
+        classify: async () => {
+          throw Error();
+        },
+        async decode(raw, _target, _signal, attempt) {
+          attempts();
+          const data: Payload = JSON.parse(raw);
+          mutate?.(data);
+          const request = checkBody(mutate ? JSON.stringify(data) : raw, step, attempt);
+          guardSources(sources, request);
+          guardSources(sources, data);
+          return { ctx, step: request, system: systemSlot(ctx, request) };
+        },
+      },
+      async () => {
+        const events = [];
+        for await (const event of new PiAgentRuntime({ stageA: stageAHooks }).run(input, {
+          signal: AbortSignal.timeout(12000),
+        }))
+          events.push(event);
+        expect(events).toContainEqual(expect.objectContaining({ type: "done", text: "已完成" }));
+      },
+    );
+  }
+  return {
+    run,
+    requests,
+    attempts,
+    executeTool,
+    close() {
+      server.close();
+      server.closeAllConnections();
+    },
+  };
+}
+
+function received(raw: string) {
+  const { messages }: Payload = JSON.parse(raw);
+  expect(messages[0]?.role).toBe("system");
+  for (const label of positionLabels) {
+    const heading = "【" + label + "】";
+    expect(messages[0]?.content).toContain(heading);
+    expect(raw.split(heading)).toHaveLength(2);
+  }
+  expect(raw).not.toMatch(
+    /人格|caution|preset|审慎性|极速出稿|日常均衡|严谨复核|团队协同|企业标准长段落|组织纲领要求/,
+  );
+  return messages.slice(1);
+}
+
+it("seq=1 sends one current message and one six-field system slot", async () => {
+  const l = await loopback();
+  try {
+    await l.run([]);
+    expect(l.requests).toHaveLength(1);
+    expect(received(l.requests[0]!)).toEqual([{ role: "user", content: "请核对" }]);
+  } finally {
+    l.close();
+  }
+}, 30000);
+it("seq=4 keeps the exact prior exchange and merges adjacent users once", async () => {
+  const l = await loopback();
+  try {
+    await l.run([...prior]);
+    expect(l.requests).toHaveLength(1);
+    expect(received(l.requests[0]!)).toEqual([
+      { role: "user", content: "第一轮问题" },
+      { role: "assistant", content: "先前答复" },
+      { role: "user", content: "补充背景\n\n请核对" },
+    ]);
+  } finally {
+    l.close();
+  }
+}, 30000);
+it("keeps earlier identical user text and Pi's leading marker for a clipped history", async () => {
+  const l = await loopback();
+  try {
+    await l.run([prior[1], { role: "user", id: "old", content: "请核对" }, prior[1]]);
+    expect(received(l.requests[0]!).map((r) => r.content)).toEqual([
+      "[Conversation start]",
+      "先前答复",
+      "请核对",
+      "先前答复",
+      "请核对",
+    ]);
+  } finally {
+    l.close();
+  }
+}, 30000);
+it("RT-16 keeps 12 constraints in one layer and identical HTTP bytes at five levels", async () => {
+  const l = await loopback();
+  try {
+    for (const caution of levels5) {
+      const plan = planSteps(planning, { caution }, group("regression"), ample, {
+        ...state,
+        phase: "phase1",
+      });
+      expect(plan.chosen).toHaveLength(caution / 25);
+      await l.run([], true);
+    }
+    expect(l.requests).toHaveLength(5);
+    expect(new Set(l.requests).size).toBe(1);
+    for (const raw of l.requests) {
+      const visible = received(raw);
+      for (const atom of atoms) {
+        expect(raw.split(atom.requirement)).toHaveLength(2);
+        expect(JSON.stringify(visible)).not.toContain(atom.requirement);
+      }
+    }
+  } finally {
+    l.close();
+  }
+}, 30000);
+it("revalidates a real assistant call and its paired result before the second POST", async () => {
+  const l = await loopback(true);
+  try {
+    await l.run([]);
+    expect(l.requests).toHaveLength(2);
+    expect(l.executeTool).toHaveBeenCalledOnce();
+    received(l.requests[0]!);
+    expect(received(l.requests[1]!)).toMatchObject([
+      { role: "user", content: "请核对" },
+      { role: "assistant", tool_calls: [{ id: "call_A", function: { name: "skill_read" } }] },
+      { role: "tool", tool_call_id: "call_A", content: JSON.stringify({ content: "技能资料" }) },
+    ]);
+  } finally {
+    l.close();
+  }
+}, 30000);
+const changes: [string, (data: Payload) => void][] = [
+  [
+    "text",
+    (d) => {
+      d.messages[1]!.content = "改写";
+    },
+  ],
+  [
+    "order",
+    (d) => {
+      d.messages.splice(1, 2, d.messages[2]!, d.messages[1]!);
+    },
+  ],
+  [
+    "missing",
+    (d) => {
+      d.messages.splice(1, 1);
+    },
+  ],
+  [
+    "extra",
+    (d) => {
+      d.messages.push({ ...d.messages[1]! });
+    },
+  ],
+  [
+    "persona",
+    (d) => {
+      d.extra = { caution: 75 };
+    },
+  ],
+  [
+    "preset",
+    (d) => {
+      d.extra = "极速出稿";
+    },
+  ],
+  [
+    "enterprise",
+    (d) => {
+      d.extra = sources[0]!.content;
+    },
+  ],
+  [
+    "charter paragraph",
+    (d) => {
+      d.extra = sources[1]!.content.split("\n")[0];
+    },
+  ],
+  [
+    "long excerpt",
+    (d) => {
+      d.extra = sources[0]!.content.slice(24, 78);
+    },
+  ],
+  [
+    "charter",
+    (d) => {
+      d.extra = sources[1]!.content;
+    },
+  ],
+];
+it.each(changes)(
+  "rejects %s once before the first HTTP request",
+  async (_label, mutate) => {
+    const l = await loopback();
+    try {
+      await expect(l.run([...prior], false, mutate)).rejects.toThrow(/出站历史|Internal|请将规范/);
+      expect(l.attempts).toHaveBeenCalledOnce();
+      expect(l.requests).toHaveLength(0);
+    } finally {
+      l.close();
+    }
+  },
+  30000,
+);
+
+import { skillProcedure } from "./skill-version.prompt.js";
+
+it("omits copied display steps without rewriting the stored message or the latest input", () => {
+  const content =
+    "正文\r\n[tool calls this reply made]\r\n- Skill read (succeeded)\r\n结论\n- skill_read (succeeded)";
+  const history = [
+    { role: "assistant" as const, content },
+    { role: "assistant" as const, content: "[tool calls this reply made]\n- Shell" },
+  ];
+  const result = conversation({ history, prompt: content });
+  expect(result.history.map((h) => h.fragments[0]!.body)).toEqual(["正文\n结论"]);
+  expect(history[0]!.content).toBe(content);
+  expect(result.latest[0]?.body).toBe(content);
+});
+it("compares all 64 digits for the same skill, leaving an unread thread independent", () => {
+  const skills = [{ name: "检查", ref: { id: "s", rev: "2", digest: "f".repeat(64) } }];
+  const prompt = skillProcedure(skills, new Map([["s", "f".repeat(63) + "a"]]), [], null);
+  expect(prompt).toContain("已升级至新版 ffffffffffff");
+  expect(prompt).toContain("必须重新调用 skill_read");
+  expect(skillProcedure(skills, new Map(), [], null)).not.toContain("已升级");
+  expect(skillProcedure(skills, new Map([["s", "f".repeat(64)]]), [], null)).not.toContain(
+    "已升级",
+  );
+});
+it("anchors relative deadlines to the user's day across midnight", () => {
+  const day = (at: string) => skillProcedure([], new Map(), [], "Asia/Shanghai", new Date(at));
+  expect(day("2026-12-17T15:59:59Z")).toContain("2026-12-17");
+  expect(day("2026-12-17T16:00:00Z")).toContain("2026-12-18");
+});
+
+it("retains the business list after a copied display block", () => {
+  const result = conversation({
+    history: [
+      {
+        role: "assistant",
+        content: "[TOOL CALLS THIS REPLY MADE]\n- Skill read (succeeded)\n\n- 交付清单\n- 复核记录",
+      },
+    ],
+    prompt: "下一项",
+  });
+  expect(result.history[0]?.fragments[0]?.body.trim()).toBe("- 交付清单\n- 复核记录");
+});
+it("uses a complete historical tool result only for invalidation", () => {
+  const skills = [{ name: "检查", ref: { id: "s", rev: "2", digest: "f".repeat(64) } }];
+  const result = JSON.stringify({
+    skillId: "s",
+    body: "abc",
+    digest: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+  });
+  const history = [
+    {
+      role: "assistant" as const,
+      content: "旧结论",
+      segments: [
+        { steps: [{ label: "Skill read", count: 1, tool: "skill_read", calls: [{ result }] }] },
+      ],
+    },
+  ];
+  expect(skillProcedure(skills, new Map(), history, null)).toContain("已升级");
+  expect(
+    skillProcedure(skills, new Map(), [{ role: "assistant", content: result }], null),
+  ).not.toContain("已升级");
+});

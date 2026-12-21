@@ -13,6 +13,9 @@ import {
   resolveAppearance,
   resolveAppearancePreference,
   tokensForAppearance,
+  torchlingDarkTokens,
+  torchlingLightTokens,
+  torchlingTones,
   UI_APPEARANCE_STORAGE_KEY,
   webDarkOverrides,
   webDarkTokens,
@@ -115,18 +118,26 @@ describe("appearance preference", () => {
   });
 });
 
-// Composite translucent foregrounds before measuring WCAG 2.x contrast.
-function contrastRatio(a: string, b: string): number {
-  const rgb = (hex: string) => [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
-  const alpha = a.length === 9 ? Number.parseInt(a.slice(7, 9), 16) / 255 : 1;
-  const backdrop = rgb(b);
-  const foreground = rgb(a).map((c, i) => c * alpha + backdrop[i]! * (1 - alpha));
+function rgb(hex: string) {
+  return [1, 3, 5].map((i) => Number.parseInt(hex.slice(i, i + 2), 16));
+}
+
+function over(color: string, surface: string | number[], opacity?: number) {
+  const alpha = opacity ?? (color.length === 9 ? Number.parseInt(color.slice(7, 9), 16) / 255 : 1);
+  const backdrop = typeof surface === "string" ? rgb(surface) : surface;
+  return rgb(color).map((c, i) => c * alpha + backdrop[i]! * (1 - alpha));
+}
+
+// Composite foregrounds and tinted backgrounds before measuring WCAG 2.x contrast.
+function contrastRatio(a: string, b: string | number[]): number {
+  const backdrop = typeof b === "string" ? rgb(b) : b;
+  const foreground = over(a, backdrop);
   const luminance = (channels: number[]) =>
     channels.reduce((sum, value, i) => {
       const c = value / 255;
       return (
         sum +
-        [0.2126, 0.7152, 0.0722][i]! * (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+        [0.2126, 0.7152, 0.0722][i]! * (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
       );
     }, 0);
   const la = luminance(foreground);
@@ -223,6 +234,8 @@ describe("tokens.css", () => {
     const css = renderTokensCss();
     expect(css).toContain('[data-theme="dark"] {\n  color-scheme: dark;');
     expect(css).toContain('[data-theme="light"] {\n  color-scheme: light;');
+    expect(css).toContain(':root:not([data-theme="light"]) [data-torchling-workspace] {');
+    expect(css).not.toContain("\n[data-torchling-workspace] {");
     expect(css).toContain(`--background: ${webLightTokens.background.toLowerCase()};`);
     expect(css).toContain(`--background: ${webDarkTokens.background.toLowerCase()};`);
   });
@@ -297,5 +310,106 @@ describe.each([
 
   it.each(pairs)("%s on %s meets WCAG AA (4.5:1)", (text, surface) => {
     expect(contrastRatio(palette[text], palette[surface])).toBeGreaterThanOrEqual(4.5);
+  });
+});
+
+describe.each([
+  ["dark", torchlingDarkTokens],
+  ["light", torchlingLightTokens],
+] as const)("Torchling %s", (theme, palette) => {
+  const tones = torchlingTones[theme];
+  const surfaces = {
+    canvas: tones.canvas,
+    sidebar: palette.sidebar,
+    dialog: palette.dialog,
+    background: palette.background,
+    muted: palette.muted,
+    card: palette.card,
+    popover: palette.popover,
+    glass: palette.glassFill,
+  };
+
+  it("emits the complete web contract on the public root, workspace and portals", () => {
+    expect(Object.keys(palette).sort()).toEqual(Object.keys(webDarkTokens).sort());
+    expect(Object.keys(palette).sort()).toEqual(Object.keys(webLightTokens).sort());
+    const css = renderTokensCss();
+    const block = css
+      .split("\n\n")
+      .find(
+        (part) =>
+          part.startsWith(":root[data-torchling-theme]") && part.includes(`color-scheme: ${theme}`),
+      );
+    const condition = theme === "light" ? '[data-theme="light"]' : ':not([data-theme="light"])';
+    expect(block).toContain(`:root[data-torchling-theme]${condition}`);
+    expect(block).toContain(`:root[data-torchling-workspace]${condition}`);
+    expect(block).toContain(`${condition} [data-torchling-workspace] {`);
+    for (const [name, value] of Object.entries({ ...palette, ...tones })) {
+      expect(block).toContain(
+        `${cssVariableName(name as keyof typeof palette | keyof typeof tones)}: ${value.toLowerCase()};`,
+      );
+    }
+    expect(new Set(Object.values(surfaces)).size).toBe(3);
+    expect(surfaces.canvas).toBe(palette.background);
+    expect(surfaces.sidebar).toBe(palette.muted);
+    for (const surface of [surfaces.dialog, surfaces.popover, surfaces.glass]) {
+      expect(surface).toBe(palette.card);
+    }
+  });
+
+  it.each(Object.entries(surfaces))("meets AA for text and focus on %s", (name, surface) => {
+    for (const token of [
+      "foreground",
+      "mutedForeground",
+      "faintForeground",
+      "primary",
+      "link",
+      "statusWorking",
+      "success",
+      "warning",
+      "destructive",
+    ] as const) {
+      expect(contrastRatio(palette[token], surface), `${token} on ${name}`).toBeGreaterThanOrEqual(
+        4.5,
+      );
+    }
+    expect(contrastRatio(palette.ring, surface)).toBeGreaterThanOrEqual(3);
+    expect(
+      contrastRatio(palette.accentForeground, over(palette.accent, surface)),
+    ).toBeGreaterThanOrEqual(4.5);
+    for (const color of [
+      tones.toneGold,
+      tones.toneJade,
+      tones.toneViolet,
+      tones.toneSky,
+      palette.success,
+      palette.warning,
+      palette.destructive,
+    ]) {
+      expect(
+        contrastRatio(color, over(color, surface, 0.15)),
+        `${color} badge on ${name}`,
+      ).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it("keeps actions, selected navigation and messages legible at 4.5:1", () => {
+    const pairs = [
+      [palette.primaryForeground, tones.actionFill],
+      [palette.primaryForeground, palette.primary],
+      [palette.primaryForeground, palette.primaryHover],
+      [palette.mutedForeground, palette.primaryDisabled],
+      [palette.secondaryForeground, palette.secondary],
+      [palette.destructiveForeground, palette.destructiveFill],
+      [palette.cardForeground, palette.card],
+      [palette.popoverForeground, palette.popover],
+      [palette.chatUserForeground, palette.chatUser],
+      [palette.sidebarForeground, palette.sidebar],
+      [palette.primary, over(tones.toneGold, palette.sidebar, 0.12)],
+      [palette.sidebarAccentForeground, over(palette.sidebarAccent, palette.dialog)],
+      [palette.sidebarAccentForeground, over(palette.sidebarAccent, palette.sidebar)],
+    ] as const;
+    for (const [text, surface] of pairs) {
+      expect(contrastRatio(text, surface), `${text} on ${surface}`).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });

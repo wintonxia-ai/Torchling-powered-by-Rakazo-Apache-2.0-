@@ -14,10 +14,38 @@ import type {
 import { MemoryRevisionConflictError } from "@rakazo/adapter-kit";
 import type { PrismaClient } from "@rakazo/db";
 import { Prisma, withTransactionRetry } from "@rakazo/db";
+import { containsMemoryCredential, partitionMemory } from "./entry-policy.js";
+import { rankMemoryPassages } from "./tokenizer-bm25.js";
+
+export { rankMemoryPassages, tokenizeMemory } from "./tokenizer-bm25.js";
+
+// This package has no runtime dependency on contracts or core. Keep the persisted Markdown
+// path and the worker's botMemoryMaxBytes setting in sync (covered by the tool integration test).
+const MEMORY_ARCHIVE_PATH = "ARCHIVE.md";
+function memoryLimit() {
+  const kb = Number(process.env.RAKAZO_BOT_MEMORY_MAX_KB);
+  return (Number.isSafeInteger(kb) && kb > 0 ? kb : 4) * 1024;
+}
 
 /** Memory is the Space's: every member's runs read and write the same documents. */
 export class MarkdownMemoryStore implements MemoryStore {
   constructor(private readonly prisma: PrismaClient) {}
+
+  /** Optional capability for callers that only have the run context, not the user prompt. */
+  async memoryQuery(botId: string, context: AdapterContext): Promise<string | undefined> {
+    if (!context.runId || (context.botId && context.botId !== botId)) return;
+    const run = await this.prisma.run.findFirst({
+      where: {
+        id: context.runId,
+        spaceId: context.spaceId,
+        userId: context.userId,
+        botId,
+        trigger: { in: ["user", "follow_up"] },
+      },
+      select: { task: { select: { prompt: true } } },
+    });
+    return run?.task.prompt;
+  }
 
   describe() {
     return {
@@ -53,66 +81,94 @@ export class MarkdownMemoryStore implements MemoryStore {
     request: MemorySearchRequest,
     context: AdapterContext,
   ): Promise<MemorySearchResult[]> {
+    const query = request.query.trim();
+    if (!query) return [];
     const documents = await this.prisma.memoryDocument.findMany({
+      orderBy: [{ path: "asc" }, { id: "asc" }],
       where: {
         spaceId: context.spaceId,
         ...(request.scope === "all" ? {} : { scope: request.scope }),
         ...(request.botId ? { botId: request.botId } : {}),
       },
     });
-    const q = request.query.toLowerCase();
-    return documents
-      .filter((doc) => doc.content.toLowerCase().includes(q) || doc.path.toLowerCase().includes(q))
-      .map((doc) => ({
-        path: doc.path,
-        snippet: snippet(doc.content, q),
-        score: 1,
-      }));
+    const passages = documents.flatMap((doc) =>
+      doc.content
+        .split(/\r?\n/)
+        .filter((text) => text.trim())
+        .map((text) => ({ text, path: doc.path, doc })),
+    );
+    const hits = rankMemoryPassages(passages, query);
+    const results = hits.map(({ passage, score, snippet }) => ({
+      path: passage.path,
+      score,
+      snippet,
+    }));
+    // An explicit path lookup still reaches an empty document. Don't repeat a path per line.
+    const matched = new Set(hits.map((hit) => hit.passage.doc));
+    const needle = query.toLowerCase();
+    for (const doc of documents) {
+      if (!matched.has(doc) && doc.path.toLowerCase().includes(needle)) {
+        results.push({
+          path: doc.path,
+          snippet: doc.content.slice(0, 140),
+          score: needle.length / (doc.path.length + 1),
+        });
+      }
+    }
+    return results.sort((a, b) => b.score - a.score);
   }
 
   async commit(request: MemoryCommitRequest, context: AdapterContext): Promise<MemoryRevision> {
-    // A save replaces the current content and appends its history atomically.
-    // Conflicts retry the whole transaction so revision numbers use fresh state.
+    if (containsMemoryCredential(request.content))
+      throw new Error("Credentials cannot be saved in memory.");
+    const owner = { spaceId: context.spaceId, scope: request.scope, botId: request.botId ?? null };
+    // Manual edits/imports keep their own limits. Never recursively archive the archive.
+    const { active, archived } =
+      request.sourceRunId && request.path !== MEMORY_ARCHIVE_PATH
+        ? partitionMemory(request.content, memoryLimit())
+        : { active: request.content, archived: "" };
     return withTransactionRetry(() =>
       this.prisma.$transaction(
         async (tx) => {
-          const existing = await tx.memoryDocument.findFirst({
-            where: {
-              spaceId: context.spaceId,
-              scope: request.scope,
-              botId: request.botId ?? null,
-              path: request.path,
-            },
-          });
-          if (request.expectedRevision !== undefined) {
-            const live = existing?.revision ?? 0;
-            if (live !== request.expectedRevision) throw new MemoryRevisionConflictError();
+          const find = (path: string) => tx.memoryDocument.findFirst({ where: { ...owner, path } });
+          const existing = await find(request.path);
+          if (
+            request.expectedRevision !== undefined &&
+            request.expectedRevision !== (existing?.revision ?? 0)
+          )
+            throw new MemoryRevisionConflictError();
+
+          const save = async (path: string, content: string, previous: typeof existing) => {
+            const doc = previous
+              ? await tx.memoryDocument.update({
+                  where: { id: previous.id },
+                  data: { content, revision: previous.revision + 1 },
+                })
+              : await tx.memoryDocument.create({
+                  data: { ...owner, userId: context.userId, path, content },
+                });
+            await tx.memoryRevision.create({
+              data: {
+                documentId: doc.id,
+                revision: doc.revision,
+                content,
+                sourceRunId: request.sourceRunId,
+                sourceThreadId: request.sourceThreadId,
+              },
+            });
+            return { id: doc.id, path: doc.path, revision: doc.revision, content: doc.content };
+          };
+          // Both rows and their histories move together. Retries recompute the archive tail.
+          if (archived) {
+            const archive = await find(MEMORY_ARCHIVE_PATH);
+            const previous = archive?.content ?? "";
+            const separator = previous && !previous.endsWith("\n") ? "\n" : "";
+            const combined = previous + separator + archived;
+            if (containsMemoryCredential(combined))
+              throw new Error("Credentials cannot be saved in memory.");
+            await save(MEMORY_ARCHIVE_PATH, combined, archive);
           }
-          const doc = existing
-            ? await tx.memoryDocument.update({
-                where: { id: existing.id },
-                data: { content: request.content, revision: existing.revision + 1 },
-              })
-            : await tx.memoryDocument.create({
-                data: {
-                  spaceId: context.spaceId,
-                  userId: context.userId,
-                  botId: request.botId,
-                  scope: request.scope,
-                  path: request.path,
-                  content: request.content,
-                },
-              });
-          await tx.memoryRevision.create({
-            data: {
-              documentId: doc.id,
-              revision: doc.revision,
-              content: request.content,
-              sourceRunId: request.sourceRunId,
-              sourceThreadId: request.sourceThreadId,
-            },
-          });
-          return { id: doc.id, path: doc.path, revision: doc.revision, content: doc.content };
+          return save(request.path, active, existing);
         },
         { isolationLevel: Prisma.TransactionIsolationLevel.Serializable },
       ),
@@ -167,10 +223,4 @@ export class MarkdownMemoryStore implements MemoryStore {
     if (!last) throw new Error("No memory files to import");
     return last;
   }
-}
-
-function snippet(content: string, q: string): string {
-  const idx = content.toLowerCase().indexOf(q);
-  if (idx < 0) return content.slice(0, 140);
-  return content.slice(Math.max(0, idx - 40), idx + q.length + 80);
 }

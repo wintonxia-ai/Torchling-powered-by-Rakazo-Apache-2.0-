@@ -10,7 +10,9 @@
    them in one place. Tailwind's default sizes are switched off; use these. A size off the scale
    needs an `off-scale:` comment saying why (see type-scale.test.ts). Mobile sets its own type. */
 @theme {
-  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans:
+    "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Microsoft YaHei", -apple-system,
+    BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono:
     ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New",
     monospace;
@@ -46,6 +48,11 @@
 }
 
 @theme inline {
+  --color-tone-gold: var(--tone-gold, var(--primary));
+  --color-tone-jade: var(--tone-jade, var(--link));
+  --color-tone-violet: var(--tone-violet, var(--status-working));
+  --color-tone-sky: var(--tone-sky, var(--status-working));
+  --color-working-dot: var(--working-dot);
   --color-background: var(--background);
   --color-dialog: var(--dialog);
   --color-foreground: var(--foreground);
@@ -142,7 +149,7 @@
   background-color: color-mix(in srgb, var(--glass-tint) 78%, transparent);
   backdrop-filter: blur(14px) saturate(180%);
   box-shadow:
-    inset 0 0.5px 0 var(--glass-shine),
+    inset 0 1px 0 var(--glass-shine),
     0 0 0 0.5px var(--glass-edge),
     0 2px 8px var(--glass-drop);
   /* An open menu tints its trigger; a toggled panel does not, since the panel shows it. */

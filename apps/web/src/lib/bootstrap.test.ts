@@ -93,7 +93,7 @@ describe("switching spaces in place", () => {
 describe("revisiting a space", () => {
   it("opens with the cached bootstrap and still refreshes it", async () => {
     vi.stubGlobal("window", { location: { pathname: "/sign-in" } });
-    const cached = { me: { labs: ["board"], maxUploadSizeBytes: 4321 } } as Awaited<
+    const cached = { me: { maxUploadSizeBytes: 4321 } } as Awaited<
       ReturnType<typeof rpc.bootstrap>
     >;
     const fresh = { me: {} } as Awaited<ReturnType<typeof rpc.bootstrap>>;
@@ -149,9 +149,7 @@ describe("revisiting a space", () => {
 describe("primed space isolation", () => {
   it("applies capabilities only when the selected shell takes the bootstrap", async () => {
     vi.stubGlobal("window", { location: { pathname: "/sign-in" } });
-    const other = { me: { labs: ["board"], maxUploadSizeBytes: 1234 } } as Awaited<
-      ReturnType<typeof rpc.bootstrap>
-    >;
+    const other = { me: { maxUploadSizeBytes: 1234 } } as Awaited<ReturnType<typeof rpc.bootstrap>>;
     vi.mocked(rpc.bootstrap).mockReset().mockResolvedValue(other);
     vi.mocked(selectedSpaceId).mockReturnValue("space-b");
     const {
@@ -159,31 +157,23 @@ describe("primed space isolation", () => {
       discardPrimedBootstrap,
       takeInitialBootstrap,
       getMaxUploadSizeBytes,
-      getLabs,
-      subscribeLabs,
     } = await import("./bootstrap");
     const initialLimit = getMaxUploadSizeBytes();
-    const listener = vi.fn();
-    subscribeLabs(listener);
     const discarded = primeSpaceBootstrap("space-b");
     discardPrimedBootstrap(discarded);
     await discarded;
     expect(getMaxUploadSizeBytes()).toBe(initialLimit);
-    expect(getLabs()).toEqual([]);
-    expect(listener).not.toHaveBeenCalled();
     await primeSpaceBootstrap("space-b");
     expect(getMaxUploadSizeBytes()).toBe(initialLimit);
     await takeInitialBootstrap();
     expect(getMaxUploadSizeBytes()).toBe(1234);
-    expect(getLabs()).toEqual(["board"]);
-    expect(listener).toHaveBeenCalledOnce();
   });
 
   it("does not let a superseded response overwrite the selected space's capabilities", async () => {
     vi.stubGlobal("window", { location: { pathname: "/sign-in" } });
     type Bootstrap = Awaited<ReturnType<typeof rpc.bootstrap>>;
     const old = deferred<Bootstrap>();
-    const current = { me: { labs: ["board"], maxUploadSizeBytes: 4321 } } as Bootstrap;
+    const current = { me: { maxUploadSizeBytes: 4321 } } as Bootstrap;
     vi.mocked(rpc.bootstrap)
       .mockReset()
       .mockReturnValueOnce(old.promise)
@@ -194,7 +184,6 @@ describe("primed space isolation", () => {
       discardPrimedBootstrap,
       takeInitialBootstrap,
       getMaxUploadSizeBytes,
-      getLabs,
     } = await import("./bootstrap");
     const superseded = primeSpaceBootstrap("space-b");
     await primeSpaceBootstrap("space-c");
@@ -203,23 +192,19 @@ describe("primed space isolation", () => {
     old.resolve({ me: { maxUploadSizeBytes: 1234 } } as Bootstrap);
     await superseded;
     expect(getMaxUploadSizeBytes()).toBe(4321);
-    expect(getLabs()).toEqual(["board"]);
   });
 
   it("drops another space's group bootstrap and requests the selected space", async () => {
     vi.stubGlobal("window", { location: { pathname: "/sign-in" } });
     vi.mocked(selectedSpaceId).mockReturnValue("space-a");
-    const other = { me: { labs: ["board"], maxUploadSizeBytes: 1234 } } as Awaited<
-      ReturnType<typeof rpc.bootstrap>
-    >;
+    const other = { me: { maxUploadSizeBytes: 1234 } } as Awaited<ReturnType<typeof rpc.bootstrap>>;
     const current = { me: {} } as Awaited<ReturnType<typeof rpc.bootstrap>>;
     vi.mocked(rpc.bootstrap).mockReset().mockResolvedValueOnce(other).mockResolvedValue(current);
-    const { primeSpaceBootstrap, takeInitialBootstrap, getLabs } = await import("./bootstrap");
+    const { primeSpaceBootstrap, takeInitialBootstrap } = await import("./bootstrap");
     await primeSpaceBootstrap("space-b");
     await expect(takeInitialBootstrap()).resolves.toBe(current);
     expect(rpc.bootstrap).toHaveBeenLastCalledWith({});
     expect(rpc.bootstrap).toHaveBeenCalledTimes(2);
-    expect(getLabs()).toEqual([]);
   });
 
   it("does not expose a switch bootstrap to the subscription gate", async () => {
@@ -234,22 +219,13 @@ describe("primed space isolation", () => {
 
   it("keeps the first-load speculative bootstrap available without an explicit space", async () => {
     vi.stubGlobal("window", { location: { pathname: "/app" } });
-    const initial = { me: { labs: ["board"] } } as Awaited<ReturnType<typeof rpc.bootstrap>>;
+    const initial = { me: { maxUploadSizeBytes: 1024 } } as Awaited<
+      ReturnType<typeof rpc.bootstrap>
+    >;
     vi.mocked(rpc.bootstrap).mockReset().mockResolvedValue(initial);
-    const { peekInitialBootstrap, takeInitialBootstrap, getLabs } = await import("./bootstrap");
+    const { peekInitialBootstrap, takeInitialBootstrap } = await import("./bootstrap");
     await expect(peekInitialBootstrap()).resolves.toBe(initial);
-    expect(getLabs()).toEqual(["board"]);
     await expect(takeInitialBootstrap()).resolves.toBe(initial);
     expect(rpc.bootstrap).toHaveBeenCalledTimes(1);
-  });
-
-  it("applies a saved Labs list to subscribers at once", async () => {
-    vi.stubGlobal("window", { location: { pathname: "/sign-in" } });
-    const { getLabs, setLabs, subscribeLabs } = await import("./bootstrap");
-    const listener = vi.fn();
-    subscribeLabs(listener);
-    setLabs(["board"]);
-    expect(getLabs()).toEqual(["board"]);
-    expect(listener).toHaveBeenCalledOnce();
   });
 });

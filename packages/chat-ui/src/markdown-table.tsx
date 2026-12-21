@@ -1,4 +1,5 @@
 import {
+  Button,
   CopyTextFallback,
   Dialog,
   DialogClose,
@@ -12,6 +13,7 @@ import {
   createContext,
   isValidElement,
   memo,
+  useCallback,
   useContext,
   useEffect,
   useMemo,
@@ -83,6 +85,13 @@ export const TableCard = memo(function TableCard({
   const [sort, setSort] = useState<SortState>(null);
   const [page, setPage] = useState(0);
   const [expanded, setExpanded] = useState(false);
+  // A narrow host can request a non-interactive excerpt without reparsing GFM or
+  // losing the complete, sortable table in the portaled reader.
+  const [previewLabel, setPreviewLabel] = useState<string>();
+  const detectPreview = useCallback((card: HTMLDivElement | null) => {
+    if (card)
+      setPreviewLabel(card.closest<HTMLElement>("[data-table-preview]")?.dataset.tablePreview);
+  }, []);
   // The data the copy was taken from: the check mark drops once the rows change.
   const [copiedSignature, setCopiedSignature] = useState<string | null>(null);
   const [announcement, setAnnouncement] = useState("");
@@ -253,16 +262,39 @@ export const TableCard = memo(function TableCard({
         text={copyFailedText}
         label={copy.copyRows}
       />
-      <div className="rk-table-card rk-table-box" data-testid="table-card">
+      <div ref={detectPreview} className="rk-table-card rk-table-box" data-testid="table-card">
         {/* Keep the live region in the active view — dialog content is outside the card. */}
         {expanded ? null : status}
-        {tools("card")}
-        {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must
+        {previewLabel ? (
+          <div className="rk-table-preview">
+            <strong>{columns.join(" · ")}</strong>
+            {rows.slice(0, 2).map((row) => (
+              <div key={rowKeys.get(row)}>{row.join(" · ")}</div>
+            ))}
+            <Button
+              size="sm"
+              variant="outline"
+              className="justify-self-start"
+              type="button"
+              ref={expandButtonRef}
+              onClick={() => setExpanded(true)}
+              aria-haspopup="dialog"
+            >
+              <ExpandIcon />
+              {previewLabel}
+            </Button>
+          </div>
+        ) : (
+          <>
+            {tools("card")}
+            {/* biome-ignore lint/a11y/noNoninteractiveTabindex: a scrollable region must
             be keyboard-focusable (WCAG 2.1.1 / axe scrollable-region-focusable). */}
-        <section className="rk-table-scroll" aria-label={copy.table} tabIndex={0}>
-          {tableView("card")}
-        </section>
-        {pager}
+            <section className="rk-table-scroll" aria-label={copy.table} tabIndex={0}>
+              {tableView("card")}
+            </section>
+            {pager}
+          </>
+        )}
       </div>
       <DialogContent
         showCloseButton={false}

@@ -1,11 +1,11 @@
 import type { Pool } from "@rakazo/db";
-import type { Context, Hono } from "hono";
-import { z } from "zod";
 import {
   accessDraftDownload,
   enqueueDraft,
   prepareChatDispatch,
-} from "../../../../yansheng/governance/bot-drafts.js";
+} from "@rakazo/db/torchling-bot-drafts";
+import type { Context, Hono } from "hono";
+import { z } from "zod";
 import { requestBodyLimit } from "../http/request-body-limit.js";
 import type { KeyCaller } from "./bot-access.js";
 

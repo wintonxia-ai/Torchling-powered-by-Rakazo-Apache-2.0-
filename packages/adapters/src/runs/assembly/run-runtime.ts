@@ -1,4 +1,17 @@
 import { hostname } from "node:os";
+
+export { formatTopicSummary } from "../../runtime/context/history-compaction.prompt.js";
+export {
+  assembleTopics,
+  brief,
+  omittedMessages,
+  rollingText,
+  threadTopics,
+  topicCards,
+  topicWindow,
+  turnHistory,
+} from "../../runtime/context/torchling-topics.js";
+
 import type {
   AgentRuntime,
   ArtifactStore,
@@ -11,7 +24,6 @@ import type {
   SecretStore,
   WorkspaceExportLimits,
 } from "@rakazo/adapter-kit";
-import type { LabFeature } from "@rakazo/contracts";
 import {
   attachmentCountFromEnv,
   availableChatApps,
@@ -83,7 +95,6 @@ import { createWebProvider } from "../../web/web-provider-factory.js";
 import { auditLogConfig, createAuditLogReconciler } from "../../webhooks/audit-forwarding.js";
 import { createRunExecutor } from "../executor/executor.js";
 import type { ExecutorDeps } from "../executor/executor-deps.js";
-import { deploymentLabsFromEnv } from "../labs-env.js";
 import { createBackgroundJobHandlers } from "../wakeups/background-job-handlers.js";
 import { createJobReconciler } from "../wakeups/job-reconciler.js";
 
@@ -106,7 +117,6 @@ export interface RunRuntimeEnv extends PipedreamEnvironmentValues, DigitalOceanE
   mcpStdioAllowedCommands: string[];
   mcpStdio: ReturnType<typeof mcpStdioOptionsFromEnv>;
   mcpAllowPrivateEndpoint: boolean;
-  deploymentLabs: LabFeature[];
   phoneCallsEnabled: boolean;
   phoneCallRingSeconds: number;
   phoneCallCooldownMinutes: number;
@@ -147,7 +157,6 @@ export function runRuntimeEnvFromProcess(source: NodeJS.ProcessEnv): RunRuntimeE
     pipedreamProjectId: source.PIPEDREAM_PROJECT_ID,
     pipedreamEnvironment: source.PIPEDREAM_ENVIRONMENT,
     digitaloceanActionGatewayToken: source.DIGITALOCEAN_ACTION_GATEWAY_TOKEN,
-    deploymentLabs: deploymentLabsFromEnv(source),
     ...phoneCallSettings(source),
     maxUploadSizeBytes: uploadSizeFromEnv(source),
     maxAttachmentsPerMessage: attachmentCountFromEnv(source),
@@ -268,7 +277,6 @@ type SetByRunRuntime =
   | "deploymentModelKey"
   | "deploymentModelConfigured"
   | "dataDir"
-  | "deploymentLabs"
   | "phoneCallsEnabled"
   | "phoneCallRingSeconds"
   | "phoneCallCooldownMinutes"
@@ -360,7 +368,6 @@ export function createRunRuntime(
     deploymentModelKey: env.deploymentModelKey,
     deploymentModelConfigured: env.deploymentModelConfigured,
     dataDir: env.dataDir,
-    deploymentLabs: env.deploymentLabs,
     phoneCallsEnabled: env.phoneCallsEnabled,
     phoneCallRingSeconds: env.phoneCallRingSeconds,
     phoneCallCooldownMinutes: env.phoneCallCooldownMinutes,
@@ -388,11 +395,12 @@ export function createRunRuntime(
   const jobHandlers = createBackgroundJobHandlers({
     pageRevisionWork: pageRevisions.work,
     executor,
+    // Decision delivery uses this same client and publisher after the API transaction commits.
     prisma: deps.prisma,
+    jobs: deps.jobs,
     sandbox: deps.sandbox,
     home: deps.home,
     artifacts: deps.artifacts,
-    jobs: deps.jobs,
     events: deps.events,
     // Every container runs node as the same pid, and deploys run old and new side by side.
     workerId: `${hostname()}:${process.pid}`,

@@ -31,7 +31,6 @@
 //   first-bot.js     when `@rakazo/core` asks the server for a new account's first bot, with first-bot.d.ts
 //   auth.js          the sign-in buttons a server lists, from `@rakazo/contracts`
 //   signup-survey.js the signup survey's choices and answers, from `@rakazo/contracts`
-//   labs.js          the Labs features an account opts into, from `@rakazo/contracts`
 //   vault.js         the Vault's bot access, save and import rules of `@rakazo/core`, with vault.d.ts
 //   network-host.js  the server address validation from `@rakazo/contracts`
 //   groups.js        a group's member limits and default name from `@rakazo/contracts`
@@ -102,7 +101,6 @@ const CODE = {
   "first-bot": "core/src/account/first-bot",
   auth: "contracts/src/account/auth",
   "signup-survey": "contracts/src/account/signup-survey",
-  labs: "contracts/src/labs",
   vault: "core/src/integrations/vault",
 };
 const ENTRIES = { ...TYPES_ONLY, ...CODE };

@@ -1,18 +1,12 @@
 import type { JobPublisher } from "@rakazo/adapter-kit";
-import type { LabFeature } from "@rakazo/contracts";
-import {
-  hasLab,
-  isTicketCompletedStatus,
-  resolveLabs,
-  TicketStatusSchema,
-} from "@rakazo/contracts";
+import { isTicketCompletedStatus, TicketStatusSchema } from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
 import { wakeRun } from "../runs/wakeups/wake-run.js";
 import { ticketWakePrompt } from "../runs/wakeups/wakes.prompt.js";
 
 /** Assignment wakes only its current owner, without posting a chat message. */
 export async function wakeTicketAssignee(
-  deps: { prisma: PrismaClient; jobs: JobPublisher; deploymentLabs?: readonly LabFeature[] },
+  deps: { prisma: PrismaClient; jobs: JobPublisher },
   input: { spaceId: string; ticketId: string; botId: string },
 ): Promise<void> {
   const run = await deps.prisma.$transaction(async (tx) => {
@@ -28,8 +22,6 @@ export async function wakeTicketAssignee(
       select: { id: true, userId: true, thread: { select: { id: true } } },
     });
     if (!bot?.thread) return null;
-    const owner = await tx.user.findUnique({ where: { id: bot.userId }, select: { labs: true } });
-    if (!hasLab(resolveLabs(owner?.labs, deps.deploymentLabs), "board")) return null;
     const task = await tx.task.create({
       data: {
         spaceId: input.spaceId,

@@ -37,6 +37,7 @@ const COMPUTER: ComputerRef = {
 async function runRoutine(
   toolCalls: Array<{ name: string; args: Record<string, unknown> }>,
   options: {
+    privateBot?: { id: string; computerId: string | null; scope: string };
     takeover?: boolean;
     takeoverReleased?: boolean;
     native?: boolean;
@@ -65,15 +66,16 @@ async function runRoutine(
   };
   const run = {
     id: "run-1",
-    botId: "bot-1",
+    botId: options.privateBot?.id ?? "bot-1",
     threadId: "thread-1",
     taskId: "task-1",
     spaceId: "space-1",
     userId: "user-1",
     status: "queued" as string,
-    trigger: options.attachments && !options.steering ? "user" : "routine",
-    sourceMessageId: options.attachments && !options.steering ? "message-1" : null,
-    routineId: "routine-1",
+    trigger: options.privateBot || (options.attachments && !options.steering) ? "user" : "routine",
+    sourceMessageId:
+      options.privateBot || (options.attachments && !options.steering) ? "message-1" : null,
+    routineId: options.privateBot ? null : "routine-1",
     retryOfRunId: null,
     leaseOwner: null as string | null,
     leaseFence: 0,
@@ -160,12 +162,12 @@ async function runRoutine(
         modelProvider: null,
         modelId: null,
         thinkingLevel: null,
-        computerId: "computer-1",
+        computerId: options.privateBot ? options.privateBot.computerId : "computer-1",
         computerSwitching: false,
         memoryScope: null,
         computer: {
-          id: "computer-1",
-          scope: "dedicated",
+          id: options.privateBot?.computerId ?? "computer-1",
+          scope: options.privateBot?.scope ?? "dedicated",
           kind: options.native ? "desktop" : "e2b",
           homeKey: "home-1",
         },
@@ -174,6 +176,7 @@ async function runRoutine(
       findMany: vi.fn(async () => []),
     },
     attempt: {
+      findFirst: vi.fn(async () => null),
       create: vi.fn(async () => ({ id: "attempt-1" })),
       findMany: vi.fn(async () =>
         Array.from({ length: options.priorSetupFailures ?? 0 }, () => ({
@@ -195,14 +198,14 @@ async function runRoutine(
     },
     message: {
       findMany: vi.fn(async () =>
-        options.attachments && !options.steering
+        options.privateBot || (options.attachments && !options.steering)
           ? [
               {
                 id: "message-1",
                 role: "user",
                 runId: run.id,
                 seq: 1,
-                blocks: [attachment],
+                blocks: options.privateBot ? [{ kind: "text", text: "11" }] : [attachment],
                 steeringMessages: [],
               },
             ]
@@ -212,7 +215,12 @@ async function runRoutine(
       findFirst: vi.fn(async () => null),
       count: vi.fn(async () => 0),
     },
-    task: { findUniqueOrThrow: vi.fn(async () => ({ id: run.taskId, prompt: "Sweep the inbox" })) },
+    task: {
+      findUniqueOrThrow: vi.fn(async () => ({
+        id: run.taskId,
+        prompt: options.privateBot ? "11" : "Sweep the inbox",
+      })),
+    },
     computer: {
       updateMany: vi.fn(async () => ({ count: 1 })),
       findFirst: vi.fn(async () => ({
@@ -422,6 +430,23 @@ describe("run computer provisioning", () => {
     expect(enqueue).not.toHaveBeenCalled();
   });
 
+  it("13:39 reaches the model after private provisioning and stops immediately for a missing computer", async () => {
+    const privateBot = { id: "studio-child", computerId: "team-computer", scope: "team" };
+    const chat = await runRoutine([], { privateBot });
+    expect(chat.runtimeRun).toHaveBeenCalledOnce();
+    expect(chat.runtimeRun.mock.calls[0]?.[0].prompt).toContain("11");
+    expect(chat.finalizeRun).toHaveBeenCalledWith(
+      expect.objectContaining({ outcome: "completed" }),
+    );
+    expect(chat.prisma.attempt.update).not.toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ status: "setup_failed" }) }),
+    );
+    const missing = await runRoutine([], { privateBot: { ...privateBot, computerId: null } });
+    expect(missing.runtimeRun).not.toHaveBeenCalled();
+    expect(missing.finalizeRun).toHaveBeenCalledWith(
+      expect.objectContaining({ error: "Bot has no computer", outcome: "failed" }),
+    );
+  });
   it("never starts the computer for a run that does not use it", async () => {
     const { finalizeRun, sandbox, sleepJobs } = await runRoutine([]);
 

@@ -6,7 +6,7 @@ import type {
 } from "@rakazo/adapter-kit";
 import { FLEET_TOOL_NAMES } from "@rakazo/contracts";
 import { READ_MEETING_TRANSCRIPT } from "../meetings/meeting-chat.tool-definition.js";
-import { BUILTIN_AGENT_TOOL_NAMES } from "../runs/tools/run-tool-selection.js";
+import { BUILTIN_AGENT_TOOL_NAMES, storageNames } from "../runs/tools/run-tool-selection.js";
 import { bridgeToolDefinitions } from "./builtin.tool-definition.js";
 import type { CatalogEntry } from "./lazy-tool-catalog.js";
 import {
@@ -30,6 +30,7 @@ const FIND_TOOL_LIMIT_PER_SOURCE = 3;
  * use_tool, so the listed tools stay small and never change mid-run.
  */
 export const CORE_BUILTIN_TOOL_NAMES: ReadonlySet<string> = new Set([
+  ...storageNames,
   "shell",
   "user_computer_list",
   "user_computer_shell",
@@ -104,8 +105,12 @@ export function partitionTools(tools: readonly ConnectorTool[]): {
 } {
   // A narrowly routed skill task already selected its tools. Show their real schemas
   // directly so the Bot can supply the body or sample without a discovery round.
-  if (tools.length && tools.every(({ name, route }) =>
-    !route && ["skill_read", "skill_create", "skill_update"].includes(name))) {
+  if (
+    tools.length &&
+    tools.every(
+      ({ name, route }) => !route && ["skill_read", "skill_create", "skill_update"].includes(name),
+    )
+  ) {
     return { listed: [...tools], deferred: [] };
   }
   const deferred = tools.filter((tool) => isDeferredTool(tool.name));

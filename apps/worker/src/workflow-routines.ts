@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { setTimeout as delay } from "node:timers/promises";
-import { ClientError } from "@rakazo/core";
-import { companyWorkspaceOrg, startPrivateWorkflow, type PrismaClient } from "@rakazo/db";
+import { abortableDelay, ClientError } from "@rakazo/core";
+import type { PrismaClient } from "@rakazo/db";
+import { companyWorkspaceOrg, startPrivateWorkflow } from "@rakazo/db";
 
 type Source = {
   org: string;
@@ -53,7 +53,7 @@ export async function dispatchRoutineWorkflows(
               tx,
               org,
               { userId: s.owner_id, spaceId: s.space_id },
-              { id, draft: s.draft, revision: s.revision },
+              { id, draft: s.draft, revision: s.revision, triggerId: key },
             );
             instance = id;
           } catch (e) {
@@ -66,6 +66,6 @@ export async function dispatchRoutineWorkflows(
     } catch {
       if (!signal.aborted) onError();
     }
-    await delay(2500, undefined, { signal }).catch(() => {});
+    await abortableDelay(2500, signal);
   }
 }

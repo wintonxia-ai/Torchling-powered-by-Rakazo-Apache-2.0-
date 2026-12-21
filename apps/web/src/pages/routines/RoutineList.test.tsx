@@ -70,6 +70,21 @@ async function render(props: Partial<ComponentProps<typeof RoutineList>>) {
   return handlers;
 }
 
+it("shows template cards only on loaded, empty lists and previews", async () => {
+  const cards = () => container.querySelectorAll('[data-testid="routine-template"]');
+  await render({ loaded: false });
+  expect(cards()).toHaveLength(0);
+  await render({});
+  expect(cards()).toHaveLength(6);
+  await render({ routines: [routine(1)] });
+  expect(cards()).toHaveLength(0);
+  expect(container.textContent).toContain("Routine 1");
+  await render({ preview: true });
+  expect(cards()).toHaveLength(6);
+  await render({ preview: true, loaded: false });
+  expect(cards()).toHaveLength(0);
+});
+
 it("turns a routine off from its row's switch", async () => {
   const first = routine(1);
   const { onToggle, onEdit } = await render({ routines: [first] });

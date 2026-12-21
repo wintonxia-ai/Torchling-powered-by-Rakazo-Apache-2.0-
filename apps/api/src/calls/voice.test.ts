@@ -1035,6 +1035,33 @@ describe("transcribeInboundVoice", () => {
     } as unknown as VoiceDeps;
   }
 
+  it("corrects dictation and inbound voice without requiring an installed glossary", async () => {
+    const transcribe = vi.fn().mockResolvedValue({ text: "巨灵连接内克萨斯" });
+    vi.spyOn(adapters, "createVoiceProvider").mockReturnValue({ transcribe } as never);
+    const services = deps("openai");
+    const app = new Hono();
+    mountVoiceHttpRoutes(app, services, async () => actor, voiceOriginEnv);
+    const response = await app.request("/api/voice/transcribe", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ audioBase64: "AQI=", mimeType: "audio/webm" }),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      text: "炬灵连接NexusOne",
+      replacements: [
+        { from: "巨灵", to: "炬灵" },
+        { from: "内克萨斯", to: "NexusOne" },
+      ],
+    });
+    await expect(
+      transcribeInboundVoice(services, owner, {
+        audio: new Uint8Array([1, 2]),
+        mimeType: "audio/ogg",
+      }),
+    ).resolves.toBe("炬灵连接NexusOne");
+  });
+
   it("returns the transcript from the owner's default voice provider", async () => {
     const transcribe = vi.fn().mockResolvedValue({ text: "spoken words " });
     vi.spyOn(adapters, "createVoiceProvider").mockReturnValue({ transcribe } as never);

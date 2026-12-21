@@ -4,6 +4,7 @@ import { useFocusEffect, useRouter } from "expo-router";
 import { useCallback } from "react";
 import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+import library from "../../../api/src/routes/torchling-org/public-library/data.json";
 import { BotTemplateIcon } from "../../components/bots/bot-template-icon";
 import { NativeActionButton } from "../../components/native/native-action-button";
 import { SettingsGroup, SettingsRow } from "../../components/settings/settings-group";
@@ -37,6 +38,19 @@ export default function BotTemplatesScreen() {
         contentContainerStyle={styles.content}
         contentInsetAdjustmentBehavior="automatic"
       >
+        <Text style={styles.error}>先选工作方式，加入组织后再派岗。</Text>
+        <SettingsGroup>
+          {library.families["bot-templates"].map((p) => (
+            <SettingsRow
+              key={p.id}
+              accessibilityRole="button"
+              title={p.name}
+              detail={p.tag}
+              chevron="right"
+              onPress={() => open(p.id)}
+            />
+          ))}
+        </SettingsGroup>
         {templates.error && !templates.data ? (
           <View style={styles.list}>
             <Text style={styles.error}>
@@ -53,23 +67,25 @@ export default function BotTemplatesScreen() {
         {templates.isPending ? (
           <ActivityIndicator color={native.secondaryLabel} accessibilityLabel={t`Loading…`} />
         ) : null}
-        {templates.data?.length ? (
+        {templates.data?.some((t) => t.botId || t.profile?.source !== "platform") ? (
           <SettingsGroup>
-            {templates.data.map((template) => {
-              const { name, summary } = botTemplateCopy(template);
-              return (
-                <SettingsRow
-                  key={template.id}
-                  testID="bot-template-row"
-                  accessibilityRole="button"
-                  title={name}
-                  detail={summary}
-                  leading={<BotTemplateIcon id={template.id} />}
-                  chevron="right"
-                  onPress={() => open(template.id)}
-                />
-              );
-            })}
+            {templates.data
+              .filter((t) => t.botId || t.profile?.source !== "platform")
+              .map((template) => {
+                const { name, summary } = botTemplateCopy(template);
+                return (
+                  <SettingsRow
+                    key={template.id}
+                    testID="bot-template-row"
+                    accessibilityRole="button"
+                    title={name}
+                    detail={summary}
+                    leading={<BotTemplateIcon id={template.id} />}
+                    chevron="right"
+                    onPress={() => open(template.id)}
+                  />
+                );
+              })}
           </SettingsGroup>
         ) : null}
       </ScrollView>

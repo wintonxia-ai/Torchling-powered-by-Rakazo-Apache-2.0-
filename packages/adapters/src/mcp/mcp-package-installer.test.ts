@@ -1,9 +1,11 @@
+import type * as processes from "node:child_process";
+import type { SpawnOptions } from "node:child_process";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import * as fs from "node:fs/promises";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { deferred } from "@rakazo/core/test-async";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -16,6 +18,32 @@ import {
 } from "./mcp-package-installer.js";
 
 vi.mock("node:fs/promises", { spy: true });
+
+// Windows does not execute shebang scripts. Run the same JS fixtures and offline npm
+// CLI via Node, preserving every argument, environment variable and exit status.
+const npmCli = join(dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
+vi.mock("node:child_process", async (original) => {
+  const actual = await original<typeof processes>();
+  if (process.platform !== "win32") return actual;
+  return {
+    ...actual,
+    spawn(command: string, args: string[], options: SpawnOptions) {
+      if (command === "npm" || basename(command) === "fake-npm")
+        return actual.spawn(
+          process.execPath,
+          [command === "npm" ? npmCli : command, ...args],
+          options,
+        );
+      return actual.spawn(command, args, options);
+    },
+  };
+});
+
+function runBin(file: string) {
+  return process.platform === "win32"
+    ? execFileSync(process.execPath, [file], { encoding: "utf8" })
+    : execFileSync(file, { encoding: "utf8" });
+}
 
 describe("parseNpxLaunch", () => {
   it("reads the plain and -y forms", () => {
@@ -92,7 +120,7 @@ describe("defaultMcpPackagesRoot", () => {
     const data = await mkdtemp(join(tmpdir(), "rakazo-data-"));
     try {
       expect(defaultMcpPackagesRoot({ MCP_PACKAGES_DIR: "/srv/pkgs", DATA_DIR: data })).toBe(
-        "/srv/pkgs",
+        resolve("/srv/pkgs"),
       );
       expect(defaultMcpPackagesRoot({ DATA_DIR: data })).toBe(join(data, "mcp-packages"));
       expect(defaultMcpPackagesRoot({ DATA_DIR: join(data, "missing") })).toBe(
@@ -230,8 +258,10 @@ describe("ensureMcpPackage", () => {
       },
     });
     expect(isInstalledMcpBin(first)).toBe(true);
-    expect(first.binPath).toMatch(/node_modules\/@demo\/server\/bin\/server\.js$/);
-    expect(execFileSync(first.binPath, { encoding: "utf8" })).toContain("ran @demo/server");
+    expect(first.binPath.replaceAll("\\", "/")).toMatch(
+      /node_modules\/@demo\/server\/bin\/server\.js$/,
+    );
+    expect(runBin(first.binPath)).toContain("ran @demo/server");
 
     const second = await ensureMcpPackage("@demo/server@1.0.0", {
       ...options(),
@@ -268,7 +298,7 @@ describe("ensureMcpPackage", () => {
     expect(await leftovers()).toEqual([]);
 
     const bin = await ensureMcpPackage("server@2.0.0", options());
-    expect(execFileSync(bin.binPath, { encoding: "utf8" })).toContain("ran server");
+    expect(runBin(bin.binPath)).toContain("ran server");
   });
 
   it("reports npm's output when the install fails and cleans up", async () => {
@@ -356,7 +386,7 @@ describe("ensureMcpPackage", () => {
       "server@5.0.0",
       options({ NPM_CONFIG_FAKE_DELAY_MS: "300" }),
     );
-    expect(execFileSync(bin.binPath, { encoding: "utf8" })).toContain("ran server");
+    expect(runBin(bin.binPath)).toContain("ran server");
     expect(await runs()).toHaveLength(1);
   });
 
@@ -383,9 +413,9 @@ describe("ensureMcpPackage", () => {
       ...options({ NPM_CONFIG_FAKE_BIN: bins }),
       binName: "alpha",
     });
-    expect(named.binPath).toMatch(/multi\/a\.js$/);
+    expect(named.binPath.replaceAll("\\", "/")).toMatch(/multi\/a\.js$/);
     const own = await ensureMcpPackage("multi@1.0.0", options({ NPM_CONFIG_FAKE_BIN: bins }));
-    expect(own.binPath).toMatch(/multi\/m\.js$/);
+    expect(own.binPath.replaceAll("\\", "/")).toMatch(/multi\/m\.js$/);
     await expect(
       ensureMcpPackage("multi@1.0.0", {
         ...options({ NPM_CONFIG_FAKE_BIN: bins }),
@@ -396,12 +426,12 @@ describe("ensureMcpPackage", () => {
       "solo@1.0.0",
       options({ NPM_CONFIG_FAKE_BIN: '"cli.js"' }),
     );
-    expect(single.binPath).toMatch(/solo\/cli\.js$/);
+    expect(single.binPath.replaceAll("\\", "/")).toMatch(/solo\/cli\.js$/);
     const aliased = await ensureMcpPackage(
       "aliased@1.0.0",
       options({ NPM_CONFIG_FAKE_BIN: JSON.stringify({ "srv-a": "s.js", "srv-b": "s.js" }) }),
     );
-    expect(aliased.binPath).toMatch(/aliased\/s\.js$/);
+    expect(aliased.binPath.replaceAll("\\", "/")).toMatch(/aliased\/s\.js$/);
   });
 
   it("refuses specs that are not registry packages", async () => {
@@ -418,11 +448,21 @@ describe("ensureMcpPackage", () => {
     await writeFile(join(fixture, "bin", "x.js"), "#!/usr/bin/env node\nconsole.log('fixture');\n");
     const tarball = join(
       work,
-      execFileSync("npm", ["pack", "--silent", "--pack-destination", work], {
-        cwd: fixture,
-        encoding: "utf8",
-        env: { ...process.env, NPM_CONFIG_CACHE: join(work, "npm-cache") },
-      }).trim(),
+      execFileSync(
+        process.platform === "win32" ? process.execPath : "npm",
+        [
+          ...(process.platform === "win32" ? [npmCli] : []),
+          "pack",
+          "--silent",
+          "--pack-destination",
+          work,
+        ],
+        {
+          cwd: fixture,
+          encoding: "utf8",
+          env: { ...process.env, NPM_CONFIG_CACHE: join(work, "npm-cache") },
+        },
+      ).trim(),
     );
 
     const bin = await ensureMcpPackage("fixture-mcp@1.0.0", {
@@ -430,7 +470,7 @@ describe("ensureMcpPackage", () => {
       installTarget: tarball,
       env: { NPM_CONFIG_OFFLINE: "true", NPM_CONFIG_CACHE: join(work, "npm-cache") },
     });
-    expect(execFileSync(bin.binPath, { encoding: "utf8" }).trim()).toBe("fixture");
+    expect(runBin(bin.binPath).trim()).toBe("fixture");
     expect(
       existsSync(
         join(

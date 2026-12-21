@@ -16,11 +16,17 @@ import { IntegrationProviderSettings } from "../integrations/integration-provide
 import { InMemoryRealtimeFanout } from "../notifications/realtime.js";
 import { InfisicalSecretStore } from "../providers/secret-store/infisical/infisical-secret-store.js";
 import { checkRoutineWatch, validateRoutineWatch } from "../routines/routine-watch.js";
+import { estimateTextTokens } from "../runtime/context/context-selection.js";
 import { migrateSecrets } from "../secrets/secret-migration.js";
 import { ComposedSecretStore } from "../secrets/secret-store-factory.js";
 import { infisicalFake } from "../secrets/secret-store-fake.js";
 import { EncryptedSecretStore } from "../secrets/secrets.js";
-import { CATALOG_EXECUTE, DIRECT_TOOL_LIMIT } from "../tools/lazy-tool-catalog.js";
+import {
+  CATALOG_EXECUTE,
+  CATALOG_LOAD,
+  CATALOG_SEARCH,
+  DIRECT_TOOL_LIMIT,
+} from "../tools/lazy-tool-catalog.js";
 import { MCP_CLOSE_TIMEOUT_MS } from "./mcp-close.js";
 import { allowlistDrift, DEFAULT_MCP_STDIO_IDLE_MS, McpConnector } from "./mcp-connector.js";
 import type { McpOAuthBroker, OAuthMaterial } from "./mcp-oauth.js";
@@ -4043,10 +4049,13 @@ describe("MCP connector stdio credential files", () => {
     const [launch] = launches;
     const file = launch?.files.MAIL_CREDENTIALS;
     expect(launch?.env.MAIL_REGION).toBe("eu");
-    expect(launch?.env.MAIL_CREDENTIALS).toMatch(/\/MAIL_CREDENTIALS$/);
-    expect(file?.dir.startsWith(`${credentialRoot}/rakazo-mcp-`)).toBe(true);
-    expect(file?.dirMode).toBe(0o700);
-    expect(file?.mode).toBe(0o600);
+    expect(launch?.env.MAIL_CREDENTIALS).toBe(join(file!.dir, "MAIL_CREDENTIALS"));
+    expect(file?.dir.startsWith(join(credentialRoot, "rakazo-mcp-"))).toBe(true);
+    // Windows exposes no POSIX owner/group mode bits.
+    if (process.platform !== "win32") {
+      expect(file?.dirMode).toBe(0o700);
+      expect(file?.mode).toBe(0o600);
+    }
     expect(JSON.parse(file?.content ?? "")).toEqual({
       token: "access-1",
       expiry: expect.any(Number),
@@ -4502,4 +4511,267 @@ it("drops a text block that repeats structuredContent while keeping errors intac
   } finally {
     await connector.close();
   }
+});
+
+describe("MCP exposure policy", () => {
+  function setup(
+    mode: string,
+    tools: NonNullable<Parameters<typeof mcpFetch>[0]["tools"]>,
+    count = 1,
+  ) {
+    const state = { failNext: false, initializations: 0, lists: 0, calls: [] as string[], tools };
+    const fetch = mcpFetch(state);
+    vi.stubGlobal("fetch", fetch);
+    const assignments = Array.from({ length: count }, (_, i) => ({
+      ...ASSIGNMENT,
+      serverId: `s${i}`,
+      exposureMode: null as string | null,
+      readOnlyOnly: null as boolean | null,
+      server: {
+        ...SERVER,
+        id: `s${i}`,
+        slug: `pack${i}`,
+        enabled: true,
+        defaultExposureMode: mode,
+        readOnlyOnly: false,
+        organizationId: "org",
+      },
+    }));
+    const prisma = {
+      run: {
+        findFirst: async ({ where }: { where: { id: string } }) => ({
+          threadId: where.id.startsWith("same") ? "one" : "other",
+        }),
+      },
+      mcpServer: NO_SHARED_SERVERS,
+      botMcpServer: {
+        findMany: async () => assignments,
+        findFirst: async ({ where }: { where: { serverId: string } }) =>
+          assignments.find((item) => item.serverId === where.serverId),
+      },
+    };
+    const connector = new McpConnector(prisma as never, {} as never, { network: TEST_NETWORK });
+    const context = {
+      spaceId: "w1",
+      userId: "u1",
+      botId: "bot-1",
+      operationId: "op",
+      traceId: "trace",
+      runId: "same-1",
+      signal: new AbortController().signal,
+    };
+    const invoke = async (
+      toolName: string,
+      args: Record<string, unknown> = {},
+      resourceId?: string,
+    ) => {
+      const events = [];
+      for await (const event of connector.execute(
+        {
+          tool: toolName,
+          executionId: "test",
+          route: { connectorId: "mcp", toolName, resourceId },
+          args,
+        },
+        context,
+      ))
+        events.push(event);
+      return events;
+    };
+    return { connector, context, invoke, assignments, state, fetch };
+  }
+
+  const read = {
+    name: "read",
+    annotations: { readOnlyHint: true },
+    inputSchema: { type: "object" },
+  };
+
+  it("never starts a connection for off servers or assignments, even via a forged route", async () => {
+    const { connector, context, fetch, invoke, assignments } = setup("off", [read], 2);
+    assignments[0]!.exposureMode = "always";
+    assignments[1]!.server.defaultExposureMode = "always";
+    assignments[1]!.server.transport = "stdio";
+    assignments[1]!.exposureMode = "off";
+    const connect = vi.spyOn(McpSession.prototype, "connectStdio");
+    try {
+      expect(await connector.discoverTools(context)).toEqual([]);
+      expect(await invoke("read", {}, "s0")).toMatchObject([{ type: "error" }]);
+      expect(await invoke("mount_mcp_pack", { serverSlug: "pack1" })).toMatchObject([
+        { type: "error" },
+      ]);
+      expect(await invoke(CATALOG_EXECUTE, { id: "s1:read", arguments: {} })).toMatchObject([
+        { type: "error" },
+      ]);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(connect).not.toHaveBeenCalled();
+    } finally {
+      await connector.close();
+    }
+  });
+
+  it("shrinks first-turn schema bytes and estimated tokens by at least 65% for five packs of twelve", async () => {
+    const tools = Array.from({ length: 12 }, (_, i) => ({
+      name: `find_record_${i}`,
+      description: "Look up a record by its external reference and return matching fields.",
+      inputSchema: {
+        type: "object",
+        properties: { reference: { type: "string" }, page: { type: "integer", minimum: 1 } },
+        required: ["reference"],
+        additionalProperties: false,
+      },
+    }));
+    const { connector, context, assignments } = setup("always", tools, 5);
+    const measure = async () => {
+      const list = await connector.discoverTools(context);
+      const json = JSON.stringify(
+        list.map(({ name, description, inputSchema }) => ({ name, description, inputSchema })),
+      );
+      return {
+        count: list.length,
+        bytes: Buffer.byteLength(json),
+        tokens: estimateTextTokens(json),
+        json,
+      };
+    };
+    try {
+      const direct = await measure();
+      expect(direct.count).toBe(60);
+      for (const { server } of assignments) server.defaultExposureMode = "catalog";
+      const catalog = await measure();
+      expect(catalog.count).toBe(5);
+      expect(catalog.json).not.toContain("find_record");
+      for (const { server } of assignments) expect(catalog.json).toContain(`${server.slug} (12)`);
+      expect(catalog.bytes).toBeLessThanOrEqual(direct.bytes * 0.35);
+      expect(catalog.tokens).toBeLessThanOrEqual(direct.tokens * 0.35);
+    } finally {
+      await connector.close();
+    }
+  });
+
+  it("mounts only catalog servers for the same conversation and honors unmount and revocation", async () => {
+    const { connector, context, assignments, invoke } = setup("catalog", [read], 2);
+    assignments[1]!.server.defaultExposureMode = "always";
+    const names = async (overrides: Partial<typeof context> = {}) =>
+      (await connector.discoverTools({ ...context, ...overrides })).map((tool) => tool.name);
+    const target = { serverSlug: "pack0" };
+    try {
+      expect(await names()).toEqual([
+        "mcp__pack1__read",
+        "connectors_search_tools",
+        "connectors_load_tool",
+        "connectors_execute_tool",
+        "mount_mcp_pack",
+        "unmount_mcp_pack",
+      ]);
+      expect(await invoke("mount_mcp_pack", { serverSlug: "pack1" })).toMatchObject([
+        { type: "error" },
+      ]);
+      expect(await invoke("mount_mcp_pack", { serverSlug: "unknown" })).toMatchObject([
+        { type: "error" },
+      ]);
+      expect(await invoke("mount_mcp_pack", target)).toMatchObject([
+        { type: "result", data: { mounted: true } },
+      ]);
+      expect(await names({ runId: "same-2" })).toContain("mcp__pack0__read");
+      expect(await invoke("read", {}, "s0")).toMatchObject([{ type: "result" }]);
+      for (const other of [
+        { runId: "new" },
+        { userId: "u2" },
+        { botId: "bot-2" },
+        { spaceId: "w2" },
+      ])
+        expect(await names(other)).not.toContain("mcp__pack0__read");
+      expect(await invoke("unmount_mcp_pack", target)).toMatchObject([
+        { type: "result", data: { mounted: false } },
+      ]);
+      expect(await names()).not.toContain("mcp__pack0__read");
+      expect(await invoke("read", {}, "s0")).toMatchObject([{ type: "error" }]);
+      expect(await invoke(CATALOG_EXECUTE, { id: "s0:read", arguments: {} })).toMatchObject([
+        { type: "result" },
+      ]);
+      const proxy = await connector.resolveCall(
+        {
+          tool: "connectors_execute_tool",
+          route: { connectorId: "mcp", toolName: CATALOG_EXECUTE },
+          executionId: "proxy",
+          args: { id: "s0:read", arguments: {} },
+        },
+        context,
+      );
+      const effects = [];
+      for await (const event of connector.execute(proxy!.call, context)) effects.push(event);
+      expect(effects).toMatchObject([{ type: "result" }]);
+      await invoke("mount_mcp_pack", target);
+      assignments[0]!.exposureMode = "off";
+      expect(await names()).toEqual(["mcp__pack1__read"]);
+      expect(await invoke("read", {}, "s0")).toMatchObject([{ type: "error" }]);
+    } finally {
+      await connector.close();
+    }
+  });
+
+  it("rechecks an always server after an assignment becomes read-only", async () => {
+    const { connector, context, invoke, assignments, state } = setup("always", [
+      read,
+      {
+        name: "write",
+        inputSchema: read.inputSchema,
+      },
+    ]);
+    try {
+      expect(await connector.discoverTools(context)).toHaveLength(2);
+      assignments[0]!.readOnlyOnly = true;
+      expect(await invoke("write", { readOnly: true }, "s0")).toMatchObject([{ type: "error" }]);
+      expect((await connector.discoverTools(context)).map((tool) => tool.name)).toEqual([
+        "mcp__pack0__read",
+      ]);
+      expect(await invoke("read", {}, "s0")).toMatchObject([{ type: "result" }]);
+      expect(state.calls).toEqual(["read"]);
+    } finally {
+      await connector.close();
+    }
+  });
+
+  it("filters missing, false, duplicate and continuation hints and rejects direct and proxy calls", async () => {
+    const unsafe = [
+      { name: "missing", inputSchema: read.inputSchema },
+      { ...read, name: "write", annotations: { readOnlyHint: false } },
+      { ...read, name: "duplicate" },
+      { ...read, name: "duplicate", annotations: { readOnlyHint: false } },
+      { ...read, name: "resume" },
+    ];
+    const { connector, context, invoke, state, assignments } = setup("catalog", [read, ...unsafe]);
+    assignments[0]!.server.readOnlyOnly = true;
+    assignments[0]!.readOnlyOnly = false;
+    try {
+      expect(await invoke(CATALOG_SEARCH)).toEqual([
+        { type: "result", data: { index: [{ group: "pack0", names: ["read"] }] } },
+      ]);
+      expect(await invoke(CATALOG_LOAD, { id: "s0:read" })).toMatchObject([
+        { type: "result", data: { readOnly: true } },
+      ]);
+      await invoke("mount_mcp_pack", { serverSlug: "pack0" });
+      const listed = await connector.discoverTools(context);
+      expect(listed.filter((tool) => tool.route?.resourceId).map((tool) => tool.name)).toEqual([
+        "mcp__pack0__read",
+      ]);
+      for (const name of new Set(unsafe.map((tool) => tool.name))) {
+        expect(await invoke(name, { readOnly: true }, "s0")).toMatchObject([{ type: "error" }]);
+        expect(await invoke(CATALOG_LOAD, { id: `s0:${name}` })).toMatchObject([{ type: "error" }]);
+        expect(await invoke(CATALOG_EXECUTE, { id: `s0:${name}`, arguments: {} })).toMatchObject([
+          { type: "error" },
+        ]);
+      }
+      expect(state.calls).toEqual([]);
+      expect(await invoke(CATALOG_EXECUTE, { id: "s0:read", arguments: {} })).toMatchObject([
+        { type: "result" },
+      ]);
+      state.tools = [{ ...read, annotations: { readOnlyHint: false } }];
+      expect(await invoke("read", {}, "s0")).toMatchObject([{ type: "error" }]);
+      expect(state.calls).toEqual(["read"]);
+    } finally {
+      await connector.close();
+    }
+  });
 });

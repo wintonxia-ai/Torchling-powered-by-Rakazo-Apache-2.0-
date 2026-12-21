@@ -12,7 +12,6 @@ import { IsolationError } from "../database/scope.js";
 import { withTransactionRetry } from "../database/transaction-retry.js";
 import { pageImageStorageKeys } from "../pages/page-images.js";
 
-/** Per member, per organization: one person cannot fan out unbounded boundaries. */
 export class SpacePausedError extends ClientError {
   constructor() {
     super("FORBIDDEN", "This space is paused", "SPACE_PAUSED");
@@ -20,7 +19,17 @@ export class SpacePausedError extends ClientError {
   }
 }
 
+/** Paused and deleting Spaces retain their memberships without occupying an active slot. */
 export const MAX_SPACES_PER_MEMBER = 32;
+export const ACTIVE_SPACE = { pausedAt: null, deletingAt: null } as const;
+
+export function countActiveSpacesForMember(
+  tx: Prisma.TransactionClient,
+  organizationId: string,
+  userId: string,
+) {
+  return tx.spaceMember.count({ where: { organizationId, userId, space: ACTIVE_SPACE } });
+}
 
 export class SpaceLimitError extends ClientError {
   constructor() {
@@ -96,6 +105,7 @@ interface CreateSpaceInput {
 
 async function createSpace(prisma: SpaceClient, input: CreateSpaceInput): Promise<void> {
   await prisma.space.create({
+    select: { id: true },
     data: {
       id: input.spaceId,
       organizationId: input.organizationId,
@@ -105,6 +115,7 @@ async function createSpace(prisma: SpaceClient, input: CreateSpaceInput): Promis
     },
   });
   await prisma.spaceMember.create({
+    select: { id: true },
     data: {
       id: input.spaceMembershipId,
       spaceId: input.spaceId,
@@ -121,6 +132,7 @@ async function createSpaceDefaults(
   input: { spaceId: string; userId: string; memoryContent: string },
 ): Promise<void> {
   await prisma.memoryDocument.create({
+    select: { id: true },
     data: {
       spaceId: input.spaceId,
       userId: input.userId,
@@ -130,6 +142,7 @@ async function createSpaceDefaults(
     },
   });
   await prisma.notificationPreference.create({
+    select: { id: true },
     data: {
       spaceId: input.spaceId,
       userId: input.userId,
@@ -142,8 +155,9 @@ export async function createOwnSpace(
   tx: Prisma.TransactionClient,
   input: { organizationId: string; userId: string; name: string },
   scopeNewTeam = false,
+  plannedSpaceId?: string,
 ): Promise<string> {
-  const spaceId = randomUUID();
+  const spaceId = plannedSpaceId ?? randomUUID();
   await createSpace(tx, {
     ...input,
     spaceId,
@@ -155,11 +169,21 @@ export async function createOwnSpace(
     await tx.$queryRaw`SELECT set_config('app.space_id', ${spaceId}, true),
       set_config('app.user_id', ${input.userId}, true), set_config('app.rls_bypass', 'off', true)`;
   }
-  await createSpaceDefaults(tx, {
-    spaceId,
-    userId: input.userId,
-    memoryContent: "# Space memory\n\n",
-  });
+  if (plannedSpaceId) {
+    // Prisma supplies revision and createdAt even when omitted. Keep these database defaults
+    // outside the confirmation role's insert grant. Only the fixed empty template is written.
+    await tx.$executeRaw`INSERT INTO public.memory_documents(id,"spaceId","userId",scope,path,content,"updatedAt")
+      VALUES(${randomUUID()},${spaceId},${input.userId},'user','MEMORY.md',${"# Space memory\n\n"},clock_timestamp())`;
+    await tx.notificationPreference.create({
+      data: { spaceId, userId: input.userId },
+      select: { id: true },
+    });
+  } else
+    await createSpaceDefaults(tx, {
+      spaceId,
+      userId: input.userId,
+      memoryContent: "# Space memory\n\n",
+    });
   return spaceId;
 }
 
@@ -200,9 +224,7 @@ export async function createSpaceForMember(
           },
         });
         if (deleting > 0) throw new SpaceDeletionInProgressError();
-        const count = await tx.spaceMember.count({
-          where: { userId: input.userId, organizationId },
-        });
+        const count = await countActiveSpacesForMember(tx, organizationId, input.userId);
         if (count >= MAX_SPACES_PER_MEMBER) throw new SpaceLimitError();
         await createSpace(tx, {
           spaceId,

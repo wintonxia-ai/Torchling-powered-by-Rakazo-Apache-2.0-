@@ -44,7 +44,9 @@ vi.mock("@rakazo/ui-web", async (importOriginal) => {
     AlertDialogHeader: ({ children }: { children: ReactNode }) => <div>{children}</div>,
     AlertDialogTitle: ({ children }: { children: ReactNode }) => <h2>{children}</h2>,
     Dialog: ({ children }: { children: ReactNode }) => <div>{children}</div>,
-    DialogContent: ({ children }: { children: ReactNode }) => <div>{children}</div>,
+    DialogContent: ({ children, role }: { children?: ReactNode; role?: string }) => (
+      <div role={role}>{children}</div>
+    ),
     DialogDescription: ({ children }: { children: ReactNode }) => <p>{children}</p>,
     DialogFooter: ({ children }: { children: ReactNode }) => <div>{children}</div>,
     DialogHeader: ({ children }: { children: ReactNode }) => <div>{children}</div>,

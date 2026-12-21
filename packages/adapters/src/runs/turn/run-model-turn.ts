@@ -1,16 +1,31 @@
-import { forwardOwnerLetter } from "../../messaging/owner-leader-letter.js";
 import type { AgentRunRequest } from "@rakazo/adapter-kit";
+import { historyCompactJob } from "@rakazo/adapter-kit";
 import { modelRoleConnectionId } from "@rakazo/contracts";
 import { BACKGROUND_HELPER_TRIGGER, isAppConnectionFollowUp, redactSecrets } from "@rakazo/core";
-import { loadBotMessageContext, messageBot } from "../../messaging/bot-messages.js";
-import { runTorchlingTurn } from "../../models/torchling-router/route.js";
-import { companyWorkspaceOrg, isDatabaseUnavailable, recordUsage } from "@rakazo/db";
+import {
+  companyWorkspaceOrg,
+  isDatabaseUnavailable,
+  privatePosition,
+  recordUsage,
+} from "@rakazo/db";
+import type { EvolutionDB } from "@rakazo/db/stage-a";
+import { bindSchedule } from "@rakazo/db/stage-a";
 import { getLogger } from "@rakazo/logging";
 import { noteToolLookup } from "../../credential-providers/external-login-use.js";
+import { loadBotMessageContext, messageBot } from "../../messaging/bot-messages.js";
+import { forwardOwnerLetter } from "../../messaging/owner-leader-letter.js";
+import { runTorchlingTurn } from "../../models/torchling-router/route.js";
 import { isStrategicInitiativeRun } from "../../routines/strategic-initiative.js";
 import { personSpeaker } from "../../runtime/context/history-speakers.js";
+import { hasThreadPressure } from "../../runtime/context/thread-pressure.js";
+import { currentAccess } from "../../stage-a/access/dispatch-guard.js";
+import {
+  personaModeName,
+  renderPersonaIdentity,
+} from "../../stage-a/composition/persona-prompt.js";
 import { backgroundHelpersAllowed } from "../../tasks/background-helpers.js";
 import { builtinAgentTools } from "../../tools/builtin.tool-definition.js";
+import { usesTorchlingSkillCatalog } from "../../tools/builtin-skills.prompt.js";
 import { promptVersion } from "../assembly/prompt-version.js";
 import type { AssembledTurn } from "../assembly/run-assembly.js";
 import {
@@ -35,6 +50,38 @@ import { appendToolCompletionAudit, toolCompletionOutcome } from "./tool-complet
 import { toolResultFingerprint } from "./tool-loop.js";
 import { keepToolStepResult } from "./tool-step-calls.js";
 
+export async function privateTurnIdentity(
+  prisma: RunHold["deps"]["prisma"],
+  orgId: string,
+  run: Pick<RunHold["run"], "spaceId" | "userId" | "botId" | "threadId">,
+) {
+  const { spaceId, userId, botId, threadId } = run;
+  return prisma.$transaction(async (tx) => {
+    const [tenant] = await tx.$queryRaw<
+      { installed: boolean }[]
+    >`SELECT set_config('app.org_id',${orgId},true),
+ to_regclass('torchling_governance.a_bot_mode') IS NOT NULL AS installed
+ WHERE current_setting('app.space_id',true)=${spaceId} AND current_setting('app.user_id',true)=${userId}
+ AND current_setting('app.rls_bypass',true)='off'`;
+    if (!tenant) throw Error("无权在此空间执行");
+    if (!tenant.installed) return;
+    const query = async (sql: string, args: unknown[] = []) => {
+      const rows = await tx.$queryRawUnsafe<unknown[]>(sql, ...args);
+      return { rows, rowCount: rows.length };
+    };
+    const db = { query: query as EvolutionDB["query"] };
+    const scope = { orgId, userId, spaceId, botId, threadId, channel: "native" as const };
+    const mode = await (await bindSchedule(db, scope)).currentMode();
+    if (!mode) return;
+    const persona = await privatePosition.persona(db, scope);
+    if (!persona) return;
+    return renderPersonaIdentity({
+      mode: mode.dims,
+      modeName: personaModeName(mode.dims, persona),
+      persona,
+    }).text;
+  });
+}
 export async function runModelTurn(
   services: RunExecutorServices,
   hold: RunHold,
@@ -68,24 +115,78 @@ export async function runModelTurn(
         }),
       )
       .catch((error: unknown) => getLogger().warn("run.prompt_version_failed", { error }));
-    const request = modelTurnRequest(services, hold, turn);
-    const runtimeContext = { ...context, signal: AbortSignal.any([context.signal, ctx.runtimeAbortController.signal]) };
+    const access = currentAccess(runId);
+    const orgId = !access && usesTorchlingSkillCatalog && companyWorkspaceOrg();
+    const personaIdentity = orgId
+      ? await privateTurnIdentity(deps.prisma, orgId, hold.run)
+      : undefined;
+    const request = modelTurnRequest(services, hold, turn, personaIdentity);
+    const runtimeContext = {
+      ...context,
+      signal: AbortSignal.any([context.signal, ctx.runtimeAbortController.signal]),
+    };
     const { run } = hold;
-    const userTurn = ["user", "messaging", "bot_message"].includes(run.trigger) ||
+    const userTurn =
+      ["user", "messaging", "bot_message"].includes(run.trigger) ||
       (run.trigger === "follow_up" && turn.capabilities.sourceMessage?.role === "user");
-    const peerMessage = companyWorkspaceOrg() && run.trigger === "bot_message"
-      ? await loadBotMessageContext(deps.prisma,run.sourceMessageId) : undefined;
-    const runtimeEvents = companyWorkspaceOrg() && userTurn
-      ? runTorchlingTurn(deps, { ...run, peerMessage,
-          forwardLetter: letter => forwardOwnerLetter(deps, companyWorkspaceOrg()!, run, letter),
-          consult: (target, question) => messageBot(deps,run,turn.records.bot,
-            {bot_id:target,message:question,intent:"question",deliveryKey:"router-consult/"+run.id}),
-          dispatchTool:(name,args,id)=>applyTool(ctx,name,args,id), directModel:turn.records.main?.manualChatSelection, allowHandoff:run.trigger==="user" && !turn.records.conversationThread.groupId && !turn.records.conversationThread.externalConversationId, messageRef: run.sourceMessageId ?? run.taskId },
-          request, turn.records.task.prompt, runtimeContext)
-      : deps.runtime.run(request, runtimeContext);
+    const peerMessage =
+      !access && companyWorkspaceOrg() && run.trigger === "bot_message"
+        ? await loadBotMessageContext(deps.prisma, run.sourceMessageId)
+        : undefined;
+    const runtimeEvents =
+      !access && companyWorkspaceOrg() && userTurn
+        ? runTorchlingTurn(
+            deps,
+            {
+              ...run,
+              peerMessage,
+              forwardLetter: (letter) =>
+                forwardOwnerLetter(deps, companyWorkspaceOrg()!, run, letter),
+              consult: (target, question) =>
+                messageBot(deps, run, turn.records.bot, {
+                  bot_id: target,
+                  message: question,
+                  intent: "question",
+                  deliveryKey: `router-consult/${run.id}`,
+                }),
+              dispatchTool: (name, args, id) => applyTool(ctx, name, args, id),
+              directModel: turn.records.main?.manualChatSelection,
+              allowHandoff:
+                run.trigger === "user" &&
+                !turn.records.conversationThread.groupId &&
+                !turn.records.conversationThread.externalConversationId,
+              messageRef: run.sourceMessageId ?? run.taskId,
+            },
+            request,
+            turn.records.task.prompt,
+            runtimeContext,
+          )
+        : deps.runtime.run(request, runtimeContext);
     if (await consumeRunEvents(ctx, runtimeEvents)) return;
     if (await interruptedByShutdown()) return;
     await completeRun(ctx);
+    // Retrieval does not enqueue legacy message-count work. Keep the completed
+    // answer authoritative even if a competing edit invalidates this snapshot.
+    if (
+      !access &&
+      companyWorkspaceOrg() &&
+      services.contextStrategy === "retrieval" &&
+      run.trigger === "user"
+    ) {
+      await hasThreadPressure(deps.prisma, run, ctx.thread, request.model)
+        .then(async (needed) => {
+          if (needed)
+            await deps.jobs.enqueue(
+              historyCompactJob(ctx.thread.id, run.userId, {
+                runId: run.id,
+                generation: ctx.thread.historyCompactionGeneration,
+              }),
+            );
+        })
+        .catch(() => {
+          getLogger().warn("Unable to enqueue thread compaction");
+        });
+    }
   } catch (turnError) {
     if (await interruptedByShutdown()) return;
     let caughtError = turnError;
@@ -112,6 +213,7 @@ function modelTurnRequest(
   services: RunExecutorServices,
   hold: RunHold,
   turn: AssembledTurn,
+  personaIdentity?: string,
 ): AgentRunRequest {
   const { contextStrategy, resolveConnectedModel } = services;
   const { deps, run, runId, workerId, fence, secrets: runSecrets } = hold;
@@ -187,6 +289,7 @@ function modelTurnRequest(
   const turnData = currentTurnDataInPrompt
     ? currentTurnDataPrompt(redactedMemoryContext, redactedScratchpadContext)
     : undefined;
+  const access = currentAccess(runId);
   return {
     botId: bot.id,
     verbatimMcpServers,
@@ -216,6 +319,8 @@ function modelTurnRequest(
     contextStrategy: deps.contextStrategy,
     recentRoutineHistory: turn.records.historyReach === "recent",
     instructions: userTurnInstructions({
+      personaIdentity,
+      workOrderBound: tools.some((t) => t.name === "work_request_decision"),
       botInstructions: [
         runIdentityInstruction(bot, run.trigger),
         botEmail
@@ -270,7 +375,9 @@ function modelTurnRequest(
     })
       .filter((instruction): instruction is string => Boolean(instruction))
       .join("\n\n"),
-    history: runtimeHistory,
+    history: access
+      ? runtimeHistory?.filter((m) => !JSON.stringify(m).includes("本轮岗位核对"))
+      : runtimeHistory,
     currentTurnImages,
     currentRunRequiresImageInput,
     currentTurnImageFileFallback: Boolean(
@@ -278,7 +385,7 @@ function modelTurnRequest(
         currentTurnFiles.length &&
         !turnBlocks?.some((block) => block.kind === "image" && block.imageHandling === "confirm"),
     ),
-    tools,
+    tools: access?.initial.ctx.scope.channel === "supervision" ? [] : tools,
     unavailableToolReasons,
     // The live array: secrets learned later in the run redact too.
     secrets: runSecrets,
@@ -353,11 +460,15 @@ function modelTurnRequest(
     script,
     allowSilentEmpty: allowSilentEmptyRun,
     emptyResponseText,
-    executeTool: scripted
-      ? undefined
-      : (name, args, executionId, route, observer) =>
-          applyTool(ctx, name, args, executionId, route, observer),
-    searchTools: scripted ? undefined : (request) => searchRunTools(ctx, request),
+    executeTool:
+      access?.initial.ctx.scope.channel === "supervision" || scripted
+        ? undefined
+        : (name, args, executionId, route, observer) =>
+            applyTool(ctx, name, args, executionId, route, observer),
+    searchTools:
+      access?.initial.ctx.scope.channel === "supervision" || scripted
+        ? undefined
+        : (request) => searchRunTools(ctx, request),
     resolveModel: scripted
       ? undefined
       : (provider, modelId) =>

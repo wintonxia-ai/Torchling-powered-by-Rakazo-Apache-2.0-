@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import type { CapabilityInstall, PluginMarketplaceCatalog } from "@rakazo/contracts";
 import { deferred } from "@rakazo/core/test-async";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import type { ComponentProps, ReactNode } from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -12,6 +12,8 @@ vi.mock("../../lib/spaces/organizations", () => ({
 }));
 
 const api = vi.hoisted(() => ({
+  listen: vi.fn(),
+  stop: vi.fn(),
   catalog: vi.fn(),
   installs: vi.fn(),
 }));
@@ -30,12 +32,28 @@ vi.mock("../../lib/query/query", () => {
     },
     agentSkills: { key: () => ["agentSkills"] },
   };
-  return { useSpaceQueries: () => queries };
+  return { useSpaceQueries: () => queries, useQueryUserId: () => "viewer" };
 });
 vi.mock("../../pages/space/KnowledgeSection", () => ({
-  AgentSkills: () => <p>Personal skill fixture</p>,
+  AgentSkills: ({ onViewChange }: { onViewChange: (value: boolean) => void }) => (
+    <>
+      <p>Personal skill fixture</p>
+      <button type="button" onClick={() => onViewChange(true)}>
+        新建技能
+      </button>
+      <button type="button" onClick={() => onViewChange(false)}>
+        取消
+      </button>
+    </>
+  ),
 }));
-vi.mock("../../lib/query/rpc", () => ({ rpc: {} }));
+vi.mock("../../lib/query/rpc", () => ({ rpc: {}, selectedSpaceId: () => "home" }));
+vi.mock("../../lib/query/follow-stream", () => ({
+  followStream: (_open: unknown, onFrame: (frame: { type: string }) => void) => {
+    api.listen.mockImplementation(onFrame);
+    return api.stop;
+  },
+}));
 // One space, so no "Available in" choice appears.
 vi.mock("./space-availability", () => ({
   AvailabilityControl: () => null,
@@ -179,6 +197,123 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
+it("refetches the open skill list on a lifecycle signal and on return to the window", async () => {
+  api.catalog.mockResolvedValue(catalog);
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce(["active"])
+    .mockResolvedValueOnce([]) // disabled
+    .mockResolvedValueOnce(["active"]) // restored
+    .mockResolvedValueOnce([]) // archived
+    .mockResolvedValue([]);
+  const observer = new QueryObserver(client, {
+    queryKey: ["agentSkills", "list"],
+    queryFn: read,
+    staleTime: Infinity,
+  });
+  const close = observer.subscribe(() => {});
+  try {
+    await render();
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toEqual(["active"]));
+    api.listen({ type: "runs" });
+    expect(read).toHaveBeenCalledOnce();
+    await act(async () => api.listen({ type: "capabilities" }));
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toEqual([]));
+    await act(async () => api.listen({ type: "capabilities" }));
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toEqual(["active"]));
+    await act(async () => api.listen({ type: "capabilities" }));
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toEqual([]));
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    await vi.waitFor(() => expect(observer.getCurrentResult().data).toEqual([]));
+    expect(read).toHaveBeenCalledTimes(5);
+    await act(async () => root.render(null));
+    expect(api.stop).toHaveBeenCalledOnce();
+  } finally {
+    close();
+  }
+});
+
+it("shows seven searchable read-only governance guides alongside the official skills", async () => {
+  api.catalog.mockResolvedValue(catalog);
+  await render();
+  const choose = (text: string) =>
+    act(() => {
+      [...container.querySelectorAll("button")].find((b) => b.textContent === text)!.click();
+    });
+  await choose("官方与内置");
+  const section = container.querySelector('[aria-label="平台内置治理技能"]')!;
+  const cards = [...section.querySelectorAll("details")];
+  expect(cards).toHaveLength(7);
+  expect(section.querySelector("button, input, textarea, [contenteditable]")).toBeNull();
+  for (const [index, label] of [
+    "建立 AI 组织",
+    "建立与编入 Bot",
+    "设计岗位六栏",
+    "企业规范与组织纲领",
+    "内部工作流规划与优化",
+    "技能编写与换版迭代",
+    "结构化决策呈报",
+  ].entries()) {
+    const card = cards[index]!;
+    expect(card.querySelector("summary")?.textContent).toContain(label);
+    card.querySelector("summary")!.click();
+    expect(card.open).toBe(true);
+    expect(card.querySelector("p")?.textContent?.length).toBeGreaterThan(40);
+  }
+  for (const query of ["建立 Bot", "调整组织纲领", "调整企业规范", "优化内部工作流"]) {
+    type(query);
+    expect(section.querySelectorAll("details")).toHaveLength(1);
+  }
+  type("结构化决策呈报");
+  expect(section.querySelectorAll("details")).toHaveLength(1);
+  expect(section.querySelector("summary")?.textContent).toContain("结构化决策呈报");
+  const guide = section.querySelector("p")?.textContent;
+  expect(guide).toContain("前 6 项治理技能与对应确认卡");
+  expect(guide).toContain(
+    "work_request_decision 仅用于业务执行分歧、风险取舍与人工拍板节点，二者不可混用",
+  );
+  await choose("我的技能");
+  expect(container.contains(section)).toBe(false);
+});
+
+it("explains pending and isolated GitHub imports on a hoverable wrapper", async () => {
+  const pending = deferred<PluginMarketplaceCatalog>();
+  api.catalog.mockReturnValueOnce(pending.promise);
+  await render();
+  const button = [...container.querySelectorAll("button")].find(
+    (b) => b.textContent === "从 GitHub 导入",
+  )!;
+  expect(button.disabled).toBe(true);
+  expect(button.parentElement?.title).toContain("正在检查");
+  await act(async () =>
+    pending.resolve({
+      ...catalog,
+      externalCatalogStatus: "isolated",
+    }),
+  );
+  await vi.waitFor(() => expect(button.title).toContain("尚未启用外部 GitHub 连接"));
+  expect(button.parentElement?.title).toBe(button.title);
+  expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toContain(
+    "请联系管理员配置后再导入",
+  );
+  button.click();
+  expect(container.querySelector('[data-testid="skills-git-import"]')).toBeNull();
+  expect(button.disabled).toBe(true);
+});
+
+it("keeps GitHub import usable when the external catalog is available", async () => {
+  api.catalog.mockResolvedValue(catalog);
+  await render();
+  const button = [...container.querySelectorAll("button")].find(
+    (b) => b.textContent === "从 GitHub 导入",
+  )!;
+  await vi.waitFor(() => expect(button.disabled).toBe(false));
+  await act(async () => button.click());
+  expect(container.querySelector('[data-testid="skills-git-import"]')).toBeTruthy();
+});
+
 describe("SkillsDialog browse search", () => {
   it("says no skills match when a search finds no skill pack", async () => {
     api.catalog.mockResolvedValue(catalog);
@@ -236,6 +371,7 @@ it("lists skill packs without connectors", async () => {
     entries: [
       entry("notes", "Notes"),
       entry("travel", "Travel"),
+      { ...entry("empty", "Empty"), skillCount: 0 },
       { ...entry("mail", "Mail"), hasConnector: true },
     ],
   });
@@ -326,4 +462,21 @@ describe("SkillsDialog installed packs", () => {
     expect(api.catalog).toHaveBeenCalledTimes(2);
     expect(container.querySelector('[role="alert"]')).toBeNull();
   });
+});
+
+it("hides the governance and discovery lists while working on a skill", async () => {
+  api.catalog.mockResolvedValue(catalog);
+  await render();
+  const cards = () => container.querySelectorAll('[aria-label="平台内置治理技能"] details');
+  const click = (text: string) =>
+    act(async () =>
+      [...container.querySelectorAll("button")].find((b) => b.textContent === text)!.click(),
+    );
+  expect(cards()).toHaveLength(7);
+  await click("新建技能");
+  expect(cards()).toHaveLength(0);
+  expect(container.querySelector('[data-testid="skill-packs-section"]')).toBeNull();
+  await click("取消");
+  expect(cards()).toHaveLength(7);
+  expect(container.querySelector('[data-testid="skill-packs-section"]')).toBeTruthy();
 });

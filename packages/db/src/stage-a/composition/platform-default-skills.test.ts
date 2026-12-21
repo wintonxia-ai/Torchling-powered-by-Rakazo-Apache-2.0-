@@ -1,0 +1,169 @@
+import { createHash } from "node:crypto";
+import type { Scope } from "@rakazo/contracts/stage-a";
+import { expect, it, vi } from "vitest";
+import { loadEffectivePositionSix } from "../evolution/position-profile.js";
+import type { EvolutionDB } from "../evolution/rollout.js";
+import {
+  PLATFORM_DEFAULT_GOVERNANCE_SKILLS as builtin,
+  governanceSkill,
+  isGovernancePrimaryBot,
+} from "./platform-default-skills.js";
+import { readStatuses, recordSkillReadRequired, threadReadStatuses } from "./skill-receipts.js";
+
+const s: Scope = {
+  channel: "native",
+  orgId: "o",
+  spaceId: "h",
+  userId: "u",
+  threadId: "t",
+  botId: "b",
+};
+const first = builtin[0]!;
+it("locks seven UTF-8 documents and rejects empty guides", () => {
+  expect(Object.isFrozen(builtin) && builtin.every((x) => Object.isFrozen(x))).toBe(true);
+  expect(builtin.map((x) => x.version)).toEqual([
+    "08f37aa1b61ea4c9086de2f0ebee7962543aa736121903076df590f2fef5a924",
+    "eac4cd8e24cdf67cded8233948a3d25657425bd1e96dab48b8bc0737c470301b",
+    "44ca1ece768f5e1b7804d34704bea364f9a3d4a0369d9546628f3857d08b7291",
+    "1354f3826eb30e6f82f157d5816012c471af49550871b465d5b2fe1d451c12c2",
+    "6d803625f2e4a9af3dd75ade8805fd137ffce9e76e40c4bac30fa4cd029d2ad1",
+    "825fb0e65e3a6a8560aa03c12742b5eca4e112cd9864e9abf1cda713b9d9f281",
+    "cc871605e41069065b64b38165e15c5c9421d02ea235d188e1ac10ee8acd0815",
+  ]);
+  for (const x of builtin)
+    expect(x.version).toBe(createHash("sha256").update(x.body).digest("hex"));
+  expect(() => governanceSkill(first.skill, first.name, first.shortPurpose, " ")).toThrow();
+  expect(governanceSkill(first.skill, first.name, first.shortPurpose, "改").version).not.toBe(
+    first.version,
+  );
+  expect(builtin[6]?.skill).toBe("platform:gov:structured-decision");
+  expect(builtin[6]?.body).toContain("前 6 项治理技能与对应确认卡");
+  expect(builtin[6]?.body).toContain(
+    "work_request_decision 仅用于业务执行分歧、风险取舍与人工拍板节点，二者不可混用",
+  );
+  expect(builtin[3]?.body).not.toContain("propose_enterprise_standard_update");
+});
+const query = async (sql: string) => ({
+  rows: sql.includes(" AS eligible") ? [{ eligible: true }] : [],
+});
+const db = { query } as unknown as EvolutionDB;
+it("denies service, consultation, supervision and stale identities", async () => {
+  for (const channel of ["consult", "service", "supervision"] as const)
+    expect(await isGovernancePrimaryBot(db, { ...s, channel })).toBe(false);
+  expect(
+    await isGovernancePrimaryBot(
+      { query: async () => ({ rows: [{ eligible: false }] }) } as unknown as EvolutionDB,
+      s,
+    ),
+  ).toBe(false);
+});
+it("measures only the lightweight seven-entry index", async () => {
+  expect(
+    Array.from(builtin.map((x) => x.name + " · " + x.skill + " @ " + x.version).join("\n")).length,
+  ).toBe(811);
+  const { before } = await loadEffectivePositionSix(db, s, { fallback: { name: "测试" } });
+  expect(Array.from(before.six[4].map((x) => x.name + " · " + x.purpose).join("\n")).length).toBe(
+    956,
+  );
+  for (const x of builtin) expect(before.text).not.toContain(x.body);
+});
+it.each([false, true])(
+  "counts Unicode scalars at both edges without dropping boundaries, confirmation %s",
+  async (confirmation) => {
+    const run = (instructions: string) =>
+      loadEffectivePositionSix(db, s, { fallback: { name: "负责人", instructions }, confirmation });
+    const n = (await run("")).before.length;
+    for (const size of [8191, 8192]) {
+      const { before } = await run("🌐".repeat(size - n));
+      expect(before.length).toBe(size);
+      expect(before.text).toContain("仅在获准的数据范围内工作");
+      expect(before.text).toContain("区分已核实信息和未决事项");
+    }
+    await expect(run("🌐".repeat(8193 - n))).rejects.toMatchObject({
+      status: 400,
+      code: "INVALID_POSITION",
+      message: expect.stringContaining("平台内置索引 956 字"),
+    });
+  },
+);
+const read = {
+  runId: "run",
+  callId: JSON.stringify(["run", "call"]),
+  skillId: first.skill,
+  digest: first.version,
+  revision: "1",
+  kind: "skill-read-succeeded",
+};
+it("keeps unrelated failures while clearing only a later matching successful read", () => {
+  const required = {
+    ...read,
+    kind: "skill-read-required",
+    callId: JSON.stringify(["run", "required", first.skill, first.version]),
+  };
+  const failed = {
+    ...read,
+    kind: "skill-read-failed",
+    callId: JSON.stringify(["run", "failure", "failed", first.skill, "READ_FAILED"]),
+  };
+  const other = { ...required, skillId: "b" };
+  const result = readStatuses(["run", "daily"], [required, failed, other, read], builtin);
+  expect(result.statuses).toMatchObject([
+    { state: "partial", verifiedCount: 1, issues: [{ kind: "required_unmet", skillId: "b" }] },
+    { state: "none", verifiedCount: 0, issues: [] },
+  ]);
+  expect(readStatuses(["run"], [read, failed], builtin).statuses[0]?.state).toBe("partial");
+  expect(
+    readStatuses(["run"], [read], [{ ...first, revision: "2" }]).statuses[0]?.issues[0]?.kind,
+  ).toBe("invalidated");
+});
+it("still looks up invalidated reads after skill_read is disabled", async () => {
+  const query = vi
+    .fn()
+    .mockResolvedValueOnce({ rows: [{ enabled: false }] })
+    .mockResolvedValueOnce({ rows: [read] });
+  expect(await threadReadStatuses({ query } as EvolutionDB, s, "session", ["run"])).toMatchObject({
+    reads: [],
+    statuses: [
+      { state: "unverified", issues: [{ kind: "invalidated", expectedDigest: first.version }] },
+    ],
+  });
+  expect(query).toHaveBeenCalledTimes(2);
+});
+it("records a repeated explicit requirement once", async () => {
+  let inserted = 0;
+  const query = async (sql: string) => {
+    if (sql.startsWith("INSERT")) inserted++;
+    return { rowCount: inserted, rows: [{ event_id: "id" }] };
+  };
+  const ref = { id: first.skill, digest: first.version, rev: "1" };
+  for (let i = 0; i < 2; i++)
+    await recordSkillReadRequired({ query } as unknown as EvolutionDB, s, "r", [ref]);
+  expect(inserted).toBe(1);
+});
+
+it("clears both version issues only after a valid same-turn reread", () => {
+  const required = {
+    ...read,
+    kind: "skill-read-required",
+    callId: JSON.stringify(["run", "required", first.skill, first.version]),
+  };
+  const failed = {
+    ...read,
+    kind: "skill-read-failed",
+    callId: JSON.stringify(["run", "failure", "old", first.skill, "VERSION_CHANGED"]),
+  };
+  const events = [required, failed];
+  expect(
+    readStatuses(["run"], events, builtin).statuses[0]?.issues.map((i) => [
+      i.kind,
+      i.expectedDigest,
+    ]),
+  ).toEqual([
+    ["required_unmet", first.version],
+    ["failed", first.version],
+  ]);
+  expect(readStatuses(["run"], [...events, read], builtin).statuses[0]).toMatchObject({
+    state: "verified",
+    issues: [],
+  });
+});

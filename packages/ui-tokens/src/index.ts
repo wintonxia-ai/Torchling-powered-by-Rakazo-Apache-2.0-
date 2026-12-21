@@ -274,6 +274,140 @@ export const webLightOverrides = {
 export const webDarkTokens: WebColorTokens = { ...darkTokens, ...webDarkOverrides };
 export const webLightTokens: WebColorTokens = { ...lightTokens, ...webLightOverrides };
 
+// Keep the entire web contract explicit. A new surface must not inherit neutral chrome.
+export const torchlingDarkTokens = {
+  background: "#0F1115",
+  dialog: "#1B1F27",
+  foreground: "#F3F4F6",
+  card: "#1B1F27",
+  cardForeground: "#F3F4F6",
+  popover: "#1B1F27",
+  popoverForeground: "#F3F4F6",
+  glassFill: "#1B1F27",
+  glassStroke: "#FFFFFF0F",
+  primary: "#F59E0B",
+  primaryHover: "#FBBF24",
+  primaryDisabled: "#232833",
+  primaryForeground: "#111316",
+  secondary: "#232833",
+  secondaryForeground: "#F3F4F6",
+  chatUser: "#232833",
+  chatUserForeground: "#F3F4F6",
+  muted: "#14171C",
+  mutedForeground: "#9CA3AF",
+  faintForeground: "#9099A9",
+  accent: "#232833",
+  accentForeground: "#F3F4F6",
+  destructive: "#F87171",
+  destructiveFill: "#B32F3F",
+  destructiveForeground: "#FFFFFF",
+  border: "#FFFFFF0F",
+  input: "#FFFFFF0F",
+  ring: "#F59E0B",
+  sidebar: "#14171C",
+  sidebarForeground: "#F3F4F6",
+  sidebarBorder: "#FFFFFF0F",
+  sidebarAccent: "#F59E0B1F",
+  sidebarAccentForeground: "#FBBF24",
+  link: "#C2CBDA",
+  faviconPlate: "#FFFFFF",
+  success: "#34D399",
+  warning: "#FBBF24",
+  statusWorking: "#60A5FA",
+  unread: "#F3F4F6",
+  workingDot: "#34D399",
+  overlay: "#050609A8",
+  scrollbar: "#9CA3AF42",
+  scrollbarHover: "#9CA3AF85",
+  pageIconSheet: "#232833",
+  pageIconEdge: "#353C48",
+  pageIconFold: "#49515E",
+  pageIconLine: "#9CA3AF",
+  pageIconLineSoft: "#6B7280",
+  pageTile: "#232833",
+  pageTileEdge: "#353C48",
+  pageTileLine: "#9CA3AF",
+} as const satisfies WebColorTokens;
+
+export const torchlingLightTokens = {
+  background: "#FAF9F7",
+  dialog: "#FFFFFF",
+  foreground: "#18181B",
+  card: "#FFFFFF",
+  cardForeground: "#18181B",
+  popover: "#FFFFFF",
+  popoverForeground: "#18181B",
+  glassFill: "#FFFFFF",
+  glassStroke: "#0F172A12",
+  primary: "#92400E",
+  primaryHover: "#92400E",
+  primaryDisabled: "#E8E6E1",
+  primaryForeground: "#FFFFFF",
+  secondary: "#E8E6E1",
+  secondaryForeground: "#18181B",
+  chatUser: "#EDEBE6",
+  chatUserForeground: "#18181B",
+  muted: "#F2F0EC",
+  mutedForeground: "#52525B",
+  faintForeground: "#62626C",
+  accent: "#E8E6E1",
+  accentForeground: "#18181B",
+  destructive: "#AB2539",
+  destructiveFill: "#B32F3F",
+  destructiveForeground: "#FFFFFF",
+  border: "#0F172A12",
+  input: "#0F172A12",
+  ring: "#B45309",
+  sidebar: "#F2F0EC",
+  sidebarForeground: "#18181B",
+  sidebarBorder: "#0F172A12",
+  sidebarAccent: "#D977061A",
+  sidebarAccentForeground: "#92400E",
+  link: "#3B4453",
+  faviconPlate: "#FFFFFF",
+  success: "#126044",
+  warning: "#92400E",
+  statusWorking: "#254F91",
+  unread: "#18181B",
+  workingDot: "#126044",
+  overlay: "#0F172A4D",
+  scrollbar: "#52525B36",
+  scrollbarHover: "#52525B73",
+  pageIconSheet: "#EDEBE6",
+  pageIconEdge: "#D4D3D0",
+  pageIconFold: "#C3C2BE",
+  pageIconLine: "#52525B",
+  pageIconLineSoft: "#71717A",
+  pageTile: "#EDEBE6",
+  pageTileEdge: "#D4D3D0",
+  pageTileLine: "#52525B",
+} as const satisfies WebColorTokens;
+
+// Legacy category tones stay neutral. Only actions, navigation and focus use amber.
+// The light action fill supports white labels, while primary must also work as text on selection.
+export const torchlingTones = {
+  dark: {
+    canvas: torchlingDarkTokens.background,
+    toneGold: torchlingDarkTokens.foreground,
+    toneJade: "#C2CBDA",
+    toneViolet: "#B6BFCE",
+    toneSky: "#B6BFCE",
+    actionFill: torchlingDarkTokens.primary,
+    focusAccent: torchlingDarkTokens.primary,
+    quietIcon: "#6B7280",
+  },
+  light: {
+    canvas: torchlingLightTokens.background,
+    toneGold: torchlingLightTokens.foreground,
+    toneJade: "#3B4453",
+    toneViolet: "#52525B",
+    toneSky: "#52525B",
+    actionFill: "#B45309",
+    focusAccent: "#D97706",
+    quietIcon: "#71717A",
+  },
+} as const;
+
 /** Dark palette. Prefer `tokensForAppearance` when theme-aware. */
 export const tokens = darkTokens;
 
@@ -471,6 +605,13 @@ export function resolveAppearancePreference(
     options.stored !== undefined
       ? options.stored
       : readStoredAppearance(options.storage ?? getLocalStorage());
+  // Match the pre-paint bootstrap without changing the default for other clients.
+  const { document } = globalThis as {
+    document?: { documentElement: { dataset: { torchlingTheme?: string } } };
+  };
+  if (document?.documentElement.dataset.torchlingTheme && !isAppearancePreference(stored)) {
+    return "dark";
+  }
   return normalizeAppearancePreference(stored);
 }
 
@@ -513,13 +654,20 @@ function readStoredAppearance(storage: Pick<Storage, "getItem"> | null | undefin
 }
 
 /** `cardForeground` -> `--card-foreground` */
-export function cssVariableName(token: keyof WebColorTokens): string {
+type WebTokenName = keyof WebColorTokens | keyof typeof torchlingTones.dark;
+
+export function cssVariableName(token: WebTokenName): string {
   return `--${token.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)}`;
 }
 
-function renderBlock(selector: string, colorScheme: ResolvedAppearance, palette: WebColorTokens) {
-  const lines = (Object.keys(palette) as (keyof WebColorTokens)[]).map(
-    (token) => `  ${cssVariableName(token)}: ${palette[token].toLowerCase()};`,
+function renderBlock(
+  selector: string,
+  colorScheme: ResolvedAppearance,
+  palette: WebColorTokens,
+  tones?: (typeof torchlingTones)[ResolvedAppearance],
+) {
+  const lines = Object.entries({ ...palette, ...tones }).map(
+    ([token, value]) => `  ${cssVariableName(token as WebTokenName)}: ${value.toLowerCase()};`,
   );
   return `${selector} {\n  color-scheme: ${colorScheme};\n${lines.join("\n")}\n  --radius: ${RADIUS};\n}`;
 }
@@ -530,5 +678,17 @@ export function renderTokensCss(): string {
     "/* Generated by `pnpm --filter @rakazo/ui-tokens generate`. Edit src/index.ts instead. */",
     renderBlock(':root,\n[data-theme="dark"]', "dark", webDarkTokens),
     renderBlock('[data-theme="light"]', "light", webLightTokens),
+    renderBlock(
+      ':root[data-torchling-theme]:not([data-theme="light"]),\n:root[data-torchling-workspace]:not([data-theme="light"]),\n:root:not([data-theme="light"]) [data-torchling-workspace]',
+      "dark",
+      torchlingDarkTokens,
+      torchlingTones.dark,
+    ),
+    renderBlock(
+      ':root[data-torchling-theme][data-theme="light"],\n.torchling-customer-portal[data-theme="light"],\n:root[data-torchling-workspace][data-theme="light"],\n:root[data-theme="light"] [data-torchling-workspace]',
+      "light",
+      torchlingLightTokens,
+      torchlingTones.light,
+    ),
   ].join("\n\n")}\n`;
 }

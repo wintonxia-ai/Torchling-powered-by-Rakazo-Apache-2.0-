@@ -1,0 +1,448 @@
+import { z } from "zod";
+import {
+  DecimalSchema,
+  DigestSchema,
+  IdListSchema,
+  IdSchema,
+  RefSchema,
+  RevisionSchema,
+  StageAVersionSchema,
+  TextSchema,
+  UtcSchema,
+  unique,
+} from "./common.js";
+import { EffectSchema } from "./permission.js";
+import { StepRequestSchema } from "./prompt.js";
+export const MIN_RUNTIME_CLIENT_VERSION = "3.0.1-stage-a";
+export const RuntimeClientVersionSchema = z
+  .string()
+  .max(80)
+  .regex(
+    /^(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})\.(?:0|[1-9]\d{0,8})(?:-(?:0|[1-9]\d*|[\da-zA-Z-]*[a-zA-Z-][\da-zA-Z-]*)(?:\.(?:0|[1-9]\d*|[\da-zA-Z-]*[a-zA-Z-][\da-zA-Z-]*))*)?$/,
+  );
+export const RuntimePolicySchema = z.strictObject({
+  protocolVersion: StageAVersionSchema,
+  minClientVersion: RuntimeClientVersionSchema,
+  withdrawnVersions: z.array(RuntimeClientVersionSchema).max(128).refine(unique),
+});
+export type RuntimePolicy = z.infer<typeof RuntimePolicySchema>;
+export const RuntimeIncompatibilitySchema = z.enum([
+  "protocol_incompatible",
+  "client_too_old",
+  "client_withdrawn",
+]);
+export function runtimePolicy(
+  withdrawnVersions: string[] = [],
+  minClientVersion = MIN_RUNTIME_CLIENT_VERSION,
+): RuntimePolicy {
+  return RuntimePolicySchema.parse({
+    protocolVersion: StageAVersionSchema.value,
+    minClientVersion,
+    withdrawnVersions,
+  });
+}
+// Compare semantic versions, including numeric prerelease identifiers without precision loss.
+function older(a: string, b: string) {
+  const parts = (v: string) => v.replace("-", ".").split(".");
+  const x = parts(a),
+    y = parts(b);
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const l = x[i],
+      r = y[i];
+    if (l === r) continue;
+    if (l === undefined) return i !== 3;
+    if (r === undefined) return i === 3;
+    const ln = /^\d+$/.test(l),
+      rn = /^\d+$/.test(r);
+    if (ln !== rn) return ln;
+    return ln ? BigInt(l) < BigInt(r) : l < r;
+  }
+  return false;
+}
+export function incompatibleRuntime(
+  protocol: unknown,
+  version: unknown,
+  policy = runtimePolicy(),
+): z.infer<typeof RuntimeIncompatibilitySchema> | null {
+  const client = RuntimeClientVersionSchema.safeParse(version);
+  if (protocol !== policy.protocolVersion || !client.success) return "protocol_incompatible";
+  if (policy.withdrawnVersions.includes(client.data)) return "client_withdrawn";
+  return older(client.data, policy.minClientVersion) ? "client_too_old" : null;
+}
+export function localRuntimeLoopback(value: string, scheme: "http" | "ws", enabled: boolean) {
+  if (
+    !enabled ||
+    !value.startsWith(`${scheme}://127.0.0.1:`) ||
+    !/^(?:http|ws):\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(value)
+  )
+    return false;
+  try {
+    const url = new URL(value);
+    return url.origin === value && Number(url.port) >= 1024;
+  } catch {
+    return false;
+  }
+}
+export const RuntimePlatformSchema = z.enum(["win32", "darwin", "linux"]);
+export const AgentIdSchema = z.enum(["codex", "claude_code", "gemini_cli", "cursor", "dsh"]);
+export const ReasoningEffortSchema = z.enum(["low", "medium", "high", "xhigh", "default"]);
+export const PermissionModeSchema = z.enum([
+  "read_only",
+  "approve_writes",
+  "workspace_write_approved",
+]);
+export type PermissionMode = z.infer<typeof PermissionModeSchema>;
+export type ReasoningEffort = z.infer<typeof ReasoningEffortSchema>;
+export const HarnessTargetSchema = z.strictObject({
+  deviceId: IdSchema,
+  agentId: AgentIdSchema,
+  modelId: IdSchema.max(160),
+  reasoningEffort: ReasoningEffortSchema,
+  permissionMode: PermissionModeSchema,
+});
+export type HarnessTarget = z.infer<typeof HarnessTargetSchema>;
+const fact = z
+  .string()
+  .min(1)
+  .max(256)
+  .regex(/^[^\p{Cc}]+$/u);
+export const RuntimeModelSchema = z
+  .strictObject({
+    modelId: IdSchema.max(160),
+    label: fact,
+    supportedReasoningEfforts: z.array(ReasoningEffortSchema).min(1).max(5).refine(unique),
+    defaultReasoningEffort: ReasoningEffortSchema,
+  })
+  .refine((m) => m.supportedReasoningEfforts.includes(m.defaultReasoningEffort));
+export const RuntimeAdmissionSchema = z.strictObject({
+  rootRef: DigestSchema,
+  binaryDigest: DigestSchema,
+  hostDigest: DigestSchema,
+});
+export const ReadonlyGrantSchema = z.strictObject({
+  orgId: IdSchema,
+  spaceId: IdSchema,
+  userId: IdSchema,
+  botId: IdSchema,
+  rootRef: DigestSchema,
+  runtimeVersion: RuntimeClientVersionSchema,
+  expiresAt: UtcSchema,
+  mode: z.literal("read_only"),
+});
+export type ReadonlyGrant = z.infer<typeof ReadonlyGrantSchema>;
+export const AgentProbeSchema = z.strictObject({
+  agentId: AgentIdSchema,
+  status: z.enum([
+    "available",
+    "not_installed",
+    "not_logged_in",
+    "no_models",
+    "probe_failed",
+    "protocol_incompatible",
+    "experimental_blocked",
+    "unsupported_platform",
+    "unavailable",
+  ]),
+  admission: RuntimeAdmissionSchema.optional(),
+  binaryVersion: fact.nullable(),
+  protocolVersion: fact.nullable(),
+  reason: fact.nullable(),
+  models: z
+    .array(RuntimeModelSchema)
+    .max(64)
+    .refine((rows) => unique(rows.map((x) => x.modelId))),
+  supportedPermissionModes: z.array(PermissionModeSchema).max(3).refine(unique),
+});
+export type AgentProbe = z.infer<typeof AgentProbeSchema>;
+export const RuntimeFactsSchema = z.strictObject({
+  os: z.strictObject({ platform: RuntimePlatformSchema, release: fact, arch: fact }),
+  runtimeVersion: fact,
+  isolationVerified: z.boolean(),
+  agents: z
+    .array(AgentProbeSchema)
+    .max(8)
+    .refine((rows) => unique(rows.map((x) => x.agentId))),
+});
+export type RuntimeFacts = z.infer<typeof RuntimeFactsSchema>;
+export type RuntimeDiscovery = RuntimeFacts & { nodeKind: "local" | "remote"; hostname: string };
+export const pairCodePattern =
+  /^TLP-[0-9A-HJKMNP-TV-Z]{7}-[0-9A-HJKMNP-TV-Z]{7}-[0-9A-HJKMNP-TV-Z]{6}-[0-9A-HJKMNP-TV-Z]{6}$/;
+export const PairExchangeSchema = z.strictObject({
+  code: z.string().regex(pairCodePattern),
+  name: fact.max(128),
+  platform: RuntimePlatformSchema,
+  osVersion: fact.optional(),
+  runtimeVersion: fact.optional(),
+});
+export const LeaseSchema = z
+  .object({
+    bindingId: IdSchema,
+    bindingRevision: RevisionSchema,
+    installationId: IdSchema,
+    deviceId: IdSchema,
+    accountRef: IdSchema,
+    fence: DecimalSchema,
+    expiresAt: UtcSchema,
+    scopeDigest: DigestSchema,
+  })
+  .strict()
+  .readonly();
+export type Lease = z.infer<typeof LeaseSchema>;
+const header = { v: StageAVersionSchema, connectionId: IdSchema, deviceId: IdSchema };
+const observation = {
+  ...header,
+  probeRequestId: z.uuid().optional(),
+  probedAt: UtcSchema,
+  capabilitiesDigest: DigestSchema,
+};
+const run = { ...header, runId: IdSchema },
+  command = { ...run, commandId: IdSchema };
+export const SubagentStatusSchema = z.enum(["running", "completed", "failed", "stopped"]);
+export const SubagentStepSchema = z.strictObject({
+  stepId: IdSchema,
+  category: fact.max(80),
+  detail: TextSchema.max(1024),
+  status: SubagentStatusSchema,
+});
+export const SubagentProgressSchema = z.strictObject({
+  subagentId: IdSchema,
+  parentSubagentId: IdSchema.optional(),
+  name: fact.max(100),
+  task: TextSchema.max(2048),
+  model: IdSchema.optional(),
+  canCancel: z.boolean(),
+  status: SubagentStatusSchema,
+  summary: TextSchema.max(4096).optional(),
+  error: TextSchema.max(512).optional(),
+  steps: z.array(SubagentStepSchema).max(32),
+});
+export type SubagentProgress = z.infer<typeof SubagentProgressSchema>;
+const update = { ...command, fence: DecimalSchema };
+const subagent = { ...update, subagentId: IdSchema };
+const cursor = z.object({ runId: IdSchema, ack: DecimalSchema }).strict().readonly();
+export const LocalRuntimeProtocolSchema = z
+  .discriminatedUnion("kind", [
+    z
+      .object({
+        ...header,
+        kind: z.enum(["hello", "resume"]),
+        installationId: IdSchema,
+        cursors: z
+          .array(cursor)
+          .refine((rows) => unique(rows.map((r) => r.runId)))
+          .readonly(),
+      })
+      .strict(),
+    z.strictObject({
+      ...header,
+      kind: z.literal("ready"),
+      policy: RuntimePolicySchema,
+      capabilitiesDigest: DigestSchema,
+    }),
+    z.strictObject({ ...header, kind: z.literal("probe_request"), probeRequestId: z.uuid() }),
+    z.strictObject({
+      ...observation,
+      kind: z.literal("inventory"),
+      nodeKind: z.enum(["local", "remote"]),
+      hostname: fact,
+      ...RuntimeFactsSchema.shape,
+    }),
+    z.strictObject({ ...observation, kind: z.literal("inventory_ack") }),
+    z.object({ ...header, kind: z.literal("heartbeat"), active: IdListSchema }).strict(),
+    z.object({ ...command, kind: z.literal("accepted"), digest: DigestSchema }).strict(),
+    z
+      .object({
+        ...command,
+        kind: z.literal("dispatch"),
+        grant: ReadonlyGrantSchema.optional(),
+        profile: HarnessTargetSchema.optional(),
+        workId: IdSchema,
+        dispatchId: IdSchema,
+        operationId: IdSchema,
+        requestId: IdSchema,
+        lease: LeaseSchema,
+        step: StepRequestSchema,
+        spec: RefSchema,
+        digest: DigestSchema,
+      })
+      .strict(),
+    z
+      .object({
+        ...run,
+        kind: z.literal("renew"),
+        lease: LeaseSchema,
+        permitUntil: UtcSchema.optional(),
+      })
+      .strict(),
+    z.strictObject({ ...run, kind: z.literal("revoked"), fence: DecimalSchema }),
+    z
+      .object({
+        ...command,
+        kind: z.literal("approval"),
+        approvalId: IdSchema,
+        rpcId: IdSchema,
+        effect: EffectSchema,
+        decision: z.enum(["pending", "allow", "deny"]),
+        lease: LeaseSchema,
+      })
+      .strict(),
+    z
+      .object({
+        ...command,
+        kind: z.literal("cancel"),
+        dispositionId: IdSchema,
+        fence: DecimalSchema,
+      })
+      .strict(),
+    z
+      .object({
+        ...run,
+        kind: z.literal("event"),
+        seq: DecimalSchema,
+        fence: DecimalSchema,
+        eventId: IdSchema,
+        code: IdSchema,
+        payload: RefSchema,
+      })
+      .strict(),
+    z.strictObject({
+      ...command,
+      kind: z.literal("cancel_subagent"),
+      lease: LeaseSchema,
+      subagentId: IdSchema,
+    }),
+    z.strictObject({
+      ...subagent,
+      kind: z.literal("subagent_spawn"),
+      parentSubagentId: IdSchema.optional(),
+      name: fact.max(100),
+      task: TextSchema.max(2048),
+      model: IdSchema.optional(),
+      canCancel: z.boolean(),
+    }),
+    z.strictObject({ ...subagent, kind: z.literal("subagent_step"), ...SubagentStepSchema.shape }),
+    z.strictObject({
+      ...subagent,
+      kind: z.literal("subagent_state"),
+      status: SubagentStatusSchema,
+      canCancel: z.boolean(),
+      summary: TextSchema.max(4096).optional(),
+      error: TextSchema.max(512).optional(),
+    }),
+    z.strictObject({
+      ...update,
+      kind: z.literal("reply_delta"),
+      text: TextSchema.min(1),
+      itemId: IdSchema,
+    }),
+    z.object({ ...run, kind: z.literal("ack"), throughSeq: DecimalSchema }).strict(),
+    z.object({ ...run, kind: z.literal("gap"), fromSeq: DecimalSchema }).strict(),
+  ])
+  .refine(
+    (frame) =>
+      frame.kind !== "inventory" ||
+      new TextEncoder().encode(JSON.stringify(frame)).length <= 262144,
+    "Oversize inventory",
+  )
+  .refine(
+    (frame) => !("lease" in frame) || frame.lease.deviceId === frame.deviceId,
+    "Lease device mismatch",
+  )
+  .readonly();
+export type LocalRuntimeProtocol = z.infer<typeof LocalRuntimeProtocolSchema>;
+// The dispatch variant is exclusively server-to-device. Reject privileged client frames.
+export const DeviceFrameSchema = LocalRuntimeProtocolSchema.refine(
+  (f) =>
+    f.kind !== "ready" &&
+    f.kind !== "probe_request" &&
+    f.kind !== "dispatch" &&
+    f.kind !== "cancel_subagent" &&
+    f.kind !== "cancel" &&
+    f.kind !== "revoked" &&
+    f.kind !== "renew" &&
+    (f.kind !== "approval" || f.decision === "pending"),
+  "Server-only frame",
+);
+export const BootProfileSchema = z.enum(["development", "demo", "production"]);
+export type BootProfile = z.infer<typeof BootProfileSchema>;
+export const BootSourcesSchema = z
+  .object({
+    database: IdSchema,
+    storage: IdSchema,
+    queue: IdSchema,
+    model: IdSchema,
+    keyDomain: IdSchema,
+  })
+  .strict()
+  .readonly();
+export type BootSources = z.infer<typeof BootSourcesSchema>;
+
+// Parse recorded frames without a wall clock. Use a fresh authoritative lease
+// and the service clock (UTC) at execution time, including after reconnect.
+export function currentLeaseFor(authoritative: Lease, now: string) {
+  const expected = LeaseSchema.parse(authoritative);
+  const instant = Date.parse(UtcSchema.parse(now));
+  return LeaseSchema.refine(
+    (lease) =>
+      Date.parse(lease.expiresAt) > instant &&
+      lease.bindingId === expected.bindingId &&
+      lease.bindingRevision === expected.bindingRevision &&
+      lease.installationId === expected.installationId &&
+      lease.deviceId === expected.deviceId &&
+      lease.accountRef === expected.accountRef &&
+      lease.scopeDigest === expected.scopeDigest &&
+      lease.fence === expected.fence &&
+      lease.expiresAt === expected.expiresAt,
+    "Expired or stale lease",
+  );
+}
+
+// A bounded, read-only exchange shared by managed and standalone transports.
+export async function discoverCodexProtocol(
+  rpc: (
+    method: "initialize" | "account/read" | "model/list",
+    params: Record<string, unknown>,
+  ) => Promise<Record<string, unknown>>,
+  initialized: () => void,
+  // Managed adapters keep their own client identity. Standalone sends its package version.
+  clientVersion = "1.0.0",
+) {
+  const init = await rpc("initialize", {
+    clientInfo: { name: "torchling", version: clientVersion },
+  });
+  initialized();
+  const account = await rpc("account/read", { refreshToken: false });
+  const models: AgentProbe["models"] = [];
+  const loggedIn = !!account.account;
+  if (loggedIn) {
+    const page = await rpc("model/list", { limit: 64 });
+    if (!Array.isArray(page.data)) throw Error("invalid model list");
+    for (const item of page.data.slice(0, 64)) {
+      const m = z.record(z.string(), z.unknown()).parse(item);
+      if (m.hidden === true || !Array.isArray(m.supportedReasoningEfforts)) continue;
+      const efforts = m.supportedReasoningEfforts.flatMap((e) => {
+        const parsed = ReasoningEffortSchema.safeParse(
+          typeof e === "string"
+            ? e
+            : z.object({ reasoningEffort: z.unknown() }).parse(e).reasoningEffort,
+        );
+        return parsed.success ? [parsed.data] : [];
+      });
+      const model = RuntimeModelSchema.safeParse({
+        modelId: m.model ?? m.id,
+        label: m.displayName ?? m.id,
+        supportedReasoningEfforts: efforts,
+        defaultReasoningEffort: m.defaultReasoningEffort,
+      });
+      if (model.success && !models.some((x) => x.modelId === model.data.modelId))
+        models.push(model.data);
+    }
+  }
+
+  return {
+    loggedIn,
+    models,
+    protocolVersion: "app-server/stdio",
+    userAgent: typeof init.userAgent === "string" ? init.userAgent : "",
+  };
+}

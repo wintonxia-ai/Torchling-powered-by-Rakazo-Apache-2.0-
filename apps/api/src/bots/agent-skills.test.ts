@@ -2,7 +2,7 @@ import { skillReadFromTool } from "@rakazo/adapters";
 import type { Actor } from "@rakazo/contracts";
 import { buildSkillMd, parseSkillMd } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
-import { Prisma } from "@rakazo/db";
+import { createDb, Prisma, runAsTenant } from "@rakazo/db";
 import { describe, expect, it, vi } from "vitest";
 import type { RouterDeps } from "../router.js";
 import { appHandler, handle } from "../router-test-support.js";
@@ -106,6 +106,130 @@ function setup(rows: SavedSkillRow[] = []) {
   };
 }
 
+it("omits inactive IDs in both catalogs without hiding a same-name replacement or deleting history", async () => {
+  const old = savedSkill("Release notes"),
+    live = { ...old, id: "retained" };
+  vi.stubEnv("STAGE_A_RUNTIME_INACTIVE_SKILL_IDS", JSON.stringify([old.id]));
+  try {
+    const { service, agentSkill } = setup([old, live]);
+    for (const rows of [await service.list(actor), await service.listWithContent(actor)]) {
+      expect(rows.filter((row) => row.name === old.name).map((row) => row.id)).toEqual([live.id]);
+    }
+    expect((await service.get(actor, { skillId: old.id })).id).toBe(old.id);
+    expect(agentSkill.deleteMany).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+it("resolves trimmed identifiers and only suggests the first twenty accessible active skills", async () => {
+  const row = savedSkill("Travel");
+  const many = Array.from({ length: 30 }, (_, i) => ({
+    ...row,
+    id: `id-${i}`,
+    name: `Sample ${i}`,
+  }));
+  const { prisma } = setup([
+    row,
+    ...many,
+    { ...row, id: "private", name: "Hidden", userId: "other" },
+  ]);
+  const read = (skillId: string, name?: string) =>
+    skillReadFromTool(prisma, actor, { skillId, name });
+  expect(await read("  ", " Travel ")).toMatchObject({ name: row.name });
+  expect(await read(" Travel ")).toMatchObject({ name: row.name });
+  expect(await read("missing", " Travel ")).toMatchObject({ name: row.name });
+  vi.stubEnv("STAGE_A_RUNTIME_INACTIVE_SKILL_IDS", JSON.stringify([row.id]));
+  try {
+    const miss = await read(row.id);
+    expect(miss.error).toBeTruthy();
+    expect(miss.availableSkills).toHaveLength(20);
+    expect(JSON.stringify(miss)).not.toContain(row.name);
+    expect(JSON.stringify(miss)).not.toContain("Hidden");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it("uses the inactive environment list only for a read with an empty in-memory query mock", async () => {
+  vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+  vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "nm");
+  const row = savedSkill("Example");
+  vi.stubEnv("STAGE_A_RUNTIME_INACTIVE_SKILL_IDS", JSON.stringify([row.id]));
+  try {
+    const { service } = setup([row, { ...row, id: "live", name: "Active" }]);
+    const list = await service.list(actor);
+    expect(list.some((r) => r.id === "live")).toBe(true);
+    expect(list.some((r) => r.id === row.id)).toBe(false);
+    await expect(
+      service.setLifecycle(actor, { skillId: row.id, status: "active" }),
+    ).rejects.toThrow("技能操作身份与当前组织不匹配");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it.each([
+  { uid: "different", org: null, bypass: "off" },
+  { uid: actor.userId, org: "foreign", bypass: "off" },
+  { uid: actor.userId, org: "nm", bypass: "on" },
+])("rejects lifecycle context mismatch %j", async (context) => {
+  vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+  vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "nm");
+  try {
+    const { service, queryRaw } = setup([savedSkill("Example")]);
+    queryRaw.mockResolvedValueOnce([context] as never);
+    await expect(service.list(actor)).rejects.toThrow("技能操作身份与当前组织不匹配");
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+const waveDb = process.env.W1_SKILL_TEST_DATABASE_URL;
+if (waveDb)
+  it("applies lifecycle changes on the next API and tool read and restores transaction scope", async () => {
+    const url = new URL(waveDb);
+    expect([url.hostname, url.username, url.pathname]).toEqual([
+      "127.0.0.1",
+      "rakazo_app",
+      "/test_unlocked",
+    ]);
+    expect(Number(url.port)).toBeGreaterThan(49000);
+    vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+    vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "nm");
+    const me = { ...actor, userId: "creator", spaceId: "s1" };
+    const { pool, prisma } = createDb(waveDb, { encryptContent: false, poolMax: 1 });
+    const service = createAgentSkillsService(prisma);
+    const skillId = "skill-s1";
+    try {
+      await runAsTenant(me, async () => {
+        const read = () => skillReadFromTool(prisma, me, { skillId: " ", name: " Fixture s1 " });
+        const listed = async () => (await service.list(me)).some((s) => s.id === skillId);
+        for (const status of ["disabled", "archived", "active"] as const) {
+          await service.setLifecycle(me, { skillId, status });
+          expect(await listed()).toBe(status === "active");
+          const result = await read();
+          if (status === "active") expect(result).toMatchObject({ name: "Fixture s1" });
+          else {
+            expect(result.error).toBeTruthy();
+            expect(JSON.stringify(result.availableSkills)).not.toContain(skillId);
+            expect((await service.get(me, { skillId })).id).toBe(skillId);
+          }
+          expect(
+            (await pool.query("SELECT nullif(current_setting('app.org_id',true),'') AS org"))
+              .rows[0].org,
+          ).toBeNull();
+        }
+        await expect(
+          service.setLifecycle(me, { skillId: "skill-s3", status: "disabled" }),
+        ).rejects.toThrow();
+      });
+    } finally {
+      await prisma.$disconnect();
+      await pool.end();
+      vi.unstubAllEnvs();
+    }
+  }, 30000);
+
 const interrogates = <T extends { name: string }>(skills: T[]) =>
   skills.filter((skill) => skill.name.trim().toLowerCase() === "interrogate");
 
@@ -144,9 +268,9 @@ describe("built-in skill precedence in the API", () => {
       readOnly: true,
     });
     await expect(service.update(actor, { skillId: "saved-1", body: "Changed" })).rejects.toThrow(
-      "read-only",
+      "只读",
     );
-    await expect(service.remove(actor, "saved-1")).rejects.toThrow("read-only");
+    await expect(service.remove(actor, "saved-1")).rejects.toThrow("只读");
     expect(agentSkill.updateMany).not.toHaveBeenCalled();
     expect(agentSkill.deleteMany).not.toHaveBeenCalled();
   });
@@ -159,9 +283,9 @@ describe("built-in skill precedence in the API", () => {
         id: "builtin:Interrogate",
         readOnly: true,
       });
-      expect(interrogates(await service.list(actor))).toEqual([
-        expect.objectContaining({ id: "builtin:Interrogate" }),
-      ]);
+      expect(
+        (await service.list(actor)).filter((skill) => skill.name === "方案与变更独立审校"),
+      ).toEqual([expect.objectContaining({ id: "builtin:Interrogate" })]);
       await expect(service.get(actor, { skillId: "saved-1" })).rejects.toThrow();
     },
   );
@@ -257,7 +381,7 @@ describe("skill fields the caller wrote", () => {
     ).toThrow(
       expect.objectContaining({
         code: "BAD_REQUEST",
-        message: "Skill name must be at most 80 characters.",
+        message: "技能名称不能超过 80 个字符。",
       }),
     );
   });
@@ -292,7 +416,7 @@ describe("skill fields the caller wrote", () => {
           : service.update(actor, { skillId: "saved-1", ...input }),
       ).rejects.toMatchObject({
         code: "CONFLICT",
-        message: "A skill with that name already exists.",
+        message: "已有同名技能，请更换名称。",
       });
     },
   );

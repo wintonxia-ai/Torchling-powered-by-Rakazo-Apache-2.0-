@@ -1,6 +1,6 @@
-import { isTrainingTool } from "@rakazo/db";
 import type { AgentToolExecutionObserver } from "@rakazo/adapter-kit";
 import { BACKGROUND_HELPER_TRIGGER, toolResultTaintsRun } from "@rakazo/core";
+import { isTrainingTool } from "@rakazo/db";
 import {
   isInternalTermination,
   isTerminatingReplyResult,
@@ -8,6 +8,7 @@ import {
 import { argumentGiven } from "../../bots/update-bot-patch.js";
 import { phoneAppUsage } from "../../devices/tools/phone-app-usage.js";
 import { PHONE_APP_USAGE_TOOL } from "../../devices/tools/phone-app-usage.tool-definition.js";
+import { docTools } from "../../doc-engine/run-doc-tools.js";
 import { listChatTranscripts, readChatMeeting } from "../../meetings/meeting-chat.js";
 import {
   meetingTranscriptArgs,
@@ -18,6 +19,8 @@ import { MODEL_CANNOT_SEE_MESSAGE } from "../../models/model-vision.prompt.js";
 import { personalCalendarTools } from "../../personal-calendar/personal-calendar.tool-definition.js";
 import { calendarTool } from "../../personal-calendar/run-calendar-tool.js";
 import { strategicInitiativeToolAllowed } from "../../routines/strategic-initiative.js";
+import { executeStorageTool } from "../../storage/run-storage.js";
+import { storageNames } from "../../storage/storage.tool-definition.js";
 import type { RunContext } from "../assembly/run-context.js";
 import { markReadOutsideContent } from "../assembly/run-context.js";
 import { noteComputerTaskStep } from "../lifecycle/run-progress.js";
@@ -61,6 +64,8 @@ const ownComputerResult = (tool: string) =>
   USER_COMPUTER_TOOLS.has(tool) || tool === "user_computer_list";
 
 const TOOL_HANDLERS = new Map<string, ToolHandler>([
+  ...[...storageNames].map((name) => [name, executeStorageTool] as const),
+  ...Object.entries(docTools),
   ...Object.entries(computerTools),
   ...Object.entries(fileTools),
   ...Object.entries(pageTools),
@@ -97,7 +102,7 @@ const TOOL_HANDLERS = new Map<string, ToolHandler>([
   ...[...PAGE_BROWSER_TOOL_NAMES].map((name) => [name, pageBrowserTool] as const),
 ]);
 
-function toolHandler(name: string): ToolHandler {
+export function toolHandler(name: string): ToolHandler {
   return (
     TOOL_HANDLERS.get(name) ?? (name.startsWith("cloud_agent_") ? cloudAgentTool : connectorTool)
   );
@@ -255,9 +260,27 @@ async function dispatchTool(
       tool: name,
       body: Object.keys(args).length === 1 && typeof args.body === "string" ? args.body : undefined,
     });
-  const coordinatorMessage=name==="message_bot" && ctx.tools.offered.some(t=>t.name===name&&!t.route) && !args.files;
-  const privateTraining=isTrainingTool(name) && ctx.tools.offered.some(t=>t.name===name && !t.route);
-  if (draftTool && name !== "project_draft_append" && !coordinatorMessage && !privateTraining) return refuse(await invokeProjectTool());
+  const coordinatorMessage =
+    name === "message_bot" &&
+    ctx.tools.offered.some((t) => t.name === name && !t.route) &&
+    !args.files;
+  const privateTraining =
+    isTrainingTool(name) && ctx.tools.offered.some((t) => t.name === name && !t.route);
+  if (
+    storageNames.has(name) &&
+    !ctx.tools.offered.some((tool) => tool.name === name && !tool.route)
+  )
+    return refuse(
+      Object.assign(refusal("tool_not_offered", "Storage access denied (403)."), { status: 403 }),
+    );
+  if (
+    draftTool &&
+    !storageNames.has(name) &&
+    name !== "project_draft_append" &&
+    !coordinatorMessage &&
+    !privateTraining
+  )
+    return refuse(await invokeProjectTool());
   if (
     name === "project_draft_append" &&
     (!draftTool || !ctx.tools.offered.some((t) => t.name === name && !t.route))

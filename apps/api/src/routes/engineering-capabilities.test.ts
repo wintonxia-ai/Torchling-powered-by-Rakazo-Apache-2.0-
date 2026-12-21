@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { engineeringCapabilities } from "./engineering-capabilities.js";
+import { engineeringCapabilities } from "./engineering/engineering-capabilities.js";
 
 const subject = {
   organization_id: "test-org",

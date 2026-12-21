@@ -1,8 +1,8 @@
 import type { Actor } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
-import { ensureCompanyHome, ensureTeamComputers } from "../spaces/private-ai-organizations.js";
 import { companySpaces, companyWorkspaceOrg } from "../spaces/company-workspace.js";
 import { hiddenPersonalOrganizationId } from "../spaces/personal-organization.js";
+import { ensureCompanyHome, ensureTeamComputers } from "../spaces/private-ai-organizations.js";
 import type { PrismaClient } from "./client.js";
 import { runAsSystem, runAsTenant } from "./row-security.js";
 
@@ -37,23 +37,31 @@ export async function requireMembership(
   user: { id: string; email: string },
   requestedSpaceId?: string | null,
   session?: MembershipSession,
+  purpose: "work" | "directory" = "work",
 ): Promise<Actor> {
   const org = companyWorkspaceOrg();
   if (org) {
     // Production admission already provisions the home inside the sign-in transaction.
     // Resolving a request must not write to another space before selecting its tenant.
-    if (process.env.NODE_ENV === "test") await ensureCompanyHome(prisma, org, user.id);
-    const spaces = await companySpaces(prisma,user.id);
-    const selected = requestedSpaceId ? spaces?.find(s=>s.id===requestedSpaceId) : spaces?.find(s=>s.kind==="private");
-    // Members discover public Bots via their own home. The enterprise listing
-    // is not a selectable work context for an ordinary member.
-    if(!selected || (selected.kind==="shared" && !selected.manager)) throw new IsolationError();
-    if (selected.kind === "ai-organization") {
+    let spaces = await companySpaces(prisma, user.id);
+    if (process.env.NODE_ENV === "test" && !spaces?.some((space) => space.kind === "private")) {
+      await ensureCompanyHome(prisma, org, user.id);
+      spaces = await companySpaces(prisma, user.id);
+    }
+    const selected = requestedSpaceId
+      ? spaces?.find((s) => s.id === requestedSpaceId)
+      : spaces?.find((s) => s.kind === "private");
+    // Only the two directory reads accept an ordinary shared member. visible_workspaces
+    // still requires the exact space membership, organization and an active space.
+    if (!selected || (selected.kind === "shared" && !selected.manager && purpose !== "directory"))
+      throw new IsolationError();
+    const kind = selected.kind;
+    if (kind === "ai-organization" || kind === "private") {
       await runAsTenant({ userId: user.id, spaceId: selected.id }, () =>
-        prisma.$transaction(tx => ensureTeamComputers(tx, org, user.id, selected.id)),
+        prisma.$transaction((tx) => ensureTeamComputers(tx, org, user.id, selected.id, kind)),
       );
     }
-    return {userId:user.id,spaceId:selected.id,email:user.email,isDeploymentOwner:false};
+    return { userId: user.id, spaceId: selected.id, email: user.email, isDeploymentOwner: false };
   }
   const membership = requestedSpaceId
     ? await prisma.spaceMember.findFirst({

@@ -1,0 +1,1412 @@
+{
+  "mode": "all",
+  "at": "2026-12-14T15:18:15.117Z",
+  "http": [
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/api/auth/sign-in/email",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "GET",
+      "path": "/api/auth/get-session",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/threads/head",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/threads/head",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/models/organizationConnections/create",
+      "status": 403
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/models/connect",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/models/connect",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/models/connect",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/models/setRole",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "GET",
+      "path": "/api/v1/torchling/router",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/api/v1/torchling/router",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/api/v1/torchling/router",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/api/v1/torchling/router",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/api/v1/torchling/router",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/api/auth/sign-in/email",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "GET",
+      "path": "/api/auth/get-session",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/api/v1/torchling/router",
+      "status": 403
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/aiConsent/status",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/aiConsent/allow",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/aiConsent/status",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/models/deployment/get",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/models/deployment/update",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "GET",
+      "path": "/api/v1/torchling/workspaces",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "GET",
+      "path": "/api/v1/torchling/ai-organizations",
+      "status": 200
+    },
+    {
+      "stage": "single",
+      "method": "POST",
+      "path": "/rpc/threads/head",
+      "status": 200
+    },
+    {
+      "stage": "single",
+      "method": "POST",
+      "path": "/rpc/threads/send",
+      "status": 200
+    },
+    {
+      "stage": "single",
+      "method": "POST",
+      "path": "/rpc/threads/get",
+      "status": 200
+    },
+    {
+      "stage": "dm",
+      "method": "GET",
+      "path": "/api/v1/torchling/company-bots/:bot/private-chat/consent",
+      "status": 200
+    },
+    {
+      "stage": "dm",
+      "method": "POST",
+      "path": "/api/v1/torchling/company-bots/:bot/private-chat/consent",
+      "status": 200
+    },
+    {
+      "stage": "dm",
+      "method": "GET",
+      "path": "/api/v1/torchling/company-bots/:bot/private-chat/consent",
+      "status": 200
+    },
+    {
+      "stage": "dm",
+      "method": "POST",
+      "path": "/api/v1/torchling/company-bots/:bot/private-chat",
+      "status": 202
+    },
+    {
+      "stage": "dm",
+      "method": "GET",
+      "path": "/api/v1/torchling/company-bots/:bot/private-chat",
+      "status": 200
+    },
+    {
+      "stage": "worker",
+      "method": "POST",
+      "path": "/rpc/aiConsent/status",
+      "status": 200
+    },
+    {
+      "stage": "worker",
+      "method": "POST",
+      "path": "/rpc/aiConsent/allow",
+      "status": 200
+    },
+    {
+      "stage": "worker",
+      "method": "POST",
+      "path": "/rpc/aiConsent/status",
+      "status": 200
+    },
+    {
+      "stage": "worker",
+      "method": "POST",
+      "path": "/rpc/threads/head",
+      "status": 200
+    },
+    {
+      "stage": "worker",
+      "method": "POST",
+      "path": "/rpc/threads/send",
+      "status": 200
+    },
+    {
+      "stage": "worker",
+      "method": "POST",
+      "path": "/rpc/threads/get",
+      "status": 200
+    },
+    {
+      "stage": "skill",
+      "method": "GET",
+      "path": "/api/v1/torchling/skill-center",
+      "status": 200
+    },
+    {
+      "stage": "skill",
+      "method": "POST",
+      "path": "/rpc/threads/head",
+      "status": 200
+    },
+    {
+      "stage": "skill",
+      "method": "POST",
+      "path": "/rpc/threads/send",
+      "status": 200
+    },
+    {
+      "stage": "skill",
+      "method": "GET",
+      "path": "/api/v1/torchling/personal-skills",
+      "status": 200
+    },
+    {
+      "stage": "skill",
+      "method": "POST",
+      "path": "/api/v1/torchling/personal-skills",
+      "status": 200
+    },
+    {
+      "stage": "skill",
+      "method": "GET",
+      "path": "/api/v1/torchling/skill-center",
+      "status": 200
+    },
+    {
+      "stage": "skill",
+      "method": "POST",
+      "path": "/api/v1/torchling/skill-center",
+      "status": 200
+    },
+    {
+      "stage": "skill",
+      "method": "POST",
+      "path": "/rpc/threads/head",
+      "status": 200
+    },
+    {
+      "stage": "skill",
+      "method": "POST",
+      "path": "/rpc/threads/send",
+      "status": 200
+    },
+    {
+      "stage": "skill",
+      "method": "GET",
+      "path": "/api/v1/torchling/personal-skills",
+      "status": 200
+    },
+    {
+      "stage": "skill",
+      "method": "POST",
+      "path": "/api/v1/torchling/personal-skills",
+      "status": 200
+    },
+    {
+      "stage": "skill",
+      "method": "GET",
+      "path": "/api/v1/torchling/personal-skills",
+      "status": 200
+    },
+    {
+      "stage": "workflow",
+      "method": "GET",
+      "path": "/api/v1/torchling/workflow-drafts",
+      "status": 200
+    },
+    {
+      "stage": "workflow",
+      "method": "POST",
+      "path": "/api/v1/torchling/workflow-drafts",
+      "status": 200
+    },
+    {
+      "stage": "workflow",
+      "method": "POST",
+      "path": "/api/v1/torchling/workflow-drafts",
+      "status": 409
+    },
+    {
+      "stage": "workflow",
+      "method": "POST",
+      "path": "/rpc/threads/head",
+      "status": 200
+    },
+    {
+      "stage": "workflow",
+      "method": "POST",
+      "path": "/rpc/threads/send",
+      "status": 200
+    },
+    {
+      "stage": "workflow",
+      "method": "POST",
+      "path": "/api/v1/torchling/workflow-runs",
+      "status": 409
+    },
+    {
+      "stage": "workflow",
+      "method": "POST",
+      "path": "/rpc/threads/head",
+      "status": 200
+    },
+    {
+      "stage": "workflow",
+      "method": "POST",
+      "path": "/rpc/threads/send",
+      "status": 200
+    },
+    {
+      "stage": "workflow",
+      "method": "GET",
+      "path": "/api/v1/torchling/workflow-runs",
+      "status": 200
+    },
+    {
+      "stage": "backup",
+      "method": "GET",
+      "path": "/api/v1/torchling/workspaces",
+      "status": 200
+    },
+    {
+      "stage": "backup",
+      "method": "POST",
+      "path": "/api/v1/torchling/workspaces",
+      "status": 200
+    },
+    {
+      "stage": "backup",
+      "method": "GET",
+      "path": "/api/v1/torchling/company-bots/:bot/private-chat/consent",
+      "status": 200
+    },
+    {
+      "stage": "backup",
+      "method": "GET",
+      "path": "/api/v1/torchling/company-bots/:bot/private-chat/consent",
+      "status": 200
+    },
+    {
+      "stage": "backup",
+      "method": "POST",
+      "path": "/api/v1/torchling/company-bots/:bot/private-chat",
+      "status": 202
+    },
+    {
+      "stage": "backup",
+      "method": "GET",
+      "path": "/api/v1/torchling/company-bots/:bot/private-chat",
+      "status": 200
+    },
+    {
+      "stage": "backup",
+      "method": "POST",
+      "path": "/api/v1/torchling/workspaces",
+      "status": 200
+    },
+    {
+      "stage": "negative",
+      "method": "GET",
+      "path": "/api/v1/torchling/company-bots/:bot/private-chat/consent",
+      "status": 200
+    },
+    {
+      "stage": "negative",
+      "method": "GET",
+      "path": "/api/v1/torchling/company-bots/:bot/private-chat/consent",
+      "status": 200
+    },
+    {
+      "stage": "negative",
+      "method": "POST",
+      "path": "/api/v1/torchling/company-bots/:bot/private-chat",
+      "status": 202
+    },
+    {
+      "stage": "negative",
+      "method": "GET",
+      "path": "/api/v1/torchling/skill-center",
+      "status": 200
+    },
+    {
+      "stage": "negative",
+      "method": "POST",
+      "path": "/api/v1/torchling/skill-center",
+      "status": 200
+    },
+    {
+      "stage": "negative",
+      "method": "POST",
+      "path": "/api/v1/torchling/workflow-runs",
+      "status": 409
+    },
+    {
+      "stage": "negative",
+      "method": "POST",
+      "path": "/rpc/threads/head",
+      "status": 200
+    },
+    {
+      "stage": "negative",
+      "method": "POST",
+      "path": "/rpc/threads/send",
+      "status": 200
+    },
+    {
+      "stage": "negative",
+      "method": "GET",
+      "path": "/api/v1/torchling/company-bots/:bot/private-chat/consent",
+      "status": 200
+    },
+    {
+      "stage": "negative",
+      "method": "GET",
+      "path": "/api/v1/torchling/company-bots/:bot/private-chat/consent",
+      "status": 200
+    },
+    {
+      "stage": "negative",
+      "method": "POST",
+      "path": "/api/v1/torchling/company-bots/:bot/private-chat",
+      "status": 202
+    },
+    {
+      "stage": "negative",
+      "method": "GET",
+      "path": "/api/v1/torchling/skill-center",
+      "status": 200
+    },
+    {
+      "stage": "negative",
+      "method": "POST",
+      "path": "/api/v1/torchling/skill-center",
+      "status": 200
+    },
+    {
+      "stage": "negative",
+      "method": "POST",
+      "path": "/api/v1/torchling/workflow-runs",
+      "status": 409
+    },
+    {
+      "stage": "negative",
+      "method": "POST",
+      "path": "/rpc/threads/head",
+      "status": 200
+    },
+    {
+      "stage": "negative",
+      "method": "POST",
+      "path": "/rpc/threads/send",
+      "status": 200
+    }
+  ],
+  "stages": [
+    {
+      "id": "a",
+      "metadata": {
+        "prefix": true,
+        "kind": true,
+        "unscoped": true,
+        "personal": true
+      },
+      "models": [
+        {
+          "position": 0,
+          "id": "f8e3dbe9320eade9",
+          "reply": "c890cf52cb77996b"
+        },
+        {
+          "position": 1,
+          "id": "dc12a57c4e6efa3a",
+          "reply": "39c48c016282a4c8"
+        }
+      ],
+      "customTriggers": 0,
+      "enterprise": "e707688127fe69e4",
+      "router": {
+        "author": true,
+        "changes": 3,
+        "reads_author": false
+      },
+      "consent": 1,
+      "deployment": true,
+      "denied42501": 0,
+      "ok": true
+    },
+    {
+      "id": "b",
+      "turn": {
+        "run": "6dcb8467633714d2",
+        "task": "4e87349e0750cc3a",
+        "thread": "384bd3f523915e0c",
+        "handoff": true,
+        "peak": 3,
+        "status": "completed",
+        "fence": 1,
+        "source": true,
+        "author": true,
+        "attempts": 1,
+        "replies": 1,
+        "progress": 0,
+        "plan": {
+          "mode": "DIRECT",
+          "status": "ready",
+          "target": false,
+          "fallback": false,
+          "skillAction": null
+        },
+        "attempt_status": "completed"
+      },
+      "claim": "native run lease",
+      "workerSockets": 2,
+      "stream": {
+        "peakStreamingEvents": 3,
+        "afterFinalize": 0
+      },
+      "final": true,
+      "denied42501": 0,
+      "ok": true
+    },
+    {
+      "id": "dm",
+      "state": "done",
+      "claim": "locked turn",
+      "run": "e7c84a0ef52aaf19",
+      "conversation": "93407e4f54adfd25",
+      "mode": "DIRECT",
+      "final": true,
+      "denied42501": 0,
+      "ok": true
+    },
+    {
+      "id": "c",
+      "consents": 1,
+      "turn": {
+        "run": "ab0fb3ecca1b9e8d",
+        "task": "9d0fe34cc45f35fc",
+        "thread": "ca82c0d117643059",
+        "handoff": true,
+        "peak": 0,
+        "status": "completed",
+        "fence": 1,
+        "source": true,
+        "author": true,
+        "attempts": 1,
+        "replies": 2,
+        "progress": 0,
+        "plan": {
+          "mode": "HANDOFF",
+          "status": "coordinate",
+          "target": false,
+          "fallback": false,
+          "skillAction": null
+        },
+        "attempt_status": "completed"
+      },
+      "returned": true,
+      "decision": "admitted",
+      "child_status": "completed",
+      "return_status": "completed",
+      "origin": true,
+      "sourced": true,
+      "bound": true,
+      "worker_mode": "DIRECT",
+      "sent": true,
+      "delegation": "b2dca3bd6d32d8fb",
+      "child": "8079c4f80fad9005",
+      "result": "909ecab5f11ac64f",
+      "summary": "93a1110097bdf110",
+      "sentMessage": "3ff0641e89c7d190",
+      "output": true,
+      "summaryOutput": true,
+      "denied42501": 0,
+      "ok": true
+    },
+    {
+      "id": "d",
+      "guide": "d1cd64b50408c34346243a8f047ed88bff62f2a24bf21280d300f7f13ad3e000",
+      "v1": {
+        "turn": {
+          "run": "4112d8293a25edda",
+          "task": "73b4f69769bc5db5",
+          "thread": "384bd3f523915e0c",
+          "handoff": false,
+          "status": "completed",
+          "fence": 1,
+          "source": true,
+          "author": true,
+          "attempts": 1,
+          "replies": 1,
+          "progress": 0,
+          "plan": {
+            "mode": "DIRECT",
+            "status": "ready",
+            "target": true,
+            "fallback": false,
+            "skillAction": "create"
+          },
+          "attempt_status": "completed",
+          "peak": 0
+        },
+        "digest": "82713c3fc90094dcfd248e600fde6891bec8f08a4825d4e57b8759137730894d"
+      },
+      "skill": "da055a9085bd055c",
+      "practice": {
+        "id": "1e656e8aedb4ef53",
+        "state": "ready",
+        "sha256": "79a79fd8ab61b7fd38d7d6a63522ab58268e23269890c7ca0eac31aeffc732f4",
+        "chars": 7,
+        "primary_model": true,
+        "verified": true
+      },
+      "runCase": {
+        "id": "414856b4ff810e6e",
+        "state": "ready",
+        "sha256": "79a79fd8ab61b7fd38d7d6a63522ab58268e23269890c7ca0eac31aeffc732f4",
+        "chars": 7,
+        "primary_model": true,
+        "verified": true
+      },
+      "v2": {
+        "turn": {
+          "run": "8a51d08649a59636",
+          "task": "3c772cf5b43cf806",
+          "thread": "384bd3f523915e0c",
+          "handoff": false,
+          "status": "completed",
+          "fence": 1,
+          "source": true,
+          "author": true,
+          "attempts": 1,
+          "replies": 1,
+          "progress": 0,
+          "plan": {
+            "mode": "DIRECT",
+            "status": "ready",
+            "target": true,
+            "fallback": false,
+            "skillAction": "revise"
+          },
+          "attempt_status": "completed",
+          "peak": 0
+        },
+        "digest": "52f4f0a08cf26fad3f86261c8a95e92e54b1599849d64c223eac3aff6aa13c28"
+      },
+      "binding": {
+        "revision": 1,
+        "role": "3b8515c4fc982f49"
+      },
+      "denied42501": 0,
+      "ok": true
+    },
+    {
+      "id": "e",
+      "draft": "8dd08e799bf0abf1",
+      "publish": {
+        "confirmation": "915a9dd4522d63aa",
+        "turn": {
+          "run": "74f57b97d0fad2a3",
+          "task": "9395b060565de341",
+          "thread": "ca82c0d117643059",
+          "handoff": false,
+          "status": "completed",
+          "fence": 1,
+          "source": true,
+          "author": true,
+          "attempts": 1,
+          "replies": 1,
+          "progress": 0,
+          "plan": null,
+          "attempt_status": "completed",
+          "peak": 2
+        },
+        "confirmed": true
+      },
+      "start": {
+        "confirmation": "4a3504f70e9f3d0c",
+        "turn": {
+          "run": "43fe871761d29e6c",
+          "task": "2ed663eb52c79ce5",
+          "thread": "ca82c0d117643059",
+          "handoff": false,
+          "status": "completed",
+          "fence": 1,
+          "source": true,
+          "author": true,
+          "attempts": 1,
+          "replies": 1,
+          "progress": 0,
+          "plan": null,
+          "attempt_status": "completed"
+        },
+        "confirmed": true
+      },
+      "instance": "4a3504f70e9f3d0c",
+      "state": "completed",
+      "nodes": 3,
+      "completed": 3,
+      "output": true,
+      "events": ["started", "delivered", "started", "delivered", "delivered", "completed"],
+      "denied42501": 0,
+      "ok": true
+    },
+    {
+      "id": "backup",
+      "state": "done",
+      "claim": "locked turn",
+      "run": null,
+      "conversation": "93407e4f54adfd25",
+      "mode": null,
+      "final": true,
+      "denied42501": 0,
+      "ok": true
+    },
+    {
+      "id": "restriction-unset",
+      "dm": {
+        "state": "failed",
+        "claim": "locked turn",
+        "run": null,
+        "conversation": "93407e4f54adfd25",
+        "mode": null,
+        "final": null
+      },
+      "skill": {
+        "id": "7b75f686527bc203",
+        "state": "failed",
+        "sha256": null,
+        "chars": 33,
+        "primary_model": false,
+        "verified": false
+      },
+      "workflow": {
+        "start": {
+          "confirmation": "6de665258bd444fe",
+          "turn": {
+            "run": "2d762ffb93bc4c86",
+            "task": "a930c6f7f2bc8715",
+            "thread": "ca82c0d117643059",
+            "handoff": false,
+            "status": "completed",
+            "fence": 1,
+            "source": true,
+            "author": true,
+            "attempts": 1,
+            "replies": 1,
+            "progress": 0,
+            "plan": null,
+            "attempt_status": "completed"
+          },
+          "confirmed": true
+        },
+        "state": "failed",
+        "node": "failed",
+        "rejected": true
+      },
+      "modelSockets": 0,
+      "stubCalls": 0,
+      "denied42501": 0,
+      "ok": true
+    },
+    {
+      "id": "restriction-false",
+      "dm": {
+        "state": "failed",
+        "claim": "locked turn",
+        "run": null,
+        "conversation": "93407e4f54adfd25",
+        "mode": null,
+        "final": null
+      },
+      "skill": {
+        "id": "a472d841e7aed4dc",
+        "state": "failed",
+        "sha256": null,
+        "chars": 33,
+        "primary_model": false,
+        "verified": false
+      },
+      "workflow": {
+        "start": {
+          "confirmation": "2ff3df1983e78d54",
+          "turn": {
+            "run": "6ed69c8c12ff462d",
+            "task": "fb9e8b746b66099c",
+            "thread": "ca82c0d117643059",
+            "handoff": false,
+            "status": "completed",
+            "fence": 1,
+            "source": true,
+            "author": true,
+            "attempts": 1,
+            "replies": 1,
+            "progress": 0,
+            "plan": null,
+            "attempt_status": "completed",
+            "peak": 0
+          },
+          "confirmed": true
+        },
+        "state": "failed",
+        "node": "failed",
+        "rejected": true
+      },
+      "modelSockets": 0,
+      "stubCalls": 0,
+      "denied42501": 0,
+      "ok": true
+    }
+  ],
+  "source": {
+    "name": "torchling3",
+    "version": 150019,
+    "readOnly": true,
+    "local": true,
+    "utc": true
+  },
+  "clone": {
+    "name": "torchling_wave1_c_677ec18adb7fb8b57f9c",
+    "oid": 587312,
+    "dropped": true,
+    "maintenanceUtc": false,
+    "utc": true,
+    "role": {
+      "user": "rakazo_app",
+      "superuser": false,
+      "bypassRls": false,
+      "version": 150019
+    }
+  },
+  "increment": [
+    {
+      "pass": 1,
+      "before": {
+        "pending": 12,
+        "jobs": 0
+      },
+      "routerInserted": 0,
+      "routerDigest": "b5d33fcb7a11607a747302505d77f43317ca39448a3570e48bce020ec9cd9be8",
+      "guideInserted": 1,
+      "guideDigest": "d1cd64b50408c34346243a8f047ed88bff62f2a24bf21280d300f7f13ad3e000",
+      "pending": 0,
+      "jobs": 0,
+      "versions": 1
+    },
+    {
+      "pass": 2,
+      "before": {
+        "pending": 0,
+        "jobs": 0
+      },
+      "routerInserted": 0,
+      "routerDigest": "b5d33fcb7a11607a747302505d77f43317ca39448a3570e48bce020ec9cd9be8",
+      "guideInserted": 0,
+      "guideDigest": "d1cd64b50408c34346243a8f047ed88bff62f2a24bf21280d300f7f13ad3e000",
+      "pending": 0,
+      "jobs": 0,
+      "versions": 1
+    }
+  ],
+  "inputs": {
+    "archive": "a7c3d9594c68389e6a04b297d8152beed9ed1d3c833dff439a439135c5973b76",
+    "acl": "46d6e35f17f1b205015484e4c1c9cf1a59c438c9f5081940df81c41784ab55d8",
+    "../acl/local.mjs": "ee712361ea5b04d8b3b8626d28d5242345180d06575a28919b6380d8d30ffcfa",
+    "../acl/fixture.mjs": "09f8e13544f55c185a346e31f46427562552eaec3ed90d63077d4fed0b194d68",
+    "../acl/queue.mjs": "04e11342f60eefa9336009ca9f46993b61effe5ba3f8c5d1d461adfc01af3346",
+    "../seeds/guide-releases.json": "e5e6573de142051140c77aee5b82cd4607d2cdbc44cb7875eb2f90e8d19ae716",
+    "../seeds/seed.mjs": "6dc152c61138136832830af91224b1222317a7bc0e879b233d9fb6a7cdebd258",
+    "../../../router/install.mjs": "8ab0ccce67d419e04d7a0ed1a9761003138513b00e9d156beacce95448b78988",
+    "../../../../packages/adapters/src/tools/torchling-skill-read.ts": "168ae826d99ae9681739dab3ce8d5a82ff91ecc14759fd7a6ff159420f6dfed6",
+    "../../../../packages/adapters/src/tools/skill-tools.ts": "3360b5f52bd3f95aa5034930af0518c5965fcc69b7ab2a3c6e69483e8c19f8de",
+    "../../../../apps/api/src/routes/skills/skill-center.ts": "34a10c496fd8974af9f1661485be94ffc312b97f11bbc0c9b134a63d730e0e8a",
+    "../../../../packages/adapters/src/models/torchling-router/route-plan.ts": "61890afcb5e0f44d33525dc00abb3035084dbf2c6825d1bd6d961ae19f10c7df",
+    "../../../../packages/adapters/src/models/torchling-router/route.ts": "9d37cd92420b938a8a6994b7128625383b6024ecb8442a8f0b2858f28000ac99",
+    "../../../../packages/adapters/src/models/torchling-router/author-skill.ts": "8fd65d4833f7189f7902ab7b12dc6ad8ab7090575ff23ba0816a82ef2f550fd4",
+    "package": "880f7c3fd70d6a1ea608132220c680f9e9acfcdcbb41bf9e015267b7b4e0a0cd"
+  },
+  "quarantine": {
+    "before": {
+      "pending": 12,
+      "extra": 0,
+      "jobs": 0,
+      "others": 0,
+      "manifest": true
+    },
+    "remaining": 12,
+    "beforeServices": {
+      "isolated": 0,
+      "archived": 12,
+      "pending": 0,
+      "replay": 0
+    },
+    "afterServices": {
+      "isolated": 0,
+      "archived": 12,
+      "pending": 0,
+      "replay": 0
+    }
+  },
+  "baseline": {
+    "runs": 0,
+    "secrets": 0,
+    "models": 0,
+    "credentials": 0,
+    "consents": 0,
+    "deployment": 0,
+    "cases": 0,
+    "workflows": 0,
+    "delegations": 0,
+    "engineering": 0,
+    "drafts": 0,
+    "plans": 0,
+    "jobs": 0
+  },
+  "isolation": {
+    "routines": 0,
+    "connections": 2
+  },
+  "rawPlansVisible": false,
+  "httpStub": [
+    {
+      "phase": "setup",
+      "method": "GET",
+      "kind": "models",
+      "caller": "api",
+      "pid": 92816
+    },
+    {
+      "phase": "setup",
+      "method": "GET",
+      "kind": "models",
+      "caller": "api",
+      "pid": 92816
+    },
+    {
+      "phase": "setup",
+      "method": "GET",
+      "kind": "models",
+      "caller": "api",
+      "pid": 92816
+    },
+    {
+      "phase": "setup",
+      "method": "POST",
+      "protocol": "responses",
+      "stream": true,
+      "model": "catalog",
+      "kind": "probe",
+      "sent": true,
+      "caller": "api",
+      "pid": 92816
+    },
+    {
+      "phase": "single",
+      "method": "POST",
+      "protocol": "responses",
+      "stream": true,
+      "model": "wave-router",
+      "roleCount": 1,
+      "coordinator": true,
+      "assigned": false,
+      "mode": "DIRECT",
+      "kind": "route",
+      "sent": true,
+      "caller": "worker",
+      "pid": 125692
+    },
+    {
+      "phase": "single",
+      "method": "POST",
+      "protocol": "chat-completions",
+      "stream": true,
+      "model": "wave-main",
+      "kind": "single",
+      "sent": true,
+      "caller": "worker",
+      "pid": 125692
+    },
+    {
+      "phase": "dm",
+      "method": "POST",
+      "protocol": "responses",
+      "stream": true,
+      "model": "wave-router",
+      "roleCount": 0,
+      "coordinator": false,
+      "assigned": false,
+      "mode": "DIRECT",
+      "kind": "route",
+      "sent": true,
+      "caller": "worker",
+      "pid": 125692
+    },
+    {
+      "phase": "dm",
+      "method": "POST",
+      "protocol": "chat-completions",
+      "stream": true,
+      "model": "wave-main",
+      "kind": "dm",
+      "sent": true,
+      "caller": "worker",
+      "pid": 125692
+    },
+    {
+      "phase": "worker",
+      "method": "POST",
+      "protocol": "responses",
+      "stream": true,
+      "model": "wave-router",
+      "roleCount": 1,
+      "coordinator": true,
+      "assigned": false,
+      "mode": "HANDOFF",
+      "kind": "route",
+      "sent": true,
+      "caller": "worker",
+      "pid": 125692
+    },
+    {
+      "phase": "worker",
+      "method": "POST",
+      "protocol": "responses",
+      "stream": true,
+      "model": "wave-router",
+      "roleCount": 1,
+      "coordinator": false,
+      "assigned": true,
+      "mode": "DIRECT",
+      "kind": "route",
+      "sent": true,
+      "caller": "worker",
+      "pid": 125692
+    },
+    {
+      "phase": "worker",
+      "method": "POST",
+      "protocol": "chat-completions",
+      "stream": true,
+      "model": "wave-main",
+      "kind": "worker",
+      "sent": true,
+      "caller": "worker",
+      "pid": 125692
+    },
+    {
+      "phase": "worker",
+      "method": "POST",
+      "protocol": "chat-completions",
+      "stream": true,
+      "model": "wave-main",
+      "received": true,
+      "kind": "summary",
+      "sent": true,
+      "caller": "worker",
+      "pid": 125692
+    },
+    {
+      "phase": "skill",
+      "method": "POST",
+      "protocol": "responses",
+      "stream": true,
+      "model": "wave-router",
+      "roleCount": 1,
+      "coordinator": true,
+      "assigned": false,
+      "mode": "DIRECT",
+      "skillAction": "create",
+      "kind": "route",
+      "sent": true,
+      "caller": "api",
+      "pid": 126072
+    },
+    {
+      "phase": "skill",
+      "method": "POST",
+      "protocol": "chat-completions",
+      "stream": true,
+      "model": "wave-main",
+      "fullGuide": true,
+      "kind": "create",
+      "sent": true,
+      "caller": "api",
+      "pid": 126072
+    },
+    {
+      "phase": "skill",
+      "method": "POST",
+      "protocol": "chat-completions",
+      "stream": true,
+      "model": "wave-main",
+      "kind": "practice",
+      "sent": true,
+      "caller": "worker",
+      "pid": 125692
+    },
+    {
+      "phase": "skill",
+      "method": "POST",
+      "protocol": "chat-completions",
+      "stream": true,
+      "model": "wave-main",
+      "kind": "practice",
+      "sent": true,
+      "caller": "worker",
+      "pid": 125692
+    },
+    {
+      "phase": "skill",
+      "method": "POST",
+      "protocol": "responses",
+      "stream": true,
+      "model": "wave-router",
+      "roleCount": 1,
+      "coordinator": true,
+      "assigned": false,
+      "mode": "DIRECT",
+      "skillAction": "revise",
+      "kind": "route",
+      "sent": true,
+      "caller": "api",
+      "pid": 126072
+    },
+    {
+      "phase": "skill",
+      "method": "POST",
+      "protocol": "chat-completions",
+      "stream": true,
+      "model": "wave-main",
+      "fullGuide": true,
+      "kind": "revise",
+      "sent": true,
+      "caller": "api",
+      "pid": 126072
+    },
+    {
+      "phase": "workflow",
+      "method": "POST",
+      "protocol": "chat-completions",
+      "stream": true,
+      "model": "wave-main",
+      "kind": "workflow",
+      "sent": true,
+      "caller": "worker",
+      "pid": 125692
+    },
+    {
+      "phase": "backup",
+      "method": "POST",
+      "protocol": "responses",
+      "stream": true,
+      "model": "wave-backup",
+      "kind": "dm",
+      "sent": true,
+      "caller": "worker",
+      "pid": 125692
+    }
+  ],
+  "ports": {
+    "api": 44902,
+    "stub": 48965
+  },
+  "processes": [
+    {
+      "kind": "api",
+      "sql": [],
+      "blocks": [],
+      "modelSockets": 2,
+      "checks": ["/v1/responses"],
+      "ready": true,
+      "process": "api",
+      "pid": 92816,
+      "pi": true,
+      "private": "true",
+      "observer": true,
+      "tsxLocalIpcRefused": true,
+      "appConnections": 1,
+      "receiving": true,
+      "draining": true,
+      "exit": {
+        "code": 0,
+        "signal": null
+      }
+    },
+    {
+      "kind": "worker",
+      "sql": [],
+      "blocks": [],
+      "modelSockets": 12,
+      "checks": [],
+      "ready": true,
+      "process": "worker",
+      "pid": 125692,
+      "pi": true,
+      "private": "true",
+      "observer": true,
+      "tsxLocalIpcRefused": true,
+      "appConnections": 6,
+      "draftPolls": 39,
+      "planCalls": 8,
+      "draining": true,
+      "exit": {
+        "code": 0,
+        "signal": null
+      }
+    },
+    {
+      "kind": "api",
+      "sql": [],
+      "blocks": [],
+      "modelSockets": 0,
+      "checks": [],
+      "ready": true,
+      "process": "api",
+      "pid": 128200,
+      "pi": true,
+      "private": "true",
+      "observer": true,
+      "tsxLocalIpcRefused": true,
+      "appConnections": 4,
+      "receiving": true,
+      "draining": true,
+      "exit": {
+        "code": 0,
+        "signal": null
+      }
+    },
+    {
+      "kind": "api",
+      "sql": [],
+      "blocks": [],
+      "modelSockets": 4,
+      "checks": [],
+      "ready": true,
+      "process": "api",
+      "pid": 126072,
+      "pi": true,
+      "private": "true",
+      "observer": true,
+      "tsxLocalIpcRefused": true,
+      "appConnections": 1,
+      "receiving": true,
+      "planCalls": 6,
+      "draining": true,
+      "exit": {
+        "code": 0,
+        "signal": null
+      }
+    },
+    {
+      "kind": "worker",
+      "sql": [],
+      "blocks": [],
+      "modelSockets": 0,
+      "checks": [],
+      "ready": true,
+      "process": "worker",
+      "pid": 15024,
+      "pi": true,
+      "private": "unset",
+      "observer": true,
+      "tsxLocalIpcRefused": true,
+      "appConnections": 7,
+      "draftPolls": 4,
+      "draining": true,
+      "exit": {
+        "code": 0,
+        "signal": null
+      }
+    },
+    {
+      "kind": "worker",
+      "sql": [],
+      "blocks": [],
+      "modelSockets": 0,
+      "checks": [],
+      "ready": true,
+      "process": "worker",
+      "pid": 48872,
+      "pi": true,
+      "private": "false",
+      "observer": true,
+      "tsxLocalIpcRefused": true,
+      "appConnections": 8,
+      "draftPolls": 4,
+      "draining": true,
+      "exit": {
+        "code": 0,
+        "signal": null
+      }
+    },
+    {
+      "kind": "access",
+      "sql": [],
+      "blocks": [],
+      "modelSockets": 0,
+      "checks": [],
+      "ready": true,
+      "process": "access",
+      "pid": 117240,
+      "pi": true,
+      "private": "unset",
+      "observer": true,
+      "tsxLocalIpcRefused": true,
+      "exit": {
+        "code": 0,
+        "signal": null
+      }
+    }
+  ],
+  "home": {
+    "before": 0,
+    "repaired": 1,
+    "stable": true,
+    "othersUnchanged": true
+  },
+  "accessChecks": {
+    "valid": {
+      "allowed": true,
+      "verified": 6
+    },
+    "foreign": {
+      "allowed": false,
+      "verified": 6
+    },
+    "hidden": {
+      "allowed": false,
+      "verified": 6
+    },
+    "guest": {
+      "allowed": false,
+      "verified": 6
+    },
+    "inactive": {
+      "allowed": false,
+      "verified": 6
+    },
+    "paused": {
+      "allowed": false,
+      "verified": 6
+    },
+    "deleting": {
+      "allowed": false,
+      "verified": 6
+    },
+    "wrongActor": {
+      "allowed": false,
+      "verified": 6
+    },
+    "wrongSpace": {
+      "allowed": false,
+      "verified": 6
+    },
+    "missingContext": {
+      "allowed": false,
+      "verified": 6
+    },
+    "ordinaryPolicy": {
+      "allowed": false,
+      "verified": 6
+    }
+  },
+  "processesStopped": true,
+  "denied42501": 0,
+  "blocked": [],
+  "passed": true,
+  "finished": "2026-12-14T15:19:46.715Z"
+}

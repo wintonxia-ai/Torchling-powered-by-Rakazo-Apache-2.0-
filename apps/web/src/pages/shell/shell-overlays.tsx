@@ -1,20 +1,21 @@
-import { lazyComponent } from "../../lib/platform/preload-recovery";
-import { CapabilityCenter } from "../../components/capability-center/capability-center";
-import { isCapabilitySection, type CapabilitySection } from "../../components/capability-center/sections";
-import type { Bot, BotAvatarSet, LabFeature, Me, Space } from "@rakazo/contracts";
-import { parseLabs } from "@rakazo/contracts";
+import type { Bot, BotAvatarSet, Me, Space } from "@rakazo/contracts";
 import type { connectedAppMarks } from "@rakazo/core";
 import type { RefObject } from "react";
+import { CapabilityCenter } from "../../components/capability-center/capability-center";
+import type { CapabilitySection } from "../../components/capability-center/sections";
+import { isCapabilitySection } from "../../components/capability-center/sections";
 import { lazyOverlay } from "../../components/ErrorBoundary";
-import { setLabs } from "../../lib/bootstrap";
 import { invalidateVoiceConsent } from "../../lib/calls/voice-consent";
+import { lazyComponent } from "../../lib/platform/preload-recovery";
 import type { SpaceQueries } from "../../lib/query/query";
 import { queryClient } from "../../lib/query/query";
 import type { createSpaceRpc, RpcClient } from "../../lib/query/rpc";
 import { FALLBACK_BOT_COLOR } from "./chat/chat-shared";
 import type { ShellOverlay } from "./shell-overlay-url";
 
-const CollaborationDialog = lazyOverlay(() => import("../settings/CollaborationDialog").then(module => module.CollaborationDialog));
+const CollaborationDialog = lazyOverlay(() =>
+  import("../settings/CollaborationDialog").then((module) => module.CollaborationDialog),
+);
 const SettingsOverlay = lazyOverlay(() =>
   import("../settings/SettingsOverlay").then((module) => module.SettingsOverlay),
 );
@@ -32,11 +33,21 @@ const BotTemplatesPanel = lazyComponent(() =>
     (module) => module.BotTemplatesPanel,
   ),
 );
-const AiOrganizations = lazyComponent(() => import("../role-workbench/ai-organizations").then(m=>m.AiOrganizations));
-const WorkflowManager = lazyComponent(() => import("../workflows/workflow-manager").then(m=>m.WorkflowManager));
-const RoleLibrary = lazyComponent(() => import("../role-workbench/private-roles").then(m=>m.RoleLibrary));
-const StandardsReader = lazyComponent(() => import("../role-workbench/private-roles").then(m=>m.StandardsReader));
-const RoleWorkbenchPanel = lazyComponent(() => import("../role-workbench/role-workbench-panel").then(module=>module.RoleWorkbenchPanel));
+const AiOrganizations = lazyComponent(() =>
+  import("../role-workbench/ai-organizations").then((m) => m.AiOrganizations),
+);
+const WorkflowManager = lazyComponent(() =>
+  import("../workflows/workflow-manager").then((m) => m.WorkflowManager),
+);
+const RoleLibrary = lazyComponent(() =>
+  import("../role-workbench/private-roles").then((m) => m.RoleLibrary),
+);
+const StandardsReader = lazyComponent(() =>
+  import("../role-workbench/private-roles").then((m) => m.StandardsReader),
+);
+const RoleWorkbenchPanel = lazyComponent(() =>
+  import("../role-workbench/role-workbench-panel").then((module) => module.RoleWorkbenchPanel),
+);
 const AgentImportDialog = lazyOverlay(() =>
   import("./bots/agent-import-dialog").then((module) => module.AgentImportDialog),
 );
@@ -61,7 +72,7 @@ export function AppOverlays({
   setOverlay: (next: ShellOverlay) => void;
   activeBotId: string | undefined;
   bots: Bot[];
-  openTeamChat: (space:string,bot:string)=>void;
+  openTeamChat: (space: string, bot: string) => void;
   refreshTeamSpaces: () => Promise<void>;
   stdioEnabled: boolean;
   /** Messaging settings can be opened; a link there is shown only then. */
@@ -71,20 +82,79 @@ export function AppOverlays({
 }) {
   const center = overlay && isCapabilitySection(overlay.kind) ? overlay.kind : null;
   const specifiedBot = overlay && "botId" in overlay ? overlay.botId : undefined;
-  const selectSection = (kind:CapabilitySection) => setOverlay(specifiedBot ? {kind,botId:specifiedBot} : {kind});
+  const selectSection = (kind: CapabilitySection) =>
+    setOverlay(specifiedBot ? { kind, botId: specifiedBot } : { kind });
   return (
     <>
-      {overlay?.kind === "collaboration" && <CollaborationDialog onClose={() => setOverlay(null)} />}
-      {center && <CapabilityCenter section={center} onSectionChange={selectSection} onClose={()=>setOverlay(null)}>
-        {center==="ai-organizations" && <AiOrganizations openChat={openTeamChat} refreshSpaces={refreshTeamSpaces}/>}
-        {center==="integrations" && <PluginsPanel activeBotId={activeBotId} onConnectedAppsChange={onConnectedAppsChange} onOpenMcp={()=>setOverlay({kind:"mcp"})} onOpenMessaging={messagingEnabled?()=>setOverlay({kind:"settings",section:"messaging",spaceId:null}):undefined}/>}
-        {center==="enterprise-rules" && <StandardsReader/>}
-        {center==="role-library" && <RoleLibrary bots={bots} botId={specifiedBot ?? activeBotId} creating={overlay?.kind==="role-library" && !!overlay.createTemplate} onCreate={botId=>setOverlay({kind:"role-library",botId,createTemplate:true})} onClose={()=>selectSection("role-library")}/>}
-        {center==="workflows" && <WorkflowManager bots={bots} draftId={overlay?.kind === "workflows" ? overlay.draftId : undefined}/>}
-        {center==="skills" && <SkillsPanel bots={bots} activeBotId={activeBotId} openChat={bot=>{setOverlay(null);onOpenBot(bot);}}/>}
-        {center==="templates" && <BotTemplatesPanel onOpenBot={bot=>{setOverlay(null);onOpenBot(bot);}}/>}
-        {center==="role-workbench" && <RoleWorkbenchPanel bots={bots} botId={specifiedBot??activeBotId} onSelectBot={botId=>setOverlay({kind:"role-workbench",botId})} />}
-      </CapabilityCenter>}
+      {overlay?.kind === "collaboration" && (
+        <CollaborationDialog onClose={() => setOverlay(null)} />
+      )}
+      {center && (
+        <CapabilityCenter
+          section={center}
+          onSectionChange={selectSection}
+          onClose={() => setOverlay(null)}
+        >
+          {center === "ai-organizations" && (
+            <AiOrganizations openChat={openTeamChat} refreshSpaces={refreshTeamSpaces} />
+          )}
+          {center === "integrations" && (
+            <PluginsPanel
+              activeBotId={activeBotId}
+              onConnectedAppsChange={onConnectedAppsChange}
+              onOpenMcp={() => setOverlay({ kind: "mcp" })}
+              onOpenMessaging={
+                messagingEnabled
+                  ? () => setOverlay({ kind: "settings", section: "messaging", spaceId: null })
+                  : undefined
+              }
+            />
+          )}
+          {center === "enterprise-rules" && <StandardsReader />}
+          {center === "role-library" && (
+            <RoleLibrary
+              bots={bots}
+              botId={specifiedBot ?? activeBotId}
+              creating={overlay?.kind === "role-library" && !!overlay.createTemplate}
+              onCreate={(botId) =>
+                setOverlay({ kind: "role-library", botId, createTemplate: true })
+              }
+              onClose={() => selectSection("role-library")}
+            />
+          )}
+          {center === "workflows" && (
+            <WorkflowManager
+              bots={bots}
+              draftId={overlay?.kind === "workflows" ? overlay.draftId : undefined}
+            />
+          )}
+          {center === "skills" && (
+            <SkillsPanel
+              bots={bots}
+              activeBotId={activeBotId}
+              openChat={(bot) => {
+                setOverlay(null);
+                onOpenBot(bot);
+              }}
+            />
+          )}
+          {center === "templates" && (
+            <BotTemplatesPanel
+              onOpenBot={(bot) => {
+                setOverlay(null);
+                onOpenBot(bot);
+              }}
+            />
+          )}
+          {center === "role-workbench" && (
+            <RoleWorkbenchPanel
+              bots={bots}
+              botId={specifiedBot ?? activeBotId}
+              onSelectBot={(botId) => setOverlay({ kind: "role-workbench", botId })}
+            />
+          )}
+        </CapabilityCenter>
+      )}
       {overlay?.kind === "import" ? (
         <AgentImportDialog
           onClose={() => setOverlay(null)}
@@ -206,22 +276,6 @@ export function SettingsOverlays({
             // Unpinned bots were restyled with it. The save already succeeded, so a failed
             // refresh only waits for the roster's next re-read.
             void refreshSpaces().catch(() => undefined);
-          }}
-          labs={parseLabs(bootstrapMe?.labs)}
-          labsAvailable={parseLabs(bootstrapMe?.labsAvailable)}
-          onLabsChange={async (labs, client) => {
-            const previous = parseLabs(bootstrapMe?.labs);
-            const apply = (next: LabFeature[]) => {
-              setLabs(next);
-              setBootstrapMe((prev) => (prev ? { ...prev, labs: next } : prev));
-            };
-            apply(labs);
-            try {
-              apply((await client.preferences.update({ labs })).labs);
-            } catch (error) {
-              apply(previous);
-              throw error;
-            }
           }}
           onAccountImported={refreshSpaces}
           onImportAgent={() => setOverlay({ kind: "import" })}

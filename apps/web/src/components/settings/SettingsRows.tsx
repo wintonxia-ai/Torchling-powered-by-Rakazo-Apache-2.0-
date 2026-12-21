@@ -37,7 +37,9 @@ export function SettingsGroup({
           {action}
         </div>
       ) : null}
-      <List className="divide-y divide-border rounded-xl border border-border">{children}</List>
+      <List className="torch-card-elevated divide-y divide-border rounded-2xl border border-border bg-card py-1 motion-safe:transition-[border-color,box-shadow]">
+        {children}
+      </List>
     </section>
   );
 }
@@ -53,7 +55,13 @@ export function SettingsCard({
   "data-testid"?: string;
 }) {
   return (
-    <div data-testid={testId} className={cn("rounded-xl border border-border p-4", className)}>
+    <div
+      data-testid={testId}
+      className={cn(
+        "torch-card-elevated min-w-0 rounded-2xl border border-border bg-card p-5 motion-safe:transition-[border-color,box-shadow]",
+        className,
+      )}
+    >
       {children}
     </div>
   );
@@ -80,7 +88,10 @@ export function SettingsRow({
   children?: ReactNode;
 }) {
   return (
-    <div data-slot="settings-row" className="px-4 py-3">
+    <div
+      data-slot="settings-row"
+      className="px-4 py-3.5 sm:px-5 motion-safe:transition-colors hover:bg-accent/40"
+    >
       <div className="flex min-h-9 flex-wrap items-center gap-x-4 gap-y-2">
         <div className="min-w-0 flex-1 basis-32">
           {labelFor ? (

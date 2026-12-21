@@ -1,4 +1,3 @@
-import { checkCompanyRpc } from "./company-workspace-policy.js";
 import { implement, ORPCError } from "@orpc/server";
 import { SecretStoreUnavailableError } from "@rakazo/adapter-kit";
 import type { CatalogReads } from "@rakazo/adapters";
@@ -53,7 +52,6 @@ import type {
 import {
   appContract,
   canonicalPiProviderId,
-  hasLab,
   modelSupportsRole,
   OPENAI_COMPATIBLE_PROVIDER_ID,
 } from "@rakazo/contracts";
@@ -76,6 +74,7 @@ import { createModelConnector, prepareAllowedThinkingLevels } from "../models/mo
 import type { RouterDeps } from "../router.js";
 import { createRoutineAnnouncer } from "../routines/routines.js";
 import { spaceChangesFor } from "../spaces/space-change-procedures.js";
+import { checkCompanyRpc } from "./company-workspace-policy.js";
 import {
   ModelCreditOfferingUnavailableError,
   UnsupportedThinkingLevelError,
@@ -114,6 +113,7 @@ export function createRouterContext(deps: RouterDeps) {
     /** The signed-in session, so a push token ends with the session that registered it. */
     sessionId?: string;
     browserSessionCookie?: string;
+    workTicketDigest?: string;
     nativeSessionId?: string;
     signal?: AbortSignal;
     /** Re-runs the request's auth so a long-lived stream notices sign-out and revocation. */
@@ -642,7 +642,7 @@ export function createRouterContext(deps: RouterDeps) {
   });
 
   const authed = os.use(signedIn).use(async ({ context, next, path }, input) => {
-    await checkCompanyRpc(deps.prisma,context.actor,path,input);
+    await checkCompanyRpc(deps.prisma, context.actor, path, input);
     const result = await next();
     const event = procedureSecurityEvent(path, input, context.actor, result.output);
     if (event) await recordSecurityEvent(event);
@@ -658,15 +658,6 @@ export function createRouterContext(deps: RouterDeps) {
     return next();
   });
 
-  const boardEnabled = authed.use(async ({ context, next }) => {
-    if (deps.env?.deploymentLabs?.includes("board")) return next();
-    const user = await deps.prisma.user.findUnique({
-      where: { id: context.actor.userId },
-      select: { labs: true },
-    });
-    if (!hasLab(user?.labs, "board")) throw new ORPCError("NOT_FOUND");
-    return next();
-  });
   const ticketDeps = {
     prisma: deps.prisma,
     onTicketChange: deps.ticketChanges,
@@ -704,7 +695,6 @@ export function createRouterContext(deps: RouterDeps) {
     agentSkills,
     authed,
     callsEnabled,
-    boardEnabled,
     ticketDeps,
   };
 }

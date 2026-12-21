@@ -1,0 +1,10 @@
+{
+  "name": "@rakazo/torchling-shell",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@rakazo/adapters": "workspace:*",
+    "@rakazo/core": "workspace:*",
+    "@rakazo/local-runtime": "workspace:*"
+  }
+}

@@ -23,3 +23,19 @@ it("indexes a large history while preserving matching distinct row and filter la
     );
   });
 });
+
+it("炬灵汇总优先展示目录名，兼容连接仅回退到可展示的模型名", () => {
+  const p = "openai-compatible";
+  const names = usageModelLabels(
+    [],
+    [{ provider: p, id: "custom-v1", label: "项目模型" }],
+    "未知",
+    true,
+  );
+  expect(names.labelsFor({ provider: p, model: "custom-v1" }).modelLabel).toBe("项目模型");
+  expect(names.labelsFor({ provider: p, model: "deepseek-chat" }).modelLabel).toBe("deepseek-chat");
+  expect(names.labelsFor({ provider: p, model: "https://invalid.test/model" }).modelLabel).toBe(
+    "未知",
+  );
+  expect(names.labelsFor({ provider: "unknown", model: "other" }).modelLabel).toBe("未知");
+});

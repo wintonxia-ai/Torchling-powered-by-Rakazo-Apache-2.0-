@@ -1,0 +1,372 @@
+import type { AdapterContext, AgentRunRequest, AgentRuntimeEvent } from "@rakazo/adapter-kit";
+import type {
+  A1Ports,
+  A2Ports,
+  A3Ports,
+  ExecutionContext,
+  Ref,
+  StageATx,
+  StepLayers,
+  StepRequest,
+} from "@rakazo/contracts/stage-a";
+import {
+  ExecutionContextSchema,
+  PermissionFourLayerCheckSchema,
+  RefSchema,
+  StepLayersSchema,
+  StepRequestSchema,
+  sameRef,
+} from "@rakazo/contracts/stage-a";
+import { companyWorkspaceOrg, startPrivateWorkflow } from "@rakazo/db";
+import type { DmVerifier } from "../../models/torchling-router/route-plan.js";
+import { verifyDmTurn } from "../../models/torchling-router/route-plan.js";
+import type { Deps, Scope } from "../../models/torchling-router/turn-routing.js";
+import type { EvolutionGate } from "../evolution/evolution-tools.js";
+import { directEvolution } from "../evolution/evolution-tools.js";
+import { isEvolution } from "../evolution/tool-definitions.js";
+import { digest } from "./digest.js";
+import { executeTurn } from "./execute-turn.js";
+import { loadStepSkills } from "./skill-read.js";
+import { skillReadTool } from "./skill-read.tool-definition.js";
+
+type Binding = {
+  evolution?: EvolutionGate;
+  inference?: (
+    ctx: ExecutionContext,
+    step: StepRequest,
+    hold: Ref,
+    signal: AbortSignal,
+    run: () => AsyncIterable<AgentRuntimeEvent>,
+  ) => AsyncIterable<AgentRuntimeEvent>;
+  ctx: ExecutionContext;
+  tx: StageATx;
+  required: readonly Ref[];
+  named?: Ref;
+  model: (ref: Ref, signal: AbortSignal) => Promise<AgentRunRequest["model"]>;
+  failedRead?: (call: string, args: Record<string, unknown>, denied: boolean) => Promise<void>;
+  readReceipt?: (call: string, ref: Ref) => Promise<void>;
+  toolSkill: (args: unknown) => Promise<{ ref: Ref; name: string }>;
+  assemble: (
+    request: AgentRunRequest,
+    ctx: ExecutionContext,
+    signal: AbortSignal,
+    requiredRefs?: readonly Ref[],
+  ) => Promise<{ layers: StepLayers; toolNames: readonly string[]; reserveOut: number }>;
+  release?: () => void | Promise<void>;
+  fit?: A2Ports["fitWindow"];
+  build?: A3Ports["buildStepRequest"];
+  encode: (step: StepRequest, request: AgentRunRequest) => AgentRunRequest;
+  reserve: (ctx: ExecutionContext, signal: AbortSignal) => Promise<Ref>;
+};
+type RouterService = {
+  ports: Pick<A2Ports, "readSkill" | "selectModel" | "fitWindow"> &
+    Pick<A1Ports, "verifyOutbound"> &
+    Pick<A3Ports, "buildStepRequest">;
+  resolve: (
+    scope: Scope,
+    runId: string,
+    thread: string,
+    signal: AbortSignal,
+    request: AgentRunRequest,
+  ) => Promise<Binding>;
+  verifyDm: DmVerifier;
+};
+let services: RouterService | undefined;
+export function mountRouter(router: RouterService) {
+  if (services) throw Error("重复挂载路由");
+  services = Object.freeze(router);
+}
+export async function* dispatch(
+  deps: Deps,
+  scope: Scope & { modelPinned?: boolean },
+  request: AgentRunRequest,
+  message: string,
+  context: Partial<AdapterContext>,
+): AsyncIterable<AgentRuntimeEvent> {
+  const org = companyWorkspaceOrg();
+  if (!org) {
+    yield* deps.runtime.run(request, context);
+    return;
+  }
+  const installed = services;
+  const signal = context.signal ?? new AbortController().signal;
+  signal.throwIfAborted();
+  if (!installed) throw Error("企业路由尚未接通，请检查模型配置");
+  const live = async () => {
+    signal.throwIfAborted();
+    if (scope.publicConversation)
+      await verifyDmTurn(org, scope, request, installed.verifyDm, signal);
+  };
+  await live();
+  const binding = await installed.resolve(scope, request.runId, request.threadId, signal, request);
+  try {
+    const ctx = ExecutionContextSchema.parse(binding.ctx);
+    if (
+      ctx.scope.orgId !== org ||
+      ctx.scope.userId !== scope.userId ||
+      ctx.scope.botId !== scope.botId ||
+      ctx.scope.spaceId !== scope.spaceId ||
+      ctx.scope.threadId !== request.threadId ||
+      ctx.trace.runId !== request.runId ||
+      request.botId !== scope.botId
+    )
+      throw Error("执行上下文与持有人不符");
+    if (!ctx.permission.allowed || Date.parse(ctx.permission.validUntil) <= Date.now())
+      throw Error("执行权限已撤回");
+    const manual = scope.directModel || scope.modelPinned;
+    if (manual && !ctx.selectedModel) throw Error("手选模型缺少当前版本");
+    const vision = !!(
+      request.currentTurnImages?.length ||
+      request.currentRunRequiresImageInput ||
+      request.history.at(-1)?.images?.length
+    );
+    const route = await installed.ports.selectModel(
+      ctx,
+      vision ? "vision" : "text",
+      binding.tx,
+      signal,
+    );
+    if ("code" in route) throw Error(route.reason);
+    if (
+      !ctx.eligibleModels.some((m) => sameRef(m, route.modelRef)) ||
+      (ctx.selectedModel && !sameRef(ctx.selectedModel, route.modelRef))
+    )
+      throw Error("所选模型与执行路径不兼容");
+    const selected = ExecutionContextSchema.parse({ ...ctx, selectedModel: route.modelRef });
+    const model = await binding.model(route.modelRef, signal);
+    if (
+      manual &&
+      (model.id !== request.model.id ||
+        model.provider !== request.model.provider ||
+        model.connectionId !== request.model.connectionId)
+    )
+      throw Error("手选模型不兼容，请重新选择");
+    const isWorkOrder = !!scope.order;
+    const hop = scope.order?.delegation;
+    const delegate =
+      isWorkOrder &&
+      hop?.maxHops === 1 &&
+      ctx.ancestors.length === 1 &&
+      ctx.ancestors[0] === scope.botId &&
+      ctx.trace.runId === ctx.trace.dispatchId &&
+      hop.delegateTool;
+    const allowedTools = isWorkOrder
+      ? request.tools.filter((t) => delegate && t.name === "delegate_member")
+      : request.tools.filter(
+          (t) =>
+            !isEvolution(t.name) &&
+            !t.name.startsWith("ai_org_workflow_") &&
+            t.name !== "cross_org_workflow_start",
+        );
+    const evolution =
+      directEvolution(scope, ctx.scope.channel) && !manual ? binding.evolution : undefined;
+    const supervision =
+      ctx.scope.channel === "supervision" || !!scope.skillCase || ctx.scope.channel === "consult";
+    const skills = await loadStepSkills(
+      selected,
+      binding.required,
+      binding.named,
+      installed.ports.readSkill,
+      signal,
+    );
+    const initial = request.executeTool ?? scope.dispatchTool;
+    const execute: AgentRunRequest["executeTool"] = async (name, args, ...rest) => {
+      await live();
+      if (isWorkOrder && name !== "skill_read") {
+        if (name === "delegate_member" && delegate) return delegate(name, args, ...rest);
+        if (name === "delegate_member") hop?.denyDepth?.();
+        throw Error("工作单禁止此工具");
+      }
+      if (name === "skill_read") {
+        let denied = false;
+        try {
+          const item = await binding.toolSkill(args);
+          denied = true;
+          const skill = await installed.ports.readSkill(selected, item.ref, signal);
+          if ("code" in skill) throw Error(skill.reason);
+          denied = false;
+          await hop?.skillRead?.(rest[0], item.ref);
+          if (!isWorkOrder) await binding.readReceipt?.(rest[0], item.ref);
+          return {
+            ...skill,
+            content: skill.body,
+            skillId: item.ref.id,
+            version: item.ref.digest,
+            digest: item.ref.digest,
+            name: item.name,
+          };
+        } catch (error) {
+          if (!isWorkOrder) await binding.failedRead?.(rest[0], args, denied);
+          throw error;
+        }
+      }
+      if (name === "message_bot" && args.intent === "request") {
+        if (
+          typeof args.bot_id !== "string" ||
+          manual ||
+          scope.publicConversation ||
+          !scope.allowHandoff
+        )
+          throw Error("本轮禁止派发");
+        await startPrivateWorkflow.intent.checkEntry({
+          kind: "delegation",
+          phase: "execute",
+          trigger: "04",
+          org,
+          actor: scope.userId,
+          space: scope.spaceId,
+          fromBot: scope.botId,
+          targetBot: args.bot_id,
+          data: { runId: request.runId, message: args.message },
+        });
+      }
+      return initial?.(name, args, ...rest);
+    };
+    const secured: AgentRunRequest = {
+      ...request,
+      model,
+      tools: supervision
+        ? []
+        : selected.skills.length && selected.scope.channel === "native"
+          ? [...allowedTools.filter((t) => t.name !== "skill_read"), skillReadTool]
+          : allowedTools,
+      prompt: scope.peerMessage?.text ?? request.prompt,
+      history: isWorkOrder || scope.peerMessage ? [] : request.history,
+      fallbackModels: [],
+      resolveFallbackModel: undefined,
+      searchTools: undefined,
+      executeTool: supervision ? undefined : execute,
+    };
+    const runtime: Deps["runtime"] = {
+      ...deps.runtime,
+      describe: () => deps.runtime.describe(),
+      async *run(step, adapter) {
+        await live();
+        const { layers, toolNames, reserveOut } = await binding.assemble(
+          step,
+          selected,
+          signal,
+          binding.named ? [...binding.required, binding.named] : binding.required,
+        );
+        if (supervision && toolNames.length) throw Error("该场景禁止工具");
+        if (toolNames.some((name) => !step.tools.some((t) => t.name === name)))
+          throw Error("工具未获授权");
+        const [platform, identity, position, task, , memory, history, latest] = layers;
+        const crossBot = isWorkOrder || scope.peerMessage || ctx.scope.channel === "consult";
+        if (
+          selected.position &&
+          JSON.stringify(position?.[4]) !== JSON.stringify(selected.position.six[4])
+        )
+          throw Error("岗位技能索引已变化");
+        if (crossBot && (memory.length || history.length))
+          throw Error("跨 Bot 不得转交记忆或私聊历史");
+        const allowed = StepLayersSchema.parse([
+          platform,
+          identity,
+          position,
+          task,
+          skills,
+          memory,
+          history,
+          latest,
+        ]);
+        const fit = await (binding.fit ?? installed.ports.fitWindow)(
+          route.modelRef,
+          allowed,
+          reserveOut,
+          signal,
+        );
+        if ("code" in fit) throw Error(fit.reason);
+        const built = await (binding.build ?? installed.ports.buildStepRequest)(
+          fit.layers,
+          toolNames,
+          signal,
+        );
+        if ("code" in built) throw Error(built.reason);
+        const payload = StepRequestSchema.parse(built);
+        if (
+          digest(payload.layers) !== digest(fit.layers) ||
+          payload.tools.length !== toolNames.length ||
+          payload.tools.some((t) => !toolNames.includes(t.name))
+        )
+          throw Error("工具白名单已变化");
+        const gate = await installed.ports.verifyOutbound(selected, payload, signal);
+        if ("code" in gate || !PermissionFourLayerCheckSchema.parse(gate).allowed)
+          throw Error(gate.reason);
+        const expires = Math.min(
+          Date.parse(gate.validUntil),
+          Date.parse(ctx.permission.validUntil),
+        );
+        if (expires <= Date.now()) throw Error("发送许可已过期");
+        for (const tool of step.tools)
+          if (isEvolution(tool.name) && (!evolution || !(await evolution.fresh(tool))))
+            throw Error("提案授权已变化");
+        const outbound = binding.encode(payload, step);
+        if (
+          outbound.model.id !== model.id ||
+          outbound.model.provider !== model.provider ||
+          outbound.model.connectionId !== model.connectionId ||
+          outbound.tools.length !== payload.tools.length ||
+          outbound.tools.some((t) => !toolNames.includes(t.name)) ||
+          (supervision && outbound.tools.length)
+        )
+          throw Error("发送模型或工具发生变化");
+        const hold = RefSchema.parse(await binding.reserve(selected, signal));
+        await live();
+        signal.throwIfAborted();
+        if (expires <= Date.now()) throw Error("发送许可已过期");
+        const invoke = () =>
+          deps.runtime.run(
+            {
+              ...outbound,
+              model,
+              fallbackModels: [],
+              resolveFallbackModel: undefined,
+              executeTool:
+                supervision || !outbound.executeTool
+                  ? undefined
+                  : async (name, ...args) => {
+                      if (isWorkOrder && name === "delegate_member" && !delegate)
+                        hop?.denyDepth?.();
+                      if (!toolNames.includes(name) || (isEvolution(name) && !evolution))
+                        return {
+                          error: "未授权工具",
+                          code:
+                            isWorkOrder && name === "delegate_member"
+                              ? "DELEGATION_DEPTH_LIMIT"
+                              : "FORBIDDEN",
+                        };
+                      await live();
+                      if (expires <= Date.now()) throw Error("工具授权已过期");
+                      return outbound.executeTool!(name, ...args);
+                    },
+              searchTools: undefined,
+            },
+            adapter,
+          );
+        yield* binding.inference
+          ? binding.inference(selected, payload, hold, signal, invoke)
+          : invoke();
+      },
+    };
+    if (supervision || isWorkOrder) {
+      yield* runtime.run(secured, context);
+      return;
+    }
+    yield* executeTurn(
+      { ...deps, runtime },
+      {
+        ...scope,
+        modelPinned: true,
+        allowHandoff: scope.allowHandoff && !manual,
+        dispatchTool: execute,
+      },
+      secured,
+      message,
+      context,
+      evolution,
+    );
+  } finally {
+    await binding.release?.();
+  }
+}

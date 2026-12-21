@@ -1,0 +1,195 @@
+// @vitest-environment jsdom
+import { defaultScheduler, notifyManager } from "@tanstack/react-query";
+import { act } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createQueryRoot } from "../../../lib/query/query-root.test-support";
+import { CalendarSection } from "./CalendarSection";
+import type { CalendarEvent } from "./content";
+import { dayLabel } from "./model";
+
+const local = (day: number, hour = 0, minute = 0) => new Date(2026, 11, day, hour, minute);
+const accountId = "tl34-local-calendar";
+const request = vi.fn<typeof fetch>();
+let host: HTMLDivElement;
+let root: ReturnType<typeof createQueryRoot>;
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(local(14, 9));
+  notifyManager.setScheduler((callback) => callback());
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal("fetch", request);
+  request.mockReset();
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createQueryRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  root.queryClient.clear();
+  host.remove();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  notifyManager.setScheduler(defaultScheduler);
+});
+async function show(items: CalendarEvent[], tutorial = false) {
+  request.mockImplementation(async () =>
+    Response.json({
+      readOnly: true,
+      external: false,
+      canSend: false,
+      preview: true,
+      accountId,
+      items,
+    }),
+  );
+  await act(async () =>
+    root.render(
+      <CalendarSection
+        heading="日程"
+        uid="u"
+        spaceId="s"
+        account={{
+          id: tutorial ? "" : accountId,
+          state: tutorial ? "revoked" : "connected",
+          displayName: "",
+          providerLabel: "",
+        }}
+        onUnauthorized={vi.fn()}
+        contentAvailable={!tutorial}
+        preview={!tutorial}
+        tutorial={tutorial}
+      />,
+    ),
+  );
+}
+async function tab(name: string) {
+  const button = [...host.querySelectorAll<HTMLElement>('[role="tab"]')].find(
+    (node) => node.textContent === name,
+  )!;
+  await act(async () => button.click());
+}
+function buttons(view: string, day: number, title: string) {
+  const date = dayLabel(local(day));
+  const section = host.querySelector(
+    `[aria-label="${view}视图"] section > button[aria-label="${date}"]`,
+  )?.parentElement;
+  expect(section).toBeTruthy();
+  return [...section!.querySelectorAll("div > button")].filter((b) =>
+    b.textContent?.includes(title),
+  );
+}
+function slots(view: string, day: number, title: string) {
+  return buttons(view, day, title).map((b) => b.parentElement?.firstElementChild?.textContent);
+}
+function event(id: string, start: Date, end: Date, allDay?: boolean) {
+  return { id, title: id, startsAt: start.toISOString(), endsAt: end.toISOString(), allDay };
+}
+it.each(["日", "周"])("keeps all-day and timed slots exclusive in %s view", async (view) => {
+  const entries = [
+    event("全天安排", local(14), local(15), true),
+    event("零点", local(14), local(14, 0, 15)),
+    event("半点", local(14, 0, 30), local(14, 0, 45), false),
+    event("一刻", local(14, 1, 15), local(14, 2), false),
+    event("两点前", local(14, 1, 59), local(14, 2, 10)),
+    event("两点整", local(14, 2), local(14, 3)),
+    event("三点整", local(14, 3), local(14, 5)),
+  ];
+  await show(entries);
+  await tab(view);
+  for (const item of entries) {
+    const expected = item.allDay
+      ? "全天"
+      : `${String(new Date(item.startsAt).getHours()).padStart(2, "0")}:00`;
+    expect(slots(view, 14, item.title), item.id).toEqual([expected]);
+  }
+});
+it.each([true, false])(
+  "renders overnight continuations once per day in week and day views (tutorial=%s)",
+  async (tutorial) => {
+    const title = tutorial ? "示例跨日交流会" : "跨日交接窗口";
+    await show([event(title, local(14, 23, 30), local(15, 0, 30))], tutorial);
+    await tab("周");
+    expect(slots("周", 14, title)).toEqual(["23:00"]);
+    expect(slots("周", 15, title)).toEqual(["00:00"]);
+    expect(buttons("周", 15, title)[0]?.textContent).toContain("跨日续段");
+    expect(buttons("周", 15, title)[0]?.getAttribute("data-event-id")).toBe(
+      tutorial ? "overnight" : title,
+    );
+    await tab("日");
+    expect(slots("日", 14, title)).toEqual(["23:00"]);
+    await act(async () =>
+      host.querySelector<HTMLButtonElement>('button[aria-label="下一天"]')!.click(),
+    );
+    expect(slots("日", 15, title)).toEqual(["00:00"]);
+    expect(buttons("日", 15, title)[0]?.textContent).toContain("00:00 至 00:30");
+    if (tutorial) expect(request).not.toHaveBeenCalled();
+    else
+      expect(
+        request.mock.calls.every(([url]) =>
+          String(url).includes(`/connected/calendar?accountId=${accountId}`),
+        ),
+      ).toBe(true);
+  },
+);
+it("excludes the midnight end from the following day, including all-day events", async () => {
+  await show([
+    event("午夜收尾", local(14, 22), local(15)),
+    event("整天", local(14), local(15), true),
+  ]);
+  await tab("周");
+  expect(slots("周", 15, "午夜收尾")).toEqual([]);
+  expect(slots("周", 15, "整天")).toEqual([]);
+  expect(slots("周", 14, "整天")).toEqual(["全天"]);
+  expect(slots("周", 14, "午夜收尾")).toEqual(["22:00"]);
+  expect(buttons("周", 14, "午夜收尾")[0]?.textContent).toContain("22:00 至 24:00");
+});
+
+it("uses half-open local days when a timed event spans multiple midnights", async () => {
+  await show([event("夜班", local(14, 23), local(17)), event("休假", local(14), local(16), true)]);
+  await tab("周");
+  expect(slots("周", 14, "夜班")).toEqual(["23:00"]);
+  for (const day of [15, 16]) {
+    expect(slots("周", day, "夜班")).toEqual(["00:00"]);
+    expect(buttons("周", day, "夜班")[0]?.textContent).toContain("跨日续段 00:00 至 24:00");
+  }
+  expect(slots("周", 17, "夜班")).toEqual([]);
+  expect(slots("周", 15, "休假")).toEqual(["全天"]);
+  expect(slots("周", 16, "休假")).toEqual([]);
+});
+
+it("shares a single track for each of 24 hours across the axis and seven days, even with a crowded hour", async () => {
+  await show(
+    Array.from({ length: 6 }, (_, i) => event(`安排${i}`, local(14, 1, 15 + i), local(14, 2))),
+  );
+  await tab("周");
+  const week = host.querySelector<HTMLElement>('[aria-label="周视图"]')!;
+  expect(week.style.gridTemplateRows).toBe("auto repeat(25, 4rem)");
+  expect(week.children).toHaveLength(8);
+  for (const column of week.children) {
+    expect(column.classList.contains("grid-rows-subgrid")).toBe(true);
+    expect(column.classList.contains("row-span-full")).toBe(true);
+    expect(
+      [...column.querySelectorAll("[data-hour]")].map((row) =>
+        Number(row.getAttribute("data-hour")),
+      ),
+    ).toEqual(Array.from({ length: 25 }, (_, i) => i - 1));
+  }
+  const trigger = [...week.querySelectorAll("button")].find((b) => b.textContent === "另有 5 项")!;
+  expect(trigger.closest("[data-hour]")?.getAttribute("data-hour")).toBe("1");
+  await act(async () => trigger.click());
+  expect(document.querySelectorAll("[data-event-id]")).toHaveLength(6);
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>('[data-event-id="安排5"]')!.click(),
+  );
+  expect(
+    request.mock.calls.some(([url]) => decodeURIComponent(String(url)).includes("安排5")),
+  ).toBe(true);
+});

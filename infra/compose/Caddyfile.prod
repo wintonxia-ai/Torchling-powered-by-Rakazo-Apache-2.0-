@@ -1,73 +1,143 @@
-# JSON access logs on stdout. Caddy already masks Authorization and Cookie; these filters also
-# drop them, Set-Cookie, Referer (a page URL can hold a reset token), and the one-time tokens
-# and screen capabilities the app carries in URLs.
+# Public, same-origin TLS only. The internal certificate must include DNS:api.
+# Bodies, all headers, query strings and paths (including tickets) stay out of access logs.
 (access_log) {
 	log {
 		output stdout
 		format filter {
 			wrap json
-			request>headers>Authorization delete
-			request>headers>Proxy-Authorization delete
-			request>headers>Cookie delete
-			request>headers>Referer delete
-			resp_headers>Set-Cookie delete
-			# Native sign-in redirects carry the session cookie in the app callback URL.
-			resp_headers>Location delete
-			request>uri regexp "(/reset-password/|/novnc/session/[a-z]+/|/api/v1/pages/shared/|^/p/)[^/?#&]*|([?&](?:token|_token|code|state|ticket|access_token|id_token|hub\.verify_token|path)=)[^&#]*" "${1}${2}REDACTED"
+			fields {
+				request>headers delete
+				request>uri delete
+				resp_headers delete
+			}
 		}
 	}
 }
 
-(deploy_retry) {
-	lb_try_duration 10s
-	lb_try_interval 250ms
+(api_tls) {
+	header_up -Forwarded
+	header_up -X-Real-IP
+	header_up X-Forwarded-For {remote_host}
+	header_up X-Forwarded-Proto https
+	header_up X-Forwarded-Host {host}
+	header_up Host {host}
+	transport http {
+		tls
+		tls_server_name api
+		tls_trust_pool file /run/torchling/internal-ca.pem
+		versions 1.1
+		dial_timeout 5s
+		response_header_timeout 120s
+	}
 }
 
-# Every running API container, looked up again each second, so requests spread across all of them
-# and a stopped one drops out instead of Caddy reusing connections to whichever answered first. A
-# container starting up or shutting down refuses connections while it is still listed; one refusal
-# sets it aside briefly, or least_conn would keep choosing it, since it never has a request open.
-# Keep that shorter than lb_try_duration: a new container set aside while starting must be back
-# before the old ones stop and a waiting request runs out of retries.
 (api) {
-	reverse_proxy {
-		dynamic a api 3100 {
-			refresh 1s
-		}
-		lb_policy least_conn
-		fail_duration 2s
-		import deploy_retry
-		header_up X-Forwarded-For {client_ip}
+	reverse_proxy api:3100 {
+		import api_tls
 	}
 }
 
-{$RAKAZO_HOST:app.example.com} {
-	import access_log
-	encode zstd gzip
+# Preserve Upgrade, Connection, Authorization and x-runtime-* via Caddy's HTTP/1.1
+# websocket transport. Never synthesize authentication or retry an upgrade.
+(socket) {
+	@{args[0]} {
+		expression `{http.request.proto} == "HTTP/1.1"`
+		method GET
+		header Upgrade websocket
+		header_regexp Connection (?i)(^|,)\s*upgrade\s*(,|$)
+	}
+	reverse_proxy @{args[0]} api:3100 {
+		import api_tls
+		flush_interval -1
+		stream_close_delay 2m
+		@redirect status 3xx
+		handle_response @redirect {
+			respond 502
+		}
+	}
+	respond 400
+}
 
-	# A localhost trial must not pin HTTPS onto every local dev server.
-	@hsts not host localhost 127.0.0.1
-	header @hsts Strict-Transport-Security "max-age=31536000"
-	# SAMEORIGIN still lets the app frame its own /novnc/ screen. The embedded screen frames its runtime
-	# from an opaque sandboxed page, which SAMEORIGIN rejects; only that exact runtime path omits ancestor restrictions.
+# An explicit HTTP listener prevents automatic redirects of credential-bearing requests.
+http://{$RAKAZO_HOST:app.example.com} {
+	respond 400
+}
+
+https://{$RAKAZO_HOST:app.example.com} {
+	import access_log
+	header Strict-Transport-Security "max-age=31536000"
 	header X-Content-Type-Options nosniff
 	@framed not path /computer-screen/sdk/ASP/container.html
 	header @framed X-Frame-Options SAMEORIGIN
-	# A shared page's link is its only key: keep it out of search results and Referer headers.
-	@sharedPage path /p/*
+	@sharedPage path /p/* /review /review/*
 	header @sharedPage {
 		X-Robots-Tag "noindex, nofollow"
 		Referrer-Policy no-referrer
 	}
+	route {
+		@internal path /internal/* /internal /ready /ready/*
+		respond @internal 404
+		@private path_regexp private (?i)(^|/)(\.env|\.git|stage-a-boot|Caddyfile|docker-compose|stage-a-web\.json|torchling-release|release\.json)|\.map([.;/]|$)|\.(key|pem|pfx|p12|dump|sql|bak)(/|$)
+		respond @private 404
 
-	@api path /health /api/* /rpc/*
-	handle @api {
-		import api
-	}
-
-	handle {
-		reverse_proxy web:5173 {
-			import deploy_retry
+		handle /v1/runtime/connect {
+			route {
+				header >Cache-Control no-store
+				@badUri expression `{http.request.orig_uri} != "/v1/runtime/connect"`
+				respond @badUri 400
+				@origin header Origin *
+				respond @origin 400
+				@cookie header Cookie *
+				respond @cookie 400
+				@protocol header Sec-WebSocket-Protocol *
+				respond @protocol 400
+				import socket nativeGet
+			}
+		}
+		respond /v1/runtime/* 404
+		handle /api/devices/pair-exchange {
+			route {
+				header >Cache-Control no-store
+				@browser header Cookie *
+				respond @browser 400
+				@pair {
+					method POST
+					header_regexp Content-Type (?i)^application/json(;.*)?$
+				}
+				handle @pair {
+					import api
+				}
+				respond 400
+			}
+		}
+		@channels path /api/devices/connect /api/v1/torchling/stage-a/status /api/v1/torchling/documents/ws
+		handle @channels {
+			route {
+				header >Cache-Control no-store
+				@query expression `{http.request.uri.query} != ""`
+				respond @query 400
+				import socket channelGet
+			}
+		}
+		@otherUpgrade {
+			path /api/* /rpc/*
+			header Upgrade *
+		}
+		respond @otherUpgrade 404
+		@runtime path /api/v1/torchling/stage-a/runtime*
+		handle @runtime {
+			header >Cache-Control no-store
+			import api
+		}
+		@api path /health /api /api/* /rpc /rpc/*
+		handle @api {
+			import api
+		}
+		handle {
+			encode zstd gzip
+			@fresh path / /index.html /sw.js /build-id
+			header @fresh >Cache-Control no-cache
+			reverse_proxy web:5173
 		}
 	}
 }

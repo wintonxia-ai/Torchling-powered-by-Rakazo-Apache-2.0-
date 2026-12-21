@@ -1,4 +1,6 @@
+import type { IncomingMessage } from "node:http";
 import { isIP } from "node:net";
+import type { Duplex } from "node:stream";
 import {
   BOT_MCP_ISSUER_METADATA_PATH,
   BOT_MCP_RESOURCE_METADATA_PATH,
@@ -6,18 +8,23 @@ import {
 import { USER_DEVICE_CONNECT_PATH } from "@rakazo/contracts/user-devices";
 import type { ProxyOptions } from "vite";
 import { appendForwardedFor } from "./forwarded-for.js";
+import { novncRequestPath } from "./screen-proxy.js";
 
 /** Vite treats a proxy key starting with `^` as a pattern for the request's path and query. */
-export const DEVICE_SOCKET = `^${USER_DEVICE_CONNECT_PATH}(?:\\?|$)`;
+export const DEVICE_SOCKET = `^${USER_DEVICE_CONNECT_PATH}$`;
 
 /**
  * What the web server forwards to the API, keyed the way Vite's proxy matches: a prefix, or a
- * pattern when the key starts with `^`. True marks the only route that forwards upgrades: a
- * user's own computer keeps its device socket open there, so it is anchored to the exact path.
+ * pattern when the key starts with `^`. Only exact socket paths accept upgrades. Stage A forbids query strings.
  */
+export const RUNTIME_SOCKET = "^/v1/runtime/connect$";
+export const STATUS_SOCKET = "^/api/v1/torchling/stage-a/status$";
 export const API_ROUTES: Readonly<Record<string, boolean>> = {
-  "/api": false,
+  "^/api/v1/torchling/documents/ws$": true,
   [DEVICE_SOCKET]: true,
+  [STATUS_SOCKET]: true,
+  [RUNTIME_SOCKET]: true,
+  "/api": false,
   "/rpc": false,
   // Native app domain association, served by the API from deployment settings.
   "/.well-known/apple-app-site-association": false,
@@ -65,6 +72,11 @@ export function apiProxy(
       });
       if (upgrades) {
         proxy.on("proxyReqWs", (proxyReq, req) => {
+          if (
+            req.url === "/v1/runtime/connect" &&
+            !("encrypted" in req.socket && req.socket.encrypted)
+          )
+            proxyReq.removeHeader("authorization");
           proxyReq.setHeader("x-forwarded-for", appendForwardedFor(req));
         });
       }
@@ -73,6 +85,19 @@ export function apiProxy(
   return Object.fromEntries(
     Object.entries(API_ROUTES).map(([route, upgrades]) => [route, options(upgrades)]),
   );
+}
+
+// Preview has no HMR listener. Leave the screen tunnel and explicit API
+// paths to their owners. An unclaimed Upgrade never reaches the HTTP fallback.
+export function rejectUnknownUpgrade(req: IncomingMessage, socket: Duplex) {
+  if (forwardsToApi(req.url, true) || novncRequestPath(req.url)) return;
+  endUnknownUpgrade(socket);
+}
+
+export function endUnknownUpgrade(socket: Duplex) {
+  if (socket.destroyed || socket.writableEnded) return;
+  socket.once("error", () => socket.destroy());
+  socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
 }
 
 /** Vite's own Host check for plain requests (isHostAllowedInternal), which it doesn't export. */

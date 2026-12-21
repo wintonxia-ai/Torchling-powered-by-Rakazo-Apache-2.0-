@@ -106,7 +106,7 @@ describe("ticket tools", () => {
     const findMany = vi.fn(async () => [ticket({ number: 2, description })]);
     const prisma = { ...boardSpace(), ticket: { findMany } };
 
-    const result = await listBoardTickets({ prisma, ticketBoardEnabled: true } as never, {
+    const result = await listBoardTickets({ prisma } as never, {
       spaceId: "ws",
     });
 

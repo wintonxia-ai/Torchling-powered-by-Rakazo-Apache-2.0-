@@ -1,6 +1,3 @@
-import { planDelegation } from "../../models/torchling-router/delegation-plan.js";
-import { companyWorkspaceOrg } from "@rakazo/db";
-import { z } from "zod";
 import { posix } from "node:path";
 import { ATTACHMENT_MAX_COUNT } from "@rakazo/contracts";
 import {
@@ -10,6 +7,8 @@ import {
   redactSecrets,
   resolveBotAddress,
 } from "@rakazo/core";
+import { companyWorkspaceOrg } from "@rakazo/db";
+import { z } from "zod";
 import {
   connectAgent,
   messageConnectedAgent,
@@ -23,6 +22,7 @@ import {
   resolveBotWorkspacePath,
 } from "../../computers/screens/computer-support.js";
 import { messageBot, unresolvedBotError } from "../../messaging/bot-messages.js";
+import { planDelegation } from "../../models/torchling-router/delegation-plan.js";
 import { startBackgroundHelper } from "../../tasks/background-helpers.js";
 import type { RunContext } from "../assembly/run-context.js";
 import {
@@ -227,21 +227,39 @@ function deliveredMessage(
 }
 
 type SpecCall = Parameters<NonNullable<ToolHandlers["call_user"]>>;
-async function runCompanySpec(ctx:SpecCall[0],call:SpecCall[1],request:boolean){
-  const org=companyWorkspaceOrg(), {run,bot}=ctx;
-  if(!org || run.trigger!=="user" || ctx.thread.groupId || ctx.source.messagingChannelRun || bot.userId!==run.userId)
-    return call.finish({error:"仅在负责人自己的 Bot 对话中使用"});
-  const parsed=(request?z.strictObject({id:z.uuid(),reason:z.string().trim().min(1).max(500)}):z.strictObject({id:z.uuid().optional()})).safeParse(call.args);
-  if(!parsed.success)return call.finish({error:"接口编号或申请用途无效"});
-  const id=parsed.data.id??null, reason="reason" in parsed.data?String(parsed.data.reason):null;
-  const action=request?"request":id?"read":"list";
-  const rows=await ctx.deps.prisma.$queryRaw<{result:Record<string,unknown>}[]>`SELECT torchling_governance.call_spec(${org},${bot.id},${run.userId},${run.spaceId},${action},${id}::uuid,${reason}) AS result`;
+async function runCompanySpec(ctx: SpecCall[0], call: SpecCall[1], request: boolean) {
+  const org = companyWorkspaceOrg(),
+    { run, bot } = ctx;
+  if (
+    !org ||
+    run.trigger !== "user" ||
+    ctx.thread.groupId ||
+    ctx.source.messagingChannelRun ||
+    bot.userId !== run.userId
+  )
+    return call.finish({ error: "仅在负责人自己的 Bot 对话中使用" });
+  const parsed = (
+    request
+      ? z.strictObject({ id: z.uuid(), reason: z.string().trim().min(1).max(500) })
+      : z.strictObject({ id: z.uuid().optional() })
+  ).safeParse(call.args);
+  if (!parsed.success) return call.finish({ error: "接口编号或申请用途无效" });
+  const id = parsed.data.id ?? null,
+    reason = "reason" in parsed.data ? String(parsed.data.reason) : null;
+  const action = request ? "request" : id ? "read" : "list";
+  const rows = await ctx.deps.prisma.$queryRaw<
+    { result: Record<string, unknown> }[]
+  >`SELECT torchling_governance.call_spec(${org},${bot.id},${run.userId},${run.spaceId},${action},${id}::uuid,${reason}) AS result`;
   return call.finish(rows[0]!.result);
 }
 /** Messages to the user, other bots and connected agents, and calls. */
 export const messagingTools: ToolHandlers = {
-  async read_company_spec(ctx,call){return runCompanySpec(ctx,call,false);},
-  async request_company_spec(ctx,call){return runCompanySpec(ctx,call,true);},
+  async read_company_spec(ctx, call) {
+    return runCompanySpec(ctx, call, false);
+  },
+  async request_company_spec(ctx, call) {
+    return runCompanySpec(ctx, call, true);
+  },
   async call_user(ctx, call) {
     const { deps, run, thread } = ctx;
     const { args } = call;
@@ -347,21 +365,38 @@ export const messagingTools: ToolHandlers = {
     const { args, effectKey } = call;
     const invalid = messageError(ctx, args.message);
     if (invalid) return call.finish({ error: invalid });
-    const recipient = {botId:args.bot_id ? String(args.bot_id) : undefined,name:args.confirm_name ? String(args.confirm_name) : undefined};
+    const recipient = {
+      botId: args.bot_id ? String(args.bot_id) : undefined,
+      name: args.confirm_name ? String(args.confirm_name) : undefined,
+    };
     const paths = filePaths(call);
     if ("error" in paths) return call.finish(paths);
-    const org=companyWorkspaceOrg();
-    const plannedTask=redactSecrets(String(args.message ?? ""),ctx.secrets).trim();
-    if (paths.length && org && (!args.intent || args.intent==="request" || args.intent==="question")) {
-      const target=await findRecipient(ctx,recipient);
-      if (!target || !effectKey) return call.finish({error:"无法确认附件委派的执行者或运行标识"});
-      const prepared=await deps.prisma.$transaction(tx=>planDelegation(tx,org,run,{id:target.id,kind:"bot",key:effectKey,task:plannedTask}));
-      if ("error" in prepared) return call.finish({error:prepared.error});
-      if (prepared.plan.decision==="denied") return call.finish({error:prepared.plan.decision_reason});
-      if (prepared.replay) return call.finish({ok:true,botId:target.id,note:"该委派已提交。"});
-      recipient.botId=target.id;
+    const org = companyWorkspaceOrg();
+    const plannedTask = redactSecrets(String(args.message ?? ""), ctx.secrets).trim();
+    if (
+      paths.length &&
+      org &&
+      (!args.intent || args.intent === "request" || args.intent === "question")
+    ) {
+      const target = await findRecipient(ctx, recipient);
+      if (!target || !effectKey)
+        return call.finish({ error: "无法确认附件委派的执行者或运行标识" });
+      const prepared = await deps.prisma.$transaction((tx) =>
+        planDelegation(tx, org, run, {
+          id: target.id,
+          kind: "bot",
+          key: effectKey,
+          task: plannedTask,
+        }),
+      );
+      if ("error" in prepared) return call.finish({ error: prepared.error });
+      if (prepared.plan.decision === "denied")
+        return call.finish({ error: prepared.plan.decision_reason });
+      if (prepared.replay)
+        return call.finish({ ok: true, botId: target.id, note: "该委派已提交。" });
+      recipient.botId = target.id;
     }
-    const stored = await prepareSentFiles(ctx,call,recipient);
+    const stored = await prepareSentFiles(ctx, call, recipient);
     if ("error" in stored) return call.finish({ error: stored.error });
     const delivered = deliveredMessage(ctx, args.message, stored.sharedPaths);
     if ("error" in delivered) return call.finish({ error: delivered.error });
@@ -440,6 +475,16 @@ export const messagingTools: ToolHandlers = {
     const { args, effectKey } = call;
     const groupId = args.group_id ? String(args.group_id).trim() : thread.groupId;
     if (!groupId) return call.finish({ error: "group_id is required outside a group chat" });
+    if (
+      args.bot_ids !== undefined &&
+      (!Array.isArray(args.bot_ids) ||
+        args.bot_ids.some((id) => typeof id !== "string") ||
+        args.bot_id !== undefined ||
+        args.confirm_name !== undefined ||
+        args.files !== undefined)
+    ) {
+      return call.finish({ error: "pass bot_ids alone with the group message" });
+    }
     const invalid = messageError(ctx, args.message);
     if (invalid) return call.finish({ error: invalid });
     const stored = await prepareSentFiles(ctx, call, {
@@ -451,6 +496,7 @@ export const messagingTools: ToolHandlers = {
     const delivered = deliveredMessage(ctx, args.message, stored.sharedPaths);
     if ("error" in delivered) return call.finish({ error: delivered.error });
     const result = await handoffToGroupBot(deps, run, groupId, {
+      ...(args.bot_ids !== undefined ? { bot_ids: args.bot_ids } : {}),
       bot_id: stored.recipientId ?? (args.bot_id ? String(args.bot_id) : undefined),
       confirm_name: stored.recipientId
         ? undefined

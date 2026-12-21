@@ -1,12 +1,17 @@
-import { EngineeringCapabilitiesSchema } from "@rakazo/contracts";
 import type { Bot } from "@rakazo/contracts";
-import { Link } from "react-router-dom";
-import { Button } from "@rakazo/ui-web";
+import { EngineeringCapabilitiesSchema } from "@rakazo/contracts";
+import { Button, SectionHeading } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
+import { useState } from "react";
+import { Link } from "react-router-dom";
 import { BotAuthoredSkills } from "../../components/integrations/native-skill-training";
 import { BotSkillLoads } from "../../components/integrations/skill-role-bindings";
-import { useQueryUserId, useSpaceQueries } from "../../lib/query/query";
+import { useQueryUserId, useSave, useSpaceQueries } from "../../lib/query/query";
+import { PluginsPanel } from "../plugins/PluginsOverlay";
+import { useTeamDirectory } from "./ai-organizations";
+import { BotSkillControlPanel } from "./BotSkillControlPanel";
 import { usePosition } from "./private-roles";
+import { WorkflowReference } from "./workflow-reference";
 
 export function BotSkills({ bot }: { bot: Bot }) {
   const position = usePosition(bot);
@@ -15,6 +20,7 @@ export function BotSkills({ bot }: { bot: Bot }) {
   const trained = skills.data?.filter((skill) => skill.status === "saved");
   return (
     <div className="space-y-5">
+      <BotSkillControlPanel key={bot.id} botId={bot.id} space={bot.spaceId} />
       {position.isError && <p role="alert">无法读取模板技能引用</p>}
       {position.data?.origin && (
         <div className="space-y-2">
@@ -25,7 +31,7 @@ export function BotSkills({ bot }: { bot: Bot }) {
             ] as const
           ).map(([label, refs]) => (
             <div key={label}>
-              <h3 className="font-medium">{label}</h3>
+              <SectionHeading>{label}</SectionHeading>
               <p className="text-body-sm text-muted-foreground">
                 {refs.map((r) => r.name).join("、") || "无"}
               </p>
@@ -36,13 +42,18 @@ export function BotSkills({ bot }: { bot: Bot }) {
       <Button
         size="sm"
         variant="outline"
-        render={<Link to={"/app/" + encodeURIComponent(bot.id) + "?skills"} />}
+        render={
+          <Link
+            to={`/app/${encodeURIComponent(bot.id)}?skills&spaceId=${encodeURIComponent(bot.spaceId)}`}
+          />
+        }
       >
         打开技能中心
       </Button>
-      {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE==="1" && position.data?.kind==="private" && <BotAuthoredSkills bot={bot.id} space={bot.spaceId} />}
+      {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" &&
+        position.data?.kind === "private" && <BotAuthoredSkills bot={bot.id} space={bot.spaceId} />}
       <section>
-        <h3 className="mb-2 font-medium">已保存的教学技能</h3>
+        <SectionHeading className="mb-2">已保存的教学技能</SectionHeading>
         {skills.isError ? (
           <p role="alert">
             暂时无法读取技能{" "}
@@ -73,20 +84,13 @@ export function BotSkills({ bot }: { bot: Bot }) {
 
 export function BotWorkflows({ bot }: { bot: Bot }) {
   const position = usePosition(bot);
-  const queries = useSpaceQueries();
-  const routines = useQuery(queries.routines.list.queryOptions({ input: { botId: bot.id } }));
-  const routineUrl = (id: string) =>
-    "/app/" +
-    encodeURIComponent(bot.id) +
-    "?" +
-    new URLSearchParams({ routine: id, routineBot: bot.id }).toString();
   const steps = position.data?.origin?.defaults?.workflow;
   return (
     <div className="space-y-4">
       {position.isError && <p role="alert">无法读取模板工作步骤</p>}
       {steps?.length ? (
         <section>
-          <h3 className="font-medium">模板工作步骤</h3>
+          <SectionHeading>模板工作步骤</SectionHeading>
           <ol className="list-decimal ps-5">
             {steps.map((step, index) => (
               <li key={index}>{step}</li>
@@ -94,48 +98,77 @@ export function BotWorkflows({ bot }: { bot: Bot }) {
           </ol>
         </section>
       ) : null}
-      <section>
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="font-medium">已配置的例行任务</h3>
-          <Button variant="outline" size="sm" render={<Link to={routineUrl("new")} />}>
-            新建例行任务
-          </Button>
-        </div>
-        {routines.isError ? (
-          <p role="alert">暂时无法读取例行任务</p>
-        ) : !routines.data ? (
-          <p>正在读取…</p>
-        ) : routines.data.length ? (
-          <ul className="divide-y divide-border">
-            {routines.data.map((r) => (
-              <li key={r.id} className="flex justify-between gap-3 py-2">
-                <Link to={routineUrl(r.id)} className="hover:underline">
-                  {r.name}
-                </Link>
-                <span>{r.active ? "已启用" : "已暂停"}</span>
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p>暂无例行任务</p>
-        )}
-      </section>
+      <WorkflowReference key={bot.id} bot={bot} />
     </div>
   );
 }
 
+export function TeamApps({ bot }: { bot: Bot }) {
+  const uid = useQueryUserId();
+  const roster = useTeamDirectory(uid ?? "", bot.spaceId, !!uid);
+  const apps = roster.data?.items
+    .find((t) => t.space === bot.spaceId)
+    ?.members.find((row) => row.id === bot.id)?.applications;
+  return (
+    <>
+      <section>
+        <SectionHeading>单独授权给此 Bot 的应用</SectionHeading>
+        {roster.isPending ? (
+          <p>正在读取…</p>
+        ) : roster.isError || !apps ? (
+          <p role="alert">无法核实应用权限</p>
+        ) : (
+          <p>{apps.join("、") || "暂无单独授权的应用"}</p>
+        )}
+      </section>
+      <EngineeringGrants bot={bot} />
+    </>
+  );
+}
 export function BotApps({ bot }: { bot: Bot }) {
+  return <PersonalApps key={JSON.stringify([bot.spaceId, bot.id])} bot={bot} />;
+}
+function PersonalApps({ bot }: { bot: Bot }) {
+  const [editing, toggle] = useState(false);
+  const [catalog, showCatalog] = useState(false);
   const queries = useSpaceQueries();
   const assignments = useQuery(
     queries.mcp.assignments.list.queryOptions({ input: { botId: bot.id } }),
   );
   const servers = useQuery(queries.mcp.servers.list.queryOptions());
+  const save = useSave({
+    save: async ({ serverId, grant }: { serverId: string; grant: boolean }, rpc) => {
+      const existing = await rpc.mcp.assignments.list({ botId: bot.id });
+      if (existing.some((row) => row.serverId === serverId) === grant) return existing;
+      const next = existing
+        .filter((row) => row.serverId !== serverId)
+        .map(({ serverId, allowAllTools, allowedTools }) => ({
+          serverId,
+          allowAllTools,
+          allowedTools,
+        }));
+      if (grant) next.push({ serverId, allowAllTools: true, allowedTools: [] });
+      return rpc.mcp.assignments.replace({ botId: bot.id, assignments: next });
+    },
+    stale: [queries.mcp.assignments.key()],
+    failed: "无法保存应用授权",
+  });
   const assigned = new Map(assignments.data?.map((a) => [a.serverId, a]));
-  const apps = servers.data?.filter((s) => s.allBots || assigned.has(s.id));
+  const apps = servers.data?.filter((s) => editing || s.allBots || assigned.has(s.id));
   return (
     <div className="space-y-4">
       <section>
-        <h3 className="font-medium">当前账号的 MCP 应用</h3>
+        <div className="flex flex-wrap items-center gap-2">
+          <SectionHeading className="me-auto">{bot.name} 的应用权限</SectionHeading>
+          <Button
+            variant="outline"
+            size="sm"
+            aria-expanded={editing}
+            onClick={() => toggle(!editing)}
+          >
+            {editing ? "完成管理" : "管理应用连接"}
+          </Button>
+        </div>
         {servers.isError || assignments.isError ? (
           <p role="alert">无法核对应用授权</p>
         ) : !assignments.data || !apps ? (
@@ -150,22 +183,53 @@ export function BotApps({ bot }: { bot: Bot }) {
                 <li key={s.id} className="py-2">
                   <strong>{s.name}</strong>
                   <p className="text-body-sm text-muted-foreground">
-                    {!s.enabled ? "已停用" : s.allBots ? "分配给全部 Bot" : "分配给此 Bot"}
-                    {a && !a.allowAllTools && " · " + (a.allowedTools.join("、") || "无已授权工具")}
+                    {!s.enabled
+                      ? "已停用"
+                      : s.allBots
+                        ? "分配给全部 Bot"
+                        : a
+                          ? "分配给此 Bot"
+                          : "未授权"}
+                    {a && !a.allowAllTools && (
+                      <span className="ms-2 text-muted-foreground">
+                        {a.allowedTools.join("、") || "无已授权工具"}
+                      </span>
+                    )}
                   </p>
+                  {editing && !s.allBots && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="mt-2"
+                      disabled={save.pending || assignments.isFetching || (!s.enabled && !a)}
+                      onClick={() => save.run({ serverId: s.id, grant: !a })}
+                    >
+                      {a ? "撤销授权" : "授权全部工具"}
+                    </Button>
+                  )}
                 </li>
               );
             })}
           </ul>
         )}
-        <Button
-          variant="outline"
-          size="sm"
-          className="mt-2"
-          render={<Link to={"/app/" + encodeURIComponent(bot.id) + "?integrations"} />}
-        >
-          管理应用连接
-        </Button>
+        {editing && (
+          <>
+            <Button
+              size="sm"
+              variant="outline"
+              className="mt-3"
+              aria-expanded={catalog}
+              onClick={() => showCatalog(!catalog)}
+            >
+              {catalog ? "收起应用目录" : "浏览应用目录"}
+            </Button>
+            {catalog && (
+              <div className="mt-3 flex min-h-96 flex-col">
+                <PluginsPanel activeBotId={bot.id} />
+              </div>
+            )}
+          </>
+        )}
       </section>
       <EngineeringGrants bot={bot} />
     </div>
@@ -183,7 +247,7 @@ function EngineeringGrants({ bot }: { bot: Bot }) {
     retry: false,
     queryFn: async ({ signal }) => {
       const r = await fetch(
-        "/api/v1/torchling/engineering-capabilities?bot=" + encodeURIComponent(bot.id),
+        `/api/v1/torchling/engineering-capabilities?bot=${encodeURIComponent(bot.id)}`,
         {
           headers: { "x-rakazo-space-id": bot.spaceId },
           credentials: "same-origin",
@@ -203,7 +267,7 @@ function EngineeringGrants({ bot }: { bot: Bot }) {
   return (
     <section>
       <div className="flex items-center justify-between">
-        <h3 className="font-medium">YSEES 工程授权</h3>
+        <SectionHeading>YSEES 工程授权</SectionHeading>
         <Button
           variant="ghost"
           size="xs"
@@ -230,14 +294,19 @@ function EngineeringGrants({ bot }: { bot: Bot }) {
           {data.grants.map((g) => (
             <li key={g.id} className="py-2">
               <p className="font-medium">
-                {g.project} · {g.harness} ·{" "}
+                {g.project}
+                <span className="mx-2 text-muted-foreground">{g.harness}</span>
                 {{ active: "有效", suspended: "已暂停", revoked: "已撤销" }[g.state]}
               </p>
               <p>
-                {g.repository} · {g.branch}
+                {g.repository}
+                <span className="ms-2 text-muted-foreground">{g.branch}</span>
               </p>
               <p className="text-body-sm text-muted-foreground">
-                操作 · {g.operations.join("、") || "无"}　工具 · {g.tools.join("、") || "无"}
+                <span>操作 {g.operations.join("、") || "无"}</span>
+                <span className="ms-2 text-muted-foreground">
+                  工具 {g.tools.join("、") || "无"}
+                </span>
               </p>
             </li>
           ))}

@@ -22,6 +22,7 @@ import {
   personLineSpeaker,
   UNKNOWN_BOT_SPEAKER,
 } from "./history-speakers.js";
+import { omittedMessages } from "./torchling-topics.js";
 
 export { MAX_COMPACTED_SUMMARY_CHARS } from "./history-compaction.prompt.js";
 
@@ -80,6 +81,7 @@ export interface CompactedHistorySelection {
  * message still waiting for its own run counts as present but is left out of the history.
  */
 export function selectCompactedHistory(options: {
+  excludedSeqs?: ReadonlySet<number>;
   messages: CompactedHistoryMessage[];
   summary: string | null;
   historyCompactedUpToSeq: number | null;
@@ -93,8 +95,12 @@ export function selectCompactedHistory(options: {
   }
 
   const uncompacted = loaded.filter((message) => message.seq > cursor);
-  for (let index = 0; index < uncompacted.length; index += 1) {
-    if (uncompacted[index]!.seq !== cursor + index + 1) {
+  let next = cursor + 1;
+  for (const message of uncompacted) {
+    // A gap must be backed by a specific row actually loaded and excluded by
+    // this member's ledger. Other gaps still make the summary unusable.
+    while (next < message.seq && options.excludedSeqs?.has(next)) next++;
+    if (message.seq !== next++) {
       return { history: messages, summary: null, usedLocalSummary: false };
     }
   }
@@ -321,6 +327,10 @@ export async function compactHistory(
     }
   }
   if (batch.length === 0) return;
+  const omitted = await omittedMessages(deps.prisma, threadId, thread.userId, thread.botId);
+  // Keep sequence coverage for the existing cursor and generation compare-and-swap.
+  // The renderer and memory extractor both receive empty blocks for excluded rows.
+  if (omitted.size) batch = batch.map((m) => (omitted.has(m.id) ? { ...m, blocks: [] } : m));
 
   // The summarizer reads who said what, labelled the way a run's history is: each person as "User"
   // (by name only in a space several people share) and each bot by its current name, including a

@@ -37,6 +37,13 @@ vi.mock("@rakazo/ui-web", () => {
     <button type="button" {...props} />
   );
   return {
+    Dialog: ({ open, children }: { open?: boolean; children?: ReactNode }) =>
+      open ? <div>{children}</div> : null,
+    DialogContent: ({ children, role }: { children?: ReactNode; role?: string }) => (
+      <div role={role}>{children}</div>
+    ),
+    DialogTitle: ({ children }: { children?: ReactNode }) => <h2>{children}</h2>,
+    DialogDescription: ({ children }: { children?: ReactNode }) => <p>{children}</p>,
     AlertDialog: Plain,
     AlertDialogAction: PlainButton,
     AlertDialogCancel: PlainButton,

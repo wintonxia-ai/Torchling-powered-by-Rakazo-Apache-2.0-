@@ -10,6 +10,7 @@ import { useLocalSearchParams, useNavigation, useRouter } from "expo-router";
 import type { ReactNode } from "react";
 import { useState } from "react";
 import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, View } from "react-native";
+import library from "../../../api/src/routes/torchling-org/public-library/data.json";
 import { BotTemplateIcon } from "../../components/bots/bot-template-icon";
 import { ConnectorIcon } from "../../components/integrations/connector-icon";
 import { SkillSymbol } from "../../components/integrations/skill-symbol";
@@ -47,7 +48,38 @@ export default function BotTemplateScreen() {
       contentContainerStyle={styles.content}
       contentInsetAdjustmentBehavior="automatic"
     >
-      {template ? (
+      {library.families["bot-templates"]
+        .filter((p) => p.id === id)
+        .map((p) => (
+          <View style={styles.content} key={p.id}>
+            <Text style={{ color: tokens.foreground }}>
+              {p.name}　{p.tag}
+            </Text>
+            <Text style={styles.secondary}>
+              {p.portrait}
+              {"\n"}沟通　{p.communication}
+              {"\n"}擅长　{p.strength}
+              {"\n"}忌讳　{p.avoid}
+            </Text>
+            <Text style={styles.secondary}>探索 / 专注 / 行动 / 求证 / 审慎 / 协作</Text>
+            {Object.entries(p.modes).map(([name, values]) => (
+              <Text style={styles.secondary} key={name}>
+                {name}　{values.join(" / ")}
+              </Text>
+            ))}
+            <Text style={styles.secondary}>
+              搭配建议　
+              {p.recommend
+                .map((id) => library.families["role-templates"].find((j) => j.id === id)?.name)
+                .join("、")}
+            </Text>
+            <Text style={styles.secondary}>
+              此处只读。请在网页版的「组织 · Bot 模板」中创建，创建后待派岗。
+            </Text>
+          </View>
+        ))}
+      {library.families["bot-templates"].some((p) => p.id === id) ? null : template &&
+        (template.botId || template.profile?.source !== "platform") ? (
         <TemplateDetail template={template} onChanged={() => void templates.refetch()} />
       ) : templates.isPending ? (
         <ActivityIndicator color={tokens.mutedForeground} accessibilityLabel={t`Loading…`} />

@@ -1,0 +1,125 @@
+// @vitest-environment jsdom
+import { flush } from "@rakazo/core/test-async";
+import { act } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { NativeSkillTraining } from "../components/integrations/native-skill-training";
+import { OfficialSkills } from "../components/integrations/official-skills";
+import { QueryUserProvider } from "../lib/query/query";
+import { createQueryRoot } from "../lib/query/query-root.test-support";
+import { RoleEditor } from "../pages/role-workbench/private-roles";
+
+vi.mock("../pages/space/KnowledgeSection", () => ({ AgentSkills: () => null }));
+const request = vi.fn<typeof fetch>();
+let root: ReturnType<typeof createQueryRoot>;
+let host: HTMLDivElement;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  request.mockReset();
+  vi.stubGlobal("fetch", request);
+  host = document.createElement("div");
+  root = createQueryRoot(host);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  root.queryClient.clear();
+  vi.unstubAllGlobals();
+});
+
+it("shows duties and distinguishes a draft choice from a confirmed appointment", async () => {
+  await act(async () =>
+    root.render(
+      <QueryUserProvider value="owner">
+        <RoleEditor
+          bot={{ id: "assistant", spaceId: "home" }}
+          data={{
+            kind: "private",
+            revision: 1,
+            roles: ["check"],
+            options: [
+              { id: "check", name: "校对员", duties: "核对数据" },
+              { id: "draft", name: "撰稿人", duties: "起草通知" },
+            ],
+          }}
+        />
+      </QueryUserProvider>,
+    ),
+  );
+  const labels = [...host.querySelectorAll("fieldset label")];
+  expect(labels[0]?.textContent).toContain("核对数据");
+  await act(async () => labels[1]!.querySelector("input")!.click());
+  expect(labels[0]?.textContent).toContain("当前任职");
+  expect(labels[1]?.textContent).not.toContain("当前任职");
+  expect(request).not.toHaveBeenCalled();
+});
+
+it("keeps the training result, version and evaluation together in one row", async () => {
+  request.mockResolvedValueOnce(
+    Response.json({
+      selected: [],
+      roles: [],
+      canPractice: true,
+      digest: "second",
+      revision: 2,
+      trials: [
+        {
+          id: "trial",
+          state: "ready",
+          version: "first",
+          at: "2026-01-02",
+          evaluation: "revise",
+          input: "样本",
+          expected: "摘要",
+          output: "试写",
+        },
+      ],
+    }),
+  );
+  await act(async () =>
+    root.render(
+      <QueryUserProvider value="owner">
+        <NativeSkillTraining skill="training" dirty={false} />
+      </QueryUserProvider>,
+    ),
+  );
+  await vi.waitFor(async () => {
+    await act(flush);
+    const row = host.querySelector('table[aria-label="练习记录"] tbody tr');
+    expect(row?.textContent).toContain("历史正文");
+    expect(row?.textContent).toContain("需改进");
+    expect(row?.querySelector("details")?.textContent).toContain("试写");
+  });
+});
+
+it("retries only the missing engineering guide and renders the returned document", async () => {
+  request
+    .mockResolvedValueOnce(Response.json({ items: [] }))
+    .mockResolvedValueOnce(Response.json({ error: "暂无工程方法" }, { status: 404 }))
+    .mockResolvedValueOnce(Response.json({ title: "工程方法", content: "验证样例" }));
+  await act(async () =>
+    root.render(
+      <QueryUserProvider value="owner">
+        <OfficialSkills />
+      </QueryUserProvider>,
+    ),
+  );
+  const guide = [...host.querySelectorAll("button")].find(
+    (b) => b.textContent === "技能开发与进化",
+  );
+  await act(async () => guide!.click());
+  await vi.waitFor(async () => {
+    await act(flush);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("暂无工程方法");
+  });
+  await act(async () => host.querySelector<HTMLButtonElement>('[role="alert"] button')!.click());
+  await vi.waitFor(async () => {
+    await act(flush);
+    expect(host.textContent).toContain("验证样例");
+  });
+  expect(request.mock.calls.map(([url]) => url)).toEqual([
+    "/api/v1/torchling/skill-center",
+    "/api/v1/torchling/skill-center?guide=1",
+    "/api/v1/torchling/skill-center?guide=1",
+  ]);
+});

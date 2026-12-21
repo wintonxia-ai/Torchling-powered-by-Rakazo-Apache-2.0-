@@ -52,7 +52,10 @@ describe("notificationIcon", () => {
     const edited = { ...bot, avatarSet: "rakazo" };
     expect(notificationIcon(edited)).toBeUndefined();
     prepareNotificationIcons([edited]);
-    expect(loads).toHaveLength(2);
+    // The master portrait is already a PNG. Only vector sources need the canvas.
+    expect(notificationIcon(edited)).toMatch(/^data:image\/png;base64,iVBORw0KGgo/);
+    expect(loads).toHaveLength(1);
+    expect(context?.drawImage).toHaveBeenCalledOnce();
   });
 
   it("passes an uploaded photo through", () => {

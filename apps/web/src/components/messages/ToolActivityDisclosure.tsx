@@ -39,6 +39,7 @@ export function ToolSteps({
       {shown.map((step, offset) => {
         const index = hidden + offset;
         const isCurrent = index === currentIndex;
+        const neutral = /^skill[ _]read$/i.test(step.label);
         return (
           <Fragment key={index}>
             {step.note ? (
@@ -51,10 +52,12 @@ export function ToolSteps({
                 className={`text-label ${
                   isCurrent
                     ? "text-warning motion-safe:animate-[rkPulse_1.2s_ease-in-out_infinite]"
-                    : "text-success"
+                    : neutral
+                      ? "text-muted-foreground"
+                      : "text-success"
                 }`}
               >
-                {isCurrent ? "◷" : "✓"}
+                {isCurrent ? "◷" : neutral ? "–" : "✓"}
               </span>
               <span
                 className={`min-w-0 flex-1 truncate text-body-sm ${

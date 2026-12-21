@@ -3,7 +3,6 @@ import { BotSectionSchema, ListedBotSchema } from "../bots/bot.js";
 import { BotAvatarSetSchema } from "../bots/bot-avatar.js";
 import { NavLinkSchema } from "../clients/nav-links.js";
 import { Id } from "../ids.js";
-import { LabFeatureSchema } from "../labs.js";
 import { RoutineSchema } from "../routines/routine.js";
 import { GroupSchema } from "../spaces/groups.js";
 import { SpaceSchema } from "../spaces/space.js";
@@ -18,12 +17,6 @@ export const MeSchema = z.object({
   inboundOrigin: z.string().optional(),
   maxUploadSizeBytes: z.number().int().positive().optional(),
   maxAttachmentsPerMessage: z.number().int().positive().optional(),
-  /** Labs features this account turned on. Absent from servers that predate Labs. */
-  labs: z.array(LabFeatureSchema).default([]),
-  /** Labs features this account can switch; the deployment turns the rest on for everyone. */
-  labsAvailable: z.array(LabFeatureSchema).default([]),
-  /** Deprecated: whether `labs` includes "board", kept for apps that predate Labs. */
-  ticketBoardEnabled: z.boolean(),
   phoneCallsEnabled: z.boolean().default(false),
   /** Operator-configured menu links. Absent from older servers. */
   navLinks: z.array(NavLinkSchema).default([]),

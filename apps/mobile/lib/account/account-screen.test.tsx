@@ -12,7 +12,6 @@ import { Alert } from "react-native";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import Account from "../../app/(settings)/account";
 import General from "../../app/(settings)/general";
-import Labs from "../../app/(settings)/labs";
 import Profile from "../../app/(settings)/profile";
 import type * as Api from "../api/api";
 import { rpc } from "../api/api";
@@ -430,8 +429,6 @@ beforeEach(() => {
     userId: "user-1",
     name: "Tester",
     email: "tester@example.test",
-    labs: [],
-    labsAvailable: ["board"],
   };
   account.rules = [];
   account.messaging = { enabled: true };
@@ -545,14 +542,14 @@ it("puts the bot style back and releases it when the save fails", async () => {
   const { screen } = await renderAccount(General);
   const { saving } = holdPreferenceSave();
   await act(async () => botStyleButton(screen, "Original").click());
-  await act(async () => botStyleButton(screen, "Rakazo").click());
+  await act(async () => botStyleButton(screen, "炬灵").click());
   expect(
     vi.mocked(rpc).mock.calls.filter(([method]) => method === "preferences/update"),
   ).toHaveLength(1);
   await act(async () => saving.reject(new Error("offline")));
   await act(flush);
   expect(Alert.alert).toHaveBeenCalledWith("Couldn't update bot style");
-  expect(botStyleButton(screen, "Rakazo").getAttribute("aria-pressed")).toBe("true");
+  expect(botStyleButton(screen, "炬灵").getAttribute("aria-pressed")).toBe("true");
   expect(
     screen.querySelector('[aria-label="Bot style"][data-disabled]')?.getAttribute("data-disabled"),
   ).toBe("false");
@@ -900,6 +897,7 @@ it.each([false, true])(
         "Skills",
         "Artifacts",
         "Pages shared with you",
+        "Board",
         "General",
         "Models",
         "Approvals",
@@ -908,7 +906,6 @@ it.each([false, true])(
         "Memory",
         "Voice",
         "Messaging",
-        "Labs",
         "Spaces",
       ];
       expect(titles).toEqual(["tester@example.test", "Usage", ...links]);
@@ -1026,62 +1023,10 @@ it("shows the spending limit only once its read says so, and leaves it out when 
   vi.mocked(rpc).mockImplementation(fallback);
 });
 
-it("shows the Board shortcut only to accounts that turned it on in Labs", async () => {
+it("shows the Board shortcut by default", async () => {
   const titles = (view: Awaited<ReturnType<typeof renderAccount>>) =>
     Array.from(view.screen.querySelectorAll("[data-row]"), (row) => row.textContent);
-  account.me = { ...account.me, labs: [] };
-  const off = await renderAccount();
-  expect(titles(off)).toContain("Labs");
-  expect(titles(off)).not.toContain("Board");
-  act(() => root?.unmount());
-
-  account.me = { ...account.me, labs: ["board"] };
   expect(titles(await renderAccount())).toContain("Board");
-});
-
-it("hides Labs when the server turns every feature on for everyone", async () => {
-  account.me = { ...account.me, labs: ["board"], labsAvailable: [] };
-  const view = await renderAccount();
-  const titles = Array.from(view.screen.querySelectorAll("[data-row]"), (row) => row.textContent);
-  expect(titles).not.toContain("Labs");
-  expect(titles).toContain("Board");
-});
-
-it("holds a Labs switch while it saves, then reads the account again", async () => {
-  account.me = { ...account.me, labs: [] };
-  const view = await renderAccount(Labs);
-  const board = () =>
-    view.screen.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Board"]')!;
-  expect(board().getAttribute("aria-checked")).toBe("false");
-
-  const { saving, reads } = holdPreferenceSave();
-  const before = reads();
-  await act(async () => board().click());
-  expect(rpc).toHaveBeenCalledWith("preferences/update", { labs: ["board"] }, expect.anything());
-  expect(board().getAttribute("aria-checked")).toBe("true");
-  expect(board().disabled).toBe(true);
-  account.me = { ...account.me, labs: ["board"] };
-  await act(async () => saving.resolve({}));
-  await act(flush);
-  expect(reads()).toBe(before + 1);
-  expect(board().getAttribute("aria-checked")).toBe("true");
-  expect(board().disabled).toBe(false);
-});
-
-it("turns a Labs switch back and releases it when the save fails", async () => {
-  account.me = { ...account.me, labs: ["board"] };
-  const view = await renderAccount(Labs);
-  const board = () =>
-    view.screen.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Board"]')!;
-  const { saving } = holdPreferenceSave();
-  await act(async () => board().click());
-  expect(rpc).toHaveBeenLastCalledWith("preferences/update", { labs: [] }, expect.anything());
-  expect(board().getAttribute("aria-checked")).toBe("false");
-  await act(async () => saving.reject(new Error("offline")));
-  await act(flush);
-  expect(board().getAttribute("aria-checked")).toBe("true");
-  expect(board().disabled).toBe(false);
-  expect(Alert.alert).toHaveBeenCalledWith("Labs", "Could not save");
 });
 
 it("starts one sign-out when Sign out is tapped again while the warning is open", async () => {

@@ -1,0 +1,359 @@
+import { createHash } from "node:crypto";
+import type { Actor } from "@rakazo/contracts";
+import type { Pool, PrismaClient } from "@rakazo/db";
+import { companyWorkspaceOrg, contentEncryptionOf, runAsTenant } from "@rakazo/db";
+import { DocError } from "@rakazo/db/doc-engine";
+import type { Handler, Context as HttpContext } from "hono";
+import { Hono } from "hono";
+import { requestBodyLimit } from "../../http/request-body-limit.js";
+import type { RouterDeps } from "../../router.js";
+import { maxUpload, readUpload, serveFile } from "../governance/rich-file-preview.js";
+import { configured, getDocs } from "../torchling-documents/acl-and-tickets.js";
+import {
+  groupLinks,
+  publishLinked,
+  serveDocument,
+  sourceActor,
+} from "../torchling-documents/resumable-uploads.js";
+import { decide, invite } from "./invites.js";
+import { leave, manage, share, unshare } from "./members.js";
+import { cursor, messages, revokeMessage, send } from "./messages.js";
+import type { Context, Group, Identity } from "./model.js";
+import {
+  check,
+  createInput,
+  cursorInput,
+  empty,
+  GroupError,
+  groupId,
+  inviteInput,
+  messageId,
+  pageInput,
+  parse,
+  roleInput,
+  sendInput,
+  shareInput,
+  uuid,
+} from "./model.js";
+import { detail, list, options } from "./reads.js";
+import { authorize, createGroup, lockGroup, member } from "./store.js";
+
+type Operation = (ctx: Context) => Promise<unknown>;
+type GroupOperation = (ctx: Context, g: Group) => Promise<unknown>;
+
+async function transact(pool: Pool, prisma: PrismaClient, identity: Identity, op: Operation) {
+  const tx = await pool.connect();
+  let discard = false;
+  try {
+    await tx.query("BEGIN ISOLATION LEVEL READ COMMITTED");
+    await tx.query("SET LOCAL lock_timeout='2s'");
+    const ctx = await authorize(tx, identity, contentEncryptionOf(prisma)?.ring);
+    const result = await op(ctx);
+    await tx.query("COMMIT");
+    return result;
+  } catch (error) {
+    try {
+      await tx.query("ROLLBACK");
+    } catch (rollbackError) {
+      discard = true;
+      throw new AggregateError([error, rollbackError], "Group transaction rollback failed");
+    }
+    if (error instanceof Error && "code" in error && error.code === "42501")
+      throw new GroupError(403);
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      ["55P03", "40001", "40P01", "23505"].includes(String(error.code))
+    )
+      throw new GroupError(409);
+    throw error;
+  } finally {
+    tx.release(discard);
+  }
+}
+
+async function input(c: HttpContext, webOrigin: string) {
+  const params = new URL(c.req.url).searchParams;
+  if (c.req.method === "POST") {
+    if (
+      c.req.header("origin") !== webOrigin ||
+      c.req.header("content-type")?.split(";")[0]?.trim() !== "application/json"
+    )
+      throw new GroupError(403, true);
+    check(!params.size, 400);
+    try {
+      return await c.req.json<unknown>();
+    } catch (error) {
+      if (error instanceof SyntaxError) throw new GroupError(400);
+      throw error;
+    }
+  }
+  const query = Object.fromEntries(params);
+  check(params.size === Object.keys(query).length, 400);
+  return query;
+}
+
+export function mountTorchlingGroups(
+  app: Hono,
+  jobPool: Pool,
+  origin: string,
+  prisma: PrismaClient,
+  requestSession: (request: Request) => Promise<{ actor: Actor } | null>,
+  _events: RouterDeps["events"],
+) {
+  const org = companyWorkspaceOrg();
+  if (!org) return;
+  const api = new Hono();
+  const webOrigin = new URL(origin).origin;
+  api.use("*", async (c, next) => {
+    c.header("Cache-Control", "no-store");
+    await next();
+  });
+
+  api.on(["GET", "POST"], "/:groupId/files", requestBodyLimit(maxUpload), async (c) => {
+    try {
+      check(
+        c.req.header("x-api-key") === undefined && c.req.header("x-bot-token") === undefined,
+        403,
+      );
+      const session = await requestSession(c.req.raw);
+      check(session, 401);
+      const { spaceId, userId } = session.actor;
+      check(
+        spaceId &&
+          userId &&
+          (!c.req.header("x-rakazo-space-id") || c.req.header("x-rakazo-space-id") === spaceId),
+        403,
+      );
+      const id = parse(groupId, c.req.param("groupId"));
+      const write = c.req.method === "POST";
+      if (write)
+        check(
+          c.req.header("origin") === webOrigin &&
+            c.req.header("content-type") === "application/octet-stream",
+          403,
+        );
+      const file = write ? await readUpload(c) : null;
+      if (write) check(file, 400);
+      const actor = configured(org) ? await sourceActor(org, c.req.raw, userId) : undefined;
+      const response = await runAsTenant(session.actor, () =>
+        transact(jobPool, prisma, { org, spaceId, userId }, async (ctx) => {
+          const g = await lockGroup(ctx, id, write);
+          await member(ctx, g);
+          if (file) {
+            const data = parse(sendInput, {
+              requestId: c.req.header("x-request-id"),
+              body: file.name,
+              replyTo: c.req.header("x-reply-to"),
+            });
+            const sent = await send(ctx, g, data);
+            check(actor, 403);
+            if (sent.replayed) {
+              const prior = await groupLinks(ctx, g, actor, [sent.messageId]);
+              const ref = prior.get(sent.messageId);
+              check(ref && ref.sha256 === createHash("sha256").update(file.bytes).digest("hex"));
+              return c.json({ ...sent, docId: ref.docId, revisionId: ref.revisionId }, 201);
+            }
+            const link = await publishLinked(
+              getDocs(org),
+              actor,
+              {
+                namespace: "torchling-attachments",
+                ownerKind: "group_chat",
+                ownerId: id,
+                space_id: spaceId,
+                source_group_id: id,
+                sourceKind: "group_file",
+                legacyRef: sent.messageId,
+                grant: { layer: "group_participant", perm: "edit" },
+              },
+              file,
+              async () => {
+                await member(ctx, g);
+              },
+            );
+            return c.json({ ...sent, ...link }, 201);
+          }
+          const mid = parse(messageId, c.req.query("file"));
+          const message = await messages(ctx, g, { limit: 1 }, mid, actor);
+          check(message && "body" in message && message.file, 403);
+          if ("docId" in message.file && actor)
+            return serveDocument(c, getDocs(org), actor, message.file.docId);
+          return serveFile(
+            c,
+            { name: message.body, ...message.file },
+            async (offset, length) =>
+              (
+                await ctx.tx.query<{ chunk: Buffer }>(
+                  "SELECT substring(bytes FROM $3 FOR $4) AS chunk FROM torchling_governance.visible_group_files WHERE group_id=$1 AND message_id=$2",
+                  [id, mid, offset + 1, length],
+                )
+              ).rows[0]?.chunk,
+          );
+        }),
+      );
+      if (response instanceof Response) return response;
+      throw Error("No file response");
+    } catch (error) {
+      if (error instanceof DocError) return c.json({ error: error.code }, error.status);
+      if (error instanceof GroupError) {
+        const status = error.status === 404 ? 403 : error.status;
+        return c.json({ error: error.message }, status);
+      }
+      throw error;
+    }
+  });
+  api.use("*", requestBodyLimit(64 * 1024));
+  const handle =
+    (prepare: (c: HttpContext, body: unknown) => Operation): Handler =>
+    async (c) => {
+      try {
+        check(
+          c.req.header("x-api-key") === undefined && c.req.header("x-bot-token") === undefined,
+          403,
+        );
+        const session = await requestSession(c.req.raw);
+        check(session, 401);
+        const { userId, spaceId } = session.actor;
+        const space = c.req.header("x-rakazo-space-id");
+        check(userId && spaceId && (space === undefined || space === spaceId), 403);
+        const op = prepare(c, await input(c, webOrigin));
+        const result = await runAsTenant(session.actor, () =>
+          transact(jobPool, prisma, { org, spaceId, userId }, op),
+        );
+        return c.json(result);
+      } catch (error) {
+        if (error instanceof GroupError)
+          return c.json({ error: error.message, code: error.code }, error.status);
+        throw error;
+      }
+    };
+  const group = (prepare: (c: HttpContext, body: unknown) => GroupOperation) =>
+    handle((c, body) => {
+      const id = parse(groupId, c.req.param("groupId"));
+      const write = c.req.method === "POST";
+      const op = prepare(c, body);
+      return async (ctx) => op(ctx, await lockGroup(ctx, id, write));
+    });
+  const noInput = (op: GroupOperation) =>
+    group((_, body) => {
+      parse(empty, body);
+      return op;
+    });
+
+  api.get(
+    "/",
+    handle((_, query) => {
+      parse(empty, query);
+      return list;
+    }),
+  );
+  api.post(
+    "/",
+    handle((_, body) => {
+      const data = parse(createInput, body);
+      return (ctx) => createGroup(ctx, data);
+    }),
+  );
+  api.get("/:groupId", noInput(detail));
+  api.get("/:groupId/options", noInput(options));
+  api.get(
+    "/:groupId/messages",
+    group((c, query) => {
+      const page = parse(pageInput, query);
+      return async (ctx, g) =>
+        messages(
+          ctx,
+          g,
+          page,
+          null,
+          configured(org) ? await sourceActor(org, c.req.raw, ctx.userId) : undefined,
+        );
+    }),
+  );
+  api.get(
+    "/:groupId/messages/:messageId",
+    group((c, query) => {
+      parse(empty, query);
+      const id = parse(messageId, c.req.param("messageId"));
+      return async (ctx, g) =>
+        messages(
+          ctx,
+          g,
+          { limit: 1 },
+          id,
+          configured(org) ? await sourceActor(org, c.req.raw, ctx.userId) : undefined,
+        );
+    }),
+  );
+  api.post(
+    "/:groupId/messages",
+    group((_, body) => {
+      const data = parse(sendInput, body);
+      return (ctx, g) => send(ctx, g, data);
+    }),
+  );
+  api.post(
+    "/:groupId/messages/:messageId/revoke",
+    group((c, body) => {
+      parse(empty, body);
+      const id = parse(messageId, c.req.param("messageId"));
+      return (ctx, g) => revokeMessage(ctx, g, id);
+    }),
+  );
+  api.post(
+    "/:groupId/cursor",
+    group((_, body) => {
+      const data = parse(cursorInput, body);
+      return (ctx, g) => cursor(ctx, g, data);
+    }),
+  );
+  api.post(
+    "/:groupId/invites",
+    group((_, body) => {
+      const data = parse(inviteInput, body);
+      return (ctx, g) => invite(ctx, g, data);
+    }),
+  );
+  for (const action of ["accept", "decline", "withdraw"] as const) {
+    api.post(
+      `/invites/:inviteId/${action}`,
+      handle((c, body) => {
+        parse(empty, body);
+        const id = parse(uuid, c.req.param("inviteId"));
+        return (ctx) => decide(ctx, id, action);
+      }),
+    );
+  }
+  api.post(
+    "/:groupId/shares",
+    group((_, body) => {
+      const data = parse(shareInput, body);
+      return (ctx, g) => share(ctx, g, data.botId);
+    }),
+  );
+  api.post(
+    "/:groupId/shares/:shareId/revoke",
+    group((c, body) => {
+      parse(empty, body);
+      const id = parse(uuid, c.req.param("shareId"));
+      return (ctx, g) => unshare(ctx, g, id);
+    }),
+  );
+  for (const action of ["role", "remove", "revoke"] as const) {
+    api.post(
+      `/:groupId/members/:participantId/${action}`,
+      group((c, body) => {
+        const id = parse(uuid, c.req.param("participantId"));
+        if (action === "role") {
+          const data = parse(roleInput, body);
+          return (ctx, g) => manage(ctx, g, id, data.role);
+        }
+        parse(empty, body);
+        return (ctx, g) => manage(ctx, g, id, action);
+      }),
+    );
+  }
+  api.post("/:groupId/leave", noInput(leave));
+  app.route("/api/torchling/groups", api);
+}

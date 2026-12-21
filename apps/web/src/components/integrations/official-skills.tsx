@@ -4,7 +4,32 @@ import type {
   TorchSkillPackage,
   TorchSkillSummary,
 } from "@rakazo/contracts";
-import { Button, Input, Textarea, Spinner } from "@rakazo/ui-web";
+import {
+  Badge,
+  Button,
+  Card,
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+  Empty,
+  EmptyDescription,
+  EmptyTitle,
+  Input,
+  OptionSelect,
+  SectionHeading,
+  Spinner,
+  Textarea,
+  toast,
+} from "@rakazo/ui-web";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@rakazo/ui-web/components/ui/table";
+import type { UseQueryResult } from "@tanstack/react-query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowLeft,
@@ -16,11 +41,16 @@ import {
   ListChecks,
   Search,
 } from "lucide-react";
-import { useState } from "react";
+import type { ReactNode } from "react";
+import { useId, useState } from "react";
+import { useQueryUserId, useSave, useSpaceQueries } from "../../lib/query/query";
 import { selectedSpaceId } from "../../lib/query/rpc";
-import { RoleBindings } from "./skill-role-bindings";
-import { useQueryUserId, useSpaceQueries } from "../../lib/query/query";
+import { errorText } from "../../lib/query/user-error";
 import { AgentSkills } from "../../pages/space/KnowledgeSection";
+import { SkillGuide } from "../../stage-a/live/Experience";
+import { Notice } from "../Notice";
+import { TorchlingModal } from "../TorchlingModal";
+import { RoleBindings } from "./skill-role-bindings";
 
 const url = "/api/v1/torchling/skill-center";
 const categories: Record<string, string> = {
@@ -28,6 +58,7 @@ const categories: Record<string, string> = {
   enterprise_workflow: "企业工作流",
   dynamic_organization: "动态组织",
   software_development: "软件开发",
+  engineering: "工程协同",
 };
 const states: Record<string, string> = {
   draft: "草稿",
@@ -46,9 +77,9 @@ const events: Record<string, string> = {
   removed: "从私人工作台停用",
 };
 const row =
-  "flex w-full min-w-0 items-center gap-3 rounded-xl px-3 py-3 text-start hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
+  "torch-card-elevated flex w-full min-w-0 items-start gap-3 p-4 text-start hover:border-tone-jade/40 hover:bg-accent motion-safe:transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 const muted = "text-body-sm text-muted-foreground";
-const header = "text-body-lg font-medium";
+
 async function request<T>(
   space: string,
   query: string,
@@ -66,30 +97,54 @@ async function request<T>(
     },
     body: body ? JSON.stringify(body) : undefined,
   });
-  const value = await response.json().catch(() => null);
+  const value = await response.json().catch((error: unknown) => {
+    if (error instanceof SyntaxError) throw Error("技能中心暂时无法连接");
+    throw error;
+  });
   if (!response.ok || !value) throw new Error(value?.error ?? "技能中心暂时无法连接");
   return value;
 }
 function Fail({ error, retry }: { error: Error | null; retry: () => void }) {
   return (
-    <div role="alert" className="flex items-center gap-3 py-3 text-body-sm">
+    <Notice tone="error">
       {error?.message ?? "载入失败"}
       <Button variant="outline" size="sm" onClick={retry}>
         重试
       </Button>
-    </div>
+    </Notice>
   );
 }
-function Back({ onClick }: { onClick: () => void }) {
+function Back({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
   return (
-    <Button variant="ghost" size="sm" onClick={onClick}>
+    <Button variant="ghost" size="sm" onClick={onClick} disabled={disabled}>
       <ArrowLeft />
       返回技能目录
     </Button>
   );
 }
+function Fold({
+  title,
+  children,
+  expanded = false,
+}: {
+  title: string;
+  children: ReactNode;
+  expanded?: boolean;
+}) {
+  return (
+    <Collapsible defaultOpen={expanded} className="torch-card-elevated">
+      <CollapsibleTrigger className="group flex w-full items-center justify-between rounded-xl p-4 text-start text-body font-medium focus-visible:outline-tone-jade">
+        {title}
+        <ChevronRight className="size-4 text-tone-jade group-aria-expanded:rotate-90 motion-safe:transition-transform" />
+      </CollapsibleTrigger>
+      <CollapsibleContent>
+        <div className="border-t p-4">{children}</div>
+      </CollapsibleContent>
+    </Collapsible>
+  );
+}
 function LibraryGuide({ space, back }: { space: string; back: () => void }) {
-  const user=useQueryUserId();
+  const user = useQueryUserId();
   const guide = useQuery({
     queryKey: ["torch-skills", user, space, "guide"],
     queryFn: ({ signal }) => request<{ title: string; content: string }>(space, "?guide=1", signal),
@@ -99,30 +154,60 @@ function LibraryGuide({ space, back }: { space: string; back: () => void }) {
   return (
     <div className="space-y-4">
       <Back onClick={back} />
-      {guide.error ? (
-        <Fail error={guide.error} retry={() => void guide.refetch()} />
-      ) : guide.data ? (
-        <>
-          <h3 className={header}>{guide.data.title}</h3>
-          <div className="whitespace-pre-wrap break-words text-body leading-relaxed">
-            {guide.data.content}
-          </div>
-        </>
-      ) : (
-        <Spinner />
-      )}
+      <Card className="mx-auto max-w-3xl gap-3 p-5 text-body leading-relaxed">
+        <SectionHeading variant="heading">技能开发与进化</SectionHeading>
+        <Badge variant="jade">内置指南</Badge>
+        <ol className="list-decimal space-y-3 ps-5">
+          <li>
+            在官方技能中选择技能和版本，阅读适用场景、依赖与包文件，核对岗位需要的输入和输出。
+          </li>
+          <li>
+            进入测试与审核，选用不含敏感数据的样例。提交一次后用刷新结果查看进度，逐项核对输出并登记证据。
+          </li>
+          <li>测试合格后按权限提交审核。管理员准用并切换生效版本后，再在私人工作台启用。</li>
+        </ol>
+        <p className={muted}>以下为当前空间发布的补充文档。加载失败时仍可阅读上面的步骤。</p>
+        {guide.error ? (
+          <Fail error={guide.error} retry={() => void guide.refetch()} />
+        ) : guide.data ? (
+          <>
+            {guide.data.title !== "技能开发与进化" && (
+              <SectionHeading>{guide.data.title}</SectionHeading>
+            )}
+            <div className="space-y-5 wrap-anywhere text-body leading-relaxed">
+              {guide.data.content.split(/(?=^## )/m).map((block) => {
+                const [heading, ...lines] = block.split("\n");
+                return heading?.startsWith("## ") ? (
+                  <section key={block} className="space-y-2">
+                    <SectionHeading className="text-tone-jade">{heading.slice(3)}</SectionHeading>
+                    <p className="whitespace-pre-line">{lines.join("\n").trim()}</p>
+                  </section>
+                ) : (
+                  <p key={block} className="whitespace-pre-line">
+                    {block.trim()}
+                  </p>
+                );
+              })}
+            </div>
+          </>
+        ) : (
+          <Spinner />
+        )}
+      </Card>
     </div>
   );
 }
+const catalogKey = (user: string | null, space: string) => ["torch-skills", user, space, "list"];
+
 export function OfficialSkills() {
   const space = selectedSpaceId() ?? "";
   const [query, setQuery] = useState(""),
     [category, setCategory] = useState(""),
     [selected, select] = useState<TorchSkillSummary | null>(null),
     [guide, openGuide] = useState(false);
-  const user=useQueryUserId();
+  const user = useQueryUserId();
   const list = useQuery({
-    queryKey: ["torch-skills", user, space, "list"],
+    queryKey: catalogKey(user, space),
     queryFn: ({ signal }) => request<TorchSkillCatalog>(space, "", signal),
     retry: false,
     gcTime: 0,
@@ -135,7 +220,7 @@ export function OfficialSkills() {
         space={space}
         selected={selected}
         back={() => select(null)}
-        onRefresh={() => list.refetch()}
+        list={list}
       />
     );
   const search = query.trim().toLowerCase();
@@ -145,7 +230,8 @@ export function OfficialSkills() {
   const legacy = latest.get("SK-305");
   const shown = [...latest.values()].filter(
     (s) =>
-      s !== legacy && (!category || s.category === category) &&
+      s !== legacy &&
+      (!category || s.category === category) &&
       (!search ||
         [s.name, s.description, s.id, s.slug, categories[s.category]]
           .join(" ")
@@ -161,42 +247,47 @@ export function OfficialSkills() {
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className={header}>
+        <SectionHeading>
           炬灵官方技能
           {list.data && (
-            <span className="ms-2 text-body-sm text-muted-foreground">{latest.size - (legacy ? 1 : 0)} 项</span>
+            <span className="ms-2 text-body-sm text-muted-foreground">
+              {latest.size - (legacy ? 1 : 0)} 项
+            </span>
           )}
-        </h3>
+        </SectionHeading>
         <Button variant="ghost" size="sm" onClick={() => openGuide(true)}>
           <FileText />
           技能开发与进化
         </Button>
       </div>
-      <div className="relative">
-        <Search
-          aria-hidden="true"
-          className="pointer-events-none absolute start-3 top-1/2 z-10 size-4 -translate-y-1/2 text-muted-foreground"
-        />
-        <Input
-          className="ps-9"
-          aria-label="搜索官方技能"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="搜索名称、用途或技能编号"
-        />
-      </div>
-      <div className="flex flex-wrap gap-1.5" aria-label="技能领域">
-        {Object.entries({"": "全部", ...categories}).map(([key, label]) => (
-          <Button
-            key={key}
-            size="sm"
-            variant={category === key ? "secondary" : "ghost"}
-            aria-pressed={category === key}
-            onClick={() => setCategory(key)}
-          >
-            {label}
-          </Button>
-        ))}
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="relative w-full max-w-md flex-auto">
+          <Search
+            aria-hidden="true"
+            className="pointer-events-none absolute start-3 top-1/2 z-10 size-4 -translate-y-1/2 text-muted-foreground"
+          />
+          <Input
+            className="rounded-full bg-card ps-9"
+            aria-label="搜索官方技能"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="搜索名称、用途或技能编号"
+          />
+        </div>
+        <fieldset className="flex flex-wrap gap-1.5" aria-label="技能领域">
+          {Object.entries({ "": "全部", ...categories }).map(([key, label]) => (
+            <Button
+              key={key}
+              className="rounded-full aria-pressed:bg-accent aria-pressed:text-tone-jade aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-tone-jade/25"
+              size="sm"
+              variant={category === key ? "secondary" : "ghost"}
+              aria-pressed={category === key}
+              onClick={() => setCategory(key)}
+            >
+              {label}
+            </Button>
+          ))}
+        </fieldset>
       </div>
       {list.error ? (
         <Fail error={list.error} retry={() => void list.refetch()} />
@@ -204,14 +295,14 @@ export function OfficialSkills() {
         <Spinner />
       ) : (
         <div
-          className="grid grid-cols-1 gap-1 md:grid-cols-2"
+          className="flex flex-wrap items-stretch gap-3 [&>*]:min-w-0 [&>*]:grow [&>*]:basis-96"
           data-testid="torchling-official-list"
         >
           {shown.map((s) => {
             const Icon = icons[s.category as keyof typeof icons] ?? BookOpen;
             return (
               <button key={s.id} type="button" className={row} onClick={() => select(s)}>
-                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-muted">
+                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-tone-jade/10 text-tone-jade">
                   <Icon className="size-5" />
                 </span>
                 <span className="min-w-0 flex-1">
@@ -220,7 +311,14 @@ export function OfficialSkills() {
                     {s.description}
                   </span>
                   <span className="mt-1 block text-caption text-muted-foreground">
-                    {s.id} · v{s.version} · {s.active ? "企业已启用" : states[s.state]}
+                    {s.id}
+                    <span className="ms-2 text-muted-foreground">v{s.version}</span>
+                    <Badge
+                      className="ms-2"
+                      variant={s.active ? "jade" : s.state === "approved" ? "sky" : "secondary"}
+                    >
+                      {s.active ? "企业已启用" : states[s.state]}
+                    </Badge>
                   </span>
                 </span>
                 <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
@@ -228,48 +326,68 @@ export function OfficialSkills() {
             );
           })}
           {!shown.length && (
-            <p className={muted} role="status">
-              没有符合条件的官方技能。
-            </p>
+            <Empty className="col-span-full" role="status">
+              <EmptyTitle>
+                {category || search ? "没有符合条件的官方技能。" : "暂无官方技能"}
+              </EmptyTitle>
+              <EmptyDescription>
+                {category || search
+                  ? "请调整领域或搜索词。"
+                  : "可展开下方内置技能，或查看技能开发指南。"}
+              </EmptyDescription>
+            </Empty>
           )}
         </div>
       )}
-      {legacy && (!category || legacy.category === category) &&
-        (!search || [legacy.id, legacy.slug, legacy.name, legacy.description].join(" ").toLowerCase().includes(search)) && (
-        <details className="border-t border-border pt-3" open={search ? true : undefined}>
-          <summary className="cursor-pointer py-2 font-medium">历史兼容技能</summary>
-          <button type="button" className={row} onClick={() => select(legacy)}>{legacy.name} · {legacy.id}</button>
-        </details>
-      )}
+      {legacy &&
+        (!category || legacy.category === category) &&
+        (!search ||
+          [legacy.id, legacy.slug, legacy.name, legacy.description]
+            .join(" ")
+            .toLowerCase()
+            .includes(search)) && (
+          <Fold key={search ? "search" : "browse"} expanded={!!search} title="历史兼容技能">
+            <button type="button" className={row} onClick={() => select(legacy)}>
+              {legacy.name}
+              <span className="ms-2 text-muted-foreground">{legacy.id}</span>
+            </button>
+          </Fold>
+        )}
       {!category && !query && (
-        <details className="border-t border-border pt-3">
-          <summary className="cursor-pointer py-2 font-medium">Rakazo 上游内置技能</summary>
+        <Fold title="平台基础内置技能">
           <AgentSkills sourceFilter="builtin" />
-        </details>
+        </Fold>
       )}
     </div>
   );
+}
+function refreshFailure(target: string, error: Error) {
+  const label = `${target}刷新失败`;
+  const reason = errorText(error, label);
+  return reason === label ? `${label}。` : `${label}（${reason}）。`;
 }
 function Detail({
   space,
   selected,
   back,
-  onRefresh,
+  list,
 }: {
   space: string;
   selected: TorchSkillSummary;
   back: () => void;
-  onRefresh: () => Promise<unknown>;
+  list: UseQueryResult<TorchSkillCatalog>;
 }) {
+  const fieldId = useId();
   const [version, setVersion] = useState(selected.version),
     [section, setSection] = useState("介绍");
-  const user=useQueryUserId();
+  const user = useQueryUserId();
+  const detailKey = ["torch-skills", user, space, "details", selected.id, version];
   const detail = useQuery({
-    queryKey: ["torch-skills", user, space, "details", selected.id, version],
+    queryKey: detailKey,
     queryFn: ({ signal }) =>
       request<TorchSkillDetail>(
         space,
-        "?" + new URLSearchParams({ id: selected.id, version }),
+        `?${new URLSearchParams({ id: selected.id, version })}`,
         signal,
       ),
     retry: false,
@@ -277,118 +395,210 @@ function Detail({
   });
   const cache = useQueryClient(),
     queries = useSpaceQueries();
-  const catalog = cache.getQueryData<TorchSkillCatalog>(["torch-skills", user, space, "list"]);
-  const versions = catalog?.items.filter((s) => s.id === selected.id) ?? [selected];
-  async function changed() {
-    await Promise.all([
-      detail.refetch(),
-      onRefresh(),
-      cache.invalidateQueries({ queryKey: queries.agentSkills.key() }),
-    ]);
-  }
+  const versions = list.data?.items.filter((s) => s.id === selected.id) ?? [selected];
   const d = detail.data;
+  // Keep the write locked across section changes and until both visible queries have settled.
+  const stale = [detailKey, catalogKey(user, space), queries.agentSkills.key()];
+  function refresh() {
+    return Promise.all(stale.map((queryKey) => cache.invalidateQueries({ queryKey }))).catch(
+      (error: unknown) => toast.error(errorText(error, "无法更新技能记录，请刷新重试。")),
+    );
+  }
+  const [note, setNote] = useState("");
+  const { run, pending, input, error, reset } = useSave({
+    save: ({ action, extra }: { action: string; extra: Record<string, string> }) => {
+      if (!d) throw Error("请先刷新技能详情");
+      return request(space, "", undefined, {
+        id: d.item.id,
+        version: d.item.version,
+        digest: d.item.digest,
+        revision: d.revision,
+        action,
+        ...extra,
+      });
+    },
+    stale,
+    failed: "提交失败",
+    onSaved(_, { action }) {
+      setNote("");
+      toast.success(action === "run_case" ? "用例已提交，运行后可刷新结果" : "已保存");
+    },
+    onFailed: refresh,
+  });
+  const refreshing = pending || detail.isFetching || list.isFetching;
+  const failedRead = !!(detail.error || list.error);
+  const busy = refreshing || failedRead;
+  function act(action: string, extra: Record<string, string> = {}) {
+    if (!busy) run({ action, extra });
+  }
   return (
-    <div className="space-y-4">
-      <Back onClick={back} />
-      {detail.error ? (
-        <Fail error={detail.error} retry={() => void detail.refetch()} />
-      ) : !d ? (
-        <Spinner />
-      ) : (
-        <>
-          <div>
-            <h3 className="text-heading2 font-semibold">{d.item.name}</h3>
-            <p className="mt-1 text-body text-muted-foreground">{d.item.description}</p>
-            <p className="mt-2 text-caption text-muted-foreground">
-              {d.item.id} · {categories[d.item.category]} · 炬灵官方 · 源包{" "}
-              {d.item.manifest.metadata.status}
-            </p>
-          </div>
-          {versions.length > 1 && (
-            <label>
-              版本{" "}
-              <select value={version} onChange={(e) => setVersion(e.target.value)}>
-                {versions.map((v) => (
-                  <option key={v.version}>{v.version}</option>
-                ))}
-              </select>
-            </label>
-          )}
-          <div className="flex flex-wrap gap-1 border-b border-border pb-2">
-            {["介绍", "包文件", "岗位配置", "测试与审核"].map((v) => (
-              <Button
-                variant={section === v ? "secondary" : "ghost"}
-                size="sm"
-                aria-pressed={section === v}
-                key={v}
-                onClick={() => setSection(v)}
-              >
-                {v}
-              </Button>
-            ))}
-          </div>
-          {section === "介绍" ? (
-            <Overview p={d.item} active={d.activeVersion} />
-          ) : section === "包文件" ? (
-            <Files key={d.item.digest} files={d.item.files} />
-          ) : section === "岗位配置" ? (
-            <RoleBindings space={space} id={d.item.id} version={d.item.version} digest={d.item.digest} active={d.activeVersion===d.item.version} admin={d.canReview}/>
-          ) : (
-            <Engineering key={d.item.digest} d={d} space={space} changed={changed} />
-          )}
-        </>
-      )}
-    </div>
+    <TorchlingModal title="官方技能详情" size="lg" layout="reader" busy={pending} onClose={back}>
+      <div className="space-y-4 p-4">
+        {failedRead && d && (
+          <Notice tone="error">
+            {input &&
+              !error &&
+              !pending &&
+              (input.action === "run_case" ? "用例已提交。" : "已保存。")}
+            {detail.error && refreshFailure("详情", detail.error)}
+            {list.error && refreshFailure("目录", list.error)}
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={refreshing}
+              onClick={() => void refresh()}
+            >
+              重试刷新
+            </Button>
+          </Notice>
+        )}
+        {detail.error && !d ? (
+          <Fail error={detail.error} retry={() => void detail.refetch()} />
+        ) : !d ? (
+          <Spinner />
+        ) : (
+          <>
+            <div>
+              <SectionHeading variant="heading">{d.item.name}</SectionHeading>
+              <p className="mt-1 text-body text-muted-foreground">{d.item.description}</p>
+              <SkillGuide
+                allowed={d.activeVersion === d.item.version}
+                installed={Boolean(d.installed)}
+                roles={d.item.manifest.applicability.roles}
+                example={d.item.cases[0]}
+              />
+              <details>
+                <summary>技术信息</summary>
+                <p className="mt-2 text-caption text-muted-foreground">
+                  {d.item.id}
+                  <span className="ms-2 text-muted-foreground">
+                    {categories[d.item.category] ?? "其他技能"}
+                  </span>
+                  <span className="ms-2 text-muted-foreground">炬灵官方</span>
+                  <span className="ms-2 text-muted-foreground">
+                    源包 {d.item.manifest.metadata.status}
+                  </span>
+                </p>
+              </details>
+            </div>
+            {versions.length > 1 && (
+              <label htmlFor={`${fieldId}-version`}>
+                版本{" "}
+                <OptionSelect
+                  id={`${fieldId}-version`}
+                  aria-label="版本"
+                  value={version}
+                  disabled={pending}
+                  onValueChange={(value) => {
+                    reset();
+                    setNote("");
+                    setVersion(value);
+                  }}
+                  options={versions.map((v) => ({ value: v.version, label: v.version }))}
+                  className="w-auto"
+                />
+              </label>
+            )}
+            <div className="flex flex-wrap gap-1 border-b border-border pb-2">
+              {["介绍", "包文件", "岗位配置", "测试与审核"].map((v) => (
+                <Button
+                  variant={section === v ? "secondary" : "ghost"}
+                  size="sm"
+                  aria-pressed={section === v}
+                  key={v}
+                  onClick={() => setSection(v)}
+                >
+                  {v}
+                </Button>
+              ))}
+            </div>
+            {section === "介绍" ? (
+              <Overview p={d.item} active={d.activeVersion} />
+            ) : section === "包文件" ? (
+              <Files key={d.item.digest} files={d.item.files} />
+            ) : section === "岗位配置" ? (
+              <RoleBindings
+                space={space}
+                id={d.item.id}
+                version={d.item.version}
+                digest={d.item.digest}
+                active={d.activeVersion === d.item.version}
+                admin={d.canReview}
+              />
+            ) : (
+              <Engineering
+                key={d.item.digest}
+                d={d}
+                act={act}
+                busy={busy}
+                refresh={refresh}
+                note={note}
+                setNote={setNote}
+              />
+            )}
+          </>
+        )}
+      </div>
+    </TorchlingModal>
   );
 }
 function Overview({ p, active }: { p: TorchSkillPackage; active: string | null }) {
   const m = p.manifest;
   const entries = [
     ["使用时机", m.activation.triggers.join("、")],
-    ["适用岗位", m.applicability.roles.join("、")],
     [
       "使用方式",
       m.activation.mode === "mandatory"
         ? "匹配已生效的规范和岗位时必需"
         : "在授权范围内由模型按任务选择",
     ],
+    ["岗位标识", m.applicability.roles.join("、")],
     ["所需输入", m.execution.inputs.required.join("、")],
     ["交付内容", m.execution.outputs.join("、")],
     ["必需工具", m.tool_requirements.required.join("、") || "无"],
     ["建议工具", m.tool_requirements.suggested.join("、") || "无"],
     ["来源", p.sourcePath],
     ["维护方", m.metadata.maintainer],
-    ["包版本", "v" + p.version],
-    ["企业可用版本", active ? "v" + active : "尚未准用"],
+    ["包版本", `v${p.version}`],
+    ["企业可用版本", active ? `v${active}` : "尚未准用"],
     ["内容指纹", p.digest],
   ];
   return (
-    <dl className="divide-y divide-border">
-      {entries.map(([name, value]) => (
-        <div key={name} className="grid gap-1 py-2.5 sm:grid-cols-[7rem_minmax(0,1fr)]">
-          <dt className={muted}>{name}</dt>
-          <dd className="break-words text-body [overflow-wrap:anywhere]">{value}</dd>
-        </div>
-      ))}
-    </dl>
+    <>
+      <dl className="torch-card-elevated divide-y divide-border px-5 py-2">
+        {entries.slice(0, 2).map(([name, value]) => (
+          <div key={name} className="grid gap-1 py-2.5 sm:grid-cols-[7rem_minmax(0,1fr)]">
+            <dt className={muted}>{name}</dt>
+            <dd className="break-words text-body [overflow-wrap:anywhere]">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      <details>
+        <summary>工具和版本信息</summary>
+        {entries.slice(2).map(([k, v]) => (
+          <p className="break-all" key={k}>
+            {k}　{v}
+          </p>
+        ))}
+      </details>
+    </>
   );
 }
 function Files({ files }: { files: Record<string, string> }) {
+  const fieldId = useId();
   const [selected, setSelected] = useState("SKILL.md");
   return (
     <div className="space-y-3">
-      <label className="flex flex-wrap items-center gap-2 text-body">
+      <label htmlFor={`${fieldId}-source`} className="flex flex-wrap items-center gap-2 text-body">
         查看原文件
-        <select
+        <OptionSelect
+          id={`${fieldId}-source`}
           aria-label="选择包文件"
-          className="min-w-0 max-w-full rounded-lg border border-border bg-background px-2 py-1"
           value={selected}
-          onChange={(e) => setSelected(e.target.value)}
-        >
-          {Object.keys(files).map((name) => (
-            <option key={name}>{name}</option>
-          ))}
-        </select>
+          onValueChange={setSelected}
+          options={Object.keys(files).map((value) => ({ value, label: value }))}
+          className="w-auto min-w-0 max-w-full"
+        />
       </label>
       <pre className="whitespace-pre-wrap break-words rounded-xl bg-muted p-4 text-body-sm leading-relaxed [overflow-wrap:anywhere]">
         {files[selected]}
@@ -398,82 +608,63 @@ function Files({ files }: { files: Record<string, string> }) {
 }
 function Engineering({
   d,
-  space,
-  changed,
+  act,
+  busy,
+  refresh,
+  note,
+  setNote,
 }: {
   d: TorchSkillDetail;
-  space: string;
-  changed: () => Promise<void>;
+  act: (action: string, extra?: Record<string, string>) => void;
+  busy: boolean;
+  refresh: () => void;
+  note: string;
+  setNote: (note: string) => void;
 }) {
   const p = d.item,
     last = d.history.find((e) => ["submitted", "approved", "rejected"].includes(e.action)),
     state = last?.action ?? "draft";
+  const fieldId = useId();
   const [current, setCurrent] = useState(p.cases[0]?.id ?? ""),
-    [note, setNote] = useState(""),
     [result, setResult] = useState("pass"),
     [license, setLicense] = useState(""),
-    [safety, setSafety] = useState(""),
-    [message, setMessage] = useState(""),
-    [busy, setBusy] = useState(false);
+    [safety, setSafety] = useState("");
   const tc = p.cases.find((v) => v.id === current);
   const rejected = d.history.find((e) => e.action === "rejected");
-  const latest = (id: string) => d.history.find((e) => e.action === "tested" && e.caseId === id && (!rejected || e.seq > rejected.seq));
-  const trial=d.trials?.find(r=>r.caseId===current);
-  const passed = p.cases.filter((c) => latest(c.id)?.result === "pass" && latest(c.id)?.verifiedOutput).length;
+  const latest = (id: string) =>
+    d.history.find(
+      (e) => e.action === "tested" && e.caseId === id && (!rejected || e.seq > rejected.seq),
+    );
+  const trial = d.trials?.find((r) => r.caseId === current);
+  const passed = p.cases.filter(
+    (c) => latest(c.id)?.result === "pass" && latest(c.id)?.verifiedOutput,
+  ).length;
   const blocked = p.findings.some((f) => f.level === "block");
   const ready = passed > 0 && passed === p.cases.length && !blocked;
-  async function act(action: string, extra: Record<string, string> = {}) {
-    if (busy) return;
-    setBusy(true);
-    setMessage("");
-    try {
-      await request(space, "", undefined, {
-        id: p.id,
-        version: p.version,
-        digest: p.digest,
-        revision: d.revision,
-        action,
-        ...extra,
-      });
-      await changed();
-      setMessage(action==="run_case"?"用例已提交，运行后可刷新结果":"已保存");
-      setNote("");
-    } catch (e) {
-      setMessage(e instanceof Error ? e.message : "提交失败");
-      await changed().catch(() => {});
-    } finally {
-      setBusy(false);
-    }
-  }
   const editable = state === "draft" || state === "rejected";
   return (
     <div className="space-y-5">
       <section>
-        <h4 className={header}>发布检查</h4>
+        <SectionHeading as="h4">发布检查</SectionHeading>
         <p className={muted}>
           包结构及用例索引已校验。行为测试通过 {passed} / {p.cases.length}。企业审核状态为
           {states[state]}。
         </p>
         {p.findings.map((f) => (
           <p key={f.code} className="mt-2 text-body-sm">
-            <strong>{f.level === "block" ? "阻止送审" : "待复核"}</strong> · {f.text}
+            <strong>{f.level === "block" ? "阻止送审" : "待复核"}</strong>
+            <span className="ms-2 text-muted-foreground">{f.text}</span>
           </p>
         ))}
       </section>
       <section className="space-y-2">
-        <h4 className={header}>隔离测试</h4>
-        <select
+        <SectionHeading as="h4">隔离测试</SectionHeading>
+        <OptionSelect
           aria-label="测试用例"
-          className="w-full truncate rounded-lg border border-border bg-background p-2"
           value={current}
-          onChange={(e) => setCurrent(e.target.value)}
-        >
-          {p.cases.map((c) => (
-            <option key={c.id} value={c.id}>
-              {c.id} · {c.title}
-            </option>
-          ))}
-        </select>
+          onValueChange={setCurrent}
+          options={p.cases.map((c) => ({ value: c.id, label: `${c.title}（${c.id}）` }))}
+        />
         {tc && (
           <>
             <p className="text-body">{tc.input}</p>
@@ -485,31 +676,76 @@ function Engineering({
             <p className={muted}>
               {latest(tc.id)
                 ? latest(tc.id)?.result === "pass"
-                  ? latest(tc.id)?.verifiedOutput ? "最近实测通过" : "历史登记通过，测试输出待核验"
+                  ? latest(tc.id)?.verifiedOutput
+                    ? "最近实测通过"
+                    : "历史登记通过，测试输出待核验"
                   : "最近实测未通过"
                 : "尚无该用例的实测记录"}
             </p>
           </>
         )}
-        {editable && tc && d.privateSpace && <div className="space-y-2"><Button size="sm" variant="outline" disabled={busy||blocked||trial?.state==="queued"||trial?.state==="running"} onClick={()=>void act("run_case",{caseId:current,requestId:crypto.randomUUID()})}>用企业模型运行此用例</Button>{trial && <><Button size="sm" variant="ghost" onClick={()=>void changed()}>刷新结果</Button><p>运行 {trial.id} · {({queued:"排队中",running:"运行中",ready:"待人工判定",failed:"未完成"})[trial.state]} · {trial.model}</p>{trial.output && <details><summary>实际输出</summary><pre className="whitespace-pre-wrap">{trial.output}</pre></details>}</>}</div>}
-        {editable && (
-          <label className="flex items-center gap-2 text-body-sm">
-            实测结论
-            <select
-              className="rounded-lg border border-border bg-background p-1"
-              value={result}
-              onChange={(e) => setResult(e.target.value)}
+        {editable && tc && d.privateSpace && (
+          <div className="space-y-2">
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy || blocked || trial?.state === "queued" || trial?.state === "running"}
+              onClick={() =>
+                void act("run_case", { caseId: current, requestId: crypto.randomUUID() })
+              }
             >
-              <option value="pass">通过</option>
-              <option value="fail">未通过</option>
-            </select>
+              用企业模型运行此用例
+            </Button>
+            {trial && (
+              <>
+                <Button size="sm" variant="ghost" disabled={busy} onClick={refresh}>
+                  刷新结果
+                </Button>
+                <p>
+                  运行 {trial.id}
+                  <span className="ms-2">
+                    {
+                      {
+                        queued: "排队中",
+                        running: "运行中",
+                        ready: "待人工判定",
+                        failed: "未完成",
+                      }[trial.state]
+                    }
+                  </span>
+                  <span className="ms-2 text-muted-foreground">{trial.model}</span>
+                </p>
+                {trial.output && (
+                  <Fold title="实际输出">
+                    <pre className="whitespace-pre-wrap wrap-anywhere">{trial.output}</pre>
+                  </Fold>
+                )}
+              </>
+            )}
+          </div>
+        )}
+        {editable && (
+          <label htmlFor={`${fieldId}-verdict`} className="flex items-center gap-2 text-body-sm">
+            实测结论
+            <OptionSelect
+              id={`${fieldId}-verdict`}
+              aria-label="实测结论"
+              value={result}
+              onValueChange={setResult}
+              options={[
+                { value: "pass", label: "通过" },
+                { value: "fail", label: "未通过" },
+              ]}
+              className="w-auto"
+            />
           </label>
         )}
       </section>
       {(editable || d.canReview) && (
-        <label className="block space-y-1 text-body">
+        <label htmlFor={`${fieldId}-evidence`} className="block space-y-1 text-body">
           <span>测试证据或处理意见</span>
           <Textarea
+            id={`${fieldId}-evidence`}
             aria-label="测试证据或处理意见"
             value={note}
             maxLength={4000}
@@ -543,8 +779,17 @@ function Engineering({
             <Button
               variant="outline"
               size="sm"
-              disabled={busy || !note.trim() || !tc || (result==="pass" && trial?.state!=="ready")}
-              onClick={() => void act("tested", { caseId: current, result, note, ...(trial?.state==="ready"?{runId:trial.id}:{}) })}
+              disabled={
+                busy || !note.trim() || !tc || (result === "pass" && trial?.state !== "ready")
+              }
+              onClick={() =>
+                void act("tested", {
+                  caseId: current,
+                  result,
+                  note,
+                  ...(trial?.state === "ready" ? { runId: trial.id } : {}),
+                })
+              }
             >
               登记实测结果
             </Button>
@@ -600,42 +845,74 @@ function Engineering({
           </Button>
         )}
       </div>
-      {message && (
-        <p role="status" className="text-body-sm">
-          {message}
-        </p>
-      )}
+
       <section>
-        <h4 className={header}>我的 Bot 加载记录</h4>
+        <SectionHeading as="h4">我的 Bot 加载记录</SectionHeading>
         {d.loads.length ? (
           d.loads.map((l, index) => (
             <p key={l.run + l.createdAt + index} className={muted}>
-              {l.outcome === "loaded" ? "已读取技能" : "参考文件不存在"} · Bot {l.bot} · 运行{" "}
-              {l.run}
+              {l.outcome === "loaded" ? "已读取技能" : "参考文件不存在"}
+              <span className="ms-2 text-muted-foreground">Bot {l.bot}</span>
+              <span className="ms-2 text-muted-foreground">运行 {l.run}</span>
             </p>
           ))
         ) : (
-          <p className={muted}>当前工作台尚无 Bot 读取此版本的记录。</p>
+          <Empty className={muted}>当前工作台尚无 Bot 读取此版本的记录。</Empty>
         )}
       </section>
       <section className="space-y-2">
-        <h4 className={header}>变更记录</h4>
+        <SectionHeading as="h4">变更记录</SectionHeading>
         {d.history.length ? (
-          d.history.map((e) => (
-            <div key={e.seq} className="border-t border-border py-2 text-body-sm">
-              <strong>{events[e.action]}</strong> · {e.actor} ·{" "}
-              {new Date(e.createdAt).toLocaleString("zh-CN", {
-                timeZone: "Asia/Shanghai",
-                hour12: false,
-              })}
-              {e.runId && <p className="break-all">测试运行 {e.runId} · 输出 SHA-256 {e.outputHash}</p>}
-              {e.action==="tested" && e.result==="pass" && !e.verifiedOutput && <p>缺少可核验的测试输出</p>}
-              {e.caseId ? " · " + e.caseId + " · " + (e.result === "pass" ? "通过" : "未通过") : ""}
-              <p className="whitespace-pre-wrap break-words text-muted-foreground">{e.note}</p>
-            </div>
-          ))
+          <Table aria-label="技能进化记录">
+            <TableHeader>
+              <TableRow>
+                {["变更", "操作人", "时间", "结果与证据"].map((label) => (
+                  <TableHead key={label} scope="col">
+                    {label}
+                  </TableHead>
+                ))}
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {d.history.map((e) => (
+                <TableRow key={e.seq}>
+                  <TableCell>{events[e.action]}</TableCell>
+                  <TableCell>{e.actor}</TableCell>
+                  <TableCell>
+                    <time className="ms-2" dateTime={e.createdAt}>
+                      {new Date(e.createdAt).toLocaleString("zh-CN", {
+                        timeZone: "Asia/Shanghai",
+                        hour12: false,
+                      })}
+                    </time>
+                  </TableCell>
+                  <TableCell className="min-w-48 max-w-md whitespace-normal">
+                    {e.runId && (
+                      <p className="break-all">
+                        测试运行 {e.runId}
+                        <span className="ms-2 text-muted-foreground">
+                          输出 SHA-256 {e.outputHash}
+                        </span>
+                      </p>
+                    )}
+                    {e.action === "tested" && e.result === "pass" && !e.verifiedOutput && (
+                      <p>缺少可核验的测试输出</p>
+                    )}
+                    {e.caseId && (
+                      <span className="ms-2 text-muted-foreground">
+                        {e.caseId} {e.result === "pass" ? "通过" : "未通过"}
+                      </span>
+                    )}
+                    <p className="whitespace-pre-wrap break-words text-muted-foreground">
+                      {e.note}
+                    </p>
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
         ) : (
-          <p className={muted}>此版本尚无测试或审核记录。</p>
+          <Empty className={muted}>此版本尚无测试或审核记录。</Empty>
         )}
       </section>
     </div>

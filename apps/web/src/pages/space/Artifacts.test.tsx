@@ -7,10 +7,12 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
+import { authorizedArtifact, waitHost } from "../../components/doc-host/artifact-host-fixture";
 
 const api = vi.hoisted(() => ({
   listSpace: vi.fn(),
   remove: vi.fn(),
+  create: vi.fn(),
   listVersions: vi.fn(),
   getById: vi.fn(),
   copy: vi.fn(),
@@ -18,6 +20,7 @@ const api = vi.hoisted(() => ({
 vi.mock("../../lib/copy-text", () => ({ useCopyText: () => [false, api.copy] }));
 const rpcClient = vi.hoisted(() => ({ artifacts: api, bootstrap: vi.fn() }));
 const uiLocale = vi.hoisted(() => ({ current: "en" }));
+const bootstrap = vi.hoisted(() => ({ bots: [] as unknown[] }));
 vi.mock("../../lib/query/rpc", () => ({
   rpc: rpcClient,
   rpcForSpace: () => rpcClient,
@@ -25,7 +28,7 @@ vi.mock("../../lib/query/rpc", () => ({
   selectedSpaceId: () => null,
 }));
 vi.mock("../../lib/bootstrap", () => ({
-  takeInitialBootstrap: vi.fn().mockResolvedValue({ bots: [] }),
+  takeInitialBootstrap: vi.fn(async () => ({ bots: bootstrap.bots })),
 }));
 vi.mock("../../lib/pages/artifact-open", () => ({
   decodeArtifactBase64: (source: string) => new TextEncoder().encode(atob(source)),
@@ -46,6 +49,7 @@ vi.mock("@rakazo/chat-ui/web", () => ({
 vi.mock("@rakazo/ui-web", () => {
   const Container = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
   return {
+    DialogDescription: ({ children }: { children?: ReactNode }) => <p>{children}</p>,
     AlertDialog: ({ children }: { children?: ReactNode }) => (
       <div role="alertdialog">{children}</div>
     ),
@@ -64,6 +68,22 @@ vi.mock("@rakazo/ui-web", () => {
     Spinner: (props: ComponentProps<"svg">) => <svg role="status" {...props} />,
     Button: (props: ComponentProps<"button">) => <button {...props} />,
     buttonVariants: () => "",
+    Dialog: ({ open, children }: { open?: boolean; children?: ReactNode }) =>
+      open ? <div role="dialog">{children}</div> : null,
+    DialogContent: ({ children, role, onKeyDown }: ComponentProps<"dialog">) => (
+      <dialog open role={role} onKeyDown={onKeyDown}>
+        {children}
+      </dialog>
+    ),
+    DialogFooter: Container,
+    DialogHeader: Container,
+    DialogTitle: Container,
+    Field: Container,
+    FieldError: ({ children }: { children?: ReactNode }) => <div role="alert">{children}</div>,
+    FieldGroup: Container,
+    FieldLabel: ({ children }: ComponentProps<"label">) => <span>{children}</span>,
+    Input: (props: ComponentProps<"input">) => <input {...props} />,
+    Textarea: (props: ComponentProps<"textarea">) => <textarea {...props} />,
     Empty: Container,
     EmptyDescription: Container,
     EmptyHeader: Container,
@@ -103,6 +123,7 @@ vi.mock("@rakazo/ui-web", () => {
         ))}
       </select>
     ),
+    SectionHeading: Container,
     Select: Container,
     SelectContent: Container,
     SelectGroup: Container,
@@ -114,6 +135,7 @@ vi.mock("@rakazo/ui-web", () => {
     Tooltip: Container,
     TooltipContent: () => null,
     TooltipTrigger: ({ render }: { render: ReactNode }) => render,
+    toast: { error: vi.fn() },
   };
 });
 
@@ -146,10 +168,14 @@ function typeSearch(container: HTMLElement, value: string) {
 let queryClient: QueryClient;
 beforeEach(() => {
   uiLocale.current = "en";
+  bootstrap.bots = [{ id: "bot-1", name: "Helper" }];
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 });
 
-async function renderArtifacts(entry = "/app/artifacts") {
+async function renderArtifacts(
+  entry = "/app/artifacts",
+  options: React.ComponentProps<typeof ArtifactsPage> = {},
+) {
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
@@ -159,7 +185,7 @@ async function renderArtifacts(entry = "/app/artifacts") {
         <QueryClientProvider client={queryClient}>
           <MemoryRouter initialEntries={[entry]}>
             <Routes>
-              <Route path="/app/artifacts/:artifactId?" element={<ArtifactsPage />} />
+              <Route path="/app/artifacts/:artifactId?" element={<ArtifactsPage {...options} />} />
             </Routes>
           </MemoryRouter>
         </QueryClientProvider>,
@@ -394,6 +420,103 @@ it.each([
   },
 );
 
+it("keeps real column headers and no data rows in an empty embedded file list", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  api.listSpace.mockResolvedValue({ items: [], nextCursor: null });
+  const page = await renderArtifacts("/app/artifacts", { surface: "embedded" });
+  try {
+    await vi.waitFor(() =>
+      expect(page.container.querySelector("thead")?.textContent).toContain("文件名"),
+    );
+    expect(page.container.querySelectorAll("tbody tr")).toHaveLength(0);
+  } finally {
+    await page.cleanup();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("opens a scoped file from the embedded table and uses the normal delete confirmation", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  api.listSpace.mockResolvedValue({ items: [artifact("计划", "plan")], nextCursor: null });
+  const page = await renderArtifacts("/app/artifacts?spaceId=project", { surface: "embedded" });
+  try {
+    await vi.waitFor(() =>
+      expect(page.container.querySelector("tbody tr a")?.getAttribute("href")).toBe(
+        "/app/artifacts/plan?spaceId=project",
+      ),
+    );
+    expect(page.container.querySelector("tbody tr")?.textContent).toContain("128 B");
+    await act(async () => page.container.querySelector<HTMLButtonElement>("tbody button")!.click());
+    expect(page.container.querySelector('[role="alertdialog"]')?.textContent).toContain("计划");
+  } finally {
+    await page.cleanup();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("does not retry an old family link as a raw file after a version-access denial", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  api.listSpace.mockResolvedValue({ items: [], nextCursor: null });
+  api.listVersions.mockReset().mockRejectedValue({ code: "FORBIDDEN", status: 403 });
+  api.getById.mockClear();
+  const onUnavailable = vi.fn();
+  const onViewed = vi.fn();
+  const page = await renderArtifacts("/app/artifacts/revoked", { onUnavailable, onViewed });
+  try {
+    await act(flush);
+    expect(api.listVersions).toHaveBeenCalledTimes(1);
+    expect(onUnavailable).toHaveBeenCalledWith("revoked");
+    expect(onViewed).not.toHaveBeenCalled();
+    expect(api.getById).not.toHaveBeenCalled();
+    expect(page.container.querySelector("[data-file-preview-body]")).toBeNull();
+  } finally {
+    await page.cleanup();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("removes an open preview and its download when focus revalidation is denied", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const file = {
+    ...artifact("notes.md", "artifact-1"),
+    mimeType: "text/plain",
+    contentBase64: btoa("untrusted fallback"),
+  };
+  api.listSpace.mockResolvedValue({ items: [file], nextCursor: null });
+  api.listVersions.mockReset().mockResolvedValue([file]);
+  const network = authorizedArtifact("sensitive", "text/plain");
+  api.getById.mockReset().mockResolvedValue(file);
+  const onViewed = vi.fn();
+  const page = await renderArtifacts("/app/artifacts/artifact-1", { onViewed });
+  try {
+    await waitHost(".cm-content");
+    await vi.waitFor(async () => {
+      await act(flush);
+      expect(document.body.textContent).toContain("sensitive");
+      expect(document.querySelector('[aria-label="下载原件"]')).not.toBeNull();
+      expect(onViewed).toHaveBeenCalledWith("artifact-1");
+    });
+    api.listVersions.mockRejectedValue({ code: "FORBIDDEN", status: 403 });
+    api.listSpace.mockRejectedValue({ code: "FORBIDDEN", status: 403 });
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      await flush();
+    });
+    await vi.waitFor(async () => {
+      await act(flush);
+      expect(document.body.textContent).not.toContain("sensitive");
+      expect(document.querySelector('[aria-label="下载原件"],[data-testid=doc-host]')).toBeNull();
+      expect(page.container.textContent).not.toContain("notes.md");
+      expect(page.container.textContent).not.toContain("Download");
+    });
+    expect(api.getById).not.toHaveBeenCalled();
+    expect(network.mock.calls.some(([url]) => String(url).endsWith("/doc/tickets"))).toBe(true);
+  } finally {
+    await page.cleanup();
+    vi.unstubAllGlobals();
+  }
+});
+
 it.each([
   ["today", new Date(2026, 10, 12, 23, 59, 59)],
   ["week", new Date(2026, 10, 14, 23, 59, 59)],
@@ -439,7 +562,13 @@ async function askToDelete(page: { container: HTMLElement }) {
     page.container.querySelector<HTMLButtonElement>('button[aria-label^="Delete"]')!.click(),
   );
   const dialog = () => page.container.querySelector('[role="alertdialog"]');
-  return { dialog, confirm: () => dialog()?.querySelector("button") };
+  return {
+    dialog,
+    confirm: () =>
+      [...(dialog()?.querySelectorAll("button") ?? [])].find((button) =>
+        /^(Delete|Deleting…)$/.test(button.textContent ?? ""),
+      ),
+  };
 }
 
 it("deletes an artifact once, holds the confirmation meanwhile, then reads the list again", async () => {
@@ -497,6 +626,192 @@ it("drops a deleted artifact from the list even when the list cannot be read aga
   }
 });
 
+it("creates a markdown document from the toolbar dialog and refreshes the list", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  api.listSpace
+    .mockReset()
+    .mockResolvedValueOnce({ items: [], nextCursor: null })
+    .mockResolvedValue({ items: [artifact("方案.md", "artifact-doc")], nextCursor: null });
+  api.create.mockReset().mockResolvedValue({ id: "artifact-doc", name: "方案.md" });
+  const page = await renderArtifacts();
+  try {
+    const open = Array.from(page.container.querySelectorAll("button")).find(
+      (button) => button.textContent === "新建文档",
+    );
+    if (!open) throw new Error("missing new document button");
+    await act(async () => open.click());
+    const title = page.container.querySelector<HTMLInputElement>('input[aria-label="文档标题"]')!;
+    const body = page.container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Markdown 正文"]',
+    )!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        title,
+        "方案",
+      );
+      title.dispatchEvent(new Event("input", { bubbles: true }));
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
+        body,
+        "# 方案\n\n内容",
+      );
+      body.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const form = page.container.querySelector<HTMLFormElement>('[role="dialog"] form')!;
+    await act(async () =>
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+    );
+    await vi.waitFor(() => expect(api.create).toHaveBeenCalledOnce());
+    expect(api.create).toHaveBeenCalledWith({
+      botId: "bot-1",
+      name: "方案.md",
+      mimeType: "text/markdown",
+      contentBase64: btoa(unescape(encodeURIComponent("# 方案\n\n内容"))),
+      clientNonce: expect.stringMatching(/^space-doc:/),
+    });
+    await vi.waitFor(() => expect(page.container.querySelector('[role="dialog"]')).toBeNull());
+    await vi.waitFor(() => {
+      expect(api.listSpace).toHaveBeenCalledTimes(2);
+      expect(page.container.textContent).toContain("方案.md");
+    });
+  } finally {
+    await page.cleanup();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("reuses the document nonce when retrying a failed create and keeps the form open", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  api.listSpace.mockReset().mockResolvedValue({ items: [], nextCursor: null });
+  api.create
+    .mockReset()
+    .mockRejectedValueOnce(new Error("request timed out"))
+    .mockResolvedValueOnce({ id: "artifact-doc", name: "方案.md" });
+  const page = await renderArtifacts();
+  try {
+    const open = Array.from(page.container.querySelectorAll("button")).find(
+      (button) => button.textContent === "新建文档",
+    )!;
+    await act(async () => open.click());
+    const title = page.container.querySelector<HTMLInputElement>('input[aria-label="文档标题"]')!;
+    const body = page.container.querySelector<HTMLTextAreaElement>(
+      'textarea[aria-label="Markdown 正文"]',
+    )!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        title,
+        "方案",
+      );
+      title.dispatchEvent(new Event("input", { bubbles: true }));
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
+        body,
+        "# 方案\n\n内容",
+      );
+      body.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const form = page.container.querySelector<HTMLFormElement>('[role="dialog"] form')!;
+    await act(async () =>
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true })),
+    );
+    await vi.waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+    expect(page.container.querySelector('[role="dialog"]')).not.toBeNull();
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    await vi.waitFor(() => expect(api.create).toHaveBeenCalledTimes(2));
+    expect((api.create.mock.calls[0]![0] as { clientNonce: string }).clientNonce).toBe(
+      (api.create.mock.calls[1]![0] as { clientNonce: string }).clientNonce,
+    );
+    await vi.waitFor(() => expect(page.container.querySelector('[role="dialog"]')).toBeNull());
+  } finally {
+    await page.cleanup();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("uploads a file from the toolbar with the active space bot and supports cancel", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  api.listSpace
+    .mockReset()
+    .mockResolvedValueOnce({ items: [], nextCursor: null })
+    .mockResolvedValue({ items: [artifact("hello.md", "artifact-up")], nextCursor: null });
+  const pending = deferred<object>();
+  api.create.mockReset().mockReturnValue(pending.promise);
+  const page = await renderArtifacts();
+  try {
+    const input = page.container.querySelector<HTMLInputElement>(
+      'input[aria-label="选择要上传的文件"]',
+    )!;
+    const file = new File(["hello"], "hello.md", { type: "text/markdown" });
+    Object.defineProperty(input, "files", { value: [file], configurable: true });
+    await act(async () => {
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await vi.waitFor(() => expect(api.create).toHaveBeenCalledOnce());
+    const [payload, options] = api.create.mock.calls[0]!;
+    expect(payload).toMatchObject({
+      botId: "bot-1",
+      name: "hello.md",
+      mimeType: "text/markdown",
+      contentBase64: btoa("hello"),
+    });
+    expect(page.container.querySelector('[role="progressbar"]')).not.toBeNull();
+    const cancel = Array.from(page.container.querySelectorAll("button")).find(
+      (button) => button.textContent === "取消",
+    );
+    await act(async () => cancel!.click());
+    expect((options as { signal?: AbortSignal }).signal?.aborted).toBe(true);
+  } finally {
+    await page.cleanup();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("retains an upload error and file for retry, and rejects files over 10MB", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  api.listSpace.mockReset().mockResolvedValue({ items: [], nextCursor: null });
+  api.create.mockReset().mockRejectedValueOnce(new Error("upload failed"));
+  const page = await renderArtifacts();
+  try {
+    const input = page.container.querySelector<HTMLInputElement>(
+      'input[aria-label="选择要上传的文件"]',
+    )!;
+    const file = new File(["x"], "bad.txt", { type: "text/plain" });
+    Object.defineProperty(input, "files", { value: [file], configurable: true });
+    await act(async () => {
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await vi.waitFor(() =>
+      expect(page.container.querySelector('[role="alert"]')?.textContent).toContain(
+        "upload failed",
+      ),
+    );
+    const retry = Array.from(page.container.querySelectorAll("button")).find(
+      (button) => button.textContent === "重试",
+    );
+    expect(retry).toBeDefined();
+    const firstNonce = (api.create.mock.calls[0]![0] as { clientNonce: string }).clientNonce;
+    api.create.mockResolvedValueOnce({ id: "artifact-retry", name: "bad.txt" });
+    await act(async () => retry!.click());
+    await vi.waitFor(() => expect(api.create).toHaveBeenCalledTimes(2));
+    expect((api.create.mock.calls[1]![0] as { clientNonce: string }).clientNonce).toBe(firstNonce);
+    await vi.waitFor(() => expect(page.container.querySelector('[role="alert"]')).toBeNull());
+    const huge = new File([new Uint8Array(10 * 1024 * 1024 + 1)], "huge.bin", {
+      type: "application/octet-stream",
+    });
+    Object.defineProperty(input, "files", { value: [huge], configurable: true });
+    await act(async () => {
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await vi.waitFor(() =>
+      expect(page.container.querySelector('[role="alert"]')?.textContent).toContain("10MB"),
+    );
+    expect(api.create).toHaveBeenCalledTimes(2);
+  } finally {
+    await page.cleanup();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("says why an artifact was not deleted and offers the confirmation again", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   api.listSpace.mockReset().mockResolvedValue({
@@ -531,32 +846,27 @@ it.each(["text/markdown", "text/plain"])(
     api.listSpace.mockResolvedValue({ items: [file], nextCursor: null });
     api.listVersions.mockResolvedValue([file]);
     api.getById.mockResolvedValue(file);
+    authorizedArtifact(source, mimeType);
     api.copy.mockReset();
     const page = await renderArtifacts("/app/artifacts/artifact-1");
     try {
-      await act(async () =>
-        vi.waitFor(() =>
-          expect(page.container.querySelector("[data-file-preview-body]")).not.toBeNull(),
-        ),
-      );
-      const copy = page.container.querySelector<HTMLButtonElement>(
-        'button[aria-label="Copy notes.md"]',
-      );
-      expect(copy).not.toBeNull();
+      const body = await waitHost(mimeType === "text/plain" ? ".cm-content" : ".ProseMirror");
+      const copy = await waitHost('button[aria-label="复制原文"]');
       await act(async () => copy!.click());
       expect(api.copy).toHaveBeenCalledExactlyOnceWith(source);
-      const body = page.container.querySelector<HTMLElement>("[data-file-preview-body]")!;
-      body.focus();
-      expect(document.activeElement).toBe(body);
+      const viewer = await waitHost("[data-doc-reader]");
+      viewer.focus();
+      expect(document.activeElement).toBe(viewer);
       const event = new KeyboardEvent("keydown", {
         key: "a",
         ctrlKey: true,
         bubbles: true,
         cancelable: true,
       });
-      await act(async () => body.dispatchEvent(event));
+      await act(async () => viewer.dispatchEvent(event));
       expect(event.defaultPrevented).toBe(true);
-      expect(window.getSelection()?.toString()).toBe(source);
+      expect(window.getSelection()?.toString()).toBe(body.textContent);
+      expect(window.getSelection()?.getRangeAt(0).commonAncestorContainer).toBe(body);
     } finally {
       await page.cleanup();
       vi.unstubAllGlobals();

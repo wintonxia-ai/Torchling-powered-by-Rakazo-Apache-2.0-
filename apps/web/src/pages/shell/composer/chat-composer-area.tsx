@@ -7,12 +7,16 @@ import type {
   ThreadSnapshot,
 } from "@rakazo/contracts";
 import { messageAuthorName } from "@rakazo/core";
+import { toast } from "@rakazo/ui-web";
+import { useIsMutating } from "@tanstack/react-query";
 import type { ComponentProps } from "react";
+import { Notice } from "../../../components/Notice";
 import type { ArtifactTarget } from "../../../lib/pages/artifact-open";
+import { EnterpriseModelPicker } from "../chat/EnterpriseModelPicker";
 import type { Panel } from "../right-panel-state";
 import type { SettingsSection } from "../shell-overlay-url";
 import { Composer } from "./composer";
-import { EnterpriseModelPicker } from "../chat/EnterpriseModelPicker";
+import { ComposerHarnessPicker } from "./composer-harness-picker";
 import { ComposerModelPicker } from "./composer-model-picker";
 import type { useComposerActions } from "./use-composer-actions";
 
@@ -75,6 +79,11 @@ export function ChatComposerArea({
   setModelFocusRequest: (request: number) => void;
 }) {
   const { t } = useLingui();
+  const enterprise =
+    import.meta.env.VITE_TORCHLING_V3 === "1" ||
+    import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1";
+  const switching = useIsMutating({ mutationKey: ["save-bot-model", active?.id] }) > 0;
+  const explain = () => toast.info("模型渠道与密钥由企业管理员在管理中配置");
   if (!active && !activeGroup) return null;
   const { replyTarget } = composer;
   const authorOf = (message: ThreadMessage) =>
@@ -86,19 +95,30 @@ export function ChatComposerArea({
   const chatKey = inGroup ? `group:${groupId}` : `bot:${active?.id}`;
   return (
     // Let messages continue behind the composer's rounded top corners.
-    <div className="pointer-events-none relative z-30 -mt-7">
+    <div className="@container/reply pointer-events-none relative z-30 -mt-7 shrink-0 [&_[data-testid=composer-bar]]:rounded-2xl [&_[data-testid=composer-bar]]:border-input [&_[data-testid=composer-bar]]:bg-card [&_[data-testid=composer-bar]]:shadow-md [&_[data-testid=composer-bar]:focus-within]:border-tone-jade/55 [&_[data-testid=composer-bar]:focus-within]:ring-2 [&_[data-testid=composer-bar]:focus-within]:ring-tone-jade/15">
       {recordingSkill ? (
-        <div className="pointer-events-auto bg-background px-6 pb-2 text-center text-body-sm text-destructive">
+        <Notice
+          tone="warning"
+          className="pointer-events-auto mx-5 mb-2 max-h-[10dvh] overflow-y-auto"
+        >
           <Trans>Teaching in progress. Stop teaching before sending a new message.</Trans>
-        </div>
+        </Notice>
       ) : null}
       <Composer
         key={chatKey}
         draftKey={chatKey}
         enterToSend={enterToSend}
-        sendColors={sendColors}
+        sendColors={
+          import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" ? undefined : sendColors
+        }
         modelPicker={
-          import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" && active && !inGroup ? <EnterpriseModelPicker key={active.id} bot={active.id}/> : modelPicker && active && !inGroup ? (
+          enterprise && active && !inGroup ? (
+            <EnterpriseModelPicker
+              disabled={recordingSkill || composer.sending}
+              key={active.id}
+              bot={active.id}
+            />
+          ) : modelPicker && active && !inGroup ? (
             <ComposerModelPicker
               bot={active}
               disabled={recordingSkill}
@@ -108,15 +128,26 @@ export function ChatComposerArea({
             />
           ) : undefined
         }
+        harnessPicker={
+          active && !inGroup && meId ? (
+            <ComposerHarnessPicker
+              uid={meId}
+              botId={active.id}
+              spaceId={active.spaceId}
+              disabled={recordingSkill || composer.sending || switching}
+            />
+          ) : undefined
+        }
         activeName={inGroup ? (activeGroup?.name ?? activeSnapshot?.groupName) : active?.name}
         running={running}
-        disabled={recordingSkill}
+        disabled={recordingSkill || switching}
         pendingAttachments={composer.activePendingAttachments}
         attachmentNotice={composer.attachmentNotice}
         sendError={composer.sendError}
         imageConfirmation={composer.imageConfirmation}
         onDraftEdited={composer.clearImageConfirmation}
         onOpenModels={() => {
+          if (enterprise) return explain();
           // A group's failed run belongs to one member; change that bot's model.
           const failedBotId =
             inGroup && composer.displayedRunError ? activeSnapshot?.run?.botId : null;
@@ -128,7 +159,7 @@ export function ChatComposerArea({
             setModelFocusRequest(Date.now());
           } else openSettings("models");
         }}
-        onOpenConnections={() => openSettings("models")}
+        onOpenConnections={enterprise ? explain : () => openSettings("models")}
         onOpenBilling={() => openSettings("billing")}
         runError={composer.displayedRunError}
         runErrorId={composer.displayedRunErrorId}

@@ -60,6 +60,16 @@ export type CatalogSearchResult =
   | { group: string; names: string[]; error?: string }
   | { group: string; count: number; hint: string };
 
+/** Compact index built only from tools that survived authorization. */
+export function catalogPackIndex(
+  packs: readonly { slug: string; count: number; mounted: boolean }[],
+): string {
+  return packs
+    .toSorted((left, right) => left.slug.localeCompare(right.slug))
+    .map(({ slug, count, mounted }) => `${slug} (${count}${mounted ? ", mounted" : ""})`)
+    .join(", ");
+}
+
 export function lazyCatalogTools(
   prefix: string,
   connectorId: string,

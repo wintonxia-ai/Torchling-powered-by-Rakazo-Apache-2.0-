@@ -17,7 +17,7 @@ const recipient = {
 
 describe("cross-space bot communication", () => {
   it.each([
-    { name: "both opted in", bots: [sender, recipient], allowed: true },
+    { name: "no active grant", bots: [sender, recipient], allowed: false },
     {
       name: "sender off",
       bots: [{ ...sender, crossSpaceCommunication: false }, recipient],
@@ -48,7 +48,7 @@ describe("cross-space bot communication", () => {
       allowed: true,
     },
   ])("$name", async ({ bots, allowed }) => {
-    const prisma = { $queryRaw: vi.fn(async () => bots) };
+    const prisma = { $queryRaw: vi.fn().mockResolvedValueOnce(bots).mockResolvedValue([]) };
     expect(
       await crossSpaceCommunicationAllowed(
         prisma as unknown as PrismaClient,
@@ -57,4 +57,22 @@ describe("cross-space bot communication", () => {
       ),
     ).toBe(allowed);
   });
+});
+
+it("preserves direction under the pair lock even when row order is reversed", async () => {
+  const query = vi
+    .fn()
+    .mockResolvedValueOnce([recipient, sender])
+    .mockResolvedValueOnce([])
+    .mockResolvedValue([{ id: sender.id }]);
+  expect(
+    await crossSpaceCommunicationAllowed(
+      { $queryRaw: query } as unknown as PrismaClient,
+      sender.id,
+      recipient.id,
+    ),
+  ).toBe(true);
+  expect(query.mock.calls[1]?.slice(1)).toEqual([sender.id, recipient.id]);
+  expect(query.mock.calls[1]?.[0].join("")).toContain("cwf:pair:");
+  expect(query.mock.calls[2]?.slice(1)).toEqual([recipient.id, sender.id]);
 });

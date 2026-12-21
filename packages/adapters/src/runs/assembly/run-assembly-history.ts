@@ -1,10 +1,10 @@
 import { botMessageAllowsSilence, userTurnMessageForRun } from "@rakazo/core";
 import {
+  companyWorkspaceOrg,
   isPartialReplyClientNonce,
   loadCurrentRunImageMessages,
   storedMessageBlocks,
 } from "@rakazo/db";
-import { getLogger } from "@rakazo/logging";
 import { loadAgentMemoryContext } from "../../memory/memory-context.js";
 import { latestEndedDate } from "../../memory/memory-expiry.js";
 import { reportRecallFailure } from "../../memory/memory-failures.js";
@@ -63,7 +63,7 @@ export async function readThreadHistory(hold: RunHold, parts: { records: RunReco
         const speaker = historySpeaker(speakers, m);
         // In a group, turns from several speakers are joined, so no line may pose as a label.
         const neutral = (value: string) => (speakers ? neutralizeSpeakerLabels(value) : value);
-        const text = neutral(messageToAgentHistoryText(m));
+        const text = neutral(messageToAgentHistoryText(m, !!companyWorkspaceOrg()));
         const partial = isPartialReplyClientNonce(m.clientNonce);
         // Runs for someone other than the owner replay replies as everyone saw them.
         const segments =
@@ -124,6 +124,7 @@ export async function readThreadHistory(hold: RunHold, parts: { records: RunReco
   );
   const compactedHistory = selectCompactedHistory({
     messages: threadContext.messages,
+    excludedSeqs: parts.records.excludedSeqs,
     summary: threadContext.summary,
     historyCompactedUpToSeq: threadContext.historyCompactedUpToSeq,
   });
@@ -146,7 +147,6 @@ export async function loadTurnContext(
     peerMessage,
     task,
     thread,
-    ticketBoardEnabled,
   } = parts.records;
   // Memory, the scratchpad and tickets hold text other runs and members wrote, which a routine
   // with its owner's computer never reads.
@@ -164,8 +164,17 @@ export async function loadTurnContext(
       ...(transcript ? { transcript } : {}),
     }),
   );
+  // Images and timestamps must obey the same validated cursor as the text replay.
+  // A missing, non-excluded sequence makes the whole summary unusable.
+  const replayAfter = compactedHistory.usedLocalSummary
+    ? threadContext.historyCompactedUpToSeq
+    : null;
   const historyMessages = messages
-    .filter((message) => message.steeringMessages.length === 0)
+    .filter(
+      (message) =>
+        message.steeringMessages.length === 0 &&
+        (replayAfter == null || message.seq > replayAfter || message.id === run.sourceMessageId),
+    )
     .map((message) => ({
       id: message.id,
       role: message.role,
@@ -224,6 +233,7 @@ export async function loadTurnContext(
   const recallsEachRun = capabilities?.recallEachRun === true;
   const compacted = thread.historyCompactedUpToSeq != null;
   const recallPromise =
+    !parts.records.hasExclusions &&
     threadContext.includeSemanticRecall &&
     !ownerComputerRoutine &&
     semanticMemory &&
@@ -257,7 +267,7 @@ export async function loadTurnContext(
             spaceId: run.spaceId,
             botId: bot.id,
           }),
-      savedContextHidden || !ticketBoardEnabled
+      savedContextHidden
         ? Promise.resolve(undefined)
         : loadAgentTicketContext(deps, {
             spaceId: run.spaceId,

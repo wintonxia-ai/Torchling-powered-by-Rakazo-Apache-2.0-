@@ -328,17 +328,50 @@ describe("editMemory", () => {
   it("checks the cap on the result, so one call can make room and add", () => {
     const full = `${"a".repeat(30)}\n`;
     expect(editMemory(full, [add("b".repeat(10))], 32)).toEqual({
-      error: expect.stringContaining("10 bytes over the 32-byte limit"),
-      entries: ["a".repeat(30)],
+      content: `${full}${"b".repeat(10)}\n`,
+      overflow: { path: "ARCHIVE.md", active: `${"b".repeat(10)}\n`, archived: full },
     });
     expect(editMemory(full, [remove("aaa"), add("b".repeat(10))], 32)).toEqual({
       content: `${"b".repeat(10)}\n`,
     });
   });
 
-  it("lets a save that shrinks oversized memory through", () => {
+  it("can archive a single oversized line without losing it", () => {
     const oversized = `${"a".repeat(40)}\n${"b".repeat(40)}\n`;
-    expect(editMemory(oversized, [remove("bbb")], 32)).toEqual({ content: `${"a".repeat(40)}\n` });
+    expect(editMemory(oversized, [remove("bbb")], 32)).toMatchObject({
+      overflow: { active: "", archived: `${"a".repeat(40)}\n` },
+    });
+  });
+
+  it("moves oldest unpinned UTF-8 entries in order, even between pins", () => {
+    const pins = "# Memory\n- [PIN] 甲\n📌 乙\n";
+    const saved = "# Memory\n第一笔\n- [PIN] 甲\n第二笔\n📌 乙\n";
+    const active = `${pins}最新\n`;
+    expect(editMemory(saved, [add("最新")], Buffer.byteLength(active))).toMatchObject({
+      overflow: { path: "ARCHIVE.md", active, archived: "第一笔\n第二笔\n" },
+    });
+    expect(editMemory(pins, [add("超大")], 1)).toMatchObject({
+      overflow: { active: pins, archived: "超大\n" },
+    });
+  });
+
+  it.each([
+    "API_KEY = fake-example",
+    "Bearer example-only",
+    "-----BEGIN RSA PRIVATE KEY-----",
+    "password: example",
+    "口令为示例",
+    "密码：测试",
+    "税号=example",
+    `sk-${"x".repeat(24)}`,
+    "API\u200b_KEY：example",
+    ' "client_secret": "example" ',
+  ])("rejects credentials in adds and replacements without echoing them (%#)", (secret) => {
+    for (const op of [add(secret), replace("London", secret)]) {
+      const result = editMemory(memory, [add("safe"), op], 1);
+      expect(result).toEqual({ error: expect.stringContaining("Credentials"), entries: [] });
+      expect(JSON.stringify(result)).not.toContain(secret);
+    }
   });
 
   describe("bot memory limit", () => {
@@ -347,10 +380,10 @@ describe("editMemory", () => {
     const rememberDescription = () =>
       builtinAgentTools.find((entry) => entry.name === "remember")?.description;
 
-    it("refuses a save over 4 KB by default", () => {
+    it("archives a save over 4 KB by default", () => {
       vi.stubEnv("RAKAZO_BOT_MEMORY_MAX_KB", undefined);
       expect(editMemory("", [add(fiveKilobytes)])).toMatchObject({
-        error: expect.stringContaining("over the 4096-byte limit"),
+        overflow: { active: "", archived: `${fiveKilobytes}\n` },
       });
       expect(rememberDescription()).toContain("the 4 KB limit");
     });
@@ -359,7 +392,7 @@ describe("editMemory", () => {
       vi.stubEnv("RAKAZO_BOT_MEMORY_MAX_KB", " 32 ");
       expect(editMemory("", [add(fiveKilobytes)])).toEqual({ content: `${fiveKilobytes}\n` });
       expect(editMemory("", [add("x".repeat(33 * 1024))])).toMatchObject({
-        error: expect.stringContaining("over the 32768-byte limit"),
+        overflow: { active: "", archived: `${"x".repeat(33 * 1024)}\n` },
       });
       expect(rememberDescription()).toContain("the 32 KB limit");
     });
@@ -367,7 +400,7 @@ describe("editMemory", () => {
     it.each(["0", "-5", "12.5", "lots"])("keeps 4 KB for RAKAZO_BOT_MEMORY_MAX_KB=%j", (value) => {
       vi.stubEnv("RAKAZO_BOT_MEMORY_MAX_KB", value);
       expect(editMemory("", [add(fiveKilobytes)])).toMatchObject({
-        error: expect.stringContaining("over the 4096-byte limit"),
+        overflow: { active: "", archived: `${fiveKilobytes}\n` },
       });
     });
   });

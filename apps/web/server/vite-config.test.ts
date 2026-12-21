@@ -8,7 +8,7 @@ import { USER_DEVICE_CONNECT_PATH } from "@rakazo/contracts";
 import type { ProxyOptions, UserConfig } from "vite";
 import { createServer, loadConfigFromFile, preview } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DEVICE_SOCKET } from "./api-proxy.js";
+import { DEVICE_SOCKET, RUNTIME_SOCKET, STATUS_SOCKET } from "./api-proxy.js";
 
 const configFile = path.resolve(import.meta.dirname, "../vite.config.ts");
 const cleanup: (() => Promise<void>)[] = [];
@@ -21,12 +21,12 @@ afterEach(async () => {
   }
 });
 
-function upgrade(port: number, host: string) {
+function upgrade(port: number, host: string, path: string = USER_DEVICE_CONNECT_PATH) {
   return new Promise<number | undefined>((resolve, reject) => {
     const request = http.request({
       host: "127.0.0.1",
       port,
-      path: USER_DEVICE_CONNECT_PATH,
+      path,
       headers: {
         Host: host,
         Connection: "Upgrade",
@@ -84,14 +84,20 @@ describe("vite.config", () => {
     },
   );
 
-  it("loads and forwards only the device socket's upgrades", async () => {
+  it("loads and forwards only document, device, status and runtime socket upgrades", async () => {
     const loaded = await loadConfigFromFile({ command: "serve", mode: "production" }, configFile);
     const config = loaded?.config as UserConfig;
     for (const proxy of [config.server?.proxy, config.preview?.proxy]) {
       const upgrades = Object.entries(proxy ?? {})
         .filter(([, options]) => (options as ProxyOptions).ws)
         .map(([context]) => context);
-      expect(upgrades).toEqual([DEVICE_SOCKET]);
+      expect(upgrades).toEqual([
+        "^/api/v1/torchling/documents/ws$",
+        DEVICE_SOCKET,
+        STATUS_SOCKET,
+        RUNTIME_SOCKET,
+      ]);
+      expect(proxy?.["/api"]).toMatchObject({ ws: false });
       expect(proxy).toHaveProperty("/api");
     }
   });
@@ -117,6 +123,21 @@ describe("vite.config", () => {
     await expect(upgrade(port, "app.example.test")).resolves.toBe(101);
     await expect(upgrade(port, "a.team.example.test:443")).resolves.toBe(101);
     await expect(upgrade(port, "preview.example.test")).resolves.toBe(101);
+    await expect(
+      upgrade(port, "app.example.test", "/api/v1/torchling/stage-a/status"),
+    ).resolves.toBe(101);
+    await expect(upgrade(port, "app.example.test", "/v1/runtime/connect")).resolves.toBe(101);
+    await expect(upgrade(port, "app.example.test", "/api/v1/torchling/documents/ws")).resolves.toBe(
+      101,
+    );
+    for (const path of [
+      "/api/v1/torchling/documents/ws/",
+      "/api/v1/torchling/documents/ws?x=1",
+      "/v1/runtime/connect/",
+      "/api/qa82-unknown",
+    ]) {
+      await expect(upgrade(port, "app.example.test", path)).resolves.toBe(404);
+    }
     await expect(upgrade(port, "evil.example")).resolves.toBe(404);
   });
 
@@ -137,6 +158,9 @@ describe("vite.config", () => {
 
     await expect(upgrade(port, "app.example.test")).resolves.toBe(101);
     await expect(upgrade(port, "dev.example.test")).resolves.toBe(101);
+    await expect(
+      upgrade(port, "app.example.test", "/api/v1/torchling/stage-a/status"),
+    ).resolves.toBe(101);
     await expect(upgrade(port, "evil.example")).resolves.toBe(404);
   });
 });

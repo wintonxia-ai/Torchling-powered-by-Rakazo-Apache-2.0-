@@ -233,7 +233,7 @@ function TitlePill({ title, onRename }: { title: string; onRename?: (title: stri
               setDraft(null);
             }
           }}
-          className="w-[min(60vw,420px)] min-w-0 bg-transparent outline-none"
+          className="w-[min(60vw,420px)] min-w-0 rounded-sm bg-transparent outline-none focus-visible:ring-2 focus-visible:ring-focus-accent"
         />
       </div>
     );

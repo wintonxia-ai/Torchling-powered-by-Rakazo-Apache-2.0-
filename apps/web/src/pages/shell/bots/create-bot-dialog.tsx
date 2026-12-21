@@ -7,17 +7,9 @@ import {
   newBotPreviewIdentity,
   ORGANIC_PREVIEW_IDENTITIES,
 } from "@rakazo/core";
-import {
-  BotAvatar,
-  Button,
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  Input,
-} from "@rakazo/ui-web";
+import { BotAvatar, Button, Input } from "@rakazo/ui-web";
 import { useRef, useState } from "react";
+import { TorchlingModal } from "../../../components/TorchlingModal";
 import { useSave } from "../../../lib/query/query";
 import type { RpcClient } from "../../../lib/query/rpc";
 import { errorText } from "../../../lib/query/user-error";
@@ -60,71 +52,57 @@ export function CreateBotDialog({
   }
 
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open && !submitting) onCancel();
-      }}
+    <TorchlingModal
+      title={<Trans>New bot</Trans>}
+      testId="create-bot-dialog"
+      busy={submitting}
+      initialFocus={nameRef}
+      onClose={onCancel}
+      footer={
+        <>
+          <Button type="button" variant="outline" disabled={submitting} onClick={onCancel}>
+            <Trans>Cancel</Trans>
+          </Button>
+          <Button type="button" onClick={create} disabled={!trimmed || submitting}>
+            <Trans>Create</Trans>
+          </Button>
+        </>
+      }
     >
-      <DialogContent
-        showCloseButton={false}
-        aria-describedby={undefined}
-        initialFocus={nameRef}
-        className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md"
-        data-testid="create-bot-dialog"
+      <form
+        className="contents"
+        onSubmit={(event) => {
+          event.preventDefault();
+          create();
+        }}
       >
-        <form
-          className="contents"
-          onSubmit={(event) => {
-            event.preventDefault();
-            create();
+        <div className="flex justify-center py-2">
+          <BotAvatar color={look.color} identity={identity} size={96} avatarSet={avatarSet} />
+        </div>
+        <Input
+          ref={nameRef}
+          aria-label={t`Name`}
+          placeholder={t`Name your Bot`}
+          value={name}
+          maxLength={BOT_NAME_MAX_LENGTH}
+          onChange={(event) => setName(event.target.value)}
+          className="text-center"
+        />
+        {error ? (
+          <p role="alert" data-testid="create-bot-error" className="text-body-sm text-destructive">
+            {error}
+          </p>
+        ) : null}
+        <BotLookPicker
+          value={look.color}
+          identity={identity}
+          organicIdentities={ORGANIC_PREVIEW_IDENTITIES}
+          avatarSet={avatarSet}
+          onChange={(color, picked) => {
+            setLook((current) => ({ ...current, color, identity: picked ?? current.identity }));
           }}
-        >
-          <DialogHeader>
-            <DialogTitle className="text-center">
-              <Trans>New bot</Trans>
-            </DialogTitle>
-          </DialogHeader>
-          <div className="flex justify-center py-2">
-            <BotAvatar color={look.color} identity={identity} size={96} avatarSet={avatarSet} />
-          </div>
-          <Input
-            ref={nameRef}
-            aria-label={t`Name`}
-            placeholder={t`Name your Bot`}
-            value={name}
-            maxLength={BOT_NAME_MAX_LENGTH}
-            onChange={(event) => setName(event.target.value)}
-            className="text-center"
-          />
-          {error ? (
-            <p
-              role="alert"
-              data-testid="create-bot-error"
-              className="text-body-sm text-destructive"
-            >
-              {error}
-            </p>
-          ) : null}
-          <BotLookPicker
-            value={look.color}
-            identity={identity}
-            organicIdentities={ORGANIC_PREVIEW_IDENTITIES}
-            avatarSet={avatarSet}
-            onChange={(color, picked) => {
-              setLook((current) => ({ ...current, color, identity: picked ?? current.identity }));
-            }}
-          />
-          <DialogFooter>
-            <Button type="button" variant="outline" disabled={submitting} onClick={onCancel}>
-              <Trans>Cancel</Trans>
-            </Button>
-            <Button type="submit" disabled={!trimmed || submitting}>
-              <Trans>Create</Trans>
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
+        />
+      </form>
+    </TorchlingModal>
   );
 }

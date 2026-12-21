@@ -154,12 +154,12 @@ it("selects an available provider when the saved self-hosted provider is hidden"
     expect(container.querySelector('input[placeholder="Paste your API key"]')).not.toBeNull();
     expect(voice.voices).not.toHaveBeenCalled();
     const disconnect = [...container.querySelectorAll("button")].find(
-      (button) => button.textContent === "Disconnect Self-hosted",
+      (button) => button.textContent === "断开本机自建服务",
     );
     expect(disconnect).toBeTruthy();
     await act(async () => disconnect!.click());
     expect(voice.disconnect).toHaveBeenCalledWith({ provider: "openai-compatible" });
-    expect(container.textContent).not.toContain("Self-hosted");
+    expect(container.textContent).not.toContain("断开本机自建服务");
   } finally {
     await act(async () => root.unmount());
     container.remove();

@@ -34,16 +34,19 @@ const expression = {
   error: "confused",
 } as const satisfies Record<LogoAvatarActivity, keyof typeof portraits.expressions | null>;
 
+export function torchlingAvatarReaction(activity: LogoAvatarActivity, pressed = false) {
+  const face = pressed ? "happy" : expression[activity];
+  return face ? portraits.expressions[face] : null;
+}
+
 /** Preserve the role's master portrait when the live activity or press reaction changes. */
 export function torchlingAvatarXml(
   role: PortraitRole,
   activity: LogoAvatarActivity,
   pressed = false,
 ): string {
-  const face = pressed ? "happy" : expression[activity];
-  const reaction = face
-    ? `<image href="${portraits.expressions[face]}" x="86" y="0" width="42" height="42"/>`
-    : "";
+  const face = torchlingAvatarReaction(activity, pressed);
+  const reaction = face ? `<image href="${face}" x="86" y="0" width="42" height="42"/>` : "";
   return `<svg xmlns="http://www.w3.org/2000/svg" width="384" height="384" viewBox="0 0 128 128"><image href="${portraits.roles[role]}" width="128" height="128"/>${reaction}</svg>`;
 }
 

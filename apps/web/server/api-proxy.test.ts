@@ -1,13 +1,14 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { USER_DEVICE_CONNECT_PATH } from "@rakazo/contracts";
 import type { PreviewServer } from "vite";
 import { preview } from "vite";
 import { afterEach, describe, expect, it } from "vitest";
-import { apiProxy, hostAllowed } from "./api-proxy.js";
+import { apiProxy, hostAllowed, rejectUnknownUpgrade } from "./api-proxy.js";
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
@@ -48,6 +49,7 @@ async function startPreview(
       proxy: apiProxy(target, () => allowedHosts),
     },
   });
+  server.httpServer.on("upgrade", rejectUnknownUpgrade);
   cleanup.push(() => server.close());
   return (server.httpServer.address() as AddressInfo).port;
 }
@@ -92,7 +94,7 @@ describe("apiProxy", () => {
 
     await expect(
       upgrade(port, {
-        path: `${USER_DEVICE_CONNECT_PATH}?v=1`,
+        path: USER_DEVICE_CONNECT_PATH,
         headers: {
           Authorization: "Bearer fake-device-token",
           Origin: "https://app.example.test",
@@ -109,6 +111,19 @@ describe("apiProxy", () => {
     ]);
   });
 
+  it("preserves the status session and browser origin on upgrade", async () => {
+    const { target, upgrades } = await startApi();
+    const port = await startPreview(target);
+    await expect(
+      upgrade(port, {
+        path: "/api/v1/torchling/stage-a/status",
+        headers: { Cookie: "session=test", Origin: "https://app.example.test" },
+      }),
+    ).resolves.toBe(101);
+    expect(upgrades).toMatchObject([
+      { cookie: "session=test", origin: "https://app.example.test" },
+    ]);
+  });
   it("appends the hop it saw to an API request's forwarded address", async () => {
     const { target } = await startApi();
     const port = await startPreview(target);
@@ -121,6 +136,12 @@ describe("apiProxy", () => {
 
   it.each([
     "/api/threads",
+    "/v1/runtime/connect/",
+    "/api/qa82-unknown",
+    "/v1/runtime/connect?q=1",
+    `${USER_DEVICE_CONNECT_PATH}?v=1`,
+    "/api/v1/torchling/stage-a/status/extra",
+    "/api/v1/torchling/stage-a/status?q=1",
     "/rpc",
     "/unrelated",
     `${USER_DEVICE_CONNECT_PATH}%2f..%2fthreads`,
@@ -130,8 +151,29 @@ describe("apiProxy", () => {
     const { target, upgrades } = await startApi();
     const port = await startPreview(target);
 
-    await expect(upgrade(port, { path, timeoutMs: 500 })).rejects.toThrow(
-      "upgrade was never answered",
+    const response = await new Promise<string>((resolve, reject) => {
+      const socket = connect(port, "127.0.0.1");
+      const timer = setTimeout(() => socket.destroy(new Error("missing peer FIN")), 500);
+      let wire = "";
+      socket.on("connect", () =>
+        socket.write(
+          "GET " +
+            path +
+            " HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+        ),
+      );
+      socket.on("data", (chunk) => {
+        wire += chunk.toString("latin1");
+      });
+      socket.once("error", reject);
+      socket.once("end", () => resolve(wire));
+      socket.once("close", () => {
+        clearTimeout(timer);
+        reject(new Error("closed without FIN"));
+      });
+    });
+    expect(response).toBe(
+      "HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
     );
     expect(upgrades).toHaveLength(0);
   });

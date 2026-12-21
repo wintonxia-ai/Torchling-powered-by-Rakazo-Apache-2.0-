@@ -1,4 +1,14 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import {
+  STRUCTURED_DECISION_DISCIPLINE,
+  userTurnInstructions,
+} from "../assembly/run-instructions.prompt.js";
+
+vi.mock("../../tools/builtin-skills.prompt.js", async (original) => ({
+  ...(await original<typeof import("../../tools/builtin-skills.prompt.js")>()),
+  usesTorchlingSkillCatalog: true,
+}));
+
 import { agentConnectionTools } from "../../tools/builtin.tool-definition.js";
 import {
   BUILTIN_AGENT_TOOL_NAMES,
@@ -133,6 +143,27 @@ describe("unavailableBuiltinToolReasons", () => {
 });
 
 describe("selectBuiltinToolsForRun", () => {
+  it("offers structured decisions only with one active order in an eligible native thread", () => {
+    const offered = (workOrderBound?: boolean, groupId: string | null = null) =>
+      selectBuiltinToolsForRun({
+        workOrderBound,
+        groupId,
+        graphicalToolsAllowed: false,
+        trigger: "user",
+        semanticMemoryEnabled: false,
+        messagingChannelRun: false,
+      }).some((t) => t.name === "work_request_decision");
+    expect(offered()).toBe(false);
+    expect(offered(false)).toBe(false);
+    expect(offered(true)).toBe(true);
+    expect(offered(true, "group")).toBe(false);
+  });
+  it("keeps decision instructions aligned with the offered tool outside governance", () => {
+    const discipline = (workOrderBound: boolean) =>
+      userTurnInstructions({ workOrderBound } as never).includes(STRUCTURED_DECISION_DISCIPLINE);
+    expect(discipline(false)).toBe(false);
+    expect(discipline(true)).toBe(true);
+  });
   const shellFor = (graphicalToolsAllowed: boolean, pageBrowserAllowed: boolean) =>
     selectBuiltinToolsForRun({
       graphicalToolsAllowed,

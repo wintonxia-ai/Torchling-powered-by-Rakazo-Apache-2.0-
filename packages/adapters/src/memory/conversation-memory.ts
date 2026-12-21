@@ -13,9 +13,11 @@ import {
   loadMessageAuthor,
   loadMessageAuthors,
   partialReplyClientNonce,
+  readMessageBlocks,
   storedMessageBlocks,
 } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
+import { containsMemoryCredential } from "../../../memory/src/entry-policy.js";
 import { messageBlocksText } from "../runs/assembly/run-replies.prompt.js";
 import {
   isUserProgressClientNonce,
@@ -24,10 +26,11 @@ import {
 import { warnMemoryAccountRefused } from "./memory-failures.js";
 import type { MemoryProviderResolver } from "./memory-provider-factory.js";
 
+export type AuthorTrust = "owner" | "space_member" | "external_untrusted";
+
 /** A person or another bot talking to the bot; routines, webhooks and channels are not. */
 export const CONVERSATION_MEMORY_TRIGGERS: ReadonlySet<string> = new Set([
   "user",
-  "messaging",
   "follow_up",
   "bot_message",
 ]);
@@ -43,11 +46,13 @@ export function retainsConversationTurn(input: {
   threadBotId: string | null;
   threadGroupId: string | null;
   nonOwnerChatRun: boolean;
+  authorTrust?: AuthorTrust;
   provider: SemanticMemoryProvider | null;
 }): boolean {
   return (
     input.provider?.retainConversation !== undefined &&
     !input.nonOwnerChatRun &&
+    input.authorTrust !== "external_untrusted" &&
     CONVERSATION_MEMORY_TRIGGERS.has(input.trigger) &&
     Boolean(input.sourceMessageId) &&
     (input.threadBotId === input.runBotId || input.threadGroupId !== null)
@@ -73,6 +78,34 @@ type SaidMessage = {
   authorUserId?: string | null;
   text?: { content: string; speaker?: string };
 };
+
+// A client-supplied "owner" label cannot override the stored origin, channel or run.
+function externalAuthor(value: object): boolean {
+  return "authorTrust" in value && value.authorTrust === "external_untrusted";
+}
+
+const originFields = {
+  clientNonce: true,
+  externalTranscriptFor: { select: { id: true } },
+  sourceRuns: { where: { trigger: "messaging" }, select: { id: true }, take: 1 },
+} as const;
+
+function unsafeMessage(message: {
+  id: string;
+  blocks: unknown;
+  clientNonce?: string | null;
+  externalTranscriptFor?: { id: string } | null;
+  sourceRuns?: { id: string }[];
+}) {
+  const { intact, blocks } = readMessageBlocks(message);
+  return (
+    !intact ||
+    externalAuthor(message) ||
+    Boolean(message.externalTranscriptFor || message.sourceRuns?.length) ||
+    /^(?:messaging(?:-peer)?|teamchat(?:-transcript)?):/.test(message.clientNonce ?? "") ||
+    blocks.some((block) => block.kind === "channel_message" || externalAuthor(block))
+  );
+}
 
 /** Cuts text to its first `max` characters plus a marker, never splitting a surrogate pair. */
 function excerpt(text: string, max: number): string {
@@ -152,16 +185,19 @@ function conversationText(message: { id: string; blocks: unknown }): {
 export async function answeredSteeringMessageIds(
   deps: { prisma: PrismaClient },
   runId: string,
-): Promise<string[]> {
+): Promise<string[] | undefined> {
   try {
     const claims = await deps.prisma.steeringMessage.findMany({
       where: { runId, claimedAt: { not: null } },
-      select: { messageId: true },
+      select: { messageId: true, originTrigger: true },
     });
+    // Finalization deletes the only durable origin for some IM steering messages.
+    if (claims.some((claim) => claim.originTrigger != null || externalAuthor(claim)))
+      return undefined;
     return claims.map((claim) => claim.messageId);
   } catch (error) {
     getLogger().error("memory.retain-turn could not read the run's answered messages", error);
-    return [];
+    return undefined;
   }
 }
 
@@ -177,9 +213,8 @@ export type RetainTurnResult = { pending?: PendingTurn };
  * Sends one finished turn of a bot's conversation to the Space's memory provider. In the bot's
  * direct thread: the message that started the run, what was added while it worked, and the
  * replies. In a group chat: everything the room said since the bot last replied, and the replies.
- * These turns are derived knowledge, never instruction authority. Exposure does not suppress
- * learning: people's and bots' words remain usable, and semantic recall returns them as derived
- * data.
+ * Only intact internal turns can be retained. Their words remain derived data, never
+ * instruction authority. Reject the entire batch if any speaker has an external origin.
  *
  * Cleanup is scheduled before submitting any data. The returned pending state replaces that
  * watchdog with confirmed submission status, so a clear is purged once the write settles.
@@ -199,14 +234,32 @@ export async function retainRunConversation(
       threadId: true,
       userId: true,
       sourceMessageId: true,
+      trigger: true,
     },
   });
-  if (!run?.sourceMessageId) return done;
+  // Recheck at execution, including stale jobs enqueued before the trigger policy changed.
+  if (
+    !run?.sourceMessageId ||
+    !CONVERSATION_MEMORY_TRIGGERS.has(run.trigger) ||
+    externalAuthor(run)
+  )
+    return done;
   const thread = await deps.prisma.thread.findUnique({
     where: { id: run.threadId },
-    select: { botId: true, groupId: true, spaceId: true, historyCompactionGeneration: true },
+    select: {
+      botId: true,
+      groupId: true,
+      spaceId: true,
+      historyCompactionGeneration: true,
+      externalConversationId: true,
+    },
   });
-  if (!thread || thread.spaceId !== run.spaceId || (thread.botId !== run.botId && !thread.groupId))
+  if (
+    !thread ||
+    thread.externalConversationId ||
+    thread.spaceId !== run.spaceId ||
+    (thread.botId !== run.botId && !thread.groupId)
+  )
     return done;
   const inGroup = Boolean(thread.groupId);
   const configured = await deps.memoryProviders.resolve(run.spaceId);
@@ -224,12 +277,26 @@ export async function retainRunConversation(
         threadId: run.threadId,
         ...(inGroup ? {} : { role: "user" }),
       },
-      select: { id: true, seq: true, blocks: true, createdAt: true, authorUserId: true },
+      select: {
+        id: true,
+        seq: true,
+        blocks: true,
+        createdAt: true,
+        authorUserId: true,
+        ...originFields,
+      },
     }),
-    answeredMessageIds.length && !inGroup
+    answeredMessageIds.length
       ? deps.prisma.message.findMany({
           where: { id: { in: [...answeredMessageIds] }, threadId: run.threadId, role: "user" },
-          select: { id: true, seq: true, blocks: true, createdAt: true, authorUserId: true },
+          select: {
+            id: true,
+            seq: true,
+            blocks: true,
+            createdAt: true,
+            authorUserId: true,
+            ...originFields,
+          },
         })
       : [],
     deps.prisma.message.findMany({
@@ -242,8 +309,15 @@ export async function retainRunConversation(
       select: { name: true, memoryScope: true, userId: true },
     }),
   ]);
-  // A cleared thread no longer has the message the turn answered.
-  if (!source || !bot) return done;
+  // Check answered steering even in groups: a later reply can put it outside the room window.
+  if (
+    !source ||
+    !bot ||
+    unsafeMessage(source) ||
+    steered.some(unsafeMessage) ||
+    replies.some(unsafeMessage)
+  )
+    return done;
   const author = await loadMessageAuthor(deps.prisma, source.authorUserId ?? run.userId);
   // Interim progress beats are status narration, and a partial reply was cut off by an error.
   const kept = replies.filter(
@@ -267,6 +341,8 @@ export async function retainRunConversation(
       ...kept.map((reply) => ({ ...reply, role: "assistant" as const })),
     );
   }
+  // Reject the entire window before truncation or speaker merging can hide its origin.
+  if (inGroup && said.some(unsafeMessage)) return done;
   const selected = capConversationWindow(said);
   // Keep different people's words separate instead of attributing the whole turn to its starter.
   const humans = selected.filter(
@@ -325,7 +401,8 @@ export async function retainRunConversation(
   }
   if (
     !turns.some((turn) => turn.role === "user") ||
-    !turns.some((turn) => turn.role === "assistant")
+    !turns.some((turn) => turn.role === "assistant") ||
+    turns.some((turn) => containsMemoryCredential(turn.content))
   ) {
     return done;
   }
@@ -551,7 +628,7 @@ async function groupWindow(
       ],
     },
     orderBy: { seq: "desc" },
-    take: MAX_CONVERSATION_MESSAGES,
+    take: MAX_CONVERSATION_MESSAGES + 1,
     select: {
       id: true,
       seq: true,
@@ -560,10 +637,12 @@ async function groupWindow(
       createdAt: true,
       botId: true,
       runId: true,
-      clientNonce: true,
+      ...originFields,
       authorUserId: true,
     },
   });
+  // A partial window cannot establish the provenance of the run's replies.
+  if (messages.length > MAX_CONVERSATION_MESSAGES) return [];
   const otherBotIds = [
     ...new Set(
       messages.flatMap((message) =>

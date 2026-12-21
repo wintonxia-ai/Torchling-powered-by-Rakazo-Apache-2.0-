@@ -38,8 +38,8 @@ import {
 } from "../../components/computers/ComputersUnavailableHint";
 import { DesktopUpdateSection } from "../../components/DesktopUpdates";
 import { AccountDataSettings } from "../../components/settings/AccountDataSettings";
-import { DirectoryCredentialsSettings } from "../../components/settings/DirectoryCredentialsSettings";
 import { ApiKeysSettings } from "../../components/settings/ApiKeysSettings";
+import { DirectoryCredentialsSettings } from "../../components/settings/DirectoryCredentialsSettings";
 import { McpClientsSettings } from "../../components/settings/McpClientsSettings";
 import {
   SettingsGroup,
@@ -47,7 +47,6 @@ import {
   SettingsSwitchRow,
 } from "../../components/settings/SettingsRows";
 import { TrustedLinkSitesSettings } from "../../components/settings/TrustedLinkSitesSettings";
-import { MemberAvatar } from "./MemberAvatar";
 import { authClient } from "../../lib/auth/auth";
 import { fetchAuthCapabilities } from "../../lib/auth/auth-capabilities";
 import { usePasskeysSupported } from "../../lib/auth/passkeys";
@@ -74,11 +73,13 @@ import type { RpcClient } from "../../lib/query/rpc";
 import { authErrorText } from "../../lib/query/user-error";
 import { CustomAvatarsOption } from "../shell/bots/custom-avatars-option";
 import { AppIconPicker } from "./AppIconPicker";
+import { MemberAvatar } from "./MemberAvatar";
 
 export type SettingsGeneralProps = {
   accountControls?: boolean;
   email?: string | null;
   name: string;
+  onEditAccount?: () => void;
   onNameSaved?: () => Promise<void>;
   /** The user's saved IANA timezone, or null before one is set. */
   timezone?: string | null;
@@ -96,6 +97,7 @@ export function GeneralSettingsPanels({
   accountControls = true,
   email,
   name,
+  onEditAccount,
   onNameSaved,
   timezone = null,
   onTimezoneChange,
@@ -291,23 +293,29 @@ export function GeneralSettingsPanels({
         ) : (
           <SettingsRow
             label={
-              <div className="flex items-center gap-3"><MemberAvatar name={account.label} image={avatar}/><div>
-                <p className="break-words">{account.label}</p>
-                {email && account.label !== email ? (
-                  <p className="mt-0.5 break-words text-body-sm text-muted-foreground">{email}</p>
-                ) : null}
-              </div></div>
+              <div className="flex items-center gap-3">
+                <MemberAvatar name={account.label} image={avatar} />
+                <div>
+                  <p className="break-words">{account.label}</p>
+                  {email && account.label !== email ? (
+                    <p className="mt-0.5 break-words text-body-sm text-muted-foreground">{email}</p>
+                  ) : null}
+                </div>
+              </div>
             }
             control={
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => {
-                  setNameDraft(account.label === email ? "" : displayName(name, ""));
-                  setNameError(null);
-                  nameSave.reset();
-                  setEditingName(true);
-                }}
+                onClick={
+                  onEditAccount ??
+                  (() => {
+                    setNameDraft(account.label === email ? "" : displayName(name, ""));
+                    setNameError(null);
+                    nameSave.reset();
+                    setEditingName(true);
+                  })
+                }
               >
                 <Trans>Edit</Trans>
               </Button>
@@ -331,6 +339,7 @@ export function GeneralSettingsPanels({
         />
         {onBotAvatarSetChange ? (
           <SettingsRow
+            description="原始使用默认头像，炬灵使用品牌头像。仅改变显示样式，不影响 Bot 的能力和设置。"
             label={
               <span id={botStyleLabelId}>
                 <Trans>Bot style</Trans>
@@ -354,9 +363,7 @@ export function GeneralSettingsPanels({
                 <ToggleGroupItem value="organic">
                   <Trans>Original</Trans>
                 </ToggleGroupItem>
-                <ToggleGroupItem value="rakazo">
-                  炬灵
-                </ToggleGroupItem>
+                <ToggleGroupItem value="rakazo">炬灵</ToggleGroupItem>
                 {onOpenBot ? <CustomAvatarsOption onOpenBot={onOpenBot} /> : null}
               </ToggleGroup>
             }
@@ -445,13 +452,15 @@ export function GeneralSettingsPanels({
           checked={enterToSend}
           onCheckedChange={(checked) => composerEnterToSendPreference.set(checked)}
         />
-        {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE !== "1" && <SettingsSwitchRow
-          label={<Trans>Model picker in chat</Trans>}
-          data-testid="composer-model-picker-toggle"
-          checked={chat.composerModelPicker}
-          disabled={chatSaveDisabled}
-          onCheckedChange={(checked) => changeChatPreference("composerModelPicker", checked)}
-        />}
+        {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE !== "1" && (
+          <SettingsSwitchRow
+            label={<Trans>Model picker in chat</Trans>}
+            data-testid="composer-model-picker-toggle"
+            checked={chat.composerModelPicker}
+            disabled={chatSaveDisabled}
+            onCheckedChange={(checked) => changeChatPreference("composerModelPicker", checked)}
+          />
+        )}
         <SettingsSwitchRow
           label={<Trans>Stream replies</Trans>}
           data-testid="response-streaming-toggle"
@@ -504,16 +513,20 @@ export function GeneralSettingsPanels({
         </SettingsGroup>
       ) : null}
 
-      {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" && <DirectoryCredentialsSettings key={queryUserId} />}
-      {accountControls && <>
-      <ApiKeysSettings />
-      <McpClientsSettings />
+      {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" && (
+        <DirectoryCredentialsSettings key={queryUserId} />
+      )}
+      {accountControls && (
+        <>
+          <ApiKeysSettings />
+          <McpClientsSettings />
 
-      <SettingsGroup title={<Trans>Data</Trans>} data-testid="account-data">
-        <AccountDataSettings onImported={onAccountImported} onImportAgent={onImportAgent} />
-        <AccountAccess onSecurity={setAccountSecurity} />
-      </SettingsGroup>
-      </>}
+          <SettingsGroup title={<Trans>Data</Trans>} data-testid="account-data">
+            <AccountDataSettings onImported={onAccountImported} onImportAgent={onImportAgent} />
+            <AccountAccess onSecurity={setAccountSecurity} />
+          </SettingsGroup>
+        </>
+      )}
     </div>
   );
 }
@@ -571,7 +584,7 @@ export function UpdatesSettingsPanel() {
   );
 }
 
-function ChangePasswordRow({ email }: { email?: string | null }) {
+export function ChangePasswordRow({ email }: { email?: string | null }) {
   const { t } = useLingui();
   const [open, setOpen] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");

@@ -1,8 +1,8 @@
-import { namedDelegatedSkills } from "../../models/torchling-router/delegated-skill.js";
-import { companyWorkspaceOrg, readTorchRoleSkill } from "@rakazo/db";
 import { redactSecrets, textEditsGiven } from "@rakazo/core";
+import { companyWorkspaceOrg, readTorchRoleSkill } from "@rakazo/db";
 import type { FleetCardSummary } from "../../approvals/approval-ask.js";
 import { approvalDetailLength, MAX_APPROVAL_SUMMARY_LENGTH } from "../../approvals/approval-ask.js";
+import { namedDelegatedSkills } from "../../models/torchling-router/delegated-skill.js";
 import {
   desktopGuardApplies,
   desktopGuardRefusalMessage,
@@ -40,6 +40,7 @@ import {
 } from "../../tools/schedule-tools.js";
 import { routineApprovalChanges, routineApprovalLines } from "../../tools/schedule-update-view.js";
 import {
+  inactiveSkillIds,
   skillCreateFromTool,
   skillDeleteFromTool,
   skillReadFromTool,
@@ -77,7 +78,9 @@ export async function scheduleCreateRefusal(
 }
 
 /** The task catalog, scratchpad, ticket board, schedules and skills. */
+import { workRequestDecision } from "./run-tools-work-decision.js";
 export const taskTools: ToolHandlers = {
+  work_request_decision: workRequestDecision,
   async task_catalog(ctx) {
     const { deps, run, bot, thread } = ctx;
     return taskCatalogFromTool(deps, {
@@ -268,19 +271,28 @@ export const taskTools: ToolHandlers = {
     const { deps, run } = ctx;
     const { args } = call;
     const input = {
-      name: args.name ? String(args.name) : undefined,
-      skillId: args.skillId ? String(args.skillId) : undefined,
-      file: args.file ? String(args.file) : undefined,
+      name: String(args.name ?? "").trim() || undefined,
+      skillId: String(args.skillId ?? "").trim() || undefined,
+      file: String(args.file ?? "").trim() || undefined,
     };
     const org = companyWorkspaceOrg();
-    if (org && deps.projectDraftTool && run.trigger==="bot_message") {
-      if (input.file || (!input.name && !input.skillId) || (input.name && input.skillId)) return {error:"请指定本次任务的一项岗位技能正文。"};
-      const [item]=await namedDelegatedSkills(deps.prisma,org,run,input);
-      return item?.content ? {name:item.name,skillId:item.id,content:item.content} : {error:"本次委派没有这项岗位技能的读取权限。"};
+    if (org && deps.projectDraftTool && run.trigger === "bot_message") {
+      if (input.file || (!input.name && !input.skillId) || (input.name && input.skillId))
+        return { error: "请指定本次任务的一项岗位技能正文。" };
+      const [item] = await namedDelegatedSkills(deps.prisma, org, run, input);
+      return item?.content && !(await inactiveSkillIds(deps.prisma, run)).has(item.id)
+        ? { name: item.name, skillId: item.id, content: item.content }
+        : { error: "本次委派没有这项岗位技能的读取权限。" };
     }
     const governed = await readTorchRoleSkill(deps.prisma, run, input);
     if (governed) return governed;
-    return skillReadFromTool(deps.prisma, {spaceId:run.spaceId,userId:run.userId}, input, {runId:run.id,botId:ctx.bot.id}, !!deps.projectDraftTool);
+    return skillReadFromTool(
+      deps.prisma,
+      { spaceId: run.spaceId, userId: run.userId },
+      input,
+      { runId: run.id, botId: ctx.bot.id },
+      !!deps.projectDraftTool,
+    );
   },
   async skill_create(ctx, call) {
     const { deps, run } = ctx;
@@ -297,9 +309,10 @@ export const taskTools: ToolHandlers = {
           description: args.description ? String(args.description) : undefined,
           body: args.body ? String(args.body) : undefined,
           content: args.content ? String(args.content) : undefined,
-          practiceInput: args.practiceInput as string | undefined, expectedOutput: args.expectedOutput as string | undefined,
+          practiceInput: args.practiceInput as string | undefined,
+          expectedOutput: args.expectedOutput as string | undefined,
         },
-        {id:run.id,botId:ctx.bot.id,taskId:run.taskId},
+        { id: run.id, botId: ctx.bot.id, taskId: run.taskId },
       ),
     );
   },
@@ -320,10 +333,11 @@ export const taskTools: ToolHandlers = {
           description: args.description !== undefined ? String(args.description) : undefined,
           body: args.body !== undefined ? String(args.body) : undefined,
           content: args.content ? String(args.content) : undefined,
-          practiceInput: args.practiceInput as string | undefined, expectedOutput: args.expectedOutput as string | undefined,
+          practiceInput: args.practiceInput as string | undefined,
+          expectedOutput: args.expectedOutput as string | undefined,
         },
         deps.events,
-        {id:run.id,botId:ctx.bot.id,taskId:run.taskId},
+        { id: run.id, botId: ctx.bot.id, taskId: run.taskId },
         !!deps.projectDraftTool,
       ),
     );

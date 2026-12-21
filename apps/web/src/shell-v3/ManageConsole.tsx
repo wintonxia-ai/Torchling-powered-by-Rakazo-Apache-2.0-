@@ -1,0 +1,129 @@
+import { ChartNoAxesColumn, ListChecks, RadioTower, ScanSearch, ShieldCheck } from "lucide-react";
+import { Link, Navigate, useLocation, useSearchParams } from "react-router-dom";
+import { lazyComponent } from "../lib/platform/preload-recovery";
+import { AdminDefaultsPage } from "../pages/auth/AdminDefaultsPage";
+import { CompanyWorkspacesPage } from "../pages/auth/CompanyWorkspacesPage";
+import { DebugWindow } from "../pages/settings/DebugWindow";
+import { UsageSettingsPanel } from "../pages/settings/UsageSettingsPanel";
+import { ProjectAdmin } from "../pages/torchling/ProjectAdmin";
+import { GrokOrgPermissionsPanel } from "../pages/torchling/permissions/GrokOrgPermissionsPanel";
+import { Embedded } from "./Embedded";
+import { Forbidden } from "./Forbidden";
+import { visibleManagement } from "./registry";
+import { revealActive } from "./reveal-active";
+import { useWorkspace } from "./workspace-context";
+
+const ExternalServiceConsole = lazyComponent(() =>
+  import("../pages/torchling/org/ExternalServiceConsole").then((m) => m.ExternalServiceConsole),
+);
+
+function Collaboration() {
+  const { data } = useWorkspace();
+  const [params, set] = useSearchParams();
+  const { pathname } = useLocation();
+  const tabs = [
+    ["approvals", "工作空间审批"],
+    ["grants", "授权项目管理员"],
+  ] as const;
+  const selected =
+    params.get("review") ??
+    (pathname === "/admin/torchling" || pathname.endsWith("/project-admins")
+      ? "grants"
+      : "approvals");
+  const active = tabs.find(([id]) => id === selected)?.[0] ?? "approvals";
+  return (
+    <>
+      <nav aria-label="协作审批分类" className="flex flex-wrap gap-2 border-b pb-3">
+        {tabs.map(([id, title]) => (
+          <Link
+            key={id}
+            aria-current={active === id ? "page" : undefined}
+            className="rounded-lg px-3 py-2 text-body-sm hover:bg-muted aria-[current=page]:bg-accent aria-[current=page]:text-primary"
+            to={`?review=${id}`}
+          >
+            {title}
+          </Link>
+        ))}
+      </nav>
+      <div className="pt-4">
+        {active === "grants" ? (
+          <ProjectAdmin uid={data.uid} people={data.people} />
+        ) : (
+          <CompanyWorkspacesPage
+            key={active}
+            embedded
+            section={active}
+            onSection={(id) => set({ review: id })}
+          />
+        )}
+      </div>
+    </>
+  );
+}
+const sections = {
+  permissions: [ShieldCheck, "配置成员可使用的模型与默认权限"],
+  usage: [ChartNoAxesColumn, "查看模型用量与使用情况"],
+  debug: [ScanSearch, "检查对话上下文与调试信息"],
+  "external-services": [RadioTower, "管理对外服务与灰度发布"],
+  collaboration: [ListChecks, "审批空间申请与管理项目负责人"],
+} as const;
+export function ManageConsole({ tab }: { tab?: string }) {
+  const { data, debugView, activeSpaceId } = useWorkspace();
+  const [params] = useSearchParams();
+  const management = visibleManagement(data.admin === true, debugView).filter(
+    ([id]) => id !== "external-services" || !!activeSpaceId,
+  );
+  if (tab === "external-services" && (!activeSpaceId || data.admin !== true)) return <Forbidden />;
+  if (tab === "debug" ? !debugView : !data.admin) return <Forbidden />;
+  const review = params.get("review");
+  if ((!tab || tab === "collaboration") && (review === "project" || review === "bot"))
+    return <Navigate replace to={`/w/space/workspaces?section=${review}`} />;
+  const active = management.find(([id]) => id === tab)?.[0] ?? "permissions";
+  return (
+    <div className="flex min-w-0 flex-1 flex-col md:flex-row">
+      <nav
+        aria-label="管理分类"
+        className="flex min-w-0 shrink-0 gap-1 overflow-x-auto scroll-smooth whitespace-nowrap border-e bg-dialog px-3 py-2 md:w-[200px] md:flex-col md:py-5"
+      >
+        {management.map(([key, title]) => {
+          const [Icon] = sections[key];
+          return (
+            <Link
+              key={key}
+              className="flex shrink-0 items-center gap-2.5 rounded-xl px-3 py-2.5 text-body-sm hover:bg-muted aria-[current=page]:bg-tone-jade/15 aria-[current=page]:text-tone-jade"
+              to={`/w/manage/${key}`}
+              ref={active === key ? revealActive : undefined}
+              aria-current={active === key ? "page" : undefined}
+            >
+              <Icon className="size-4" />
+              {title}
+            </Link>
+          );
+        })}
+      </nav>
+      <Embedded surface="embedded">
+        {active === "permissions" ? (
+          <div className="min-h-0 flex-1 overflow-auto">
+            <GrokOrgPermissionsPanel />
+            <AdminDefaultsPage surface="embedded" />
+          </div>
+        ) : (
+          <div className="mx-auto w-full max-w-6xl px-2 py-4 md:p-6">
+            {active === "external-services" && activeSpaceId && data.admin === true && (
+              <ExternalServiceConsole
+                key={JSON.stringify([data.uid, activeSpaceId])}
+                spaceId={activeSpaceId}
+                bots={data.publicBots}
+              />
+            )}
+            {active === "usage" && <UsageSettingsPanel />}
+            {active === "debug" && (
+              <DebugWindow surface="embedded" access={data.admin ? "admin" : "approved"} />
+            )}
+            {active === "collaboration" && <Collaboration />}
+          </div>
+        )}
+      </Embedded>
+    </div>
+  );
+}

@@ -65,8 +65,24 @@ const ANSWERS_OR_DISMISSES = "Send either an answer or a dismissal";
 
 const externalConversationTarget = z.object({ externalConversationId: Id });
 
+const inboxAction = z.object({
+  kind: z.enum(["decision", "approval", "routine", "proposal", "unread"]),
+  id: Id,
+  spaceId: Id,
+  title: z.string(),
+  botId: Id.nullable(),
+  groupId: Id.nullable(),
+});
+
 export const threadsRpc = {
   threads: {
+    actionInbox: oc.input(z.void()).output(
+      z.object({
+        decide: z.array(inboxAction),
+        fix: z.array(inboxAction),
+        suggest: z.array(inboxAction),
+      }),
+    ),
     head: oc.input(threadTarget).output(
       z.object({
         threadId: Id,

@@ -97,9 +97,13 @@ function ownBlocks(message: ReplyMessage, quotes: ReplyQuote[] | undefined): Mes
   return blocksWithoutQuoteComments(messageBlocks(message), quotes);
 }
 
-export function messageToAgentHistoryText(message: ReplyMessage): string {
+export function messageToAgentHistoryText(message: ReplyMessage, businessOnly = false): string {
   const context = replyContext(message, message.threadId);
-  return [context?.note, blocksToAgentHistoryText(ownBlocks(message, context?.quotes))]
+  const blocks = ownBlocks(message, context?.quotes);
+  return [
+    context?.note,
+    blocksToAgentHistoryText(businessOnly ? blocks.filter((b) => b.kind !== "steps") : blocks),
+  ]
     .filter(Boolean)
     .join("\n\n");
 }

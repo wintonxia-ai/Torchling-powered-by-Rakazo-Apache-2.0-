@@ -194,7 +194,6 @@ describe("builtin tools", () => {
       semanticMemoryEnabled: true,
       cloudAgentEnabled: true,
       historyRetrievalEnabled: true,
-      ticketBoardEnabled: true,
       messagingChannelRun: false,
     };
     const owner = selectBuiltinToolsForRun({ ...options, trigger: "user" }).map(
@@ -295,21 +294,14 @@ describe("builtin tools", () => {
       "ticket_update",
       "ticket_comment",
     ];
-    const enabled = selectBuiltinToolsForRun({ ...options, ticketBoardEnabled: true }).map(
-      (tool) => tool.name,
-    );
-    const disabled = selectBuiltinToolsForRun({ ...options, ticketBoardEnabled: false }).map(
-      (tool) => tool.name,
-    );
+    const enabled = selectBuiltinToolsForRun({ ...options }).map((tool) => tool.name);
     expect(enabled.filter((name) => ticketNames.includes(name))).toEqual(ticketNames);
-    expect(disabled).toEqual(enabled.filter((name) => !ticketNames.includes(name)));
     expect(
       selectBuiltinToolsForRun({
         ...options,
-        ticketBoardEnabled: true,
         disabledBuiltinTools: ticketNames,
       }).map((tool) => tool.name),
-    ).toEqual(disabled);
+    ).toEqual(enabled.filter((name) => !ticketNames.includes(name)));
     const purchaseNames = ["request_purchase", "purchase_status", "paid_request"];
     expect(enabled.filter((name) => purchaseNames.includes(name))).toEqual([]);
     expect(

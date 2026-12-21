@@ -73,6 +73,7 @@ type RetryTarget = ({ botId: string; groupId?: never } | { groupId: string; botI
  */
 export function useComposerActions({
   rpc,
+  onCreatedArtifact,
   pageSession,
   activeId,
   inGroup,
@@ -94,6 +95,7 @@ export function useComposerActions({
   flushPendingBrowserNotifications,
 }: {
   rpc: ReturnType<typeof createSpaceRpc>;
+  onCreatedArtifact?: (actor: string, space: string, id: string) => void;
   /** The chat's open page, whose card a message sent from it replies to. */
   pageSession: PageSession;
   activeId: string | undefined;
@@ -634,6 +636,7 @@ export function useComposerActions({
                   clientNonce: uploadNonce,
                 },
           );
+          if (bootstrapMe) onCreatedArtifact?.(bootstrapMe.userId, bootstrapMe.spaceId, artifact.id);
           uploaded.set(pending.file, artifact.id);
           artifactIds.push(artifact.id);
         }

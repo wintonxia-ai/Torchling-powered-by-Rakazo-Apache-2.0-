@@ -30,7 +30,14 @@ import {
   UpdateBotInput,
 } from "./bot.js";
 import { BotEmailAddressesSchema, BotEmailAddressSchema, BotEmailNameSchema } from "./bot-email.js";
-import { MemoryDocumentSchema, MemoryPromptBudgetSchema, MemoryScopeSchema } from "./bot-memory.js";
+import {
+  CreateMemoryDocumentInput,
+  MemoryDocumentSchema,
+  MemoryPromptBudgetSchema,
+  MemoryScopeSchema,
+  MemorySearchOutputSchema,
+  SearchMemoryInput,
+} from "./bot-memory.js";
 import {
   BotSecretMetadata,
   BotSecretPutInput,
@@ -151,12 +158,17 @@ export const botsRpc = {
       .input(
         z.object({
           documentId: Id,
+          botId: Id.optional(),
           content: z.string(),
           expectedRevision: z.number().int().positive().optional(),
         }),
       )
       .output(MemoryDocumentSchema),
-    remove: oc.input(z.object({ documentId: Id })).output(z.object({ ok: z.literal(true) })),
+    remove: oc
+      .input(z.object({ documentId: Id, botId: Id.optional() }))
+      .output(z.object({ ok: z.literal(true) })),
+    create: oc.input(CreateMemoryDocumentInput).output(MemoryDocumentSchema),
+    search: oc.input(SearchMemoryInput).output(MemorySearchOutputSchema),
     exportMarkdown: oc.input(z.object({ botId: Id.optional() })).output(z.string()),
     providerConfig: oc
       .input(settingsScopeInput.optional())

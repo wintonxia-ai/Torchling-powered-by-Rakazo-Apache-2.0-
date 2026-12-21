@@ -39,14 +39,19 @@ import {
   databaseOutage,
   isDatabaseUnavailable,
   JsonColumnMismatchError,
+  lockCrossSpaceBots,
+  peerDeliveryFailure,
   readJsonColumn,
   readMessageBlocks,
+  recordBlockedInvite,
   reportJsonColumnOnce,
   runAsSystem,
   SpaceDeletionInProgressError,
+  skipUnlinkedPeer,
   spacePaused,
   storedMessageBlocks,
   THREAD_LOCK_TRANSACTION_OPTIONS,
+  verifyCrossSpaceGrantUnderPairLock,
 } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import { z } from "zod";
@@ -917,11 +922,7 @@ export class MessagingDelivery {
     try {
       return await this.deps.prisma.$transaction(
         async (tx) => {
-          const communicationAllowed = await crossSpaceCommunicationAllowed(
-            tx,
-            pair.requesterBotId,
-            pair.targetBotId,
-          );
+          const bots = await lockCrossSpaceBots(tx, pair.requesterBotId, pair.targetBotId);
           const locked = await tx.$queryRaw<Array<{ status: string }>>`
             SELECT status FROM agent_connections
             WHERE "requesterBotId" = ${pair.requesterBotId}
@@ -935,7 +936,9 @@ export class MessagingDelivery {
           });
           const requesterDeactivated =
             requester && (await accountDeactivated(tx, requester.userId));
-          if (locked[0]?.status !== "pending" || !communicationAllowed || requesterDeactivated)
+          if (!(await verifyCrossSpaceGrantUnderPairLock(tx, bots)))
+            throw new CrossSpaceCommunicationBlockedError();
+          if (locked[0]?.status !== "pending" || requesterDeactivated)
             return { kind: "failed" as const };
           const outbound = await tx.messagingOutbound.findUnique({
             where: { id: row.id },
@@ -953,6 +956,8 @@ export class MessagingDelivery {
         { maxWait: 5_000, timeout: 20_000 },
       );
     } catch (error) {
+      if (error instanceof CrossSpaceCommunicationBlockedError)
+        await recordBlockedInvite(this.deps.prisma, pair);
       if (!attempted && isDatabaseUnavailable(error)) throw error;
       return { kind: "failed" };
     }
@@ -1178,8 +1183,7 @@ export class MessagingDelivery {
           where: { id: peer.identityId! },
         });
         if (!peerIdentity || (await accountDeactivated(prisma, peerIdentity.userId))) continue;
-        if (!(await crossSpaceCommunicationAllowed(prisma, identity.botId, peerIdentity.botId)))
-          continue;
+        if (await skipUnlinkedPeer(prisma, identity.botId, peerIdentity.botId)) continue;
         const peerThread = await prisma.thread.findFirst({ where: { botId: peerIdentity.botId } });
         if (!peerThread) continue;
         const peerBot = await prisma.bot.findUnique({
@@ -1249,10 +1253,9 @@ export class MessagingDelivery {
               payload: { messageId: created.id, role: "user", blocks: [block] },
             });
           }, THREAD_LOCK_TRANSACTION_OPTIONS)
-          .catch((error: unknown) => {
-            if (error instanceof CrossSpaceCommunicationBlockedError) return null;
-            throw error;
-          });
+          .catch((error: unknown) =>
+            peerDeliveryFailure(error, prisma, identity.botId, peerIdentity.botId),
+          );
         if (event) await events.notify(peerThread.id, event.seq);
       }
     }

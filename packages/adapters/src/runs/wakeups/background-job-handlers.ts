@@ -14,6 +14,7 @@ import type {
   SecretStore,
 } from "@rakazo/adapter-kit";
 import {
+  historyCompactPressure,
   memoryRetainTurnJob,
   memoryRetainTurnRecoveryJobKey,
   RetryJobLaterError,
@@ -63,10 +64,12 @@ import type { TeamChat } from "../../messaging/team-chat/team-chat.js";
 import type { ExpoPushProvider } from "../../notifications/expo-push.js";
 import { pollPurchase } from "../../payments/purchase-poll.js";
 import { compactHistory } from "../../runtime/context/history-compaction.js";
+import { persistThreadPressure } from "../../runtime/context/thread-pressure.js";
 import { expireRunSecrets } from "../../secrets/run-secrets-expiry.js";
 import { retrySecretCleanup } from "../../secrets/secret-cleanup.js";
 import { deliverTaskCallback } from "../../tasks/task-callbacks.js";
 import type { createRunExecutor } from "../executor/executor.js";
+import { deliverWorkDecisionJob } from "./work-decision-delivery.js";
 
 type Tenant = { spaceId: string; userId: string };
 
@@ -134,7 +137,7 @@ export function createBackgroundJobHandlers(deps: {
   lifecycleEmail?: (job: BackgroundJobPayloads["email.lifecycle"]) => Promise<void>;
   /** Derives each task callback's signing secret; see `taskCallbackRootKey`. Absent sends none. */
   taskCallbackRootKey?: string;
-}): BackgroundJobHandlers {
+}): Required<BackgroundJobHandlers> {
   const delivery = deps.messagingDelivery;
   const cleanupDeps = { prisma: deps.prisma, secrets: deps.secretStore };
   const run = ({ runId }: { runId: string }) =>
@@ -200,6 +203,8 @@ export function createBackgroundJobHandlers(deps: {
     )?.computer ?? null;
 
   return {
+    "work_decision.deliver": (payload) =>
+      deliverWorkDecisionJob({ prisma: deps.prisma, jobs: deps.jobs }, payload),
     "page.revise": async ({ requestId }, _execution, attempt) => {
       // The page's Space and the requester's both have to be running.
       const holdRevision = () =>
@@ -472,7 +477,23 @@ export function createBackgroundJobHandlers(deps: {
     "email.lifecycle": async (payload) => {
       await runAsSystem("send a lifecycle email", async () => deps.lifecycleEmail?.(payload));
     },
-    "history.compact": spaceWork(thread, async (payload) => {
+    "history.compact": spaceWork(thread, async (payload, _execution, tenant) => {
+      const pressure = historyCompactPressure(payload);
+      if (pressure) {
+        if (
+          deps.executor.contextStrategy === "retrieval" &&
+          payload.userId === tenant.userId &&
+          deps.executor.resolveModel
+        )
+          await persistThreadPressure(
+            deps.prisma,
+            tenant,
+            payload.threadId,
+            pressure,
+            deps.executor.resolveModel,
+          );
+        return;
+      }
       // Retrieval policies use stored context without paid message-count compaction.
       // Skip legacy backlog work after a policy change.
       if (deps.executor.contextStrategy && deps.executor.contextStrategy !== "current") return;

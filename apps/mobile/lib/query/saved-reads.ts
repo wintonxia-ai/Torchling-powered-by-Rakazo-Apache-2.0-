@@ -27,7 +27,7 @@ export type RpcReadMeta = {
  * answers, whichever screen reads them. Only answers that hold no secrets (tokens, credentials,
  * sealed values, or addresses and settings people type in, which can carry keys) belong here, and
  * only answers no write is built from unless the server checks it again: consent (sent back by
- * version) and `me` (Labs sends its whole list back) stay in memory.
+ * version) and `me` stay in memory.
  */
 const SAVED_PROCEDURES: ReadonlySet<RpcPath> = new Set<RpcPath>([
   // Integrations

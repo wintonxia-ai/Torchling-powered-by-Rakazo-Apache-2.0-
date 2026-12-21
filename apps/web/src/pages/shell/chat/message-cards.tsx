@@ -2,26 +2,154 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { useLinkPrompt } from "@rakazo/chat-ui/web";
 import type { MessageBlock } from "@rakazo/contracts";
 import { appConnectedInput, appConnectRequest, appConnectState, waitForSignIn } from "@rakazo/core";
-import { Button, Dialog, DialogClose, DialogContent, DialogTitle } from "@rakazo/ui-web";
+import { Button } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { BuiCard, SuccessPop } from "../../../components/ai/primitives";
 import { ErrorNotice } from "../../../components/ErrorNotice";
 import { OptionRow } from "../../../components/messages/OptionRow";
+import { TorchlingModal } from "../../../components/TorchlingModal";
 import { connectMcpOauth } from "../../../lib/integrations/mcp-connect";
 import type { ArtifactTarget } from "../../../lib/pages/artifact-open";
 import { chartViewport } from "../../../lib/pages/chart-viewport";
 import { useArtifactImage } from "../../../lib/pages/use-artifact-image";
 import { importChunk } from "../../../lib/platform/preload-recovery";
-import { queryClient, useSave, useSpaceQueries } from "../../../lib/query/query";
+import { queryClient, useQueryUserId, useSave, useSpaceQueries } from "../../../lib/query/query";
 import { rpc } from "../../../lib/query/rpc";
 import { useBoundSpaceId, useSpaceRpc } from "../../../lib/query/space-rpc";
 import type { ErrorDetails } from "../../../lib/query/user-error";
 import { errorDetails, errorText } from "../../../lib/query/user-error";
 import { useEventListener } from "../../../lib/use-event-listener";
 import { useNearViewport } from "../../../lib/use-near-viewport";
+import { DecisionInlineReceipt } from "../../torchling/tasks/decisions/DecisionInlineReceipt";
+import { useThreadDecisions } from "../../torchling/tasks/decisions/decisions-api";
+import type { WorkCardRef } from "../../torchling/tasks/types";
+import {
+  anchorKey,
+  DynamicWorkCard,
+  TranscriptWorkCard,
+} from "../../torchling/tasks/wave5/DynamicWorkCard";
 import { galleryImageKey, ImageLightbox, useOpenImage } from "./image-gallery";
+
+type Desk = {
+  botId: string;
+  spaceId: string;
+  assignmentId: string | null;
+};
+
+// SpaceTasks exposes the bound thread even when the visible window contains no work cards.
+// Keep one observer for virtual rows and never use a work-card anchor as a receipt slot.
+function ThreadReceipts({ uid, spaceId, botId, assignmentId }: Desk & { uid: string }) {
+  const [visible, setVisible] = useState(() => ({
+    threadId: "",
+    rows: new Map<string, HTMLElement>(),
+  }));
+  useEffect(() => {
+    function scan() {
+      const marker = document.querySelector<HTMLElement>('[data-testid="space-tasks"]')?.dataset;
+      const root = document.querySelector<HTMLElement>('[data-testid="shell-root"]');
+      const threadId =
+        marker?.workUid === uid &&
+        marker.workBot === botId &&
+        marker.workSpace === spaceId &&
+        marker.workAssignment === (assignmentId ?? "") &&
+        root?.dataset.target === (assignmentId ?? botId)
+          ? (marker.workThread ?? "")
+          : "";
+      const rows = new Map<string, HTMLElement>();
+      if (root && threadId) {
+        const selector = assignmentId
+          ? '[data-testid="supervision-flow"] [data-turn-id]'
+          : "[data-message-id]";
+        for (const row of root.querySelectorAll<HTMLElement>(selector)) {
+          const id = assignmentId ? row.dataset.turnId : row.dataset.messageId;
+          if (id && !row.closest('[data-testid="composer-bar"]')) rows.set(id, row);
+        }
+      }
+      setVisible((old) =>
+        old.threadId === threadId &&
+        old.rows.size === rows.size &&
+        [...rows].every(([id, row]) => old.rows.get(id) === row)
+          ? old
+          : { threadId, rows },
+      );
+    }
+    const observer = new MutationObserver(scan);
+    observer.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: [
+        "data-target",
+        "data-message-id",
+        "data-turn-id",
+        "data-work-uid",
+        "data-work-bot",
+        "data-work-space",
+        "data-work-thread",
+        "data-work-assignment",
+      ],
+    });
+    scan();
+    return () => observer.disconnect();
+  }, [uid, spaceId, botId, assignmentId]);
+  const { items } = useThreadDecisions(spaceId, visible.threadId, [...visible.rows.keys()]);
+  return items.map((decision) => {
+    const source = decision.source;
+    const row = visible.rows.get(source.messageId);
+    if (
+      !row ||
+      source.botId !== botId ||
+      (source.assignmentId ?? null) !== assignmentId ||
+      (assignmentId
+        ? source.hostKind !== "supervision" && source.hostKind !== "service_message"
+        : source.hostKind !== "workbench" && source.hostKind !== "native_group")
+    )
+      return null;
+    return createPortal(<DecisionInlineReceipt decision={decision} />, row, decision.decisionId);
+  });
+}
+
+export function WorkMessageCards({
+  cards,
+  botId,
+  spaceId,
+  assignmentId,
+}: Desk & { cards: WorkCardRef[] }) {
+  const uid = useQueryUserId();
+  return (
+    <>
+      {cards.map((card) => {
+        if (
+          (card.kind && card.kind !== "work_card") ||
+          card.spaceId !== spaceId ||
+          card.botId !== botId ||
+          (card.assignmentId ?? null) !== assignmentId ||
+          (assignmentId
+            ? card.hostKind !== "supervision" && card.hostKind !== "service_message"
+            : card.hostKind !== "workbench" && card.hostKind !== "native_group")
+        )
+          return null;
+        return (
+          <TranscriptWorkCard key={anchorKey(card)} card={card}>
+            <DynamicWorkCard card={card} />
+          </TranscriptWorkCard>
+        );
+      })}
+      {uid && (
+        <ThreadReceipts
+          key={JSON.stringify([uid, spaceId, botId, assignmentId])}
+          uid={uid}
+          spaceId={spaceId}
+          botId={botId}
+          assignmentId={assignmentId}
+        />
+      )}
+    </>
+  );
+}
 
 export function ChoiceCard({
   botId,
@@ -508,30 +636,20 @@ export function ChartBlockView({
           <Trans>Expand</Trans>
         </Button>
       </div>
-      <Dialog open={expanded} onOpenChange={setExpanded}>
-        <DialogContent
-          showCloseButton={false}
-          className="max-h-[92vh] w-[min(1320px,94vw)] max-w-none overflow-auto p-8 sm:max-w-none"
-        >
-          <div className="flex items-center justify-between">
-            <DialogTitle className="text-body-sm font-normal text-muted-foreground">
-              {name}
-            </DialogTitle>
-            <DialogClose
-              aria-label={t`Close chart`}
-              render={<Button variant="ghost" size="icon-sm" />}
-            >
-              <X />
-            </DialogClose>
-          </div>
-          <ChartCanvas
-            spec={spec}
-            data={data}
-            width={expandedViewport.width}
-            height={expandedViewport.height}
-          />
-        </DialogContent>
-      </Dialog>
+      <TorchlingModal
+        size="xl"
+        title={name}
+        closeLabel={t`Close chart`}
+        open={expanded}
+        onClose={() => setExpanded(false)}
+      >
+        <ChartCanvas
+          spec={spec}
+          data={data}
+          width={expandedViewport.width}
+          height={expandedViewport.height}
+        />
+      </TorchlingModal>
     </>
   );
 }

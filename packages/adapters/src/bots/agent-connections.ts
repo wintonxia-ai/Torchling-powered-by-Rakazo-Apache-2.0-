@@ -13,8 +13,12 @@ import {
   createThreadMessageInTransaction,
   crossSpaceCommunicationAllowed,
   isUniqueViolation,
+  lockCrossSpaceBots,
+  preflightCrossSpace,
+  recordCrossSpaceBlock,
   runAsSystem,
   THREAD_LOCK_TRANSACTION_OPTIONS,
+  verifyCrossSpaceGrantUnderPairLock,
 } from "@rakazo/db";
 import { currentBotMessageHop } from "../messaging/bot-messages.js";
 import type { MessagingDelivery } from "../messaging/messaging-delivery.js";
@@ -94,9 +98,8 @@ async function requestConnection(
     return { ok: false, error: "no agent can be reached at that address" };
   }
 
-  if (!(await crossSpaceCommunicationAllowed(deps.prisma, sender.id, target.id))) {
-    return { ok: false, error: "no agent can be reached at that address" };
-  }
+  const refused = await preflightCrossSpace(deps.prisma, sender.id, target.id, "agent_connect");
+  if (refused) return { ok: false, error: refused };
 
   const existing = await deps.prisma.agentConnection.findUnique({
     where: {
@@ -128,13 +131,15 @@ async function requestConnection(
   let claimed: Awaited<ReturnType<typeof claimConnection>>;
   const claimConnection = () =>
     deps.prisma.$transaction(async (tx) => {
-      if (!(await crossSpaceCommunicationAllowed(tx, sender.id, target.id))) {
-        return { ok: false as const, error: "no agent can be reached at that address" };
-      }
+      const pair = await lockCrossSpaceBots(tx, sender.id, target.id);
+      const locked = existing
+        ? await tx.$queryRaw<
+            Array<{ status: string }>
+          >`SELECT status FROM agent_connections WHERE id=${existing.id} FOR UPDATE`
+        : [];
+      if (!(await verifyCrossSpaceGrantUnderPairLock(tx, pair)))
+        return { ok: false as const, error: "跨空间未启用工作流连线，无法发起连接", blocked: true };
       if (existing) {
-        const locked = await tx.$queryRaw<Array<{ status: string }>>`
-          SELECT status FROM agent_connections WHERE id = ${existing.id} FOR UPDATE
-        `;
         const status = locked[0]?.status;
         if (status === "approved" || status === "pending") {
           return { ok: true as const, status };
@@ -193,7 +198,11 @@ async function requestConnection(
     return { ok: false, error: "connection changed; try again" };
   }
 
-  if (!claimed.ok) return claimed;
+  if (!claimed.ok) {
+    if ("blocked" in claimed)
+      await recordCrossSpaceBlock(deps.prisma, sender.id, target.id, "agent_connect");
+    return { ok: false, error: claimed.error };
+  }
   if (claimed.status !== "pending") return { ok: true, status: claimed.status };
 
   await delivery.send([{ identityId: targetIdentity.id }]);
@@ -258,18 +267,25 @@ async function respondToConnection(
   });
   if (!pending) return { ok: false, error: "no pending connection request" };
   const status = input.accept ? "approved" : "declined";
+  let blocked = false;
   const count = await deps.prisma.$transaction(async (tx) => {
     if (
       input.accept &&
-      !(await crossSpaceCommunicationAllowed(tx, pending.requesterBotId, sender.id))
-    )
+      !(await crossSpaceCommunicationAllowed(tx, pending.requesterBotId, sender.id, pending.id))
+    ) {
+      blocked = true;
       return 0;
+    }
     const result = await tx.agentConnection.updateMany({
       where: { id: pending.id, status: "pending", requestVersion: input.connectionVersion },
       data: { status },
     });
     return result.count;
   });
+  if (blocked) {
+    await recordCrossSpaceBlock(deps.prisma, pending.requesterBotId, sender.id, "agent_respond");
+    return { ok: false, error: "跨空间未启用工作流连线，无法同意连接" };
+  }
   // A revoke landing between the read and this write wins; never overwrite it.
   if (count === 0) return { ok: false, error: "connection request is no longer pending" };
   return { ok: true, status };
@@ -358,9 +374,7 @@ async function deliverToConnectedAgent(
       for (const threadId of [run.threadId, targetThreadId].sort()) {
         await tx.$queryRaw`SELECT id FROM threads WHERE id = ${threadId} FOR UPDATE`;
       }
-      if (!(await crossSpaceCommunicationAllowed(tx, sender.id, target.id))) {
-        return { ok: false as const, error: "no agent can be reached at that address" };
-      }
+      const pair = await lockCrossSpaceBots(tx, sender.id, target.id);
       const senderStillRunning = await tx.run.findFirst({
         where: { id: run.id, status: "running" },
         select: { id: true },
@@ -373,6 +387,14 @@ async function deliverToConnectedAgent(
       const locked = await tx.$queryRaw<Array<{ status: string }>>`
         SELECT status FROM agent_connections WHERE id = ${connection.id} FOR UPDATE
       `;
+      if (!(await verifyCrossSpaceGrantUnderPairLock(tx, pair)))
+        return {
+          ok: false as const,
+          error: pair
+            ? "跨空间未启用工作流连线，无法发送消息"
+            : "no agent can be reached at that address",
+          blocked: true,
+        };
       if (locked[0]?.status !== "approved") {
         return { ok: false as const, error: "connection is no longer approved" };
       }
@@ -482,6 +504,8 @@ async function deliverToConnectedAgent(
     };
   }
   if ("ok" in committed) {
+    if ("blocked" in committed)
+      await recordCrossSpaceBlock(deps.prisma, sender.id, target.id, "agent_message");
     return { ok: false as const, error: committed.error ?? "delivery failed" };
   }
 

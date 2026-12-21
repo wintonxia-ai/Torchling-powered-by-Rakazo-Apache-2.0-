@@ -1,7 +1,7 @@
 import { useLingui } from "@lingui/react/macro";
 import type { SpaceSetting } from "@rakazo/contracts";
 import { writeSaved } from "@rakazo/core/query";
-import { Button } from "@rakazo/ui-web";
+import { Button, SectionHeading } from "@rakazo/ui-web";
 import type { QueryKey } from "@tanstack/react-query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -115,9 +115,10 @@ export function SpaceSettingOverrides({
     },
   ];
 
-  const visibleSettings = import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1"
-    ? settings.filter(({ id }) => id !== "models")
-    : settings;
+  const visibleSettings =
+    import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1"
+      ? settings.filter(({ id }) => id !== "models")
+      : settings;
 
   if (overrides.data === undefined) {
     return overrides.isError ? (
@@ -149,7 +150,12 @@ export function SpaceSettingOverrides({
       <SettingsGroup title={t`Settings for this Space`} data-testid="space-setting-overrides">
         {visibleSettings.map(({ id, label, panel, resetConfirmation, busy }) => {
           if (personalVault && id === "credentials") {
-            return <div key={id} className="px-4 py-3"><h3 className="mb-3 font-medium">私人保管库</h3>{panel()}</div>;
+            return (
+              <div key={id} className="px-4 py-3">
+                <SectionHeading className="mb-3">私人保管库</SectionHeading>
+                {panel()}
+              </div>
+            );
           }
           const custom = customized.includes(id);
           return (

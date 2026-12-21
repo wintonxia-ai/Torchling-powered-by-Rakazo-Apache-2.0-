@@ -19,7 +19,6 @@ import {
   Download,
   FolderOpen,
   Gauge,
-  KeyRound,
   Link2,
   LogOut,
   Plug,
@@ -28,7 +27,6 @@ import {
   Settings,
   Smartphone,
   SquareKanban,
-  Terminal,
   UsersRound,
   UserPlus,
   UserRound,
@@ -259,28 +257,6 @@ export function SidebarFooter({
                 <Trans>Board</Trans>
               </Button>
             ) : null}
-            {import.meta.env.VITE_TORCHLING_OPENHANDS_URL && (
-              <>
-                {torchlingServiceLinks.yseesGrants && <a
-                  className={`${buttonVariants({ variant: "ghost", size: "lg" })} w-full justify-start gap-2.5 font-normal`}
-                  href={torchlingServiceLinks.yseesGrants}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  <KeyRound className="text-muted-foreground" strokeWidth={1.75} />
-                  YSEES（私网权限）
-                </a>}
-                <a
-                  className={`${buttonVariants({ variant: "ghost", size: "lg" })} w-full justify-start gap-2.5 font-normal`}
-                  href={torchlingServiceLinks.openHandsCanvas}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  <Terminal className="text-muted-foreground" strokeWidth={1.75} />
-                  openhands（证书登录）
-                </a>
-              </>
-            )}
             {links.map((link) => (
               <Button
                 key={link.id}

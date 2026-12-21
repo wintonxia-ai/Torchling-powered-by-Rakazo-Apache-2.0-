@@ -1,7 +1,9 @@
 import type { ConnectorTool } from "@rakazo/adapter-kit";
-import { byteLength, unescapePromptData } from "@rakazo/core";
+import { MEMORY_ARCHIVE_PATH } from "@rakazo/contracts";
+import { unescapePromptData } from "@rakazo/core";
 import { botMemoryMaxBytes } from "@rakazo/core/node/bot-memory-limit";
 import type { z } from "zod";
+import { containsMemoryCredential, partitionMemory } from "../../../memory/src/entry-policy.js";
 import type { RememberInputSchema } from "../tools/builtin-conversation.tool-definition.js";
 import { withoutSavedDate } from "./memory-expiry.js";
 
@@ -47,13 +49,18 @@ export function appendMemoryFact(existing: string, fact: string): string {
 type MemoryOperation = z.infer<typeof RememberInputSchema>["operations"][number];
 /** `alreadySaved` lists added facts memory already held, which were left as they were. */
 export type MemoryEdit =
-  | { content: string; alreadySaved?: string[] }
+  | {
+      content: string;
+      alreadySaved?: string[];
+      overflow?: { path: string; active: string; archived: string };
+    }
   | { error: string; entries: string[] };
 type EntryRange = { start: number; end: number };
 
 /**
  * Applies every operation in order, or none: one that fails leaves memory as it was.
- * The size cap is checked on the result only, so one call can make room and add a fact.
+ * Keep content lossless: remember forwards only that field. The store checks the revision and
+ * applies the overflow plan atomically, once it knows the actual path and owner.
  */
 export function editMemory(
   existing: string,
@@ -71,14 +78,8 @@ export function editMemory(
     alreadySaved.push(...(result.alreadySaved ?? []));
     content = result.content;
   }
-  const bytes = byteLength(content);
-  if (bytes > maxBytes && bytes > byteLength(existing)) {
-    const over = bytes - maxBytes;
-    return {
-      error: `Memory is full: this would be ${over} bytes over the ${maxBytes}-byte limit, so nothing was saved. Send one remember call that makes this change and frees at least ${over} bytes by removing what ended or is outdated, merging duplicates, rewriting dated histories as how things now stand, or moving detail to a file, never by abbreviating.`,
-      entries: entriesOf(existing),
-    };
-  }
+  if (containsMemoryCredential(content)) return credentialError();
+  const partition = partitionMemory(content, maxBytes);
   // A later operation may have removed or replaced the entry an add found.
   const stillSaved = [
     ...new Set(
@@ -87,7 +88,15 @@ export function editMemory(
         .map(withoutSavedDate),
     ),
   ];
-  return stillSaved.length ? { content, alreadySaved: stillSaved } : { content };
+  return {
+    content,
+    ...(stillSaved.length ? { alreadySaved: stillSaved } : {}),
+    ...(partition.archived ? { overflow: { path: MEMORY_ARCHIVE_PATH, ...partition } } : {}),
+  };
+}
+
+function credentialError() {
+  return { error: "Credentials cannot be saved in memory.", entries: [] };
 }
 
 function applyOperation(current: string, operation: MemoryOperation): MemoryEdit {
@@ -95,6 +104,7 @@ function applyOperation(current: string, operation: MemoryOperation): MemoryEdit
   const fact = unescapePromptData(operation.action === "remove" ? "" : operation.content)
     .trim()
     .replace(/\r\n/g, "\n");
+  if (containsMemoryCredential(fact)) return credentialError();
   if (operation.action === "add") {
     if (!fact) return { error: "add needs content.", entries: [] };
     const content = appendMemoryFact(current, fact);

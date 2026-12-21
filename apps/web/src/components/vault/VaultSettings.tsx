@@ -383,7 +383,12 @@ export function VaultSettings({
             render={<Button variant="secondary" />}
           >
             <Plus data-icon="inline-start" />
-            <Trans>New</Trans>
+            {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" ||
+            import.meta.env.VITE_TORCHLING_V3 === "1" ? (
+              <Trans>新建条目</Trans>
+            ) : (
+              <Trans>New</Trans>
+            )}
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="min-w-44">
             {VAULT_KINDS.map((kind) => (
@@ -468,6 +473,11 @@ export function VaultSettings({
           <Trans>Could not load credentials.</Trans>
         </Notice>
       ) : null}
+      {items?.length === 0 && (
+        <p className="px-4 py-6 text-center text-body-sm text-muted-foreground">
+          保管库还是空的。点击「新建条目」保存登录信息或凭据，再选择可使用它的 Bot。
+        </p>
+      )}
       {shown.length ? (
         <ul data-testid="vault-card" className="overflow-hidden rounded-xl bg-muted/50">
           {shown.map((item) => {

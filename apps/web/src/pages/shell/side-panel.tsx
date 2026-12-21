@@ -6,7 +6,7 @@ import type { ComponentProps, Dispatch, ReactNode, SetStateAction } from "react"
 import { PagesList } from "../../components/pages/PagesList";
 import type { createSpaceRpc } from "../../lib/query/rpc";
 import { RoutineEditor } from "../routines/RoutineEditor";
-import type { RoutineList } from "../routines/RoutineList";
+import { RoutineList } from "../routines/RoutineList";
 import { CreateGroupForm, GroupSettings } from "../space/GroupPanel";
 import { BotSettings } from "./bots/bot-panel";
 import { ResizableSidePanel } from "./resizable-side-panel";
@@ -30,6 +30,7 @@ export function ShellSidePanel({
   computerOpen,
   computerPanel,
   routineList,
+  routinesOnly = false,
   routineEditorProps,
   openBot,
   modelFocusRequest,
@@ -53,6 +54,7 @@ export function ShellSidePanel({
   computerOpen: boolean;
   computerPanel: ReactNode;
   routineList: Omit<ComponentProps<typeof RoutineList>, "preview">;
+  routinesOnly?: boolean;
   routineEditorProps: ComponentProps<typeof RoutineEditor> | null;
   openBot: (botId: string) => void;
   modelFocusRequest: number;
@@ -64,7 +66,10 @@ export function ShellSidePanel({
 }) {
   const { t } = useLingui();
   const open = Boolean(panel && (active || activeGroup));
-  const botView = panel === "routines" || panel === "pages" || panel === "settings" ? panel : null;
+  const botView =
+    !routinesOnly && (panel === "routines" || panel === "pages" || panel === "settings")
+      ? panel
+      : null;
 
   async function createGroup(input: { name: string; botIds: string[] }) {
     const group = await rpc.groups.create(input);
@@ -82,7 +87,11 @@ export function ShellSidePanel({
       panel={panel ?? "closed"}
       onCoversChat={onCoversChat}
       onOverlays={onOverlays}
-      onEscape={panel === "settings" && !computerOpen ? () => setPanel(null) : undefined}
+      onEscape={
+        (panel === "settings" || (routinesOnly && panel === "routines")) && !computerOpen
+          ? () => setPanel(null)
+          : undefined
+      }
     >
       {open ? (
         <div className="rk-scroll h-full w-full overflow-y-auto px-5 pt-3.5 pb-[17px]">
@@ -91,7 +100,11 @@ export function ShellSidePanel({
           panel !== "create-group" &&
           panel !== "group-settings" ? (
             <div className="mb-4 flex items-center justify-between">
-              {!active && panel !== "settings" ? (
+              {routinesOnly ? (
+                <span className="text-body-lg font-medium text-foreground">
+                  <Trans>Routines</Trans>
+                </span>
+              ) : !active && panel !== "settings" ? (
                 <span className="text-body text-muted-foreground">
                   <Trans>Group</Trans>
                 </span>
@@ -148,7 +161,9 @@ export function ShellSidePanel({
               covered={computerOpen}
             />
           ) : null}
-          {botView && active ? (
+          {routinesOnly && panel === "routines" ? (
+            <RoutineList {...routineList} />
+          ) : botView && active ? (
             <BotSettings
               key={active.id}
               bot={active}

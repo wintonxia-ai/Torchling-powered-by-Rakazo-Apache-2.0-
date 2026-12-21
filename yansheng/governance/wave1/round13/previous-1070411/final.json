@@ -1,0 +1,3833 @@
+{
+  "files": [
+    {
+      "path": "全细节功能真人逐按钮操作实测排雷报告-20261214.md",
+      "sha256": "bce07f05f149b53a2975ba2eb8dbac8f18a591618463e7b5df176b4df1c94f42",
+      "lines": 317
+    },
+    {
+      "path": "R13-8e03a8/steps.jsonl",
+      "sha256": "27e758aaac02729f0596ff329682ad3559a48bb38b45f7d9bf9808b3215942f9",
+      "lines": 1788
+    },
+    {
+      "path": "R13-8e03a8/http.jsonl",
+      "sha256": "2b7fe612fe1cca45fb7094c17269a43c03013bc4a8c8ed6f852e827773567d8f",
+      "lines": 1347
+    },
+    {
+      "path": "R13-8e03a8/network.jsonl",
+      "sha256": "31939b3082840a3c8d0f3859c38b5a6ee3086bc4c6166ebc4f038b02d4b4516e",
+      "lines": 2575
+    },
+    {
+      "path": "R13-cc824b/steps.jsonl",
+      "sha256": "6cf399fb5c4b95232e791a25a254b5f2cde0825c5725d7eb29b73e66cbf30c9e",
+      "lines": 619
+    },
+    {
+      "path": "R13-cc824b/network.jsonl",
+      "sha256": "4d430a7962300191bcd0f2f5360e5fa4ef005015164172ea08fac45e7fc3015e",
+      "lines": 919
+    }
+  ],
+  "rows": [
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 59,
+      "group": "main",
+      "step": 51,
+      "method": "GET",
+      "route": "/api/v1/torchling/personal-skills",
+      "status": 500,
+      "action": "personal",
+      "original": {
+        "phase": "original",
+        "label": "main-59-personal",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "main-59-personal",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "read": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 108,
+      "group": "main",
+      "step": 68,
+      "method": "GET",
+      "route": "/api/v1/torchling/skill-roles",
+      "status": 500,
+      "action": "role",
+      "original": {
+        "phase": "original",
+        "label": "main-108-role",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "main-108-role",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "read": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 112,
+      "group": "main",
+      "step": 70,
+      "method": "GET",
+      "route": "/api/v1/torchling/skill-roles",
+      "status": 500,
+      "action": "role",
+      "original": {
+        "phase": "original",
+        "label": "main-112-role",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "main-112-role",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "read": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 155,
+      "group": "main",
+      "step": 119,
+      "method": "POST",
+      "route": "/api/v1/torchling/workspaces",
+      "status": 500,
+      "action": "model",
+      "original": {
+        "phase": "original",
+        "label": "main-155-model",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/chat_reply_choice/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "main-155-model",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "persisted": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 290,
+      "group": "main",
+      "step": 216,
+      "method": "GET",
+      "route": "/api/v1/torchling/skill-roles",
+      "status": 500,
+      "action": "role",
+      "original": {
+        "phase": "original",
+        "label": "main-290-role",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "main-290-role",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "read": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 569,
+      "group": "main",
+      "step": 417,
+      "method": "POST",
+      "route": "/api/v1/torchling/workspaces",
+      "status": 500,
+      "action": "post",
+      "original": {
+        "phase": "original",
+        "label": "main-569-post",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/workspace_requests/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "main-569-post",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "persisted": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 575,
+      "group": "main",
+      "step": 428,
+      "method": "POST",
+      "route": "/api/v1/torchling/workspaces",
+      "status": 500,
+      "action": "post",
+      "original": {
+        "phase": "original",
+        "label": "main-575-post",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/workspace_requests/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "main-575-post",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "persisted": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 598,
+      "group": "main",
+      "step": 496,
+      "method": "POST",
+      "route": "/api/v1/torchling/ai-organizations",
+      "status": 500,
+      "action": "org",
+      "original": {
+        "phase": "original",
+        "label": "main-598-org",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42883/torchling_governance/ParseFuncOrColumn"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "main-598-org",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "count": 3,
+        "persisted": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 599,
+      "group": "main",
+      "step": 503,
+      "method": "POST",
+      "route": "/api/v1/torchling/ai-organizations",
+      "status": 500,
+      "action": "org",
+      "original": {
+        "phase": "original",
+        "label": "main-599-org",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42883/torchling_governance/ParseFuncOrColumn"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "main-599-org",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "count": 2,
+        "persisted": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 612,
+      "group": "main",
+      "step": 515,
+      "method": "POST",
+      "route": "/api/v1/torchling/ai-organizations",
+      "status": 500,
+      "action": "org",
+      "original": {
+        "phase": "original",
+        "label": "main-612-org",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/ai_org_changes/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "main-612-org",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "persisted": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 768,
+      "group": "main",
+      "step": 629,
+      "method": "POST",
+      "route": "/rpc/bots/update",
+      "status": 403,
+      "action": "rename",
+      "original": {
+        "phase": "original",
+        "label": "main-768-rename",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "persisted": true
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "main-768-rename",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "persisted": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 774,
+      "group": "main",
+      "step": 636,
+      "method": "POST",
+      "route": "/rpc/bots/update",
+      "status": 403,
+      "action": "profile",
+      "original": {
+        "phase": "original",
+        "label": "main-774-profile",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "persisted": true
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "main-774-profile",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "persisted": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 830,
+      "group": "main",
+      "step": 651,
+      "method": "GET",
+      "route": "/api/v1/torchling/skill-roles",
+      "status": 500,
+      "action": "role",
+      "original": {
+        "phase": "original",
+        "label": "main-830-role",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "main-830-role",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "read": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 832,
+      "group": "main",
+      "step": 653,
+      "method": "GET",
+      "route": "/api/v1/torchling/skill-roles",
+      "status": 500,
+      "action": "role",
+      "original": {
+        "phase": "original",
+        "label": "main-832-role",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "main-832-role",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "read": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 868,
+      "group": "main",
+      "step": 749,
+      "method": "GET",
+      "route": "/api/v1/torchling/workflow-drafts",
+      "status": 500,
+      "action": "flow",
+      "original": {
+        "phase": "original",
+        "label": "main-868-flow",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "main-868-flow",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "read": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 870,
+      "group": "main",
+      "step": 760,
+      "method": "POST",
+      "route": "/api/v1/torchling/workflow-drafts",
+      "status": 500,
+      "action": "saveFlow",
+      "original": {
+        "phase": "original",
+        "label": "main-870-saveFlow",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/workflow_draft_revisions/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "main-870-saveFlow",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "nodes": 3,
+        "persisted": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 871,
+      "group": "main",
+      "step": 762,
+      "method": "GET",
+      "route": "/api/v1/torchling/workflow-drafts",
+      "status": 500,
+      "action": "flow",
+      "original": {
+        "phase": "original",
+        "label": "main-871-flow",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "main-871-flow",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "read": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 872,
+      "group": "main",
+      "step": 787,
+      "method": "GET",
+      "route": "/api/v1/torchling/workflow-drafts",
+      "status": 500,
+      "action": "flow",
+      "original": {
+        "phase": "original",
+        "label": "main-872-flow",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "main-872-flow",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "read": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 873,
+      "group": "main",
+      "step": 789,
+      "method": "GET",
+      "route": "/api/v1/torchling/workflow-drafts",
+      "status": 500,
+      "action": "flow",
+      "original": {
+        "phase": "original",
+        "label": "main-873-flow",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "main-873-flow",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "read": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 874,
+      "group": "main",
+      "step": 813,
+      "method": "POST",
+      "route": "/api/v1/torchling/workflow-drafts",
+      "status": 500,
+      "action": "saveFlow",
+      "original": {
+        "phase": "original",
+        "label": "main-874-saveFlow",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "main-874-saveFlow",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "nodes": 10,
+        "persisted": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 875,
+      "group": "main",
+      "step": 814,
+      "method": "POST",
+      "route": "/api/v1/torchling/workflow-drafts",
+      "status": 500,
+      "action": "saveFlow",
+      "original": {
+        "phase": "original",
+        "label": "main-875-saveFlow",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "main-875-saveFlow",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "nodes": 10,
+        "persisted": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 1115,
+      "group": "main",
+      "step": 1092,
+      "method": "POST",
+      "route": "/api/v1/torchling/workspaces",
+      "status": 500,
+      "action": "publicModel",
+      "original": {
+        "phase": "original",
+        "label": "main-1115-publicModel",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/chat_reply_choice/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "main-1115-publicModel",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "persisted": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 1129,
+      "group": "main",
+      "step": 1109,
+      "method": "POST",
+      "route": "/api/v1/torchling/company-bots/:bot/private-chat/specs",
+      "status": 500,
+      "action": "spec",
+      "original": {
+        "phase": "original",
+        "label": "main-1129-spec",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/bot_specs/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "main-1129-spec",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "persisted": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 1133,
+      "group": "main",
+      "step": 1111,
+      "method": "POST",
+      "route": "/api/v1/torchling/company-bots/:bot/private-chat/specs",
+      "status": 500,
+      "action": "spec",
+      "original": {
+        "phase": "original",
+        "label": "main-1133-spec",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/bot_specs/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "main-1133-spec",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "persisted": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 1353,
+      "group": "main",
+      "step": 1234,
+      "method": "GET",
+      "route": "/api/v1/torchling/router",
+      "status": 500,
+      "action": "router",
+      "original": {
+        "phase": "original",
+        "label": "main-1353-router",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/router_settings/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "main-1353-router",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "read": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 1777,
+      "group": "main",
+      "step": 1515,
+      "method": "POST",
+      "route": "/api/v1/torchling/workspaces",
+      "status": 500,
+      "action": "project",
+      "original": {
+        "phase": "original",
+        "label": "main-1777-project",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/workspace_requests/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "main-1777-project",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "persisted": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 1849,
+      "group": "main",
+      "step": 1538,
+      "method": "GET",
+      "route": "/api/v1/torchling/skill-roles",
+      "status": 500,
+      "action": "role",
+      "original": {
+        "phase": "original",
+        "label": "main-1849-role",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "main-1849-role",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "read": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 1852,
+      "group": "main",
+      "step": 1539,
+      "method": "GET",
+      "route": "/api/v1/torchling/skill-roles",
+      "status": 500,
+      "action": "role",
+      "original": {
+        "phase": "original",
+        "label": "main-1852-role",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "main-1852-role",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "read": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 1971,
+      "group": "main",
+      "step": 1563,
+      "method": "GET",
+      "route": "/api/v1/torchling/personal-skills",
+      "status": 500,
+      "action": "personal",
+      "original": {
+        "phase": "original",
+        "label": "main-1971-personal",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "main-1971-personal",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "read": true
+      }
+    },
+    {
+      "file": "R13-cc824b/network.jsonl",
+      "line": 82,
+      "group": "extra",
+      "step": 65,
+      "method": "POST",
+      "route": "/api/v1/torchling/ai-organizations",
+      "status": 500,
+      "action": "org",
+      "original": {
+        "phase": "original",
+        "label": "extra-82-org",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42883/torchling_governance/ParseFuncOrColumn"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "extra-82-org",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "count": 1,
+        "persisted": true
+      }
+    },
+    {
+      "file": "R13-cc824b/network.jsonl",
+      "line": 83,
+      "group": "extra",
+      "step": 73,
+      "method": "POST",
+      "route": "/api/v1/torchling/ai-organizations",
+      "status": 500,
+      "action": "org",
+      "original": {
+        "phase": "original",
+        "label": "extra-83-org",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42883/torchling_governance/ParseFuncOrColumn"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "extra-83-org",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "count": 4,
+        "persisted": true
+      }
+    },
+    {
+      "file": "R13-cc824b/network.jsonl",
+      "line": 138,
+      "group": "extra",
+      "step": 118,
+      "method": "POST",
+      "route": "/api/v1/torchling/ai-organizations",
+      "status": 500,
+      "action": "org",
+      "original": {
+        "phase": "original",
+        "label": "extra-138-org",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42883/torchling_governance/ParseFuncOrColumn"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "extra-138-org",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "count": 2,
+        "persisted": true
+      }
+    },
+    {
+      "file": "R13-cc824b/network.jsonl",
+      "line": 411,
+      "group": "extra",
+      "step": 231,
+      "method": "GET",
+      "route": "/api/v1/torchling/skill-roles",
+      "status": 500,
+      "action": "role",
+      "original": {
+        "phase": "original",
+        "label": "extra-411-role",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "extra-411-role",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "read": true
+      }
+    },
+    {
+      "file": "R13-cc824b/network.jsonl",
+      "line": 423,
+      "group": "extra",
+      "step": 233,
+      "method": "GET",
+      "route": "/api/v1/torchling/skill-roles",
+      "status": 500,
+      "action": "role",
+      "original": {
+        "phase": "original",
+        "label": "extra-423-role",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "extra-423-role",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "read": true
+      }
+    },
+    {
+      "file": "R13-cc824b/network.jsonl",
+      "line": 544,
+      "group": "extra",
+      "step": 295,
+      "method": "POST",
+      "route": "/api/v1/torchling/workflow-drafts",
+      "status": 500,
+      "action": "saveFlow",
+      "original": {
+        "phase": "original",
+        "label": "extra-544-saveFlow",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/workflow_draft_revisions/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "extra-544-saveFlow",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "nodes": 3,
+        "persisted": true
+      }
+    },
+    {
+      "file": "R13-cc824b/network.jsonl",
+      "line": 564,
+      "group": "extra",
+      "step": 304,
+      "method": "POST",
+      "route": "/api/v1/torchling/workflow-drafts",
+      "status": 500,
+      "action": "saveFlow",
+      "original": {
+        "phase": "original",
+        "label": "extra-564-saveFlow",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/workflow_draft_revisions/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "extra-564-saveFlow",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "nodes": 2,
+        "persisted": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/http.jsonl",
+      "line": 177,
+      "group": "mirror",
+      "step": null,
+      "method": "GET",
+      "route": "/api/v1/torchling/router",
+      "status": 500,
+      "mirrorOf": 1353,
+      "action": "router",
+      "original": {
+        "phase": "original",
+        "label": "mirror-177-router",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/router_settings/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "mirror-177-router",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "read": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/http.jsonl",
+      "line": 599,
+      "group": "mirror",
+      "step": null,
+      "method": "POST",
+      "route": "/api/v1/torchling/workspaces",
+      "status": 500,
+      "mirrorOf": 1777,
+      "action": "project",
+      "original": {
+        "phase": "original",
+        "label": "mirror-599-project",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/workspace_requests/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "mirror-599-project",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "persisted": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/http.jsonl",
+      "line": 669,
+      "group": "mirror",
+      "step": null,
+      "method": "GET",
+      "route": "/api/v1/torchling/skill-roles",
+      "status": 500,
+      "mirrorOf": 1849,
+      "action": "role",
+      "original": {
+        "phase": "original",
+        "label": "mirror-669-role",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "mirror-669-role",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "read": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/http.jsonl",
+      "line": 672,
+      "group": "mirror",
+      "step": null,
+      "method": "GET",
+      "route": "/api/v1/torchling/skill-roles",
+      "status": 500,
+      "mirrorOf": 1852,
+      "action": "role",
+      "original": {
+        "phase": "original",
+        "label": "mirror-672-role",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "mirror-672-role",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "read": true
+      }
+    },
+    {
+      "file": "R13-8e03a8/http.jsonl",
+      "line": 791,
+      "group": "mirror",
+      "step": null,
+      "method": "GET",
+      "route": "/api/v1/torchling/personal-skills",
+      "status": 500,
+      "mirrorOf": 1971,
+      "action": "personal",
+      "original": {
+        "phase": "original",
+        "label": "mirror-791-personal",
+        "status": 500,
+        "expected": 200,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "phase": "revised",
+        "label": "mirror-791-personal",
+        "status": 200,
+        "expected": 200,
+        "sql": [],
+        "read": true
+      }
+    }
+  ],
+  "references": [
+    {
+      "step": "A384",
+      "file": "R13-8e03a8/steps.jsonl",
+      "line": 384,
+      "debug": false
+    },
+    {
+      "step": "A386",
+      "file": "R13-8e03a8/steps.jsonl",
+      "line": 386,
+      "debug": false
+    },
+    {
+      "step": "A629",
+      "file": "R13-8e03a8/steps.jsonl",
+      "line": 629,
+      "debug": false
+    },
+    {
+      "step": "A632",
+      "file": "R13-8e03a8/steps.jsonl",
+      "line": 632,
+      "debug": false
+    },
+    {
+      "step": "A636",
+      "file": "R13-8e03a8/steps.jsonl",
+      "line": 636,
+      "debug": false
+    },
+    {
+      "step": "A1546",
+      "file": "R13-8e03a8/steps.jsonl",
+      "line": 1546,
+      "debug": false
+    },
+    {
+      "step": "A1552",
+      "file": "R13-8e03a8/steps.jsonl",
+      "line": 1552,
+      "debug": false
+    },
+    {
+      "step": "A1577",
+      "file": "R13-8e03a8/steps.jsonl",
+      "line": 1577,
+      "debug": false
+    },
+    {
+      "step": "A1587",
+      "file": "R13-8e03a8/steps.jsonl",
+      "line": 1587,
+      "debug": true
+    },
+    {
+      "step": "A1590",
+      "file": "R13-8e03a8/steps.jsonl",
+      "line": 1590,
+      "debug": true
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 515,
+      "method": "POST",
+      "route": "/api/v1/torchling/governance/appointments",
+      "status": 200,
+      "step": "A341"
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 517,
+      "method": "POST",
+      "route": "/api/v1/torchling/governance/appointments",
+      "status": 200,
+      "step": "A344"
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 553,
+      "method": "POST",
+      "route": "/api/v1/torchling/governance/appointments",
+      "status": 403,
+      "step": "A374"
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 557,
+      "method": "POST",
+      "route": "/api/v1/torchling/governance/appointments",
+      "status": 403,
+      "step": "A382"
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 558,
+      "method": "POST",
+      "route": "/api/v1/torchling/governance/appointments",
+      "status": 403,
+      "step": "A385"
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 2102,
+      "method": "POST",
+      "route": "/api/v1/torchling/bot-debug",
+      "status": 200,
+      "step": "A1586"
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 2104,
+      "method": "POST",
+      "route": "/api/v1/torchling/bot-debug",
+      "status": 200,
+      "step": "A1589"
+    },
+    {
+      "step": "B67",
+      "file": "R13-cc824b/steps.jsonl",
+      "line": 67,
+      "debug": false
+    },
+    {
+      "step": "B75",
+      "file": "R13-cc824b/steps.jsonl",
+      "line": 75,
+      "debug": false
+    },
+    {
+      "step": "B93",
+      "file": "R13-cc824b/steps.jsonl",
+      "line": 93,
+      "debug": false
+    },
+    {
+      "step": "B120",
+      "file": "R13-cc824b/steps.jsonl",
+      "line": 120,
+      "debug": false
+    },
+    {
+      "step": "B235",
+      "file": "R13-cc824b/steps.jsonl",
+      "line": 235,
+      "debug": false
+    },
+    {
+      "step": "B303",
+      "file": "R13-cc824b/steps.jsonl",
+      "line": 303,
+      "debug": false
+    },
+    {
+      "step": "B306",
+      "file": "R13-cc824b/steps.jsonl",
+      "line": 306,
+      "debug": false
+    },
+    {
+      "step": "B437",
+      "file": "R13-cc824b/steps.jsonl",
+      "line": 437,
+      "debug": false
+    },
+    {
+      "step": "B440",
+      "file": "R13-cc824b/steps.jsonl",
+      "line": 440,
+      "debug": false
+    },
+    {
+      "step": "B443",
+      "file": "R13-cc824b/steps.jsonl",
+      "line": 443,
+      "debug": false
+    },
+    {
+      "step": "B446",
+      "file": "R13-cc824b/steps.jsonl",
+      "line": 446,
+      "debug": false
+    },
+    {
+      "step": "B602",
+      "file": "R13-cc824b/steps.jsonl",
+      "line": 602,
+      "debug": false
+    },
+    {
+      "file": "R13-cc824b/network.jsonl",
+      "line": 110,
+      "method": "GET",
+      "route": "/api/v1/torchling/governance/appointments",
+      "status": 200,
+      "step": "B91"
+    },
+    {
+      "file": "R13-cc824b/network.jsonl",
+      "line": 111,
+      "method": "GET",
+      "route": "/api/v1/torchling/governance/appointments",
+      "status": 200,
+      "step": "B91"
+    },
+    {
+      "file": "R13-cc824b/network.jsonl",
+      "line": 562,
+      "method": "POST",
+      "route": "/api/v1/torchling/workflow-drafts",
+      "status": 200,
+      "step": "B302"
+    },
+    {
+      "file": "R13-cc824b/network.jsonl",
+      "line": 761,
+      "method": "POST",
+      "route": "/rpc/usage/breakdown",
+      "status": 200,
+      "step": "B433"
+    },
+    {
+      "file": "R13-cc824b/network.jsonl",
+      "line": 762,
+      "method": "POST",
+      "route": "/rpc/usage/breakdown",
+      "status": 403,
+      "step": "B436"
+    },
+    {
+      "file": "R13-cc824b/network.jsonl",
+      "line": 763,
+      "method": "POST",
+      "route": "/rpc/usage/breakdown",
+      "status": 403,
+      "step": "B439"
+    },
+    {
+      "file": "R13-cc824b/network.jsonl",
+      "line": 764,
+      "method": "POST",
+      "route": "/rpc/usage/breakdown",
+      "status": 403,
+      "step": "B442"
+    },
+    {
+      "file": "R13-cc824b/network.jsonl",
+      "line": 765,
+      "method": "POST",
+      "route": "/rpc/usage/breakdown",
+      "status": 403,
+      "step": "B445"
+    },
+    {
+      "file": "R13-cc824b/network.jsonl",
+      "line": 880,
+      "method": "GET",
+      "route": "/api/v1/torchling/governance/appointments",
+      "status": 200,
+      "step": "B599"
+    },
+    {
+      "file": "R13-cc824b/network.jsonl",
+      "line": 881,
+      "method": "GET",
+      "route": "/api/v1/torchling/governance/appointments",
+      "status": 200,
+      "step": "B599"
+    },
+    {
+      "file": "R13-cc824b/network.jsonl",
+      "line": 882,
+      "method": "GET",
+      "route": "/api/v1/torchling/governance/appointments",
+      "status": 200,
+      "step": "B601"
+    }
+  ],
+  "inputs": {
+    "../../../../apps/api/src/routes/company-workspaces.ts": "df4e64554a119feef4e23f646bbb6c8591d485e9b8caec24b7f61eeacb69e326",
+    "../../../../apps/api/src/routes/company-workspace-policy.ts": "df2e3bee8952ed623087dabe9b5cd468ac108cc2678104f9d3d6339b98618010",
+    "../../../../apps/api/src/routes/company-specs.ts": "d0464c8fe4ffeac010c514101049ee1251d0bf320dd4d8754d6fbbdb76035870",
+    "../../../../apps/api/src/routes/company-chat-model.ts": "ffe14836043495e551319dd9cc8bf40014ba115e6c6de5fa84244403d8dedcd6",
+    "../../../../apps/api/src/routes/company-private-chat.ts": "60e0102f177462f96d0842550342ebdb24de806d8cc0072139573879a915ca1b",
+    "../../../../apps/api/src/routes/skills/personal-skill-training.ts": "bf576669c045427761e89188fbdcd3a67c49d2c81571185d916dc94b15a596ab",
+    "../../../../apps/api/src/routes/skills/skill-role-configuration.ts": "182594e0774f4d15651bc2415427452894c014e210266765e3462196054e29b9",
+    "../../../../apps/api/src/routes/skills/skill-center.ts": "34a10c496fd8974af9f1661485be94ffc312b97f11bbc0c9b134a63d730e0e8a",
+    "../../../../apps/api/src/routes/organization/public-appointments.ts": "ee999ca7c40c006d42117ffab5d16d10009cc191f53e44e030244e06356c223d",
+    "../../../../apps/api/src/routes/organization/ai-organizations.ts": "cfa3a1edbaae56c119f55918deb60278e568d24f60fcacf6d872b2ad6a664f01",
+    "../../../../apps/api/src/routes/organization/ai-team-members.ts": "cc2173968fa6b0e40020bc00487f3a07dca6d0d11e21bf9dd0dd8974bfb4112d",
+    "../../../../apps/api/src/routes/operations/workflow-drafts.ts": "b8a8880fe0509c9d6b98a74ab13fffa67d861e3b49c0dd3b70c3e92aa4798cb2",
+    "../../../../apps/api/src/routes/engineering/execution-router.ts": "64d70ba8cf9bdfef03fdcf309e0a81e2066713e2e52c4a7ec88a659225173d8e",
+    "../../../../apps/api/src/torchling/mount.ts": "c7df5bcd4874bd1db63328329ee9c259336bc46693581d28b9dad4eee1195dd7",
+    "../../../../apps/api/src/auth/request-session.ts": "f7b860597e450608bc16700cb98d9f10533f3d5dfc389a71f6d6c1c473f613ae",
+    "../../../../packages/db/src/database/scope.ts": "29b0352e337fe9063260989743eb4933a6aec69cd24875ddafac66094f8b72f0",
+    "../../../../apps/api/src/routes/company-workspace-policy.test.ts": "1d25b4df62a8dbdd240c8569341e343a9982e702040115897bce19497acf40d9",
+    "../../../../apps/api/src/billing/usage-breakdown.ts": "378f30122ec8242cd1a59bbe5fe39f0d8ddc39789ef39720841439e7743544b3",
+    "../../../../packages/db/src/spaces/private-ai-organizations.ts": "f593b65606187185914af1ec71cda2e7c29048c30d3f2c936764ba93627f25e6",
+    "../rehearsal/clone.mjs": "12bf7e6fe67ad3c73b1507ea92f047f79d93455c020a3a0d7c603568f4fbe71b",
+    "../rehearsal/services.mjs": "cb413b95c6009e5c4445029cad6fbc7d7070da99fc2507d56c67c3b5acba5a5e",
+    "../rehearsal/quarantine.mjs": "71b7d183e8bc9cd7c1cc10ae23056e33d4ccc0091e74a1773ed1e70c983cb838",
+    "../seeds/seed.mjs": "6dc152c61138136832830af91224b1222317a7bc0e879b233d9fb6a7cdebd258",
+    "./run.mjs": "1dba063ffa77a58b626a37bc0f2955b5a88e63bf8ecda9c029c411402de49169",
+    "./source.mjs": "3228d0bab13634bab86af72af87da593a426b33278feee7f3827dd6803e48226",
+    "./cases.mjs": "d8f170a3e39788331df652905f9b7fa6a0f4383c77ee9bf9a37442534f3e91bb",
+    "./scope.mjs": "e7f3a6a0e6141041c1270bad73a71326b7b27ec8bb9720553d2378e83a7eeab7",
+    "./skills.mjs": "7e4b6456fee2eb5f1a7de27ccd7e86cdd83029332c3baa3e23476f529437a3b4",
+    "./members.mjs": "04c96b059d1975b013fd5b9ab5037501a4b1f8d6781cf9f441401acd0ba9c991",
+    "./verify.mjs": "7401101c12361e73385b327b59b4887edb709751972e4a6ce4019f45cba909bc",
+    "./appointments.mjs": "2c5a53af3fd132ccddef3467dea739ff3cf26eb7a5b1eca9b6f069e6670fef7b",
+    "./audience.mjs": "6f21947854a9c1fde3fed630af61887b959288a50772b55d341e0ed796ed9448",
+    "../acl/02-archive.sql": "a7c3d9594c68389e6a04b297d8152beed9ed1d3c833dff439a439135c5973b76",
+    "../acl/01-runtime.sql": "46d6e35f17f1b205015484e4c1c9cf1a59c438c9f5081940df81c41784ab55d8",
+    "../acl/03-dispatch.sql": "74876cf3269b9c5db41a4fccaf4fd45b1ebbe79b61cce20c96f509fe4c8b7b6c",
+    "../acl/04-publishing.sql": "699f54e118962b08164a7ac20dec1712fe3ca8123baf79226be8715e57b1ea71",
+    "../acl/05-appointments.sql": "2c486ccc8a5501723b8c049e669518f1e09305621c8b7e5f5255798be5e08922",
+    "../acl/06-appointment-reads.sql": "02a923c64c39187ab49d1cf2449f3a142eba3066a3531d3a06f19f96f243fc50",
+    "../organization/01-members.sql": "96d6eb44996653102611d1887fbb46390c2355050ce38e6e9e865f9610992702"
+  },
+  "checks": [
+    {
+      "phase": "original",
+      "label": "skill-create",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "original",
+      "label": "skill-save",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "original",
+      "label": "skill-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "original",
+      "label": "usage-761",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "kind": "private",
+      "matches": true
+    },
+    {
+      "phase": "original",
+      "label": "usage-762",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "kind": "shared",
+      "matches": true
+    },
+    {
+      "phase": "original",
+      "label": "usage-763",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "kind": "project",
+      "matches": true
+    },
+    {
+      "phase": "original",
+      "label": "usage-764",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "kind": "ai-organization",
+      "matches": true
+    },
+    {
+      "phase": "original",
+      "label": "usage-765",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "kind": "project",
+      "matches": true
+    },
+    {
+      "phase": "original",
+      "label": "appointments-home",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "subjects": 0,
+      "positions": 1,
+      "unassigned": 0
+    },
+    {
+      "phase": "original",
+      "label": "appointments-shared",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "subjects": 1,
+      "positions": 1,
+      "unassigned": 1
+    },
+    {
+      "phase": "original",
+      "label": "main-59-personal",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-108-role",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-112-role",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-155-model",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/chat_reply_choice/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-290-role",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-569-post",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/workspace_requests/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-575-post",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/workspace_requests/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-598-org",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42883/torchling_governance/ParseFuncOrColumn"]
+    },
+    {
+      "phase": "original",
+      "label": "main-599-org",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42883/torchling_governance/ParseFuncOrColumn"]
+    },
+    {
+      "phase": "original",
+      "label": "main-612-org",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/ai_org_changes/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-768-rename",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "original",
+      "label": "main-768-rename-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "original",
+      "label": "main-774-profile",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "original",
+      "label": "main-774-profile-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "original",
+      "label": "main-830-role",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-832-role",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-868-flow",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-870-saveFlow",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/workflow_draft_revisions/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-871-flow",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-872-flow",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-873-flow",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-874-saveFlow",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-875-saveFlow",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-1115-publicModel",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/chat_reply_choice/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-1129-spec",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/bot_specs/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-1133-spec",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/bot_specs/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-1353-router",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/router_settings/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-1777-project",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/workspace_requests/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-1849-role",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-1852-role",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-1971-personal",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "extra-82-org",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42883/torchling_governance/ParseFuncOrColumn"]
+    },
+    {
+      "phase": "original",
+      "label": "extra-83-org",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42883/torchling_governance/ParseFuncOrColumn"]
+    },
+    {
+      "phase": "original",
+      "label": "extra-138-org",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42883/torchling_governance/ParseFuncOrColumn"]
+    },
+    {
+      "phase": "original",
+      "label": "extra-411-role",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "extra-423-role",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "extra-544-saveFlow",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/workflow_draft_revisions/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "pair-preview",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "valid": true
+    },
+    {
+      "phase": "original",
+      "label": "extra-564-saveFlow",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/workflow_draft_revisions/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "mirror-177-router",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/router_settings/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "mirror-599-project",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/workspace_requests/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "mirror-669-role",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "mirror-672-role",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "mirror-791-personal",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "skills-catalog",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "specs-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "original",
+      "label": "skill-load-roles",
+      "status": 500,
+      "expected": 200,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "private-name",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "original",
+      "label": "private-name-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "original",
+      "label": "private-description",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "original",
+      "label": "private-description-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "original",
+      "label": "team-leader-name",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "original",
+      "label": "team-leader-name-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "original",
+      "label": "team-leader-description",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "original",
+      "label": "team-leader-description-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "original",
+      "label": "team-member-name",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "original",
+      "label": "team-member-name-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "original",
+      "label": "team-member-description",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "original",
+      "label": "team-member-description-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "original",
+      "label": "debug-view-1587",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "empty": true
+    },
+    {
+      "phase": "original",
+      "label": "debug-view-1590",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "empty": true
+    },
+    {
+      "phase": "original",
+      "label": "member-main-name",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "original",
+      "label": "member-main-name-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "original",
+      "label": "member-main-description",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "original",
+      "label": "member-main-description-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "original",
+      "label": "member-private-name",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "original",
+      "label": "member-private-name-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "original",
+      "label": "member-private-description",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "original",
+      "label": "member-private-description-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "original",
+      "label": "other-main-name",
+      "status": 403,
+      "expected": 403,
+      "sql": [],
+      "unchanged": true
+    },
+    {
+      "phase": "original",
+      "label": "other-main-description",
+      "status": 403,
+      "expected": 403,
+      "sql": [],
+      "unchanged": true
+    },
+    {
+      "phase": "original",
+      "label": "other-private-name",
+      "status": 403,
+      "expected": 403,
+      "sql": [],
+      "unchanged": true
+    },
+    {
+      "phase": "original",
+      "label": "other-private-description",
+      "status": 403,
+      "expected": 403,
+      "sql": [],
+      "unchanged": true
+    },
+    {
+      "phase": "original",
+      "label": "other-team-name",
+      "status": 403,
+      "expected": 403,
+      "sql": [],
+      "unchanged": true
+    },
+    {
+      "phase": "original",
+      "label": "other-team-description",
+      "status": 403,
+      "expected": 403,
+      "sql": [],
+      "unchanged": true
+    },
+    {
+      "phase": "original",
+      "label": "public-appointments",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "baseline": {
+        "restricted": true,
+        "independent": 1,
+        "eligible": 0
+      }
+    },
+    {
+      "phase": "original",
+      "label": "confirm-0",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "original",
+      "label": "restricted-application",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true,
+      "privileges": {
+        "appointments": {
+          "full_read": true,
+          "any_read": true,
+          "id_read": true,
+          "rls": false,
+          "forced": false,
+          "author": true,
+          "other": true
+        },
+        "appointment_audit": {
+          "full_read": true,
+          "any_read": true,
+          "id_read": true,
+          "rls": false,
+          "forced": false,
+          "author": true,
+          "other": true
+        }
+      }
+    },
+    {
+      "phase": "original",
+      "label": "control-appointments",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "original",
+      "label": "request-reject",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "original",
+      "label": "self-reject",
+      "status": 403,
+      "expected": 403,
+      "sql": [],
+      "persisted": true,
+      "conflictAudit": true
+    },
+    {
+      "phase": "original",
+      "label": "request-approve",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "original",
+      "label": "self-approve",
+      "status": 403,
+      "expected": 403,
+      "sql": [],
+      "persisted": true,
+      "conflictAudit": true
+    },
+    {
+      "phase": "original",
+      "label": "request-withdraw",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "original",
+      "label": "own-withdraw",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "original",
+      "label": "confirm-1",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "original",
+      "label": "nonadmin-pending",
+      "status": 403,
+      "expected": 403,
+      "sql": []
+    },
+    {
+      "phase": "original",
+      "label": "nonadmin-detail",
+      "status": 404,
+      "expected": 404,
+      "sql": []
+    },
+    {
+      "phase": "original",
+      "label": "nonadmin-action",
+      "status": 404,
+      "expected": 404,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "original",
+      "label": "nonadmin-shared-list",
+      "status": 401,
+      "expected": 401,
+      "sql": []
+    },
+    {
+      "phase": "original",
+      "label": "nonadmin-shared-action",
+      "status": 401,
+      "expected": 401,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "original",
+      "label": "confirm-1",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "original",
+      "label": "reviewer-pending",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "submittedVisible": 0,
+      "withdrawnHidden": true,
+      "restrictedHidden": true,
+      "totalsMatch": true,
+      "expectedCount": true,
+      "eligibility": {
+        "member": true,
+        "visible": true,
+        "applicant": true,
+        "home": true,
+        "registered": false,
+        "audience": true,
+        "beneficiary": false
+      },
+      "homeAndMembership": true
+    },
+    {
+      "phase": "original",
+      "label": "restricted-detail",
+      "status": 404,
+      "expected": 404,
+      "sql": []
+    },
+    {
+      "phase": "original",
+      "label": "restricted-action",
+      "status": 404,
+      "expected": 404,
+      "sql": [],
+      "unchanged": true
+    },
+    {
+      "phase": "original",
+      "label": "reviewer-shared",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "submittedVisible": 2,
+      "withdrawnHidden": true,
+      "restrictedHidden": true,
+      "totalsMatch": true,
+      "expectedCount": true
+    },
+    {
+      "phase": "original",
+      "label": "restricted-shared-detail",
+      "status": 404,
+      "expected": 404,
+      "sql": []
+    },
+    {
+      "phase": "original",
+      "label": "reviewer-shared-detail",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "original",
+      "label": "reviewer-detail",
+      "status": 404,
+      "expected": 404,
+      "sql": [],
+      "matches": false
+    },
+    {
+      "phase": "original",
+      "label": "reviewer-cannot-withdraw",
+      "status": 404,
+      "expected": 404,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "original",
+      "label": "revoked-pending",
+      "status": 403,
+      "expected": 403,
+      "sql": []
+    },
+    {
+      "phase": "original",
+      "label": "revoked-action",
+      "status": 404,
+      "expected": 404,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "original",
+      "label": "reviewer-reject",
+      "status": 404,
+      "expected": 404,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "original",
+      "label": "reviewer-approve",
+      "status": 404,
+      "expected": 404,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "skill-create",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "skill-save",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "skill-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "usage-761",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "kind": "private",
+      "matches": true
+    },
+    {
+      "phase": "revised",
+      "label": "usage-762",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "kind": "shared",
+      "matches": true
+    },
+    {
+      "phase": "revised",
+      "label": "usage-763",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "kind": "project",
+      "matches": true
+    },
+    {
+      "phase": "revised",
+      "label": "usage-764",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "kind": "ai-organization",
+      "matches": true
+    },
+    {
+      "phase": "revised",
+      "label": "usage-765",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "kind": "project",
+      "matches": true
+    },
+    {
+      "phase": "revised",
+      "label": "appointments-home",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "subjects": 0,
+      "positions": 1,
+      "unassigned": 0
+    },
+    {
+      "phase": "revised",
+      "label": "appointments-shared",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "subjects": 2,
+      "positions": 1,
+      "unassigned": 2
+    },
+    {
+      "phase": "revised",
+      "label": "main-59-personal",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "read": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-108-role",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "read": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-112-role",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "read": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-155-model",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-155-model-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-290-role",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "read": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-569-post",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-569-post-self",
+      "status": 403,
+      "expected": 403,
+      "sql": [],
+      "unchanged": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-575-post",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-575-post-self",
+      "status": 403,
+      "expected": 403,
+      "sql": [],
+      "unchanged": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-598-org",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "count": 3,
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-598-org-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-599-org",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "count": 2,
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-599-org-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-612-org",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-612-org-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-768-rename",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-768-rename-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-774-profile",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-774-profile-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-830-role",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "read": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-832-role",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "read": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-868-flow",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "read": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-870-saveFlow",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "nodes": 3,
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-870-saveFlow-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-870-saveFlow-stale",
+      "status": 409,
+      "expected": 409,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-871-flow",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "read": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-872-flow",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "read": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-873-flow",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "read": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-874-saveFlow",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "nodes": 10,
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-874-saveFlow-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-874-saveFlow-stale",
+      "status": 409,
+      "expected": 409,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-875-saveFlow",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "nodes": 10,
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-875-saveFlow-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-875-saveFlow-stale",
+      "status": 409,
+      "expected": 409,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-1115-publicModel",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-1115-publicModel-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-1129-spec",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-1129-spec-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-1129-spec-change",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-1129-spec-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-1129-spec-stale",
+      "status": 409,
+      "expected": 409,
+      "sql": [],
+      "unchanged": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-1133-spec",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-1133-spec-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-1133-spec-change",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-1133-spec-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-1133-spec-stale",
+      "status": 409,
+      "expected": 409,
+      "sql": [],
+      "unchanged": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-1353-router",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "read": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-1777-project",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-1777-project-self",
+      "status": 403,
+      "expected": 403,
+      "sql": [],
+      "unchanged": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-1849-role",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "read": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-1852-role",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "read": true
+    },
+    {
+      "phase": "revised",
+      "label": "main-1971-personal",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "read": true
+    },
+    {
+      "phase": "revised",
+      "label": "extra-82-org",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "count": 1,
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "extra-82-org-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "extra-83-org",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "count": 4,
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "extra-83-org-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "extra-138-org",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "count": 2,
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "extra-138-org-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "extra-411-role",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "read": true
+    },
+    {
+      "phase": "revised",
+      "label": "extra-423-role",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "read": true
+    },
+    {
+      "phase": "revised",
+      "label": "extra-544-saveFlow",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "nodes": 3,
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "extra-544-saveFlow-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "extra-544-saveFlow-stale",
+      "status": 409,
+      "expected": 409,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "pair-preview",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "valid": true
+    },
+    {
+      "phase": "revised",
+      "label": "extra-564-saveFlow",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "nodes": 2,
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "extra-564-saveFlow-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "extra-564-saveFlow-stale",
+      "status": 409,
+      "expected": 409,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "mirror-177-router",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "read": true
+    },
+    {
+      "phase": "revised",
+      "label": "mirror-599-project",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "mirror-599-project-self",
+      "status": 403,
+      "expected": 403,
+      "sql": [],
+      "unchanged": true
+    },
+    {
+      "phase": "revised",
+      "label": "mirror-669-role",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "read": true
+    },
+    {
+      "phase": "revised",
+      "label": "mirror-672-role",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "read": true
+    },
+    {
+      "phase": "revised",
+      "label": "mirror-791-personal",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "read": true
+    },
+    {
+      "phase": "revised",
+      "label": "skills-catalog",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "specs-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "skill-load-roles",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "skill-bind",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "skill-load-roles",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "skill-stale",
+      "status": 409,
+      "expected": 409,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "skill-unbind",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "catalog-roles",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "catalog-recommended",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "catalog-roles",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "catalog-unbound",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "catalog-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "catalog-installed",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "catalog-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "catalog-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "catalog-removed",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "catalog-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "other-application",
+      "status": 403,
+      "expected": 403,
+      "sql": [],
+      "unchanged": true
+    },
+    {
+      "phase": "revised",
+      "label": "other-decision",
+      "status": 403,
+      "expected": 403,
+      "sql": [],
+      "unchanged": true
+    },
+    {
+      "phase": "revised",
+      "label": "specs-hidden",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "redacted": true
+    },
+    {
+      "phase": "revised",
+      "label": "specs-new-denied",
+      "status": 403,
+      "expected": 403,
+      "sql": [],
+      "unchanged": true
+    },
+    {
+      "phase": "revised",
+      "label": "specs-update-denied",
+      "status": 403,
+      "expected": 403,
+      "sql": [],
+      "unchanged": true
+    },
+    {
+      "phase": "revised",
+      "label": "team-reopen",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "propose-add",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "confirm-add",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "team-reopen",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "retry-add",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "sameReceipt": true
+    },
+    {
+      "phase": "revised",
+      "label": "team-position",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "propose-assign",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "confirm-assign",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "team-reopen",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "retry-assign",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "sameReceipt": true
+    },
+    {
+      "phase": "revised",
+      "label": "propose-remove",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "confirm-remove",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "team-reopen",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "retry-remove",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "sameReceipt": true
+    },
+    {
+      "phase": "revised",
+      "label": "private-name",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "private-name-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "private-description",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "private-description-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "team-leader-name",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "team-leader-name-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "team-leader-description",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "team-leader-description-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "team-member-name",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "team-member-name-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "team-member-description",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "team-member-description-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "debug-view-1587",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "empty": true
+    },
+    {
+      "phase": "revised",
+      "label": "debug-view-1590",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "empty": true
+    },
+    {
+      "phase": "revised",
+      "label": "member-main-name",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "member-main-name-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "member-main-description",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "member-main-description-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "member-private-name",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "member-private-name-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "member-private-description",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "member-private-description-read",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "other-main-name",
+      "status": 403,
+      "expected": 403,
+      "sql": [],
+      "unchanged": true
+    },
+    {
+      "phase": "revised",
+      "label": "other-main-description",
+      "status": 403,
+      "expected": 403,
+      "sql": [],
+      "unchanged": true
+    },
+    {
+      "phase": "revised",
+      "label": "other-private-name",
+      "status": 403,
+      "expected": 403,
+      "sql": [],
+      "unchanged": true
+    },
+    {
+      "phase": "revised",
+      "label": "other-private-description",
+      "status": 403,
+      "expected": 403,
+      "sql": [],
+      "unchanged": true
+    },
+    {
+      "phase": "revised",
+      "label": "other-team-name",
+      "status": 403,
+      "expected": 403,
+      "sql": [],
+      "unchanged": true
+    },
+    {
+      "phase": "revised",
+      "label": "other-team-description",
+      "status": 403,
+      "expected": 403,
+      "sql": [],
+      "unchanged": true
+    },
+    {
+      "phase": "revised",
+      "label": "other-tenant-name",
+      "status": 403,
+      "expected": 403,
+      "sql": [],
+      "unchanged": true
+    },
+    {
+      "phase": "revised",
+      "label": "other-tenant-description",
+      "status": 403,
+      "expected": 403,
+      "sql": [],
+      "unchanged": true
+    },
+    {
+      "phase": "revised",
+      "label": "public-appointments",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "baseline": {
+        "restricted": true,
+        "independent": 1,
+        "eligible": 0
+      }
+    },
+    {
+      "phase": "revised",
+      "label": "confirm-0",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "restricted-application",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true,
+      "privileges": {
+        "appointments": {
+          "full_read": false,
+          "any_read": false,
+          "id_read": false,
+          "rls": false,
+          "forced": false,
+          "author": "42501",
+          "other": "42501"
+        },
+        "appointment_audit": {
+          "full_read": false,
+          "any_read": false,
+          "id_read": false,
+          "rls": false,
+          "forced": false,
+          "author": "42501",
+          "other": "42501"
+        }
+      },
+      "directReadDenied": true
+    },
+    {
+      "phase": "revised",
+      "label": "control-appointments",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "request-reject",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "self-reject",
+      "status": 403,
+      "expected": 403,
+      "sql": [],
+      "persisted": true,
+      "conflictAudit": true
+    },
+    {
+      "phase": "revised",
+      "label": "request-approve",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "self-approve",
+      "status": 403,
+      "expected": 403,
+      "sql": [],
+      "persisted": true,
+      "conflictAudit": true
+    },
+    {
+      "phase": "revised",
+      "label": "request-withdraw",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "own-withdraw",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "confirm-1",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "nonadmin-pending",
+      "status": 403,
+      "expected": 403,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "nonadmin-detail",
+      "status": 404,
+      "expected": 404,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "nonadmin-action",
+      "status": 404,
+      "expected": 404,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "nonadmin-shared-list",
+      "status": 401,
+      "expected": 401,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "nonadmin-shared-action",
+      "status": 401,
+      "expected": 401,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "confirm-1",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "reviewer-pending",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "submittedVisible": 2,
+      "withdrawnHidden": true,
+      "restrictedHidden": true,
+      "totalsMatch": true,
+      "expectedCount": true,
+      "eligibility": {
+        "member": true,
+        "visible": true,
+        "applicant": true,
+        "home": true,
+        "registered": false,
+        "audience": true,
+        "beneficiary": false
+      },
+      "homeAndMembership": true
+    },
+    {
+      "phase": "revised",
+      "label": "restricted-detail",
+      "status": 404,
+      "expected": 404,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "restricted-action",
+      "status": 404,
+      "expected": 404,
+      "sql": [],
+      "unchanged": true
+    },
+    {
+      "phase": "revised",
+      "label": "reviewer-shared",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "submittedVisible": 2,
+      "withdrawnHidden": true,
+      "restrictedHidden": true,
+      "totalsMatch": true,
+      "expectedCount": true
+    },
+    {
+      "phase": "revised",
+      "label": "restricted-shared-detail",
+      "status": 404,
+      "expected": 404,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "reviewer-shared-detail",
+      "status": 200,
+      "expected": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "reviewer-detail",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "matches": true
+    },
+    {
+      "phase": "revised",
+      "label": "reviewer-reject-detail",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "matches": true
+    },
+    {
+      "phase": "revised",
+      "label": "reviewer-cannot-withdraw",
+      "status": 404,
+      "expected": 404,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "revoked-pending",
+      "status": 403,
+      "expected": 403,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "revoked-action",
+      "status": 404,
+      "expected": 404,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "reviewer-reject",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true,
+      "audit": true,
+      "roster": true
+    },
+    {
+      "phase": "revised",
+      "label": "repeat-reject",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "replayed": true
+    },
+    {
+      "phase": "revised",
+      "label": "opposite-reject",
+      "status": 409,
+      "expected": 409,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "reviewer-approve",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "persisted": true,
+      "audit": true,
+      "roster": true,
+      "permissions": true
+    },
+    {
+      "phase": "revised",
+      "label": "repeat-approve",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "replayed": true
+    },
+    {
+      "phase": "revised",
+      "label": "opposite-approve",
+      "status": 409,
+      "expected": 409,
+      "sql": [],
+      "persisted": true
+    },
+    {
+      "phase": "revised",
+      "label": "reviewer-processed",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "both": true
+    },
+    {
+      "phase": "revised",
+      "label": "reviewer-final",
+      "status": 200,
+      "expected": 200,
+      "sql": [],
+      "submittedVisible": 0,
+      "withdrawnHidden": true,
+      "restrictedHidden": true,
+      "totalsMatch": true,
+      "cleared": true
+    },
+    {
+      "phase": "revised",
+      "label": "foreign-pending",
+      "status": 401,
+      "expected": 401,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "foreign-detail",
+      "status": 401,
+      "expected": 401,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "foreign-decision",
+      "status": 401,
+      "expected": 401,
+      "sql": [],
+      "persisted": true
+    }
+  ],
+  "phases": ["original", "revised"],
+  "passes": 2,
+  "exceptions": [],
+  "ok": true,
+  "isolation": {
+    "oid": 1070411,
+    "dropped": true,
+    "role": {
+      "user": "rakazo_app",
+      "superuser": false,
+      "bypassRls": false,
+      "version": 150019
+    },
+    "api": 45780,
+    "stopped": true,
+    "apiOnly": true,
+    "modelRequests": 0,
+    "blocked": 0,
+    "signIns": 8
+  }
+}

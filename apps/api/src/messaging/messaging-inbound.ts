@@ -47,6 +47,7 @@ import {
   createThreadMessage,
   crossSpaceCommunicationAllowed,
   normalizeMessagingLinkCode,
+  recordCrossSpaceBlock,
   redeemMessagingLinkCode,
   SendClaimLostError,
   SpaceDeletionInProgressError,
@@ -1292,9 +1293,14 @@ async function applyOwnerCommand(
     // can never interleave with the confirmation writes.
     if (
       approved &&
-      !(await crossSpaceCommunicationAllowed(tx, target.connection.requesterBotId, identity.botId))
+      !(await crossSpaceCommunicationAllowed(
+        tx,
+        target.connection.requesterBotId,
+        identity.botId,
+        target.connection.id,
+      ))
     )
-      return false;
+      return null;
     const { count } = await tx.agentConnection.updateMany({
       where: { id: target.connection.id, status: "pending" },
       data: { status: approved ? "approved" : "declined" },
@@ -1326,6 +1332,13 @@ async function applyOwnerCommand(
       await writeConfirmation(deps, tx, confirmation.identity, confirmation.key, confirmation.body);
     return true;
   });
+  if (claimed === null)
+    await recordCrossSpaceBlock(
+      deps.prisma,
+      target.connection.requesterBotId,
+      identity.botId,
+      "messaging_inbound",
+    );
   if (!claimed) return false;
   await deps.delivery.send([
     { identityId: identity.id },

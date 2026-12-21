@@ -252,7 +252,6 @@ export async function openUserSettings(
     | "computer"
     | "billing"
     | "organization"
-    | "labs"
     | "updates",
 ) {
   // A reload keeps settings open because the URL holds them; closing clears the URL at once.

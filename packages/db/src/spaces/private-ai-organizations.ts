@@ -1,119 +1,326 @@
-import { ensureComputerRecord, newComputerKind, resolveDefaultComputerMode } from "../computers/computers.js";
+import { appointOnCreate } from "../stage-a/access/creation.js";
+
+export { appointOnCreate, projectBot } from "../stage-a/access/creation.js";
+
+import { randomUUID } from "node:crypto";
+import { botTemplateOrigin, ClientError, findBotTemplate } from "@rakazo/core";
+import {
+  computerScopeKey,
+  ensureComputerRecord,
+  newComputerKind,
+  resolveDefaultComputerMode,
+} from "../computers/computers.js";
+import type { PrismaClient } from "../database/client.js";
+import { Prisma } from "../database/client.js";
+import { currentDbContext } from "../database/row-security.js";
 import { storedMessageBlocks } from "../threads/message-blocks.js";
-import {randomUUID} from "node:crypto";
-import {botTemplateOrigin, ClientError, findBotTemplate} from "@rakazo/core";
-import {Prisma,type PrismaClient} from "../database/client.js";
-import {createOwnSpace,lockOrganizationSpaces,MAX_SPACES_PER_MEMBER,normalizeSpaceName,SpaceLimitError} from "./spaces.js";
+import {
+  countActiveSpacesForMember,
+  createOwnSpace,
+  lockOrganizationSpaces,
+  MAX_SPACES_PER_MEMBER,
+  normalizeSpaceName,
+  SpaceLimitError,
+} from "./spaces.js";
 
 export type AiTeamInput = {
-  kind:"evolution"|"coding"|"custom"; name:string; charter:string; requestId:string;
-  members:{template:string;name?:string}[];
+  kind: "evolution" | "coding" | "custom";
+  name: string;
+  charter: string;
+  requestId: string;
+  members: { template: string; name?: string; initialDuties?: string }[];
 };
-export const evolutionMembers=[{template:"BOT-E01"},{template:"BOT-E02"}];
-export const evolutionCharter="根据用户授权的交付证据提出改进，独立评测后交用户决定是否采用。";
-type Tx=Prisma.TransactionClient;
+export const evolutionMembers = [{ template: "BOT-E01" }, { template: "BOT-E02" }];
+export const evolutionCharter = "根据用户授权的交付证据提出改进，独立评测后交用户决定是否采用。";
+type Tx = Prisma.TransactionClient;
 /** Repair pre-existing organization members on first use, and provision new members atomically. */
-export async function ensureTeamComputers(tx:Tx,org:string,uid:string,space:string) {
-  const missing = await tx.$queryRaw<{id:string}[]>`SELECT b.id FROM public.bots b
+export async function ensureTeamComputers(
+  tx: Tx,
+  org: string,
+  uid: string,
+  space: string,
+  workspace: "private" | "ai-organization" = "ai-organization",
+  newlyCreated?: string,
+) {
+  const missing =
+    workspace === "private"
+      ? await tx.$queryRaw<
+          { id: string }[]
+        >`SELECT b.id FROM torchling_governance.personal_workspaces h
+      JOIN public.bots b ON b."spaceId"=h.space AND b."userId"=h.uid
+      JOIN public.member m ON m."organizationId"=h.org AND m."userId"=h.uid AND m.role IN ('owner','admin','member')
+      JOIN public.spaces s ON s.id=h.space AND s."organizationId"=h.org
+      JOIN public."user" u ON u.id=h.uid AND u."deactivatedAt" IS NULL
+      WHERE h.org=${org} AND h.uid=${uid} AND h.space=${space}
+        AND s."pausedAt" IS NULL AND s."deletingAt" IS NULL AND b."archivedAt" IS NULL
+        AND b."computerId" IS NULL AND NOT b."computerSwitching"
+        AND EXISTS (SELECT FROM public.space_members sm WHERE sm."spaceId"=h.space AND sm."userId"=h.uid AND sm."organizationId"=h.org AND sm.role IN ('owner','admin','member'))
+        AND NOT EXISTS (SELECT FROM public.space_members sm WHERE sm."spaceId"=h.space AND sm."userId"<>h.uid)
+      ORDER BY b.id FOR UPDATE OF b FOR SHARE OF h,m,u,s`
+      : await tx.$queryRaw<{ id: string }[]>`SELECT b.id FROM public.bots b
     JOIN torchling_governance.ai_org_members m ON m.bot=b.id
     JOIN torchling_governance.ai_organizations a ON a.id=m.ai_org AND a.owner_id=b."userId" AND a.space_id=b."spaceId"
     WHERE a.org=${org} AND a.owner_id=${uid} AND a.space_id=${space} AND b."archivedAt" IS NULL
       AND b."computerId" IS NULL ORDER BY b.id FOR UPDATE OF b`;
+  if (newlyCreated && !missing.some((row) => row.id === newlyCreated))
+    throw new ClientError("CONFLICT", "无法确认新建 Bot 的电脑归属");
   if (!missing.length) return;
-  const settings = await tx.deploymentSettings.findUnique({where:{id:"default"},select:{computerHost:true}});
-  const kind = newComputerKind(process.env.SANDBOX_PROVIDER ?? "docker",settings?.computerHost);
+  const settings = await tx.deploymentSettings.findUnique({
+    where: { id: "default" },
+    select: { computerHost: true },
+  });
+  const kind = newComputerKind(process.env.SANDBOX_PROVIDER ?? "docker", settings?.computerHost);
   const mode = resolveDefaultComputerMode();
-  for (const {id} of missing) {
-    const computer = await ensureComputerRecord(tx,{mode,kind,spaceId:space,userId:uid,botId:id});
-    await tx.bot.update({where:{id},data:{computerId:computer.id}});
+  for (const { id } of missing) {
+    const input = { mode, kind, spaceId: space, userId: uid, botId: id };
+    const computer = await ensureComputerRecord(tx, input);
+    if (
+      workspace === "private" &&
+      (computer.spaceId !== space ||
+        computer.userId !== uid ||
+        computer.scope !== mode ||
+        computer.scopeKey !== computerScopeKey(input))
+    )
+      throw new ClientError("CONFLICT", "私人 Bot 的电脑归属不匹配");
+    await tx.bot.update({ where: { id }, data: { computerId: computer.id } });
   }
 }
 
-export async function createPrivateAiTeam(tx:Tx,org:string,uid:string,input:AiTeamInput,isDefault=false){
-  if (input.members.length < 1 || input.members.length > 16 || !input.charter.trim() || input.charter.length > 4000)
+export async function createAiMemberBot(
+  tx: Tx,
+  space: string,
+  uid: string,
+  member: AiTeamInput["members"][number],
+  leader = false,
+) {
+  const template = findBotTemplate(member.template);
+  if (!template?.profile || template.id === "BOT-001")
+    throw new ClientError("BAD_REQUEST", "请选择适用于组织的成员模板");
+  const role = template.profile.role.id;
+  const bot = await tx.bot.create({
+    data: {
+      spaceId: space,
+      userId: uid,
+      name: member.name?.trim() || template.name,
+      instructions: template.instructions,
+      description: member.initialDuties?.trim() || template.description,
+      color: leader ? "#805ad5" : "#0e7490",
+      fleetManagement: false,
+      crossSpaceCommunication: false,
+      dailyCheckIns: false,
+      thread: { create: { spaceId: space, userId: uid } },
+    },
+    select: { id: true },
+  });
+  await tx.agentImport.create({
+    data: {
+      userId: uid,
+      spaceId: space,
+      botId: bot.id,
+      source: "template",
+      created: { templateOrigin: botTemplateOrigin(template)! },
+    },
+  });
+  return {
+    bot: bot.id,
+    name: member.name?.trim() || template.name,
+    template: template.id,
+    version: template.version,
+    role,
+  };
+}
+
+export async function createPrivateAiTeam(
+  tx: Tx,
+  org: string,
+  uid: string,
+  input: AiTeamInput,
+  isDefault = false,
+  sessionId?: string,
+  options?: { skipPrecheckRowLock?: boolean; plannedSpaceId?: string },
+) {
+  if (
+    input.members.length < 1 ||
+    input.members.length > 16 ||
+    !input.charter.trim() ||
+    input.charter.length > 4000
+  )
     throw new ClientError("BAD_REQUEST", "请填写组织纲领并选择一至十六名成员");
-  await lockOrganizationSpaces(tx,org);
-  const [home]=await tx.$queryRaw<{space:string}[]>`SELECT h.space FROM torchling_governance.personal_workspaces h
+  if (!isDefault && !sessionId) throw new ClientError("FORBIDDEN", "请重新登录后创建组织");
+  await lockOrganizationSpaces(tx, org);
+  const [home] = await tx.$queryRaw<
+    { space: string }[]
+  >`SELECT h.space FROM torchling_governance.personal_workspaces h
     JOIN public.member m ON m."organizationId"=h.org AND m."userId"=h.uid
     JOIN public."user" u ON u.id=h.uid AND u."deactivatedAt" IS NULL
-    WHERE h.org=${org} AND h.uid=${uid} AND m.role IN ('owner','admin','member') FOR SHARE OF m,u`;
-  if(!home)throw new ClientError("FORBIDDEN","此账号没有私人空间");
-  const [prior]=await tx.$queryRaw<{id:string}[]>`SELECT id FROM torchling_governance.ai_organizations
+    WHERE h.org=${org} AND h.uid=${uid} AND m.role IN ('owner','admin','member') ${options?.skipPrecheckRowLock ? Prisma.empty : Prisma.sql`FOR SHARE OF m,u`}`;
+  if (!home) throw new ClientError("FORBIDDEN", "此账号没有私人空间");
+  const [prior] = await tx.$queryRaw<
+    { id: string }[]
+  >`SELECT id FROM torchling_governance.ai_organizations
     WHERE org=${org} AND owner_id=${uid} AND (request_id=${input.requestId}::uuid OR (${isDefault} AND is_default))`;
-  if(prior)return prior.id;
-  if(await tx.spaceMember.count({where:{organizationId:org,userId:uid}})>=MAX_SPACES_PER_MEMBER)throw new SpaceLimitError();
-  if(await tx.space.count({where:{organizationId:org,isDefault:true,deletingAt:{not:null}}}))throw new ClientError("CONFLICT","企业空间正在注销");
-  const name=normalizeSpaceName(input.name);
-  const space=await createOwnSpace(tx,{organizationId:org,userId:uid,name},true);
-  await tx.spaceSettingOverride.create({data:{spaceId:space,userId:uid,setting:"credentials"}});
-  const team=randomUUID();
-  for(const [index,member] of input.members.entries()){
-    const template=findBotTemplate(member.template);
-    if(!template?.profile || template.id==="BOT-001")throw new ClientError("BAD_REQUEST","请选择适用于组织的成员模板");
-    const role=template.profile.role.id;
-    const bot=await tx.bot.create({data:{spaceId:space,userId:uid,name:member.name?.trim()||template.name,
-      instructions:template.instructions,description:template.description,color:index===0?"#805ad5":"#0e7490",
-      fleetManagement:false,crossSpaceCommunication:false,dailyCheckIns:false,
-      thread:{create:{spaceId:space,userId:uid}}},select:{id:true}});
-    if(index===0){
+  if (prior) return prior.id;
+  if ((await countActiveSpacesForMember(tx, org, uid)) >= MAX_SPACES_PER_MEMBER)
+    throw new SpaceLimitError();
+  if (
+    await tx.space.count({
+      where: { organizationId: org, isDefault: true, deletingAt: { not: null } },
+    })
+  )
+    throw new ClientError("CONFLICT", "企业空间正在注销");
+  const name = normalizeSpaceName(input.name);
+  // Only an already verified home transaction may resume its original scope.
+  // createOwnSpace scopes its defaults to the new team on this same connection.
+  const [homeContext] =
+    isDefault && input.kind === "evolution" && currentDbContext()?.kind === "system"
+      ? await tx.$queryRaw<{ space: string; uid: string; bypass: string }[]>`
+          SELECT current_setting('app.space_id') AS space, current_setting('app.user_id') AS uid,
+                 current_setting('app.rls_bypass') AS bypass
+          FROM torchling_governance.check_home_context()`
+      : [];
+  const space = await createOwnSpace(
+    tx,
+    { organizationId: org, userId: uid, name },
+    true,
+    options?.plannedSpaceId,
+  );
+  if (homeContext) {
+    await tx.$queryRaw`SELECT set_config('app.space_id', ${homeContext.space}, true),
+      set_config('app.user_id', ${homeContext.uid}, true),
+      set_config('app.rls_bypass', ${homeContext.bypass}, true)`;
+  }
+  if (options?.plannedSpaceId) {
+    await tx.$executeRaw`INSERT INTO public.space_setting_overrides("spaceId","userId",setting) VALUES(${space},${uid},'credentials')`;
+  } else
+    await tx.spaceSettingOverride.create({
+      select: { spaceId: true },
+      data: { spaceId: space, userId: uid, setting: "credentials" },
+    });
+  const team = randomUUID();
+  const roster: Awaited<ReturnType<typeof createAiMemberBot>>[] = [];
+  for (const [index, member] of input.members.entries()) {
+    const info = await createAiMemberBot(tx, space, uid, member, index === 0);
+    if (!isDefault) {
+      roster.push(info);
+      continue;
+    }
+    if (index === 0) {
       await tx.$executeRaw`INSERT INTO torchling_governance.ai_organizations(id,org,owner_id,space_id,leader,kind,is_default,name,charter,request_id)
-        VALUES(${team}::uuid,${org},${uid},${space},${bot.id},${input.kind},${isDefault},${name},${input.charter},${input.requestId}::uuid)`;
+        VALUES(${team}::uuid,${org},${uid},${space},${info.bot},${input.kind},${isDefault},${name},${input.charter},${input.requestId}::uuid)`;
       await tx.$executeRaw`INSERT INTO torchling_governance.workflow_coordinators(org,owner_id,space_id,bot,revision,active)
-        VALUES(${org},${uid},${space},${bot.id},1,true)`;
+        VALUES(${org},${uid},${space},${info.bot},1,true)`;
     }
     await tx.$executeRaw`INSERT INTO torchling_governance.ai_org_members(ai_org,bot,template_id,template_revision)
-      VALUES(${team}::uuid,${bot.id},${template.id},${template.version})`;
-    await tx.$executeRaw`INSERT INTO torchling_governance.private_bot_positions(bot,owner_id,space_id,roles,revision)
-      VALUES(${bot.id},${uid},${space},ARRAY[${role}]::text[],1)`;
-    await tx.agentImport.create({data:{userId:uid,spaceId:space,botId:bot.id,source:"template",
-      created:{templateOrigin:botTemplateOrigin(template)!}}});
+      VALUES(${team}::uuid,${info.bot},${info.template},${info.version})`;
+    await appointOnCreate(tx, { ...info, org, space, uid }, { kind: "default" });
   }
-  await ensureTeamComputers(tx,org,uid,space);
+  if (!isDefault) {
+    const [registered] = await tx.$queryRaw<
+      { ok: boolean }[]
+    >`SELECT torchling_governance.register_private_team(
+     ${sessionId},${team}::uuid,${input.requestId}::uuid,${input.kind},${name},${input.charter},${JSON.stringify(roster)}::jsonb) AS ok`;
+    if (!registered?.ok) throw new ClientError("FORBIDDEN", "无权创建这个私人组织");
+    for (const info of roster)
+      await appointOnCreate(tx, { ...info, org, space, uid }, { kind: "registered" });
+  }
+  await ensureTeamComputers(tx, org, uid, space);
   return team;
 }
 
 // Initialize only newly provisioned private homes. Preserve existing profiles and team choices.
-export async function ensureCompanyHome(prisma:PrismaClient,org:string,uid:string){
-  return prisma.$transaction(async tx=>{
+export async function ensureCompanyHome(prisma: PrismaClient, org: string, uid: string) {
+  return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('company-home/'||${org}||'/'||${uid},0))`;
-    const before=await tx.$queryRaw`SELECT 1 FROM torchling_governance.personal_workspaces WHERE org=${org} AND uid=${uid}` as unknown[];
-    const existingBots = before.length ? [] : await tx.bot.findMany({
-      where: { userId: uid, space: { organizationId: org } }, select: { id: true },
-    });
+    const before =
+      (await tx.$queryRaw`SELECT 1 FROM torchling_governance.personal_workspaces WHERE org=${org} AND uid=${uid}`) as unknown[];
+    const existingBots = before.length
+      ? []
+      : await tx.bot.findMany({
+          where: { userId: uid, space: { organizationId: org } },
+          select: { id: true },
+        });
     await tx.$executeRaw`SELECT torchling_governance.ensure_workspaces(${org},${uid})`;
-    if(before.length)return;
-    const [home]=await tx.$queryRaw<{space:string;main_bot:string}[]>`SELECT space,main_bot FROM torchling_governance.personal_workspaces WHERE org=${org} AND uid=${uid}`;
-    if(!home)return;
-    if (!existingBots.some(bot => bot.id === home.main_bot)) {
+    if (before.length) return;
+    const [home] = await tx.$queryRaw<
+      { space: string; main_bot: string }[]
+    >`SELECT space,main_bot FROM torchling_governance.personal_workspaces WHERE org=${org} AND uid=${uid}`;
+    if (!home) return;
+    if (!existingBots.some((bot) => bot.id === home.main_bot)) {
       const template = findBotTemplate("BOT-001");
       const origin = template && botTemplateOrigin(template);
       if (!template || !origin) throw new Error("缺少 BOT-001 私人主助手模板");
       const user = await tx.user.findUniqueOrThrow({ where: { id: uid }, select: { name: true } });
-      await tx.bot.update({ where: { id: home.main_bot }, data: {
-        name: user.name.trim() ? "Torchling · " + user.name.trim() : "我的 Torchling",
-        instructions: template.instructions, description: template.description,
-      } });
-      await tx.agentImport.create({ data: {
-        userId: uid, spaceId: home.space, botId: home.main_bot,
-        source: "template", created: { templateOrigin: origin },
-      } });
+      await tx.bot.update({
+        where: { id: home.main_bot },
+        data: {
+          name: user.name.trim() ? `Torchling · ${user.name.trim()}` : "我的 Torchling",
+          instructions: template.instructions,
+          description: template.description,
+        },
+      });
+      await tx.agentImport.create({
+        data: {
+          userId: uid,
+          spaceId: home.space,
+          botId: home.main_bot,
+          source: "template",
+          created: { templateOrigin: origin },
+        },
+      });
     }
     await tx.$executeRaw`INSERT INTO torchling_governance.workflow_coordinators(org,owner_id,space_id,bot,revision,active)
       VALUES(${org},${uid},${home.space},${home.main_bot},1,true) ON CONFLICT DO NOTHING`;
-    await createPrivateAiTeam(tx,org,uid,{kind:"evolution",name:"我的进化组织",charter:evolutionCharter,
-      requestId:randomUUID(),members:evolutionMembers},true);
+    await createPrivateAiTeam(
+      tx,
+      org,
+      uid,
+      {
+        kind: "evolution",
+        name: "我的进化组织",
+        charter: evolutionCharter,
+        requestId: randomUUID(),
+        members: evolutionMembers,
+      },
+      true,
+    );
   });
 }
 
 /** Only a persisted direct message written by the owner to the active leader can confirm a draft. */
-export async function confirmAiCharter(db:PrismaClient,actor:{userId:string;spaceId:string},org:string,bot:string,thread:string,nonce:string,draft:string){
-  return db.$transaction(async tx=>{
-    const message=await tx.message.findFirst({where:{threadId:thread,clientNonce:nonce,role:"user",authorUserId:actor.userId,
-      thread:{botId:bot,spaceId:actor.spaceId,userId:actor.userId,groupId:null,externalConversationId:null}}});
-    if(!message)return false;
-    const blocks=storedMessageBlocks(message);
-    if(blocks.length!==1 || blocks[0]?.kind!=="text" || blocks[0].text.trim()!=="确认组织纲领 "+draft)return false;
-    const [approved]=await tx.$queryRaw<{id:string}[]>`WITH applied AS (
+export async function confirmAiCharter(
+  db: PrismaClient,
+  actor: { userId: string; spaceId: string },
+  org: string,
+  bot: string,
+  thread: string,
+  nonce: string,
+  draft: string,
+) {
+  return db.$transaction(async (tx) => {
+    const message = await tx.message.findFirst({
+      where: {
+        threadId: thread,
+        clientNonce: nonce,
+        role: "user",
+        authorUserId: actor.userId,
+        thread: {
+          botId: bot,
+          spaceId: actor.spaceId,
+          userId: actor.userId,
+          groupId: null,
+          externalConversationId: null,
+        },
+      },
+    });
+    if (!message) return false;
+    const blocks = storedMessageBlocks(message);
+    if (
+      blocks.length !== 1 ||
+      blocks[0]?.kind !== "text" ||
+      blocks[0].text.trim() !== `确认组织纲领 ${draft}`
+    )
+      return false;
+    const [approved] = await tx.$queryRaw<{ id: string }[]>`WITH applied AS (
       UPDATE torchling_governance.ai_organizations a SET charter=d.charter,revision=a.revision+1
       FROM torchling_governance.ai_org_changes d,torchling_governance.workflow_coordinators w,public.member m
       WHERE d.id=${draft}::uuid AND d.ai_org=a.id AND d.author=${actor.userId} AND d.base_revision=a.revision
@@ -123,7 +330,9 @@ export async function confirmAiCharter(db:PrismaClient,actor:{userId:string;spac
       UPDATE torchling_governance.ai_org_changes d SET approved_at=now(),approved_message=${message.id}
       FROM applied WHERE applied.id=d.id RETURNING d.id`;
     if (approved) return true;
-    const [replay]=await tx.$queryRaw<unknown[]>`SELECT 1 FROM torchling_governance.ai_org_changes WHERE id=${draft}::uuid AND approved_message=${message.id} AND author=${actor.userId}`;
+    const [replay] = await tx.$queryRaw<
+      unknown[]
+    >`SELECT 1 FROM torchling_governance.ai_org_changes WHERE id=${draft}::uuid AND approved_message=${message.id} AND author=${actor.userId}`;
     return !!replay;
   });
 }

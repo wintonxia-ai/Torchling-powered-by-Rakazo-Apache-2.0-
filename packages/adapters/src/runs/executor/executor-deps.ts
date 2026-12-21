@@ -20,8 +20,7 @@ import type {
   TransactionalEmailProvider,
   WebProvider,
 } from "@rakazo/adapter-kit";
-import type { LabFeature } from "@rakazo/contracts";
-import type { PrismaClient, RunLease, ThreadEvents } from "@rakazo/db";
+import type { FinalizeRunInput, PrismaClient, RunLease, ThreadEvents } from "@rakazo/db";
 import type {
   CloudAgentConnection,
   UserCloudAgents,
@@ -35,6 +34,12 @@ import type { CodexLiveCatalog } from "../../runtime/pi/models/pi-codex-catalog.
 import type { TicketChangeNotifier } from "../../tasks/ticket-changes.js";
 
 export interface ExecutorDeps {
+  onNativeRunCompleted?: (
+    run: Pick<
+      FinalizeRunInput,
+      "runId" | "taskId" | "spaceId" | "threadId" | "botId" | "attemptId" | "leaseFence"
+    >,
+  ) => Promise<void>;
   projectDraftTool?: (call: {
     runId: string;
     taskId: string;
@@ -80,8 +85,6 @@ export interface ExecutorDeps {
   jobs: JobPublisher;
   /** Publishes board-change signals and wakes ticket owners; absent disables both. */
   onTicketChange?: TicketChangeNotifier;
-  /** Labs features this deployment turns on for every account. */
-  deploymentLabs?: readonly LabFeature[];
   phoneCallsEnabled?: boolean;
   /** The domain bot email addresses are on; absent when this server receives no email. */
   inboundEmailDomain?: string;

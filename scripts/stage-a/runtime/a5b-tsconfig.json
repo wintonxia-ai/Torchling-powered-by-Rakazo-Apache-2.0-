@@ -1,0 +1,18 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "paths": {
+      "#a5b-gateway": ["../../../apps/api/src/torchling/stage-a-gateway/gateway.ts"],
+      "#a5b-fixtures": ["../../../packages/local-runtime/src/queue/fixtures.ts"],
+      "@rakazo/local-runtime": ["../../../packages/local-runtime/src/bootstrap/index.ts"]
+    },
+    "noEmit": true
+  },
+  "include": [
+    "a5b-native.mts",
+    "a5b-reconnect.test.mts",
+    "../../../packages/adapters/src/providers/agent-cli/codex-app-server/probe.mts",
+    "../../../packages/db/src/stage-a/runtime/pg-probe.mts",
+    "../../../packages/db/src/stage-a/runtime/pg-binding.mts"
+  ]
+}

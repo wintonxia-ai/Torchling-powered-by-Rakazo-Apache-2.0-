@@ -2,10 +2,6 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import { canDeleteOrganization } from "@rakazo/core";
 import {
   Button,
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuGroup,
@@ -25,6 +21,7 @@ import {
   DeleteOrganizationDialog,
   removeOrganization,
 } from "../../pages/settings/OrganizationSettingsPanel";
+import { TorchlingModal } from "../TorchlingModal";
 import { DeleteAccountForm, hasDeleteRedirectError } from "./AccountAccess";
 
 /**
@@ -108,16 +105,14 @@ export function AccountMenu({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-      <Dialog open={deleting} onOpenChange={setDeleting}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>
-              <Trans>Delete account</Trans>
-            </DialogTitle>
-          </DialogHeader>
-          <DeleteAccountForm open />
-        </DialogContent>
-      </Dialog>
+      <TorchlingModal
+        size="sm"
+        open={deleting}
+        title={<Trans>Delete account</Trans>}
+        onClose={() => setDeleting(false)}
+      >
+        <DeleteAccountForm open />
+      </TorchlingModal>
       {deletingOrganization && deletableOrganization ? (
         <DeleteOrganizationDialog
           organization={deletableOrganization}

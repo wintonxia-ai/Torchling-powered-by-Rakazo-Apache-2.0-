@@ -22,6 +22,7 @@ import {
 } from "./integration-settings.js";
 import {
   BotMcpServerSchema,
+  McpAssignmentPolicySchema,
   McpRemoteEndpointSchema,
   McpServerConfigInput,
   McpServerSchema,
@@ -201,6 +202,7 @@ export const integrationsRpc = {
             assignments: z.array(
               z.object({
                 serverId: Id,
+                ...McpAssignmentPolicySchema.shape,
                 allowAllTools: z.boolean().default(true),
                 allowedTools: z.array(z.string().min(1).max(200)).max(500).default([]),
               }),

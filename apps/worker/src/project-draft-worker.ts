@@ -1,6 +1,6 @@
-import { setTimeout as sleep } from "node:timers/promises";
+import { abortableDelay } from "@rakazo/core";
 import type { Pool } from "@rakazo/db";
-import { consumeDraft } from "../../../yansheng/governance/bot-drafts.js";
+import { consumeDraft } from "@rakazo/db/torchling-bot-drafts";
 
 export async function runDraftWorker(
   pool: Pool,
@@ -13,10 +13,6 @@ export async function runDraftWorker(
     } catch (error) {
       onError(error);
     }
-    try {
-      await sleep(1000, undefined, { signal });
-    } catch (error) {
-      if (!signal.aborted) throw error;
-    }
+    await abortableDelay(1000, signal);
   }
 }

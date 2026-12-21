@@ -72,7 +72,7 @@ function get(port: number, pathname: string, headers: http.OutgoingHttpHeaders =
   );
 }
 
-function upgrade(port: number, host: string, pathname = USER_DEVICE_CONNECT_PATH) {
+function upgrade(port: number, host: string, pathname: string = USER_DEVICE_CONNECT_PATH) {
   return new Promise<number | undefined>((resolve, reject) => {
     const request = http.request({
       host: "127.0.0.1",
@@ -208,6 +208,12 @@ describe("standalone web server", () => {
     const port = await start();
 
     await expect(upgrade(port, "app.example.test")).resolves.toBe(101);
+    await expect(
+      upgrade(port, "app.example.test", "/api/v1/torchling/stage-a/status"),
+    ).resolves.toBe(101);
+    await expect(
+      upgrade(port, "app.example.test", "/api/v1/torchling/stage-a/approvers"),
+    ).resolves.toBe(404);
     await expect(upgrade(port, "evil.example")).resolves.toBe(404);
   });
 

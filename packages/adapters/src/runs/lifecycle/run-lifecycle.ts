@@ -1,5 +1,4 @@
 import {
-  SandboxDamagedError,
   SandboxDiskTooLargeError,
   SandboxRateLimitError,
   SandboxUnavailableError,
@@ -12,13 +11,19 @@ import {
   displayName,
   isTerminal,
   nextFence,
+  normalizeRunError,
   PERSON_RUN_TRIGGERS,
   redactSecrets,
   truncatePlainText,
   userRunError,
 } from "@rakazo/core";
 import type { Prisma, PrismaClient } from "@rakazo/db";
-import { databaseOutage, retryWhileDatabaseUnavailable, spaceTakesWork, TorchRequiredSkillUnavailable } from "@rakazo/db";
+import {
+  databaseOutage,
+  retryWhileDatabaseUnavailable,
+  spaceTakesWork,
+  TorchRequiredSkillUnavailable,
+} from "@rakazo/db";
 import { bestEffort, getLogger } from "@rakazo/logging";
 import { sanitizedError } from "@rakazo/logging/monitoring";
 import { sleepDeferReason } from "../../computers/computer-idle.js";
@@ -129,7 +134,10 @@ export async function failRunBeforeTurn(
       deps,
       run,
       { id: run.botId, name: botName },
-      `Could not complete the delegated request: ${message}`,
+      {
+        question: `内部协作咨询未能完成。${message === "Bot has no computer" ? normalizeRunError(message).summary : message}`,
+        request: `Could not complete the delegated request: ${message}`,
+      },
       "status",
       { forceUnread: true },
     ).catch((error) => getLogger().error("bot message failure return", error));
@@ -515,9 +523,11 @@ export async function retryRunSetup(
   const diskTooLarge = setupError instanceof SandboxDiskTooLargeError;
   const skillDenial = setupError instanceof TorchRequiredSkillUnavailable;
   const setupMessage = redactSecrets(
-    skillDenial ? setupError.message : recoveryRequired
-      ? computerRunError(setupError)
-      : userRunError(diskTooLarge ? setupError : failure),
+    skillDenial
+      ? setupError.message
+      : recoveryRequired
+        ? computerRunError(setupError)
+        : userRunError(diskTooLarge ? setupError : failure),
     runSecrets,
   );
   const reportedSetupError = sanitizedError(setupError, (text) => redactSecrets(text, runSecrets));
@@ -532,7 +542,11 @@ export async function retryRunSetup(
     setupError instanceof VaultKeyUnavailableError;
   // Computer recovery needs user action, and a task without authorization must end.
   const cannotContinue =
-    skillDenial || recoveryRequired || diskTooLarge || setupError instanceof RunOriginUnauthorizedError;
+    (setupError instanceof Error && setupError.message === "Bot has no computer") ||
+    skillDenial ||
+    recoveryRequired ||
+    diskTooLarge ||
+    setupError instanceof RunOriginUnauthorizedError;
   // Named here, not left to the log context, so the line is found by run wherever it is written.
   const runFields = {
     "run.id": runId,

@@ -1,6 +1,6 @@
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { ClientError } from "../primitives/client-error.js";
-import { formatForcedSkillPrompt } from "./agent-skill.prompt.js";
+import { formatForcedSkillPrompt, skillPromptContent } from "./agent-skill.prompt.js";
 
 /**
  * Skills: reusable how-to recipes written as SKILL.md files.
@@ -71,7 +71,7 @@ export function parseSkillMd(content: string): ParsedSkillMd | { error: string }
   const trimmed = content.replace(/^\uFEFF/, "");
   const match = FRONTMATTER_FENCE.exec(trimmed);
   if (!match) {
-    return { error: "SKILL.md must start with YAML frontmatter (--- ... ---)." };
+    return { error: "请在 SKILL.md 开头用两行 --- 包住 YAML 格式的技能信息。" };
   }
   const frontmatterText = match[1] ?? "";
   const body = trimmed.slice(match[0].length).replace(/^\r?\n/, "");
@@ -79,21 +79,24 @@ export function parseSkillMd(content: string): ParsedSkillMd | { error: string }
   try {
     const parsed = parseSkillFrontmatter(`${frontmatterText}\n`);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-      throw new Error("SKILL.md frontmatter must be a YAML object.");
+      return { error: "SKILL.md 开头的技能信息必须是 YAML 对象。" };
     }
     frontmatter = parsed as Record<string, unknown>;
   } catch (error) {
     return {
-      error: error instanceof Error ? error.message : "Invalid SKILL.md frontmatter.",
+      error:
+        error instanceof ClientError
+          ? error.message
+          : "SKILL.md 开头的技能信息无效，请检查 YAML 格式。",
     };
   }
   const name = stringifySkillField(frontmatter.name);
   const description = stringifySkillField(frontmatter.description);
-  if (!name) return { error: "SKILL.md frontmatter requires name." };
-  if (!description) return { error: "SKILL.md frontmatter requires description." };
-  if (name.length > 80) return { error: "Skill name must be at most 80 characters." };
+  if (!name) return { error: "请在 SKILL.md 开头填写技能名称（name）。" };
+  if (!description) return { error: "请在 SKILL.md 开头填写技能简介（description）。" };
+  if (name.length > 80) return { error: "技能名称不能超过 80 个字符。" };
   if (description.length > 2000) {
-    return { error: "Skill description must be at most 2000 characters." };
+    return { error: "技能简介不能超过 2000 个字符。" };
   }
   return { name, description, body, frontmatter };
 }
@@ -206,14 +209,11 @@ function assertSafeFrontmatter(value: unknown): void {
   const checkedDepth = new Map<object, number>();
   const visit = (current: unknown, depth: number) => {
     if (depth > MAX_FRONTMATTER_DEPTH) {
-      throw new ClientError("BAD_REQUEST", "SKILL.md frontmatter is nested too deeply.");
+      throw new ClientError("BAD_REQUEST", "SKILL.md 开头的技能信息嵌套层级过深。");
     }
     if (current === null || typeof current !== "object") return;
     if (ancestors.has(current)) {
-      throw new ClientError(
-        "BAD_REQUEST",
-        "SKILL.md frontmatter cannot contain recursive YAML aliases.",
-      );
+      throw new ClientError("BAD_REQUEST", "SKILL.md 开头的技能信息不能包含循环引用的 YAML 别名。");
     }
     if ((checkedDepth.get(current) ?? -1) >= depth) return;
     checkedDepth.set(current, depth);
@@ -235,13 +235,13 @@ export function buildSkillMd(input: {
 }): string {
   const name = input.name.trim();
   const description = input.description.trim();
-  if (!name) throw new ClientError("BAD_REQUEST", "Skill name is required.");
-  if (!description) throw new ClientError("BAD_REQUEST", "Skill description is required.");
+  if (!name) throw new ClientError("BAD_REQUEST", "请填写技能名称。");
+  if (!description) throw new ClientError("BAD_REQUEST", "请填写技能简介。");
   if (name.length > 80) {
-    throw new ClientError("BAD_REQUEST", "Skill name must be at most 80 characters.");
+    throw new ClientError("BAD_REQUEST", "技能名称不能超过 80 个字符。");
   }
   if (description.length > 2000) {
-    throw new ClientError("BAD_REQUEST", "Skill description must be at most 2000 characters.");
+    throw new ClientError("BAD_REQUEST", "技能简介不能超过 2000 个字符。");
   }
   const merged: Record<string, unknown> = { ...(input.frontmatter ?? {}) };
   merged.name = name;
@@ -344,13 +344,32 @@ export function mergeBuiltinSkills<T extends { name: string }>(
   return [...builtins.filter((skill) => !findSkillByName(userSkills, skill.name)), ...userSkills];
 }
 
-export function findSkillByName<T extends { name: string }>(
+/** Resolve legacy names only for the original immutable IDs. Exact user names win. */
+export function skillReferenceNames(skill: { name: string; id?: string }): string[] {
+  switch (skill.id) {
+    case "builtin:Rakazo":
+      return [skill.name, "Torchling", "Rakazo"];
+    case "builtin:Interrogate":
+      return [skill.name, "Interrogate", "~interrogate"];
+    default:
+      return [skill.name];
+  }
+}
+
+export function findSkillByName<T extends { name: string; id?: string }>(
   skills: readonly T[],
   name: string,
 ): T | undefined {
   const needle = name.trim().toLowerCase();
   if (!needle) return undefined;
-  return skills.find((skill) => skill.name.trim().toLowerCase() === needle);
+  return (
+    skills.find((skill) => skill.name.trim().toLowerCase() === needle) ??
+    skills.find(
+      (skill) =>
+        skill.id?.startsWith("builtin:") &&
+        skillReferenceNames(skill).some((alias) => alias.toLowerCase() === needle),
+    )
+  );
 }
 
 /** True when `rest` already begins with the skill body (prior expand pass). */
@@ -395,7 +414,7 @@ function stripRoutineSkillMention(prompt: string, name: string): string {
   return parts.join("");
 }
 
-/** Expand forced `/Name` or routine `@Name` mentions into full skill bodies for the task prompt. */
+/** Resolve forced and routine mentions without copying built-in bodies into the task. */
 export function expandSkillReferencesInPrompt(
   prompt: string,
   skills: readonly SkillRecord[],
@@ -405,29 +424,27 @@ export function expandSkillReferencesInPrompt(
     const skill = findSkillByName(skills, forced.name);
     if (skill) {
       // Routines expand at fire time into `Use skill: …`; run time expands again — stay idempotent.
-      if (restAlreadyIncludesSkillContent(forced.rest, skill.content)) {
+      const content = skillPromptContent(skill);
+      if (restAlreadyIncludesSkillContent(forced.rest, content)) {
         return prompt.trimStart();
       }
-      return formatForcedSkillPrompt(skill.name, skill.content, forced.rest);
+      return formatForcedSkillPrompt(skill.name, content, forced.rest);
     }
   }
 
-  const mentions = extractRoutineSkillMentions(
-    prompt,
-    skills.map((skill) => skill.name),
-  );
+  const mentions = extractRoutineSkillMentions(prompt, skills.flatMap(skillReferenceNames));
   if (mentions.length === 0) return prompt;
 
-  const blocks: string[] = [];
+  const blocks = new Set<string>();
   let remaining = prompt;
   for (const mention of mentions) {
     const skill = findSkillByName(skills, mention);
     if (!skill) continue;
-    blocks.push(formatForcedSkillPrompt(skill.name, skill.content));
+    blocks.add(formatForcedSkillPrompt(skill.name, skillPromptContent(skill)));
     // Strip the @mention token so the agent is not confused by a dangling pointer.
     remaining = stripRoutineSkillMention(remaining, mention);
   }
-  if (blocks.length === 0) return prompt;
+  if (blocks.size === 0) return prompt;
   return [...blocks, remaining].filter((part) => part.trim()).join("\n\n");
 }
 

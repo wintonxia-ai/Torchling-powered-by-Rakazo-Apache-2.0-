@@ -1,0 +1,11 @@
+{
+  "identifier": "main-local",
+  "windows": ["main"],
+  "local": true,
+  "permissions": [
+    "allow-capabilities",
+    "allow-window-action",
+    "allow-show-runtime-status",
+    "allow-open-pairing"
+  ]
+}

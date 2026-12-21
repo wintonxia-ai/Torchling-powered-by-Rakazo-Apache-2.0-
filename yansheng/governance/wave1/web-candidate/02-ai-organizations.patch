@@ -1,0 +1,2349 @@
+diff --git a/apps/web/src/pages/role-workbench/ai-organizations.tsx b/apps/web/src/pages/role-workbench/ai-organizations.tsx
+--- a/apps/web/src/pages/role-workbench/ai-organizations.tsx
++++ b/apps/web/src/pages/role-workbench/ai-organizations.tsx
+@@ -1,3 +1,5 @@
++import { t } from "@lingui/core/macro";
++import { deadlineSignal, readBoundedJsonResponse } from "@rakazo/core";
+ import {
+   Badge,
+   Button,
+@@ -6,142 +8,283 @@
+   CollapsibleContent,
+   CollapsibleTrigger,
+   Empty,
++  Field,
++  FieldGroup,
++  FieldLabel,
+   Input,
+   OptionSelect,
+   SectionHeading,
+   Textarea,
+ } from "@rakazo/ui-web";
+-import { useQuery } from "@tanstack/react-query";
++import { useQuery, useQueryClient } from "@tanstack/react-query";
+ import { useState } from "react";
+-import { useQueryUserId } from "../../lib/query/query";
++import { z } from "zod";
++import { Notice } from "../../components/Notice";
++import { useQueryUserId, useSave } from "../../lib/query/query";
++import { selectedSpaceId, withSpaceHeaders } from "../../lib/query/rpc";
+ import { useBoundSpaceId } from "../../lib/query/space-rpc";
++import type { MemberDraft } from "./ai-members";
++import { AddMember, AiMembers, MemberAppointment, memberDraft, validRoster } from "./ai-members";
+ 
+-type Kind = "custom" | "evolution" | "coding";
+-type Team = {
+-  id: string;
+-  space: string;
+-  leader: string;
+-  name: string;
+-  kind: Kind;
+-  charter: string;
+-  revision: number;
+-  members: { id: string; name: string; template: string }[];
+-  retrospective?: {
+-    workflow: string;
+-    node: string;
+-    reason: string;
+-    failures: number;
+-    lastFailure: string;
+-    laterCompletions: number;
+-  }[];
+-  pending: { id: string; charter: string } | null;
+-};
+-type Template = { id: string; name: string; role: string; skills: string[]; workflow: string[] };
++const id = z.string().min(1);
++const kindSchema = z.enum(["custom", "evolution", "coding"]);
++type Kind = z.infer<typeof kindSchema>;
++const roster = z.object({
++  canCreatePrivateTeam: z.boolean().optional(),
++  items: z.array(
++    z.object({
++      id: z.uuid(),
++      space: id,
++      leader: id,
++      name: id,
++      kind: kindSchema,
++      charter: id,
++      revision: z.int().positive(),
++      canManageMembers: z.boolean().optional(),
++      memberRevision: z.int().positive().optional(),
++      candidates: z.array(z.object({ id, name: id })).optional(),
++      members: z.array(z.object({ id, name: id, template: id })),
++      retrospective: z
++        .array(
++          z.object({
++            workflow: z.string(),
++            node: z.string(),
++            reason: z.string(),
++            failures: z.number(),
++            lastFailure: z.string(),
++            laterCompletions: z.number(),
++          }),
++        )
++        .optional(),
++      pending: z.object({ id: z.uuid(), charter: id }).nullable(),
++    }),
++  ),
++  templates: z.array(
++    z.object({
++      id,
++      name: id,
++      role: z.string(),
++      skills: z.array(z.string()),
++      workflow: z.array(z.string()),
++    }),
++  ),
++});
++type Roster = z.infer<typeof roster>;
++type Team = Roster["items"][number];
++type Command =
++  | {
++      action: "create";
++      requestId: string;
++      kind: Kind;
++      name: string;
++      charter: string;
++      members: { name?: string; template: string }[];
++    }
++  | { action: "propose"; id: string; revision: number; charter: string };
+ const presets = {
+   custom: ["BOT-002"],
+   evolution: ["BOT-E01", "BOT-E02"],
+   coding: ["BOT-002", "BOT-005", "BOT-007", "BOT-C01"],
+ };
+ const labels = { custom: "自定义组织", evolution: "进化组织", coding: "软件研发组织" };
+-async function request<T>(space: string | undefined | null, op?: object): Promise<T> {
++const kinds = Object.keys(labels) as Kind[];
++class Refusal extends Error {
++  constructor(
++    readonly status: number,
++    message: string,
++  ) {
++    super(message);
++  }
++}
++async function request(space: string, op?: Command, signal?: AbortSignal) {
++  const timeout = deadlineSignal(30000, signal);
+   const response = await fetch("/api/v1/torchling/ai-organizations", {
+     method: op ? "POST" : "GET",
+     cache: "no-store",
+-    headers: {
+-      ...(space ? { "x-rakazo-space-id": space } : {}),
+-      ...(op ? { "content-type": "application/json" } : {}),
+-    },
++    credentials: "same-origin",
++    mode: "same-origin",
++    redirect: "error",
++    signal: timeout,
++    headers: withSpaceHeaders(op ? { "content-type": "application/json" } : undefined, space),
+     body: op ? JSON.stringify(op) : undefined,
+   });
+-  const data = await response.json();
+-  if (!response.ok || !data)
+-    throw Error(data?.error || (op ? "未能确认保存结果，请重试。" : "暂时无法读取 AI 组织"));
+-  return data;
++  if (response.status === 401 || response.status === 403)
++    throw new Refusal(response.status, t`当前账号无法管理此组织，请检查登录状态和权限。`);
++  if (response.status === 409)
++    throw new Refusal(409, t`组织状态已变化，请重新读取并核对后再编辑。`);
++  if (response.status === 400 || response.status === 413)
++    throw new Refusal(response.status, t`请检查名称、纲领和成员模板。`);
++  if (!response.ok) throw Error(t`组织服务暂不可用。`);
++  return readBoundedJsonResponse<unknown>(response, 4 * 1024 * 1024, timeout);
+ }
+-export function AiOrganizations({
+-  openChat,
+-  refreshSpaces,
+-  readOnly = false,
+-  surface,
+-  templates = false,
+-}: {
++
++type Props = {
+   readOnly?: boolean;
++  privateTeams?: boolean;
+   surface?: "embedded" | "dialog";
+   templates?: boolean;
+   refreshSpaces: () => Promise<void>;
+   openChat: (space: string, bot: string) => void;
+-}) {
+-  const space = useBoundSpaceId(),
+-    user = useQueryUserId();
++};
++export function AiOrganizations(props: Props) {
++  const user = useQueryUserId(),
++    bound = useBoundSpaceId();
++  const space = bound === undefined ? selectedSpaceId() : bound;
++  if (!user || !space) return <Notice tone="error">{t`请先登录并选择工作空间。`}</Notice>;
++  return (
++    <TeamDirectory
++      key={JSON.stringify([user, space, props.readOnly, props.templates, props.privateTeams])}
++      {...props}
++      user={user}
++      space={space}
++    />
++  );
++}
++function TeamDirectory({
++  openChat,
++  refreshSpaces,
++  surface,
++  readOnly = surface === "embedded",
++  templates = false,
++  privateTeams = false,
++  user,
++  space,
++}: Props & { user: string; space: string }) {
++  const client = useQueryClient();
++  const queryKey = ["ai-organizations", user, space];
+   const query = useQuery({
+-    queryKey: ["ai-organizations", user, space],
+-    queryFn: () => request<{ items: Team[]; templates: Template[] }>(space),
++    queryKey,
++    queryFn: async ({ signal }) => roster.parse(await request(space, undefined, signal)),
++    gcTime: 0,
+     retry: false,
+     refetchOnMount: "always",
++    refetchOnWindowFocus: "always",
+   });
++  const data = query.isFetchedAfterMount && !query.isError ? query.data : undefined;
++  const canCreate = !readOnly && data?.canCreatePrivateTeam === true;
++  const canEditCharter = !readOnly && !privateTeams;
++  const catalog = data?.templates.filter((item) => item.id !== "BOT-001") ?? [];
+   const [creating, create] = useState(false),
+-    [kind, setKind] = useState<Kind>("custom"),
++    [editing, edit] = useState<Team | null>(null);
++  const [kind, setKind] = useState<Kind>("custom"),
+     [name, setName] = useState(""),
+     [charter, setCharter] = useState("");
+-  const [members, select] = useState<string[]>(presets.custom),
+-    [requestId, setRequest] = useState(""),
+-    [editing, edit] = useState<Team | null>(null);
+-  const [busy, working] = useState(false),
+-    [error, fail] = useState("");
++  const [members, select] = useState<MemberDraft[]>([]),
++    [requestId, setRequest] = useState("");
+   const [notice, announce] = useState("");
+-  const [syncing, sync] = useState(false);
+-  async function save() {
+-    if (busy) return;
+-    working(true);
+-    fail("");
+-    announce("");
+-    try {
+-      const saved = await request<{ id: string }>(
+-        space,
+-        editing
+-          ? { action: "propose", id: editing.id, revision: editing.revision, charter }
+-          : {
+-              action: "create",
+-              kind,
+-              name,
+-              charter,
+-              members: members.map((template) => ({ template })),
+-              requestId,
+-            },
+-      );
+-      if (!saved.id) throw Error("未能确认提交结果，请重试。");
+-      sync(true);
+-      const [list, sidebar] = await Promise.all([
+-        query.refetch(),
+-        editing
+-          ? Promise.resolve(true)
+-          : refreshSpaces().then(
+-              () => true,
+-              () => false,
+-            ),
+-      ]);
+-      const team = list.data?.items.find((item) => item.id === saved.id);
+-      const message = editing
+-        ? "组织纲领变更草稿已保存。"
+-        : team
+-          ? `已创建「${team.name}」，共 ${team.members.length} 名成员。`
+-          : `已创建「${name.trim()}」。`;
+-      announce(
+-        message +
+-          (!sidebar || list.isError || (!editing && !team)
+-            ? "列表未完全刷新，请刷新页面查看，无需再次创建。"
+-            : ""),
+-      );
++  const current = editing ? data?.items.find((team) => team.id === editing.id) : undefined;
++  const changed =
++    !!editing &&
++    (!current ||
++      current.revision !== editing.revision ||
++      current.pending?.id !== editing.pending?.id ||
++      current.leader !== editing.leader);
++  const save = useSave({
++    save: async (op: Command) => {
++      if (!data || changed || (op.action === "create" ? !canCreate : !canEditCharter))
++        throw new Refusal(403, t`无权提交当前变更。`);
++      const result = z.object({ id: z.uuid() }).parse(await request(space, op));
++      const synced =
++        op.action === "propose" ||
++        (await refreshSpaces().then(
++          () => true,
++          () => false,
++        ));
++      return { ...result, synced };
++    },
++    stale: [queryKey],
++    failed: t`未能确认提交结果，请先核对组织列表。`,
++    onSaved: (result, op) => {
+       create(false);
+       edit(null);
+-    } catch (e) {
+-      fail(e instanceof Error ? e.message : "保存失败");
+-    } finally {
+-      working(false);
+-      sync(false);
+-    }
++      const latest = client.getQueryState<Roster>(queryKey);
++      const team = latest?.data?.items.find(
++        (row) => row.id === (op.action === "create" ? result.id : op.id),
++      );
++      const synced =
++        result.synced &&
++        latest?.status === "success" &&
++        !!team &&
++        (op.action === "create" || team.pending?.id === result.id);
++      const message =
++        op.action === "create"
++          ? t`已创建「${team?.name ?? op.name}」。`
++          : t`组织纲领变更草稿已保存，等待本人确认。`;
++      announce(synced ? message : message + t`列表未完全刷新，请重新读取，无需重复提交。`);
++    },
++  });
++  const busy = save.pending;
++  const locked = save.error instanceof Refusal && [401, 403, 409].includes(save.error.status);
++  const uncertain = !!save.error && !(save.error instanceof Refusal);
++  const blocked =
++    (editing ? !canEditCharter : !canCreate) ||
++    !data ||
++    busy ||
++    query.isFetching ||
++    changed ||
++    locked ||
++    (uncertain && !!editing);
++  const canSubmit =
++    !blocked &&
++    !!charter.trim() &&
++    !charter.includes("\0") &&
++    (editing
++      ? charter.trim() !== (editing.pending?.charter ?? editing.charter).trim()
++      : creating && !!name.trim() && !name.includes("\0") && validRoster(members, catalog));
++  function submit() {
++    if (!canSubmit) return;
++    if (editing)
++      save.run({
++        action: "propose",
++        id: editing.id,
++        revision: editing.revision,
++        charter: charter.trim(),
++      });
++    else if (uncertain && save.input?.action === "create") save.run(save.input);
++    else
++      save.run({
++        action: "create",
++        kind,
++        name: name.trim(),
++        charter: charter.trim(),
++        requestId,
++        members: members.map((m) =>
++          m.name.trim() ? { template: m.template, name: m.name.trim() } : { template: m.template },
++        ),
++      });
+   }
+-  const catalog = query.data?.templates ?? [];
++  function begin(team?: Team) {
++    if (!canCreate || busy) return;
++    save.reset();
++    announce("");
++    setName(team ? t`${team.name.slice(0, 55)} 副本` : "");
++    setCharter(team?.charter ?? "");
++    setKind(team?.kind ?? "custom");
++    select(
++      team
++        ? [...team.members]
++            .sort((a, b) => Number(b.id === team.leader) - Number(a.id === team.leader))
++            .map((m) => memberDraft(m.template, m.name))
++        : [
++            memberDraft(
++              catalog.find((item) => item.id === presets.custom[0])?.id ?? catalog[0]?.id ?? "",
++            ),
++          ],
++    );
++    setRequest(crypto.randomUUID());
++    create(true);
++  }
++  function propose(team: Team) {
++    if (!canEditCharter || !data || busy) return;
++    save.reset();
++    announce("");
++    edit(team);
++    setCharter(team.pending?.charter ?? team.charter);
++  }
++  async function reload() {
++    const result = await query.refetch();
++    if (!result.isError && locked) save.reset();
++  }
+   return (
+     <div
+       data-embedded-content=""
+@@ -151,23 +294,20 @@
+         {surface !== "embedded" && (
+           <SectionHeading>{templates ? "AI 组织模板" : "我的 AI 组织"}</SectionHeading>
+         )}
+-        {!readOnly && !creating && !editing && (
++        {canCreate && !creating && !editing && (
+           <Button
+-            disabled={!query.data}
+-            onClick={() => {
+-              announce("");
+-              setName("");
+-              setCharter("");
+-              setKind("custom");
+-              select(presets.custom);
+-              setRequest(crypto.randomUUID());
+-              fail("");
+-              create(true);
+-            }}
+-          >
+-            新建 AI 组织
+-          </Button>
++            disabled={query.isFetching || !catalog.length}
++            onClick={() => begin()}
++          >{t`新建 AI 组织`}</Button>
+         )}
++        {!templates && !creating && !editing && data && (
++          <Button
++            variant="ghost"
++            size="sm"
++            disabled={query.isFetching}
++            onClick={() => void reload()}
++          >{t`刷新`}</Button>
++        )}
+       </div>
+       {notice && (
+         <p role="status" className="rounded-lg bg-muted px-4 py-3">
+@@ -175,15 +315,19 @@
+         </p>
+       )}
+       {query.error && (
+-        <p role="alert">
+-          {query.error.message}{" "}
+-          <Button size="xs" onClick={() => void query.refetch()}>
+-            重试
+-          </Button>
+-        </p>
++        <Notice tone="error">
++          {query.error instanceof Refusal ? query.error.message : t`无法读取 AI 组织，请重试。`}
++          <Button
++            size="xs"
++            variant="text"
++            disabled={query.isFetching}
++            onClick={() => void reload()}
++          >{t`重试`}</Button>
++        </Notice>
+       )}
+-      {query.isPending && <p>正在读取组织…</p>}
+-      {templates && !creating && query.data && (
++      {!data && !query.isError && <p role="status">{t`正在读取组织…`}</p>}
++      {canCreate && !catalog.length && <Notice tone="warning">{t`暂无可用成员模板。`}</Notice>}
++      {templates && !creating && data && (
+         <div className="grid gap-4 @xl:grid-cols-2 @4xl:grid-cols-3">
+           {(Object.keys(labels) as Kind[]).map((key) => (
+             <Card key={key} className="min-w-0 gap-3 p-5">
+@@ -203,120 +347,129 @@
+       {!readOnly && (creating || editing) ? (
+         <form
+           aria-busy={busy}
+-          className="torch-card-elevated max-w-4xl space-y-5 p-5 [&_label]:space-y-2 [&_input]:bg-background [&_textarea]:bg-background"
++          className="torch-card-elevated max-w-4xl space-y-5 p-5"
+           onSubmit={(e) => {
+             e.preventDefault();
+-            void save();
++            submit();
+           }}
+         >
+-          <fieldset disabled={busy} className="min-w-0 space-y-4">
+-            {creating && (
+-              <>
+-                <div className="space-y-1">
+-                  <div>组织模板</div>
+-                  <OptionSelect
+-                    aria-label="组织模板"
+-                    className="w-full"
+-                    value={kind}
+-                    onValueChange={(value) => {
+-                      const k = value as Kind;
+-                      setKind(k);
+-                      select(presets[k]);
+-                    }}
+-                    options={(Object.keys(labels) as Kind[]).map((k) => ({
+-                      value: k,
+-                      label: labels[k],
+-                    }))}
+-                  />
+-                </div>
+-                <label className="block" htmlFor="team-name">
+-                  组织名称
+-                  <Input
+-                    id="team-name"
+-                    required
+-                    maxLength={60}
+-                    value={name}
+-                    onChange={(e) => setName(e.target.value)}
+-                  />
+-                </label>
+-              </>
+-            )}
+-            <label className="block" htmlFor="team-charter">
+-              组织纲领
+-              <Textarea
+-                id="team-charter"
+-                required
+-                maxLength={4000}
+-                placeholder="这个组织要完成什么目标？负责人可以协调哪些工作？"
+-                value={charter}
+-                onChange={(e) => setCharter(e.target.value)}
+-              />
+-            </label>
+-            {creating && (
+-              <>
+-                <div className="space-y-1">
+-                  <div>负责人</div>
+-                  <OptionSelect
+-                    aria-label="负责人"
+-                    className="w-full"
+-                    value={members[0] ?? null}
+-                    onValueChange={(value) =>
+-                      select([value, ...members.slice(1).filter((m) => m !== value)])
+-                    }
+-                    options={catalog.map((t) => ({ value: t.id, label: t.name }))}
+-                  />
+-                </div>
+-                <fieldset className="grid gap-3 rounded-xl border bg-muted p-4 @xl:grid-cols-2 [&_input]:accent-tone-jade">
+-                  <legend>其他成员</legend>
+-                  {catalog
+-                    .filter((t) => t.id !== members[0])
+-                    .map((t) => (
+-                      <label key={t.id}>
+-                        <input
+-                          type="checkbox"
+-                          checked={members.includes(t.id)}
+-                          onChange={(e) =>
+-                            select(
+-                              e.target.checked
+-                                ? [...members, t.id]
+-                                : members.filter((m) => m !== t.id),
+-                            )
+-                          }
+-                        />{" "}
+-                        {t.name}
+-                      </label>
+-                    ))}
+-                </fieldset>
+-              </>
+-            )}
++          {editing && (
++            <SectionHeading>{t`${editing.name} · 修订 ${editing.revision}`}</SectionHeading>
++          )}
++          {creating && <SectionHeading>{t`新建独立组织`}</SectionHeading>}
++          <fieldset disabled={blocked || uncertain} className="min-w-0">
++            <FieldGroup>
++              {creating && (
++                <>
++                  <Field>
++                    <FieldLabel htmlFor="team-kind">{t`组织模板`}</FieldLabel>
++                    <OptionSelect
++                      id="team-kind"
++                      value={kind}
++                      disabled={blocked || uncertain}
++                      onValueChange={(value) => {
++                        if (value === kind) return;
++                        if (
++                          members.some((m) => m.name) &&
++                          !window.confirm(t`切换模板会重置成员配置，继续吗？`)
++                        )
++                          return;
++                        setKind(value);
++                        select(presets[value].map((template) => memberDraft(template)));
++                      }}
++                      options={kinds.map((k) => ({ value: k, label: labels[k] }))}
++                    />
++                  </Field>
++                  <Field>
++                    <FieldLabel htmlFor="team-name">{t`组织名称`}</FieldLabel>
++                    <Input
++                      id="team-name"
++                      required
++                      maxLength={60}
++                      value={name}
++                      onChange={(e) => setName(e.target.value)}
++                    />
++                  </Field>
++                </>
++              )}
++              <Field>
++                <FieldLabel htmlFor="team-charter">{t`组织纲领`}</FieldLabel>
++                <Textarea
++                  id="team-charter"
++                  required
++                  maxLength={4000}
++                  placeholder="这个组织要完成什么目标？负责人可以协调哪些工作？"
++                  value={charter}
++                  onChange={(e) => setCharter(e.target.value)}
++                />
++              </Field>
++              {creating && (
++                <AiMembers
++                  rows={members}
++                  catalog={catalog}
++                  onChange={select}
++                  disabled={blocked || uncertain}
++                />
++              )}
++            </FieldGroup>
+           </fieldset>
+           {busy && (
+             <div role="status" className="space-y-2">
+               <p>
+-                {syncing
+-                  ? "正在刷新组织列表…"
++                {query.isFetching
++                  ? t`正在刷新组织列表…`
+                   : editing
+-                    ? "正在保存变更草稿…"
+-                    : `正在创建独立空间并配置 ${members.length} 名成员…`}
++                    ? t`正在保存变更草稿…`
++                    : t`正在创建独立空间并配置 ${members.length} 名成员…`}
+               </p>
+-              <progress
+-                aria-label={editing ? "保存进度" : "组织创建进度"}
+-                className="block h-2 w-full accent-primary"
+-              />
++              <progress aria-label={t`保存进度`} className="block h-2 w-full accent-primary" />
+             </div>
+           )}
++          {save.error && (
++            <Notice tone="error">
++              {save.error instanceof Refusal
++                ? save.error.message
++                : editing
++                  ? t`未能确认保存结果，请取消编辑并刷新列表，核对待确认纲领。`
++                  : t`创建结果未知。可用原请求重试，请勿重复新建。`}
++              {locked && (
++                <Button
++                  type="button"
++                  size="sm"
++                  variant="text"
++                  disabled={query.isFetching}
++                  onClick={() => void reload()}
++                >{t`重新读取`}</Button>
++              )}
++            </Notice>
++          )}
++          {data && changed && (
++            <Notice tone="warning">
++              {t`组织信息已变化，当前输入已保留。`}
++              {current && (
++                <Button
++                  type="button"
++                  size="sm"
++                  variant="text"
++                  disabled={busy}
++                  onClick={() => {
++                    if (window.confirm(t`放弃当前输入并载入最新纲领？`)) propose(current);
++                  }}
++                >{t`载入最新纲领`}</Button>
++              )}
++            </Notice>
++          )}
+           <div className="flex flex-wrap gap-2">
+-            <Button
+-              type="submit"
+-              disabled={busy || !charter.trim() || (!editing && (!name.trim() || !members[0]))}
+-            >
++            <Button type="submit" disabled={!canSubmit}>
+               {busy
+                 ? editing
+-                  ? "保存中…"
+-                  : "创建中…"
++                  ? t`保存中…`
++                  : t`创建中…`
+                 : editing
+-                  ? "保存变更草稿"
+-                  : "创建独立空间及成员"}
++                  ? t`保存变更草稿`
++                  : uncertain
++                    ? t`用原请求重试`
++                    : t`创建独立空间及成员`}
+             </Button>
+             <Button
+               type="button"
+@@ -325,113 +478,145 @@
+               onClick={() => {
+                 create(false);
+                 edit(null);
+-                fail("");
++                save.reset();
+               }}
+-            >
+-              取消
+-            </Button>
++            >{t`取消`}</Button>
+           </div>
+-          {error && <p role="alert">{error}</p>}
+         </form>
+       ) : templates ? null : (
+         <>
+-          {query.data?.items.length === 0 && (
++          {data?.items.length === 0 && (
+             <Empty role="status">还没有私人 AI 组织。创建时可选择负责人、成员和岗位模板。</Empty>
+           )}
+-          {query.data?.items.map((team) => (
+-            <Card key={team.id} className="gap-4 wrap-anywhere p-5">
+-              <SectionHeading variant="title">{team.name}</SectionHeading>
+-              <p className="whitespace-pre-wrap">{team.charter}</p>
+-              <Collapsible className="rounded-xl bg-muted px-4">
+-                <CollapsibleTrigger className="flex w-full items-center justify-between gap-2 py-3 text-start">
+-                  成员与初始能力<Badge variant="violet">{team.members?.length ?? 0} 人</Badge>
+-                </CollapsibleTrigger>
+-                <CollapsibleContent>
+-                  {team.members?.map((m) => {
+-                    const t = catalog.find((x) => x.id === m.template);
+-                    return (
+-                      <div className="space-y-1 border-t py-3 text-body-sm" key={m.id}>
+-                        <strong>
+-                          {m.name}
+-                          {m.id === team.leader ? (
+-                            <Badge variant="gold" className="ms-2">
+-                              负责人
+-                            </Badge>
+-                          ) : null}
+-                        </strong>
+-                        <p>初始岗位　{t?.role}</p>
+-                        <p>推荐技能　{t?.skills.join("、")}</p>
+-                        <p>工作流建议　{t?.workflow.join(" → ")}</p>
+-                      </div>
+-                    );
+-                  })}
+-                </CollapsibleContent>
+-              </Collapsible>
+-              <Collapsible className="rounded-xl bg-muted px-4">
+-                <CollapsibleTrigger className="w-full py-3 text-start">
+-                  工作流复盘　近 30 天
+-                </CollapsibleTrigger>
+-                <CollapsibleContent className="pb-3">
+-                  {team.retrospective?.length ? (
+-                    <>
+-                      <p className="mt-2 text-body-sm text-muted-foreground">
+-                        按最近失败时间列出最多 5
+-                        个节点。限制生效也可能产生失败记录，请核对后再决定是否调整。
+-                      </p>
+-                      {team.retrospective.map((row) => (
+-                        <div
+-                          className="mt-2 border-t pt-2"
+-                          key={JSON.stringify([row.workflow, row.node, row.lastFailure])}
+-                        >
++          {data?.items.map((team) => {
++            const manage = !readOnly && team.canManageMembers === true;
++            const hasLeader = team.members.some((member) => member.id === team.leader);
++            return (
++              <Card
++                key={JSON.stringify([team.id, team.leader, team.revision, team.memberRevision])}
++                className="gap-4 wrap-anywhere p-5"
++              >
++                <SectionHeading variant="title">{team.name}</SectionHeading>
++                <p className="whitespace-pre-wrap">{team.charter}</p>
++                {!hasLeader && (
++                  <Notice tone="warning">{t`无法核实当前负责人，请刷新组织信息。`}</Notice>
++                )}
++                <Collapsible className="rounded-xl bg-muted px-4">
++                  <CollapsibleTrigger className="flex w-full items-center justify-between gap-2 py-3 text-start">
++                    成员与初始能力<Badge variant="violet">{team.members?.length ?? 0} 人</Badge>
++                  </CollapsibleTrigger>
++                  <CollapsibleContent>
++                    {!readOnly &&
++                      hasLeader &&
++                      (manage && team.memberRevision ? (
++                        team.members.length < 16 ? (
++                          <AddMember
++                            scope={{ team, openChat }}
++                            catalog={catalog}
++                            candidates={team.candidates ?? []}
++                          />
++                        ) : (
++                          <p>{t`成员已达上限`}</p>
++                        )
++                      ) : (
++                        <Notice tone="warning">{t`当前仅可查看成员。`}</Notice>
++                      ))}
++                    {team.members?.map((m) => {
++                      const t = catalog.find((x) => x.id === m.template);
++                      return (
++                        <div className="space-y-1 border-t py-3 text-body-sm" key={m.id}>
+                           <strong>
+-                            {row.workflow}　{row.node}
++                            {m.name}
++                            {m.id === team.leader ? (
++                              <Badge variant="gold" className="ms-2">
++                                负责人
++                              </Badge>
++                            ) : null}
+                           </strong>
+-                          <p>
+-                            {row.reason}　失败 {row.failures} 次　此后完成 {row.laterCompletions} 次
+-                          </p>
+-                          <p className="text-body-sm text-muted-foreground">
+-                            最近失败于 {new Date(row.lastFailure).toLocaleString()}。
+-                            {row.failures > 1 ? "建议复核重复失败的输入和授权。" : ""}
+-                            复盘不会自动修改技能或权限。
+-                          </p>
++                          <p>初始岗位　{t?.role}</p>
++                          <p>推荐技能　{t?.skills.join("、")}</p>
++                          <p>工作流建议　{t?.workflow.join(" → ")}</p>
++                          {manage && hasLeader && team.memberRevision && (
++                            <MemberAppointment scope={{ team, openChat }} member={m} />
++                          )}
+                         </div>
+-                      ))}
+-                    </>
+-                  ) : (
+-                    <p className="mt-2 text-body-sm text-muted-foreground">
+-                      {team.retrospective ? "近 30 天未记录失败节点。" : "暂无复盘数据。"}
+-                    </p>
+-                  )}
+-                </CollapsibleContent>
+-              </Collapsible>
+-              {team.pending && (
+-                <aside className="rounded-lg bg-muted p-3">
+-                  <p>待确认纲领　{team.pending.charter}</p>
+-                  <p>请在本组织负责人会话中发送以下文字：</p>
+-                  <code className="select-all">确认组织纲领 {team.pending.id}</code>
+-                </aside>
+-              )}
+-              <div className="flex flex-wrap gap-2">
+-                <Button size="sm" onClick={() => openChat(team.space, team.leader)}>
+-                  进入负责人会话
+-                </Button>
+-                {!readOnly && (
++                      );
++                    })}
++                  </CollapsibleContent>
++                </Collapsible>
++                <Collapsible className="rounded-xl bg-muted px-4">
++                  <CollapsibleTrigger className="w-full py-3 text-start">
++                    工作流复盘　近 30 天
++                  </CollapsibleTrigger>
++                  <CollapsibleContent className="pb-3">
++                    {team.retrospective?.length ? (
++                      <>
++                        <p className="mt-2 text-body-sm text-muted-foreground">
++                          按最近失败时间列出最多 5
++                          个节点。限制生效也可能产生失败记录，请核对后再决定是否调整。
++                        </p>
++                        {team.retrospective.map((row) => (
++                          <div
++                            className="mt-2 border-t pt-2"
++                            key={JSON.stringify([row.workflow, row.node, row.lastFailure])}
++                          >
++                            <strong>
++                              {row.workflow}　{row.node}
++                            </strong>
++                            <p>
++                              {row.reason}　失败 {row.failures} 次　此后完成 {row.laterCompletions}{" "}
++                              次
++                            </p>
++                            <p className="text-body-sm text-muted-foreground">
++                              最近失败于 {new Date(row.lastFailure).toLocaleString()}。
++                              {row.failures > 1 ? "建议复核重复失败的输入和授权。" : ""}
++                              复盘不会自动修改技能或权限。
++                            </p>
++                          </div>
++                        ))}
++                      </>
++                    ) : (
++                      <p className="mt-2 text-body-sm text-muted-foreground">
++                        {team.retrospective ? "近 30 天未记录失败节点。" : "暂无复盘数据。"}
++                      </p>
++                    )}
++                  </CollapsibleContent>
++                </Collapsible>
++                {canEditCharter && hasLeader && team.pending && (
++                  <aside className="rounded-lg bg-muted p-3">
++                    <p>待确认纲领　{team.pending.charter}</p>
++                    <p>{t`请核对纲领后，在本组织负责人会话中单独发送下方指令。`}</p>
++                    <code className="select-all">确认组织纲领 {team.pending.id}</code>
++                  </aside>
++                )}
++                <div className="flex flex-wrap gap-2">
+                   <Button
+                     size="sm"
+-                    variant="outline"
+-                    onClick={() => {
+-                      announce("");
+-                      edit(team);
+-                      setCharter(team.pending?.charter ?? team.charter);
+-                      fail("");
+-                    }}
++                    disabled={!hasLeader || query.isFetching}
++                    onClick={() => openChat(team.space, team.leader)}
+                   >
+-                    编辑组织纲领
++                    进入负责人会话
+                   </Button>
+-                )}
+-              </div>
+-            </Card>
+-          ))}
++                  {canEditCharter && hasLeader && (
++                    <Button
++                      size="sm"
++                      variant="secondary"
++                      disabled={query.isFetching}
++                      onClick={() => propose(team)}
++                    >{t`编辑组织纲领`}</Button>
++                  )}
++                  {canCreate && hasLeader && !privateTeams && (
++                    <Button
++                      size="sm"
++                      variant="ghost"
++                      disabled={query.isFetching || !catalog.length}
++                      onClick={() => begin(team)}
++                    >{t`以此为模板新建`}</Button>
++                  )}
++                </div>
++              </Card>
++            );
++          })}
+         </>
+       )}
+     </div>
+diff --git a/apps/web/src/pages/role-workbench/ai-members.tsx b/apps/web/src/pages/role-workbench/ai-members.tsx
+new file mode 100644
+--- /dev/null
++++ b/apps/web/src/pages/role-workbench/ai-members.tsx
+@@ -0,0 +1,399 @@
++import { t } from "@lingui/core/macro";
++import {
++  Button,
++  Field,
++  FieldGroup,
++  FieldLabel,
++  Input,
++  OptionSelect,
++  SectionHeading,
++} from "@rakazo/ui-web";
++import { useId, useState } from "react";
++import { z } from "zod";
++import { Notice } from "../../components/Notice";
++import { useSave } from "../../lib/query/query";
++import { memberProposal, memberRequest } from "./member-confirmation";
++import { usePosition } from "./private-roles";
++
++const editablePositions = z
++  .object({
++    kind: z.literal("private"),
++    revision: z.int().min(0).max(2147483646),
++    roles: z.array(z.string().min(1)).max(100),
++    options: z.array(
++      z.object({ id: z.string().min(1), name: z.string().min(1), duties: z.string() }),
++    ),
++  })
++  .refine(({ roles, options }) => {
++    const allowed = new Set(options.map((role) => role.id));
++    return (
++      !allowed.has("ROLE-009") &&
++      !allowed.has("ROLE-010") &&
++      allowed.size === options.length &&
++      new Set(roles).size === roles.length &&
++      roles.every((role) => allowed.has(role))
++    );
++  });
++
++type Scope = {
++  team: { id: string; space: string; leader: string; revision: number; memberRevision?: number };
++  openChat: (space: string, leader: string) => void;
++};
++type Change =
++  | { op: "add"; template: string; name?: string }
++  | { op: "remove" | "attach"; bot: string }
++  | { op: "assign"; bot: string; roles: string[]; positionRevision: number };
++function Propose({ scope, change, label }: { scope: Scope; change: Change | null; label: string }) {
++  const { team, openChat } = scope;
++  const [pending, show] = useState<z.infer<typeof memberProposal> | null>(null);
++  const save = useSave({
++    save: async (input: Change) =>
++      memberProposal.parse(
++        await memberRequest(team.space, "/api/v1/torchling/ai-organizations", {
++          action: "proposeMember",
++          id: team.id,
++          revision: team.revision,
++          memberRevision: team.memberRevision,
++          change: input,
++        }),
++      ),
++    stale: [["ai-member-inbox"]],
++    onSaved: show,
++  });
++  if (pending)
++    return (
++      <div className="space-y-2">
++        <p role="status">
++          {t`待本人确认，尚未生效。`}
++          {pending.summary}
++        </p>
++        <Button
++          size="sm"
++          variant="secondary"
++          onClick={() => openChat(team.space, team.leader)}
++        >{t`去负责人会话确认`}</Button>
++      </div>
++    );
++  return (
++    <>
++      <Button
++        type="button"
++        variant="secondary"
++        size="sm"
++        disabled={!change || save.pending || !team.memberRevision}
++        onClick={() => {
++          if (change) save.run(change);
++        }}
++      >
++        {save.pending ? t`提交中…` : label}
++      </Button>
++      {save.error && <Notice tone="warning">{save.error.message}</Notice>}
++    </>
++  );
++}
++export function AddMember({
++  scope,
++  catalog,
++  candidates,
++}: {
++  scope: Scope;
++  catalog: Template[];
++  candidates: { id: string; name: string }[];
++}) {
++  const [open, setOpen] = useState(false);
++  const [name, setName] = useState("");
++  const [template, pick] = useState(catalog[0]?.id ?? "");
++  const [bot, attach] = useState("");
++  const uid = useId();
++  if (!open)
++    return (
++      <Button
++        type="button"
++        size="sm"
++        variant="secondary"
++        onClick={() => setOpen(true)}
++      >{t`新增组织成员`}</Button>
++    );
++  return (
++    <div className="space-y-2 pb-3">
++      <FieldGroup>
++        {candidates.length > 0 && (
++          <Field>
++            <FieldLabel htmlFor={uid + "bot"}>{t`成员来源`}</FieldLabel>
++            <OptionSelect
++              id={uid + "bot"}
++              value={bot || "new"}
++              options={[
++                { value: "new", label: t`从模板创建` },
++                ...candidates.map((m) => ({ value: m.id, label: m.name })),
++              ]}
++              onValueChange={(value) => attach(value === "new" ? "" : value)}
++            />
++          </Field>
++        )}
++        {!bot && (
++          <>
++            <Field>
++              <FieldLabel htmlFor={uid}>{t`新增成员模板`}</FieldLabel>
++              <OptionSelect
++                id={uid}
++                value={template || null}
++                options={catalog.map((t) => ({ value: t.id, label: t.name }))}
++                onValueChange={pick}
++              />
++            </Field>
++            <Field>
++              <FieldLabel htmlFor={uid + "member"}>{t`成员名称（选填）`}</FieldLabel>
++              <Input
++                id={uid + "member"}
++                maxLength={80}
++                value={name}
++                onChange={(e) => setName(e.target.value)}
++              />
++            </Field>
++          </>
++        )}
++      </FieldGroup>
++      <Propose
++        scope={scope}
++        label={t`提议加入组织`}
++        change={
++          bot
++            ? candidates.some((m) => m.id === bot)
++              ? { op: "attach", bot }
++              : null
++            : catalog.some((t) => t.id === template)
++              ? { op: "add", template, name: name.trim() || undefined }
++              : null
++        }
++      />
++      <Button variant="text" size="sm" onClick={() => setOpen(false)}>{t`收起`}</Button>
++    </div>
++  );
++}
++function RoleChoice({
++  data,
++  bot,
++  scope,
++}: {
++  data: z.infer<typeof editablePositions>;
++  bot: string;
++  scope: Scope;
++}) {
++  const [selected, pick] = useState(data.roles);
++  const changed =
++    data.roles.length !== selected.length || selected.some((r) => !data.roles.includes(r));
++  return (
++    <section className="space-y-2">
++      <fieldset className="space-y-1">
++        <legend>{t`可选任职岗位`}</legend>
++        {data.options.map((role) => (
++          <label className="flex items-center gap-2" key={role.id}>
++            <input
++              type="checkbox"
++              checked={selected.includes(role.id)}
++              onChange={(e) =>
++                pick(
++                  e.target.checked
++                    ? [...selected, role.id]
++                    : selected.filter((id) => id !== role.id),
++                )
++              }
++            />
++            {role.name}
++          </label>
++        ))}
++      </fieldset>
++      <Propose
++        scope={scope}
++        label={t`提议调整岗位`}
++        change={
++          changed && selected.length > 0 && selected.length <= 100
++            ? { op: "assign", bot, roles: selected, positionRevision: data.revision }
++            : null
++        }
++      />
++    </section>
++  );
++}
++function MemberRoles({ bot, scope }: { bot: { id: string; spaceId: string }; scope: Scope }) {
++  const position = usePosition(bot);
++  if (position.isError)
++    return (
++      <Notice tone="error">
++        {t`无法读取任职，请检查成员权限。`}
++        <Button
++          type="button"
++          variant="text"
++          size="sm"
++          disabled={position.isFetching}
++          onClick={() => void position.refetch()}
++        >{t`重新读取`}</Button>
++      </Notice>
++    );
++  if (!position.isFetchedAfterMount || !position.data)
++    return <p role="status">{t`正在核实任职权限…`}</p>;
++  if (position.data.kind !== "private")
++    return <Notice tone="warning">{t`当前成员不支持直接调整任职。`}</Notice>;
++  const checked = editablePositions.safeParse(position.data);
++  if (!checked.success)
++    return (
++      <Notice tone="warning">
++        {t`任职记录与可选岗位不一致，请重新读取后核对。`}
++        <Button
++          type="button"
++          size="sm"
++          variant="text"
++          disabled={position.isFetching}
++          onClick={() => void position.refetch()}
++        >{t`重新读取`}</Button>
++      </Notice>
++    );
++  return <RoleChoice key={checked.data.revision} bot={bot.id} scope={scope} data={checked.data} />;
++}
++
++export function MemberAppointment({
++  scope,
++  member,
++}: {
++  scope: Scope;
++  member: { id: string; name: string };
++}) {
++  const [editing, edit] = useState(false);
++  const [removing, remove] = useState(false);
++  if (member.id === scope.team.leader) return null;
++  return (
++    <div className="space-y-2">
++      <Button size="sm" variant="secondary" aria-expanded={editing} onClick={() => edit(!editing)}>
++        {editing ? t`收起任职` : t`调整${member.name}的任职`}
++      </Button>
++      <Button size="sm" variant="ghost" aria-expanded={removing} onClick={() => remove(!removing)}>
++        {removing ? t`取消移除` : t`移除${member.name}`}
++      </Button>
++      {editing && <MemberRoles scope={scope} bot={{ spaceId: scope.team.space, id: member.id }} />}
++      {removing && (
++        <div>
++          <p>{t`确认后将归档该成员并停止后续派工，保留历史记录。`}</p>
++          <Propose
++            scope={scope}
++            change={{ op: "remove", bot: member.id }}
++            label={t`提议移除成员`}
++          />
++        </div>
++      )}
++    </div>
++  );
++}
++
++export type Template = {
++  id: string;
++  name: string;
++  role: string;
++  skills: string[];
++  workflow: string[];
++};
++export type MemberDraft = { key: string; template: string; name: string };
++export const memberLimit = 16;
++export function memberDraft(template: string, name = ""): MemberDraft {
++  return { template, name, key: crypto.randomUUID() };
++}
++export function validRoster(rows: MemberDraft[], catalog: Template[]) {
++  return (
++    rows.length >= 1 &&
++    rows.length <= memberLimit &&
++    rows.every(
++      (m) =>
++        m.name.trim().length <= 80 &&
++        !m.name.includes("\0") &&
++        m.template !== "BOT-001" &&
++        catalog.some((item) => item.id === m.template),
++    )
++  );
++}
++export function AiMembers({
++  rows,
++  catalog,
++  onChange,
++  disabled,
++}: {
++  rows: MemberDraft[];
++  catalog: Template[];
++  onChange: (rows: MemberDraft[]) => void;
++  disabled: boolean;
++}) {
++  const id = useId();
++  const choices = catalog.map((item) => ({ value: item.id, label: item.name }));
++  const next = catalog.find((item) => !rows.some((m) => m.template === item.id)) ?? catalog[0];
++  const update = (key: string, patch: Partial<Pick<MemberDraft, "name" | "template">>) =>
++    onChange(rows.map((row) => (row.key === key ? { ...row, ...patch } : row)));
++  return (
++    <section className="space-y-3">
++      <SectionHeading>{t`组织成员（${rows.length}/16）`}</SectionHeading>
++      {rows.map((row, index) => {
++        const item = catalog.find((x) => x.id === row.template);
++        const label = index === 0 ? t`负责人` : t`成员 ${index}`;
++        const field = `${id}-${index}`;
++        return (
++          <div key={row.key} className="space-y-2 rounded-xl border p-3">
++            <FieldGroup className="grid gap-3 @xl:grid-cols-2">
++              <Field>
++                <FieldLabel htmlFor={field}>{t`${label}模板`}</FieldLabel>
++                <OptionSelect
++                  id={field}
++                  value={item?.id ?? null}
++                  placeholder={t`请选择可用模板`}
++                  options={choices}
++                  disabled={disabled}
++                  onValueChange={(template) => update(row.key, { template })}
++                />
++              </Field>
++              <Field>
++                <FieldLabel htmlFor={field + "-name"}>{t`${label}名称（选填）`}</FieldLabel>
++                <Input
++                  id={field + "-name"}
++                  maxLength={80}
++                  placeholder={item?.name}
++                  value={row.name}
++                  disabled={disabled}
++                  onChange={(e) => update(row.key, { name: e.target.value })}
++                />
++              </Field>
++            </FieldGroup>
++            {item ? (
++              <p className="text-body-sm text-muted-foreground">{t`初始岗位　${item.role}`}</p>
++            ) : (
++              <Notice tone="warning">{t`模板已不可用，请重新选择。`}</Notice>
++            )}
++            {index > 0 && (
++              <div className="flex flex-wrap gap-2">
++                <Button
++                  type="button"
++                  size="sm"
++                  variant="secondary"
++                  disabled={disabled}
++                  onClick={() => onChange([row, ...rows.filter((r) => r.key !== row.key)])}
++                >{t`设为负责人`}</Button>
++                <Button
++                  type="button"
++                  size="sm"
++                  variant="ghost"
++                  disabled={disabled}
++                  onClick={() => onChange(rows.filter((r) => r.key !== row.key))}
++                >{t`移除此成员`}</Button>
++              </div>
++            )}
++          </div>
++        );
++      })}
++      <Button
++        type="button"
++        size="sm"
++        variant="secondary"
++        disabled={disabled || rows.length >= memberLimit || !next}
++        onClick={() => {
++          if (next && rows.length < memberLimit) onChange([...rows, memberDraft(next.id)]);
++        }}
++      >{t`添加成员`}</Button>
++    </section>
++  );
++}
+diff --git a/apps/web/src/pages/role-workbench/ai-organizations.test.tsx b/apps/web/src/pages/role-workbench/ai-organizations.test.tsx
+--- a/apps/web/src/pages/role-workbench/ai-organizations.test.tsx
++++ b/apps/web/src/pages/role-workbench/ai-organizations.test.tsx
+@@ -1,53 +1,600 @@
+ // @vitest-environment jsdom
+-import { deferred } from "@rakazo/core/test-async";
+-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
++import { deferred, flush } from "@rakazo/core/test-async";
++import type { ComponentProps, ReactNode } from "react";
+ import { act } from "react";
+-import { createRoot } from "react-dom/client";
+-import { expect, it, vi } from "vitest";
++import { MemoryRouter, Route, Routes } from "react-router-dom";
++import { afterEach, beforeEach, expect, it, vi } from "vitest";
++import { QueryUserProvider } from "../../lib/query/query";
++import { createQueryRoot } from "../../lib/query/query-root.test-support";
++import { SpaceRpcProvider } from "../../lib/query/space-rpc";
++import { Organization } from "../../shell-v3/Organization";
++import { WorkbenchChatArea } from "../../shell-v3/workbench/chat-area";
+ import { AiOrganizations } from "./ai-organizations";
+ 
+-vi.mock("../../lib/query/query", () => ({useQueryUserId: () => "employee"}));
+-vi.mock("../../lib/query/space-rpc", () => ({useBoundSpaceId: () => "home"}));
+-
+-it("submits on click, shows progress, and refreshes the new team and roster", async () => {
+-  const host=document.createElement("div");
+-  document.body.append(host);
+-  const root=createRoot(host);
+-  const client=new QueryClient();
+-  const refreshSpaces=vi.fn(async()=>{});
+-  let done=false;
+-  const pending=deferred<Response>();
+-  const api=vi.fn(async (_:unknown,init:RequestInit)=>{
+-    if(init.method==="POST")return pending.promise;
+-    return Response.json({templates:[{id:"BOT-002",name:"项目经理"}],
+-      items:done?[{id:"team",name:"测试组",members:[]}]:[]});
++vi.mock("../../shell-v3/workspace-context", () => ({
++  useWorkspace: () => ({
++    data: { admin: false, uid: "employee" },
++    refreshDirectory: refreshSpaces,
++  }),
++}));
++vi.mock("../../shell-v3/Embedded", () => ({
++  Embedded: ({ children }: { children: ReactNode }) => <div>{children}</div>,
++  ModuleTabs: () => null,
++  useWorkspaceBots: () => [],
++}));
++vi.mock("../../shell-v3/OrganizationStructure", () => ({
++  OrganizationStructure: ({ design }: { design: boolean }) => (
++    <p>{design ? "设计模式" : "只读树"}</p>
++  ),
++}));
++vi.mock("../../components/bot-templates/bot-templates-dialog", () => ({
++  BotTemplatesPanel: () => null,
++}));
++vi.mock("../auth/AppointmentsPage", () => ({ AppointmentsPage: () => null }));
++vi.mock("../auth/ProjectDecisionPage", () => ({ ProjectDecisionPage: () => null }));
++vi.mock("./role-workbench-panel", () => ({ RoleWorkbenchPanel: () => null }));
++vi.mock("../shell/chat/chat-column", () => ({
++  ChatColumn: ({ composer }: { composer: ReactNode }) => <div>{composer}</div>,
++}));
++vi.mock("../shell/chat/chat-header", () => ({ ChatHeader: () => null }));
++vi.mock("../shell/chat/CompanyPrivateChat", () => ({ CompanyPrivateChat: () => null }));
++vi.mock("../shell/chat/transcript", () => ({ Transcript: () => null }));
++vi.mock("../shell/composer/chat-composer-area", () => ({ ChatComposerArea: () => null }));
++vi.mock("../../shell-v3/Slot", () => ({ Slot: () => null }));
++const id = "50000000-0000-4000-8000-000000000001";
++const change = "50000000-0000-4000-8000-000000000002";
++const templates = [
++  { id: "BOT-002", name: "项目经理", role: "管理", skills: [], workflow: [] },
++  { id: "BOT-005", name: "设计师", role: "设计", skills: [], workflow: [] },
++];
++const team = {
++  id,
++  name: "测试组",
++  space: "team",
++  leader: "lead",
++  kind: "custom",
++  revision: 3,
++  memberRevision: 5,
++  canManageMembers: true,
++  charter: "初始纲领",
++  pending: null,
++  members: [
++    { id: "member", name: "设计师", template: "BOT-005" },
++    { id: "lead", name: "负责人甲", template: "BOT-002" },
++  ],
++};
++const refreshSpaces = vi.fn(async () => {}),
++  openChat = vi.fn();
++const inbox = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
++const position = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
++const post = vi.fn<(init: RequestInit) => Promise<Response>>(),
++  get = vi.fn<() => Promise<Response>>();
++let root: ReturnType<typeof createQueryRoot>, host: HTMLDivElement;
++beforeEach(() => {
++  host = document.body.appendChild(document.createElement("div"));
++  root = createQueryRoot(host);
++  refreshSpaces.mockReset().mockResolvedValue(undefined);
++  get
++    .mockReset()
++    .mockImplementation(async () =>
++      Response.json({ templates, canCreatePrivateTeam: true, items: [team] }),
++    );
++  position.mockReset();
++  inbox.mockReset();
++  vi.stubGlobal(
++    "ResizeObserver",
++    class {
++      observe() {}
++      unobserve() {}
++      disconnect() {}
++    },
++  );
++  post.mockReset().mockImplementation(async () => Response.json({ id }));
++  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
++  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
++    if (url.startsWith("/api/v1/torchling/ai-organizations/member-confirmations"))
++      return inbox(url, init);
++    if (url.startsWith("/api/v1/torchling/positions")) return position(url, init);
++    if (url !== "/api/v1/torchling/ai-organizations") throw Error("unexpected request");
++    return init.method === "POST" ? post(init) : get();
+   });
+-  vi.stubGlobal("fetch",api);
+-  const button=(text:string)=>Array.from(host.querySelectorAll("button")).find(b=>b.textContent===text)!;
+-  try {
+-    await act(async()=>root.render(<QueryClientProvider client={client}>
+-      <AiOrganizations openChat={vi.fn()} refreshSpaces={refreshSpaces}/>
+-    </QueryClientProvider>));
+-    await vi.waitFor(()=>expect(button("新建 AI 组织").disabled).toBe(false));
+-    await act(async()=>button("新建 AI 组织").click());
+-    for(const el of host.querySelectorAll("input:not([type=checkbox]),textarea")){
+-      await act(async()=>{
+-        Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),"value")?.set?.call(el,"测试组");
+-        el.dispatchEvent(new Event("input",{bubbles:true}));
+-      });
+-    }
+-    await act(async()=>button("创建独立空间及成员").click());
+-    expect(host.querySelector("progress")).toBeTruthy();
+-    expect(button("创建中…").disabled).toBe(true);
+-    expect(api.mock.calls.filter(([,init])=>init.method==="POST")).toHaveLength(1);
+-    expect(JSON.parse(String(api.mock.calls[1]?.[1].body))).toMatchObject({action:"create",members:[{template:"BOT-002"}]});
+-    done=true;
+-    await act(async()=>pending.resolve(Response.json({id:"team"})));
+-    await vi.waitFor(()=>expect(host.textContent).toContain("已创建「测试组」"));
+-    expect(refreshSpaces).toHaveBeenCalledOnce();
+-    expect(host.querySelector("progress")).toBeNull();
+-  } finally {
+-    await act(async()=>root.unmount());
+-    client.clear();host.remove();vi.unstubAllGlobals();
+-  }
+ });
++afterEach(async () => {
++  await act(async () => root.unmount());
++  root.queryClient.clear();
++  host.remove();
++  vi.unstubAllGlobals();
++  vi.clearAllMocks();
++});
++const button = (text: string) =>
++  [...host.querySelectorAll("button")].find((b) => b.textContent === text);
++const ready = async (text: string) =>
++  vi.waitFor(async () => {
++    await act(flush);
++    expect(host.textContent).toContain(text);
++  });
++async function click(text: string) {
++  await ready(text);
++  expect(button(text)?.disabled, text).toBe(false);
++  await act(async () => button(text)!.click());
++}
++async function render(readOnly = false, space = "home") {
++  await act(async () =>
++    root.render(
++      <QueryUserProvider value="employee">
++        <SpaceRpcProvider spaceId={space}>
++          <AiOrganizations
++            readOnly={readOnly}
++            surface="embedded"
++            openChat={openChat}
++            refreshSpaces={refreshSpaces}
++          />
++        </SpaceRpcProvider>
++      </QueryUserProvider>,
++    ),
++  );
++}
++async function fill(selector: string, value: string) {
++  const input = host.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
++  await act(async () => {
++    Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")!.set!.call(input, value);
++    input.dispatchEvent(new Event("input", { bubbles: true }));
++  });
++}
++async function createTeam() {
++  await render();
++  await click("新建 AI 组织");
++  await fill("#team-name", "测试组");
++  await fill("#team-charter", "目标");
++}
++const payload = (n = 0) => JSON.parse(String(post.mock.calls[n]![0].body));
++it("submits once on click, shows progress, and refreshes the new team and roster", async () => {
++  const wait = deferred<Response>();
++  get.mockResolvedValueOnce(Response.json({ items: [], templates, canCreatePrivateTeam: true }));
++  post.mockReturnValueOnce(wait.promise);
++  await createTeam();
++  await click("创建独立空间及成员");
++  expect(host.querySelector("progress")).toBeTruthy();
++  expect(button("创建中…")!.disabled).toBe(true);
++  expect(post).toHaveBeenCalledTimes(1);
++  expect(payload()).toEqual({
++    action: "create",
++    requestId: expect.any(String),
++    name: "测试组",
++    kind: "custom",
++    charter: "目标",
++    members: [{ template: "BOT-002" }],
++  });
++  expect(new Headers(post.mock.calls[0]![0].headers).get("x-rakazo-space-id")).toBe("home");
++  await act(async () => wait.resolve(Response.json({ id })));
++  await ready("已创建「测试组」");
++  expect(refreshSpaces).toHaveBeenCalledOnce();
++  expect(get).toHaveBeenCalledTimes(2);
++  expect(host.querySelector("progress")).toBeNull();
++});
++it("sends only the template and trimmed optional name, with the chosen leader first", async () => {
++  await createTeam();
++  await click("添加成员");
++  await fill('input[id$="-1-name"]', " 设计甲 ");
++  await click("设为负责人");
++  await click("创建独立空间及成员");
++  expect(payload().members).toEqual([
++    { template: "BOT-005", name: "设计甲" },
++    { template: "BOT-002" },
++  ]);
++});
++it("creates a separate organization when adapting an existing roster, without mutating the original", async () => {
++  await render();
++  await click("以此为模板新建");
++  await click("移除此成员");
++  await fill('input[id$="-0-name"]', "新负责人");
++  await click("创建独立空间及成员");
++  expect(payload()).toEqual({
++    action: "create",
++    requestId: expect.any(String),
++    name: "测试组 副本",
++    kind: "custom",
++    charter: "初始纲领",
++    members: [{ template: "BOT-002", name: "新负责人" }],
++  });
++});
++it("retains one leader and caps the roster at sixteen", async () => {
++  get.mockResolvedValueOnce(
++    Response.json({
++      templates,
++      canCreatePrivateTeam: true,
++      items: [
++        {
++          ...team,
++          members: [
++            team.members[1],
++            ...Array.from({ length: 14 }, (_, i) => ({ ...team.members[0], id: "m" + i })),
++          ],
++        },
++      ],
++    }),
++  );
++  await render();
++  await click("以此为模板新建");
++  await click("添加成员");
++  expect(button("添加成员")!.disabled).toBe(true);
++  expect(
++    [...host.querySelectorAll("button")].filter((b) => b.textContent === "移除此成员"),
++  ).toHaveLength(15);
++});
++it("proposes a charter against the displayed revision, keeping the change id for chat confirmation", async () => {
++  post.mockImplementationOnce(async () => {
++    get.mockResolvedValueOnce(
++      Response.json({
++        templates,
++        items: [{ ...team, pending: { id: change, charter: "修订稿" } }],
++      }),
++    );
++    return Response.json({ id: change });
++  });
++  await render();
++  await click("编辑组织纲领");
++  expect(button("保存变更草稿")!.disabled).toBe(true);
++  expect(button("添加成员")).toBeUndefined();
++  await fill("#team-charter", "修订稿");
++  await click("保存变更草稿");
++  expect(payload()).toEqual({ action: "propose", id, revision: 3, charter: "修订稿" });
++  await ready("确认组织纲领 " + change);
++  await click("进入负责人会话");
++  expect(openChat).toHaveBeenCalledWith("team", "lead");
++  expect(refreshSpaces).not.toHaveBeenCalled();
++});
++it("blocks stale proposal retries until the current charter is reviewed", async () => {
++  post.mockResolvedValueOnce(Response.json({ error: "changed" }, { status: 409 }));
++  await render();
++  await click("编辑组织纲领");
++  await fill("#team-charter", "输入内容");
++  await click("保存变更草稿");
++  await ready("组织状态已变化");
++  expect(button("保存变更草稿")!.disabled).toBe(true);
++  get.mockResolvedValueOnce(
++    Response.json({ templates, items: [{ ...team, revision: 4, charter: "新版" }] }),
++  );
++  await click("重新读取");
++  await ready("载入最新纲领");
++  expect(host.querySelector<HTMLTextAreaElement>("#team-charter")!.value).toBe("输入内容");
++  expect(button("保存变更草稿")!.disabled).toBe(true);
++  expect(post).toHaveBeenCalledTimes(1);
++});
++it("hides management and confirmation controls in read-only mode", async () => {
++  get.mockResolvedValueOnce(
++    Response.json({
++      templates,
++      canCreatePrivateTeam: true,
++      items: [{ ...team, pending: { id: change, charter: "草稿" } }],
++    }),
++  );
++  await render(true);
++  await ready("初始纲领");
++  for (const label of ["新建 AI 组织", "编辑组织纲领", "以此为模板新建"])
++    expect(button(label)).toBeUndefined();
++  expect(host.querySelector("code")).toBeNull();
++  expect(post).not.toHaveBeenCalled();
++});
++it("does not expose cached records or actions on a forbidden refresh", async () => {
++  root.queryClient.setQueryData(["ai-organizations", "employee", "home"], {
++    templates,
++    items: [team],
++  });
++  get.mockResolvedValueOnce(Response.json({ error: "denied" }, { status: 403 }));
++  await render();
++  await ready("当前账号无法管理");
++  expect(host.textContent).not.toContain("测试组");
++  expect(button("新建 AI 组织")).toBeUndefined();
++  await click("重试");
++  await ready("新建 AI 组织");
++});
++it("retains the original request when creation is uncertain", async () => {
++  post.mockRejectedValueOnce(Error("network"));
++  await createTeam();
++  await click("创建独立空间及成员");
++  await ready("创建结果未知");
++  expect(host.querySelector("fieldset")?.disabled).toBe(true);
++  await click("用原请求重试");
++  await ready("已创建");
++  expect(payload(1)).toEqual(payload());
++});
++it("does not offer a second submission after a saved team fails to refresh", async () => {
++  refreshSpaces.mockRejectedValueOnce(Error("offline"));
++  await createTeam();
++  await click("创建独立空间及成员");
++  await ready("列表未完全刷新");
++  expect(host.querySelector("form")).toBeNull();
++  expect(post).toHaveBeenCalledOnce();
++});
++async function inspectMembers() {
++  await render();
++  await ready("成员与初始能力");
++  const toggle = [...host.querySelectorAll("button")].find((b) =>
++    b.textContent?.includes("成员与初始能力"),
++  );
++  await act(async () => toggle!.click());
++  await ready("推荐技能");
++}
++const proposal = () => ({
++  id: change,
++  summary: "提议调整设计师",
++  expiresAt: new Date(Date.now() + 60000).toISOString(),
++});
++const current = {
++  kind: "private",
++  roles: ["ROLE-005"],
++  revision: 7,
++  options: [
++    { id: "ROLE-002", name: "组织策划", duties: "协调" },
++    { id: "ROLE-005", name: "设计岗位", duties: "设计" },
++  ],
++};
++it("only proposes visible roles and never calls full replacement for a filtered record", async () => {
++  const historical = ["ROLE-005", "ROLE-009", "ROLE-010"];
++  position.mockResolvedValueOnce(
++    Response.json({
++      ...current,
++      roles: historical.filter((k) => current.options.some((o) => o.id === k)),
++    }),
++  );
++  post.mockResolvedValueOnce(Response.json(proposal()));
++  await inspectMembers();
++  expect(position).not.toHaveBeenCalled();
++  expect(button("移除负责人甲")).toBeUndefined();
++  await click("调整设计师的任职");
++  await ready("组织策划");
++  expect(host.textContent).not.toMatch(/ROLE-009|ROLE-010/);
++  await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
++  await click("提议调整岗位");
++  await ready("尚未生效");
++  expect(position).toHaveBeenCalledTimes(1);
++  expect(position.mock.calls[0]![0]).toBe("/api/v1/torchling/positions?bot=member");
++  for (const init of [position.mock.calls[0]![1], post.mock.calls[0]![0]])
++    expect(new Headers(init.headers).get("x-rakazo-space-id")).toBe("team");
++  expect(payload()).toEqual({
++    action: "proposeMember",
++    id,
++    revision: 3,
++    memberRevision: 5,
++    change: { op: "assign", bot: "member", roles: ["ROLE-005", "ROLE-002"], positionRevision: 7 },
++  });
++  expect(inbox).not.toHaveBeenCalled();
++  await click("去负责人会话确认");
++  expect(openChat).toHaveBeenCalledWith("team", "lead");
++});
++it("uses the existing team for additions and removals without mutating the leader", async () => {
++  post.mockImplementation(async () => Response.json(proposal()));
++  await inspectMembers();
++  await click("新增组织成员");
++  await fill('input[id$="member"]', "新成员");
++  await click("提议加入组织");
++  await ready("待本人确认");
++  expect(payload()).toEqual({
++    action: "proposeMember",
++    id,
++    revision: 3,
++    memberRevision: 5,
++    change: { op: "add", template: "BOT-002", name: "新成员" },
++  });
++  await click("移除设计师");
++  await click("提议移除成员");
++  expect(payload(1).change).toEqual({ op: "remove", bot: "member" });
++  expect(host.textContent).toContain("保留历史记录");
++  expect(inbox).not.toHaveBeenCalled();
++});
++it("opens private teams separately from the ordinary member's read-only organization tree", async () => {
++  get.mockResolvedValueOnce(
++    Response.json({
++      templates,
++      canCreatePrivateTeam: true,
++      items: [{ ...team, id: change, name: "默认团队", canManageMembers: false }, team],
++    }),
++  );
++  post.mockImplementation(async () => Response.json(proposal()));
++  await act(async () =>
++    root.render(
++      <QueryUserProvider value="employee">
++        <SpaceRpcProvider spaceId="home">
++          <MemoryRouter initialEntries={["/w/org"]}>
++            <Routes>
++              <Route path="/w/org" element={<Organization />} />
++              <Route path="/w/org/private-teams" element={<Organization tab="private-teams" />} />
++            </Routes>
++          </MemoryRouter>
++        </SpaceRpcProvider>
++      </QueryUserProvider>,
++    ),
++  );
++  await ready("只读树");
++  expect(get).not.toHaveBeenCalled();
++  expect(host.querySelector('a[href="/w/org/admin"]')).toBeNull();
++  const link = host.querySelector<HTMLAnchorElement>('a[href="/w/org/private-teams"]');
++  expect(link?.textContent).toBe("我的私人团队");
++  await act(async () => link!.click());
++  await ready("新建 AI 组织");
++  expect(button("编辑组织纲领")).toBeUndefined();
++  expect(host.querySelector('a[href="/w/org/ai-orgs"]')).toBeTruthy();
++  const toggles = [...host.querySelectorAll("button")].filter((b) =>
++    b.textContent?.includes("成员与初始能力"),
++  );
++  expect(toggles).toHaveLength(2);
++  await act(async () => toggles[0]!.click());
++  await ready("当前仅可查看成员");
++  expect(button("新增组织成员")).toBeUndefined();
++  await act(async () => toggles[1]!.click());
++  await click("新增组织成员");
++  await fill('input[id$="member"]', "团队伙伴");
++  await click("提议加入组织");
++  await ready("待本人确认");
++  expect(payload()).toMatchObject({ id, action: "proposeMember", memberRevision: 5 });
++  expect(new Headers(post.mock.calls[0]![0].headers).get("x-rakazo-space-id")).toBe("team");
++});
++it("fails closed if private capabilities are absent on refresh", async () => {
++  await inspectMembers();
++  await click("新增组织成员");
++  await ready("提议加入组织");
++  get.mockResolvedValueOnce(
++    Response.json({ templates, items: [{ ...team, canManageMembers: undefined }] }),
++  );
++  await click("刷新");
++  await ready("当前仅可查看成员");
++  for (const label of [
++    "新建 AI 组织",
++    "以此为模板新建",
++    "新增组织成员",
++    "提议加入组织",
++    "调整设计师的任职",
++    "移除设计师",
++  ])
++    expect(button(label)).toBeUndefined();
++  expect(post).not.toHaveBeenCalled();
++});
++it("offers no writes on a server without a member revision", async () => {
++  get.mockResolvedValueOnce(
++    Response.json({ templates, items: [{ ...team, memberRevision: undefined }] }),
++  );
++  await inspectMembers();
++  await ready("当前仅可查看成员");
++  expect(button("新增组织成员")).toBeUndefined();
++  expect(button("调整设计师的任职")).toBeUndefined();
++  expect(post).not.toHaveBeenCalled();
++});
++it("excludes shared members from direct assignments", async () => {
++  position.mockResolvedValueOnce(
++    Response.json({ kind: "shared", roles: [], revision: 0, options: [] }),
++  );
++  await inspectMembers();
++  await click("调整设计师的任职");
++  await ready("不支持直接调整任职");
++  expect(button("提议调整岗位")).toBeUndefined();
++});
++it("does not submit a partial replacement when the role catalog lost an existing assignment", async () => {
++  position.mockResolvedValueOnce(
++    Response.json({ kind: "private", roles: ["ROLE-005"], revision: 7, options: [] }),
++  );
++  await inspectMembers();
++  await click("调整设计师的任职");
++  await ready("任职记录与可选岗位不一致");
++  expect(button("提议调整岗位")).toBeUndefined();
++  expect(position).toHaveBeenCalledTimes(1);
++});
++it("requires a new scoped read even when another permission check was cached", async () => {
++  root.queryClient.setQueryData(["torchling", "position-settings", "employee", "team", "member"], {
++    kind: "private",
++    roles: [],
++    revision: 2,
++    options: [{ id: "ROLE-005", name: "旧数据", duties: "旧职责" }],
++  });
++  const wait = deferred<Response>();
++  position.mockReturnValueOnce(wait.promise);
++  await inspectMembers();
++  await click("调整设计师的任职");
++  await ready("正在核实任职权限");
++  expect(button("提议调整岗位")).toBeUndefined();
++  await act(async () => wait.resolve(Response.json({ error: "denied" }, { status: 403 })));
++  await ready("无法读取任职");
++  expect(host.textContent).not.toContain("旧职责");
++  expect(button("提议调整岗位")).toBeUndefined();
++});
++it("keeps a conflicted role proposal without ever falling back to direct assignment", async () => {
++  position.mockResolvedValueOnce(Response.json(current));
++  post.mockResolvedValueOnce(Response.json({ error: "changed" }, { status: 409 }));
++  await inspectMembers();
++  await click("调整设计师的任职");
++  await ready("组织策划");
++  const input = host.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
++  await act(async () => input.click());
++  await click("提议调整岗位");
++  await ready("重新申请");
++  expect(input.checked).toBe(true);
++  expect(position).toHaveBeenCalledTimes(1);
++  expect(post).toHaveBeenCalledTimes(1);
++});
++async function renderChat(inGroup = false, threadId = "thread", leader = "lead") {
++  const props = {
++    userId: "employee",
++    inGroup,
++    embedded: false,
++    active: { id: "lead", spaceId: "team", threadId: "thread" },
++    activeSnapshot: { threadId, botId: "lead", messages: [] },
++    spaces: [{ id: "team", aiLeaderBotId: leader }],
++    chatPreferences: {},
++    view: {},
++    showNewBotPrompt: true,
++    refreshBots: refreshSpaces,
++  } as unknown as ComponentProps<typeof WorkbenchChatArea>;
++  await act(async () =>
++    root.render(
++      <QueryUserProvider value="employee">
++        <SpaceRpcProvider spaceId="team">
++          <WorkbenchChatArea {...props} />
++        </SpaceRpcProvider>
++      </QueryUserProvider>,
++    ),
++  );
++}
++it("never offers a decision in a group, stale thread or non-leader chat", async () => {
++  await renderChat(true);
++  await renderChat(false, "old");
++  await renderChat(false, "thread", "other");
++  expect(inbox).not.toHaveBeenCalled();
++});
++it("confirms in the leader chat only, retries with one nonce and refreshes the real roster", async () => {
++  const pending = { teamId: id, name: "测试组", items: [proposal()] };
++  inbox
++    .mockResolvedValueOnce(Response.json(pending))
++    .mockRejectedValueOnce(Error("offline"))
++    .mockResolvedValueOnce(
++      Response.json({
++        applied: true,
++        proposalId: change,
++        auditId: crypto.randomUUID(),
++        revision: 4,
++        memberRevision: 6,
++        bot: "member",
++      }),
++    )
++    .mockResolvedValueOnce(Response.json({ ...pending, items: [] }));
++  await renderChat();
++  await ready("提议调整设计师");
++  expect(inbox.mock.calls[0]![0]).toContain("?leader=lead&threadId=thread");
++  await click("确认此变更");
++  await ready("确认结果未知");
++  await click("确认此变更");
++  await ready("成员变更已生效");
++  const first = inbox.mock.calls[1]![1];
++  expect(JSON.parse(String(first.body))).toEqual({
++    teamId: id,
++    proposalId: change,
++    leader: "lead",
++    threadId: "thread",
++    confirm: true,
++    nonce: expect.any(String),
++  });
++  expect(first.body).toBe(inbox.mock.calls[2]![1].body);
++  expect(new Headers(first.headers).get("x-rakazo-space-id")).toBe("team");
++  expect(refreshSpaces).toHaveBeenCalledOnce();
++  expect(button("确认此变更")).toBeUndefined();
++  expect(post).not.toHaveBeenCalled();
++});
++it("does not offer a known expired decision", async () => {
++  inbox.mockResolvedValueOnce(
++    Response.json({
++      teamId: id,
++      name: "测试组",
++      items: [{ ...proposal(), expiresAt: new Date(0).toISOString() }],
++    }),
++  );
++  await renderChat();
++  await ready("提案已过期");
++  expect(button("确认此变更")).toBeUndefined();
++  expect(inbox).toHaveBeenCalledOnce();
++});
++it("discards a form if the workspace changes", async () => {
++  await createTeam();
++  await render(false, "next");
++  await ready("新建 AI 组织");
++  expect(host.querySelector("form")).toBeNull();
++  expect(post).not.toHaveBeenCalled();
++});
+diff --git a/apps/web/src/shell-v3/workbench/chat-area.tsx b/apps/web/src/shell-v3/workbench/chat-area.tsx
+--- a/apps/web/src/shell-v3/workbench/chat-area.tsx
++++ b/apps/web/src/shell-v3/workbench/chat-area.tsx
+@@ -2,6 +2,7 @@
+ import { BotAvatar, Button } from "@rakazo/ui-web";
+ import { Plus } from "lucide-react";
+ import { composerDraftKey, offerComposerText } from "../../lib/composer/composer-draft";
++import { MemberInbox } from "../../pages/role-workbench/member-confirmation";
+ import { CompanyPrivateChat } from "../../pages/shell/chat/CompanyPrivateChat";
+ import { ChatColumn } from "../../pages/shell/chat/chat-column";
+ import { ChatHeader } from "../../pages/shell/chat/chat-header";
+@@ -122,38 +123,57 @@
+               />
+             }
+             composer={
+-              <ChatComposerArea
+-                composer={composer}
+-                inGroup={inGroup}
+-                groupId={groupId}
+-                active={active}
+-                activeGroup={activeGroup}
+-                activeSnapshot={activeSnapshot}
+-                meId={userId}
+-                memberName={view.resolveMemberName}
+-                recordingSkill={Boolean(recordingSkill)}
+-                running={composerRunning}
+-                enterToSend={enterToSend}
+-                sendColors={userBubble}
+-                modelPicker={
+-                  chatPreferences.composerModelPicker ? modelShortcuts.pickerProps : null
+-                }
+-                onBotSaved={(updated) =>
+-                  setBots((current) =>
+-                    current.map((bot) => (bot.id === updated.id ? updated : bot)),
+-                  )
+-                }
+-                phoneCallsEnabled={bootstrapMe?.phoneCallsEnabled === true}
+-                dictationTranscribe={voiceStatus ? Boolean(voiceStatus.transcribe) : undefined}
+-                artifactTarget={view.artifactTarget}
+-                mentionTargets={composerMentionTargets}
+-                agentSkills={agentSkills}
+-                onSlashOpen={refreshAgentSkills}
+-                openSettings={openSettings}
+-                openChatSettings={openChatSettings}
+-                setPanel={setPanel}
+-                setModelFocusRequest={setModelFocusRequest}
+-              />
++              <>
++                {userId &&
++                  !inGroup &&
++                  !groupId &&
++                  active &&
++                  activeSnapshot?.threadId === active.threadId &&
++                  !activeSnapshot.groupId &&
++                  (!activeSnapshot.botId || activeSnapshot.botId === active.id) &&
++                  spaces.some((s) => s.id === active.spaceId && s.aiLeaderBotId === active.id) && (
++                    <MemberInbox
++                      key={JSON.stringify([userId, active.spaceId, active.id, active.threadId])}
++                      user={userId}
++                      space={active.spaceId}
++                      leader={active.id}
++                      threadId={active.threadId}
++                      refresh={refreshBots}
++                    />
++                  )}
++                <ChatComposerArea
++                  composer={composer}
++                  inGroup={inGroup}
++                  groupId={groupId}
++                  active={active}
++                  activeGroup={activeGroup}
++                  activeSnapshot={activeSnapshot}
++                  meId={userId}
++                  memberName={view.resolveMemberName}
++                  recordingSkill={Boolean(recordingSkill)}
++                  running={composerRunning}
++                  enterToSend={enterToSend}
++                  sendColors={userBubble}
++                  modelPicker={
++                    chatPreferences.composerModelPicker ? modelShortcuts.pickerProps : null
++                  }
++                  onBotSaved={(updated) =>
++                    setBots((current) =>
++                      current.map((bot) => (bot.id === updated.id ? updated : bot)),
++                    )
++                  }
++                  phoneCallsEnabled={bootstrapMe?.phoneCallsEnabled === true}
++                  dictationTranscribe={voiceStatus ? Boolean(voiceStatus.transcribe) : undefined}
++                  artifactTarget={view.artifactTarget}
++                  mentionTargets={composerMentionTargets}
++                  agentSkills={agentSkills}
++                  onSlashOpen={refreshAgentSkills}
++                  openSettings={openSettings}
++                  openChatSettings={openChatSettings}
++                  setPanel={setPanel}
++                  setModelFocusRequest={setModelFocusRequest}
++                />
++              </>
+             }
+           >
+             {embedded &&
+diff --git a/apps/web/src/pages/role-workbench/member-confirmation.tsx b/apps/web/src/pages/role-workbench/member-confirmation.tsx
+new file mode 100644
+--- /dev/null
++++ b/apps/web/src/pages/role-workbench/member-confirmation.tsx
+@@ -0,0 +1,199 @@
++import { t } from "@lingui/core/macro";
++import { useTimeout } from "@rakazo/chat-ui/hooks";
++import { deadlineSignal, readBoundedJsonResponse } from "@rakazo/core";
++import { Button, SectionHeading } from "@rakazo/ui-web";
++import { useQuery } from "@tanstack/react-query";
++import { useState } from "react";
++import { z } from "zod";
++import { Notice } from "../../components/Notice";
++import { useSave } from "../../lib/query/query";
++import { withSpaceHeaders } from "../../lib/query/rpc";
++
++export const memberProposal = z.object({
++  id: z.uuid(),
++  summary: z.string().trim().min(1),
++  expiresAt: z.iso.datetime({ offset: true }),
++});
++const inbox = z.object({ teamId: z.uuid(), name: z.string(), items: z.array(memberProposal) });
++const receipt = z.object({
++  applied: z.literal(true),
++  proposalId: z.uuid(),
++  auditId: z.uuid(),
++  revision: z.int().positive(),
++  memberRevision: z.int().positive(),
++  bot: z.string().min(1),
++});
++const path = "/api/v1/torchling/ai-organizations/member-confirmations";
++type Props = {
++  user: string;
++  space: string;
++  leader: string;
++  threadId: string;
++  refresh: () => Promise<void>;
++};
++class Refusal extends Error {
++  constructor(
++    readonly status: number,
++    message: string,
++  ) {
++    super(message);
++  }
++}
++export async function memberRequest(
++  space: string,
++  url: string,
++  body?: object,
++  cancel?: AbortSignal,
++) {
++  const signal = deadlineSignal(30000, cancel);
++  const response = await fetch(url, {
++    method: body ? "POST" : "GET",
++    credentials: "same-origin",
++    cache: "no-store",
++    mode: "same-origin",
++    redirect: "error",
++    signal,
++    headers: withSpaceHeaders(body ? { "content-type": "application/json" } : undefined, space),
++    body: body ? JSON.stringify(body) : undefined,
++  });
++  if (response.status === 401 || response.status === 403)
++    throw new Refusal(response.status, t`无权处理这项变更，请核对当前组织和负责人。`);
++  if (response.status === 409)
++    throw new Refusal(409, t`提案已失效或成员资料已更新，请刷新组织后重新申请。`);
++  if (response.status === 400) throw new Refusal(400, t`请检查成员和岗位选择。`);
++  if (!response.ok) throw Error(t`未能确认处理结果，请重新读取组织。`);
++  return readBoundedJsonResponse<unknown>(response, 1024 * 1024, signal);
++}
++export function MemberInbox({ user, space, leader, threadId, refresh }: Props) {
++  const queryKey = ["ai-member-inbox", user, space, leader, threadId];
++  const query = useQuery({
++    queryKey,
++    gcTime: 0,
++    retry: false,
++    refetchOnMount: "always",
++    refetchOnWindowFocus: "always",
++    queryFn: async ({ signal }) =>
++      inbox.parse(
++        await memberRequest(
++          space,
++          path + "?" + new URLSearchParams({ leader, threadId }),
++          undefined,
++          signal,
++        ),
++      ),
++  });
++  const [notice, show] = useState("");
++  const save = useSave({
++    save: async (input: {
++      proposalId: string;
++      nonce: string;
++      teamId: string;
++      expiresAt: string;
++    }) => {
++      if (Date.parse(input.expiresAt) <= Date.now())
++        throw new Refusal(409, t`提案已过期，请重新申请。`);
++      const result = receipt.parse(
++        await memberRequest(space, path, {
++          proposalId: input.proposalId,
++          nonce: input.nonce,
++          teamId: input.teamId,
++          leader,
++          threadId,
++          confirm: true,
++        }),
++      );
++      if (result.proposalId !== input.proposalId) throw Error(t`请核对组织最新状态。`);
++      return result;
++    },
++    stale: [queryKey, ["ai-organizations", user], ["torchling", "position-settings", user, space]],
++    onSaved: async () => {
++      show(t`成员变更已生效`);
++      try {
++        await refresh();
++      } catch {
++        show(t`成员变更已生效，请重新读取成员列表。`);
++      }
++    },
++  });
++  const data = !query.isError && query.isFetchedAfterMount ? query.data : undefined;
++  if (query.error instanceof Refusal && [401, 403].includes(query.error.status)) return null;
++  if (!notice && !query.isError && !data?.items.length) return null;
++  return (
++    <section className="mx-4 mb-8 max-h-60 space-y-2 overflow-y-auto rounded-xl border bg-card p-3 text-body-sm">
++      {notice && <p role="status">{notice}</p>}
++      {query.isError ? (
++        <Notice tone="warning">
++          {t`无法读取成员提案`}
++          <Button
++            size="sm"
++            variant="text"
++            onClick={() => void query.refetch()}
++          >{t`重新读取`}</Button>
++        </Notice>
++      ) : (
++        data &&
++        data.items.length > 0 && (
++          <>
++            <SectionHeading>{t`${data.name}的成员提案`}</SectionHeading>
++            {data.items.map((item) => (
++              <Decision
++                key={item.id}
++                item={item}
++                disabled={save.pending || query.isFetching}
++                choose={(nonce) => {
++                  show("");
++                  save.run({ ...item, proposalId: item.id, teamId: data.teamId, nonce });
++                }}
++              />
++            ))}
++            {save.error && (
++              <Notice tone="warning">
++                {save.error instanceof Refusal
++                  ? save.error.message
++                  : t`确认结果未知，可重试同一提案或刷新核对。`}
++              </Notice>
++            )}
++          </>
++        )
++      )}
++    </section>
++  );
++}
++function Decision({
++  item,
++  disabled,
++  choose,
++}: {
++  item: z.infer<typeof memberProposal>;
++  disabled: boolean;
++  choose: (nonce: string) => void;
++}) {
++  const [nonce] = useState(() => crypto.randomUUID());
++  const [now, checkTime] = useState(Date.now);
++  const deadline = Date.parse(item.expiresAt);
++  const expired = now >= deadline;
++  useTimeout(() => checkTime(Date.now()), expired ? null : Math.min(2147483647, deadline - now));
++  return (
++    <div className="space-y-1">
++      <p className="wrap-anywhere">{item.summary}</p>
++      {expired ? (
++        <Notice tone="warning">{t`提案已过期，请重新申请。`}</Notice>
++      ) : (
++        <>
++          <p>{t`截止时间　${new Date(deadline).toLocaleString()}`}</p>
++          <Button
++            size="sm"
++            disabled={disabled}
++            onClick={() => {
++              if (Date.now() >= deadline) {
++                checkTime(Date.now());
++                return;
++              }
++              choose(nonce);
++            }}
++          >{t`确认此变更`}</Button>
++        </>
++      )}
++    </div>
++  );
++}
+diff --git a/apps/web/src/shell-v3/Organization.tsx b/apps/web/src/shell-v3/Organization.tsx
+--- a/apps/web/src/shell-v3/Organization.tsx
++++ b/apps/web/src/shell-v3/Organization.tsx
+@@ -54,12 +54,43 @@
+         <ProjectDecisionPage />
+       </div>
+     );
++  const openTeam = (space: string, bot: string) =>
++    navigate(`/app/${encodeURIComponent(bot)}?spaceId=${encodeURIComponent(space)}`);
++  const privateLink = (
++    <Link
++      className="shrink-0 px-4 py-2 text-body-sm text-primary underline"
++      to="/w/org/private-teams"
++    >
++      我的私人团队
++    </Link>
++  );
++  if (tab === "private-teams")
++    return (
++      <Embedded surface="embedded">
++        <div className="flex items-center justify-between gap-3 border-b px-5 py-3">
++          <SectionHeading as="h2" variant="heading">
++            我的私人团队
++          </SectionHeading>
++          <Link className="text-body-sm text-primary underline" to="/w/org/ai-orgs">
++            返回 AI 组织
++          </Link>
++        </div>
++        <AiOrganizations
++          surface="embedded"
++          privateTeams
++          readOnly={false}
++          refreshSpaces={refreshDirectory}
++          openChat={openTeam}
++        />
++      </Embedded>
++    );
+   const primary = tab === "roles" || tab === "ai-orgs";
+   if (!auxiliary.some(([id]) => tab === id) && !(primary && admin))
+     return (
+       <Embedded surface="embedded">
+         <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b px-4 [&>nav]:shrink-0 [&>nav]:border-b-0">
+           <div ref={mount} className="shrink-0" />
++          {!admin && privateLink}
+           {admin && tab !== "admin" && (
+             <Link
+               className="order-last ms-auto shrink-0 rounded-xl border border-tone-gold/25 bg-tone-gold/10 px-3 py-1.5 text-body-sm text-tone-gold hover:bg-tone-gold/15"
+@@ -120,15 +151,14 @@
+           />
+         </RoleFilters>
+       )}
++      {(tab === "ai-org-templates" || tab === "ai-orgs") && privateLink}
+       {(tab === "ai-org-templates" || tab === "ai-orgs") && (
+         <AiOrganizations
+           surface="embedded"
+           templates={tab === "ai-org-templates"}
+           readOnly={!admin}
+           refreshSpaces={refreshDirectory}
+-          openChat={(space, bot) =>
+-            navigate(`/app/${encodeURIComponent(bot)}?spaceId=${encodeURIComponent(space)}`)
+-          }
++          openChat={openTeam}
+         />
+       )}
+       {tab === "roles" && admin && (

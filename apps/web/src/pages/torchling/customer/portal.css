@@ -1,0 +1,6 @@
+/* The generated light palette also targets this island inside a dark workspace. */
+.torchling-customer-portal[data-theme="light"] {
+  isolation: isolate;
+  color: var(--foreground);
+  background: var(--background);
+}

@@ -15,7 +15,7 @@ function overlaps(a: SpaceAvailability, b: SpaceAvailability): boolean {
 }
 
 const CONFLICT_MESSAGE = {
-  skill: "A skill with that name already exists in one of these spaces.",
+  skill: "所选空间中已存在同名技能，请更换名称。",
   mcpServer: "An MCP server with that name already exists in one of these spaces.",
 } as const;
 

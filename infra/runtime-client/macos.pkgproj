@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- H0 staging specification. Generate the native Packages project only after
+     validating the detached manifest with an independently pinned key.
+     Sign nested code before packaging, then sign, notarize and staple the pkg. -->
+<plist version="1.0">
+<dict>
+  <key>Identifier</key><string>app.torchling.runtime</string>
+  <key>Version</key><string>@RUNTIME_VERSION@</string>
+  <key>Architecture</key><string>@DARWIN_ARCH@</string>
+  <key>Payload</key><string>@VERIFIED_DARWIN_PAYLOAD@</string>
+  <key>InstallLocation</key><string>Library/Application Support/Torchling/Runtime</string>
+  <key>Domain</key><string>CurrentUserHomeDirectory</string>
+  <key>SigningIdentity</key><string>@DEVELOPER_ID_INSTALLER@</string>
+  <key>NotarizationRequired</key><true/>
+</dict>
+</plist>

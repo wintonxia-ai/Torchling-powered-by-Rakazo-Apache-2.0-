@@ -44,6 +44,7 @@ import { RUN_TURN_CHECKPOINT_KIND } from "../runs/run-turn-checkpoint.js";
 import {
   CrossSpaceCommunicationBlockedError,
   crossSpaceCommunicationAllowed,
+  recordCrossSpaceBlock,
 } from "../spaces/cross-space-communication.js";
 import {
   followOrganizationChanges,
@@ -488,6 +489,11 @@ export async function sendUserMessage(
       // deleted takes no new turns. A transcript copy that starts none is still kept.
       if (input.createRun !== false && !(await spaceTakesWork(tx, input.spaceId)))
         throw new SpaceDeletionInProgressError();
+      if (input.crossSpaceSenderBotId) {
+        await tx.$queryRaw`SELECT id FROM threads WHERE id=${input.threadId} FOR UPDATE`;
+        if (!(await crossSpaceCommunicationAllowed(tx, input.crossSpaceSenderBotId, input.botId)))
+          throw new CrossSpaceCommunicationBlockedError();
+      }
       // Message first: its thread-row lock serializes the whole send against clearThread, so a
       // concurrent clear either sees the committed run and cancels it, or strictly precedes this
       // transaction. Created in separate transactions, the run could land inside the clear's
@@ -500,12 +506,6 @@ export async function sendUserMessage(
         authorUserId: input.authorUserId,
         clientNonce: input.clientNonce,
       });
-      if (
-        input.crossSpaceSenderBotId &&
-        !(await crossSpaceCommunicationAllowed(tx, input.crossSpaceSenderBotId, input.botId))
-      ) {
-        throw new CrossSpaceCommunicationBlockedError();
-      }
       const author = await loadMessageAuthor(tx, input.authorUserId);
       const createRun = input.createRun !== false;
       // Include the creation intro. It has no tools, so it must not absorb the message, and a
@@ -640,6 +640,10 @@ export async function sendUserMessage(
       return { message, task, run, busy, event };
     }, THREAD_LOCK_TRANSACTION_OPTIONS);
   const committed = await commit().catch(async (error) => {
+    if (error instanceof CrossSpaceCommunicationBlockedError && input.crossSpaceSenderBotId) {
+      await recordCrossSpaceBlock(prisma, input.crossSpaceSenderBotId, input.botId, "thread_event");
+      throw error;
+    }
     const winner = await replay();
     if (winner) return { replay: winner } as const;
     throw error;

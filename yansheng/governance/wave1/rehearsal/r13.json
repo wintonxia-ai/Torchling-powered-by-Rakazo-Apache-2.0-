@@ -1,0 +1,642 @@
+{
+  "mode": "r13",
+  "at": "2026-12-14T15:23:56.706Z",
+  "http": [
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/api/auth/sign-in/email",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "GET",
+      "path": "/api/auth/get-session",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/threads/head",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/threads/head",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/models/organizationConnections/create",
+      "query": [],
+      "status": 403
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/models/connect",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/models/connect",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/models/connect",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/models/setRole",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "GET",
+      "path": "/api/v1/torchling/router",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/api/v1/torchling/router",
+      "query": [],
+      "action": "activate",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/api/v1/torchling/router",
+      "query": [],
+      "action": "activate",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/api/v1/torchling/router",
+      "query": [],
+      "action": "activate",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/api/v1/torchling/router",
+      "query": [],
+      "action": "activate",
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/api/auth/sign-in/email",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "GET",
+      "path": "/api/auth/get-session",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/api/v1/torchling/router",
+      "query": [],
+      "action": "activate",
+      "status": 403
+    },
+    {
+      "stage": "setup",
+      "method": "GET",
+      "path": "/api/v1/torchling/router",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/aiConsent/status",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/aiConsent/allow",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/aiConsent/status",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/models/deployment/get",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/models/deployment/update",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "GET",
+      "path": "/api/v1/torchling/workspaces",
+      "query": ["view"],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "GET",
+      "path": "/api/v1/torchling/ai-organizations",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "r13",
+      "method": "GET",
+      "path": "/api/v1/torchling/workspaces",
+      "query": ["view", "bot"],
+      "status": 200
+    },
+    {
+      "stage": "r13",
+      "method": "POST",
+      "path": "/api/v1/torchling/workspaces",
+      "query": [],
+      "action": "chatModel",
+      "status": 200
+    },
+    {
+      "stage": "r13",
+      "method": "POST",
+      "path": "/api/v1/torchling/workspaces",
+      "query": [],
+      "action": "chatModel",
+      "status": 200
+    },
+    {
+      "stage": "r13",
+      "method": "GET",
+      "path": "/api/v1/torchling/workspaces",
+      "query": ["view", "bot"],
+      "status": 200
+    },
+    {
+      "stage": "r13",
+      "method": "GET",
+      "path": "/api/v1/torchling/workspaces",
+      "query": ["view", "bot"],
+      "status": 200
+    },
+    {
+      "stage": "r13",
+      "method": "POST",
+      "path": "/api/v1/torchling/workspaces",
+      "query": [],
+      "action": "chatModel",
+      "status": 200
+    },
+    {
+      "stage": "r13",
+      "method": "POST",
+      "path": "/api/v1/torchling/workspaces",
+      "query": [],
+      "action": "chatModel",
+      "status": 200
+    },
+    {
+      "stage": "r13",
+      "method": "GET",
+      "path": "/api/v1/torchling/workspaces",
+      "query": ["view", "bot"],
+      "status": 200
+    },
+    {
+      "stage": "r13",
+      "method": "GET",
+      "path": "/api/v1/torchling/workflow-drafts",
+      "query": ["bot"],
+      "status": 200
+    },
+    {
+      "stage": "r13",
+      "method": "GET",
+      "path": "/api/v1/torchling/workflow-drafts",
+      "query": ["gateway"],
+      "status": 200
+    },
+    {
+      "stage": "r13",
+      "method": "GET",
+      "path": "/api/v1/torchling/workflow-drafts",
+      "query": ["bot"],
+      "status": 200
+    },
+    {
+      "stage": "r13",
+      "method": "GET",
+      "path": "/api/v1/torchling/workflow-drafts",
+      "query": ["bot"],
+      "status": 200
+    },
+    {
+      "stage": "r13",
+      "method": "GET",
+      "path": "/api/v1/torchling/workflow-drafts",
+      "query": ["bot"],
+      "status": 200
+    },
+    {
+      "stage": "r13",
+      "method": "POST",
+      "path": "/api/v1/torchling/workflow-drafts",
+      "query": ["validate"],
+      "status": 200
+    },
+    {
+      "stage": "r13",
+      "method": "POST",
+      "path": "/api/v1/torchling/workflow-drafts",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "r13",
+      "method": "GET",
+      "path": "/api/v1/torchling/workflow-drafts",
+      "query": ["id"],
+      "status": 200
+    },
+    {
+      "stage": "r13",
+      "method": "GET",
+      "path": "/api/v1/torchling/workflow-drafts",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "r13",
+      "method": "POST",
+      "path": "/api/v1/torchling/workflow-drafts",
+      "query": [],
+      "status": 409
+    },
+    {
+      "stage": "r13",
+      "method": "POST",
+      "path": "/api/v1/torchling/workflow-drafts",
+      "query": ["validate"],
+      "status": 200
+    },
+    {
+      "stage": "r13",
+      "method": "POST",
+      "path": "/api/v1/torchling/workflow-drafts",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "r13",
+      "method": "GET",
+      "path": "/api/v1/torchling/workflow-drafts",
+      "query": ["id"],
+      "status": 200
+    },
+    {
+      "stage": "r13",
+      "method": "GET",
+      "path": "/api/v1/torchling/workflow-drafts",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "r13",
+      "method": "POST",
+      "path": "/api/v1/torchling/workflow-drafts",
+      "query": [],
+      "status": 409
+    },
+    {
+      "stage": "r13",
+      "method": "GET",
+      "path": "/api/v1/torchling/workflow-drafts",
+      "query": ["id"],
+      "status": 200
+    },
+    {
+      "stage": "r13",
+      "method": "POST",
+      "path": "/api/v1/torchling/workflow-drafts",
+      "query": ["publish"],
+      "status": 422
+    },
+    {
+      "stage": "r13",
+      "method": "POST",
+      "path": "/api/auth/sign-in/email",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "r13",
+      "method": "GET",
+      "path": "/api/auth/get-session",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "r13",
+      "method": "GET",
+      "path": "/api/v1/torchling/router",
+      "query": [],
+      "status": 403
+    },
+    {
+      "stage": "r13",
+      "method": "GET",
+      "path": "/api/v1/torchling/workflow-drafts",
+      "query": ["id"],
+      "status": 404
+    }
+  ],
+  "stages": [
+    {
+      "id": "a",
+      "metadata": {
+        "prefix": true,
+        "kind": true,
+        "unscoped": true,
+        "personal": true
+      },
+      "models": [
+        {
+          "position": 0,
+          "id": "e8c930f8d35189f2",
+          "reply": "063af2f60c7d3061"
+        },
+        {
+          "position": 1,
+          "id": "243e238a98bbf055",
+          "reply": "8173a3abbb39ae9a"
+        }
+      ],
+      "customTriggers": 0,
+      "enterprise": "c8fcdb56c3f3abc7",
+      "router": {
+        "author": true,
+        "changes": 3,
+        "reads_author": false
+      },
+      "consent": 1,
+      "deployment": true,
+      "denied42501": 0,
+      "ok": true
+    },
+    {
+      "id": "r13",
+      "reselect": [
+        {
+          "bot": "e230e9c16c9f18f8",
+          "writes": 2,
+          "smart": true
+        },
+        {
+          "bot": "11b052b080508418",
+          "writes": 2,
+          "smart": true
+        }
+      ],
+      "draft": "741022c4cc55a457",
+      "simple": {
+        "revision": 1,
+        "nodes": 3,
+        "issues": 1,
+        "stale": 409
+      },
+      "complex": {
+        "revision": 2,
+        "nodes": 10,
+        "issues": 7,
+        "stale": 409
+      },
+      "persisted": {
+        "revisions": 2,
+        "releases": 0,
+        "instances": 0
+      },
+      "denied42501": 0,
+      "ok": true
+    }
+  ],
+  "source": {
+    "name": "torchling3",
+    "version": 150019,
+    "readOnly": true,
+    "local": true,
+    "utc": true
+  },
+  "clone": {
+    "name": "torchling_wave1_c_8c84ca674cfdccdfe4c0",
+    "oid": 593953,
+    "dropped": true,
+    "maintenanceUtc": false,
+    "utc": true,
+    "role": {
+      "user": "rakazo_app",
+      "superuser": false,
+      "bypassRls": false,
+      "version": 150019
+    }
+  },
+  "increment": [
+    {
+      "pass": 1,
+      "before": {
+        "pending": 12,
+        "jobs": 0
+      },
+      "routerInserted": 0,
+      "routerDigest": "b5d33fcb7a11607a747302505d77f43317ca39448a3570e48bce020ec9cd9be8",
+      "guideInserted": 1,
+      "guideDigest": "d1cd64b50408c34346243a8f047ed88bff62f2a24bf21280d300f7f13ad3e000",
+      "pending": 0,
+      "jobs": 0,
+      "versions": 1
+    },
+    {
+      "pass": 2,
+      "before": {
+        "pending": 0,
+        "jobs": 0
+      },
+      "routerInserted": 0,
+      "routerDigest": "b5d33fcb7a11607a747302505d77f43317ca39448a3570e48bce020ec9cd9be8",
+      "guideInserted": 0,
+      "guideDigest": "d1cd64b50408c34346243a8f047ed88bff62f2a24bf21280d300f7f13ad3e000",
+      "pending": 0,
+      "jobs": 0,
+      "versions": 1
+    }
+  ],
+  "inputs": {
+    "archive": "a7c3d9594c68389e6a04b297d8152beed9ed1d3c833dff439a439135c5973b76",
+    "acl": "46d6e35f17f1b205015484e4c1c9cf1a59c438c9f5081940df81c41784ab55d8",
+    "../acl/local.mjs": "ee712361ea5b04d8b3b8626d28d5242345180d06575a28919b6380d8d30ffcfa",
+    "../acl/fixture.mjs": "09f8e13544f55c185a346e31f46427562552eaec3ed90d63077d4fed0b194d68",
+    "../acl/queue.mjs": "04e11342f60eefa9336009ca9f46993b61effe5ba3f8c5d1d461adfc01af3346",
+    "../seeds/guide-releases.json": "e5e6573de142051140c77aee5b82cd4607d2cdbc44cb7875eb2f90e8d19ae716",
+    "../seeds/seed.mjs": "6dc152c61138136832830af91224b1222317a7bc0e879b233d9fb6a7cdebd258",
+    "../../../router/install.mjs": "8ab0ccce67d419e04d7a0ed1a9761003138513b00e9d156beacce95448b78988",
+    "../../../../packages/adapters/src/tools/torchling-skill-read.ts": "168ae826d99ae9681739dab3ce8d5a82ff91ecc14759fd7a6ff159420f6dfed6",
+    "../../../../packages/adapters/src/tools/skill-tools.ts": "3360b5f52bd3f95aa5034930af0518c5965fcc69b7ab2a3c6e69483e8c19f8de",
+    "../../../../apps/api/src/routes/skills/skill-center.ts": "34a10c496fd8974af9f1661485be94ffc312b97f11bbc0c9b134a63d730e0e8a",
+    "../../../../packages/adapters/src/models/torchling-router/route-plan.ts": "61890afcb5e0f44d33525dc00abb3035084dbf2c6825d1bd6d961ae19f10c7df",
+    "../../../../packages/adapters/src/models/torchling-router/route.ts": "9d37cd92420b938a8a6994b7128625383b6024ecb8442a8f0b2858f28000ac99",
+    "../../../../packages/adapters/src/models/torchling-router/author-skill.ts": "8fd65d4833f7189f7902ab7b12dc6ad8ab7090575ff23ba0816a82ef2f550fd4",
+    "package": "880f7c3fd70d6a1ea608132220c680f9e9acfcdcbb41bf9e015267b7b4e0a0cd"
+  },
+  "quarantine": {
+    "before": {
+      "pending": 12,
+      "extra": 0,
+      "jobs": 0,
+      "others": 0,
+      "manifest": true
+    },
+    "remaining": 12,
+    "beforeServices": {
+      "isolated": 0,
+      "archived": 12,
+      "pending": 0,
+      "replay": 0
+    },
+    "afterServices": {
+      "isolated": 0,
+      "archived": 12,
+      "pending": 0,
+      "replay": 0
+    }
+  },
+  "baseline": {
+    "runs": 0,
+    "secrets": 0,
+    "models": 0,
+    "credentials": 0,
+    "consents": 0,
+    "deployment": 0,
+    "cases": 0,
+    "workflows": 0,
+    "delegations": 0,
+    "engineering": 0,
+    "drafts": 0,
+    "plans": 0,
+    "jobs": 0
+  },
+  "isolation": {
+    "routines": 0,
+    "connections": 2
+  },
+  "rawPlansVisible": false,
+  "httpStub": [
+    {
+      "phase": "setup",
+      "method": "GET",
+      "kind": "models",
+      "caller": "api",
+      "pid": 23632
+    },
+    {
+      "phase": "setup",
+      "method": "GET",
+      "kind": "models",
+      "caller": "api",
+      "pid": 23632
+    },
+    {
+      "phase": "setup",
+      "method": "GET",
+      "kind": "models",
+      "caller": "api",
+      "pid": 23632
+    },
+    {
+      "phase": "setup",
+      "method": "POST",
+      "protocol": "responses",
+      "stream": true,
+      "model": "catalog",
+      "kind": "probe",
+      "sent": true,
+      "caller": "api",
+      "pid": 23632
+    }
+  ],
+  "ports": {
+    "api": 48760,
+    "stub": 47762
+  },
+  "processes": [
+    {
+      "kind": "api",
+      "sql": [],
+      "blocks": [],
+      "modelSockets": 2,
+      "checks": ["/v1/responses"],
+      "ready": true,
+      "process": "api",
+      "pid": 23632,
+      "pi": true,
+      "private": "true",
+      "observer": true,
+      "tsxLocalIpcRefused": true,
+      "appConnections": 1,
+      "draining": true,
+      "exit": {
+        "code": 0,
+        "signal": null
+      }
+    }
+  ],
+  "home": {
+    "before": 0,
+    "repaired": 1,
+    "stable": true,
+    "othersUnchanged": true
+  },
+  "processesStopped": true,
+  "denied42501": 0,
+  "blocked": [],
+  "passed": true,
+  "finished": "2026-12-14T15:24:23.168Z"
+}

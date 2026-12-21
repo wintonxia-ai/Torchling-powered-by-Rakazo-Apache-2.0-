@@ -4,6 +4,7 @@ import type { AdapterContext, AgentRunRequest, AgentUsage } from "@rakazo/adapte
 import { DEFAULT_CONTEXT_STRATEGY } from "@rakazo/adapter-kit";
 import { getLogger } from "@rakazo/logging";
 import { isVerbatimMcpResult, toolCallIdentity } from "../../mcp/verbatim-mcp-result.js";
+import { windowUsage } from "../../stage-a/intent/window.js";
 import { promptCacheDeclaredOff } from "../pi/models/pi-local-provider-id.js";
 import {
   effectiveOutputReserve,
@@ -230,7 +231,9 @@ export function createRuntimeContextPolicy(
       undefined,
       operatorMaxTokens(model),
     );
+    windowUsage(contextWindow, 0, 0);
     const reserve = effectiveOutputReserve(contextWindow, configuredMaxTokens);
+    windowUsage(contextWindow, reserve, 0);
     if (reserve < configuredMaxTokens && !warnedOutputClamp) {
       warnedOutputClamp = true;
       getLogger().warn("Model output limit clamped to preserve context room", {
@@ -376,7 +379,11 @@ export function createRuntimeContextPolicy(
         }
       }
     }
-    if (strategy === "current") {
+    const pressure = windowUsage(modelWindow, outputReserve(model), cacheRequest.prefixTokens);
+    if (
+      strategy === "current" ||
+      (!pressure.compress && standaloneHistoryFallback && !recentRoutineHistory)
+    ) {
       return {
         context: ctx,
         cacheRequest,
@@ -734,7 +741,7 @@ export function createRuntimeContextPolicy(
     prepareContext(ctx: Context, model: Model<Api>): Context {
       let built = rebuild(ctx, model);
       const head = createHash("sha256")
-        .update(JSON.stringify([ctx.systemPrompt ?? "", ctx.tools ?? []]))
+        .update(JSON.stringify([model.id, model.provider, ctx.systemPrompt ?? "", ctx.tools ?? []]))
         .digest("hex");
       const source = ctx.messages.map(hash);
       const previous = sent;
@@ -749,7 +756,7 @@ export function createRuntimeContextPolicy(
         const available =
           (request.model.contextWindow ?? model.contextWindow) - outputReserve(model);
         const imageLimit = normalizedImageLimit(request.model.maxImagesPerPrompt);
-        const overTokens = (size: Size) => size.tokens > available;
+        const overTokens = (size: Size) => windowUsage(available, 0, size.tokens).over;
         const overImages = (size: Size) => imageLimit !== undefined && size.images > imageLimit;
         const kept = measure(ctx, appended);
         const fresh = measure(ctx, built.context.messages);

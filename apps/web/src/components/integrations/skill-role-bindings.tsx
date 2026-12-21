@@ -1,7 +1,8 @@
-import { Button, Input } from "@rakazo/ui-web";
+import { Button, Input, OptionSelect, SectionHeading, toast } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { useQueryUserId } from "../../lib/query/query";
+import { useId, useState } from "react";
+import { useQueryUserId, useSave } from "../../lib/query/query";
+import { Notice } from "../Notice";
 
 const path = "/api/v1/torchling/skill-roles";
 type Bindings = {
@@ -18,7 +19,12 @@ type Bindings = {
   revision: number;
 };
 type Report = {
-  tasks: {task:string;role:string|null;at:string;skills:{name:string;version:string}[]}[];
+  tasks: {
+    task: string;
+    role: string | null;
+    at: string;
+    skills: { name: string; version: string }[];
+  }[];
   bindings: {
     name: string;
     id: string;
@@ -29,7 +35,12 @@ type Report = {
   }[];
   records: { skill: string; name: string; version: string; run: string; reason: string }[];
 };
-const modes: Record<string, string> = { required: "必需", recommended: "推荐", discoverable: "按任务发现", unbound: "解除" };
+const modes: Record<string, string> = {
+  required: "必需",
+  recommended: "推荐",
+  discoverable: "按任务发现",
+  unbound: "解除",
+};
 async function roles<T>(
   space: string,
   query: string,
@@ -69,58 +80,48 @@ export function RoleBindings({
   const user = useQueryUserId(),
     list = useQuery({
       queryKey: ["torch-role-skills", user, space, id],
-      queryFn: ({ signal }) => roles<Bindings>(space, "?skill=" + encodeURIComponent(id), signal),
+      queryFn: ({ signal }) => roles<Bindings>(space, `?skill=${encodeURIComponent(id)}`, signal),
       gcTime: 0,
       retry: false,
     });
+  const fieldId = useId();
   const [role, setRole] = useState("personal-main"),
     [mode, setMode] = useState("recommended"),
-    [note, setNote] = useState(""),
-    [notice, setNotice] = useState(""),
-    [busy, setBusy] = useState(false);
+    [note, setNote] = useState("");
+  const { run: save, pending: busy } = useSave({
+    save: (base: Bindings["revision"]) =>
+      roles(space, "", undefined, { role, skill: id, version, digest, mode, reason: note, base }),
+    stale: [["torch-role-skills", user, space, id]],
+    failed: "保存失败",
+    onSaved() {
+      setNote("");
+      toast.success("岗位配置已保存");
+    },
+    onFailed: () => list.refetch(),
+  });
   if (list.error)
     return (
-      <p role="alert">
+      <Notice tone="error">
         {list.error.message}{" "}
         <Button size="sm" variant="ghost" onClick={() => void list.refetch()}>
           重试
         </Button>
-      </p>
+      </Notice>
     );
   if (!list.data) return <p>正在读取岗位配置…</p>;
   const current = list.data;
   const label = (id: string) => current.roles.find((r) => r.id === id)?.name ?? id;
-  async function save() {
-    setBusy(true);
-    setNotice("");
-    try {
-      await roles(space, "", undefined, {
-        role,
-        skill: id,
-        version,
-        digest,
-        mode,
-        reason: note,
-        base: current.revision,
-      });
-      await list.refetch();
-      setNote("");
-      setNotice("岗位配置已保存");
-    } catch (e) {
-      setNotice(e instanceof Error ? e.message : "保存失败");
-      await list.refetch();
-    } finally {
-      setBusy(false);
-    }
-  }
+
   return (
     <div className="space-y-4">
       <section>
-        <h4 className="font-medium">岗位使用此技能的方式</h4>
+        <SectionHeading as="h4">岗位使用此技能的方式</SectionHeading>
         {current.bindings.length ? (
           current.bindings.map((b) => (
             <p className="mt-2 text-body" key={b.role}>
-              {label(b.role)} · {modes[b.mode]} · v{b.version}
+              {label(b.role)}
+              <span className="ms-2 text-muted-foreground">{modes[b.mode]}</span>
+              <span className="ms-2 text-muted-foreground">v{b.version}</span>
             </p>
           ))
         ) : (
@@ -134,35 +135,25 @@ export function RoleBindings({
       </section>
       {admin && (active || current.bindings.some((b) => b.version === version)) && (
         <div className="space-y-3">
-          <label className="block text-body-sm">
+          <label htmlFor={`${fieldId}-role`} className="block text-body-sm">
             岗位
-            <select
+            <OptionSelect
+              id={`${fieldId}-role`}
               aria-label="选择岗位"
               value={role}
-              onChange={(e) => setRole(e.target.value)}
-              className="ms-2 max-w-full rounded-lg border bg-background p-2"
-            >
-              {current.roles.map((r) => (
-                <option value={r.id} key={r.id}>
-                  {r.name}
-                </option>
-              ))}
-            </select>
+              onValueChange={setRole}
+              options={current.roles.map((r) => ({ value: r.id, label: r.name }))}
+            />
           </label>
-          <label className="block text-body-sm">
+          <label htmlFor={`${fieldId}-mode`} className="block text-body-sm">
             配置
-            <select
+            <OptionSelect
+              id={`${fieldId}-mode`}
               aria-label="技能绑定方式"
               value={mode}
-              onChange={(e) => setMode(e.target.value)}
-              className="ms-2 rounded-lg border bg-background p-2"
-            >
-              {Object.entries(modes).map(([k, v]) => (
-                <option key={k} value={k}>
-                  {v}
-                </option>
-              ))}
-            </select>
+              onValueChange={setMode}
+              options={Object.entries(modes).map(([value, label]) => ({ value, label }))}
+            />
           </label>
           <Input
             aria-label="岗位配置理由"
@@ -174,19 +165,23 @@ export function RoleBindings({
           <Button
             size="sm"
             disabled={busy || !note.trim() || (mode !== "unbound" && !active)}
-            onClick={() => void save()}
+            onClick={() => save(current.revision)}
           >
             保存岗位配置
           </Button>
         </div>
       )}
-      {notice && <p role="status">{notice}</p>}
+
       {current.history.length > 0 && (
         <section>
-          <h4 className="font-medium">配置记录</h4>
+          <SectionHeading as="h4">配置记录</SectionHeading>
           {current.history.map((e) => (
             <p key={e.seq} className="mt-1 text-body-sm">
-              {e.actor} · {label(e.role)} · {modes[e.mode]} · v{e.version} · {e.reason}
+              {e.actor}
+              <span className="ms-2 text-muted-foreground">{label(e.role)}</span>
+              <span className="ms-2 text-muted-foreground">{modes[e.mode]}</span>
+              <span className="ms-2 text-muted-foreground">v{e.version}</span>
+              <span className="ms-2 text-muted-foreground">{e.reason}</span>
             </p>
           ))}
         </section>
@@ -198,7 +193,7 @@ export function BotSkillLoads({ bot, space }: { bot: string; space: string }) {
   const user = useQueryUserId(),
     report = useQuery({
       queryKey: ["torch-bot-skills", user, space, bot],
-      queryFn: ({ signal }) => roles<Report>(space, "?bot=" + encodeURIComponent(bot), signal),
+      queryFn: ({ signal }) => roles<Report>(space, `?bot=${encodeURIComponent(bot)}`, signal),
       gcTime: 0,
       retry: false,
       refetchOnMount: "always",
@@ -220,20 +215,38 @@ export function BotSkillLoads({ bot, space }: { bot: string; space: string }) {
           <>
             {report.data.bindings.map((b) => (
               <p key={b.role + b.id}>
-                {b.role} · {b.name} v{b.version} · {modes[b.mode]}
-                {b.reason ? " · " + b.reason : ""}
+                {b.role}
+                <span className="ms-2 text-muted-foreground">
+                  {b.name} v{b.version}
+                </span>
+                <span className="ms-2 text-muted-foreground">{modes[b.mode]}</span>
+                {b.reason && <span className="ms-2 text-muted-foreground">{b.reason}</span>}
               </p>
             ))}
             {!report.data.bindings.length &&
-              !report.data.records.length && !report.data.tasks?.length &&
+              !report.data.records.length &&
+              !report.data.tasks?.length &&
               "此 Bot 尚无岗位技能绑定或实际读取记录。"}
-            {!!report.data.tasks?.length && <details className="mt-2"><summary>最近任务的任职与技能</summary>
-              {report.data.tasks.map(t => <p key={t.task} className="mt-1 text-body-sm">
-                {new Date(t.at).toLocaleString()} · {t.role ?? "无任职"} · {t.skills.map(s => s.name + " v" + s.version).join("、") || "暂无技能读取记录"}
-              </p>)}</details>}
+            {!!report.data.tasks?.length && (
+              <details className="mt-2">
+                <summary>最近任务的任职与技能</summary>
+                {report.data.tasks.map((t) => (
+                  <p key={t.task} className="mt-1 text-body-sm">
+                    {new Date(t.at).toLocaleString()}
+                    <span className="ms-2 text-muted-foreground">{t.role ?? "无任职"}</span>
+                    <span className="ms-2 text-muted-foreground">
+                      {t.skills.map((s) => `${s.name} v${s.version}`).join("、") ||
+                        "暂无技能读取记录"}
+                    </span>
+                  </p>
+                ))}
+              </details>
+            )}
             {report.data.records.slice(0, 5).map((r, i) => (
               <p key={r.run + r.skill + i}>
-                {r.name} v{r.version} · {r.reason} · 运行 {r.run}
+                {r.name} v{r.version}
+                <span className="ms-2 text-muted-foreground">{r.reason}</span>
+                <span className="ms-2 text-muted-foreground">运行 {r.run}</span>
               </p>
             ))}
           </>

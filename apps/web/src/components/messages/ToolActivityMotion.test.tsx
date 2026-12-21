@@ -33,3 +33,9 @@ it("leaves all steps static when nothing is current", () => {
   expect(html).not.toContain("rkPulse");
   expect(html).not.toContain("text-warning");
 });
+
+it("never awards the success icon for a skill display label", () => {
+  const html = renderToStaticMarkup(<ToolSteps steps={[{ label: "Skill read", count: 1 }]} />);
+  expect(html).not.toContain("✓");
+  expect(html).not.toContain("text-success");
+});

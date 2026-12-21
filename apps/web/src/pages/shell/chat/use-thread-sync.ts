@@ -144,6 +144,16 @@ export function useThreadSync({
   }
 
   const threadRefreshEpoch = useRef(0);
+  const [threadRead, setThreadRead] = useState<{
+    botId: string;
+    threadId: string;
+    spaceId: string;
+    status: "loading" | "ready" | "denied" | "failed";
+  }>();
+  function readStatus(id: string, status: NonNullable<typeof threadRead>["status"]) {
+    if (active && active.id === id && activeBotId.current === id)
+      setThreadRead({ botId: id, threadId: active.threadId, spaceId: active.spaceId, status });
+  }
   const groupRefreshEpoch = useRef(0);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const readerScrollEpoch = useRef(0);
@@ -257,7 +267,27 @@ export function useThreadSync({
     const request = ++threadRefreshEpoch.current;
     // Apply threads.get as soon as it returns so stop/takeover status is not held behind
     // routines/skills/screen fetches (progress can advance the cursor meanwhile).
-    const snap = await rpc.threads.get({ botId: id }, signal ? { signal } : undefined);
+    const snap = await rpc.threads
+      .get({ botId: id }, signal ? { signal } : undefined)
+      .catch((error: unknown) => {
+        if (
+          !signal?.aborted &&
+          request === threadRefreshEpoch.current &&
+          epoch === historyEpoch.current
+        ) {
+          const reason = error as { code?: string; status?: number } | null;
+          readStatus(
+            id,
+            reason?.status === 403 ||
+              reason?.status === 401 ||
+              reason?.code === "FORBIDDEN" ||
+              reason?.code === "UNAUTHORIZED"
+              ? "denied"
+              : "failed",
+          );
+        }
+        throw error;
+      });
     markOnce("rk:renderer:thread-response");
     if (
       activeBotId.current !== id ||
@@ -266,6 +296,7 @@ export function useThreadSync({
     ) {
       return snap;
     }
+    readStatus(id, "ready");
     // Re-read the scroller: the await gave a bot switch time to remount the
     // transcript, so the pre-request element may now be detached. The replacement
     // can start at the top; only stick if no scroll occurred during the load.
@@ -381,6 +412,7 @@ export function useThreadSync({
 
   useEffect(() => {
     if (!active) return;
+    readStatus(active.id, "loading");
     const pendingJump = searchParamsRef.current.get("m");
     if (!pendingJump) {
       pinnedAroundRef.current = null;
@@ -411,11 +443,23 @@ export function useThreadSync({
         const primed = bootstrappedThread.current;
         bootstrappedThread.current = null;
         // Pending search jumps load the around-page separately; avoid replacing it with latest.
-        return primed?.botId === active.id
-          ? primed
-          : pendingJump
-            ? rpc.threads.get({ botId: active.id }, { signal: abort.signal })
-            : refreshThread(active.id, abort.signal);
+        if (primed?.botId === active.id) {
+          readStatus(active.id, "ready");
+          return primed;
+        }
+        if (!pendingJump) return refreshThread(active.id, abort.signal);
+        try {
+          const head = await rpc.threads.get({ botId: active.id }, { signal: abort.signal });
+          if (!abort.signal.aborted) readStatus(active.id, "ready");
+          return head;
+        } catch (error) {
+          if (!abort.signal.aborted)
+            readStatus(
+              active.id,
+              (error as { code?: string } | null)?.code === "FORBIDDEN" ? "denied" : "failed",
+            );
+          throw error;
+        }
       },
       loadHead: () => rpc.threads.head({ botId: active.id }, { signal: abort.signal }),
       refresh: () => refreshThread(active.id, abort.signal),
@@ -603,6 +647,7 @@ export function useThreadSync({
   }, []);
 
   return {
+    threadRead,
     refreshThread,
     refreshGroupThread,
     refreshThreadRef,

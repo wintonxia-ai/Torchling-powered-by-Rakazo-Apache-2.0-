@@ -126,7 +126,10 @@ export function SourceFormView({
     <Trans>Verify and add</Trans>
   );
   return (
-    <div data-testid="integrations-source-form" className="max-w-xl space-y-6">
+    <div
+      data-testid="integrations-source-form"
+      className="mx-auto w-full max-w-2xl space-y-6 py-2 sm:py-6"
+    >
       <ViewTitle
         title={
           sourcePreset ? (

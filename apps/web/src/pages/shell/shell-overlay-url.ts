@@ -1,8 +1,9 @@
+import type { CapabilitySection } from "../../components/capability-center/sections";
 import {
   capabilitySections,
   isCapabilitySection,
-  type CapabilitySection,
 } from "../../components/capability-center/sections";
+import { torchlingV3 } from "../../lib/auth/sign-in-next";
 import { carryPlanSelection } from "../../lib/billing/plan-selection";
 
 const SETTINGS_SECTIONS = [
@@ -21,7 +22,6 @@ const SETTINGS_SECTIONS = [
   "wallet",
   "usage",
   "computer",
-  "labs",
   "billing",
   "updates",
 ] as const;
@@ -62,7 +62,9 @@ export function readShellOverlay(params: URLSearchParams): ShellOverlay {
       kind: "settings",
       section: isSettingsSection(section) ? section : "general",
       spaceId: params.get("space") || null,
-      ...(section === "bot-debug" && params.get("debugWindow") === "1" ? { debugWindow: true as const } : {}),
+      ...(section === "bot-debug" && params.get("debugWindow") === "1"
+        ? { debugWindow: true as const }
+        : {}),
     };
   }
   if (params.has("collaboration") && import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1")
@@ -70,9 +72,11 @@ export function readShellOverlay(params: URLSearchParams): ShellOverlay {
   for (const { key } of capabilitySections) {
     if (params.has(key)) {
       const botId = params.get("capability-bot");
-      if (key==="role-library" && params.has("role-template-new")) return {kind:key,botId:botId || undefined,createTemplate:true};
+      if (key === "role-library" && params.has("role-template-new"))
+        return { kind: key, botId: botId || undefined, createTemplate: true };
       const draftId = params.get("workflow-draft");
-      if(key==="workflows" && draftId && /^[a-f0-9-]{36}$/i.test(draftId)) return {kind:key,draftId};
+      if (key === "workflows" && draftId && /^[a-f0-9-]{36}$/i.test(draftId))
+        return { kind: key, draftId };
       return botId ? { kind: key, botId } : { kind: key };
     }
   }
@@ -98,8 +102,10 @@ export function withShellOverlay(params: URLSearchParams, overlay: ShellOverlay)
     next.set("mcp", overlay.serverId ?? "");
   } else if (overlay) {
     next.set(overlay.kind, "");
-    if (overlay.kind === "role-library" && overlay.createTemplate) next.set("role-template-new","");
-    if (overlay.kind === "workflows" && overlay.draftId) next.set("workflow-draft",overlay.draftId);
+    if (overlay.kind === "role-library" && overlay.createTemplate)
+      next.set("role-template-new", "");
+    if (overlay.kind === "workflows" && overlay.draftId)
+      next.set("workflow-draft", overlay.draftId);
     if (isCapabilitySection(overlay.kind) && "botId" in overlay && overlay.botId)
       next.set("capability-bot", overlay.botId);
   }
@@ -116,6 +122,9 @@ export function searchString(params: URLSearchParams): string {
 export function shellOverlaySearch(params: URLSearchParams): string {
   const next = withShellOverlay(new URLSearchParams(), readShellOverlay(params));
   // The plan choice opens above the shell from its own link, so it survives the redirect too.
+  // A roster redirect picks a chat inside the already verified workspace.
+  const spaceId = params.get("spaceId");
+  if (torchlingV3 && spaceId) next.set("spaceId", spaceId);
   carryPlanSelection(params, next);
   return searchString(next);
 }

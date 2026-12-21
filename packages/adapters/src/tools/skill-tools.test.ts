@@ -205,7 +205,7 @@ describe("skill tools", () => {
     const deleted = await skillDeleteFromTool(prisma as never, owner, { name: "Daily standup" });
     expect(deleted).toEqual({ ok: true, name: "Daily standup" });
     expect(await skillReadFromTool(prisma as never, owner, { name: "Daily standup" })).toEqual({
-      error: "Skill not found.",
+      error: "未找到该技能。",
     });
   });
 
@@ -254,12 +254,12 @@ describe("skill tools", () => {
     ).toEqual({ name: "billing", file: "references/rates.md", content: "Rates table" });
     expect(
       await skillReadFromTool(prisma as never, owner, { name: "billing", file: "../secrets.md" }),
-    ).toMatchObject({ error: expect.stringContaining("No file") });
+    ).toMatchObject({ error: expect.stringContaining("该技能中没有文件") });
 
     // Visibility can change between matching a name and fetching the document.
     prisma.agentSkill.findFirst.mockResolvedValueOnce(null);
     expect(await skillReadFromTool(prisma as never, owner, { name: "billing" })).toEqual({
-      error: "Skill not found.",
+      error: "未找到该技能。",
     });
   });
 
@@ -278,7 +278,7 @@ describe("skill tools", () => {
     ]);
     const file = "toString";
     expect(await skillReadFromTool(prisma as never, owner, { name: "billing", file })).toEqual({
-      error: `No file "${file}" in this skill.`,
+      error: `该技能中没有文件「${file}」。`,
       files: ["references/rates.md"],
     });
   });
@@ -421,7 +421,7 @@ describe("skill tools", () => {
       newName: "Taken",
     });
     expect(result).toEqual({
-      error: "A skill with that name already exists in one of these spaces.",
+      error: "所选空间中已存在同名技能，请更换名称。",
     });
     expect(prisma._store[0]?.name).toBe("Shared");
   });
@@ -560,34 +560,34 @@ describe("skill tools", () => {
         name: "Plugin recipe",
         description: "hijack",
       }),
-    ).toEqual({ error: "Builtin and plugin skills are read-only." });
+    ).toEqual({ error: "内置技能和插件技能为只读，不能修改或删除。" });
     expect(await skillDeleteFromTool(prisma as never, owner, { name: "Plugin recipe" })).toEqual({
-      error: "Builtin and plugin skills are read-only.",
+      error: "内置技能和插件技能为只读，不能修改或删除。",
     });
   });
 
   it("ships builtin skills as valid, readable, read-only SKILL.md records", async () => {
-    expect(BUILTIN_AGENT_SKILLS.map((skill) => skill.name)).toContain("Interrogate");
+    expect(BUILTIN_AGENT_SKILLS.map((skill) => skill.name)).toContain("方案与变更独立审校");
     for (const skill of BUILTIN_AGENT_SKILLS) {
       const parsed = parseSkillMd(skill.content);
       expect(parsed).toMatchObject({ name: skill.name, description: skill.description });
-      // / picker truncates at 72; keep descriptions short so "review only" stays visible.
-      expect(skill.description.length).toBeLessThanOrEqual(72);
+      // Keep the model index compact.
+      expect(skill.description.length).toBeLessThanOrEqual(30);
     }
 
     const records = await listAgentSkillRecords(prisma as never, owner);
-    const interrogate = records.find((row) => row.name === "Interrogate");
+    const interrogate = records.find((row) => row.name === "方案与变更独立审校");
     expect(interrogate).toMatchObject({
       id: "builtin:Interrogate",
       source: "builtin",
       readOnly: true,
     });
-    expect(formatSkillsCatalogInstruction(records)).toContain("- Interrogate:");
-    expect(formatSkillsCatalogInstruction(records)).toContain("Review only");
+    expect(formatSkillsCatalogInstruction(records)).toContain("- 方案与变更独立审校:");
+    expect(formatSkillsCatalogInstruction(records)).toContain("只读复核");
 
     const read = await skillReadFromTool(prisma as never, owner, { name: "interrogate" });
-    expect(read).toMatchObject({ name: "Interrogate", source: "builtin", readOnly: true });
-    expect(String(read.content)).toContain("Do not modify files");
+    expect(read).toMatchObject({ name: "方案与变更独立审校", source: "builtin", readOnly: true });
+    expect(String(read.content)).toContain("禁止修改文件");
 
     expect(
       await skillCreateFromTool(prisma as never, owner, {
@@ -595,15 +595,15 @@ describe("skill tools", () => {
         description: "shadow the builtin",
         body: "steps",
       }),
-    ).toEqual({ error: 'A skill named "Interrogate" already exists.' });
+    ).toEqual({ error: "已有名为「方案与变更独立审校」的技能。" });
     expect(
       await skillUpdateFromTool(prisma as never, owner, {
         name: "Interrogate",
         description: "hijack",
       }),
-    ).toEqual({ error: "Builtin and plugin skills are read-only." });
+    ).toEqual({ error: "内置技能和插件技能为只读，不能修改或删除。" });
     expect(await skillDeleteFromTool(prisma as never, owner, { name: "Interrogate" })).toEqual({
-      error: "Builtin and plugin skills are read-only.",
+      error: "内置技能和插件技能为只读，不能修改或删除。",
     });
   });
 
@@ -649,6 +649,47 @@ describe("skill tools", () => {
     });
   });
 
+  it("按名称、稳定编号和旧别名按需读取，归档技能不参与匹配", async () => {
+    const archived = ["old-a", "old-b", "old-c"];
+    vi.stubEnv("STAGE_A_RUNTIME_INACTIVE_SKILL_IDS", JSON.stringify(archived));
+    const client = makePrisma(
+      archived.map((id) => ({
+        ...owner,
+        id,
+        name: id,
+        source: "user",
+        description: "历史技能",
+        content: "旧正文",
+      })),
+    );
+    const records = await listAgentSkillRecords(client as never, owner);
+    expect(records.map((s) => s.id)).toEqual(BUILTIN_AGENT_SKILLS.map((s) => s.id));
+    for (const skill of records) {
+      const aliases =
+        skill.id === "builtin:Interrogate"
+          ? ["~interrogate", "Interrogate"]
+          : skill.id === "builtin:Rakazo"
+            ? ["Torchling", "Rakazo"]
+            : [];
+      for (const input of [
+        { skillId: skill.id },
+        ...[skill.name, ...aliases].map((name) => ({ name })),
+      ]) {
+        expect(await skillReadFromTool(client as never, owner, input)).toMatchObject({
+          name: skill.name,
+          content: skill.content,
+          readOnly: true,
+          source: "builtin",
+        });
+      }
+    }
+    for (const id of archived)
+      expect(await skillReadFromTool(client as never, owner, { skillId: id })).toMatchObject({
+        error: "未找到该技能。",
+      });
+    expect(client.agentSkill.findFirst).not.toHaveBeenCalled();
+  });
+
   it("rejects oversized skill content", async () => {
     const body = "x".repeat(100_001);
     const created = await skillCreateFromTool(prisma as never, owner, {
@@ -656,7 +697,7 @@ describe("skill tools", () => {
       description: "too big",
       body,
     });
-    expect(created).toMatchObject({ error: expect.stringContaining("at most") });
+    expect(created).toMatchObject({ error: expect.stringContaining("不能超过") });
   });
 
   it("rejects overlong skill names on structured create and rename", async () => {
@@ -667,7 +708,7 @@ describe("skill tools", () => {
         description: "ok description",
         body: "steps",
       }),
-    ).toEqual({ error: "Skill name must be at most 80 characters." });
+    ).toEqual({ error: "技能名称不能超过 80 个字符。" });
 
     await skillCreateFromTool(prisma as never, owner, {
       name: "Short",
@@ -679,6 +720,6 @@ describe("skill tools", () => {
         name: "Short",
         newName: longName,
       }),
-    ).toEqual({ error: "Skill name must be at most 80 characters." });
+    ).toEqual({ error: "技能名称不能超过 80 个字符。" });
   });
 });

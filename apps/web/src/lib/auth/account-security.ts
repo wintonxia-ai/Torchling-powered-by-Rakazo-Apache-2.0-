@@ -39,7 +39,7 @@ async function postAuth(path: string, body?: Record<string, string>) {
 export const requestAccountDeletionCode = () => postAuth("/request-account-deletion");
 
 /** Emails a confirmation code to an account without a password. */
-export const requestIdentityCode = () => postAuth("/request-identity-code");
+export const requestIdentityCode = () => postAuth("/request-identity-code", {});
 
 /** Confirms this session's identity for the next few minutes. */
 export const confirmIdentity = (proof: { password: string } | { code: string }) =>

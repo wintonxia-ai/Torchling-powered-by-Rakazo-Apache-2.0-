@@ -65,14 +65,18 @@ export async function ensureChatModelConsent(
   client: ReturnType<typeof createSpaceRpc>,
   target: { botId?: string; groupId?: string; routineIds?: readonly string[] },
 ) {
-  if (import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE !== "1") return;
+  if (
+    import.meta.env.VITE_TORCHLING_V3 !== "1" &&
+    import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE !== "1"
+  )
+    return;
   for (const scope of aiConsentTargets(target)) {
     await ensureAiDataConsent({
       uses: ["model"],
       status: () => client.aiConsent.status({ ...scope, uses: ["model"] }),
       prompt: (recipient, privacyUrl) => promptDataConsent(recipient, privacyUrl, undefined, true),
-      allow: input => client.aiConsent.allow(input),
-      decline: input => client.aiConsent.decline({ ...input, ...scope }),
+      allow: (input) => client.aiConsent.allow(input),
+      decline: (input) => client.aiConsent.decline({ ...input, ...scope }),
     });
   }
 }

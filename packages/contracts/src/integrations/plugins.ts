@@ -1,6 +1,7 @@
 import * as z from "zod";
 import { SpaceAvailabilitySchema } from "../account/space-availability.js";
 import { Id } from "../ids.js";
+import { McpExposureModeSchema } from "./mcp.js";
 
 export const CapabilityInstallSchema = z.object({
   id: Id,
@@ -10,6 +11,18 @@ export const CapabilityInstallSchema = z.object({
   version: z.string().nullable(),
   digest: z.string().nullable(),
   secretConfigured: z.boolean(),
+  /** An installation can contribute several servers, each with its own policy. */
+  mcpServers: z
+    .array(
+      z.object({
+        id: Id,
+        slug: z.string(),
+        enabled: z.boolean(),
+        defaultExposureMode: McpExposureModeSchema,
+        readOnlyOnly: z.boolean(),
+      }),
+    )
+    .optional(),
   config: z.record(z.string(), z.unknown()),
   organization: z.boolean().optional(),
   manageable: z.boolean().optional(),
@@ -90,6 +103,8 @@ export const PluginMarketplaceEntrySchema = z.object({
 });
 export type PluginMarketplaceEntry = z.infer<typeof PluginMarketplaceEntrySchema>;
 export const PluginMarketplaceCatalogSchema = z.object({
+  /** Availability before query filtering and merging approved submissions. */
+  externalCatalogStatus: z.enum(["isolated", "offline", "empty"]).optional(),
   entries: z.array(PluginMarketplaceEntrySchema),
   unavailableRegistries: z.array(z.string()),
   skippedEntries: z.number().int().nonnegative(),

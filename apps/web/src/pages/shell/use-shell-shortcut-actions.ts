@@ -2,13 +2,23 @@ import type { Bot, BotSection, Group } from "@rakazo/contracts";
 import { chatSnoozed, groupBotsForSidebar } from "@rakazo/core";
 import { bestEffort } from "@rakazo/logging/best-effort";
 import type { Dispatch, SetStateAction } from "react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type { NavigateFunction } from "react-router-dom";
 import { hasOpenDialog } from "../../lib/platform/has-open-dialog";
 import type { Panel } from "./right-panel-state";
 import type { ShellOverlay } from "./shell-overlay-url";
 import { cycleBotId, findPanelAction, useShellShortcuts } from "./shell-shortcuts";
 import { focusSidebarSearch } from "./sidebar/shell-sidebar";
+
+export const ReadOnlyWorkbench = createContext(false);
 
 /**
  * What each shell shortcut does, and the state the shortcuts open: the shortcut list, the chat's
@@ -70,6 +80,7 @@ export function useShellShortcutActions({
   refreshThread: (botId: string) => Promise<unknown>;
 }) {
   const inGroup = Boolean(groupId);
+  const locked = useContext(ReadOnlyWorkbench) && !inGroup;
   const chatPanelOpen = inGroup
     ? panel === "group-settings"
     : panel === "routines" || panel === "pages" || panel === "settings" || panel === "routine";
@@ -98,6 +109,7 @@ export function useShellShortcutActions({
     return Boolean(composer);
   }, []);
   function toggleChatPanel() {
+    if (locked) return false;
     if (chatPanelOpen) setPanel(null);
     else if (inGroup) setPanel("group-settings");
     else if (active) {
@@ -154,7 +166,12 @@ export function useShellShortcutActions({
           setPanel("create-group");
           return true;
         case "integrations":
-          setOverlay({ kind: import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" ? "templates" : "integrations" });
+          setOverlay({
+            kind:
+              import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1"
+                ? "templates"
+                : "integrations",
+          });
           return true;
         case "chat-panel":
           // A form in the side panel (a new group, an import) keeps its unsaved input.

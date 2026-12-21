@@ -18,10 +18,8 @@ import {
   attachmentMaxBytes,
   attachmentMaxCount,
   canonicalPiProviderId,
-  LAB_FEATURES,
   modelCreditsUsd,
   resolveBotAvatarSet,
-  resolveLabs,
 } from "@rakazo/contracts";
 import { chatPreferencesSelect, companyChatModel, companyWorkspaceOrg } from "@rakazo/db";
 import { isAdmin } from "../auth/admins.js";
@@ -48,7 +46,6 @@ export async function meDto(deps: RouterDeps, actor: Actor): Promise<Me> {
         botAvatarSet: true,
         ...chatPreferencesSelect,
         notificationSounds: true,
-        labs: true,
         signupSurvey: { select: { userId: true } },
       },
     }),
@@ -58,12 +55,7 @@ export async function meDto(deps: RouterDeps, actor: Actor): Promise<Me> {
   ]);
   // Where the deployment runs computers once an admin's choice in Settings applies.
   const sandboxProvider = effectiveSandboxProvider(setup.settings, deps.env.sandboxProvider);
-  const deploymentLabs = deps.env.deploymentLabs ?? [];
-  const labs = resolveLabs(user.labs, deploymentLabs);
   return {
-    labs,
-    labsAvailable: LAB_FEATURES.filter((feature) => !deploymentLabs.includes(feature)),
-    ticketBoardEnabled: labs.includes("board"),
     meetingsEnabled,
     inboundOrigin: deps.env.publishedInboundOrigin,
     phoneCallsEnabled: deps.env.phoneCallsEnabled === true,
@@ -177,7 +169,9 @@ export async function modelSetup(deps: RouterDeps, actor: Actor) {
 export async function botsRunOwnModels(deps: RouterDeps, actor: Actor, botIds: string[]) {
   const org = companyWorkspaceOrg();
   if (org && botIds.length) {
-    const choices = await Promise.all(botIds.map(botId => companyChatModel(deps.prisma, org, {...actor, botId})));
+    const choices = await Promise.all(
+      botIds.map((botId) => companyChatModel(deps.prisma, org, { ...actor, botId })),
+    );
     if (choices.every(Boolean)) return true;
   }
   const bots = await deps.prisma.bot.findMany({

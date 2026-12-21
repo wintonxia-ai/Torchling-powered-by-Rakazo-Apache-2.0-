@@ -1,0 +1,256 @@
+import catalog from "@rakazo/contracts/role-templates.v1.json";
+import { deadlineSignal, readBoundedJsonResponse } from "@rakazo/core";
+import { useQuery } from "@tanstack/react-query";
+import { recheckSessionOnUnauthorized } from "../../../lib/query/rpc";
+import { useWorkspace } from "../../../shell-v3/workspace-context";
+
+export type Family = "norms" | "bot-templates" | "role-templates" | "ai-org-templates";
+export type Design = {
+  name: string;
+  body: string;
+  notes: string;
+  base: string;
+  members: { template: string; name: string }[];
+};
+
+import published from "../../../../../api/src/routes/torchling-org/public-library/data.json";
+export const publishedLibrary = published;
+export type Persona = (typeof published.families)["bot-templates"][number];
+export type Job = (typeof published.families)["role-templates"][number];
+export type Blueprint = (typeof published.families)["ai-org-templates"][number] & {
+  members: { position: Job; personality: Persona; revision: number }[];
+};
+export type Payload = Job | Persona | Blueprint | (typeof published.families.norms)[number];
+export type Template = {
+  readonly reviewRuleMatched?: boolean;
+  kind: "platform" | "enterprise";
+  payload?: Payload;
+  edition?: string;
+  digest?: string;
+  id: string;
+  revision: number;
+  family: Family;
+  design: Design;
+  archived?: boolean;
+  origin?: { id: string; name: string; version: number } | null;
+};
+export type Library = {
+  edition: string;
+  digest: string;
+  writes: boolean;
+  reviewGates: boolean;
+  editable: boolean;
+  platform: Template[];
+  items: Template[];
+};
+export type Instance = {
+  id: string;
+  kind: "private" | "public" | "project" | "team";
+  name: string;
+  color: string;
+  main: boolean;
+  space: string;
+  edit: boolean;
+  team: string | null;
+  pending: boolean;
+  linked?: boolean;
+  roles: string[];
+  positionRevision: number;
+  subject: string | null;
+  projectProfile?: {
+    skills: { id: string; version: string; state: string }[];
+    workflows: { id: string; revision: number }[];
+    routines: number;
+    bound: boolean;
+  } | null;
+};
+export type Team = {
+  isDefault?: boolean;
+  id: string;
+  space: string;
+  name: string;
+  leader: string;
+  edit: boolean;
+  revision: number;
+  memberRevision: number;
+};
+export type RetiredService = {
+  id: string;
+  space: string;
+  kind: "project" | "public";
+  name: string;
+  retirement: string;
+};
+export type Roster = { bots: Instance[]; teams: Team[]; retired?: RetiredService[] };
+export type Publication = {
+  title: string;
+  scope: string;
+  content: string;
+  revision: number;
+  version: string;
+  publishedAt: string;
+  enabled: boolean;
+};
+export const families: Record<Family, string> = {
+  norms: "企业规范",
+  "bot-templates": "Bot 模板",
+  "role-templates": "岗位模板",
+  "ai-org-templates": "AI 组织模板",
+};
+export function roleName(instance: Instance) {
+  if (instance.pending) return "待负责人确认";
+  const label = instance.roles
+    .map((id) => catalog.roles.find((r) => r.id === id)?.name)
+    .filter(Boolean)
+    .join("、");
+  return (
+    (instance.main ? (instance.kind === "private" ? "主 Bot　" : "负责人　") : "") +
+    (label ||
+      (instance.kind === "project"
+        ? "项目服务岗"
+        : instance.kind === "public"
+          ? "公共服务岗"
+          : instance.roles.length
+            ? "自定义岗位"
+            : "待派岗"))
+  );
+}
+export class StudioAccessDenied extends Error {}
+export async function orgRequest<T>(
+  path: string,
+  space: string,
+  op?: object,
+  signal?: AbortSignal,
+  receipt?: string,
+): Promise<T> {
+  if (!space) throw Error("工作空间不可用");
+  const deadline = deadlineSignal(30000, signal);
+  const r = await fetch(`/api/v1/torchling/${path}`, {
+    method: op ? "POST" : "GET",
+    body: op ? JSON.stringify(op) : undefined,
+    credentials: "same-origin",
+    cache: "no-store",
+    mode: "same-origin",
+    redirect: "error",
+    signal: deadline,
+    headers: {
+      "X-Rakazo-Space-Id": space,
+      ...(receipt ? { "Idempotency-Key": receipt } : {}),
+      ...(op ? { "Content-Type": "application/json" } : {}),
+    },
+  }).catch((e: unknown) => {
+    if (e instanceof TypeError || (e instanceof Error && e.name === "TimeoutError"))
+      throw Error("网络连接异常，请重试。");
+    throw e;
+  });
+  if (
+    path === "ai-organizations" &&
+    op &&
+    "action" in op &&
+    op.action === "archive" &&
+    (r.status === 409 || r.status === 400)
+  ) {
+    const failure = await readBoundedJsonResponse<{ error?: string }>(r, 4096, deadline);
+    throw Error(failure.error || "请刷新组织状态后重试。");
+  }
+  if (r.status === 403) throw new StudioAccessDenied("无权查看或更改此对象。");
+  if (r.status === 401) recheckSessionOnUnauthorized(401);
+  if (!r.ok)
+    throw Error(
+      r.status === 409
+        ? "资料已变化，请重新打开后再提交。"
+        : r.status === 400
+          ? "请核对内容与岗位适用范围。"
+          : "服务暂不可用，请重试。",
+    );
+  return readBoundedJsonResponse<T>(r, 4 * 1024 * 1024, deadline);
+}
+export function studio<T>(space: string, op: object, signal?: AbortSignal) {
+  return orgRequest<T>("org/studio", space, op, signal);
+}
+export function useStudio() {
+  const { data, refreshDirectory } = useWorkspace();
+  const home = data.spaces.find((s) => s.kind === "private")?.id ?? "";
+  const catalog = data.admin
+    ? data.spaces.find((s) => s.kind === "shared" && s.manager)?.id
+    : undefined;
+  return { home, catalog, uid: data.uid, admin: data.admin === true, refreshDirectory };
+}
+export function useRoster() {
+  const { home, uid } = useStudio();
+  return useQuery({
+    queryKey: ["org-studio", uid, home, "roster"],
+    queryFn: ({ signal }) => studio<Roster>(home, { action: "roster" }, signal),
+    gcTime: 0,
+    retry: false,
+  });
+}
+/** Only for editing a saved v1 design or looking up its historical member keys. */
+export function useLegacyCatalog(enabled: boolean) {
+  const { home, uid } = useStudio();
+  return useQuery({
+    queryKey: ["org-studio", uid, home, "catalog", "legacy"],
+    enabled,
+    queryFn: ({ signal }) => studio<{ platform: Template[] }>(home, { action: "catalog" }, signal),
+    gcTime: 0,
+    retry: false,
+  });
+}
+export function useLibrary() {
+  const { home, uid } = useStudio();
+  return useQuery({
+    queryKey: ["org-studio", uid, home, "catalog", published.edition],
+    queryFn: ({ signal }) => studio<Library>(home, { action: "catalogV2" }, signal),
+    gcTime: 0,
+    retry: false,
+  });
+}
+export const botPath = (id: string) => `/w/org/ai-orgs/bots/${encodeURIComponent(id)}`;
+export const groupPath = (team?: string | null, kind?: string) =>
+  `/w/org/ai-orgs?${new URLSearchParams(team ? { team } : { group: kind ?? "private" })}`;
+
+export function lockedRef({ kind, id, family, revision, digest, edition }: Template) {
+  if (!digest || edition !== published.edition) throw Error("目录已更新，请刷新后重新选择。");
+  return { kind, id, family, revision, digest, edition };
+}
+export type Preview = {
+  previewDigest: string;
+  preview: {
+    readonly reviewRuleMatched?: boolean;
+    diff?: { label: string; before: string; after: string }[];
+    team?: string;
+    leader?: string;
+    version?: number;
+    count?: number;
+    assignee?: string;
+    pending?: string;
+    enabled?: boolean;
+    workflow?: string;
+    stage?: string;
+    input?: {
+      targetBotId?: string;
+      changes?: object;
+      nodes?: { nodeId: string; name: string; assigneeBotId: string }[];
+    };
+  };
+};
+export function previewTemplate(space: string, t: Template, target: object) {
+  return studio<Preview>(space, { action: "previewV2", ref: lockedRef(t), target });
+}
+export function saveTemplate<T>(
+  space: string,
+  t: Template,
+  target: object,
+  requestId: string,
+  previewDigest: string,
+  action = "applyV2",
+) {
+  return studio<T>(space, {
+    action,
+    requestId,
+    previewDigest,
+    ref: lockedRef(t),
+    target,
+    confirm: true,
+  });
+}

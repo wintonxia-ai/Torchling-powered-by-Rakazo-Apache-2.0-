@@ -1,10 +1,28 @@
+import { isPlatformSkill, platformReadonly } from "@rakazo/db/stage-a";
+
+function rejectBuiltin(id: string, input?: unknown) {
+  if (
+    isPlatformSkill(
+      id,
+      input && typeof input === "object" && "sourceKind" in input ? input.sourceKind : null,
+    )
+  )
+    throw new ORPCError(platformReadonly.code, {
+      status: 403,
+      message: platformReadonly.error,
+      data: platformReadonly,
+    });
+}
+
 import { ORPCError } from "@orpc/server";
 import {
   BUILTIN_AGENT_SKILLS,
+  inactiveSkillIds,
   MAX_SKILL_FILES,
   MAX_SKILL_FILES_BYTES,
   renameSkillInRoutines,
   signalRenamedRoutines,
+  withSkillLifecycle,
 } from "@rakazo/adapters";
 import type { Actor, AgentSkill, AgentSkillSource } from "@rakazo/contracts";
 import { UpdateAgentSkillInput } from "@rakazo/contracts";
@@ -21,6 +39,7 @@ import type { PrismaClient, ThreadEvents } from "@rakazo/db";
 import {
   AVAILABILITY_SELECT,
   assertNameFreeWhereAvailable,
+  companyWorkspaceOrg,
   IsolationError,
   isUniqueViolation,
   JsonObject,
@@ -101,7 +120,7 @@ export function resolveSkillContent(input: {
   const ensureContentLimit = (content: string): string => {
     if (content.length > 100_000) {
       throw new ORPCError("BAD_REQUEST", {
-        message: "Skill content must be at most 100000 characters.",
+        message: "技能内容不能超过 100000 个字符。",
       });
     }
     return content;
@@ -129,7 +148,7 @@ export function resolveSkillContent(input: {
   const body = input.body ?? priorParsed?.body ?? "";
   if (!name || !description) {
     throw new ORPCError("BAD_REQUEST", {
-      message: "Provide content (SKILL.md) or name + description (+ optional body)",
+      message: "请填写技能名称和简介（正文可选），或提供完整的 SKILL.md 文档。",
     });
   }
   const content = buildSkillMd({
@@ -159,10 +178,13 @@ const StoredSkillFiles = z.custom<Record<string, string>>((value) => {
   );
 });
 
+// The skill-center mount shares the RPC client's capability publisher.
+const publishers = new WeakMap<PrismaClient, Pick<ThreadEvents, "publishSpaceChange">>();
 export function createAgentSkillsService(
   prisma: PrismaClient,
   events?: Pick<ThreadEvents, "publishSpaceChange">,
 ) {
+  if (events?.publishSpaceChange) publishers.set(prisma, events);
   async function visible(actor: Actor, skillId: string, db: Prisma.TransactionClient = prisma) {
     const row = await db.agentSkill.findFirst({
       where: { id: skillId, ...personalOrOrganizationItemIn(actor) },
@@ -174,7 +196,7 @@ export function createAgentSkillsService(
   }
 
   async function listAvailableRows(actor: Actor) {
-    return prisma.agentSkill.findMany({
+    const rows = await prisma.agentSkill.findMany({
       where: await personalOrOrganizationItemListIn(prisma, actor),
       omit: { files: true },
       include: { availableIn: AVAILABILITY_SELECT },
@@ -184,6 +206,8 @@ export function createAgentSkillsService(
         { id: "asc" },
       ],
     });
+    const inactive = await inactiveSkillIds(prisma, actor);
+    return rows.filter((row) => !inactive.has(row.id));
   }
 
   async function view(actor: Actor, row: AgentSkillRow) {
@@ -210,7 +234,7 @@ export function createAgentSkillsService(
           : null;
         const where = { id: skillId, ...personalOrManagedOrganizationItemIn(actor, managedId) };
         if (existing.source !== "user") {
-          throw new ClientError("BAD_REQUEST", "Only custom skills can have files updated.");
+          throw new ClientError("BAD_REQUEST", "只能更新自建技能的附件。");
         }
         const current =
           existing.files === null
@@ -231,10 +255,7 @@ export function createAgentSkillsService(
         const files = { ...current, [file.path]: file.content };
         const contents = Object.values(files);
         if (contents.length > MAX_SKILL_FILES) {
-          throw new ClientError(
-            "BAD_REQUEST",
-            `A skill can have at most ${MAX_SKILL_FILES} files.`,
-          );
+          throw new ClientError("BAD_REQUEST", `每项技能最多可添加 ${MAX_SKILL_FILES} 个附件。`);
         }
         if (
           contents.reduce((bytes, text) => bytes + Buffer.byteLength(text), 0) >
@@ -242,7 +263,7 @@ export function createAgentSkillsService(
         ) {
           throw new ClientError(
             "BAD_REQUEST",
-            `Skill files can use at most ${MAX_SKILL_FILES_BYTES} UTF-8 bytes in total.`,
+            `技能附件总计不能超过 ${MAX_SKILL_FILES_BYTES} 字节（UTF-8 编码）。`,
           );
         }
 
@@ -256,7 +277,7 @@ export function createAgentSkillsService(
           data: { files },
         });
         if (updated.count !== 1) {
-          throw new TransactionConflictError("The skill changed while saving its file. Try again.");
+          throw new TransactionConflictError("保存附件时技能已变更，请重试。");
         }
         return {
           skill: mapAgentSkill(await visible(actor, skillId, tx), managedId),
@@ -269,6 +290,35 @@ export function createAgentSkillsService(
   }
 
   return {
+    async setLifecycle(
+      actor: Actor,
+      input: { skillId: string; status: "active" | "disabled" | "archived"; reason?: string },
+    ) {
+      rejectBuiltin(input.skillId);
+      const orgId = companyWorkspaceOrg();
+      if (!orgId) throw new ClientError("FORBIDDEN", "当前环境未启用技能中心");
+      const result = await withSkillLifecycle(prisma, actor, orgId, async (tx) => {
+        const skill = await visible(actor, input.skillId, tx);
+        if (
+          skill.source === "builtin" ||
+          (skill.organizationId
+            ? skill.organizationId !== orgId ||
+              (await requireManagedOrganizationId(tx, actor)) !== orgId
+            : skill.userId !== actor.userId)
+        )
+          throw new ClientError("FORBIDDEN", "无权更改该技能");
+        const [saved] = await tx.$queryRaw<{ skillId: string; status: string; version: number }[]>`
+          INSERT INTO torchling_governance.a_skill_lifecycle AS l(org_id,skill_id,status,reason,updated_by)
+          VALUES(${orgId},${skill.id},${input.status},${input.reason?.trim() || null},${actor.userId})
+          ON CONFLICT(org_id,skill_id) DO UPDATE SET status=excluded.status,reason=excluded.reason,
+            updated_by=excluded.updated_by,version=l.version+1,updated_at=clock_timestamp()
+          RETURNING skill_id AS "skillId",status,version`;
+        if (!saved) throw new IsolationError();
+        return saved;
+      });
+      await signalOrganizationCapabilities(prisma, events ?? publishers.get(prisma), orgId);
+      return result;
+    },
     async list(actor: Actor): Promise<Omit<AgentSkill, "content">[]> {
       const rows = await listAvailableRows(actor);
       const managedId = rows.some((row) => row.organizationId)
@@ -320,23 +370,35 @@ export function createAgentSkillsService(
       },
     ): Promise<AgentSkill> {
       const resolved = resolveSkillContent(input);
-      if (builtinCatalog().some((s) => s.name.toLowerCase() === resolved.name.toLowerCase())) {
-        throw new ORPCError("CONFLICT", { message: "A skill with that name already exists." });
+      if (findSkillByName(builtinCatalog(), resolved.name)) {
+        throw new ORPCError("CONFLICT", { message: "已有同名技能，请更换名称。" });
       }
       try {
         const row = await prisma.$transaction(async (tx) => {
           const organizationId = input.organization
             ? await requireManagedOrganizationId(tx, actor)
             : null;
+          const org = companyWorkspaceOrg();
+          const local =
+            !!org &&
+            !organizationId &&
+            (
+              await tx.$queryRaw<
+                unknown[]
+              >`SELECT 1 FROM torchling_governance.ai_organizations WHERE org=${org} AND space_id=${actor.spaceId} AND owner_id=${actor.userId}`
+            ).length === 1;
           if (!organizationId)
             await assertNameFreeWhereAvailable(
               tx,
               "skill",
               actor,
               resolved.name,
-              userAddedAvailability(actor),
+              local
+                ? { allSpaces: false, spaceIds: [actor.spaceId] }
+                : userAddedAvailability(actor),
             );
           return tx.agentSkill.create({
+            include: { availableIn: AVAILABILITY_SELECT },
             data: {
               organizationId,
               spaceId: organizationId ? null : actor.spaceId,
@@ -345,7 +407,10 @@ export function createAgentSkillsService(
               description: resolved.description,
               content: resolved.content,
               source: "user",
-              allSpaces: !organizationId,
+              allSpaces: !organizationId && !local,
+              ...(local
+                ? { availableIn: { create: { spaceId: actor.spaceId, userId: actor.userId } } }
+                : {}),
             },
           });
         });
@@ -353,35 +418,35 @@ export function createAgentSkillsService(
         return mapAgentSkill(row, row.organizationId);
       } catch (error) {
         if (isUniqueViolation(error)) {
-          throw new ClientError("CONFLICT", "A skill with that name already exists.");
+          throw new ClientError("CONFLICT", "已有同名技能，请更换名称。");
         }
         throw error;
       }
     },
 
     async update(actor: Actor, input: UpdateAgentSkillInput): Promise<AgentSkill> {
+      rejectBuiltin(input.skillId, input);
       if (input.file !== undefined) {
         const validated = UpdateAgentSkillInput.safeParse(input);
         if (!validated.success || !validated.data.file) {
           throw new ClientError(
             "BAD_REQUEST",
-            validated.error?.issues[0]?.message ?? "Invalid skill file.",
+            validated.error?.issues[0]?.message ?? "技能附件格式无效。",
           );
         }
         return updateFile(actor, validated.data.skillId, validated.data.file);
       }
       const existing = await visible(actor, input.skillId);
       if (isSkillReadOnly(asSource(existing.source) as SkillSource)) {
-        throw new ORPCError("BAD_REQUEST", { message: "Builtin and plugin skills are read-only." });
+        throw new ORPCError("BAD_REQUEST", {
+          message: "内置技能和插件技能为只读，不能修改或删除。",
+        });
       }
       const resolved = resolveSkillContent({ ...input, prior: existing });
       const renamed = !findSkillByName([existing], resolved.name);
       const previousName = existing.name;
-      if (
-        renamed &&
-        builtinCatalog().some((s) => s.name.toLowerCase() === resolved.name.toLowerCase())
-      ) {
-        throw new ORPCError("CONFLICT", { message: "A skill with that name already exists." });
+      if (renamed && findSkillByName(builtinCatalog(), resolved.name)) {
+        throw new ORPCError("CONFLICT", { message: "已有同名技能，请更换名称。" });
       }
       // Mutate only owner-scoped user rows (never builtin/plugin), even if source was tampered.
       let renamedRoutineSpaces: string[] = [];
@@ -415,7 +480,7 @@ export function createAgentSkillsService(
             },
           });
           if (result.count === 0) {
-            throw new ClientError("CONFLICT", "This skill changed. Reload and try again.");
+            throw new ClientError("CONFLICT", "技能已变更，请刷新后重试。");
           }
           if (result.count === 1 && renamed) {
             const { allSpaces, spaceIds } = spaceAvailability(existing);
@@ -440,7 +505,7 @@ export function createAgentSkillsService(
       } catch (error) {
         if (error instanceof IsolationError) throw error;
         if (isUniqueViolation(error)) {
-          throw new ClientError("CONFLICT", "A skill with that name already exists.");
+          throw new ClientError("CONFLICT", "已有同名技能，请更换名称。");
         }
         throw error;
       }
@@ -450,9 +515,12 @@ export function createAgentSkillsService(
     },
 
     async remove(actor: Actor, skillId: string): Promise<{ ok: true }> {
+      rejectBuiltin(skillId);
       const existing = await visible(actor, skillId);
       if (isSkillReadOnly(asSource(existing.source) as SkillSource)) {
-        throw new ORPCError("BAD_REQUEST", { message: "Builtin and plugin skills are read-only." });
+        throw new ORPCError("BAD_REQUEST", {
+          message: "内置技能和插件技能为只读，不能修改或删除。",
+        });
       }
       const deleted = await prisma.$transaction(async (tx) => {
         const managedId = existing.organizationId

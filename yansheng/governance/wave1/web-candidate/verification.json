@@ -1,0 +1,232 @@
+{
+  "date": "2026-12-15",
+  "scope": "Wave 1 D, read-only preimage, relative to dev/, SHA-256 of exact bytes; null = absent",
+  "patches": [
+    {
+      "path": "yansheng/governance/wave1/web-candidate/01-workflows.patch",
+      "sha256": "1405d1b673f782bfcf3642812c5473838d0cc242cb79f7d91dda482aa2dd34a9"
+    },
+    {
+      "path": "yansheng/governance/wave1/web-candidate/02-ai-organizations.patch",
+      "sha256": "83e9595bb1d77238602b3f653763c39e31ef3ddb1e6938424cbc5416da572211"
+    }
+  ],
+  "targets": [
+    {
+      "path": "apps/web/src/shell-v3/Embedded.tsx",
+      "patch": "01-workflows.patch",
+      "before": "f07302921836f0ddda7d3f7bc455f350fb79eda91889383ddc9f1c7ef99ddf00",
+      "after": "498569da32affea7cf5cc477d164c05080e3994e92c4617883b535262943155a"
+    },
+    {
+      "path": "apps/web/src/shell-v3/Services.tsx",
+      "patch": "01-workflows.patch",
+      "before": "52bc1c733c2c2233b98e1d0d9aa6c85fcae16839aae76dc3966a29ef284d1b2b",
+      "after": "a109413353b9def01998ea32469ee028c8253795ca9864f6632cb19bbdac799e"
+    },
+    {
+      "path": "apps/web/src/pages/workflows/workflow-manager.tsx",
+      "patch": "01-workflows.patch",
+      "before": "e99299a23e79e62bf9aaab85abd7f260a27d3b9e6043f6a7c950515e899bb398",
+      "after": "16143894bd5285b00efadc67edfd3f3cc8a62c0e3c55ae0804b0969ffe36374e"
+    },
+    {
+      "path": "apps/web/src/pages/workflows/workflow-confirmation.tsx",
+      "patch": "01-workflows.patch",
+      "before": "aa98d76947070c0240e4387cc3043cc6a4723dff57648da8d6bd190aa0b51a34",
+      "after": "2e2f6f33f5671b073d619a6a3831e99c3082274818ad842b170f3d58d8c784e8"
+    },
+    {
+      "path": "apps/web/src/pages/workflows/workflow-operations.tsx",
+      "patch": "01-workflows.patch",
+      "before": "9a9b83d519343a06a3371f6b3a78b70fdcda23b6248b97cd910dd1dd6273c5c4",
+      "after": "e9bddf86fa67bfbd5c4150ce53ce07c0bc5ee1cae1f237518eb765247457a68f"
+    },
+    {
+      "path": "apps/web/src/pages/workflows/workflow-manager.test.tsx",
+      "patch": "01-workflows.patch",
+      "before": null,
+      "after": "e45a9e922a4dc49160c32ccae117b5c853e2aa2c76b1f1c46af27232e22f9d36"
+    },
+    {
+      "path": "apps/web/src/shell-v3/TorchlingAppShell.test.tsx",
+      "patch": "01-workflows.patch",
+      "before": "aa88777f559eac34898c7bdc5e9df0ab9702d660024b9d0624800c693e8e6e42",
+      "after": "125a431fc950be645690bf3997d76346493a5b1d3f38256d4ec3d588435f0135"
+    },
+    {
+      "path": "apps/web/src/pages/role-workbench/ai-organizations.tsx",
+      "patch": "02-ai-organizations.patch",
+      "before": "455691bdaed33b8cb638feffc1ef3674878614e49721a807afd20aac263ae499",
+      "after": "2516b959a7b5afad813911aca7b100dcfa952722dfea20246e7f37ca8fe4e83e"
+    },
+    {
+      "path": "apps/web/src/pages/role-workbench/ai-members.tsx",
+      "patch": "02-ai-organizations.patch",
+      "before": null,
+      "after": "09f5fc798b1460fb2a33b8d0031eb46e99db1e62a96848658b6ec6839e792bd5"
+    },
+    {
+      "path": "apps/web/src/pages/role-workbench/ai-organizations.test.tsx",
+      "patch": "02-ai-organizations.patch",
+      "before": "e321e033ada19f03a593fe3d83c6d50b5b1fcea8c0a1307a42d76347698ffe58",
+      "after": "fe65028eeee3db8f51f1da1c08b70efc48cf7ba15974577cc9ca4ebcb9e0b0b6"
+    },
+    {
+      "path": "apps/web/src/shell-v3/workbench/chat-area.tsx",
+      "patch": "02-ai-organizations.patch",
+      "before": "ef69faac10c2a2dd92d5eeb9e2cfee0cd59ea1a8ea9ff9e9fe89193a62f0c889",
+      "after": "7474cd391b9dc7f9634a8942ef3d30af80084acb5631b60a6d0d4510e7ed71ec"
+    },
+    {
+      "path": "apps/web/src/pages/role-workbench/member-confirmation.tsx",
+      "patch": "02-ai-organizations.patch",
+      "before": null,
+      "after": "41f25d3e874296f1be3e5ec9aab90fcf958de91773e8555e215426d9242dfc97"
+    },
+    {
+      "path": "apps/web/src/shell-v3/Organization.tsx",
+      "patch": "02-ai-organizations.patch",
+      "before": "8877a94d09a3afe1bd0c15f9317eefb70430d35b1f92d16bc5b9adcb094c0dbe",
+      "after": "e83db9aa50925ef48bf7b582958cc891dd285225c8d4553b061c5388a24af175"
+    }
+  ],
+  "contracts": [
+    {
+      "path": "apps/api/src/routes/organization/ai-organizations.ts",
+      "sha256": "531cf2c080ad89aaf45f85d91312e504f291b29d9fe740c2469c77195885b921"
+    },
+    {
+      "path": "apps/api/src/routes/operations/workflow-drafts.ts",
+      "sha256": "b8a8880fe0509c9d6b98a74ab13fffa67d861e3b49c0dd3b70c3e92aa4798cb2"
+    },
+    {
+      "path": "apps/api/src/routes/operations/workflow-runs.ts",
+      "sha256": "5aab7cbe2339430f2bd5c74b0b3f3cbf0147336341ac83975effd0f8c3357776"
+    },
+    {
+      "path": "apps/api/src/routes/company-workspace-policy.ts",
+      "sha256": "df2e3bee8952ed623087dabe9b5cd468ac108cc2678104f9d3d6339b98618010"
+    },
+    {
+      "path": "apps/api/src/routes/spaces.ts",
+      "sha256": "ca8c875abe37d8660c9d0b7980d6c259406f24ea2f3b69e31dc5049a4e401e88"
+    },
+    {
+      "path": "packages/contracts/src/workflow-drafts.ts",
+      "sha256": "cadb0c3cb19031ee793cf07f397bab6b1106ddc5520011e69d9146a8add9b542"
+    },
+    {
+      "path": "packages/db/src/spaces/team-workflow-confirmation.ts",
+      "sha256": "4bd5475262dc7df6f7ecd85b1db423785b385ccaaada8d5ed722e0a22b566207"
+    },
+    {
+      "path": "packages/db/src/spaces/start-private-workflow.ts",
+      "sha256": "ad7374a62eb8edff21be493662e20caefd3978cc9ed9d0a60c8e2c10cc3d2d82"
+    },
+    {
+      "path": "packages/db/src/spaces/private-ai-organizations.ts",
+      "sha256": "f593b65606187185914af1ec71cda2e7c29048c30d3f2c936764ba93627f25e6"
+    },
+    {
+      "path": "yansheng/governance/company-workspaces.sql",
+      "sha256": "07899abcffb41a3ece33c5f5000576e2fa3effb86b7eead291b54893c9c09af3"
+    },
+    {
+      "path": "apps/web/src/shell-v3/Organization.tsx",
+      "sha256": "8877a94d09a3afe1bd0c15f9317eefb70430d35b1f92d16bc5b9adcb094c0dbe"
+    },
+    {
+      "path": "apps/web/src/shell-v3/workspace-context.tsx",
+      "sha256": "29ed6965a86f23f047b59fa33db9871b26423f29b32af0781b69d752329b9d5e"
+    },
+    {
+      "path": "apps/web/src/lib/query/query.ts",
+      "sha256": "d232452119a1760cb8316a05b44fc524665890f4e4cdf3a0f07fccdf0e0abab8"
+    },
+    {
+      "path": "apps/api/src/routes/organization/private-positions.ts",
+      "sha256": "267c1281ff1be8b2f0e90050d17b86fb8a7c57724f4c35f50a1e1c3f835d7675"
+    },
+    {
+      "path": "apps/web/src/pages/role-workbench/private-roles.tsx",
+      "sha256": "ea340b4a7b2b97021d09dfd8a4c10a61c1bd147b38aa6f2956d4af9bdacc3635"
+    },
+    {
+      "path": "yansheng/governance/appointments/torchling-position-writes.sql",
+      "sha256": "1e395c19a3a2bb56f93b1934816c1cd98c0a1d5ba22276ea0e5ebf4632e1f6e6"
+    },
+    {
+      "path": "yansheng/governance/torchling-governance-access.sql",
+      "sha256": "cf885ecba760f6d9458ac0eace1b31c0eb9cabe68d5ac53c20b1adaa0f212cb7"
+    },
+    {
+      "path": "apps/api/src/torchling/mount.ts",
+      "sha256": "c7df5bcd4874bd1db63328329ee9c259336bc46693581d28b9dad4eee1195dd7"
+    },
+    {
+      "path": "packages/contracts/src/spaces/space.ts",
+      "sha256": "fe2e8351ca1f80c86f39aeb584f7b2ccb5dcba40e2199b162040568ad591fc46"
+    },
+    {
+      "path": "packages/db/src/database/database-access.ts",
+      "sha256": "043d593d3cd80eab6eadfccdc93c32bba97c6da5a1cd0c107aada6938c51b045"
+    },
+    {
+      "path": "apps/api/src/routes/organization/ai-team-members.ts",
+      "sha256": "44dfab14c26c940d6a8772c8817acee2f2687216ebe572b3f048bfc57cbe4bb1"
+    },
+    {
+      "path": "yansheng/governance/wave1/organization/01-members.sql",
+      "sha256": "6bee721bf0e5c4d52305ca317b81bcc1bfc29e95ffe277806b29d3703232a2b7"
+    },
+    {
+      "path": "apps/api/src/threads/thread-send.ts",
+      "sha256": "3b3ccc4e872b8d83336da183cc22a62c7ca544d42263762ca09a3b4e3ab1c950"
+    },
+    {
+      "path": "yansheng/governance/workflow-drafts.sql",
+      "sha256": "79cf3070579a1f1fce3ee775f90e9f80ce9625e1077e1dd968a48c7ce3736916"
+    },
+    {
+      "path": "packages/chat-ui/src/hooks.ts",
+      "sha256": "112f0c7528d0b3224ea5a035f9f58da499e40eaa2e723a9b7a260bdfa804b2b9"
+    }
+  ],
+  "checks": {
+    "git": "git apply --check --whitespace=error-all --directory=dev (both, exit 0, from the parent of dev/)",
+    "memory": "diff 7.0.0 applyPatch fuzzFactor=0; 13 files loaded in memory",
+    "biome": "2.6.6 check --write --vcs-enabled=false --stdin-file-path=<virtual .tsx or .test.tsx> on stdin; exit 0 and byte-identical stdout for all 13",
+    "typescript": "6.0.3 TS compiler API with web tsconfig, syntactic and semantic diagnostics for all 13 overlay files, 0 errors",
+    "vitest": {
+      "node": "24.24.0",
+      "vitest": "5.1.0",
+      "jsdom": "30.1.3",
+      "mode": "createVitest, config:false, cache:false, fsModuleCache:false, watch:false, envDir:false, middlewareMode:true, virtual source plugin; no shared setup, no DB, no application server",
+      "suites": [
+        {
+          "path": "apps/web/src/pages/workflows/workflow-manager.test.tsx",
+          "passed": 14
+        },
+        {
+          "path": "apps/web/src/shell-v3/TorchlingAppShell.test.tsx",
+          "passed": 34
+        },
+        {
+          "path": "apps/web/src/pages/role-workbench/ai-organizations.test.tsx",
+          "passed": 23
+        }
+      ],
+      "passed": 71,
+      "failed": 0
+    },
+    "untested": [
+      "live systems, production ACL and deployment",
+      "real browser screenshots, end-to-end interaction and builds",
+      "actual workflow message expiry and owner chat delivery in this candidate",
+      "whole web workspace and repository checks"
+    ],
+    "memberEvidence": "membership-verification.json",
+    "privateEntry": "Organization.tsx /w/org/private-teams from read-only tree, capability split by team, deny writes without current grants or on refresh. The enterprise admin route stays gated."
+  }
+}

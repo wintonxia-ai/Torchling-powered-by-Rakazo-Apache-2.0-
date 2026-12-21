@@ -1,6 +1,6 @@
 import type { Bot } from "@rakazo/contracts";
+import profileGuide from "@rakazo/contracts/bot-profile.zh-CN.json";
 import { Button, SectionHeading } from "@rakazo/ui-web";
-import { Link, useSearchParams } from "react-router-dom";
 import type { LucideIcon } from "lucide-react";
 import {
   BookOpen,
@@ -8,17 +8,19 @@ import {
   ChevronRight,
   CircleHelp,
   ContactRound,
-  NotebookPen,
   KeyRound,
+  NotebookPen,
   Waypoints,
   Workflow,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { useId, useState } from "react";
-import { BotApps, BotSkills, BotWorkflows } from "../../role-workbench/capability-details";
+import { Link, useSearchParams } from "react-router-dom";
+import { LiveSlot } from "../../../stage-a/live/slots";
 import { BotPositions } from "../../role-workbench/bot-positions";
+import { BotApps, BotSkills, BotWorkflows } from "../../role-workbench/capability-details";
 import { searchString, withShellOverlay } from "../shell-overlay-url";
-import profileGuide from "../../../../../../yansheng/help/bot-profile.zh-CN.json";
+
 function ProfileRow({
   topic,
   summary,
@@ -84,6 +86,11 @@ export function BotProfile({
   const rowsId = useId();
   return (
     <section aria-label="Bot 档案" className="mb-6" data-testid="bot-profile">
+      <LiveSlot name="ModeEditor" objectId={bot.id} spaceId={bot.spaceId} />
+      <LiveSlot name="NativeBindingSlot" objectId={bot.id} />
+      <a className="text-link text-body-sm" href="/w/space/workspaces?section=bot&from=profile">
+        推荐我的 Bot 上公共岗
+      </a>
       <div className="mb-1 flex items-center justify-between gap-2">
         <SectionHeading variant="label">Bot 档案</SectionHeading>
         <Button
@@ -108,7 +115,7 @@ export function BotProfile({
         >
           <BriefcaseBusiness aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
           <div className="min-w-0 flex-1">
-            <h3 className="text-body font-medium">{profileGuide.governance.title}</h3>
+            <SectionHeading>{profileGuide.governance.title}</SectionHeading>
             <BotPositions bot={bot} compact />
           </div>
           <Link

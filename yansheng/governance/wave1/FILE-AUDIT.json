@@ -1,0 +1,389 @@
+{
+  "relativeTo": "workspace",
+  "packageDigest": "880f7c3fd70d6a1ea608132220c680f9e9acfcdcbb41bf9e015267b7b4e0a0cd",
+  "checks": [
+    {
+      "label": "A report",
+      "count": 44,
+      "match": 44,
+      "diff": []
+    },
+    {
+      "label": "B seeds",
+      "count": 25,
+      "match": 25,
+      "diff": []
+    },
+    {
+      "label": "B seeds report",
+      "count": 23,
+      "match": 23,
+      "diff": []
+    },
+    {
+      "label": "B R13",
+      "count": 25,
+      "match": 25,
+      "diff": []
+    },
+    {
+      "label": "B R13 report",
+      "count": 2,
+      "match": 2,
+      "diff": []
+    },
+    {
+      "label": "B R13 inputs",
+      "count": 57,
+      "match": 57,
+      "diff": []
+    },
+    {
+      "label": "C integrated-final.json",
+      "count": 51,
+      "match": 51,
+      "diff": []
+    },
+    {
+      "label": "C usage-final.json",
+      "count": 51,
+      "match": 51,
+      "diff": []
+    },
+    {
+      "label": "C usage-current.json",
+      "count": 51,
+      "match": 51,
+      "diff": []
+    },
+    {
+      "label": "D reported files",
+      "count": 5,
+      "match": 5,
+      "diff": []
+    },
+    {
+      "label": "D patches",
+      "count": 2,
+      "match": 2,
+      "diff": []
+    },
+    {
+      "label": "D references",
+      "count": 25,
+      "match": 25,
+      "diff": []
+    },
+    {
+      "label": "D members inputs",
+      "count": 39,
+      "match": 39,
+      "diff": []
+    },
+    {
+      "label": "D members candidate",
+      "count": 2,
+      "match": 2,
+      "diff": []
+    },
+    {
+      "label": "D delivered backend",
+      "count": 8,
+      "match": 8,
+      "diff": []
+    },
+    {
+      "label": "D all before",
+      "count": 13,
+      "match": 13,
+      "diff": []
+    },
+    {
+      "label": "D all in memory",
+      "count": 13,
+      "match": 13,
+      "diff": []
+    },
+    {
+      "label": "Offline verification inputs",
+      "count": 20,
+      "match": 20,
+      "diff": []
+    },
+    {
+      "label": "C reported files",
+      "count": 81,
+      "match": 81,
+      "diff": []
+    }
+  ],
+  "previous": [
+    {
+      "id": "C previous-06",
+      "entries": 67,
+      "differences": [
+        {
+          "path": "dev/apps/api/src/routes/organization/ai-organizations.ts",
+          "old": "cfa3a1edbaae56c119f55918deb60278e568d24f60fcacf6d872b2ad6a664f01",
+          "current": "531cf2c080ad89aaf45f85d91312e504f291b29d9fe740c2469c77195885b921"
+        },
+        {
+          "path": "dev/apps/api/src/routes/organization/ai-team-members.ts",
+          "old": "cc2173968fa6b0e40020bc00487f3a07dca6d0d11e21bf9dd0dd8974bfb4112d",
+          "current": "44dfab14c26c940d6a8772c8817acee2f2687216ebe572b3f048bfc57cbe4bb1"
+        },
+        {
+          "path": "dev/packages/adapters/src/models/torchling-router/author-skill.ts",
+          "old": "8fd65d4833f7189f7902ab7b12dc6ad8ab7090575ff23ba0816a82ef2f550fd4",
+          "current": "c33580b05a9ac1ba901a96be992777765184f1aa76449c30c5166015e5de80eb"
+        },
+        {
+          "path": "dev/packages/adapters/src/models/torchling-router/route.ts",
+          "old": "9d37cd92420b938a8a6994b7128625383b6024ecb8442a8f0b2858f28000ac99",
+          "current": "3b26bda1726fcd943d57e6be5a48e7ac4f14830d689669cd179315b9e776c29a"
+        },
+        {
+          "path": "dev/packages/adapters/src/tools/skill-tools.ts",
+          "old": "3360b5f52bd3f95aa5034930af0518c5965fcc69b7ab2a3c6e69483e8c19f8de",
+          "current": "682eb4067d6eb88fe4d1aff6c14c866a10165598d3239506af6b1a0a32b69703"
+        },
+        {
+          "path": "dev/packages/adapters/src/tools/torchling-skill-read.ts",
+          "old": "168ae826d99ae9681739dab3ce8d5a82ff91ecc14759fd7a6ff159420f6dfed6",
+          "current": "9ddbb3c4e11bac3eec17399811ee9c3476774c84f9e95486b7f0c269b7d060d3"
+        },
+        {
+          "path": "dev/yansheng/governance/wave1/acl/local.mjs",
+          "old": "ee712361ea5b04d8b3b8626d28d5242345180d06575a28919b6380d8d30ffcfa",
+          "current": "6ddbcf6be17f6f753f8c7ae5f9af36216f183887e0fcb96813c793f650369a3d"
+        },
+        {
+          "path": "dev/yansheng/governance/wave1/organization/01-members.sql",
+          "old": "96d6eb44996653102611d1887fbb46390c2355050ce38e6e9e865f9610992702",
+          "current": "6bee721bf0e5c4d52305ca317b81bcc1bfc29e95ffe277806b29d3703232a2b7"
+        },
+        {
+          "path": "dev/yansheng/governance/wave1/rehearsal/README.md",
+          "old": "fbcb38750e3e65cb90ceede21e6bc1e43baf74e1558141918cdbeb81d3e326e5",
+          "current": "c5af5cf92e5799d6bb76b9f9e31c8808a02e14fa25abe853d95ed8ac3daea60c"
+        },
+        {
+          "path": "dev/yansheng/governance/wave1/rehearsal/REPORT.md",
+          "old": "b7ae43bfec328c6023900633ec5e43d8142a6c4307f3a00b56dfde8643027d5e",
+          "current": "460d96231d0b877510977dd577a10297475da54af3c546a0a02a581caacb7650"
+        },
+        {
+          "path": "dev/yansheng/governance/wave1/rehearsal/access.mjs",
+          "old": "9ceeae10cc4eb0b94278f3f2871f67d10f928a99ebf5a5d8faa6ae012b22f155",
+          "current": "8b2fb64cc64c74fb21c7219a04a0068b50157811f19006ace33f9f94b14beb86"
+        },
+        {
+          "path": "dev/yansheng/governance/wave1/rehearsal/clone.mjs",
+          "old": "12bf7e6fe67ad3c73b1507ea92f047f79d93455c020a3a0d7c603568f4fbe71b",
+          "current": "9244baf61f15f74458460a9f7a4b4084d1148202a587aebc721950abf8636e6f"
+        },
+        {
+          "path": "dev/yansheng/governance/wave1/rehearsal/gates.md",
+          "old": "5e462a2c90d5701edaf0601f97fd23e256b2958c06b007e135c90a33196d3991",
+          "current": "02a9548d725c9a9b092c4be97100bb60f6fb25e5e9b7e08ff46cc968085b2640"
+        },
+        {
+          "path": "dev/yansheng/governance/wave1/rehearsal/members.mjs",
+          "old": "18389e31f843bdecda9658311f2fe6e352a013ac352c5fcacb0548fb14463946",
+          "current": "6582db4cac89851e11d3ef4018591f6f94c10092a1ff55305715248b60ca58c3"
+        },
+        {
+          "path": "dev/yansheng/governance/wave1/rehearsal/offline.cjs",
+          "old": "70b5d85ffd7bb6c7cc89e257cc5e57a65e9485770e83706aca2342139f84af8f",
+          "current": "fa0f0e22d666bc31c433de9431d9713d6b92896dce70648d643e03a2359f2bf9"
+        },
+        {
+          "path": "dev/yansheng/governance/wave1/rehearsal/prepare.mjs",
+          "old": "40215dd34b42c4869bc46b958ccafec49d5c098311f807d4cb1312bdaa6a41dc",
+          "current": "e6f5eae2f4fb1d13970d14b3a15c6fe15902cc2512cc5c27db1e344cd85a0e8e"
+        },
+        {
+          "path": "dev/yansheng/governance/wave1/rehearsal/run.mjs",
+          "old": "576279568205cd2748765289e3faaab835f02ff0e10ebdad80053e975d176946",
+          "current": "b6d1460517ddd94f7d812bb9487a4c9e94858ebe9d4b4a3ded221e18f427269f"
+        },
+        {
+          "path": "dev/yansheng/governance/wave1/rehearsal/services.mjs",
+          "old": "cb413b95c6009e5c4445029cad6fbc7d7070da99fc2507d56c67c3b5acba5a5e",
+          "current": "d8eaff8cbc01453ce73dd82097558e1af1cf7e9d24b0d040a93c1fd18c0c055c"
+        },
+        {
+          "path": "dev/yansheng/governance/wave1/rehearsal/stages.mjs",
+          "old": "462d779a22abdb490d06aae9972e3ad67bc90bd5152eedf63e461c78324575b0",
+          "current": "bcbd17a39b40e0b76622405eac1a3b792f2357ceeb1a283cc6a82b72c5db68a8"
+        }
+      ]
+    },
+    {
+      "id": "B previous-1070411",
+      "entries": 21,
+      "differences": [
+        {
+          "path": "dev/yansheng/governance/wave1/round13/baseline.json",
+          "old": "ebbf67b57fae9aa3a185614bc79cf284cf463ff4d8e421a99881607c38fc0c8a",
+          "current": "6a8ab663a4e2740bafee3681cee9c6205a0419c8d8e0dc32907546c138401687"
+        },
+        {
+          "path": "dev/yansheng/governance/wave1/round13/evidence.json",
+          "old": "b244f3b4f0657ffc9e4f56c9c5b56ceefab06a89ba22622a8a1028c29b89fbe3",
+          "current": "e5f88c2dbf9e03b92e1e6c0f56d1315f9300e8270b949262759ad28855aaa04d"
+        },
+        {
+          "path": "dev/yansheng/governance/wave1/round13/final.json",
+          "old": "56d5dd7af029eb633d4baa1f3dc47dfddb22dccdf3a184c5bcc6fe7c5417523e",
+          "current": "036bb905a54c22bb7cae9e8826c6be91978033f6b4419615f3659c2fb35ac246"
+        },
+        {
+          "path": "dev/yansheng/governance/wave1/round13/matrix.mjs",
+          "old": "8277d144b0f6dec37bbb82a0d4d6e49d2f82c20c1bdf5dd191be7d6a68ae472d",
+          "current": "b83d98a82e9b92c86427e6d8c09c17f936744d7e737087f2502b01eeadbef0b0"
+        },
+        {
+          "path": "dev/yansheng/governance/wave1/round13/MATRIX.md",
+          "old": "e78f94288c54025c10af49ad04fdf355763a25c7cecf4625cc779bc33048456b",
+          "current": "fa92d9716c481ea9b193cb52fca32e6333a8b5d0a80ed534d39db312a24fc36d"
+        },
+        {
+          "path": "dev/yansheng/governance/wave1/round13/pilot.json",
+          "old": "8d93507c2b255128063e4d60a5bd50df6479b49ed22e6a9ee437cc0eff8baf47",
+          "current": "0a42dbbb3cdec0dd3376e2766f974e3e1df1447fd0c1474316e81c4960c560e1"
+        },
+        {
+          "path": "dev/yansheng/governance/wave1/round13/probe.json",
+          "old": "25c6c793685918489f4df996234339571e5fb000a96dbe63509b54d306bffa7c",
+          "current": "e245b9da7453157bcb49a53dacf7ea753b62240c73e7d705be402a1056bcaef6"
+        },
+        {
+          "path": "dev/yansheng/governance/wave1/round13/README.md",
+          "old": "e55aaaf4e0cecfb81008dbf7d09518ba6f891e5e14b117553c9d1f1f7391029a",
+          "current": "6ac86b483ad30042b35624e6a8d8f643a66d6eb05de187d6961fae84a6857165"
+        },
+        {
+          "path": "dev/yansheng/governance/wave1/round13/run.mjs",
+          "old": "1dba063ffa77a58b626a37bc0f2955b5a88e63bf8ecda9c029c411402de49169",
+          "current": "63f65e88e098ca61445daecc608498289cdd23e681e0b8c49f8968a4869f00b3"
+        },
+        {
+          "path": "dev/yansheng/governance/wave1/round13/verified.json",
+          "old": "82895b32004a429ed788e5897768b4d66e1ace754a75834079b3caeec7def140",
+          "current": "0ddec0070e4cb8f93fe0298b05b8fa161788411f194db751b659d98ad29c8fb8"
+        }
+      ]
+    }
+  ],
+  "ownership": {
+    "A": [
+      "packages/adapters/src/models/torchling-router/turn-routing.ts",
+      "apps/api/src/threads/project-draft-dispatch.ts",
+      "packages/adapters/src/models/torchling-router/author-skill.test.ts",
+      "packages/adapters/src/models/torchling-router/author-skill.ts",
+      "packages/adapters/src/models/torchling-router/route.ts",
+      "packages/adapters/src/models/torchling-router/route-plan.ts"
+    ],
+    "B": [
+      "apps/api/src/routes/company-workspaces.ts",
+      "apps/api/src/routes/company-workspace-policy.ts",
+      "apps/api/src/routes/company-workspace-policy.test.ts",
+      "apps/api/src/routes/skills/skill-center.ts",
+      "packages/adapters/src/tools/skill-tools.ts",
+      "packages/adapters/src/tools/torchling-skill-read.ts",
+      "packages/adapters/src/tools/torchling-skill-read.test.ts",
+      "yansheng/router/install.mjs",
+      "packages/adapters/src/tools/torchling-skill-guide.json",
+      "apps/api/package.json",
+      "packages/adapters/package.json",
+      "apps/api/src/torchling/torchling.test-support.ts",
+      "packages/adapters/src/tools/torchling.test-support.ts"
+    ],
+    "C": [
+      "apps/api/src/routes/engineering/execution-router.ts",
+      "apps/worker/src/index.ts",
+      "apps/worker/src/company-private-chat.ts",
+      "apps/worker/src/skill-case-runner.ts",
+      "apps/worker/src/workflow-runner.ts",
+      "apps/worker/src/worker-cancellation.test.ts",
+      "packages/db/src/database/scope.ts",
+      "packages/db/src/spaces/private-ai-organizations.ts",
+      "packages/db/src/torchling/bot-drafts.ts",
+      "packages/db/src/torchling/bot-drafts.test.ts",
+      "packages/adapters/src/models/model-roles.ts",
+      "apps/api/src/routes/company-workspace-policy.ts",
+      "apps/api/src/billing/usage-breakdown.ts",
+      "apps/api/src/billing/usage-breakdown.test.ts"
+    ],
+    "D": [
+      "apps/api/src/routes/organization/ai-organizations.ts",
+      "apps/api/src/routes/organization/ai-team-members.ts",
+      "apps/api/src/routes/organization/ai-team-members.test.ts",
+      "apps/api/src/routes/organization/private-positions.ts",
+      "apps/api/src/threads/thread-send.ts",
+      "packages/db/src/spaces/private-ai-organizations.ts",
+      "packages/db/src/database/company-home-acl.test.ts"
+    ]
+  },
+  "shared": [
+    {
+      "path": "dev/apps/api/src/routes/company-workspace-policy.ts",
+      "owners": ["B", "C"]
+    },
+    {
+      "path": "dev/packages/db/src/spaces/private-ai-organizations.ts",
+      "owners": ["C", "D"]
+    }
+  ],
+  "counts": {
+    "maintenance": 8,
+    "freeze": 4,
+    "acl": 28,
+    "organization": 1,
+    "rehearsal": 40,
+    "round13": 23,
+    "seeds": 11,
+    "web-candidate": 6
+  },
+  "seedInputs": ["yansheng/router/torchling-v0.1.mjs", "yansheng/skills/catalog.v1.json"],
+  "historicalReceipt": {
+    "archive": "dev/yansheng/governance/wave1/rehearsal/previous-06/usage-current.original.zip",
+    "archiveSha256": "01d285d409434eb01a20019a9274ae866659b10bfe21dc84d5476e23a8ba3c10",
+    "entries": ["usage-current.json", "SHA256SUMS"],
+    "originalBytes": 19691,
+    "originalSha256": "4b86a5ebf1641f1b38d2f2827e36db29b832dada9cd18871720c82517aa5de84",
+    "restoredBeforeFormatting": {
+      "crc": true,
+      "sha256": true,
+      "byteEquality": true
+    },
+    "view": "dev/yansheng/governance/wave1/rehearsal/previous-06/usage-current.json",
+    "viewSha256": "ef367dfab1e35cca1d2a5f98fecd3e98817f77a22410f97bb95d63725b084425",
+    "viewBytes": 19523,
+    "verified": {
+      "sameJson": true,
+      "onlyWhitespaceOutsideStringsChanged": true
+    },
+    "recovery": "dev/yansheng/governance/wave1/rehearsal/previous-06/RECOVERY.md"
+  },
+  "recheck": {
+    "originalZip": "bc1df9ba6612601389c2f60478a3f83945ab86de69fc5ff406767ed84e9a666f",
+    "firstPassZip": "0d7568b58a18bec820b28726a1964b42d9724871656ab037f61d72964e210db8",
+    "originalCount": 37,
+    "firstPassCount": 22,
+    "oldTableRestored": 150,
+    "programSha256": "45256a8746d864fd8c8099a2b12ba45fda3aca9456714482fea1c0ebde88e9ab",
+    "clones": 14,
+    "previousClones": 14
+  },
+  "maintenance": {
+    "inputs": 20,
+    "previousManifest": "77bee54e749b705694ee9737734b104daffcc79231048827362100b444a6e021",
+    "previousZip": "76edadb010340848a5b1924cb2c3c8320092eb84a7c9658fb53f83dbaf763262",
+    "receipts": "fc6517a4b538587159f811c2e01fbe65604580abc9c6ec1524b3745aa8cf34ca",
+    "oids": [1423887, 1424007],
+    "removed": true,
+    "usedDeploymentEntry": false
+  }
+}

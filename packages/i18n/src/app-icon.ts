@@ -4,7 +4,7 @@ import type { AppIcon } from "@rakazo/contracts";
 export function appIconLabel(icon: AppIcon): string {
   switch (icon) {
     case "default":
-      return t`Original`;
+      return t`默认应用图标`;
     case "sunglasses":
       return t`Sunglasses`;
     case "headphones":

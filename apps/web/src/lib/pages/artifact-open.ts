@@ -19,11 +19,15 @@ export async function fetchArtifactBytes(
   return decodeArtifactBase64(artifact.contentBase64);
 }
 
-export function downloadArtifactBytes(name: string, mimeType: string, bytes: Uint8Array): void {
+export function downloadArtifactBytes(name: string, mimeType: string, bytes: Uint8Array, revoke: "immediate" | "deferred" = "deferred"): void {
   const blob = new Blob([new Uint8Array(bytes)], { type: mimeType });
   const url = URL.createObjectURL(blob);
-  downloadArtifactUrl(name, url);
-  window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  try {
+    downloadArtifactUrl(name, url);
+  } finally {
+    if (revoke === "immediate") URL.revokeObjectURL(url);
+    else window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
 }
 
 export function downloadArtifactUrl(name: string, url: string): void {

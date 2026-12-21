@@ -1,8 +1,9 @@
 import { useLingui } from "@lingui/react/macro";
 import { useTimeout } from "@rakazo/chat-ui/hooks";
-import type { AgentSkillCatalogEntry, ThreadMessage } from "@rakazo/contracts";
-import type { ComposerMention, ComposerMentionRange, SlashActionId } from "@rakazo/core";
+import type { ThreadMessage } from "@rakazo/contracts";
+import type { ComposerMentionRange } from "@rakazo/core";
 import {
+  bindComposerMention,
   composerMentionQuery,
   composerMentionsForPrompt,
   composerSelectedMentions,
@@ -15,10 +16,12 @@ import {
   updateComposerMentionBindings,
 } from "@rakazo/core";
 import { Button } from "@rakazo/ui-web";
+import { QueryClient, QueryClientContext, QueryClientProvider } from "@tanstack/react-query";
 import { Box, Plus } from "lucide-react";
-import type { ClipboardEvent, ComponentProps, ReactNode, RefObject } from "react";
+import type { ClipboardEvent, ReactNode } from "react";
 import {
   memo,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -26,7 +29,6 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
-import { createPortal } from "react-dom";
 import { useCallSession } from "../../../lib/calls/call-session";
 import { attachmentPickerAccept } from "../../../lib/composer/attachment-picker-accept";
 import {
@@ -45,15 +47,16 @@ import {
   writeComposerRetryNonce,
 } from "../../../lib/composer/composer-draft";
 import { isFilePaste } from "../../../lib/composer/pending-attachments";
-import type { ArtifactTarget } from "../../../lib/pages/artifact-open";
 import { usePageSession } from "../../../lib/pages/pages";
 import { hasOpenDialog } from "../../../lib/platform/has-open-dialog";
 import { useEventListener } from "../../../lib/use-event-listener";
 import { ComposerReplyPreview } from "../chat/chat-context";
-import type { PendingAttachment } from "../chat/chat-shared";
 import { previewMessageText } from "../chat/chat-shared";
+import { DockedComposer, noDock } from "../composer-v4/DockedComposer";
+import { useQuickBar } from "../composer-v4/useQuickBar";
 import { isApplePlatform, isEditableTarget, primaryModifier } from "../shell-shortcuts";
 import { ComposerError } from "./composer-error";
+import type { ComposerInputProps } from "./composer-input-props";
 import { ComposerChip, ComposerMentionHighlights } from "./composer-mentions";
 import {
   ComposerActions,
@@ -61,10 +64,8 @@ import {
   PendingAttachmentChips,
   SlashPicker,
 } from "./composer-parts";
-import type { QuoteActions } from "./composer-quotes";
 import { ComposerQuotes } from "./composer-quotes";
 import { HoldToTalkStrip, useHoldToTalk } from "./hold-to-talk";
-import type { ArmedQuote } from "./use-composer-actions";
 import { useComposerFileDrop } from "./use-composer-file-drop";
 import { useComposerLayout } from "./use-composer-layout";
 import { useComposerTriggers } from "./use-composer-triggers";
@@ -73,6 +74,13 @@ export const LARGE_PASTE_THRESHOLD = 4_000;
 
 const ATTACHMENT_ACCEPT = attachmentPickerAccept(navigator.userAgent);
 const COMPOSER_TEXT = "rk-scroll whitespace-pre-wrap break-words px-0.5 py-0.5 text-body-lg";
+type ComposerProps = ComposerInputProps & {
+  /** The chat's model, shown beside Send when the person turned that on. */
+  modelPicker?: ReactNode;
+  /** Execution preferences are independent of the chat model and its shortcuts. */
+  harnessPicker?: ReactNode;
+};
+
 const ComposerBody = memo(function Composer({
   artifactTarget,
   activeName,
@@ -112,55 +120,11 @@ const ComposerBody = memo(function Composer({
   enterToSend,
   sendColors,
   modelPicker,
+  harnessPicker,
+  standalone,
   docked = false,
-}: {
-  activeName?: string;
-  running: boolean;
-  disabled?: boolean;
-  pendingAttachments: PendingAttachment[];
-  attachmentNotice: string | null;
-  sendError: string | null;
-  imageConfirmation?: boolean;
-  onDraftEdited?: () => void;
-  onOpenModels: () => void;
-  onOpenConnections: () => void;
-  onOpenBilling: () => void;
-  runError: string | null;
-  runErrorId: string | null;
-  onRunErrorPresented: (runId: string) => void;
-  onDismissError: () => void;
-  /** Present while the failed reply on screen can run again. */
-  onRetryRun?: () => void;
-  sending: boolean;
-  fileInputRef: RefObject<HTMLInputElement | null>;
-  onAttachmentPick: (files: FileList | readonly File[] | null) => boolean;
-  onRemoveAttachment: (attachment: PendingAttachment) => void;
-  onSend: (
-    text: string,
-    mentions: ComposerMention[],
-    clientNonce: string,
-    imageHandling?: "file",
-  ) => Promise<boolean>;
-  onStop: () => Promise<void>;
-  phoneCallsEnabled?: boolean;
-  /** Hold-to-talk falls back to the voice provider's transcription; undefined while unknown. */
-  dictationTranscribe?: boolean;
-  artifactTarget: ArtifactTarget;
-  replyTarget?: ThreadMessage | null;
-  replyQuotes?: readonly ArmedQuote[];
-  quoteActions?: QuoteActions;
-  replyTargetName?: string;
-  onClearReply?: () => void;
-  mentionTargets?: ComposerMention[];
-  agentSkills?: AgentSkillCatalogEntry[];
-  onSlashOpen?: () => void;
-  onSlashAction?: (action: SlashActionId) => void;
-  draftKey: string;
-  enterToSend: boolean;
-  /** The bot's color, as your messages to it wear it; the send button matches them. */
-  sendColors?: { background: string; foreground: string };
-  /** The chat's model, shown beside Send when the person turned that on. */
-  modelPicker?: ReactNode;
+}: ComposerProps & {
+  standalone: boolean;
   /** Floating over an open page instead of sitting under the chat. */
   docked?: boolean;
 }) {
@@ -351,8 +315,26 @@ const ComposerBody = memo(function Composer({
     composerActionsRef,
     composerBarRef,
     composerFieldRef,
-    expanded,
+    expanded: measured,
   } = useComposerLayout(draft, selectedSkill !== null);
+  const quick = useQuickBar({
+    botId: !standalone && draftKey.startsWith("bot:") ? draftKey.slice(4) : undefined,
+    name: activeName,
+    bindBot(id, name, start) {
+      markEdited();
+      const query = { start, end: draft.length, query: draft.slice(start + 1) };
+      const result = bindComposerMention(draft, query, { id, name, kind: "bot" }, mentionBindings);
+      commitComposition({ text: result.text, bindings: result.bindings });
+    },
+    text: draft,
+    change: updateDraft,
+    field: textareaRef,
+    pick: () => fileInputRef.current?.click(),
+    files: pendingAttachments.map((a) => a.file),
+    clearFiles: () => pendingAttachments.forEach(onRemoveAttachment),
+    disabled,
+  });
+  const expanded = measured || quick.enabled;
   // Cmd/Ctrl+D in the message field dictates hands-free, like a keyboard press on the mic button,
   // and sends once pressed again. The field hides while recording, so the key is heard window-wide.
   const dictateKey = useRef({ talk, available: false });
@@ -496,7 +478,10 @@ const ComposerBody = memo(function Composer({
       newClientId();
     retryNonce.current = null;
     const submitted = compositionRef.current;
-    const text = serializeComposerPrompt(submitted.text, selectedSkill);
+    const raw = serializeComposerPrompt(submitted.text, selectedSkill);
+    const text = quick.enabled ? await quick.prepare(raw) : raw;
+    if (text === null || !mountedRef.current || revision !== editRevision.current) return;
+    if (!text && raw) return updateDraft("");
     const mentions = composerMentionsForPrompt(submitted.text, selectedSkill, submitted.bindings);
     const submission = beginComposerDraftSubmission(draftKey, draft);
     commitComposition({ text: "", bindings: [] }, false);
@@ -651,64 +636,67 @@ const ComposerBody = memo(function Composer({
       <div role="status" data-testid="composer-announcement" className="sr-only">
         {replyAnnouncement}
       </div>
-      <ComposerError
-        sendError={sendError}
-        imageConfirmation={imageConfirmation}
-        onSendAsFile={imageConfirmation && !sending ? () => void send("file") : undefined}
-        runError={runError}
-        runErrorId={runErrorId}
-        onRunErrorPresented={onRunErrorPresented}
-        onOpenModels={onOpenModels}
-        onOpenConnections={onOpenConnections}
-        onOpenBilling={onOpenBilling}
-        onDismissError={onDismissError}
-        onRetryRun={onRetryRun}
-        textareaRef={textareaRef}
-      />
-      {quoted && quoteActions ? (
-        <ComposerQuotes quotes={replyQuotes!} actions={quoteActions} onCancel={cancelReply} />
-      ) : replyTarget ? (
-        <ComposerReplyPreview
-          author={replyName}
-          text={previewMessageText(replyTarget)}
-          attachment={replyAttachment(replyTarget.blocks)}
-          target={artifactTarget}
-          onDismiss={cancelReply}
+      <div className="max-h-[22dvh] overflow-y-auto overscroll-contain empty:hidden">
+        <ComposerError
+          sendError={sendError}
+          imageConfirmation={imageConfirmation}
+          onSendAsFile={imageConfirmation && !sending ? () => void send("file") : undefined}
+          runError={runError}
+          runErrorId={runErrorId}
+          onRunErrorPresented={onRunErrorPresented}
+          onOpenModels={onOpenModels}
+          onOpenConnections={onOpenConnections}
+          onOpenBilling={onOpenBilling}
+          onDismissError={onDismissError}
+          onRetryRun={onRetryRun}
+          textareaRef={textareaRef}
         />
-      ) : null}
-      {attachmentNotice ? (
-        <div className="mb-3 rounded-[14px] border border-warning/40 bg-warning/10 px-4 py-2 text-body-sm text-warning">
-          {attachmentNotice}
-        </div>
-      ) : null}
-      <span className="sr-only" role="status">
-        {largePaste ? t`Large text pasted inline` : ""}
-      </span>
-      {largePaste ? (
-        <fieldset className="mb-2 flex items-center gap-1" aria-label={t`Large paste`}>
-          <Button variant="ghost" size="sm" disabled={disabled} onClick={attachLargePaste}>
-            {t`Attach as file`}
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              setLargePaste(null);
-              textareaRef.current?.focus();
-            }}
-          >
-            {t`Keep inline`}
-          </Button>
-        </fieldset>
-      ) : null}
-      <PendingAttachmentChips
-        attachments={pendingAttachments}
-        onRemove={(attachment) => {
-          markEdited();
-          onRemoveAttachment(attachment);
-        }}
-      />
-      {mentionPickerOpen ? (
+        {quoted && quoteActions ? (
+          <ComposerQuotes quotes={replyQuotes!} actions={quoteActions} onCancel={cancelReply} />
+        ) : replyTarget ? (
+          <ComposerReplyPreview
+            author={replyName}
+            text={previewMessageText(replyTarget)}
+            attachment={replyAttachment(replyTarget.blocks)}
+            target={artifactTarget}
+            onDismiss={cancelReply}
+          />
+        ) : null}
+        {attachmentNotice ? (
+          <div className="mb-3 rounded-[14px] border border-warning/40 bg-warning/10 px-4 py-2 text-body-sm text-warning">
+            {attachmentNotice}
+          </div>
+        ) : null}
+        <span className="sr-only" role="status">
+          {largePaste ? t`Large text pasted inline` : ""}
+        </span>
+        {largePaste ? (
+          <fieldset className="mb-2 flex items-center gap-1" aria-label={t`Large paste`}>
+            <Button variant="ghost" size="sm" disabled={disabled} onClick={attachLargePaste}>
+              {t`Attach as file`}
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                setLargePaste(null);
+                textareaRef.current?.focus();
+              }}
+            >
+              {t`Keep inline`}
+            </Button>
+          </fieldset>
+        ) : null}
+        <PendingAttachmentChips
+          attachments={pendingAttachments}
+          onRemove={(attachment) => {
+            markEdited();
+            onRemoveAttachment(attachment);
+          }}
+        />
+      </div>
+      {quick.info}
+      {!quick.enabled && mentionPickerOpen ? (
         <MentionPicker
           listboxId={mentionListboxId}
           options={mentionOptions}
@@ -717,7 +705,7 @@ const ComposerBody = memo(function Composer({
           onHighlight={(mention) => setMentionHighlightKey(mentionChipKey(mention))}
         />
       ) : null}
-      {showSlashPicker ? (
+      {!quick.enabled && showSlashPicker ? (
         <SlashPicker
           listboxId={slashListboxId}
           activeIndex={activeSlashIndex}
@@ -750,7 +738,7 @@ const ComposerBody = memo(function Composer({
           docked ? "bg-card" : "bg-background dark:bg-card"
         } ${
           expanded
-            ? "gap-x-2 gap-y-2 pb-[9px] pt-3"
+            ? "gap-x-2 gap-y-2 pb-[9px] pt-3 @max-[48rem]/reply:has-[[data-harness-slot]:not(:empty)]:[&>.row-start-2]:row-start-3"
             : docked
               ? "gap-x-3 py-[5px] ps-2 pe-2"
               : "gap-x-3.5 py-[9px]"
@@ -764,19 +752,21 @@ const ComposerBody = memo(function Composer({
           className="hidden"
           onChange={(event) => pickAttachments(event.target.files)}
         />
-        <Button
-          ref={attachButtonRef}
-          variant="ghost"
-          size="icon"
-          aria-label={t`Attach file`}
-          disabled={disabled}
-          onClick={() => fileInputRef.current?.click()}
-          className={`col-start-1 shrink-0 rounded-full border border-border bg-muted text-muted-foreground transition-colors hover:bg-accent hover:text-foreground ${
-            expanded ? "row-start-2" : ""
-          }`}
-        >
-          <Plus size={16} strokeWidth={2} />
-        </Button>
+        {quick.toolbar ?? (
+          <Button
+            ref={attachButtonRef}
+            variant="ghost"
+            size="icon"
+            aria-label={t`Attach file`}
+            disabled={disabled}
+            onClick={() => fileInputRef.current?.click()}
+            className={`col-start-1 shrink-0 rounded-full border border-border bg-muted text-muted-foreground transition-colors hover:bg-accent hover:text-foreground ${
+              expanded ? "row-start-2" : ""
+            }`}
+          >
+            <Plus size={16} strokeWidth={2} />
+          </Button>
+        )}
         <div
           ref={composerFieldRef}
           data-testid="composer-field"
@@ -842,6 +832,7 @@ const ComposerBody = memo(function Composer({
               }}
               onPaste={handlePaste}
               onKeyDown={(event) => {
+                if (quick.keyDown(event)) return;
                 rememberSelection(event.currentTarget);
                 if (event.key === "Backspace" && draft.length === 0 && selectedSkill !== null) {
                   event.preventDefault();
@@ -856,11 +847,15 @@ const ComposerBody = memo(function Composer({
                   altKey: event.altKey,
                   enterToSend,
                   isComposing: event.nativeEvent.isComposing || event.keyCode === 229,
-                  optionCount: mentionPickerOpen ? mentionOptions.length : slashOptionKeys.length,
+                  optionCount: quick.enabled
+                    ? 0
+                    : mentionPickerOpen
+                      ? mentionOptions.length
+                      : slashOptionKeys.length,
                   highlightedIndex: mentionPickerOpen ? activeMentionIndex : activeSlashIndex,
                 });
                 // An open slash menu only sends once closed, so Ctrl/Cmd+Enter picks the row too.
-                if (showSlashPicker && action.type !== "none") {
+                if (!quick.enabled && showSlashPicker && action.type !== "none") {
                   event.preventDefault();
                   if (action.type === "complete" || action.type === "send")
                     pickSlashOption(activeSlashIndex);
@@ -915,9 +910,7 @@ const ComposerBody = memo(function Composer({
               disabled={disabled}
               placeholder={
                 showComposerPlaceholder
-                  ? activeName
-                    ? t`Message ${activeName}`
-                    : t`Message…`
+                  ? (quick.placeholder ?? (activeName ? t`Message ${activeName}` : t`Message…`))
                   : undefined
               }
               aria-label={activeName ? t`Message ${activeName}` : t`Message`}
@@ -944,6 +937,18 @@ const ComposerBody = memo(function Composer({
             />
           </div>
         </div>
+        {!talk.recording?.locked && harnessPicker && (
+          <div
+            data-harness-slot=""
+            className={`min-w-0 max-w-full justify-self-end empty:hidden ${
+              expanded
+                ? "col-span-full @min-[48rem]/reply:col-span-1 @min-[48rem]/reply:col-start-2 @min-[48rem]/reply:row-start-2"
+                : "col-span-full row-start-2 mt-1"
+            }`}
+          >
+            {harnessPicker}
+          </div>
+        )}
         <ComposerActions
           actionsRef={composerActionsRef}
           expanded={expanded}
@@ -951,10 +956,10 @@ const ComposerBody = memo(function Composer({
           running={running}
           showTalk={Boolean(phoneCallsEnabled) && draft.trim().length === 0}
           talkDisabled={disabled || onCall}
-          sendDisabled={sending || !canSend || disabled}
+          sendDisabled={quick.busy || sending || !canSend || disabled}
           stopDisabled={sending}
           sendColors={sendColors}
-          modelPicker={modelPicker}
+          modelPicker={quick.withRing(modelPicker)}
           onSend={() => void send()}
           onStop={() => void onStop()}
         />
@@ -963,34 +968,20 @@ const ComposerBody = memo(function Composer({
   );
 });
 
-const noDockState = { node: null, page: null };
-const noDock = { subscribe: () => () => {}, get: () => noDockState };
-
-/**
- * The chat's composer, floated over the open page while one is open. It stays one mount: its
- * element moves between the chat and the page, so a draft's chips, focus and dictation carry over.
- */
-export function Composer(props: Omit<ComponentProps<typeof ComposerBody>, "docked">) {
-  const dock = usePageSession()?.dock ?? noDock;
-  const { node: dockNode } = useSyncExternalStore(dock.subscribe, dock.get);
-  const [host] = useState(() => {
-    const element = document.createElement("div");
-    element.style.display = "contents";
-    return element;
-  });
-  const slot = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const target = dockNode ?? slot.current;
-    if (!target || host.parentNode === target) return;
-    const focused = host.contains(document.activeElement) ? document.activeElement : null;
-    target.append(host);
-    if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
-  }, [dockNode, host]);
-  useEffect(() => () => host.remove(), [host]);
-  return (
-    <>
-      <div ref={slot} className="contents" />
-      {createPortal(<ComposerBody {...props} docked={dockNode !== null} />, host)}
-    </>
+export function Composer(props: ComposerProps) {
+  // The V3 quick bar reads query context even when disabled in a standalone editor.
+  const client = useContext(QueryClientContext);
+  const [fallback] = useState(() =>
+    !client && import.meta.env.VITE_TORCHLING_V3 === "1" ? new QueryClient() : null,
+  );
+  const editor = (
+    <DockedComposer>
+      {(docked) => <ComposerBody {...props} standalone={!client} docked={docked} />}
+    </DockedComposer>
+  );
+  return !client && fallback ? (
+    <QueryClientProvider client={fallback}>{editor}</QueryClientProvider>
+  ) : (
+    editor
   );
 }

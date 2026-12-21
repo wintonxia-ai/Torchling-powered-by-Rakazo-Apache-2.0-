@@ -31,7 +31,6 @@ import type { McpServer, PrismaClient, ThreadEvents } from "@rakazo/db";
 import { personalOrOrganizationItemIn, serverSecretIn } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import { sanitizedError } from "@rakazo/logging/monitoring";
-import { catalogToolPrefix } from "../approvals/approval-effect.js";
 import {
   combineSignals,
   redactConnectorPayload,
@@ -44,10 +43,8 @@ import {
   CATALOG_EXECUTE,
   CATALOG_SEARCH,
   catalogEntries,
-  DIRECT_TOOL_LIMIT,
   executeLazyCatalogControl,
   isLazyCatalogControlRoute,
-  lazyCatalogTools,
   loadCatalogEntry,
   resolveCatalogCall,
   UnknownCatalogToolError,
@@ -55,8 +52,10 @@ import {
 import { mcpToolAppResourceUri, readMcpApp } from "./mcp-app.js";
 import { closeMcpResource } from "./mcp-close.js";
 import {
+  MOUNT_MCP_PACK,
   mcpCatalogGroups,
   UNAVAILABLE_TOOL,
+  UNMOUNT_MCP_PACK,
   unavailableTool,
 } from "./mcp-connector.tool-definition.js";
 import type { McpOAuthBroker, OAuthMaterial } from "./mcp-oauth.js";
@@ -76,11 +75,18 @@ import {
   isNpxCommand,
   parseNpxLaunch,
 } from "./mcp-package-installer.js";
+import type { McpPack } from "./mcp-packs.js";
+import { McpPackMounts } from "./mcp-packs.js";
 import { reportExpiredMcpSignIn } from "./mcp-reconnect-card.js";
 import type { McpServerHealthUpdate } from "./mcp-server-health.js";
 import { needsMcpOAuthClient, recordMcpServerHealth } from "./mcp-server-health.js";
 import { withoutDuplicatedStructuredText } from "./mcp-structured-text.js";
-import { mcpContinuationApproval, mcpToolAllowed } from "./mcp-tool-permissions.js";
+import {
+  mcpContinuationApproval,
+  mcpNameAllowed,
+  mcpToolAllowed,
+  resolveEffectiveMcpPolicy,
+} from "./mcp-tool-permissions.js";
 import { McpSession, mcpStdioRefusal } from "./mcp-transport.js";
 import type { RemoteTransportDependencies } from "./remote-mcp.js";
 import { ConnectorRedirectError, isMcpSessionGoneError, mcpToolFields } from "./remote-mcp.js";
@@ -323,9 +329,33 @@ export function allowlistDrift(
   };
 }
 
+// Both queries require enabled=true. Older projections returned only connection fields.
+function policyFor(assignment: {
+  server: McpServer;
+  exposureMode: string | null;
+  readOnlyOnly: boolean | null;
+}) {
+  const { enabled, defaultExposureMode, readOnlyOnly } = assignment.server;
+  return resolveEffectiveMcpPolicy(
+    {
+      enabled: enabled ?? defaultExposureMode === undefined,
+      defaultExposureMode,
+      readOnlyOnly,
+    },
+    assignment,
+  );
+}
+
 /** A server every agent may use acts as an assignment that allows all its tools. */
 function sharedAssignment<Server extends { id: string }>(server: Server) {
-  return { serverId: server.id, allowAllTools: true, allowedTools: [] as unknown, server };
+  return {
+    serverId: server.id,
+    allowAllTools: true,
+    allowedTools: [] as unknown,
+    exposureMode: null,
+    readOnlyOnly: null,
+    server,
+  };
 }
 
 function reportAllowlistDrift(
@@ -409,6 +439,7 @@ export class McpConnector implements ConnectorProvider {
   // Discovery runs more than once per run: once up front, then again on every lazy
   // catalog access. Each attempt needs its own executionId.
   private discoverySeq = 0;
+  private readonly mounts: McpPackMounts;
   private readonly unsubscribe: () => void;
   constructor(
     private readonly prisma: PrismaClient,
@@ -416,6 +447,7 @@ export class McpConnector implements ConnectorProvider {
     private readonly options: McpConnectorOptions = {},
     private readonly oauth?: McpOAuthBroker,
   ) {
+    this.mounts = new McpPackMounts(prisma);
     this.unsubscribe =
       this.secrets.onChange?.((ref) => {
         for (const [key, entry] of this.sessions)
@@ -436,19 +468,19 @@ export class McpConnector implements ConnectorProvider {
 
   async discoverTools(context: AdapterContext): Promise<ConnectorTool[]> {
     const startedAt = Date.now();
-    let tools: ConnectorTool[];
     try {
-      tools = await this.authorizedTools(context);
+      return await this.mounts.visible(await this.authorizedPacks(context), context);
     } catch (error) {
       // The registry logs and drops a connector that throws, so the run would lose every
       // assigned server's tools with nothing in the thread to say so.
       await this.recordDiscoveryFailure(undefined, error, context, startedAt, []);
       throw error;
     }
-    if (tools.length <= DIRECT_TOOL_LIMIT) return tools;
-    // Keep wrappers off "mcp_": see lazyCatalogTools.
-    return lazyCatalogTools(catalogToolPrefix("mcp"), "mcp", "MCP", catalogEntries(tools));
   }
+
+  // Only a server-side catalog resolution can use an unmounted route. JSON supplied by
+  // the model cannot carry object identity, and all routes still recheck current policy.
+  private readonly catalogRoutes = new WeakSet<NonNullable<ConnectorCall["route"]>>();
 
   async resolveCall(
     call: ConnectorCall,
@@ -460,7 +492,9 @@ export class McpConnector implements ConnectorProvider {
     }
     // Wrappers have no resourceId; real tools always do.
     if (call.route?.resourceId || call.route?.toolName !== CATALOG_EXECUTE) return undefined;
-    return resolveCatalogCall(call, await this.catalogFor(context, call.args));
+    const resolved = resolveCatalogCall(call, await this.catalogFor(context, call.args));
+    if (resolved.call.route) this.catalogRoutes.add(resolved.call.route);
+    return resolved;
   }
 
   /** Servers re-listed for a missing tool, per run (keyed by the run's signal). */
@@ -472,7 +506,9 @@ export class McpConnector implements ConnectorProvider {
     context: AdapterContext,
     lookup?: Record<string, unknown>,
   ): Promise<CatalogEntry[]> {
-    const entries = catalogEntries(await this.authorizedTools(context));
+    const entries = catalogEntries(
+      (await this.authorizedPacks(context)).flatMap((pack) => pack.tools),
+    );
     if (!lookup) return entries;
     try {
       loadCatalogEntry(entries, lookup);
@@ -485,20 +521,23 @@ export class McpConnector implements ConnectorProvider {
       const relisted = this.relistedInRun.get(context.signal) ?? new Set<string>();
       this.relistedInRun.set(context.signal, relisted);
       return catalogEntries(
-        await this.authorizedTools(context, (serverId, slug) => {
-          if (relisted.has(serverId)) return false;
-          if (!id.startsWith(`${serverId}:`) && !id.startsWith(`mcp__${slug}__`)) return false;
-          relisted.add(serverId);
-          return true;
-        }),
+        (
+          await this.authorizedPacks(context, (serverId, slug) => {
+            if (relisted.has(serverId)) return false;
+            if (!id.startsWith(`${serverId}:`) && !id.startsWith(`mcp__${slug}__`)) return false;
+            relisted.add(serverId);
+            return true;
+          })
+        ).flatMap((pack) => pack.tools),
       );
     }
   }
 
-  private async authorizedTools(
+  private async authorizedPacks(
     context: AdapterContext,
     refresh: (serverId: string, slug: string) => boolean = () => false,
-  ): Promise<ConnectorTool[]> {
+    onlySlug?: string,
+  ): Promise<McpPack[]> {
     if (!context.botId) return [];
     const usable = { enabled: true, ...personalOrOrganizationItemIn(context) };
     const [assigned, shared] = await Promise.all([
@@ -528,12 +567,24 @@ export class McpConnector implements ConnectorProvider {
     const ownSlugs = new Set(
       all.filter((item) => !item.server.organizationId).map((item) => item.server.slug),
     );
-    const assignments = all.filter(
-      (item) => !item.server.organizationId || !ownSlugs.has(item.server.slug),
-    );
-    const catalogGroups = mcpCatalogGroups(assignments.map(({ server }) => server));
+    const assignments = all.flatMap((assignment) => {
+      const { server } = assignment;
+      if (server.organizationId && ownSlugs.has(server.slug)) return [];
+      const policy = policyFor(assignment);
+      if (
+        policy.exposureMode === "off" ||
+        (onlySlug !== undefined && (onlySlug !== server.slug || policy.exposureMode !== "catalog"))
+      )
+        return [];
+      const mode =
+        server.defaultExposureMode === undefined && !assignment.exposureMode
+          ? ("legacy" as const)
+          : policy.exposureMode;
+      return [{ assignment, policy, mode }];
+    });
+    const catalogGroups = mcpCatalogGroups(assignments.map(({ assignment }) => assignment.server));
     const groups = await Promise.all(
-      assignments.map(async (assignment): Promise<ConnectorTool[]> => {
+      assignments.map(async ({ assignment, policy }): Promise<ConnectorTool[]> => {
         const startedAt = Date.now();
         const server = assignment.server;
         const catalogGroup = catalogGroups.get(server.id);
@@ -589,8 +640,29 @@ export class McpConnector implements ConnectorProvider {
               { revision: server.revision },
             );
           reportAllowlistDrift(assignment, listed.tools, context);
+          // Duplicate names cannot identify a single read-only operation.
+          const seen = new Set<string>();
+          const ambiguous = new Set<string>();
+          if (policy.readOnlyOnly) {
+            for (const { name } of listed.tools) {
+              if (seen.has(name)) ambiguous.add(name);
+              seen.add(name);
+            }
+          }
           return listed.tools
-            .filter((tool) => mcpToolAllowed(assignment, tool.name))
+            .filter(
+              (tool) =>
+                !ambiguous.has(tool.name) &&
+                mcpToolAllowed(
+                  assignment,
+                  {
+                    name: tool.name,
+                    readOnly: tool.annotations?.readOnlyHint === true,
+                    ...mcpContinuationApproval(tool.name),
+                  },
+                  policy,
+                ),
+            )
             .map((tool) => ({
               name: `mcp__${assignment.server.slug}__${tool.name}`,
               description: tool.description ?? tool.name,
@@ -677,7 +749,11 @@ export class McpConnector implements ConnectorProvider {
         }
       }),
     );
-    return groups.flat();
+    return assignments.map(({ assignment, mode }, index) => ({
+      server: assignment.server,
+      mode,
+      tools: groups[index]!,
+    }));
   }
 
   /**
@@ -723,6 +799,33 @@ export class McpConnector implements ConnectorProvider {
       yield { type: "error", message: `MCP route required for ${call.tool}` };
       return;
     }
+    if (
+      !call.route.resourceId &&
+      (call.route.toolName === MOUNT_MCP_PACK || call.route.toolName === UNMOUNT_MCP_PACK)
+    ) {
+      try {
+        const slug = call.args.serverSlug;
+        if (
+          typeof slug !== "string" ||
+          !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(slug) ||
+          Object.keys(call.args).length !== 1
+        )
+          throw new Error("Invalid MCP server slug");
+        const packs = await this.authorizedPacks(context, undefined, slug);
+        yield {
+          type: "result",
+          data: await this.mounts.change(
+            context,
+            packs,
+            slug,
+            call.route.toolName === MOUNT_MCP_PACK,
+          ),
+        };
+      } catch (error) {
+        yield { type: "error", message: sanitizeConnectorError(error) };
+      }
+      return;
+    }
     if (isLazyCatalogControlRoute(call.route)) {
       try {
         yield* executeLazyCatalogControl(
@@ -731,7 +834,10 @@ export class McpConnector implements ConnectorProvider {
             context,
             call.route.toolName === CATALOG_SEARCH ? undefined : call.args,
           ),
-          (resolved) => this.execute(resolved, context),
+          (resolved) => {
+            if (resolved.route) this.catalogRoutes.add(resolved.route);
+            return this.execute(resolved, context);
+          },
         );
       } catch (error) {
         yield { type: "error", message: sanitizeConnectorError(error) };
@@ -759,9 +865,31 @@ export class McpConnector implements ConnectorProvider {
         include: { server: true },
       })) ??
       (await this.prisma.mcpServer
-        .findFirst({ where: { ...usable, id: call.route.resourceId, allBots: true } })
+        .findFirst({
+          where: {
+            ...usable,
+            id: call.route.resourceId,
+            allBots: true,
+            assignments: {
+              none: { botId: context.botId, spaceId: context.spaceId, userId: context.userId },
+            },
+          },
+        })
         .then((server) => (server ? sharedAssignment(server) : null)));
-    if (assignment && call.route.toolName === UNAVAILABLE_TOOL) {
+    const policy = assignment && policyFor(assignment);
+    if (!assignment || !policy || policy.exposureMode === "off") {
+      yield { type: "error", message: "MCP tool is not assigned to this bot" };
+      return;
+    }
+    if (
+      policy.exposureMode === "catalog" &&
+      !this.catalogRoutes.has(call.route) &&
+      !(await this.mounts.isMounted(context, assignment.server))
+    ) {
+      yield { type: "error", message: "MCP pack is not mounted in this conversation" };
+      return;
+    }
+    if (call.route.toolName === UNAVAILABLE_TOOL) {
       const reason =
         this.unavailable.get(this.sessionKey(assignment.server, context)) ??
         "it could not be started";
@@ -771,7 +899,7 @@ export class McpConnector implements ConnectorProvider {
       };
       return;
     }
-    if (!assignment || !mcpToolAllowed(assignment, call.route.toolName)) {
+    if (!mcpNameAllowed(assignment, call.route.toolName)) {
       yield { type: "error", message: "MCP tool is not assigned to this bot" };
       return;
     }
@@ -784,10 +912,29 @@ export class McpConnector implements ConnectorProvider {
     let used: McpSession | undefined;
     try {
       const toolName = call.route.toolName;
-      const result = await this.withSession(assignment.server, context, (session) => {
+      const result = await this.withSession(assignment.server, context, async (session) => {
         used = session;
         material = this.sessions.get(sessionKey)?.material;
         launchSecrets = this.sessions.get(sessionKey)?.launchSecrets ?? [];
+        // Never trust the model, a stored route, or a hint from a previous connection.
+        // A reconnect repeats this check on the exact session about to receive tools/call.
+        const matches = policy.readOnlyOnly
+          ? (await session.listTools({ signal: context.signal, refresh: true })).tools.filter(
+              (tool) => tool.name === toolName,
+            )
+          : [];
+        if (
+          !mcpToolAllowed(
+            assignment,
+            {
+              name: toolName,
+              readOnly: matches.length === 1 && matches[0]?.annotations?.readOnlyHint === true,
+              ...mcpContinuationApproval(toolName),
+            },
+            policy,
+          )
+        )
+          return null;
         return session.callTool(toolName, call.args, {
           signal: context.signal,
           asker: {
@@ -798,6 +945,10 @@ export class McpConnector implements ConnectorProvider {
         });
       });
       const secrets = [...(material ? oauthMaterialSecrets(material) : []), ...launchSecrets];
+      if (!result) {
+        yield { type: "error", message: "MCP tool is not authorized by the read-only policy" };
+        return;
+      }
       const deduplicatedContent = withoutDuplicatedStructuredText(
         result.content,
         result.structuredContent,
@@ -845,6 +996,8 @@ export class McpConnector implements ConnectorProvider {
     server: McpServer,
     context: { spaceId: string; userId: string; signal?: AbortSignal; recordHealth?: boolean },
   ): Promise<McpServerHealthUpdate> {
+    if (server.defaultExposureMode === "off" || server.enabled === false)
+      return { status: "unknown", message: null };
     const timeoutMs =
       (this.options.installTimeoutMs ?? DEFAULT_MCP_INSTALL_TIMEOUT_MS) +
       (this.options.startupTimeoutMs ?? DEFAULT_MCP_STDIO_STARTUP_TIMEOUT_MS) +
@@ -959,6 +1112,7 @@ export class McpConnector implements ConnectorProvider {
 
   async close(): Promise<void> {
     this.unsubscribe();
+    this.mounts.clear();
     if (this.reaper) clearInterval(this.reaper);
     this.reaper = undefined;
     await Promise.allSettled([...this.probes.values()]);

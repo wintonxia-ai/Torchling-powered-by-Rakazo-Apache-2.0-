@@ -1,4 +1,3 @@
-import { permitsPrivateAppointment } from "./private-role-scope.js";
 import { ORPCError } from "@orpc/server";
 import type {
   Actor,
@@ -25,9 +24,10 @@ import {
   renameRoutineSkillMentions,
   renameSkillMd,
 } from "@rakazo/core";
-import { availableInSpace, companyWorkspaceOrg, Prisma } from "@rakazo/db";
+import { appointOnCreate, availableInSpace, companyWorkspaceOrg, Prisma } from "@rakazo/db";
 import type { AgentImportServices, Built } from "./agent-import.js";
 import { requestDigest, savedTimeZone, writeImportedBot } from "./agent-import.js";
+import { permitsPrivateAppointment } from "./private-role-scope.js";
 
 /** One bot per template: creating it again returns the bot it made, until that bot is archived or deleted. */
 function importKey(templateId: string): string {
@@ -151,6 +151,7 @@ export async function createBotFromTemplate<PreparedKey>(
   actor: Actor,
   input: { templateId: string; version: number; name?: string },
   signal?: AbortSignal,
+  sessionId?: string,
 ) {
   const template = findBotTemplate(input.templateId);
   if (!template) throw new ORPCError("NOT_FOUND", { message: "No template has that id." });
@@ -174,6 +175,12 @@ export async function createBotFromTemplate<PreparedKey>(
       leftovers: [],
     },
     build: async () => {
+      if (
+        process.env.TORCHLING_PUBLIC_LIBRARY_READ !== "0" &&
+        companyWorkspaceOrg() &&
+        template.id !== "BOT-001"
+      )
+        throw new ORPCError("CONFLICT", { message: "请从工作方式目录创建新成员。" });
       if (template.version !== input.version) {
         throw new ORPCError("PRECONDITION_FAILED", {
           message: "This template changed. Look at it again before creating the bot.",
@@ -227,21 +234,17 @@ export async function createBotFromTemplate<PreparedKey>(
     },
     afterTemplateCreate: async (tx, botId) => {
       const org = companyWorkspaceOrg();
+      // Personal assistants retain their system appointment. Ordinary imports are not appointments.
+      if (process.env.TORCHLING_PUBLIC_LIBRARY_READ !== "0" && template.id !== "BOT-001") return;
       const role = template.profile?.role.id;
       if (!org || !role || !permitsPrivateAppointment(role)) return;
       // Seed a real private appointment in the creation transaction. Shared seats use public governance.
-      await tx.$executeRaw`INSERT INTO torchling_governance.private_bot_positions
-        (bot, owner_id, space_id, roles, revision)
-        SELECT b.id, h.uid, h.space,
-          CASE WHEN h.main_bot = b.id AND ${role}::text <> 'ROLE-001'
-            THEN ARRAY['ROLE-001', ${role}::text] ELSE ARRAY[${role}::text] END, 1
-        FROM public.bots b JOIN torchling_governance.personal_workspaces h
-          ON h.space=b."spaceId" AND h.uid=b."userId"
-        WHERE b.id=${botId} AND h.org=${org} AND h.uid=${actor.userId} AND h.space=${actor.spaceId}
-          AND NOT EXISTS (SELECT 1 FROM torchling_governance.principals p
-            WHERE p.bot_id=b.id AND p.platform='rakazo' AND p.kind='public_ai')
-          AND NOT EXISTS (SELECT 1 FROM torchling_governance.representative_posts r WHERE r.bot=b.id)
-        ON CONFLICT (bot) DO NOTHING`;
+      if (!sessionId) throw new ORPCError("UNAUTHORIZED");
+      await appointOnCreate(
+        tx,
+        { bot: botId, role, org, uid: actor.userId, space: actor.spaceId },
+        { kind: "import", session: sessionId },
+      );
     },
     // Release the active key in the same transaction, keeping the archived Bot's original provenance.
     beforeWrite: async (tx) => {

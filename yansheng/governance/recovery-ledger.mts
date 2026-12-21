@@ -1,6 +1,6 @@
 import type { KeyObject } from "node:crypto";
 import { createHash, verify } from "node:crypto";
-import type { Pool } from "../../packages/db/src/database/client.js";
+import type { Pool } from "@rakazo/db";
 
 // Snapshot only the revocation and hold history. The caller supplies an independent,
 // current checkpoint ID and a pinned public key before considering any service restart.

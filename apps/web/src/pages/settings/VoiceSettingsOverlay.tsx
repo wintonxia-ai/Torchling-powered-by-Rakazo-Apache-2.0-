@@ -563,9 +563,14 @@ export function VoiceSettingsOverlay({
                     disabled={busy || signingIn}
                     options={catalog.map((entry) => ({
                       value: entry.id,
-                      label: credentials.some((cred) => cred.provider === entry.id)
-                        ? `${entry.name} (${t`Connected`})`
-                        : entry.name,
+                      label:
+                        entry.id === OPENAI_COMPATIBLE_PROVIDER_ID || entry.name === "Self-hosted"
+                          ? credentials.some((cred) => cred.provider === entry.id)
+                            ? "本机自建（已连接）"
+                            : "本机自建"
+                          : credentials.some((cred) => cred.provider === entry.id)
+                            ? `${entry.name} (${t`Connected`})`
+                            : entry.name,
                     }))}
                     onValueChange={(next) => void chooseProvider(next)}
                   />
@@ -595,7 +600,7 @@ export function VoiceSettingsOverlay({
                     disabled={busy}
                     onClick={() => void disconnectProvider(OPENAI_COMPATIBLE_PROVIDER_ID)}
                   >
-                    <Trans>Disconnect Self-hosted</Trans>
+                    断开本机自建服务
                   </Button>
                 ) : null}
                 {selected && managesConnection ? (

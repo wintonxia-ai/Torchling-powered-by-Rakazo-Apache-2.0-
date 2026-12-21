@@ -276,7 +276,7 @@ detail: ${detail}---
 
   it("requires name and description", () => {
     expect(parseSkillMd("---\nname: x\n---\nbody")).toEqual({
-      error: "SKILL.md frontmatter requires description.",
+      error: "请在 SKILL.md 开头填写技能简介（description）。",
     });
     expect(parseSkillMd("no frontmatter")).toMatchObject({ error: expect.any(String) });
   });
@@ -284,7 +284,7 @@ detail: ${detail}---
   it("rejects overlong names", () => {
     const name = "N".repeat(81);
     expect(parseSkillMd(`---\nname: ${name}\ndescription: ok\n---\nbody`)).toEqual({
-      error: "Skill name must be at most 80 characters.",
+      error: "技能名称不能超过 80 个字符。",
     });
   });
 
@@ -373,7 +373,7 @@ metadata: &metadata
   child: *metadata
 ---
 `);
-    expect(recursive).toMatchObject({ error: expect.stringContaining("recursive YAML aliases") });
+    expect(recursive).toMatchObject({ error: expect.stringContaining("循环引用的 YAML 别名") });
 
     const nested = [
       "---",
@@ -386,7 +386,7 @@ metadata: &metadata
       "",
     ].join("\n");
     expect(parseSkillMd(nested)).toMatchObject({
-      error: expect.stringContaining("nested too deeply"),
+      error: expect.stringContaining("嵌套层级过深"),
     });
   });
 });
@@ -460,7 +460,7 @@ clip: |
 
   it("rejects overlong structured names", () => {
     expect(() => buildSkillMd({ name: "N".repeat(81), description: "ok", body: "body" })).toThrow(
-      /at most 80 characters/,
+      /不能超过 80 个字符/,
     );
   });
 
@@ -700,7 +700,7 @@ describe("skill prompt helpers", () => {
     ]);
     expect(line).toContain("- Daily standup: Prepare standup notes");
     expect(line).toContain("skill_read");
-    expect(line).toContain("Prefer matching skills");
+    expect(line).toContain("无关对话无需读取");
   });
 
   it("describes skills without naming a vendor, runtime or how they are stored", () => {
@@ -718,13 +718,11 @@ describe("skill prompt helpers", () => {
       ]),
     ).toBe(
       [
-        "Available skills (reusable how-to recipes, not account-specific routines):",
+        "可用技能（按需读取）",
         "- Standup: Prepare standup notes",
         "- Review: Review a change",
-        "When a skill matches the user's request, call skill_read for that name and follow it immediately. Prefer matching skills over improvising multi-step recipes.",
-        "Users can force a skill with /Name in the composer. Routines may mention a skill as @Name — that loads the skill at fire time.",
-        "Create a skill with skill_create when a multi-step task is worth repeating (or when asked). After creating one, mention /Name so the user can open it.",
-        "Only skill_update / skill_delete user-created skills (not builtin or plugin).",
+        "仅在任务匹配或用户用 /技能名、@技能名 指定技能时，调用 skill_read 按名称读取一次正文并遵循。无关对话无需读取。",
+        "可用 skill_create 保存用户要求或可复用的步骤，创建后告知 /技能名。skill_update 和 skill_delete 仅用于自建技能。",
       ].join("\n"),
     );
     expect(formatSkillsCatalogInstruction([])).toBeUndefined();

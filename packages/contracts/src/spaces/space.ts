@@ -56,6 +56,7 @@ export const SpaceSchema = z.object({
   canRename: z.boolean().optional(),
   privateBotChats: z.boolean().optional(),
   personalVault: z.boolean().optional(),
+  personalMainBotId: z.string().optional(),
   aiLeaderBotId: z.string().optional(),
   /** True only when the current member may delete this non-default space. */
   canDelete: z.boolean().optional(),
@@ -142,6 +143,7 @@ export type SpaceMemoryConfig = z.infer<typeof SpaceMemoryConfigSchema>;
 
 /** What a Space change signal tells apps to read again; each is a `notifications.subscribe` frame. */
 export const SpaceChangeKind = z.enum([
+  "directMessage",
   "computerUpdates",
   "capabilities",
   "deploymentModel",

@@ -1,0 +1,108 @@
+import {
+  CalendarDays,
+  File,
+  LayoutGrid,
+  List,
+  Mail,
+  MessageSquare,
+  Settings,
+  Star,
+  Users,
+} from "lucide-react";
+
+export const navigation = [
+  ["messages", "消息", MessageSquare],
+  ["workbench", "工作台", LayoutGrid],
+  ["tasks", "任务", List],
+  ["calendar", "日程", CalendarDays],
+  ["mail", "邮件", Mail],
+  ["org", "组织", Users],
+  ["space", "空间", File],
+  ["capability", "能力", Star],
+  ["manage", "管理", Settings],
+] as const;
+export type Section = (typeof navigation)[number][0];
+export const management = [
+  ["permissions", "智能权限"],
+  ["usage", "用量"],
+  ["debug", "上下文调试"],
+  ["collaboration", "协作审批"],
+  ["external-services", "对外服务发布台"],
+] as const;
+export const auxiliary = [
+  ["norms", "企业规范"],
+  ["bot-templates", "Bot 模板"],
+  ["role-templates", "岗位模板"],
+  ["ai-org-templates", "AI 组织模板"],
+] as const;
+export const orgTabs = [["", "企业组织"], ["ai-orgs", "AI 组织"], ...auxiliary] as const;
+export const capabilities = [
+  ["skills", "技能中心"],
+  ["apps", "应用中心"],
+  ["harness", "Harness 中心"],
+] as const;
+export const tasks = [
+  ["list", "任务"],
+  ["goals", "目标管理"],
+  ["workflows", "工作流"],
+  ["meetings", "会议与决议"],
+] as const;
+export const files = [
+  ["all", "全部文件"],
+  ["mine", "我创建的"],
+] as const;
+
+const legacyPanels = [
+  ["skills", "capability/skills"],
+  ["integrations", "capability/apps"],
+  ["workflows", "tasks/workflows"],
+  ["role-workbench", "org/roles"],
+  ["role-library", "org/role-templates"],
+  ["enterprise-rules", "org/norms"],
+  ["templates", "org/bot-templates"],
+  ["ai-organizations", "org/team-templates"],
+  ["collaboration", "manage/collaboration"],
+] as const;
+
+export function skillsRedirect(pathname: string) {
+  return /^\/w\/skills\/?$/.test(pathname) ? "/w/capability/skills" : undefined;
+}
+
+export function workspaceRoute(pathname: string, params: URLSearchParams) {
+  const [, base, leaf, part, id] = pathname.replace(/\/+$/, "").split("/");
+  if (base === "w" && leaf === "settings") return `settings/${part ?? "general"}`;
+  if (skillsRedirect(pathname)) return "capability/skills";
+  if (base === "w" && leaf === "org" && part === "templates" && !id) return "org/bot-templates";
+  if (base === "admin") return `manage/${leaf === "torchling" ? "collaboration" : "permissions"}`;
+  if (base === "governance") return leaf === "workspaces" ? "space/workspaces" : `org/${leaf}`;
+  if (base === "app") {
+    if (leaf === "public") return "messages";
+    if (leaf === "artifacts") return "space/all";
+    if (leaf === "board") return "tasks/goals";
+    if (leaf === "c" || leaf === "x") return "messages";
+  }
+  if (base === "app" || leaf === "workbench") {
+    const setting = params.get("settings");
+    if (setting === "bot-debug") return "manage/debug";
+    if (setting === "usage") return "manage/usage";
+    if (setting === "enterprise-standards") return "org/norms";
+    const panel = legacyPanels.find(([key]) => params.has(key));
+    if (panel) return panel[1];
+    return "workbench";
+  }
+  if (leaf === "capability" && params.has("harness")) return "capability/harness";
+  if (leaf === "manage" && (part === "project-admins" || part === "workspaces"))
+    return "manage/collaboration";
+  return navigation.some(([key]) => key === leaf)
+    ? [leaf, part, id].filter(Boolean).join("/")
+    : "messages";
+}
+export function botConversation(bot: string, projectId?: string) {
+  const params = new URLSearchParams({ bot });
+  if (projectId) params.set("spaceId", projectId);
+  return `/w/messages?${params}`;
+}
+
+export function visibleManagement(admin: boolean, debug: boolean) {
+  return management.filter(([id]) => (id === "debug" ? debug : admin));
+}

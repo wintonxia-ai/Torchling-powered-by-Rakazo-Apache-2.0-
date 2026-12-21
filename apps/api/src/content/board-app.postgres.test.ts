@@ -9,7 +9,7 @@ const describePostgres =
   process.env.VERIFY_DATABASE === "1" && process.env.DATABASE_URL ? describe : describe.skip;
 
 describePostgres("ticket board app wiring", () => {
-  it("serves the board over HTTP once the account turns it on in Labs", async () => {
+  it("serves the board over HTTP for a signed-in account", async () => {
     const dataDir = await mkdtemp(join(tmpdir(), "rakazo-board-test-"));
     const handles = await createApp({
       databaseUrl: process.env.DATABASE_URL!,
@@ -39,26 +39,9 @@ describePostgres("ticket board app wiring", () => {
           headers: { "content-type": "application/json", cookie, origin: "http://127.0.0.1:5173" },
           body: JSON.stringify({ json }),
         });
-      for (const enabled of [false, true]) {
-        if (enabled) {
-          const saved = await call("preferences/update", { labs: ["board"] });
-          expect(saved.status).toBe(200);
-        }
-        const me = await call("me");
-        expect(me.status).toBe(200);
-        expect(await me.json()).toMatchObject({
-          json: { labs: enabled ? ["board"] : [], ticketBoardEnabled: enabled },
-        });
-        const bootstrap = await call("bootstrap");
-        expect(bootstrap.status).toBe(200);
-        expect(await bootstrap.json()).toMatchObject({
-          json: { me: { ticketBoardEnabled: enabled } },
-        });
-        const boards = await call("boards/list");
-        expect(boards.status).toBe(enabled ? 200 : 404);
-        if (enabled) expect(await boards.json()).toMatchObject({ json: expect.any(Array) });
-        else expect(await boards.json()).toMatchObject({ json: { code: "NOT_FOUND" } });
-      }
+      const boards = await call("boards/list");
+      expect(boards.status).toBe(200);
+      expect(await boards.json()).toMatchObject({ json: expect.any(Array) });
     } finally {
       await handles.stop();
       await rm(dataDir, { recursive: true, force: true });

@@ -1,0 +1,881 @@
+import { useTimeout } from "@rakazo/chat-ui/hooks";
+import { Badge, Button, Input, SectionHeading } from "@rakazo/ui-web";
+import { useQuery } from "@tanstack/react-query";
+import {
+  Bell,
+  BellOff,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  PanelRight,
+  Pin,
+  Plus,
+  ShieldCheck,
+} from "lucide-react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { Navigate, useSearchParams } from "react-router-dom";
+import { TorchlingModal } from "../components/TorchlingModal";
+import { useReplyProfile } from "../lib/models/reply-model";
+import { useSave } from "../lib/query/query";
+import { withSpaceHeaders } from "../lib/query/rpc";
+import { useEventListener } from "../lib/use-event-listener";
+import { MemberAvatar } from "../pages/settings/MemberAvatar";
+import { CompanyPrivateChat } from "../pages/shell/chat/CompanyPrivateChat";
+import type { ConversationEntry, MessageFilter } from "../pages/torchling/bot-entries";
+import { ConversationPanel, useConversationPanel } from "../pages/torchling/ConversationPanel";
+import { Dialogue } from "../pages/torchling/Dialogue";
+import { useContentSearch } from "../pages/torchling/DialogueSearch";
+import { DialogueDetails } from "../pages/torchling/dialogue-files";
+import { listGroups, setActiveSpaceId } from "../pages/torchling/groups/api";
+import { CreateGroupDialog, GroupsPane } from "../pages/torchling/groups/GroupsPane";
+import { ThreadMeetingCard } from "../pages/torchling/meetings/MeetingPreFlightCard";
+import { ReviewConversations, useReviewBots } from "../pages/torchling/ReviewConversations";
+import { useLiveRefresh } from "../stage-a/live/transport";
+import { ConversationRow } from "./ConversationRow";
+import { SpaceSwitcher } from "./Embedded";
+import { useAccountHistory, useServiceStatus } from "./service-status";
+import { Divider, directoryStyle, PaneLayout } from "./workbench/columns";
+import { ServiceContext } from "./workbench/insight-panels";
+import { useServicePreviews } from "./workbench/service-previews";
+import type { Person, PublicBot } from "./workspace-context";
+import { useWorkspace } from "./workspace-context";
+
+function MessageModel({ bot, projectId }: { bot: string; projectId?: string }) {
+  const model = useReplyProfile(bot, projectId ?? null);
+  return (
+    <div className="flex justify-between gap-3 text-body-sm">
+      <span className="shrink-0 text-muted-foreground">模型</span>
+      <span className="wrap-anywhere text-end">{model.label}</span>
+    </div>
+  );
+}
+const filters = [
+  ["all", "全部"],
+  ["human", "同事"],
+  ["bot", "公共/项目 Bot"],
+  ["group", "群"],
+] as const;
+type Preference = { kind: string; target: string; pinned: boolean; muted: boolean };
+export type Contact = Person & {
+  retired?: boolean;
+  hasHistory?: boolean;
+  muted?: boolean;
+  kind: ConversationEntry["audience"];
+  projectId?: string;
+  groupId?: string;
+};
+const contactKey = (item: Contact) => `${item.kind}:${item.id}`;
+const keyOf = { human: "person", bot: "bot", group: "group" };
+const groupHint = "暂无可用的协作空间，加入项目或 AI 组织后可使用群聊";
+
+// The workspace search hook inherits the last selected space. Account-only
+// searches must never inherit a workbench header or change its selection.
+function useAccountSearch(uid: string, query: string, contacts: Contact[]) {
+  const [term, update] = useState("");
+  const [hidden, hide] = useState(document.hidden);
+  useEventListener(document, "visibilitychange", () => hide(document.hidden));
+  useTimeout(() => update(query), query === term ? null : 300, query);
+  const bots = contacts.filter((c) => c.kind === "bot").map((c) => c.id);
+  const enabled = !!term && term === query && !hidden;
+  const result = useQuery({
+    queryKey: ["torchling", "search", uid, null, term, bots],
+    enabled,
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: "always",
+    queryFn: async ({ signal }) => {
+      type Hit = { id: string; summary: string; messageId: string; createdAt: string };
+      const hits = new Map<string, Hit>();
+      const scan = async (bot: string | null) => {
+        const path = bot ? `company-bots/${encodeURIComponent(bot)}/private-chat` : "dialogues";
+        const response = await fetch(`/api/v1/torchling/${path}?q=${encodeURIComponent(term)}`, {
+          headers: withSpaceHeaders(undefined, null),
+          cache: "no-store",
+          signal,
+        });
+        if (response.status === 403 || response.status === 404) return;
+        if (!response.ok) throw Error("搜索暂不可用");
+        const page: { uid: string; items: Hit[] } = await response.json();
+        if (page.uid !== uid) throw Error("账号已变化");
+        if (bot) {
+          if (page.items[0]) hits.set(`bot:${bot}`, page.items[0]);
+        } else {
+          for (const hit of page.items) hits.set(`human:${hit.id}`, hit);
+        }
+      };
+      let partial = false;
+      const targets = [null, ...bots];
+      for (let i = 0; i < targets.length; i += 4) {
+        signal.throwIfAborted();
+        const batch = await Promise.allSettled(targets.slice(i, i + 4).map(scan));
+        if (batch.some((item) => item.status === "rejected")) partial = true;
+      }
+      return { hits, partial };
+    },
+  });
+  const data = enabled && !result.isFetching && !result.isError ? result.data : undefined;
+  return {
+    hits: data?.hits,
+    loading: !!query && (query !== term || result.isFetching),
+    partial: enabled && (result.isError || data?.partial),
+  };
+}
+
+export function Messages() {
+  const { data, activeSpaceId, messageSpaces } = useWorkspace();
+  const { uid } = data;
+  const [params, set] = useSearchParams();
+  const [filter, choose] = useState<MessageFilter>(params.has("project") ? "bot" : "all");
+  const [query, search] = useState("");
+  const [expanded, expand] = useState(false);
+  const panel = useConversationPanel();
+  const review = params.get("review");
+  const catalog = useReviewBots(uid, data.canReviewBots === true ? activeSpaceId : null);
+
+  const reviewing = review !== null;
+  const back = () => set(activeSpaceId ? { spaceId: activeSpaceId } : {});
+  const preference = useSave<{
+    target: string;
+    kind: string;
+    field: "pinned" | "muted";
+    value: boolean;
+  }>({
+    save: async (input) => {
+      const response = await fetch("/api/v1/torchling/dialogues/settings/save", {
+        method: "POST",
+        headers: withSpaceHeaders({ "content-type": "application/json" }, activeSpaceId),
+        body: JSON.stringify(input),
+      });
+      if (!response.ok) throw Error("无法保存会话设置");
+    },
+    stale: [["torchling", "recent", uid]],
+    failed: "会话设置未保存",
+  });
+  const [start, compose] = useState(false);
+  const [draft, setDraft] = useState<"group" | "private" | null>(null);
+  useLayoutEffect(() => {
+    setDraft(null);
+  }, [uid, activeSpaceId]);
+  const space = data.spaces.find((s) => s.id === activeSpaceId);
+  const project = space?.kind === "project";
+  useLayoutEffect(() => {
+    setActiveSpaceId(activeSpaceId);
+    return () => setActiveSpaceId(null);
+  }, [activeSpaceId]);
+  const recent = useQuery({
+    queryKey: ["torchling", "recent", uid],
+    gcTime: 0,
+    retry: false,
+    queryFn: async ({ signal }): Promise<{ items: Person[]; prefs?: Preference[] }> => {
+      const r = await fetch("/api/v1/torchling/dialogues", {
+        cache: "no-store",
+        signal,
+        headers: withSpaceHeaders(undefined, activeSpaceId),
+      });
+      if (!r.ok) throw Error("近期会话不可用");
+      const result = await r.json();
+      if (result.uid !== uid) throw Error("账号已变化");
+      return result;
+    },
+  });
+  useLiveRefresh(() => groups.isEnabled && groups.refetch({ cancelRefetch: false }));
+  const groups = useQuery({
+    queryKey: ["torchling", "groups", uid, activeSpaceId],
+    enabled: Boolean(activeSpaceId),
+    queryFn: listGroups,
+    refetchOnWindowFocus: "always",
+    retry: false,
+    gcTime: 0,
+  });
+  const projects = useQuery({
+    queryKey: ["torchling", "project-bots", uid, activeSpaceId],
+    enabled: project,
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: "always",
+    queryFn: async ({ signal }): Promise<PublicBot[]> => {
+      const r = await fetch(
+        "/api/v1/torchling/bot-access/projects/" +
+          encodeURIComponent(activeSpaceId ?? "") +
+          "/bots",
+        { signal, cache: "no-store", headers: withSpaceHeaders(undefined, activeSpaceId) },
+      );
+      if (!r.ok) throw Error("项目 Bot 不可用");
+      const response = await r.json();
+      if (response.projectId !== activeSpaceId) throw Error("空间已变化");
+      return response.bots.filter((b: PublicBot) => b.projectId === activeSpaceId);
+    },
+  });
+  const peers = new Map(
+    (recent.isError ? [] : (recent.data?.items ?? [])).map((item) => [item.id, item]),
+  );
+  const bots = new Map(
+    [...data.publicBots, ...(projects.isError ? [] : (projects.data ?? []))]
+      .filter(
+        (b) =>
+          !data.bots.some((p) => p.id === b.id) &&
+          (b.scope === undefined || b.scope === "public" || b.scope === "project") &&
+          (!b.projectId || (project && b.projectId === activeSpaceId)),
+      )
+      .map((b) => [b.id, b]),
+  );
+  const { states, overview } = useServiceStatus(data, [...bots.keys()]);
+  // An open chat can learn about retirement before the roster refresh arrives.
+  const [retirements, setRetirements] = useState<ReadonlyMap<string, boolean>>(() => new Map());
+  const accessKey = useCallback(
+    (bot: string) => JSON.stringify([uid, activeSpaceId, bot]),
+    [uid, activeSpaceId],
+  );
+  const isRetired = (id: string) => states.get(id) === "retired" || retirements.has(accessKey(id));
+  const reviewBots = catalog.bots.filter(
+    (bot) => !isRetired(bot.id) && bot.name.toLowerCase().includes(query.trim().toLowerCase()),
+  );
+  const previews = useServicePreviews(uid, activeSpaceId, bots);
+  const history = useAccountHistory(uid, activeSpaceId ? [] : [...bots.keys()].filter(isRetired));
+  // A revoked chat wins over a late preview until history explicitly reauthorizes it.
+  const [blocked, setBlocked] = useState<ReadonlySet<string>>(() => new Set());
+  const onAccess = useCallback(
+    (bot: string, allowed: boolean, retiredHistory?: boolean) => {
+      const key = accessKey(bot);
+      setRetirements((current) => {
+        if (!allowed || current.get(key) === retiredHistory) return current;
+        const next = new Map(current);
+        if (retiredHistory === undefined) next.delete(key);
+        else next.set(key, retiredHistory);
+        return next;
+      });
+      setBlocked((current) => {
+        if (current.has(key) === !allowed) return current;
+        const next = new Set(current);
+        if (allowed) next.delete(key);
+        else next.add(key);
+        return next;
+      });
+    },
+    [accessKey],
+  );
+  const contacts: Contact[] = [
+    ...data.people
+      .filter((p) => p.id !== uid)
+      .map((p) => ({ ...p, ...peers.get(p.id), kind: "human" as const })),
+    ...[...bots.values()]
+      .filter((b) => states.has(b.id) || (!b.projectId && params.get("bot") === b.id))
+      .map((b) => {
+        const preview = blocked.has(accessKey(b.id)) ? undefined : previews.get(b.id);
+        return {
+          ...b,
+          kind: "bot" as const,
+          retired: isRetired(b.id),
+          hasHistory: Boolean(
+            preview ||
+              retirements.get(accessKey(b.id)) ||
+              (!history.isError && history.data?.has(b.id)),
+          ),
+          summary: preview?.summary,
+          createdAt: preview?.createdAt,
+        };
+      }),
+    ...(!activeSpaceId || groups.isError ? [] : (groups.data?.items ?? [])).map((g) => ({
+      name: g.name,
+      id: g.groupId,
+      groupId: g.groupId,
+      kind: "group" as const,
+      pinned: g.cursor?.pinned,
+      unread: g.unread,
+      muted: g.cursor?.muted,
+    })),
+  ];
+  const prefs = new Map(
+    (recent.isError ? [] : (recent.data?.prefs ?? [])).map((p) => [`${p.kind}:${p.target}`, p]),
+  );
+  for (const c of contacts) {
+    const pref = prefs.get(contactKey(c));
+    if (pref && !c.retired) {
+      c.pinned = pref.pinned;
+      c.muted = pref.muted;
+    }
+  }
+  const searchable = contacts.filter(
+    (c) =>
+      (filter === "all" || c.kind === filter) &&
+      !(c.kind === "bot" && (blocked.has(accessKey(c.id)) || states.get(c.id) === "suspended")),
+  );
+  const scoped = useContentSearch(
+    uid,
+    activeSpaceId,
+    activeSpaceId ? query.trim() : "",
+    searchable,
+  );
+  const account = useAccountSearch(
+    uid,
+    !activeSpaceId && filter !== "group" ? query.trim() : "",
+    searchable,
+  );
+  const matches = activeSpaceId ? scoped : account;
+  contacts.sort(
+    (a, b) =>
+      Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)) ||
+      (b.createdAt ?? "").localeCompare(a.createdAt ?? ""),
+  );
+  const term = query.trim().toLowerCase();
+  const filtered = contacts.filter((c) => filter === "all" || filter === c.kind);
+  const retired =
+    term || start
+      ? []
+      : filtered.filter(
+          (c) =>
+            c.retired &&
+            !blocked.has(accessKey(c.id)) &&
+            (c.hasHistory || params.get("bot") === c.id),
+        );
+  const visible = filtered.filter((c) => {
+    const hit = matches.hits?.has(contactKey(c));
+    const named = c.name.toLowerCase().includes(term);
+    if (c.retired)
+      return !!term && !start && !blocked.has(accessKey(c.id)) && (hit || (c.hasHistory && named));
+    if (c.kind === "bot" && states.get(c.id) !== "active") return false;
+    return named || hit;
+  });
+  const chosen = contacts.find((c) => params.get(keyOf[c.kind]) === c.id);
+  const automatic =
+    !reviewing && !params.has("bot") && !params.has("person") && !params.has("group");
+  // On phones the list occupies the whole screen. Mount the log only after selection.
+  const [wide] = useState(() => window.matchMedia("(min-width:768px)"));
+  const [split, setSplit] = useState(wide.matches);
+  useEventListener(wide, "change", (event) => setSplit(event.matches));
+  const groupMismatch = filter === "group" && !params.has("group");
+  const active =
+    reviewing || groupMismatch
+      ? undefined
+      : (chosen ??
+        (automatic && split && !recent.isPending
+          ? visible.find((c) => !c.retired && (c.createdAt || c.summary))
+          : undefined));
+  const target = (c: Contact) => {
+    const spaceId = c.projectId ?? activeSpaceId;
+    return { [keyOf[c.kind]]: c.id, ...(spaceId ? { spaceId } : {}) };
+  };
+  const group = !reviewing && params.has("group");
+  const groupUnavailable = !activeSpaceId && (group || filter === "group");
+  const open = (c: Contact) => {
+    if (panel.compact) panel.setOpen(false);
+    if (c.retired) expand(true);
+    const hit = matches.hits?.get(contactKey(c));
+    set({ ...target(c), ...(hit && c.kind === "group" ? { messageId: hit.messageId } : {}) });
+    search("");
+    compose(false);
+  };
+  if (group && activeSpaceId && !params.has("spaceId"))
+    return (
+      <Navigate
+        replace
+        to={{
+          search: new URLSearchParams([...params, ["spaceId", activeSpaceId]]).toString(),
+        }}
+      />
+    );
+  if (automatic && active)
+    return <Navigate replace to={{ search: new URLSearchParams(target(active)).toString() }} />;
+  const actions = (
+    <>
+      {active && active.kind !== "group" && !active.retired && (
+        <Button
+          aria-label="会话详情"
+          variant="ghost"
+          size="icon"
+          aria-pressed={panel.open}
+          onClick={() => panel.setOpen(!panel.open)}
+        >
+          <PanelRight />
+        </Button>
+      )}
+    </>
+  );
+  return (
+    <PaneLayout>
+      <aside
+        aria-label="会话"
+        className={
+          (chosen || (group && activeSpaceId) || reviewing ? "hidden md:flex" : "flex") +
+          ` ${directoryStyle} bg-dialog bg-linear-to-b from-tone-gold/3 to-transparent p-3`
+        }
+      >
+        <div className="flex gap-2">
+          <Input
+            aria-label="搜索会话"
+            value={query}
+            placeholder="搜会话或消息正文"
+            maxLength={120}
+            onChange={(e) => search(e.target.value)}
+          />
+          <Button
+            variant="secondary"
+            size="icon"
+            aria-label="发起会话"
+            aria-expanded={start}
+            onClick={() => compose(!start)}
+          >
+            <Plus />
+          </Button>
+        </div>
+        {start && (
+          <div className="flex gap-1 py-2">
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setDraft("private");
+                compose(false);
+              }}
+            >
+              发起私聊
+            </Button>
+            <Button
+              variant="ghost"
+              onClick={() => {
+                if (activeSpaceId) setDraft("group");
+                else set({ group: "" });
+                compose(false);
+              }}
+            >
+              创建群
+            </Button>
+          </div>
+        )}
+        <div className="my-3 flex flex-wrap gap-1">
+          {filters.map(([id, label]) => (
+            <Button
+              key={id}
+              variant="ghost"
+              className="rounded-full border border-transparent aria-pressed:border-tone-jade/30 aria-pressed:bg-tone-jade/15 aria-pressed:text-tone-jade"
+              size="sm"
+              aria-pressed={filter === id}
+              onClick={() => {
+                choose(id);
+                if (
+                  (id === "group" && !group) ||
+                  (id !== "group" && group && (id !== "all" || !activeSpaceId))
+                )
+                  back();
+              }}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+        {messageSpaces &&
+          messageSpaces.length > 0 &&
+          (filter === "group" || filter === "bot" || project || group || start) && (
+            <div className="mb-2 flex items-center text-label text-muted-foreground">
+              所在空间
+              <SpaceSwitcher
+                to={(id) =>
+                  "/w/messages?spaceId=" +
+                  encodeURIComponent(id) +
+                  (filter === "bot" ? "&project=1" : "")
+                }
+              />
+            </div>
+          )}
+        <div className="min-h-0 flex-1 space-y-1 overflow-y-auto">
+          {groupUnavailable && !split && (
+            <p role="status" className="p-4 text-body-sm text-muted-foreground">
+              {groupHint}
+            </p>
+          )}
+          {(filter === "all" || filter === "bot") && reviewBots.length > 0 && (
+            <section
+              aria-label="获权查阅列表"
+              className="mb-3 rounded-xl border border-tone-gold/20 bg-tone-gold/5 p-2"
+            >
+              <SectionHeading
+                variant="label"
+                className="flex items-center gap-2 px-2 py-1 text-tone-gold"
+              >
+                <ShieldCheck className="size-4" />
+                指定查阅
+              </SectionHeading>
+              {reviewBots.map((bot) => (
+                <Button
+                  key={bot.id}
+                  className="w-full justify-start aria-pressed:bg-tone-jade/15"
+                  variant="ghost"
+                  aria-pressed={review === bot.id}
+                  onClick={() => set({ review: bot.id, spaceId: activeSpaceId ?? "" })}
+                >
+                  <span className="truncate">{bot.name}</span>
+                  <Badge variant="gold" className="ms-auto">
+                    只读
+                  </Badge>
+                </Button>
+              ))}
+            </section>
+          )}
+          {visible.map((c) => (
+            <ConversationRow
+              key={contactKey(c)}
+              item={c}
+              hit={matches.hits?.get(contactKey(c))}
+              active={active === c}
+              open={() => open(c)}
+            />
+          ))}
+          {matches.loading && (
+            <p role="status" className="p-3 text-label text-muted-foreground">
+              正在搜索聊天记录…
+            </p>
+          )}
+          {matches.partial && (
+            <p role="status" className="p-3 text-label text-muted-foreground">
+              部分聊天记录暂时无法检索
+            </p>
+          )}
+          {!groupUnavailable &&
+            !matches.loading &&
+            !(filter === "group" && !query) &&
+            !visible.length &&
+            !retired.length &&
+            !overview.isLoading &&
+            !history.isLoading &&
+            !(reviewBots.length && (filter === "all" || filter === "bot")) && (
+              <p className="p-4 text-body-sm text-muted-foreground">
+                暂无匹配的会话
+                {query && (
+                  <Button variant="ghost" onClick={() => search("")}>
+                    清除搜索
+                  </Button>
+                )}
+              </p>
+            )}
+          {(overview.isError || history.isError) && (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                if (overview.isError) void overview.refetch();
+                if (history.isError) void history.refetch();
+              }}
+            >
+              重新读取岗位会话
+            </Button>
+          )}
+          {project && projects.isError && (
+            <p role="status" className="p-3 text-body-sm text-muted-foreground">
+              暂时无法读取项目 Bot
+            </p>
+          )}
+        </div>
+        {retired.length > 0 && (
+          <section className="flex max-h-[45%] shrink-0 flex-col border-t pt-1">
+            <Button
+              variant="ghost"
+              size="sm"
+              aria-expanded={expanded}
+              className="w-full shrink-0 justify-start text-label text-muted-foreground"
+              onClick={() => expand(!expanded)}
+            >
+              {expanded ? <ChevronDown /> : <ChevronRight />}
+              已卸任会话（{retired.length}）
+            </Button>
+            {expanded && (
+              <div className="min-h-0 overflow-y-auto">
+                {retired.map((c) => (
+                  <ConversationRow
+                    key={contactKey(c)}
+                    item={c}
+                    active={active === c}
+                    open={() => open(c)}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+        {filter === "group" && activeSpaceId && (!group || params.get("group")) && (
+          <Button variant="outline" onClick={() => set({ group: "", spaceId: activeSpaceId })}>
+            群邀请与创建
+          </Button>
+        )}
+      </aside>
+      <Divider side="left" />
+      {reviewing ? (
+        <ReviewConversations
+          uid={uid}
+          key={JSON.stringify([uid, activeSpaceId, review])}
+          bot={catalog.bots.find((bot) => bot.id === review)}
+          checking={catalog.checking}
+          space={activeSpaceId ?? ""}
+          back={back}
+          refresh={catalog.refresh}
+        />
+      ) : groupUnavailable ? (
+        split && (
+          <p role="status" className="m-auto p-4 text-body-sm text-muted-foreground">
+            {groupHint}
+          </p>
+        )
+      ) : group ? (
+        <GroupsPane
+          key={JSON.stringify([uid, activeSpaceId, params.get("group")])}
+          uid={uid}
+          embedded
+          actions={actions}
+        />
+      ) : (
+        <>
+          <section
+            className={
+              (chosen ? "flex" : "hidden md:flex") +
+              " torch-main-canvas min-h-0 min-w-0 flex-1 flex-col"
+            }
+          >
+            {active?.kind === "bot" ? (
+              <>
+                {activeSpaceId && !active.retired && (
+                  <ThreadMeetingCard
+                    key={active.id}
+                    scope={{ uid, space: activeSpaceId }}
+                    bot={active.id}
+                  />
+                )}
+                <CompanyPrivateChat
+                  key={active.id}
+                  bot={active.id}
+                  hasPreview={!!active.summary}
+                  retired={active.retired}
+                  onAccess={onAccess}
+                  projectId={active.projectId}
+                  name={active.name}
+                  headerActions={actions}
+                  goalContext={params.has("goalId")}
+                  openMenu={back}
+                />
+              </>
+            ) : (
+              <>
+                <header className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
+                  <Button
+                    className="md:hidden"
+                    variant="ghost"
+                    size="icon"
+                    aria-label="返回会话"
+                    onClick={back}
+                  >
+                    <ChevronLeft />
+                  </Button>
+                  <SectionHeading variant="title" className="me-auto truncate">
+                    {active?.name ?? "消息"}
+                  </SectionHeading>
+                  {actions}
+                </header>
+                {active?.kind === "human" ? (
+                  <Dialogue
+                    key={JSON.stringify([uid, activeSpaceId, active.id])}
+                    peer={active.id}
+                    uid={uid}
+                    other={active}
+                    self={data.people.find((p) => p.id === uid)}
+                  />
+                ) : (
+                  <p role="status" className="m-auto text-muted-foreground">
+                    {filter === "group"
+                      ? visible.length
+                        ? "选择一个群查看消息"
+                        : query
+                          ? null
+                          : "暂无群"
+                      : automatic
+                        ? "选择会话或发起私聊"
+                        : "当前会话不可用"}
+                  </p>
+                )}
+              </>
+            )}
+          </section>
+          {active && !active.retired && (
+            <ConversationPanel title="会话资料" panel={panel}>
+              <Divider side="right" />
+              <aside
+                aria-label="会话资料"
+                className="min-h-0 w-full shrink-0 space-y-3 overflow-y-auto border-s bg-dialog p-4 xl:w-(--desk-right)"
+              >
+                <SectionHeading variant="title">会话详情</SectionHeading>
+                <div className="torch-card-elevated flex items-center gap-3 rounded-xl p-4">
+                  <MemberAvatar name={active.name} image={active.image ?? null} />
+                  <div>
+                    <p className="mb-1 break-words font-medium">{active.name}</p>
+                    <Badge variant={active.kind === "human" ? "sky" : "violet"}>
+                      {active.kind === "human"
+                        ? "同事"
+                        : active.projectId
+                          ? "项目 Bot"
+                          : "公共 Bot"}
+                    </Badge>
+                  </div>
+                </div>
+                {active.kind === "bot" && (
+                  <MessageModel bot={active.id} projectId={active.projectId} />
+                )}
+                {recent.isError && (
+                  <Button variant="ghost" size="sm" onClick={() => void recent.refetch()}>
+                    重新读取会话设置
+                  </Button>
+                )}
+                <Button
+                  variant="secondary"
+                  className="w-full"
+                  disabled={
+                    preference.pending || recent.isPending || recent.isFetching || recent.isError
+                  }
+                  onClick={() =>
+                    preference.run({
+                      target: active.id,
+                      kind: active.kind,
+                      field: "pinned",
+                      value: !active.pinned,
+                    })
+                  }
+                >
+                  <Pin />
+                  {active.pinned ? "取消置顶" : "置顶"}
+                </Button>
+                <Button
+                  variant="secondary"
+                  className="w-full"
+                  disabled={
+                    preference.pending || recent.isPending || recent.isFetching || recent.isError
+                  }
+                  onClick={() =>
+                    preference.run({
+                      target: active.id,
+                      kind: active.kind,
+                      field: "muted",
+                      value: !active.muted,
+                    })
+                  }
+                >
+                  {active.muted ? <Bell /> : <BellOff />}
+                  {active.muted ? "恢复通知" : "静音"}
+                </Button>
+                {active.kind === "human" ? (
+                  <DialogueDetails
+                    key={JSON.stringify([uid, activeSpaceId, active.id])}
+                    uid={uid}
+                    peer={active.id}
+                    onJump={() => {
+                      if (panel.compact) panel.setOpen(false);
+                    }}
+                  />
+                ) : (
+                  active.summary && (
+                    <div className="border-t pt-4">
+                      <SectionHeading variant="label">最近消息</SectionHeading>
+                      <p className="mt-2 break-words text-body-sm text-muted-foreground">
+                        {active.summary}
+                      </p>
+                    </div>
+                  )
+                )}
+                {active.kind === "bot" &&
+                  (data.admin ||
+                    (active.projectId &&
+                      data.spaces.some(
+                        (s) => s.id === active.projectId && s.kind === "project" && s.manager,
+                      ))) &&
+                  !blocked.has(accessKey(active.id)) && (
+                    <ServiceContext
+                      onJump={() => {
+                        if (panel.compact) panel.setOpen(false);
+                      }}
+                      key={active.id}
+                      uid={uid}
+                      bot={active.id}
+                      projectId={active.projectId}
+                    />
+                  )}
+              </aside>
+            </ConversationPanel>
+          )}
+        </>
+      )}
+      {draft === "group" && activeSpaceId && (
+        <CreateGroupDialog
+          uid={uid}
+          spaceId={activeSpaceId}
+          onClose={() => setDraft(null)}
+          onCreated={({ groupId }) => {
+            setDraft(null);
+            search("");
+            choose("group");
+            set({ group: groupId, spaceId: activeSpaceId });
+          }}
+        />
+      )}
+      {draft === "private" && (
+        <RecipientPicker
+          contacts={contacts}
+          onClose={() => setDraft(null)}
+          onPick={(contact) => {
+            setDraft(null);
+            choose("human");
+            open(contact);
+          }}
+        />
+      )}
+    </PaneLayout>
+  );
+}
+
+function RecipientPicker({
+  contacts,
+  onClose,
+  onPick,
+}: {
+  contacts: Contact[];
+  onClose: () => void;
+  onPick: (contact: Contact) => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const [name, change] = useState("");
+  const term = name.trim().toLocaleLowerCase();
+  const people = contacts.filter(
+    (c) => c.kind === "human" && c.name.toLocaleLowerCase().includes(term),
+  );
+  return (
+    <TorchlingModal
+      size="sm"
+      title="选择私聊收件人"
+      initialFocus={input}
+      onClose={onClose}
+      footer={
+        <Button variant="ghost" onClick={onClose}>
+          取消
+        </Button>
+      }
+    >
+      <Input
+        ref={input}
+        type="search"
+        aria-label="搜索同事"
+        placeholder="搜索同事"
+        maxLength={120}
+        value={name}
+        onChange={(event) => change(event.target.value)}
+      />
+      <div className="min-h-0 overflow-y-auto">
+        {people.map((person) => (
+          <ConversationRow
+            key={person.id}
+            item={person}
+            active={false}
+            open={() => onPick(person)}
+          />
+        ))}
+        {!people.length && (
+          <p role="status" className="text-body-sm text-muted-foreground">
+            {term ? "没有匹配的同事" : "暂无可选同事"}
+          </p>
+        )}
+      </div>
+    </TorchlingModal>
+  );
+}

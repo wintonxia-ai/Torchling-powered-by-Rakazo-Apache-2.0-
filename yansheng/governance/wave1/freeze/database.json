@@ -1,0 +1,125 @@
+{
+  "acl": {
+    "command": "node --import tsx yansheng/governance/wave1/acl/verify.mjs --members",
+    "started": "2026-12-14T17:01:43.475Z",
+    "finished": "2026-12-14T17:02:56.603Z",
+    "exitCode": 0,
+    "clones": [
+      {
+        "oid": 1330708,
+        "removed": true,
+        "snapshot": {
+          "bytes": 4489649,
+          "sha256": "e03112114a8b503a191935d557412e54ca73f755d5bb586cf809d8e06432f1c3"
+        }
+      },
+      {
+        "oid": 1337358,
+        "removed": true,
+        "snapshot": {
+          "bytes": 4489649,
+          "sha256": "f805c6162cea1188eb69930e5066ca4fc5f1aaf32af0ec6e8508f536bb8385f8"
+        }
+      },
+      {
+        "oid": 1343985,
+        "removed": true,
+        "snapshot": {
+          "bytes": 4489649,
+          "sha256": "f7d8384663af8d49d8e0a1f325e8f9474828ceb01f844024215cc787784733a0"
+        }
+      },
+      {
+        "oid": 1350571,
+        "removed": true,
+        "snapshot": {
+          "bytes": 4459222,
+          "sha256": "bd310d2b334a7a9cbb7e821ecb44612703daff6f0ac8b3de310ecf464be5af86"
+        }
+      }
+    ],
+    "passed": true
+  },
+  "cli": {
+    "command": "node yansheng/governance/wave1/acl/cli-checks.mjs",
+    "started": "2026-12-14T17:02:56.603Z",
+    "finished": "2026-12-14T17:03:07.644Z",
+    "exitCode": 0,
+    "clones": [
+      {
+        "oid": 1357199,
+        "removed": true,
+        "snapshot": {
+          "bytes": 4489649,
+          "sha256": "97038cb60e33fc1386ce68a5a7afbcee59125ace5315ba3282ef43fbfdc62f56"
+        }
+      }
+    ],
+    "passed": true
+  },
+  "batch": {
+    "command": "node yansheng/governance/wave1/acl/batch-checks.mjs",
+    "started": "2026-12-14T17:03:07.644Z",
+    "finished": "2026-12-14T17:03:20.047Z",
+    "exitCode": 0,
+    "clones": [
+      {
+        "oid": 1363788,
+        "removed": true,
+        "snapshot": {
+          "bytes": 4489649,
+          "sha256": "914c03b6c5288befb32fa4a4c80e7819bf1eb912784e3ab719b5d577f5a2ec76"
+        }
+      }
+    ],
+    "passed": true
+  },
+  "seedsRuntime": {
+    "command": "node --import tsx yansheng/governance/wave1/seeds/verify.mjs --runtime",
+    "started": "2026-12-14T17:03:20.047Z",
+    "finished": "2026-12-14T17:03:40.763Z",
+    "exitCode": 0,
+    "clones": [
+      {
+        "oid": 1376897,
+        "removed": true,
+        "snapshot": {
+          "bytes": 4489649,
+          "sha256": "193918d8f0d5c14b70d5857387c6bcbc8af1c5c18c67016675431f79120bb30a"
+        }
+      }
+    ],
+    "passed": true
+  },
+  "seeds": {
+    "command": "node --import tsx yansheng/governance/wave1/seeds/verify.mjs",
+    "started": "2026-12-14T17:03:40.763Z",
+    "finished": "2026-12-14T17:03:58.865Z",
+    "exitCode": 0,
+    "clones": [
+      {
+        "oid": 1383616,
+        "removed": true,
+        "snapshot": {
+          "bytes": 4489649,
+          "sha256": "4d96cd97967163b9c36f02c79648d5e88c0f25123f65e8ca50cac2a9b2db2196"
+        }
+      }
+    ],
+    "passed": true
+  },
+  "finalAudit": {
+    "at": "2026-12-14T17:05:18.191Z",
+    "oids": [
+      1330708, 1337358, 1343985, 1350571, 1357199, 1363788, 1376897, 1383616, 1396822, 1390177,
+      1370348, 1324061, 1396823, 1410150
+    ],
+    "previousOids": [
+      1244089, 1250738, 1257364, 1264000, 1270627, 1277215, 1290338, 1297042, 1310237, 1303602,
+      1283774, 1210028, 1230198, 1223501
+    ],
+    "remaining": 0,
+    "query": "SELECT count(*)::int AS remaining FROM pg_database WHERE oid=ANY($1::oid[])",
+    "readOnly": true
+  }
+}

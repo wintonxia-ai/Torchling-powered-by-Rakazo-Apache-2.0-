@@ -15,6 +15,8 @@ import {
   createThreadMessageInTransaction,
   IsolationError,
   lockSpaceGroup,
+  openGroupBatch,
+  recordGroupChild,
   THREAD_LOCK_TRANSACTION_OPTIONS,
   touchGroupUpdatedAt,
 } from "@rakazo/db";
@@ -22,7 +24,8 @@ import { runLeaseFor } from "../runs/assembly/run-messages.js";
 import type { ExecutorDeps } from "../runs/executor/executor-deps.js";
 import { wakeRun } from "../runs/wakeups/wake-run.js";
 
-export async function handoffToGroupBot(
+/** Shared entry for the single-recipient tool and explicit parallel batches. */
+export async function delegateGroupTasks(
   deps: Pick<ExecutorDeps, "prisma" | "events" | "jobs" | "runLease">,
   run: {
     id: string;
@@ -33,6 +36,7 @@ export async function handoffToGroupBot(
   },
   groupId: string,
   input: {
+    bot_ids?: string[];
     bot_id?: string;
     confirm_name?: string;
     message: string;
@@ -41,6 +45,20 @@ export async function handoffToGroupBot(
     files?: Array<Extract<MessageBlock, { kind: "image" | "file" }>>;
   },
 ) {
+  const targets = input.bot_ids;
+  if (
+    targets !== undefined &&
+    (!Array.isArray(targets) ||
+      targets.length < 1 ||
+      targets.length > 9 ||
+      targets.some((id) => typeof id !== "string" || !id.trim()) ||
+      new Set(targets).size !== targets.length ||
+      input.bot_id !== undefined ||
+      input.confirm_name !== undefined ||
+      input.files?.length)
+  ) {
+    return { error: "pass distinct group bot_ids without a single target or files" } as const;
+  }
   const text = input.message.trim();
   if (!text) {
     return { error: `message must contain 1 to ${BOT_MESSAGE_MAX_LENGTH} characters` } as const;
@@ -95,7 +113,7 @@ export async function handoffToGroupBot(
       return { error: "source bot is no longer a group member" } as const;
     }
 
-    // A group stage has one owner; an outside turn can send several independent tasks.
+    // One durable batch per group turn, or per tool effect for an outside sender.
     const deliveryKey = `group-handoff:${inGroup ? run.id : (input.deliveryKey ?? run.id)}`;
     const existing = await tx.message.findUnique({
       where: { threadId_clientNonce: { threadId: targetThreadId, clientNonce: deliveryKey } },
@@ -103,7 +121,7 @@ export async function handoffToGroupBot(
         id: true,
         sourceRuns: {
           orderBy: { createdAt: "asc" },
-          take: 1,
+          take: 9,
           select: { id: true, botId: true },
         },
       },
@@ -124,6 +142,7 @@ export async function handoffToGroupBot(
         ok: true,
         botId: nextRun.botId,
         runId: nextRun.id,
+        runIds: existing.sourceRuns.map((child) => child.id),
         eventSeq: event.seq,
         threadId: targetThreadId,
         inGroup,
@@ -131,16 +150,13 @@ export async function handoffToGroupBot(
       } as const;
     }
 
-    const target = resolveBotAddress(
-      group.members.map((member) => member.bot),
-      {
-        botId: input.bot_id,
-        name: input.confirm_name,
-      },
-    );
-    if (!target) return { error: "handoff target is not a group member" } as const;
-    const targetId = target.id;
-    if (targetId === run.botId) return { error: "cannot hand off to yourself" } as const;
+    const members = group.members.map((member) => member.bot);
+    const target = resolveBotAddress(members, { botId: input.bot_id, name: input.confirm_name });
+    const targetIds: string[] = Array.isArray(targets) ? targets : target ? [target.id] : [];
+    if (!targetIds.length || targetIds.some((id) => !members.some((m) => m.id === id)))
+      return { error: "handoff target is not a group member" } as const;
+    if (targetIds.includes(run.botId)) return { error: "cannot hand off to yourself" } as const;
+    const targetId = targetIds[0]!;
 
     let sourceBlocks: MessageBlock[] = [];
     if (activeSource.sourceMessage) {
@@ -161,44 +177,54 @@ export async function handoffToGroupBot(
       } as const;
     }
 
-    const handoffBlock: MessageBlock = {
+    const batch = await openGroupBatch(tx, { ...run, groupId }, targetIds, hop);
+    if (batch.error) return { error: batch.error } as const;
+    const routeKind = inGroup ? "call" : "invite";
+    // The legacy outside single handoff keeps its block shape. Its event carries the invite route.
+    const handoffs: MessageBlock[] = targetIds.map((toBotId) => ({
       kind: "handoff",
       fromBotId: run.botId,
-      toBotId: targetId,
+      toBotId,
       text,
       hop,
-    };
+      ...(routeKind === "call" || targetIds.length > 1 ? { routeKind } : {}),
+    }));
     const message = await createThreadMessageInTransaction(tx, {
       threadId: targetThreadId,
       role: "bot",
-      blocks: [handoffBlock, ...(input.files ?? [])],
+      blocks: [...handoffs, ...(input.files ?? [])],
       botId: run.botId,
       runId: inGroup ? run.id : undefined,
       clientNonce: deliveryKey,
       lease: inGroup ? runLeaseFor(deps, run.id) : undefined,
     });
-    const task = await tx.task.create({
-      data: {
-        spaceId: run.spaceId,
-        botId: targetId,
-        threadId: targetThreadId,
-        userId: run.userId,
-        prompt: text,
-        status: "queued",
-      },
-    });
-    const nextRun = await tx.run.create({
-      data: {
-        spaceId: run.spaceId,
-        botId: targetId,
-        threadId: targetThreadId,
-        taskId: task.id,
-        userId: run.userId,
-        status: "queued",
-        trigger: "follow_up",
-        sourceMessageId: message.id,
-      },
-    });
+    const runIds: string[] = [];
+    for (const callee of targetIds) {
+      const task = await tx.task.create({
+        data: {
+          spaceId: run.spaceId,
+          botId: callee,
+          threadId: targetThreadId,
+          userId: run.userId,
+          prompt: text,
+          status: "queued",
+        },
+      });
+      const nextRun = await tx.run.create({
+        data: {
+          spaceId: run.spaceId,
+          botId: callee,
+          threadId: targetThreadId,
+          taskId: task.id,
+          userId: run.userId,
+          status: "queued",
+          trigger: "follow_up",
+          sourceMessageId: message.id,
+        },
+      });
+      await recordGroupChild(tx, batch, callee, nextRun.id);
+      runIds.push(nextRun.id);
+    }
     const event = await appendEventInTransaction(tx, {
       spaceId: run.spaceId,
       threadId: targetThreadId,
@@ -208,6 +234,9 @@ export async function handoffToGroupBot(
       lease: inGroup ? runLeaseFor(deps, run.id) : undefined,
       payload: {
         messageId: message.id,
+        routeKind,
+        batchId: batch.batchId,
+        toBotIds: targetIds,
         fromBotId: run.botId,
         toBotId: targetId,
         text,
@@ -217,7 +246,8 @@ export async function handoffToGroupBot(
     return {
       ok: true,
       botId: targetId,
-      runId: nextRun.id,
+      runId: runIds[0]!,
+      runIds,
       eventSeq: event.seq,
       threadId: targetThreadId,
       inGroup,
@@ -225,19 +255,22 @@ export async function handoffToGroupBot(
     } as const;
   }, THREAD_LOCK_TRANSACTION_OPTIONS);
   if ("error" in committed) return committed;
+  await Promise.all(committed.runIds.map((id) => wakeRun(deps.jobs, id)));
   await deps.events.notify(committed.threadId, committed.eventSeq);
-  await wakeRun(deps.jobs, committed.runId);
   return {
     ok: true,
     botId: committed.botId,
     runId: committed.runId,
+    runIds: committed.runIds,
     groupId,
     groupName: committed.groupName,
     note: committed.inGroup
-      ? "Handoff recorded. End this turn without narrating it; the next bot owns the next stage."
+      ? "Handoff recorded. End this turn. You will receive one follow-up after all members finish."
       : "Handoff recorded in the selected group. The next bot will reply there. Continue any independent work.",
   };
 }
+
+export const handoffToGroupBot = delegateGroupTasks;
 
 export async function loadGroupContext(
   prisma: PrismaClient,

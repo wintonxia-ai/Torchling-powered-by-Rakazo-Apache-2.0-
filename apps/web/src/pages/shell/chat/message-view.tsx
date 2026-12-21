@@ -13,6 +13,7 @@ import { consecutiveImageRun } from "@rakazo/contracts";
 import type { ChildBotBlock, PeerExchange } from "@rakazo/core";
 import {
   blocksWithoutQuoteComments,
+  businessHistoryText,
   isPeerReceiptBlocks,
   isToolActivityBlock,
   messageAuthorName,
@@ -29,6 +30,7 @@ import { AskCard } from "../../../components/messages/AskCard";
 import { CloudAgentCard } from "../../../components/messages/CloudAgentCard";
 import { McpAppCard } from "../../../components/messages/McpAppCard";
 import { OutgoingDraftCard } from "../../../components/messages/OutgoingDraftCard";
+import { SkillReadReceipt } from "../../../components/messages/SkillReadReceipt";
 import { SubagentCard } from "../../../components/messages/SubagentCard";
 import {
   LIVE_TOOL_STEP_WINDOW,
@@ -48,10 +50,11 @@ import {
 } from "../../../lib/chat/tool-activity-view";
 import { messageProviderLabel } from "../../../lib/integrations/messaging";
 import type { ArtifactTarget } from "../../../lib/pages/artifact-open";
-import type { PageBlock } from "../../../lib/pages/page-cards";
 import { MessageSharing } from "../../../lib/pages/message-sharing";
+import type { PageBlock } from "../../../lib/pages/page-cards";
 import { useOpenPage } from "../../../lib/pages/pages";
 import type { createSpaceRpc } from "../../../lib/query/rpc";
+import { GroupRouteLabel } from "../../space/GroupRouting";
 import type { ImportSetupTarget } from "../bots/import-setup-card";
 import { ImportSetupCard } from "../bots/import-setup-card";
 import { QuoteWells, ReplyLine } from "./chat-context";
@@ -177,26 +180,47 @@ export const MessageView = memo(function MessageView({
   // Only what is drawn names the mentioned bots; copy, quote, and speech keep the original text.
   // A reply's quote comments show under their quotes, not again in its text.
   const blocks = useMemo(() => {
-    const own = blocksWithoutQuoteComments(message.blocks, message.replyQuotes);
+    const own = blocksWithoutQuoteComments(message.blocks, message.replyQuotes).map((b) =>
+      message.role === "bot" && (b.kind === "text" || b.kind === "progress")
+        ? { ...b, text: businessHistoryText(b.text) }
+        : b,
+    );
     return mentions?.length
       ? withBlockMentions(
           own,
           mentions.map((bot) => ({ id: bot.botId, name: bot.name })),
         )
       : own;
-  }, [message.blocks, message.replyQuotes, mentions]);
+  }, [message.blocks, message.role, message.replyQuotes, mentions]);
   const openPage = useOpenPage();
   const canShare = useContext(MessageSharing);
-  const attachedPages = new Map([...pages ?? [], ...blocks.filter(block => block.kind === "page")].map(page => [page.pageId, page.title]));
-  const shareItems = canShare ? [...attachedPages].map(([id, title]) => ({
-    id, title, open: async () => openPage(id, { share: true }),
-  })) : [];
-  if (canShare && !shareItems.length && (message.role === "bot" || message.role === "user") &&
-      blocks.some(block => (block.kind === "text" || block.kind === "ask") && block.text.trim())) {
+  const attachedPages = new Map(
+    [...(pages ?? []), ...blocks.filter((block) => block.kind === "page")].map((page) => [
+      page.pageId,
+      page.title,
+    ]),
+  );
+  const shareItems = canShare
+    ? [...attachedPages].map(([id, title]) => ({
+        id,
+        title,
+        open: async () => openPage(id, { share: true }),
+      }))
+    : [];
+  if (
+    canShare &&
+    !shareItems.length &&
+    (message.role === "bot" || message.role === "user") &&
+    blocks.some((block) => (block.kind === "text" || block.kind === "ask") && block.text.trim())
+  ) {
     shareItems.push({
-      id: message.id, title: "",
+      id: message.id,
+      title: "",
       open: async () => {
-        const { pageId } = await rpc.pages.fromMessage({ ...artifactTarget, messageId: message.id });
+        const { pageId } = await rpc.pages.fromMessage({
+          ...artifactTarget,
+          messageId: message.id,
+        });
         openPage(pageId, { share: true });
       },
     });
@@ -266,9 +290,10 @@ export const MessageView = memo(function MessageView({
   );
   const messageContext = (
     <>
-      {hideSenderLabel ? null : speakerName ? (
+      <SkillReadReceipt message={message} />
+      {hideSenderLabel && !blocks.some((b) => b.kind === "handoff") ? null : speakerName ? (
         <div
-          className="mb-1.5 flex items-center gap-2 text-body-sm font-semibold tracking-tight"
+          className="mb-1.5 flex items-center gap-2 text-body-sm"
           dir="auto"
           style={{ color: speakerColorDef.hex }}
         >
@@ -278,7 +303,10 @@ export const MessageView = memo(function MessageView({
             identity={message.botId}
             size={22}
           />
-          {speakerName}
+          <span className="font-semibold tracking-tight">{speakerName}</span>
+          {memberName && message.role === "bot" && (
+            <GroupRouteLabel blocks={message.blocks} memberName={memberName} />
+          )}
         </div>
       ) : author ? (
         <div
@@ -290,7 +318,7 @@ export const MessageView = memo(function MessageView({
       ) : null}
       {quotesOnly ? (
         <div className="flex justify-end">
-          <div className="relative flex w-fit max-w-full justify-end [@media(hover:none)]:w-full [@media(hover:none)]:flex-wrap">
+          <div className="relative flex w-fit min-w-0 max-w-full justify-end @max-lg/message:flex-col @max-lg/message:items-end @max-lg/message:w-full [@media(hover:none)]:flex-wrap [@media(hover:none)]:w-full">
             <div
               data-testid="message-user-bubble"
               className={cn(
@@ -345,10 +373,13 @@ export const MessageView = memo(function MessageView({
               className="min-w-0 max-w-full rounded-2xl bg-muted px-4 py-2.5 text-body-lg leading-relaxed text-foreground space-y-2.5"
               dir="auto"
             >
-              {(isLive ? visibleNarrationBlocks : [
-                ...visibleNarrationBlocks.filter((block) => block.kind !== "steps"),
-                ...visibleNarrationBlocks.filter((block) => block.kind === "steps"),
-              ]).map((block, i) => {
+              {(isLive
+                ? visibleNarrationBlocks
+                : [
+                    ...visibleNarrationBlocks.filter((block) => block.kind !== "steps"),
+                    ...visibleNarrationBlocks.filter((block) => block.kind === "steps"),
+                  ]
+              ).map((block, i) => {
                 if (block.kind === "steps") {
                   return (
                     <ToolActivityDisclosure
@@ -414,6 +445,14 @@ export const MessageView = memo(function MessageView({
           }
           if (isToolActivityBlock(block)) return null;
           if (block.kind === "handoff") {
+            if (block.routeKind) {
+              if (blocks.findIndex((b) => b.kind === "handoff") !== i) return null;
+              return (
+                <p key={i} className="whitespace-pre-wrap break-words text-body">
+                  {block.text}
+                </p>
+              );
+            }
             const from = memberName?.(block.fromBotId) ?? t`bot`;
             const to = memberName?.(block.toBotId) ?? t`bot`;
             return (
@@ -683,7 +722,7 @@ export const MessageView = memo(function MessageView({
             return (
               <div
                 key={i}
-                className="relative flex w-fit max-w-full justify-end [@media(hover:none)]:w-full [@media(hover:none)]:flex-wrap"
+                className="relative flex w-fit min-w-0 max-w-full justify-end @max-lg/message:flex-col @max-lg/message:items-end @max-lg/message:w-full [@media(hover:none)]:flex-wrap [@media(hover:none)]:w-full"
               >
                 <div
                   data-testid="message-user-bubble"
@@ -707,7 +746,7 @@ export const MessageView = memo(function MessageView({
             return (
               <div
                 key={i}
-                className="relative flex w-fit max-w-full justify-start [@media(hover:none)]:w-full [@media(hover:none)]:flex-wrap"
+                className="relative flex w-fit min-w-0 max-w-full flex-col items-start @max-lg/message:w-full [@media(hover:none)]:w-full"
               >
                 <div
                   data-testid="message-bot-bubble"

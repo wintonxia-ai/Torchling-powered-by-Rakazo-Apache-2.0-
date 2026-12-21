@@ -1,4 +1,3 @@
-import { useReadOnlyCatalog } from "../../components/capability-center/catalog-access";
 import { Plural, Trans, useLingui } from "@lingui/react/macro";
 import type {
   CapabilityInstall,
@@ -20,7 +19,9 @@ import {
   managedAppFor,
   organizationOfSpace,
 } from "@rakazo/core";
+import { bestEffort } from "@rakazo/logging/best-effort";
 import {
+  Badge,
   Button,
   DropdownMenu,
   DropdownMenuContent,
@@ -31,6 +32,7 @@ import {
 } from "@rakazo/ui-web";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
+import { useReadOnlyCatalog } from "../../components/capability-center/catalog-access";
 import { IntegrationSetup } from "../../components/integrations/IntegrationSetup";
 import type {
   ManagedAppLink,
@@ -295,17 +297,17 @@ export function PluginsPanel({
         const server = await rpc.mcp.servers.create(customMcpServerInput(name, sourceUrl));
         savedForOauth = true;
         if (action !== sourceAction.current) {
-          await refresh().catch(() => undefined);
+          await bestEffort("refresh connected applications after OAuth", refresh());
           return;
         }
         setPending(null);
         sourceForm.setCredential("");
         sourceForm.setSourceKind(null);
         setView("manage");
-        await refresh().catch(() => undefined);
+        await bestEffort("refresh connected applications after OAuth", refresh());
         if (action !== sourceAction.current) return;
         const result = await connectMcpOauth(server.id);
-        await refresh().catch(() => undefined);
+        await bestEffort("refresh connected applications after OAuth", refresh());
         if (action !== sourceAction.current) return;
         if (result === "cancelled") {
           setOauthError(t`Sign-in cancelled. Retry in Manage MCP servers.`);
@@ -338,7 +340,7 @@ export function PluginsPanel({
       await refresh();
     } catch (err) {
       if (savedForOauth) {
-        await refresh().catch(() => undefined);
+        await bestEffort("refresh connected applications after OAuth", refresh());
         if (action !== sourceAction.current) return;
         setOauthError(
           errorCode(err) === MCP_OAUTH_CLIENT_REQUIRED
@@ -397,49 +399,55 @@ export function PluginsPanel({
   }
 
   const readOnly = useReadOnlyCatalog();
-  const actions = readOnly ? <span className="text-body-sm text-muted-foreground">仅浏览</span> : (<div className="flex shrink-0 items-center justify-end gap-1">
-              {browsing && appCount > 0 ? (
-                <Button
-                  variant="ghost"
-                  size="lg"
-                  className="-my-1 gap-2.5 px-2.5 text-body text-muted-foreground"
-                  onClick={() => setView("manage")}
-                >
-                  <span aria-hidden className="flex -space-x-1.5">
-                    {connectedMarks.map((mark) => (
-                      <span key={mark.key} className="rounded-[9px] ring-2 ring-card">
-                        {mark.logo ? (
-                          <img
-                            src={mark.logo}
-                            alt=""
-                            className="h-6 w-6 rounded-lg bg-favicon-plate object-contain p-0.5"
-                          />
-                        ) : (
-                          <span className="grid h-6 w-6 place-items-center rounded-lg border border-border/60 bg-favicon-plate text-caption font-semibold text-foreground">
-                            {Array.from(mark.name)[0]?.toUpperCase()}
-                          </span>
-                        )}
-                      </span>
-                    ))}
+  const actions = readOnly ? (
+    <Badge variant="sky" className="ms-auto">
+      仅浏览
+    </Badge>
+  ) : (
+    <div className="flex shrink-0 items-center justify-end gap-1">
+      {browsing && appCount > 0 ? (
+        <Button
+          variant="ghost"
+          size="lg"
+          className="-my-1 gap-2.5 px-2.5 text-body text-muted-foreground"
+          onClick={() => setView("manage")}
+        >
+          <span aria-hidden className="flex -space-x-1.5">
+            {connectedMarks.map((mark) => (
+              <span key={mark.key} className="rounded-[9px] ring-2 ring-card">
+                {mark.logo ? (
+                  <img
+                    src={mark.logo}
+                    alt=""
+                    className="h-6 w-6 rounded-lg bg-favicon-plate object-contain p-0.5"
+                  />
+                ) : (
+                  <span className="grid h-6 w-6 place-items-center rounded-lg border border-border/60 bg-favicon-plate text-caption font-semibold text-foreground">
+                    {Array.from(mark.name)[0]?.toUpperCase()}
                   </span>
-                  <Plural value={connectedCount} one="# connected" other="# connected" />
-                  <ChevronRight />
-                </Button>
-              ) : null}
-              <AddMenu
-                presets={sourcePresets}
-                onGithub={() => openAddView("github")}
-                onSource={beginSource}
-                onBrowseMcp={() => openAddView("browseMcp")}
-                onDomainSearch={catalogFeedEnabled ? () => openAddView("domain") : undefined}
-                onOpenMcp={onOpenMcp}
-              />
-            </div>);
+                )}
+              </span>
+            ))}
+          </span>
+          <Plural value={connectedCount} one="# connected" other="# connected" />
+          <ChevronRight />
+        </Button>
+      ) : null}
+      <AddMenu
+        presets={sourcePresets}
+        onGithub={() => openAddView("github")}
+        onSource={beginSource}
+        onBrowseMcp={() => openAddView("browseMcp")}
+        onDomainSearch={catalogFeedEnabled ? () => openAddView("domain") : undefined}
+        onOpenMcp={onOpenMcp}
+      />
+    </div>
+  );
   return (
     <>
-        {browsing ? (
-          <div className="shrink-0 space-y-3 px-4 pt-4 sm:px-7 sm:pt-5">
-            <div className="flex items-center gap-2">
+      {browsing ? (
+        <div className="max-h-[42%] shrink-0 space-y-3 overflow-auto border-b bg-dialog/50 px-4 py-4 sm:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <Input
               disabled={loading}
               value={query}
@@ -449,191 +457,195 @@ export function PluginsPanel({
               }}
               aria-label={t`Search apps`}
               placeholder={t`Search apps`}
-              size="xl" className="min-w-0 flex-1"
+              size="lg"
+              className="min-w-0 max-w-md flex-1 rounded-full bg-card"
             />
             {actions}
-            </div>
-            {categories.length >= 2 || category ? (
-              <div className="flex flex-wrap gap-2" data-testid="integration-categories">
-                {[null, ...categories.slice(0, CHIP_COUNT)].map((name) => (
-                  <Button
-                    key={name ?? "all"}
-                    type="button"
-                    variant={category === name ? "default" : "secondary"}
-                    aria-pressed={category === name}
-                    className="rounded-full px-3.5 text-body-sm"
-                    onClick={() => {
-                      setCategory(name);
-                      setPluginCount(PLUGIN_PAGE_SIZE);
-                    }}
+          </div>
+          {categories.length >= 2 || category ? (
+            <div className="flex flex-wrap gap-2" data-testid="integration-categories">
+              {[null, ...categories.slice(0, CHIP_COUNT)].map((name) => (
+                <Button
+                  key={name ?? "all"}
+                  type="button"
+                  variant={category === name ? "secondary" : "ghost"}
+                  aria-pressed={category === name}
+                  className="rounded-full px-3.5 text-body-sm aria-pressed:bg-accent aria-pressed:text-tone-jade aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-tone-jade/25"
+                  onClick={() => {
+                    setCategory(name);
+                    setPluginCount(PLUGIN_PAGE_SIZE);
+                  }}
+                >
+                  {name ? categoryLabel(name) : <Trans>All</Trans>}
+                </Button>
+              ))}
+              {categories.length > CHIP_COUNT ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant={
+                          category && !categories.slice(0, CHIP_COUNT).includes(category)
+                            ? "default"
+                            : "secondary"
+                        }
+                        className="rounded-full px-3.5 text-body-sm aria-pressed:bg-accent aria-pressed:text-tone-jade aria-pressed:ring-1 aria-pressed:ring-inset aria-pressed:ring-tone-jade/25"
+                      />
+                    }
                   >
-                    {name ? categoryLabel(name) : <Trans>All</Trans>}
-                  </Button>
-                ))}
-                {categories.length > CHIP_COUNT ? (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      render={
-                        <Button
-                          type="button"
-                          variant={
-                            category && !categories.slice(0, CHIP_COUNT).includes(category)
-                              ? "default"
-                              : "secondary"
-                          }
-                          className="rounded-full px-3.5 text-body-sm"
-                        />
-                      }
-                    >
-                      {category && !categories.slice(0, CHIP_COUNT).includes(category) ? (
-                        categoryLabel(category)
-                      ) : (
-                        <Trans>More</Trans>
-                      )}
-                      <ChevronDown />
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="start" className="w-auto">
-                      {categories.slice(CHIP_COUNT).map((name) => (
-                        <DropdownMenuItem
-                          key={name}
-                          onClick={() => {
-                            setCategory(name);
-                            setPluginCount(PLUGIN_PAGE_SIZE);
-                          }}
-                        >
-                          {categoryLabel(name)}
-                        </DropdownMenuItem>
-                      ))}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
-                ) : null}
-              </div>
+                    {category && !categories.slice(0, CHIP_COUNT).includes(category) ? (
+                      categoryLabel(category)
+                    ) : (
+                      <Trans>More</Trans>
+                    )}
+                    <ChevronDown />
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start" className="w-auto">
+                    {categories.slice(CHIP_COUNT).map((name) => (
+                      <DropdownMenuItem
+                        key={name}
+                        onClick={() => {
+                          setCategory(name);
+                          setPluginCount(PLUGIN_PAGE_SIZE);
+                        }}
+                      >
+                        {categoryLabel(name)}
+                      </DropdownMenuItem>
+                    ))}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
+      {view === "manage" && !plugin && !detailItem && (
+        <div className="flex justify-end px-4 pt-3 sm:px-7">{actions}</div>
+      )}
+      {loading ? (
+        <div className="grid flex-1 place-items-center" aria-busy="true">
+          <Spinner className="size-5 text-muted-foreground" aria-label={t`Loading integrations…`} />
+        </div>
+      ) : null}
+
+      <div
+        id="integration-list"
+        hidden={loading}
+        className="rk-scroll @container min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5 [&_.grid.grid-cols-1]:gap-3 [&_.grid.grid-cols-1>button]:rounded-2xl [&_.grid.grid-cols-1>button]:border [&_.grid.grid-cols-1>button]:bg-card [&_.grid.grid-cols-1>button]:p-4 [&_.grid.grid-cols-1>button:hover]:border-tone-jade/40"
+      >
+        {readOnly && (
+          <p className="mb-4 text-body-sm text-muted-foreground">
+            可搜索应用并展开简介。连接或授权请前往私人工作台，组织成员的权限需单独确认。
+          </p>
+        )}
+        {catalogError || loadError ? (
+          <div
+            role="alert"
+            className="mb-4 flex flex-wrap items-center gap-3 rounded-xl bg-warning/10 p-3"
+          >
+            <p className="text-body text-foreground">{catalogError ?? loadError}</p>
+            {!catalogLoaded || (loadError && !catalogError) ? (
+              <Button variant="outline" size="sm" onClick={() => void integrations.refetch()}>
+                <Trans>Retry</Trans>
+              </Button>
             ) : null}
           </div>
         ) : null}
 
-        {view==="manage" && !plugin && !detailItem && <div className="flex justify-end px-4 pt-3 sm:px-7">{actions}</div>}
-        {loading ? (
-          <div className="grid flex-1 place-items-center" aria-busy="true">
-            <Spinner
-              className="size-5 text-muted-foreground"
-              aria-label={t`Loading integrations…`}
-            />
-          </div>
-        ) : null}
-
-        <div
-          id="integration-list"
-          hidden={loading}
-          className="rk-scroll min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-7 sm:py-5"
-        >
-          {readOnly && <p className="mb-4 text-body-sm text-muted-foreground">可搜索应用并展开简介。请在私人工作台添加应用，组织成员的使用权限需单独授权。</p>}
-          {catalogError || loadError ? (
-            <div className="mb-4 flex items-center gap-3">
-              <p className="text-body text-destructive">{catalogError ?? loadError}</p>
-              {!catalogLoaded || (loadError && !catalogError) ? (
-                <Button variant="outline" size="sm" onClick={() => void integrations.refetch()}>
-                  <Trans>Retry</Trans>
-                </Button>
-              ) : null}
-            </div>
-          ) : null}
-
-          {plugin ? (
-            <PluginDetail
-              key={plugin.installId ?? plugin.installedSource}
-              selection={plugin}
-              installs={pluginInstalls}
-              servers={mcpServers}
-              assigned={assigned}
-              activeBotId={activeBotId}
-              managed={managedLink(plugin)}
-              onBack={() => setPlugin(null)}
-              onChanged={refresh}
-            />
-          ) : detailItem ? (
-            <ConnectorDetail
-              key={catalogItemKey(detailItem)}
-              item={detailItem}
-              organizationName={organizationName}
-              state={state}
-              onBack={closeDetail}
-              onOpenChatApp={onOpenMessaging}
-            />
-          ) : view === "manage" ? (
-            <ManageView
-              state={state}
-              tileContext={tileContext}
-              connectedItems={connectedItems}
-              connectorInstalls={connectorInstalls}
-              standaloneServers={standaloneServers}
-              appCount={appCount}
-              sourceError={sourceError ?? oauthError}
-              confirmingSource={confirmingSource}
-              onRemoveSource={(install) => void removeSource(install)}
-              onOpenMcp={onOpenMcp}
-              installedSelection={installedSelection}
-              pluginServers={pluginServers}
-              onOpenPlugin={openPlugin}
-              onBack={() => setView("browse")}
-            />
-          ) : view === "github" ? (
-            <GithubImport
-              value={gitSource}
-              onChange={setGitSource}
-              onBack={() => setView("browse")}
-              onPreview={openPlugin}
-            />
-          ) : view === "source" ? (
-            <SourceFormView
-              form={sourceForm}
-              installing={pending === "install-source"}
-              sourceError={sourceError}
-              onBack={leaveSource}
-              onSubmit={() => void installSource()}
-            />
-          ) : view === "domain" ? (
-            <DomainSearch
-              state={domainSearch}
-              onBack={() => setView("browse")}
-              onPick={beginCatalogSurface}
-            />
-          ) : view === "browseMcp" ? (
-            <div className="space-y-6">
-              <ViewTitle
-                title={<Trans>Browse MCP servers</Trans>}
-                onBack={() => setView("browse")}
-              />
-              <IntegrationSetup
-                botId={activeBotId}
-                onDone={() => {
-                  setView("manage");
-                  void refresh().catch((err: unknown) =>
-                    setCatalogError(errorText(err, t`Could not load integrations`)),
-                  );
-                }}
-              />
-            </div>
-          ) : (
-            <PluginBrowse
-              browse={browse}
-              state={state}
-              tileContext={tileContext}
-              onOpenPlugin={openPlugin}
-              publicTerm={publicTerm}
-              onSearchPublic={setPublicTerm}
-              onOpenPreset={(preset) => beginSource("mcp", preset)}
-              onOpenMcp={(server) => {
-                if (addedMcpEndpoints(sources, mcpServers).has(server.source)) {
-                  openAddView("manage");
-                  return;
-                }
-                beginSource("mcp");
-                sourceForm.startFromCatalog("mcp", server.name, server.source, server.auth);
+        {plugin ? (
+          <PluginDetail
+            key={plugin.installId ?? plugin.installedSource}
+            selection={plugin}
+            installs={pluginInstalls}
+            servers={mcpServers}
+            assigned={assigned}
+            activeBotId={activeBotId}
+            managed={managedLink(plugin)}
+            onBack={() => setPlugin(null)}
+            onChanged={refresh}
+          />
+        ) : detailItem ? (
+          <ConnectorDetail
+            key={catalogItemKey(detailItem)}
+            item={detailItem}
+            organizationName={organizationName}
+            state={state}
+            onBack={closeDetail}
+            onOpenChatApp={onOpenMessaging}
+          />
+        ) : view === "manage" ? (
+          <ManageView
+            state={state}
+            tileContext={tileContext}
+            connectedItems={connectedItems}
+            connectorInstalls={connectorInstalls}
+            standaloneServers={standaloneServers}
+            appCount={appCount}
+            sourceError={sourceError ?? oauthError}
+            confirmingSource={confirmingSource}
+            onRemoveSource={(install) => void removeSource(install)}
+            onOpenMcp={onOpenMcp}
+            installedSelection={installedSelection}
+            pluginServers={pluginServers}
+            onOpenPlugin={openPlugin}
+            onBack={() => setView("browse")}
+          />
+        ) : view === "github" ? (
+          <GithubImport
+            value={gitSource}
+            onChange={setGitSource}
+            onBack={() => setView("browse")}
+            onPreview={openPlugin}
+          />
+        ) : view === "source" ? (
+          <SourceFormView
+            form={sourceForm}
+            installing={pending === "install-source"}
+            sourceError={sourceError}
+            onBack={leaveSource}
+            onSubmit={() => void installSource()}
+          />
+        ) : view === "domain" ? (
+          <DomainSearch
+            state={domainSearch}
+            onBack={() => setView("browse")}
+            onPick={beginCatalogSurface}
+          />
+        ) : view === "browseMcp" ? (
+          <div className="space-y-6">
+            <ViewTitle title={<Trans>Browse MCP servers</Trans>} onBack={() => setView("browse")} />
+            <IntegrationSetup
+              botId={activeBotId}
+              onDone={() => {
+                setView("manage");
+                void refresh().catch((err: unknown) =>
+                  setCatalogError(errorText(err, t`Could not load integrations`)),
+                );
               }}
             />
-          )}
-        </div>
+          </div>
+        ) : (
+          <PluginBrowse
+            browse={browse}
+            state={state}
+            tileContext={tileContext}
+            onOpenPlugin={openPlugin}
+            publicTerm={publicTerm}
+            onSearchPublic={setPublicTerm}
+            onOpenPreset={(preset) => beginSource("mcp", preset)}
+            onOpenMcp={(server) => {
+              if (addedMcpEndpoints(sources, mcpServers).has(server.source)) {
+                openAddView("manage");
+                return;
+              }
+              beginSource("mcp");
+              sourceForm.startFromCatalog("mcp", server.name, server.source, server.auth);
+            }}
+          />
+        )}
+      </div>
     </>
   );
 }

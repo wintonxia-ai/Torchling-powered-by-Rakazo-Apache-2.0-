@@ -56,6 +56,8 @@ import { PURCHASE_CHECKED_TOOLS, purchaseApprovalOf } from "../../payments/purch
 import { asksRoutineEvents } from "../../routines/routine-triggers.js";
 import { resolveCompletedSecretLeftover } from "../../secrets/run-secret.js";
 import { scheduleRunSecretsExpiry } from "../../secrets/run-secrets-expiry.js";
+import { currentAccess, toolDecision } from "../../stage-a/access/dispatch-guard.js";
+import { toolCommitGuard } from "../../stage-a/access/tool-claim.js";
 import { RAKAZO_DOCS_URLS } from "../../tools/builtin-skills.prompt.js";
 import { CATALOG_LOAD, CATALOG_SEARCH } from "../../tools/lazy-tool-catalog.js";
 import { watchFromTool } from "../../tools/schedule-tools.js";
@@ -78,7 +80,8 @@ import {
 import { enqueueSteeringContinuation, renewRunLease } from "../lifecycle/run-lifecycle.js";
 import { notifyRun } from "../lifecycle/run-notifications.js";
 import { publishNarrationBeforeAsk } from "../lifecycle/run-progress.js";
-import { refusal } from "../turn/tool-refusal.js";
+import { refusal, refusalCode } from "../turn/tool-refusal.js";
+import { organizationGate, workspaceMode } from "./org-policy.js";
 import { auditToolCall } from "./run-tool-audit.js";
 import type { ToolRequest } from "./run-tool-request.js";
 import { prepareScheduleUpdateApproval } from "./run-tool-request.js";
@@ -147,13 +150,25 @@ export async function gateToolCall(
   // Shared chat runs may execute under the Bot owner. Never use that owner's
   // credentials to change settings on behalf of another employee in a chat.
   const companyOrg = companyWorkspaceOrg();
-  if(companyOrg){
-    const restricted = await deps.prisma.$queryRaw<Array<{locked:boolean}>>`SELECT EXISTS (
+  if (companyOrg) {
+    const restricted = await deps.prisma.$queryRaw<Array<{ locked: boolean }>>`SELECT EXISTS (
       SELECT 1 FROM torchling_governance.company_workspaces WHERE org=${companyOrg} AND shared=${run.spaceId}
       UNION ALL SELECT 1 FROM torchling_governance.workspace_requests WHERE org=${companyOrg} AND kind='project' AND result_id=${run.spaceId}
     ) AS locked`;
-    if(restricted[0]?.locked)return {result:refusal("workspace_chat_only","此共享对话仅支持交谈。请通过空间管理入口调整配置。")};
+    if (restricted[0]?.locked)
+      return {
+        result: refusal(
+          "workspace_chat_only",
+          "此共享对话仅支持交谈。请通过空间管理入口调整配置。",
+        ),
+      };
   }
+  const access = currentAccess(runId);
+  const authorization = access
+    ? await toolDecision(access, name, request.args, executionId, "tool")
+    : undefined;
+  if (access && !authorization?.allowed)
+    return { result: refusal("approval_denied", authorization?.reason ?? "工具授权已失效") };
   const { replayEffectToolName } = request;
   let { args, effectRequest } = request;
   const viaConnector = !BUILTIN_AGENT_TOOL_NAMES.has(name);
@@ -294,7 +309,18 @@ export async function gateToolCall(
           : undefined;
   const pageUrl = typeof pageTarget === "string" ? normalizedHttpUrl(pageTarget) : undefined;
   const pageSite = pageUrl ? urlSite(pageUrl) : undefined;
-  const mode = approvalModeFromPreference(await ctx.trust.loadAutoReviewPreference());
+  const { purchase, cardUse, loginUse } = request;
+  // Saved logins that ask first require the owner on every use, like saved cards.
+  const paying = Boolean(purchase) || Boolean(cardUse) || Boolean(loginUse);
+  const workspaceRule =
+    !access && companyOrg
+      ? await organizationGate(deps.prisma, companyOrg, run, approvalToolNames, connectorKind)
+      : undefined;
+  const mandatoryInAnyRun = paying || unattendedWatch || explicitApproval;
+  const mode = authorization
+    ? "never"
+    : (workspaceMode(workspaceRule, mandatoryInAnyRun, Boolean(unidentifiedAction)) ??
+      approvalModeFromPreference(await ctx.trust.loadAutoReviewPreference()));
   // Only the approval model reads this, so only Auto looks for outside content here.
   const ownComputerActionReviewed = await ownComputerActionNeedsReview(name, args, {
     tainted: async () => mode === "auto" && (await isRunTainted(ctx)),
@@ -323,9 +349,6 @@ export async function gateToolCall(
     savedContextWriteReviewed ||
     ownComputerActionReviewed ||
     (Boolean(request.settingsChange) && (await isRunTainted(ctx)));
-  const { purchase, cardUse, loginUse } = request;
-  // Saved logins that ask first require the owner on every use, like saved cards.
-  const paying = Boolean(purchase) || Boolean(cardUse) || Boolean(loginUse);
   const requiresApprovalByDefault =
     request.heldForApproval ||
     paying ||
@@ -341,9 +364,9 @@ export async function gateToolCall(
           (!viaConnector && outsideRunToolRequiresApproval(run.trigger, toolName)),
       ));
   // A reviewed call still fails closed when its review errors, and keeps its approval key.
-  const gated = requiresApprovalByDefault || reviewOnly;
+  const decisionRequest = name === "work_request_decision" && !viaConnector;
+  const gated = !decisionRequest && (requiresApprovalByDefault || reviewOnly);
   // In Ask and Auto these ask a person every time, whatever started the run.
-  const mandatoryInAnyRun = paying || unattendedWatch || explicitApproval;
   // Outside text may have asked for these, so an Always allow rule saved for calls the owner asked
   // for does not skip them; they still go through the approval mode.
   const ignoresAllowRules = routineWrittenAfterOutside || request.ignoresAllowRules;
@@ -407,22 +430,34 @@ export async function gateToolCall(
             ),
           )
         : false));
-  const plan = USER_COMPUTER_TOOLS.has(name)
-    ? await userComputerGate(ctx, approvalResolved.decision === "deny", name, args, mode)
-    : planActionGate({
-        resolved: approvalResolved,
-        mode,
-        mandatory: mandatoryInAnyRun,
-        steerable:
-          guardedInNeverAsk && mode === "never"
-            ? !ctx.source.ownerStartedRun || (await isRunTainted(ctx))
-            : undefined,
-        consequential: requiresApprovalByDefault,
-        reviewOnly,
-        checkerConfigured,
-        newDestination: siteGate === "new",
-        purchase: paying,
-      });
+  if (
+    authorization &&
+    (unidentifiedAction || (mandatoryInAnyRun && !authorization.action.approvalId))
+  )
+    return { result: refusal("approval_denied", "需要独立确认") };
+  const plan =
+    authorization || decisionRequest
+      ? approvalResolved.decision === "deny"
+        ? "deny"
+        : "allow"
+      : workspaceRule === "ask" && approvalResolved.decision !== "deny"
+        ? "ask"
+        : USER_COMPUTER_TOOLS.has(name)
+          ? await userComputerGate(ctx, approvalResolved.decision === "deny", name, args, mode)
+          : planActionGate({
+              resolved: approvalResolved,
+              mode,
+              mandatory: mandatoryInAnyRun,
+              steerable:
+                guardedInNeverAsk && mode === "never"
+                  ? !ctx.source.ownerStartedRun || (await isRunTainted(ctx))
+                  : undefined,
+              consequential: requiresApprovalByDefault,
+              reviewOnly,
+              checkerConfigured,
+              newDestination: siteGate === "new",
+              purchase: paying,
+            });
   if (plan === "deny") {
     await auditToolCall(ctx, name, "denied", {
       reason: approvalResolved.decision === "deny" ? "rule" : "never_asks",
@@ -625,18 +660,23 @@ export async function gateToolCall(
   if (context.signal.aborted) return { result: pauseForApproval(ctx) };
 
   const needsApproval = gateDecision === "ask";
-  const call = createToolCall(ctx, {
-    name,
-    args: routineBaseline && !needsApproval ? { ...args, expected: routineBaseline } : args,
-    executionId,
-    observer,
-    connectorCall,
-    effectKey,
-    applied,
-    nextApprovedTool,
-    bypassApproval: gateDecision === "allow" && gated,
-    spend: spends,
-  });
+  const guard = access && authorization ? toolCommitGuard(ctx, access, authorization) : undefined;
+  const call = createToolCall(
+    ctx,
+    {
+      name,
+      args: routineBaseline && !needsApproval ? { ...args, expected: routineBaseline } : args,
+      executionId,
+      observer,
+      connectorCall,
+      effectKey,
+      applied,
+      nextApprovedTool,
+      bypassApproval: gateDecision === "allow" && gated,
+      spend: spends,
+    },
+    guard,
+  );
   const card = {
     reviewReason,
     summary: request.fleetSummary,
@@ -695,7 +735,8 @@ export async function gateToolCall(
         // recovery after action approval but before the card was committed.
       } else if (!needsApproval) {
         const early = await call.claimOrReturn("intended");
-        if (early !== undefined) return { result: early, replayed: true };
+        if (early !== undefined)
+          return refusalCode(early) ? { result: early } : { result: early, replayed: true };
       } else {
         const current = await deps.prisma.run.findUnique({
           where: { id: runId },
@@ -713,14 +754,19 @@ export async function gateToolCall(
       };
     } else if (gate.action === "execute") {
       const early = await call.claimOrReturn("approved");
-      if (early !== undefined) return { result: early, replayed: true };
+      if (early !== undefined)
+        return refusalCode(early) ? { result: early } : { result: early, replayed: true };
     }
   } else if (needsApproval && applied) {
     return { result: await requestApproval(ctx, call, card) };
   } else if (call.bypassApproval && applied) {
     const early = await call.claimOrReturn("intended");
-    if (early !== undefined) return { result: early, replayed: true };
+    if (early !== undefined)
+      return refusalCode(early) ? { result: early } : { result: early, replayed: true };
   }
+  // Ungated calls have no claim. A deferred claim will check again in its own transaction.
+  if (guard && !call.claimedEffect && !(await guard.authorized(call)))
+    return { result: refusal("approval_denied", "工具提交授权已失效") };
   // A desktop action or a command can change the page the page browser last reported.
   if (name === "open_path" || name === "launch_app" || name === "computer_act" || name === "shell")
     ctx.state.pageUrlUncertain = true;
@@ -748,6 +794,7 @@ function blockingRuleSuffix(resolved: ReturnType<typeof resolveActionApprovalFor
 function createToolCall(
   ctx: RunContext,
   fields: Omit<ToolCall, "claimedEffect" | "persistEffectResult" | "finish" | "claimOrReturn">,
+  guard?: ReturnType<typeof toolCommitGuard>,
 ): ToolCall {
   const { deps } = ctx;
   const { name, args, applied } = fields;
@@ -766,7 +813,11 @@ function createToolCall(
     finish: async (result) =>
       (await call.persistEffectResult(result)) ? result : uncertainEffectResult(name, args),
     claimOrReturn: async (from) => {
-      if (await claimEffect(deps, ctx.runId, applied!.effect.id, from)) {
+      const claimed = guard
+        ? await guard.claim(call, applied!.effect.id, from)
+        : await claimEffect(deps, ctx.runId, applied!.effect.id, from);
+      if (claimed === "denied") return refusal("approval_denied", "工具提交授权已失效");
+      if (claimed) {
         call.claimedEffect = true;
         return undefined;
       }

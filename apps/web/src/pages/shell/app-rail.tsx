@@ -5,7 +5,6 @@ import type { ReactNode, RefObject } from "react";
 import { createContext, Suspense, use, useLayoutEffect, useMemo, useRef } from "react";
 import { Link, Outlet, useMatch } from "react-router-dom";
 import { IconTooltip } from "../../components/IconTooltip";
-import { PageLoading } from "../../components/PageLoading";
 import { WindowChrome } from "../../components/WindowChrome";
 import { desktopBridge } from "../../lib/platform/desktop";
 import { useQueryUserId } from "../../lib/query/query";
@@ -40,27 +39,22 @@ export function useRailSpaceSwitch(openSpaceChat: OpenSpaceChat) {
  * Chats and Board share one frame, so switching between them keeps the rail in place. The rail
  * shows with the board, or for someone in more than one organization.
  */
-export function AppRailLayout({ boardEnabled }: { boardEnabled: boolean }) {
+export function AppRailLayout() {
   const { organizations, activeOrganizationId } = useOrganizations();
   const showOrganizations = organizations.length > 1;
-  const shown = boardEnabled || showOrganizations;
   const openSpaceChat = useRef<OpenSpaceChat | undefined>(undefined);
-  const context = useMemo(() => ({ shown, openSpaceChat }), [shown]);
-  // The same tree either way, so the rail appearing never remounts the page beside it.
+  const context = useMemo(() => ({ shown: true, openSpaceChat }), []);
   return (
     <AppRailContext value={context}>
       <div className="flex h-full min-w-0">
-        {shown ? (
-          <AppRail
-            boardEnabled={boardEnabled}
-            organizations={showOrganizations ? organizations : []}
-            activeOrganizationId={activeOrganizationId}
-            openSpaceChat={openSpaceChat}
-          />
-        ) : null}
+        <AppRail
+          organizations={showOrganizations ? organizations : []}
+          activeOrganizationId={activeOrganizationId}
+          openSpaceChat={openSpaceChat}
+        />
         <div className="h-full min-w-0 flex-1">
           {/* A page still loading leaves the rail on screen instead of blanking the window. */}
-          <Suspense fallback={shown ? null : <PageLoading />}>
+          <Suspense fallback={null}>
             <Outlet />
           </Suspense>
         </div>
@@ -71,12 +65,10 @@ export function AppRailLayout({ boardEnabled }: { boardEnabled: boolean }) {
 
 /** As wide as the macOS window controls, which sit at its top on desktop. */
 function AppRail({
-  boardEnabled,
   organizations,
   activeOrganizationId,
   openSpaceChat,
 }: {
-  boardEnabled: boolean;
   organizations: Organization[];
   activeOrganizationId: string | null;
   openSpaceChat: RefObject<OpenSpaceChat | undefined>;
@@ -100,19 +92,15 @@ function AppRail({
           onSwitch={() => void switchOrganization(userId, organization, openSpaceChat.current)}
         />
       ))}
-      {organizations.length > 0 && boardEnabled ? (
+      {organizations.length > 0 ? (
         <div className="my-1 w-8 border-t border-sidebar-border" />
       ) : null}
-      {boardEnabled ? (
-        <>
-          <RailLink to="/app" label={t`Chats`} active={!onBoard}>
-            <MessagesSquare strokeWidth={1.75} />
-          </RailLink>
-          <RailLink to="/app/board" label={t`Board`} active={onBoard}>
-            <SquareKanban strokeWidth={1.75} />
-          </RailLink>
-        </>
-      ) : null}
+      <RailLink to="/app" label={t`Chats`} active={!onBoard}>
+        <MessagesSquare strokeWidth={1.75} />
+      </RailLink>
+      <RailLink to="/app/board" label={t`Board`} active={onBoard}>
+        <SquareKanban strokeWidth={1.75} />
+      </RailLink>
     </nav>
   );
 }

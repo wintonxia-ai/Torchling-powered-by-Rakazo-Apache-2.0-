@@ -1,0 +1,127 @@
+import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { once } from "node:events";
+import type { Socket } from "node:net";
+import { createServer } from "node:net";
+import { isAbsolute } from "node:path";
+import { createInterface } from "node:readline";
+import { setTimeout as delay } from "node:timers/promises";
+
+type Bounds = { job: string; until: () => number; treeFixture?: boolean };
+type RecordOfJob = { job: string; pid: number; started: string; mode: string };
+export async function launchJob(
+  host: string,
+  exe: string,
+  args: string[],
+  cwd: string,
+  env: NodeJS.ProcessEnv,
+  bounds?: Bounds,
+) {
+  if (process.platform !== "win32" || process.arch !== "x64" || ![host, exe, cwd].every(isAbsolute))
+    throw Error("unverified launcher");
+  const job = bounds?.job ?? randomUUID(),
+    mode = bounds ? (bounds.treeFixture ? "tree" : "readonly") : "managed";
+  let control: Socket | undefined;
+  const pipe = createServer((socket) => {
+    if (control) {
+      socket.destroy();
+      return;
+    }
+    control = socket;
+    socket.on("error", () => socket.destroy());
+    if (bounds) socket.write(String(bounds.until()) + "\n");
+  });
+  pipe.listen("\\\\.\\pipe\\tl-" + job);
+  await once(pipe, "listening");
+  const child = spawn(host, [job, mode, exe, ...args], {
+    cwd,
+    env,
+    windowsHide: true,
+    stdio: "pipe",
+  });
+  child.stdin.on("error", () => child.stdin.destroy());
+  const lines = createInterface({ input: child.stderr });
+  let peak = 0,
+    total = 0,
+    record: RecordOfJob | undefined;
+  const first = new Promise<void>((resolve) => {
+    lines.on("line", (line) => {
+      try {
+        const data = JSON.parse(line);
+        if (data.job !== job) return;
+        if (
+          !record &&
+          data.mode === mode &&
+          Number.isSafeInteger(data.pid) &&
+          data.pid > 0 &&
+          typeof data.started === "string"
+        ) {
+          record = data;
+          resolve();
+        } else if (
+          record &&
+          data.active === 0 &&
+          data.mainExited === true &&
+          Number.isSafeInteger(data.total) &&
+          data.total >= 1
+        ) {
+          total = data.total;
+          peak = data.peak;
+        }
+      } catch {
+        /* Only the private host may attest exit. */
+      }
+    });
+  });
+  const exit = once(child, "close")
+    .then(
+      ([code, signal]) => ({
+        code: code as number | null,
+        signal: signal as string | null,
+        total,
+        peak,
+        verified: !!record && total > 0 && !signal,
+      }),
+      () => ({ code: null, signal: null, total: 0, peak: 0, verified: false }),
+    )
+    .finally(() => {
+      control?.destroy();
+      pipe.close();
+      lines.close();
+    });
+  await Promise.race([first, exit, delay(10000, undefined, { ref: false })]);
+  if (!record || !control) {
+    child.kill();
+    await exit;
+    throw Error("job startup unknown");
+  }
+  const processRef = JSON.stringify(record);
+  return {
+    processRef,
+    pid: record.pid,
+    stdin: child.stdin,
+    stdout: child.stdout,
+    exit,
+    permit(until: number) {
+      if (!bounds || !control?.writable || until <= Date.now() || until > Date.now() + 4200)
+        throw Error("invalid execution permit");
+      control.write(String(until) + "\n");
+    },
+    async stop(identity: string, interrupt: () => Promise<void>, grace: number) {
+      if (processRef !== identity) return "unknown";
+      if (grace > 0) {
+        const graceful = Promise.resolve()
+          .then(interrupt)
+          .then(
+            () => exit,
+            () => exit,
+          );
+        await Promise.race([graceful, delay(Math.min(grace, 1000), null, { ref: false })]);
+      }
+      if (control?.writable) control.write("stop\n");
+      const ended = await Promise.race([exit, delay(2700, null, { ref: false })]);
+      if (!ended) child.kill();
+      return ended?.verified ? "exited" : "unknown";
+    },
+  };
+}

@@ -1,4 +1,4 @@
-import type { SkillCatalogEntry } from "./agent-skill.js";
+import type { SkillCatalogEntry, SkillRecord } from "./agent-skill.js";
 
 export function skillCatalogLine(entry: Pick<SkillCatalogEntry, "name" | "description">): string {
   return `- ${entry.name}: ${entry.description}`;
@@ -8,13 +8,17 @@ export function formatSkillsCatalogInstruction(entries: SkillCatalogEntry[]): st
   if (entries.length === 0) return undefined;
   const lines = entries.map(skillCatalogLine).join("\n");
   return [
-    "Available skills (reusable how-to recipes, not account-specific routines):",
+    "可用技能（按需读取）",
     lines,
-    "When a skill matches the user's request, call skill_read for that name and follow it immediately. Prefer matching skills over improvising multi-step recipes.",
-    "Users can force a skill with /Name in the composer. Routines may mention a skill as @Name — that loads the skill at fire time.",
-    "Create a skill with skill_create when a multi-step task is worth repeating (or when asked). After creating one, mention /Name so the user can open it.",
-    "Only skill_update / skill_delete user-created skills (not builtin or plugin).",
+    "仅在任务匹配或用户用 /技能名、@技能名 指定技能时，调用 skill_read 按名称读取一次正文并遵循。无关对话无需读取。",
+    "可用 skill_create 保存用户要求或可复用的步骤，创建后告知 /技能名。skill_update 和 skill_delete 仅用于自建技能。",
   ].join("\n");
+}
+
+export function skillPromptContent(skill: SkillRecord): string {
+  return skill.source === "builtin" && skill.id?.startsWith("builtin:")
+    ? "先用 skill_read 按上述技能名读取一次正文，再按要求执行。"
+    : skill.content;
 }
 
 export function formatForcedSkillPrompt(name: string, content: string, rest?: string): string {

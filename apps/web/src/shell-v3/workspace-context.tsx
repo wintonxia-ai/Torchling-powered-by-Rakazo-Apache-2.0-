@@ -1,0 +1,356 @@
+import { Button } from "@rakazo/ui-web";
+import type { UseQueryResult } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useState } from "react";
+import { Link, Navigate, useLocation, useMatch, useSearchParams } from "react-router-dom";
+import { Notice } from "../components/Notice";
+import { PageLoading } from "../components/PageLoading";
+import {
+  applyAccountCapabilities,
+  discardPrimedBootstrap,
+  primeSpaceBootstrap,
+} from "../lib/bootstrap";
+import { followStream } from "../lib/query/follow-stream";
+import { refreshActive } from "../lib/query/refresh-active";
+import { createSpaceRpc, recheckSessionOnUnauthorized, selectSpace } from "../lib/query/rpc";
+import { SpaceRpcProvider } from "../lib/query/space-rpc";
+import { useEventListener } from "../lib/use-event-listener";
+import type { Catalog } from "../pages/torchling/permissions/client";
+import { StageWorkspace } from "../stage-a/composition/Workspace";
+import { debugSignal, useDebugAccess } from "../stage-a/schedule/debug-session";
+import { createArtifactActivity } from "./artifact-activity";
+import type { Directory } from "./directory";
+import { workingSpaces } from "./directory";
+import { botLabels } from "./file-spaces/labels";
+import { skillsRedirect, workspaceRoute } from "./registry";
+import { deniedAssignments, useSpaceSelection } from "./space-selection";
+
+export type { Person, PublicBot } from "./directory";
+export { allMemberBots, workingSpaces } from "./directory";
+
+type Workspace = {
+  debugView: boolean;
+  activity: ReturnType<typeof createArtifactActivity>;
+  data: Directory;
+  directory: UseQueryResult<Directory>;
+  route: string;
+  activeSpaceId: string | null;
+  messageSpaces?: Directory["spaces"];
+  lastMessages: string;
+  rememberedBot?: string;
+  rememberedAssignment?: string;
+  assignmentUnavailable?: boolean;
+  refreshDirectory: () => Promise<void>;
+};
+const WorkspaceContext = createContext<Workspace | null>(null);
+// An absent provider is the standalone account dialog. An unverified home inside
+// the workspace must never fall back to a different active organization.
+export function usePersonalBotKind(spaceId: string, botId: string) {
+  const data = useContext(WorkspaceContext)?.data;
+  if (!data?.spaces.some((s) => s.kind === "private" && s.id === spaceId)) return null;
+  const bot = data.bots.find((b) => b.id === botId);
+  return bot?.isMain === true ? "main" : bot?.isMain === false ? "secondary" : null;
+}
+export function useOrganizationBot(spaceId: string) {
+  return (
+    useContext(WorkspaceContext)?.data.spaces.some(
+      (s) => s.id === spaceId && s.kind === "ai-organization",
+    ) ?? false
+  );
+}
+
+export function useBotOptions(
+  bots: readonly { id: string; name: string; spaceId?: string }[],
+  scope?: string,
+) {
+  const workspace = useContext(WorkspaceContext);
+  const spaces = new Map(workspace?.data.spaces.map((s) => [s.id, s.name]));
+  const entries = bots.map((b) => ({ ...b, spaceName: spaces.get(b.spaceId ?? scope ?? "") }));
+  const labels = botLabels(entries);
+  return entries.map((b) => ({
+    value: b.id,
+    label: workspace ? `${b.name}　${labels.get(b.id)}` : b.name,
+  }));
+}
+
+export function usePrivateSpaceLabel() {
+  const data = useContext(WorkspaceContext)?.data;
+  return data?.spaces.find((s) => s.kind === "private");
+}
+
+export function useWorkspaceHome() {
+  const workspace = useContext(WorkspaceContext);
+  if (!workspace) return undefined;
+  return workspace.data.spaces.find((s) => s.kind === "private")?.id ?? null;
+}
+
+export function useArtifactActivity() {
+  return useContext(WorkspaceContext)?.activity;
+}
+
+export function useWorkspace() {
+  const value = useContext(WorkspaceContext);
+  if (!value) throw Error("缺少工作空间上下文");
+  return value;
+}
+
+export function WorkspaceContextProvider({ uid, children }: { uid: string; children: ReactNode }) {
+  const { pathname, search } = useLocation();
+  const debugVersion = useDebugAccess();
+  const [live, setLive] = useState<{ uid: string; id: string }>();
+  const [approved, setApproved] = useState<{ uid: string; session: AbortSignal } | null>(null);
+  const [params] = useSearchParams();
+  const route = /^\/(app\/board|w\/tasks\/board)\/?$/.test(pathname)
+    ? "space/board"
+    : workspaceRoute(pathname, params);
+  const [activity] = useState(() => createArtifactActivity(uid));
+  const [lastMessages, remember] = useState("/w/messages");
+  const client = useQueryClient();
+  const key = ["torchling", "directory", uid];
+  const directory = useQuery({
+    queryKey: key,
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnMount: "always",
+    queryFn: async ({ signal }): Promise<Directory> => {
+      const original = debugSignal();
+      const r = await fetch("/api/v1/torchling/workspaces", { signal, cache: "no-store" });
+      if (r.status === 401) recheckSessionOnUnauthorized(401);
+      if (!r.ok) throw Error("工作空间不可用");
+      const data: Directory = await r.json();
+      if (data.uid !== uid) throw Error("账号已变化");
+      data.spaces = data.spaces.map((s) =>
+        s.kind === "private" ? { ...s, name: s.name.replace(/的工作台$/u, "的私人空间") } : s,
+      );
+      const subscription = r.headers.get("X-Torchling-Live");
+      if (!signal.aborted) setLive(subscription ? { uid, id: subscription } : undefined);
+      if (!original.aborted && !signal.aborted)
+        setApproved(
+          r.headers.get("X-Torchling-Debug-View") === "management"
+            ? { uid, session: original }
+            : null,
+        );
+      return data;
+    },
+  });
+  // A cached role must not authorize the first render of a fresh tab.
+  const data = directory.isFetchedAfterMount ? directory.data : undefined;
+  const restricted = route.startsWith("manage") || route === "org/admin";
+  const subscribe = Boolean(data) && route !== "workbench" && (!restricted || data?.admin === true);
+  useEffect(() => {
+    if (!subscribe) return;
+    const rpc = createSpaceRpc(null);
+    return followStream(
+      (signal) => rpc.notifications.subscribe(undefined, { signal }),
+      (frame) => {
+        if (frame.type === "roster" || frame.type === "artifacts") {
+          void client.resetQueries({
+            predicate: ({ queryKey: [path, name] }) =>
+              Array.isArray(path)
+                ? path[2] === "artifacts"
+                : name === "bot-files" || name === "file-access",
+          });
+        }
+        if (frame.type === "roster")
+          refreshActive(client, ["torchling", "directory", uid], { exact: true });
+        if (frame.type === "directMessage" || frame.type === "roster") {
+          for (const name of frame.type === "roster"
+            ? [
+                "groups",
+                "org-structure",
+                "goals",
+                "project-bots",
+                "service-status",
+                "retired-history",
+              ]
+            : ["recent", "messages"])
+            void client.invalidateQueries({ queryKey: ["torchling", name, uid] });
+        }
+      },
+    );
+  }, [client, uid, subscribe]);
+  useEventListener(window, "focus", () => void directory.refetch({ cancelRefetch: false }));
+  useEventListener(window, "pageshow", (event) => {
+    if (event.persisted) void directory.refetch({ cancelRefetch: false });
+  });
+  const { data: revoked } = useQuery(deniedAssignments(uid));
+  const [section, , scope] = route.split("/");
+  const messages = section === "messages" && !pathname.startsWith("/app/");
+  // A shared catalog is directory-only for non-managers. Only groups and
+  // project conversations require a collaborative space.
+  const messageSpaces =
+    data && messages
+      ? data.spaces.filter(
+          (s) =>
+            (s.kind === "shared" && s.manager === true) ||
+            s.kind === "project" ||
+            s.kind === "ai-organization",
+        )
+      : undefined;
+  const choices = messageSpaces ?? (data ? workingSpaces(data) : []);
+  if (route === "mail" && data) {
+    const shared = data.spaces.find((s) => s.kind === "shared" && s.id === params.get("spaceId"));
+    if (shared) choices.push(shared);
+  }
+  const {
+    requested: selected,
+    home,
+    rememberedBot,
+    rememberedAssignment,
+    assignmentUnavailable,
+  } = useSpaceSelection(uid, data, route, pathname, params, revoked);
+  const project = useMatch("/app/project/:projectId")?.params.projectId;
+  const target =
+    route.startsWith("space/project/") || route.startsWith("space/ai-org/") ? scope : project;
+  // Only useSpaceSelection interprets spaceId. Account catalogs always resolve to verified home.
+  const defaultSpace = messageSpaces
+    ? (messageSpaces.find((s) => s.kind === "shared") ?? messageSpaces[0])?.id
+    : home;
+  const requested = target ?? selected ?? defaultSpace;
+  const activeSpaceId =
+    choices.find(
+      (s) =>
+        s.id === requested &&
+        ((!project && !route.startsWith("space/project/")) || s.kind === "project") &&
+        (!route.startsWith("space/ai-org/") || s.kind === "ai-organization"),
+    )?.id ?? null;
+  useLayoutEffect(() => {
+    if (messages) {
+      const target = new URLSearchParams(search);
+      target.delete("settings");
+      remember(`/w/messages${target.size ? `?${target}` : ""}`);
+    }
+  }, [messages, search]);
+  const redirect = skillsRedirect(pathname);
+  if (redirect) return <Navigate replace to={{ pathname: redirect, search }} />;
+  if (directory.isError || (data && data.uid !== uid))
+    return (
+      <Notice tone="error">
+        工作空间不可用 <Button onClick={() => void directory.refetch()}>重试</Button>
+      </Notice>
+    );
+  if (!data) return <PageLoading />;
+  // Groups also read the URL. Replace only known private links, never
+  // retarget a revoked project or a conversation in an unknown space.
+  if (
+    messageSpaces &&
+    selected !== undefined &&
+    data.spaces.some((s) => s.id === selected && s.kind === "private")
+  ) {
+    const next = new URLSearchParams(params);
+    if (defaultSpace) next.set("spaceId", defaultSpace);
+    else next.delete("spaceId");
+    return <Navigate replace to={{ pathname, search: next.toString() }} />;
+  }
+  // Older Harness links carry only the work ID. Resolve their source before the panel unmounts
+  // and the active policy query is discarded. The destination still checks the directory.
+  if ((route === "tasks" || route === "tasks/list") && params.has("work")) {
+    const next = new URLSearchParams(params);
+    const workId = params.get("workId") || params.get("work");
+    next.delete("work");
+    if (workId) next.set("workId", workId);
+    if (workId && !params.has("spaceId") && !params.has("space")) {
+      const pending = client
+        .getQueriesData<Catalog>({ queryKey: ["composer-v4", uid], type: "active" })
+        .find(([, policy]) =>
+          policy?.terminal?.pending.some((item) => item.workId === workId),
+        )?.[1];
+      if (pending?.spaceId) next.set("spaceId", pending.spaceId);
+    }
+    return <Navigate replace to={{ pathname: "/w/tasks/list", search: next.toString() }} />;
+  }
+  return (
+    <WorkspaceContext.Provider
+      value={{
+        debugView:
+          debugVersion !== null &&
+          (data.admin === true || (approved?.uid === uid && !approved.session.aborted)),
+        activity,
+        data,
+        directory,
+        activeSpaceId,
+        messageSpaces,
+        route,
+        lastMessages,
+        rememberedBot,
+        rememberedAssignment,
+        assignmentUnavailable,
+        refreshDirectory: async () => {
+          await directory.refetch();
+        },
+      }}
+    >
+      <StageWorkspace uid={uid} space={activeSpaceId} id={live?.uid === uid ? live.id : undefined}>
+        {children}
+      </StageWorkspace>
+    </WorkspaceContext.Provider>
+  );
+}
+
+// A change never mounts a writer against the previous global RPC selection.
+export function ActiveSpace({ children }: { children: ReactNode }) {
+  const { activeSpaceId, data, route, debugView, messageSpaces } = useWorkspace();
+  const [params] = useSearchParams();
+  const narrow = route === "manage/debug" && debugView && !data.admin;
+  const settings = route.startsWith("settings/");
+  const local = settings || narrow || route === "workbench" || route === "tasks/workflows";
+  const explicitScope =
+    route === "capability/harness" ||
+    (route === "mail" && data.spaces.some((s) => s.id === activeSpaceId && s.kind === "shared"));
+  const [bound, bind] = useState<string | null>();
+  const [revision, retry] = useState(0);
+  useLayoutEffect(() => {
+    if (local || explicitScope || !activeSpaceId) return;
+    let live = true;
+    const prime = primeSpaceBootstrap(activeSpaceId);
+    void prime.then(
+      (result) => {
+        if (!live) return;
+        if (
+          result.me.spaceId !== activeSpaceId ||
+          result.me.userId !== data.uid ||
+          !selectSpace(activeSpaceId)
+        ) {
+          bind(null);
+          return;
+        }
+        applyAccountCapabilities(result.me);
+        bind(activeSpaceId);
+      },
+      () => {
+        if (live) bind(null);
+      },
+    );
+    return () => {
+      live = false;
+      discardPrimedBootstrap(prime);
+    };
+  }, [activeSpaceId, data.uid, revision, local, explicitScope]);
+  if (settings || (local && (narrow || activeSpaceId || route === "workbench" || data.admin)))
+    return children;
+  // Private links have already been normalized. An explicit missing space
+  // must still fail closed, even for a member with no other memberships.
+  if (messageSpaces?.length === 0 && !params.has("spaceId"))
+    return <SpaceRpcProvider spaceId={null}>{children}</SpaceRpcProvider>;
+  if (!activeSpaceId)
+    return (
+      <Notice tone="error">
+        当前空间不可用{" "}
+        <Link to="/w/space/all" className="underline">
+          重新选择空间
+        </Link>
+      </Notice>
+    );
+  // The account directory validates uid and home. Harness and shared mail requests carry their own explicit scope.
+  if (explicitScope) return <SpaceRpcProvider spaceId={activeSpaceId}>{children}</SpaceRpcProvider>;
+  if (bound === null)
+    return (
+      <Notice tone="error">
+        无法核实空间身份 <Button onClick={() => retry((n) => n + 1)}>重试</Button>
+      </Notice>
+    );
+  if (bound !== activeSpaceId) return <PageLoading />;
+  return <SpaceRpcProvider spaceId={bound}>{children}</SpaceRpcProvider>;
+}

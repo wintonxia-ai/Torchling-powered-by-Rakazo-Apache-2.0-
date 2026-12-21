@@ -1,16 +1,9 @@
 import { useLingui } from "@lingui/react/macro";
 import { useTimeout } from "@rakazo/chat-ui/hooks";
-import type { Bot, BotAvatarSet, LabFeature } from "@rakazo/contracts";
-import {
-  Button,
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogTitle,
-} from "@rakazo/ui-web";
+import type { Bot, BotAvatarSet } from "@rakazo/contracts";
+import { Button, SectionHeading } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, XIcon } from "lucide-react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { PlanUsage } from "../../components/billing/PlanUsage";
 import {
@@ -25,46 +18,45 @@ import {
 import { computersAreUnavailable } from "../../components/computers/ComputersUnavailableHint";
 import { ApprovalRulesSettings } from "../../components/settings/ApprovalRulesSettings";
 import { SETTINGS_CONTENT_WIDTH } from "../../components/settings/SettingsRows";
+import { TorchlingModal } from "../../components/TorchlingModal";
 import { VaultSettings } from "../../components/vault/VaultSettings";
 import { canChooseOwnComputer } from "../../lib/computers/computer-sandbox";
 import { desktopBridge } from "../../lib/platform/desktop";
 import { useQueryUserId } from "../../lib/query/query";
 import type { RpcClient } from "../../lib/query/rpc";
-import { selectedSpaceId } from "../../lib/query/rpc";
+import { selectedSpaceId, withSpaceHeaders } from "../../lib/query/rpc";
 import { SpaceRpcProvider } from "../../lib/query/space-rpc";
+import { useOrganizations } from "../../lib/spaces/organizations";
 import { useEventListener } from "../../lib/use-event-listener";
+import { CompanyUsageTable } from "../auth/CompanyUsageTable";
 import { ModelSettingsOverlay } from "../model-settings/ModelSettingsOverlay";
 import type { SettingsSpace } from "../shell/create-delete-dialogs";
 import type { SettingsSection } from "../shell/shell-overlay-url";
+import { workspaceControls } from "../shell/workspace-controls";
 import {
   ComputerSettingsPanel,
   GeneralSettingsPanels,
   UpdatesSettingsPanel,
 } from "./AccountSettingsOverlay";
 import { BillingSettingsPanel } from "./BillingSettingsPanel";
-import { LabsSettingsPanel } from "./LabsSettingsPanel";
+import { BotDebugPanel, debugPath } from "./BotDebugPanel";
+import { EnterpriseStandardsSettings } from "./EnterpriseStandardsSettings";
 import { MemorySettingsOverlay } from "./MemorySettingsOverlay";
 import { MessagingSettingsPanel } from "./MessagingSettingsPanel";
-import { BotDebugPanel, debugPath } from "./BotDebugPanel";
-import { useOrganizations } from "../../lib/spaces/organizations";
-import { withSpaceHeaders } from "../../lib/query/rpc";
 import type { OrganizationPage } from "./OrganizationSettingsPanel";
 import { OrganizationOptionsMenu, OrganizationSettingsPanel } from "./OrganizationSettingsPanel";
 import { PaymentWalletSettingsPanel } from "./PaymentWalletSettingsPanel";
 import { SpaceSettingsPanel } from "./SpaceSettingsPanel";
 import { SpacesSettingsPanel } from "./SpacesSettingsPanel";
-import { workspaceControls } from "../shell/workspace-controls";
-import { EnterpriseStandardsSettings } from "./EnterpriseStandardsSettings";
 import { useSettingsNavItems } from "./settings-nav";
-import { CompanyUsageTable } from "../auth/CompanyUsageTable";
 import { UsageSettingsPanel } from "./UsageSettingsPanel";
 import { VoiceSettingsOverlay } from "./VoiceSettingsOverlay";
 
-function debugWindowUrl(){
-  const url=new URL(location.href);
+function debugWindowUrl() {
+  const url = new URL(location.href);
   url.searchParams.delete("space");
-  url.searchParams.set("settings","bot-debug");
-  url.searchParams.set("debugWindow","1");
+  url.searchParams.set("settings", "bot-debug");
+  url.searchParams.set("debugWindow", "1");
   return url.href;
 }
 export function SettingsOverlay({
@@ -86,9 +78,6 @@ export function SettingsOverlay({
   onAccountImported,
   onImportAgent,
   onOpenBot,
-  labs,
-  labsAvailable,
-  onLabsChange,
   billingEnabled = false,
   sandboxProvider,
   onSandboxProviderChange,
@@ -119,10 +108,6 @@ export function SettingsOverlay({
   onAccountImported?: () => Promise<void>;
   onImportAgent?: () => void;
   onOpenBot?: (bot: Bot) => void;
-  labs: readonly LabFeature[];
-  /** The Labs features this account can switch; Labs is hidden when there are none. */
-  labsAvailable: readonly LabFeature[];
-  onLabsChange: (labs: LabFeature[], client: RpcClient) => Promise<void>;
   billingEnabled?: boolean;
   sandboxProvider?: string | null;
   onSandboxProviderChange?: (sandboxProvider: string) => void;
@@ -177,15 +162,24 @@ export function SettingsOverlay({
   const debugSpace = access.home?.id;
   const debugAccess = useQuery({
     queryKey: ["torchling", "debug-entry", userId, activeOrganizationId, debugSpace],
-    enabled: requestedSection === "bot-debug" && access.showsSection("bot-debug") && !!activeOrganizationId && !!debugSpace,
-    queryFn: async ({signal}) => {
-      const response = await fetch(debugPath(activeOrganizationId!), {headers: withSpaceHeaders(undefined,debugSpace), cache:"no-store", signal});
+    enabled:
+      requestedSection === "bot-debug" &&
+      access.showsSection("bot-debug") &&
+      !!activeOrganizationId &&
+      !!debugSpace,
+    queryFn: async ({ signal }) => {
+      const response = await fetch(debugPath(activeOrganizationId!), {
+        headers: withSpaceHeaders(undefined, debugSpace),
+        cache: "no-store",
+        signal,
+      });
       if (!response.ok) throw Error("无法核验调试权限");
       return (await response.json()).allowed === true;
     },
     staleTime: 0,
   });
-  const canDebug = access.showsSection("bot-debug") && !!activeOrganizationId && debugAccess.data === true;
+  const canDebug =
+    access.showsSection("bot-debug") && !!activeOrganizationId && debugAccess.data === true;
   const vaultSpace = space?.personalVault ? space : !access.accountAdmin ? access.home : undefined;
   const section =
     !access.showsSection(requestedSection) ||
@@ -193,23 +187,33 @@ export function SettingsOverlay({
     (requestedSection === "billing" && !billingEnabled) ||
     (requestedSection === "messaging" && !messagingEnabled) ||
     (requestedSection === "wallet" && !paymentWalletProvider) ||
-    (requestedSection === "updates" && !showUpdates) ||
-    (requestedSection === "labs" && labsAvailable.length === 0)
+    (requestedSection === "updates" && !showUpdates)
       ? "general"
       : requestedSection;
   const panelBusy = memoryBusy || voiceBusy;
   // Settings are the account's, so they name no Space and the server reads the default one. Only
   // a Space's own page names its Space; billing and the organization follow the one open.
   const spaceId =
-    section === "models" && access.governed ? (access.home?.id ?? null) :
-    section === "vault" && vaultSpace ? vaultSpace.id : section === "space"
-      ? (space?.id ?? null)
-      : section === "billing" || section === "organization" || section === "bot-debug"
-        ? undefined
-        : null;
+    section === "models" && access.governed
+      ? (access.home?.id ?? null)
+      : section === "vault" && vaultSpace
+        ? vaultSpace.id
+        : section === "space"
+          ? (space?.id ?? null)
+          : section === "billing" || section === "organization" || section === "bot-debug"
+            ? undefined
+            : null;
   const releaseComputerRecovery = useCallback(() => setRecoveryHold(null), []);
   const holdComputerRecovery = useCallback(() => setRecoveryHold({}), []);
   useTimeout(releaseComputerRecovery, recoveryHold ? 4000 : null, recoveryHold);
+  const [closeAfterOpen, setCloseAfterOpen] = useState(false);
+  useTimeout(
+    () => {
+      setCloseAfterOpen(false);
+      requestClose();
+    },
+    closeAfterOpen ? 0 : null,
+  );
 
   useEffect(() => {
     if (section !== "computer") releaseComputerRecovery();
@@ -229,10 +233,9 @@ export function SettingsOverlay({
     computer: showComputer,
     billing: billingEnabled,
     updates: showUpdates,
-    labs: labsAvailable.length > 0,
     botDebug: access.showsSection("bot-debug"),
     enterpriseStandards: access.showsSection("enterprise-standards"),
-  }).filter(item => access.showsSection(item.id));
+  }).filter((item) => access.showsSection(item.id));
 
   const measureNav = () => {
     if (!nav) return;
@@ -277,10 +280,12 @@ export function SettingsOverlay({
   }
 
   const sectionTitle =
-    section === "vault" && vaultSpace ? "私人保管库" : section === "space"
-      ? (space?.name ?? t`Space`)
-      : (navItems.find((item) => item.id === section)?.label ??
-        (section === "general" ? t`General` : t`Settings`));
+    section === "vault" && vaultSpace
+      ? "私人保管库"
+      : section === "space"
+        ? (space?.name ?? t`Space`)
+        : (navItems.find((item) => item.id === section)?.label ??
+          (section === "general" ? t`General` : t`Settings`));
 
   const sectionDescription =
     section === "space" ? undefined : navItems.find((item) => item.id === section)?.description;
@@ -309,299 +314,346 @@ export function SettingsOverlay({
     leaveSettings(onClose);
   }
 
-  const debugPanel = section === "bot-debug" && (
-    canDebug && activeOrganizationId && debugSpace
-      ? <BotDebugPanel key={[activeOrganizationId,userId,debugSpace].join("/")} org={activeOrganizationId} home={debugSpace}/>
-      : <section className="space-y-4">
-          <h2 className="text-lg font-semibold">Bot 上下文调试</h2>
-          <p role="status">{!debugSpace || !activeOrganizationId ? "尚未载入本账号的私人空间。"
-            : debugAccess.isFetching ? "正在核验调试权限…"
-            : debugAccess.isError ? "无法核验调试权限，请重试。" : "当前账号没有该空间的调试权限。"}</p>
-          {!debugAccess.isFetching && <button className="rounded-lg border px-4 py-2"
-            onClick={() => debugSpace && activeOrganizationId ? void debugAccess.refetch() : location.reload()}>重试</button>}
-        </section>
-  );
-  if(section==="bot-debug" && new URLSearchParams(location.search).get("debugWindow")==="1") {
-    return <div role="dialog" aria-label="Bot 上下文调试" className="fixed inset-0 z-50 overflow-y-auto bg-background p-5 text-foreground">
-      <main className="mx-auto max-w-5xl">{debugPanel}</main>
-    </div>;
+  const debugPanel =
+    section === "bot-debug" &&
+    (canDebug && activeOrganizationId && debugSpace ? (
+      <BotDebugPanel
+        key={[activeOrganizationId, userId, debugSpace].join("/")}
+        org={activeOrganizationId}
+        home={debugSpace}
+      />
+    ) : (
+      <section className="space-y-4">
+        <SectionHeading as="h2" variant="heading">
+          Bot 上下文调试
+        </SectionHeading>
+        <p role="status">
+          {!debugSpace || !activeOrganizationId
+            ? "尚未载入本账号的私人空间。"
+            : debugAccess.isFetching
+              ? "正在核验调试权限…"
+              : debugAccess.isError
+                ? "无法核验调试权限，请重试。"
+                : "当前账号没有该空间的调试权限。"}
+        </p>
+        {!debugAccess.isFetching && (
+          <button
+            type="button"
+            className="rounded-lg border px-4 py-2"
+            onClick={() =>
+              debugSpace && activeOrganizationId ? void debugAccess.refetch() : location.reload()
+            }
+          >
+            重试
+          </button>
+        )}
+      </section>
+    ));
+  if (section === "bot-debug" && new URLSearchParams(location.search).get("debugWindow") === "1") {
+    return (
+      <div
+        role="dialog"
+        aria-label="Bot 上下文调试"
+        className="fixed inset-0 z-50 overflow-y-auto bg-background p-5 text-foreground"
+      >
+        <main className="mx-auto max-w-5xl">{debugPanel}</main>
+      </div>
+    );
   }
   return (
-    <Dialog
-      open
-      onOpenChange={(open, details) => {
-        if (open) return;
-        if (panelBusy) {
-          details.cancel();
-          return;
-        }
-        requestClose();
-      }}
+    <TorchlingModal
+      size="lg"
+      layout="reader"
+      busy={panelBusy}
+      onClose={requestClose}
+      closeLabel={closeLabel}
+      title={sectionTitle}
+      subtitle={sectionDescription}
+      panelRef={panelRef}
+      testId="user-settings"
+      headerTestId="settings-header"
+      icon={
+        section === "space" ? (
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className="-ms-2 shrink-0"
+            aria-label={t`Back`}
+            disabled={panelBusy}
+            onClick={() => onSectionChange("spaces")}
+          >
+            <ChevronLeft className="rtl:rotate-180" />
+          </Button>
+        ) : null
+      }
+      actions={
+        section === "organization" && organizationPage === "main" ? (
+          <OrganizationOptionsMenu onActivityLog={() => setOrganizationPage("log")} />
+        ) : null
+      }
+      initialFocus={() =>
+        section === "usage" ? (usageRef.current ?? panelRef.current) : panelRef.current
+      }
     >
-      <DialogContent
-        ref={panelRef}
-        data-testid="user-settings"
-        data-settings-section={section}
-        showCloseButton={false}
-        initialFocus={() =>
-          section === "usage" ? (usageRef.current ?? panelRef.current) : panelRef.current
-        }
-        className="flex h-[min(760px,calc(100%-2rem))] max-h-[calc(100%-2rem)] w-[min(936px,calc(100%-2rem))] flex-col gap-0 overflow-hidden rounded-2xl p-0 sm:max-h-[calc(100%-5rem)] sm:max-w-[936px]"
-      >
-        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-          <div className="flex shrink-0 items-center gap-1 border-b border-border px-3 md:contents">
-            {/* Reserve arrow space so showing controls does not change the overflow measurement. */}
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className={`shrink-0 md:hidden ${navOverflow.previous || navOverflow.next ? "" : "invisible"}`}
-              aria-label={t`Previous settings sections`}
-              disabled={!navOverflow.previous || panelBusy}
-              onClick={() => scrollSections(-1)}
-            >
-              <ChevronLeft className="rtl:rotate-180" />
-            </Button>
-            <nav
-              ref={setNav}
-              data-testid="settings-nav"
-              aria-label={t`Settings`}
-              className="flex min-w-0 flex-1 flex-row gap-1 overflow-x-auto py-3 md:w-[200px] md:shrink-0 md:flex-none md:flex-col md:overflow-y-auto md:border-e md:border-border md:bg-sidebar md:px-3 md:py-4"
-            >
-              {navItems.map((item) => {
-                const Icon = item.icon;
-                // A space's page is reached from Spaces, so Spaces stays marked.
-                const active = item.id === (section === "space" ? "spaces" : section);
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    data-testid={`settings-nav-${item.id}`}
-                    aria-current={active ? "page" : undefined}
-                    disabled={panelBusy}
-                    onClick={() => {
-                      if(item.id === "bot-debug") {
-                        const scope=[activeOrganizationId,userId,debugSpace].join("/");
-                        const win=window.open("", "torchling_debug_"+encodeURIComponent(scope), "popup,width=980,height=820,resizable=yes,scrollbars=yes");
-                        if(win){
-                          try {
-                            const current=new URL(win.location.href);
-                            if(current.origin!==location.origin || current.searchParams.get("debugWindow")!=="1" || current.searchParams.get("settings")!=="bot-debug")
-                              win.location.replace(debugWindowUrl());
-                            win.focus();requestClose();return;
-                          } catch { /* A previously opened window navigated to another origin. */ }
+      <div data-settings-section={section} className="flex min-h-0 flex-1 flex-col md:flex-row">
+        <div className="flex shrink-0 items-center gap-1 border-b border-border px-3 md:contents">
+          {/* Reserve arrow space so showing controls does not change the overflow measurement. */}
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className={`shrink-0 md:hidden ${navOverflow.previous || navOverflow.next ? "" : "invisible"}`}
+            aria-label={t`Previous settings sections`}
+            disabled={!navOverflow.previous || panelBusy}
+            onClick={() => scrollSections(-1)}
+          >
+            <ChevronLeft className="rtl:rotate-180" />
+          </Button>
+          <nav
+            ref={setNav}
+            data-testid="settings-nav"
+            aria-label={t`Settings`}
+            className="flex min-w-0 flex-1 flex-row gap-1 overflow-x-auto py-3 md:w-[200px] md:shrink-0 md:flex-none md:flex-col md:overflow-y-auto md:border-e md:border-border md:bg-sidebar md:px-3 md:py-4"
+          >
+            {navItems.map((item) => {
+              const Icon = item.icon;
+              // A space's page is reached from Spaces, so Spaces stays marked.
+              const active = item.id === (section === "space" ? "spaces" : section);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  data-testid={`settings-nav-${item.id}`}
+                  aria-current={active ? "page" : undefined}
+                  disabled={panelBusy}
+                  onClick={() => {
+                    if (item.id === "bot-debug") {
+                      const scope = [activeOrganizationId, userId, debugSpace].join("/");
+                      const win = window.open(
+                        "",
+                        `torchling_debug_${encodeURIComponent(scope)}`,
+                        "popup,width=980,height=820,resizable=yes,scrollbars=yes",
+                      );
+                      if (win) {
+                        try {
+                          const current = new URL(win.location.href);
+                          if (
+                            current.origin !== location.origin ||
+                            current.searchParams.get("debugWindow") !== "1" ||
+                            current.searchParams.get("settings") !== "bot-debug"
+                          )
+                            win.location.replace(debugWindowUrl());
+                          win.focus();
+                          requestClose();
+                          return;
+                        } catch {
+                          /* A previously opened window navigated to another origin. */
                         }
                       }
-                      onSectionChange(item.id);
-                    }}
-                    className={`flex shrink-0 items-center gap-2.5 rounded-lg px-2.5 py-2 text-start text-body transition-colors disabled:pointer-events-none disabled:opacity-50 ${
-                      active
-                        ? "bg-accent text-accent-foreground"
-                        : "text-muted-foreground hover:bg-accent hover:text-foreground"
-                    }`}
-                  >
-                    <Icon className="size-4 shrink-0" strokeWidth={1.75} />
-                    <span className="whitespace-nowrap">{item.label}</span>
-                  </button>
-                );
-              })}
-            </nav>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              className={`shrink-0 md:hidden ${navOverflow.previous || navOverflow.next ? "" : "invisible"}`}
-              aria-label={t`Next settings sections`}
-              disabled={!navOverflow.next || panelBusy}
-              onClick={() => scrollSections(1)}
-            >
-              <ChevronRight className="rtl:rotate-180" />
-            </Button>
-          </div>
+                    }
+                    onSectionChange(item.id);
+                  }}
+                  className={`flex shrink-0 items-center gap-2.5 rounded-lg px-2.5 py-2 text-start text-body transition-colors disabled:pointer-events-none disabled:opacity-50 ${
+                    active
+                      ? "bg-accent text-accent-foreground"
+                      : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                  }`}
+                >
+                  <Icon className="size-4 shrink-0" strokeWidth={1.75} />
+                  <span className="whitespace-nowrap">{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            className={`shrink-0 md:hidden ${navOverflow.previous || navOverflow.next ? "" : "invisible"}`}
+            aria-label={t`Next settings sections`}
+            disabled={!navOverflow.next || panelBusy}
+            onClick={() => scrollSections(1)}
+          >
+            <ChevronRight className="rtl:rotate-180" />
+          </Button>
+        </div>
 
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <SpaceRpcProvider spaceId={spaceId}>
             <div
-              data-testid="settings-header"
-              className="flex shrink-0 items-start justify-between gap-4 border-b border-border px-6 pb-5 pt-6 sm:px-8 sm:pt-7"
+              key={spaceId ?? "selected"}
+              data-testid="settings-scroll"
+              className={`min-h-0 flex-1 ${
+                section === "memory"
+                  ? "flex flex-col overflow-hidden"
+                  : "rk-scroll overflow-y-auto overscroll-contain px-6 pb-6 pt-6 sm:px-8 sm:pb-8"
+              }`}
             >
-              <div className="flex min-w-0 items-center gap-2">
-                {section === "space" ? (
-                  <Button
-                    variant="ghost"
-                    size="icon-sm"
-                    className="-ms-2 shrink-0"
-                    aria-label={t`Back`}
-                    disabled={panelBusy}
-                    onClick={() => onSectionChange("spaces")}
-                  >
-                    <ChevronLeft className="rtl:rotate-180" />
-                  </Button>
-                ) : null}
-                <div className="min-w-0">
-                  <DialogTitle className="break-words text-heading2 font-medium text-foreground">
-                    {sectionTitle}
-                  </DialogTitle>
-                  {sectionDescription ? (
-                    <DialogDescription className="mt-1 text-body text-muted-foreground">
-                      {sectionDescription}
-                    </DialogDescription>
-                  ) : null}
-                </div>
-              </div>
-              <div className="flex shrink-0 items-center gap-1">
-                {section === "organization" && organizationPage === "main" ? (
-                  <OrganizationOptionsMenu onActivityLog={() => setOrganizationPage("log")} />
-                ) : null}
-                <DialogClose
-                  aria-label={closeLabel}
-                  disabled={panelBusy}
-                  render={<Button variant="ghost" size="icon-sm" />}
-                >
-                  <XIcon />
-                </DialogClose>
-              </div>
-            </div>
-
-            <SpaceRpcProvider spaceId={spaceId}>
+              {/* Memory scrolls its own body and applies the same width there; Usage's table needs the room. */}
               <div
-                key={spaceId ?? "selected"}
-                data-testid="settings-scroll"
-                className={`min-h-0 flex-1 ${
-                  section === "memory"
-                    ? "flex flex-col overflow-hidden"
-                    : "rk-scroll overflow-y-auto overscroll-contain px-6 pb-6 pt-6 sm:px-8 sm:pb-8"
-                }`}
+                className={
+                  section === "memory" || section === "usage" ? "contents" : SETTINGS_CONTENT_WIDTH
+                }
               >
-                {/* Memory scrolls its own body and applies the same width there; Usage's table needs the room. */}
-                <div
-                  className={
-                    section === "memory" || section === "usage"
-                      ? "contents"
-                      : SETTINGS_CONTENT_WIDTH
-                  }
-                >
-                  {section === "general" ? (
-                    <GeneralSettingsPanels
-                      email={email}
-                      name={name}
-                      onNameSaved={onNameSaved}
-                      timezone={timezone}
-                      accountControls={access.accountAdmin}
-                      onTimezoneChange={access.accountAdmin ? onTimezoneChange : undefined}
-                      botAvatarSet={botAvatarSet}
-                      onBotAvatarSetChange={access.accountAdmin ? onBotAvatarSetChange : undefined}
-                      onAccountImported={onAccountImported}
-                      onImportAgent={onImportAgent}
-                      onOpenBot={onOpenBot}
-                    />
-                  ) : null}
-                  {section === "spaces" ? (
-                    <SpacesSettingsPanel
-                      spaces={spaces.filter(item => !access.governed || item.canRename)}
-                      onOpenSpace={(spaceId) => onOpenSpace?.(spaceId)}
-                      onNewSpace={!access.governed && onNewSpace ? (() => leaveSettings(onNewSpace)) : undefined}
-                    />
-                  ) : null}
-                  {section === "space" && space ? (
-                    <SpaceSettingsPanel
-                      managedMembership={access.governed}
-                      key={space.id}
-                      space={space}
-                      lone={spaces.length <= 1}
-                      onRename={(name, client) =>
-                        onRenameSpace?.(space.id, name, client) ?? Promise.resolve()
-                      }
-                      onDelete={() => onDeleteSpace?.(space.id) ?? Promise.resolve()}
-                      onLeft={(activeSpaceId) => onLeftSpace?.(space.id, activeSpaceId)}
-                      onClose={requestClose}
-                      onBusyChange={setVoiceBusy}
-                      // Billing acts on the Space the app shows, so only its plan is offered.
-                      onUpgrade={
-                        billingEnabled && space.id === selectedSpaceId()
-                          ? () => onSectionChange("billing")
-                          : undefined
-                      }
-                    />
-                  ) : null}
-                  {debugPanel}
-                  {section === "bot-debug" && (
-                    <a className="inline-flex rounded-lg border px-4 py-2 font-medium" href={debugWindowUrl()} target="_blank" rel="noopener" onClick={()=>setTimeout(requestClose,0)}>打开独立调试窗口</a>
-                  )}
-                  {section === "organization" ? (
-                    <OrganizationSettingsPanel
-                      page={organizationPage}
-                      onPageChange={setOrganizationPage}
-                      onBusyChange={setVoiceBusy}
-                    />
-                  ) : null}
-                  {section === "enterprise-standards" ? (
-                    <EnterpriseStandardsSettings key={space?.id} spaceId={space?.id} />
-                  ) : null}
-                  {section === "confirmations" ? <>{import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE==="1" && <h2 className="mb-4 font-medium">企业审批策略</h2>}<ApprovalRulesSettings scope="account" /></> : null}
-                  {section === "vault" ? <VaultSettings scope={vaultSpace ? "space" : "account"} /> : null}
-                  {section === "messaging" && messagingEnabled ? <MessagingSettingsPanel /> : null}
-                  {section === "wallet" && paymentWalletProvider ? (
-                    <PaymentWalletSettingsPanel provider={paymentWalletProvider} />
-                  ) : null}
-                  {section === "usage" ? (
+                {section === "general" ? (
+                  <GeneralSettingsPanels
+                    email={email}
+                    name={name}
+                    onNameSaved={onNameSaved}
+                    timezone={timezone}
+                    accountControls={access.accountAdmin}
+                    onTimezoneChange={access.accountAdmin ? onTimezoneChange : undefined}
+                    botAvatarSet={botAvatarSet}
+                    onBotAvatarSetChange={access.accountAdmin ? onBotAvatarSetChange : undefined}
+                    onAccountImported={onAccountImported}
+                    onImportAgent={onImportAgent}
+                    onOpenBot={onOpenBot}
+                  />
+                ) : null}
+                {section === "spaces" ? (
+                  <SpacesSettingsPanel
+                    spaces={spaces.filter((item) => !access.governed || item.canRename)}
+                    onOpenSpace={(spaceId) => onOpenSpace?.(spaceId)}
+                    onNewSpace={
+                      !access.governed && onNewSpace ? () => leaveSettings(onNewSpace) : undefined
+                    }
+                  />
+                ) : null}
+                {section === "space" && space ? (
+                  <SpaceSettingsPanel
+                    managedMembership={access.governed}
+                    key={space.id}
+                    space={space}
+                    lone={spaces.length <= 1}
+                    onRename={(name, client) =>
+                      onRenameSpace?.(space.id, name, client) ?? Promise.resolve()
+                    }
+                    onDelete={() => onDeleteSpace?.(space.id) ?? Promise.resolve()}
+                    onLeft={(activeSpaceId) => onLeftSpace?.(space.id, activeSpaceId)}
+                    onClose={requestClose}
+                    onBusyChange={setVoiceBusy}
+                    // Billing acts on the Space the app shows, so only its plan is offered.
+                    onUpgrade={
+                      billingEnabled && space.id === selectedSpaceId()
+                        ? () => onSectionChange("billing")
+                        : undefined
+                    }
+                  />
+                ) : null}
+                {debugPanel}
+                {section === "bot-debug" && (
+                  <a
+                    className="inline-flex rounded-lg border px-4 py-2 font-medium"
+                    href={debugWindowUrl()}
+                    target="_blank"
+                    rel="noopener"
+                    onClick={() => setCloseAfterOpen(true)}
+                  >
+                    打开独立调试窗口
+                  </a>
+                )}
+                {section === "organization" ? (
+                  <OrganizationSettingsPanel
+                    page={organizationPage}
+                    onPageChange={setOrganizationPage}
+                    onBusyChange={setVoiceBusy}
+                  />
+                ) : null}
+                {section === "enterprise-standards" ? (
+                  <EnterpriseStandardsSettings key={space?.id} spaceId={space?.id} />
+                ) : null}
+                {section === "confirmations" ? (
+                  <>
+                    {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" && (
+                      <SectionHeading as="h2" variant="heading" className="mb-4">
+                        企业审批策略
+                      </SectionHeading>
+                    )}
+                    <ApprovalRulesSettings scope="account" />
+                  </>
+                ) : null}
+                {section === "vault" ? (
+                  <VaultSettings scope={vaultSpace ? "space" : "account"} />
+                ) : null}
+                {section === "messaging" && messagingEnabled ? <MessagingSettingsPanel /> : null}
+                {section === "wallet" && paymentWalletProvider ? (
+                  <PaymentWalletSettingsPanel provider={paymentWalletProvider} />
+                ) : null}
+                {section === "usage" ? (
+                  import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" ? (
+                    activeOrganizationId && userId ? (
+                      <CompanyUsageTable
+                        key={JSON.stringify([activeOrganizationId, userId])}
+                        organizationId={activeOrganizationId}
+                        panelRef={usageRef}
+                      />
+                    ) : (
+                      <p role="status">正在读取当前组织…</p>
+                    )
+                  ) : (
                     <>
-                      {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" ? (
-                        activeOrganizationId && userId
-                          ? <CompanyUsageTable key={JSON.stringify([activeOrganizationId,userId])}
-                              organizationId={activeOrganizationId} panelRef={usageRef} />
-                          : <p role="status">正在读取当前组织…</p>
-                      ) : <><PlanUsage /><UsageSettingsPanel panelRef={usageRef} /></>}
+                      <PlanUsage />
+                      <UsageSettingsPanel panelRef={usageRef} />
                     </>
-                  ) : null}
-                  {section === "computer" && showComputer ? (
-                    <div className="space-y-8">
-                      <ComputerSettingsPanel
-                        setup={showComputerSetup}
-                        sandboxProvider={sandboxProvider}
-                        onSandboxProviderChange={(next) => {
-                          onSandboxProviderChange?.(next);
-                          holdComputerRecovery();
-                        }}
-                        onRecoveryDismissed={releaseComputerRecovery}
-                        computerSettingsEnabled={computerSettingsEnabled}
-                      >
-                        <CloudComputerSizes
-                          onUpgrade={billingEnabled ? () => onSectionChange("billing") : undefined}
-                        />
-                      </ComputerSettingsPanel>
-                      <ComputerDeviceSettings />
-                    </div>
-                  ) : null}
-                  {section === "labs" ? (
-                    <LabsSettingsPanel
-                      labs={labs}
-                      available={labsAvailable}
-                      onLabsChange={onLabsChange}
-                    />
-                  ) : null}
-                  {section === "billing" && billingEnabled ? (
-                    <BillingSettingsPanel client={shellRpc} />
-                  ) : null}
-                  {section === "updates" && showUpdates ? <UpdatesSettingsPanel /> : null}
-                  {section === "models" ? (
-                    <ModelSettingsOverlay embedded showTorchlingRouter={access.accountAdmin} scope="account" onClose={requestClose} />
-                  ) : null}
-                  {section === "memory" ? (
-                    <MemorySettingsOverlay onBusyChange={setMemoryBusy} />
-                  ) : null}
-                  {section === "voice" ? (<>
-                    {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE==="1" && <div className="mb-5"><h2 className="font-medium">企业语音</h2><p className="mt-1 text-sm text-muted-foreground">全体成员使用此处选定的语音。连接时请填写企业专用凭据。</p></div>}
+                  )
+                ) : null}
+                {section === "computer" && showComputer ? (
+                  <div className="space-y-8">
+                    <ComputerSettingsPanel
+                      setup={showComputerSetup}
+                      sandboxProvider={sandboxProvider}
+                      onSandboxProviderChange={(next) => {
+                        onSandboxProviderChange?.(next);
+                        holdComputerRecovery();
+                      }}
+                      onRecoveryDismissed={releaseComputerRecovery}
+                      computerSettingsEnabled={computerSettingsEnabled}
+                    >
+                      <CloudComputerSizes
+                        onUpgrade={billingEnabled ? () => onSectionChange("billing") : undefined}
+                      />
+                    </ComputerSettingsPanel>
+                    <ComputerDeviceSettings />
+                  </div>
+                ) : null}
+                {section === "billing" && billingEnabled ? (
+                  <BillingSettingsPanel client={shellRpc} />
+                ) : null}
+                {section === "updates" && showUpdates ? <UpdatesSettingsPanel /> : null}
+                {section === "models" ? (
+                  <ModelSettingsOverlay
+                    embedded
+                    showTorchlingRouter={access.accountAdmin}
+                    scope="account"
+                    onClose={requestClose}
+                  />
+                ) : null}
+                {section === "memory" ? (
+                  <MemorySettingsOverlay onBusyChange={setMemoryBusy} />
+                ) : null}
+                {section === "voice" ? (
+                  <>
+                    {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" && (
+                      <div className="mb-5">
+                        <SectionHeading as="h2" variant="heading">
+                          企业语音
+                        </SectionHeading>
+                        <p className="mt-1 text-body-sm text-muted-foreground">
+                          全体成员使用此处选定的语音。连接时请填写企业专用凭据。
+                        </p>
+                      </div>
+                    )}
                     <VoiceSettingsOverlay
                       embedded
                       scope="account"
                       onClose={requestClose}
                       onBusyChange={setVoiceBusy}
-                    /></>
-                  ) : null}
-                </div>
+                    />
+                  </>
+                ) : null}
               </div>
-            </SpaceRpcProvider>
-          </div>
+            </div>
+          </SpaceRpcProvider>
         </div>
-      </DialogContent>
-    </Dialog>
+      </div>
+    </TorchlingModal>
   );
 }

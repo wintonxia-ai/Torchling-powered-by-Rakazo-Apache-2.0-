@@ -121,7 +121,6 @@ function fixture({
   browser,
   spendingLimit = null,
   memoryProvider,
-  deploymentLabs,
   inbox = false,
   textBeforeCalls,
   replyMode = "chat",
@@ -131,8 +130,6 @@ function fixture({
   /** Text the model writes before its tool calls. */
   textBeforeCalls?: string;
   replyMode?: ReplyMode;
-  /** Labs on for the whole deployment, such as the ticket board. */
-  deploymentLabs?: string[];
   /** The Space's semantic memory provider; none by default. */
   memoryProvider?: Record<string, unknown>;
   /** A page browser on a graphical computer, so browser_act and computer_act are offered. */
@@ -733,7 +730,6 @@ function fixture({
     shutdownSignal,
     web,
     userDevices,
-    deploymentLabs,
     inboundEmailDomain: inbox ? "mail.example.test" : undefined,
   } as unknown as Parameters<typeof createRunExecutor>[0]);
   return {
@@ -3673,13 +3669,17 @@ describe("outbound destinations", () => {
     f.setCalls([
       {
         name: "web_fetch",
-        args: { url: "https://rakazo.com/docs/routines.md" },
+        args: { url: "https://www.torchling.com/explore/" },
         executionId: "call-1",
       },
-      { name: "web_fetch", args: { url: "https://rakazo.com/?q=secret" }, executionId: "call-2" },
+      {
+        name: "web_fetch",
+        args: { url: "https://www.torchling.com/explore/?q=secret" },
+        executionId: "call-2",
+      },
     ]);
     await f.run();
-    expect(f.fetchedUrls).toEqual(["https://rakazo.com/docs/routines.md"]);
+    expect(f.fetchedUrls).toEqual(["https://www.torchling.com/explore/"]);
     expect(isApprovalPausedResult(f.results[1])).toBe(true);
   });
 
@@ -4814,7 +4814,6 @@ describe("user_computer_shell", () => {
           ...ownRoutine,
           prompt: "Check the backups for OPS-1",
           existingSharedMemory: planted,
-          deploymentLabs: ["board"],
           memoryProvider: {
             describe: () => ({ capabilities: { recall: true, save: true, recallEachRun: true } }),
             recall: vi.fn(async () => ({ ok: true as const, value: [] })),

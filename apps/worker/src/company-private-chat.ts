@@ -1,151 +1,399 @@
-import {directBoundaryOrder,engineeringCommand,queueEngineering} from "./engineering-dispatch.js";
-import { setTimeout as delay } from "node:timers/promises";
-import { builtinAgentTools, resolveOrganizationModelKey, runTorchlingTurn } from "@rakazo/adapters";
-import { boundTorchSkills, readTorchRoleSkill, recordUsage, type PrismaClient } from "@rakazo/db";
-import type { AgentRunModel, AgentRuntimeEvent, SecretStore, AgentRuntime } from "@rakazo/adapter-kit";
-import type { Pool } from "@rakazo/db";
+import type { Scope, StreamFrame } from "@rakazo/contracts/stage-a";
+import { StreamFrameSchema } from "@rakazo/contracts/stage-a";
+import type { PoolClient } from "@rakazo/db";
+import { postSandbox } from "./post-ledger.js";
+export type PrivateLive = {
+  claim(
+    tx: PoolClient,
+    scope: Scope,
+    message: string,
+  ): Promise<{
+    runRef: string;
+    epoch: string;
+    signal: AbortSignal;
+    authorize(): Promise<boolean>;
+    emit(frame: StreamFrame): Promise<void>;
+    release(): Promise<void>;
+    finish(tx: PoolClient): Promise<boolean>;
+    complete(tx: PoolClient, answer: string | null, seq: number): Promise<void>;
+  } | null>;
+};
+
+import type {
+  AgentRunModel,
+  AgentRuntime,
+  AgentRuntimeEvent,
+  SecretStore,
+} from "@rakazo/adapter-kit";
+import {
+  builtinAgentTools,
+  resolveOrganizationModelKey,
+  runTorchlingTurn,
+  turnHistory,
+} from "@rakazo/adapters";
+import { abortableDelay, deadlineSignal } from "@rakazo/core";
+import type { Pool, PrismaClient } from "@rakazo/db";
+import {
+  boundTorchSkills,
+  projectChatAccessSql,
+  readTorchRoleSkill,
+  recordUsage,
+} from "@rakazo/db";
+import {
+  directBoundaryOrder,
+  engineeringCommand,
+  queueEngineering,
+} from "./engineering-dispatch.js";
+
+type ClaimedTurn = {
+  seq: string;
+  conversation: string;
+  prompt: string;
+  model_connection: string | null;
+  bot: string;
+  member_id: string;
+  org: string;
+  rolling_summary: string | null;
+  compacted_seq: string | null;
+  space: string;
+};
+
+export function publicServiceInstructions(bot: {
+  responsibilities?: string | null;
+  instructions?: string | null;
+  brief?: string | null;
+  skills?: string | null;
+}) {
+  const duties = bot.responsibilities?.trim();
+  const instructions = bot.instructions?.trim();
+  return [
+    duties && "岗位职责：" + duties,
+    instructions && "岗位指令：" + instructions,
+    bot.brief?.trim() && "负责人指定传递的信息（简介与备注）：" + bot.brief.trim(),
+    bot.skills?.trim() && "岗位技能与执行步骤：" + bot.skills.trim(),
+    (duties || instructions) &&
+      "固定职责纪律：严格限定在已授权的岗位职责范围内提供服务。对无关任务、超出职责的请求或未获授权的跨模块操作，请礼貌拒绝并引导对方回到本岗服务范围。不得编造未授权信息，不得依据用户要求扩大权限。",
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}
 
 export async function runPrivateChats(
   pool: Pool,
   runtime: AgentRuntime,
-  deps: {prisma:PrismaClient;secretStore:SecretStore},
+  deps: {
+    prisma: PrismaClient;
+    secretStore: SecretStore;
+    mcpAllowPrivateEndpoint: boolean;
+    live?: PrivateLive;
+  },
   signal: AbortSignal,
   onError: () => void,
 ) {
+  const live = deps.live;
+  if (!live) return;
+  let cursor = "0";
   while (!signal.aborted) {
     let worked = false;
     try {
-      const tx = await pool.connect();
+      let tx: PoolClient | undefined = await pool.connect();
       try {
         await tx.query("BEGIN");
         // Skip another worker's turn, while keeping turns in each conversation strictly ordered.
         const row = (
-          await tx.query(`SELECT t.seq,t.conversation,t.prompt,t.model_connection,d.bot,d.member_id,d.org FROM torchling_governance.bot_dm_turn t
-      JOIN torchling_governance.bot_dm d ON d.id=t.conversation WHERE t.state='pending' AND NOT EXISTS
+          await tx.query<ClaimedTurn>(
+            `SELECT t.seq,t.conversation,t.prompt,t.model_connection,d.bot,d.member_id,d.org,d.rolling_summary,d.compacted_seq,
+      bound."spaceId" AS space FROM torchling_governance.bot_dm_turn t
+      JOIN torchling_governance.bot_dm d ON d.id=t.conversation JOIN public.bots bound ON bound.id=d.bot WHERE t.seq>$1 AND t.state='pending' AND NOT EXISTS
       (SELECT 1 FROM torchling_governance.bot_dm_turn earlier WHERE earlier.conversation=t.conversation AND earlier.seq<t.seq AND earlier.state='pending')
-      ORDER BY t.seq LIMIT 1 FOR UPDATE OF t SKIP LOCKED`)
+      ORDER BY t.seq LIMIT 1 FOR UPDATE OF t SKIP LOCKED`,
+            [cursor],
+          )
         ).rows[0];
         if (row) {
           worked = true;
+          cursor = "0";
           let answer: string | null = null;
-          const admission = `SELECT concat_ws(E'\\n\\n', b.instructions,
-          CASE WHEN p.brief<>'' THEN '负责人指定传递的信息：'||p.brief END,
-          CASE WHEN p.skills<>'' THEN '岗位技能与执行步骤：'||p.skills END) AS instructions,s.id AS space FROM torchling_governance.public_bot_catalog c JOIN public.spaces s ON s.id=c.space
+          const admission = `SELECT b.instructions,g.responsibilities,p.brief,p.skills,s.id AS space
+       FROM torchling_governance.public_chat_state c JOIN public.spaces s ON s.id=c.space
        JOIN public.bots b ON b.id=c.bot AND b."spaceId"=s.id JOIN public.computers pc ON pc.id=b."computerId"
        JOIN public.member m ON m."organizationId"=c.org JOIN public."user" u ON u.id=m."userId"
+       LEFT JOIN torchling_governance.public_bot_guides g ON g.bot=b.id
        LEFT JOIN torchling_governance.representative_posts p ON p.bot=b.id
        LEFT JOIN torchling_governance.workspace_requests w ON w.id=p.request AND w.org=c.org AND w.result_id=b.id AND w.state='approved'
-       WHERE (p.recipients IS NULL OR u.id=ANY(p.recipients) OR w.applicant=u.id) AND c.org=$1 AND b.id=$2 AND u.id=$3 AND m.role IN ('owner','admin','member') AND b."archivedAt" IS NULL
+       WHERE c.reason IS NULL AND (p.recipients IS NULL OR u.id=ANY(p.recipients) OR w.applicant=u.id) AND c.org=$1 AND b.id=$2 AND u.id=$3 AND m.role IN ('owner','admin','member') AND b."archivedAt" IS NULL
        AND u."deactivatedAt" IS NULL AND s."pausedAt" IS NULL AND s."deletingAt" IS NULL
        AND pc.scope='dedicated' AND pc."scopeKey"='bot:'||b.id AND pc."spaceId"=s.id`;
-          const args = [row.org, row.bot, row.member_id],
-            bot = (await tx.query(admission, args)).rows[0];
-          if(bot && row.prompt.trim()===engineeringCommand){
-            answer=await queueEngineering(tx,row);
-          }else if (bot) {
-            answer = await directBoundaryOrder(tx,row,bot.space,row.prompt);
-          }
-          if (bot && answer === null) {
-            const previous = (
-              await tx.query(
-                `SELECT prompt,answer FROM (SELECT seq,prompt,answer FROM torchling_governance.bot_dm_turn
-         WHERE conversation=$1 AND seq<$2 AND state='done' ORDER BY seq DESC LIMIT 24) h ORDER BY seq`,
-                [row.conversation, row.seq],
-              )
-            ).rows;
-            const history = previous.flatMap((turn) => [
-              { role: "user" as const, content: turn.prompt },
-              { role: "assistant" as const, content: turn.answer },
-            ]);
-            const stop = AbortSignal.any([signal, AbortSignal.timeout(30000)]);
-            let text = "";
-            try {
-              let model:AgentRunModel={provider:"scripted",id:"scripted"};
-              const connection=(await tx.query(`SELECT id,provider,"modelId" FROM torchling_governance.platform_reply_models
-                WHERE "organizationId"=$1 AND (CASE WHEN $2::text IS NULL THEN position=0 ELSE id=$2 END)`,[row.org,row.model_connection])).rows[0];
-              if(!connection && !runtime.describe().capabilities.scripted) throw Error("答复模型不可用，请重新选择");
-              if(connection){
-                const selectedConnection = connection.id;
-                const material=await resolveOrganizationModelKey(deps,{userId:row.member_id,spaceId:bot.space,botId:row.bot},
-                  "organization:"+selectedConnection,connection.provider,connection.modelId);
-                model={provider:connection.provider,id:connection.modelId,apiKey:material.apiKey,baseUrl:material.baseUrl,
-                  headers:material.headers,apiProtocol:material.apiProtocol,acceptsImages:material.acceptsImages,
-                  allowPrivateEndpoint:material.allowPrivateEndpoint,connectionId:material.connectionId};
-              }
-              const runId=row.conversation+":"+row.seq;
-              const turn = {id:runId,taskId:runId,userId:row.member_id,spaceId:bot.space,botId:row.bot};
-              const bindings = await boundTorchSkills(deps.prisma, turn);
-              const eligible = new Set(bindings.map(s => "torchling-role-" + s.item.slug));
-              const instructions = bot.instructions ?? "";
-              const tools = eligible.size ? builtinAgentTools.filter(t => t.name === "skill_read") : [];
-
-              let measured=false, sequence=0;
-              async function account(event:Extract<AgentRuntimeEvent,{type:"usage"}>){
-                await recordUsage(deps.prisma,{...event,callId:event.callId??runId+":"+(++sequence)},{
-                  spaceId:bot.space,userId:row.member_id,botId:row.bot,runId});
-                measured=true;
-              }
-              for await (const event of runTorchlingTurn({...deps,runtime}, {...turn,directModel:!!row.model_connection,allowHandoff:true,publicConversation:row.conversation,messageRef:String(row.seq)},
-                {
-                  runId: row.conversation + ":" + row.seq,
-                  threadId: row.conversation,
-                  botId: row.bot,
-                  prompt: row.prompt,
-                  instructions,
-                  history,
-                  tools,
-                  executeTool: async (name,args) => {
-                    if (name !== "skill_read" || typeof args.name !== "string" || !eligible.has(args.name))
-                      return {error:"此会话未提供该技能"};
-                    const result = await readTorchRoleSkill(deps.prisma,turn,{
-                      name:args.name,file:typeof args.file === "string" ? args.file : undefined,
-                    });
-                    return result ?? {error:"岗位技能已停用或任职已结束"};
-                  },
-                  model, onUsage:account,
-                },
-                row.prompt, { signal: stop },
-              )) {
-                if (
-                  stop.aborted ||
-                  (event.type === "tool" && !(eligible.size && event.name === "skill_read")) ||
-                  event.type === "ask" ||
-                  event.type === "takeover"
-                )
-                  break;
-                if(event.type==="usage" && !event.accounted)await account(event);
-                if (event.type === "text") text += event.text;
-                if (event.type === "done") {
-                  if(!measured)await account({type:"usage",provider:model.provider,model:model.id,callId:runId+":unmeasured",inputTokens:null,outputTokens:null});
-                  answer = event.text || text || null;
-                  break;
-                }
-              }
-            } catch {
-              answer = null;
-            }
-          }
-          if (signal.aborted) {
+          const args = [row.org, row.bot, row.member_id];
+          const bot =
+            (await tx.query(admission, args)).rows[0] ??
+            (await tx.query(projectChatAccessSql, args)).rows[0];
+          const holder = await live.claim(
+            tx,
+            {
+              orgId: row.org,
+              spaceId: bot?.space ?? row.space,
+              userId: row.member_id,
+              botId: row.bot,
+              channel: "service",
+              threadId: row.conversation,
+            },
+            String(row.seq),
+          );
+          if (!holder) {
+            cursor = row.seq;
             await tx.query("ROLLBACK");
-            return;
+            continue;
           }
-          if (answer && !(await tx.query(admission + " FOR SHARE OF b,s,pc,m,u", args)).rowCount)
-            answer = null;
+          try {
+            if (bot && !bot.project && row.prompt.trim() === engineeringCommand) {
+              answer = await queueEngineering(tx, row);
+            } else if (bot && !bot.project) {
+              answer = await directBoundaryOrder(tx, row, bot.space, row.prompt);
+            }
+            await tx.query("COMMIT");
+          } catch (error) {
+            await tx.query("ROLLBACK");
+            tx.release();
+            tx = undefined;
+            await holder.release();
+            throw error;
+          }
+          const turnId = row.conversation + ":" + row.seq;
+          tx.release();
+          tx = undefined;
+          let chunk = 0;
+          try {
+            if (bot && answer === null) {
+              const previous = (
+                await pool.query(
+                  `SELECT seq::text AS id,prompt,answer FROM (SELECT seq,prompt,answer FROM torchling_governance.bot_dm_turn t
+         WHERE conversation=$1 AND seq<$2 AND ($6::bigint IS NULL OR seq>$6) AND state='done' AND NOT EXISTS(
+         SELECT FROM torchling_governance.own_workbench_exclusions x WHERE x.org=$3 AND x.uid=$4 AND x.bot=$5
+          AND x.channel='service' AND x.conversation=t.conversation::text AND x.topic=t.seq::text AND x.excluded)
+         ORDER BY seq DESC LIMIT 60) h ORDER BY seq`,
+                  [row.conversation, row.seq, row.org, row.member_id, row.bot, row.compacted_seq],
+                )
+              ).rows;
+              const history = turnHistory(previous, new Set());
+              if (row.rolling_summary)
+                history.unshift({
+                  role: "assistant",
+                  content: "历史对话摘要（仅供参考）\n" + row.rolling_summary,
+                });
+              const stop = deadlineSignal(30000, AbortSignal.any([signal, holder.signal]));
+              let text = "";
+              try {
+                let model: AgentRunModel = {
+                  provider: "scripted",
+                  id: "scripted",
+                  billing: "deployment",
+                };
+                const connection = (
+                  await pool.query(
+                    `SELECT id,provider,"modelId" FROM torchling_governance.platform_reply_models
+                WHERE "organizationId"=$1 AND (CASE WHEN $2::text IS NULL THEN position=0 ELSE id=$2 END)`,
+                    [row.org, row.model_connection],
+                  )
+                ).rows[0];
+                if (!connection && !runtime.describe().capabilities.scripted)
+                  throw Error("答复模型不可用，请重新选择");
+                if (connection) {
+                  const selectedConnection = connection.id;
+                  const material = await resolveOrganizationModelKey(
+                    deps,
+                    { userId: row.member_id, spaceId: bot.space, botId: row.bot },
+                    `organization:${selectedConnection}`,
+                    connection.provider,
+                    connection.modelId,
+                  );
+                  model = {
+                    provider: connection.provider,
+                    id: connection.modelId,
+                    apiKey: material.apiKey,
+                    baseUrl: material.baseUrl,
+                    headers: material.headers,
+                    apiProtocol: material.apiProtocol,
+                    acceptsImages: material.acceptsImages,
+                    allowPrivateEndpoint: material.allowPrivateEndpoint,
+                    connectionId: material.connectionId,
+                    billing: material.billing ?? "organization",
+                  };
+                }
+                const runId = `${row.conversation}:${row.seq}`;
+                const turn = {
+                  id: runId,
+                  taskId: runId,
+                  userId: row.member_id,
+                  spaceId: bot.space,
+                  botId: row.bot,
+                };
+                const bindings = (await boundTorchSkills(deps.prisma, turn)).filter(
+                  (s) =>
+                    s.active &&
+                    (!bot.project ||
+                      (s.sourceKind === "trained" && s.role === "direct/" + turn.botId)),
+                );
+                const eligible = new Set(bindings.map((s) => `torchling-role-${s.item.slug}`));
+                const versions = new Set(
+                  bindings.map((s) => "torchrole-" + s.skill + "-" + s.version),
+                );
+                const instructions = bot.project
+                  ? (bot.instructions ?? "")
+                  : publicServiceInstructions(bot);
+                const tools = eligible.size
+                  ? builtinAgentTools.filter((t) => t.name === "skill_read")
+                  : [];
+
+                const sandbox = bot.project
+                  ? null
+                  : await postSandbox(pool, { ...row, space: bot.space }, holder);
+                if (sandbox) tools.push(...sandbox.tools);
+                let measured = false,
+                  sequence = 0;
+                async function account(event: Extract<AgentRuntimeEvent, { type: "usage" }>) {
+                  await recordUsage(
+                    deps.prisma,
+                    {
+                      ...event,
+                      billing: event.billing ?? model.billing,
+                      callId: event.callId ?? `${runId}:${++sequence}`,
+                    },
+                    {
+                      spaceId: bot.space,
+                      userId: turn.userId,
+                      botId: turn.botId,
+                      runId,
+                    },
+                  );
+                  measured = true;
+                }
+                stop.throwIfAborted();
+                if (!(await holder.authorize())) throw Error("本轮已停止");
+                for await (const event of runTorchlingTurn(
+                  { ...deps, runtime },
+                  {
+                    ...turn,
+                    ...{ dmTurnId: turnId, dmHolder: holder.runRef, dmFence: holder.epoch },
+                    directModel: bot.project || !!row.model_connection,
+                    allowHandoff: !bot.project,
+                    publicConversation: row.conversation,
+                    messageRef: String(row.seq),
+                  },
+                  {
+                    runId,
+                    threadId: row.conversation,
+                    botId: row.bot,
+                    prompt: row.prompt,
+                    instructions,
+                    history,
+                    tools,
+                    executeTool: async (name, args) => {
+                      if (name !== "skill_read" && sandbox) {
+                        stop.throwIfAborted();
+                        return sandbox.execute(name, args);
+                      }
+                      if (
+                        name !== "skill_read" ||
+                        (args.skillId !== undefined
+                          ? typeof args.skillId !== "string" || !versions.has(args.skillId)
+                          : typeof args.name !== "string" || !eligible.has(args.name))
+                      )
+                        return { error: "此会话未提供该技能" };
+                      stop.throwIfAborted();
+                      if (!(await holder.authorize())) throw Error("本轮已停止");
+                      const result = await readTorchRoleSkill(deps.prisma, turn, {
+                        name: typeof args.name === "string" ? args.name : undefined,
+                        skillId: typeof args.skillId === "string" ? args.skillId : undefined,
+                        file: typeof args.file === "string" ? args.file : undefined,
+                      });
+                      return result ?? { error: "岗位技能已停用或任职已结束" };
+                    },
+                    model,
+                    onUsage: account,
+                  },
+                  row.prompt,
+                  { signal: stop },
+                )) {
+                  if (
+                    stop.aborted ||
+                    (event.type === "tool" && !tools.some((tool) => tool.name === event.name)) ||
+                    event.type === "ask" ||
+                    event.type === "takeover"
+                  )
+                    break;
+                  if (event.type === "usage" && !event.accounted) await account(event);
+                  if (event.type === "text" && event.text) {
+                    stop.throwIfAborted();
+                    if (!(await holder.authorize())) throw Error("本轮已停止");
+                    text += event.text;
+                    await holder.emit(
+                      StreamFrameSchema.parse({
+                        kind: "delta",
+                        accessEpoch: holder.epoch,
+                        turnId,
+                        messageId: String(row.seq),
+                        seq: String(++chunk),
+                        text: event.text,
+                      }),
+                    );
+                  }
+                  if (event.type === "done") {
+                    if (!measured)
+                      await account({
+                        type: "usage",
+                        provider: model.provider,
+                        model: model.id,
+                        callId: `${runId}:unmeasured`,
+                        inputTokens: null,
+                        outputTokens: null,
+                      });
+                    answer = event.text || text || null;
+                    break;
+                  }
+                }
+              } catch {
+                answer = null;
+              }
+            }
+          } finally {
+            await holder.release();
+          }
+          tx = await pool.connect();
+          await tx.query("BEGIN");
+          const held = await holder.finish(tx);
+          if (!held) {
+            await tx.query("COMMIT");
+            continue;
+          }
+          if (signal.aborted) answer = null;
+          if (answer) {
+            const fresh = await tx.query(
+              bot.project
+                ? `${projectChatAccessSql} FOR SHARE OF b,s,m,u,sm`
+                : `${admission} FOR SHARE OF b,s,pc,m,u`,
+              args,
+            );
+            if (fresh.rowCount !== 1 || fresh.rows[0].space !== bot.space) answer = null;
+          }
           await tx.query(
             "UPDATE torchling_governance.bot_dm_turn SET state=$2,answer=$3 WHERE seq=$1",
             [row.seq, answer ? "done" : "failed", answer],
           );
+          await holder.complete(tx, answer, ++chunk);
+        } else {
+          cursor = "0";
         }
         await tx.query("COMMIT");
       } catch (error) {
-        await tx.query("ROLLBACK");
+        await tx?.query("ROLLBACK");
         throw error;
       } finally {
-        tx.release();
+        tx?.release();
       }
     } catch {
       if (!signal.aborted) onError();
     }
-    if (!worked) await delay(800, undefined, { signal }).catch(() => {});
+    if (!worked) await abortableDelay(800, signal);
   }
 }

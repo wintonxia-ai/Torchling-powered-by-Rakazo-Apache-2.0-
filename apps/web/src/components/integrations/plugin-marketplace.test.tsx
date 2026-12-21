@@ -49,7 +49,8 @@ vi.mock("@lingui/react/macro", () => ({
   Trans: ({ children }: { children: ReactNode }) => children,
   Plural: ({ value, other }: { value: number; other: string }) => other.replace("#", `${value}`),
 }));
-vi.mock("@rakazo/ui-web", () => {
+vi.mock("@rakazo/ui-web", async (importOriginal) => {
+  const { SectionHeading } = await importOriginal<typeof import("@rakazo/ui-web")>();
   const Container = ({ children, summary }: { children?: ReactNode; summary?: ReactNode }) => (
     <div>
       {summary}
@@ -57,6 +58,7 @@ vi.mock("@rakazo/ui-web", () => {
     </div>
   );
   return {
+    SectionHeading,
     Disclosure: Container,
     Spinner: () => <span role="status" />,
     Button: ({
@@ -186,7 +188,7 @@ describe("plugin detail", () => {
     try {
       await render({ description: "Search, read, draft, and manage email." });
       expect(api.preview).toHaveBeenCalledWith({ source });
-      expect(container.querySelector("h2")?.textContent).toBe("Notes");
+      expect(container.querySelector("h2")?.textContent).toBe("笔记记录与整理");
       expect(container.querySelector("[data-testid='plugin-detail'] > p")?.textContent).toBe(
         "搜索、阅读、起草和管理邮件。",
       );
@@ -257,7 +259,7 @@ describe("plugin detail", () => {
     await click("Sign in");
     const alert = container.querySelector('[role="alert"]');
     expect(alert?.querySelector("a")?.getAttribute("href")).toBe(
-      "https://rakazo.com/docs/troubleshooting/#mcp-oauth-redirect-mismatch",
+      "https://www.torchling.com/explore/",
     );
     api.connect.mockRejectedValue(new Error("Could not sign in"));
     await click("Sign in");
@@ -390,6 +392,21 @@ describe("plugin detail", () => {
       expect(signIn).toEqual(actions);
     },
   );
+});
+
+it("opens the skill card by keyboard with the source and action visible", async () => {
+  const onOpen = vi.fn();
+  await act(async () =>
+    root.render(
+      <PluginRow card name="Demo" description="检查交付" installed={false} onOpen={onOpen} />,
+    ),
+  );
+  const card = container.querySelector<HTMLButtonElement>("button[data-testid=plugin-row]");
+  expect(card?.textContent).toContain("Demo第三方检查交付Add");
+  card?.focus();
+  expect(document.activeElement).toBe(card);
+  card?.click();
+  expect(onOpen).toHaveBeenCalledOnce();
 });
 
 describe("integration fallback icons", () => {

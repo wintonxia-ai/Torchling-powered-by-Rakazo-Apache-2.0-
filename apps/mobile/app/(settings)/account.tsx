@@ -1,7 +1,7 @@
 import { ph } from "@lingui/core/macro";
 import { useLingui } from "@lingui/react/macro";
 import type { BillingStatus, PlanLimits, UsageSummary } from "@rakazo/contracts";
-import { hasLab, modelCreditsUsd } from "@rakazo/contracts";
+import { modelCreditsUsd } from "@rakazo/contracts";
 import { accountDisplay, formatTimeUntil } from "@rakazo/core";
 import type { Href } from "expo-router";
 import { useFocusEffect, useLocalSearchParams, useRouter } from "expo-router";
@@ -267,15 +267,11 @@ export default function Account() {
       href: "/shared-pages",
       icon: { ios: "doc.on.doc", android: "documents-outline" },
     },
-    ...(hasLab(me?.labs, "board")
-      ? [
-          {
-            title: t`Board`,
-            href: "/board",
-            icon: { ios: "rectangle.split.3x1", android: "grid-outline" },
-          } as const,
-        ]
-      : []),
+    {
+      title: t`Board`,
+      href: "/board",
+      icon: { ios: "rectangle.split.3x1", android: "grid-outline" },
+    } as const,
   ];
 
   return (
@@ -391,15 +387,6 @@ export default function Account() {
                     title: t`Messaging`,
                     href: "/messaging",
                     icon: { ios: "message", android: "chatbubble-outline" },
-                  } as const,
-                ]
-              : []),
-            ...(me?.labsAvailable?.length
-              ? [
-                  {
-                    title: t`Labs`,
-                    href: "/labs",
-                    icon: { ios: "flask", android: "flask-outline" },
                   } as const,
                 ]
               : []),

@@ -1,0 +1,1 @@
+{"platform":"win32","node":"v24.24.0","dir":{"code":"EPERM","syscall":"symlink"},"file":{"code":"EPERM","syscall":"symlink"},"stubAlias":true,"afterUnstub":true,"relative":"skills\\tool\\SKILL.md","posix":"skills/tool/SKILL.md","absolute":"D:\\srv"}

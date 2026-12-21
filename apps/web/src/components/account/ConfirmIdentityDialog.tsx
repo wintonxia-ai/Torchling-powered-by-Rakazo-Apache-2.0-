@@ -1,17 +1,7 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import type { AccountSecurity } from "@rakazo/contracts";
 import { identityConfirmationProviders, runWithIdentityConfirmation } from "@rakazo/contracts";
-import {
-  Button,
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  Field,
-  FieldError,
-  FieldLabel,
-  Input,
-} from "@rakazo/ui-web";
+import { Button, Field, FieldError, FieldLabel, Input } from "@rakazo/ui-web";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   confirmIdentity,
@@ -21,6 +11,7 @@ import {
 import { authClient } from "../../lib/auth/auth";
 import { runSsoFlow } from "../../lib/auth/sso-flow";
 import { authErrorText } from "../../lib/query/user-error";
+import { TorchlingModal } from "../TorchlingModal";
 
 /**
  * Asks the signed-in person to confirm it's them: their password, or for accounts without one,
@@ -87,111 +78,109 @@ export function ConfirmIdentityDialog({
   }
   const proof = security?.hasPassword ? password : sent ? code.trim() : "";
   return (
-    <Dialog open={open} onOpenChange={(next) => !next && onDone(false)}>
-      <DialogContent className="sm:max-w-sm">
-        <DialogHeader>
-          <DialogTitle>
-            <Trans>Confirm it's you</Trans>
-          </DialogTitle>
-        </DialogHeader>
-        <form
-          className="space-y-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!proof || pending) return;
-            void action(
-              () => confirmIdentity(security?.hasPassword ? { password } : { code: proof }),
-              () => onDone(true),
-            );
-          }}
-        >
-          {security?.hasPassword ? (
-            <Field>
-              <FieldLabel htmlFor="confirm-identity-password">
-                <Trans>Password</Trans>
-              </FieldLabel>
-              <Input
-                id="confirm-identity-password"
-                type="password"
-                autoComplete="current-password"
-                autoFocus
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-              />
-            </Field>
-          ) : security ? (
-            <>
-              {identityConfirmationProviders(security).map((provider) => (
-                <Button
-                  key={provider.id}
-                  type="button"
-                  variant="outline"
-                  className="w-full"
-                  disabled={pending}
-                  onClick={() =>
-                    void action(async () => {
-                      const result = await runSsoFlow(
-                        (disableRedirect, callbackURL) =>
-                          authClient.signIn.social({
-                            disableRedirect,
-                            provider: provider.id,
-                            additionalData: { reauthenticate: true },
-                            callbackURL: callbackURL(window.location.href),
-                            errorCallbackURL: callbackURL(window.location.href),
-                          }),
-                        [window.location.href],
-                      );
-                      if (result.error)
-                        throw new Error(authErrorText(result.error, t`Could not continue`));
-                    })
-                  }
-                >
-                  <Trans>Sign in again</Trans>
-                </Button>
-              ))}
-              {security.emailDeletion && sent ? (
-                <Field>
-                  <FieldLabel htmlFor="confirm-identity-code">
-                    <Trans>Code</Trans>
-                  </FieldLabel>
-                  <Input
-                    id="confirm-identity-code"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    autoFocus
-                    value={code}
-                    onChange={(event) => setCode(event.target.value)}
-                  />
-                </Field>
-              ) : null}
-              {/* Stays available after sending, as a code expires and locks after three tries. */}
-              {security.emailDeletion ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="w-full"
-                  disabled={pending}
-                  onClick={() =>
-                    void action(requestIdentityCode, () => {
-                      setCode("");
-                      setSent(true);
-                    })
-                  }
-                >
-                  <Trans>Email me a code</Trans>
-                </Button>
-              ) : null}
-            </>
-          ) : null}
-          <FieldError>{error}</FieldError>
-          {security?.hasPassword || sent ? (
-            <Button type="submit" className="w-full" disabled={pending || !proof}>
-              <Trans>Continue</Trans>
-            </Button>
-          ) : null}
-        </form>
-      </DialogContent>
-    </Dialog>
+    <TorchlingModal
+      size="sm"
+      open={open}
+      title={<Trans>Confirm it's you</Trans>}
+      onClose={() => onDone(false)}
+    >
+      <form
+        className="space-y-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!proof || pending) return;
+          void action(
+            () => confirmIdentity(security?.hasPassword ? { password } : { code: proof }),
+            () => onDone(true),
+          );
+        }}
+      >
+        {security?.hasPassword ? (
+          <Field>
+            <FieldLabel htmlFor="confirm-identity-password">
+              <Trans>Password</Trans>
+            </FieldLabel>
+            <Input
+              id="confirm-identity-password"
+              type="password"
+              autoComplete="current-password"
+              autoFocus
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+            />
+          </Field>
+        ) : security ? (
+          <>
+            {identityConfirmationProviders(security).map((provider) => (
+              <Button
+                key={provider.id}
+                type="button"
+                variant="outline"
+                className="w-full"
+                disabled={pending}
+                onClick={() =>
+                  void action(async () => {
+                    const result = await runSsoFlow(
+                      (disableRedirect, callbackURL) =>
+                        authClient.signIn.social({
+                          disableRedirect,
+                          provider: provider.id,
+                          additionalData: { reauthenticate: true },
+                          callbackURL: callbackURL(window.location.href),
+                          errorCallbackURL: callbackURL(window.location.href),
+                        }),
+                      [window.location.href],
+                    );
+                    if (result.error)
+                      throw new Error(authErrorText(result.error, t`Could not continue`));
+                  })
+                }
+              >
+                <Trans>Sign in again</Trans>
+              </Button>
+            ))}
+            {security.emailDeletion && sent ? (
+              <Field>
+                <FieldLabel htmlFor="confirm-identity-code">
+                  <Trans>Code</Trans>
+                </FieldLabel>
+                <Input
+                  id="confirm-identity-code"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  autoFocus
+                  value={code}
+                  onChange={(event) => setCode(event.target.value)}
+                />
+              </Field>
+            ) : null}
+            {/* Stays available after sending, as a code expires and locks after three tries. */}
+            {security.emailDeletion ? (
+              <Button
+                type="button"
+                variant="outline"
+                className="w-full"
+                disabled={pending}
+                onClick={() =>
+                  void action(requestIdentityCode, () => {
+                    setCode("");
+                    setSent(true);
+                  })
+                }
+              >
+                <Trans>Email me a code</Trans>
+              </Button>
+            ) : null}
+          </>
+        ) : null}
+        <FieldError>{error}</FieldError>
+        {security?.hasPassword || sent ? (
+          <Button type="submit" className="w-full" disabled={pending || !proof}>
+            <Trans>Continue</Trans>
+          </Button>
+        ) : null}
+      </form>
+    </TorchlingModal>
   );
 }
 

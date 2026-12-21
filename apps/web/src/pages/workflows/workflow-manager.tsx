@@ -1,16 +1,62 @@
-import { WorkflowConfirmation, type PendingWorkflow } from "./workflow-confirmation.js";
-import { workflowMethodNames, WorkflowDraftSchema, type DraftSummary, type WorkflowDraft } from "@rakazo/contracts";
-import { Button, Field, FieldLabel, Input, Textarea } from "@rakazo/ui-web";
+import { t } from "@lingui/core/macro";
+import type { DraftSummary, WorkflowDraft } from "@rakazo/contracts";
+import { DraftSaveSchema, workflowMethodNames } from "@rakazo/contracts";
+import { deadlineSignal } from "@rakazo/core";
+import {
+  Badge,
+  Button,
+  Empty,
+  Field,
+  FieldLabel,
+  Input,
+  SectionHeading,
+  Textarea,
+} from "@rakazo/ui-web";
 import { ArrowLeft, ChevronRight, GitBranch, Plus, Search } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
-import { withSpaceHeaders } from "../../lib/query/rpc";
+import { useInRouterContext, useSearchParams } from "react-router-dom";
+import { z } from "zod";
+import { Notice } from "../../components/Notice";
+import { useTorchlingConfirm } from "../../components/TorchlingModal";
+import { useQueryUserId, useSave } from "../../lib/query/query";
+import { selectedSpaceId, withSpaceHeaders } from "../../lib/query/rpc";
 import { useBoundSpaceId } from "../../lib/query/space-rpc";
-import { useQueryUserId } from "../../lib/query/query";
-import { WorkflowOperations } from "./workflow-operations";
+import { useEventListener } from "../../lib/use-event-listener";
+import { dispatchable, refusalText } from "./dispatchable";
 import { makeNode, WorkflowCanvas } from "./workflow-canvas";
+import type { PendingWorkflow } from "./workflow-confirmation.js";
+import { readConfirmation, WorkflowConfirmation } from "./workflow-confirmation.js";
+import { WorkflowOperations } from "./workflow-operations";
+
 type Entry = { id: string; revision: number; definition: WorkflowDraft };
+class PublicationFailure extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+    readonly issues: string[] | null = null,
+  ) {
+    super(message);
+  }
+}
+const summaries = z.array(
+  z.object({
+    id: z.uuid(),
+    name: z.string(),
+    category: z.string(),
+    revision: z.int().positive(),
+    updatedAt: z.string(),
+  }),
+);
+function savedEntry(id: string, body: { revision: number; definition: unknown }) {
+  const entry = DraftSaveSchema.parse({ id, revision: body.revision, definition: body.definition });
+  if (!entry.revision) throw Error(t`未能核实草稿修订，请重新读取。`);
+  return entry;
+}
 const endpoint = "/api/v1/torchling/workflow-drafts";
-function blank(): Entry {
+function blank(botId?: string): Entry {
+  const start = makeNode("START", 32, 64),
+    end = makeNode("END", botId ? 756 : 396, 64);
+  const task = botId ? { ...makeNode("BOT_TASK", 396, 64), botId } : null;
   return {
     id: crypto.randomUUID(),
     revision: 0,
@@ -18,53 +64,123 @@ function blank(): Entry {
       schemaVersion: 1,
       name: "未命名工作流",
       category: "",
-      nodes: [makeNode("START", 32, 64), makeNode("END", 396, 64)],
-      edges: [],
+      nodes: task ? [start, task, end] : [start, end],
+      edges: task
+        ? [
+            { from: start.id, to: task.id, condition: "", maxReturns: 0 },
+            { from: task.id, to: end.id, condition: "", maxReturns: 0 },
+          ]
+        : [],
     },
   };
 }
 export function WorkflowManager({
-  bots,
+  bots: available,
   draftId,
+  surface,
+  draftOnly = false,
 }: {
+  draftOnly?: boolean;
+  surface?: "embedded" | "dialog";
   draftId?: string;
   bots: { id: string; name: string }[];
 }) {
-  const space = useBoundSpaceId(),
+  const bots = dispatchable(available);
+  const inRouter = useInRouterContext();
+  const bound = useBoundSpaceId(),
     user = useQueryUserId();
+  const space = bound === undefined ? selectedSpaceId() : bound;
+  if (!space || !user) return <Notice tone="error">{t`请先登录并选择工作空间。`}</Notice>;
+  if (surface === "embedded" && inRouter)
+    return (
+      <FromTaskRoute
+        space={space}
+        user={user}
+        bots={bots}
+        draftId={draftId}
+        draftOnly={draftOnly}
+      />
+    );
   return (
     <Manager
-      key={JSON.stringify([space, user, draftId])}
+      key={JSON.stringify([space, user, draftId, draftOnly])}
+      embedded={surface === "embedded"}
+      draftOnly={draftOnly}
       initialDraft={draftId}
       space={space}
       bots={bots}
     />
   );
 }
+function FromTaskRoute({
+  space,
+  user,
+  bots,
+  draftId,
+  draftOnly,
+}: {
+  space: string;
+  user: string;
+  bots: { id: string; name: string }[];
+  draftId?: string;
+  draftOnly: boolean;
+}) {
+  const [params] = useSearchParams();
+  const target = params.get("workflow-bot");
+  if (target && (params.get("spaceId") !== space || !bots.some((bot) => bot.id === target)))
+    return <Notice tone="error">请核对所选空间和 Bot 的访问权限。</Notice>;
+  return (
+    <Manager
+      key={JSON.stringify([space, user, draftId, draftOnly, target])}
+      embedded
+      draftOnly={draftOnly}
+      initialDraft={draftId}
+      space={space}
+      bots={bots}
+      target={target ?? undefined}
+    />
+  );
+}
 function Manager({
+  target,
+  embedded,
+  draftOnly,
   initialDraft,
   space,
   bots,
 }: {
+  target?: string;
+  embedded: boolean;
+  draftOnly: boolean;
   initialDraft?: string;
-  space: string | null | undefined;
+  space: string;
   bots: { id: string; name: string }[];
 }) {
-  const [pending, setPending] = useState<PendingWorkflow | null>(null);
+  const { confirmAction, confirmationModal } = useTorchlingConfirm();
+  const [confirmation, setConfirmation] = useState<PendingWorkflow | null>(null);
   const [operations, setOperations] = useState(false);
   const [rows, setRows] = useState<DraftSummary[] | null>(null),
-    [entry, setEntry] = useState<Entry | null>(null);
+    [entry, setEntry] = useState<Entry | null>(() =>
+      initialDraft === "new" ? blank(target) : null,
+    );
   const [search, setSearch] = useState(""),
     [error, setError] = useState(""),
     [status, setStatus] = useState(""),
-    [busy, setBusy] = useState(false);
-  useEffect(()=>setPending(null),[entry?.id,entry?.revision]);
+    [readingOrSaving, setBusy] = useState(false);
   const [dirty, setDirty] = useState(false),
     [conflict, setConflict] = useState(false),
     [issues, setIssues] = useState<string[] | null>(null);
   const request = useCallback(
     (url: string, init?: RequestInit) =>
-      fetch(url, { ...init, cache: "no-store", headers: withSpaceHeaders(init?.headers, space) }),
+      fetch(url, {
+        ...init,
+        cache: "no-store",
+        credentials: "same-origin",
+        mode: "same-origin",
+        redirect: "error",
+        signal: deadlineSignal(30000, init?.signal ?? undefined),
+        headers: withSpaceHeaders(init?.headers, space),
+      }),
     [space],
   );
   const list = useCallback(
@@ -73,29 +189,29 @@ function Manager({
       try {
         const r = await request(endpoint, { signal });
         if (!r.ok) throw Error();
-        setRows((await r.json()).items);
+        const { items } = await r.json();
+        if (!signal?.aborted) setRows(summaries.parse(items));
       } catch {
-        if (!signal?.aborted) setError("读取草稿列表失败");
+        if (!signal?.aborted) {
+          setRows(null);
+          setError(t`读取草稿列表失败，请检查空间权限后重试。`);
+        }
       }
     },
     [request],
   );
   useEffect(() => {
     const controller = new AbortController();
+    if (initialDraft === "new") return;
     if (initialDraft) {
       setBusy(true);
-      void request(endpoint + "?id=" + encodeURIComponent(initialDraft), {
+      void request(`${endpoint}?id=${encodeURIComponent(initialDraft)}`, {
         signal: controller.signal,
       })
         .then(async (r) => {
           if (!r.ok) throw Error();
           const b = await r.json();
-          if (!controller.signal.aborted)
-            setEntry({
-              id: initialDraft,
-              revision: b.revision,
-              definition: WorkflowDraftSchema.parse(b.definition),
-            });
+          if (!controller.signal.aborted) setEntry(savedEntry(initialDraft, b));
         })
         .catch(() => {
           if (!controller.signal.aborted) setError("当前工作台无法打开这个草稿");
@@ -106,18 +222,16 @@ function Manager({
     } else void list(controller.signal);
     return () => controller.abort();
   }, [list, request, initialDraft]);
-  useEffect(() => {
+  useEventListener(window, "beforeunload", (event) => {
     if (!dirty) return;
-    const warn = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = "";
-    };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+    event.preventDefault();
+    event.returnValue = "";
+  });
   const [undo, setUndo] = useState<WorkflowDraft[]>([]),
     [redo, setRedo] = useState<WorkflowDraft[]>([]);
   function reset(next: Entry | null) {
+    publication.reset();
+    setConfirmation(null);
     setUndo([]);
     setRedo([]);
     setEntry(next);
@@ -131,14 +245,10 @@ function Manager({
     setBusy(true);
     setError("");
     try {
-      const r = await request(endpoint + "?id=" + encodeURIComponent(id));
+      const r = await request(`${endpoint}?id=${encodeURIComponent(id)}`);
       if (!r.ok) throw Error();
       const body = await r.json();
-      reset({
-        id,
-        revision: body.revision,
-        definition: WorkflowDraftSchema.parse(body.definition),
-      });
+      reset(savedEntry(id, body));
     } catch {
       setError("打开草稿失败");
     } finally {
@@ -164,6 +274,7 @@ function Manager({
   }
   function applyDefinition(definition: WorkflowDraft) {
     if (!entry) return;
+    setConfirmation(null);
     setEntry({ ...entry, definition });
     setDirty(true);
     setStatus("");
@@ -175,12 +286,12 @@ function Manager({
     setError("");
     setIssues(null);
     try {
-      const r = await request(endpoint + "?validate=1", {
+      const r = await request(`${endpoint}?validate=1`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(entry),
       });
-      if (!r.ok) throw Error("未能校验，请重试");
+      if (!r.ok) throw Error(await refusalText(r, "未能校验，请重试"));
       setIssues((await r.json()).issues);
     } catch (e) {
       setError(e instanceof Error ? e.message : "校验失败");
@@ -188,30 +299,76 @@ function Manager({
       setBusy(false);
     }
   }
-  async function publish() {
-    if (!entry || dirty || busy || !entry.revision) return;
-    if (!window.confirm("发布当前已保存的工作流版本？")) return;
-    setBusy(true);
-    setError("");
-    try {
-      setPending(null);
-      const r = await request(endpoint + "?publish=1", {
+  const publication = useSave<Entry, PendingWorkflow | null>({
+    save: async (saved) => {
+      const response = await request(`${endpoint}?publish=1`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify(entry),
+        body: JSON.stringify(saved),
       });
-      const body = await r.json();
-      if (body.confirmation) {setPending(body.confirmation);return;}
-      if (!r.ok) {
-        setIssues(body.issues ?? null);
-        throw Error(body.error || "发布失败");
+      if ([401, 403].includes(response.status))
+        throw new PublicationFailure(
+          response.status,
+          await refusalText(response, t`没有发布权限，请核对当前空间和负责人协调授权。`),
+        );
+      const body = await response.json();
+      const pending = readConfirmation(response.status, body?.confirmation, "publish");
+      if (pending) return pending;
+      if (
+        !response.ok ||
+        body?.published !== true ||
+        body.revision !== saved.revision ||
+        body.confirmation
+      ) {
+        const issues =
+          Array.isArray(body?.issues) && body.issues.every((i: unknown) => typeof i === "string")
+            ? body.issues
+            : null;
+        const message =
+          response.status === 409
+            ? t`草稿或授权已变化，请读取最新版后重试。`
+            : response.status === 422
+              ? t`请先处理流程校验问题。`
+              : t`未能确认发布结果，请核对已发布版本。`;
+        throw new PublicationFailure(response.status, message, issues);
       }
-      setStatus("已发布 · 修订 " + body.revision);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "发布失败");
-    } finally {
-      setBusy(false);
-    }
+      return null;
+    },
+    failed: t`发布失败，请核对已发布版本。`,
+    onSaved: (pending, saved) => {
+      if (pending) setConfirmation(pending);
+      else setStatus(t`已发布，修订 ${saved.revision}`);
+    },
+    onFailed: (failure) => {
+      if (failure instanceof PublicationFailure) {
+        setIssues(failure.issues);
+        setConflict(failure.status === 409);
+        setError(failure.message);
+      } else setError(t`未能确认发布结果，请核对已发布版本。`);
+    },
+  });
+  const busy = readingOrSaving || publication.pending;
+  const publicationDenied =
+    publication.error instanceof PublicationFailure &&
+    [401, 403].includes(publication.error.status);
+  function publish() {
+    if (
+      draftOnly ||
+      !entry ||
+      dirty ||
+      busy ||
+      conflict ||
+      publicationDenied ||
+      confirmation ||
+      !entry.revision
+    )
+      return;
+    confirmAction(t`发布「${entry.definition.name}」修订 ${entry.revision}？`, () => {
+      setError("");
+      setStatus("");
+      setIssues(null);
+      publication.run(entry);
+    });
   }
   async function save(copy = false) {
     if (!entry || busy) return;
@@ -220,7 +377,7 @@ function Manager({
           ...entry,
           id: crypto.randomUUID(),
           revision: 0,
-          definition: { ...entry.definition, name: entry.definition.name.slice(0, 115) + " 副本" },
+          definition: { ...entry.definition, name: `${entry.definition.name.slice(0, 115)} 副本` },
         }
       : entry;
     setBusy(true);
@@ -236,31 +393,40 @@ function Manager({
         setConflict(r.status === 409);
         throw Error(body.error || "保存失败");
       }
-      reset({
-        ...next,
-        definition: WorkflowDraftSchema.parse(body.definition),
-        revision: body.revision,
-      });
+      if (body.revision !== next.revision + 1) throw Error(t`保存结果未知，请读取最新版。`);
+      reset(savedEntry(next.id, body));
       if (body.issues?.length) setIssues(body.issues);
-      setStatus("已保存 · 修订 " + body.revision);
+      setStatus(`已保存，修订 ${body.revision}`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "保存失败");
     } finally {
       setBusy(false);
     }
   }
-  const usesMethods=entry?.definition.nodes.some(n=>n.kind==="BOT_TASK" && workflowMethodNames(n.input).length>0);
+  const usesMethods = entry?.definition.nodes.some(
+    (n) => n.kind === "BOT_TASK" && workflowMethodNames(n.input).length > 0,
+  );
   const filtered = rows?.filter((r) =>
-    (r.name + " " + r.category).toLowerCase().includes(search.trim().toLowerCase()),
+    `${r.name} ${r.category}`.toLowerCase().includes(search.trim().toLowerCase()),
   );
   return (
     <div
       data-testid="workflow-manager"
+      data-embedded-content=""
       data-unsaved={dirty ? "true" : "false"}
-      className="min-h-0 flex-1 overflow-y-auto p-4 sm:p-6"
+      className="min-h-0 min-w-0 flex-1 overflow-y-auto p-5"
     >
+      {confirmationModal}
       <div className="mx-auto max-w-6xl space-y-4">
-        {!entry && (
+        {!entry && draftOnly && (
+          <p
+            role="status"
+            className="rounded-xl bg-tone-sky/10 px-4 py-3 text-body-sm text-foreground"
+          >
+            {t`当前空间仅支持草稿编辑与校验。请切换至私人空间或 AI 组织发布和运行。`}
+          </p>
+        )}
+        {!entry && !draftOnly && (
           <div className="flex gap-2">
             <Button
               size="sm"
@@ -272,42 +438,47 @@ function Manager({
             <Button
               size="sm"
               variant={operations ? "outline" : "ghost"}
+              disabled={busy || !rows}
               onClick={() => setOperations(true)}
             >
               版本与运行
             </Button>
           </div>
         )}
-        {operations && !entry ? (
+        {!draftOnly && operations && !entry ? (
           <WorkflowOperations
             request={request}
             copy={(d) => {
-              reset({ ...blank(), definition: { ...d, name: d.name.slice(0, 115) + " 副本" } });
+              reset({ ...blank(), definition: { ...d, name: `${d.name.slice(0, 115)} 副本` } });
               setDirty(true);
               setOperations(false);
             }}
           />
         ) : entry ? (
           <>
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded-xl border bg-card px-3 py-2 shadow-sm">
               <Button
                 aria-label="返回草稿列表"
                 size="icon-sm"
                 variant="ghost"
                 disabled={busy}
                 onClick={() => {
-                  if (!dirty || window.confirm("放弃未保存的修改？")) {
-                    reset(null);
-                    void list();
-                  }
+                  confirmAction(
+                    "放弃未保存的修改？",
+                    () => {
+                      reset(null);
+                      void list();
+                    },
+                    dirty,
+                  );
                 }}
               >
                 <ArrowLeft />
               </Button>
-              <h2 className="mr-auto font-semibold">流程设计器</h2>
+              <SectionHeading className="mr-auto">流程设计器</SectionHeading>
               <span className="text-caption text-muted-foreground">
                 {status ||
-                  (dirty ? "有未保存修改" : entry.revision ? "修订 " + entry.revision : "新草稿")}
+                  (dirty ? "有未保存修改" : entry.revision ? `修订 ${entry.revision}` : "新草稿")}
               </span>
               <Button
                 size="xs"
@@ -325,7 +496,12 @@ function Manager({
               >
                 重做
               </Button>
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => void validate()}>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy || conflict}
+                onClick={() => void validate()}
+              >
                 校验结构
               </Button>
               <Button
@@ -333,21 +509,30 @@ function Manager({
                 disabled={busy || conflict || (!dirty && !!entry.revision && !usesMethods)}
                 onClick={() => void save()}
               >
-                {usesMethods?"保存并锁定当前技能版本":"保存草稿"}
+                {usesMethods ? "保存并锁定当前技能版本" : "保存草稿"}
               </Button>
-              {entry.revision > 0 && (
+              {!draftOnly && entry.revision > 0 && (
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={busy || dirty || conflict}
-                  onClick={() => void publish()}
+                  disabled={busy || dirty || conflict || publicationDenied || !!confirmation}
+                  onClick={publish}
                 >
                   发布此版本
                 </Button>
               )}
             </div>
-            {pending && !dirty && <WorkflowConfirmation key={pending.command} pending={pending}/>}
-            <fieldset disabled={busy} className="min-w-0 space-y-4">
+            {!draftOnly && confirmation && !dirty && (
+              <WorkflowConfirmation
+                key={confirmation.command}
+                pending={confirmation}
+                dismiss={() => setConfirmation(null)}
+              />
+            )}
+            <fieldset
+              disabled={busy}
+              className="torch-card-elevated min-w-0 space-y-4 p-4 [&_section]:bg-card [&_section]:shadow-sm [&_textarea]:bg-background [&_input]:bg-background [&_details]:bg-muted"
+            >
               <div className="grid gap-3 sm:grid-cols-[2fr_1fr]">
                 <Field>
                   <FieldLabel htmlFor="wf-name">流程名称</FieldLabel>
@@ -370,8 +555,12 @@ function Manager({
               </div>
               <Field>
                 <FieldLabel htmlFor="wf-goal">协作目标与验收要求</FieldLabel>
-                <Textarea id="wf-goal" value={entry.definition.goal ?? ""} maxLength={1500}
-                  onChange={e => change({ ...entry.definition, goal: e.target.value })} />
+                <Textarea
+                  id="wf-goal"
+                  value={entry.definition.goal ?? ""}
+                  maxLength={1500}
+                  onChange={(e) => change({ ...entry.definition, goal: e.target.value })}
+                />
               </Field>
               <WorkflowCanvas
                 key={entry.id}
@@ -397,36 +586,44 @@ function Manager({
         ) : (
           <>
             <div className="flex items-center gap-2">
-              <h2 className="mr-auto text-heading3 font-semibold">我的工作流草稿</h2>
-              <Button size="sm" onClick={() => reset(blank())}>
+              <SectionHeading className={embedded ? "sr-only" : "me-auto"}>
+                我的工作流草稿
+              </SectionHeading>
+              {embedded && filtered && (
+                <Badge variant="jade" className="me-auto">
+                  {filtered.length} 份草稿
+                </Badge>
+              )}
+              <Button size="sm" disabled={busy || !rows} onClick={() => reset(blank(target))}>
                 <Plus />
                 新建工作流
               </Button>
             </div>
-            <div className="relative">
+            <div className="relative max-w-md">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
                 aria-label="搜索草稿"
-                className="pl-9"
+                className="rounded-full bg-card pl-9"
                 placeholder="搜索流程名称或分类"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
               />
             </div>
             {filtered?.length ? (
-              <ul className="divide-y rounded-xl border">
+              <ul className="torch-card-elevated divide-y p-1">
                 {filtered.map((r) => (
                   <li key={r.id}>
                     <button
                       type="button"
                       disabled={busy}
-                      className="flex w-full items-center gap-3 rounded-lg px-4 py-3 text-left hover:bg-muted"
+                      className="flex w-full items-center gap-3 rounded-xl px-4 py-4 text-left hover:bg-accent"
                       onClick={() => void open(r.id)}
                     >
-                      <GitBranch className="size-4" />
+                      <GitBranch className="size-4 shrink-0 text-tone-jade" />
                       <span className="min-w-0 flex-1 truncate">{r.name}</span>
                       <span className="text-caption text-muted-foreground">
-                        {r.category} · 修订 {r.revision}
+                        {r.category}
+                        <span className="ms-2">修订 {r.revision}</span>
                       </span>
                       <ChevronRight className="size-4" />
                     </button>
@@ -435,16 +632,20 @@ function Manager({
               </ul>
             ) : (
               !error && (
-                <p className="py-8 text-center text-body-sm text-muted-foreground">
-                  {!rows ? "正在读取草稿…" : search ? "没有匹配的草稿" : "还没有草稿。可以让私人主 Bot 创建工作流，也可以在这里新建。"}
-                </p>
+                <Empty role="status" className="py-10 text-body text-muted-foreground">
+                  {!rows
+                    ? "正在读取草稿…"
+                    : search
+                      ? "没有匹配的草稿"
+                      : "还没有草稿。可以让私人主 Bot 创建工作流，也可以在这里新建。"}
+                </Empty>
               )
             )}
           </>
         )}
         {error && (
-          <div role="alert" className="space-y-2 rounded-xl border p-3 text-body-sm">
-            {error}
+          <div className="space-y-2">
+            <Notice tone="error">{error}</Notice>
             {conflict && entry && (
               <div className="flex gap-2">
                 <Button size="sm" variant="outline" disabled={busy} onClick={() => void save(true)}>
@@ -455,7 +656,7 @@ function Manager({
                   variant="ghost"
                   disabled={busy}
                   onClick={() => {
-                    if (window.confirm("放弃当前修改并读取最新版？")) void open(entry.id);
+                    confirmAction("放弃当前修改并读取最新版？", () => void open(entry.id));
                   }}
                 >
                   读取最新版

@@ -11,12 +11,17 @@ import {
 import { abortableDelay, isRetryableError, reconnectDelayMs } from "@rakazo/core";
 import { fetchFresh, writeSaved } from "@rakazo/core/query";
 import {
+  Badge,
   Button,
   buttonVariants,
   Dialog,
   DialogContent,
   DialogHeader,
   DialogTitle,
+  Empty,
+  EmptyDescription,
+  EmptyMedia,
+  EmptyTitle,
   Field,
   FieldGroup,
   FieldLabel,
@@ -27,10 +32,11 @@ import {
   toast,
 } from "@rakazo/ui-web";
 import { isCancelledError, skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft, MessageCircle } from "lucide-react";
+import { ChevronLeft, Columns3, MessageCircle } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { IconTooltip } from "../../components/IconTooltip";
+import { Notice } from "../../components/Notice";
 import { WindowChrome } from "../../components/WindowChrome";
 import { formatRelativeTime } from "../../lib/locale/relative-time";
 import { desktopBridge } from "../../lib/platform/desktop";
@@ -46,12 +52,13 @@ import { useTicketStatusLabels } from "./ticket-status";
 type TicketChange = Pick<Ticket, "id"> &
   Partial<Pick<Ticket, "priority" | "status">> & { assigneeBotId?: string };
 
-export function BoardPage() {
+export function BoardPage({ embedded = false }: { embedded?: boolean } = {}) {
   const { t } = useLingui();
   // From md up the rail holds the window controls and the way back to chats.
   const rail = useAppRail();
   const [params, setParams] = useSearchParams();
-  const view = params.get("view") === "table" ? "table" : "kanban";
+  const view =
+    params.get("view") === "table" || (embedded && !params.has("view")) ? "table" : "kanban";
   const queries = useSpaceQueries();
   const queryClient = useQueryClient();
   const ticketsOptions = queries.tickets.list.queryOptions({ input: {} });
@@ -134,25 +141,51 @@ export function BoardPage() {
 
   return (
     <div className="flex h-full min-w-0 flex-col overflow-hidden bg-background text-foreground">
-      <header className="app-drag flex flex-wrap items-center gap-2 border-b px-3 py-3 sm:gap-3 sm:px-4">
-        {desktopBridge() ? <WindowChrome className={rail ? "md:hidden" : undefined} /> : null}
+      <header className="app-drag flex flex-wrap items-center gap-2 border-b bg-dialog/60 px-3 py-2 sm:gap-3 sm:px-4">
+        {!embedded && desktopBridge() ? (
+          <WindowChrome className={rail ? "md:hidden" : undefined} />
+        ) : null}
         <div className="flex min-w-fit flex-1 items-center gap-1">
-          <IconTooltip label={t`Back`}>
-            <Link
-              to="/app"
-              aria-label={t`Back`}
-              className={buttonVariants({
-                variant: "ghost",
-                size: "icon",
-                className: `app-no-drag text-muted-foreground ${rail ? "md:hidden" : ""}`,
-              })}
-            >
-              <ChevronLeft />
-            </Link>
-          </IconTooltip>
-          <h1 className="font-medium">
-            <Trans>Board</Trans>
-          </h1>
+          {!embedded && (
+            <IconTooltip label={t`Back`}>
+              <Link
+                to="/app"
+                aria-label={t`Back`}
+                className={buttonVariants({
+                  variant: "ghost",
+                  size: "icon",
+                  className: `app-no-drag text-muted-foreground ${rail ? "md:hidden" : ""}`,
+                })}
+              >
+                <ChevronLeft />
+              </Link>
+            </IconTooltip>
+          )}
+          {embedded ? (
+            ticketsQuery.isSuccess && (
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge variant="jade">{shownTickets.length} 个目标工单</Badge>
+                <span className="text-caption text-muted-foreground">
+                  只统计本空间看板工单。任务列表中的工作单可在目标管理中挂接。
+                </span>
+                <Link
+                  className="text-link text-body-sm"
+                  to={
+                    "/w/tasks/goals" +
+                    (params.get("spaceId")
+                      ? "?spaceId=" + encodeURIComponent(params.get("spaceId") ?? "")
+                      : "")
+                  }
+                >
+                  前往目标管理
+                </Link>
+              </div>
+            )
+          ) : (
+            <h1>
+              <Trans>Board</Trans>
+            </h1>
+          )}
         </div>
         <OptionSelect
           aria-label={t`Board view`}
@@ -160,7 +193,7 @@ export function BoardPage() {
           value={view}
           onValueChange={(value) => {
             const next = new URLSearchParams(params);
-            if (value === "table") next.set("view", "table");
+            if (embedded || value === "table") next.set("view", value);
             else next.delete("view");
             setParams(next, { replace: true });
           }}
@@ -172,32 +205,51 @@ export function BoardPage() {
         <Button
           className="app-no-drag max-w-full whitespace-normal"
           onClick={() => setSelectedId("new")}
-          disabled={bots.length === 0}
+          disabled={!!loadFailed || bots.length === 0}
         >
-          <Trans>New ticket</Trans>
+          {embedded ? <Trans>新建目标工单</Trans> : <Trans>New ticket</Trans>}
         </Button>
       </header>
       {error ? (
-        <p role="alert" className="px-4 py-2 text-body text-destructive">
+        <Notice tone="error" className="mx-4 my-2">
           {error}
-        </p>
+        </Notice>
       ) : null}
-      <main className="relative min-h-0 min-w-0 flex-1 overflow-auto p-4">
-        {view === "table" ? (
-          <TicketTable tickets={shownTickets} bots={bots} onOpen={setSelectedId} />
-        ) : (
-          <BoardColumns
-            tickets={shownTickets}
-            bots={bots}
-            onOpen={setSelectedId}
-            moving={change.pending}
-            onMove={(id, status) => change.run({ id, status })}
-          />
-        )}
+      <main className="relative min-h-0 min-w-0 flex-1 overflow-auto p-4 [&>div:has(table)]:bg-card [&_[data-testid=board-columns]>section]:min-w-56 [&_[data-testid=board-columns]>section]:rounded-2xl [&_[data-testid=board-columns]>section]:bg-muted/80 [&_[data-testid=board-columns]>section]:p-3 [&_[data-testid=board-columns]_button]:rounded-xl [&_[data-testid=board-columns]_button]:bg-card [&_[data-testid=board-columns]_button]:shadow-sm [&_[data-testid=board-columns]_button:hover]:border-tone-jade/40">
+        {(!ticketsQuery.isSuccess || shownTickets.length > 0) &&
+          (view === "table" ? (
+            <TicketTable tickets={shownTickets} bots={bots} onOpen={setSelectedId} />
+          ) : (
+            <BoardColumns
+              tickets={shownTickets}
+              bots={bots}
+              onOpen={setSelectedId}
+              moving={change.pending}
+              onMove={(id, status) => change.run({ id, status })}
+            />
+          ))}
         {!error && (ticketsQuery.isPending || (ticketsQuery.isSuccess && tickets.length === 0)) ? (
-          <p className="pointer-events-none absolute inset-0 flex items-center justify-center text-body text-muted-foreground">
-            {ticketsQuery.isPending ? <Spinner /> : <Trans>No tickets yet</Trans>}
-          </p>
+          <Empty className="mx-auto mt-8 max-w-lg py-10">
+            {ticketsQuery.isPending ? (
+              <Spinner />
+            ) : (
+              <>
+                <EmptyMedia variant="icon">
+                  <Columns3 />
+                </EmptyMedia>
+                <EmptyTitle>
+                  <Trans>No tickets yet</Trans>
+                </EmptyTitle>
+                {embedded && (
+                  <EmptyDescription>
+                    {!bots.length
+                      ? "此空间暂无可分配的 Bot。"
+                      : "新建目标工单，明确负责人和验收要求。"}
+                  </EmptyDescription>
+                )}
+              </>
+            )}
+          </Empty>
         ) : null}
       </main>
       {creating || selected ? (
@@ -282,7 +334,8 @@ function TicketDialog({
   const commentsQuery = useQuery(commentsOptions);
   const comments = commentsQuery.data ?? [];
   const [body, setBody] = useState("");
-  const unsavedInput = textChanged || body.trim() !== "";
+  const [confirmingRemove, setConfirmingRemove] = useState(false);
+  const unsavedInput = textChanged || body.trim() !== "" || confirmingRemove;
   const saving = useSave({
     save: async (_input, rpc) => {
       if (ticket)
@@ -322,9 +375,21 @@ function TicketDialog({
     },
     stale: [commentsOptions.queryKey],
   });
+  const list = queries.tickets.list.queryOptions({ input: {} });
+  const removing = useSave({
+    save: async (_input, rpc) => {
+      if (!ticket) return;
+      await rpc.tickets.remove({ id: ticket.id });
+      queryClient.setQueryData(list.queryKey, (current) =>
+        current ? { tickets: current.tickets.filter((item) => item.id !== ticket.id) } : current,
+      );
+    },
+    stale: [queries.tickets.list.key()],
+    onSaved: () => onClose(),
+  });
   const ownerBot = bots.find((bot) => bot.id === owner);
-  const busy = changing || saving.pending || commenting.pending;
-  const failure = saving.error ?? commenting.error;
+  const busy = changing || saving.pending || commenting.pending || removing.pending;
+  const failure = saving.error ?? commenting.error ?? removing.error;
   const shownError = failure
     ? errorText(failure)
     : commentsQuery.error
@@ -514,10 +579,47 @@ function TicketDialog({
             </form>
           </div>
         ) : null}
+        {ticket ? (
+          <div className="mt-3 flex flex-wrap items-center justify-end gap-2 border-t pt-3">
+            {confirmingRemove ? (
+              <>
+                <span className="me-auto text-body-sm text-destructive">
+                  {t`删除仅移除本看板卡片，不影响正式任务工单。`}
+                </span>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => setConfirmingRemove(false)}
+                >
+                  {t`取消`}
+                </Button>
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => removing.run()}
+                >
+                  {removing.pending ? t`删除中…` : t`确认删除`}
+                </Button>
+              </>
+            ) : (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="text-destructive"
+                disabled={busy}
+                onClick={() => setConfirmingRemove(true)}
+              >
+                {t`删除卡片`}
+              </Button>
+            )}
+          </div>
+        ) : null}
         {shownError ? (
-          <p role="alert" className="text-body text-destructive">
+          <Notice tone="error" className="mx-4 my-2">
             {shownError}
-          </p>
+          </Notice>
         ) : null}
       </DialogContent>
     </Dialog>

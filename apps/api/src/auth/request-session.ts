@@ -53,12 +53,13 @@ export function requestSessions({ auth, prisma }: { auth: Auth; prisma: PrismaCl
     request: Request,
     disableRefresh = false,
     spaceId = request.headers.get("x-rakazo-space-id"),
+    purpose: "work" | "directory" = "work",
   ) => {
     // The bearer plugin turns a signed `Authorization: Bearer` into the session cookie.
     const session = await readSession(request, disableRefresh);
     if (!session?.user) return null;
     const actor = await actorFromMembership(
-      requireMembership(prisma, session.user, spaceId, session.session),
+      requireMembership(prisma, session.user, spaceId, session.session, purpose),
     );
     return actor && { actor, sessionId: session.session.id };
   };

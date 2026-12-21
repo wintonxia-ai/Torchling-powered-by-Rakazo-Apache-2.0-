@@ -7,7 +7,6 @@ export const CONTENT_TYPES: Record<string, string> = {
   ".js": "text/javascript",
   ".mjs": "text/javascript",
   ".css": "text/css",
-  ".map": "application/json",
   ".json": "application/json",
   ".wasm": "application/wasm",
   ".woff2": "font/woff2",
@@ -30,6 +29,18 @@ function inside(root: string, relative: string): string | null {
   }
 }
 
+// Run before either filesystem lookup and before the downstream SPA rewrite.
+// Preview and standalone serve built artifacts, including old archive entries.
+function blockedPath(pathname: string) {
+  try {
+    return /\.map(?:\.(?:gz|br|zst|zstd))?(?:[. ]*(?:[/?#;\\]|$))/i.test(
+      decodeURIComponent(pathname),
+    );
+  } catch {
+    return true;
+  }
+}
+
 /**
  * A tab from an older deploy asks for hashed chunks this build no longer has. Serve them from the
  * archive of earlier builds when it holds them; otherwise answer 404 instead of the SPA's
@@ -45,6 +56,12 @@ export function missingAssetMiddleware(
   const archive = archiveDir && path.resolve(archiveDir);
   return (req: IncomingMessage, res: ServerResponse, next: () => void) => {
     const pathname = req.url?.split("?", 1)[0] ?? "/";
+    if (blockedPath(pathname)) {
+      res.statusCode = 404;
+      res.setHeader("cache-control", "no-store");
+      res.end();
+      return;
+    }
     if (!pathname.startsWith(urlPrefix)) {
       next();
       return;

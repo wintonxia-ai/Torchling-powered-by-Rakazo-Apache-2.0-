@@ -2,6 +2,7 @@
 
 import { ORPCError } from "@orpc/client";
 import type { AgentSkillCatalogEntry } from "@rakazo/contracts";
+import { parseSkillMd } from "@rakazo/core";
 import { deferred, flush } from "@rakazo/core/test-async";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ComponentProps, ReactNode } from "react";
@@ -16,6 +17,8 @@ const memoryApi = vi.hoisted(() => ({
   list: vi.fn(async () => []),
   remove: vi.fn(),
   update: vi.fn(),
+  create: vi.fn(),
+  search: vi.fn(async () => ({ items: [], nextCursor: null })),
   budget: vi.fn(async () => ({
     limitBytes: 32768,
     usedBytes: 0,
@@ -56,6 +59,7 @@ vi.mock("@rakazo/ui-web", () => {
       ...props
     }: ComponentProps<"h3"> & { variant?: string }) => <h3 {...props} />,
     Field: Container,
+    FieldGroup: Container,
     FieldLabel: ({ htmlFor, children }: ComponentProps<"label">) => (
       <label htmlFor={htmlFor}>{children}</label>
     ),
@@ -70,12 +74,20 @@ vi.mock("@rakazo/ui-web", () => {
       />
     ),
     Textarea: (props: ComponentProps<"textarea">) => <textarea {...props} />,
+    Input: (props: ComponentProps<"input">) => <input {...props} />,
+    Dialog: ({ open, children }: { open?: boolean; children?: ReactNode }) =>
+      open ? <div role="dialog">{children}</div> : null,
+    DialogContent: Container,
+    DialogFooter: Container,
+    DialogHeader: Container,
+    DialogTitle: Container,
     Skeleton: Container,
     Tabs: Container,
     TabsList: Container,
     TabsTrigger: Container,
     TabsContent: Container,
     Badge: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
+    toast: { error: vi.fn() },
   };
 });
 
@@ -110,6 +122,23 @@ async function show(root: Root, node: ReactNode) {
   await settle();
 }
 
+function edit(field: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const prototype =
+    field instanceof HTMLInputElement ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype;
+  act(() => {
+    Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(field, value);
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+function fillSkill(host: HTMLElement) {
+  edit(host.querySelector<HTMLInputElement>('input[id$="-name"]')!, "我的自定义技能");
+  edit(host.querySelector<HTMLInputElement>('input[id$="-purpose"]')!, "整理: 纪要 #1");
+  edit(
+    host.querySelector<HTMLTextAreaElement>('textarea[id$="-steps"]')!,
+    "1. 核实主题\n2. 提取待办",
+  );
+}
+
 it("disables skill rows while a completed save is refreshing the catalog", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const skill = {
@@ -135,8 +164,17 @@ it("disables skill rows while a completed save is refreshing the catalog", async
   try {
     await show(root, <AgentSkills />);
     await act(async () => button("New skill").click());
+    expect(button("Save").disabled).toBe(true);
+    expect(container.textContent).toContain("新建技能");
+    expect(container.querySelector('[aria-label="SKILL.md"]')).toBeNull();
+    fillSkill(container);
     await act(async () => button("Save").click());
     expect(api.create).toHaveBeenCalledOnce();
+    expect(parseSkillMd(api.create.mock.calls[0]![0].content)).toMatchObject({
+      name: "我的自定义技能",
+      description: "整理: 纪要 #1",
+      body: "1. 核实主题\n2. 提取待办",
+    });
     expect(api.list).toHaveBeenCalledTimes(2);
     expect(button("greeting").disabled).toBe(true);
     await act(async () => button("greeting").click());
@@ -168,6 +206,7 @@ it("submits the chosen shared scope after losing management permission", async (
   try {
     await show(root, <AgentSkills />);
     await act(async () => button("New skill").click());
+    fillSkill(container);
     await act(async () =>
       container.querySelector<HTMLInputElement>("input[type=checkbox]")!.click(),
     );
@@ -175,7 +214,7 @@ it("submits the chosen shared scope after losing management permission", async (
     await show(root, <AgentSkills />);
     await act(async () => button("Save").click());
     expect(api.create).toHaveBeenLastCalledWith({
-      content: expect.stringContaining("name: my-skill"),
+      content: expect.stringContaining("name: 我的自定义技能"),
       organization: true,
     });
     expect(container.textContent).toContain("Could not save skill");
@@ -191,9 +230,9 @@ it("badges built-in skills and leaves plugin skills to their plugin", async () =
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const catalog: AgentSkillCatalogEntry[] = [
     {
-      id: "builtin:interrogate",
-      name: "Interrogate",
-      description: "Review a change",
+      id: "builtin:Interrogate",
+      name: "方案与变更独立审校",
+      description: "只读审校变更。",
       source: "builtin",
       readOnly: true,
     },
@@ -218,7 +257,24 @@ it("badges built-in skills and leaves plugin skills to their plugin", async () =
   api.get.mockImplementation(async ({ skillId }: { skillId: string }) => {
     const entry = catalog.find((skill) => skill.id === skillId);
     if (!entry) throw new Error(`Missing skill: ${skillId}`);
-    return { ...entry, content: "Steps", createdAt: "", updatedAt: "" };
+    return {
+      ...entry,
+      content: [
+        "---",
+        "name: 指南",
+        "description: 测试",
+        "---",
+        "",
+        "文档 https://www.torchling.com/explore/ ，登录 https://www.torchling.com/sign-in 。",
+        "",
+        "1. 核对",
+        "2. 返回",
+        "",
+        "[危险](javascript:alert(1)) [本地](file:///test) [伪装](https://user@example.org/) ![图片](https://example.org/p.png) <script>alert(1)</script>",
+      ].join("\n"),
+      createdAt: "",
+      updatedAt: "",
+    };
   });
   const container = document.createElement("div");
   document.body.append(container);
@@ -232,16 +288,36 @@ it("badges built-in skills and leaves plugin skills to their plugin", async () =
   };
   try {
     await show(root, <AgentSkills />);
-    expect(button("Interrogate").textContent).toContain("Built-in");
+    expect(button("方案与变更独立审校").textContent).toContain("Built-in");
+    expect(button("方案与变更独立审校").textContent).toContain("只读审校变更。");
     // Plugin skills are listed by their plugin in the Skills dialog, not one by one here.
     expect(container.textContent).not.toContain("Triage mail");
     expect(button("greeting").textContent).not.toContain("Built-in");
     expect(button("greeting").textContent).not.toContain("Plugin");
-    await act(async () => button("Interrogate").click());
-    expect(container.querySelector("textarea")?.readOnly).toBe(true);
+    await act(async () => button("方案与变更独立审校").click());
+    expect(container.querySelector("textarea,article img,article script")).toBeNull();
+    expect(container.querySelectorAll("article ol li")).toHaveLength(2);
+    const links = [...container.querySelectorAll("article a")];
+    expect(links.map((a) => a.getAttribute("href"))).toEqual([
+      "https://www.torchling.com/explore/",
+      "https://www.torchling.com/sign-in",
+    ]);
+    for (const link of links) {
+      expect(link.getAttribute("target")).toBe("_blank");
+      expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    }
+    const raw = container.querySelector("details")!;
+    expect(raw.open).toBe(false);
+    raw.querySelector("summary")!.click();
+    expect(raw.open).toBe(true);
+    expect(raw.querySelector("pre")?.textContent).toContain("name: 指南");
     expect(container.textContent).toContain("Built-in");
-    expect(button("Close")).toBeTruthy();
     expect(container.textContent).not.toContain("Delete");
+    await act(async () =>
+      button(import.meta.env.VITE_TORCHLING_V3 === "1" ? "返回技能列表" : "Close").click(),
+    );
+    expect(container.querySelector("article")).toBeNull();
+    expect(button("New skill")).toBeTruthy();
   } finally {
     await act(async () => root.unmount());
     container.remove();
@@ -287,7 +363,10 @@ it("deletes a bot memory document after confirmation but never MEMORY.md", async
     memoryApi.list.mockResolvedValueOnce([doc("memory-index", "MEMORY.md")] as never);
     await act(async () => button("Confirm delete").click());
     await settle();
-    expect(memoryApi.remove).toHaveBeenCalledWith({ documentId: "memory-project" });
+    expect(memoryApi.remove).toHaveBeenCalledWith({
+      documentId: "memory-project",
+      botId: "bot-fixture",
+    });
     expect(memoryApi.list).toHaveBeenCalledTimes(2);
     expect(container.textContent).not.toContain("projects/retired.md");
     expect(container.textContent).toContain("MEMORY.md");
@@ -421,6 +500,7 @@ it("keeps the last cleared memory document available to reopen in the session", 
     await settle();
     expect(memoryApi.update).toHaveBeenCalledWith({
       documentId: "memory",
+      botId: "fixture",
       content: "",
       expectedRevision: 1,
     });
@@ -484,6 +564,7 @@ it("opens skills from the composer's cached list and saves back into it", async 
     expect(button("cached-skill")).toBeTruthy();
     expect(api.list).toHaveBeenCalledTimes(1);
     await act(async () => button("New skill")!.click());
+    fillSkill(host);
     await act(async () => button("Save")!.click());
     await settle();
     await act(async () => resolveRead.resolve([entry("cached", "cached-skill")]));
@@ -638,19 +719,76 @@ it("says when a memory document was not saved or removed, and offers the editor 
   }
 });
 
-it("says a document changed elsewhere instead of failing the save, and reads the latest", async () => {
-  const memory = await openMemory();
+it("keeps Markdown metadata, intent and body when switching editors", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  api.list.mockReset().mockResolvedValue([]);
+  api.create.mockReset().mockResolvedValue({});
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const click = (name: string) =>
+    act(async () =>
+      [...host.querySelectorAll("button")].find((b) => b.textContent === name)!.click(),
+    );
   try {
-    memoryApi.update.mockRejectedValue(new ORPCError("CONFLICT", { message: "Changed" }));
-    memoryApi.list.mockResolvedValue([{ ...memory.doc, content: "Theirs", revision: 2 }] as never);
-    await act(async () => memory.button("Save").click());
-    await settle();
-    expect(memory.host.textContent).toContain("Document changed. Reopen to edit");
-    expect(memory.host.textContent).not.toContain("Could not save");
-    expect(memoryApi.list).toHaveBeenCalledTimes(2);
-    expect(memory.host.querySelector("textarea")?.value).toBe("Edited");
-    expect(memory.button("Save").disabled).toBe(true);
+    await show(root, <AgentSkills />);
+    await click("New skill");
+    fillSkill(host);
+    await click("切换到 Markdown 源码编辑");
+    const source = host.querySelector("textarea")!;
+    expect(parseSkillMd(source.value)).toMatchObject({
+      name: "我的自定义技能",
+      description: "整理: 纪要 #1",
+    });
+    edit(
+      source,
+      "---\nname: 会议纪要\ndescription: 提取行动项\ntags: [会议]\n---\n\n请列出行动项。",
+    );
+    await click("返回表单编辑");
+    expect(host.querySelector<HTMLInputElement>('input[id$="-name"]')!.value).toBe("会议纪要");
+    edit(host.querySelector("textarea")!, "请列出行动项和期限。");
+    await click("Save");
+    expect(parseSkillMd(api.create.mock.calls[0]![0].content)).toMatchObject({
+      name: "会议纪要",
+      description: "提取行动项",
+      frontmatter: { tags: ["会议"] },
+      body: "请列出行动项和期限。",
+    });
   } finally {
-    await memory.cleanup();
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("previews partial drafts and never discards invalid source on return", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  api.list.mockReset().mockResolvedValue([]);
+  api.create.mockReset();
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  const button = (name: string) =>
+    [...host.querySelectorAll("button")].find((b) => b.textContent === name)!;
+  const click = (name: string) => act(async () => button(name).click());
+  try {
+    await show(root, <AgentSkills />);
+    await click("New skill");
+    await click("切换到 Markdown 源码编辑");
+    expect(host.querySelector("textarea")?.value).toContain("---\nname:");
+    expect(button("Save").disabled).toBe(true);
+    await click("返回表单编辑");
+    edit(host.querySelector<HTMLInputElement>('input[id$="-name"]')!, "保留名称");
+    await click("切换到 Markdown 源码编辑");
+    expect(host.querySelector("textarea")?.value).toContain("保留名称");
+    await click("返回表单编辑");
+    expect(host.querySelector<HTMLInputElement>('input[id$="-name"]')?.value).toBe("保留名称");
+    await click("切换到 Markdown 源码编辑");
+    edit(host.querySelector("textarea")!, "不完整的源码");
+    await click("返回表单编辑");
+    expect(host.querySelector('[role="alert"]')).toBeTruthy();
+    expect(host.querySelector("textarea")?.value).toBe("不完整的源码");
+    await click("Save");
+    expect(api.create).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
   }
 });

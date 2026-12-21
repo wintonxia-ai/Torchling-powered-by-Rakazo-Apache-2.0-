@@ -1,7 +1,11 @@
-import { Button } from "@rakazo/ui-web";
+import { Button, OptionSelect } from "@rakazo/ui-web";
 import { ArrowRight, ChevronDown, FileCheck2, Plus } from "lucide-react";
-import { useState, type ReactNode } from "react";
-import { Field, editFor, type Edit } from "./ChangeForm";
+import type { ReactNode } from "react";
+import { useState } from "react";
+import { Notice } from "../../components/Notice";
+import type { Edit } from "./ChangeForm";
+import { editFor, Field } from "./ChangeForm";
+import type { Actor, BotKey, Change, Ledger, Request, Rule, Template } from "./ledger";
 import {
   activeSeats,
   applicable,
@@ -13,13 +17,6 @@ import {
   roleFor,
   seatState,
   skillPlan,
-  type Actor,
-  type BotKey,
-  type Change,
-  type Ledger,
-  type Request,
-  type Rule,
-  type Template,
 } from "./ledger";
 
 export function Fold({
@@ -29,7 +26,7 @@ export function Fold({
   open = false,
 }: {
   title: string;
-  meta?: string;
+  meta?: ReactNode;
   children: ReactNode;
   open?: boolean;
 }) {
@@ -105,7 +102,16 @@ export function Templates({ s, edit }: Common) {
       </div>
       <div className="rw-list">
         {roles.map((t) => (
-          <Fold key={t.id} title={t.name} meta={"v" + t.version + " · " + t.goal}>
+          <Fold
+            key={t.id}
+            title={t.name}
+            meta={
+              <>
+                v{t.version}
+                <span className="ms-2 text-muted-foreground">{t.goal}</span>
+              </>
+            }
+          >
             <Facts entries={templateFacts(s, t)} />
             <div className="rw-actions">
               <Button
@@ -127,7 +133,7 @@ export function Templates({ s, edit }: Common) {
             {s.templates
               .filter((v) => v.id === t.id && v.version < t.version)
               .map((v) => (
-                <Fold key={v.version} title={"历史版本 v" + v.version}>
+                <Fold key={v.version} title={`历史版本 v${v.version}`}>
                   <Facts entries={templateFacts(s, v)} />
                 </Fold>
               ))}
@@ -145,16 +151,25 @@ export function Standards({ s, bot, edit }: Common) {
   return (
     <>
       <div className="rw-segment">
-        <button aria-pressed={!all} onClick={() => setAll(false)}>
+        <button type="button" aria-pressed={!all} onClick={() => setAll(false)}>
           适用于此 Bot
         </button>
-        <button aria-pressed={all} onClick={() => setAll(true)}>
+        <button type="button" aria-pressed={all} onClick={() => setAll(true)}>
           规范库
         </button>
       </div>
       <div className="rw-list">
         {rules.map((r) => (
-          <Fold key={r.id} title={r.name} meta={r.level + "规范 · v" + r.version + " · 已发布"}>
+          <Fold
+            key={r.id}
+            title={r.name}
+            meta={
+              <>
+                {r.level}规范<span className="ms-2 text-muted-foreground">v{r.version}</span>
+                <span className="ms-2 text-muted-foreground">已发布</span>
+              </>
+            }
+          >
             <Facts entries={ruleFacts(s, r)} />
             <Button size="sm" variant="secondary" onClick={() => edit({ kind: "rule", rule: r })}>
               提出规范修订
@@ -162,7 +177,7 @@ export function Standards({ s, bot, edit }: Common) {
             {s.rules
               .filter((v) => v.id === r.id && v.version < r.version)
               .map((v) => (
-                <Fold key={v.version} title={"历史版本 v" + v.version}>
+                <Fold key={v.version} title={`历史版本 v${v.version}`}>
                   <Facts entries={ruleFacts(s, v)} />
                 </Fold>
               ))}
@@ -249,10 +264,16 @@ export function Skills({ s, bot, edit, choose }: Common & { choose: (name: strin
             key={k.name}
             title={k.name}
             meta={
-              "v" +
-              k.version +
-              " · " +
-              (k.tested ? "样例测试通过" : k.lastResult === "未通过" ? "样例测试未通过" : "待测试")
+              <>
+                v{k.version}
+                <span className="ms-2 text-muted-foreground">
+                  {k.tested
+                    ? "样例测试通过"
+                    : k.lastResult === "未通过"
+                      ? "样例测试未通过"
+                      : "待测试"}
+                </span>
+              </>
             }
           >
             <p>{k.method}</p>
@@ -282,15 +303,16 @@ function changeFacts(s: Ledger, c: Change): [string, string][] {
   if ("seat" in c)
     return [
       ["Bot", bots[c.seat.bot]],
-      ["岗位", roleFor(s, c.seat).name + " · v" + c.seat.version],
-      ["类型与范围", c.seat.type + " · " + c.seat.scope],
-      ["任职期间", c.seat.start + " 至 " + (c.seat.end || "长期")],
+      ["岗位", `${roleFor(s, c.seat).name} v${c.seat.version}`],
+      ["类型", c.seat.type],
+      ["范围", c.seat.scope],
+      ["任职期间", `${c.seat.start} 至 ${c.seat.end || "长期"}`],
     ];
   if (c.kind === "规范版本") return ruleFacts(s, c.rule);
   if (c.kind === "模板版本") return templateFacts(s, c.template);
   if (c.kind === "技能建议") {
     const facts: [string, string][] = [
-      ["建议", c.operation + " · " + c.skill.name],
+      ["建议", `${c.operation}技能「${c.skill.name}」`],
       ["方法与检查标准", c.skill.method],
     ];
     if (c.sample)
@@ -305,10 +327,14 @@ function changeFacts(s: Ledger, c: Change): [string, string][] {
   return [
     ["目标", c.team.goal],
     ["验收交付物", c.team.output],
-    ["范围与期限", c.team.scope + " · " + (c.team.end || "长期")],
+    ["范围", c.team.scope],
+    ["期限", c.team.end || "长期"],
     ...c.team.members.map((m, i): [string, string] => [
-      (i ? "协作" : "负责") + " · " + bots[m.bot] + " · " + (i + 1),
-      (latest(s.templates).find((t) => t.id === m.role)?.name ?? "") + " · " + m.responsibility,
+      `${i ? "协作" : "负责"} ${i + 1} ${bots[m.bot]}`,
+      (latest(s.templates).find((t) => t.id === m.role)?.name ?? "") +
+        "（" +
+        m.responsibility +
+        "）",
     ]),
   ];
 }
@@ -396,8 +422,9 @@ export function Records({
         </Button>
         <h2>{r.title}</h2>
         <p className="rw-muted">
-          {r.change.kind} · {r.by} 提案 ·{" "}
-          {r.state === "待处理" ? "等待" + people[step!.actor] + step!.action : r.state}
+          {r.change.kind}
+          <span className="mx-2">{r.by} 提案</span>
+          {r.state === "待处理" ? `等待${people[step!.actor]}${step!.action}` : r.state}
         </p>
         <h3>变更内容</h3>
         <Diff s={s} c={r.change} />
@@ -438,18 +465,14 @@ export function Records({
             修订后重新提交
           </Button>
         )}
-        {error && (
-          <p className="rw-error" role="alert">
-            {error}
-          </p>
-        )}
+        {error && <Notice tone="error">{error}</Notice>}
         <h3>办理记录</h3>
         <ol className="rw-timeline">
           {r.events.map((ev, i) => (
             <li key={i}>
               <strong>{ev.text}</strong>
               <small>
-                {ev.who} ·{" "}
+                <span className="me-2">{ev.who}</span>
                 {new Date(ev.at).toLocaleString("zh-CN", {
                   timeZone: "Asia/Shanghai",
                   hour12: false,
@@ -473,10 +496,10 @@ export function Records({
   return (
     <>
       <div className="rw-segment">
-        <button aria-pressed={!mine} onClick={() => setMine(false)}>
+        <button type="button" aria-pressed={!mine} onClick={() => setMine(false)}>
           全部可见记录
         </button>
-        <button aria-pressed={mine} onClick={() => setMine(true)}>
+        <button type="button" aria-pressed={mine} onClick={() => setMine(true)}>
           待我确认
         </button>
       </div>
@@ -484,6 +507,7 @@ export function Records({
         {items.length ? (
           items.map((v) => (
             <button
+              type="button"
               className="rw-record"
               key={v.id}
               onClick={() => {
@@ -496,10 +520,11 @@ export function Records({
               <span>
                 <strong>{v.title}</strong>
                 <small>
-                  {v.change.kind} · {v.by}
+                  {v.change.kind}
+                  <span className="ms-2 text-muted-foreground">{v.by}</span>
                 </small>
               </span>
-              <em>{v.state === "待处理" ? "待" + v.steps[v.cursor]!.action : v.state}</em>
+              <em>{v.state === "待处理" ? `待${v.steps[v.cursor]!.action}` : v.state}</em>
               <ArrowRight />
             </button>
           ))
@@ -523,9 +548,9 @@ export function Trial({ s, bot }: { s: Ledger; bot: BotKey }) {
         m.bot === bot
           ? [
               {
-                id: t.ticket + "-" + i,
+                id: `${t.ticket}-${i}`,
                 seatId: t.seats[i],
-                title: t.goal + " · " + m.responsibility,
+                title: `${t.goal}（${m.responsibility}）`,
                 output: t.output,
                 scope: t.scope,
               },
@@ -536,7 +561,7 @@ export function Trial({ s, bot }: { s: Ledger; bot: BotKey }) {
     ...activeSeats(s, bot).map((a) => ({
       id: a.id,
       seatId: a.id,
-      title: roleFor(s, a).name + " · 交付预检",
+      title: `${roleFor(s, a).name}交付预检`,
       output: roleFor(s, a).output,
       scope: a.scope,
     })),
@@ -558,19 +583,15 @@ export function Trial({ s, bot }: { s: Ledger; bot: BotKey }) {
       <h3>任务预检</h3>
       {tasks.length ? (
         <Field label="分工或样例任务">
-          <select
-            value={task?.id}
-            onChange={(e) => {
-              setSelected(e.target.value);
+          <OptionSelect
+            aria-label="分工或样例任务"
+            value={task?.id ?? null}
+            onValueChange={(value) => {
+              setSelected(value);
               setRan(false);
             }}
-          >
-            {tasks.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.title}
-              </option>
-            ))}
-          </select>
+            options={tasks.map((t) => ({ value: t.id, label: t.title }))}
+          />
         </Field>
       ) : (
         <p>尚无可用的任职或分工。</p>
@@ -583,8 +604,8 @@ export function Trial({ s, bot }: { s: Ledger; bot: BotKey }) {
           <Facts
             entries={[
               ["任务交付物", task.output],
-              ["使用岗位", role ? role.name + " · v" + role.version : "已失效"],
-              ["参与规范", rules.map((r) => r.name + " v" + r.version).join("、")],
+              ["使用岗位", role ? `${role.name} v${role.version}` : "已失效"],
+              ["参与规范", rules.map((r) => `${r.name} v${r.version}`).join("、")],
               ["样例装载", loaded.join("、") || "无"],
               ["待补齐", missing.join("、") || "无"],
               ["GitHub 写入 / 服务器操作", "未获任务授权"],

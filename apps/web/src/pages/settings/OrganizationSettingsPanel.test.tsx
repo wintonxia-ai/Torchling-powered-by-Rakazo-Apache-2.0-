@@ -64,10 +64,12 @@ vi.mock("@rakazo/ui-web", () => {
     Spinner: () => null,
     Dialog: ({ open, children }: { open: boolean; children?: ReactNode }) =>
       open ? <div>{children}</div> : null,
-    DialogContent: Box,
+    DialogContent: ({ children, role }: { children?: ReactNode; role?: string }) => (
+      <div role={role}>{children}</div>
+    ),
     DialogFooter: Box,
     DialogHeader: Box,
-    DialogTitle: Box,
+    DialogTitle: ({ children }: { children?: ReactNode }) => <h2>{children}</h2>,
     Field: Box,
     SectionHeading: (props: ComponentProps<"h3">) => <h3 {...props} />,
     FieldGroup: Box,
@@ -75,6 +77,7 @@ vi.mock("@rakazo/ui-web", () => {
     FieldLabel: ({ children, htmlFor }: ComponentProps<"label">) => (
       <label htmlFor={htmlFor}>{children}</label>
     ),
+    DialogDescription: ({ children }: { children?: ReactNode }) => <p>{children}</p>,
     AlertDialog: Box,
     AlertDialogAction: (props: ComponentProps<"button">) => <button type="button" {...props} />,
     AlertDialogCancel: (props: ComponentProps<"button">) => <button type="button" {...props} />,

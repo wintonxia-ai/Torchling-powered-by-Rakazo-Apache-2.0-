@@ -1,0 +1,166 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { AvatarGrid, directoryGroups } from "./avatar-grid";
+import type { Card, Roster } from "./target";
+
+const main: Card = {
+  name: "小炬",
+  mode: "private",
+  botId: "one",
+  label: "私人主 Bot",
+  workspace: "小林的私人空间",
+  spaceId: "home",
+  serviceSpaceId: null,
+  leader: true,
+  teamId: null,
+  assignmentId: null,
+  avatarSet: "rakazo",
+  color: "blue",
+  avatarUrl: null,
+  unread: 1,
+  shape: null,
+  lastVisibleActivityAt: "2026-12-12T06:53:00Z",
+  preview: "下周计划已更新",
+};
+const service: Card = {
+  ...main,
+  mode: "supervision",
+  name: "文档助手",
+  botId: "doc",
+  leader: false,
+  spaceId: "resource1",
+  label: "公共岗",
+  assignmentId: "post",
+  workspace: "星辰的工作空间",
+  business: "company",
+};
+const roster: Roster = {
+  uid: "reader",
+  personal: [main],
+  supervision: [
+    service,
+    { ...service, name: "设计助手", botId: "art", assignmentId: "art-post", spaceId: "resource2" },
+    {
+      ...service,
+      name: "项目经理",
+      botId: "pm",
+      assignmentId: "p",
+      business: "project",
+      workspace: "远帆的工作空间",
+    },
+  ],
+  organizations: [],
+};
+
+let host: HTMLDivElement;
+let root: ReturnType<typeof createRoot>;
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+});
+afterEach(async () => {
+  await act(() => root.unmount());
+  host.remove();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+async function render(filter = "", data = roster, selected = main) {
+  await act(() =>
+    root.render(
+      <MemoryRouter>
+        <aside>
+          <AvatarGrid filter={filter} roster={data} selected={selected} close={() => {}} />
+        </aside>
+      </MemoryRouter>,
+    ),
+  );
+}
+
+it("groups separate service resources by business space and searches the displayed title", () => {
+  const groups = directoryGroups(roster, "星辰");
+  expect(groups.map((g) => g.cards.map((c) => c.name))).toEqual([["文档助手", "设计助手"]]);
+});
+
+it("temporarily reveals a matching tile without losing the collapsed space", async () => {
+  await render();
+  const heading = host.querySelector("button")!;
+  await act(() => heading.click());
+  expect(heading.getAttribute("aria-expanded")).toBe("false");
+  await render("设计");
+  expect(host.querySelectorAll("[data-bot]")).toHaveLength(1);
+  expect(host.querySelector("mark")?.textContent).toBe("设计");
+  await render();
+  expect(heading.getAttribute("aria-expanded")).toBe("false");
+});
+
+it("preserves the avatar node when selecting a different space", async () => {
+  await render();
+  const portrait = host.querySelector('[data-bot="doc"] img');
+  expect(portrait).toBeTruthy();
+  await render("", roster, service);
+  expect(host.querySelector('[aria-current="page"] img')).toBe(portrait);
+});
+
+it("delays the tooltip and removes it immediately when the grant disappears", async () => {
+  vi.useFakeTimers();
+  await render();
+  const anchor = host.querySelector('[data-bot="doc"]')!;
+  const tip = () => document.body.querySelector('[role="tooltip"]');
+  await act(() => {
+    anchor.dispatchEvent(new MouseEvent("pointerover", { bubbles: true }));
+  });
+  await act(() => {
+    vi.advanceTimersByTime(119);
+  });
+  expect(tip()).toBeNull();
+  await act(() => {
+    vi.advanceTimersByTime(1);
+  });
+  expect(tip()?.parentElement).toBe(document.body);
+  expect(tip()?.textContent).toContain(service.preview);
+  await render("", { ...roster, supervision: [] });
+  expect(tip()).toBeNull();
+});
+
+it("keeps role and space accessible without a visible second label", async () => {
+  await render();
+  const card = host.querySelector('[data-bot="one"]')!;
+  expect(card.querySelector(".sr-only")?.textContent).toContain(main.label);
+  expect(card.querySelector(".sr-only")?.textContent).toContain(main.workspace);
+  expect(card.querySelector('[title="私人主 Bot"]')).toBeNull();
+  expect(card.querySelector('[role="img"][aria-label="私人主 Bot"]')).toBeTruthy();
+});
+
+it("orders enterprise, project, private and AI spaces, ignoring empty groups", () => {
+  const data = {
+    ...roster,
+    supervision: [{ ...service, botId: "pr", business: "pr", spaceId: "pr" }, service],
+    organizations: [
+      { teamId: "empty", spaceId: "e", name: "空", bots: [] },
+      { teamId: "ai", spaceId: "ai", name: "组织", bots: [{ ...main, teamId: "ai" }] },
+    ],
+  };
+  expect(directoryGroups(data, "").map((g) => g.id)).toEqual([
+    "work/company",
+    "work/pr",
+    "personal",
+    "team/ai",
+  ]);
+  expect(directoryGroups({ ...data, personal: [] }, "").map((g) => g.id)).toEqual([
+    "work/company",
+    "work/pr",
+    "team/ai",
+  ]);
+});

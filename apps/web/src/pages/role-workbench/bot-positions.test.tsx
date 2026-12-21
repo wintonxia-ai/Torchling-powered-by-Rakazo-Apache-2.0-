@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { flush } from "@rakazo/core/test-async";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -37,7 +38,7 @@ async function render(id: string) {
 async function expectText(selector: string, text: string) {
   await vi.waitFor(async () => {
     await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 0));
+      await flush();
     });
     expect(container.querySelector(selector)?.textContent).toContain(text);
   });

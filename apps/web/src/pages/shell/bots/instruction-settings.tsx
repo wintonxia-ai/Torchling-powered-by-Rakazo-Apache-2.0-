@@ -74,7 +74,12 @@ export function InstructionSettings({
   const [lastDetail, setLastDetail] = useState(detail);
   if (detail !== lastDetail) {
     setLastDetail(detail);
-    if (detail?.id === bot.id && Date.parse(detail.updatedAt) > Date.parse(current.updatedAt) && instructions === baseline && bot === previousBot) {
+    if (
+      detail?.id === bot.id &&
+      Date.parse(detail.updatedAt) > Date.parse(current.updatedAt) &&
+      instructions === baseline &&
+      bot === previousBot
+    ) {
       setInstructions(detail.instructions);
       setBaseline(detail.instructions);
       setCurrent(detail);
@@ -175,7 +180,7 @@ export function InstructionSettings({
       </div>
       <Textarea
         id={`${id}-instructions`}
-        className="min-h-20 max-h-96 resize-none field-sizing-content"
+        className="min-h-20 shrink-0 resize-none field-sizing-content"
         value={instructions}
         maxLength={BOT_INSTRUCTIONS_MAX_LENGTH}
         disabled={pending}
@@ -192,7 +197,7 @@ export function InstructionSettings({
         <p
           id={`${id}-instruction-feedback`}
           role="status"
-          className="text-caption text-muted-foreground"
+          className="sticky bottom-0 border-t bg-card py-2 text-body-sm text-muted-foreground"
         >
           {pending
             ? "正在读取或保存…"

@@ -80,9 +80,6 @@ function SettingsFixture() {
         name="Owner"
         timezone="UTC"
         onTimezoneChange={async () => {}}
-        labs={[]}
-        labsAvailable={[]}
-        onLabsChange={async () => {}}
         onClose={() => {}}
         section="general"
         onSectionChange={() => {}}

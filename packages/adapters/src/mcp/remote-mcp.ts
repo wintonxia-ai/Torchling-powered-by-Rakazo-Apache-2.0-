@@ -144,7 +144,10 @@ export function mcpToolFields(
 ): Pick<ConnectorTool, "inputSchema" | "readOnly" | "batch" | "outgoingDraft"> {
   return {
     inputSchema: tool.inputSchema as Record<string, unknown>,
-    readOnly: tool.annotations?.readOnlyHint,
+    readOnly:
+      tool.annotations?.readOnlyHint === undefined
+        ? undefined
+        : tool.annotations.readOnlyHint === true,
     ...composioMcpToolFields(tool.name, endpoint),
   };
 }

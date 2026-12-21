@@ -117,6 +117,18 @@ async function provisionWith(owner: Client, runtimeUrl: string): Promise<{ warni
     `DO $$ BEGIN EXECUTE format('GRANT CONNECT ON DATABASE %I TO ${RUNTIME_ROLE}', current_database()); END $$`,
   );
   await grantJobQueue(owner);
+  await grantCompanyChat(owner);
+  // Do not report an enrolled approval deployment ready on the legacy
+  // three-table ACL. R1 itself remains usable without the optional module.
+  await owner.query(`DO $$ BEGIN
+    IF to_regclass('torchling_governance.company_workspaces') IS NOT NULL
+      AND to_regclass('torchling_governance.appointments') IS NOT NULL THEN
+      IF to_regprocedure('torchling_governance.check_governance_access()') IS NULL THEN
+        RAISE EXCEPTION 'Install torchling-governance-access.sql after company R1';
+      END IF;
+      PERFORM torchling_governance.check_governance_access();
+    END IF;
+  END $$`);
   const existing = await owner.query<{ rolsuper: boolean; rolbypassrls: boolean }>(
     "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = $1",
     [login],
@@ -126,6 +138,15 @@ async function provisionWith(owner: Client, runtimeUrl: string): Promise<{ warni
     return {
       warning: `DATABASE_URL logs in as ${login}, which ${role.rolsuper ? "is a superuser" : "bypasses row-level security"}; row-level security is not enforced.`,
     };
+  }
+  // Before granting group membership, include an existing standalone login's
+  // direct and inherited privileges in the company migration preflight.
+  if (role && login !== RUNTIME_ROLE) {
+    const installed = await owner.query<{ ready: boolean }>(
+      "SELECT to_regclass('torchling_governance.company_workspaces') IS NOT NULL AS ready",
+    );
+    if (installed.rows[0]?.ready)
+      await owner.query("SELECT torchling_governance.check_workspace_reader($1::name)", [login]);
   }
   const [admin] = (
     await owner.query<{ can: boolean; superuser: boolean }>(
@@ -171,6 +192,227 @@ async function provisionWith(owner: Client, runtimeUrl: string): Promise<{ warni
     throw error;
   }
   return {};
+}
+
+// An enrolled instance may install governance before or after role provisioning.
+// Mirror the two optional migration blocks so restoring a schema repairs grants too.
+async function grantCompanyChat(owner: Client) {
+  await owner.query(`
+DO $company_bot_acl$
+DECLARE target text; inserts text; updates text; expected_updates text; relation regclass; role_body text;
+BEGIN
+  IF to_regrole('rakazo_app') IS NULL OR to_regclass('torchling_governance.company_workspaces') IS NULL THEN
+    RETURN;
+  END IF;
+  GRANT USAGE ON SCHEMA torchling_governance TO rakazo_app;
+  -- visible_workspaces, the approved applicant and the catalog's membership checks.
+  GRANT SELECT ON torchling_governance.company_workspaces TO rakazo_app;
+  IF to_regclass('torchling_governance.workspace_requests') IS NOT NULL THEN
+    GRANT SELECT(id,org,applicant,kind,result_id,state,snapshot,source,authority_epoch,audience,
+                 reason,created_at,decided_at,decided_by) ON torchling_governance.workspace_requests TO rakazo_app;
+  END IF;
+  IF to_regclass('torchling_governance.personal_workspaces') IS NOT NULL THEN
+    GRANT SELECT(org,uid,space) ON torchling_governance.personal_workspaces TO rakazo_app;
+    IF EXISTS (SELECT FROM pg_attribute WHERE attrelid='torchling_governance.personal_workspaces'::regclass
+               AND attname='main_bot' AND NOT attisdropped) THEN
+      GRANT SELECT(main_bot) ON torchling_governance.personal_workspaces TO rakazo_app;
+    END IF;
+  END IF;
+  IF to_regclass('torchling_governance.ai_organizations') IS NOT NULL THEN
+    GRANT SELECT(id,org,owner_id,space_id,is_default) ON torchling_governance.ai_organizations TO rakazo_app;
+  END IF;
+  IF to_regclass('torchling_governance.public_bot_catalog') IS NOT NULL THEN
+    GRANT SELECT ON torchling_governance.public_bot_catalog TO rakazo_app;
+  END IF;
+  IF to_regclass('torchling_governance.public_bot_resource_spaces') IS NOT NULL THEN
+    -- reserve_public_bot_space is an invoker function. Mappings are immutable.
+    REVOKE INSERT,UPDATE,DELETE ON torchling_governance.public_bot_resource_spaces FROM rakazo_app;
+    GRANT SELECT, INSERT(bot,org,space) ON torchling_governance.public_bot_resource_spaces TO rakazo_app;
+  END IF;
+  IF to_regclass('torchling_governance.representative_posts') IS NOT NULL THEN
+    REVOKE INSERT,UPDATE,DELETE ON torchling_governance.representative_posts FROM rakazo_app;
+    GRANT SELECT, INSERT(bot,request,brief,skills), UPDATE(skills,brief,recipients,revision)
+      ON torchling_governance.representative_posts TO rakazo_app;
+    IF (SELECT count(*) FROM pg_attribute WHERE attrelid='torchling_governance.representative_posts'::regclass
+        AND attname IN ('selected_by','selected_at') AND NOT attisdropped)=2 THEN
+      GRANT UPDATE(selected_by,selected_at) ON torchling_governance.representative_posts TO rakazo_app;
+    END IF;
+  END IF;
+  IF to_regclass('torchling_governance.public_bot_guides') IS NOT NULL THEN
+    REVOKE INSERT,UPDATE,DELETE ON torchling_governance.public_bot_guides FROM rakazo_app;
+    GRANT SELECT, INSERT(bot,responsibilities,collaboration,example,revision),
+      UPDATE(responsibilities,collaboration,example,revision) ON torchling_governance.public_bot_guides TO rakazo_app;
+  END IF;
+  IF to_regclass('torchling_governance.public_bot_files') IS NOT NULL THEN
+    REVOKE INSERT,UPDATE,DELETE ON torchling_governance.public_bot_files FROM rakazo_app;
+    GRANT SELECT, INSERT(bot,name,contents,publisher), DELETE ON torchling_governance.public_bot_files TO rakazo_app;
+  END IF;
+  -- A partial restore must not silently reinstall the old column grants.
+  IF to_regprocedure('torchling_governance.check_workspace_reader(name)') IS NULL THEN
+    RAISE EXCEPTION 'Reapply company-workspaces.sql before enabling workspace source access';
+  END IF;
+  PERFORM torchling_governance.check_workspace_reader();
+  GRANT EXECUTE ON FUNCTION torchling_governance.workspace_lead(text,text,text,bigint),
+    torchling_governance.workspace_sources(text,text),
+    torchling_governance.lock_workspace_source(text,text,text,bigint,uuid),
+    torchling_governance.workspace_private_bot(text,text,text,text),
+    torchling_governance.private_position_eligible(text,text,text,text) TO rakazo_app;
+  -- private-positions.sql is optional and can run after company-workspaces.
+  -- Adapt only its known invoker body, preserving its owner, signature,
+  -- role filters and trigger behavior. Refuse any unreviewed variant.
+  IF to_regprocedure('torchling_governance.private_roles_for(text,text,text,text)') IS NOT NULL THEN
+    SELECT replace(prosrc,chr(13)||chr(10),chr(10)) INTO role_body FROM pg_proc
+      WHERE oid='torchling_governance.private_roles_for(text,text,text,text)'::regprocedure
+        AND NOT prosecdef AND prolang=(SELECT oid FROM pg_language WHERE lanname='sql')
+        AND NOT pg_has_role('rakazo_app',proowner,'MEMBER');
+    IF encode(sha256(convert_to(role_body,'UTF8')),'hex') =
+       'b388d8344a6451a711c2cb5284328069a1ba41c1ceab8b5056d7fb7d54fc7296' THEN
+      role_body:=replace(role_body,
+        'NOT EXISTS(SELECT 1 FROM torchling_governance.principals g WHERE g.bot_id=b.id AND g.platform=''rakazo'' AND g.kind=''public_ai'')',
+        'torchling_governance.private_position_eligible(orgid,userid,spaceid,botid)');
+      EXECUTE format('CREATE OR REPLACE FUNCTION torchling_governance.private_roles_for(orgid text,userid text,spaceid text,botid text)
+        RETURNS TABLE(id text) LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,pg_temp AS %L',role_body);
+    END IF;
+    IF encode(sha256(convert_to(role_body,'UTF8')),'hex') IS DISTINCT FROM
+       '1f387afed9d9f11a7438c86219948975b350762c685d734a0772d158c45ed7a3' THEN
+      RAISE EXCEPTION 'Review custom private_roles_for before installing workspace privileges';
+    END IF;
+  ELSIF to_regclass('torchling_governance.private_position_records') IS NOT NULL THEN
+    RAISE EXCEPTION 'Incomplete private-positions migration';
+  END IF;
+  -- A legacy restore must first install the invoker guards. Never grant
+  -- write access merely because a table with the expected name exists.
+  IF to_regprocedure('torchling_governance.guard_home_initialization()') IS NULL THEN
+    RAISE NOTICE 'Reapply company-workspaces.sql before enabling invited account initialization';
+    RETURN;
+  END IF;
+  IF to_regprocedure('public.app_rls_bypass()') IS NULL THEN
+    RAISE NOTICE 'Install native RLS and rerun provisioning before initializing company homes';
+    RETURN;
+  END IF;
+  PERFORM torchling_governance.check_home_role();
+  IF EXISTS (SELECT FROM pg_proc WHERE oid IN (
+        'torchling_governance.guard_home_initialization()'::regprocedure,
+        'torchling_governance.check_home_context()'::regprocedure,
+        'torchling_governance.ensure_workspaces(text,text)'::regprocedure)
+        AND (prosecdef OR pg_has_role('rakazo_app',proowner,'USAGE'))) THEN
+    RAISE EXCEPTION 'Unsafe or incomplete company initialization prerequisites';
+  END IF;
+  REVOKE EXECUTE ON FUNCTION torchling_governance.ensure_workspaces(text,text),
+    torchling_governance.guard_home_initialization(), torchling_governance.check_home_context() FROM PUBLIC;
+  GRANT EXECUTE ON FUNCTION torchling_governance.ensure_workspaces(text,text),
+    torchling_governance.check_home_context() TO rakazo_app;
+
+  -- The optional workflow and private-position migrations can be installed
+  -- later. Rerun this block as owner after those migrations or a restore.
+  FOR target, inserts, updates IN SELECT * FROM (VALUES
+    ('company_workspaces','',''),
+    ('personal_workspaces','org,uid,space','main_bot'),
+    ('ai_organizations','id,org,owner_id,space_id,leader,kind,is_default,name,charter,request_id',''),
+    ('workflow_coordinators','org,owner_id,space_id,bot,revision,active',''),
+    ('ai_org_members','ai_org,bot,template_id,template_revision',''),
+    ('private_bot_positions','bot,owner_id,space_id,roles,revision',''),
+    ('private_position_records','bot,role_id,active,created_at','active,updated_at')
+  ) AS rights(name,ins,upd) LOOP
+    relation:=to_regclass(format('torchling_governance.%I',target));
+    IF relation IS NULL THEN CONTINUE; END IF;
+    IF EXISTS (SELECT FROM pg_class WHERE oid=relation AND pg_has_role('rakazo_app',relowner,'USAGE'))
+       OR has_table_privilege('rakazo_app',relation,'INSERT,UPDATE,DELETE,TRUNCATE,TRIGGER,REFERENCES') THEN
+      RAISE EXCEPTION 'Unexpected company table privileges on %',target;
+    END IF;
+    IF inserts<>'' THEN
+      EXECUTE format('CREATE OR REPLACE TRIGGER a01_home_guard BEFORE INSERT OR UPDATE ON %s
+        FOR EACH ROW EXECUTE FUNCTION torchling_governance.guard_home_initialization()',relation);
+      EXECUTE format('GRANT INSERT(%s) ON %s TO rakazo_app',inserts,relation);
+    END IF;
+    IF updates<>'' THEN
+      EXECUTE format('GRANT UPDATE(%s) ON %s TO rakazo_app',updates,relation);
+    END IF;
+    -- Wave 1 grants UPDATE on the approval records together with these exact
+    -- sets. The tables alone exist before Wave 1. Never create the UPDATE rights.
+    expected_updates:=CASE
+      WHEN target='ai_organizations' AND EXISTS (
+        SELECT FROM pg_attribute WHERE attrelid=to_regclass('torchling_governance.ai_org_changes')
+          AND attname='approved_at' AND NOT attisdropped
+          AND has_column_privilege('rakazo_app',attrelid,attnum,'UPDATE'))
+        THEN 'charter,revision'
+      WHEN target='workflow_coordinators' AND EXISTS (
+        SELECT FROM pg_attribute WHERE attrelid=to_regclass('torchling_governance.team_workflow_confirmations')
+          AND attname='approved_at' AND NOT attisdropped
+          AND has_column_privilege('rakazo_app',attrelid,attnum,'UPDATE'))
+        THEN 'bot,active,revision,changed_at'
+      ELSE updates END;
+    IF EXISTS (SELECT FROM pg_attribute a WHERE attrelid=relation AND attnum>0 AND NOT attisdropped
+      AND (has_column_privilege('rakazo_app',relation,a.attnum,'INSERT') IS DISTINCT FROM
+          (a.attname=ANY(string_to_array(inserts,',')))
+        OR has_column_privilege('rakazo_app',relation,a.attnum,'UPDATE') IS DISTINCT FROM
+          (a.attname=ANY(string_to_array(expected_updates,','))))) THEN
+      RAISE EXCEPTION 'Unexpected company column privileges on %',target;
+    END IF;
+  END LOOP;
+  GRANT SELECT(request_id,leader) ON torchling_governance.ai_organizations TO rakazo_app;
+  GRANT SELECT(ai_org,bot) ON torchling_governance.ai_org_members TO rakazo_app;
+  IF to_regclass('torchling_governance.private_bot_positions') IS NOT NULL THEN
+    GRANT SELECT(bot,owner_id,space_id,roles) ON torchling_governance.private_bot_positions TO rakazo_app;
+  END IF;
+  IF to_regclass('torchling_governance.private_position_records') IS NOT NULL THEN
+    GRANT SELECT(bot,role_id,active) ON torchling_governance.private_position_records TO rakazo_app;
+  END IF;
+END;
+$company_bot_acl$;
+DO $private_chat_acl$
+DECLARE
+  legacy_sequence regclass;
+BEGIN
+  IF to_regrole('rakazo_app') IS NULL OR to_regclass('torchling_governance.bot_dm') IS NULL THEN
+    RETURN;
+  END IF;
+  GRANT USAGE ON SCHEMA torchling_governance TO rakazo_app;
+  IF to_regclass('torchling_governance.chat_reply_choice') IS NOT NULL THEN
+    GRANT SELECT ON torchling_governance.chat_reply_choice TO rakazo_app;
+  END IF;
+  -- SELECT FOR UPDATE and workflow handoffs (ON CONFLICT ... DO UPDATE).
+  REVOKE INSERT,UPDATE,DELETE ON torchling_governance.bot_dm FROM rakazo_app;
+  GRANT SELECT, INSERT(org,bot,member_id), UPDATE(member_id) ON torchling_governance.bot_dm TO rakazo_app;
+  IF to_regclass('torchling_governance.bot_dm_turn') IS NOT NULL THEN
+    REVOKE INSERT,UPDATE,DELETE ON torchling_governance.bot_dm_turn FROM rakazo_app;
+    GRANT SELECT, INSERT(conversation,nonce,prompt,state,answer), UPDATE(state,answer)
+      ON torchling_governance.bot_dm_turn TO rakazo_app;
+    IF EXISTS (SELECT FROM pg_attribute WHERE attrelid='torchling_governance.bot_dm_turn'::regclass
+               AND attname='model_connection' AND NOT attisdropped) THEN
+      GRANT INSERT(model_connection) ON torchling_governance.bot_dm_turn TO rakazo_app;
+    END IF;
+    -- Keep the optional messaging.sql reply fields after the table-level REVOKE.
+    IF (SELECT count(*) FROM pg_attribute
+          WHERE attrelid='torchling_governance.bot_dm_turn'::regclass
+            AND attname IN ('reply_to','reply_answer') AND NOT attisdropped)=2 THEN
+      GRANT INSERT(reply_to,reply_answer) ON torchling_governance.bot_dm_turn TO rakazo_app;
+    END IF;
+  END IF;
+  IF to_regclass('torchling_governance.bot_dm_model_consents') IS NOT NULL THEN
+    REVOKE INSERT,UPDATE,DELETE ON torchling_governance.bot_dm_model_consents FROM rakazo_app;
+    GRANT SELECT, INSERT(conversation,membership,space,recipient,version), UPDATE(version,granted_at)
+      ON torchling_governance.bot_dm_model_consents TO rakazo_app;
+  END IF;
+  IF to_regclass('torchling_governance.bot_dm_review_log') IS NOT NULL THEN
+    REVOKE SELECT,INSERT,UPDATE,DELETE ON torchling_governance.bot_dm_review_log FROM rakazo_app;
+    GRANT INSERT(reviewer,conversation,reason) ON torchling_governance.bot_dm_review_log TO rakazo_app;
+  END IF;
+  -- IDENTITY generates values internally. Only legacy serial defaults call nextval as the app.
+  FOR legacy_sequence IN
+    SELECT pg_get_serial_sequence(a.attrelid::regclass::text,a.attname)::regclass
+    FROM pg_attribute a
+    WHERE ((a.attrelid=to_regclass('torchling_governance.bot_dm_turn') AND a.attname='seq')
+        OR (a.attrelid=to_regclass('torchling_governance.bot_dm_review_log') AND a.attname='id'))
+      AND a.attidentity='' AND a.atthasdef AND NOT a.attisdropped
+  LOOP
+    IF legacy_sequence IS NOT NULL THEN
+      EXECUTE format('GRANT USAGE ON SEQUENCE %s TO rakazo_app',legacy_sequence);
+    END IF;
+  END LOOP;
+END;
+$private_chat_acl$;
+`);
 }
 
 const RUNTIME_LOGIN_FAILED_WARNING =

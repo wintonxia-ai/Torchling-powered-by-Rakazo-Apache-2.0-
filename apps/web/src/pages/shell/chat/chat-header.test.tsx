@@ -61,6 +61,49 @@ beforeEach(() => {
   root = createRoot(container);
 });
 
+it("keeps the workbench identity static even with a stale panel flag", async () => {
+  const panel = document.createElement("aside");
+  panel.dataset.testid = "side-panel";
+  panel.tabIndex = -1;
+  const mount = document.createElement("main");
+  const shell = document.createElement("div");
+  shell.dataset.testid = "shell-root";
+  shell.append(mount, panel);
+  container.append(shell);
+  const local = createRoot(mount);
+  const toggle = vi.fn();
+  function render(open: boolean) {
+    act(() =>
+      local.render(
+        <ChatHeader
+          embeddedActions={<span>工具</span>}
+          inGroup={false}
+          active={{ id: "bot", name: "助手", color: BOT_COLORS[0] } as Bot}
+          activeGroup={undefined}
+          activeSnapshot={null}
+          phoneCallsEnabled={false}
+          voiceReady={false}
+          inCall={false}
+          panelOpen={open}
+          onOpenNavigation={() => undefined}
+          onTogglePanel={toggle}
+          onCall={() => undefined}
+        />,
+      ),
+    );
+  }
+  render(false);
+  const identity = mount.querySelector<HTMLElement>('[data-testid="workbench-bot-identity"]')!;
+  expect(identity.textContent).toBe("助手");
+  expect(identity.closest("button")).toBeNull();
+  act(() => identity.click());
+  expect(toggle).not.toHaveBeenCalled();
+  render(true);
+  expect(mount.querySelector('[data-testid="bot-settings-trigger"]')).toBeNull();
+  expect(panel.className).toBe("");
+  act(() => local.unmount());
+});
+
 afterEach(() => {
   act(() => root.unmount());
   container.remove();

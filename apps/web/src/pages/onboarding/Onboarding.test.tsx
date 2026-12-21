@@ -9,6 +9,7 @@ import type { NavigateFunction } from "react-router-dom";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
+const v3 = import.meta.env.VITE_TORCHLING_V3 === "1";
 let account = deferred<unknown>();
 const billing = vi.hoisted(() => ({ showPlans: vi.fn() }));
 
@@ -247,8 +248,16 @@ it.each([
 });
 
 it.each([
-  ["opens the first bot the server made", "chief-1", "/app/chief-1"],
-  ["opens the Space as it is when the server made none", null, "/app"],
+  [
+    "opens the signed-in destination when the server made a first bot",
+    "chief-1",
+    v3 ? "/w/messages" : "/app/chief-1",
+  ],
+  [
+    "opens the signed-in destination when the server made no bot",
+    null,
+    v3 ? "/w/messages" : "/app",
+  ],
 ])("%s", async (_name, botId, path) => {
   vi.mocked(rpc.onboarding.firstBot).mockResolvedValue({ botId });
   const host = document.body.appendChild(document.createElement("div"));
@@ -263,7 +272,7 @@ it.each([
       <MemoryRouter initialEntries={["/onboarding"]}>
         <Routes>
           <Route path="/onboarding/:step?" element={<OnboardingPage />} />
-          <Route path="/app/*" element={null} />
+          <Route path={v3 ? "/w/messages" : "/app/*"} element={null} />
         </Routes>
         <Location />
       </MemoryRouter>,
@@ -276,7 +285,7 @@ it.each([
   expect(rpc.onboarding.firstBot).toHaveBeenCalledOnce();
 });
 
-it("keeps the linked pricing plan when onboarding takes a user with access to their first bot", async () => {
+it("keeps the linked pricing plan after onboarding creates the first bot", async () => {
   const firstBot = deferred<{ botId: string }>();
   vi.mocked(rpc.onboarding.firstBot).mockReturnValueOnce(firstBot.promise);
   const root = mountRoot();
@@ -292,7 +301,7 @@ it("keeps the linked pricing plan when onboarding takes a user with access to th
       <MemoryRouter initialEntries={[`/onboarding${search}`]}>
         <Routes>
           <Route path="/onboarding/:step?" element={<OnboardingPage />} />
-          <Route path="/app/*" element={null} />
+          <Route path={v3 ? "/w/messages" : "/app/*"} element={null} />
         </Routes>
         <Location />
       </MemoryRouter>,
@@ -304,7 +313,7 @@ it("keeps the linked pricing plan when onboarding takes a user with access to th
   expect(destination).toBe(`/onboarding${search}`);
 
   await act(async () => firstBot.resolve({ botId: "chief-1" }));
-  expect(destination).toBe(`/app/chief-1${search}`);
+  expect(destination).toBe((v3 ? "/w/messages" : "/app/chief-1") + search);
 });
 
 it("cleans up the account session before the browser globals are torn down", async () => {

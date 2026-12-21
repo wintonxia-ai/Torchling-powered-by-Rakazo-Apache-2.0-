@@ -613,3 +613,33 @@ export function isStaticPng(bytes: Uint8Array): boolean {
   }
   return false;
 }
+
+// Projection only. Never rewrite the stored message or its tool steps.
+export function businessHistoryText(content: string) {
+  const displayHeader = /\[\s*tool\s+calls\s+this\s+reply\s+made\s*\]/gi;
+  const lines: string[] = [];
+  let marked = false;
+  for (const raw of content.split(/\r\n?|\n/)) {
+    const line = raw.replace(displayHeader, "");
+    const first = line !== raw;
+    if (first) marked = true;
+    const trimmed = line.trim().replace(/^[>\s*_~-]+/, "");
+    if (marked && !trimmed) {
+      if (first) continue;
+      marked = false;
+    }
+    if (
+      (marked && /^\s*>?\s*[-*•+]\s+/.test(line)) ||
+      /^(?:skill[ _-]read|delegate[ _-]member)(?:\s*×\d+)?\s*\((?:\d+\s+)?(?:succeeded|failed|stopped)\b/i.test(
+        trimmed,
+      ) ||
+      /^\s*>?\s*[-*•+]\s+[^()\n]{1,100}\((?:\d+\s+)?(?:succeeded|failed|stopped)(?:,\s*\d+\s+(?:succeeded|failed|stopped))*\)(?::.*)?\s*$/i.test(
+        line,
+      )
+    )
+      continue;
+    marked = first;
+    lines.push(line);
+  }
+  return lines.join("\n");
+}

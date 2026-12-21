@@ -1,6 +1,16 @@
-import { useEffect, useState } from "react";
-import { Button, Input } from "@rakazo/ui-web";
-type Spec = { id: string; title: string; version: number; data: Record<string, unknown> | null };
+import { Button, FieldError, Input, OptionSelect, SectionHeading } from "@rakazo/ui-web";
+import { useEffect, useId, useState } from "react";
+import { Notice } from "../../../components/Notice";
+import { useTorchlingConfirm } from "../../../components/TorchlingModal";
+import { useSave } from "../../../lib/query/query";
+
+type Spec = {
+  active: boolean;
+  id: string;
+  title: string;
+  version: number;
+  data: Record<string, unknown> | null;
+};
 type Grant = {
   id: string;
   consumer: string;
@@ -10,7 +20,12 @@ type Grant = {
   owner: string;
   state: string;
 };
-type Catalog = { specs: Spec[]; consumers: { id: string; name: string }[]; grants: Grant[] };
+type Catalog = {
+  manager?: boolean;
+  specs: Spec[];
+  consumers: { id: string; name: string }[];
+  grants: Grant[];
+};
 const labels: Record<string, string> = {
   registered: "尚未申请",
   pending: "待审批",
@@ -19,11 +34,24 @@ const labels: Record<string, string> = {
   revoked: "已撤权",
 };
 
-export function BotSpecs({ url, manager }: { url: string; manager: boolean }) {
+export function BotSpecs({
+  url,
+  manager: legacy,
+  space,
+  initialSpec,
+}: {
+  url: string;
+  manager?: boolean;
+  space?: string;
+  initialSpec?: string;
+}) {
+  const { confirmAction, confirmationModal } = useTorchlingConfirm();
+  const fieldId = useId();
   const [data, setData] = useState<Catalog | null>(null),
     [error, setError] = useState(""),
     [refresh, reload] = useState(0);
-  const [selected, pick] = useState(""),
+  const manager = data?.manager ?? (legacy === true && !space);
+  const [selected, pick] = useState(initialSpec ?? ""),
     [consumer, choose] = useState(""),
     [reason, setReason] = useState("");
   const [draft, edit] = useState<{
@@ -31,20 +59,28 @@ export function BotSpecs({ url, manager }: { url: string; manager: boolean }) {
     version?: number;
     title: string;
     text: string;
+    invalid?: boolean;
   } | null>(null);
-  const [busy, setBusy] = useState(false),
-    [secret, setSecret] = useState("");
-  const spec = data?.specs.find((s) => s.id === selected) ?? data?.specs[0];
+  const [secret, setSecret] = useState("");
+
+  const spec = selected ? data?.specs.find((s) => s.id === selected) : data?.specs[0];
   const bot = consumer || data?.consumers[0]?.id;
   const grants = data?.grants.filter((g) => g.spec === spec?.id) ?? [],
     mine = grants.find((g) => g.consumer === bot);
   useEffect(() => {
     const ac = new AbortController();
-    void fetch(url, { cache: "no-store", signal: ac.signal })
+    void fetch(url, {
+      cache: "no-store",
+      signal: ac.signal,
+      headers: space ? { "X-Rakazo-Space-Id": space } : undefined,
+    })
       .then(async (r) => {
         if (!r.ok) throw Error("无法加载接口");
         const json = await r.json();
-        if (!ac.signal.aborted) setData(json);
+        if (!ac.signal.aborted) {
+          setData(json);
+          setError("");
+        }
       })
       .catch((e) => {
         if (!ac.signal.aborted) {
@@ -53,39 +89,54 @@ export function BotSpecs({ url, manager }: { url: string; manager: boolean }) {
         }
       });
     return () => ac.abort();
-  }, [url, refresh]);
-  async function submit(body: Record<string, unknown>) {
-    if (busy) return;
-    setBusy(true);
-    setError("");
-    setSecret("");
-    try {
+  }, [url, refresh, space]);
+  const operation = useSave({
+    save: async (body: Record<string, unknown>) => {
       const r = await fetch(url, {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: {
+          "content-type": "application/json",
+          ...(space ? { "X-Rakazo-Space-Id": space } : {}),
+        },
         body: JSON.stringify(body),
       });
+      if (r.status === 403) {
+        setData(null);
+        setSecret("");
+        edit(null);
+        reload((n) => n + 1);
+        throw Error("无权管理此岗位接口");
+      }
       const result = await r.json();
       if (!r.ok) throw Error(result.error ?? "操作失败");
+      return result;
+    },
+    failed: "操作失败",
+    onSaved(result, body) {
       if (result.token) setSecret(result.token);
-      if (body.action === "publish") {
+      if (["publish", "withdraw", "reactivate"].includes(String(body.action))) {
         edit(null);
         pick(result.id);
       }
       reload((v) => v + 1);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "操作失败");
-    } finally {
-      setBusy(false);
-    }
+    },
+  });
+  const busy = operation.pending;
+  function submit(body: Record<string, unknown>) {
+    setSecret("");
+    setError("");
+    operation.run(body);
   }
   return (
     <section aria-label="规范接口" className="mx-auto w-full max-w-3xl space-y-5 px-5 py-7">
+      {confirmationModal}
       <header className="flex items-center justify-between gap-3">
         <div>
-          <h2 className="text-xl font-semibold">规范接口</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            其他 Bot 可以申请读取这个岗位发布的结构化规范。
+          <SectionHeading as="h2" variant="heading">
+            规范接口
+          </SectionHeading>
+          <p className="mt-1 text-body-sm text-muted-foreground">
+            此接口仅供其他 Bot 申请读取本岗位的结构化规范。企业统一规范由「组织 → 企业规范」管理。
           </p>
         </div>
         {manager && (
@@ -95,12 +146,12 @@ export function BotSpecs({ url, manager }: { url: string; manager: boolean }) {
         )}
       </header>
       {error && (
-        <p role="alert" className="text-sm">
+        <Notice tone="error">
           {error}{" "}
-          <button className="underline" onClick={() => reload((v) => v + 1)}>
+          <button type="button" className="underline" onClick={() => reload((v) => v + 1)}>
             刷新
           </button>
-        </p>
+        </Notice>
       )}
       {draft && manager && (
         <form
@@ -124,29 +175,34 @@ export function BotSpecs({ url, manager }: { url: string; manager: boolean }) {
                 data: value,
               });
             } catch {
-              setError("请填写非空的 JSON 对象");
+              edit({ ...draft, invalid: true });
             }
           }}
         >
-          <label className="block text-sm">
+          <label htmlFor={`${fieldId}-title`} className="block text-body-sm">
             接口名称
             <Input
+              id={`${fieldId}-title`}
               value={draft.title}
               maxLength={120}
               required
               onChange={(e) => edit({ ...draft, title: e.target.value })}
             />
           </label>
-          <label className="block text-sm">
+          <label className="block text-body-sm">
             发布给获批 Bot 的规范（JSON）
             <textarea
               className="mt-1 block w-full rounded-lg border bg-background p-2 font-mono"
               rows={6}
               value={draft.text}
               required
-              onChange={(e) => edit({ ...draft, text: e.target.value })}
+              aria-invalid={draft.invalid}
+              onChange={(e) => {
+                edit({ ...draft, text: e.target.value, invalid: false });
+              }}
             />
           </label>
+          {draft.invalid && <FieldError>请填写非空的 JSON 对象</FieldError>}
           <div className="flex gap-2">
             <Button disabled={busy} type="submit">
               保存并发布
@@ -161,156 +217,184 @@ export function BotSpecs({ url, manager }: { url: string; manager: boolean }) {
         <p>正在读取…</p>
       ) : !spec ? (
         <p className="rounded-xl border border-dashed p-6 text-muted-foreground">
-          暂无已发布的规范接口
+          {selected ? "指定接口不存在或无权查看" : "暂无已发布的规范接口"}
         </p>
       ) : (
         <>
-          <label className="block text-sm">
+          <label htmlFor={`${fieldId}-spec`} className="block text-body-sm">
             已发布接口
-            <select
+            <OptionSelect
+              id={`${fieldId}-spec`}
               aria-label="已发布接口"
-              className="mt-1 block w-full rounded-lg border bg-background p-2"
               value={spec.id}
-              onChange={(e) => {
-                pick(e.target.value);
+              onValueChange={(value) => {
+                pick(value);
                 setSecret("");
                 edit(null);
               }}
-            >
-              {data.specs.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.title} · v{s.version}
-                </option>
-              ))}
-            </select>
+              options={data.specs.map((s) => ({
+                value: s.id,
+                label: `${s.title} v${s.version}${s.active ? "" : "（已停用）"}`,
+              }))}
+              className="mt-1"
+              disabled={busy}
+            />
           </label>
           <div className="space-y-3 rounded-xl border p-4">
-            <h3 className="font-semibold">
-              {spec.title} · v{spec.version}
-            </h3>
-            <code className="block break-all text-xs">
+            <SectionHeading>
+              {spec.title}
+              <span className="ms-2 text-muted-foreground">v{spec.version}</span>
+            </SectionHeading>
+            <code className="block break-all text-caption">
               GET {location.origin}/api/v1/torchling/specs/{spec.id}
             </code>
             {manager && (
               <>
-                <pre className="max-h-48 overflow-auto rounded-lg bg-muted p-3 text-xs">
+                <pre className="max-h-48 overflow-auto rounded-lg bg-muted p-3 text-caption">
                   {JSON.stringify(spec.data, null, 2)}
                 </pre>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() =>
-                    edit({
-                      id: spec.id,
-                      version: spec.version,
-                      title: spec.title,
-                      text: JSON.stringify(spec.data, null, 2),
-                    })
-                  }
-                >
-                  更新版本
-                </Button>{" "}
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  disabled={busy}
-                  onClick={() => {
-                    if (confirm("停用后，所有 Bot 都将无法读取此接口。"))
-                      void submit({ action: "withdraw", id: spec.id, version: spec.version });
-                  }}
-                >
-                  停用接口
-                </Button>
-              </>
-            )}
-          </div>
-          <div className="space-y-3 rounded-xl border p-4">
-            <h3 className="font-semibold">为我的 Bot 申请</h3>
-            {!bot ? (
-              <p className="text-sm text-muted-foreground">当前没有可申请的 Bot。</p>
-            ) : (
-              <>
-                <select
-                  aria-label="调用 Bot"
-                  className="rounded-lg border bg-background p-2"
-                  value={bot}
-                  onChange={(e) => {
-                    choose(e.target.value);
-                    setSecret("");
-                  }}
-                >
-                  {data.consumers.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
-                {mine && <span className="ml-2 text-sm">{labels[mine.state]}</span>}
-                {
-                  <div className="space-y-2 text-sm">
-                    <p>
-                      Bot 可用专用密钥 POST 到上述地址的 /requests 路径，提交包含 reason 的
-                      JSON。获批后用同一密钥 GET 该地址，两个请求都使用 Authorization: Bearer
-                      请求头。
-                    </p>
+                {!spec.active ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() =>
+                      submit({ action: "reactivate", id: spec.id, version: spec.version })
+                    }
+                  >
+                    重新启用
+                  </Button>
+                ) : (
+                  <>
                     <Button
                       variant="outline"
-                      disabled={busy}
+                      size="sm"
                       onClick={() => {
-                        if (confirm("生成后，此 Bot 在该接口上的旧调用密钥将失效。"))
-                          void submit({ action: "credential", id: spec.id, consumer: bot });
+                        edit({
+                          id: spec.id,
+                          version: spec.version,
+                          title: spec.title,
+                          text: JSON.stringify(spec.data, null, 2),
+                        });
                       }}
                     >
-                      生成调用密钥
-                    </Button>
-                    {secret && (
-                      <label className="block">
-                        本次显示的调用密钥
-                        <input
-                          readOnly
-                          type="password"
-                          value={secret}
-                          className="ml-2 rounded border bg-background p-1"
-                          onFocus={(e) => e.target.select()}
-                        />
-                      </label>
-                    )}
-                  </div>
-                }
-                {mine?.state !== "pending" && mine?.state !== "approved" && (
-                  <>
-                    <Input
-                      aria-label="申请用途"
-                      value={reason}
-                      maxLength={500}
-                      placeholder="这个 Bot 将在什么工作中使用规范？"
-                      onChange={(e) => setReason(e.target.value)}
-                    />
+                      更新版本
+                    </Button>{" "}
                     <Button
-                      disabled={busy || !reason.trim()}
-                      onClick={() =>
-                        void submit({ action: "request", id: spec.id, consumer: bot, reason })
-                      }
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => {
+                        confirmAction(
+                          "停用后，所有 Bot 都将无法读取此接口。",
+                          () =>
+                            void submit({ action: "withdraw", id: spec.id, version: spec.version }),
+                        );
+                      }}
                     >
-                      提交申请
+                      停用接口
                     </Button>
                   </>
                 )}
               </>
             )}
           </div>
-          {manager && (
+          {spec.active && (
+            <div className="space-y-3 rounded-xl border p-4">
+              <SectionHeading>为我的 Bot 申请</SectionHeading>
+              {!bot ? (
+                <p className="text-body-sm text-muted-foreground">当前没有可申请的 Bot。</p>
+              ) : (
+                <>
+                  <OptionSelect
+                    aria-label="调用 Bot"
+                    value={bot}
+                    onValueChange={(value) => {
+                      choose(value);
+                      setSecret("");
+                    }}
+                    options={data.consumers.map((b) => ({ value: b.id, label: b.name }))}
+                    disabled={busy}
+                  />
+                  {mine && <span className="ml-2 text-body-sm">{labels[mine.state]}</span>}
+                  {
+                    <div className="space-y-2 text-body-sm">
+                      <p>
+                        Bot 可用专用密钥 POST 到上述地址的 /requests 路径，提交包含 reason 的
+                        JSON。获批后用同一密钥 GET 该地址，两个请求都使用 Authorization: Bearer
+                        请求头。
+                      </p>
+                      <Button
+                        variant="outline"
+                        disabled={busy}
+                        onClick={() => {
+                          confirmAction(
+                            "生成后，此 Bot 在该接口上的旧调用密钥将失效。",
+                            () => void submit({ action: "credential", id: spec.id, consumer: bot }),
+                          );
+                        }}
+                      >
+                        生成调用密钥
+                      </Button>
+                      {secret && (
+                        <label className="block">
+                          本次显示的调用密钥
+                          <input
+                            readOnly
+                            type="password"
+                            value={secret}
+                            className="ml-2 rounded border bg-background p-1"
+                            onFocus={(e) => e.target.select()}
+                          />
+                        </label>
+                      )}
+                    </div>
+                  }
+                  {mine?.state !== "pending" && mine?.state !== "approved" && (
+                    <>
+                      <Input
+                        aria-label="申请用途"
+                        value={reason}
+                        maxLength={500}
+                        placeholder="这个 Bot 将在什么工作中使用规范？"
+                        onChange={(e) => setReason(e.target.value)}
+                      />
+                      <Button
+                        disabled={busy || !reason.trim()}
+                        onClick={() =>
+                          void submit({ action: "request", id: spec.id, consumer: bot, reason })
+                        }
+                      >
+                        提交申请
+                      </Button>
+                    </>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+          {spec.active && manager && (
             <section className="space-y-3">
-              <div className="flex items-center justify-between"><h3 className="font-semibold">访问审批</h3><Button variant="ghost" size="sm" onClick={()=>reload(v=>v+1)}>刷新申请</Button></div>
+              <div className="flex items-center justify-between">
+                <SectionHeading>访问审批</SectionHeading>
+                <Button variant="ghost" size="sm" onClick={() => reload((v) => v + 1)}>
+                  刷新申请
+                </Button>
+              </div>
               {!grants.some((g) => g.state !== "registered") && (
-                <p className="text-sm text-muted-foreground">暂无申请</p>
+                <p className="text-body-sm text-muted-foreground">暂无申请</p>
               )}
               {grants
                 .filter((g) => g.state !== "registered")
                 .map((g) => (
                   <div key={g.id} className="rounded-xl border p-3">
-                    <strong>{g.name}</strong> · {labels[g.state]}<p className="break-all text-xs text-muted-foreground">负责人 {g.owner} · Bot ID {g.consumer}</p>
-                    <p className="my-2 whitespace-pre-wrap text-sm">{g.reason}</p>
+                    <strong>{g.name}</strong>
+                    <span className="ms-2 text-muted-foreground">{labels[g.state]}</span>
+                    <p className="break-all text-caption text-muted-foreground">
+                      负责人 {g.owner}
+                      <span className="ms-2 text-muted-foreground">Bot ID {g.consumer}</span>
+                    </p>
+                    <p className="my-2 whitespace-pre-wrap text-body-sm">{g.reason}</p>
                     {(g.state === "pending"
                       ? ["approved", "denied"]
                       : g.state === "approved"

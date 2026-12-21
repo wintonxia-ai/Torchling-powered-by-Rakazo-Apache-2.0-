@@ -1,0 +1,1070 @@
+{
+  "files": [
+    {
+      "path": "全细节功能真人逐按钮操作实测排雷报告-20261214.md",
+      "sha256": "bce07f05f149b53a2975ba2eb8dbac8f18a591618463e7b5df176b4df1c94f42",
+      "lines": 317
+    },
+    {
+      "path": "R13-8e03a8/http.jsonl",
+      "sha256": "2b7fe612fe1cca45fb7094c17269a43c03013bc4a8c8ed6f852e827773567d8f",
+      "lines": 1347
+    },
+    {
+      "path": "R13-8e03a8/network.jsonl",
+      "sha256": "31939b3082840a3c8d0f3859c38b5a6ee3086bc4c6166ebc4f038b02d4b4516e",
+      "lines": 2575
+    },
+    {
+      "path": "R13-cc824b/network.jsonl",
+      "sha256": "4d430a7962300191bcd0f2f5360e5fa4ef005015164172ea08fac45e7fc3015e",
+      "lines": 919
+    }
+  ],
+  "rows": [
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 59,
+      "group": "main",
+      "step": 51,
+      "method": "GET",
+      "route": "/api/v1/torchling/personal-skills",
+      "status": 500,
+      "action": "personal",
+      "original": {
+        "status": 200,
+        "sql": []
+      },
+      "revised": {
+        "status": 200,
+        "sql": []
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 108,
+      "group": "main",
+      "step": 68,
+      "method": "GET",
+      "route": "/api/v1/torchling/skill-roles",
+      "status": 500,
+      "action": "role",
+      "original": {
+        "status": 500,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "status": 200,
+        "sql": []
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 112,
+      "group": "main",
+      "step": 70,
+      "method": "GET",
+      "route": "/api/v1/torchling/skill-roles",
+      "status": 500,
+      "action": "role",
+      "original": {
+        "status": 500,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "status": 200,
+        "sql": []
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 155,
+      "group": "main",
+      "step": 119,
+      "method": "POST",
+      "route": "/api/v1/torchling/workspaces",
+      "status": 500,
+      "action": "model",
+      "original": {
+        "status": 500,
+        "sql": ["42501/chat_reply_choice/aclcheck_error"]
+      },
+      "revised": {
+        "status": 200,
+        "sql": []
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 290,
+      "group": "main",
+      "step": 216,
+      "method": "GET",
+      "route": "/api/v1/torchling/skill-roles",
+      "status": 500,
+      "action": "role",
+      "original": {
+        "status": 500,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "status": 200,
+        "sql": []
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 569,
+      "group": "main",
+      "step": 417,
+      "method": "POST",
+      "route": "/api/v1/torchling/workspaces",
+      "status": 500,
+      "action": "post",
+      "original": {
+        "status": 500,
+        "sql": ["42501/workspace_requests/aclcheck_error"]
+      },
+      "revised": {
+        "status": 500,
+        "sql": ["42501/workspace_requests/aclcheck_error"]
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 575,
+      "group": "main",
+      "step": 428,
+      "method": "POST",
+      "route": "/api/v1/torchling/workspaces",
+      "status": 500,
+      "action": "post",
+      "original": {
+        "status": 500,
+        "sql": ["42501/workspace_requests/aclcheck_error"]
+      },
+      "revised": {
+        "status": 500,
+        "sql": ["42501/workspace_requests/aclcheck_error"]
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 598,
+      "group": "main",
+      "step": 496,
+      "method": "POST",
+      "route": "/api/v1/torchling/ai-organizations",
+      "status": 500,
+      "action": "org",
+      "original": {
+        "status": 500,
+        "sql": ["42501/exec_stmt_raise/function torchling_governance.check_home_context"]
+      },
+      "revised": {
+        "status": 500,
+        "sql": ["42501/exec_stmt_raise/function torchling_governance.check_home_context"]
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 599,
+      "group": "main",
+      "step": 503,
+      "method": "POST",
+      "route": "/api/v1/torchling/ai-organizations",
+      "status": 500,
+      "action": "org",
+      "original": {
+        "status": 500,
+        "sql": ["42501/exec_stmt_raise/function torchling_governance.check_home_context"]
+      },
+      "revised": {
+        "status": 500,
+        "sql": ["42501/exec_stmt_raise/function torchling_governance.check_home_context"]
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 612,
+      "group": "main",
+      "step": 515,
+      "method": "POST",
+      "route": "/api/v1/torchling/ai-organizations",
+      "status": 500,
+      "action": "org",
+      "original": {
+        "status": 500,
+        "sql": ["42501/exec_stmt_raise/function torchling_governance.check_home_context"]
+      },
+      "revised": {
+        "status": 500,
+        "sql": ["42501/exec_stmt_raise/function torchling_governance.check_home_context"]
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 768,
+      "group": "main",
+      "step": 629,
+      "method": "POST",
+      "route": "/rpc/bots/update",
+      "status": 403,
+      "action": "rename",
+      "original": {
+        "status": 200,
+        "sql": []
+      },
+      "revised": {
+        "status": 200,
+        "sql": []
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 774,
+      "group": "main",
+      "step": 636,
+      "method": "POST",
+      "route": "/rpc/bots/update",
+      "status": 403,
+      "action": "profile",
+      "original": {
+        "status": 200,
+        "sql": []
+      },
+      "revised": {
+        "status": 200,
+        "sql": []
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 830,
+      "group": "main",
+      "step": 651,
+      "method": "GET",
+      "route": "/api/v1/torchling/skill-roles",
+      "status": 500,
+      "action": "role",
+      "original": {
+        "status": 500,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "status": 200,
+        "sql": []
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 832,
+      "group": "main",
+      "step": 653,
+      "method": "GET",
+      "route": "/api/v1/torchling/skill-roles",
+      "status": 500,
+      "action": "role",
+      "original": {
+        "status": 500,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "status": 200,
+        "sql": []
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 868,
+      "group": "main",
+      "step": 749,
+      "method": "GET",
+      "route": "/api/v1/torchling/workflow-drafts",
+      "status": 500,
+      "action": "flow",
+      "original": {
+        "status": 500,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "status": 200,
+        "sql": []
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 870,
+      "group": "main",
+      "step": 760,
+      "method": "POST",
+      "route": "/api/v1/torchling/workflow-drafts",
+      "status": 500,
+      "action": "saveFlow",
+      "original": {
+        "status": 500,
+        "sql": ["42501/workflow_draft_revisions/aclcheck_error"]
+      },
+      "revised": {
+        "status": 200,
+        "sql": []
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 871,
+      "group": "main",
+      "step": 762,
+      "method": "GET",
+      "route": "/api/v1/torchling/workflow-drafts",
+      "status": 500,
+      "action": "flow",
+      "original": {
+        "status": 500,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "status": 200,
+        "sql": []
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 872,
+      "group": "main",
+      "step": 787,
+      "method": "GET",
+      "route": "/api/v1/torchling/workflow-drafts",
+      "status": 500,
+      "action": "flow",
+      "original": {
+        "status": 500,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "status": 200,
+        "sql": []
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 873,
+      "group": "main",
+      "step": 789,
+      "method": "GET",
+      "route": "/api/v1/torchling/workflow-drafts",
+      "status": 500,
+      "action": "flow",
+      "original": {
+        "status": 500,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "status": 200,
+        "sql": []
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 874,
+      "group": "main",
+      "step": 813,
+      "method": "POST",
+      "route": "/api/v1/torchling/workflow-drafts",
+      "status": 500,
+      "action": "saveFlow",
+      "original": {
+        "status": 500,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "status": 200,
+        "sql": []
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 875,
+      "group": "main",
+      "step": 814,
+      "method": "POST",
+      "route": "/api/v1/torchling/workflow-drafts",
+      "status": 500,
+      "action": "saveFlow",
+      "original": {
+        "status": 500,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "status": 200,
+        "sql": []
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 1115,
+      "group": "main",
+      "step": 1092,
+      "method": "POST",
+      "route": "/api/v1/torchling/workspaces",
+      "status": 500,
+      "action": "publicModel",
+      "original": {
+        "status": 500,
+        "sql": ["42501/chat_reply_choice/aclcheck_error"]
+      },
+      "revised": {
+        "status": 200,
+        "sql": []
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 1129,
+      "group": "main",
+      "step": 1109,
+      "method": "POST",
+      "route": "/api/v1/torchling/company-bots/:bot/private-chat/specs",
+      "status": 500,
+      "action": "spec",
+      "original": {
+        "status": 500,
+        "sql": ["42501/bot_specs/aclcheck_error"]
+      },
+      "revised": {
+        "status": 500,
+        "sql": ["42501/bot_specs/aclcheck_error"]
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 1133,
+      "group": "main",
+      "step": 1111,
+      "method": "POST",
+      "route": "/api/v1/torchling/company-bots/:bot/private-chat/specs",
+      "status": 500,
+      "action": "spec",
+      "original": {
+        "status": 500,
+        "sql": ["42501/bot_specs/aclcheck_error"]
+      },
+      "revised": {
+        "status": 500,
+        "sql": ["42501/bot_specs/aclcheck_error"]
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 1353,
+      "group": "main",
+      "step": 1234,
+      "method": "GET",
+      "route": "/api/v1/torchling/router",
+      "status": 500,
+      "action": "router",
+      "original": {
+        "status": 500,
+        "sql": ["42501/router_settings/aclcheck_error"]
+      },
+      "revised": {
+        "status": 200,
+        "sql": []
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 1777,
+      "group": "main",
+      "step": 1515,
+      "method": "POST",
+      "route": "/api/v1/torchling/workspaces",
+      "status": 500,
+      "action": "project",
+      "original": {
+        "status": 500,
+        "sql": ["42501/workspace_requests/aclcheck_error"]
+      },
+      "revised": {
+        "status": 500,
+        "sql": ["42501/workspace_requests/aclcheck_error"]
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 1849,
+      "group": "main",
+      "step": 1538,
+      "method": "GET",
+      "route": "/api/v1/torchling/skill-roles",
+      "status": 500,
+      "action": "role",
+      "original": {
+        "status": 500,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "status": 200,
+        "sql": []
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 1852,
+      "group": "main",
+      "step": 1539,
+      "method": "GET",
+      "route": "/api/v1/torchling/skill-roles",
+      "status": 500,
+      "action": "role",
+      "original": {
+        "status": 500,
+        "sql": ["42501/principals/aclcheck_error"]
+      },
+      "revised": {
+        "status": 200,
+        "sql": []
+      }
+    },
+    {
+      "file": "R13-8e03a8/network.jsonl",
+      "line": 1971,
+      "group": "main",
+      "step": 1563,
+      "method": "GET",
+      "route": "/api/v1/torchling/personal-skills",
+      "status": 500,
+      "action": "personal",
+      "original": {
+        "status": 200,
+        "sql": []
+      },
+      "revised": {
+        "status": 200,
+        "sql": []
+      }
+    },
+    {
+      "file": "R13-cc824b/network.jsonl",
+      "line": 82,
+      "group": "extra",
+      "step": 65,
+      "method": "POST",
+      "route": "/api/v1/torchling/ai-organizations",
+      "status": 500,
+      "action": "org"
+    },
+    {
+      "file": "R13-cc824b/network.jsonl",
+      "line": 83,
+      "group": "extra",
+      "step": 73,
+      "method": "POST",
+      "route": "/api/v1/torchling/ai-organizations",
+      "status": 500,
+      "action": "org"
+    },
+    {
+      "file": "R13-cc824b/network.jsonl",
+      "line": 138,
+      "group": "extra",
+      "step": 118,
+      "method": "POST",
+      "route": "/api/v1/torchling/ai-organizations",
+      "status": 500,
+      "action": "org"
+    },
+    {
+      "file": "R13-cc824b/network.jsonl",
+      "line": 411,
+      "group": "extra",
+      "step": 231,
+      "method": "GET",
+      "route": "/api/v1/torchling/skill-roles",
+      "status": 500,
+      "action": "role"
+    },
+    {
+      "file": "R13-cc824b/network.jsonl",
+      "line": 423,
+      "group": "extra",
+      "step": 233,
+      "method": "GET",
+      "route": "/api/v1/torchling/skill-roles",
+      "status": 500,
+      "action": "role"
+    },
+    {
+      "file": "R13-cc824b/network.jsonl",
+      "line": 544,
+      "group": "extra",
+      "step": 295,
+      "method": "POST",
+      "route": "/api/v1/torchling/workflow-drafts",
+      "status": 500,
+      "action": "saveFlow"
+    },
+    {
+      "file": "R13-cc824b/network.jsonl",
+      "line": 564,
+      "group": "extra",
+      "step": 304,
+      "method": "POST",
+      "route": "/api/v1/torchling/workflow-drafts",
+      "status": 500,
+      "action": "saveFlow"
+    },
+    {
+      "file": "R13-8e03a8/http.jsonl",
+      "line": 177,
+      "group": "mirror",
+      "step": null,
+      "method": "GET",
+      "route": "/api/v1/torchling/router",
+      "status": 500,
+      "mirrorOf": 1353,
+      "action": "router"
+    },
+    {
+      "file": "R13-8e03a8/http.jsonl",
+      "line": 599,
+      "group": "mirror",
+      "step": null,
+      "method": "POST",
+      "route": "/api/v1/torchling/workspaces",
+      "status": 500,
+      "mirrorOf": 1777,
+      "action": "project"
+    },
+    {
+      "file": "R13-8e03a8/http.jsonl",
+      "line": 669,
+      "group": "mirror",
+      "step": null,
+      "method": "GET",
+      "route": "/api/v1/torchling/skill-roles",
+      "status": 500,
+      "mirrorOf": 1849,
+      "action": "role"
+    },
+    {
+      "file": "R13-8e03a8/http.jsonl",
+      "line": 672,
+      "group": "mirror",
+      "step": null,
+      "method": "GET",
+      "route": "/api/v1/torchling/skill-roles",
+      "status": 500,
+      "mirrorOf": 1852,
+      "action": "role"
+    },
+    {
+      "file": "R13-8e03a8/http.jsonl",
+      "line": 791,
+      "group": "mirror",
+      "step": null,
+      "method": "GET",
+      "route": "/api/v1/torchling/personal-skills",
+      "status": 500,
+      "mirrorOf": 1971,
+      "action": "personal"
+    }
+  ],
+  "inputs": {
+    "../acl/02-archive.sql": "a7c3d9594c68389e6a04b297d8152beed9ed1d3c833dff439a439135c5973b76",
+    "../acl/01-runtime.sql": "46d6e35f17f1b205015484e4c1c9cf1a59c438c9f5081940df81c41784ab55d8",
+    "../acl/03-dispatch.sql": "74876cf3269b9c5db41a4fccaf4fd45b1ebbe79b61cce20c96f509fe4c8b7b6c"
+  },
+  "checks": [
+    {
+      "phase": "original",
+      "label": "main-59-personal",
+      "status": 200,
+      "sql": []
+    },
+    {
+      "phase": "original",
+      "label": "main-108-role",
+      "status": 500,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-112-role",
+      "status": 500,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-155-model",
+      "status": 500,
+      "sql": ["42501/chat_reply_choice/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-290-role",
+      "status": 500,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-569-post",
+      "status": 500,
+      "sql": ["42501/workspace_requests/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-575-post",
+      "status": 500,
+      "sql": ["42501/workspace_requests/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-598-org",
+      "status": 500,
+      "sql": ["42501/exec_stmt_raise/function torchling_governance.check_home_context"]
+    },
+    {
+      "phase": "original",
+      "label": "main-599-org",
+      "status": 500,
+      "sql": ["42501/exec_stmt_raise/function torchling_governance.check_home_context"]
+    },
+    {
+      "phase": "original",
+      "label": "main-612-org",
+      "status": 500,
+      "sql": ["42501/exec_stmt_raise/function torchling_governance.check_home_context"]
+    },
+    {
+      "phase": "original",
+      "label": "main-768-rename",
+      "status": 200,
+      "sql": []
+    },
+    {
+      "phase": "original",
+      "label": "main-774-profile",
+      "status": 200,
+      "sql": []
+    },
+    {
+      "phase": "original",
+      "label": "main-830-role",
+      "status": 500,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-832-role",
+      "status": 500,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-868-flow",
+      "status": 500,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-870-saveFlow",
+      "status": 500,
+      "sql": ["42501/workflow_draft_revisions/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-871-flow",
+      "status": 500,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-872-flow",
+      "status": 500,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-873-flow",
+      "status": 500,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-874-saveFlow",
+      "status": 500,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-875-saveFlow",
+      "status": 500,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-1115-publicModel",
+      "status": 500,
+      "sql": ["42501/chat_reply_choice/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-1129-spec",
+      "status": 500,
+      "sql": ["42501/bot_specs/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-1133-spec",
+      "status": 500,
+      "sql": ["42501/bot_specs/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-1353-router",
+      "status": 500,
+      "sql": ["42501/router_settings/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-1777-project",
+      "status": 500,
+      "sql": ["42501/workspace_requests/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-1849-role",
+      "status": 500,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-1852-role",
+      "status": 500,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "main-1971-personal",
+      "status": 200,
+      "sql": []
+    },
+    {
+      "phase": "original",
+      "label": "skills-catalog",
+      "status": 500,
+      "sql": ["42501/principals/aclcheck_error"]
+    },
+    {
+      "phase": "original",
+      "label": "specs-read",
+      "status": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-59-personal",
+      "status": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-108-role",
+      "status": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-112-role",
+      "status": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-155-model",
+      "status": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-290-role",
+      "status": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-569-post",
+      "status": 500,
+      "sql": ["42501/workspace_requests/aclcheck_error"]
+    },
+    {
+      "phase": "revised",
+      "label": "main-575-post",
+      "status": 500,
+      "sql": ["42501/workspace_requests/aclcheck_error"]
+    },
+    {
+      "phase": "revised",
+      "label": "main-598-org",
+      "status": 500,
+      "sql": ["42501/exec_stmt_raise/function torchling_governance.check_home_context"]
+    },
+    {
+      "phase": "revised",
+      "label": "main-599-org",
+      "status": 500,
+      "sql": ["42501/exec_stmt_raise/function torchling_governance.check_home_context"]
+    },
+    {
+      "phase": "revised",
+      "label": "main-612-org",
+      "status": 500,
+      "sql": ["42501/exec_stmt_raise/function torchling_governance.check_home_context"]
+    },
+    {
+      "phase": "revised",
+      "label": "main-768-rename",
+      "status": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-774-profile",
+      "status": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-830-role",
+      "status": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-832-role",
+      "status": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-868-flow",
+      "status": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-870-saveFlow",
+      "status": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-871-flow",
+      "status": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-872-flow",
+      "status": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-873-flow",
+      "status": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-874-saveFlow",
+      "status": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-875-saveFlow",
+      "status": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-1115-publicModel",
+      "status": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-1129-spec",
+      "status": 500,
+      "sql": ["42501/bot_specs/aclcheck_error"]
+    },
+    {
+      "phase": "revised",
+      "label": "main-1133-spec",
+      "status": 500,
+      "sql": ["42501/bot_specs/aclcheck_error"]
+    },
+    {
+      "phase": "revised",
+      "label": "main-1353-router",
+      "status": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-1777-project",
+      "status": 500,
+      "sql": ["42501/workspace_requests/aclcheck_error"]
+    },
+    {
+      "phase": "revised",
+      "label": "main-1849-role",
+      "status": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-1852-role",
+      "status": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "main-1971-personal",
+      "status": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "skills-catalog",
+      "status": 200,
+      "sql": []
+    },
+    {
+      "phase": "revised",
+      "label": "specs-read",
+      "status": 200,
+      "sql": []
+    }
+  ],
+  "phases": ["original", "revised"],
+  "ok": true,
+  "isolation": {
+    "oid": 647588,
+    "dropped": true,
+    "role": {
+      "user": "rakazo_app",
+      "superuser": false,
+      "bypassRls": false,
+      "version": 150019
+    },
+    "api": 48211,
+    "stopped": true,
+    "apiOnly": true,
+    "modelRequests": 0,
+    "blocked": 0,
+    "signIns": 1
+  }
+}

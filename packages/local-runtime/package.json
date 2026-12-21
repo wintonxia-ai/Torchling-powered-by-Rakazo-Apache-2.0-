@@ -1,0 +1,25 @@
+{
+  "name": "@rakazo/local-runtime",
+  "version": "3.0.1-stage-a",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "bin": {
+    "torchling-runtime": "./dist/main.mjs"
+  },
+  "exports": {
+    "./cli": "./src/cli/index.ts",
+    ".": "./src/bootstrap/index.ts"
+  },
+  "scripts": {
+    "build": "node ../../scripts/stage-a/runtime/package.mjs --build-only"
+  },
+  "dependencies": {
+    "@rakazo/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  }
+}

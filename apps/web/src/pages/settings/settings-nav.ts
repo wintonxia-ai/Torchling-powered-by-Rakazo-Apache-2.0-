@@ -1,18 +1,17 @@
 import { useLingui } from "@lingui/react/macro";
 import {
   BookOpenCheck,
-  ScanLine,
   Brain,
   Building2,
   CloudDownload,
   Cpu,
   CreditCard,
-  FlaskConical,
   Gauge,
   KeyRound,
   Layers,
   MessageCircle,
   Monitor,
+  ScanLine,
   Settings,
   ShieldCheck,
   Volume2,
@@ -36,7 +35,6 @@ export function useSettingsNavItems(available: {
   computer: boolean;
   billing: boolean;
   updates: boolean;
-  labs: boolean;
   enterpriseStandards?: boolean;
   botDebug?: boolean;
 }): SettingsNavItem[] {
@@ -96,7 +94,6 @@ export function useSettingsNavItems(available: {
     ...(available.computer
       ? [{ id: "computer" as const, label: t`Computers`, icon: Monitor }]
       : []),
-    ...(available.labs ? [{ id: "labs" as const, label: t`Labs`, icon: FlaskConical }] : []),
     { id: "usage", label: t`Usage`, icon: Gauge },
     ...(available.billing ? [{ id: "billing" as const, label: t`Billing`, icon: CreditCard }] : []),
     {
@@ -105,8 +102,14 @@ export function useSettingsNavItems(available: {
       icon: Layers,
       description: t`Spaces keep work apart. Bots, chats, memory and computers never cross between them.`,
     },
-    { id: "organization", label: i18n.locale?.startsWith("zh") ? "企业" : t`Enterprise`, icon: Building2 },
-    ...(available.botDebug ? [{ id: "bot-debug" as const, label: "Bot 上下文调试", icon: ScanLine }] : []),
+    {
+      id: "organization",
+      label: i18n.locale?.startsWith("zh") ? "企业" : t`Enterprise`,
+      icon: Building2,
+    },
+    ...(available.botDebug
+      ? [{ id: "bot-debug" as const, label: "Bot 上下文调试", icon: ScanLine }]
+      : []),
     ...(available.updates
       ? [{ id: "updates" as const, label: t`Updates`, icon: CloudDownload }]
       : []),

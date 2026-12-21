@@ -16,13 +16,22 @@ import {
   USER_DEVICE_SESSION_PATH,
   userDevicePairRequest,
 } from "@rakazo/contracts";
-import type { PrismaClient } from "@rakazo/db";
+import type { Pool, PrismaClient } from "@rakazo/db";
 import { lockOwner, recordSecurityEvent, runAsSystem } from "@rakazo/db";
+import { exchangePair, invalidatePairs, RuntimeFailure } from "@rakazo/db/stage-a/runtime";
 import type { Hono } from "hono";
 import { mountUserDeviceForwardingRoutes } from "../devices/desktop-forwarding.js";
+import { requestClientIp } from "../http/client-ip.js";
 import { parseJson, readBoundedBody } from "../http/http-body.js";
 
-export interface UserDeviceRouteDeps {
+interface DeviceHooks {
+  runtimeDb?(): Pool | undefined;
+  onDeviceRevoked?(user: string, id: string): Promise<void>;
+  onSessionReplaced?(user: string, previous: string): void;
+  onSessionSweep?(user: string): Promise<void> | undefined;
+  onPaired?(user: string): void;
+}
+export interface UserDeviceRouteDeps extends DeviceHooks {
   prisma: PrismaClient;
   hub: UserDeviceHub;
   devices: UserDevices;
@@ -32,10 +41,10 @@ export interface UserDeviceRouteDeps {
   trustedOrigin: (origin: string) => boolean;
 }
 
-export type DeviceStore = { prisma: PrismaClient; devices: UserDevices };
+export type DeviceStore = DeviceHooks & { prisma: PrismaClient; devices: UserDevices };
 
 async function revokeDevice(
-  { prisma, devices }: DeviceStore,
+  { prisma, devices, onDeviceRevoked }: DeviceStore,
   deviceId: string,
   userId: string,
   by: "owner" | "device" | "session",
@@ -56,6 +65,7 @@ async function revokeDevice(
     }),
   );
   if (!count) return false;
+  await onDeviceRevoked?.(userId, deviceId);
   await recordSecurityEvent({ type: "device.revoked", userId, metadata: { deviceId, by } });
   const reason: UserDeviceRevokeReason | undefined = by === "session" ? "session-ended" : undefined;
   await devices.disconnect(deviceId, reason);
@@ -100,6 +110,12 @@ export async function endUserDeviceSession(
       });
     }),
   );
+  try {
+    const pool = store.runtimeDb?.();
+    if (pool) await invalidatePairs(pool, userId, ended.id);
+  } finally {
+    store.onSessionReplaced?.(userId, ended.id);
+  }
   for (const device of devices)
     await revokeDevice(store, device.id, userId, "session", device.sessionId);
 }
@@ -132,6 +148,48 @@ export function mountUserDeviceRoutes(app: Hono, deps: UserDeviceRouteDeps) {
     c.header("cache-control", "no-store");
   });
 
+  const attempts = new Map<string, { times: number[]; pending: number }>();
+  app.post("/api/devices/pair-exchange", async (c) => {
+    const ip = requestClientIp(c) ?? "unknown";
+    const now = Date.now();
+    for (const [key, value] of attempts)
+      if (!value.pending && value.times.every((at) => now - at >= 60000)) attempts.delete(key);
+    const window = attempts.get(ip) ?? { times: [], pending: 0 };
+    window.times = window.times.filter((at) => now - at < 60000);
+    if (window.times.length + window.pending >= 5) {
+      const error = new RuntimeFailure(
+        "PAIR_RATE_LIMITED",
+        Math.max(1, Math.ceil(((window.times[0] ?? now) + 60000 - now) / 1000)),
+      );
+      return c.json(error.body(), 429);
+    }
+    attempts.set(ip, window);
+    window.pending++;
+    try {
+      const raw = await readBoundedBody(c.req.raw, 4096);
+      if (
+        !raw ||
+        new URL(c.req.url).search ||
+        c.req.raw.headers.has("origin") ||
+        c.req.raw.headers.has("cookie") ||
+        c.req.raw.headers.has("authorization") ||
+        c.req.header("content-type")?.split(";")[0] !== "application/json"
+      )
+        throw new RuntimeFailure("INVALID_PAIR_INPUT");
+      const pool = deps.runtimeDb?.();
+      if (!pool) throw new RuntimeFailure("PAIR_CODE_UNAVAILABLE");
+      const paired = await exchangePair(pool, parseJson(raw), USER_DEVICE_LIMIT);
+      deps.onPaired?.(paired.userId);
+      return c.json(paired, 201);
+    } catch (e) {
+      window.times.push(Date.now());
+      const error = e instanceof RuntimeFailure ? e : new RuntimeFailure("PAIR_CODE_UNAVAILABLE");
+      return c.json(error.body(), error.status);
+    } finally {
+      window.pending--;
+    }
+  });
+
   app.post(USER_DEVICE_PAIR_PATH, async (c) => {
     // The desktop main process sends no Origin. A JSON content type forces a CORS preflight,
     // so a cross-site page cannot pair with the user's cookie either way.
@@ -143,6 +201,7 @@ export function mountUserDeviceRoutes(app: Hono, deps: UserDeviceRouteDeps) {
     if (!session) return c.json({ error: "Unauthorized" }, 401);
     const { userId, sessionId } = session;
     await deps.devices.releaseSignedOut(userId);
+    await deps.onSessionSweep?.(userId);
     const body = await readBoundedBody(c.req.raw, 4096);
     if (body === null) return c.json({ error: "Request too large" }, 413);
     const input = userDevicePairRequest.safeParse(parseJson(body));
@@ -217,6 +276,7 @@ export function mountUserDeviceRoutes(app: Hono, deps: UserDeviceRouteDeps) {
     const session = await deps.session(c.req.raw);
     if (!session) return c.json({ error: "Unauthorized" }, 401);
     await deps.devices.releaseSignedOut(session.userId);
+    await deps.onSessionSweep?.(session.userId);
     const [devices, phones] = await Promise.all([
       deps.devices.list(session.userId),
       listPhones(prisma, session.userId),
@@ -265,6 +325,12 @@ export function mountUserDeviceRoutes(app: Hono, deps: UserDeviceRouteDeps) {
 
   // Registered before `:deviceId` so "self" is never read as an id.
   app.delete(`${USER_DEVICE_PATH}/self`, async (c) => {
+    if (
+      new URL(c.req.url).search ||
+      c.req.raw.headers.has("origin") ||
+      c.req.raw.headers.has("cookie")
+    )
+      return c.json({ error: "Forbidden" }, 403);
     const device = await deps.hub.authenticate(c.req.header("authorization"));
     if (!device) return c.json({ error: "Unauthorized" }, 401);
     await revokeDevice(deps, device.id, device.userId, "device");

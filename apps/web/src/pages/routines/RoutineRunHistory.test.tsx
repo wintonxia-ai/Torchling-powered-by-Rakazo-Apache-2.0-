@@ -21,7 +21,11 @@ vi.mock("../../lib/query/rpc", () => ({
 }));
 vi.mock("@rakazo/core", async (original) => ({
   ...(await original<typeof import("@rakazo/core")>()),
-  runThreadSubscription: vi.fn(async () => {}),
+  runThreadSubscription: vi.fn(() => {
+    // Fail synchronously if a loading-state render starts another subscription.
+    expect(runThreadSubscription).toHaveBeenCalledOnce();
+    return Promise.resolve();
+  }),
 }));
 vi.mock("@lingui/react/macro", () => ({
   useLingui: () => ({
@@ -68,6 +72,7 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   routines.history.mockReset();
+  vi.mocked(runThreadSubscription).mockClear();
 });
 
 async function mounted({
@@ -348,6 +353,9 @@ it("omits error UI for a completed run carrying a stale error", async () => {
   }
 });
 
+// Changing this dependency on every render re-subscribes on every loading state update.
+const notifyBrowserForEvent = vi.fn();
+
 /** The open chat's live sync, with just enough wiring to deliver its events. */
 function OpenChat() {
   const ref = <T,>(current: T) => ({ current });
@@ -371,7 +379,7 @@ function OpenChat() {
     botsRef: ref([]),
     searchParamsRef: ref(new URLSearchParams()),
     refreshBots: async () => {},
-    notifyBrowserForEvent: vi.fn(),
+    notifyBrowserForEvent,
   } as unknown as Parameters<typeof useThreadSync>[0]);
   return null;
 }
@@ -385,6 +393,7 @@ it("shows a run as finished as soon as the open chat reports it ended", async ()
   try {
     expect(view.container.textContent).toContain("Running");
     const subscription = vi.mocked(runThreadSubscription).mock.calls[0]![0];
+    expect(subscription.signal.aborted).toBe(false);
     const ended = { type: "run.completed", runId: "run-1", payload: {} } as ProductEvent;
     await act(async () => {
       subscription.onEvent(ended, { threadId: "thread-1", cursor: 1 } as ThreadSnapshot);
@@ -408,6 +417,7 @@ it("leaves the history alone when a run it does not list ends", async () => {
   try {
     expect(view.container.textContent).toContain("Running");
     const subscription = vi.mocked(runThreadSubscription).mock.calls[0]![0];
+    expect(subscription.signal.aborted).toBe(false);
     const ended = { type: "run.completed", runId: "chat-run", payload: {} } as ProductEvent;
     await act(async () => {
       subscription.onEvent(ended, { threadId: "thread-1", cursor: 1 } as ThreadSnapshot);

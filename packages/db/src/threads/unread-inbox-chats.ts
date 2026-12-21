@@ -5,6 +5,8 @@ import { Prisma } from "../database/client.js";
 import { runAsSystem } from "../database/row-security.js";
 import { homeOrganizationId } from "../spaces/spaces.js";
 
+export { unifiedActionInbox } from "./unified-action-inbox.js";
+
 /** Matches thread `t` with read state `r` when the inbox lists it as unread. */
 const unreadInboxChat = Prisma.sql`r.unread
     -- A snoozed chat leaves the inbox until it wakes, so it doesn't count either.

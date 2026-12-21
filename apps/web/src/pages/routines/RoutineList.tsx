@@ -12,6 +12,7 @@ import { cronLabels } from "@rakazo/i18n/cron";
 import { Button, Empty, EmptyHeader, EmptyMedia, EmptyTitle, Switch } from "@rakazo/ui-web";
 import type { LucideIcon } from "lucide-react";
 import { Clock, Eye, GitBranch, Globe, Mail, MessageSquare, Plus, Repeat } from "lucide-react";
+import { openTemplate, RoutineTemplates } from "./RoutineTemplates";
 import { OwnerLabel } from "./routine-editor/access-note";
 
 export function routineTriggerSummary(
@@ -93,17 +94,20 @@ export function RoutineList({
   // when that read fails, the plain list still offers Create routine.
   if (preview) {
     if (routines.length === 0) {
-      // Offered even when the list could not load, so a routine can still be made.
+      // A failed read still leaves the plain create button available.
       return (
-        <button
-          type="button"
-          data-testid="routine-create-button"
-          onClick={onCreate}
-          className="flex min-h-12 w-full items-center justify-between gap-3 rounded-xl bg-muted/50 px-4 text-start text-body text-foreground hover:bg-muted"
-        >
-          <Trans>New routine</Trans>
-          <Plus size={16} strokeWidth={1.6} aria-hidden className="text-muted-foreground" />
-        </button>
+        <div className="grid min-w-0 gap-3">
+          <button
+            type="button"
+            data-testid="routine-create-button"
+            onClick={onCreate}
+            className="flex min-h-12 w-full items-center justify-between gap-3 rounded-xl bg-muted/50 px-4 text-start text-body text-foreground hover:bg-muted"
+          >
+            <Trans>New routine</Trans>
+            <Plus size={16} strokeWidth={1.6} aria-hidden className="text-muted-foreground" />
+          </button>
+          {loaded && <RoutineTemplates onPick={(item) => openTemplate(item, onCreate)} />}
+        </div>
       );
     }
     return (
@@ -125,7 +129,7 @@ export function RoutineList({
   }
   if (routines.length === 0 && loaded) {
     return (
-      <Empty>
+      <Empty className="min-w-0 px-3 sm:px-5">
         <EmptyHeader>
           <EmptyMedia variant="icon">
             <Repeat />
@@ -138,6 +142,7 @@ export function RoutineList({
           <Plus />
           <Trans>Create routine</Trans>
         </Button>
+        <RoutineTemplates onPick={(item) => openTemplate(item, onCreate)} />
       </Empty>
     );
   }

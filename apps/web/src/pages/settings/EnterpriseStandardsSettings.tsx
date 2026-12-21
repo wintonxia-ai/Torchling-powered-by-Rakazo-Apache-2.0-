@@ -1,16 +1,39 @@
-import { Button, Field, FieldLabel, Input, Textarea } from "@rakazo/ui-web";
+import {
+  Badge,
+  Button,
+  Card,
+  Field,
+  FieldGroup,
+  FieldLabel,
+  Input,
+  SectionHeading,
+} from "@rakazo/ui-web";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { z } from "zod";
+import { DocumentHostModal } from "../../components/doc-host/DocumentReferencesDrawer";
+import {
+  ResumableUploadBar,
+  StartDraft,
+  useDraftDocument,
+} from "../../components/doc-host/ResumableUploadBar";
 import { Notice } from "../../components/Notice";
-import { SettingsGroup } from "../../components/settings/SettingsRows";
 import { useQueryUserId } from "../../lib/query/query";
+import { standardTemplates } from "./standards/templates";
 
 const path = "/api/v1/torchling/enterprise-standards";
 const response = z.object({
+  history: z
+    .array(z.object({ revision: z.number(), version: z.string(), title: z.string() }))
+    .default([]),
   publication: z
     .object({
+      docId: z.string().optional(),
+      revisionId: z.string().optional(),
       version: z.string(),
+      title: z.string(),
+      scope: z.string(),
+      enabled: z.boolean(),
       revision: z.number().int().positive(),
       content: z.string(),
       publisher: z.string(),
@@ -19,11 +42,20 @@ const response = z.object({
     .nullable(),
 });
 type Publication = NonNullable<z.infer<typeof response>["publication"]>;
-type Draft = { version: string; content: string; baseRevision: number };
+type Draft =
+  | { version: string; title: string; scope: string; content: string; baseRevision: number }
+  | { enabled: boolean; baseRevision: number };
 type Scope = { spaceId?: string };
 
-async function request(spaceId?: string, revision?: number, draft?: Draft, signal?: AbortSignal) {
+async function request(
+  spaceId?: string,
+  revision?: number,
+  draft?: Draft,
+  signal?: AbortSignal,
+  manage = false,
+) {
   const url = new URL(path, window.location.origin);
+  if (manage) url.searchParams.set("manage", "1");
   if (revision !== undefined) url.searchParams.set("revision", String(revision));
   const headers = new Headers();
   if (spaceId) headers.set("x-rakazo-space-id", spaceId);
@@ -36,40 +68,32 @@ async function request(spaceId?: string, revision?: number, draft?: Draft, signa
     cache: "no-store",
     signal,
   });
-  const json: unknown = await result.json().catch(() => null);
+  const json: unknown = await result.json().catch((error: unknown) => {
+    if (error instanceof SyntaxError)
+      throw Error(result.ok ? "当前服务没有返回企业规范。" : "暂时无法访问企业规范，请重试。");
+    throw error;
+  });
   if (!result.ok) {
     const details = z.object({ error: z.string() }).safeParse(json);
     throw new Error(details.success ? details.data.error : "暂时无法访问企业规范，请重试。");
   }
   const parsed = response.safeParse(json);
   if (!parsed.success) throw new Error("当前服务没有返回企业规范。");
-  return parsed.data.publication;
+  return parsed.data;
 }
 
-function useVersion(spaceId?: string, revision?: number) {
+function useVersion(spaceId?: string, revision?: number, manage = false) {
   const userId = useQueryUserId();
   return useQuery({
-    queryKey: ["enterprise-standards", userId, spaceId ?? null, revision ?? "current"],
-    queryFn: ({ signal }) => request(spaceId, revision, undefined, signal),
+    queryKey: ["enterprise-standards", userId, spaceId ?? null, manage, revision ?? "current"],
+    queryFn: ({ signal }) => request(spaceId, revision, undefined, signal, manage),
     refetchOnMount: "always",
     retry: false,
   });
 }
 
-function VersionBody({ item }: { item: Publication }) {
-  return (
-    <details>
-      <summary className="w-fit cursor-pointer rounded text-body-sm font-medium">
-        查看规范正文
-      </summary>
-      <div className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-words rounded-lg bg-muted px-3 py-2 text-body-sm text-foreground">
-        {item.content}
-      </div>
-    </details>
-  );
-}
-
-function VersionInfo({ item }: { item: Publication }) {
+function VersionInfo({ item, spaceId }: Scope & { item: Publication }) {
+  const [open, show] = useState(false);
   const timestamp = new Date(item.publishedAt).toLocaleString("zh-CN", {
     timeZone: "Asia/Shanghai",
     hour12: false,
@@ -78,11 +102,30 @@ function VersionInfo({ item }: { item: Publication }) {
   });
   return (
     <div className="space-y-2 px-4 py-3">
-      <p className="break-words font-medium">{item.version}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="break-words font-medium">{item.title}</span>
+        <Badge variant="outline">{item.version}</Badge>
+      </div>
+      <p className="text-body-sm text-muted-foreground">适用范围　{item.scope}</p>
       <p className="text-caption text-muted-foreground">
         {item.publisher} 发布于 <time dateTime={item.publishedAt}>{timestamp}</time>（北京时间）
       </p>
-      <VersionBody item={item} />
+      <Button variant="ghost" size="sm" onClick={() => show(true)}>
+        查看规范正文
+      </Button>
+      {open && (
+        <DocumentHostModal
+          file={{
+            name: `${item.title}.md`,
+            size: item.content.length,
+            space: spaceId,
+            docId: item.docId,
+            revisionId: item.revisionId,
+            url: `${path}?revision=${item.revision}`,
+          }}
+          close={() => show(false)}
+        />
+      )}
     </div>
   );
 }
@@ -103,223 +146,321 @@ export function BotEnterpriseStandard({ spaceId }: Scope) {
   if (current.isError)
     return <ReadError error={current.error} retry={() => void current.refetch()} />;
   if (current.isPending) return <>正在读取企业规范…</>;
-  if (!current.data) return <>本企业尚未在本机发布规范。</>;
+  const item = current.data.publication;
   return (
-    <div className="space-y-1">
-      <p>当前发布版本 · {current.data.version}</p>
-      <VersionBody item={current.data} />
-      <p className="text-caption">适用于私人和公共 Bot。单次任务加载的版本尚无执行回执。</p>
+    <div className="space-y-3">
+      {item ? <VersionInfo spaceId={spaceId} item={item} /> : <p>当前没有生效的企业规范。</p>}
+      <Injection />
     </div>
   );
 }
 
-function History({ spaceId, latest }: Scope & { latest: number }) {
-  const [revision, setRevision] = useState(latest - 1);
-  const historical = useVersion(spaceId, revision);
+function Injection() {
   return (
-    <SettingsGroup title="历史版本">
-      {historical.isError ? (
-        <div className="p-4">
-          <ReadError error={historical.error} retry={() => void historical.refetch()} />
-        </div>
-      ) : historical.data ? (
-        <VersionInfo item={historical.data} />
-      ) : (
-        <p className="p-4">正在读取版本…</p>
-      )}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
-        <span className="text-caption text-muted-foreground">
-          第 {revision} 次发布，共 {latest - 1} 个历史版本
-        </span>
-        <div className="flex gap-2">
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={revision <= 1}
-            onClick={() => setRevision(revision - 1)}
-          >
-            更早一版
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={revision >= latest - 1}
-            onClick={() => setRevision(revision + 1)}
-          >
-            更近一版
-          </Button>
-        </div>
-      </div>
-    </SettingsGroup>
+    <p className="text-body-sm leading-relaxed text-muted-foreground">
+      岗位任务加载上下文时读取当前生效版本。适用范围用于说明执行要求，单个 Bot
+      的「规范接口」在对应会话内单独管理。
+    </p>
   );
 }
 
+function HistoricalVersion({ spaceId, revision }: Scope & { revision: number }) {
+  const item = useVersion(spaceId, revision, true);
+  if (item.isError) return <ReadError error={item.error} retry={() => void item.refetch()} />;
+  return item.data?.publication ? (
+    <VersionInfo spaceId={spaceId} item={item.data.publication} />
+  ) : (
+    <p>正在读取版本…</p>
+  );
+}
+
+const blank = { title: "", scope: "", content: "", version: "" };
 export function EnterpriseStandardsSettings({ spaceId }: Scope) {
-  const current = useVersion(spaceId);
+  const current = useVersion(spaceId, undefined, true);
   const userId = useQueryUserId();
-  const queryClient = useQueryClient();
-  const [version, setVersion] = useState("");
-  const [content, setContent] = useState("");
-  const [base, setBase] = useState<number | null>(null);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const client = useQueryClient();
+  const [mode, setMode] = useState<"templates" | "edit" | null>(null);
+  const [draft, setDraft] = useState(blank);
+  const [base, setBase] = useState(0);
+  const [selected, select] = useState<number>();
+  const [filter, setFilter] = useState("");
+  const [category, setCategory] = useState("全部");
+  const { file, open, readError, fail, syncDraft, sync } = useDraftDocument(
+    userId,
+    spaceId,
+    (content) => setDraft((d) => ({ ...d, content })),
+  );
   const inputId = useId();
-  const latest = current.data?.revision ?? 0;
-  const changed = base !== null && base !== latest;
-  const publish = useMutation({
-    mutationFn: async (draft: Draft) => {
-      const receipt = await request(spaceId, undefined, draft);
-      if (!receipt) throw new Error("未收到发布回执，请重试。");
-      return receipt;
+  const item = current.data?.publication;
+  const latest = item?.revision ?? 0;
+  const changed = base !== latest;
+  const action = useMutation({
+    mutationFn: async (data: Draft) => {
+      const result = await request(spaceId, undefined, data);
+      if (!result.publication) throw Error("未收到发布回执，请重新读取。");
+      return result.publication;
     },
     onSuccess: () => {
-      setVersion("");
-      setContent("");
-      setBase(null);
+      setMode(null);
+      setDraft(blank);
+      select(undefined);
     },
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ["enterprise-standards", userId] }),
+    onSettled: () => client.invalidateQueries({ queryKey: ["enterprise-standards", userId] }),
   });
-  function editing() {
-    if (base === null) setBase(latest);
-    if (!publish.isIdle) publish.reset();
+  const busy = sync || !!file || action.isPending || current.isFetching;
+  function begin(value: Pick<typeof blank, "title" | "scope" | "content">) {
+    action.reset();
+    fail(false);
+    setDraft({
+      title: value.title,
+      scope: value.scope,
+      content: value.content,
+      version: `V${latest + 1}.0`,
+    });
+    setBase(latest);
+    setMode("edit");
   }
+  if (current.isError)
+    return <ReadError error={current.error} retry={() => void current.refetch()} />;
+  if (!current.data) return <p>正在读取企业规范…</p>;
+  const valid =
+    !busy && !readError && !changed && Object.values(draft).every((value) => value.trim());
   return (
-    <div className="space-y-6" data-testid="enterprise-standards-settings">
-      <p className="text-body-sm text-muted-foreground">
-        本机试发布后，成员可在私人和公共 Bot 的档案中查看当前规范。正式发布按企业批准流程办理。
-      </p>
-      <SettingsGroup
-        title="当前版本"
-        action={
-          latest > 1 ? (
+    <div className="space-y-5" data-testid="enterprise-standards-settings">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <SectionHeading as="h2" variant="heading">
+          企业规范
+        </SectionHeading>
+        {mode !== "edit" && (
+          <div className="flex flex-wrap gap-2">
             <Button
-              size="sm"
-              variant="ghost"
-              aria-expanded={historyOpen}
-              onClick={() => setHistoryOpen(!historyOpen)}
-            >
-              {historyOpen ? "收起历史版本" : "查看历史版本"}
-            </Button>
-          ) : undefined
-        }
-      >
-        {current.isError ? (
-          <div className="p-4">
-            <ReadError error={current.error} retry={() => void current.refetch()} />
-          </div>
-        ) : current.data ? (
-          <VersionInfo item={current.data} />
-        ) : (
-          <p className="px-4 py-3 text-body-sm text-muted-foreground">
-            {current.isPending ? "正在读取版本…" : "尚未发布企业规范"}
-          </p>
-        )}
-      </SettingsGroup>
-      {historyOpen && latest > 1 && <History key={latest} latest={latest} spaceId={spaceId} />}
-      <SettingsGroup
-        title="发布新版本"
-        action={
-          current.data && !content ? (
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={publish.isPending}
+              variant="outline"
+              disabled={busy}
+              aria-pressed={mode === "templates"}
               onClick={() => {
-                editing();
-                setContent(current.data!.content);
+                action.reset();
+                setMode(mode === "templates" ? null : "templates");
               }}
             >
-              以当前正文为底稿
+              选用已有规范模板
             </Button>
-          ) : undefined
-        }
-      >
-        <form
-          className="space-y-4 p-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (
-              publish.isPending ||
-              changed ||
-              !current.isSuccess ||
-              !version.trim() ||
-              !content.trim()
-            )
-              return;
-            publish.mutate({
-              version: version.trim(),
-              content: content.trim(),
-              baseRevision: base ?? latest,
-            });
-          }}
-        >
-          <Field>
-            <FieldLabel htmlFor={`${inputId}-version`}>版本号</FieldLabel>
+            <Button disabled={busy} onClick={() => begin(blank)}>
+              自己设计规范
+            </Button>
+          </div>
+        )}
+      </div>
+      {mode === "templates" && (
+        <Card className="gap-4 p-5">
+          <div className="flex flex-wrap items-center gap-2">
             <Input
-              id={`${inputId}-version`}
               className="max-w-64"
-              value={version}
-              required
-              maxLength={64}
-              disabled={!current.isSuccess || publish.isPending}
-              placeholder="例如 V1.0"
-              onChange={(event) => {
-                editing();
-                setVersion(event.target.value);
-              }}
+              aria-label="搜索规范模板"
+              placeholder="搜索名称或编号"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
             />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor={`${inputId}-content`}>规范正文</FieldLabel>
-            <Textarea
-              id={`${inputId}-content`}
-              rows={7}
-              className="min-h-32"
-              required
-              maxLength={32000}
-              value={content}
-              disabled={!current.isSuccess || publish.isPending}
-              onChange={(event) => {
-                editing();
-                setContent(event.target.value);
-              }}
-            />
-          </Field>
-          {changed && (
-            <div className="space-y-2">
-              <Notice tone="warning">
-                当前版本已更新为 {current.data?.version}，你的输入已保留。请核对当前正文后继续。
-              </Notice>
+            {["全部", "公司级", "AI 协同", "客户隔离"].map((c) => (
               <Button
-                type="button"
-                variant="outline"
+                key={c}
                 size="sm"
+                variant={category === c ? "secondary" : "ghost"}
+                aria-pressed={category === c}
+                onClick={() => setCategory(c)}
+              >
+                {c}
+              </Button>
+            ))}
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            {standardTemplates
+              .filter(
+                (x) =>
+                  (category === "全部" || category === x.category) &&
+                  (x.code + x.title).toLowerCase().includes(filter.trim().toLowerCase()),
+              )
+              .map((x) => (
+                <button
+                  key={x.code}
+                  type="button"
+                  disabled={busy}
+                  className="space-y-1 rounded-xl bg-muted/60 p-4 text-start hover:bg-primary/10"
+                  onClick={() => begin(x)}
+                >
+                  <span className="block font-medium">{x.title}</span>
+                  <span className="block text-caption text-muted-foreground">
+                    <span>{x.code}</span>
+                    <span className="ms-3">{x.category}</span>
+                  </span>
+                  <span className="block text-body-sm">{x.scope}</span>
+                </button>
+              ))}
+          </div>
+        </Card>
+      )}
+      {mode === "edit" && (
+        <Card className="p-5">
+          <form
+            className="space-y-4"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (valid) action.mutate({ ...draft, baseRevision: base });
+            }}
+          >
+            <FieldGroup>
+              <div className="grid gap-4 sm:grid-cols-[1fr_10rem]">
+                {(
+                  [
+                    ["title", "规范标题", 120],
+                    ["version", "版本号", 64],
+                  ] as const
+                ).map(([key, label, max]) => (
+                  <Field key={key}>
+                    <FieldLabel htmlFor={inputId + key}>{label}</FieldLabel>
+                    <Input
+                      required
+                      disabled={action.isPending}
+                      id={inputId + key}
+                      maxLength={max}
+                      value={draft[key]}
+                      onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
+                    />
+                  </Field>
+                ))}
+              </div>
+              <Field>
+                <FieldLabel htmlFor={`${inputId}scope`}>适用范围说明</FieldLabel>
+                <Input
+                  required
+                  disabled={action.isPending}
+                  id={`${inputId}scope`}
+                  maxLength={500}
+                  value={draft.scope}
+                  onChange={(e) => setDraft({ ...draft, scope: e.target.value })}
+                />
+              </Field>
+              <Field>
+                <FieldLabel>规范正文</FieldLabel>
+                <ResumableUploadBar
+                  className="relative space-y-2"
+                  accept=".md,.txt"
+                  label="规范底稿"
+                  enabled={!busy && !!userId}
+                  target={{
+                    ownerKind: "enterprise_standard",
+                    ownerObjectId: spaceId || userId || "",
+                    space: spaceId,
+                    actor: userId,
+                  }}
+                  onUploaded={({ docId }, source) =>
+                    open({ docId, space: spaceId, name: source.name, size: source.size })
+                  }
+                >
+                  <StartDraft title={draft.title} content={draft.content} />
+                </ResumableUploadBar>
+                {file && <DocumentHostModal file={file} close={() => void syncDraft()} />}
+                {sync && <span role="status">正在读取已保存底稿…</span>}
+                {readError && (
+                  <Notice tone="error">
+                    无法同步底稿。请重新打开或导入不超过 32,000 字的 Markdown 或纯文本文件。
+                  </Notice>
+                )}
+                {draft.content && (
+                  <p className="line-clamp-3 whitespace-pre-wrap text-body-sm text-muted-foreground">
+                    {draft.content}
+                  </p>
+                )}
+              </Field>
+            </FieldGroup>
+            {changed && (
+              <Notice tone="warning">
+                当前版本已更新，请核对后再发布。
+                <Button size="xs" type="button" onClick={() => setBase(latest)}>
+                  已核对当前版本
+                </Button>
+              </Notice>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              <Button type="submit" disabled={!valid}>
+                发布新版本
+              </Button>
+              <Button
+                variant="ghost"
+                type="button"
+                disabled={action.isPending}
                 onClick={() => {
-                  setBase(latest);
-                  publish.reset();
+                  setMode(null);
+                  action.reset();
                 }}
               >
-                已核对当前版本
+                取消
               </Button>
+              <span className="text-caption text-muted-foreground">
+                发布后立即生效，替换当前版本。
+              </span>
             </div>
+          </form>
+        </Card>
+      )}
+      {action.isError && <Notice tone="error">{action.error.message}</Notice>}
+      {action.isSuccess && (
+        <Notice tone="success">
+          {action.data.version} 已{action.data.enabled ? "生效" : "停用"}
+        </Notice>
+      )}
+      <Card className="gap-3 p-5">
+        <div className="flex flex-wrap items-center gap-2">
+          <SectionHeading variant="title">当前版本</SectionHeading>
+          {item && (
+            <>
+              <Badge variant={item.enabled ? "jade" : "outline"}>
+                {item.enabled ? "生效中" : "已停用"}
+              </Badge>
+              {mode !== "edit" && (
+                <div className="ms-auto flex gap-2">
+                  <Button variant="ghost" size="sm" disabled={busy} onClick={() => begin(item)}>
+                    以当前版本为底稿
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={() => action.mutate({ baseRevision: latest, enabled: !item.enabled })}
+                  >
+                    {item.enabled ? "停用" : "重新启用"}
+                  </Button>
+                </div>
+              )}
+            </>
           )}
-          {publish.isError && <Notice tone="error">{publish.error.message}</Notice>}
-          {publish.isSuccess && (
-            <Notice tone="success">已在本机发布 {publish.data.version}。</Notice>
-          )}
-          <Button
-            type="submit"
-            disabled={
-              publish.isPending ||
-              !current.isSuccess ||
-              changed ||
-              !version.trim() ||
-              !content.trim()
-            }
-          >
-            {publish.isPending ? "发布中…" : "发布版本"}
-          </Button>
-        </form>
-      </SettingsGroup>
+        </div>
+        {item ? (
+          <VersionInfo spaceId={spaceId} item={item} />
+        ) : (
+          <p>尚未发布企业规范。可选用模板或自行编写第一版。</p>
+        )}
+        <Injection />
+      </Card>
+      <Card className="gap-3 p-5">
+        <SectionHeading variant="title">历史版本</SectionHeading>
+        {!current.data.history.length && (
+          <p className="text-body-sm text-muted-foreground">暂无历史版本</p>
+        )}
+        {current.data.history.map((row) => (
+          <div className="border-t pt-2" key={row.revision}>
+            <Button
+              variant="ghost"
+              aria-expanded={selected === row.revision}
+              onClick={() => select(selected === row.revision ? undefined : row.revision)}
+            >
+              {row.version}　{row.title}
+            </Button>
+            {selected === row.revision && (
+              <HistoricalVersion revision={row.revision} spaceId={spaceId} />
+            )}
+          </div>
+        ))}
+      </Card>
     </div>
   );
 }

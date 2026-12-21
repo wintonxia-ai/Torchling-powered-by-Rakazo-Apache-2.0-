@@ -8,9 +8,10 @@ import type {
 import { backupChoiceKey, modelRoleConnectionId, usableModelId } from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
 import {
-  companyWorkspaceOrg,
-  companyChatModel,
   appliedModelRole,
+  companyChatModel,
+  companyWorkspaceOrg,
+  currentDbContext,
   holdsUnspentCreditGrant,
   organizationForMember,
   organizationModelConnectionIn,
@@ -137,22 +138,71 @@ export async function selectedOrganizationModelConnection(
 ) {
   if (!connectionId.startsWith(ORGANIZATION_MODEL_CONNECTION_PREFIX)) return null;
   const id = connectionId.slice(ORGANIZATION_MODEL_CONNECTION_PREFIX.length);
+  const org = companyWorkspaceOrg();
+  if (org) {
+    const actor = currentDbContext();
+    if (
+      !actor ||
+      (actor.kind === "tenant" &&
+        (actor.userId !== scope.userId || actor.spaceId !== scope.spaceId))
+    )
+      return null;
+  }
   return runAsSystem("authorize the selected organization model", async () => {
     let membershipScope = scope;
-    const org = companyWorkspaceOrg();
     if (org && scope.botId) {
-      const [access] = await prisma.$queryRaw<{space: string | null}[]>`SELECT torchling_governance.bot_access_workspace(${org},${scope.userId},${scope.botId},${scope.spaceId}) AS space`;
+      const [access] = await prisma.$queryRaw<
+        { space: string | null }[]
+      >`SELECT torchling_governance.bot_access_workspace(${org},${scope.userId},${scope.botId},${scope.spaceId}) AS space`;
       if (!access?.space) return null;
-      membershipScope = {...scope, spaceId:access.space};
+      membershipScope = { ...scope, spaceId: access.space };
     }
+    if (org && !scope.botId) {
+      const [visible] = await prisma.$queryRaw<{ space: string }[]>`SELECT w.id AS space
+        FROM torchling_governance.visible_workspaces(${org},${scope.userId}) w
+        JOIN public."user" u ON u.id=${scope.userId} AND u."deactivatedAt" IS NULL
+        WHERE w.id=${scope.spaceId}`;
+      if (!visible) return null;
+    }
+    // Company workspaces have private homes and may lack a native default.
+    // Require both the visible workspace resolved above and a live membership.
+    // A native default being deleted still closes the whole organization.
+    const accessFilter = org
+      ? {
+          organization: {
+            id: org,
+            spaces: {
+              none: { isDefault: true, deletingAt: { not: null } },
+              some: {
+                id: membershipScope.spaceId,
+                pausedAt: null,
+                deletingAt: null,
+                memberships: {
+                  some: {
+                    userId: scope.userId,
+                    organizationId: org,
+                    member: {
+                      userId: scope.userId,
+                      organizationId: org,
+                      role: { in: ["owner", "admin", "member"] },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        }
+      : organizationModelConnectionIn(membershipScope, id);
     if (org && id.startsWith("reply_")) {
       const access = await prisma.organization.findFirst({
-        where: { id: org, ...organizationModelConnectionIn(membershipScope).organization },
+        where: { AND: [{ id: org }, accessFilter.organization] },
         select: { id: true },
       });
       if (!access) return null;
       // Recheck the exact platform role and credential at use time, including after revocation.
-      const [reply] = await prisma.$queryRaw<{ciphertext:string; secretId:string; supportsImages:boolean}[]>`
+      const [reply] = await prisma.$queryRaw<
+        { ciphertext: string; secretId: string; supportsImages: boolean }[]
+      >`
         SELECT s.ciphertext,s.id AS "secretId",c."supportsImages"
         FROM torchling_governance.platform_reply_models v
         JOIN torchling_governance.platform_reply_source src ON src.org=v."organizationId"
@@ -169,14 +219,15 @@ export async function selectedOrganizationModelConnection(
       return reply ?? null;
     }
     const row = await prisma.organizationModelConnection.findFirst({
-      where: { id, provider, modelId, ...(companyWorkspaceOrg()?{organizationId:companyWorkspaceOrg()}:{}),
-        ...organizationModelConnectionIn(membershipScope, org?undefined:id) },
+      where: { id, provider, modelId, ...(org ? { organizationId: org } : {}), ...accessFilter },
       select: { ciphertext: true, secretId: true, supportsImages: true },
     });
     if (!row || row.ciphertext || !org) return row;
     // A linked model can use only the publisher's saved model connection while the
     // organization grant, membership, model and requesting member are all still valid.
-    const [linked] = await prisma.$queryRaw<{ciphertext:string; secretId:string; supportsImages:boolean}[]>`
+    const [linked] = await prisma.$queryRaw<
+      { ciphertext: string; secretId: string; supportsImages: boolean }[]
+    >`
       SELECT s.ciphertext,s.id AS "secretId",model."supportsImages" FROM public.organization_model_connections model
       JOIN torchling_governance.available_router_models visible ON visible.id=model.id
       JOIN public.user_model_credentials c ON c.id=model."torchlingCredentialId" AND c.provider=model.provider
@@ -225,13 +276,14 @@ export async function resolveMemberMainModel(
   const org = companyWorkspaceOrg();
   if (org) {
     const choice = await companyChatModel(deps.prisma, org, scope);
-    if (choice) return {
-      provider: choice.provider,
-      modelId: choice.modelId,
-      credential: null,
-      organizationConnectionId: choice.id,
-      manualChatSelection: choice.manual,
-    };
+    if (choice)
+      return {
+        provider: choice.provider,
+        modelId: choice.modelId,
+        credential: null,
+        organizationConnectionId: choice.id,
+        manualChatSelection: choice.manual,
+      };
 
     return null;
   }

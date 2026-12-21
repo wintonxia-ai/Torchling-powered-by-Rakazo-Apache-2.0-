@@ -53,6 +53,13 @@ vi.mock("@rakazo/ui-web", () => {
     cn: (...classes: unknown[]) => classes.filter(Boolean).join(" "),
     SectionHeading: Box,
     toast: { error: toastError },
+    Dialog: ({ open, children }: { open?: boolean; children?: ReactNode }) =>
+      open ? <div>{children}</div> : null,
+    DialogContent: ({ children, role }: { children?: ReactNode; role?: string }) => (
+      <div role={role}>{children}</div>
+    ),
+    DialogTitle: ({ children }: { children?: ReactNode }) => <h2>{children}</h2>,
+    DialogDescription: ({ children }: { children?: ReactNode }) => <p>{children}</p>,
     AlertDialog: ({
       children,
       onOpenChange,
@@ -249,7 +256,7 @@ it("asks before going back to the defaults deletes the Space's own vault", async
     expect(container.querySelector('[data-testid="credentials-panel"]')).not.toBeNull(),
   );
   expect(new Set(panels)).toEqual(new Set(["credentials:space"]));
-  const dialog = () => container.querySelector('[data-testid="confirm-dialog"]');
+  const dialog = () => container.querySelector('[role="alertdialog"]');
 
   // A credential still saving would land in the vault being deleted, so the reset waits for it.
   await click("Start saving");
@@ -323,7 +330,7 @@ it("lets the Space's owner give it its own memory provider, and disconnects it o
     expect(container.querySelector('[data-testid="memory-panel"]')).not.toBeNull(),
   );
   await click("Use account settings for Memory provider");
-  const dialog = container.querySelector('[data-testid="confirm-dialog"]');
+  const dialog = container.querySelector('[role="alertdialog"]');
   expect(dialog?.textContent).toContain("Disconnect this Space's memory provider?");
   const confirm = [...(dialog?.querySelectorAll("button") ?? [])].find(
     (item) => item.textContent === "Disconnect",

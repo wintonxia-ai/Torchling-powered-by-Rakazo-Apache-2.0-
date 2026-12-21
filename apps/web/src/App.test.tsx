@@ -3,7 +3,7 @@ import { flush } from "@rakazo/core/test-async";
 import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { expect, it, vi } from "vitest";
 
 interface SessionState {
@@ -14,6 +14,7 @@ interface SessionState {
 
 const signedIn: SessionState = { isPending: false, data: { user: { id: "user-1" } }, error: null };
 const capability = vi.hoisted(() => ({
+  v3: false,
   enabled: false,
   boardLoaded: vi.fn(),
   screen: vi.fn(async () => ({ ok: true })),
@@ -25,9 +26,12 @@ vi.mock("@lingui/react/macro", () => ({
   Trans: ({ children }: { children: ReactNode }) => children,
   useLingui: () => ({ t: (parts: TemplateStringsArray) => parts.join("") }),
 }));
-vi.mock("./lib/bootstrap", () => ({
-  getLabs: () => (capability.enabled ? ["board"] : []),
-  subscribeLabs: () => () => {},
+vi.mock("./lib/bootstrap", () => ({}));
+vi.mock("./lib/auth/sign-in-next", async (original) => ({
+  ...(await original<typeof import("./lib/auth/sign-in-next")>()),
+  get torchlingV3() {
+    return capability.v3;
+  },
 }));
 vi.mock("./lib/auth/auth", () => ({
   authClient: {
@@ -110,7 +114,7 @@ it.each([
   },
 );
 
-it("loads the board chunk only after bootstrap enables the route", async () => {
+it("loads the board chunk for signed-in users by default", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const container = document.createElement("div");
   const root = createRoot(container);
@@ -121,14 +125,7 @@ it("loads the board chunk only after bootstrap enables the route", async () => {
   );
   try {
     await act(async () => root.render(render()));
-    expect(container.textContent).toBe("Shell");
     expect(capability.screen).toHaveBeenCalledExactlyOnceWith({ screen: "board", surface: "web" });
-    expect(capability.boardLoaded).not.toHaveBeenCalled();
-    capability.enabled = true;
-    await act(async () => {
-      root.render(render());
-      await flush();
-    });
     expect(capability.boardLoaded).toHaveBeenCalledOnce();
     expect(container.textContent).toBe("Board page");
   } finally {
@@ -157,6 +154,44 @@ it.each([
   } finally {
     capability.session = null;
     await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([
+  "/w",
+  "/w/workbench",
+  "/w/messages?spaceId=demo",
+  "/w/workbench/supervision/post",
+  "/w/unknown",
+])("sends a signed-out V3 visit to sign-in before resolving %s", async (target) => {
+  capability.v3 = true;
+  capability.session = { isPending: false, data: null, error: null };
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  let location = "";
+  function Capture() {
+    const { pathname, search } = useLocation();
+    location = pathname + search;
+    return null;
+  }
+  try {
+    await act(async () => {
+      root.render(
+        <MemoryRouter initialEntries={[target]}>
+          <Capture />
+          <App />
+        </MemoryRouter>,
+      );
+      await flush();
+    });
+    expect(location).toBe(`/sign-in?next=${encodeURIComponent(target)}`);
+    expect(host.textContent).toBe("Auth in");
+  } finally {
+    await act(async () => root.unmount());
+    capability.session = null;
+    capability.v3 = false;
     vi.unstubAllGlobals();
   }
 });

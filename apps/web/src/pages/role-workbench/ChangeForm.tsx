@@ -1,6 +1,23 @@
-import { Button } from "@rakazo/ui-web";
+import { Button, FieldError, FieldLabel, OptionSelect } from "@rakazo/ui-web";
 import { ArrowLeft, ArrowRight, GitPullRequest } from "lucide-react";
-import { useId, useState, type FormEvent, type ReactNode } from "react";
+import type { FormEvent, ReactNode } from "react";
+import { useId, useState } from "react";
+import type {
+  Actor,
+  BotKey,
+  Change,
+  Ledger,
+  Member,
+  Request,
+  Rule,
+  RuleLevel,
+  Scope,
+  Seat,
+  Skill,
+  Team,
+  Template,
+  Tenure,
+} from "./ledger";
 import {
   activeSeats,
   bots,
@@ -12,20 +29,6 @@ import {
   teamPlan,
   today,
   uid,
-  type Actor,
-  type BotKey,
-  type Change,
-  type Ledger,
-  type Member,
-  type Request,
-  type Rule,
-  type RuleLevel,
-  type Scope,
-  type Seat,
-  type Skill,
-  type Team,
-  type Template,
-  type Tenure,
 } from "./ledger";
 
 export type Edit =
@@ -43,10 +46,10 @@ export function editFor(c: Change): Edit {
 }
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <label className="rw-field">
+    <FieldLabel className="rw-field grid w-full items-stretch">
       <span>{label}</span>
       {children}
-    </label>
+    </FieldLabel>
   );
 }
 const field = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -88,11 +91,14 @@ export function ChangeForm({
   );
   const [skillName, setSkillName] = useState(edit.kind === "skill" ? (edit.name ?? "") : "");
   const [error, setError] = useState("");
-  const roleOptions = roles.map((t) => (
-    <option key={t.id} value={t.id}>
-      {t.name} · v{t.version}
-    </option>
-  ));
+  const roleOptions = roles.map((t) => ({ value: t.id, label: `${t.name} v${t.version}` }));
+  const [role, setRole] = useState(
+    seat?.role ?? (edit.kind === "seat" ? (edit.role ?? "ROLE-002") : rule?.role || "ROLE-001"),
+  );
+  const [scope, setScope] = useState<Scope>(seat?.scope ?? rule?.scope ?? scopes[1]);
+  const scopeOptions = scopes
+    .filter((value) => edit.kind !== "seat" || bot === "chief" || value !== scopes[0])
+    .map((value) => ({ value, label: value }));
   const simulatesBot = bot === "chief" ? actor === "employee" : actor === "steward";
   const srcBy = edit.kind === "team" && simulatesBot ? bots[bot] : people[actor];
   const [by, setBy] = useState(previous?.by ?? srcBy);
@@ -124,7 +130,8 @@ export function ChangeForm({
       if (edit.kind === "seat") {
         if (edit.release && seat) c = { kind: "释放任职", seat };
         else {
-          const t = roles.find((t) => t.id === field(f, "role"))!;
+          const t = roles.find((t) => t.id === role);
+          if (!t) throw Error("请选择岗位模板。");
           c = {
             kind: adjusting ? "调整任职" : "增加任职",
             seat: {
@@ -133,7 +140,7 @@ export function ChangeForm({
               role: t.id,
               version: t.version,
               type: kind,
-              scope: field(f, "scope") as Scope,
+              scope,
               start: field(f, "start"),
               end: field(f, "end"),
               approver: "",
@@ -173,8 +180,8 @@ export function ChangeForm({
             version: (current?.version ?? 0) + 1,
             name: field(f, "name"),
             level,
-            role: field(f, "role"),
-            scope: level === "专项" ? (field(f, "scope") as Scope) : scopes[2],
+            role: level === "岗位" ? role : "",
+            scope: level === "专项" ? scope : scopes[2],
             body: field(f, "body"),
           },
         };
@@ -198,7 +205,7 @@ export function ChangeForm({
         c = { kind: "技能建议", bot, operation, skill, sample };
       } else {
         if (!members.length) throw Error("请先生成分工草案，再核对人选和岗位。");
-        if (new Set(members.map((m) => m.bot + ":" + m.role)).size !== members.length)
+        if (new Set(members.map((m) => `${m.bot}:${m.role}`)).size !== members.length)
           throw Error("同一 Bot 的同一岗位请只保留一次。");
         c = {
           kind: "组建团队",
@@ -228,31 +235,39 @@ export function ChangeForm({
         {edit.kind === "seat" &&
           (edit.release && seat ? (
             <p>
-              {bots[seat.bot]} · {roleFor(s, seat).name} · {seat.scope}
+              {bots[seat.bot]}
+              <span className="ms-2 text-muted-foreground">{roleFor(s, seat).name}</span>
+              <span className="ms-2 text-muted-foreground">{seat.scope}</span>
             </p>
           ) : (
             <>
               <Field label="岗位模板">
-                <select name="role" defaultValue={seat?.role ?? edit.role ?? "ROLE-002"}>
-                  {roleOptions}
-                </select>
+                <OptionSelect
+                  aria-label="岗位模板"
+                  value={role}
+                  onValueChange={setRole}
+                  options={roleOptions}
+                />
               </Field>
               <div className="rw-pair">
                 <Field label="岗位类型">
-                  <select value={kind} onChange={(e) => setKind(e.target.value as Tenure)}>
-                    {["长期", "项目", "临时"].map((v) => (
-                      <option key={v}>{v}</option>
-                    ))}
-                  </select>
+                  <OptionSelect
+                    aria-label="岗位类型"
+                    value={kind}
+                    onValueChange={setKind}
+                    options={(["长期", "项目", "临时"] as const).map((value) => ({
+                      value,
+                      label: value,
+                    }))}
+                  />
                 </Field>
                 <Field label="任职范围">
-                  <select name="scope" defaultValue={seat?.scope ?? scopes[1]}>
-                    {scopes
-                      .filter((v) => bot === "chief" || v !== scopes[0])
-                      .map((v) => (
-                        <option key={v}>{v}</option>
-                      ))}
-                  </select>
+                  <OptionSelect
+                    aria-label="任职范围"
+                    value={scope}
+                    onValueChange={setScope}
+                    options={scopeOptions}
+                  />
                 </Field>
               </div>
               <div className="rw-pair">
@@ -316,26 +331,34 @@ export function ChangeForm({
             </Field>
             <div className="rw-pair">
               <Field label="适用层级">
-                <select value={level} onChange={(e) => setLevel(e.target.value as RuleLevel)}>
-                  {["企业", "岗位", "专项"].map((n) => (
-                    <option key={n}>{n}</option>
-                  ))}
-                </select>
+                <OptionSelect
+                  aria-label="适用层级"
+                  value={level}
+                  onValueChange={setLevel}
+                  options={(["企业", "岗位", "专项"] as const).map((value) => ({
+                    value,
+                    label: value,
+                  }))}
+                />
               </Field>
               {level === "岗位" && (
                 <Field label="适用岗位">
-                  <select name="role" defaultValue={rule?.role || "ROLE-001"}>
-                    {roleOptions}
-                  </select>
+                  <OptionSelect
+                    aria-label="适用岗位"
+                    value={role}
+                    onValueChange={setRole}
+                    options={roleOptions}
+                  />
                 </Field>
               )}
               {level === "专项" && (
                 <Field label="适用范围">
-                  <select name="scope" defaultValue={rule?.scope ?? scopes[1]}>
-                    {scopes.map((v) => (
-                      <option key={v}>{v}</option>
-                    ))}
-                  </select>
+                  <OptionSelect
+                    aria-label="适用范围"
+                    value={scope}
+                    onValueChange={setScope}
+                    options={scopeOptions}
+                  />
                 </Field>
               )}
             </div>
@@ -345,28 +368,31 @@ export function ChangeForm({
         {edit.kind === "skill" && (
           <>
             <Field label="建议类型">
-              <select
+              <OptionSelect
+                aria-label="建议类型"
                 value={operation}
-                onChange={(e) => {
-                  setOperation(e.target.value as typeof operation);
+                onValueChange={(v) => {
+                  setOperation(v);
                   setSkillName("");
                 }}
-              >
-                {["新增", "修改", "测试"].map((n) => (
-                  <option key={n}>{n}</option>
-                ))}
-              </select>
+                options={(["新增", "修改", "测试"] as const).map((value) => ({
+                  value,
+                  label: value,
+                }))}
+              />
             </Field>
             <Field label="技能名称">
               {operation === "新增" ? (
                 <input required value={skillName} onChange={(e) => setSkillName(e.target.value)} />
               ) : (
-                <select required value={skillName} onChange={(e) => setSkillName(e.target.value)}>
-                  <option value="">选择已登记技能</option>
-                  {s.skills.map((k) => (
-                    <option key={k.name}>{k.name}</option>
-                  ))}
-                </select>
+                <OptionSelect
+                  aria-label="技能名称"
+                  value={skillName || null}
+                  onValueChange={setSkillName}
+                  options={s.skills.map((k) => ({ value: k.name, label: k.name }))}
+                  required
+                  placeholder="选择已登记技能"
+                />
               )}
             </Field>
             {operation !== "测试" && (
@@ -428,10 +454,12 @@ export function ChangeForm({
             </Field>
             <div className="rw-pair">
               <Field label="团队期限">
-                <select value={term} onChange={(e) => setTerm(e.target.value as Team["term"])}>
-                  <option>项目</option>
-                  <option>长期</option>
-                </select>
+                <OptionSelect
+                  aria-label="团队期限"
+                  value={term}
+                  onValueChange={setTerm}
+                  options={(["项目", "长期"] as const).map((value) => ({ value, label: value }))}
+                />
               </Field>
               {term === "项目" && (
                 <Field label="项目截止日期">
@@ -463,34 +491,27 @@ export function ChangeForm({
                   <div key={i} className="rw-member">
                     <div className="rw-pair">
                       <Field label={i === 0 ? "负责 Bot" : "协作 Bot"}>
-                        <select
+                        <OptionSelect
+                          aria-label={i === 0 ? "负责 Bot" : "协作 Bot"}
                           value={m.bot}
-                          onChange={(e) =>
-                            setMembers(
-                              members.map((v, j) =>
-                                j === i ? { ...v, bot: e.target.value as BotKey } : v,
-                              ),
-                            )
+                          onValueChange={(bot) =>
+                            setMembers(members.map((v, j) => (j === i ? { ...v, bot } : v)))
                           }
-                        >
-                          {Object.entries(bots).map(([k, n]) => (
-                            <option key={k} value={k}>
-                              {n}
-                            </option>
-                          ))}
-                        </select>
+                          options={(Object.keys(bots) as BotKey[]).map((value) => ({
+                            value,
+                            label: bots[value],
+                          }))}
+                        />
                       </Field>
                       <Field label="承担岗位">
-                        <select
+                        <OptionSelect
+                          aria-label="承担岗位"
                           value={m.role}
-                          onChange={(e) =>
-                            setMembers(
-                              members.map((v, j) => (j === i ? { ...v, role: e.target.value } : v)),
-                            )
+                          onValueChange={(role) =>
+                            setMembers(members.map((v, j) => (j === i ? { ...v, role } : v)))
                           }
-                        >
-                          {roleOptions}
-                        </select>
+                          options={roleOptions}
+                        />
                       </Field>
                     </div>
                     <Field label="本次任务职责">
@@ -510,7 +531,9 @@ export function ChangeForm({
                       {activeSeats(s, m.bot).some((a) => a.role === m.role && a.scope !== scopes[0])
                         ? "沿用现有任职"
                         : "需确认项目任职"}{" "}
-                      · 必需技能：{roles.find((t) => t.id === m.role)?.required.join("、") || "无"}
+                      <span className="ms-2 text-muted-foreground">
+                        必需技能：{roles.find((t) => t.id === m.role)?.required.join("、") || "无"}
+                      </span>
                     </small>
                   </div>
                 ))}
@@ -524,24 +547,22 @@ export function ChangeForm({
         )}
         <div className="rw-divider" />
         <Field label="提案人">
-          <select value={by} disabled={!!previous} onChange={(e) => setBy(e.target.value)}>
-            {[
+          <OptionSelect
+            aria-label="提案人"
+            value={by}
+            onValueChange={setBy}
+            options={[
               ...new Set([
                 people[actor],
                 ...(simulatesBot ? [bots[bot]] : []),
                 ...(previous ? [previous.by] : []),
               ]),
-            ].map((n) => (
-              <option key={n}>{n}</option>
-            ))}
-          </select>
+            ].map((value) => ({ value, label: value }))}
+            disabled={!!previous}
+          />
         </Field>
         <Field label="变更理由">{area("reason", previous?.reason)}</Field>
-        {error && (
-          <p role="alert" className="rw-error">
-            {error}
-          </p>
-        )}
+        {error && <FieldError>{error}</FieldError>}
         <Button type="submit">
           <GitPullRequest />
           提交变更单

@@ -1,0 +1,381 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+import type { BlobStore, DocRunService } from "@rakazo/adapters/doc-engine";
+import type { Pool } from "@rakazo/db";
+import type { DirectCheck, DocActor, MediaConfig, TicketProof } from "@rakazo/db/doc-engine";
+import {
+  authorize,
+  DocError,
+  engineTx,
+  lockDocument,
+  openTicket,
+  requireDoc,
+} from "@rakazo/db/doc-engine";
+import { getLogger } from "@rakazo/logging";
+import type { Context, Hono } from "hono";
+import { z } from "zod";
+import {
+  fileSpaceAsset,
+  registerLegacyFileSpaceEntry,
+  syncFileSpaceAssetProjection,
+} from "./resumable-uploads.js";
+import type { Authority } from "./revocation-sync.js";
+import { syncProjection } from "./revocation-sync.js";
+export const docs = "/api/v1/torchling/documents",
+  stream = "/api/v1/torchling/doc-stream";
+export type Docs = {
+  pool: Pool;
+  org: string;
+  origin: string;
+  store: BlobStore;
+  sourcePool?: Pool;
+  authority?: Authority;
+  onMaintenanceError?: (job: "gc" | "expiry" | "projection") => void;
+  streamAccess?: (path: string) => void;
+  readers?: Partial<Record<BlobStore["backend"], BlobStore>>;
+  media?: MediaConfig;
+  sessionFor: (req: Request) => Promise<{
+    sessionId: string;
+    actor: { userId: string };
+    botId?: string;
+    conversationId?: string;
+  } | null>;
+  resolveLegacy?: (actor: DocActor, input: unknown) => Promise<string>;
+  resolveRun?: (ctx: Parameters<DocRunService>[0]) => Promise<DocActor>;
+  directPolicy?: DirectCheck;
+  purgeDerived?: (org: string, id: string) => Promise<void>;
+  push?: (topic: string, event: Record<string, unknown>) => void;
+};
+const installed = new Map<string, Docs>();
+export function hasDocumentRuntime() {
+  return installed.size > 0;
+}
+export function configured(org: string) {
+  return installed.get(org);
+}
+export function install(d: Docs) {
+  requireDoc(!installed.has(d.org), "DUPLICATE_DOC_ENGINE", 503);
+  installed.set(d.org, d);
+  return () => installed.delete(d.org);
+}
+export function getDocs(org: string) {
+  const d = configured(org);
+  requireDoc(d, "DOC_ENGINE_UNAVAILABLE", 503);
+  return d;
+}
+export async function identify(
+  d: Docs,
+  userId: string,
+  sessionId: string,
+  botId?: string,
+  conversationId?: string,
+): Promise<DocActor> {
+  return engineTx(d.pool, d.org, async (tx) => {
+    const member = (
+      await tx.query(`select id from public.member where "organizationId"=$1 and "userId"=$2`, [
+        d.org,
+        userId,
+      ])
+    ).rows[0];
+    requireDoc(member?.id && sessionId);
+    return {
+      org: d.org,
+      userId,
+      sessionId,
+      memberId: member.id,
+      actorType: "human",
+      botId,
+      conversationId,
+    };
+  });
+}
+// The browser session is personal. Bind only a published, explicitly granted file
+// to its stored Bot, never a conversation or a Bot supplied by the caller.
+async function postedActor(d: Docs, a: DocActor, id: string) {
+  if (a.botId || a.conversationId || a.actorType !== "human") return a;
+  const post = await engineTx(
+    d.pool,
+    a.org,
+    async (tx) =>
+      (
+        await tx.query<{ bot_id: string }>(
+          `select d.bot_id from a_doc_assets d join a_doc_access_grants g on g.org=d.org and g.doc_id=d.id and g.bot_id=d.bot_id
+   where d.org=$1 and d.id=$2 and d.source_kind='public_bot_file' and d.owner_kind='bot_knowledge'
+   and d.owner_object_id=d.bot_id and d.deleted_at is null and d.conversation_id is null
+   and g.source_layer='bot_post_explicit' and g.conversation_id is null and g.revoked_at is null
+   and g.member_id=$3 and g.subject_user_id=$4 limit 1`,
+          [a.org, id, a.memberId, a.userId],
+        )
+      ).rows[0],
+  );
+  return post ? { ...a, botId: post.bot_id } : a;
+}
+export async function session(c: Context, d: Docs) {
+  if (c.req.method !== "GET") requireDoc(c.req.header("origin") === new URL(d.origin).origin);
+  const s = await d.sessionFor(c.req.raw);
+  requireDoc(s?.sessionId);
+  const a = await identify(d, s.actor.userId, s.sessionId, s.botId, s.conversationId);
+  return c.req.param("docId") ? postedActor(d, a, docId(c)) : a;
+}
+export function docId(c: Context) {
+  return z.uuid().parse(c.req.param("docId"));
+}
+export function bearer(c: Context, d: Docs): TicketProof {
+  requireDoc(!c.req.raw.headers.has("cookie"), "COOKIE_FORBIDDEN_ON_STREAM", 400);
+  const token = /^Bearer ([\w-]{43})$/.exec(c.req.header("authorization") ?? "")?.[1];
+  requireDoc(token);
+  return { org: d.org, token };
+}
+export async function jsonBody(c: Context) {
+  try {
+    return await c.req.json<unknown>();
+  } catch {
+    throw new DocError("INVALID_DOC_INPUT", 400);
+  }
+}
+export async function canSubscribe(
+  d: Docs,
+  a: DocActor,
+  id: string,
+  ticketId: string,
+  token: string,
+) {
+  requireDoc(a.org === d.org);
+  a = await postedActor(d, a, id);
+  return engineTx(d.pool, d.org, async (tx) => {
+    const locked = await lockDocument(tx, a, id);
+    await authorize(locked);
+    const row = locked.tickets.find(
+      (t) =>
+        t.id === ticketId &&
+        t.user_id === a.userId &&
+        t.session_id === a.sessionId &&
+        t.member_id === a.memberId &&
+        t.channel_kind === "api_bearer" &&
+        t.bot_id === (a.botId ?? null) &&
+        t.conversation_id === (a.conversationId ?? null) &&
+        Number(t.bound_user_epoch) === locked.personal &&
+        Number(t.bound_global_epoch) === locked.global,
+    );
+    requireDoc(row);
+    const topic = ["doc.acl", a.org, id, a.userId, a.sessionId].join(":");
+    const expected = createHmac("sha256", row.token_hash).update(topic).digest("base64url");
+    requireDoc(
+      /^[\w-]{43}$/.test(token) && timingSafeEqual(Buffer.from(token), Buffer.from(expected)),
+    );
+    return { topic, expiresAt: row.expires_at };
+  });
+}
+const binding = {
+  conversationId: z.string().min(1).max(160).optional(),
+  botId: z.string().min(1).max(160).optional(),
+};
+function checkBinding(a: DocActor, input: unknown) {
+  const v = z.object(binding).parse(input);
+  requireDoc(
+    (v.conversationId === undefined || v.conversationId === a.conversationId) &&
+      (v.botId === undefined || v.botId === a.botId),
+  );
+}
+async function resolveDisk(d: Docs, a: DocActor, space: string | undefined, id: string) {
+  const found = await fileSpaceAsset(d, a, space, id);
+  if (found) return found;
+  requireDoc(space, "LEGACY_ASSET_MISSING");
+  return registerLegacyFileSpaceEntry(d, a, space, id);
+}
+async function resolveRegistered(d: Docs, a: DocActor, input: unknown) {
+  const ref = z
+    .union([
+      z.strictObject({ docId: z.uuid() }),
+      z.strictObject({
+        sourceKind: z.literal("file_space_entry"),
+        legacyRef: z.uuid().toLowerCase(),
+        fileSpaceId: z.uuid().toLowerCase().optional(),
+      }),
+      z.strictObject({ url: z.string().max(2048).startsWith("/api/"), ...binding }),
+      z.strictObject({
+        sourceKind: z.enum([
+          "dialogue_file",
+          "group_file",
+          "public_bot_file",
+          "chat_upload",
+          "work_artifact",
+          "enterprise_standard_version",
+          "ai_org_charter",
+        ]),
+        legacyRef: z.string().min(1).max(512),
+      }),
+    ])
+    .parse(input);
+  if ("docId" in ref) return ref.docId;
+  if ("url" in ref) {
+    const u = new URL(ref.url, d.origin);
+    requireDoc(
+      u.origin === new URL(d.origin).origin &&
+        u.pathname.startsWith("/api/") &&
+        !ref.url.includes("\\") &&
+        !u.hash,
+      "INVALID_SOURCE",
+      400,
+    );
+    const path = "/api/v1/torchling/file-spaces/read";
+    requireDoc(
+      ref.url.split("?")[0] === u.pathname && !ref.url.includes("#"),
+      "INVALID_SOURCE",
+      400,
+    );
+    if (u.pathname === path) {
+      const params = z
+        .strictObject({ space: z.uuid().toLowerCase(), id: z.uuid().toLowerCase() })
+        .safeParse(Object.fromEntries(u.searchParams));
+      requireDoc(params.success && u.searchParams.size === 2, "INVALID_SOURCE", 400);
+      return resolveDisk(d, a, params.data.space, params.data.id);
+    }
+    const match = u.pathname.match(/\/(files|uploads|artifacts)\/([\w.-]{1,160})$/);
+    const kind =
+      match?.[1] === "uploads"
+        ? "chat_upload"
+        : match?.[1] === "artifacts"
+          ? "work_artifact"
+          : match?.[1] === "files"
+            ? "public_bot_file"
+            : null;
+    const rows = await engineTx(
+      d.pool,
+      d.org,
+      async (tx) =>
+        (
+          await tx.query<{ id: string }>(
+            "select id from a_doc_assets where org=$1 and deleted_at is null and (legacy_ref=$2 or (source_kind=$3 and legacy_ref=$4)) limit 2",
+            [d.org, ref.url, kind, match?.[2]],
+          )
+        ).rows,
+    );
+    const row = rows[0];
+    requireDoc(row, kind ? "LEGACY_ASSET_MISSING" : "LEGACY_URL_UNMAPPED");
+    requireDoc(rows.length === 1, "LEGACY_ASSET_AMBIGUOUS");
+    return row.id;
+  }
+  if (ref.sourceKind === "file_space_entry")
+    return resolveDisk(d, a, ref.fileSpaceId, ref.legacyRef);
+  const row = await engineTx(
+    d.pool,
+    d.org,
+    async (tx) =>
+      (
+        await tx.query<{ id: string }>(
+          "select id from a_doc_assets where org=$1 and source_kind=$2 and legacy_ref=$3",
+          [d.org, ref.sourceKind, ref.legacyRef],
+        )
+      ).rows[0],
+  );
+  requireDoc(row, "LEGACY_ASSET_MISSING");
+  return row.id;
+}
+export function mountAcl(app: Hono, d: Docs) {
+  app.post(`${docs}/resolve-legacy`, async (c) => {
+    let reason = "LEGACY_BINDING_MISMATCH";
+    try {
+      const a = await session(c, d),
+        input = await jsonBody(c);
+      checkBinding(a, input);
+      reason = "LEGACY_GRANT_MISSING";
+      const id = d.resolveLegacy
+        ? z.uuid().parse(await d.resolveLegacy(a, input))
+        : await resolveRegistered(d, a, input);
+      const actor = await postedActor(d, a, id);
+      let space: string | null | undefined;
+      const check = () =>
+        engineTx(d.pool, a.org, async (tx) => {
+          const locked = await lockDocument(tx, actor, id);
+          if (locked.asset.owner_kind.endsWith("_disk")) space = locked.asset.source_file_space_id;
+          return authorize(locked);
+        });
+      try {
+        await check();
+      } catch (error) {
+        if (
+          !space ||
+          !(error instanceof DocError) ||
+          !["SOURCE_FENCE_STALE", "DOC_ACCESS_REVOKED"].includes(error.code)
+        )
+          throw error;
+        await syncFileSpaceAssetProjection(d, a, space, id);
+        await check();
+      }
+      return c.json({ ok: true, docId: id });
+    } catch (error) {
+      const e =
+        error instanceof DocError
+          ? error
+          : error && typeof error === "object" && "code" in error && error.code === "42501"
+            ? new DocError("DOC_ACCESS_REVOKED")
+            : null;
+      if (!e || ![403, 413, 415].includes(e.status)) throw error;
+      if (e.status !== 403) reason = "LEGACY_VALIDATION_REJECTED";
+      else if (e.code === "SOURCE_FENCE_STALE") reason = "LEGACY_FENCE_STALE";
+      else if (
+        ["LEGACY_ASSET_MISSING", "LEGACY_ASSET_AMBIGUOUS", "LEGACY_URL_UNMAPPED"].includes(e.code)
+      )
+        reason = e.code;
+      c.header("X-Doc-Deny-Reason", reason);
+      getLogger().warn("Document resolve denied", { reason, status: e.status });
+      const code =
+        e.status === 403 && e.code !== "SOURCE_FENCE_STALE" ? "DOC_ACCESS_REVOKED" : e.code;
+      return c.json({ ok: false, code }, e.status);
+    }
+  });
+  app.post(`${docs}/:docId/tickets`, async (c) => {
+    const a = await session(c, d);
+    const input = z
+      .strictObject({
+        revisionId: z.uuid().optional(),
+        mode: z.enum(["read", "comment", "edit"]).optional(),
+        ...binding,
+      })
+      .parse(await jsonBody(c));
+    checkBinding(a, input);
+    return c.json({
+      ok: true,
+      security_state: "verified",
+      ticket: await openTicket(d.pool, a, docId(c), input.revisionId, d.media, input.mode),
+    });
+  });
+  app.post(`${docs}/:docId/stream-ticket`, async (c) => {
+    const a = await session(c, d);
+    const input = z.strictObject({ ticketId: z.uuid() }).parse(await jsonBody(c));
+    const id = docId(c);
+    const rev = await engineTx(d.pool, a.org, async (tx) => {
+      const doc = await lockDocument(tx, a, id);
+      await authorize(doc);
+      const t = doc.tickets.find(
+        (t) =>
+          t.id === input.ticketId &&
+          t.session_id === a.sessionId &&
+          t.member_id === a.memberId &&
+          t.user_id === a.userId &&
+          t.channel_kind === "api_bearer" &&
+          t.bot_id === (a.botId ?? null) &&
+          t.conversation_id === (a.conversationId ?? null) &&
+          Number(t.bound_global_epoch) === doc.global &&
+          Number(t.bound_user_epoch) === doc.personal,
+      );
+      requireDoc(t);
+      return t;
+    });
+    const ticket = await openTicket(
+      d.pool,
+      a,
+      id,
+      rev.bound_revision_id,
+      d.media,
+      rev.derived_perm,
+    );
+    return c.json({ ok: true, ticket, mediaStreamUrl: ticket.mediaStreamUrl });
+  });
+  app.post(`${docs}/:docId/revoke`, async (c) => {
+    const a = await session(c, d);
+    // Self-revocation only. Cross-subject changes must originate in the authoritative source.
+    const result = await syncProjection(d, a, docId(c), async () => null);
+    return c.json({ ok: true, changed: !!result });
+  });
+}

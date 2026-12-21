@@ -67,7 +67,7 @@ export function normalizeChatCompletionsPayload(
  * - no two plain assistant texts in a row
  * - text-only content as a plain string, which every template renders
  */
-function normalizeMessages(
+export function normalizeMessages(
   messages: ChatMessage[],
   options: { stringContent?: boolean },
 ): ChatMessage[] | undefined {

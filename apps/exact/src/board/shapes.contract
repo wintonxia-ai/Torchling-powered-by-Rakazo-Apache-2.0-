@@ -1,4 +1,4 @@
-// The Space's ticket board: its columns, one ticket with its comments, and whether it is on.
+// The Space's ticket board: its columns, one ticket with its comments.
 use LabeledChoice from "../shapes.contract"
 
 // One ticket on the board. `owner` is the name of the bot it is assigned to, "" for none.
@@ -34,10 +34,6 @@ shape TicketShown
   priority: string
   owner: string
   comments: TicketNote[]
-
-// Whether the person turned the board on in Labs.
-shape BoardOn
-  on: bool
 
 fn ticketStatuses(): LabeledChoice[] = [LabeledChoice(key="todo", label="To do"), LabeledChoice(key="doing", label="In progress"), LabeledChoice(key="review", label="In review"), LabeledChoice(key="blocked", label="Blocked"), LabeledChoice(key="done", label="Done"), LabeledChoice(key="closed", label="Won't do")]
 

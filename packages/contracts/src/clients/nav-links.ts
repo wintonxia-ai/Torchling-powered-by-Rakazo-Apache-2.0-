@@ -1,5 +1,15 @@
 import * as z from "zod";
 
+/** Public destinations shared by help, account menus, email and the platform guide. */
+export const TORCHLING_PUBLIC_LINKS = {
+  enterprise: "https://www.torchling.com",
+  signIn: "https://www.torchling.com/sign-in",
+  explore: "https://www.torchling.com/explore/",
+} as const;
+
+export const SUBMIT_PLUGIN_URL = TORCHLING_PUBLIC_LINKS.explore;
+export const integrationPageUrl = (_slug: string) => TORCHLING_PUBLIC_LINKS.explore;
+
 /**
  * Operator-configured menu links (RAKAZO_NAV_LINKS) that open a same-origin page inside the app.
  * The operator's reverse proxy serves the path; Rakazo only frames it.

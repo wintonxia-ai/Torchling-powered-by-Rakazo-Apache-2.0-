@@ -20,6 +20,7 @@ import {
 import { Button, SectionHeading, Spinner } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight } from "lucide-react";
+import { useReadOnlyCatalog } from "../../components/capability-center/catalog-access";
 import type { PluginSelection } from "../../components/integrations/plugin-marketplace";
 import { PluginRow, pluginSelection } from "../../components/integrations/plugin-marketplace";
 import { useSpaceQueries } from "../../lib/query/query";
@@ -30,6 +31,7 @@ import { PLUGIN_PAGE_SIZE } from "./use-catalog-browse";
 import type { PluginConnections } from "./use-plugin-connections";
 
 const SECTION_SIZE = 6;
+const CATALOG_GRID = "grid grid-cols-1 gap-3 @2xl:grid-cols-2 @5xl:grid-cols-3";
 
 /** The browse page under the search: featured apps, plugin sections or matches, and more apps. */
 export function PluginBrowse({
@@ -52,6 +54,7 @@ export function PluginBrowse({
   onOpenMcp: (server: CatalogMcpServer) => void;
 }) {
   const { t } = useLingui();
+  const readOnly = useReadOnlyCatalog();
   const { catalogLoaded, catalog, pluginCatalog, pluginInstalls, sourcePresets } = state;
   const {
     query,
@@ -146,28 +149,10 @@ export function PluginBrowse({
           <Spinner className="size-5 text-muted-foreground" aria-label={t`Loading plugins…`} />
         </div>
       );
-    const unavailable =
-      pluginCatalog.error || pluginCatalog.data?.unavailableRegistries.length ? (
-        <div role="alert" className="mt-6 flex items-center gap-3 text-body text-muted-foreground">
-          <Trans>Some plugins could not be loaded.</Trans>
-          <Button variant="outline" size="sm" onClick={() => void pluginCatalog.refetch()}>
-            <Trans>Retry</Trans>
-          </Button>
-        </div>
-      ) : null;
-    return (
-      <>
-        {unavailable}
-        {renderPluginResults()}
-      </>
-    );
-  }
-
-  function renderPluginResults() {
     if (category || searching)
       return pluginMatches.length || brandMatches.length ? (
         <section data-testid="plugin-results" className="mt-2">
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <div className={CATALOG_GRID}>
             {brandMatches.map(({ item }) => catalogTile(item, item.name, item.logo))}
             {pluginMatches.slice(0, pluginCount).map(renderPluginRow)}
           </div>
@@ -208,7 +193,7 @@ export function PluginBrowse({
             <SectionHeading as="h2" className="mb-2 px-2.5">
               <Trans>Recommended</Trans>
             </SectionHeading>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div className={CATALOG_GRID}>
               {recommended.map(({ entry, item }) =>
                 item ? catalogTile(item, item.name, item.logo) : renderPluginRow(entry),
               )}
@@ -225,7 +210,7 @@ export function PluginBrowse({
                 </Button>
               ) : null}
             </div>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div className={CATALOG_GRID}>
               {entries.slice(0, SECTION_SIZE).map(renderPluginRow)}
             </div>
           </section>
@@ -234,10 +219,20 @@ export function PluginBrowse({
     );
   }
 
+  const featured =
+    catalogLoaded && showFeatured && !category
+      ? featuredTiles.flatMap(({ item, label }) =>
+          item ? [catalogTile(item, label, item.logo, { tileTestId: true })] : [],
+        )
+      : [];
+  const hasConnectors = presets.length > 0 || featured.length > 0;
   return (
     <>
-      {presets.length ? (
-        <div className="my-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+      {hasConnectors ? (
+        <div
+          className={`${CATALOG_GRID} *:bg-card`}
+          data-testid={showFeatured ? "featured-connectors" : undefined}
+        >
           {presets.map((preset) => (
             <PluginRow
               key={preset.id}
@@ -247,55 +242,19 @@ export function PluginBrowse({
               onOpen={() => onOpenPreset(preset)}
             />
           ))}
+          {featured}
         </div>
       ) : null}
-      {catalogLoaded && showFeatured && !category ? (
-        <div className="mb-6" data-testid="featured-connectors">
-          {catalog.length === 0 ? (
-            !catalogsReady || plugins.length ? null : (
-              <p className="text-body leading-6 text-muted-foreground/80">
-                <Trans>Managed apps haven’t been enabled on this server.</Trans>
-              </p>
-            )
-          ) : (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-              {featuredTiles.map((tile) => {
-                const item = tile.item;
-                const key = item ? catalogItemKey(item) : tile.id;
-                if (!item && presets.some(({ name }) => name === tile.label)) return null;
-                const disabled = tile.missing || !item;
-                if (item && !tile.missing) {
-                  // Featured is the stable hit target for connection-tile-* in E2E.
-                  return catalogTile(item, tile.label, item.logo, {
-                    tileTestId: true,
-                  });
-                }
-                return (
-                  <div
-                    key={key}
-                    className={`flex min-w-0 items-center gap-3 rounded-xl px-2.5 py-2 ${
-                      disabled ? "opacity-70" : ""
-                    }`}
-                  >
-                    <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-accent text-body font-semibold text-foreground">
-                      {tile.label[0]}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-body-lg font-medium text-foreground">
-                        {tile.label}
-                      </div>
-                      {disabled ? (
-                        <div className="truncate text-body-sm text-muted-foreground">
-                          <Trans>Not in the plugin catalog</Trans>
-                        </div>
-                      ) : null}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </div>
+      {catalogsReady &&
+      showFeatured &&
+      !category &&
+      directReady &&
+      !presets.length &&
+      !catalog.length &&
+      !plugins.length ? (
+        <p className="text-body leading-6 text-muted-foreground/80" role="status">
+          <Trans>Managed apps haven’t been enabled on this server.</Trans>
+        </p>
       ) : null}
 
       {searchingPublic && publicCatalog.isError && !waitingForPublic ? (
@@ -323,13 +282,16 @@ export function PluginBrowse({
       {showFeatured ? (
         <>
           {renderPluginSections()}
-          {catalogLoaded && catalog.length > 0 && !category ? (
+          {catalogLoaded &&
+          visible.length > 0 &&
+          (hasConnectors || plugins.length > 0) &&
+          !category ? (
             <SectionHeading as="h2" className="mt-8 mb-2 px-2.5">
               <Trans>More apps</Trans>
             </SectionHeading>
           ) : null}
           {visible.length > 0 && !category ? (
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div className={CATALOG_GRID}>
               {rendered.map((item) =>
                 catalogTile(item, item.name, item.logo, {
                   // Avoid duplicate connection-tile-* ids while featured is also shown.
@@ -354,7 +316,7 @@ export function PluginBrowse({
       ) : (
         <>
           {strongMatches.length > 0 && !category ? (
-            <div className="mb-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div className={`mb-2 ${CATALOG_GRID}`}>
               {strongMatches.map((item) =>
                 catalogTile(item, item.name, item.logo, { tileTestId: true }),
               )}
@@ -362,7 +324,7 @@ export function PluginBrowse({
           ) : null}
           {renderPluginSections()}
           {rendered.length > 0 && !category ? (
-            <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
+            <div className={`mt-2 ${CATALOG_GRID}`}>
               {rendered.map((item) =>
                 catalogTile(item, item.name, item.logo, { tileTestId: true }),
               )}
@@ -386,7 +348,7 @@ export function PluginBrowse({
               <SectionHeading as="h2" className="mb-2 px-2.5">
                 <Trans>Public MCP directory</Trans>
               </SectionHeading>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <div className={CATALOG_GRID}>
                 {remoteMatches.map((server) => {
                   const host = new URL(server.source).host;
                   return (
@@ -424,7 +386,15 @@ export function PluginBrowse({
           ) : null}
         </>
       )}
-      {catalogLoaded && !category ? (
+      {pluginCatalog.error || pluginCatalog.data?.unavailableRegistries.length ? (
+        <div role="alert" className="mt-6 flex items-center gap-3 text-body text-muted-foreground">
+          <Trans>Some plugins could not be loaded.</Trans>
+          <Button variant="outline" size="sm" onClick={() => void pluginCatalog.refetch()}>
+            <Trans>Retry</Trans>
+          </Button>
+        </div>
+      ) : null}
+      {catalogLoaded && !category && !readOnly ? (
         <div className="mt-10 flex justify-center">
           <a
             href={SUBMIT_PLUGIN_URL}

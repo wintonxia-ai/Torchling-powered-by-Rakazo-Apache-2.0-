@@ -7,6 +7,7 @@ import {
   formatMessagingLinkCode,
   issueMessagingLinkCode,
   isUniqueViolation,
+  recordCrossSpaceBlock,
   runAsSystem,
   spaceIsShared,
 } from "@rakazo/db";
@@ -255,7 +256,7 @@ export function messagingRoutes(ctx: RouterContext) {
               })
             : null;
           if (!connection) throw new ORPCError("NOT_FOUND");
-          const { updated, requesterToNotify } = await acrossChatIdentities(() =>
+          const result = await acrossChatIdentities(() =>
             deps.prisma.$transaction(async (tx) => {
               // The claim holds the connection row lock through commit, so a
               // revoke either beats it or waits — it can never interleave with
@@ -266,10 +267,10 @@ export function messagingRoutes(ctx: RouterContext) {
                   tx,
                   connection.requesterBotId,
                   connection.targetBotId,
+                  connection.id,
                 ))
-              ) {
-                throw new ORPCError("FORBIDDEN");
-              }
+              )
+                return null;
               const { count } = await tx.agentConnection.updateMany({
                 where: { id: connection.id, status: "pending" },
                 data: { status: input.accept ? "approved" : "declined" },
@@ -307,6 +308,18 @@ export function messagingRoutes(ctx: RouterContext) {
               return { updated: row, requesterToNotify: requesterIdentity.id };
             }),
           );
+          if (!result) {
+            await recordCrossSpaceBlock(
+              deps.prisma,
+              connection.requesterBotId,
+              connection.targetBotId,
+              "messaging_route",
+            );
+            throw new ORPCError("FORBIDDEN", {
+              message: "两个空间之间尚未启用跨组织工作流连线，禁止跨空间对话",
+            });
+          }
+          const { updated, requesterToNotify } = result;
           if (requesterToNotify)
             await deps.messagingDelivery?.send([{ identityId: requesterToNotify }]);
           return messagingConnectionDto(deps.prisma, myBotIds, updated);

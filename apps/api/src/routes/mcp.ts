@@ -9,7 +9,11 @@ import {
   writeMcpServerHealth,
 } from "@rakazo/adapters";
 import type { Actor, McpOAuthClientKind } from "@rakazo/contracts";
-import { MCP_OAUTH_REDIRECT_MISMATCH, McpServerConfigInput } from "@rakazo/contracts";
+import {
+  MCP_OAUTH_REDIRECT_MISMATCH,
+  McpExposureModeSchema,
+  McpServerConfigInput,
+} from "@rakazo/contracts";
 import { ClientError, customMcpServerInput } from "@rakazo/core";
 import type { Prisma } from "@rakazo/db";
 import {
@@ -41,14 +45,39 @@ import {
   assertMcpStdioAdmin,
   assertMcpStdioCommand,
   assertNotInOrganization,
+  mcpAssignmentDto as baseAssignmentDto,
+  mcpServerDto as baseServerDto,
   MCP_OAUTH_PENDING_MESSAGE,
-  mcpAssignmentDto,
-  mcpServerDto,
   mcpViewer,
 } from "../integrations/mcp-servers.js";
 import { serverAvailability } from "../spaces/name-claims.js";
 import type { RouterContext } from "./context.js";
 import { computerContext } from "./shared.js";
+
+function mcpServerDto(
+  row: Parameters<typeof baseServerDto>[0] & { defaultExposureMode: string; readOnlyOnly: boolean },
+  oauth: Parameters<typeof baseServerDto>[1],
+  viewer: Parameters<typeof baseServerDto>[2],
+) {
+  return {
+    ...baseServerDto(row, oauth, viewer),
+    defaultExposureMode: McpExposureModeSchema.parse(row.defaultExposureMode ?? "always"),
+    readOnlyOnly: row.readOnlyOnly ?? false,
+  };
+}
+
+function mcpAssignmentDto(
+  row: Parameters<typeof baseAssignmentDto>[0] & {
+    exposureMode: string | null;
+    readOnlyOnly: boolean | null;
+  },
+) {
+  return {
+    ...baseAssignmentDto(row),
+    exposureMode: McpExposureModeSchema.nullable().parse(row.exposureMode ?? null),
+    readOnlyOnly: row.readOnlyOnly ?? null,
+  };
+}
 
 export function mcpRoutes(ctx: RouterContext) {
   const {
@@ -61,9 +90,14 @@ export function mcpRoutes(ctx: RouterContext) {
     removeMcpServerInTransaction,
     prepareMcpServer,
     insertMcpServer,
-    announceMcpServer,
     authed,
   } = ctx;
+  async function announceMcpServer(row: Parameters<typeof beginMcpProbe>[0], actor: Actor) {
+    const oauth = await mcpOAuth.summaryFor(row, actor);
+    const shown = row.defaultExposureMode === "off" ? row : await beginMcpProbe(row, actor, oauth);
+    return mcpServerDto(shown, oauth, await mcpViewer(deps.prisma, actor));
+  }
+
   /** Gives the bot the server, closing any card that asked for it. */
   async function approveMcpAssignment(
     actor: Actor,
@@ -182,6 +216,15 @@ export function mcpRoutes(ctx: RouterContext) {
         });
         // A new server has no assignments, so choosing reopens no cards.
         if (botIds) await chooseMcpServerBots(tx, actor, row.id, botIds);
+        // The shared import helper writes ordinary settings. Apply explicit policy before commit.
+        if (config.defaultExposureMode !== undefined || config.readOnlyOnly !== undefined)
+          return tx.mcpServer.update({
+            where: { id: row.id },
+            data: {
+              defaultExposureMode: config.defaultExposureMode,
+              readOnlyOnly: config.readOnlyOnly,
+            },
+          });
         return row;
       }),
     ).catch((error: unknown) => {
@@ -402,6 +445,12 @@ export function mcpRoutes(ctx: RouterContext) {
                   )
                 : {}) as Prisma.InputJsonValue,
               enabled: config.enabled,
+              ...("config" in input
+                ? {
+                    defaultExposureMode: input.config.defaultExposureMode,
+                    readOnlyOnly: input.config.readOnlyOnly,
+                  }
+                : {}),
               verbatimResults: config.verbatimResults,
               // An organization's server is for every agent.
               ...(access && !current.organizationId ? { allBots: access.allBots } : {}),
@@ -437,7 +486,11 @@ export function mcpRoutes(ctx: RouterContext) {
       if (row) {
         for (const event of row.seqs) await deps.events.notify(event.threadId, event.seq);
         const oauth = await mcpOAuth.summaryFor(row.updated, actor);
-        return mcpServerDto(await beginMcpProbe(row.updated, actor, oauth), oauth, viewer);
+        const shown =
+          row.updated.defaultExposureMode === "off"
+            ? row.updated
+            : await beginMcpProbe(row.updated, actor, oauth);
+        return mcpServerDto(shown, oauth, viewer);
       }
     }
     throw new ORPCError("CONFLICT", { message: "MCP credentials changed; retry" });
@@ -613,7 +666,9 @@ export function mcpRoutes(ctx: RouterContext) {
           if (!server) throw new IsolationError();
           const oauth = await mcpOAuth.summaryFor(server, actor);
           let healthUpdate: McpServerHealthUpdate;
-          if (!deps.mcp) {
+          if (server.defaultExposureMode === "off") {
+            healthUpdate = { status: "unknown", message: null };
+          } else if (!deps.mcp) {
             healthUpdate = {
               status: "error",
               message: "This server cannot be checked from here.",
@@ -773,17 +828,31 @@ export function mcpRoutes(ctx: RouterContext) {
                 id: { in: input.assignments.map((assignment) => assignment.serverId) },
                 ...personalOrOrganizationItemIn(context.actor),
               },
-              select: { id: true },
+              select: { id: true, enabled: true, defaultExposureMode: true, readOnlyOnly: true },
             });
             if (servers.length !== input.assignments.length) throw new IsolationError();
+            const byId = new Map(servers.map((server) => [server.id, server]));
+            for (const assignment of input.assignments) {
+              const server = byId.get(assignment.serverId);
+              if (!server) throw new IsolationError();
+              const off = !server.enabled || server.defaultExposureMode === "off";
+              const mode = assignment.exposureMode;
+              if (
+                (assignment.readOnlyOnly === false && (server.readOnlyOnly || off)) ||
+                (off && mode != null && mode !== "off") ||
+                (server.defaultExposureMode === "catalog" && mode === "always")
+              )
+                throw new ClientError("FORBIDDEN", "An assignment cannot relax MCP server policy.");
+            }
             const previous = await tx.botMcpServer.findMany({
               where: {
                 botId: bot.id,
                 spaceId: context.actor.spaceId,
                 userId: context.actor.userId,
               },
-              select: { serverId: true },
+              select: { serverId: true, exposureMode: true, readOnlyOnly: true },
             });
+            const prior = new Map(previous.map((row) => [row.serverId, row]));
             const nextIds = new Set(input.assignments.map((assignment) => assignment.serverId));
             const removed = previous
               .map((row) => row.serverId)
@@ -802,6 +871,14 @@ export function mcpRoutes(ctx: RouterContext) {
                   userId: context.actor.userId,
                   botId: bot.id,
                   serverId: assignment.serverId,
+                  exposureMode:
+                    assignment.exposureMode === undefined
+                      ? prior.get(assignment.serverId)?.exposureMode
+                      : assignment.exposureMode,
+                  readOnlyOnly:
+                    assignment.readOnlyOnly === undefined
+                      ? prior.get(assignment.serverId)?.readOnlyOnly
+                      : assignment.readOnlyOnly,
                   allowAllTools: assignment.allowAllTools,
                   allowedTools: assignment.allowedTools as Prisma.InputJsonValue,
                 })),

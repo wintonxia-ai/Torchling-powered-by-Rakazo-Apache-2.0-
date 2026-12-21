@@ -64,6 +64,16 @@ describe("lingui catalogs", () => {
     }
   });
 
+  it("names the model provider correctly in the Simplified Chinese workbench error", () => {
+    const catalog = readFileSync(
+      new URL("../../../../../packages/i18n/locales/zh-CN/messages.po", import.meta.url),
+      "utf8",
+    ).replaceAll("\r\n", "\n");
+    expect(catalog).toContain(
+      'msgid "The model provider returned an error."\nmsgstr "模型提供商返回了错误。"',
+    );
+  });
+
   it("localizes provider error guidance and retains its placeholders", () => {
     const messages = [
       ...Object.values(RUN_ERROR_LIMIT_MESSAGES).flatMap(Object.values),

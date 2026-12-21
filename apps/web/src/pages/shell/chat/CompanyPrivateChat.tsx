@@ -1,326 +1,935 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { ensureAiDataConsent } from "@rakazo/core";
 import type { AiConsentStatus } from "@rakazo/contracts";
+import { ensureAiDataConsent } from "@rakazo/core";
+import {
+  Badge,
+  BotAvatar,
+  Button,
+  Empty,
+  EmptyDescription,
+  EmptyMedia,
+  EmptyTitle,
+  Input,
+  SectionHeading,
+  Textarea,
+  toast,
+} from "@rakazo/ui-web";
+import { replaceEqualDeep, useIsMutating, useQueryClient } from "@tanstack/react-query";
+import { FolderOpen, MessageCircle } from "lucide-react";
+import type { ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Notice } from "../../../components/Notice";
+import { ChatFileZone } from "../../../components/rich-preview/ChatFileZone";
+import { FileButton } from "../../../components/rich-preview/FileDropOverlay";
 import { promptDataConsent } from "../../../lib/calls/voice-consent";
-import { ChatMarkdown } from "@rakazo/chat-ui/web";
-import { PublicBotGuide, type PublicGuide } from "./PublicBotGuide";
-import { EnterpriseModelPicker } from "./EnterpriseModelPicker";
-import { BotSpecs } from "./BotSpecs";
+import { useQueryUserId, useSave } from "../../../lib/query/query";
+import { withSpaceHeaders } from "../../../lib/query/rpc";
+import { useBoundSpaceId } from "../../../lib/query/space-rpc";
+import { errorText } from "../../../lib/query/user-error";
+import { useEventListener } from "../../../lib/use-event-listener";
+import { useWorkspaceHome } from "../../../shell-v3/workspace-context";
+import { delayed, Messages } from "../../../stage-a/live/Messages";
+import { useLiveRefresh, useTurnText } from "../../../stage-a/live/transport";
+import { GoalPrompt } from "../../torchling/goals/GoalPrompt";
+import { PublicLedger } from "../../torchling/ledger/PublicLedger";
+import { useTurnJump } from "../../torchling/use-turn-jump";
+import { useQuickBar } from "../composer-v4/useQuickBar";
 import { BotSharedFiles } from "./BotSharedFiles";
-import { BookOpen, FolderOpen, MessageCircle } from "lucide-react";
-import { BotAvatar, Button, Input, OptionSelect } from "@rakazo/ui-web";
-type Turn = {
-  id: string;
-  text: string;
-  answer: string | null;
-  state: "pending" | "done" | "failed";
-};
-async function request<T>(url: string, body?: object, signal?: AbortSignal): Promise<T> {
-  const response = await fetch(url, {
-    method: body ? "POST" : "GET",
-    cache: "no-store",
-    signal,
-    headers: body ? { "Content-Type": "application/json" } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
-  });
-  if (!response.ok)
-    throw new Error(response.status === 403 ? "没有查看权限" : "请求未完成，请重试");
-  return response.json();
-}
-function Messages({ turns }: { turns: Turn[] }) {
-  return (
-    <ol className="space-y-4">
-      {turns.map((t) => (
-        <li key={t.id} className="space-y-2">
-          <p className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-xl bg-muted px-3 py-2">
-            {t.text}
-          </p>
-          {t.state === "done" ? (
-            <div className="w-fit min-w-0 max-w-full wrap-anywhere rounded-2xl bg-muted px-4 py-2.5 text-body-lg leading-relaxed">
-              <ChatMarkdown>{t.answer ?? ""}</ChatMarkdown>
-            </div>
-          ) : (
-            <p role="status" className="text-sm text-muted-foreground">
-              {t.state === "failed" ? "本次回复未完成" : "已提交，等待回复…"}
-            </p>
-          )}
-        </li>
-      ))}
-    </ol>
-  );
-}
-export function Review({ url }: { url: string }) {
-  const [people, setPeople] = useState<{ id: string; name: string }[]>([]),
-    [id, setId] = useState(""),
-    [reason, setReason] = useState(""),
-    [error, setError] = useState("");
+import { EnterpriseModelPicker } from "./EnterpriseModelPicker";
+import type { ReplyTarget } from "./MessageTools";
+import { Dictate, ReplyPreview } from "./MessageTools";
+import type { PublicGuide } from "./PublicBotGuide";
+import { PublicBotGuide } from "./PublicBotGuide";
+import type { HistoryPage, Turn } from "./private-chat/history";
+import {
+  AccessDenied,
+  ChatUnavailable,
+  ConsentCancelled,
+  history,
+  RoleChanged,
+  request,
+} from "./private-chat/history";
+import { useMessageScroll } from "./private-chat/use-message-scroll";
+
+type ReadGrant = { reviewer: boolean; readOnly: boolean; canSend: boolean };
+type ReviewTarget = ReadGrant & { id: string; name: string };
+const readOnly = (row: ReadGrant) =>
+  row.reviewer === true && row.readOnly === true && row.canSend === false;
+
+type AuditProps = { url: string; bot: string };
+function Review({ url, bot }: AuditProps) {
+  const space = useBoundSpaceId();
+  const [people, setPeople] = useState<ReviewTarget[]>();
+  const [id, setId] = useState("");
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState("");
+  const [turns, setTurns] = useState<Turn[]>();
+  const [more, setMore] = useState(false);
+  const pending = useRef<AbortController | null>(null);
+
+  function clearResult() {
+    setTurns(undefined);
+    setMore(false);
+  }
+  function clearReview() {
+    setPeople([]);
+    setId("");
+    setReason("");
+    clearResult();
+    setError("查阅权限已失效或会话不可用，请关闭后重新核实。");
+  }
+  async function inspect<T>(path: string, signal: AbortSignal, body?: object): Promise<T> {
+    const response = await fetch(`${url}/${path}`, {
+      method: body ? "POST" : "GET",
+      cache: "no-store",
+      signal,
+      headers: withSpaceHeaders(body ? { "Content-Type": "application/json" } : undefined, space),
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if (!response.ok) throw Error("无法查阅");
+    const data: T & ReadGrant & { bot: string } = await response.json();
+    signal.throwIfAborted();
+    if (!readOnly(data) || data.bot !== bot) throw Error("查阅权限未确认");
+    return data;
+  }
+
   useEffect(() => {
     const ac = new AbortController();
-    void request<{ conversations: typeof people }>(url + "/directory", undefined, ac.signal)
-      .then((r) => setPeople(r.conversations))
+    pending.current = ac;
+    void inspect<{ conversations: ReviewTarget[] }>("directory", ac.signal)
+      .then(({ conversations }) => {
+        if (!ac.signal.aborted) setPeople(conversations.filter(readOnly));
+      })
       .catch(() => {
-        if (!ac.signal.aborted) setError("无法读取会话目录");
+        if (!ac.signal.aborted) clearReview();
       });
-    return () => ac.abort();
-  }, [url]);
+    return () => pending.current?.abort();
+  }, [url, space, bot]);
+
+  const review = useSave<boolean, Turn[]>({
+    save: async (older) => {
+      if (!id || !reason.trim() || !people?.some((p) => p.id === id))
+        throw Error("请先填写查阅原因");
+      const before = older ? turns?.[0]?.id : undefined;
+      const ac = new AbortController();
+      pending.current?.abort();
+      pending.current = ac;
+      const result = await inspect<{ turns: Turn[]; conversation: string }>("review", ac.signal, {
+        conversation: id,
+        reason: reason.trim(),
+        before,
+      });
+      if (result.conversation !== id) throw Error("会话不匹配");
+      // A grant may be withdrawn while the audited read is in flight.
+      const detail = await inspect<{ conversation: { id: string } }>(
+        `directory/${encodeURIComponent(id)}`,
+        ac.signal,
+      );
+      if (detail.conversation.id !== id) throw Error("会话不匹配");
+      return result.turns;
+    },
+    onSaved: (items, older) => {
+      setTurns(older && turns ? [...items, ...turns] : items);
+      setMore(items.length === 60);
+    },
+    onFailed: clearReview,
+  });
+  const busy = !people || review.pending;
   return (
-    <section className="space-y-2 border-t py-3">
-      <h3>会话查阅（只读）</h3>
-      <OptionSelect
-        aria-label="选择会话"
-        options={people.map((p) => ({ value: p.id, label: p.name }))}
-        value={id || null}
-        onValueChange={setId}
-      />
-      <Input
-        aria-label="查看原因"
-        placeholder="查看原因"
-        value={reason}
-        maxLength={180}
-        onChange={(e) => setReason(e.target.value)}
-      />
-      {error}
-      <Inspection key={id + "-" + reason} url={url} id={id} reason={reason} />
+    <section className="torch-card-elevated space-y-3 p-4">
+      <SectionHeading>会话查阅（只读）</SectionHeading>
+      {error && <Notice tone="error">{error}</Notice>}
+      <fieldset aria-label="选择会话" className="flex max-h-36 flex-wrap gap-2 overflow-y-auto">
+        {people?.map((person) => (
+          <Button
+            key={person.id}
+            size="sm"
+            variant={person.id === id ? "secondary" : "outline"}
+            aria-pressed={person.id === id}
+            disabled={busy}
+            onClick={() => {
+              setId(person.id);
+              setReason("");
+              clearResult();
+            }}
+          >
+            {person.name}
+          </Button>
+        ))}
+        {!people?.length && !error && !busy && <p>暂无可查阅的会话</p>}
+      </fieldset>
+      {id && (
+        <Input
+          aria-label="查看原因"
+          placeholder="填写查看原因，系统将记录本次查阅"
+          value={reason}
+          disabled={busy}
+          maxLength={180}
+          onChange={(e) => {
+            setReason(e.target.value);
+            clearResult();
+          }}
+        />
+      )}
+      <Button size="sm" disabled={busy || !id || !reason.trim()} onClick={() => review.run(false)}>
+        记录原因并查看
+      </Button>
+      {busy ? (
+        <p role="status">正在核实查阅权限…</p>
+      ) : (
+        turns && (
+          <>
+            {more && (
+              <Button size="sm" variant="outline" onClick={() => review.run(true)}>
+                更早的记录
+              </Button>
+            )}
+            {turns.length ? <Messages turns={turns} /> : <p>暂无消息</p>}
+          </>
+        )
+      )}
     </section>
   );
 }
-function Inspection({ url, id, reason }: { url: string; id: string; reason: string }) {
-  const [turns, setTurns] = useState<Turn[]>([]),
-    [opened, setOpened] = useState(false),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
-  async function read(older: boolean) {
-    setBusy(true);
-    try {
-      const r = await request<{ turns: Turn[] }>(url + "/review", {
-        conversation: id,
-        reason,
-        ...(older ? { before: turns[0]?.id } : {}),
-      });
-      setTurns(older ? [...r.turns, ...turns] : r.turns);
-      setOpened(true);
-      setError(r.turns.length ? "" : "没有更多记录");
-    } catch {
-      setTurns([]);
-      setError("无法查看");
-    } finally {
-      setBusy(false);
-    }
-  }
-  return (
-    <>
-      <Button size="sm" disabled={busy || !id || !reason.trim()} onClick={() => void read(false)}>
-        记录原因并查看
-      </Button>
-      {opened && turns.length >= 60 && (
-        <Button size="sm" disabled={busy} onClick={() => void read(true)}>
-          更早的记录
-        </Button>
-      )}
-      <p role="status">{error}</p>
-      <Messages turns={turns} />
-    </>
-  );
-}
-export function CompanyPrivateChat({
-  bot,
-  name,
-  openMenu,
-}: {
+type ChatProps = {
+  hasPreview?: boolean;
+  retired?: boolean;
+  onAccess?: (bot: string, allowed: boolean, retiredHistory?: boolean) => void;
+  projectId?: string;
+  goalContext?: boolean;
+  headerActions?: ReactNode;
   bot: string;
   name: string;
   openMenu: () => void;
-}) {
-  const url = "/api/v1/torchling/company-bots/" + encodeURIComponent(bot) + "/private-chat";
-  const [guide,setGuide] = useState<PublicGuide | null>(null);
-  const [showGuide,setShowGuide] = useState(true);
-  const [loaded,setLoaded] = useState(false);
-  const [panel,setPanel]=useState<"chat"|"files"|"specs">("chat");
-  const composer = useRef<HTMLInputElement>(null);
-  useEffect(()=>{ if (!showGuide && panel==="chat") composer.current?.focus(); },[showGuide,panel]);
-  const [turns, setTurns] = useState<Turn[]>([]),
-    [older, setOlder] = useState<Turn[]>([]),
-    [more, setMore] = useState(true),
-    [representative, setRepresentative] = useState(false),
-    [canSend, setCanSend] = useState(false),
-    [reviewer, setReviewer] = useState(false),
-    [review, setReview] = useState(false);
-  const [text, setText] = useState(""),
-    [nonce, setNonce] = useState(() => crypto.randomUUID()),
-    [busy, setBusy] = useState(false),
-    [error, setError] = useState(""),
-    [revision, setRevision] = useState(0);
-  useEffect(() => {
+};
+export function CompanyPrivateChat(props: ChatProps) {
+  const uid = useQueryUserId();
+  const space = useBoundSpaceId();
+  return <ChatSession key={JSON.stringify([uid, space, props.bot])} {...props} uid={uid} />;
+}
+
+type AuthorizedChat = { data: HistoryPage; signal: AbortSignal };
+type ChatFailure = AccessDenied | ChatUnavailable;
+
+function ChatSession({ uid, onAccess, ...props }: ChatProps & { uid: string | null }) {
+  const url = `/api/v1/torchling/company-bots/${encodeURIComponent(props.bot)}/private-chat`;
+  const client = useQueryClient();
+  const [page, setPage] = useState<AuthorizedChat | ChatFailure | "loading">("loading");
+  const [checking, setChecking] = useState(false);
+  const current = useRef<AbortController | null>(null);
+  const background = useRef<AbortController | null>(null);
+  const stop = useCallback(
+    (error: ChatFailure) => {
+      current.current?.abort();
+      background.current?.abort();
+      setChecking(false);
+      setPage(error);
+      onAccess?.(props.bot, false);
+      if (uid) void client.resetQueries({ queryKey: ["torchling", "service-previews", uid] });
+      if (uid && error instanceof AccessDenied)
+        void client.invalidateQueries({ queryKey: ["torchling", "directory", uid], exact: true });
+    },
+    [client, uid, onAccess, props.bot],
+  );
+  // Event and post-send reads share the current grant. A focus or identity recheck
+  // aborts that grant, including any in-flight background operation.
+  const sync = useCallback(async () => {
+    const grant = current.current;
+    if (!grant || grant.signal.aborted) return;
+    background.current?.abort();
+    const request = new AbortController();
+    background.current = request;
+    const signal = AbortSignal.any([grant.signal, request.signal]);
+    try {
+      const next = await history(url, signal, props.projectId);
+      if (signal.aborted) return;
+      onAccess?.(
+        props.bot,
+        true,
+        next.readOnlyReason === "retired" ? next.turns.length > 0 : undefined,
+      );
+      setPage((previous) => {
+        if (previous === "loading" || previous instanceof Error || previous.signal !== grant.signal)
+          return previous;
+        const data = replaceEqualDeep(previous.data, next);
+        return previous.data === data ? previous : { ...previous, data };
+      });
+    } catch (error) {
+      if (!signal.aborted)
+        stop(
+          error instanceof AccessDenied || error instanceof ChatUnavailable
+            ? error
+            : new ChatUnavailable("无法读取私聊，请重试。"),
+        );
+    }
+  }, [url, stop, props.projectId, onAccess, props.bot]);
+  const refresh = useCallback(() => {
+    // Each operation belongs to the history check that authorized it.
+    current.current?.abort();
+    setChecking(true);
     const ac = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    async function refresh() {
-      try {
-        const r = await request<{
-          turns: Turn[];
-          reviewer: boolean;
-          guide: PublicGuide | null;
-          representative: boolean;
-          canSend: boolean;
-        }>(url, undefined, ac.signal);
+    current.current = ac;
+    void history(url, ac.signal, props.projectId).then(
+      (data) => {
         if (ac.signal.aborted) return;
-        setLoaded(true);
-        setGuide(r.guide);
-        setTurns(r.turns);
-        setReviewer(r.reviewer);
-        setRepresentative(r.representative);
-        setCanSend(r.canSend);
-        setError("");
-        if (r.turns.some((t) => t.state === "pending"))
-          timer = setTimeout(() => void refresh(), 950);
-      } catch {
-        if (!ac.signal.aborted) {
-          setTurns([]);
-          setOlder([]);
-          setLoaded(true);
-          setGuide(null);
-          setReviewer(false);
-          setCanSend(false);
-          setRepresentative(false);
-          setReview(false);
-          setError("无法读取私聊");
-        }
-      }
-    }
-    void refresh();
-    return () => {
-      ac.abort();
-      clearTimeout(timer);
-    };
-  }, [url, revision]);
-  const all = Array.from(new Map([...older, ...turns].map((t) => [t.id, t])).values());
-  const viewport = useRef<HTMLDivElement>(null);
-  const follow = useRef(true);
-  const readingTop = useRef(0);
-  const [paused, setPaused] = useState(false);
+        setChecking(false);
+        setPage({ data, signal: ac.signal });
+        onAccess?.(
+          props.bot,
+          true,
+          data.readOnlyReason === "retired" ? data.turns.length > 0 : undefined,
+        );
+      },
+      (error: unknown) => {
+        if (ac.signal.aborted) return;
+        stop(
+          error instanceof AccessDenied || error instanceof ChatUnavailable
+            ? error
+            : new ChatUnavailable("无法读取私聊，请重试。"),
+        );
+      },
+    );
+  }, [url, stop, props.projectId, onAccess, props.bot]);
   useLayoutEffect(() => {
-    const el = viewport.current;
-    if (el) el.scrollTop = follow.current ? el.scrollHeight : readingTop.current;
-  }, [loaded, panel, showGuide, turns]);
-  function latest() {
-    follow.current = true;
-    setPaused(false);
-    if (viewport.current) viewport.current.scrollTop = viewport.current.scrollHeight;
-  }
-  async function earlier() {
-    if (!all.length) return;
-    setBusy(true);
-    try {
-      const r = await request<{ turns: Turn[] }>(url + "?before=" + all[0]?.id);
-      follow.current = false;
-      setPaused(true);
-      setOlder([...r.turns, ...all]);
-      setMore(r.turns.length === 60);
-    } catch {
-      setError("无法读取更早消息");
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function send() {
-    if (busy || !canSend || !text.trim()) return;
-    setBusy(true);
-    try {
-      await ensureAiDataConsent({uses:["model"], status:()=>request<AiConsentStatus>(url+"/consent"),
-        prompt:(recipient,privacyUrl)=>promptDataConsent(recipient,privacyUrl),allow:input=>request(url+"/consent",input)});
-      await request(url, { nonce, text });
-      setText("");
-      setNonce(crypto.randomUUID());
-      setRevision((n) => n + 1);
-    } catch {
-      setError("发送未确认，可重试");
-    } finally {
-      setBusy(false);
-    }
-  }
-  if (!loaded) return <p role="status" className="p-5 text-sm text-muted-foreground">正在读取岗位介绍…</p>;
-  if (guide && showGuide) return <main className="min-h-0 flex-1 overflow-y-auto bg-background">
-    <PublicBotGuide bot={bot} name={name} guide={guide} hasHistory={turns.length>0}
-      onSpecs={()=>{setPanel("specs");setShowGuide(false);}}
-      onFiles={()=>{setPanel("files");setShowGuide(false);}}
-      onChat={draft=>{ setPanel("chat"); if(draft) { setText(draft); setNonce(crypto.randomUUID()); } setShowGuide(false); }}
-      onSave={async (fields,revision)=>{
-        const result = await fetch(url+"/guide", {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({...fields,revision})});
-        if(!result.ok) throw new Error(result.status===409?"介绍已被更新，请刷新后重新编辑。":"保存失败，请确认岗位管理权限后重试。");
-        const saved = await result.json();
-        setGuide({...guide,...fields,revision:saved.revision});
-      }}/>
-  </main>;
+    refresh();
+    return () => current.current?.abort();
+  }, [refresh]);
+  // A vanished personal preview can indicate that the post was withdrawn.
+  // Re-authorize the open chat before painting its old transcript again.
+  const hadPreview = useRef(props.hasPreview);
+  useLayoutEffect(() => {
+    if (
+      hadPreview.current &&
+      !props.hasPreview &&
+      !document.hidden &&
+      !current.current?.signal.aborted
+    )
+      refresh();
+    hadPreview.current = props.hasPreview;
+  }, [props.hasPreview, refresh]);
+  useEventListener(window, "focus", refresh);
+  useEventListener(document, "visibilitychange", () => {
+    if (!document.hidden) refresh();
+  });
+  useEventListener(window, "pageshow", (event) => {
+    if (event.persisted) refresh();
+  });
+  if (page === "loading")
+    return (
+      <p role="status" className="p-5 text-body-sm text-muted-foreground">
+        正在读取岗位介绍…
+      </p>
+    );
+  if (page instanceof AccessDenied)
+    return (
+      <main className="min-h-0 flex-1 space-y-3 overflow-y-auto p-5">
+        <p role="alert">{page.message}</p>
+        <Button className="md:hidden" variant="ghost" size="sm" onClick={props.openMenu}>
+          空间
+        </Button>
+        <Button variant="outline" size="sm" onClick={refresh}>
+          重新检查
+        </Button>
+        {!checking && page.reviewer && <AuditEntry url={url} bot={props.bot} />}
+      </main>
+    );
+  // A pending check hides the current session. A failed check drops all
+  // private state, including the draft, pagination and file subscriptions.
   return (
-    <main className="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
-      <header className="border-b bg-background"><div className="mx-auto flex w-full max-w-4xl flex-wrap items-center gap-2 px-4 py-3 sm:gap-3">
+    <main className="flex min-h-0 min-w-0 flex-1 flex-col torch-main-canvas">
+      {checking && (
+        <p role="status" className="p-5 text-body-sm text-muted-foreground">
+          正在核对会话权限…
+        </p>
+      )}
+      <div className={checking ? "hidden" : "contents"} hidden={checking} inert={checking}>
+        {page instanceof ChatUnavailable ? (
+          <>
+            <ChatHeader {...props} />
+            <div className="mx-auto w-full max-w-3xl flex-1 p-4">
+              <Notice tone="warning">
+                {page.message}
+                <Button variant="outline" size="sm" onClick={refresh}>
+                  重试
+                </Button>
+              </Notice>
+            </div>
+            <div className={composerClass}>
+              <Input aria-label="私聊消息" disabled placeholder="等待确认会话权限" />
+              <Button disabled>发送</Button>
+            </div>
+          </>
+        ) : (
+          <ActiveChat
+            {...props}
+            url={url}
+            page={page.data}
+            signal={page.signal}
+            refresh={refresh}
+            sync={sync}
+            stop={stop}
+          />
+        )}
+      </div>
+    </main>
+  );
+}
+
+const composerClass =
+  "mx-auto mb-3 flex w-[calc(100%-2rem)] max-w-3xl items-center gap-2 rounded-2xl border border-input bg-card p-2 shadow-md focus-within:border-tone-jade/50 focus-within:ring-2 focus-within:ring-tone-jade/15";
+
+function ChatHeader({
+  bot,
+  name,
+  openMenu,
+  headerActions,
+  guide,
+  representative,
+  children,
+  tabs,
+}: ChatProps & {
+  guide?: PublicGuide | null;
+  representative?: boolean;
+  children?: ReactNode;
+  tabs?: ReactNode;
+}) {
+  return (
+    <header className="max-h-[45%] shrink-0 overflow-y-auto border-b bg-dialog/90">
+      <div className="mx-auto flex w-full max-w-4xl flex-wrap items-center gap-2 px-4 py-3 sm:gap-3">
         <Button className="md:hidden" variant="ghost" size="sm" onClick={openMenu}>
           空间
         </Button>
-        {guide && <BotAvatar color={guide.color} avatarSet={guide.avatarSet} identity={bot} size={32}/>}
-        <h2 className="mr-auto min-w-0 break-words font-semibold">
-          {name} · {representative ? "岗位对话" : "私聊"}
-        </h2>
-        {guide && <Button variant="outline" size="sm" onClick={()=>setShowGuide(true)}>岗位介绍</Button>}
-        {canSend && panel==="chat" && <EnterpriseModelPicker publicChat key={bot} bot={bot}/>}
-      </div>
-        {guide && <nav aria-label="岗位工作区" className="mx-auto flex max-w-4xl gap-1 px-4 pb-2">
-          {([["chat","对话",MessageCircle],["files","共享文件",FolderOpen],["specs","规范接口",BookOpen]] as const).map(([id,label,Icon])=><button key={id} aria-pressed={panel===id} type="button" onClick={()=>setPanel(id)} className={"inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-sm "+(panel===id?"bg-muted font-medium":"text-muted-foreground hover:bg-muted")}><Icon size={15}/>{label}</button>)}
-        </nav>}
-      </header>
-      {panel==="specs" && guide ? <div className="min-h-0 flex-1 overflow-y-auto"><BotSpecs url={url+"/specs"} manager={guide.canEdit}/></div> : panel==="files" && guide ? <div className="min-h-0 flex-1 overflow-y-auto"><BotSharedFiles url={url+"/files"} canEdit={guide.canEdit}/></div> : <>
-      <div ref={viewport} onScroll={(event) => {
-        const el = event.currentTarget;
-        if (el.scrollTop < readingTop.current && el.scrollHeight - el.clientHeight - el.scrollTop > 2) {
-          follow.current = false;
-          setPaused(true);
-        }
-        readingTop.current = el.scrollTop;
-      }} className="mx-auto min-h-0 w-full max-w-3xl flex-1 space-y-4 overflow-x-hidden overflow-y-auto px-4 py-4">
-        {reviewer && (
-          <Button variant="outline" size="sm" onClick={() => setReview(!review)}>
-            {review ? "关闭会话查阅" : "会话查阅"}
-          </Button>
+        {guide && (
+          <BotAvatar color={guide.color} avatarSet={guide.avatarSet} identity={bot} size={32} />
         )}
-        {review && reviewer && <Review url={url} />}
-        {more && all.length >= 60 && (
-          <Button disabled={busy} onClick={() => void earlier()}>
-            更早消息
-          </Button>
-        )}
-        {all.length===0 && !review && guide && <section className="mx-auto flex max-w-md flex-col items-center gap-3 py-10 text-center sm:py-16">
-          <BotAvatar color={guide.color} avatarSet={guide.avatarSet} identity={bot} size={48}/>
-          <h3 className="text-lg font-semibold">和{name}开始对话</h3>
-          <p className="text-sm leading-6 text-muted-foreground">{guide.description || "可以直接提问，也可以先查看这个岗位的共享资料。"}</p>
-          <Button variant="outline" size="sm" onClick={()=>setPanel("files")}><FolderOpen size={15}/>查看共享文件</Button>
-        </section>}
-        <Messages turns={all} />
+        <SectionHeading as="h2" variant="title" className="min-w-0 break-words">
+          {name}
+        </SectionHeading>
+        <Badge variant="violet" className="me-auto">
+          {representative ? "岗位对话" : "私聊"}
+        </Badge>
+        {children}
+        {headerActions}
       </div>
-      {paused && <Button size="sm" variant="outline" className="mx-auto mb-2" onClick={latest}>回到最新</Button>}
-      <form
-        className="mx-auto mb-3 flex w-[calc(100%-2rem)] max-w-3xl items-center gap-2 rounded-2xl border bg-muted/30 p-2 shadow-sm"
-        onSubmit={(e) => {
-          e.preventDefault();
-          void send();
-        }}
-      >
-        <Input
-          className="min-w-0 flex-1 border-0 bg-transparent shadow-none"
-          ref={composer}
-          aria-label="私聊消息"
-          placeholder={canSend ? "给 Bot 发消息" : "当前未获对话授权"}
-          maxLength={8000}
-          disabled={busy || !canSend}
-          value={text}
-          onChange={(e) => {
-            setText(e.target.value);
-            setNonce(crypto.randomUUID());
+      {tabs}
+    </header>
+  );
+}
+
+function AuditEntry({ url, bot }: AuditProps) {
+  const [review, setReview] = useState(false);
+  useEventListener(window, "pagehide", () => setReview(false));
+  useEventListener(window, "focus", () => setReview(false));
+  useEventListener(document, "visibilitychange", () => {
+    if (document.hidden) setReview(false);
+  });
+  return (
+    <>
+      <Button variant="outline" size="sm" onClick={() => setReview(!review)}>
+        {review ? "关闭会话查阅" : "会话查阅"}
+      </Button>
+      {review && <Review url={url} bot={bot} />}
+    </>
+  );
+}
+
+function SharedLedger({ uid, bot }: { uid: string; bot: string }) {
+  const home = useWorkspaceHome();
+  return home ? <PublicLedger ctx={{ uid, home, bot }} /> : null;
+}
+function ActiveChat({
+  retired,
+  projectId,
+  goalContext,
+  bot,
+  name,
+  openMenu,
+  headerActions,
+  url,
+  page,
+  refresh,
+  sync,
+  signal,
+  stop,
+}: ChatProps & {
+  url: string;
+  page: HistoryPage;
+  refresh: () => void;
+  sync: () => Promise<void>;
+  signal: AbortSignal;
+  stop: (error: ChatFailure) => void;
+}) {
+  const { turns, reviewer, representative } = page;
+  const insights = useQueryClient();
+  const actor = useQueryUserId();
+  const last = turns.at(-1);
+  const latestState = last?.state;
+  useEffect(() => {
+    if (!actor) return;
+    void insights.invalidateQueries({ queryKey: ["torchling", "insights", actor, bot] });
+    void insights.invalidateQueries({ queryKey: ["torchling", "service-previews", actor] });
+  }, [actor, bot, insights, last?.id, latestState]);
+  const refreshIfCurrent = () => {
+    if (!signal.aborted) refresh();
+  };
+  const restriction =
+    retired || page.readOnlyReason === "retired"
+      ? "当前岗位已卸任，仅可查阅历史对话。"
+      : page.readOnlyReason === "suspended"
+        ? "当前岗位已暂停，仅可查阅历史对话。"
+        : undefined;
+  const [guide, setGuide] = useState(page.guide);
+  useEffect(() => setGuide(page.guide), [page.guide]);
+  const [showGuide, setShowGuide] = useState(!headerActions);
+  const [panel, setPanel] = useState<"chat" | "files">("chat");
+  const composer = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    if (!showGuide && panel === "chat") composer.current?.focus();
+  }, [showGuide, panel]);
+  const [older, setOlder] = useState<Turn[]>([]);
+  const [more, setMore] = useState(true);
+  const [reply, setReply] = useState<ReplyTarget>();
+  const [text, setText] = useState("");
+  const [nonce, setNonce] = useState(() => crypto.randomUUID());
+  const [removed, hide] = useState<string[]>([]);
+  const all = useMemo(
+    () =>
+      Array.from(
+        new Map(
+          [...older, ...turns]
+            .filter((t) => !removed.includes(t.id))
+            .map((t) => [
+              t.id,
+              t.replyTo && removed.includes(t.replyTo) ? { ...t, quote: null } : t,
+            ]),
+        ).values(),
+      ),
+    [older, turns, removed],
+  );
+  const scroll = useMessageScroll(all, panel === "chat" && !(guide && showGuide));
+  const { viewport, content, onScroll, paused, beforePrepend } = scroll;
+  const latest = useTurnJump<Turn>({
+    uid: actor,
+    channel: "service",
+    conversation: page.conversationId,
+    bot,
+    scroll,
+    load: async (jump, before) => {
+      const r = await history(
+        url + (before ? "?before=" + encodeURIComponent(before) : ""),
+        AbortSignal.any([jump, signal]),
+        projectId,
+      );
+      if (r.conversationId !== page.conversationId) throw new AccessDenied();
+      return { turns: r.turns, before: r.turns.length === 60 ? r.turns[0]?.id : undefined };
+    },
+    show: (rows) => {
+      setPanel("chat");
+      setShowGuide(false);
+      setOlder((old) =>
+        [...rows, ...old.filter((t) => !rows.some((r) => r.id === t.id))].sort(
+          (x, y) => x.id.length - y.id.length || x.id.localeCompare(y.id),
+        ),
+      );
+    },
+    remove: (ids) => {
+      hide((old) => [...old, ...ids]);
+      setReply(undefined);
+      void sync();
+    },
+    fail: (error) => handleFailure(error instanceof Error ? error : Error(), "无法定位消息"),
+  });
+  function handleFailure(error: Error, fallback: string) {
+    if (signal.aborted) return;
+    if (error.cause instanceof ConsentCancelled) return;
+    if (error instanceof RoleChanged || error.cause instanceof RoleChanged) return void sync();
+    // Consent errors are wrapped by ensureAiDataConsent. They cannot deny the chat.
+    if (error instanceof AccessDenied || error instanceof ChatUnavailable) stop(error);
+    else if (error.cause instanceof ChatUnavailable) stop(error.cause);
+    // The frame already explains access failures. Only ordinary errors need a toast.
+    else toast.error(errorText(error, fallback));
+  }
+  const earlier = useSave<string, HistoryPage>({
+    save: (before) => history(`${url}?before=${encodeURIComponent(before)}`, signal, projectId),
+    onFailed: (error) => handleFailure(error, "无法读取更早消息"),
+    onSaved: (r) => {
+      if (signal.aborted) return;
+      beforePrepend();
+      setOlder([...r.turns, ...all]);
+      setMore(r.turns.length === 60);
+    },
+  });
+  const send = useSave<{ nonce: string; text: string }>({
+    save: async (input) => {
+      await ensureAiDataConsent({
+        uses: ["model"],
+        status: () =>
+          request<AiConsentStatus>(`${url}/consent`, undefined, signal, "auxiliary", projectId),
+        prompt: async (recipient, privacyUrl) => {
+          signal.throwIfAborted();
+          if (!(await promptDataConsent(recipient, privacyUrl, signal, true)))
+            throw new ConsentCancelled();
+          return true;
+        },
+        allow: (value) => request(`${url}/consent`, value, signal, "auxiliary", projectId),
+      });
+      signal.throwIfAborted();
+      return request(
+        url,
+        { ...input, reply: reply ? { id: reply.id, answer: Boolean(reply.answer) } : undefined },
+        signal,
+        "chat",
+        projectId,
+      );
+    },
+    onFailed: (error) => handleFailure(error, "发送未确认，可重试"),
+    onSaved: () => {
+      if (signal.aborted) return;
+      latest();
+      setText("");
+      setReply(undefined);
+      setNonce(crypto.randomUUID());
+      void sync();
+    },
+  });
+  const switching = useIsMutating({ mutationKey: ["save-bot-model", bot] }) > 0;
+  const busy = earlier.pending || send.pending || switching;
+  const quick = useQuickBar({
+    botId: restriction ? undefined : bot,
+    name,
+    text,
+    channel: "service",
+    conversation: page.conversationId,
+    field: composer,
+    change: (s) => {
+      setText(s);
+      setNonce(crypto.randomUUID());
+    },
+    disabled: busy,
+  });
+  const streaming =
+    !restriction && panel === "chat" ? turns.find((t) => t.state === "pending")?.id : undefined;
+  const partial = useTurnText(page.conversationId, streaming, sync);
+  const syncing = useRef(false);
+  useLiveRefresh(
+    async () => {
+      if (syncing.current || signal.aborted) return;
+      syncing.current = true;
+      try {
+        await sync();
+      } finally {
+        syncing.current = false;
+      }
+    },
+    () => stop(new AccessDenied()),
+  );
+  if (guide && showGuide)
+    return (
+      <div className="min-h-0 flex-1 overflow-y-auto bg-background">
+        <PublicBotGuide
+          bot={bot}
+          name={name}
+          guide={restriction ? { ...guide, canEdit: false } : guide}
+          hasHistory={turns.length > 0}
+          readOnly={restriction}
+          onFiles={() => {
+            setPanel("files");
+            setShowGuide(false);
+          }}
+          onChat={(draft) => {
+            setPanel("chat");
+            if (draft) {
+              setText(draft);
+              setNonce(crypto.randomUUID());
+            }
+            setShowGuide(false);
+          }}
+          onSave={async (fields, revision) => {
+            const result = await fetch(`${url}/guide`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ ...fields, revision }),
+              signal,
+            });
+            // Losing edit rights alone does not revoke membership. Recheck the chat.
+            if ([401, 403, 404].includes(result.status)) refreshIfCurrent();
+            if (!result.ok)
+              throw new Error(
+                result.status === 409
+                  ? "介绍已被更新，请刷新后重新编辑。"
+                  : "保存失败，请确认岗位管理权限后重试。",
+              );
+            const saved = await result.json();
+            if (!signal.aborted) setGuide({ ...guide, ...fields, revision: saved.revision });
           }}
         />
-        <Button type="submit" disabled={busy || !canSend || !text.trim()}>
-          发送
-        </Button>
-      </form></>}
-      {error && <p role="status" className="mx-auto w-full max-w-3xl px-4 pb-2 text-sm">{error}</p>}
-    </main>
+      </div>
+    );
+  return (
+    <>
+      <ChatHeader
+        bot={bot}
+        name={name}
+        openMenu={openMenu}
+        headerActions={headerActions}
+        guide={guide}
+        representative={representative}
+        tabs={
+          guide && (
+            <nav
+              aria-label="岗位工作区"
+              className="mx-auto flex max-w-4xl gap-1 overflow-x-auto px-4 pb-2"
+            >
+              {(
+                [
+                  ["chat", "对话", MessageCircle],
+                  ["files", "共享文件", FolderOpen],
+                ] as const
+              ).map(([id, label, Icon]) => (
+                <button
+                  key={id}
+                  aria-pressed={panel === id}
+                  type="button"
+                  onClick={() => setPanel(id)}
+                  className={
+                    "inline-flex shrink-0 items-center gap-2 rounded-full px-3 py-1.5 text-body-sm focus-visible:outline-tone-jade " +
+                    (panel === id
+                      ? "bg-accent font-medium text-tone-jade ring-1 ring-inset ring-tone-jade/25"
+                      : "text-muted-foreground hover:bg-muted")
+                  }
+                >
+                  <Icon size={15} />
+                  {label}
+                </button>
+              ))}
+            </nav>
+          )
+        }
+      >
+        {guide && (
+          <Button variant="outline" size="sm" onClick={() => setShowGuide(true)}>
+            岗位介绍
+          </Button>
+        )}
+      </ChatHeader>
+      {!restriction && goalContext && panel === "chat" && (
+        <GoalPrompt
+          botId={bot}
+          insert={(draft) => {
+            setText((old) => [old, draft].filter(Boolean).join("\n").slice(0, 8000));
+            setNonce(crypto.randomUUID());
+            composer.current?.focus();
+          }}
+        />
+      )}
+      {panel === "files" && guide ? (
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          {!restriction && !projectId && actor && <SharedLedger key={bot} bot={bot} uid={actor} />}
+          <BotSharedFiles
+            url={`${url}/files`}
+            canEdit={!restriction && guide.canEdit}
+            canManageReaders={!restriction && guide.canManageReaders}
+            onDenied={refreshIfCurrent}
+          />
+        </div>
+      ) : (
+        <ChatFileZone
+          available={!restriction && page.canUpload === true}
+          url={url + "/uploads"}
+          space={projectId}
+          target={name}
+        >
+          <div
+            ref={viewport}
+            role="log"
+            aria-label="私聊记录"
+            onScroll={onScroll}
+            className="mx-auto min-h-0 w-full max-w-3xl flex-1 overflow-x-hidden overflow-y-auto px-4 py-4 [overflow-anchor:none]"
+          >
+            <div ref={content} className="space-y-4">
+              {reviewer && <AuditEntry url={url} bot={bot} />}
+              {more && all.length >= 60 && (
+                <Button disabled={busy} onClick={() => earlier.run(all[0]!.id)}>
+                  更早消息
+                </Button>
+              )}
+              {!restriction && all.length === 0 && (
+                <Empty className="mx-auto my-6 max-w-md border-solid bg-card/80 sm:my-12">
+                  {guide ? (
+                    <BotAvatar
+                      color={guide.color}
+                      avatarSet={guide.avatarSet}
+                      identity={bot}
+                      size={48}
+                    />
+                  ) : (
+                    <EmptyMedia variant="icon">
+                      <MessageCircle />
+                    </EmptyMedia>
+                  )}
+                  <EmptyTitle className="wrap-anywhere">和{name}开始对话</EmptyTitle>
+                  <EmptyDescription className="wrap-anywhere">
+                    {guide?.description || "说说你想完成的事、已有的材料和希望得到的结果。"}
+                  </EmptyDescription>
+                  <div className="flex flex-wrap justify-center gap-2">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => composer.current?.focus()}
+                    >
+                      写第一条消息
+                    </Button>
+                    {guide && (
+                      <Button variant="outline" size="sm" onClick={() => setPanel("files")}>
+                        <FolderOpen size={15} />
+                        查看共享文件
+                      </Button>
+                    )}
+                  </div>
+                </Empty>
+              )}
+              <Messages
+                turns={all}
+                live={
+                  !restriction && page.conversationId
+                    ? {
+                        conversation: page.conversationId,
+                        stream: streaming,
+                        partial,
+                        edit: async (id) => {
+                          const current = await history(url, signal, projectId).catch(
+                            (error: Error) => {
+                              handleFailure(error, "无法核对原消息");
+                              throw error;
+                            },
+                          );
+                          signal.throwIfAborted();
+                          const original = current.turns.find((t) => t.id === id);
+                          if (
+                            !original ||
+                            current.conversationId !== page.conversationId ||
+                            !current.canSend
+                          )
+                            throw Error("原消息不可读");
+                          setText(original.text);
+                          setReply({ id, body: original.text });
+                          setNonce(crypto.randomUUID());
+                          composer.current?.focus();
+                        },
+                      }
+                    : undefined
+                }
+                inactive={!!restriction}
+                reply={
+                  restriction
+                    ? undefined
+                    : (target) => {
+                        setReply(target);
+                        setNonce(crypto.randomUUID());
+                        composer.current?.focus();
+                      }
+                }
+              />
+            </div>
+          </div>
+          {!restriction && turns.some(delayed) && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              className="mx-auto mb-2"
+              onClick={refreshIfCurrent}
+            >
+              刷新回复
+            </Button>
+          )}
+          {paused && (
+            <Button size="sm" variant="outline" className="mx-auto mb-2" onClick={latest}>
+              回到最新
+            </Button>
+          )}
+          {restriction && (
+            <p role="status" className="border-t bg-muted p-4 text-center text-body-sm">
+              {restriction}
+            </p>
+          )}
+          {!restriction && (
+            <form
+              className={`${composerClass} relative @container/reply flex-wrap`}
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!signal.aborted && !busy && text.trim())
+                  void quick.submit((value) => send.run({ nonce, text: value }));
+              }}
+            >
+              {reply && (
+                <div className="w-full">
+                  <ReplyPreview
+                    body={reply.body.slice(0, 120)}
+                    cancel={() => {
+                      setReply(undefined);
+                      setNonce(crypto.randomUUID());
+                    }}
+                  />
+                </div>
+              )}
+              {quick.info}
+              {quick.toolbar}
+              <FileButton />
+              <Dictate
+                disabled={busy || signal.aborted}
+                insert={(value) => {
+                  setText((old) => (old + value).slice(0, 8000));
+                  setNonce(crypto.randomUUID());
+                }}
+              />
+              <Textarea
+                rows={1}
+                className="min-h-9 max-h-32 min-w-0 flex-1 resize-none overflow-auto border-0 bg-transparent shadow-none max-lg:order-first max-lg:basis-full"
+                onKeyDown={(event) => {
+                  if (quick.keyDown(event)) return;
+                  if (
+                    event.key !== "Enter" ||
+                    event.shiftKey ||
+                    event.nativeEvent.isComposing ||
+                    event.keyCode === 229 ||
+                    event.defaultPrevented
+                  )
+                    return;
+                  event.preventDefault();
+                  if (!event.repeat && !busy && text.trim())
+                    event.currentTarget.form?.requestSubmit();
+                }}
+                ref={composer}
+                aria-label="私聊消息"
+                placeholder={quick.placeholder ?? "给 Bot 发消息"}
+                maxLength={8000}
+                disabled={busy}
+                value={text}
+                onChange={(e) => {
+                  setText(e.target.value);
+                  setNonce(crypto.randomUUID());
+                }}
+              />
+              <EnterpriseModelPicker
+                publicChat
+                projectId={projectId}
+                disabled={busy}
+                key={bot}
+                bot={bot}
+              />{" "}
+              {quick.ring}
+              <Button
+                className="torch-btn-gold rounded-full px-5"
+                type="submit"
+                disabled={quick.busy || busy || !text.trim()}
+              >
+                发送
+              </Button>
+            </form>
+          )}
+        </ChatFileZone>
+      )}
+    </>
   );
 }

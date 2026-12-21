@@ -178,7 +178,52 @@ function scheduleCreateTool(teammates: boolean): ConnectorTool {
 export const scheduleCreateWithTeammates = scheduleCreateTool(true);
 
 /** Task, scratchpad, board, schedule and call tools. */
+export const WORK_REQUEST_DECISION_TOOL: ConnectorTool = {
+  name: "work_request_decision",
+  description:
+    "已绑定工作单遇到分歧、风险取舍或需要负责人拍板时，提交 2 至 4 个互斥方案并推荐一项。日常闲聊、信息查询、无分歧或无工单时禁止调用。提交后等待回执。",
+  inputSchema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["question", "context", "options", "recommendedIndex"],
+    properties: {
+      workItemId: { type: "string", format: "uuid" },
+      workflowRunId: { type: "string", format: "uuid" },
+      workflowNodeId: { type: "string", minLength: 1, maxLength: 160 },
+      targetUserId: { type: "string", minLength: 1, maxLength: 160, description: "默认工单创建人" },
+      question: { type: "string", minLength: 1, maxLength: 140 },
+      context: { type: "string", minLength: 1, maxLength: 1200 },
+      options: {
+        type: "array",
+        minItems: 2,
+        maxItems: 4,
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["label", "summary"],
+          properties: {
+            label: { type: "string", minLength: 1, maxLength: 80 },
+            summary: {
+              type: "string",
+              minLength: 1,
+              maxLength: 240,
+              description: "一句话说明利弊与后果",
+            },
+          },
+        },
+      },
+      recommendedIndex: {
+        type: "integer",
+        minimum: 0,
+        maximum: 3,
+        description: "从 0 开始的推荐方案下标",
+      },
+      idempotencyKey: { type: "string", minLength: 8, maxLength: 128 },
+    },
+  },
+};
 export const workTools: ConnectorTool[] = [
+  WORK_REQUEST_DECISION_TOOL,
   ...(process.env.NODE_ENV === "test" && process.env.TORCHLING_ISOLATED_DRAFTS === "1"
     ? [
         {

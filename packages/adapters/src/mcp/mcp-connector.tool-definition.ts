@@ -2,6 +2,28 @@ import type { ConnectorTool } from "@rakazo/adapter-kit";
 import type { McpServer } from "@rakazo/db";
 import { MAX_GROUP_LENGTH } from "../tools/lazy-tool-catalog.tool-definition.js";
 
+export const MOUNT_MCP_PACK = "mount_mcp_pack";
+export const UNMOUNT_MCP_PACK = "unmount_mcp_pack";
+
+export function mcpPackControls(index: string): ConnectorTool[] {
+  return [MOUNT_MCP_PACK, UNMOUNT_MCP_PACK].map((name) => ({
+    name,
+    description:
+      name === MOUNT_MCP_PACK
+        ? "Add this source's tools to the next tool list in this conversation. Use search and execute now. Sources: " +
+          index
+        : "Remove a source from direct tools in this conversation. Search remains available.",
+    inputSchema: {
+      type: "object",
+      properties: { serverSlug: { type: "string", minLength: 1, maxLength: 64 } },
+      required: ["serverSlug"],
+      additionalProperties: false,
+    },
+    readOnly: true,
+    route: { connectorId: "mcp", toolName: name },
+  }));
+}
+
 /** Route name of the stand-in tool for an assigned server whose discovery failed. */
 export const UNAVAILABLE_TOOL = "__rakazo_unavailable";
 

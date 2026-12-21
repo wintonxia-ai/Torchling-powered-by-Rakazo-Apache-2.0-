@@ -13,7 +13,7 @@ import { pipeline } from "node:stream/promises";
 import tls from "node:tls";
 import { pathToFileURL } from "node:url";
 import { createServiceLogger } from "@rakazo/logging";
-import { forwardsToApi, hostAllowed } from "./api-proxy.js";
+import { endUnknownUpgrade, forwardsToApi, hostAllowed } from "./api-proxy.js";
 import { appendForwardedFor } from "./forwarded-for.js";
 import { CONTENT_TYPES } from "./missing-asset.js";
 import type { Middleware } from "./preview-middleware.js";
@@ -203,12 +203,12 @@ export function createWebServer(root: string, env: NodeJS.ProcessEnv): http.Serv
   });
   server.on("upgrade", (req, socket, head) => {
     if (!hostAllowed(req.headers.host, settings.allowedHosts)) {
-      socket.end("HTTP/1.1 404 Not Found\r\n\r\n");
+      endUnknownUpgrade(socket);
       return;
     }
     if (!forwardsToApi(req.url, true)) {
       // The screen proxy answers its own upgrades.
-      if (!novncRequestPath(req.url)) socket.destroy();
+      if (!novncRequestPath(req.url)) endUnknownUpgrade(socket);
       return;
     }
     forwardUpgrade(settings.api, req, socket, head);

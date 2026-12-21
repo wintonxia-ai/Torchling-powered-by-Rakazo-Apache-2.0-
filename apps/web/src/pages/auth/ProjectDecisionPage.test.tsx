@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { deferred } from "@rakazo/core/test-async";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
@@ -86,18 +87,13 @@ it("shows scoped audit results and removes the previous result after a refusal",
   expect(container.querySelector('[role="alert"]')?.textContent).toContain("没有可查看");
 });
 it("discards an in-flight result when the user changes space", async () => {
-  let release!: (r: Response) => void;
-  request.mockImplementationOnce(
-    () =>
-      new Promise<Response>((r) => {
-        release = r;
-      }),
-  );
+  const release = deferred<Response>();
+  request.mockImplementationOnce(() => release.promise);
   await enter(id);
   await submit();
   await act(async () => {
     window.dispatchEvent(new Event("space-switch"));
-    release(receipt());
+    release.resolve(receipt());
   });
   expect(container.textContent).not.toContain("GRANT_REVOKED");
   expect(container.querySelector("button")?.disabled).toBe(false);

@@ -1,0 +1,95 @@
+import { execFileSync, spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { JSDOM } from "jsdom";
+import { expect, it } from "vitest";
+import { AppServer, capabilities } from "./index.js";
+
+it("disables missing, expired and undetermined model access", () => {
+  expect(capabilities(false, null, null).enabled).toBe(false);
+  expect(capabilities(true, false, true).enabled).toBe(false);
+  expect(capabilities(true, true, null).state).toBe("unknown");
+});
+it.each([1, 2])(
+  "persistent stdio trial %i with file approvals, decline, interrupt and resume",
+  async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "a5b-peer-"));
+    execFileSync("git", ["init", "-q"], { cwd, windowsHide: true });
+    const file = join(cwd, "login.html");
+    writeFileSync(file, "<h1>Login</h1>");
+    const git = (...args: string[]) =>
+      execFileSync("git", args, {
+        cwd,
+        windowsHide: true,
+        env: {
+          SystemRoot: process.env.SystemRoot,
+          Path: process.env.Path,
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_CONFIG_GLOBAL: "NUL",
+          GIT_AUTHOR_DATE: "2026-12-16T00:00:00Z",
+          GIT_COMMITTER_DATE: "2026-12-16T00:00:00Z",
+        },
+      });
+    git("add", "login.html");
+    git("-c", "user.name=fixture", "-c", "user.email=test@localhost", "commit", "-qm", "fixed");
+    const preview = createServer((_, res) => res.end(readFileSync(file)));
+    preview.listen(0, "127.0.0.1");
+    await once(preview, "listening");
+    const address = preview.address();
+    if (!address || typeof address === "string") throw Error();
+    const start = () => {
+      const child = spawn(
+        process.execPath,
+        [fileURLToPath(new URL("./fixture.mjs", import.meta.url))],
+        { cwd, env: { SystemRoot: process.env.SystemRoot }, windowsHide: true },
+      );
+      return new AppServer({
+        ...{ stdin: child.stdin, stdout: child.stdout },
+        exit: once(child, "exit").then(([code, signal]) => ({ code, signal })),
+      });
+    };
+    const model = "test-model";
+    let app = start();
+    try {
+      expect((await app.probe(model)).enabled).toBe(true);
+      const thread = await app.open(cwd, model);
+      const stream = app.events(new AbortController().signal);
+      for (const name of ["first", "second", "denied"]) {
+        const next = stream.next();
+        const result = await app.prompt(name);
+        expect(result.turnId).toBe(name);
+        const permission = (await next).value;
+        if (permission?.kind !== "permission") throw Error("permission missing");
+        expect(permission.rpcId).toBe(name === "first" ? "number:42" : "string:42");
+        app.respondPermission(permission.rpcId, name !== "denied");
+        expect(() => app.respondPermission(permission.rpcId, true)).toThrow();
+        expect((await stream.next()).value?.kind).toBe("terminal");
+        const response = await fetch(`http://127.0.0.1:${address.port}/`, { redirect: "error" });
+        expect(response.status).toBe(200);
+        const page = new JSDOM(await response.text());
+        const doc = page.window.document;
+        expect(doc.querySelector("h1")?.textContent).toBe(name === "first" ? "登录" : "登录工作台");
+        expect(doc.querySelector("input")?.validity.valueMissing).toBe(true);
+        expect(doc.querySelector("output")?.textContent).toBe("用户名不能为空");
+        page.window.close();
+      }
+      await app.prompt("hold");
+      await expect(app.prompt("another")).rejects.toThrow("occupied");
+      expect(await app.cancel()).toMatchObject({ status: "interrupted", exit: { code: 0 } });
+      app = start();
+      await app.probe(model);
+      await expect(app.resume(thread, cwd, false)).rejects.toThrow();
+      await expect(app.resume(thread, `${cwd}-other`, true)).rejects.toThrow();
+      expect(await app.resume(thread, cwd, true)).toBe(thread);
+    } finally {
+      preview.close();
+      await once(preview, "close");
+      await app.close();
+      rmSync(cwd, { recursive: true, force: true });
+    }
+  },
+);

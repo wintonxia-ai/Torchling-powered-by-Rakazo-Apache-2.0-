@@ -1,0 +1,709 @@
+{
+  "mode": "usage",
+  "edition": "usage-current",
+  "appointmentReads": true,
+  "at": "2026-12-14T17:04:43.979Z",
+  "http": [
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/api/auth/sign-in/email",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "GET",
+      "path": "/api/auth/get-session",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/threads/head",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "setup",
+      "method": "POST",
+      "path": "/rpc/threads/head",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "appointments",
+      "method": "GET",
+      "path": "/api/v1/torchling/governance/appointments",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "appointments",
+      "method": "GET",
+      "path": "/api/v1/torchling/governance/appointments",
+      "query": ["queue"],
+      "status": 200
+    },
+    {
+      "stage": "appointments",
+      "method": "GET",
+      "path": "/api/v1/torchling/governance/appointments",
+      "query": ["queue"],
+      "status": 200
+    },
+    {
+      "stage": "appointments",
+      "method": "POST",
+      "path": "/api/auth/sign-in/email",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "appointments",
+      "method": "GET",
+      "path": "/api/auth/get-session",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "appointments",
+      "method": "GET",
+      "path": "/api/v1/torchling/governance/appointments",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "appointments",
+      "method": "GET",
+      "path": "/api/v1/torchling/governance/appointments",
+      "query": ["queue"],
+      "status": 403
+    },
+    {
+      "stage": "usage",
+      "method": "GET",
+      "path": "/api/v1/torchling/workspaces",
+      "query": ["view"],
+      "status": 200
+    },
+    {
+      "stage": "usage",
+      "method": "POST",
+      "path": "/api/auth/sign-in/email",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "usage",
+      "method": "GET",
+      "path": "/api/auth/get-session",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "usage",
+      "method": "GET",
+      "path": "/api/v1/torchling/workspaces",
+      "query": ["view"],
+      "status": 200
+    },
+    {
+      "stage": "usage",
+      "method": "POST",
+      "path": "/rpc/usage/breakdown",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "usage",
+      "method": "POST",
+      "path": "/rpc/usage/breakdown",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "usage",
+      "method": "POST",
+      "path": "/rpc/usage/breakdown",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "usage",
+      "method": "POST",
+      "path": "/rpc/usage/breakdown",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "usage",
+      "method": "POST",
+      "path": "/rpc/usage/breakdown",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "usage",
+      "method": "POST",
+      "path": "/rpc/usage/breakdown",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "usage",
+      "method": "POST",
+      "path": "/api/auth/sign-in/email",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "usage",
+      "method": "GET",
+      "path": "/api/auth/get-session",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "usage",
+      "method": "POST",
+      "path": "/rpc/usage/breakdown",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "usage",
+      "method": "POST",
+      "path": "/rpc/usage/breakdown",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "usage",
+      "method": "POST",
+      "path": "/rpc/usage/breakdown",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "usage",
+      "method": "POST",
+      "path": "/rpc/usage/breakdown",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "usage",
+      "method": "POST",
+      "path": "/rpc/usage/breakdown",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "usage",
+      "method": "POST",
+      "path": "/rpc/usage/breakdown",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "usage",
+      "method": "GET",
+      "path": "/api/v1/torchling/workspaces",
+      "query": ["view"],
+      "status": 200
+    },
+    {
+      "stage": "usage",
+      "method": "GET",
+      "path": "/api/v1/torchling/workspaces",
+      "query": ["view"],
+      "status": 200
+    },
+    {
+      "stage": "usage",
+      "method": "POST",
+      "path": "/api/auth/sign-in/email",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "usage",
+      "method": "GET",
+      "path": "/api/auth/get-session",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "usage",
+      "method": "GET",
+      "path": "/api/v1/torchling/workspaces",
+      "query": ["view"],
+      "status": 200
+    },
+    {
+      "stage": "usage",
+      "method": "GET",
+      "path": "/api/v1/torchling/workspaces",
+      "query": ["view"],
+      "status": 403
+    },
+    {
+      "stage": "usage",
+      "method": "GET",
+      "path": "/api/v1/torchling/workspaces",
+      "query": ["view", "organization"],
+      "status": 403
+    },
+    {
+      "stage": "usage",
+      "method": "GET",
+      "path": "/api/v1/torchling/router",
+      "query": [],
+      "status": 403
+    },
+    {
+      "stage": "usage",
+      "method": "POST",
+      "path": "/rpc/models/connect",
+      "query": [],
+      "status": 403
+    },
+    {
+      "stage": "usage",
+      "method": "POST",
+      "path": "/rpc/usage/breakdown",
+      "query": [],
+      "status": 403
+    },
+    {
+      "stage": "usage",
+      "method": "POST",
+      "path": "/rpc/usage/breakdown",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "usage",
+      "method": "POST",
+      "path": "/api/auth/sign-in/email",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "usage",
+      "method": "GET",
+      "path": "/api/auth/get-session",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "usage",
+      "method": "POST",
+      "path": "/rpc/usage/breakdown",
+      "query": [],
+      "status": 403
+    },
+    {
+      "stage": "usage",
+      "method": "POST",
+      "path": "/rpc/usage/breakdown",
+      "query": [],
+      "status": 403
+    },
+    {
+      "stage": "usage",
+      "method": "POST",
+      "path": "/rpc/usage/breakdown",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "usage",
+      "method": "POST",
+      "path": "/rpc/usage/breakdown",
+      "query": [],
+      "status": 403
+    },
+    {
+      "stage": "usage",
+      "method": "POST",
+      "path": "/rpc/usage/breakdown",
+      "query": [],
+      "status": 200
+    },
+    {
+      "stage": "usage",
+      "method": "POST",
+      "path": "/rpc/usage/breakdown",
+      "query": [],
+      "status": 403
+    },
+    {
+      "stage": "usage",
+      "method": "POST",
+      "path": "/rpc/usage/breakdown",
+      "query": [],
+      "status": 200
+    }
+  ],
+  "stages": [
+    {
+      "id": "06",
+      "admin": {
+        "positions": 1,
+        "subjects": 0
+      },
+      "member": {
+        "positions": 1,
+        "subjects": 0
+      },
+      "memberQueue": 403,
+      "denied42501": 0,
+      "ok": true
+    },
+    {
+      "id": "B437-446",
+      "inputs": 10,
+      "admin": [
+        {
+          "space": null,
+          "kind": "all",
+          "status": 200,
+          "tokens": 1115,
+          "calls": 5
+        },
+        {
+          "space": "a2d666d6f6effbaf",
+          "kind": "private",
+          "status": 200,
+          "tokens": 201,
+          "calls": 1
+        },
+        {
+          "space": "8f340fad1df7c38c",
+          "kind": "shared",
+          "status": 200,
+          "tokens": 212,
+          "calls": 1
+        },
+        {
+          "space": "f8e7bcb2d059f682",
+          "kind": "project",
+          "status": 200,
+          "tokens": 223,
+          "calls": 1
+        },
+        {
+          "space": "87e110532d5147ab",
+          "kind": "ai-organization",
+          "status": 200,
+          "tokens": 234,
+          "calls": 1
+        },
+        {
+          "space": "4106f5cb8312ccab",
+          "kind": "project",
+          "status": 200,
+          "tokens": 245,
+          "calls": 1
+        }
+      ],
+      "member": [
+        {
+          "space": null,
+          "kind": "all",
+          "status": 200,
+          "tokens": 615,
+          "calls": 5
+        },
+        {
+          "space": "21704febbd73a02a",
+          "kind": "private",
+          "status": 200,
+          "tokens": 101,
+          "calls": 1
+        },
+        {
+          "space": "8f340fad1df7c38c",
+          "kind": "shared",
+          "status": 200,
+          "tokens": 112,
+          "calls": 1
+        },
+        {
+          "space": "f8e7bcb2d059f682",
+          "kind": "project",
+          "status": 200,
+          "tokens": 123,
+          "calls": 1
+        },
+        {
+          "space": "15be04c0a2d81bba",
+          "kind": "ai-organization",
+          "status": 200,
+          "tokens": 134,
+          "calls": 1
+        },
+        {
+          "space": "4106f5cb8312ccab",
+          "kind": "project",
+          "status": 200,
+          "tokens": 145,
+          "calls": 1
+        }
+      ],
+      "scopes": {
+        "admin": {
+          "enterprise": false,
+          "users": 1,
+          "tokens": 1115
+        },
+        "enterprise": {
+          "enterprise": true,
+          "users": 2,
+          "tokens": 1730
+        },
+        "member": {
+          "enterprise": false,
+          "users": 1,
+          "tokens": 615
+        }
+      },
+      "denied": {
+        "nonMember": 403,
+        "hiddenMember": 403,
+        "secondOrganization": 403,
+        "suspended": 403,
+        "revoked": 403
+      },
+      "filtered": 615,
+      "afterSuspension": 492,
+      "afterRevocation": 347,
+      "totalInputs": 12,
+      "memberUnchanged": true,
+      "callsToStub": 0,
+      "denied42501": 0,
+      "ok": true
+    }
+  ],
+  "source": {
+    "name": "torchling3",
+    "version": 150019,
+    "readOnly": true,
+    "local": true,
+    "utc": true
+  },
+  "clone": {
+    "name": "torchling_wave1_c_cff4608354d75b4416d1",
+    "oid": 1410150,
+    "dropped": true,
+    "maintenanceUtc": false,
+    "utc": true,
+    "role": {
+      "user": "rakazo_app",
+      "superuser": false,
+      "bypassRls": false,
+      "version": 150019
+    }
+  },
+  "increment": [
+    {
+      "pass": 1,
+      "before": {
+        "pending": 12,
+        "jobs": 0
+      },
+      "appointmentPrivileges": {
+        "appointments": {
+          "whole": false,
+          "any_column": false
+        },
+        "appointment_audit": {
+          "whole": false,
+          "any_column": false
+        }
+      },
+      "routerInserted": 0,
+      "routerDigest": "b5d33fcb7a11607a747302505d77f43317ca39448a3570e48bce020ec9cd9be8",
+      "guideInserted": 1,
+      "guideDigest": "d1cd64b50408c34346243a8f047ed88bff62f2a24bf21280d300f7f13ad3e000",
+      "pending": 0,
+      "jobs": 0,
+      "versions": 1
+    },
+    {
+      "pass": 2,
+      "before": {
+        "pending": 0,
+        "jobs": 0
+      },
+      "appointmentPrivileges": {
+        "appointments": {
+          "whole": false,
+          "any_column": false
+        },
+        "appointment_audit": {
+          "whole": false,
+          "any_column": false
+        }
+      },
+      "routerInserted": 0,
+      "routerDigest": "b5d33fcb7a11607a747302505d77f43317ca39448a3570e48bce020ec9cd9be8",
+      "guideInserted": 0,
+      "guideDigest": "d1cd64b50408c34346243a8f047ed88bff62f2a24bf21280d300f7f13ad3e000",
+      "pending": 0,
+      "jobs": 0,
+      "versions": 1
+    }
+  ],
+  "inputs": {
+    "archive": "a7c3d9594c68389e6a04b297d8152beed9ed1d3c833dff439a439135c5973b76",
+    "acl": "46d6e35f17f1b205015484e4c1c9cf1a59c438c9f5081940df81c41784ab55d8",
+    "../../../../packages/adapters/src/tools/torchling-skill-guide.json": "b00101adf6160cc2237aa02f44f515d90699ccf1a8fc818b33b4a9eb05ac1cae",
+    "../rehearsal/access.mjs": "8b2fb64cc64c74fb21c7219a04a0068b50157811f19006ace33f9f94b14beb86",
+    "../rehearsal/clone.mjs": "9244baf61f15f74458460a9f7a4b4084d1148202a587aebc721950abf8636e6f",
+    "../rehearsal/environment.cjs": "8fbef01a2eb642ca15f4b9edd40541fff8818ef5941d24fdb0994f4b7a590422",
+    "../rehearsal/offline.cjs": "fa0f0e22d666bc31c433de9431d9713d6b92896dce70648d643e03a2359f2bf9",
+    "../rehearsal/services.mjs": "d8eaff8cbc01453ce73dd82097558e1af1cf7e9d24b0d040a93c1fd18c0c055c",
+    "../rehearsal/prepare.mjs": "e6f5eae2f4fb1d13970d14b3a15c6fe15902cc2512cc5c27db1e344cd85a0e8e",
+    "../rehearsal/run.mjs": "b6d1460517ddd94f7d812bb9487a4c9e94858ebe9d4b4a3ded221e18f427269f",
+    "../rehearsal/stages.mjs": "bcbd17a39b40e0b76622405eac1a3b792f2357ceeb1a283cc6a82b72c5db68a8",
+    "../rehearsal/members.mjs": "6582db4cac89851e11d3ef4018591f6f94c10092a1ff55305715248b60ca58c3",
+    "../rehearsal/model.mjs": "3469013deaad605d4a80aab0d806208e1f46e83bcfa6eccf426f695b3dbb342f",
+    "../acl/local.mjs": "6ddbcf6be17f6f753f8c7ae5f9af36216f183887e0fcb96813c793f650369a3d",
+    "../acl/fixture.mjs": "09f8e13544f55c185a346e31f46427562552eaec3ed90d63077d4fed0b194d68",
+    "../acl/queue.mjs": "04e11342f60eefa9336009ca9f46993b61effe5ba3f8c5d1d461adfc01af3346",
+    "../seeds/guide-releases.json": "e5e6573de142051140c77aee5b82cd4607d2cdbc44cb7875eb2f90e8d19ae716",
+    "../seeds/seed.mjs": "6dc152c61138136832830af91224b1222317a7bc0e879b233d9fb6a7cdebd258",
+    "../../../router/install.mjs": "8ab0ccce67d419e04d7a0ed1a9761003138513b00e9d156beacce95448b78988",
+    "../../../../packages/adapters/src/tools/torchling-skill-read.ts": "9ddbb3c4e11bac3eec17399811ee9c3476774c84f9e95486b7f0c269b7d060d3",
+    "../../../../packages/adapters/src/tools/skill-tools.ts": "682eb4067d6eb88fe4d1aff6c14c866a10165598d3239506af6b1a0a32b69703",
+    "../../../../apps/api/src/routes/skills/skill-center.ts": "34a10c496fd8974af9f1661485be94ffc312b97f11bbc0c9b134a63d730e0e8a",
+    "../../../../packages/adapters/src/models/torchling-router/route-plan.ts": "61890afcb5e0f44d33525dc00abb3035084dbf2c6825d1bd6d961ae19f10c7df",
+    "../../../../packages/adapters/src/models/torchling-router/route.ts": "3b26bda1726fcd943d57e6be5a48e7ac4f14830d689669cd179315b9e776c29a",
+    "../../../../packages/adapters/src/models/torchling-router/turn-routing.ts": "14d4e9c8e036cc969f6b42b7aaf659989276e4d0240e75894e5290204113c56c",
+    "../../../../packages/adapters/src/models/torchling-router/author-skill.ts": "c33580b05a9ac1ba901a96be992777765184f1aa76449c30c5166015e5de80eb",
+    "../acl/03-dispatch.sql": "74876cf3269b9c5db41a4fccaf4fd45b1ebbe79b61cce20c96f509fe4c8b7b6c",
+    "../acl/04-publishing.sql": "699f54e118962b08164a7ac20dec1712fe3ca8123baf79226be8715e57b1ea71",
+    "../acl/05-appointments.sql": "2c486ccc8a5501723b8c049e669518f1e09305621c8b7e5f5255798be5e08922",
+    "../acl/06-appointment-reads.sql": "02a923c64c39187ab49d1cf2449f3a142eba3066a3531d3a06f19f96f243fc50",
+    "../organization/01-members.sql": "6bee721bf0e5c4d52305ca317b81bcc1bfc29e95ffe277806b29d3703232a2b7",
+    "../../../../apps/api/src/routes/organization/public-appointments.ts": "ee999ca7c40c006d42117ffab5d16d10009cc191f53e44e030244e06356c223d",
+    "../../../../apps/api/src/routes/company-workspace-policy.ts": "df2e3bee8952ed623087dabe9b5cd468ac108cc2678104f9d3d6339b98618010",
+    "../../../../apps/api/src/billing/usage-breakdown.ts": "378f30122ec8242cd1a59bbe5fe39f0d8ddc39789ef39720841439e7743544b3",
+    "../../../../apps/api/src/routes/engineering/execution-router.ts": "64d70ba8cf9bdfef03fdcf309e0a81e2066713e2e52c4a7ec88a659225173d8e",
+    "../../../../apps/worker/src/index.ts": "ab9f33c657f20aa96ea087481cb42ab5e7f02b2b524a2032ac45507adcc14a52",
+    "../../../../apps/worker/src/company-private-chat.ts": "a4e69723cba9ac436b958e74514d687b6d48633abf2bd42119cf898322e8f383",
+    "../../../../apps/worker/src/skill-case-runner.ts": "373606769f6b67479bae8c8a34fac3ce057582d9813c58f7c6f9e248e9b284f4",
+    "../../../../apps/worker/src/workflow-runner.ts": "ebbf36c399ebd15f8d48021ba98b19f46d12facad4262c3791ef4008bdf8b5ca",
+    "../../../../apps/worker/src/worker-cancellation.test.ts": "83d94caa2220aee0ee7854f4d0b0e377fd6c513562233ac1c4e5a5cf0a8fcdae",
+    "../../../../packages/db/src/database/scope.ts": "29b0352e337fe9063260989743eb4933a6aec69cd24875ddafac66094f8b72f0",
+    "../../../../packages/db/src/spaces/private-ai-organizations.ts": "f593b65606187185914af1ec71cda2e7c29048c30d3f2c936764ba93627f25e6",
+    "../../../../packages/db/src/torchling/bot-drafts.ts": "526175138d099187b7416830dc183a03bf278fd7efb774cc94426c7cae7306e4",
+    "../../../../packages/db/src/torchling/bot-drafts.test.ts": "17afb96e034bc193354504acd40552a810e4ae9eb96b3ca51b5cceae6bf74e34",
+    "../../../../packages/adapters/src/models/model-roles.ts": "e41a6c834815ad8da1dd3ac6933335e3e4847db7a31cc3ea0fc8696d925e4b16",
+    "../../../../apps/api/src/routes/organization/ai-organizations.ts": "531cf2c080ad89aaf45f85d91312e504f291b29d9fe740c2469c77195885b921",
+    "../../../../apps/api/src/routes/organization/ai-team-members.ts": "44dfab14c26c940d6a8772c8817acee2f2687216ebe572b3f048bfc57cbe4bb1",
+    "../../../../apps/api/src/threads/thread-send.ts": "3b3ccc4e872b8d83336da183cc22a62c7ca544d42263762ca09a3b4e3ab1c950",
+    "../../../../apps/api/src/threads/project-draft-dispatch.ts": "c628ddfa2a33779ff5bfee0d61f923a5544d0f37e38d148f4fd40c241f7341a3",
+    "../../../../apps/api/src/routes/operations/workflow-drafts.ts": "b8a8880fe0509c9d6b98a74ab13fffa67d861e3b49c0dd3b70c3e92aa4798cb2",
+    "../../../../apps/api/src/routes/operations/workflow-runs.ts": "5aab7cbe2339430f2bd5c74b0b3f3cbf0147336341ac83975effd0f8c3357776",
+    "package": "880f7c3fd70d6a1ea608132220c680f9e9acfcdcbb41bf9e015267b7b4e0a0cd"
+  },
+  "quarantine": {
+    "before": {
+      "pending": 12,
+      "extra": 0,
+      "jobs": 0,
+      "others": 0,
+      "manifest": true
+    },
+    "remaining": 12,
+    "beforeServices": {
+      "isolated": 0,
+      "archived": 12,
+      "pending": 0,
+      "replay": 0
+    },
+    "afterServices": {
+      "isolated": 0,
+      "archived": 12,
+      "pending": 0,
+      "replay": 0
+    }
+  },
+  "initialPrivileges": {
+    "appointments": {
+      "whole": true,
+      "any_column": true
+    },
+    "appointment_audit": {
+      "whole": true,
+      "any_column": true
+    }
+  },
+  "expectedDirectDenials": {
+    "appointments": "42501",
+    "appointment_audit": "42501"
+  },
+  "baseline": {
+    "runs": 0,
+    "secrets": 0,
+    "models": 0,
+    "credentials": 0,
+    "consents": 0,
+    "deployment": 0,
+    "cases": 0,
+    "workflows": 0,
+    "delegations": 0,
+    "engineering": 0,
+    "drafts": 0,
+    "plans": 0,
+    "jobs": 0
+  },
+  "isolation": {
+    "routines": 0,
+    "connections": 2
+  },
+  "rawPlansVisible": false,
+  "httpStub": [],
+  "ports": {
+    "api": 48790,
+    "stub": 46513
+  },
+  "processes": [
+    {
+      "kind": "api",
+      "sql": [],
+      "blocks": [],
+      "modelSockets": 0,
+      "checks": [],
+      "ready": true,
+      "process": "api",
+      "pid": 84352,
+      "pi": true,
+      "private": "true",
+      "observer": true,
+      "tsxLocalIpcRefused": true,
+      "appConnections": 1,
+      "draining": true,
+      "exit": {
+        "code": 0,
+        "signal": null
+      }
+    }
+  ],
+  "home": {
+    "before": 0,
+    "repaired": 1,
+    "stable": true,
+    "othersUnchanged": true
+  },
+  "processesStopped": true,
+  "denied42501": 0,
+  "blocked": [],
+  "passed": true,
+  "finished": "2026-12-14T17:05:05.116Z"
+}

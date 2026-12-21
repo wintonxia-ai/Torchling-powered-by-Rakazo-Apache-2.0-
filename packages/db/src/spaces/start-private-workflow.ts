@@ -1,13 +1,28 @@
-import {workflowSkillIssues} from "./workflow-skill-pins.js";
 import { launchIssues, WorkflowDraftSchema } from "@rakazo/contracts";
+import { readOnlyNode } from "@rakazo/contracts/public-ledger";
 import { ClientError } from "@rakazo/core";
 import type { Prisma } from "../database/client.js";
+import { checkEntry, mountIntent } from "../stage-a/intent/entry.js";
+import { billingPorts } from "../stage-a/intent/quota.js";
+import { persistReview } from "../stage-a/intent/review-store.js";
 import { effectiveTaskRoles } from "./torchling-task-roles.js";
-export async function startPrivateWorkflow(
+import { workflowSkillIssues } from "./workflow-skill-pins.js";
+
+export async function requirePrivateNodes(
+  tx: Pick<Prisma.TransactionClient, "$queryRaw">,
+  org: string,
+  nodes: readonly unknown[],
+) {
+  const [source] = await tx.$queryRaw<
+    { blocked: boolean }[]
+  >`SELECT torchling_governance.public_workflow_node(${org},${JSON.stringify(nodes)}::jsonb) AS blocked`;
+  if (source?.blocked) throw new ClientError("FORBIDDEN", readOnlyNode);
+}
+async function startWorkflow(
   tx: Pick<Prisma.TransactionClient, "$queryRaw" | "$executeRaw">,
   org: string,
   actor: { userId: string; spaceId: string },
-  op: { id: string; draft: string; revision: number; businessTask?: string },
+  op: { id: string; draft: string; revision: number; businessTask?: string; triggerId?: string },
 ) {
   const { userId: uid, spaceId: space } = actor;
   const [active] = await tx.$queryRaw<
@@ -20,14 +35,27 @@ export async function startPrivateWorkflow(
   if (!release) throw new ClientError("NOT_FOUND", "找不到已发布版本");
   const d = WorkflowDraftSchema.parse(release.definition),
     issues = launchIssues(d);
-  issues.push(...await workflowSkillIssues(tx,org,actor,d,"verify"));
+  await requirePrivateNodes(tx, org, d.nodes);
+  await checkEntry({
+    kind: "workflow",
+    trigger: op.triggerId ? "12" : "09",
+    phase: "execute",
+    org,
+    actor: uid,
+    space,
+    tx,
+    version: String(op.revision),
+    data: { op, definition: d },
+  });
+  issues.push(...(await workflowSkillIssues(tx, org, actor, d, "verify")));
   for (const n of d.nodes.filter((n) => n.kind === "BOT_TASK")) {
     const roles = await effectiveTaskRoles(tx, org, { ...actor, botId: n.botId });
     if (!roles.some((r) => r.id === n.assignmentRoleId)) issues.push(n.name + "的岗位已失效");
   }
-  for (const node of d.nodes.filter(n => n.kind === "ENGINEERING_TASK")) {
-    const [eligible] = await tx.$queryRaw`SELECT 1 FROM torchling_governance.workflow_node_engineering_roles
-      WHERE org=${org} AND uid=${uid} AND home=${space} AND bot=${node.botId} AND role_key=${node.assignmentRoleId ?? ""} AND ${"gateway:"+(node.gatewayKind ?? "fix-readme-bom")}=ANY(task_capabilities)` as unknown[];
+  for (const node of d.nodes.filter((n) => n.kind === "ENGINEERING_TASK")) {
+    const [eligible] =
+      (await tx.$queryRaw`SELECT 1 FROM torchling_governance.workflow_node_engineering_roles
+      WHERE org=${org} AND uid=${uid} AND home=${space} AND bot=${node.botId} AND role_key=${node.assignmentRoleId ?? ""} AND ${"gateway:" + (node.gatewayKind ?? "fix-readme-bom")}=ANY(task_capabilities)`) as unknown[];
     if (!eligible) issues.push(node.name + "的工程岗位已失效或不可访问");
   }
   if (issues.length) throw new ClientError("BAD_REQUEST", issues.join("；"));
@@ -51,3 +79,8 @@ export async function startPrivateWorkflow(
   }
   return { id: op.id };
 }
+
+// Keep the existing package export stable while Stage A is assembled.
+export const startPrivateWorkflow = Object.assign(startWorkflow, {
+  intent: Object.freeze({ checkEntry, mountIntent, billingPorts, persistReview }),
+});

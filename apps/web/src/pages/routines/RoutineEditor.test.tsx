@@ -2,7 +2,7 @@
 import { i18n } from "@lingui/core";
 import { I18nProvider } from "@lingui/react";
 import type { Routine } from "@rakazo/contracts";
-import { ONCE_ROUTINE_CRON } from "@rakazo/core";
+import { cronFromPreset, ONCE_ROUTINE_CRON } from "@rakazo/core";
 import { QueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { act, useState } from "react";
@@ -16,6 +16,8 @@ import {
   watchFromDraft,
 } from "../../lib/routines/routine-draft";
 import { RoutineEditor } from "./RoutineEditor";
+import { RoutineList } from "./RoutineList";
+import { routineTemplates } from "./RoutineTemplates";
 
 // The test alias for the macro package has no Trans, so it renders its children as the web build does.
 vi.mock("@lingui/react/macro", async (importOriginal) => ({
@@ -120,6 +122,54 @@ async function render(editing: Routine | null) {
     ),
   );
 }
+
+function EmptyPanel() {
+  const [creating, create] = useState(false);
+  if (creating) return <Harness editing={null} />;
+  return (
+    <RoutineList
+      loaded
+      routines={[]}
+      onCreate={() => create(true)}
+      onEdit={vi.fn()}
+      onStop={vi.fn()}
+      onToggle={vi.fn()}
+    />
+  );
+}
+
+const cards = () => host.querySelectorAll<HTMLButtonElement>('[data-testid="routine-template"]');
+it.each(
+  ["0 9 * * *", "0 8 * * 1", "0 18 * * 1-5", "0 9 1 * *", "0 9 * * 1", "0 9 * * 1"].map(
+    (cron, index) => ({ index, cron }),
+  ),
+)("starts an editable draft from empty card $index", async ({ index, cron }) => {
+  await act(async () =>
+    root.render(
+      <I18nProvider i18n={i18n}>
+        <EmptyPanel />
+      </I18nProvider>,
+    ),
+  );
+  expect(cards()).toHaveLength(6);
+  await act(async () => cards()[index]?.click());
+  expect(latestDraft.name).toBe(routineTemplates[index]!.name);
+  expect(latestDraft.prompt).toBe(routineTemplates[index]!.prompt);
+  expect(latestDraft.prompt.length).toBeGreaterThan(40);
+  expect(latestDraft.schedules.map(cronFromPreset)).toEqual([cron]);
+  expect(host.querySelector("textarea")?.value).toBe(latestDraft.prompt);
+  expect(cards()).toHaveLength(0);
+});
+
+it("offers presets only on a clean new draft", async () => {
+  await render(null);
+  expect(cards()).toHaveLength(6);
+  await act(async () => cards()[3]?.click());
+  expect(latestDraft.name).toContain("淘宝");
+  expect(cards()).toHaveLength(0);
+  await render(routine);
+  expect(cards()).toHaveLength(0);
+});
 
 const button = (label: string) =>
   [...document.querySelectorAll("button")].find(

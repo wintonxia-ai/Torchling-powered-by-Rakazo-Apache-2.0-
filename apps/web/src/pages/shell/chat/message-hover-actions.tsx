@@ -9,6 +9,7 @@ import {
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  FieldError,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -25,10 +26,16 @@ import {
   Square,
   Volume2,
 } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { IconTooltip } from "../../../components/IconTooltip";
 import { MessageHoverMetadata } from "../../../components/messages/MessageHoverMetadata";
 import { isPendingSendMessage } from "../../../lib/composer/pending-send";
+import { selectedSpaceId } from "../../../lib/query/rpc";
+import { useBoundSpaceId } from "../../../lib/query/space-rpc";
+import { LinkedRecall } from "../../../stage-a/live/Origins";
+import { LiveSlot } from "../../../stage-a/live/slots";
+import type { DebugSelection } from "../../../stage-a/schedule/DebugAction";
+import { DebugMenuContext, DebugSnapshot } from "../../../stage-a/schedule/DebugAction";
 
 export function MessageHoverActions({
   message,
@@ -53,6 +60,7 @@ export function MessageHoverActions({
   speech?: { speaking: boolean; disabled: boolean; onSpeak: () => void };
 }) {
   const { t } = useLingui();
+  const boundSpace = useBoundSpaceId();
   const [copiedNow, copy, copyFailed, resetCopy, copyFailedText] = useCopyText();
   // The text the last successful copy put on the clipboard: a message that changes during the
   // confirmation no longer shows as copied.
@@ -60,6 +68,9 @@ export function MessageHoverActions({
   const [sharing, setSharing] = useState(false);
   const [shareError, setShareError] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const moreButton = useRef<HTMLButtonElement>(null);
+  const pendingDebug = useRef<DebugSelection | null>(null);
+  const [snapshot, showSnapshot] = useState<DebugSelection | null>(null);
   const [reactionsOpen, setReactionsOpen] = useState(false);
 
   // Streaming progress bubbles keep hover free for selection / stop clicks.
@@ -88,9 +99,11 @@ export function MessageHoverActions({
   const iconButtonClass =
     "grid h-11 w-11 place-items-center text-muted-foreground rounded-full transition-colors hover:bg-accent hover:text-foreground focus-visible:bg-accent [@media(hover:hover)_and_(pointer:fine)]:h-7 [@media(hover:hover)_and_(pointer:fine)]:w-7";
 
-  return (
+  const rail = (
     <MessageHoverMetadata
-      pinned={shareError || sharing || moreOpen || reactionsOpen || copied || Boolean(speech?.speaking)}
+      pinned={
+        shareError || sharing || moreOpen || reactionsOpen || copied || Boolean(speech?.speaking)
+      }
       side={side}
     >
       {/* biome-ignore lint/a11y/useSemanticElements: a fieldset brings form styling the rail does not want */}
@@ -98,13 +111,15 @@ export function MessageHoverActions({
         data-testid="message-hover-actions"
         role="group"
         aria-label={groupLabel}
-        className="flex items-center gap-0.5"
+        className="flex max-w-full flex-wrap items-center gap-0.5"
       >
         {canReactToThreadMessage(message) ? (
           <Popover open={reactionsOpen} onOpenChange={setReactionsOpen}>
-            <IconTooltip side="bottom" label={t`React`}><PopoverTrigger aria-label={t`React`} className={iconButtonClass}>
-              <Smile size={15} strokeWidth={1.7} />
-            </PopoverTrigger></IconTooltip>
+            <IconTooltip side="bottom" label={t`React`}>
+              <PopoverTrigger aria-label={t`React`} className={iconButtonClass}>
+                <Smile size={15} strokeWidth={1.7} />
+              </PopoverTrigger>
+            </IconTooltip>
             <PopoverContent
               align={side === "end" ? "start" : "end"}
               className="w-auto flex-row gap-0 rounded-2xl p-1.5"
@@ -128,32 +143,67 @@ export function MessageHoverActions({
           </Popover>
         ) : null}
         {speech?.speaking ? (
-          <IconTooltip side="bottom" label={t`Stop reading aloud`}><button
+          <IconTooltip side="bottom" label={t`Stop reading aloud`}>
+            <button
+              type="button"
+              aria-label={t`Stop reading aloud`}
+              onClick={speech.onSpeak}
+              className={iconButtonClass}
+            >
+              <Square size={13} strokeWidth={1.7} />
+            </button>
+          </IconTooltip>
+        ) : null}
+        <IconTooltip side="bottom" label={t`Reply`}>
+          <button
             type="button"
-            aria-label={t`Stop reading aloud`}
-            onClick={speech.onSpeak}
+            aria-label={t`Reply`}
+            onClick={() => onReply(message)}
             className={iconButtonClass}
           >
-            <Square size={13} strokeWidth={1.7} />
-          </button></IconTooltip>
-        ) : null}
-        <IconTooltip side="bottom" label={t`Reply`}><button
-          type="button"
-          aria-label={t`Reply`}
-          onClick={() => onReply(message)}
-          className={iconButtonClass}
+            <Reply size={15} strokeWidth={1.7} />
+          </button>
+        </IconTooltip>
+        <DropdownMenu
+          open={moreOpen}
+          onOpenChange={setMoreOpen}
+          onOpenChangeComplete={(open) => {
+            if (open || !pendingDebug.current) return;
+            // Wait until the menu has released its focus trap before opening a second portal.
+            moreButton.current?.focus({ preventScroll: true });
+            showSnapshot(pendingDebug.current);
+            pendingDebug.current = null;
+          }}
         >
-          <Reply size={15} strokeWidth={1.7} />
-        </button></IconTooltip>
-        <DropdownMenu open={moreOpen} onOpenChange={setMoreOpen}>
-          <IconTooltip side="bottom" label={t`More`}><DropdownMenuTrigger aria-label={t`More`} className={iconButtonClass}>
-            {copied ? (
-              <Check size={15} strokeWidth={1.7} />
-            ) : (
-              <MoreHorizontal size={15} strokeWidth={1.7} />
-            )}
-          </DropdownMenuTrigger></IconTooltip>
+          <IconTooltip side="bottom" label={t`More`}>
+            <DropdownMenuTrigger ref={moreButton} aria-label={t`More`} className={iconButtonClass}>
+              {copied ? (
+                <Check size={15} strokeWidth={1.7} />
+              ) : (
+                <MoreHorizontal size={15} strokeWidth={1.7} />
+              )}
+            </DropdownMenuTrigger>
+          </IconTooltip>
           <DropdownMenuContent align={side === "end" ? "start" : "end"} className="w-auto">
+            {import.meta.env.VITE_TORCHLING_V3 === "1" &&
+              import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" &&
+              window.location.pathname.startsWith("/app/g/") &&
+              (message.role === "user" || message.role === "bot") && (
+                <DropdownMenuItem
+                  onClick={() => {
+                    const params = new URLSearchParams({
+                      mode: "create",
+                      threadId: message.threadId,
+                      messageId: message.id,
+                    });
+                    const spaceId = selectedSpaceId();
+                    if (spaceId) params.set("spaceId", spaceId);
+                    window.location.assign(`/torchling/tasks?${params}`);
+                  }}
+                >
+                  转为任务
+                </DropdownMenuItem>
+              )}
             <DropdownMenuItem
               onClick={() => {
                 setMoreOpen(false);
@@ -178,16 +228,49 @@ export function MessageHoverActions({
               <Copy size={14} strokeWidth={1.7} />
               <Trans>Copy</Trans>
             </DropdownMenuItem>
-            {shareItems.map(item => (
-              <DropdownMenuItem key={item.id} disabled={sharing} onClick={async () => {
-                setSharing(true);
-                setShareError(false);
-                try { await item.open(); }
-                catch { setShareError(true); }
-                finally { setSharing(false); }
-              }}>
+            {message.role === "user" && side === "end" && (
+              <LinkedRecall message={message.id} thread={message.threadId} />
+            )}
+            {message.role === "bot" && (
+              <DebugMenuContext.Provider
+                value={(selection) => {
+                  pendingDebug.current = selection;
+                  setMoreOpen(false);
+                }}
+              >
+                <LiveSlot
+                  name="DebugAction"
+                  inMenu
+                  objectId={message.id}
+                  runId={message.runId}
+                  spaceId={boundSpace ?? undefined}
+                />
+              </DebugMenuContext.Provider>
+            )}
+            {shareItems.map((item) => (
+              <DropdownMenuItem
+                key={item.id}
+                disabled={sharing}
+                onClick={async () => {
+                  setSharing(true);
+                  setShareError(false);
+                  try {
+                    await item.open();
+                  } catch {
+                    setShareError(true);
+                  } finally {
+                    setSharing(false);
+                  }
+                }}
+              >
                 <Share size={14} strokeWidth={1.7} />
-                {shareItems.length === 1 ? "共享页面" : "共享页面 · " + item.title}
+                {shareItems.length === 1 ? (
+                  "共享页面"
+                ) : (
+                  <>
+                    共享页面<span className="ms-2 text-muted-foreground">{item.title}</span>
+                  </>
+                )}
               </DropdownMenuItem>
             ))}
             {speech && !speech.speaking ? (
@@ -204,7 +287,7 @@ export function MessageHoverActions({
             ) : null}
           </DropdownMenuContent>
         </DropdownMenu>
-        {shareError && <span role="alert" className="text-label text-destructive">未能打开共享页面，请重试</span>}
+        {shareError && <FieldError>未能打开共享页面，请重试</FieldError>}
         <span role="status" className="sr-only">
           {copied ? t`Copied` : null}
         </span>
@@ -216,5 +299,21 @@ export function MessageHoverActions({
         label={t`Copy`}
       />
     </MessageHoverMetadata>
+  );
+  return (
+    <>
+      <div className="contents @max-lg/message:[&>div]:static @max-lg/message:[&>div]:mt-1 @max-lg/message:[&>div]:mx-0 @max-lg/message:[&>div]:translate-y-0 @max-lg/message:[&>div]:max-w-full">
+        {rail}
+      </div>
+      {snapshot && (
+        <DebugSnapshot
+          selection={snapshot}
+          onClose={() => {
+            showSnapshot(null);
+            moreButton.current?.focus({ preventScroll: true });
+          }}
+        />
+      )}
+    </>
   );
 }

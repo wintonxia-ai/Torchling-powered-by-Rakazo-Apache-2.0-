@@ -1,8 +1,16 @@
+import { createHash } from "node:crypto";
 import type { AdapterContext, MemorySnapshot, MemoryStore } from "@rakazo/adapter-kit";
-import { MEMORY_ARCHIVE_PATH } from "@rakazo/contracts";
+import { MEMORY_ARCHIVE_PATH, MEMORY_INDEX_PATH } from "@rakazo/contracts";
+import { byteLength, escapePromptData, truncateUtf8 } from "@rakazo/core";
 import { bestEffort } from "@rakazo/logging";
+import { isPinnedEntry, rankMemoryPassages } from "../../../memory/src/entry-policy.js";
 import type { MemoryPromptDocument } from "./memory-context.prompt.js";
-import { buildAgentMemoryPrompt } from "./memory-context.prompt.js";
+import {
+  buildAgentMemoryPrompt,
+  CLOSING,
+  PREAMBLE,
+  SCOPE_LABELS,
+} from "./memory-context.prompt.js";
 import { splitEndedEntries } from "./memory-expiry.js";
 import { appendMemoryFact } from "./memory-tools.js";
 
@@ -14,8 +22,37 @@ export async function loadAgentMemoryContext(
   memory: MemoryStore,
   botId: string,
   context: AdapterContext,
-  options: { today?: string; maxBytes?: number } = {},
+  options: MemoryContextOptions = {},
 ): Promise<string | undefined> {
+  return (await loadLayeredAgentMemoryContext(memory, botId, context, options)).text;
+}
+
+type MemoryContextOptions = {
+  today?: string;
+  maxBytes?: number;
+  query?: string;
+  maxShortTermDfRatio?: number;
+  /** Pass the preceding turn's fingerprints for an exact delta, scoped to this conversation. */
+  previousEntryHashes?: ReadonlySet<string>;
+};
+
+export interface LayeredMemoryPrompt {
+  frozenHeadBlock: string;
+  frozenRevisionHash: string;
+  tailDeltaBlock?: string;
+  recalledTopicBlock?: string;
+  entryHashes: ReadonlySet<string>;
+  text?: string;
+}
+
+export async function loadLayeredAgentMemoryContext(
+  memory: MemoryStore & {
+    memoryQuery?: (botId: string, context: AdapterContext) => Promise<string | undefined>;
+  },
+  botId: string,
+  context: AdapterContext,
+  options: MemoryContextOptions = {},
+): Promise<LayeredMemoryPrompt> {
   const stored = await readStoredMemory(memory, botId, context);
   const { today } = options;
   if (today) {
@@ -30,7 +67,105 @@ export async function loadAgentMemoryContext(
       ),
     ]);
   }
-  return buildAgentMemoryPrompt(promptDocuments(stored, options.today), options.maxBytes).text;
+  const documents = promptDocuments(stored, today);
+  // Existing run assembly passes a run id but no query. Only the local Markdown store
+  // can resolve it. A missing task or a different provider still gets a bounded prompt.
+  const query =
+    options.query ??
+    (documents.length && context.runId && memory.memoryQuery
+      ? await bestEffort("load current memory query", memory.memoryQuery(botId, context))
+      : undefined);
+  return buildLayeredMemoryPrompt(documents, { ...options, query });
+}
+
+function sha256(value: string) {
+  return createHash("sha256").update(value).digest("hex");
+}
+
+const RECALL_CHARS = 1200;
+const DELTA_BYTES = 1536;
+const HEAD_BYTES = 3072;
+
+export function buildLayeredMemoryPrompt(
+  input: readonly MemoryPromptDocument[],
+  options: MemoryContextOptions = {},
+): LayeredMemoryPrompt {
+  const documents = input.filter((doc) => doc.path !== MEMORY_ARCHIVE_PATH);
+  const maxBytes = Math.max(0, options.maxBytes ?? 8192);
+  const entryHashes = new Set<string>();
+  if (!documents.length || maxBytes < byteLength(PREAMBLE + CLOSING)) {
+    return { frozenHeadBlock: "", frozenRevisionHash: sha256(""), entryHashes };
+  }
+  // A content projection avoids a process-wide cache of private data. Revision numbers,
+  // timestamps and byte counters never enter the frozen block, even after a cold start.
+  const pins: Record<MemoryPromptDocument["scope"], string[]> = { bot: [], user: [] };
+  const entries = [];
+  for (const doc of documents) {
+    const pinned: string[] = [];
+    for (const line of doc.content.split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      if (doc.path === MEMORY_INDEX_PATH && isPinnedEntry(line)) {
+        pinned.push(escapePromptData(line));
+        continue;
+      }
+      const hash = sha256(JSON.stringify([doc.scope, doc.path, line]));
+      entryHashes.add(hash);
+      entries.push({ doc, text: line, path: doc.path, hash });
+    }
+    if (pinned.length)
+      pins[doc.scope].push(
+        `## ${SCOPE_LABELS[doc.scope]}: ${MEMORY_INDEX_PATH} (pinned)\n${pinned.join("\n")}\n`,
+      );
+  }
+  const budget = maxBytes - byteLength(CLOSING);
+  const frozenHeadBlock = truncateUtf8(
+    PREAMBLE + [...pins.bot.sort(), ...pins.user.sort()].join(""),
+    Math.min(budget, HEAD_BYTES),
+  );
+  let remaining = budget - byteLength(frozenHeadBlock);
+  const hits = options.query
+    ? rankMemoryPassages(entries, options.query, {
+        autoRecall: true,
+        limit: 5,
+        maxShortTermDfRatio: options.maxShortTermDfRatio,
+      })
+    : [];
+  const recalled = new Set<string>();
+  let recall = "";
+  const closeRecall = "\n</memory_recall>";
+  for (const { passage, snippet } of hits) {
+    if (recalled.has(passage.hash)) continue;
+    const heading = `${SCOPE_LABELS[passage.doc.scope]}: ${escapePromptData(passage.path)}`;
+    const next = `${recall || "<memory_recall>"}\n- ${heading} — ${escapePromptData(snippet)}`;
+    if ((next + closeRecall).length > RECALL_CHARS || byteLength(next + closeRecall) > remaining)
+      continue;
+    recall = next;
+    recalled.add(passage.hash);
+  }
+  const recalledTopicBlock = recall ? recall + closeRecall : undefined;
+  remaining -= byteLength(recalledTopicBlock ?? "");
+  const changes = new Map<MemoryPromptDocument, string[]>();
+  for (const entry of entries) {
+    if (recalled.has(entry.hash) || options.previousEntryHashes?.has(entry.hash)) continue;
+    const lines = changes.get(entry.doc) ?? [];
+    lines.push(entry.text);
+    changes.set(entry.doc, lines);
+  }
+  const deltaDocs = Array.from(changes, ([doc, lines]) => ({ ...doc, content: lines.join("\n") }));
+  const openDelta = maxBytes >= 512 ? "<memory_delta>\n" : "";
+  const closeDelta = openDelta ? "\n</memory_delta>\n" : "";
+  const allowance = Math.min(DELTA_BYTES, remaining - byteLength(openDelta + closeDelta));
+  const sections =
+    allowance > 0 ? buildAgentMemoryPrompt(deltaDocs, allowance, true).text : undefined;
+  const tailDeltaBlock = sections ? openDelta + sections + closeDelta : undefined;
+  return {
+    frozenHeadBlock,
+    frozenRevisionHash: sha256(frozenHeadBlock),
+    entryHashes,
+    tailDeltaBlock,
+    recalledTopicBlock,
+    text: frozenHeadBlock + (tailDeltaBlock ?? "") + (recalledTopicBlock ?? "") + CLOSING,
+  };
 }
 
 /**

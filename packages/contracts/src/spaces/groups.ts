@@ -23,7 +23,14 @@ export function defaultGroupName(names: readonly string[]): string {
   return (last >= 0xd800 && last <= 0xdbff ? value.slice(0, -1) : value).trim();
 }
 
+export const GroupPauseStateSchema = z.object({
+  pauseReason: z.literal("no_progress"),
+  stagnationCount: z.number().int().positive(),
+  pausedAt: z.string(),
+});
+
 export const GroupSchema = z.object({
+  pauseState: GroupPauseStateSchema.nullable().optional(),
   id: Id,
   spaceId: Id,
   name: z.string(),

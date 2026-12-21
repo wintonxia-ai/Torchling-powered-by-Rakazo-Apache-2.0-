@@ -11,7 +11,12 @@ import {
 } from "@rakazo/core";
 import { messageReplyPreview } from "@rakazo/core/message-quote";
 import type { Prisma, PrismaClient } from "@rakazo/db";
-import { loadMessageAuthors, storedMessageBlocks, storedReplyQuotes } from "@rakazo/db";
+import {
+  companyWorkspaceOrg,
+  loadMessageAuthors,
+  storedMessageBlocks,
+  storedReplyQuotes,
+} from "@rakazo/db";
 
 type MessageDb = PrismaClient | Prisma.TransactionClient;
 
@@ -295,7 +300,34 @@ async function toThreadMessages(prisma: MessageDb, rows: MessageRow[]): Promise<
     prisma,
     rows.flatMap((row) => [row.authorUserId, row.replyTo?.authorUserId]),
   );
-  return rows.map((row) => toThreadMessage(row, authors));
+  const messages = rows.map((row) => toThreadMessage(row, authors));
+  // A surviving reply can store quoted passages independently of its parent.
+  // Verify every quoted message against the same RLS-scoped transcript.
+  if (companyWorkspaceOrg() && rows[0]) {
+    const references = messages.flatMap((m) => [
+      ...(m.replyToMessageId ? [m.replyToMessageId] : []),
+      ...(m.replyQuotes ?? []).map((q) => q.messageId),
+    ]);
+    if (references.length) {
+      const visible = new Set(
+        (
+          await prisma.message.findMany({
+            where: { threadId: rows[0].threadId, id: { in: [...new Set(references)] } },
+            select: { id: true },
+          })
+        ).map((row) => row.id),
+      );
+      for (const m of messages) {
+        if (m.replyToMessageId && !visible.has(m.replyToMessageId)) {
+          delete m.replyQuote;
+          delete m.replyPreview;
+          delete m.replyToMessageId;
+        }
+        if (m.replyQuotes) m.replyQuotes = m.replyQuotes.filter((q) => visible.has(q.messageId));
+      }
+    }
+  }
+  return messages;
 }
 
 function toThreadMessage(row: MessageRow, authors: Map<string, MessageAuthor>): ThreadMessage {

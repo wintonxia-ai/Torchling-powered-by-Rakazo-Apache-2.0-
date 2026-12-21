@@ -45,8 +45,27 @@
 }
 
 .rk-table-scroll {
-  overflow: auto;
-  max-height: 20em;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+
+.rk-table-preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.3em;
+  padding: 0.7em;
+  color: var(--foreground);
+}
+
+.rk-table-preview > :is(strong, div) {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  word-break: keep-all;
+  text-wrap: balance;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 
 .rk-table td {
@@ -296,7 +315,8 @@ button.rk-table-sort {
 }
 
 .rk-table-dialog-scroll {
-  max-height: none;
+  overflow: auto;
+  overscroll-behavior: contain;
   flex: 1;
   min-height: 0;
 }

@@ -69,6 +69,7 @@ const EMPTY_REPLY_RETRIES = 2;
 export type CutReplyReason = "connection" | "limit";
 
 export interface FallbackStreamState {
+  policyDenied?: () => boolean;
   request: AgentRunRequest;
   getActive(): RuntimeModelTarget;
   signal: AbortSignal;
@@ -386,6 +387,7 @@ export function fallbackAwareModelStream(
   const resolveNext = async (
     current: RuntimeModelTarget,
   ): Promise<RuntimeModelTarget | undefined> => {
+    if (state.policyDenied?.()) return;
     const choices = state.request.fallbackModels ?? [];
     while (state.nextIndex < choices.length && !signalAborted()) {
       const choice = choices[state.nextIndex++];
@@ -597,6 +599,11 @@ export function fallbackAwareModelStream(
             paceSlot?.settle(event.message.usage.input + event.message.usage.cacheRead);
           }
           if (event.type === "error") {
+            if (state.policyDenied?.()) {
+              output.push(event);
+              output.end(event.error);
+              return;
+            }
             recordFailure(target, event.error.errorMessage ?? "Model request failed.");
             let terminalEvent = event;
             let requestLimitTooSmall = false;

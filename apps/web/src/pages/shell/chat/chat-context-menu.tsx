@@ -1,11 +1,13 @@
+import { t } from "@lingui/core/macro";
+import { Trans } from "@lingui/react/macro";
 import type { Bot, BotSection, Group } from "@rakazo/contracts";
 import { chatSnoozed } from "@rakazo/core";
-import { Trans } from "@lingui/react/macro";
-import { ContextMenu, ContextMenuContent, ContextMenuItem } from "@rakazo/ui-web";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, toast } from "@rakazo/ui-web";
 import type { ComponentProps, Dispatch, ReactNode, SetStateAction } from "react";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { lazyOverlay } from "../../../components/ErrorBoundary";
 import type { createSpaceRpc } from "../../../lib/query/rpc";
+import { errorText } from "../../../lib/query/user-error";
 import type { ShellDialogsState } from "../shell-dialogs";
 import type { SnoozeChat } from "../sidebar/use-chat-snooze";
 import type { useChatRead } from "./use-chat-read";
@@ -126,15 +128,21 @@ export function ChatContextMenu({
 }) {
   const chat = bot ?? group;
   if (!chat) return null;
-  if (conversationOnly) return (
-    <ContextMenuContent>
-      <ContextMenuItem onClick={() => {
-        onClose();
-        if (bot) void (chat.unread ? read.markBotRead(bot.id) : read.markBotUnread(bot.id)).catch(() => undefined);
-        else if (group) read.toggleGroupUnread(group.id, !chat.unread);
-      }}>{chat.unread ? <Trans>Mark as read</Trans> : <Trans>Mark as unread</Trans>}</ContextMenuItem>
-    </ContextMenuContent>
-  );
+  function toggleUnread() {
+    onClose();
+    if (bot) {
+      const request = bot.unread ? read.markBotRead(bot.id) : read.markBotUnread(bot.id);
+      void request.catch((error) => toast.error(errorText(error, t`Could not update read status`)));
+    } else if (group) read.toggleGroupUnread(group.id, !group.unread);
+  }
+  if (conversationOnly)
+    return (
+      <ContextMenuContent>
+        <ContextMenuItem onClick={toggleUnread}>
+          {chat.unread ? <Trans>Mark as read</Trans> : <Trans>Mark as unread</Trans>}
+        </ContextMenuItem>
+      </ContextMenuContent>
+    );
   const target = bot
     ? { kind: "bot" as const, chat: bot }
     : { kind: "group" as const, chat: group! };
@@ -153,16 +161,7 @@ export function ChatContextMenu({
             });
         void request.then(() => refreshBots());
       }}
-      onToggleUnread={() => {
-        const unread = !chat.unread;
-        onClose();
-        if (bot) {
-          const request = unread ? read.markBotUnread(bot.id) : read.markBotRead(bot.id);
-          void request.catch(() => undefined);
-        } else {
-          read.toggleGroupUnread(group!.id, unread);
-        }
-      }}
+      onToggleUnread={toggleUnread}
       snoozed={chatSnoozed({ snoozedUntil: chat.snoozedUntil }, Date.now())}
       onSnooze={(until) => {
         onClose();

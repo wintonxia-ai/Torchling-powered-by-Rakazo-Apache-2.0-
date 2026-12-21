@@ -1,0 +1,131 @@
+import { useTimeout } from "@rakazo/chat-ui/hooks";
+import { Button } from "@rakazo/ui-web";
+import { Mail } from "lucide-react";
+import type { ReactNode } from "react";
+import { Component, lazy, Suspense, useState } from "react";
+import { lazyComponent } from "../../../lib/platform/preload-recovery";
+import { useConnection } from "./connection";
+
+const Passport = lazy(async () => ({ default: (await import("./runtime")).Passport }));
+
+class Boundary extends Component<{ children: ReactNode; fallback: ReactNode }> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override render() {
+    return this.state.failed ? this.props.fallback : this.props.children;
+  }
+}
+
+type MailProps = {
+  uid: string;
+  spaceId?: string;
+  children: ReactNode;
+};
+
+export function MailSlot(props: MailProps) {
+  return <Mailbox key={JSON.stringify([props.uid, props.spaceId])} {...props} />;
+}
+
+function Mailbox(props: MailProps) {
+  const [attempt, retry] = useState(0);
+  const [failed, fail] = useState(false);
+  const fallback = (
+    <div className="grid flex-1 place-items-center bg-background p-6">
+      <section
+        role="alert"
+        className="flex flex-col items-center gap-4 rounded-2xl border bg-card px-10 py-8 text-center shadow-sm"
+      >
+        <Mail aria-hidden className="size-6 text-tone-gold" />
+        <h2 className="text-body-lg font-semibold">邮件加载超时或暂时无响应</h2>
+        <Button
+          size="sm"
+          onClick={() => {
+            fail(false);
+            retry((n) => n + 1);
+          }}
+        >
+          重新加载
+        </Button>
+      </section>
+    </div>
+  );
+  if (failed) return fallback;
+  return (
+    <Boundary key={attempt} fallback={fallback}>
+      <MailAttempt {...props} onTimeout={() => fail(true)} fallback={fallback} />
+    </Boundary>
+  );
+}
+
+function MailAttempt({
+  uid,
+  spaceId,
+  children,
+  onTimeout,
+  fallback,
+}: MailProps & {
+  onTimeout: () => void;
+  fallback: ReactNode;
+}) {
+  // A new attempt gets a fresh lazy component, including after a rejected import.
+  const [Embedded] = useState(() => lazyComponent(() => import("./runtime").then((m) => m.Mail)));
+  const status = useConnection(uid, spaceId, !!spaceId);
+  const [startup, settle] = useState<"pending" | "ready" | "failed">("pending");
+  if (startup !== "pending" && (status.data !== true || status.isError)) settle("pending");
+  const waiting = status.isPending || (status.data === true && startup === "pending");
+  useTimeout(onTimeout, waiting && !status.isError ? 8_000 : null);
+  const loading = (
+    <p role="status" className="p-5 text-body-sm text-muted-foreground">
+      正在加载邮件…
+    </p>
+  );
+  if (!spaceId || status.isPending) return loading;
+  if (status.isError || startup === "failed") return fallback;
+  // Older deployments only support a private read-only mailbox.
+  if (status.data === null) return children ?? fallback;
+  if (!status.data)
+    return (
+      <div className="grid flex-1 place-items-center bg-background p-6">
+        <section className="max-w-md space-y-4 rounded-2xl border bg-card p-7 shadow-sm">
+          <Mail className="size-6 text-tone-gold" />
+          <h2 className="text-heading3 font-semibold">企业邮箱尚未配置</h2>
+          <p className="text-body-sm leading-relaxed text-muted-foreground">
+            请联系管理员开通邮箱，完成后刷新此页。
+          </p>
+        </section>
+      </div>
+    );
+  return (
+    <Suspense fallback={loading}>
+      <Embedded spaceId={spaceId} onStartup={settle} />
+    </Suspense>
+  );
+}
+
+export function PassportSlot({
+  uid,
+  ...props
+}: {
+  uid: string;
+  spaceId: string;
+  botId: string;
+  canEdit: boolean;
+}) {
+  const status = useConnection(uid, props.spaceId);
+  const unavailable = (
+    <p className="rounded-lg bg-muted px-3 py-2 text-body-sm text-muted-foreground">
+      对外邮箱与名片尚未配置
+    </p>
+  );
+  if (status.isPending) return null;
+  if (!status.data || status.isError) return unavailable;
+  return (
+    <Boundary key={JSON.stringify([uid, props.spaceId, props.botId])} fallback={unavailable}>
+      <Suspense fallback={null}>
+        <Passport {...props} />
+      </Suspense>
+    </Boundary>
+  );
+}

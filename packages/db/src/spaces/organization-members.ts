@@ -6,7 +6,13 @@ import type { PrismaClient } from "../database/client.js";
 import { Prisma } from "../database/client.js";
 import { IsolationError } from "../database/scope.js";
 import { withTransactionRetry } from "../database/transaction-retry.js";
-import { createOwnSpace, lockOrganizationSpaces, MAX_SPACES_PER_MEMBER } from "./spaces.js";
+import { companyMembership, companyWorkspaceOrg } from "./company-workspace.js";
+import {
+  ACTIVE_SPACE,
+  createOwnSpace,
+  lockOrganizationSpaces,
+  MAX_SPACES_PER_MEMBER,
+} from "./spaces.js";
 
 export const ORGANIZATION_INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 /** Pending invitations per organization, so a mistaken or abusive batch of email stays small. */
@@ -149,7 +155,7 @@ export function normalizeEmail(email: string): string {
 
 export async function listOrganizationMembers(
   prisma: PrismaClient,
-  input: { organizationId: string; userId: string },
+  input: { organizationId: string; userId: string; sessionId?: string },
 ): Promise<{
   members: Array<{
     userId: string;
@@ -163,13 +169,22 @@ export async function listOrganizationMembers(
   invitations: Array<{ id: string; email: string; expiresAt: Date }>;
   canManage: boolean;
 }> {
-  const role = await memberRole(prisma, input.organizationId, input.userId);
+  const company = companyWorkspaceOrg();
+  const membership = company
+    ? await companyMembership(prisma, input.userId, input.sessionId)
+    : null;
+  const role = company
+    ? membership?.id === input.organizationId
+      ? organizationRole(membership.role)
+      : null
+    : await memberRole(prisma, input.organizationId, input.userId);
   if (!role) throw new IsolationError();
   const canManage = role !== "member";
   const [rows, invitations] = await Promise.all([
     prisma.member.findMany({
       where: {
         organizationId: input.organizationId,
+        ...(company ? { user: { deactivatedAt: null } } : {}),
         // A guest never owns a Space, so one who does is a removal that stopped part way: they
         // stay listed until removing them again finishes it.
         OR: [
@@ -513,9 +528,10 @@ export async function acceptOrganizationInvitation(
             where: { id: `default-space-member:${memberId}`, userId: input.userId },
           });
         }
-        // A guest already in as many of its Spaces as anyone may be lands in the first of them.
+        // A guest at the limit lands in their oldest active Space.
         const spaces = await tx.spaceMember.findMany({
-          where: { organizationId, userId: input.userId },
+          where: { organizationId, userId: input.userId, space: ACTIVE_SPACE },
+          take: MAX_SPACES_PER_MEMBER,
           select: { spaceId: true },
           orderBy: [{ createdAt: "asc" }, { id: "asc" }],
         });
@@ -535,6 +551,28 @@ export async function acceptOrganizationInvitation(
 }
 
 /** Owner and admins, between admin and member. The owner's role never changes. */
+async function advanceAdminEpoch(
+  tx: Prisma.TransactionClient,
+  input: { organizationId: string; memberUserId: string },
+) {
+  const [row] = await tx.$queryRaw<
+    { epoch: bigint }[]
+  >`INSERT INTO torchling_governance.a_enterprise_admin_epochs(org,user_id,epoch,updated_at)
+VALUES(${input.organizationId},${input.memberUserId},2,clock_timestamp())
+ON CONFLICT(org,user_id) DO UPDATE SET epoch=a_enterprise_admin_epochs.epoch+1,updated_at=clock_timestamp() RETURNING epoch`;
+  if (!row) throw Error("企管权限版本写入失败");
+  return row.epoch;
+}
+// A committed demotion can be retried after notification or archival failed.
+async function existingAdminEpoch(
+  tx: Prisma.TransactionClient,
+  input: { organizationId: string; memberUserId: string },
+) {
+  const [row] = await tx.$queryRaw<
+    { epoch: bigint }[]
+  >`SELECT epoch FROM torchling_governance.a_enterprise_admin_epochs WHERE org=${input.organizationId} AND user_id=${input.memberUserId} AND epoch>1`;
+  return row?.epoch;
+}
 export async function setOrganizationMemberRole(
   prisma: PrismaClient,
   input: {
@@ -543,8 +581,8 @@ export async function setOrganizationMemberRole(
     memberUserId: string;
     role: Exclude<OrganizationRole, "owner">;
   },
-): Promise<void> {
-  await prisma.$transaction(async (tx) => {
+) {
+  return prisma.$transaction(async (tx) => {
     await lockOrganizationMembers(tx, input.organizationId);
     await requireManager(tx, input.organizationId, input.userId);
     const target = await memberRole(tx, input.organizationId, input.memberUserId);
@@ -556,8 +594,15 @@ export async function setOrganizationMemberRole(
       },
       data: { role: input.role },
     });
+    const demotedEpoch =
+      target === "admin" && input.role === "member"
+        ? await advanceAdminEpoch(tx, input)
+        : input.role === "member" && target === "member"
+          ? await existingAdminEpoch(tx, input)
+          : undefined;
     // Someone who can no longer invite leaves no invitation of theirs open.
     if (input.role === "member") await cancelInvitationsBy(tx, input);
+    return { demotedEpoch };
   });
 }
 
@@ -581,8 +626,8 @@ async function cancelInvitationsBy(
 export async function revokeOrganizationMember(
   prisma: PrismaClient,
   input: { organizationId: string; userId: string; memberUserId: string },
-): Promise<void> {
-  await prisma.$transaction(async (tx) => {
+) {
+  return prisma.$transaction(async (tx) => {
     await lockOrganizationMembers(tx, input.organizationId);
     await requireManager(tx, input.organizationId, input.userId);
     if (input.memberUserId === input.userId) throw new OrganizationAdminRequiredError();
@@ -604,6 +649,12 @@ export async function revokeOrganizationMember(
         },
         data: { role: GUEST_ROLE },
       });
+    const demotedEpoch =
+      organizationRole(target.role) === "admin"
+        ? await advanceAdminEpoch(tx, input)
+        : target.role === GUEST_ROLE || organizationRole(target.role) === "member"
+          ? await existingAdminEpoch(tx, input)
+          : undefined;
     await cancelInvitationsBy(tx, input);
     // Nor can an invitation sent to them before bring them back.
     const removed = await tx.user.findUnique({
@@ -619,6 +670,7 @@ export async function revokeOrganizationMember(
         },
         data: { status: "canceled" },
       });
+    return { demotedEpoch };
   });
 }
 

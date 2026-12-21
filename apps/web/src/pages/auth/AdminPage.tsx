@@ -10,6 +10,7 @@ import { PageLoading } from "../../components/PageLoading";
 import { WindowChrome } from "../../components/WindowChrome";
 import { useSpaceQueries } from "../../lib/query/query";
 import { errorDetails } from "../../lib/query/user-error";
+import { torchlingServiceLinks } from "../../lib/torchling-service-links";
 
 export function AdminPage() {
   const { t } = useLingui();
@@ -108,7 +109,7 @@ function ReleaseFreshnessNotice({
       />{" "}
       <a
         className="underline underline-offset-2"
-        href="https://rakazo.com/docs/self-host-upgrading/"
+        href={torchlingServiceLinks.explore}
         target="_blank"
         rel="noreferrer"
       >

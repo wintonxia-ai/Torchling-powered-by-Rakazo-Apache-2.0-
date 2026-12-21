@@ -1,0 +1,331 @@
+import { createHash } from "node:crypto";
+import { BOT_TEMPLATES, findBotTemplate } from "@rakazo/core";
+import { z } from "zod";
+import { MAX_SPACES_PER_MEMBER, normalizeSpaceName } from "../../spaces/spaces.js";
+import type { ProposalContext } from "./proposal-store.js";
+
+import { accessDenied, drift, EvolutionError } from "./rollout.js";
+
+const uuid = z.uuid().refine((v) => v === v.toLowerCase());
+const text = (n: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(n)
+    .refine((v) => !/[\0\p{Surrogate}]/u.test(v));
+const member = z.strictObject({
+  templateId: text(40),
+  name: text(80).optional(),
+  initialDuties: text(1500).optional(),
+});
+const blueprint = z.strictObject({
+  name: text(80),
+  purpose: text(400),
+  routeSource: z.enum(["task", "order", "cross"]).default("order"),
+  nodes: z
+    .array(
+      z.strictObject({
+        nodeId: z
+          .string()
+          .trim()
+          .regex(/^[a-z0-9][a-z0-9_-]{0,47}$/),
+        name: text(60),
+        assigneeSlot: z.int().min(0).max(15),
+        duty: text(400),
+        entry: text(400),
+        handoff: text(400),
+      }),
+    )
+    .min(1)
+    .max(16),
+});
+const common = { summary: text(400), idempotencyKey: uuid.optional() };
+const change = { ...common, rationale: text(600) };
+export const personalInspectInput = z.strictObject({ targetOrgId: uuid.optional() });
+export const governanceInputs = {
+  create_ai_org: z.strictObject({
+    ...common,
+    orgKind: z.enum(["custom", "coding", "evolution"]).default("custom"),
+    name: text(60),
+    positioning: text(400),
+    charter: text(4000),
+    leader: member,
+    initialMembers: z.array(member).max(15).default([]),
+    initialWorkflowBlueprint: blueprint.optional(),
+  }),
+  org_charter: z.strictObject({
+    ...change,
+    targetOrgId: uuid.optional(),
+    baseRevision: z.int32().positive().optional(),
+    charter: text(4000),
+  }),
+  enterprise_standard: z.discriminatedUnion("mode", [
+    z.strictObject({
+      ...change,
+      mode: z.literal("publish"),
+      baseRevision: z.int32().nonnegative().max(2147483646),
+      title: text(120).default("企业规范"),
+      scope: text(500).default("全企业私人和公共 Bot"),
+      version: text(64),
+      content: text(32000),
+    }),
+    z.strictObject({
+      ...change,
+      mode: z.literal("toggle"),
+      baseRevision: z.int32().positive(),
+      enabled: z.boolean(),
+    }),
+  ]),
+};
+export const adminRequired = () =>
+  new EvolutionError(
+    403,
+    "ENTERPRISE_ADMIN_REQUIRED",
+    "仅企业管理员可起草或发布企业规范。",
+    "如需调整企业规范，请联系企业管理员处理",
+  );
+const hash = (v: string) => createHash("sha256").update(v).digest("hex");
+const noChange = () => new EvolutionError(400, "NO_EFFECTIVE_CHANGE", "没有可生效的调整。");
+export function validateMemberTemplate(item: z.infer<typeof member>) {
+  const t = findBotTemplate(item.templateId);
+  if (!t?.profile || t.id === "BOT-001" || ["ROLE-009", "ROLE-010"].includes(t.profile.role.id))
+    throw new EvolutionError(400, "INVALID_TEMPLATE", "请选择有效成员模板。");
+  return {
+    templateId: t.id,
+    templateName: t.name,
+    templateVersion: t.version,
+    roleId: t.profile.role.id,
+    roleName: t.profile.role.name,
+    customName: item.name ?? null,
+    botName: item.name ?? t.name,
+    initialDuties: item.initialDuties ?? t.description,
+  };
+}
+async function spaces({ db, s }: ProposalContext) {
+  const { rows } = await db.query<{ used: number; deleting: boolean }>(
+    `SELECT count(*)::int AS used,EXISTS(SELECT FROM public.spaces WHERE "organizationId"=$1 AND "isDefault" AND "deletingAt" IS NOT NULL) AS deleting FROM public.space_members WHERE "organizationId"=$1 AND "userId"=$2`,
+    [s.orgId, s.userId],
+  );
+  if (!rows[0] || rows[0].deleting) throw accessDenied();
+  return rows[0].used;
+}
+type Target = { id: string; name: string; is_default: boolean; revision: number; charter: string };
+export async function requireCharterTarget(
+  { db, s, team, confirmation }: ProposalContext,
+  id?: string,
+) {
+  if (team.personal && !id)
+    throw new EvolutionError(400, "INVALID_INPUT", "请指定要修订纲领的组织。");
+  if (!team.personal && id && id !== team.id) throw accessDenied();
+  const { rows } = await db.query<Target>(
+    `SELECT a.id,a.name,a.is_default,a.revision,a.charter FROM torchling_governance.ai_organizations a
+ JOIN public.spaces sp ON sp.id=a.space_id AND sp."organizationId"=a.org AND sp."pausedAt" IS NULL AND sp."deletingAt" IS NULL
+ JOIN public.bots b ON b.id=a.leader AND b."spaceId"=sp.id AND b."userId"=a.owner_id AND b."archivedAt" IS NULL
+ JOIN torchling_governance.ai_org_members m ON m.ai_org=a.id AND m.bot=a.leader
+ WHERE a.org=$1 AND a.owner_id=$2 AND a.id=$3::uuid AND (NOT a.is_default OR EXISTS(SELECT FROM public.member u WHERE u."organizationId"=a.org AND u."userId"=a.owner_id AND u.role IN ('owner','admin')))` +
+      (confirmation ? " FOR UPDATE OF a" : ""),
+    [s.orgId, s.userId, id ?? team.id],
+  );
+  if (!rows[0] || (rows[0].is_default && team.personal && !team.admin)) throw accessDenied();
+  return rows[0];
+}
+export async function inspectPersonalGovernance(c: ProposalContext, id?: string) {
+  const { team, db, s } = c;
+  if (!team.personal || team.revoked) throw accessDenied();
+  const target = id ? await requireCharterTarget(c, id) : undefined;
+  const owned = await db.query(
+    `SELECT a.id AS "teamId",a.name,a.kind,a.space_id AS "spaceId",a.leader AS "leaderBotId",a.is_default AS "isDefault",a.revision,
+ (SELECT count(*)::int FROM torchling_governance.ai_org_members m WHERE m.ai_org=a.id) AS "memberCount",
+ (NOT a.is_default OR $3::boolean) AS "canEditCharter",encode(sha256(convert_to(a.charter,'UTF8')),'hex') AS "charterDigest"
+ FROM torchling_governance.ai_organizations a JOIN public.spaces sp ON sp.id=a.space_id AND sp."pausedAt" IS NULL AND sp."deletingAt" IS NULL
+ JOIN public.bots b ON b.id=a.leader AND b."spaceId"=sp.id AND b."userId"=a.owner_id AND b."archivedAt" IS NULL WHERE a.org=$1 AND a.owner_id=$2 ORDER BY a.id`,
+    [s.orgId, s.userId, team.admin],
+  );
+  const current = (
+    await db.query(
+      `SELECT revision,version,title,scope,enabled,published_at AS "publishedAt" FROM torchling_governance.enterprise_standard_versions WHERE org=$1 ORDER BY revision DESC LIMIT 1`,
+      [s.orgId],
+    )
+  ).rows[0];
+  const memberTemplates = BOT_TEMPLATES.flatMap((t) =>
+    t.profile && t.id !== "BOT-001" && !["ROLE-009", "ROLE-010"].includes(t.profile.role.id)
+      ? [
+          {
+            templateId: t.id,
+            name: t.name,
+            version: t.version,
+            roleId: t.profile.role.id,
+            roleName: t.profile.role.name,
+          },
+        ]
+      : [],
+  );
+  return {
+    homeSpaceId: s.spaceId,
+    usedSpaceCount: await spaces(c),
+    maxSpacesPerMember: MAX_SPACES_PER_MEMBER,
+    ownedAiOrganizations: owned.rows,
+    memberTemplates,
+    enterpriseStandard: {
+      isEnterpriseAdmin: !!team.admin,
+      current: current && (current.enabled || team.admin) ? current : null,
+    },
+    ...(target
+      ? { targetOrgId: target.id, charter: target.charter, revision: target.revision }
+      : {}),
+  };
+}
+export async function governancePlan(
+  c: ProposalContext,
+  kind: keyof typeof governanceInputs,
+  input: unknown,
+) {
+  const { db, s, team } = c;
+  if (kind === "org_charter") {
+    const p = governanceInputs.org_charter.parse(input),
+      a = await requireCharterTarget(c, p.targetOrgId);
+    if (p.baseRevision !== undefined && a.revision !== p.baseRevision) throw drift();
+    if (a.charter === p.charter) throw noChange();
+    const diff = {
+      kind: "org_charter" as const,
+      teamId: a.id,
+      teamName: a.name,
+      isDefault: a.is_default,
+      beforeRevision: a.revision,
+      afterRevision: a.revision + 1,
+      beforeDigest: hash(a.charter),
+      afterDigest: hash(p.charter),
+      beforeCharter: a.charter,
+      afterCharter: p.charter,
+      charterDiffHunks: lineChanges(a.charter, p.charter),
+      rationale: p.rationale,
+      impactNotice: "后续任务按新纲领审查，在途任务沿用原结论。纲领全文不常驻日常对话。",
+    };
+    return { revision: a.revision, base: [a.id, diff.beforeDigest], label: a.name, diff };
+  }
+  if (!team.personal || team.revoked) throw accessDenied();
+  if (kind === "create_ai_org") {
+    const p = governanceInputs.create_ai_org.parse(input),
+      used = await spaces(c);
+    if (used >= MAX_SPACES_PER_MEMBER)
+      throw new EvolutionError(409, "SPACE_LIMIT", "空间数量已达到上限。");
+    let name: string;
+    try {
+      name = normalizeSpaceName(p.name);
+    } catch {
+      throw new EvolutionError(400, "INVALID_NAME", "请填写有效组织名称。");
+    }
+    const leader = validateMemberTemplate(p.leader),
+      initialMembers = p.initialMembers.map(validateMemberTemplate),
+      members = [leader, ...initialMembers];
+    if (
+      new Set(members.map((x) => x.botName.normalize("NFKC").toLowerCase())).size !== members.length
+    )
+      throw new EvolutionError(400, "DUPLICATE_MEMBER", "成员名称不能重复。");
+    const b = p.initialWorkflowBlueprint;
+    if (
+      b &&
+      (new Set(b.nodes.map((x) => x.nodeId)).size !== b.nodes.length ||
+        b.nodes.some((x) => !members[x.assigneeSlot]))
+    )
+      throw new EvolutionError(400, "INVALID_BLUEPRINT", "请核对节点编号与成员槽位。");
+    const diff = {
+      kind: "create_ai_org" as const,
+      orgKind: p.orgKind,
+      orgName: name,
+      positioning: p.positioning,
+      charter: p.charter,
+      dedicatedSpaceName: name,
+      usedSpacesBefore: used,
+      maxSpacesPerMember: MAX_SPACES_PER_MEMBER,
+      leader,
+      initialMembers,
+      initialWorkflowBlueprint: b
+        ? {
+            ...b,
+            nodes: b.nodes.map((n) => ({
+              ...n,
+              assigneeBotName: members[n.assigneeSlot]!.botName,
+            })),
+            reviewNotice:
+              "蓝图仅供参考。建组织仅初始化默认流，定制内部流程须由首任主 Bot 经意图审查（触发 05）与确认卡生效。",
+          }
+        : null,
+    };
+    return { revision: 0, base: [used, members], label: name, diff };
+  }
+  if (!team.admin) throw adminRequired();
+  const p = governanceInputs.enterprise_standard.parse(input);
+  if (c.confirmation)
+    await db.query(
+      "SELECT pg_advisory_xact_lock(hashtextextended('enterprise-standards:' || $1,0))",
+      [s.orgId],
+    );
+  const latest = (
+    await db.query<{
+      revision: number;
+      version: string;
+      title: string;
+      scope: string;
+      content: string;
+      enabled: boolean;
+    }>(
+      `SELECT revision,version,title,scope,content,enabled FROM torchling_governance.enterprise_standard_versions WHERE org=$1 ORDER BY revision DESC LIMIT 1` +
+        (c.confirmation ? " FOR UPDATE" : ""),
+      [s.orgId],
+    )
+  ).rows[0];
+  if ((latest?.revision ?? 0) !== p.baseRevision) throw drift();
+  if (p.mode === "toggle" && (!latest || latest.enabled === p.enabled))
+    throw c.confirmation ? drift() : noChange();
+  if (
+    p.mode === "publish" &&
+    (
+      await db.query(
+        "SELECT FROM torchling_governance.enterprise_standard_versions WHERE org=$1 AND version=$2",
+        [s.orgId, p.version],
+      )
+    ).rowCount
+  )
+    throw drift();
+  const next = p.mode === "publish" ? p : latest!,
+    before = p.baseRevision;
+  const diff = {
+    kind: "enterprise_standard" as const,
+    mode: p.mode,
+    beforeRevision: before,
+    afterRevision: p.mode === "publish" ? before + 1 : before,
+    beforeVersion: latest?.version ?? null,
+    afterVersion: next.version,
+    beforeEnabled: latest?.enabled ?? false,
+    afterEnabled: p.mode === "publish" || p.enabled,
+    title: next.title,
+    scope: next.scope,
+    beforeDigest: hash(latest?.content ?? ""),
+    afterDigest: hash(next.content),
+    contentDiffHunks: p.mode === "publish" ? lineChanges(latest?.content, p.content) : [],
+    fullContentPreview: next.content,
+    rationale: p.rationale,
+    impactNotice:
+      p.mode === "toggle" && !p.enabled
+        ? "停用后普通同事不再看到该版本，新意图审查暂不引用。"
+        : "确认后新意图审查按企业规范执行，全文不常驻日常对话。",
+  };
+  return { revision: before, base: [team.epoch, latest], label: next.title, diff };
+}
+export function lineChanges(old: string | undefined, body: string) {
+  const a = old?.split("\n") ?? [],
+    b = body.split("\n");
+  let i = 0,
+    j = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  while (j < Math.min(a.length, b.length) - i && a[a.length - j - 1] === b[b.length - j - 1]) j++;
+  const h = (op: string, lines: string[]) => lines.map((line) => ({ op, line }));
+  return [
+    ...h("ctx", b.slice(0, i)),
+    ...h("del", a.slice(i, a.length - j)),
+    ...h("add", b.slice(i, b.length - j)),
+    ...h("ctx", b.slice(b.length - j)),
+  ];
+}

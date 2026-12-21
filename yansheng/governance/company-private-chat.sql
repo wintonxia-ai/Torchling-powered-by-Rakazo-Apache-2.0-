@@ -60,4 +60,58 @@ BEGIN
 END; $$;
 CREATE OR REPLACE TRIGGER torchling_company_dm_only BEFORE INSERT ON public.messages FOR EACH ROW EXECUTE FUNCTION torchling_governance.block_shared_dm_write();
 ALTER TABLE torchling_governance.bot_dm_turn ADD COLUMN IF NOT EXISTS model_connection text;
+
+-- Keep this block in sync with provisioning in database-access.ts.
+DO $private_chat_acl$
+DECLARE
+  legacy_sequence regclass;
+BEGIN
+  IF to_regrole('rakazo_app') IS NULL OR to_regclass('torchling_governance.bot_dm') IS NULL THEN
+    RETURN;
+  END IF;
+  GRANT USAGE ON SCHEMA torchling_governance TO rakazo_app;
+  IF to_regclass('torchling_governance.chat_reply_choice') IS NOT NULL THEN
+    GRANT SELECT ON torchling_governance.chat_reply_choice TO rakazo_app;
+  END IF;
+  -- SELECT FOR UPDATE and workflow handoffs (ON CONFLICT ... DO UPDATE).
+  REVOKE INSERT,UPDATE,DELETE ON torchling_governance.bot_dm FROM rakazo_app;
+  GRANT SELECT, INSERT(org,bot,member_id), UPDATE(member_id) ON torchling_governance.bot_dm TO rakazo_app;
+  IF to_regclass('torchling_governance.bot_dm_turn') IS NOT NULL THEN
+    REVOKE INSERT,UPDATE,DELETE ON torchling_governance.bot_dm_turn FROM rakazo_app;
+    GRANT SELECT, INSERT(conversation,nonce,prompt,state,answer), UPDATE(state,answer)
+      ON torchling_governance.bot_dm_turn TO rakazo_app;
+    IF EXISTS (SELECT FROM pg_attribute WHERE attrelid='torchling_governance.bot_dm_turn'::regclass
+               AND attname='model_connection' AND NOT attisdropped) THEN
+      GRANT INSERT(model_connection) ON torchling_governance.bot_dm_turn TO rakazo_app;
+    END IF;
+    -- Keep the optional messaging.sql reply fields after the table-level REVOKE.
+    IF (SELECT count(*) FROM pg_attribute
+          WHERE attrelid='torchling_governance.bot_dm_turn'::regclass
+            AND attname IN ('reply_to','reply_answer') AND NOT attisdropped)=2 THEN
+      GRANT INSERT(reply_to,reply_answer) ON torchling_governance.bot_dm_turn TO rakazo_app;
+    END IF;
+  END IF;
+  IF to_regclass('torchling_governance.bot_dm_model_consents') IS NOT NULL THEN
+    REVOKE INSERT,UPDATE,DELETE ON torchling_governance.bot_dm_model_consents FROM rakazo_app;
+    GRANT SELECT, INSERT(conversation,membership,space,recipient,version), UPDATE(version,granted_at)
+      ON torchling_governance.bot_dm_model_consents TO rakazo_app;
+  END IF;
+  IF to_regclass('torchling_governance.bot_dm_review_log') IS NOT NULL THEN
+    REVOKE SELECT,INSERT,UPDATE,DELETE ON torchling_governance.bot_dm_review_log FROM rakazo_app;
+    GRANT INSERT(reviewer,conversation,reason) ON torchling_governance.bot_dm_review_log TO rakazo_app;
+  END IF;
+  -- IDENTITY generates values internally. Only legacy serial defaults call nextval as the app.
+  FOR legacy_sequence IN
+    SELECT pg_get_serial_sequence(a.attrelid::regclass::text,a.attname)::regclass
+    FROM pg_attribute a
+    WHERE ((a.attrelid=to_regclass('torchling_governance.bot_dm_turn') AND a.attname='seq')
+        OR (a.attrelid=to_regclass('torchling_governance.bot_dm_review_log') AND a.attname='id'))
+      AND a.attidentity='' AND a.atthasdef AND NOT a.attisdropped
+  LOOP
+    IF legacy_sequence IS NOT NULL THEN
+      EXECUTE format('GRANT USAGE ON SEQUENCE %s TO rakazo_app',legacy_sequence);
+    END IF;
+  END LOOP;
+END;
+$private_chat_acl$;
 COMMIT;

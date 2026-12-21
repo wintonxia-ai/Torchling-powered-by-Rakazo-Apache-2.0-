@@ -1,8 +1,3 @@
-import {
-  bindProjectDispatch,
-  dispatchPrefix,
-  isolatedDraftMode,
-} from "./project-draft-dispatch.js";
 import { ORPCError } from "@orpc/server";
 import type {
   JobPublisher,
@@ -10,32 +5,19 @@ import type {
   ProductAnalytics,
   SandboxProvider,
 } from "@rakazo/adapter-kit";
-import { notifyMemberMessage, wakeRun } from "@rakazo/adapters";
-import type {
-  Actor,
-  GroupMember,
-  MessageBlock,
-  ReplyPreview,
-  ReplyQuoteInput,
-} from "@rakazo/contracts";
-import {
-  GROUP_MEMBER_MIN,
-  MessageBlock as MessageBlockSchema,
-  resolveBotAvatarSet,
-} from "@rakazo/contracts";
+import { notifyMemberMessage } from "@rakazo/adapters";
+import type { Actor, ReplyPreview, ReplyQuoteInput } from "@rakazo/contracts";
+import { MessageBlock as MessageBlockSchema } from "@rakazo/contracts";
 import {
   ACTIVE_RUN_STATUSES,
   BACKGROUND_HELPER_TRIGGER,
+  ClientError,
   callIdFromClientNonce,
-  isConversationalRun,
   isQuestionAskBlock,
   MODEL_REQUIRED_SEND_ERROR,
   memberMessageAlerts,
-  mentionedGroupBotIds,
   messageBypassesTakeoverWait,
   QUEUE_HOLDING_RUN_STATUSES,
-  resolveGroupTargetBotIds,
-  runReadsThreadHistory,
 } from "@rakazo/core";
 import { messageReplyPreview } from "@rakazo/core/message-quote";
 import type { Prisma, PrismaClient, ThreadEvents } from "@rakazo/db";
@@ -43,15 +25,10 @@ import {
   answerWaitingRunWithTextInTransaction,
   appendEventInTransaction,
   clearEndedRunState,
-  connectionIn,
-  createGroupRepos,
-  createRepos,
   createThreadMessageInTransaction,
-  eligibleWaitingTextAnswer,
   findTextAnswerableAsks,
   IsolationError,
   loadMessageAuthor,
-  lockSpaceGroup,
   retireWaitingQuestionInTransaction,
   runHoldsChat,
   SpaceDeletionInProgressError,
@@ -67,198 +44,55 @@ import {
   resolveGroupSendAttachments,
   resolveSendAttachments,
 } from "../content/artifacts.js";
+import { check } from "../routes/torchling-work/model.js";
+import { lockWorkSend } from "../routes/torchling-work-binding/consume.js";
+import {
+  bindProjectDispatch,
+  dispatchPrefix,
+  isolatedDraftMode,
+} from "./project-draft-dispatch.js";
 import { pickReplyQuotes, verifiedQuote } from "./reply-quotes.js";
-import type { ImageAdmissionRun } from "./thread-image-admission.js";
-import { assertThreadImageInput } from "./thread-image-admission.js";
+import type { assertThreadImageInput } from "./thread-image-admission.js";
+import type { MentionTargetInput, ThreadTarget } from "./thread-recipients.js";
+import {
+  answerSteersRun,
+  assertImageRecipients,
+  groupSendTargets,
+  lockAndLoadGroupMembers,
+  resolveOwnedConnectorDisplayNames,
+  STEERABLE_RUN_STATUSES,
+  sendAttachmentBlocks,
+  splitMentionTargets,
+  steersMessageFrom,
+  steersUserMessage,
+} from "./thread-recipients.js";
+import {
+  enqueueRunsNeedingContinue,
+  findSendReceipt,
+  replayExistingSend,
+  sendResult,
+  sendRunClientNonce,
+} from "./thread-send-receipt.js";
 import { cancelThreadRuns, finishThreadStop, isStopMessage } from "./thread-stop.js";
 
-export type ThreadTarget =
-  | {
-      kind: "bot";
-      botId: string;
-      threadId: string;
-      bot: Awaited<ReturnType<ReturnType<typeof createRepos>["getBot"]>>;
-    }
-  | {
-      kind: "group";
-      groupId: string;
-      threadId: string;
-      groupName: string;
-      // A member's status changes with thread events, so the snapshot reads it with its cursor.
-      members: Omit<GroupMember, "status">[];
-      memberBotIds: string[];
-    };
+export {
+  lockAndLoadGroupMembers,
+  replyParentBotId,
+  resolveThreadTarget,
+  sendTargetBotIds,
+  type ThreadTarget,
+  threadHead,
+} from "./thread-recipients.js";
+export {
+  enqueueRunsNeedingContinue,
+  RUNS_NEEDING_CONTINUE,
+  sendRunClientNonce,
+} from "./thread-send-receipt.js";
 
-export const RUNS_NEEDING_CONTINUE = new Set(["queued", "waiting_takeover"]);
-
-const STEERABLE_RUN_STATUSES = new Set<string>(QUEUE_HOLDING_RUN_STATUSES);
-/**
- * An answer steers the waiting run it resumes when the model must see its image, or when the run
- * reads no thread history and would otherwise never get the attachment.
- */
-function answerSteersRun(
-  run: { trigger?: string | null },
-  attachments: MessageBlock[],
-  imageHandling: "confirm" | "file" | undefined,
-) {
-  return (
-    (imageHandling === "confirm" && attachments.some((block) => block.kind === "image")) ||
-    (attachments.length > 0 && !runReadsThreadHistory(run.trigger))
-  );
-}
-
-/** Background work holds pending steering; paused cards never hold the queue. */
-function steersUserMessage(run: { status: string; trigger?: string | null }) {
-  return STEERABLE_RUN_STATUSES.has(run.status) && isConversationalRun(run.trigger);
-}
-
-/** A run acts with its sender's accounts, so only that person's messages may steer it. */
-function steersMessageFrom(
-  run: { status: string; trigger?: string | null; userId: string },
-  actor: Actor,
-) {
-  return steersUserMessage(run) && run.userId === actor.userId;
-}
-
-type MentionTargetInput = string | { kind: "bot" | "group" | "routine" | "connector"; id: string };
-
-function splitMentionTargets(mentions: MentionTargetInput[] | undefined) {
-  const botMentionIds = new Set<string>();
-  const groupMentionIds = new Set<string>();
-  const routineMentionIds = new Set<string>();
-  const connectorMentionIds = new Set<string>();
-  for (const mention of mentions ?? []) {
-    if (typeof mention === "string") {
-      botMentionIds.add(mention);
-      continue;
-    }
-    if (mention.kind === "bot") botMentionIds.add(mention.id);
-    if (mention.kind === "group") groupMentionIds.add(mention.id);
-    if (mention.kind === "routine") routineMentionIds.add(mention.id);
-    if (mention.kind === "connector") connectorMentionIds.add(mention.id);
+class ProjectDispatchAlreadyUsedError extends ClientError {
+  constructor() {
+    super("CONFLICT", "Project dispatch already used");
   }
-  return {
-    botMentionIds: [...botMentionIds],
-    groupMentionIds: [...groupMentionIds],
-    routineMentionIds: [...routineMentionIds],
-    connectorMentionIds: [...connectorMentionIds],
-  };
-}
-
-async function resolveOwnedConnectorDisplayNames(
-  tx: Prisma.TransactionClient,
-  actor: Actor,
-  connectionIds: string[],
-) {
-  if (!connectionIds.length) return [];
-  const rows = await tx.connection.findMany({
-    where: {
-      id: { in: connectionIds },
-      ...connectionIn(actor),
-      status: "connected",
-    },
-    select: { id: true, displayName: true },
-  });
-  if (rows.length !== connectionIds.length) throw new IsolationError();
-  const byId = new Map(rows.map((row) => [row.id, row.displayName]));
-  return connectionIds.map((id) => byId.get(id) ?? "connector");
-}
-
-export function sendRunClientNonce(
-  clientNonce: string | undefined,
-  messageId: string,
-  botId?: string,
-): string | undefined {
-  if (!clientNonce) return undefined;
-  return botId ? `send:${messageId}:${botId}` : `send:${messageId}`;
-}
-
-export async function enqueueRunsNeedingContinue(
-  jobs: JobPublisher,
-  runs: Array<{ id: string; status: string }>,
-) {
-  await Promise.all(
-    runs.filter((run) => RUNS_NEEDING_CONTINUE.has(run.status)).map((run) => wakeRun(jobs, run.id)),
-  );
-}
-
-async function findSendReceipt(prisma: PrismaClient, threadId: string, clientNonce: string) {
-  return prisma.message.findUnique({
-    where: { threadId_clientNonce: { threadId, clientNonce } },
-    include: { sourceRuns: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] } },
-  });
-}
-
-async function replayExistingSend(
-  deps: { prisma: PrismaClient; events: ThreadEvents; jobs: JobPublisher },
-  threadId: string,
-  clientNonce: string | undefined,
-  releaseTakeover?: (runId: string) => Promise<void>,
-) {
-  if (!clientNonce) return null;
-  const message = await findSendReceipt(deps.prisma, threadId, clientNonce);
-  if (!message) return null;
-  const receiptEvent = await deps.prisma.event.findFirst({
-    where: {
-      threadId,
-      type: "thread.message.created",
-      payload: { path: ["messageId"], equals: message.id },
-    },
-    orderBy: { seq: "desc" },
-    select: { payload: true },
-  });
-  const receiptRunIds = sendEventRunIds(receiptEvent?.payload);
-  const receiptRuns = receiptRunIds.length
-    ? await deps.prisma.run.findMany({ where: { id: { in: receiptRunIds } } })
-    : [];
-  const receiptRunById = new Map(receiptRuns.map((run) => [run.id, run]));
-  const orderedReceiptRuns = receiptRunIds.flatMap((id) => {
-    const run = receiptRunById.get(id);
-    return run ? [run] : [];
-  });
-  const linkedRun =
-    message.sourceRuns[0] ??
-    (message.runId ? await deps.prisma.run.findUnique({ where: { id: message.runId } }) : null);
-  if (!linkedRun && orderedReceiptRuns.length === 0) return null;
-  const runs = orderedReceiptRuns.length
-    ? orderedReceiptRuns
-    : message.sourceRuns.length
-      ? message.sourceRuns
-      : [linkedRun!];
-  const pendingSteering = releaseTakeover
-    ? await deps.prisma.steeringMessage.findFirst({
-        where: { messageId: message.id, claimedAt: null },
-        select: { runId: true },
-      })
-    : null;
-  if (releaseTakeover && pendingSteering?.runId) await releaseTakeover(pendingSteering.runId);
-  await enqueueRunsNeedingContinue(deps.jobs, runs);
-  const latestEvent = await deps.prisma.event.findFirst({
-    where: { threadId },
-    orderBy: { seq: "desc" },
-    select: { seq: true },
-  });
-  if (latestEvent) {
-    await deps.events.notify(threadId, latestEvent.seq);
-  }
-  return sendResult(message, runs);
-}
-
-function sendEventRunIds(payload: Prisma.JsonValue | undefined): string[] {
-  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return [];
-  const runIds = (payload as { runIds?: unknown }).runIds;
-  return Array.isArray(runIds) ? runIds.filter((id): id is string => typeof id === "string") : [];
-}
-
-function sendResult(message: { seq: number }, runs: Array<{ id: string; taskId: string }>) {
-  const first = runs[0];
-  if (!first) throw new IsolationError("Send did not create a run");
-  return {
-    taskId: first.taskId,
-    runId: first.id,
-    seq: message.seq,
-    runIds: runs.map((run) => run.id),
-  };
 }
 
 export async function cancelSupersededQueuedRuns(
@@ -289,58 +123,6 @@ export async function cancelSupersededQueuedRuns(
     where: { id: { in: superseded.map((run) => run.taskId) } },
     data: { status: "cancelled" },
   });
-}
-
-export async function lockAndLoadGroupMembers(
-  tx: Prisma.TransactionClient,
-  actor: Actor,
-  target: Extract<ThreadTarget, { kind: "group" }>,
-) {
-  await lockSpaceGroup(tx, actor, target.groupId);
-  const group = await tx.chatGroup.findFirst({
-    where: {
-      id: target.groupId,
-      spaceId: actor.spaceId,
-      archivedAt: null,
-      thread: { id: target.threadId },
-    },
-    include: {
-      members: {
-        where: { bot: { archivedAt: null } },
-        include: { bot: { select: { id: true, name: true, color: true, avatarSet: true } } },
-        orderBy: [{ createdAt: "asc" }, { botId: "asc" }],
-      },
-    },
-  });
-  if (!group || group.members.length < GROUP_MEMBER_MIN) throw new IsolationError();
-  return group.members.map((member) => ({
-    botId: member.bot.id,
-    name: member.bot.name,
-    color: member.bot.color,
-    avatarSet: resolveBotAvatarSet(member.bot.avatarSet),
-  }));
-}
-
-/**
- * The members a group send wakes. A message that names nobody and replies to a member's message
- * goes to that member alone; one that names nobody and replies to no member reaches everyone,
- * and `namesNobody` then lets each member stay silent.
- */
-function groupSendTargets(
-  members: Array<{ botId: string; name: string }>,
-  input: { text?: string; mentions?: MentionTargetInput[] },
-  replied: string | undefined,
-) {
-  const targeting = {
-    text: input.text ?? "",
-    members: members.map((member) => ({ id: member.botId, name: member.name })),
-    explicitMentions: splitMentionTargets(input.mentions).botMentionIds,
-  };
-  const named = mentionedGroupBotIds(targeting).length > 0;
-  if (!named && replied && members.some((member) => member.botId === replied)) {
-    return { botIds: [replied], namesNobody: false };
-  }
-  return { botIds: resolveGroupTargetBotIds(targeting), namesNobody: !named };
 }
 
 export function latestWaitingRun<T extends { id: string; status: string; updatedAt: Date }>(
@@ -375,150 +157,6 @@ async function runsWaitingOnText<T extends { id: string; status: string; updated
   return waiting.filter((run) => answerable.has(run.id));
 }
 
-/** The bot whose message a send replies to, if any. */
-export async function replyParentBotId(
-  prisma: Pick<PrismaClient, "message">,
-  target: { threadId: string },
-  input: { replyToMessageId?: string; replyQuotes?: Array<{ messageId: string }> },
-): Promise<string | undefined> {
-  const id = input.replyToMessageId ?? input.replyQuotes?.[0]?.messageId;
-  if (!id) return undefined;
-  const reply = await prisma.message.findFirst({
-    where: { id, threadId: target.threadId, role: "bot" },
-    select: { botId: true },
-  });
-  return reply?.botId ?? undefined;
-}
-
-/** The bots a send wakes: the bot itself, or the group members it names (else every member). */
-export function sendTargetBotIds(
-  target:
-    | { kind: "bot"; botId: string }
-    | { kind: "group"; members: Array<{ botId: string; name: string }> },
-  input: { text?: string; mentions?: MentionTargetInput[] },
-  replied?: string,
-): string[] {
-  if (target.kind === "bot") return [target.botId];
-  return groupSendTargets(target.members, input, replied).botIds;
-}
-
-export async function resolveThreadTarget(
-  prisma: PrismaClient,
-  actor: Actor,
-  input: { botId?: string; groupId?: string },
-  options: { includeArchived?: boolean } = {},
-): Promise<ThreadTarget> {
-  const repos = createRepos(prisma);
-  const groupRepos = createGroupRepos(prisma);
-  if (input.botId) {
-    const bot = await repos.getBot(actor, input.botId, options);
-    if (!bot.thread) throw new IsolationError();
-    return {
-      kind: "bot",
-      botId: bot.id,
-      threadId: bot.thread.id,
-      bot,
-    };
-  }
-  if (input.groupId) {
-    const group = await groupRepos.getGroupTarget(actor, input.groupId);
-    if (!group.thread) throw new IsolationError();
-    const members = group.members.map((member) => ({
-      botId: member.bot.id,
-      name: member.bot.name,
-      color: member.bot.color,
-      avatarSet: resolveBotAvatarSet(member.bot.avatarSet),
-    }));
-    return {
-      kind: "group",
-      groupId: group.id,
-      threadId: group.thread.id,
-      groupName: group.name,
-      members,
-      memberBotIds: members.map((member) => member.botId),
-    };
-  }
-  throw new IsolationError();
-}
-
-export async function threadHead(prisma: PrismaClient, target: ThreadTarget) {
-  const latest = await prisma.event.findFirst({
-    where: { threadId: target.threadId },
-    orderBy: { seq: "desc" },
-    select: { seq: true },
-  });
-  return { threadId: target.threadId, cursor: latest?.seq ?? -1 };
-}
-
-/**
- * Admit a confirmed image against the model each recipient run will use: the waiting runs this
- * text answers, otherwise the run that would take it as steering, otherwise the bot's default.
- */
-async function assertImageRecipients(
-  tx: Prisma.TransactionClient,
-  actor: Actor,
-  target: { threadId: string },
-  text: string | undefined,
-  attachmentBlocks: MessageBlock[],
-  recipient: {
-    botId: string;
-    runs: Array<ImageAdmissionRun & { id: string; userId: string }>;
-    imageAdmission: Parameters<typeof assertThreadImageInput>[5];
-    /** The quote the send resolved, so image admission picks the run the text itself answers. */
-    replyToMessageId?: string;
-  },
-) {
-  if (!attachmentBlocks.some((block) => block.kind === "image")) return;
-  const { botId, runs } = recipient;
-  const answered = [];
-  for (const run of runs.filter(
-    (run) => run.status === "waiting_input" && run.userId === actor.userId,
-  )) {
-    const eligible = await eligibleWaitingTextAnswer(tx, {
-      spaceId: actor.spaceId,
-      threadId: target.threadId,
-      runId: run.id,
-      answeredByUserId: actor.userId,
-      answer: text ?? "",
-      ...(recipient.replyToMessageId ? { replyToMessageId: recipient.replyToMessageId } : {}),
-    });
-    if (eligible) answered.push(run);
-  }
-  // Another person's run never takes this message: it starts or steers the sender's own run,
-  // so only their runs can decide which model the image must suit.
-  const own = runs.filter((run) => run.userId === actor.userId);
-  const current =
-    own.find(steersUserMessage) ?? own.find((run) => STEERABLE_RUN_STATUSES.has(run.status));
-  for (const run of answered.length ? answered : [current]) {
-    await assertThreadImageInput(
-      tx as unknown as PrismaClient,
-      actor,
-      botId,
-      attachmentBlocks,
-      run && (isConversationalRun(run.trigger) || run.status === "waiting_input") ? run : undefined,
-      recipient.imageAdmission,
-    );
-  }
-}
-
-/** Intent changes the message representation, never the owned artifact. */
-function sendAttachmentBlocks(
-  blocks: Extract<MessageBlock, { kind: "image" | "file" }>[],
-  artifacts: Array<{ id: string; size: number }>,
-  handling: "confirm" | "file" | undefined,
-): Extract<MessageBlock, { kind: "image" | "file" }>[] {
-  return blocks.map((block) => {
-    if (block.kind !== "image") return block;
-    if (handling === "file")
-      return {
-        ...block,
-        kind: "file",
-        size: artifacts.find((artifact) => artifact.id === block.artifactId)!.size,
-      };
-    return handling === "confirm" ? { ...block, imageHandling: "confirm" } : block;
-  });
-}
-
 export async function sendThreadMessage(
   deps: {
     prisma: PrismaClient;
@@ -550,8 +188,10 @@ export async function sendThreadMessage(
   releaseTakeover?: (runId: string) => Promise<void>,
   /** Runs saved with the message, after the thread lock and before the message is routed. */
   startRoutines?: (tx: Prisma.TransactionClient) => Promise<Array<{ id: string; status: string }>>,
+  workTicketDigest?: string,
 ) {
   const governed = isolatedDraftMode() && !!input.clientNonce?.startsWith(dispatchPrefix);
+  if (workTicketDigest) check(!governed && !startRoutines && !isStopMessage(input), 403);
   if (
     governed &&
     (target.kind !== "bot" ||
@@ -567,9 +207,10 @@ export async function sendThreadMessage(
     throw new ORPCError("BAD_REQUEST", {
       message: "A project dispatch requires a standalone text task",
     });
-  const existing = governed
-    ? undefined
-    : await replayExistingSend(deps, target.threadId, input.clientNonce, releaseTakeover);
+  const existing =
+    governed || workTicketDigest
+      ? undefined
+      : await replayExistingSend(deps, target.threadId, input.clientNonce, releaseTakeover);
   if (existing) return existing;
   // Live events carry the call id so a spoken turn joins the call card on first
   // paint; without it the bubble shows loose until a refetch reads the nonce.
@@ -586,6 +227,10 @@ export async function sendThreadMessage(
       // A Space being deleted takes no new turns; its lock comes before the group and thread rows.
       if (!(await spaceTakesWork(tx, actor.spaceId))) throw new SpaceDeletionInProgressError();
       const author = await loadMessageAuthor(tx, actor.userId);
+      const lockBinding = workTicketDigest
+        ? (bots: string[], active: number) =>
+            lockWorkSend(tx, actor, target, input, workTicketDigest, bots, active)
+        : undefined;
       let routineRuns: Array<{ id: string; status: string }> = [];
       const picked = input.replyQuotes
         ? await pickReplyQuotes(
@@ -707,7 +352,7 @@ export async function sendThreadMessage(
             select: { id: true },
           }))
         )
-          throw new ORPCError("CONFLICT", { message: "Project dispatch already used" });
+          throw new ProjectDispatchAlreadyUsedError();
         routineRuns = (await startRoutines?.(tx)) ?? [];
         const activeRuns = await tx.run.findMany({
           where: {
@@ -728,6 +373,7 @@ export async function sendThreadMessage(
             routine: { select: { inChat: true } },
           },
         });
+        const bind = lockBinding && (await lockBinding([target.botId], activeRuns.length));
         if (governed && activeRuns.length)
           throw new ORPCError("CONFLICT", {
             message: "Bot is busy; retry this dispatch after its active task",
@@ -923,6 +569,7 @@ export async function sendThreadMessage(
           },
         });
         await tx.message.update({ where: { id: message.id }, data: { runId: run.id } });
+        if (bind) await bind(message.id, run);
         await cancelSupersededQueuedRuns(tx, {
           threadId: target.threadId,
           botIds: [target.botId],
@@ -991,6 +638,7 @@ export async function sendThreadMessage(
           updatedAt: true,
         },
       });
+      const bind = lockBinding && (await lockBinding(targetBotIds, activeRuns.length));
       // A plain message while members wait on the sender answers the sender's latest question
       // only; questions waiting on someone else stay on their cards, and so does a card that
       // waits for a click, which typed text cannot answer.
@@ -1195,12 +843,14 @@ export async function sendThreadMessage(
       const firstRun = runs[0];
       // The message belongs to a run of the sender's, never to one another member started.
       const ownRun = runs.find((run) => run.userId === actor.userId);
+      if (bind) check(ownRun && runs.length === 1);
       // The event names the bot of the run it carries, so clients pair them correctly.
       const eventBotId = ownRun?.botId ?? firstRun?.botId ?? targetBotIds[0];
       if (!eventBotId) throw new IsolationError("Group send did not resolve a target");
       if (firstRun) {
         if (ownRun) {
           await tx.message.update({ where: { id: message.id }, data: { runId: ownRun.id } });
+          if (bind) await bind(message.id, ownRun);
         }
         const createdRuns = runs.filter(
           (run) => !activeByBotId.has(run.botId) && !answeredByBotId.has(run.botId),
@@ -1238,9 +888,10 @@ export async function sendThreadMessage(
     }, THREAD_LOCK_TRANSACTION_OPTIONS);
 
   const committed = await withTransactionRetry(commit).catch(async (error) => {
+    if (workTicketDigest) throw error;
     if (governed) {
       if (await findSendReceipt(deps.prisma, target.threadId, input.clientNonce!))
-        throw new ORPCError("CONFLICT", { message: "Project dispatch already used" });
+        throw new ProjectDispatchAlreadyUsedError();
       throw error;
     }
     const winner = await replayExistingSend(

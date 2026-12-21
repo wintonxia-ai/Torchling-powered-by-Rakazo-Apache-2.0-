@@ -134,6 +134,8 @@ const usageFor = (input: Input): UsageBreakdown => ({
   overTime: [{ date: "2026-11-10", ...point(3, 400, 0.04) }],
 });
 
+// V3 numbers visible rows in order. The model filter keeps its stable references in both shells.
+const v3 = import.meta.env.VITE_TORCHLING_V3 === "1";
 const settle = () => act(flush);
 
 async function renderPanel(
@@ -248,7 +250,7 @@ it("shows every bot's usage first, then narrows it by bot, model and date range"
       [...panel.container.querySelectorAll("tbody tr")].map((row) =>
         [...row.querySelectorAll("td")].map((cell) => cell.textContent),
       ),
-    ).toEqual([["2. Unlisted model", "3", "399", "250", "1", "$0.04"]]);
+    ).toEqual([[v3 ? "1.Unlisted model" : "2. Unlisted model", "3", "399", "250", "1", "$0.04"]]);
 
     await panel.choose("Bot", "Alpha");
     expect(breakdown.fetch).toHaveBeenLastCalledWith({ range: "30d", botId: "bot-a" });
@@ -452,7 +454,11 @@ it("names models and providers by their labels, and hides identifiers when none 
       [...panel.container.querySelectorAll("tbody tr")].map(
         (row) => row.querySelector("td")?.textContent,
       ),
-    ).toEqual(["5. GPT-6 LunaChatGPT", "4. Unlisted model"]);
+    ).toEqual(
+      v3
+        ? ["1.GPT-6 LunaChatGPT", "2.Unlisted model"]
+        : ["5. GPT-6 LunaChatGPT", "4. Unlisted model"],
+    );
     expect(await panel.options("Model")).toEqual([
       "All models",
       "5. GPT-6 Luna",
@@ -477,7 +483,7 @@ it("distinguishes a failed catalog read from an unlisted model", async () => {
   }
 });
 
-it("uses stable matching references for table rows and colliding final filter labels", async () => {
+it("keeps filter references stable and numbers colliding model rows by shell", async () => {
   const entries = [
     { provider: "a", id: "opaque-a", label: "Foo (Bar)", providerName: "Quux" },
     { provider: "b", id: "opaque-b", label: "Foo", providerName: "Bar" },
@@ -498,7 +504,7 @@ it("uses stable matching references for table rows and colliding final filter la
       [...panel.container.querySelectorAll("tbody tr")].map(
         (row) => row.querySelector("td > div")?.textContent,
       );
-    expect(rowLabels()).toEqual(labels);
+    expect(rowLabels()).toEqual(v3 ? ["1.Foo (Bar)", "2.Foo (Bar)", "3.Foo (Baz)"] : labels);
     await panel.choose("Model", labels[1]!);
     expect(breakdown.fetch).toHaveBeenLastCalledWith({
       range: "7d",
@@ -508,7 +514,9 @@ it("uses stable matching references for table rows and colliding final filter la
     options = [...options].reverse();
     await panel.pick("Today");
     expect(await panel.options("Model")).toEqual(["All models", ...[...labels].reverse()]);
-    expect(rowLabels()).toEqual([...labels].reverse());
+    expect(rowLabels()).toEqual(
+      v3 ? ["1.Foo (Baz)", "2.Foo (Bar)", "3.Foo (Bar)"] : [...labels].reverse(),
+    );
     expect(panel.container.textContent).not.toContain("opaque-");
   } finally {
     await panel.unmount();
@@ -527,7 +535,7 @@ it("keeps a known provider name when the recorded model is no longer listed", as
     }));
     await panel.pick("7 days");
     expect(panel.container.querySelector("tbody tr td")?.textContent).toBe(
-      "Unlisted modelAlpha AI",
+      v3 ? "1.Unlisted modelAlpha AI" : "Unlisted modelAlpha AI",
     );
     expect(panel.container.textContent).not.toContain("retired-opaque-id");
     expect(await panel.options("Model")).toEqual(["All models", "Unlisted model"]);
@@ -570,7 +578,11 @@ it("keeps cached catalog names and unlisted labels after a failed refresh", asyn
       [...panel.container.querySelectorAll("tbody tr")].map(
         (row) => row.querySelector("td")?.textContent,
       ),
-    ).toEqual(["Known modelKnown provider", "Unlisted model"]);
+    ).toEqual(
+      v3
+        ? ["1.Known modelKnown provider", "2.Unlisted model"]
+        : ["Known modelKnown provider", "Unlisted model"],
+    );
     expect(await panel.options("Model")).toEqual(["All models", "Known model", "Unlisted model"]);
     expect(panel.container.textContent).not.toContain("Model name unavailable");
   } finally {

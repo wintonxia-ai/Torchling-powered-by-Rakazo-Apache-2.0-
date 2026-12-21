@@ -146,7 +146,7 @@ export const areas = [
         mobileGap: "n/a on a phone.",
         exact: ["src/commands/commands.contract"],
         status: "partial",
-        gap: "No Import an agent row, since Exact cannot import one yet, and no Labs row. Opens on a window only.",
+        gap: "No Import an agent row, since Exact cannot import one yet. Opens on a window only.",
       },
     ],
   },
@@ -671,14 +671,6 @@ export const areas = [
         mobile: ["(settings)/messaging"],
         exact: [],
         status: "missing",
-      },
-      {
-        id: "labs",
-        name: "Labs",
-        web: ["settings:labs"],
-        mobile: ["(settings)/labs"],
-        exact: ["pane:labs"],
-        status: "done",
       },
       {
         id: "ai-data-sharing",

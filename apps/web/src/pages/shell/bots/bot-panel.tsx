@@ -32,8 +32,11 @@ import { composerDraftKey, offerComposerText } from "../../../lib/composer/compo
 import { lazyComponent } from "../../../lib/platform/preload-recovery";
 import { useSpaceQueries } from "../../../lib/query/query";
 import { errorText } from "../../../lib/query/user-error";
+import { useOrganizationBot, usePersonalBotKind } from "../../../shell-v3/workspace-context";
+import { ArchiveGroup, SaveStatus } from "../../../stage-a/live/Experience";
 import { ROUTINE_PREVIEW_COUNT, RoutineList } from "../../routines/RoutineList";
 import { AvatarStudioPopover } from "./avatar-studio-popover";
+import { BotProfile } from "./bot-profile";
 import {
   DescriptionGroup,
   ModelRow,
@@ -43,7 +46,6 @@ import {
   ToolsGroup,
   VoiceRow,
 } from "./bot-settings-sections";
-import { BotProfile } from "./bot-profile";
 import { InstructionSettings } from "./instruction-settings";
 
 const ScratchpadSection = lazyComponent(() =>
@@ -66,6 +68,9 @@ function advancedValues(bot: Bot) {
 }
 
 /** The panel itself, or one of its whole lists. */
+const PrivateBotActions = lazyComponent(() =>
+  import("./private-bot-actions").then((m) => m.PrivateBotActions),
+);
 export type BotPanelView = "settings" | "routines" | "pages";
 
 /**
@@ -207,7 +212,10 @@ export function BotSettings({
   }, [bot.disabledBuiltinTools]);
   // Shared with the model and voice settings, so a revisit paints at once and refreshes behind.
   const queries = useSpaceQueries();
-  const refresh = { refetchOnMount: "always" } as const;
+  const team = useOrganizationBot(bot.spaceId);
+  const homeKind = usePersonalBotKind(bot.spaceId, bot.id);
+  const [action, setAction] = useState<"archive" | "restore" | null>(null);
+  const refresh = { refetchOnMount: "always", enabled: !team } as const;
   const voices = useQuery({ ...queries.voice.voices.queryOptions({ input: {} }), ...refresh }).data;
   const credentialsQuery = useQuery({ ...queries.models.credentials.queryOptions(), ...refresh });
   const catalogQuery = useQuery({ ...queries.models.list.queryOptions(), ...refresh });
@@ -345,6 +353,22 @@ export function BotSettings({
       const nextDescription = (
         patchOverrides?.description !== undefined ? patchOverrides.description : description
       ).trim();
+      if (patchOverrides?.name !== undefined || patchOverrides?.description !== undefined) {
+        const patch = {
+          ...(patchOverrides.name !== undefined &&
+          nextName &&
+          nextName !== savedNameRef.current.trim()
+            ? { name: nextName }
+            : {}),
+          ...(patchOverrides.description !== undefined
+            ? botProfilePatch(savedDescriptionRef.current, nextDescription)
+            : {}),
+        };
+        if (Object.keys(patch).length) await onSave(patch);
+        if (patch.name) savedNameRef.current = patch.name;
+        if (patch.description !== undefined) savedDescriptionRef.current = patch.description;
+        return;
+      }
       const nextNotify =
         patchOverrides?.notifyOnFinish !== undefined
           ? patchOverrides.notifyOnFinish
@@ -501,7 +525,10 @@ export function BotSettings({
     if (advancedSnapshot !== savedAdvanced) void enqueueSave();
   }, [advancedSnapshot]);
 
-  const email = useQuery(queries.bots.emailAddress.queryOptions({ input: { botId: bot.id } })).data;
+  const email = useQuery({
+    ...queries.bots.emailAddress.queryOptions({ input: { botId: bot.id } }),
+    enabled: !team,
+  }).data;
   const canGenerateAvatar = useQuery(queries.botAvatars.generation.queryOptions()).data?.available;
   const askForPictures = () => {
     offerComposerText(
@@ -518,7 +545,11 @@ export function BotSettings({
   );
 
   const companyProfile = import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1";
-  const instructions = <InstructionSettings key={bot.id} bot={bot} profile={companyProfile} />;
+  const instructions = team ? (
+    <p>组织 Bot 的岗位与职责由组织负责人在成员管理中调整。</p>
+  ) : (
+    <InstructionSettings key={bot.id} bot={bot} profile={companyProfile} />
+  );
   const memory = (
     <ErrorBoundary fallback={<SectionLoadFailed />}>
       <Suspense fallback={null}>
@@ -560,6 +591,13 @@ export function BotSettings({
   );
   return (
     <div data-testid="bot-settings">
+      {action &&
+      homeKind &&
+      (action === "restore" ? homeKind === "main" : homeKind === "secondary") ? (
+        <Suspense fallback={null}>
+          <PrivateBotActions action={action} bot={bot} close={() => setAction(null)} />
+        </Suspense>
+      ) : null}
       {view !== "settings" ? (
         <div className="mb-4 flex items-center justify-between">
           <Button
@@ -580,7 +618,8 @@ export function BotSettings({
       {view === "pages" ? <PagesList botId={bot.id} /> : null}
       {/* Stays mounted so drafts and the open sections survive a visit to a whole list. */}
       <div hidden={view !== "settings"}>
-        <div className="mb-4 flex items-center justify-end gap-2">
+        <div className="sticky top-0 z-10 mb-4 flex items-center justify-end gap-2 border-b bg-background py-2">
+          <SaveStatus feedback={cardFeedback} />
           <DropdownMenu>
             <DropdownMenuTrigger
               render={<Button variant="floating" size="icon" aria-label={t`More actions`} />}
@@ -601,6 +640,12 @@ export function BotSettings({
               >
                 <Trans>Export</Trans>
               </DropdownMenuItem>
+              {homeKind === "main" ? (
+                <DropdownMenuItem onClick={() => setAction("restore")}>
+                  恢复已停用的私人 Bot
+                </DropdownMenuItem>
+              ) : null}
+
               <DropdownMenuItem variant="destructive" onClick={onClear}>
                 <Trans>Clear conversation</Trans>
               </DropdownMenuItem>
@@ -608,6 +653,7 @@ export function BotSettings({
           </DropdownMenu>
           {headerButtons}
         </div>
+        {homeKind === "secondary" && <ArchiveGroup onArchive={() => setAction("archive")} />}
         <div
           data-testid="bot-profile-header"
           className="flex flex-col items-center pb-5 text-center"
@@ -662,177 +708,189 @@ export function BotSettings({
             cardSummary={savedDescriptionRef.current}
           />
         ) : null}
-        <div className="space-y-6">
-          {computer ? (
-            <PanelSection label={<Trans>Computer</Trans>}>{computer}</PanelSection>
-          ) : null}
-          {routines ? (
-            <PanelSection
-              label={
-                routineCount > ROUTINE_PREVIEW_COUNT ? (
-                  <button
-                    type="button"
-                    onClick={() => onViewChange?.("routines")}
-                    className="flex items-center gap-1 rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <Trans>Routines</Trans>
-                    <ChevronRight aria-hidden="true" className="size-3.5 rtl:rotate-180" />
-                  </button>
-                ) : (
-                  <Trans>Routines</Trans>
-                )
-              }
-              action={
-                routineCount > 0 ? (
-                  <Button
-                    variant="ghost"
-                    size="icon-xs"
-                    data-testid="routine-create-button"
-                    aria-label={t`Create routine`}
-                    onClick={routines.onCreate}
-                  >
-                    <Plus className="size-4" />
-                  </Button>
-                ) : null
-              }
-            >
-              <RoutineList {...routines} preview />
-            </PanelSection>
-          ) : null}
-          <PagesList botId={bot.id} preview={{ onOpenAll: () => onViewChange?.("pages") }} />
-        </div>
-        <ErrorBoundary fallback={<SectionLoadFailed />}>
-          <Suspense fallback={null}>
-            <ScratchpadSection botId={bot.id} />
-          </Suspense>
-        </ErrorBoundary>
-        <div className="mt-6" data-testid="bot-settings-advanced">
-          <SectionHeading variant="label" className="flex min-h-6 items-center">
-            <button
-              type="button"
-              aria-expanded={settingsOpen}
-              aria-controls={`${ids}-settings`}
-              onClick={() => setSettingsOpen((open) => !open)}
-              className="-my-2 flex min-h-10 w-full items-center gap-1 rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <Trans>Settings</Trans>
-              <ChevronDown
-                aria-hidden="true"
-                className={`size-3.5 transition-transform ${settingsOpen ? "rotate-180" : ""}`}
-              />
-            </button>
-          </SectionHeading>
-          {/* Stays mounted so an instructions or description draft survives folding it away. */}
-          <div id={`${ids}-settings`} hidden={!settingsOpen} className="space-y-6 pt-2">
-            <SettingsCard>
-              <ModelRow
-                ids={ids}
-                containerRef={modelRef}
-                choices={modelChoices}
-                value={shownKey}
-                onModelChange={(key) => {
-                  setModelKey(savedModelKey(key));
-                  setThinkingLevel("");
-                }}
-                thinkingOptions={thinkingOptions}
-                thinkingLevel={(thinkingLevel || defaultThinkingLevel) as ThinkingLevel}
-                onThinkingLevelChange={(level) =>
-                  setThinkingLevel(savedThinkingLevel(level as ThinkingLevel) ?? "")
-                }
-              />
-              <SwitchRow
-                id={`${ids}-notify-finish`}
-                label={<Trans>Notifications</Trans>}
-                checked={notifyOnFinish}
-                onChange={(checked) => {
-                  setNotifyOnFinish(checked);
-                  void enqueueSave({ notifyOnFinish: checked });
-                }}
-              />
-              <SwitchRow
-                id={`${ids}-own-computer`}
-                label={<Trans>Own computer</Trans>}
-                checked={computerMode === "dedicated"}
-                disabled={saving}
-                onChange={(checked) => setComputerMode(checked ? "dedicated" : "team")}
-              />
-              {/* Read only once the settings are open: listing versions reads object storage. */}
-              {settingsOpen ? <ComputerHomeVersions botId={bot.id} /> : null}
-              {changed.readAloud ? (
-                <SwitchRow
-                  id={`${ids}-auto-speak`}
-                  label={<Trans>Read replies aloud</Trans>}
-                  checked={autoSpeak}
-                  onChange={setAutoSpeak}
-                />
+        {!team && (
+          <>
+            <div className="space-y-6">
+              {computer ? (
+                <PanelSection label={<Trans>Computer</Trans>}>{computer}</PanelSection>
               ) : null}
-              {changed.readAloud && voices?.length ? (
-                <VoiceRow
-                  ids={ids}
-                  voices={voices}
-                  voiceId={voiceId}
-                  onVoiceIdChange={setVoiceId}
-                />
+              {routines ? (
+                <PanelSection
+                  label={
+                    routineCount > ROUTINE_PREVIEW_COUNT ? (
+                      <button
+                        type="button"
+                        onClick={() => onViewChange?.("routines")}
+                        className="flex items-center gap-1 rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <Trans>Routines</Trans>
+                        <ChevronRight aria-hidden="true" className="size-3.5 rtl:rotate-180" />
+                      </button>
+                    ) : (
+                      <Trans>Routines</Trans>
+                    )
+                  }
+                  action={
+                    routineCount > 0 ? (
+                      <Button
+                        variant="ghost"
+                        size="icon-xs"
+                        data-testid="routine-create-button"
+                        aria-label={t`Create routine`}
+                        onClick={routines.onCreate}
+                      >
+                        <Plus className="size-4" />
+                      </Button>
+                    ) : null
+                  }
+                >
+                  <RoutineList {...routines} preview />
+                </PanelSection>
               ) : null}
-              {changed.dailyCheckIns ? (
-                <SwitchRow
-                  id={`${ids}-daily-check-ins`}
-                  label={<Trans>Daily check-ins on unfinished work</Trans>}
-                  checked={dailyCheckIns}
-                  disabled={saving}
-                  onChange={(checked) => {
-                    setDailyCheckIns(checked);
-                    void enqueueSave({ dailyCheckIns: checked });
-                  }}
-                />
-              ) : null}
-              {changed.crossSpaceCommunication ? (
-                <SwitchRow
-                  id={`${ids}-cross-space`}
-                  label={<Trans>Allow cross-space bot communication</Trans>}
-                  checked={crossSpaceCommunication}
-                  disabled={saving}
-                  onChange={(checked) => {
-                    setCrossSpaceCommunication(checked);
-                    void enqueueSave({ crossSpaceCommunication: checked });
-                  }}
-                />
-              ) : null}
-              {changed.fleetManagement ? (
-                <SwitchRow
-                  id={`${ids}-fleet-management`}
-                  label={<Trans>Manage other bots</Trans>}
-                  checked={fleetManagement}
-                  disabled={saving}
-                  onChange={(checked) => {
-                    setFleetManagement(checked);
-                    void enqueueSave({ fleetManagement: checked });
-                  }}
-                />
-              ) : null}
-            </SettingsCard>
-            <LoginBotSettings botId={bot.id} />
-            {companyProfile ? null : (
-              <>
-                {instructions}
-                {memory}
-                {card}
-              </>
-            )}
-            {changed.tools ? (
-              <ToolsGroup
-                ids={ids}
-                disabledBuiltinTools={disabledBuiltinTools}
-                onDisable={disableBuiltinTool}
-                onEnable={(toolName) => {
-                  const next = disabledBuiltinTools.filter((entry) => entry !== toolName);
-                  setDisabledBuiltinTools(next);
-                  void enqueueSave({ disabledBuiltinTools: next });
-                }}
-              />
-            ) : null}
-          </div>
-        </div>
+              <PagesList botId={bot.id} preview={{ onOpenAll: () => onViewChange?.("pages") }} />
+            </div>
+            <ErrorBoundary fallback={<SectionLoadFailed />}>
+              <Suspense fallback={null}>
+                <ScratchpadSection botId={bot.id} />
+              </Suspense>
+            </ErrorBoundary>
+            <div className="mt-6" data-testid="bot-settings-advanced">
+              <SectionHeading variant="label" className="flex min-h-6 items-center">
+                <button
+                  type="button"
+                  aria-expanded={settingsOpen}
+                  aria-controls={`${ids}-settings`}
+                  onClick={() => setSettingsOpen((open) => !open)}
+                  className="-my-2 flex min-h-10 w-full items-center gap-1 rounded-sm outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <Trans>Settings</Trans>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className={`size-3.5 transition-transform ${settingsOpen ? "rotate-180" : ""}`}
+                  />
+                </button>
+              </SectionHeading>
+              {/* Stays mounted so an instructions or description draft survives folding it away. */}
+              <div id={`${ids}-settings`} hidden={!settingsOpen} className="space-y-6 pt-2">
+                <SettingsCard>
+                  <ModelRow
+                    ids={ids}
+                    containerRef={modelRef}
+                    choices={modelChoices}
+                    value={shownKey}
+                    onModelChange={(key) => {
+                      setModelKey(savedModelKey(key));
+                      setThinkingLevel("");
+                    }}
+                    thinkingOptions={thinkingOptions}
+                    thinkingLevel={(thinkingLevel || defaultThinkingLevel) as ThinkingLevel}
+                    onThinkingLevelChange={(level) =>
+                      setThinkingLevel(savedThinkingLevel(level as ThinkingLevel) ?? "")
+                    }
+                  />
+                  <SwitchRow
+                    id={`${ids}-notify-finish`}
+                    label={<Trans>Notifications</Trans>}
+                    checked={notifyOnFinish}
+                    onChange={(checked) => {
+                      setNotifyOnFinish(checked);
+                      void enqueueSave({ notifyOnFinish: checked });
+                    }}
+                  />
+                  <SwitchRow
+                    id={`${ids}-own-computer`}
+                    label={<Trans>Own computer</Trans>}
+                    checked={computerMode === "dedicated"}
+                    disabled={saving}
+                    onChange={(checked) => setComputerMode(checked ? "dedicated" : "team")}
+                  />
+                  {/* Read only once the settings are open: listing versions reads object storage. */}
+                  {settingsOpen ? <ComputerHomeVersions botId={bot.id} /> : null}
+                  {changed.readAloud ? (
+                    <SwitchRow
+                      id={`${ids}-auto-speak`}
+                      label={<Trans>Read replies aloud</Trans>}
+                      checked={autoSpeak}
+                      onChange={setAutoSpeak}
+                    />
+                  ) : null}
+                  {changed.readAloud && voices?.length ? (
+                    <VoiceRow
+                      ids={ids}
+                      voices={voices}
+                      voiceId={voiceId}
+                      onVoiceIdChange={setVoiceId}
+                    />
+                  ) : null}
+                  {changed.dailyCheckIns ? (
+                    <SwitchRow
+                      id={`${ids}-daily-check-ins`}
+                      label={<Trans>Daily check-ins on unfinished work</Trans>}
+                      checked={dailyCheckIns}
+                      disabled={saving}
+                      onChange={(checked) => {
+                        setDailyCheckIns(checked);
+                        void enqueueSave({ dailyCheckIns: checked });
+                      }}
+                    />
+                  ) : null}
+                  {changed.crossSpaceCommunication ? (
+                    <SwitchRow
+                      id={`${ids}-cross-space`}
+                      label={
+                        <span>
+                          跨空间通信
+                          <span className="block text-body-sm text-muted-foreground">
+                            需先在跨组织工作流中启用连线。关闭后，此 Bot
+                            也不能沿已授权连线向外发送。
+                          </span>
+                        </span>
+                      }
+                      checked={crossSpaceCommunication}
+                      disabled={saving}
+                      onChange={(checked) => {
+                        setCrossSpaceCommunication(checked);
+                        void enqueueSave({ crossSpaceCommunication: checked });
+                      }}
+                    />
+                  ) : null}
+                  {changed.fleetManagement ? (
+                    <SwitchRow
+                      id={`${ids}-fleet-management`}
+                      label={<Trans>Manage other bots</Trans>}
+                      checked={fleetManagement}
+                      disabled={saving}
+                      onChange={(checked) => {
+                        setFleetManagement(checked);
+                        void enqueueSave({ fleetManagement: checked });
+                      }}
+                    />
+                  ) : null}
+                </SettingsCard>
+                <LoginBotSettings botId={bot.id} />
+                {companyProfile ? null : (
+                  <>
+                    {instructions}
+                    {memory}
+                    {card}
+                  </>
+                )}
+                {changed.tools ? (
+                  <ToolsGroup
+                    ids={ids}
+                    disabledBuiltinTools={disabledBuiltinTools}
+                    onDisable={disableBuiltinTool}
+                    onEnable={(toolName) => {
+                      const next = disabledBuiltinTools.filter((entry) => entry !== toolName);
+                      setDisabledBuiltinTools(next);
+                      void enqueueSave({ disabledBuiltinTools: next });
+                    }}
+                  />
+                ) : null}
+              </div>
+            </div>
+          </>
+        )}
         {error ? <p className="mt-2 text-body-sm text-destructive">{error}</p> : null}
       </div>
     </div>

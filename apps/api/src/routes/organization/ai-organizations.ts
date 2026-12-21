@@ -1,0 +1,311 @@
+import type { Actor } from "@rakazo/contracts";
+import { BOT_TEMPLATES, ClientError } from "@rakazo/core";
+import type { PrismaClient } from "@rakazo/db";
+import {
+  companyPolicyOrg,
+  companyWorkspaceOrg,
+  createPrivateAiTeam,
+  enqueueBotTorchLinkLifecycle,
+  runAsTenant,
+} from "@rakazo/db";
+import type { Hono } from "hono";
+import { z } from "zod";
+import { parseJson } from "../../http/http-body.js";
+import { requestBodyLimit } from "../../http/request-body-limit.js";
+import { mountOrganizationConfirmation } from "../stage-a/live/org-confirm.js";
+import { checkTemplate, templateRef } from "../torchling-org/template-source.js";
+
+import {
+  memberError,
+  mountMemberConfirmation,
+  proposeMember,
+  proposeTeamMember,
+  removeMember,
+  removeTeamMember,
+} from "./ai-team-members.js";
+
+const field = (max: number) =>
+  z
+    .string()
+    .trim()
+    .min(1)
+    .max(max)
+    .refine((s) => !s.includes("\0"));
+const create = z.strictObject({
+  action: z.literal("create"),
+  templateRef: templateRef.optional(),
+  requestId: z.uuid(),
+  kind: z.enum(["evolution", "coding", "custom"]),
+  name: field(60),
+  charter: field(4000),
+  members: z
+    .array(z.strictObject({ template: field(20), name: field(80).optional() }))
+    .min(1)
+    .max(16),
+});
+const draft = z.strictObject({
+  action: z.literal("propose"),
+  id: z.uuid(),
+  revision: z.int().positive(),
+  charter: field(4000),
+});
+const archive = z.strictObject({
+  action: z.literal("archive"),
+  id: z.uuid(),
+  expectedRevision: z.int().positive(),
+  expectedMemberRevision: z.int().positive(),
+  confirmName: field(120),
+});
+const archived = z.object({
+  archived: z.literal(true),
+  teamId: z.uuid(),
+  spaceId: z.string(),
+  archivedBotIds: z.array(z.string()),
+  unlinkedBotIds: z.array(z.string()),
+  archivedAt: z.string(),
+  disabledWorkflows: z.int(),
+  closedTaskStates: z.int(),
+});
+const commands = z.discriminatedUnion("action", [
+  create,
+  draft,
+  proposeMember,
+  removeMember,
+  archive,
+]);
+type Team = {
+  isDefault: boolean;
+  id: string;
+  name: string;
+  space: string;
+  leader: string;
+  charter: string;
+  kind: string;
+  revision: number;
+  memberRevision: number;
+  canManageMembers?: boolean;
+  candidates?: { id: string; name: string }[];
+  members: {
+    id: string;
+    name: string;
+    template: string;
+    applications: string[];
+    membershipKind: "native" | "external_link";
+    isLead: boolean;
+    isPersonalMain: boolean;
+    hasActivePublicOrProjectPost: boolean;
+    canRemoveOrArchive: boolean;
+  }[];
+  retrospective?: {
+    workflow: string;
+    node: string;
+    reason: string;
+    failures: number;
+    lastFailure: string;
+    laterCompletions: number;
+  }[];
+  pending: { id: string; charter: string } | null;
+};
+
+export function mountAiOrganizations(
+  app: Hono,
+  db: PrismaClient,
+  origin: string,
+  sessionFor: (r: Request) => Promise<{ actor: Actor; sessionId: string } | null>,
+) {
+  if (!companyWorkspaceOrg()) return;
+  const path = "/api/v1/torchling/ai-organizations";
+  mountMemberConfirmation(app, db, origin, sessionFor);
+  mountOrganizationConfirmation(app, db, origin, sessionFor);
+  app.use(path, requestBodyLimit(32000));
+  app.on(["GET", "POST"], path, async (c) => {
+    c.header("Cache-Control", "private, no-store");
+    const session = await sessionFor(c.req.raw);
+    if (!session) return c.json({ error: "请先登录" }, 401);
+    const { actor } = session;
+    const writing = c.req.method === "POST";
+    if (
+      writing &&
+      (c.req.header("origin") !== origin ||
+        c.req.header("content-type")?.split(";")[0] !== "application/json")
+    )
+      return c.json({ error: "请求来源无效" }, 403);
+    const parsed = writing ? commands.safeParse(parseJson(await c.req.text())) : null;
+    if (parsed && !parsed.success) return c.json({ error: "请检查组织名称、纲领和成员" }, 400);
+    const op = parsed?.data;
+    try {
+      const result = await db.$transaction(async (tx) => {
+        if (op?.action === "archive") {
+          const org = companyWorkspaceOrg();
+          if (!org || c.req.header("x-rakazo-space-id") !== actor.spaceId)
+            throw new ClientError("FORBIDDEN", "请在目标组织空间内操作");
+          const [row] = await tx.$queryRaw<
+            { value: unknown }[]
+          >`SELECT torchling_governance.archive_ai_organization(${org},${session.sessionId},${op.id}::uuid,${op.expectedRevision}::int,${op.expectedMemberRevision}::int,${op.confirmName}) AS value`;
+          const code = z.object({ code: z.string() }).safeParse(row?.value);
+          if (code.success) {
+            switch (code.data.code) {
+              case "NAME_MISMATCH":
+                throw new ClientError("BAD_REQUEST", "请输入与组织名称完全一致的确认文本");
+              case "DEFAULT_ORG_PROTECTED":
+                throw new ClientError("CONFLICT", "默认进化组织不可归档");
+              case "ACTIVE_RUNS_EXIST":
+                throw new ClientError(
+                  "CONFLICT",
+                  "该组织仍有运行中的会话，请等待结束或停止后再归档",
+                );
+              case "ALREADY_ARCHIVED":
+              case "CONFLICT":
+                throw new ClientError("CONFLICT", "组织状态已变化，请刷新后重试");
+              default:
+                throw new ClientError("FORBIDDEN", "仅组织所有者可在目标组织空间内归档");
+            }
+          }
+          const result = archived.parse(row?.value);
+          if (result.spaceId !== actor.spaceId || result.teamId !== op.id)
+            throw new ClientError("FORBIDDEN", "组织空间不一致");
+          for (const botId of result.archivedBotIds)
+            await enqueueBotTorchLinkLifecycle(tx, {
+              orgId: org,
+              userId: actor.userId,
+              spaceId: result.spaceId,
+              botId,
+              action: "archive",
+            });
+          return result;
+        }
+        const org = await companyPolicyOrg(tx, actor);
+        const uid = actor.userId;
+        if (!org) throw new ClientError("FORBIDDEN", "当前账号无法管理私人组织");
+        if (
+          op?.action === "create" &&
+          op.templateRef?.kind === "platform" &&
+          process.env.TORCHLING_PUBLIC_LIBRARY_READ !== "0"
+        )
+          throw new ClientError("CONFLICT", "请重新选择新版组织蓝图。");
+        if (
+          op?.action === "proposeMember" &&
+          op.templateRef?.kind === "platform" &&
+          /^J/.test(op.templateRef.id)
+        )
+          throw new ClientError("CONFLICT", "请核对岗位六栏后提交岗位提案。");
+        if (op?.action === "create" || op?.action === "proposeMember")
+          await checkTemplate(
+            tx,
+            op.templateRef,
+            op.action === "create" ? "ai-org-templates" : "role-templates",
+            { org, sid: session.sessionId },
+          );
+        if (op?.action === "create")
+          return { id: await createPrivateAiTeam(tx, org, uid, op, false, session.sessionId) };
+        if (op?.action === "removeMember") return removeTeamMember(tx, session, op);
+        if (op?.action === "proposeMember") return proposeTeamMember(tx, session, op);
+        if (op?.action === "propose") {
+          const [change] = await tx.$queryRaw<
+            { id: string }[]
+          >`INSERT INTO torchling_governance.ai_org_changes(ai_org,author,base_revision,charter)
+            SELECT id,owner_id,revision,${op.charter} FROM torchling_governance.ai_organizations
+            WHERE id=${op.id}::uuid AND org=${org} AND owner_id=${uid} AND revision=${op.revision}
+              AND (is_default IS FALSE OR EXISTS (SELECT FROM public.member m WHERE m."organizationId"=${org}
+                AND m."userId"=${uid} AND m.role IN ('owner','admin'))) RETURNING id`;
+          if (!change) throw new ClientError("CONFLICT", "组织状态已更新，请刷新后重试");
+          return change;
+        }
+        const items = await tx.$queryRaw<
+          Team[]
+        >`SELECT a.id,a.name,a.is_default AS "isDefault",a.space_id AS space,a.leader,a.charter,a.kind,a.revision,a.member_revision AS "memberRevision",
+          (SELECT coalesce(jsonb_agg(jsonb_build_object(
+              'workflow',x.workflow,'node',x.title,'reason',x.issue,'failures',x.failures,
+              'lastFailure',x.last_failure,'laterCompletions',x.later_completions
+            ) ORDER BY x.last_failure DESC),'[]'::jsonb) FROM (
+              SELECT DISTINCT ON (h.last_failure,h.draft_id,h.node)
+                coalesce(r.definition->>'name','未命名工作流') AS workflow,
+                coalesce(n.elem->>'name','未命名节点') AS title,
+                h.failures,h.last_failure,h.draft_id,h.node,
+                CASE WHEN w.reason LIKE '交付表格%金额%不符%' THEN '金额校验未通过'
+                  WHEN w.reason LIKE '指定的自训技能不可用%' THEN '技能或岗位授权不匹配'
+                  ELSE '节点执行未通过' END AS issue,
+                (SELECT count(*) FROM torchling_governance.workflow_instances ni
+                  JOIN torchling_governance.workflow_node_runs nw ON nw.instance=ni.id
+                  WHERE ni.org=a.org AND ni.owner_id=a.owner_id AND ni.space_id=a.space_id
+                    AND ni.draft_id=h.draft_id AND nw.node=h.node AND nw.state='completed'
+                    AND nw.updated_at>h.last_failure) AS later_completions
+              FROM (
+                SELECT i.draft_id,f.node,count(DISTINCT i.id) AS failures,max(f.updated_at) AS last_failure,
+                  (array_agg(i.id ORDER BY f.updated_at DESC,i.id))[1] AS last_id
+                FROM torchling_governance.workflow_instances i
+                JOIN torchling_governance.workflow_node_runs f ON f.instance=i.id
+                WHERE i.org=a.org AND i.owner_id=a.owner_id AND i.space_id=a.space_id
+                  AND f.state='failed' AND f.updated_at>=now()-interval '30 days'
+                GROUP BY i.draft_id,f.node ORDER BY last_failure DESC,i.draft_id,f.node LIMIT 5
+              ) h
+              JOIN torchling_governance.workflow_instances wi ON wi.id=h.last_id
+              JOIN torchling_governance.workflow_node_runs w ON w.instance=h.last_id AND w.node=h.node
+              JOIN torchling_governance.workflow_releases r ON r.org=wi.org AND r.owner_id=wi.owner_id
+                AND r.space_id=wi.space_id AND r.draft_id=wi.draft_id AND r.revision=wi.revision
+              LEFT JOIN LATERAL jsonb_array_elements(r.definition->'nodes') n(elem) ON n.elem->>'id'=h.node::text
+              ORDER BY h.last_failure DESC,h.draft_id,h.node
+            ) x) AS retrospective,
+          '[]'::jsonb AS members,
+          (SELECT jsonb_build_object('id',d.id,'charter',d.charter) FROM torchling_governance.ai_org_changes d
+           WHERE d.ai_org=a.id AND d.author=${uid} AND d.base_revision=a.revision AND d.approved_at IS NULL ORDER BY d.created_at DESC LIMIT 1) AS pending
+          FROM torchling_governance.ai_organizations a JOIN public.spaces s ON s.id=a.space_id AND s."deletingAt" IS NULL AND s."pausedAt" IS NULL
+          WHERE a.org=${org} AND a.owner_id=${uid} AND a.archived_at IS NULL ORDER BY a.is_default DESC,a.created_at`;
+        const [capability] = await tx.$queryRaw<
+          { allowed: boolean }[]
+        >`SELECT EXISTS(SELECT FROM torchling_governance.gov_employee(${session.sessionId}) e
+            JOIN torchling_governance.personal_workspaces h ON h.org=e.org_id AND h.uid=e.user_id
+            WHERE e.org_id=${org} AND e.user_id=${uid}) AS allowed`;
+        return {
+          canCreatePrivateTeam: capability?.allowed === true,
+          items,
+          templates: BOT_TEMPLATES.filter((t) => t.profile && t.id !== "BOT-001").map((t) => ({
+            id: t.id,
+            name: t.name,
+            role: t.profile!.role.name,
+            skills: t.profile!.recommendedSkills.map((s) => s.name),
+            workflow: t.profile!.workflow,
+          })),
+        };
+      });
+      if ("items" in result && result.items) {
+        for (const team of result.items) {
+          const [access] = await runAsTenant(
+            { userId: actor.userId, spaceId: team.space },
+            () =>
+              db.$queryRaw<
+                { allowed: boolean; candidates: { id: string; name: string }[] }[]
+              >`WITH permission AS MATERIALIZED (
+                SELECT (torchling_governance.team_members(${session.sessionId},${team.id}::uuid,'capability','{}'::jsonb)
+                  ->'canManageMembers') IS NOT DISTINCT FROM 'true'::jsonb AS allowed
+              )
+              SELECT allowed,CASE WHEN allowed THEN (
+              SELECT coalesce(jsonb_agg(jsonb_build_object('id',b.id,'name',b.name) ORDER BY b.name,b.id),'[]'::jsonb)
+              FROM public.bots b
+            JOIN public.threads t ON t."botId"=b.id AND t."userId"=b."userId" AND t."spaceId"=b."spaceId"
+            JOIN torchling_governance.ai_organizations a ON a.space_id=b."spaceId" AND a.owner_id=b."userId"
+            WHERE a.id=${team.id}::uuid AND a.org=${companyWorkspaceOrg()} AND a.owner_id=${actor.userId} AND a.space_id=${team.space}
+              AND t."groupId" IS NULL AND t."externalConversationId" IS NULL AND b."archivedAt" IS NULL
+              AND torchling_governance.workspace_private_bot(a.org,a.owner_id,a.space_id,b.id)
+              AND NOT EXISTS(SELECT FROM torchling_governance.ai_org_members mm WHERE mm.bot=b.id)
+              AND NOT EXISTS(SELECT FROM torchling_governance.representative_posts p WHERE p.bot=b.id)
+              AND EXISTS(SELECT FROM public.agent_imports i WHERE i."botId"=b.id AND i."spaceId"=a.space_id AND i."userId"=a.owner_id AND i.source='template')
+              ) ELSE '[]'::jsonb END AS candidates FROM permission`,
+          );
+          team.canManageMembers = access?.allowed === true;
+          team.candidates = team.canManageMembers ? (access?.candidates ?? []) : [];
+          team.members = await runAsTenant(
+            { userId: actor.userId, spaceId: team.space },
+            () =>
+              db.$queryRaw<
+                Team["members"]
+              >`SELECT * FROM torchling_governance.org_member_directory(${session.sessionId},${team.id}::uuid)`,
+          );
+        }
+      }
+      return c.json(result);
+    } catch (e) {
+      return memberError(c, e);
+    }
+  });
+}

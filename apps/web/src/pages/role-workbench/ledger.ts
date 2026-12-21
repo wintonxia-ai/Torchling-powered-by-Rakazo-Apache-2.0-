@@ -1,9 +1,9 @@
-import catalog from "../../../../../yansheng/governance/role-templates.v1.json";
+import catalog from "@rakazo/contracts/role-templates.v1.json";
 
 export const people = {
-  employee: "林然 · 员工",
-  lead: "陈宁 · NexusOne 项目负责人",
-  steward: "沈禾 · 治理管理员",
+  employee: "林然（员工）",
+  lead: "陈宁（NexusOne 项目负责人）",
+  steward: "沈禾（治理管理员）",
   director: "任命批准人",
 } as const;
 export type Actor = keyof typeof people;
@@ -233,10 +233,10 @@ export function initial(): Ledger {
   };
 }
 export function summary(s: Ledger, c: Change) {
-  if ("seat" in c) return bots[c.seat.bot] + " · " + roleFor(s, c.seat).name;
-  if (c.kind === "模板版本") return c.template.name + " · v" + c.template.version;
-  if (c.kind === "规范版本") return c.rule.name + " · v" + c.rule.version;
-  if (c.kind === "技能建议") return c.operation + "技能 · " + c.skill.name;
+  if ("seat" in c) return `${bots[c.seat.bot]} 担任 ${roleFor(s, c.seat).name}`;
+  if (c.kind === "模板版本") return `${c.template.name} v${c.template.version}`;
+  if (c.kind === "规范版本") return `${c.rule.name} v${c.rule.version}`;
+  if (c.kind === "技能建议") return `${c.operation}技能「${c.skill.name}」`;
   return c.team.goal;
 }
 function route(s: Ledger, c: Change): Step[] {
@@ -329,7 +329,7 @@ export function submit(s: Ledger, c: Change, by: string, reason: string, revises
   if (!reason.trim()) throw Error("请填写变更理由。");
   verify(s, c);
   const previous = revises ? s.requests.find((r) => r.id === revises) : undefined;
-  if (revises && (!previous || previous.state !== "已退回" || previous.by !== by))
+  if (revises && (previous?.state !== "已退回" || previous.by !== by))
     throw Error("只有提案人可以修订已退回的单据。");
   const r: Request = {
     id: previous?.id ?? uid(),
@@ -424,7 +424,7 @@ export function decision(
 ): Ledger {
   const r = s.requests.find((x) => x.id === id),
     step = r?.steps[r.cursor];
-  if (!r || r.state !== "待处理" || !step || step.actor !== actor)
+  if (r?.state !== "待处理" || step?.actor !== actor)
     throw Error("此步骤需要由指定的示例身份确认。");
   if (action !== "通过" && !note.trim()) throw Error("请填写处理理由。");
   const passed = action === "通过",

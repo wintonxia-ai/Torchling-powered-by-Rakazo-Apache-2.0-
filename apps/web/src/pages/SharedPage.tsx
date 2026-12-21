@@ -2,7 +2,7 @@ import { t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import type { PageImageSource, SharedPage } from "@rakazo/contracts";
 import { pageShareTokenFromSlug, SHARED_PAGE_PATH_PREFIX } from "@rakazo/contracts";
-import { Button, buttonVariants, Spinner } from "@rakazo/ui-web";
+import { Button, buttonVariants, SectionHeading, Spinner } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { useParams } from "react-router-dom";
@@ -61,7 +61,7 @@ function SharedPageBody() {
   useEffect(() => {
     if (!title) return;
     const previous = document.title;
-    document.title = `${title} · 炬灵 Torchling`;
+    document.title = `${title} | 炬灵 Torchling`;
     return () => {
       document.title = previous;
     };
@@ -76,9 +76,9 @@ function SharedPageBody() {
             alt=""
             className="size-8 rounded-full"
           />
-          <h1 className="text-heading3 font-medium text-foreground">
+          <SectionHeading as="h2" aria-level={1} variant="heading">
             <Trans>This page isn't available</Trans>
-          </h1>
+          </SectionHeading>
           <p className="text-body text-muted-foreground">
             <Trans>The owner may have turned off its link or deleted it.</Trans>
           </p>

@@ -47,10 +47,18 @@ export type AgentSkillCatalogEntry = z.infer<typeof AgentSkillCatalogEntrySchema
 
 export const CreateAgentSkillInput = z
   .object({
-    content: z.string().min(1).max(100_000).optional(),
-    name: z.string().min(1).max(80).optional(),
-    description: z.string().min(1).max(2000).optional(),
-    body: z.string().max(100_000).optional(),
+    content: z
+      .string()
+      .min(1, "请填写技能内容。")
+      .max(100_000, "技能内容不能超过 100000 个字符。")
+      .optional(),
+    name: z.string().min(1, "请填写技能名称。").max(80, "技能名称不能超过 80 个字符。").optional(),
+    description: z
+      .string()
+      .min(1, "请填写技能简介。")
+      .max(2000, "技能简介不能超过 2000 个字符。")
+      .optional(),
+    body: z.string().max(100_000, "技能正文不能超过 100000 个字符。").optional(),
     organization: z.boolean().optional(),
   })
   .superRefine((input, ctx) => {
@@ -58,7 +66,7 @@ export const CreateAgentSkillInput = z
     if (!input.name?.trim() || !input.description?.trim()) {
       ctx.addIssue({
         code: "custom",
-        message: "Provide content (SKILL.md) or name + description (+ optional body)",
+        message: "请填写技能名称和简介（正文可选），或提供完整的 SKILL.md 文档。",
         path: ["content"],
       });
     }
@@ -70,8 +78,8 @@ const MAX_SKILL_FILE_BYTES = 100_000;
 const AgentSkillFileInput = z.strictObject({
   path: z
     .string()
-    .min(1)
-    .max(MAX_SKILL_FILE_PATH_LENGTH, { abort: true })
+    .min(1, "请填写附件路径。")
+    .max(MAX_SKILL_FILE_PATH_LENGTH, { abort: true, error: "技能附件路径不能超过 240 个字符。" })
     .refine(
       (path) =>
         !/[\\:%?#\p{Cc}\p{Cs}]/u.test(path) &&
@@ -83,18 +91,15 @@ const AgentSkillFileInput = z.strictObject({
             (segment) =>
               segment !== "" && segment !== "." && segment !== ".." && segment === segment.trim(),
           ),
-      "Use a relative file path within the skill.",
+      "请使用技能目录内的相对路径。",
     ),
   content: z
     .string()
-    .max(MAX_SKILL_FILE_BYTES, { abort: true })
-    .refine(
-      (content) => !/(?![\t\n\r])[\p{Cc}\p{Cs}]/u.test(content),
-      "Skill files must contain plain text.",
-    )
+    .max(MAX_SKILL_FILE_BYTES, { abort: true, error: "技能附件不能超过 100000 字节。" })
+    .refine((content) => !/(?![\t\n\r])[\p{Cc}\p{Cs}]/u.test(content), "技能附件只能包含纯文本。")
     .refine(
       (content) => new TextEncoder().encode(content).byteLength <= MAX_SKILL_FILE_BYTES,
-      `Skill files must be at most ${MAX_SKILL_FILE_BYTES} UTF-8 bytes each.`,
+      `单个技能附件不能超过 ${MAX_SKILL_FILE_BYTES} 字节（UTF-8 编码）。`,
     ),
 });
 
@@ -102,10 +107,18 @@ export const UpdateAgentSkillInput = z
   .object({
     skillId: Id,
     expectedUpdatedAt: z.iso.datetime().optional(),
-    content: z.string().min(1).max(100_000).optional(),
-    name: z.string().min(1).max(80).optional(),
-    description: z.string().min(1).max(2000).optional(),
-    body: z.string().max(100_000).optional(),
+    content: z
+      .string()
+      .min(1, "请填写技能内容。")
+      .max(100_000, "技能内容不能超过 100000 个字符。")
+      .optional(),
+    name: z.string().min(1, "请填写技能名称。").max(80, "技能名称不能超过 80 个字符。").optional(),
+    description: z
+      .string()
+      .min(1, "请填写技能简介。")
+      .max(2000, "技能简介不能超过 2000 个字符。")
+      .optional(),
+    body: z.string().max(100_000, "技能正文不能超过 100000 个字符。").optional(),
     /** Add or replace one reference file. Keep document edits in a separate request. */
     file: AgentSkillFileInput.optional(),
   })
@@ -118,14 +131,14 @@ export const UpdateAgentSkillInput = z
     if (input.file && editsDocument) {
       ctx.addIssue({
         code: "custom",
-        message: "Update the skill file separately from the skill document.",
+        message: "请将附件与技能正文分开更新。",
         path: ["file"],
       });
     }
     if (!input.file && !editsDocument) {
       ctx.addIssue({
         code: "custom",
-        message: "Provide at least one field to update",
+        message: "请至少填写一项要更新的内容。",
         path: ["content"],
       });
     }

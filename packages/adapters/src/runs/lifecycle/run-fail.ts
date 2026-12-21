@@ -18,6 +18,7 @@ import {
 import { isDatabaseUnavailable, retryWhileDatabaseUnavailable } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import { sanitizedError } from "@rakazo/logging/monitoring";
+import { finishGroupDelegation } from "../../bots/group-delegation.js";
 import { returnBotMessageOutcome } from "../../messaging/bot-messages.js";
 import {
   backOffRoutineAfterAccountError,
@@ -176,6 +177,7 @@ export async function failRun(
     ...(partialReply.length > 0 ? { partialReply } : {}),
   });
   if (!failed) return;
+  await finishGroupDelegation(ctx, "failed", message);
   if (
     (computerFailed && !(error instanceof SandboxProviderAccountError)) ||
     error instanceof TransientModelError ||

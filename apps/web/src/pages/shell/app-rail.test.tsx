@@ -45,13 +45,13 @@ afterEach(async () => {
   host.remove();
 });
 
-async function render(path: string, boardEnabled: boolean) {
+async function render(path: string) {
   await act(async () =>
     root.render(
       <I18nProvider i18n={i18n}>
         <MemoryRouter key={path} initialEntries={[path]}>
           <Routes>
-            <Route element={<AppRailLayout boardEnabled={boardEnabled} />}>
+            <Route element={<AppRailLayout />}>
               <Route path="/app" element={<p>chats</p>} />
               <Route path="/app/board" element={<p>board</p>} />
             </Route>
@@ -69,20 +69,14 @@ function current() {
 }
 
 it("marks the section on screen", async () => {
-  await render("/app", true);
+  await render("/app");
   expect(host.textContent).toContain("chats");
   expect(current()).toBe("Chats");
-  await render("/app/board", true);
+  await render("/app/board");
   expect(host.textContent).toContain("board");
   expect(current()).toBe("Board");
-  await render("/app/board/", true);
+  await render("/app/board/");
   expect(current()).toBe("Board");
-});
-
-it("leaves the page alone when the board is off", async () => {
-  await render("/app", false);
-  expect(host.textContent).toContain("chats");
-  expect(host.querySelector('[data-testid="app-rail"]')).toBeNull();
 });
 
 function organization(id: string, name: string, hasUnread: boolean): Organization {
@@ -100,9 +94,8 @@ function organization(id: string, name: string, hasUnread: boolean): Organizatio
 
 it("switches between organizations, marking unread chats in the others", async () => {
   organizations.list = [organization("home", "Home", true), organization("work", "Work", true)];
-  await render("/app", false);
+  await render("/app");
   const rail = host.querySelector('[data-testid="app-rail"]')!;
-  expect(rail.textContent).not.toContain("Chats");
   const [home, work] = [...rail.querySelectorAll("button")];
   expect(home?.getAttribute("aria-current")).toBe("true");
   expect(home?.querySelector("[data-organization-unread-dot]")).toBeNull();

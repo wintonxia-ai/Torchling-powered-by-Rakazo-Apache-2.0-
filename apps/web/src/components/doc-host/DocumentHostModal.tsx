@@ -1,0 +1,749 @@
+import { useTimeout } from "@rakazo/chat-ui/hooks";
+import { Button, Textarea } from "@rakazo/ui-web";
+import {
+  Copy,
+  Download,
+  FileText,
+  History,
+  Link2,
+  Maximize2,
+  Minimize2,
+  MoreHorizontal,
+  Sparkles,
+  X,
+} from "lucide-react";
+import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
+import { useCopyText } from "../../lib/copy-text";
+import { useMedia } from "../../lib/pages/pages";
+import { useEventListener } from "../../lib/use-event-listener";
+import { TorchlingModal } from "../TorchlingModal";
+import type { Selection } from "./AiCollabSidebar";
+import { AiCollabSidebar } from "./AiCollabSidebar";
+import type { Client } from "./api";
+import {
+  beginOpen,
+  client,
+  DocumentError,
+  downloadBlob,
+  issue,
+  requireActive,
+  stream,
+  subscribe,
+} from "./api";
+import type { Merge } from "./ConflictMergeModal";
+import { ConflictMergeModal } from "./ConflictMergeModal";
+import { RevisionHistoryDrawer } from "./RevisionHistoryDrawer";
+import { editors } from "./registry";
+import type {
+  AccessEvent,
+  Annotation,
+  EditorSessionHandle,
+  FileReference,
+  SavePayload,
+  Ticket,
+} from "./types";
+import { canEdit, visibleLabel } from "./types";
+
+const diskLabels = new Map([
+  ["private_disk", "私人空间"],
+  ["project_disk", "项目空间"],
+  ["company_disk", "企业公共空间"],
+  ["ai_org_disk", "AI 组织空间"],
+]);
+
+const style = `
+[data-testid=doc-host] [data-modal-body]{overflow:hidden}
+[data-testid=doc-host] header{background:var(--card);border-bottom:1px solid var(--border)}
+[data-testid=doc-host] button{min-height:36px}
+[data-testid=doc-host] :focus-visible{outline:2px solid var(--ring);outline-offset:-2px}
+[data-testid=doc-host] button[aria-pressed=true]{color:var(--sidebar-accent-foreground);background:var(--sidebar-accent)}
+.doc-scroll{min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
+.doc-tools{display:flex;align-items:center;gap:4px;justify-content:center;flex-wrap:wrap;background:var(--muted);padding:6px 12px;border-bottom:1px solid var(--border)}
+.doc-prose{font-size:16px;line-height:1.9;padding:48px clamp(20px,6vw,84px) 96px;min-height:540px;overflow-wrap:anywhere}
+[data-testid=doc-host] .doc-prose:focus-within{outline:2px solid var(--ring);outline-offset:-2px}
+.doc-prose h1,.doc-prose h2,.doc-prose h3,.doc-prose h4{font-weight:650;line-height:1.4;margin:1.4em 0 .6em}
+.doc-prose h1{font-size:1.95em;letter-spacing:-.025em}
+.doc-prose h2{font-size:1.38em}
+.doc-prose h3{font-size:1.15em}
+.doc-prose>:first-child{margin-top:0}
+.doc-prose p,.doc-prose ul,.doc-prose ol{margin:.7em 0}
+.doc-prose ol,.doc-prose ul{list-style:revert;padding-left:1.5em}
+.doc-prose ul[data-type=taskList]{padding:0;list-style:none}
+.doc-prose li[data-checked]{display:flex;align-items:center;gap:.5rem}
+.doc-prose li p,.doc-prose td p,.doc-prose th p{margin:0}
+.doc-prose blockquote{border-left:3px solid var(--primary);color:var(--foreground);background:var(--sidebar-accent);margin:1.25em 0;padding:.25em 1em}
+.doc-prose pre{background:var(--muted);padding:1em;border-radius:8px;white-space:pre-wrap}
+.doc-prose table{width:100%;border-collapse:collapse;table-layout:fixed;margin:1em 0}
+.doc-prose th,.doc-prose td{padding:.6em .9em;border-bottom:1px solid var(--border);text-align:left}
+.doc-prose th{background:var(--muted);font-weight:600}
+.doc-prose img{max-width:100%}
+.doc-prose a{color:var(--primary);text-decoration:underline}
+.doc-prose ::selection{background:var(--primary);color:var(--primary-foreground)}
+@media(max-width:700px){
+[data-testid=doc-host][data-full-screen=true]{border-radius:0}
+[data-testid=doc-host] header{padding:10px;gap:4px}
+[data-testid=doc-host] header>div:first-of-type p,[data-testid=doc-host] .doc-wide{display:none}
+[data-testid=doc-host] .doc-tools{padding:4px;max-height:30dvh;overflow:auto}
+[data-testid=doc-host] .doc-drawer{position:absolute;inset:0;width:100%}
+.doc-prose{padding-top:24px;font-size:15px}
+}
+`;
+const labels = { ai: "AI 协作", history: "版本历史", refs: "引用", details: "更多" };
+type Panel = keyof typeof labels;
+type Props = { file: FileReference; close: () => void };
+type Attempt = { n: number; mode?: Ticket["derivedPerm"]; revisionId?: string };
+export function DocumentHostModal({ file, close }: Props) {
+  return (
+    <DocumentHost
+      key={JSON.stringify([
+        file.docId,
+        file.url,
+        file.name,
+        file.size,
+        file.revisionId,
+        file.space,
+        file.botId,
+        file.conversationId,
+      ])}
+      file={file}
+      close={close}
+    />
+  );
+}
+function DocumentHost({ file, close }: Props) {
+  const [attempt, retry] = useState<Attempt>({ n: 0, revisionId: file.revisionId });
+  const [full, toggle] = useState(false);
+  const compact = useMedia("(max-width: 700px)");
+  const [api, connect] = useState<Client>();
+  const [source, sourceText] = useState<string>();
+  const [copied, copy, copyFailed, clearCopy] = useCopyText();
+  const resetCopy = useRef(clearCopy);
+  resetCopy.current = clearCopy;
+  const [failure, fail] = useState("");
+  const [message, notify] = useState("");
+  const [pending, wait] = useState(false);
+  const [dirty, change] = useState(false);
+  const [fallback, readOnly] = useState(false);
+  const [panel, show] = useState<Panel>();
+  const [confirm, ask] = useState(false);
+  const [merge, compare] = useState<Merge>();
+  const [selection, select] = useState<Selection>();
+  const [annotations, setNotes] = useState<Annotation[]>([]);
+  const slot = useRef<HTMLDivElement>(null);
+  const session = useRef<EditorSessionHandle>(null);
+  const trigger = useRef<HTMLElement>(null);
+  const closePanel = useRef<HTMLButtonElement>(null);
+  const current = useRef<ReturnType<typeof beginOpen>>(null);
+  const previous = useRef<Pick<Ticket, "ticketId" | "globalAclEpoch" | "userAclEpoch"> | undefined>(
+    undefined,
+  );
+  const onSave = useRef<() => Promise<void>>(async () => {});
+  const lock = useRef(false);
+  const [opener] = useState(() => document.activeElement as HTMLButtonElement | null);
+  const returnFocus = useRef(opener);
+  const [list] = useState(() =>
+    opener?.closest<HTMLElement>("[role=list],ul,main,[data-file-list]"),
+  );
+  const t = api?.t;
+  const sourceLabel = t && (diskLabels.get(t.sourceLabel) ?? visibleLabel(t.sourceLabel));
+  const writable =
+    t && canEdit(t) && !fallback && editors.resolve(t)?.capabilities.includes("edit");
+  const reset = useCallback(() => {
+    current.current?.cancel();
+    session.current?.purgeAndBlank("结束当前会话");
+    session.current = null;
+    current.current = null;
+    connect(undefined);
+    sourceText(undefined);
+    resetCopy.current?.();
+    compare(undefined);
+    select(undefined);
+    show(undefined);
+    setNotes([]);
+    change(false);
+    readOnly(false);
+    notify("");
+    wait(false);
+    ask(false);
+    lock.current = false;
+  }, []);
+  const reopen = useCallback(
+    (revisionId?: string, mode?: Attempt["mode"]) => {
+      reset();
+      fail("");
+      retry((prev) => ({ n: prev.n + 1, revisionId, mode }));
+    },
+    [reset],
+  );
+  const deny = useCallback(
+    (msg: string) => {
+      flushSync(() => {
+        reset();
+        fail(msg);
+      });
+    },
+    [reset],
+  );
+  const revoked = useCallback(
+    ({ kind, newGlobalAclEpoch, newUserAclEpoch }: AccessEvent) => {
+      if (kind === "revoke_read") {
+        previous.current = undefined;
+        deny("文档访问权限已撤销，内容已清空。");
+        return;
+      }
+      if (previous.current) {
+        previous.current.globalAclEpoch = Math.max(
+          previous.current.globalAclEpoch,
+          newGlobalAclEpoch ?? 0,
+        );
+        previous.current.userAclEpoch = Math.max(
+          previous.current.userAclEpoch,
+          newUserAclEpoch ?? 0,
+        );
+      }
+      session.current?.freezeReadOnly("权限变更");
+      flushSync(() =>
+        reopen(attempt.revisionId, kind === "downgrade_comment" ? "comment" : "read"),
+      );
+    },
+    [deny, reopen, attempt.revisionId],
+  );
+  const handleError = useCallback(
+    (e: unknown) => {
+      if (e instanceof DocumentError && e.code === "WRITE_DOWNGRADED_READONLY") {
+        revoked({ kind: "downgrade_readonly", reason: "写权限已调整" });
+        return;
+      }
+      if (e instanceof DocumentError && e.code === "WRITE_DOWNGRADED_COMMENT") {
+        revoked({ kind: "downgrade_comment", reason: "写权限已调整" });
+        return;
+      }
+      deny(e instanceof DocumentError ? e.message : "文件加载失败，请检查网络或文件格式。");
+    },
+    [deny, revoked],
+  );
+  const offline = useCallback(() => deny("权限连接已断开，已停止写入。请重新连接后重试。"), [deny]);
+  useEventListener(window, "offline", offline);
+  useTimeout(offline, !t && !failure ? 15000 : null, attempt);
+  useEventListener(window, "online", () => {
+    if (failure) reopen(attempt.revisionId, attempt.mode);
+  });
+  useTimeout(
+    () => deny("文档授权已失效，请重新打开。"),
+    t ? Math.max(0, Date.parse(t.expiresAt) - Date.now()) : null,
+    t,
+  );
+  const { url, docId, name, size, space, botId, conversationId } = file;
+  useLayoutEffect(() => {
+    const op = beginOpen();
+    current.current = op;
+    const { signal } = op;
+    const ref = {
+      url,
+      docId,
+      name,
+      size,
+      space,
+      botId,
+      conversationId,
+      revisionId: attempt.revisionId,
+    };
+    const alive = () => !signal.aborted && current.current?.seq === op.seq;
+    const error = (e: unknown) => {
+      if (alive()) handleError(e);
+    };
+    async function start() {
+      const ticket = await issue(ref, signal, attempt.mode);
+      if (!alive()) return;
+      const old = previous.current;
+      if (
+        old &&
+        (old.ticketId === ticket.ticketId ||
+          old.globalAclEpoch > ticket.globalAclEpoch ||
+          old.userAclEpoch > ticket.userAclEpoch)
+      )
+        throw new DocumentError(401, "STALE_TICKET");
+      previous.current = {
+        ticketId: ticket.ticketId,
+        globalAclEpoch: ticket.globalAclEpoch,
+        userAclEpoch: ticket.userAclEpoch,
+      };
+      const socket = subscribe(ticket, signal, revoked, offline);
+      const clientApi = client(ref, ticket, signal, error);
+      await new Promise<void>((resolve, reject) => {
+        socket.addEventListener("open", () => resolve(), { once: true });
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+      requireActive(ticket, signal);
+      if (!alive() || !slot.current) return;
+      connect(clientApi);
+      const fresh = async () => {
+        const next = await issue(
+          { ...ref, docId: ticket.docId, revisionId: ticket.revisionId },
+          signal,
+          "read",
+        );
+        requireActive(ticket, signal);
+        if (!next.canDownload || next.revisionId !== ticket.revisionId)
+          throw new DocumentError(403, "DOWNLOAD_DENIED");
+        return next;
+      };
+      const handle = await editors.mount(slot.current, ticket, {
+        signal,
+        onError: error,
+        onFallback: () => {
+          if (alive()) {
+            readOnly(true);
+            connect(
+              client(
+                ref,
+                { ...ticket, derivedPerm: "read", saveUrl: undefined, canAiPropose: false },
+                signal,
+                error,
+              ),
+            );
+          }
+        },
+        onSource(value) {
+          if (alive()) sourceText(value);
+        },
+        onAuthRevoked: revoked,
+        onDirtyChange: (v) => {
+          if (alive()) change(v);
+        },
+        onSelectionChange: (anchor, excerpt) => {
+          if (alive()) select(anchor ? { anchor, excerpt } : undefined);
+        },
+        onSaveRequested: () => onSave.current(),
+        renewMedia: () =>
+          issue({ ...ref, docId: ticket.docId, revisionId: ticket.revisionId }, signal, "read"),
+        onExport: async (data, fileName) => {
+          try {
+            await fresh();
+            if (alive()) downloadBlob(data, fileName);
+          } catch (e) {
+            error(e);
+            throw e;
+          }
+        },
+      });
+      if (!alive()) {
+        handle.dispose();
+        return;
+      }
+      session.current = handle;
+      if (editors.resolve(ticket)?.capabilities.includes("comment")) {
+        try {
+          const { annotations: notes } = await clientApi.annotations<{
+            annotations: Annotation[];
+          }>();
+          if (alive() && Array.isArray(notes)) {
+            setNotes(notes);
+            handle.updateAnnotations?.(notes);
+          }
+        } catch (e) {
+          if (e instanceof DocumentError && [401, 403, 422].includes(e.status)) throw e;
+          if (alive()) notify("未能加载批注，请重新打开文档。");
+        }
+      }
+    }
+    void start().catch(error);
+    return () => {
+      op.cancel();
+      session.current?.dispose();
+      session.current = null;
+    };
+  }, [
+    attempt,
+    url,
+    docId,
+    name,
+    size,
+    space,
+    botId,
+    conversationId,
+    offline,
+    handleError,
+    revoked,
+  ]);
+  useLayoutEffect(() => {
+    if (panel) closePanel.current?.focus();
+  }, [panel]);
+  function hide() {
+    show(undefined);
+    trigger.current?.focus();
+  }
+  function dismiss() {
+    if (confirm) {
+      ask(false);
+      return;
+    }
+    if (merge) {
+      compare(undefined);
+      trigger.current?.focus();
+      return;
+    }
+    if (panel) {
+      hide();
+      return;
+    }
+    if (dirty) {
+      ask(true);
+      return;
+    }
+    finish();
+  }
+  function finish() {
+    reset();
+    close();
+    if (!opener?.isConnected && list?.isConnected) {
+      list.tabIndex = -1;
+      list.focus();
+    }
+  }
+  async function run(job: () => Promise<void>, reload = false, local?: SavePayload) {
+    if (!api || !t || lock.current || api.signal.aborted) return;
+    lock.current = true;
+    wait(true);
+    notify("");
+    try {
+      requireActive(t, api.signal);
+      await job();
+      requireActive(t, api.signal);
+      if (reload) reopen();
+    } catch (e) {
+      if (api.signal.aborted) return;
+      if (e instanceof DocumentError && e.conflict && e.conflict.docId === t.docId) {
+        const conflict = e.conflict;
+        show(undefined);
+        compare({ conflict, local });
+        if (
+          local &&
+          conflict.baseRevision.revisionId === local.baseRevisionId &&
+          conflict.baseRevision.etag === local.baseEtag
+        ) {
+          try {
+            const latest = await issue(
+              { ...file, docId: t.docId, revisionId: conflict.currentRevision.revisionId },
+              api.signal,
+              "read",
+            );
+            if (latest.etag !== conflict.currentRevision.etag)
+              throw new DocumentError(409, "CHANGED");
+            const body = await (await stream(latest, api.signal, latest.contentUrl)).text();
+            requireActive(t, api.signal);
+            if (!api.signal.aborted) compare({ conflict, local, latest: body });
+          } catch (error) {
+            if (!api.signal.aborted) handleError(error);
+          }
+        }
+      } else if (e instanceof DocumentError && [401, 403, 422].includes(e.status)) handleError(e);
+      else notify(e instanceof DocumentError ? e.message : "操作未完成，请稍后重试。");
+    } finally {
+      if (!api.signal.aborted) {
+        lock.current = false;
+        wait(false);
+      }
+    }
+  }
+  async function save() {
+    if (!api || !dirty || !writable || merge || pending) return;
+    try {
+      const data = await session.current?.getPendingSavePayload();
+      if (data) await run(() => api.save(data), true, data);
+    } catch (e) {
+      if (!api.signal.aborted) handleError(e);
+    }
+  }
+  useLayoutEffect(() => {
+    onSave.current = save;
+  });
+  function download() {
+    if (!t?.canDownload || !api) return;
+    void run(async () => {
+      const next = await issue(
+        { ...file, docId: t.docId, revisionId: t.revisionId },
+        api.signal,
+        "read",
+      );
+      if (!next.canDownload) throw new DocumentError(403, "DOWNLOAD_DENIED");
+      const data = await (await stream(next, api.signal, next.contentUrl)).blob();
+      requireActive(next, api.signal);
+      requireActive(t, api.signal);
+      downloadBlob(data, t.fileName);
+    });
+  }
+  const nav = (key: Panel, Icon: typeof History, wide = false) => (
+    <Button
+      variant="ghost"
+      className={wide ? "doc-wide" : ""}
+      aria-label={labels[key]}
+      title={labels[key]}
+      aria-pressed={panel === key}
+      size={key === "ai" ? "default" : "icon"}
+      onClick={(e) => {
+        if (panel === key) {
+          hide();
+          return;
+        }
+        if (!panel) trigger.current = e.currentTarget;
+        show(key);
+      }}
+    >
+      <Icon />
+      {key === "ai" && labels.ai}
+    </Button>
+  );
+  const status = t?.isPinnedHistoricalRevision
+    ? `历史锁版（第 ${t.revisionNo} 版）`
+    : `当前最新版 · 第 ${t?.revisionNo} 版`;
+  const permission =
+    fallback || t?.isPinnedHistoricalRevision
+      ? "只读"
+      : t &&
+        (t.ext === "pdf" && t.derivedPerm === "edit"
+          ? "可批注"
+          : ({ edit: "可编辑", read: "只读", comment: "可批注" } as const)[t.derivedPerm]);
+  const actions = t && (
+    <>
+      {source !== undefined && api && t.canDownload && !dirty && (
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label={copied ? "已复制" : "复制原文"}
+          title="复制原文"
+          onClick={() => {
+            try {
+              requireActive(t, api.signal);
+              void copy(source);
+            } catch (e) {
+              handleError(e);
+            }
+          }}
+        >
+          <Copy />
+        </Button>
+      )}
+      {nav("ai", Sparkles, true)}
+      {nav("history", History, true)}
+      {t.canDownload && (
+        <Button
+          title="下载原件"
+          aria-label="下载原件"
+          className="doc-wide"
+          variant="ghost"
+          size="icon"
+          disabled={pending}
+          onClick={download}
+        >
+          <Download />
+        </Button>
+      )}
+      <Button
+        variant="ghost"
+        size="icon"
+        aria-label={full ? "退出全屏" : "全屏"}
+        className="doc-wide"
+        onClick={() => toggle(!full)}
+      >
+        {full ? <Minimize2 /> : <Maximize2 />}
+      </Button>
+      {nav("details", MoreHorizontal)}
+    </>
+  );
+  return (
+    <TorchlingModal
+      testId="doc-host"
+      layout="reader"
+      size="xl"
+      fullScreen={compact || full}
+      returnFocus={returnFocus}
+      title={t ? visibleLabel(t.fileName) : "文档预览"}
+      icon={<FileText className="doc-wide text-primary" />}
+      badge={
+        t && (
+          <span className="shrink-0 rounded-md bg-sidebar-accent px-2 py-1 text-label font-medium text-sidebar-accent-foreground">
+            {permission}
+          </span>
+        )
+      }
+      subtitle={
+        t &&
+        [sourceLabel, status, merge ? "版本冲突" : pending ? "处理中…" : dirty ? "未保存" : null]
+          .filter(Boolean)
+          .join("　·　")
+      }
+      closeLabel="关闭预览"
+      onClose={dismiss}
+      onKeyDown={(e) => {
+        if (
+          (e.ctrlKey || e.metaKey) &&
+          e.key.toLowerCase() === "a" &&
+          e.target instanceof Element &&
+          !e.target.closest("input,textarea,[contenteditable=true],aside")
+        ) {
+          const body = slot.current?.querySelector(".ProseMirror,.cm-content,article,pre");
+          if (body && t && api && !api.signal.aborted) {
+            e.preventDefault();
+            window.getSelection()?.selectAllChildren(body);
+          }
+        }
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          dismiss();
+        }
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+          e.preventDefault();
+          void save();
+        }
+      }}
+      actions={
+        !merge && (
+          <>
+            {actions}
+            {writable && dirty && (
+              <Button
+                disabled={pending}
+                onClick={(e) => {
+                  trigger.current = e.currentTarget;
+                  void save();
+                }}
+              >
+                {pending ? "保存中…" : "保存新版本"}
+              </Button>
+            )}
+          </>
+        )
+      }
+    >
+      <style>{style}</style>
+      {copyFailed && source !== undefined && t?.canDownload && !dirty && (
+        <Textarea
+          aria-label="手动复制原文"
+          readOnly
+          value={source}
+          onFocus={(e) => e.currentTarget.select()}
+        />
+      )}
+      {message && (
+        <p role="status" className="bg-muted px-5 py-2 text-body-sm">
+          {message}
+        </p>
+      )}
+      {confirm && (
+        <div role="alert" className="flex flex-wrap items-center gap-3 bg-muted px-5 py-3">
+          有未保存的修改，确定放弃吗？
+          <Button variant="secondary" onClick={() => ask(false)}>
+            继续编辑
+          </Button>
+          <Button onClick={finish}>放弃并关闭</Button>
+        </div>
+      )}
+      {failure && (
+        <div role="alert" className="m-auto space-y-4 p-5 text-center">
+          <p>{failure}</p>
+          <Button variant="secondary" onClick={() => reopen(attempt.revisionId, attempt.mode)}>
+            重试
+          </Button>
+        </div>
+      )}
+      {!t && !failure && (
+        <p role="status" className="m-auto">
+          正在核验文档权限…
+        </p>
+      )}
+      {merge && api && (
+        <ConflictMergeModal
+          key={merge.conflict.currentRevision.revisionId + String(merge.latest !== undefined)}
+          merge={merge}
+          pending={pending}
+          back={() => compare(undefined)}
+          reload={() => reopen()}
+          submit={(payload) => void run(() => api.saveMerged(payload), true, payload)}
+        />
+      )}
+      <div
+        className="relative flex min-h-0 flex-1 overflow-hidden"
+        style={{ display: !t || merge ? "none" : undefined }}
+      >
+        <div
+          ref={slot}
+          tabIndex={-1}
+          data-doc-reader=""
+          inert={pending || !!merge || confirm}
+          className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+        />
+        {panel && api && t && (
+          <aside
+            aria-label={labels[panel]}
+            className="doc-drawer z-10 flex w-[340px] shrink-0 flex-col border-s bg-card text-body-sm"
+          >
+            <div className="flex items-center justify-between px-5 pt-3">
+              <h2 className="text-heading3 font-semibold">{labels[panel]}</h2>
+              <Button
+                size="icon"
+                variant="ghost"
+                ref={closePanel}
+                onClick={hide}
+                aria-label="关闭侧栏"
+              >
+                <X />
+              </Button>
+            </div>
+            <div className="doc-scroll p-5">
+              {panel === "ai" ? (
+                <AiCollabSidebar
+                  api={api}
+                  annotations={annotations}
+                  selection={selection}
+                  update={(notes) => {
+                    setNotes(notes);
+                    session.current?.updateAnnotations?.(notes);
+                  }}
+                  highlight={(a) => {
+                    session.current?.highlightAnchor(a);
+                    if (window.innerWidth <= 700) hide();
+                  }}
+                  run={run}
+                  pending={pending}
+                  dirty={dirty}
+                />
+              ) : panel === "details" ? (
+                <div className="space-y-4">
+                  <p>{sourceLabel}</p>
+                  <p>{status}</p>
+                  <div className="flex flex-wrap gap-2">
+                    {nav("ai", Sparkles)}
+                    {nav("history", History)}
+                  </div>
+                  <Button variant="ghost" onClick={() => show("refs")}>
+                    <Link2 />
+                    文档引用
+                  </Button>
+                  {t.canDownload && (
+                    <Button variant="ghost" disabled={pending} onClick={download}>
+                      <Download />
+                      下载原件
+                    </Button>
+                  )}
+                </div>
+              ) : (
+                <RevisionHistoryDrawer
+                  key={panel}
+                  api={api}
+                  run={run}
+                  dirty={dirty}
+                  pending={pending}
+                  references={panel === "refs"}
+                  open={(id) => reopen(id)}
+                />
+              )}
+            </div>
+          </aside>
+        )}
+      </div>
+    </TorchlingModal>
+  );
+}

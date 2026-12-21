@@ -1,0 +1,163 @@
+export type Id = string;
+export type UUID = string;
+export type ISO = string;
+
+export interface Ref {
+  id: Id;
+  name: string;
+}
+
+export type Role = "owner" | "admin" | "member";
+export type BotKind = "private" | "public" | "project";
+
+export type Bot = Ref & { botKind: BotKind };
+
+export type Member = Ref & { participantId: UUID } & (
+    | { kind: "human"; role: Role }
+    | { kind: "bot"; botKind: BotKind }
+  );
+
+export interface Cursor {
+  readSeq: number;
+  pinned: boolean;
+  muted: boolean;
+}
+
+export interface Group {
+  groupId: Id;
+  threadId: Id;
+  name: string;
+  active: boolean;
+  role: Role | null;
+  cursor: Cursor | null;
+  unread: number;
+}
+
+export type InviteState = "pending" | "accepted" | "declined" | "withdrawn" | "expired";
+
+export interface Invitation {
+  inviteId: UUID;
+  groupId: Id;
+  groupName: string;
+  kind: "human" | "bot";
+  target: Ref;
+  inviter: Ref;
+  expiresAt: ISO;
+  state: InviteState;
+}
+
+export interface Share {
+  shareId: UUID;
+  botId: Id;
+  groupId: Id;
+}
+
+export interface List {
+  me: Ref;
+  space: Ref;
+  items: Group[];
+  invitations: Invitation[];
+}
+
+export interface Created {
+  groupId: Id;
+  threadId: Id;
+  replayed: boolean;
+}
+
+export interface GroupPermissions {
+  canSend: boolean;
+  canInviteHuman: boolean;
+  canManage: boolean;
+  canSetRole: boolean;
+  canLeave: boolean;
+}
+
+export interface Detail {
+  me: Ref;
+  space: Ref;
+  group: Group;
+  members: Member[];
+  pending: Invitation[];
+  permissions: GroupPermissions;
+}
+
+export interface Options {
+  humans: Ref[];
+  bots: Bot[];
+  ownPrivateBots: Ref[];
+  shares: Share[];
+}
+
+export interface Mention {
+  participantId: UUID;
+  intent: "mention" | "consult";
+}
+
+export interface Send {
+  requestId: UUID;
+  body: string;
+  mentions?: Mention[];
+}
+
+export interface Sent {
+  threadId: Id;
+  messageId: Id;
+  seq: number;
+  replayed: boolean;
+}
+
+export interface Message {
+  file?: { size: number; mime: string };
+  replyTo?: string;
+  quote?: string | null;
+  canRevoke?: boolean;
+  threadId: Id;
+  messageId: Id;
+  seq: number;
+  body: string;
+  createdAt: ISO;
+  author: Ref & { kind: "human" | "bot" };
+  mine: boolean;
+  mentions: Mention[];
+}
+
+export interface Page {
+  items: Message[];
+  nextBeforeSeq: number | null;
+}
+
+export interface Ok {
+  ok: true;
+}
+
+export interface CreateGroupInput {
+  requestId: UUID;
+  name: string;
+}
+
+export interface InviteInput {
+  kind: "human" | "bot";
+  targetId: Id;
+}
+
+export interface SendMessageInput {
+  replyTo?: string;
+  requestId: UUID;
+  body: string;
+  mentions?: Mention[];
+}
+
+export interface SetCursorInput {
+  readSeq?: number;
+  pinned?: boolean;
+  muted?: boolean;
+}
+
+export interface SetRoleInput {
+  role: "admin" | "member";
+}
+
+export interface ShareBotInput {
+  botId: Id;
+}

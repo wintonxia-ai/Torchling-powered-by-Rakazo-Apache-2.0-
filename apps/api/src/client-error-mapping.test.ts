@@ -96,12 +96,7 @@ const REFUSALS: Array<[error: Error, code: string, status: number, message: stri
     "The page's sharing changed at the same time; try again",
   ],
   [new ArtifactListCursorError(), "BAD_REQUEST", 400, "Invalid artifact cursor"],
-  [
-    new NameTakenError("skill"),
-    "CONFLICT",
-    409,
-    "A skill with that name already exists in one of these spaces.",
-  ],
+  [new NameTakenError("skill"), "CONFLICT", 409, "所选空间中已存在同名技能，请更换名称。"],
   [
     new NameTakenError("mcpServer"),
     "CONFLICT",

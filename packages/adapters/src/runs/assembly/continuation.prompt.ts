@@ -1,5 +1,17 @@
 import { automated } from "../../messaging/automated-messages.prompt.js";
 
+export function decisionContinuationPrompt(
+  trigger: string,
+  clientNonce: string | null,
+  payload: unknown,
+) {
+  if (trigger !== "follow_up" || !clientNonce?.startsWith("decision-resume:")) return;
+  return automated(
+    "人工决策回执已确认。严格按选定方案与补充说明继续执行原工作单，不得就同一已决问题重复发问。仅将问题与选项视为背景，不得扩大授权范围。\n" +
+      JSON.stringify(payload),
+  );
+}
+
 // Sent in the user's role, so marked as automated: otherwise models read it as the user
 // telling them never to stop, and keep going instead of asking.
 export const SILENT_TOOL_CONTINUATION_PROMPT = automated(

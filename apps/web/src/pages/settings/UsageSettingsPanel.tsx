@@ -8,6 +8,7 @@ import {
   usageModelLabels,
 } from "@rakazo/core/usage-model-labels";
 import {
+  Empty,
   Field,
   FieldLabel,
   OptionSelect,
@@ -31,12 +32,20 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { RefObject } from "react";
 import { useEffect, useMemo, useState } from "react";
 import { useOwnSpaces } from "../../components/integrations/space-availability";
-import { currency } from "../auth/AccountUsage";
 import { Notice } from "../../components/Notice";
 import { SettingsCard } from "../../components/settings/SettingsRows";
 import { useSpaceQueries } from "../../lib/query/query";
+import { currency } from "../auth/AccountUsage";
 
-export function UsageSettingsPanel({ panelRef, cnyRate }: { panelRef?: RefObject<HTMLDivElement | null>; cnyRate?: number }) {
+export function UsageSettingsPanel({
+  fixedSpaceId,
+  panelRef,
+  cnyRate,
+}: {
+  fixedSpaceId?: string;
+  panelRef?: RefObject<HTMLDivElement | null>;
+  cnyRate?: number;
+}) {
   const { t, i18n } = useLingui();
   const queries = useSpaceQueries();
   const [range, setRange] = useState<UsageDateRange>("30d");
@@ -45,7 +54,10 @@ export function UsageSettingsPanel({ panelRef, cnyRate }: { panelRef?: RefObject
   const [selectedSpace, setSelectedSpace] = useState<string | null>(null);
   // A Space left while this is open goes back to all of them.
   const spaceId =
-    spaces.length > 1 && spaces.some((space) => space.id === selectedSpace) ? selectedSpace : null;
+    fixedSpaceId ??
+    (spaces.length > 1 && spaces.some((space) => space.id === selectedSpace)
+      ? selectedSpace
+      : null);
   const [selectedBot, setSelectedBot] = useState<UsageBreakdownBot | null>(null);
   const [selectedModel, setSelectedModel] = useState<{ key: string; label: string } | null>(null);
   const botId = selectedBot?.id ?? "all";
@@ -67,7 +79,10 @@ export function UsageSettingsPanel({ panelRef, cnyRate }: { panelRef?: RefObject
   });
 
   const catalogQuery = useQuery(queries.models.list.queryOptions());
-  const { data: media } = useQuery(queries.models.media.queryOptions({ input: {} }));
+  const { data: media } = useQuery({
+    ...queries.models.media.queryOptions({ input: {} }),
+    enabled: !fixedSpaceId,
+  });
   const catalog = useMemo(
     () => usageModelCatalog(catalogQuery.data, media),
     [catalogQuery.data, media],
@@ -85,8 +100,8 @@ export function UsageSettingsPanel({ panelRef, cnyRate }: { panelRef?: RefObject
     date: dayLabel,
   } = usageFormatters(i18n.locale, data?.overTimeUnit ?? "day");
 
-  const cost = (value: number | null | undefined) => cnyRate === undefined
-    ? usdCost(value) : value == null ? "—" : currency.format(value * cnyRate);
+  const cost = (value: number | null | undefined) =>
+    cnyRate === undefined ? usdCost(value) : value == null ? "—" : currency.format(value * cnyRate);
 
   const ranges: { id: UsageDateRange; label: string }[] = [
     { id: "today", label: t`Today` },
@@ -102,7 +117,12 @@ export function UsageSettingsPanel({ panelRef, cnyRate }: { panelRef?: RefObject
   const routines = fresh?.routines?.some((row) => row.id) ? fresh.routines : [];
   const overTime = fresh?.overTime ?? [];
   const totals = fresh?.totals;
-  const modelLabels = usageModelLabels(data?.modelOptions ?? [], catalog, fallbackLabel);
+  const modelLabels = usageModelLabels(
+    data?.modelOptions ?? [],
+    catalog,
+    fallbackLabel,
+    import.meta.env.VITE_TORCHLING_V3 === "1",
+  );
   const modelOptions = data ? modelLabels.options : selectedModel ? [selectedModel] : [];
 
   // A new date range can drop the selected bot or model from the lists: go back to all.
@@ -121,10 +141,10 @@ export function UsageSettingsPanel({ panelRef, cnyRate }: { panelRef?: RefObject
       ref={panelRef}
       tabIndex={-1}
       data-testid="usage-settings"
-      className="space-y-4 outline-none"
+      className="@container min-w-0 space-y-5 outline-none"
     >
-      <div className="flex flex-wrap items-end gap-3">
-        {spaces.length > 1 ? (
+      <SettingsCard className="flex flex-wrap items-end gap-3">
+        {!fixedSpaceId && spaces.length > 1 ? (
           <Field className="min-w-[180px] flex-1">
             <FieldLabel>
               <Trans>Space</Trans>
@@ -136,7 +156,7 @@ export function UsageSettingsPanel({ panelRef, cnyRate }: { panelRef?: RefObject
                 setSelectedBot(null);
               }}
               aria-label={t`Space`}
-              className="w-fit"
+              className="w-full"
               options={[
                 { value: "all", label: t`All Spaces` },
                 ...spaces.map((space) => ({ value: space.id, label: space.name })),
@@ -152,7 +172,7 @@ export function UsageSettingsPanel({ panelRef, cnyRate }: { panelRef?: RefObject
             value={botId}
             onValueChange={(id) => setSelectedBot(bots.find((bot) => bot.id === id) ?? null)}
             aria-label={t`Bot`}
-            className="w-fit"
+            className="w-full"
             options={[
               { value: "all", label: t`All bots` },
               ...bots.map((bot) => ({
@@ -172,7 +192,7 @@ export function UsageSettingsPanel({ panelRef, cnyRate }: { panelRef?: RefObject
               setSelectedModel(modelOptions.find((model) => model.key === key) ?? null)
             }
             aria-label={t`Model`}
-            className="w-fit"
+            className="w-full"
             options={[
               { value: "all", label: t`All models` },
               ...modelOptions.map((m) => ({ value: m.key, label: m.label })),
@@ -200,9 +220,9 @@ export function UsageSettingsPanel({ panelRef, cnyRate }: { panelRef?: RefObject
             ))}
           </ToggleGroup>
         </Field>
-      </div>
+      </SettingsCard>
 
-      <dl className="grid grid-cols-3 gap-3">
+      <dl className="grid grid-cols-1 gap-3 @md:grid-cols-3">
         {[
           { label: t`Runs`, value: number(totals?.runs) },
           {
@@ -213,12 +233,17 @@ export function UsageSettingsPanel({ panelRef, cnyRate }: { panelRef?: RefObject
         ].map((stat) => (
           <SettingsCard key={stat.label} className="py-3">
             <dt className="text-body-sm text-muted-foreground">{stat.label}</dt>
-            <dd className="mt-1 text-heading3 font-medium tabular-nums text-foreground">
+            <dd className="mt-2 wrap-anywhere text-heading2 font-semibold tabular-nums text-tone-jade">
               {stat.value}
             </dd>
           </SettingsCard>
         ))}
       </dl>
+      <p className="text-body-sm text-muted-foreground">
+        {range === "all" ? "全量历史" : "所选时段"}内，Token 总计按当前筛选范围汇总。+
+        表示部分数据缺失。明细仅展示可核实的分项，缺少输入或输出记录时显示
+        —，不能据此反推总量。预留、核销与释放按运行估算，费用未上报时不代表零支出。
+      </p>
 
       {overTime.length > 0 ? (
         <SettingsCard className="py-3">
@@ -242,7 +267,7 @@ export function UsageSettingsPanel({ panelRef, cnyRate }: { panelRef?: RefObject
                     className="flex h-full min-w-0 flex-1 items-end rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
                   >
                     <span
-                      className={`w-full rounded-sm ${unknown ? "bg-muted" : "bg-foreground/70"}`}
+                      className={`w-full rounded-sm ${unknown ? "bg-muted" : "bg-tone-jade/80"}`}
                       style={{ height: `${height}%` }}
                     />
                   </TooltipTrigger>
@@ -298,13 +323,22 @@ export function UsageSettingsPanel({ panelRef, cnyRate }: { panelRef?: RefObject
               </TableRow>
             </TableHeader>
             <TableBody>
-              {models.map((row) => {
+              {models.map((row, index) => {
                 const display = modelLabels.byKey.get(usageModelKey(row));
                 const { modelLabel, providerLabel } = modelLabels.labelsFor(row);
                 return (
                   <TableRow key={`${row.provider}:${row.model}`} className="hover:bg-transparent">
                     <TableCell>
-                      <div className="text-foreground">{display?.label ?? modelLabel}</div>
+                      <div className="text-foreground">
+                        {import.meta.env.VITE_TORCHLING_V3 === "1" ? (
+                          <>
+                            <span className="me-2 text-muted-foreground">{index + 1}.</span>
+                            {display?.name ?? modelLabel}
+                          </>
+                        ) : (
+                          (display?.label ?? modelLabel)
+                        )}
+                      </div>
                       {(display ? display.providerLabel : providerLabel) && (
                         <div className="text-label text-muted-foreground">
                           {display ? display.providerLabel : providerLabel}
@@ -337,9 +371,9 @@ export function UsageSettingsPanel({ panelRef, cnyRate }: { panelRef?: RefObject
       ) : !fresh ? (
         <Spinner aria-label={t`Loading usage…`} />
       ) : (
-        <p className="text-body-sm text-muted-foreground">
+        <Empty role="status" className="text-body text-muted-foreground">
           <Trans>No usage for this selection.</Trans>
-        </p>
+        </Empty>
       )}
 
       {routines.length > 0 ? (
