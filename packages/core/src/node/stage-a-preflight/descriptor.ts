@@ -1,6 +1,18 @@
 import { createHash, createPublicKey, verify } from "node:crypto";
 import type { BootProfile } from "./profile.js";
 
+// A signature attests to the plan, but cannot authorize development loopback.
+export function hasRuntimeLoopback(input: unknown): boolean {
+  return (
+    input !== null &&
+    typeof input === "object" &&
+    Object.entries(input).some(
+      ([key, value]) =>
+        key.toUpperCase() === "STAGE_A_RUNTIME_LOOPBACK" || hasRuntimeLoopback(value),
+    )
+  );
+}
+
 // Trust comes from the launcher. A plan never supplies its own verification key.
 // The signature covers the exact bytes, including all resource and web hashes.
 export function verifyDescriptor(raw: string, profile: BootProfile, env: NodeJS.ProcessEnv) {

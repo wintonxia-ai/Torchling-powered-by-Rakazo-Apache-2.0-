@@ -3,6 +3,9 @@ import { describe, expect, it } from "vitest";
 import { selectBuiltinToolsForRun } from "../runs/tools/run-tool-selection.js";
 import { selectContext } from "../runtime/context/context-selection.js";
 import { resolveCompletionMaxTokens } from "../runtime/pi/pi-runtime-limits.js";
+import { parametersFor } from "../runtime/pi/tools/pi-runtime-tool-parameters.js";
+import { namedAgentTools } from "../runtime/pi/tools/pi-runtime-tools.js";
+import { partitionTools } from "../tools/builtin-tool-bridge.js";
 
 const instructions = [
   "You are a helpful assistant for a small bakery. Answer customer questions about opening hours, prices, allergens and custom cake orders. Keep replies short and friendly, and never promise a delivery time you cannot confirm.",
@@ -11,17 +14,20 @@ const instructions = [
 ].join("\n\n");
 
 function typicalBotBudget(contextWindow: number) {
-  const tools = selectBuiltinToolsForRun({
+  const offered = selectBuiltinToolsForRun({
     historyRetrievalEnabled: true,
     graphicalToolsAllowed: false,
     groupId: null,
     trigger: "user",
     semanticMemoryEnabled: false,
     messagingChannelRun: false,
-  }).map((tool) => ({
-    name: tool.name,
+  });
+  // Pi sends only the listed schemas, including the tools for discovering deferred ones.
+  const { listed } = partitionTools(offered);
+  const tools = namedAgentTools(listed).map(({ name, tool }) => ({
+    name,
     description: tool.description,
-    parameters: tool.inputSchema,
+    parameters: parametersFor(tool),
   }));
   return {
     contextWindow,
@@ -35,6 +41,9 @@ function typicalBotBudget(contextWindow: number) {
 describe("model context budget", () => {
   it("fits a typical bot's instructions and tools in a 32k window", () => {
     const budget = typicalBotBudget(32_768);
+    expect(budget.tools.map(({ name }) => name)).toEqual(
+      expect.arrayContaining(["find_tool", "use_tool", "read_file"]),
+    );
     // A raw byte count would fill the window before any conversation.
     expect(Buffer.byteLength(JSON.stringify(budget.tools), "utf8")).toBeGreaterThan(
       budget.contextWindow - budget.outputReserve,

@@ -120,6 +120,12 @@ export const BUILTIN_TOOL_NAMES = [
   "message_agent",
   "read_company_spec",
   "request_company_spec",
+  "doc_outline",
+  "doc_read_range",
+  "doc_propose_patch",
+  "doc_apply_patch",
+  "doc_diff_revisions",
+  "work_request_decision",
 ] as const;
 
 export const BuiltinToolNameSchema = z.enum(BUILTIN_TOOL_NAMES);

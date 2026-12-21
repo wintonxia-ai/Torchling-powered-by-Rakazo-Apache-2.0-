@@ -1,5 +1,6 @@
 import { goalCommand } from "@rakazo/contracts";
 import { expect, it } from "vitest";
+import { wave5GoalCommand } from "../../../../../packages/contracts/src/torchling-wave5-goals.js";
 import { canTransition, goalReviewData } from "./index.js";
 
 it("allows resuming only a paused goal and keeps archived goals immutable", () => {
@@ -7,7 +8,11 @@ it("allows resuming only a paused goal and keeps archived goals immutable", () =
   expect(canTransition("paused", "achieved")).toBe(false);
   expect(canTransition("achieved", "active")).toBe(false);
   expect(canTransition("active", "paused")).toBe(true);
-  expect(canTransition("active", "achieved")).toBe(true);
+  expect(canTransition("active", "achieved")).toBe(false);
+  expect(canTransition("achieved", "paused")).toBe(false);
+  const command = { action: "transition", id, revision: 1 };
+  for (const status of ["active", "paused", "achieved"])
+    expect(wave5GoalCommand.safeParse({ ...command, status }).success).toBe(status !== "achieved");
 });
 const id = "013d40b8-50e6-4f17-877a-0a4163a9ee02";
 it("does not accept identity, space or state on a client note", () => {

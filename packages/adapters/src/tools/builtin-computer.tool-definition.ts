@@ -218,7 +218,7 @@ export const computerTools: ConnectorTool[] = [
   {
     name: "attach_file",
     description:
-      "Attach a workspace file from this bot's home to the chat thread as an image or common file. The user sees it. Read a file you did not make before attaching it, and say plainly if it does not hold what the user expects. The file stays in place; users can open it from the message and from the Artifacts tab. For a self-contained HTML page, document, or anything else meant to be viewed on its own — give it name and description: a title and a one-line summary. Skip them for an ordinary attachment like a log file or export. To UPDATE something you already made, call this again with the exact same name — it becomes a new version of that same artifact instead of a separate one; a different name always starts a new artifact.",
+      "Attach an image or file from this bot's home to chat. The user can open it in the message or Artifacts. The original stays in place. Before attaching a file you did not make, read it and tell the user if its contents differ from what they expect. For pages, documents or other standalone work, give name (title) and description (one-line summary). Omit both for ordinary attachments like logs or exports. To update an artifact, reuse its exact name for a new version. A different name creates a separate artifact.",
     inputSchema: {
       type: "object",
       properties: {

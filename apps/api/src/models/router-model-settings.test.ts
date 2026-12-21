@@ -33,6 +33,7 @@ describe("model setup gate", () => {
           secrets: [],
         }),
       },
+      taughtSkill: { findFirst: vi.fn().mockResolvedValue(null) },
       // A bot that follows the main model.
       bot: {
         findFirst: vi.fn().mockResolvedValue({ id: "bot-1", thread: { id: "thread-1" } }),

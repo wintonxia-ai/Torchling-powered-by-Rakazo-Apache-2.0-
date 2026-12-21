@@ -158,6 +158,28 @@ describe("selectBuiltinToolsForRun", () => {
     expect(offered(true)).toBe(true);
     expect(offered(true, "group")).toBe(false);
   });
+  it("honors disabled document and decision tools even with a bound order", () => {
+    const names = [
+      "doc_outline",
+      "doc_read_range",
+      "doc_propose_patch",
+      "doc_apply_patch",
+      "doc_diff_revisions",
+      "work_request_decision",
+    ];
+    const offered = (disabledBuiltinTools: string[]) =>
+      selectBuiltinToolsForRun({
+        disabledBuiltinTools,
+        workOrderBound: true,
+        groupId: null,
+        graphicalToolsAllowed: false,
+        trigger: "user",
+        semanticMemoryEnabled: false,
+        messagingChannelRun: false,
+      }).map((tool) => tool.name);
+    expect(offered([])).toEqual(expect.arrayContaining(names));
+    expect(offered(names).filter((name) => names.includes(name))).toEqual([]);
+  });
   it("keeps decision instructions aligned with the offered tool outside governance", () => {
     const discipline = (workOrderBound: boolean) =>
       userTurnInstructions({ workOrderBound } as never).includes(STRUCTURED_DECISION_DISCIPLINE);

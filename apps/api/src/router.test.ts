@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createRouterClient } from "@orpc/server";
@@ -1161,6 +1161,31 @@ describe("export.bot", () => {
     return home;
   }
 
+  async function exportLink(target: string, alias: string, allowedFile = false) {
+    const source = path.resolve(path.dirname(alias), target);
+    const directory = (await stat(source)).isDirectory();
+    try {
+      await symlink(target, alias, directory ? "dir" : "file");
+    } catch (error) {
+      if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EPERM")
+        throw error;
+      // Keep the safe file alias readable. Excluded files must still resolve through
+      // a link into the excluded directory, even without file symlink privileges.
+      if (allowedFile) return link(source, alias);
+      if (directory) return symlink(source, alias, "junction");
+      let parent = path.dirname(source);
+      if (parent === path.dirname(alias)) {
+        parent = path.join(parent, ".history");
+        await mkdir(parent);
+        await link(source, path.join(parent, path.basename(source)));
+      }
+      await symlink(parent, alias, "junction");
+      expect(await readFile(path.join(alias, path.basename(source)))).toEqual(
+        await readFile(source),
+      );
+    }
+  }
+
   async function exportManifest(
     scope: "team" | "dedicated",
     home: LocalAgentHomeStore,
@@ -1225,10 +1250,10 @@ describe("export.bot", () => {
       ".browser-profiles/chromium-bot-1/Cookies": "session",
     });
     const own = path.join(home.pathFor("home-1"), "bots/bot-1");
-    await symlink("../bot-2", path.join(own, "peer-dir"));
-    await symlink("../bot-2/private.txt", path.join(own, "peer-file"));
-    await symlink("../../shared", path.join(own, "shared-link"));
-    await symlink(".cache/pip/wheel", path.join(own, "wheel.txt"));
+    await exportLink("../bot-2", path.join(own, "peer-dir"));
+    await exportLink("../bot-2/private.txt", path.join(own, "peer-file"));
+    await exportLink("../../shared", path.join(own, "shared-link"));
+    await exportLink(".cache/pip/wheel", path.join(own, "wheel.txt"));
 
     expect(await exportFiles("team", home)).toEqual([
       { path: "notes/result.txt", content: "mine" },
@@ -1241,7 +1266,7 @@ describe("export.bot", () => {
       "bots/bot-1/attachments/photo.bin": Uint8Array.from([0, 255]),
       "bots/bot-00/notes.txt": "other bot",
     });
-    await symlink("../bot-1/attachments", path.join(home.pathFor("home-1"), "bots/bot-00/grab"));
+    await exportLink("../bot-1/attachments", path.join(home.pathFor("home-1"), "bots/bot-00/grab"));
 
     expect((await exportFiles("team", home)).map((file) => file.path)).toEqual([
       "attachments/photo.bin",
@@ -1250,7 +1275,7 @@ describe("export.bot", () => {
 
   it("exports nothing when the bot's Team Computer folder is a link", async () => {
     const home = await homeWith({ "bots/bot-2/private.txt": "other bot" });
-    await symlink("bot-2", path.join(home.pathFor("home-1"), "bots/bot-1"));
+    await exportLink("bot-2", path.join(home.pathFor("home-1"), "bots/bot-1"));
 
     expect(await exportFiles("team", home)).toEqual([]);
   });
@@ -1265,9 +1290,9 @@ describe("export.bot", () => {
       ".bash_history": "history",
     });
     const root = home.pathFor("home-1");
-    await symlink(".bash_history", path.join(root, "history.txt"));
-    await symlink(".config/mimeapps.list", path.join(root, "notes/mimeapps.list"));
-    await symlink(".gitignore", path.join(root, "project/ignore.txt"));
+    await exportLink(".bash_history", path.join(root, "history.txt"));
+    await exportLink("../.config/mimeapps.list", path.join(root, "notes/mimeapps.list"));
+    await exportLink(".gitignore", path.join(root, "project/ignore.txt"), true);
 
     expect((await exportFiles("dedicated", home)).map((file) => file.path)).toEqual([
       "notes/result.txt",

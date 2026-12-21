@@ -445,9 +445,10 @@ describe("Signed integration and document resources", () => {
       };
       const rawWeb = JSON.stringify(plan.resolved.webFlags);
       const { publicKey, privateKey } = generateKeyPairSync("ed25519");
-      function configure(inputs: Record<string, string>) {
+      function configure(inputs: Record<string, string>, extra: object = {}) {
         const raw = JSON.stringify({
           ...plan,
+          ...extra,
           resources: Object.fromEntries(Object.entries(inputs).map(([k, v]) => [k, hash(v)])),
           webManifestDigest: hash(rawWeb),
         });
@@ -470,6 +471,23 @@ describe("Signed integration and document resources", () => {
         writeFileSync(web, rawWeb);
         configure(resources);
         expect(checkSnapshot()?.profile).toBe(profile);
+        for (const value of ["", "0", "1"]) {
+          configure({ ...resources, STAGE_A_RUNTIME_LOOPBACK: value });
+          if (profile === "production") {
+            expect(checkSnapshot()).toBeUndefined();
+            expect(process.exitCode).toBe(1);
+          } else {
+            expect(checkSnapshot()?.profile).toBe(profile);
+          }
+        }
+        if (profile === "production") {
+          configure(resources, { STAGE_A_RUNTIME_LOOPBACK: false });
+          expect(checkSnapshot()).toBeUndefined();
+          configure(resources);
+          process.env.stage_a_runtime_loopback = "";
+          expect(checkSnapshot()).toBeUndefined();
+        }
+        configure(resources);
         process.env.DOCUMENT_PROMOTION_HMAC_SECRET = marker;
         expect(checkSnapshot()).toBeUndefined();
         configure({ ...resources, DOCUMENT_PROMOTION_HMAC_SECRET: marker });

@@ -172,6 +172,13 @@ function fakePrisma(state: FakeState) {
 
   const queryRaw = vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
     const sql = strings.join("?");
+    if (
+      sql.includes("current_setting('app.org_id',true) as org") &&
+      sql.includes("current_setting('app.rls_bypass',true) as bypass")
+    ) {
+      state.trace.push("fence-snapshot");
+      return [{ org: "previous-org", bypass: "off" }];
+    }
     // `Prisma.raw(fragment)` travels as an interpolated fragment; keep only real parameters.
     const params = values.filter(
       (value) => !(value && typeof value === "object" && "strings" in value),
@@ -307,8 +314,35 @@ function fakePrisma(state: FakeState) {
     throw new Error(`Unexpected T47 query: ${sql}`);
   });
 
-  const executeRaw = vi.fn(async (strings: TemplateStringsArray) => {
+  const executeRaw = vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
     const sql = strings.join("?");
+    if (sql.startsWith("select set_config('app.org_id'")) {
+      if (sql.includes("set_config('app.rls_bypass','off'")) {
+        expect(values).toEqual([ORG]);
+        state.trace.push("fence-enter");
+      } else {
+        expect(values).toEqual(["previous-org", "off"]);
+        state.trace.push("fence-restore");
+      }
+      return 1;
+    }
+    if (
+      sql.startsWith("select pg_advisory_xact_lock(") &&
+      String(values[0]).startsWith(`doc-fence:${ORG}:`)
+    ) {
+      state.trace.push(String(values[0]));
+      return 1;
+    }
+    if (sql.startsWith("insert into torchling_governance.a_doc_revocation_fences ")) {
+      const [org, kind, key, reason, by] = values;
+      expect([org, reason, by]).toEqual([ORG, "project_revoked", "admin"]);
+      state.trace.push(`fenced:${kind}:${key}`);
+      return 1;
+    }
+    if (sql === "select pg_notify('doc_fence_changed','')") {
+      state.trace.push("fence-notify");
+      return 1;
+    }
     if (sql.includes("/* t47:lock */")) {
       state.trace.push("request-lock");
       return 1;
@@ -771,6 +805,16 @@ describe("T47 versioned revoke and revision history", () => {
     });
     expect(state.receipts.some((receipt) => receipt.action === "revoke")).toBe(true);
     expect(state.grants[0]).toMatchObject({ revision: 2, revokeRequestId: request.requestId });
+    expect(state.trace.slice(state.trace.indexOf("fence-snapshot"))).toEqual([
+      "fence-snapshot",
+      "fence-enter",
+      `doc-fence:${ORG}:project:${PROJECT}`,
+      `fenced:project:${PROJECT}`,
+      `doc-fence:${ORG}:user_all:wang`,
+      "fenced:user_all:wang",
+      "fence-notify",
+      "fence-restore",
+    ]);
   });
 
   it("uses the DB trigger revision on re-grant: 1 -> 2 -> 3", async () => {

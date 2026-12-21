@@ -90,9 +90,24 @@ function saveFixture(company: boolean) {
     .spyOn(db, "deleteUnreferencedCredentialSecret")
     .mockResolvedValue(undefined as never);
   vi.spyOn(db, "selectVoicePreference").mockResolvedValue(undefined as never);
+  const changeCompanyVoice = vi.fn(async (sql: TemplateStringsArray, ...args: unknown[]) => {
+    expect(sql.join("?")).toContain("company_voice_change");
+    expect(sql.join("?")).toContain("'connect'");
+    expect(args).toEqual([
+      "org",
+      actor.userId,
+      actor.spaceId,
+      form.provider,
+      row.voiceId,
+      expect.any(String),
+      "new",
+      "new-fixture",
+    ]);
+    return [{ ok: true }];
+  });
   const tx = {
     $executeRaw: update,
-    $queryRaw: vi.fn().mockResolvedValue([{ locked: 1 }]),
+    $queryRaw: company ? changeCompanyVoice : vi.fn().mockResolvedValue([{ locked: 1 }]),
     secret: { create: vi.fn().mockResolvedValue({ id: "new" }) },
     userVoiceCredential: { findFirst: vi.fn().mockResolvedValue(row), update },
     spaceSettingOverride: { findUnique: vi.fn().mockResolvedValue(null) },
@@ -136,6 +151,7 @@ function saveFixture(company: boolean) {
   const expectUnchanged = () => {
     expect(transaction).not.toHaveBeenCalled();
     expect(update).not.toHaveBeenCalled();
+    expect(changeCompanyVoice).not.toHaveBeenCalled();
     expect(remove).not.toHaveBeenCalled();
   };
   return {
@@ -146,7 +162,8 @@ function saveFixture(company: boolean) {
     load,
     put,
     verify,
-    update,
+    update: company ? changeCompanyVoice : update,
+    changeCompanyVoice,
     expectUnchanged,
     submit,
     save,
@@ -217,6 +234,13 @@ describe.each(["personal", "company"])("%s voice reconnection", (scope) => {
     expect(response.body).toMatchObject({ json: { code: "SERVICE_UNAVAILABLE", status: 503 } });
     expect(response.error).toHaveProperty("cause", outage);
   });
+});
+
+it("keeps a rejected company voice change forbidden even with a complete form", async () => {
+  const f = saveFixture(true);
+  f.changeCompanyVoice.mockResolvedValueOnce([{ ok: false }]);
+  expect((await f.submit()).status).toBe(403);
+  expect(f.changeCompanyVoice).toHaveBeenCalledOnce();
 });
 
 it("does not interpret an authorization failure as a missing enterprise secret", async () => {

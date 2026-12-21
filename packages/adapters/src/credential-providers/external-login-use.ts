@@ -88,7 +88,7 @@ export const CODE_CAPABLE_TOOLS = [
 const CODE_CAPABLE = new Set<string>(CODE_CAPABLE_TOOLS);
 
 /**
- * Built-in tools that neither run code nor show a screen. The only file they write is a page's
+ * Built-in tools that neither run code nor show a screen. The only local file they write is a page's
  * download, into the Downloads folder, which nothing left to a strict login bot runs or opens.
  */
 export const NOT_CODE_CAPABLE_TOOLS: ReadonlySet<string> = new Set([
@@ -184,6 +184,21 @@ export const NOT_CODE_CAPABLE_TOOLS: ReadonlySet<string> = new Set([
   "message_agent",
   "read_company_spec",
   "request_company_spec",
+  // Delegated storage and document edits cannot choose a local executable path.
+  "gdrive_list",
+  "gdrive_read",
+  "gdrive_upload",
+  "gdrive_mkdir",
+  "gdrive_move_or_delete",
+  "space_list",
+  "space_read",
+  "space_write",
+  "doc_outline",
+  "doc_read_range",
+  "doc_propose_patch",
+  "doc_apply_patch",
+  "doc_diff_revisions",
+  "work_request_decision",
 ]);
 
 export function toolsHash(disabledBuiltinTools: readonly string[]): string {

@@ -33,10 +33,11 @@ export const entries = [
   "docker-compose.prod.yml",
 ];
 export function sqlInventory(path) {
-  ensure(verifyManifest(path).verifiedFiles === 34);
+  const { verifiedFiles } = verifyManifest(path);
+  ensure(verifiedFiles === 35);
   const order = regular(join(path, "00-manifest/order.json"));
   const sql = JSON.parse(order).files;
-  ensure(sql.length === 34);
+  ensure(sql.length === verifiedFiles);
   return {
     orderSha256: sha256(order),
     verifierSha256: sha256(regular(join(path, "00-manifest/verify-manifest.mjs"))),

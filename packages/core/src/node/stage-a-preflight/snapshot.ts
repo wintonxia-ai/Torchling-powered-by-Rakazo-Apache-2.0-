@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { verifyDescriptor } from "./descriptor.js";
+import { hasRuntimeLoopback, verifyDescriptor } from "./descriptor.js";
 import type { BootProfile, BootProvenance, ResolvedBootConfig } from "./index.js";
 import { assertCleanBoot, assertCleanBootSources, CleanBootViolationError } from "./index.js";
 
@@ -55,6 +55,11 @@ export function checkSnapshot(): BootSnapshot | undefined {
       throw Error();
     if (plan.profile === "production" && process.env.NODE_ENV !== "production") throw Error();
     const env = { ...process.env };
+    if (
+      (env.NODE_ENV === "production" || plan.profile === "production") &&
+      (hasRuntimeLoopback(env) || hasRuntimeLoopback(plan))
+    )
+      throw Error();
     if (env.RAKAZO_ENV_FILE && env.RAKAZO_ENV_FILE !== "none") throw Error();
     const flags: Record<string, string> = {};
     for (const [key, value] of Object.entries(env)) {

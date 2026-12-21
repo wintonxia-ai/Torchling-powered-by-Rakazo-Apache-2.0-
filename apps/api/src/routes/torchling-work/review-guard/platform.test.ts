@@ -175,13 +175,21 @@ it("registers the browser guard first and enforces it on every browser method, i
   }
   // Hono records each route-specific body limit and final callback as two handlers of one POST.
   expect([...seen].filter(([, n]) => n > 1)).toEqual([
+    [`POST ${prefix}ai-meetings/preflight`, 2],
+    [`POST ${prefix}ai-meetings`, 2],
+    [`POST ${prefix}ai-meetings/:id/start`, 2],
+    [`POST ${prefix}ai-meetings/:id/entries`, 2],
+    [`POST ${prefix}ai-meetings/:id/control`, 2],
+    [`POST ${prefix}ai-meetings/:id/decisions/:no/escalate`, 2],
     ["POST /api/v1/torchling/dialogues/settings/save", 2],
     [`POST ${prefix}skill-center/lifecycle`, 2],
     [`POST ${prefix}bot-access/projects/:project/bots/:bot/conversation`, 2],
     [`POST ${prefix}bot-access/bots/:bot/conversation`, 2],
   ]);
+  expect(seen.get(`POST ${prefix}org/external-services`)).toBe(1);
+  expect([...seen.keys()].filter((k) => k.includes(`${prefix}ai-meetings`))).toHaveLength(8);
   for (const [feature, size] of [
-    ["org", 9],
+    ["org", 10],
     ["bot-access", 10],
     ["customer", 6],
   ] as const)

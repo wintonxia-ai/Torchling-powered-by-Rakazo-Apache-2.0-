@@ -63,8 +63,9 @@ function pair(folder, name) {
   write(join(folder, name + ".pub"), key.publicKey.export({ type: "spki", format: "pem" }));
   return key;
 }
-function inputs(root, service, web, key) {
+function inputs(root, service, web, key, extra = {}) {
   const resources = {
+    ...extra,
     DATABASE_URL: "postgresql://rakazo_app@db.invalid/example",
     DATA_DIR: "/var/empty",
     WAKEUP_DRIVER: "graphile",
@@ -222,7 +223,7 @@ for (const [name, content] of [
   });
 test("requires independent trust and detects even re-signed manifest drift", (t) => {
   const { root, manifest, trust, digest } = fixture(temp(t));
-  assert.equal(verifyRelease(root, manifest, trust).sql, 34);
+  assert.equal(verifyRelease(root, manifest, trust).sql, 35);
   assert.equal(verifyRelease(root, manifest, { sha256: digest }).assets, 6);
   for (const bad of [{}, { sha256: "a" }, { ...trust, sha256: digest }, { sha256: "0".repeat(64) }])
     assert.throws(() => verifyRelease(root, manifest, bad));
@@ -256,7 +257,7 @@ test("signed production preflight uses the real boot snapshot and never prints i
   ]) {
     const result = invoke("preflight", args(name), env);
     assert.equal(result.status, 0, result.stderr);
-    assert.equal(JSON.parse(result.stdout).sql, 34);
+    assert.equal(JSON.parse(result.stdout).sql, 35);
   }
   for (const patch of [
     { STAGE_A_PLAN_SIGNATURE: "" },
@@ -264,12 +265,14 @@ test("signed production preflight uses the real boot snapshot and never prints i
     { DOCUMENT_PROMOTION_HMAC_SECRET: marker + "!" },
     { DOCUMENT_PROMOTION_HMAC_SECRET: undefined },
     { TORCHLINK_EXTRA: marker },
+    { STAGE_A_RUNTIME_LOOPBACK: "" },
   ]) {
     const result = invoke("preflight", args("api"), { ...api, ...patch });
     assert.equal(result.status, 1);
     assert.ok(!JSON.stringify([result.stdout, result.stderr]).includes(marker));
   }
   for (const name of [
+    "STAGE_A_RUNTIME_LOOPBACK",
     "NODE_TLS_REJECT_UNAUTHORIZED",
     "RAKAZO_ALLOW_DEV_SECRETS",
     "TORCHLING_LOCAL_ORCA_HOST",
@@ -289,6 +292,18 @@ test("signed production preflight uses the real boot snapshot and never prints i
         JSON.parse(readFileSync(api.STAGE_A_BOOT_PLAN)),
       ),
     );
+  for (const service of ["api", "worker"]) {
+    const key = generateKeyPairSync("ed25519");
+    const web = readFileSync(api.STAGE_A_WEB_INVENTORY);
+    for (const value of ["", "0", "1"]) {
+      const env = inputs(root, service, web, key, { STAGE_A_RUNTIME_LOOPBACK: value });
+      const plan = JSON.parse(readFileSync(env.STAGE_A_BOOT_PLAN));
+      assert.throws(() => checkResources(service, env, plan));
+      assert.equal(invoke("preflight", args(service), env).status, 1);
+      delete env.STAGE_A_RUNTIME_LOOPBACK;
+      assert.throws(() => checkResources(service, env, plan));
+    }
+  }
   assert.throws(() =>
     checkResources(
       "worker",

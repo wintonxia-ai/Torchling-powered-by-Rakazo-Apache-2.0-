@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tsImport } from "tsx/esm/api";
+import { hasRuntimeLoopback } from "../../../packages/core/src/node/stage-a-preflight/descriptor.ts";
 import { exact, sqlInventory } from "./inventory.mjs";
 import { cli, ensure, equal, options, regular, sha256, webGate } from "./web-gate.mjs";
 
@@ -52,6 +53,7 @@ export function checkResources(service, env, plan) {
       typeof plan.resources === "object" &&
       !Array.isArray(plan.resources),
   );
+  ensure(!hasRuntimeLoopback(env) && !hasRuntimeLoopback(plan));
   const keys = Object.keys(env);
   ensure(!keys.some((k) => banned.test(k)));
   const worker = service === "worker";

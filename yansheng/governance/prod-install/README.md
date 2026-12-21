@@ -1,0 +1,34 @@
+# PG15 全新空库安装
+
+适用于独占、无业务的 PostgreSQL 15 新库与同一发布版本的空库重验。不得对已有业务、旧库恢复或其他版本执行。安装完成并复验通过后，才可交给后续上线流程。
+
+## 前提
+
+- 使用审定的只读发布目录，Node 24、冻结依赖、已生成 Prisma 客户端及已构建的 `apps/api/dist/cli/migrate-database.js`。从仓库根目录运行。保护安装器和发布目录的完整性，先在外部核验交付摘要。
+- 仅在独立的新集群上，由 DBA 一次性执行 `roles.sql`，为所需登录分别设置独立凭据。在 DBA 会话中从 template0 创建 UTF8、C 排序的目标库，属主为 tlowner。现有角色不得直接覆盖。角色创建与建库不计入可重跑的迁移步骤。
+- 通过私密环境注入 `DATABASE_MIGRATION_URL`（tlowner）、`DATABASE_URL`（rakazo_app）及首次 W5 准备需要的 `TORCHLING_W5_DBA_URL`（独立 DBA）。三个直连 PostgreSQL URL 必须使用同一主机、端口和显式库名，采用相应用户的口令，远程连接启用证书和主机名校验。禁止通过事务池执行。安装器不将 DBA URL 传给迁移 CLI。
+- 专用 DBA 仅用于清单第 500 步，需能执行原有 W5 授权脚本并在同一事务切换至 tlowner 记账。运行用户不得加入 DBA、属主、迁移或 W5 角色。不要在发布目录放置开发环境文件。
+
+## 执行
+
+先校验完整清单，无需数据库连接。
+
+```sh
+node yansheng/governance/prod-install/install.mjs --check
+```
+
+将下列示例中的库名替换为已复核的空库名称。首装成功后从环境移除 DBA URL，在接入业务前用同一命令再执行一次。
+
+```sh
+node yansheng/governance/prod-install/install.mjs --database empty_release
+```
+
+命令遇错退出非零。成功时末条 JSON 事件为 `complete`。首轮应显示 `prisma=377, applied=141, skipped=0, forced=117`，复验应显示 `prisma=377, applied=0, skipped=141, forced=117`。禁止重放旧诊断清单或单独执行新 SQL 文件。
+
+## 顺序和恢复
+
+1. `prod-sql-manifest.json` 的 SHA-256 固定在安装器中，核对全部文件、Prisma 迁移目录和冻结清单的 35 项顺序。安装器还检查库名、角色、版本、业务为空及数据库级互斥锁。
+2. 首次启动在独立模式创建强制 RLS 的 `torchling_install.migrations`。同时准备 Graphile 0.18.0 空元数据表，调用其原生迁移器完成 20 项队列迁移。Prisma 有迁移会在队列模式存在时调用 add_job，因此必须先完成整个队列安装。不得手工填入迁移编号。
+3. 每次运行都调用正式迁移 CLI，核对原生账本 377 条 SHA-256。随后按步骤号执行治理部分。两份依赖脚本按顺序各出现两次，各自记账。426–431 使用独立静态空库版本，保留 Wave 1 的业务检查和保护条件，不执行克隆脚本。
+4. 原脚本自带事务时，安装器按原始字节分段发送 BEGIN、主体和 COMMIT，在提交前写入同一事务的账本。无显式事务的文件另加事务。已提交的完整前缀按步骤、路径、角色、SQL 摘要和清单摘要逐条核验。遇错回滚当前 SQL；修复环境、核实失败原因后，仅在仍为空库、原生账本无失败记录且发布内容一致时重试。不得清空、伪造或补写账本。若迁移本身需要修改，应重新审定发布包并另建空库。
+5. W5 特例只匹配 workspace_lead 的确切签名、不可转授的 EXECUTE 和指定角色关系。Worker 轮询保留带密钥的系统上下文及租户访问约束。最后验证历史延迟外键和 CHECK 约束。源码逆向补丁仅撤销安装文件，不回退数据库。

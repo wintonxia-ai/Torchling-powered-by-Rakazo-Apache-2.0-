@@ -4,14 +4,14 @@ import { sendAsUser } from "../../threads/thread-send.js";
 import { confirmMember, proposeMember, removeMember } from "./ai-team-members.js";
 
 const setup = vi.hoisted(() => vi.fn());
-vi.mock("@rakazo/db", () => ({ companyWorkspaceOrg: () => "synthetic-org" }));
 vi.mock("@rakazo/adapters", () => ({}));
 vi.mock("../shared.js", () => ({ modelSetup: setup }));
 vi.mock("../../bots/taught-skills.js", () => ({}));
-vi.mock("../../threads/thread-target.js", () => ({}));
+vi.mock("../../threads/thread-target.js", () => ({
+  resolveThreadTarget: async () => ({ kind: "group", groupId: "group" }),
+}));
 vi.mock("../../threads/thread-stop.js", () => ({}));
 vi.mock("../../threads/thread-takeover.js", () => ({}));
-vi.mock("../torchling-work/model.js", () => ({}));
 vi.mock("../torchling-work-binding/ticket.js", () => ({}));
 
 const teamId = randomUUID(),
@@ -33,6 +33,8 @@ const submit = (change: object) =>
     change,
   }).success;
 beforeEach(() => {
+  vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+  vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "synthetic-org");
   setup.mockReset().mockRejectedValue(new Error("normal send path"));
 });
 it("requires the exact confirmation identity and an explicit positive decision", () => {
@@ -118,6 +120,8 @@ it("keeps old member commands and mixed sends out of model setup and history", a
     await expect(send({ text, clientNonce: randomUUID(), ...patch })).rejects.toThrow("确认按钮");
   }
   expect(setup).not.toHaveBeenCalled();
-  await expect(send({ text: "请解释如何确认组织成员的提案" })).rejects.toThrow("normal send path");
+  await expect(send({ groupId: "group", text: "请解释如何确认组织成员的提案" })).rejects.toThrow(
+    "normal send path",
+  );
   expect(setup).toHaveBeenCalledOnce();
 });
