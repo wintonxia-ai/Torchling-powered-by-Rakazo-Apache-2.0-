@@ -1,20 +1,10 @@
 // @ts-check
 // Run after the empty-install audit, before serving traffic. Never issue a link as the owner.
 import { randomUUID } from "node:crypto";
-import { createRequire } from "node:module";
-import { fileURLToPath } from "node:url";
-import { verifyDescriptor } from "../../../packages/core/src/node/stage-a-preflight/descriptor.ts";
-import { cli, ensure, equal, hex, options, regular, sha256 } from "./web-gate.mjs";
-
-const { Client } = createRequire(new URL("../../../packages/db/package.json", import.meta.url))(
-  "pg",
-);
-const manifest = fileURLToPath(
-  new URL("../../../yansheng/governance/prod-install/prod-sql-manifest.json", import.meta.url),
-);
+import { companyPlan, companyTransaction, ownerTarget } from "./company-owner.mjs";
+import { cli, ensure, equal, hex, options, sha256 } from "./web-gate.mjs";
 
 export async function bootstrapCompany({ database, name, slug }, env) {
-  const org = env.TORCHLING_COMPANY_WORKSPACE_ORG;
   ensure(
     database &&
       name?.trim() &&
@@ -24,66 +14,12 @@ export async function bootstrapCompany({ database, name, slug }, env) {
       slug &&
       /^[a-z0-9][a-z0-9-]{0,62}$/.test(slug),
   );
+  const { plan, org, planDigest } = companyPlan(env);
   ensure(
-    org?.trim() && org === org.trim() && env.NODE_ENV === "production" && !env.TORCHLING_W5_DBA_URL,
+    equal(plan.resources.RAKAZO_FIRST_ACCOUNT_SETUP, sha256("true")) &&
+      hex(plan.resources.TORCHLING_FIRST_ADMIN_EMAIL),
   );
-  const raw = regular(env.STAGE_A_BOOT_PLAN).toString("utf8");
-  verifyDescriptor(raw, "production", env);
-  const plan = JSON.parse(raw);
-  ensure(
-    plan.profile === "production" &&
-      plan.resolved.flags.TORCHLING_PRODUCTION_GOVERNANCE === "1" &&
-      equal(plan.resources.TORCHLING_COMPANY_WORKSPACE_ORG, sha256(org)) &&
-      equal(plan.resources.RAKAZO_FIRST_ACCOUNT_SETUP, sha256("true")) &&
-      hex(plan.resources.TORCHLING_FIRST_ADMIN_EMAIL) &&
-      [sha256("false"), sha256("0")].includes(plan.resources.SIGNUPS_ENABLED),
-  );
-  const url = new URL(env.DATABASE_MIGRATION_URL);
-  ensure(
-    ["postgres:", "postgresql:"].includes(url.protocol) &&
-      url.username === "tlowner" &&
-      url.hostname &&
-      url.password &&
-      decodeURIComponent(url.pathname.slice(1)) === database &&
-      [...url.searchParams.keys()].every((k) =>
-        ["sslmode", "sslrootcert", "sslcert", "sslkey"].includes(k),
-      ),
-  );
-  const db = new Client({ connectionString: url.href, connectionTimeoutMillis: 10000 });
-  await db.connect();
-  try {
-    await db.query("BEGIN");
-    await db.query("SET LOCAL lock_timeout = '5s'");
-    const {
-      rows: [identity],
-    } = await db.query(`SELECT current_database() AS db, session_user AS operator,
-      pg_try_advisory_xact_lock(195326,681) AS locked, txid_current()::text AS tx,
-      current_setting('server_version_num')::int / 10000 AS major
-      FROM pg_roles WHERE rolname=current_user AND current_user=session_user
-      AND oid=(SELECT datdba FROM pg_database WHERE datname=current_database())
-      AND NOT (rolsuper OR rolbypassrls OR rolcreaterole OR rolcreatedb OR rolreplication)`);
-    ensure(
-      identity?.locked &&
-        identity.major === 15 &&
-        identity.db === database &&
-        identity.operator === "tlowner",
-    );
-    const {
-      rows: [audit],
-    } = await db.query(
-      `SELECT
-      (SELECT count(*)=377 AND bool_and(finished_at IS NOT NULL AND rolled_back_at IS NULL)
-        FROM public._prisma_migrations)
-      AND (SELECT count(*)=150 AND min(step)=378 AND max(step)=527 AND bool_and(plan_sha256=$1)
-        FROM torchling_install.migrations)
-      AND (SELECT count(*)=311 AND bool_and(relrowsecurity AND relforcerowsecurity)
-        FROM pg_class WHERE relnamespace='torchling_governance'::regnamespace AND relkind IN ('r','p'))
-      AND (SELECT count(*)=117 AND bool_and(relrowsecurity AND relforcerowsecurity)
-        FROM pg_class WHERE relnamespace='torchling_governance'::regnamespace AND relkind IN ('r','p') AND left(relname,2)='a_')
-      AS ready`,
-      [sha256(regular(manifest))],
-    );
-    ensure(audit.ready);
+  return companyTransaction(database, ownerTarget(database, env), async (db, identity) => {
     await db.query(`INSERT INTO public.deployment_settings (id,"updatedAt") VALUES ('default',now())
       ON CONFLICT (id) DO NOTHING`);
     const settings = await db.query(`SELECT id FROM public.deployment_settings
@@ -126,7 +62,6 @@ export async function bootstrapCompany({ database, name, slug }, env) {
       [org, name, slug],
     );
     ensure(company);
-    await db.query("COMMIT");
     return {
       event: create ? "company-created" : "company-verified",
       database,
@@ -134,15 +69,10 @@ export async function bootstrapCompany({ database, name, slug }, env) {
       tx: identity.tx,
       org,
       shared: company.shared,
-      planDigest: sha256(raw),
+      planDigest,
       at: new Date().toISOString(),
     };
-  } catch (error) {
-    await db.query("ROLLBACK");
-    throw error;
-  } finally {
-    await db.end();
-  }
+  });
 }
 
 if (import.meta.main)

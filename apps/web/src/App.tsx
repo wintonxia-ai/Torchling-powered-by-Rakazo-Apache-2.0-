@@ -136,6 +136,9 @@ const RedeemPage = lazyComponent(() =>
 const InvitePage = lazyComponent(() =>
   import("./pages/auth/Invite").then((module) => module.InvitePage),
 );
+const CompanyInvitationPage = lazyComponent(() =>
+  import("./pages/auth/CompanyInvitation").then((module) => module.CompanyInvitationPage),
+);
 const JoinOrganizationPage = lazyComponent(() =>
   import("./pages/auth/JoinOrganization").then((module) => module.JoinOrganizationPage),
 );
@@ -441,13 +444,7 @@ function SessionApp() {
               )}
               <Route
                 path="/join/:invitationId"
-                element={
-                  user ? (
-                    <JoinOrganizationPage />
-                  ) : (
-                    <Navigate to={`/sign-in?next=${encodeURIComponent(pathname)}`} replace />
-                  )
-                }
+                element={user ? <JoinOrganizationPage /> : <CompanyInvitationPage key={pathname} />}
               />
               <Route
                 path="/invite/:token"

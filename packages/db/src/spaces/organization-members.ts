@@ -7,6 +7,7 @@ import { Prisma } from "../database/client.js";
 import { IsolationError } from "../database/scope.js";
 import { withTransactionRetry } from "../database/transaction-retry.js";
 import { companyMembership, companyWorkspaceOrg } from "./company-workspace.js";
+import { ensureCompanyHomeInTransaction } from "./private-ai-organizations.js";
 import {
   ACTIVE_SPACE,
   createOwnSpace,
@@ -115,6 +116,32 @@ export class OwnedOrganizationHasMembersError extends ClientError {
 export function organizationRole(role: string): OrganizationRole {
   if (isOwnerRole(role)) return "owner";
   return role.split(",").some((value) => value.trim() === "admin") ? "admin" : "member";
+}
+
+// Company deployments use a mapped, non-default shared Space. Lock only the
+// Space: the runtime has read-only access to the mapping.
+export async function liveCompanySpace(db: Pick<PrismaClient, "$queryRaw">, org: string) {
+  const [space] = await db.$queryRaw<{ id: string }[]>`
+    SELECT s.id FROM torchling_governance.company_workspaces c
+    JOIN public.spaces s ON s.id=c.shared AND s."organizationId"=c.org
+    WHERE c.org=${org} AND s."deletingAt" IS NULL AND s."pausedAt" IS NULL FOR SHARE OF s`;
+  return space;
+}
+
+async function requireInvitationManager(tx: Prisma.TransactionClient, org: string, uid: string) {
+  const company = companyWorkspaceOrg();
+  if (!company) return requireManager(tx, org, uid);
+  if (company !== org || !(await liveCompanySpace(tx, org))) throw new IsolationError();
+  const manager = await tx.member.findFirst({
+    where: {
+      organizationId: org,
+      userId: uid,
+      role: { in: ["owner", "admin"] },
+      user: { deactivatedAt: null },
+    },
+    select: { id: true },
+  });
+  if (!manager) throw new OrganizationAdminRequiredError();
 }
 
 /** Serializes one organization's membership changes, so each check holds until it commits. */
@@ -318,7 +345,7 @@ export async function createOrganizationInvitation(
   return withTransactionRetry(() =>
     prisma.$transaction(async (tx) => {
       await lockOrganizationMembers(tx, input.organizationId);
-      await requireManager(tx, input.organizationId, input.userId);
+      await requireInvitationManager(tx, input.organizationId, input.userId);
       const existing = await tx.member.findFirst({
         where: {
           organizationId: input.organizationId,
@@ -393,7 +420,7 @@ export async function cancelOrganizationInvitation(
 ): Promise<boolean> {
   return prisma.$transaction(async (tx) => {
     await lockOrganizationMembers(tx, input.organizationId);
-    await requireManager(tx, input.organizationId, input.userId);
+    await requireInvitationManager(tx, input.organizationId, input.userId);
     const { count } = await tx.invitation.updateMany({
       where: { id: input.invitationId, organizationId: input.organizationId, status: PENDING },
       data: { status: "canceled" },
@@ -427,12 +454,15 @@ async function findInvitation(
   db: Pick<PrismaClient, "invitation" | "user">,
   input: InviteeInput,
 ): Promise<InvitationRow> {
+  const company = companyWorkspaceOrg();
   const invitation = await db.invitation.findFirst({
     where: {
       id: input.invitationId,
       status: PENDING,
       expiresAt: { gt: new Date() },
-      organization: LIVE_ORGANIZATION,
+      ...(company
+        ? { organizationId: company, role: "member" }
+        : { organization: LIVE_ORGANIZATION }),
     },
     select: {
       id: true,
@@ -460,6 +490,9 @@ export async function previewOrganizationInvitation(
   input: InviteeInput,
 ): Promise<{ organizationName: string; inviterName: string }> {
   const invitation = await findInvitation(prisma, input);
+  const company = companyWorkspaceOrg();
+  if (company && !(await liveCompanySpace(prisma, company)))
+    throw new OrganizationInvitationNotFoundError();
   return { organizationName: invitation.organization.name, inviterName: invitation.user.name };
 }
 
@@ -483,7 +516,10 @@ export async function acceptOrganizationInvitation(
         // Row-locked, after the locks above as deletions take them. An owner's account deletion
         // claims this Space before checking who else belongs, so its claim either waits for this
         // join and then sees it, or this join sees the claim and is refused.
-        const [live] = await tx.$queryRaw<Array<{ id: string }>>`
+        const company = companyWorkspaceOrg();
+        const [live] = company
+          ? [await liveCompanySpace(tx, organizationId)]
+          : await tx.$queryRaw<Array<{ id: string }>>`
           SELECT id FROM "spaces"
           WHERE "organizationId" = ${organizationId} AND "isDefault" AND "deletingAt" IS NULL
           FOR SHARE
@@ -527,6 +563,11 @@ export async function acceptOrganizationInvitation(
           await tx.spaceMember.deleteMany({
             where: { id: `default-space-member:${memberId}`, userId: input.userId },
           });
+        }
+        if (company) {
+          const spaceId = await ensureCompanyHomeInTransaction(tx, organizationId, input.userId);
+          if (!spaceId) throw new OrganizationInvitationNotFoundError();
+          return { organizationId, spaceId };
         }
         // A guest at the limit lands in their oldest active Space.
         const spaces = await tx.spaceMember.findMany({

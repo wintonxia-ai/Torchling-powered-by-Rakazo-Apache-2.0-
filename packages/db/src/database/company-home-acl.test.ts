@@ -63,8 +63,7 @@ const dependencies = [
 
 // Only the native platform and the proof of system context are simulated.
 // The role, grants, constraints, trigger functions and policies run in Postgres.
-const native = `
-CREATE ROLE torchling_workspace_reader NOLOGIN;
+const nativeTables = `
 CREATE SCHEMA torchling_governance;
 CREATE TABLE organization(id text PRIMARY KEY);
 CREATE TABLE "user"(id text PRIMARY KEY,name text,"deactivatedAt" timestamptz);
@@ -94,8 +93,12 @@ INSERT INTO "user" VALUES('me','Test',NULL),('inactive','Test',now()),('guest','
 INSERT INTO member VALUES('company','me','member'),('company','inactive','member'),('company','guest','guest');
 INSERT INTO spaces(id,"organizationId",name) VALUES('shared','company','Company'),('foreign','other','Other');
 `;
-const role = `
+const native = `
+CREATE ROLE tlowner NOLOGIN;
 CREATE ROLE rakazo_app NOLOGIN;
+CREATE ROLE torchling_workspace_reader NOLOGIN;
+${nativeTables}`;
+const role = `
 GRANT USAGE ON SCHEMA public TO rakazo_app;
 GRANT SELECT,INSERT,UPDATE,DELETE ON public."user",member,spaces,space_members,
   bots,threads,space_setting_overrides TO rakazo_app;
@@ -136,7 +139,7 @@ it("installs on a restored company, repairs once as the runtime role and rejects
   };
   try {
     await db.exec(native);
-    // Company before role, then optional modules after the company ACL.
+    // Company before runtime grants, then optional modules after the company ACL.
     await db.exec(company);
     await db.exec("INSERT INTO torchling_governance.company_workspaces VALUES('company','shared')");
     await db.exec(role);
@@ -623,17 +626,17 @@ it("repairs the known private-position trigger dependency without exposing Bot p
 it("installs twice with a restricted migration owner and fails on a missing reader", async () => {
   const db = new PGlite();
   try {
-    await db.exec(`CREATE ROLE company_migration NOLOGIN;
-      GRANT CREATE ON DATABASE postgres TO company_migration;
-      GRANT CREATE ON SCHEMA public TO company_migration;
+    await db.exec(`CREATE ROLE tlowner NOLOGIN;
+      GRANT CREATE ON DATABASE postgres TO tlowner;
+      GRANT CREATE ON SCHEMA public TO tlowner;
       CREATE ROLE rakazo_app NOLOGIN;
-      SET ROLE company_migration;`);
-    await db.exec(native.replace("CREATE ROLE torchling_workspace_reader NOLOGIN;", ""));
+      SET ROLE tlowner;`);
+    await db.exec(nativeTables);
     await expect(db.exec(company)).rejects.toThrow(/torchling_workspace_reader/);
     await db.exec(`ROLLBACK; RESET ROLE;
       CREATE ROLE torchling_workspace_reader NOLOGIN;
-      GRANT torchling_workspace_reader TO company_migration;
-      SET ROLE company_migration;`);
+      GRANT torchling_workspace_reader TO tlowner;
+      SET ROLE tlowner;`);
     await db.exec(company);
     await db.exec(company);
     await db.exec(provisioning);

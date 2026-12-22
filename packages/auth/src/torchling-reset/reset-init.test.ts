@@ -73,6 +73,7 @@ function persistence() {
 
   function transactionClient(rows: State) {
     let locked = false;
+    const assignments = new Map<unknown, unknown>();
     function addMembership(data: Membership) {
       expect(data).toMatchObject({ organizationId: org, userId: uid, role: "owner" });
       rows.memberships.push(data.spaceId);
@@ -107,10 +108,9 @@ function persistence() {
           rows.teams.push(String(args[3]));
         } else if (sql.includes("INSERT INTO torchling_governance.ai_org_members")) {
           rows.teamTemplates.push(String(args[2]));
-        } else if (
-          !sql.includes("workflow_coordinators") &&
-          !sql.includes("private_bot_positions")
-        ) {
+        } else if (sql.includes("INSERT INTO torchling_governance.private_bot_positions")) {
+          assignments.set(args[6], args[2]);
+        } else if (!sql.includes("workflow_coordinators")) {
           throw new Error(`Unexpected write: ${sql}`);
         }
         return 1;
@@ -119,6 +119,8 @@ function persistence() {
         expect(locked).toBe(true);
         const sql = "sql" in strings ? strings.sql : strings.join("?");
         if (sql.includes("AS shared_member")) return read(rows, sql, args);
+        if (sql.includes("SELECT p.roles FROM torchling_governance.private_bot_positions"))
+          return [{ roles: [assignments.get(args[1])] }];
         if (sql.includes("FROM torchling_governance.personal_workspaces")) {
           return rows.spaces.length && eligible()
             ? [{ space: rows.spaces[0], main_bot: rows.bots[0] }]

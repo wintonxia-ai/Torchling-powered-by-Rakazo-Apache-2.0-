@@ -7,6 +7,7 @@ import type { Hono } from "hono";
 import type { BillingService } from "../billing/billing.js";
 import type { AppEnv } from "../env.js";
 import { nativePasskeys } from "../http/app-association.js";
+import { mountCompanyInvitation } from "./company-invitation.js";
 import { mountFirstAccount } from "./first-account.js";
 import { cacheFirstAccountAvailability, firstAccountAvailable } from "./first-account-link.js";
 
@@ -51,5 +52,6 @@ export function mountAuthCapabilities(
       demoAccount: env.demoAccount ?? null,
     } satisfies AuthCapabilities);
   });
+  mountCompanyInvitation(app, env, auth, prisma);
   mountFirstAccount(app, { env, auth, prisma, onSetupClosed: setupAvailability.close });
 }

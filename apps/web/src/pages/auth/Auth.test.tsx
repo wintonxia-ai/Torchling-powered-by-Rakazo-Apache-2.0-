@@ -2,7 +2,7 @@
 import type { ReactNode } from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { authClient } from "../../lib/auth/auth";
 import type { AuthCapabilities } from "../../lib/auth/auth-capabilities";
@@ -11,6 +11,7 @@ import type * as Passkeys from "../../lib/auth/passkeys";
 import { usePasskeysSupported } from "../../lib/auth/passkeys";
 import { clearSpaceSelection } from "../../lib/query/rpc";
 import { AuthPage, PasswordResetPage } from "./Auth";
+import { CompanyInvitationPage } from "./CompanyInvitation";
 
 vi.mock("@lingui/react/macro", () => ({
   useLingui: () => ({
@@ -697,4 +698,68 @@ it("offers no demo sign-in on other servers", async () => {
   vi.mocked(fetchAuthCapabilities).mockResolvedValue(codeCapabilities);
   await render();
   expect(button("使用演示账号登录")).toBeUndefined();
+});
+
+async function renderInvitation(response: Response) {
+  const fetcher = vi.fn().mockResolvedValueOnce(response);
+  vi.stubGlobal("fetch", fetcher);
+  await act(async () =>
+    root.render(
+      <MemoryRouter initialEntries={["/join/synthetic"]}>
+        <Routes>
+          <Route path="/join/:invitationId" element={<CompanyInvitationPage />} />
+          <Route path="/sign-in" element={<LocationProbe />} />
+        </Routes>
+      </MemoryRouter>,
+    ),
+  );
+  return fetcher;
+}
+it("submits a masked company invitation before attempting password login", async () => {
+  const fetcher = await renderInvitation(
+    Response.json({
+      valid: true,
+      organizationName: "示例＊＊公司",
+      maskedEmail: "m***@qa.example.invalid",
+    }),
+  );
+  expect(host.textContent).toContain("m***@qa.example.invalid");
+  expect(host.querySelector('a[href="/sign-in?next=%2Fjoin%2Fsynthetic"]')).toBeTruthy();
+  const password = crypto.randomUUID().slice(0, 13);
+  const email = "member@qa.example.invalid";
+  await enter(host.querySelector("[name=email]"), email);
+  await enter(host.querySelector("[name=name]"), "测试用户");
+  const input = host.querySelector<HTMLInputElement>("[name=password]")!;
+  expect([input.minLength, input.maxLength]).toEqual([8, 128]);
+  await enter(input, password);
+  fetcher.mockResolvedValueOnce(
+    Response.json({ code: "INVITATION_EMAIL_MISMATCH", message: "untrusted" }, { status: 403 }),
+  );
+  await submit();
+  expect(host.textContent).toContain("邮箱与受邀地址不一致");
+  expect(host.textContent).not.toContain("untrusted");
+  expect(authClient.signIn.email).not.toHaveBeenCalled();
+  fetcher.mockResolvedValueOnce(Response.json({ ok: true }));
+  vi.mocked(authClient.signIn.email).mockRejectedValueOnce(new Error());
+  await submit();
+  expect(fetcher).toHaveBeenLastCalledWith(
+    "/api/auth/invitation/accept-signup",
+    expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({ invitationId: "synthetic", email, name: "测试用户", password }),
+    }),
+  );
+  expect(authClient.signIn.email).toHaveBeenCalledWith({ email, password });
+  expect(authClient.signUp.email).not.toHaveBeenCalled();
+  expect(host.textContent).toContain("已加入企业");
+  expect(host.querySelector("input")).toBeNull();
+});
+it("offers no signup form for expired invitations", async () => {
+  await renderInvitation(Response.json({ code: "INVITATION_EXPIRED" }, { status: 410 }));
+  expect(host.textContent).toContain("邀请已过期");
+  expect(host.querySelector("input")).toBeNull();
+});
+it("preserves sign-in on deployments without invitation signup", async () => {
+  await renderInvitation(new Response(null, { status: 404 }));
+  expect(host.querySelector("[data-testid=location]")?.textContent).toBe("/sign-in");
 });

@@ -25,6 +25,8 @@ export const INBOUND_DELIVERY_ROUTES = {
 export const SESSIONLESS_ROUTES: Readonly<Record<string, string>> = {
   ...INBOUND_DELIVERY_ROUTES,
   "GET /api/auth/capabilities": "public: sign-in options and whether first-account setup is open",
+  "GET /api/auth/invitation/:id": "masked preview of a pending company invitation",
+  "POST /api/auth/invitation/accept-signup": "single-use company invitation and matching address",
   "POST /api/auth/first-account":
     "the private operator-issued link, consumed when the first account is created",
   "GET /api/auth/*": "the auth library: its own credential and session checks, on account tables",

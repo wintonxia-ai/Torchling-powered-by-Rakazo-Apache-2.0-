@@ -229,61 +229,70 @@ export async function createPrivateAiTeam(
 
 // Initialize only newly provisioned private homes. Preserve existing profiles and team choices.
 export async function ensureCompanyHome(prisma: PrismaClient, org: string, uid: string) {
-  return prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('company-home/'||${org}||'/'||${uid},0))`;
-    const before =
-      (await tx.$queryRaw`SELECT 1 FROM torchling_governance.personal_workspaces WHERE org=${org} AND uid=${uid}`) as unknown[];
-    const existingBots = before.length
-      ? []
-      : await tx.bot.findMany({
-          where: { userId: uid, space: { organizationId: org } },
-          select: { id: true },
-        });
-    await tx.$executeRaw`SELECT torchling_governance.ensure_workspaces(${org},${uid})`;
-    if (before.length) return;
-    const [home] = await tx.$queryRaw<
-      { space: string; main_bot: string }[]
-    >`SELECT space,main_bot FROM torchling_governance.personal_workspaces WHERE org=${org} AND uid=${uid}`;
-    if (!home) return;
-    if (!existingBots.some((bot) => bot.id === home.main_bot)) {
-      const template = findBotTemplate("BOT-001");
-      const origin = template && botTemplateOrigin(template);
-      if (!template || !origin) throw new Error("缺少 BOT-001 私人主助手模板");
-      const user = await tx.user.findUniqueOrThrow({ where: { id: uid }, select: { name: true } });
-      await tx.bot.update({
-        where: { id: home.main_bot },
-        data: {
-          name: user.name.trim() ? `Torchling · ${user.name.trim()}` : "我的 Torchling",
-          instructions: template.instructions,
-          description: template.description,
-        },
+  await prisma.$transaction((tx) => ensureCompanyHomeInTransaction(tx, org, uid));
+}
+
+// Callers that grant membership must roll it back if workspace creation fails.
+export async function ensureCompanyHomeInTransaction(
+  tx: Prisma.TransactionClient,
+  org: string,
+  uid: string,
+) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('company-home/'||${org}||'/'||${uid},0))`;
+  const [before] = await tx.$queryRaw<
+    { space: string }[]
+  >`SELECT space FROM torchling_governance.personal_workspaces WHERE org=${org} AND uid=${uid}`;
+  const existingBots = before
+    ? []
+    : await tx.bot.findMany({
+        where: { userId: uid, space: { organizationId: org } },
+        select: { id: true },
       });
-      await tx.agentImport.create({
-        data: {
-          userId: uid,
-          spaceId: home.space,
-          botId: home.main_bot,
-          source: "template",
-          created: { templateOrigin: origin },
-        },
-      });
-    }
-    await tx.$executeRaw`INSERT INTO torchling_governance.workflow_coordinators(org,owner_id,space_id,bot,revision,active)
-      VALUES(${org},${uid},${home.space},${home.main_bot},1,true) ON CONFLICT DO NOTHING`;
-    await createPrivateAiTeam(
-      tx,
-      org,
-      uid,
-      {
-        kind: "evolution",
-        name: "我的进化组织",
-        charter: evolutionCharter,
-        requestId: randomUUID(),
-        members: evolutionMembers,
+  await tx.$executeRaw`SELECT torchling_governance.ensure_workspaces(${org},${uid})`;
+  if (before) return before.space;
+  const [home] = await tx.$queryRaw<
+    { space: string; main_bot: string }[]
+  >`SELECT space,main_bot FROM torchling_governance.personal_workspaces WHERE org=${org} AND uid=${uid}`;
+  if (!home) return;
+  if (!existingBots.some((bot) => bot.id === home.main_bot)) {
+    const template = findBotTemplate("BOT-001");
+    const origin = template && botTemplateOrigin(template);
+    if (!template || !origin) throw new Error("缺少 BOT-001 私人主助手模板");
+    const user = await tx.user.findUniqueOrThrow({ where: { id: uid }, select: { name: true } });
+    await tx.bot.update({
+      where: { id: home.main_bot },
+      data: {
+        name: user.name.trim() ? `Torchling · ${user.name.trim()}` : "我的 Torchling",
+        instructions: template.instructions,
+        description: template.description,
       },
-      true,
-    );
-  });
+    });
+    await tx.agentImport.create({
+      data: {
+        userId: uid,
+        spaceId: home.space,
+        botId: home.main_bot,
+        source: "template",
+        created: { templateOrigin: origin },
+      },
+    });
+  }
+  await tx.$executeRaw`INSERT INTO torchling_governance.workflow_coordinators(org,owner_id,space_id,bot,revision,active)
+      VALUES(${org},${uid},${home.space},${home.main_bot},1,true) ON CONFLICT DO NOTHING`;
+  await createPrivateAiTeam(
+    tx,
+    org,
+    uid,
+    {
+      kind: "evolution",
+      name: "我的进化组织",
+      charter: evolutionCharter,
+      requestId: randomUUID(),
+      members: evolutionMembers,
+    },
+    true,
+  );
+  return home.space;
 }
 
 /** Only a persisted direct message written by the owner to the active leader can confirm a draft. */
