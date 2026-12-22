@@ -95,6 +95,24 @@ it("turns a routine off from its row's switch", async () => {
   expect(onEdit).not.toHaveBeenCalled();
 });
 
+it("TLP2-0003 offers deletion beside the switch only for a writable drawer row", async () => {
+  const first = { ...routine(1), editable: true };
+  const onDelete = vi.fn();
+  const { onToggle, onEdit } = await render({
+    routines: [first, { ...routine(2), editable: false }],
+    onDelete,
+  });
+  const button = container.querySelector<HTMLButtonElement>(
+    '[aria-label="删除例行任务 Routine 1"]',
+  )!;
+  expect(button.parentElement?.querySelector('[role="switch"]')).toBeTruthy();
+  expect(container.querySelector('[aria-label="删除例行任务 Routine 2"]')).toBeNull();
+  await act(async () => button.click());
+  expect(onDelete).toHaveBeenCalledExactlyOnceWith(first);
+  expect(onToggle).not.toHaveBeenCalled();
+  expect(onEdit).not.toHaveBeenCalled();
+});
+
 it("previews only the first three routines", async () => {
   await render({ routines: [1, 2, 3, 4].map(routine), preview: true });
   expect([...container.querySelectorAll('[role="switch"]')]).toHaveLength(3);

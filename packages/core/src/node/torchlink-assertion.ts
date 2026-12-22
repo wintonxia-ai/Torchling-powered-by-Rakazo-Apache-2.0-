@@ -1,10 +1,12 @@
 import type { KeyObject } from "node:crypto";
 import { createHmac, createPrivateKey, randomUUID, sign } from "node:crypto";
+import { firstAccountEmailSchema } from "@rakazo/contracts";
 
 type SigningKey = { alg: "HS256"; secret: string } | { alg: "EdDSA"; key: KeyObject; kid?: string };
 export type Settings = { base: URL; signingKey: SigningKey; ttl: number };
 export type Scope = {
   userId: string;
+  email?: string;
   org: string;
   spaceId: string;
   role: "owner" | "admin" | "member";
@@ -59,6 +61,12 @@ function encode(data: object) {
   return Buffer.from(JSON.stringify(data)).toString("base64url");
 }
 
+function assertionEmail(email?: string) {
+  // Reject controls before the account schema trims surrounding whitespace.
+  if (!email || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(email)) return;
+  return firstAccountEmailSchema.safeParse(email).data;
+}
+
 export function issueAssertion({ signingKey: key, ttl }: Settings, scope: Scope) {
   const iat = Math.floor(Date.now() / 1000);
   const header = encode({
@@ -68,6 +76,7 @@ export function issueAssertion({ signingKey: key, ttl }: Settings, scope: Scope)
   });
   const claims = encode({
     sub: scope.userId,
+    email: assertionEmail(scope.email),
     tenantId: scope.org,
     legalEntityId: "le_default_" + scope.org,
     projectId: "space:" + scope.spaceId,

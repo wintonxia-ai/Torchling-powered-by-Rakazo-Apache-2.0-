@@ -229,6 +229,27 @@ it("explains the Torchling model prerequisite without asking for a per-space key
   expect(alert?.querySelector("details")).toBeNull();
 });
 
+it.each([
+  [
+    '[{"code":"invalid_type","path":["policies","billing"],"message":"Expected object, received undefined"}]',
+    "企业模型与计费策略尚未配置完整",
+  ],
+  ['402: {"message":"Payment required"}', "当前可用额度不足"],
+  ["Connect a model in Settings before running bots.", "当前会话没有可用模型"],
+  ['429: {"message":"Too many requests"}', "模型请求过于频繁"],
+  ["Cannot reach billing service", "本次回复未完成"],
+  ["余额不足", "当前可用额度不足"],
+] as const)(
+  "classifies enterprise reply failures without exposing details: %s",
+  (runError, expected) => {
+    vi.stubEnv("VITE_TORCHLING_V3", "1");
+    renderComposer(async () => true, { runError, runErrorId: "failed-run" });
+    const alert = container?.querySelector('[data-testid="composer-error"]');
+    expect(alert?.textContent).toContain(expected);
+    expect(alert?.querySelector("details")).toBeNull();
+  },
+);
+
 function pickAttachment() {
   const input = container?.querySelector<HTMLInputElement>('input[type="file"]');
   if (!input) throw new Error("attachment input not found");

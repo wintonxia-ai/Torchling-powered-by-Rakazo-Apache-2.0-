@@ -48,6 +48,7 @@ export type RuntimeEvent<T extends AgentRuntimeEvent["type"]> = Extract<
 export async function consumeRunEvents(
   ctx: RunContext,
   events: AsyncIterable<AgentRuntimeEvent>,
+  organization = false,
 ): Promise<boolean> {
   const { deps, run, runId, bot } = ctx;
   const { reply } = ctx.state;
@@ -131,14 +132,18 @@ export async function consumeRunEvents(
       } else if (event.type === "subagent") {
         await publishSubagent(ctx, event);
       } else if (event.type === "usage" && !event.accounted) {
-        await recordUsage(deps.prisma, event, {
-          spaceId: run.spaceId,
-          botId: bot.id,
-          userId: run.userId,
-          runId,
-          parentRunId: runId,
-          operationId: runId,
-        });
+        await recordUsage(
+          deps.prisma,
+          organization ? { ...event, billing: "organization" } : event,
+          {
+            spaceId: run.spaceId,
+            botId: bot.id,
+            userId: run.userId,
+            runId,
+            parentRunId: runId,
+            operationId: runId,
+          },
+        );
       } else if (event.type === "done") {
         recordExplicitNoResponse(reply, event.text ?? "");
         if (!reply.assembled && event.text) {

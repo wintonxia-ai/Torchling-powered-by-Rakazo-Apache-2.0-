@@ -34,11 +34,13 @@ function Figures({ rows, rate }: { rows: UsageRow[]; rate: number }) {
 }
 
 export function CompanyUsageTable({
+  enterpriseOnly = false,
   organizationId,
   panelRef,
 }: {
-  organizationId: string;
-  panelRef: RefObject<HTMLDivElement | null>;
+  enterpriseOnly?: boolean;
+  organizationId?: string;
+  panelRef?: RefObject<HTMLDivElement | null>;
 }) {
   const [report, setReport] = useState<Report | null>(null);
   const [error, setError] = useState("");
@@ -51,9 +53,10 @@ export function CompanyUsageTable({
   useEffect(() => {
     const ac = new AbortController();
     setError("");
+    setReport(null);
     const params = new URLSearchParams({
-      view: "usageReport",
-      organization: organizationId,
+      view: enterpriseOnly ? "enterpriseUsage" : "usageReport",
+      ...(organizationId ? { organization: organizationId } : {}),
       range,
     });
     fetch(`/api/v1/torchling/workspaces?${params}`, { signal: ac.signal, cache: "no-store" })
@@ -61,6 +64,8 @@ export function CompanyUsageTable({
         if (!r.ok)
           throw Error(r.status === 403 ? "当前账号无权查看该企业的用量" : "读取用量失败，请重试");
         const data: Report = await r.json();
+        if (enterpriseOnly && data.enterprise !== true)
+          throw Error("未能确认企业范围，已停止显示用量");
         if (!data.self || !Array.isArray(data.people) || !Array.isArray(data.rows))
           throw Error("用量服务未返回完整记录，请重试");
         if (ac.signal.aborted) return;
@@ -76,7 +81,7 @@ export function CompanyUsageTable({
           setError(e instanceof SyntaxError ? "无法读取用量记录，请重试" : e.message);
       });
     return () => ac.abort();
-  }, [version, organizationId, range]);
+  }, [version, organizationId, range, enterpriseOnly]);
   const groups = new Map<string, UsageRow[]>();
   for (const row of report?.rows ?? []) {
     const items = groups.get(row.uid) ?? [];
@@ -94,7 +99,7 @@ export function CompanyUsageTable({
     <div ref={panelRef} tabIndex={-1} className="space-y-5 outline-none">
       <div className="flex items-center justify-between">
         <SectionHeading as="h2" variant="heading">
-          {report?.enterprise ? "企业用量" : "用量记录"}
+          {enterpriseOnly || report?.enterprise ? "企业用量" : "用量记录"}
         </SectionHeading>
         <Button
           variant="outline"
@@ -240,7 +245,7 @@ export function CompanyUsageTable({
               CNY 估算（可调整，非实时汇率，仅影响本页显示）。
             </label>
           </div>
-          {(!member || member === report.self) && (
+          {!enterpriseOnly && !report.enterprise && (!member || member === report.self) && (
             <details className="border-t pt-4">
               <summary className="cursor-pointer font-medium">我的空间与 Bot 明细</summary>
               <p className="my-3 text-body-sm text-muted-foreground">

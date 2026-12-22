@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Auth } from "@rakazo/auth";
 import type { Actor } from "@rakazo/contracts";
 import type { Pool } from "@rakazo/db";
+import { companyWorkspaceOrg } from "@rakazo/db";
 import type { Hono } from "hono";
 import { z } from "zod";
 import { parseJson } from "../../http/http-body.js";
@@ -27,7 +28,14 @@ const stepSchema = z.strictObject({
   reason: z.string().trim().min(1).max(500).optional(),
   digest: z.string().regex(/^[a-f0-9]{64}$/),
 });
-const commands = z.discriminatedUnion("action", [requestSchema, stepSchema]);
+const managementSchema = z.strictObject({
+  action: z.enum(["suspend", "revoke"]),
+  id: z.uuid(),
+  version: z.number().int().positive().max(2147483646),
+  nonce: z.uuid(),
+  reason: z.string().trim().min(1).max(500),
+});
+const commands = z.discriminatedUnion("action", [requestSchema, stepSchema, managementSchema]);
 type Tx = Pick<Pool, "query">;
 type Session = { actor: Actor; sessionId: string };
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -37,6 +45,35 @@ const supportedOps = new Set([
   "project-draft/drafts/download",
   "task-transcript/tasks/read",
 ]);
+
+async function managePost(tx: Tx, session: Session, cmd: z.infer<typeof managementSchema>) {
+  const sid = session.sessionId;
+  const org = companyWorkspaceOrg();
+  if (
+    !org ||
+    !(
+      await tx.query(
+        "SELECT 1 FROM torchling_governance.gov_employee($1) e WHERE e.org_id=$2 AND e.user_id=$3",
+        [sid, org, session.actor.userId],
+      )
+    ).rowCount
+  )
+    return { error: "ADMIN_REQUIRED" };
+  const transition = async (apply: boolean) =>
+    (
+      await tx.query(
+        "SELECT torchling_governance.manage_public_post($1,$2,$3,$4,$5,$6,$7) AS result",
+        [sid, cmd.id, cmd.action, cmd.reason, cmd.version, cmd.nonce, apply],
+      )
+    ).rows[0].result;
+  const plan = await transition(false);
+  if (plan.error || plan.replay) return plan;
+  // gov_subjects intentionally excludes revoked services. Fence before retiring
+  // the locked current appointment, with its server-resolved shared scope.
+  await tx.query("SELECT set_config('app.space_id',$1,true)", [plan.shared]);
+  await fenceAppointment(tx, sid, plan.appointment, session.actor.userId);
+  return transition(true);
+}
 
 async function humanFor(tx: Tx, session: Session) {
   const { rows } = await tx.query<{ principal_id: string | null; admin: boolean }>(
@@ -105,10 +142,24 @@ export function mountPublicAppointments(
     let discard = false;
     try {
       await tx.query("BEGIN");
+      const queue = c.req.query("queue");
+      const org = companyWorkspaceOrg();
+      if (org && (queue || !botId.data)) {
+        const access = await tx.query(
+          `SELECT CASE WHEN EXISTS(SELECT FROM torchling_governance.gov_employee($1) e WHERE e.org_id=$3 AND e.user_id=$4)
+            THEN torchling_governance.workspace_post_access($1,$2) ELSE 'ADMIN_REQUIRED' END AS code`,
+          [session.sessionId, Boolean(queue), org, session.actor.userId],
+        );
+        const code = access.rows[0].code;
+        if (code) {
+          await tx.query("ROLLBACK");
+          return c.json({ error: code, code }, 403);
+        }
+      }
       const h = await humanFor(tx, session);
       if (!h) {
         await tx.query("ROLLBACK");
-        return c.json({ error: "Membership required" }, 403);
+        return c.json({ error: "ADMIN_REQUIRED", code: "ADMIN_REQUIRED" }, 403);
       }
       const sid = session.sessionId;
       if (botId.data !== undefined) {
@@ -123,10 +174,9 @@ export function mountPublicAppointments(
       }
       const choices = await tx.query(`${eligibleSubjects} ORDER BY b.name,b.id`, [sid]);
       const roles = await positions(tx, sid, null);
-      const queue = c.req.query("queue");
       if (queue && (!h.admin || !["pending", "processed"].includes(queue))) {
         await tx.query("ROLLBACK");
-        return c.json({ error: "ADMIN_REQUIRED" }, 403);
+        return c.json({ error: "ADMIN_REQUIRED", code: "ADMIN_REQUIRED" }, 403);
       }
       const page = (cursor: string | null) =>
         tx.query(
@@ -219,13 +269,25 @@ export function mountPublicAppointments(
         sessionId: session.sessionId,
       }))
     )
-      return c.json({ error: "Confirm identity" }, 403);
+      return c.json({ error: "Confirm identity", code: "CONFIRM_IDENTITY_REQUIRED" }, 403);
     const tx = await pool.connect(),
       trace = randomUUID();
     let discard = false;
     try {
       await tx.query("BEGIN");
       await tx.query("SET LOCAL lock_timeout='1s'");
+      if ("nonce" in cmd) {
+        const result = await managePost(tx, session, cmd);
+        if (result.error) {
+          await tx.query("ROLLBACK");
+          return c.json(
+            { error: result.error, code: result.error },
+            result.error === "POST_CONFLICT" ? 409 : 403,
+          );
+        }
+        await tx.query("COMMIT");
+        return c.json(result);
+      }
       const human = await humanFor(tx, session);
       const sid = session.sessionId;
       let digest: string | null = null;
@@ -296,7 +358,10 @@ export function mountPublicAppointments(
       }
       await tx.query("COMMIT");
       return result.error
-        ? c.json({ traceId: trace, error: result.error }, result.status as 403 | 404 | 409)
+        ? c.json(
+            { traceId: trace, error: result.error, code: result.error },
+            result.status as 403 | 404 | 409,
+          )
         : c.json({ traceId: trace, ...result });
     } catch (e) {
       try {
@@ -304,6 +369,11 @@ export function mountPublicAppointments(
       } catch {
         discard = true;
       }
+      if (
+        "nonce" in cmd &&
+        ["23505", "23514", "55P03", "40P01", "40001"].includes((e as { code?: string }).code ?? "")
+      )
+        return c.json({ error: "POST_CONFLICT", code: "POST_CONFLICT" }, 409);
       throw e;
     } finally {
       tx.release(discard);

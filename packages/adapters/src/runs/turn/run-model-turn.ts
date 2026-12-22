@@ -162,7 +162,8 @@ export async function runModelTurn(
             runtimeContext,
           )
         : deps.runtime.run(request, runtimeContext);
-    if (await consumeRunEvents(ctx, runtimeEvents)) return;
+    if (await consumeRunEvents(ctx, runtimeEvents, request.model.billing === "organization"))
+      return;
     if (await interruptedByShutdown()) return;
     await completeRun(ctx);
     // Retrieval does not enqueue legacy message-count work. Keep the completed
@@ -300,14 +301,19 @@ function modelTurnRequest(
     // Runtimes replay the original request because the new prompt only announces the connection.
     sourceMessageId: isAppConnectionFollowUp(run) ? null : run.sourceMessageId,
     onUsage: async (event) => {
-      await recordUsage(deps.prisma, event, {
-        spaceId: run.spaceId,
-        botId: bot.id,
-        userId: run.userId,
-        runId,
-        parentRunId: runId,
-        operationId: runId,
-      });
+      if (event.accounted) return;
+      await recordUsage(
+        deps.prisma,
+        mainRunModel.billing === "organization" ? { ...event, billing: "organization" } : event,
+        {
+          spaceId: run.spaceId,
+          botId: bot.id,
+          userId: run.userId,
+          runId,
+          parentRunId: runId,
+          operationId: runId,
+        },
+      );
     },
     prompt: turnData ? `${prompt}\n\n${turnData}` : prompt,
     ...(speakers &&

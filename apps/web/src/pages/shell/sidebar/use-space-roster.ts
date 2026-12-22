@@ -66,6 +66,9 @@ export function useSpaceRosterSeed(
     const primed = scoped ? undefined : peekBootstrapSeed(botId);
     if (primed) return { seed: primed, startChat: undefined };
     const seed = queryClient.getQueryData(spaceSeedKey(userId, spaceId));
+    // A verified workbench link may be newer than this space's cached bootstrap.
+    if (scoped && botId && !seed?.bots.some((bot) => bot.id === botId))
+      return { seed: undefined, startChat: undefined };
     const lastChat = queryClient.getQueryData(lastChatKey(userId, spaceId));
     return { seed, startChat: botId || groupId ? undefined : lastChatOf(seed, lastChat) };
   });

@@ -19,7 +19,7 @@ import { Notice } from "../../components/Notice";
 import { rpc, SPACE_SELECTED_EVENT, selectedSpaceId } from "../../lib/query/rpc";
 import { useEventListener } from "../../lib/use-event-listener";
 
-const endpoint = "/api/v1/torchling/governance/appointments";
+export const endpoint = "/api/v1/torchling/governance/appointments";
 const catalog = z.object({
   subjects: z.array(
     z.object({
@@ -79,7 +79,26 @@ const states = {
   expired: "已过期",
 };
 type Appointment = z.infer<typeof catalog>["requests"][number];
-export type QueueSummary = { pending: number; expired: number; more: boolean };
+export type QueueSummary = { pending: number; expired: number; more: boolean; failed?: boolean };
+export function approvalError(code: unknown, fallback: string) {
+  switch (code) {
+    case "ORG_BINDING_MISSING":
+      return "企业尚未绑定治理域，请联系部署管理员。";
+    case "HUMAN_MEMBERSHIP_REQUIRED":
+    case "HUMAN_REGISTRATION_REQUIRED":
+      return "个人企业身份尚未登记或已停用，请联系管理员。";
+    case "ADMIN_REQUIRED":
+      return "需要企业管理员权限及共享空间审批资格。";
+    case "CONFIRM_IDENTITY_REQUIRED":
+      return "请重新确认本人身份。";
+    case "PERSON_CONFLICT":
+      return "申请人和受益人不能审批本次任命。";
+    case "POST_CONFLICT":
+      return "岗位状态已变化或正在处理，请刷新后核对。";
+    default:
+      return fallback;
+  }
+}
 
 function openRequest(r: Appointment) {
   return r.state === "requested" || r.state === "reviewed" || r.state === "approved";
@@ -95,7 +114,7 @@ function canApprove(r: Appointment, now: number) {
 }
 const field =
   "w-full rounded-xl border border-input bg-background px-3 py-2 text-body focus-visible:outline-2 focus-visible:outline-tone-jade";
-function headers(space: string | null): Record<string, string> {
+export function headers(space: string | null): Record<string, string> {
   return space
     ? { "x-rakazo-space-id": space, "content-type": "application/json" }
     : { "content-type": "application/json" };
@@ -225,8 +244,12 @@ export function AppointmentWorkspace({
           credentials: "same-origin",
           cache: "no-store",
         });
-        if (!r.ok)
-          throw Error(r.status === 403 ? "当前账号尚未登记企业身份。" : "暂时无法读取岗位申请。");
+        if (!r.ok) {
+          const result = await r.json().catch(() => null);
+          throw Error(
+            approvalError(result?.code ?? result?.error, "暂时无法读取岗位申请，请重试。"),
+          );
+        }
         const page = catalog.parse(await r.json());
         if (generation === readGeneration.current)
           setData((old) =>
@@ -235,7 +258,11 @@ export function AppointmentWorkspace({
       } catch (e) {
         if (generation === readGeneration.current) {
           setData(null);
-          setError(e instanceof Error ? e.message : "读取失败。");
+          setError(
+            e instanceof Error && !(e instanceof TypeError) && !(e instanceof z.ZodError)
+              ? e.message
+              : "暂时无法读取岗位申请，请重试。",
+          );
         }
       } finally {
         if (generation === readGeneration.current) setLoading(false);
@@ -255,10 +282,19 @@ export function AppointmentWorkspace({
   const outdated = data?.requests.filter((r) => expired(r, now)).length ?? 0;
   const more = !!data?.next;
   useEffect(() => {
-    if (!onSummary || !space || !data) return;
-    onSummary(space, { pending, expired: outdated, more });
+    if (!onSummary || !space) return;
+    onSummary(
+      space,
+      loading
+        ? null
+        : data
+          ? { pending, expired: outdated, more }
+          : error
+            ? { pending: 0, expired: 0, more: false, failed: true }
+            : null,
+    );
     return () => onSummary(space, null);
-  }, [data, space, onSummary, pending, outdated, more]);
+  }, [data, space, onSummary, pending, outdated, more, loading, error]);
   const chosen = data?.subjects.find((s) => s.id === subject);
   const op = chosen?.positionId ? (mode === "retire" ? "retire" : "change") : "appoint";
   const role = data?.positions.find((p) => p.id === position);
@@ -289,15 +325,19 @@ export function AppointmentWorkspace({
           body: JSON.stringify({ id, digest, action, reason }),
         });
         const receipt = await r.json();
-        if (r.status === 403 && receipt.error === "Confirm identity")
+        if (
+          r.status === 403 &&
+          (receipt.code === "CONFIRM_IDENTITY_REQUIRED" || receipt.error === "Confirm identity")
+        )
           throw Object.assign(Error("请验证本人身份"), { code: IDENTITY_CONFIRMATION_REQUIRED });
         if (!r.ok)
           throw Error(
-            receipt.error === "PERSON_CONFLICT"
-              ? "申请人和受益人不能审批本次任命。"
-              : r.status === 409
+            approvalError(
+              receipt.code ?? receipt.error,
+              r.status === 409
                 ? "申请状态已变化，请刷新后核对。"
                 : "当前申请无法办理，请检查权限和申请期限。",
+            ),
           );
         return receipt;
       });
@@ -352,13 +392,14 @@ export function AppointmentWorkspace({
         credentials: "same-origin",
         body: JSON.stringify({ ...fields, id: intent.current.id }),
       });
+      const receipt = await result.json();
       if (!result.ok)
         throw Error(
-          result.status === 409
-            ? "编制或申请已经变化，请刷新后核对。"
-            : "申请未受理，请核对岗位及企业身份。",
+          approvalError(
+            receipt.code ?? receipt.error,
+            result.status === 409 ? "编制或申请已经变化，请刷新后核对。" : "申请未受理，请重试。",
+          ),
         );
-      const receipt = await result.json();
       intent.current = null;
       setReason("");
       setNotice(`申请已受理，追踪号 ${receipt.traceId}`);
@@ -516,7 +557,7 @@ export function AppointmentWorkspace({
             </div>
           )}
           <Button variant="ghost" disabled={loading || sending} onClick={() => void load()}>
-            刷新
+            {loading ? "读取中" : error && !data ? "重试" : "刷新"}
           </Button>
         </div>
         {data?.requests.length === 0 && <Empty role="status">尚无申请记录。</Empty>}
@@ -630,11 +671,13 @@ export function AppointmentWorkspace({
 }
 
 export function RejectDialog({
+  action = "驳回",
   name,
   busy,
   cancel,
   confirm,
 }: {
+  action?: "驳回" | "暂停" | "撤权";
   name: string;
   busy: boolean;
   cancel: () => void;
@@ -643,19 +686,25 @@ export function RejectDialog({
   const [reason, setReason] = useState("");
   return (
     <ConfirmDialog
-      title={`驳回${name}`}
-      description="申请人将看到以下理由。"
-      confirmLabel="确认驳回"
+      title={`${action}「${name}」`}
+      description={
+        action === "驳回"
+          ? "申请人将看到以下理由。"
+          : action === "暂停"
+            ? "公共岗位将停止服务，相关授权将失效。"
+            : "公共岗位将永久撤权，此操作无法撤销。"
+      }
+      confirmLabel={`确认${action}`}
       busy={busy}
       onCancel={cancel}
       confirmDisabled={!reason.trim()}
       onConfirm={() => confirm(reason.trim())}
     >
       <label htmlFor="torch-ctl-0">
-        驳回理由
+        {action}理由
         <Input
           id="torch-ctl-0"
-          aria-label="驳回理由"
+          aria-label={`${action}理由`}
           maxLength={500}
           required
           value={reason}

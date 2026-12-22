@@ -267,7 +267,10 @@ export function readonlyHost(
           p = frame.profile;
         if (!q || !p || a.frozen) return false;
         authorized();
-        const launched = await sandbox.launch(() => (a.frozen ? 0 : a.until), treeFixture);
+        const launched =
+          "native" in sandbox
+            ? await sandbox.launch(() => (a.frozen ? 0 : a.until), p.modelId)
+            : await sandbox.launch(() => (a.frozen ? 0 : a.until), treeFixture);
         a.process = launched;
         const { task } = launched;
         const native = "realRoot" in launched;
@@ -279,7 +282,7 @@ export function readonlyHost(
           authorized();
           task.permit(a.until);
           const turn = new Turn(
-            sandbox.driver.createHarness(task, {
+            ("driver" in launched ? launched.driver : sandbox.driver).createHarness(task, {
               work: workspace.work,
               guard: authorized,
               ...(native ? { native: { mode: "full_access" as const, model: p.modelId } } : {}),

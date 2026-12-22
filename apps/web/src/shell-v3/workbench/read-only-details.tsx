@@ -24,6 +24,7 @@ import { Divider, detailStyle } from "./columns";
 import { ContextPanel, PeerPanel } from "./insight-panels";
 import type { ReadStatus } from "./loaded-messages";
 import { readNotice, sessionFiles } from "./loaded-messages";
+import { PrivateProfile } from "./private-profile";
 import { DeskContext } from "./target";
 
 type Target = { botId: string; spaceId: string; threadId: string };
@@ -42,12 +43,14 @@ export function WorkbenchDetails({
   snapshot,
   peers,
   openPeer,
+  onProfileSaved,
 }: {
   bot: Bot;
   read?: DetailRead;
   supervision?: Supervision;
   snapshot?: ThreadSnapshot | null;
   peers: Bot[];
+  onProfileSaved?: (updated: Bot) => void;
   openPeer: (peer: { peerBotId: string; peerBotName: string }) => void;
 }) {
   const { data, activeSpaceId } = useWorkspace();
@@ -164,6 +167,9 @@ export function WorkbenchDetails({
                 <p className="line-clamp-4 text-body-sm text-muted-foreground">{bot.description}</p>
               )}
             </div>
+            {mine && !supervision && status === "ready" && onProfileSaved && (
+              <PrivateProfile key={bot.id} bot={bot} onSaved={onProfileSaved} />
+            )}
             <dl className="divide-y rounded-xl border bg-card/80 px-4 text-body-sm">
               {[
                 ["所在空间", space?.name],

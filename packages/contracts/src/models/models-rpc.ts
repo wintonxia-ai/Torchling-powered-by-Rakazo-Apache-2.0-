@@ -53,6 +53,60 @@ const OrganizationModelConnectionSchema = z.object({
 export const modelsRpc = {
   models: {
     organizationConnections: {
+      pool: oc.output(
+        z.object({
+          revision: z.number().int(),
+          connections: z.array(
+            OrganizationModelConnectionSchema.extend({
+              enabled: z.boolean(),
+              groupSize: z.number().int(),
+              media: z.boolean(),
+            }),
+          ),
+          roles: z.array(
+            z.object({
+              role: z.enum(["main", "approval", "computer", "media"]),
+              position: z.number().int(),
+              id: Id,
+            }),
+          ),
+        }),
+      ),
+      managePool: oc
+        .input(
+          z.discriminatedUnion("action", [
+            z.strictObject({
+              action: z.literal("create"),
+              revision: z.number().int().nonnegative(),
+              connection: OrganizationModelConnectInputSchema,
+            }),
+            z.strictObject({
+              action: z.literal("rotate"),
+              revision: z.number().int().nonnegative(),
+              id: Id,
+              apiKey: z.string().trim().min(8).max(8192),
+              baseUrl: z.string().trim().max(2048).optional(),
+            }),
+            z.strictObject({
+              action: z.literal("toggle"),
+              revision: z.number().int().nonnegative(),
+              id: Id,
+              enabled: z.boolean(),
+            }),
+            z.strictObject({
+              action: z.literal("remove"),
+              revision: z.number().int().nonnegative(),
+              id: Id,
+            }),
+            z.strictObject({
+              action: z.literal("assign"),
+              revision: z.number().int().nonnegative(),
+              role: z.enum(["main", "approval", "computer", "media"]),
+              ids: z.array(Id).max(100),
+            }),
+          ]),
+        )
+        .output(z.object({ ok: z.literal(true) })),
       available: oc.output(
         z.object({
           connections: z.array(OrganizationModelConnectionSchema),

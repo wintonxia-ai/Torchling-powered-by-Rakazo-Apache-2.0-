@@ -852,6 +852,7 @@ async function loadAutoReviewSettings(deps: RouterDeps, actor: Actor, scope?: Se
   ]);
   const stored = preference ?? defaultAutoReviewPreference;
   const settings = { ...stored, mode: approvalModeFromPreference(stored) };
+  if (companyWorkspaceOrg()) return { ...settings, checkerAvailable: Boolean(role.primary) };
   const deploymentChecker = role.primarySource === "deployment" ? role.primary : null;
   const memberChoices = [
     ...(deploymentChecker || !role.primary ? [] : [role.primary]),

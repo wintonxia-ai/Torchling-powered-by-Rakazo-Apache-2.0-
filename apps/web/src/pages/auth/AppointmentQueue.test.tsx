@@ -1,5 +1,9 @@
 // @vitest-environment jsdom
+import { deferred } from "@rakazo/core/test-async";
 import { act } from "react";
+
+vi.mock("@lingui/react/macro", () => ({ Trans: ({ children }: { children: string }) => children }));
+
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createQueryRoot } from "../../lib/query/query-root.test-support";
@@ -170,5 +174,106 @@ it.each([false, true, undefined])(
     );
     expect(controls).toEqual(canDecideBot ? ["批准", "拒绝"] : []);
     expect(host.textContent).toContain("撤回申请");
+  },
+);
+
+function button(label: string) {
+  return [...host.querySelectorAll("button")].find((b) => b.textContent === label);
+}
+async function renderApprovals() {
+  await act(async () =>
+    root.render(
+      <MemoryRouter>
+        <CompanyWorkspacesPage embedded section="approvals" />
+      </MemoryRouter>,
+    ),
+  );
+}
+const empty = {
+  uid: "admin",
+  admin: true,
+  people: [],
+  posts: [],
+  bots: [],
+  requests: [],
+  spaces: [{ id: "shared", kind: "shared" }],
+};
+it.each([
+  ["ORG_BINDING_MISSING", "企业尚未绑定治理域"],
+  ["HUMAN_REGISTRATION_REQUIRED", "个人企业身份尚未登记"],
+  ["ADMIN_REQUIRED", "需要企业管理员权限"],
+  ["CONFIRM_IDENTITY_REQUIRED", "请重新确认本人身份"],
+  ["PERSON_CONFLICT", "申请人和受益人"],
+  ["UNKNOWN", "暂时无法读取岗位申请"],
+])(
+  "only reports failed appointment reads after the response and retries %s",
+  async (code, copy) => {
+    const pending = deferred<Response>();
+    request.mockResolvedValueOnce(Response.json(empty)).mockReturnValueOnce(pending.promise);
+    await renderApprovals();
+    expect(summary()).not.toContain("部分任命尚未读取");
+    await act(async () => pending.resolve(Response.json({ code }, { status: 403 })));
+    expect(summary()).toContain("部分任命尚未读取");
+    expect(host.textContent).toContain(copy);
+    request.mockResolvedValueOnce(
+      Response.json({ subjects: [], positions: [], requests: [], next: null }),
+    );
+    await act(async () => button("重试")!.click());
+    expect(summary()).not.toContain("部分任命尚未读取");
+    expect(host.textContent).not.toContain(copy);
+  },
+);
+it.each(["active", "suspended", "revoked"])(
+  "limits post management to the current version of the public copy (%s)",
+  async (status) => {
+    const post = {
+      id: id(1),
+      state: "approved",
+      kind: "bot",
+      source: "private",
+      snapshot: { name: "合成岗位" },
+      applicant: "applicant",
+      audience: [],
+      created_at: "2026-01-01",
+      decided_at: "2026-01-02",
+      postState: { version: 2, status },
+    };
+    const catalog = { ...empty, canDecideBot: true, spaces: [], requests: [post] };
+    request.mockResolvedValueOnce(Response.json(catalog));
+    await renderApprovals();
+    await act(async () => button("已处理")!.click());
+    expect(Boolean(button("暂停"))).toBe(status === "active");
+    expect(Boolean(button("撤权"))).toBe(status !== "revoked");
+    if (status === "revoked") return;
+    await act(async () => button("撤权")!.click());
+    const input = document.querySelector<HTMLInputElement>('input[aria-label="撤权理由"]')!;
+    expect(input.required).toBe(true);
+    const confirm = () =>
+      [...document.querySelectorAll("button")].find((b) => b.textContent === "确认撤权")!;
+    expect(confirm().disabled).toBe(true);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        input,
+        "岗位到期",
+      );
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    request.mockResolvedValueOnce(Response.json({ status: "revoked" }));
+    request.mockResolvedValueOnce(
+      Response.json({
+        ...catalog,
+        requests: [{ ...post, postState: { version: 3, status: "revoked" } }],
+      }),
+    );
+    await act(async () => confirm().click());
+    expect(JSON.parse(String(request.mock.calls[1]?.[1]?.body))).toEqual({
+      id: id(1),
+      action: "revoke",
+      nonce: expect.any(String),
+      version: 2,
+      reason: "岗位到期",
+    });
+    expect(host.textContent).toContain("已撤权");
+    expect(button("撤权")).toBeUndefined();
   },
 );

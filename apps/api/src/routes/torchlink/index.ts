@@ -28,8 +28,8 @@ async function authorize(
   const { userId, spaceId } = session.actor;
   if (!pool || !org || !spaceId || (requested !== null && requested !== spaceId)) return 403;
   const { rows } = await runAsTenant(session.actor, () =>
-    pool.query<Pick<Scope, "role">>(
-      `SELECT m.role FROM public.session ss
+    pool.query<Pick<Scope, "role"> & { email: string | null }>(
+      `SELECT m.role, u.email FROM public.session ss
     JOIN public."user" u ON u.id=ss."userId" AND u."deactivatedAt" IS NULL
     JOIN public.member m ON m."userId"=u.id AND m."organizationId"=$1
     JOIN public.spaces s ON s.id=$3 AND s."organizationId"=m."organizationId"
@@ -43,7 +43,14 @@ async function authorize(
     ),
   );
   if (rows.length !== 1 || !rows[0]) return 403;
-  return { userId, spaceId, org, role: rows[0].role, sessionId: session.sessionId };
+  return {
+    userId,
+    spaceId,
+    org,
+    role: rows[0].role,
+    email: rows[0].email ?? undefined,
+    sessionId: session.sessionId,
+  };
 }
 
 // Check the original request target before WHATWG dot-segment normalization when available.

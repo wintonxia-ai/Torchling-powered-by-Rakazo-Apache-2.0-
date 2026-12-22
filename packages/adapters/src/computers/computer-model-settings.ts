@@ -2,12 +2,9 @@ import type { AgentRunModel } from "@rakazo/adapter-kit";
 import { isModelCredentialRejected } from "@rakazo/adapter-kit";
 import { modelRoleConnectionId } from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
-import { appliedModelRole } from "@rakazo/db";
+import { appliedModelRole, companyWorkspaceOrg } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
-import {
-  PINNED_PROVIDER_NOT_CONNECTED,
-  UNKNOWN_PROVIDER_MODEL,
-} from "../models/model-selection.js";
+import { PINNED_PROVIDER_NOT_CONNECTED } from "../models/model-selection.js";
 import { isTerminalModelSetupError } from "../runs/turn/run-model.js";
 import { restoreTurnCheckpoint } from "../runs/turn/turn-checkpoint.js";
 import { computerTarget } from "../runtime/pi/tools/pi-runtime-computer-mode.js";
@@ -34,6 +31,19 @@ export async function resolveComputerRunModel(
   main: AgentRunModel,
 ): Promise<AgentRunModel | undefined> {
   // A paused turn pins both identities by connection, so a hosted main model cannot switch.
+  if (companyWorkspaceOrg()) {
+    const { primary } = await appliedModelRole(deps.prisma, scope, "computer");
+    if (!primary?.credentialId?.startsWith("organization:computer:"))
+      throw Error("企业未授权电脑模型，请联系管理员检查管理 → 智能权限");
+    const model = await deps.resolve(
+      primary.provider,
+      primary.modelId,
+      primary.credentialId,
+      primary.thinkingLevel ?? undefined,
+    );
+    computerTarget(model);
+    return model;
+  }
   if (!main.connectionId) return undefined;
   const { primary, backups } = await appliedModelRole(deps.prisma, scope, "computer");
   for (const choice of primary ? [primary, ...backups] : []) {

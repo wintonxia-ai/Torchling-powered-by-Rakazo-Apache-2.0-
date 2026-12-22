@@ -34,6 +34,16 @@ export async function doctor(root?: string, native?: string) {
     agents: agents.map(({ agentId, admission, protocolVersion }) => ({
       ...diagnostics.get(agentId),
       ...hashes.get(agentId),
+      ...(agentId === "dsh" && hashes.get(agentId)?.bundleDigest
+        ? {
+            configModelCount: diagnostics.get(agentId)?.modelCount ?? null,
+            acpModelCount: null,
+            dshRoute: null,
+            ...(diagnostics.get(agentId)?.modelCount
+              ? { configReason: "default_config_only" }
+              : {}),
+          }
+        : {}),
       ...(diagnostics.get(agentId)?.reasonCode === "cursor_account_ready"
         ? { status: "available", isolationLevel: "not_requested" }
         : {}),

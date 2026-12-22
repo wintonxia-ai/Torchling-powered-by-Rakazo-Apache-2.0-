@@ -398,7 +398,7 @@ export async function gateToolCall(
         ? { ...resolvedRules, source: "default" as const }
         : resolvedRules;
   const reviewable = mode === "auto" && !mandatoryInAnyRun;
-  const injectedReview = reviewable ? deps.autoReview : undefined;
+  const injectedReview = reviewable && !companyWorkspaceOrg() ? deps.autoReview : undefined;
   const reviewSettings = !reviewable || injectedReview ? null : await ctx.trust.loadApprovalModel();
   const memberChecker = reviewSettings?.primarySource === "member";
   const checker = !reviewable

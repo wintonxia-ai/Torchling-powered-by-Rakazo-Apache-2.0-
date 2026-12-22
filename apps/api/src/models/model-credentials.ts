@@ -49,6 +49,7 @@ import {
   sanitizeModelConnectionError,
 } from "@rakazo/core";
 import {
+  companyWorkspaceOrg,
   deleteUnreferencedCredentialSecret,
   findNewestUserModelCredential,
   getModelRole,
@@ -146,6 +147,7 @@ export async function prepareModelCredential(
   input: ModelCredentialInput,
   codexCatalog: CodexLiveCatalog,
 ) {
+  if (companyWorkspaceOrg()) throw new ORPCError("FORBIDDEN");
   throwIfAborted(input.signal);
   assertModelProviderAllowed(input.provider);
   const parsedSecret = parseModelSecret(input.plaintext);
@@ -217,6 +219,7 @@ async function writeModelCredential(
   input: ModelCredentialInput,
   prepared: Awaited<ReturnType<typeof prepareModelCredential>>,
 ) {
+  if (companyWorkspaceOrg()) throw new ORPCError("FORBIDDEN");
   const { stored, defaultModel, allowedThinking } = prepared;
   throwIfAborted(input.signal);
   const existing = input.credentialId
@@ -330,6 +333,7 @@ export async function persistModelCredential(
   input: ModelCredentialInput,
   codexCatalog: CodexLiveCatalog,
 ) {
+  if (companyWorkspaceOrg()) throw new ORPCError("FORBIDDEN");
   const prepared = await prepareModelCredential(deps, actor, input, codexCatalog);
   throwIfAborted(input.signal);
   const cred = await withTransactionRetry(() =>
@@ -358,6 +362,7 @@ export async function saveConnectionModelSettings(
   actor: Actor,
   input: ModelSettingsSave,
 ) {
+  if (companyWorkspaceOrg()) throw new ORPCError("FORBIDDEN");
   const credential = await deps.prisma.userModelCredential.findFirst({
     where: { id: input.credentialId, userId: actor.userId },
     include: { userPreferences: { where: { userId: actor.userId } } },

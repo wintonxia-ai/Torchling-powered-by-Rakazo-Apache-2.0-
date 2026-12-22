@@ -1,20 +1,29 @@
 // @vitest-environment jsdom
 import type { Bot, ThreadSnapshot } from "@rakazo/contracts";
+import { flush } from "@rakazo/core/test-async";
 import type { ReactNode } from "react";
 import { act } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryUserProvider } from "../../lib/query/query";
 import { createQueryRoot } from "../../lib/query/query-root.test-support";
+import { SpaceRpcProvider } from "../../lib/query/space-rpc";
 import { supervisionMessageCount } from "./loaded-messages";
 import type { DetailRead, Supervision } from "./read-only-details";
 import { WorkbenchDetails } from "./read-only-details";
 
+vi.mock("@lingui/react/macro", async (original) => ({
+  ...(await original()),
+  Trans: ({ children }: { children: ReactNode }) => children,
+}));
 const workspace = {
   activeSpaceId: "team",
   data: {
     uid: "u",
-    bots: [{ id: "personal", isMain: true }],
+    bots: [
+      { id: "personal", isMain: true },
+      { id: "b", isMain: false },
+    ],
     spaces: [
       { id: "team", kind: "ai-organization", name: "甲组" },
       { id: "home", kind: "private", name: "个人" },
@@ -91,20 +100,25 @@ async function render(
     threadId: "t",
     name: "实例",
     description: "受限名片",
+    instructions: "起草",
+    updatedAt: "2026-12-14T00:00:00Z",
     createdAt: "2026-12-14T00:00:00Z",
   } as Bot;
   await act(async () =>
     root.render(
       <QueryUserProvider value={user}>
         <MemoryRouter>
-          <WorkbenchDetails
-            bot={bot}
-            read={read}
-            snapshot={snap}
-            peers={[bot, { ...bot, id: "other", name: "其他实例" }]}
-            openPeer={vi.fn()}
-            supervision={supervision}
-          />
+          <SpaceRpcProvider spaceId={bot.spaceId}>
+            <WorkbenchDetails
+              bot={bot}
+              read={read}
+              snapshot={snap}
+              peers={[bot, { ...bot, id: "other", name: "其他实例" }]}
+              openPeer={vi.fn()}
+              supervision={supervision}
+              onProfileSaved={vi.fn()}
+            />
+          </SpaceRpcProvider>
         </MemoryRouter>
       </QueryUserProvider>,
     ),
@@ -112,6 +126,101 @@ async function render(
   const aside = host.querySelector("aside")!;
   return aside.textContent ?? "";
 }
+it("TLP2-0004 saves the private instructions, card and bot memory through their own RPCs", async () => {
+  vi.stubEnv("VITE_TORCHLING_V3", "1");
+  workspace.activeSpaceId = "home";
+  const writes = vi.fn();
+  const doc = { id: "note", path: "meetings.md", content: "原文", revision: 3 };
+  vi.stubGlobal("fetch", async (url: Request | string, init?: RequestInit) => {
+    if (typeof url === "string") return Response.json({ models: [], selected: null });
+    const path = new URL(url.url).pathname;
+    if (path.endsWith("/memory/budget"))
+      return Response.json({ json: { documents: [], omitted: [] } });
+    if (path.endsWith("/memory/list")) return Response.json({ json: [doc] });
+    const input = (await url.json()).json;
+    if (path.endsWith("/update"))
+      writes(path, new Headers(init?.headers).get("x-rakazo-space-id"), input);
+    return Response.json({
+      json: path.endsWith("/memory/update")
+        ? { ...doc, ...input }
+        : { id: "b", instructions: "起草", ...input },
+    });
+  });
+  const read = { ...target, spaceId: "home", status: "ready" as const };
+  const text = await render(read, snapshot, undefined, "u");
+  expect(text).not.toMatch(/API Key|模型覆写|外部密钥/);
+  const open = async (title: string, selector: string) => {
+    const summary = [...host.querySelectorAll("aside summary")].find((x) =>
+      x.textContent?.includes(title),
+    ) as HTMLElement;
+    await act(async () => {
+      summary.click();
+      await flush();
+    });
+    await vi.waitFor(async () => {
+      await act(flush);
+      expect(host.querySelector(selector)).toBeTruthy();
+    });
+  };
+  const change = async (selector: string, value: string) => {
+    const field = host.querySelector<HTMLTextAreaElement>(selector)!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+        field,
+        value,
+      );
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await act(async () => {
+      field.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      await flush();
+    });
+  };
+  const instructions = 'textarea[id$="-instructions"]';
+  await open("角色职责指令", instructions);
+  await change(instructions, "撰写会议纪要");
+  expect(writes).toHaveBeenCalledWith("/rpc/bots/update", "home", {
+    botId: "b",
+    instructions: "撰写会议纪要",
+    expectedInstructions: "起草",
+  });
+  const card = 'textarea[aria-label="介绍给其他 Bot"]';
+  await open("协作名片", card);
+  await change(card, "可以协助排期");
+  expect(writes).toHaveBeenCalledWith("/rpc/bots/update", "home", {
+    botId: "b",
+    description: "可以协助排期",
+  });
+  await import("../../pages/space/KnowledgeSection");
+  const memory = '[data-testid="bot-knowledge-memory"]';
+  await open("长期记忆", `${memory} button`);
+  expect(host.querySelector('input[aria-label="搜索知识库"]')).toBeTruthy();
+  expect(host.textContent).toContain("新建文档");
+  expect(host.textContent).toContain("从本机导入文档");
+  await act(async () => host.querySelector<HTMLButtonElement>(`${memory} button`)!.click());
+  await change(`${memory} textarea`, "每周一开例会");
+  const save = [...host.querySelectorAll<HTMLButtonElement>(`${memory} button`)].find(
+    (b) => b.textContent === "Save",
+  );
+  await act(async () => save!.click());
+  expect(writes).toHaveBeenCalledWith("/rpc/memory/update", "home", {
+    documentId: "note",
+    botId: "b",
+    content: "每周一开例会",
+    expectedRevision: 3,
+  });
+});
+
+it("keeps the organization and denied profiles read-only", async () => {
+  expect(await render({ ...target, status: "ready" })).not.toMatch(
+    /角色职责指令|协作名片|长期记忆/,
+  );
+  workspace.activeSpaceId = "home";
+  expect(await render({ ...target, spaceId: "home", status: "denied" })).not.toMatch(
+    /角色职责指令|协作名片|长期记忆/,
+  );
+});
+
 it("counts only the active organization's verified thread and distinguishes zero from pending, failed and denied", async () => {
   const ready = { ...target, status: "ready" as const };
   expect(await render(ready)).toContain("1已载消息");

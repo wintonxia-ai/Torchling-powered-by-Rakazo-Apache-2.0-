@@ -12,7 +12,7 @@ const endpoint = "/api/v1/torchlink/";
 const status = "/api/v1/torchling/torchlink/status";
 const session = { cookie: "test=browser" };
 const upstream = vi.fn<typeof fetch>();
-function fixture(role = "member", activeOrg = "org") {
+function fixture(role: string | null = "member", activeOrg = "org", email: string | null = null) {
   const app = new Hono();
   app.use(
     "*",
@@ -39,10 +39,12 @@ function fixture(role = "member", activeOrg = "org") {
   const readSession = async (req: Request) =>
     req.headers.get("cookie") === session.cookie ? { user: sessionUser } : null;
   const query = vi.fn(async (sql: string, params: string[]) => {
+    expect(sql).toContain("SELECT m.role, u.email");
+    expect(sql).toContain('u.id=ss."userId" AND u."deactivatedAt" IS NULL');
     expect(sql).toContain('ss."activeOrganizationId"=$1');
     expect(sql).toContain("visible_workspaces");
     expect(params).toEqual(["org", "me", "home", "s"]);
-    return { rows: activeOrg === params[0] ? [{ role }] : [] };
+    return { rows: role && activeOrg === params[0] ? [{ role, email }] : [] };
   });
   type Args = Parameters<typeof mountTorchLink>;
   mountTorchLink(
@@ -95,6 +97,11 @@ it.each([status, endpoint + "session/me"])(
     expect(upstream).not.toHaveBeenCalled();
   },
 );
+it("denies non-members before forwarding even with a claimed email", async () => {
+  const headers = { ...session, "x-user-email": "forged@example.invalid" };
+  expect((await fixture(null).request(endpoint + "session/me", { headers })).status).toBe(403);
+  expect(upstream).not.toHaveBeenCalled();
+});
 it("denies a foreign org pin, denied or mismatched space, and cross-origin writes", async () => {
   const app = fixture();
   expect(
@@ -167,9 +174,17 @@ it.each(["HS256", "EdDSA"])(
       authMode: "host_assertion",
     });
     for (const role of ["member", "owner", "admin"]) {
-      const response = await fixture(role).request(endpoint + "session/me", {
-        headers: { ...session, "x-role": "ops_admin", "x-space-manager": "true" },
-      });
+      const response = await fixture(role, "org", "  Stored@Example.Invalid  ").request(
+        endpoint + "session/me",
+        {
+          headers: {
+            ...session,
+            "x-role": "ops_admin",
+            "x-space-manager": "true",
+            "x-user-email": "forged@example.invalid",
+          },
+        },
+      );
       expect(response.status).toBe(200);
       const jwt = new Headers(upstream.mock.lastCall?.[1]?.headers).get(
         "x-torchlink-host-assertion",
@@ -183,6 +198,7 @@ it.each(["HS256", "EdDSA"])(
       if (!result.ok) throw Error(result.reason);
       expect(result.claims).toMatchObject({
         sub: "me",
+        email: "stored@example.invalid",
         tenantId: "org",
         legalEntityId: "le_default_org",
         projectId: "space:home",
@@ -199,6 +215,33 @@ it.each(["HS256", "EdDSA"])(
     expect(cache.size).toBe(3);
   },
 );
+it("never fills a missing database email from session, headers, query or body", async () => {
+  const response = await fixture().request(
+    endpoint + "mail/threads?email=query%40example.invalid",
+    {
+      method: "POST",
+      headers: {
+        ...session,
+        origin,
+        "content-type": "application/json",
+        "x-user-email": "forged@example.invalid",
+        "x-email": "forged@example.invalid",
+      },
+      body: JSON.stringify({ email: "body@example.invalid" }),
+    },
+  );
+  expect(response.status).toBe(200);
+  const sent = new Headers(upstream.mock.lastCall?.[1]?.headers);
+  expect(sent.has("x-user-email")).toBe(false);
+  expect(sent.has("x-email")).toBe(false);
+  const result = verifyHostAssertionJwt(
+    sent.get("x-torchlink-host-assertion")!,
+    { hostAssertionSecret: secret },
+    new HostAssertionReplayCache(),
+  );
+  if (!result.ok) throw Error(result.reason);
+  expect(result.claims).not.toHaveProperty("email");
+});
 it("uses an exact header allowlist in both directions and retains the BFF path and body", async () => {
   vi.stubEnv("TORCHLINK_BFF_BASE_URL", "https://bff.invalid/control/api/v1/");
   const headers = new Headers({

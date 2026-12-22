@@ -114,6 +114,7 @@ export function SpaceTasks({ uid, card }: { uid: string; card: Card }) {
           {data?.available && (
             <Link
               to={`${base}&mode=create&leadBotId=${encodeURIComponent(card.botId)}`}
+              title="新建任务"
               aria-label="在当前空间新建任务"
               className="cursor-pointer rounded-lg bg-card p-1.5 text-tone-gold hover:bg-tone-gold/10"
             >

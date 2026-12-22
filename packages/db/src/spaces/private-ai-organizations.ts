@@ -232,11 +232,21 @@ export async function ensureCompanyHome(prisma: PrismaClient, org: string, uid: 
   await prisma.$transaction((tx) => ensureCompanyHomeInTransaction(tx, org, uid));
 }
 
+export async function syncCompanyHuman(
+  tx: Prisma.TransactionClient,
+  org: string,
+  uid: string,
+  phase: "login" | "founder" | "join" | "role",
+) {
+  await tx.$executeRaw`SELECT torchling_governance.sync_company_human(${org},${uid},${phase})`;
+}
+
 // Callers that grant membership must roll it back if workspace creation fails.
 export async function ensureCompanyHomeInTransaction(
   tx: Prisma.TransactionClient,
   org: string,
   uid: string,
+  phase: "login" | "founder" | "join" = "login",
 ) {
   await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended('company-home/'||${org}||'/'||${uid},0))`;
   const [before] = await tx.$queryRaw<
@@ -249,6 +259,7 @@ export async function ensureCompanyHomeInTransaction(
         select: { id: true },
       });
   await tx.$executeRaw`SELECT torchling_governance.ensure_workspaces(${org},${uid})`;
+  await syncCompanyHuman(tx, org, uid, phase);
   if (before) return before.space;
   const [home] = await tx.$queryRaw<
     { space: string; main_bot: string }[]

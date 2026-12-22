@@ -1,5 +1,6 @@
 import type { MediaModelRole } from "@rakazo/contracts";
 import type { Prisma } from "@rakazo/db";
+import { companyWorkspaceOrg } from "@rakazo/db";
 
 /** What one generation on the owner's own key cost them, kept with the model usage. */
 export interface OwnKeyMediaSpend {
@@ -41,7 +42,7 @@ export async function recordOwnKeyMediaSpend(
             : spend.estimated
               ? "catalog-estimate"
               : "provider-reported",
-        billing: "api_key",
+        billing: companyWorkspaceOrg() ? "organization" : "api_key",
         operationKind: spend.role,
         callId: `media:${jobId}`,
       },

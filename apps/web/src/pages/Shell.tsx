@@ -154,7 +154,7 @@ function SpaceShell({
       setRoutinesFor(undefined);
     }
   }, [embeddedBot?.id, params, thread.routinesBotId, panel]);
-  // The legacy editor returns to settings on Back, deletion or a stale link.
+  // The legacy editor returns to settings on Back or a stale link.
   const routinesOpen = Boolean(
     embeddedBot &&
       routinesFor === embeddedBot.id &&
@@ -217,6 +217,13 @@ function SpaceShell({
           snapshot={state.activeSnapshot}
           peers={bots}
           openPeer={openPeerMessages}
+          onProfileSaved={(updated) =>
+            setBots((current) =>
+              current.map((bot) =>
+                bot.id === updated.id && bot.spaceId === updated.spaceId ? updated : bot,
+              ),
+            )
+          }
         />
       ) : null}
       <PageViewHost />
@@ -263,7 +270,9 @@ function SpaceShell({
               />
             ) : null
           }
-          routineList={routineList}
+          routineList={
+            routinesOpen ? { ...routineList, onDelete: state.requestRoutineDelete } : routineList
+          }
           routineEditorProps={routineEditorProps}
           openBot={openBot}
           modelFocusRequest={modelFocusRequest}

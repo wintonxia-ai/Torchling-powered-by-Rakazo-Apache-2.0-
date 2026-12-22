@@ -12,6 +12,7 @@ import {
   OPENAI_COMPATIBLE_PROVIDER_ID,
 } from "@rakazo/contracts";
 import { MISSING_MODEL_RUN_ERROR, savedThinkingLevel } from "@rakazo/core";
+import { companyWorkspaceOrg } from "@rakazo/db";
 import {
   approvedModelCreditOffering,
   modelCreditOfferings,
@@ -100,9 +101,11 @@ export async function fleetPrepareDeps(
   deps: ExecutorDeps,
   scope: { userId: string; spaceId: string },
 ): Promise<FleetPrepareDeps> {
-  const hostedProvider = (await modelCreditBillingEnabled(deps))
-    ? resolveDeploymentModel().provider
-    : undefined;
+  const enterprise = companyWorkspaceOrg();
+  const hostedProvider =
+    !enterprise && (await modelCreditBillingEnabled(deps))
+      ? resolveDeploymentModel().provider
+      : undefined;
   return {
     prisma: deps.prisma,
     ...(deps.inboundEmailDomain ? { inboundEmailDomain: deps.inboundEmailDomain } : {}),
@@ -121,8 +124,12 @@ export async function fleetPrepareDeps(
       defaultModel: async () => {
         const [main, settings] = await Promise.all([
           resolveMemberMainModel(deps, scope),
-          deps.prisma.deploymentSettings.findUnique({ where: { id: "default" } }),
+          enterprise
+            ? null
+            : deps.prisma.deploymentSettings.findUnique({ where: { id: "default" } }),
         ]);
+        if (enterprise && !main?.organizationConnectionId)
+          throw new UnavailableModelForAuthError("未配置可用的企业主模型");
         const selected = selectConfiguredModel({
           override: null,
           overrideCredential: null,
@@ -130,7 +137,8 @@ export async function fleetPrepareDeps(
           hostedProvider,
           defaults: {
             settings,
-            deployment: deps.deploymentModelConfigured ? resolveDeploymentModel() : null,
+            deployment:
+              !enterprise && deps.deploymentModelConfigured ? resolveDeploymentModel() : null,
             unspentCreditGrant:
               Boolean(hostedProvider) && (await memberHoldsUnspentCreditGrant(deps.prisma, scope)),
           },
@@ -195,6 +203,8 @@ export async function resolveModelKey(...args: Parameters<typeof resolveModelKey
       args[6],
     );
   }
+  if (companyWorkspaceOrg())
+    throw new UnavailableModelForAuthError("缺少已授权的企业模型，请联系管理员检查管理 → 智能权限");
   const operatorFunded = args[7]?.operatorFunded === true;
   if (operatorFunded && (args[3] || args[7]?.creditOfferingId || args[7]?.requireStoredSecret))
     throw new UnavailableModelForAuthError("Conflicting model funding sources");
@@ -287,7 +297,7 @@ export async function resolveOrganizationModelKey(
   );
   if (!row)
     throw new UnavailableModelForAuthError(
-      "Choose an available organization model or switch to your saved model.",
+      "The selected organization model is unavailable. Contact your administrator.",
     );
   const plaintext = await deps.secretStore.load(row.ciphertext, row.secretId);
   const secret = parseModelSecret(plaintext);
@@ -625,6 +635,7 @@ export async function resolveConnectedModelKey(
         registerSecrets,
       ),
     };
+  if (companyWorkspaceOrg()) throw new UnavailableModelForAuthError("该企业模型未授权");
   const creditOfferingId = creditOfferingFromConnectionId(credentialId);
   if (creditOfferingId) {
     const resolved = await resolveModelKey(
@@ -730,17 +741,19 @@ export async function resolveRunModel(
   },
 ): Promise<AgentRunRequest["model"]> {
   // The bot's model is shared config; the credential that runs it stays the run user's.
-  const override = scope.botId
-    ? await deps.prisma.bot.findFirst({
-        where: { id: scope.botId, spaceId: scope.spaceId },
-        select: {
-          modelProvider: true,
-          modelId: true,
-          modelCredentialId: true,
-          thinkingLevel: true,
-        },
-      })
-    : null;
+  const enterprise = companyWorkspaceOrg();
+  const override =
+    !enterprise && scope.botId
+      ? await deps.prisma.bot.findFirst({
+          where: { id: scope.botId, spaceId: scope.spaceId },
+          select: {
+            modelProvider: true,
+            modelId: true,
+            modelCredentialId: true,
+            thinkingLevel: true,
+          },
+        })
+      : null;
   const hasOverride = Boolean(override?.modelProvider && override.modelId);
   const [overrideCredential, main, settings] = await Promise.all([
     hasOverride
@@ -754,25 +767,27 @@ export async function resolveRunModel(
         )
       : Promise.resolve(null),
     resolveMemberMainModel(deps, scope),
-    deps.prisma.deploymentSettings.findUnique({
-      where: { id: "default" },
-    }),
+    enterprise ? null : deps.prisma.deploymentSettings.findUnique({ where: { id: "default" } }),
   ]);
   const selected = selectConfiguredModel({
     override,
     overrideCredential,
     main,
-    hostedProvider: (await modelCreditBillingEnabled(deps))
-      ? resolveDeploymentModel().provider
-      : undefined,
+    hostedProvider:
+      !enterprise && (await modelCreditBillingEnabled(deps))
+        ? resolveDeploymentModel().provider
+        : undefined,
     defaults: {
       settings,
-      deployment: deps.deploymentModelConfigured ? resolveDeploymentModel() : null,
+      deployment: !enterprise && deps.deploymentModelConfigured ? resolveDeploymentModel() : null,
       unspentCreditGrant:
+        !enterprise &&
         (await modelCreditBillingEnabled(deps)) &&
         (await memberHoldsUnspentCreditGrant(deps.prisma, scope)),
     },
   });
+  if (enterprise && !main?.organizationConnectionId)
+    throw new UnavailableModelForAuthError("企业主模型未配置或未授权");
   const { credential, thinkingLevel } = selected;
   let { provider, id } = selected;
   if (!provider || !id) {

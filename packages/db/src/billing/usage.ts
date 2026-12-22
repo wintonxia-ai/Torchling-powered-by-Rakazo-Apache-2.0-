@@ -1,6 +1,8 @@
+import { randomUUID } from "node:crypto";
 import type { AgentRuntimeEvent, UsageOperationKind } from "@rakazo/adapter-kit";
 import { withTransactionRetry } from "../database/transaction-retry.js";
 import type { PrismaClient } from "../generated/prisma/client.js";
+import { companyWorkspaceOrg } from "../spaces/company-workspace.js";
 import {
   hasFinalModelCost,
   RECONCILED_ESTIMATE_COST_SOURCE,
@@ -26,6 +28,10 @@ export async function recordUsage(
   attribution: UsageAttribution,
   reconcile = false,
 ) {
+  const org =
+    event.billing === "organization" && attribution.fundingSource !== "operator"
+      ? companyWorkspaceOrg()
+      : undefined;
   const observation = {
     providerRequestId: event.providerRequestId ?? null,
     inputTokens: event.inputTokens,
@@ -55,13 +61,24 @@ export async function recordUsage(
     operationId: attribution.operationId,
     parentRunId: attribution.parentRunId ?? attribution.runId,
     ...observation,
-    callId: event.callId ?? null,
+    callId: event.callId || (org ? randomUUID() : null),
     operationKind: attribution.operationKind ?? event.operationKind ?? "answer",
     agentId: event.agentId ?? null,
   };
   return withTransactionRetry(() =>
     prisma.$transaction(async (tx) => {
       await tx.usageRecord.createMany({ data: [data], skipDuplicates: true });
+      if (org) {
+        const mapped = await tx.$queryRaw<{ id: string }[]>`
+          SELECT u.id FROM public.usage_records u JOIN torchling_governance.usage_record_org a ON a.usage_id=u.id
+          WHERE u."callId"=${data.callId} AND a.org=${org} AND u.billing='organization'
+            AND u."spaceId"=${data.spaceId} AND u."userId"=${data.userId}
+            AND u."botId" IS NOT DISTINCT FROM ${data.botId ?? null}::text
+            AND u."runId" IS NOT DISTINCT FROM ${data.runId ?? null}::text
+            AND u.provider=${data.provider} AND u.model=${data.model}`;
+        if (mapped.length !== 1) throw Error("Enterprise model usage attribution failed");
+        return;
+      }
       if (attribution.fundingSource === "operator") {
         if (reconcile && event.callId)
           await tx.usageRecord.updateMany({

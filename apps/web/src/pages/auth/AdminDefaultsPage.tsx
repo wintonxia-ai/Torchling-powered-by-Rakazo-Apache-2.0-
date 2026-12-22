@@ -12,48 +12,43 @@ import { useSpaceQueries } from "../../lib/query/query";
 import { errorDetails } from "../../lib/query/user-error";
 import { Forbidden } from "../../shell-v3/Forbidden";
 import { DeploymentModelSettings } from "../model-settings/deployment-model-settings";
+import { EnterpriseModelPool } from "../model-settings/enterprise-model-pool";
 
-/** What everyone on this server gets until they choose their own. */
-export function AdminDefaultsPage({ surface }: { surface?: "dialog" | "embedded" } = {}) {
+export function AdminDefaultsPage({
+  surface,
+  userId,
+}: {
+  surface?: "dialog" | "embedded";
+  userId?: string;
+} = {}) {
+  if (surface === "embedded")
+    return userId ? <EnterpriseModelPool userId={userId} /> : <Forbidden />;
+  return <ServerDefaults />;
+}
+function ServerDefaults() {
   const { t } = useLingui();
   const me = useQuery(useSpaceQueries().me.queryOptions());
-  if (surface === "embedded" && !me.data?.isAdmin) return null;
+
   if (me.isPending) return <PageLoading />;
   // A failed access check shows its error with Retry, as /admin does, rather than leaving.
   if (me.data && !me.data.isAdmin) return <Forbidden />;
   return (
-    <div
-      className={
-        surface === "embedded"
-          ? "min-w-0 bg-background text-foreground"
-          : "flex h-full min-w-0 flex-col overflow-hidden bg-background text-foreground"
-      }
-    >
-      {surface !== "embedded" && (
-        <>
-          <WindowChrome />
-          <header className="flex items-center gap-3 border-b px-4 py-3">
-            <Link
-              to="/admin"
-              className={buttonVariants({ variant: "ghost", size: "icon" })}
-              aria-label={t`Back`}
-            >
-              <ChevronLeft className="rtl:rotate-180" />
-            </Link>
-            <SectionHeading as="h2" aria-level={1} className="flex-1">
-              <Trans>Server defaults</Trans>
-            </SectionHeading>
-          </header>
-        </>
-      )}
-      <main className={surface === "embedded" ? undefined : "min-h-0 flex-1 overflow-y-auto"}>
-        <div
-          className={
-            surface === "embedded"
-              ? "@container mx-auto w-full max-w-5xl px-4 pb-6 sm:px-6"
-              : "@container mx-auto flex min-h-full w-full max-w-5xl flex-col p-4 sm:p-6"
-          }
+    <div className="flex h-full min-w-0 flex-col overflow-hidden bg-background text-foreground">
+      <WindowChrome />
+      <header className="flex items-center gap-3 border-b px-4 py-3">
+        <Link
+          to="/admin"
+          className={buttonVariants({ variant: "ghost", size: "icon" })}
+          aria-label={t`Back`}
         >
+          <ChevronLeft className="rtl:rotate-180" />
+        </Link>
+        <SectionHeading as="h2" aria-level={1} className="flex-1">
+          <Trans>Server defaults</Trans>
+        </SectionHeading>
+      </header>
+      <main className="min-h-0 flex-1 overflow-y-auto">
+        <div className="@container mx-auto flex min-h-full w-full max-w-5xl flex-col p-4 sm:p-6">
           {me.isError ? (
             <ErrorNotice error={errorDetails(me.error, t`Could not check admin access`)}>
               <Button
@@ -66,10 +61,7 @@ export function AdminDefaultsPage({ surface }: { surface?: "dialog" | "embedded"
               </Button>
             </ErrorNotice>
           ) : (
-            <Defaults
-              embedded={surface === "embedded"}
-              computer={!!me.data?.computerSettingsEnabled}
-            />
+            <Defaults computer={!!me.data?.computerSettingsEnabled} />
           )}
         </div>
       </main>
@@ -77,7 +69,7 @@ export function AdminDefaultsPage({ surface }: { surface?: "dialog" | "embedded"
   );
 }
 
-function Defaults({ computer, embedded }: { computer: boolean; embedded: boolean }) {
+function Defaults({ computer }: { computer: boolean }) {
   const read = useQuery(useSpaceQueries().models.deployment.get.queryOptions());
   const config = read.data;
   const provider = config?.providers.find((entry) => entry.id === config.provider);
@@ -90,7 +82,7 @@ function Defaults({ computer, embedded }: { computer: boolean; embedded: boolean
         ? "服务器默认"
         : (model?.label ?? "当前模型不可用");
   return (
-    <div className={embedded ? "space-y-5" : "my-auto space-y-5 py-4 @3xl:py-8"}>
+    <div className="my-auto space-y-5 py-4 @3xl:py-8">
       <header className="space-y-2">
         <div className="flex flex-wrap items-center gap-3">
           <SectionHeading as="h2" variant="heading">
@@ -98,12 +90,12 @@ function Defaults({ computer, embedded }: { computer: boolean; embedded: boolean
           </SectionHeading>
           <Badge variant="jade">管理员</Badge>
         </div>
-        <p className="text-body text-muted-foreground">配置企业智能路由使用的默认服务和模型。</p>
+        <p className="text-body text-muted-foreground">配置服务器默认服务和模型。</p>
       </header>
       <div className="grid gap-5 rounded-2xl border bg-muted/50 p-3 sm:p-5 @3xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-5">
           <SettingsCard className="flex flex-1 flex-col gap-5 sm:p-6 [&_section]:mb-0 [&_form]:mt-5 [&_form]:gap-5">
-            <DeploymentModelSettings enterprise={embedded} />
+            <DeploymentModelSettings />
             {read.isPending && <p role="status">正在读取模型配置…</p>}
             {read.isError && (
               <Button
@@ -129,7 +121,7 @@ function Defaults({ computer, embedded }: { computer: boolean; embedded: boolean
             <SettingsCard>
               <section data-testid="deployment-computer-settings" className="space-y-3">
                 <SectionHeading>
-                  {embedded ? "智能体运行环境" : <Trans>Bot computers</Trans>}
+                  <Trans>Bot computers</Trans>
                 </SectionHeading>
                 <p className="text-body-sm text-muted-foreground">
                   为智能体选择运行任务时使用的电脑提供商。

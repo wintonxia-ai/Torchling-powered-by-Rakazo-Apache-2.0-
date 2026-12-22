@@ -1,12 +1,18 @@
 // @vitest-environment jsdom
 
 import { flush } from "@rakazo/core/test-async";
+import type { ReactNode } from "react";
 import { act } from "react";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createQueryRoot } from "../../../lib/query/query-root.test-support";
 import { Organization } from "../../../shell-v3/Organization";
 import { botPath } from "./studio";
+
+vi.mock("@lingui/react/macro", async (original) => ({
+  ...(await original()),
+  Trans: ({ children }: { children: ReactNode }) => children,
+}));
 
 const base = "/w/org/ai-orgs";
 const bot = {
@@ -101,11 +107,26 @@ it.each(["member", "admin", "owner"])(
   "TLP1-10 %s can browse and only enterprise admins see organization management",
   async (role) => {
     admin = role !== "member";
-    await mount(base + "?group=public");
-    await until(() => expect(host.querySelector('a[href="' + botPath(bot.id) + '"]')).toBeTruthy());
+    await mount(`${base}?group=public`);
+    await until(() => expect(host.querySelector(`a[href="${botPath(bot.id)}"]`)).toBeTruthy());
     const buttons = Array.from(host.querySelectorAll("button"), (b) => b.textContent?.trim());
     for (const label of ["权限", "新建 AI 组织", "编入/调配组织", "添加 Bot"])
       expect(buttons.includes(label)).toBe(admin);
+  },
+);
+
+it.each([false, true])(
+  "TLP2-0002 opens private creation without templates (admin=%s)",
+  async (manager) => {
+    admin = manager;
+    await mount(`${base}?group=private`);
+    const add = () =>
+      [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "添加 Bot");
+    await until(() => expect(add()?.disabled).toBe(false));
+    await act(async () => add()?.click());
+    await until(() => expect(dialog()?.textContent).toContain("新建私人 Bot"));
+    expect(dialog()?.textContent).toContain("角色职责简介");
+    expect(dialog()?.textContent).not.toContain("选择 Bot 模板");
   },
 );
 

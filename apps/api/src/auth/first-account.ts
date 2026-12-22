@@ -8,6 +8,7 @@ import {
   assertLeaseHeld,
   bootstrapUserSpace,
   companyWorkspaceOrg,
+  ensureCompanyHomeInTransaction,
   LeaseHeldError,
   LeaseLostError,
   recordSecurityEvent,
@@ -65,6 +66,8 @@ async function claimFirstAccount(
           createdAt: new Date(),
         },
       });
+      if (!(await ensureCompanyHomeInTransaction(tx, org, user.id, "founder")))
+        throw Error("企业所有者初始化失败");
     } else {
       await bootstrapUserSpace(tx, user);
     }

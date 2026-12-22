@@ -123,6 +123,17 @@ async function render(editing: Routine | null) {
   );
 }
 
+it("TLP2-0003 shows Delete beside Active only for saved, writable routines", async () => {
+  const remove = () =>
+    [...host.querySelectorAll("button")].find((button) => button.textContent === "Delete");
+  await render(routine);
+  expect(remove()?.parentElement?.parentElement?.querySelector('[role="switch"]')).toBeTruthy();
+  await render({ ...routine, editable: false });
+  expect(remove()).toBeUndefined();
+  await render(null);
+  expect(remove()).toBeUndefined();
+});
+
 function EmptyPanel() {
   const [creating, create] = useState(false);
   if (creating) return <Harness editing={null} />;

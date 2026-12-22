@@ -197,6 +197,7 @@ export function useWorkbenchConversation(sessionState: WorkbenchSession) {
   const {
     editorProps: routineEditorProps,
     deleteDialogProps: deleteRoutineDialogProps,
+    requestRoutineDelete,
     editingRoutine,
     restoreRoutine,
     startRoutine,
@@ -209,6 +210,8 @@ export function useWorkbenchConversation(sessionState: WorkbenchSession) {
     activeBotId,
     timezone: bootstrapMe?.timezone,
     inboundOrigin: bootstrapMe?.inboundOrigin,
+    onDeleted: (target) =>
+      thread.setRoutines((current) => current.filter((r) => r.id !== target.id)),
     setBots,
     refreshThread,
     openGroup: (id) => navigate(`/app/g/${id}`),
@@ -340,6 +343,7 @@ export function useWorkbenchConversation(sessionState: WorkbenchSession) {
       loadingOlder,
       routineEditorProps,
       deleteRoutineDialogProps,
+      requestRoutineDelete,
       addSkillRoutine,
       recordingSkill,
       modelShortcuts,

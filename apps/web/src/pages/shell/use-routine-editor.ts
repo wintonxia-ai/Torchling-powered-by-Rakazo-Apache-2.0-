@@ -11,6 +11,7 @@ import {
   routineDraftEndsAt,
   routineEndUpdate,
 } from "@rakazo/core";
+import { bestEffort } from "@rakazo/logging/best-effort";
 import type { ComponentProps, Dispatch, RefObject, SetStateAction } from "react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { REVEAL_MS } from "../../components/vault/VaultItemDetail";
@@ -39,6 +40,7 @@ export function useRoutineEditor({
   inboundOrigin,
   setBots,
   refreshThread,
+  onDeleted,
   openGroup,
   setPanel,
   messageProviders,
@@ -52,6 +54,7 @@ export function useRoutineEditor({
   messageProviders: string[];
   setBots: Dispatch<SetStateAction<Bot[]>>;
   refreshThread: (botId: string) => Promise<ThreadSnapshot>;
+  onDeleted?: (routine: Routine) => void;
   openGroup: (groupId: string) => void;
   setPanel: (panel: Panel) => void;
 }) {
@@ -173,6 +176,10 @@ export function useRoutineEditor({
   function leaveRoutine() {
     routineSaveRequest.current += 1;
     setRoutineError(null);
+  }
+  function requestRoutineDelete(routine: Routine) {
+    if (routine.editable !== false && routine.botId === activeBotId.current)
+      setDeleteRoutineTarget(routine);
   }
   const editorProps = active
     ? ({
@@ -438,31 +445,35 @@ export function useRoutineEditor({
         },
         onDelete: () => {
           if (editingRoutine) {
-            setDeleteRoutineTarget(editingRoutine);
+            requestRoutineDelete(editingRoutine);
             return;
           }
           setPanel("settings");
         },
       } satisfies ComponentProps<typeof RoutineEditor>)
     : null;
-  const deleteDialogProps = deleteRoutineTarget
-    ? {
-        item: deleteRoutineTarget,
-        noun: "routine" as const,
-        onCancel: () => setDeleteRoutineTarget(null),
-        onConfirm: async () => {
-          const target = deleteRoutineTarget;
-          await rpc.routines.remove({ routineId: target.id });
-          setDeleteRoutineTarget(null);
-          setEditingRoutine((current) => (current?.id === target.id ? null : current));
-          if (activeBotId.current !== target.botId) return;
-          await refreshThread(target.botId);
-          if (activeBotId.current === target.botId) setPanel("settings");
-        },
-      }
-    : null;
+  const deleteDialogProps =
+    deleteRoutineTarget && active?.id === deleteRoutineTarget.botId
+      ? {
+          item: deleteRoutineTarget,
+          noun: "routine" as const,
+          onCancel: () => setDeleteRoutineTarget(null),
+          onConfirm: async () => {
+            const target = deleteRoutineTarget;
+            if (activeBotId.current !== target.botId) return;
+            await rpc.routines.remove({ routineId: target.id });
+            setDeleteRoutineTarget(null);
+            setEditingRoutine((current) => (current?.id === target.id ? null : current));
+            if (activeBotId.current !== target.botId) return;
+            onDeleted?.(target);
+            setPanel(null);
+            await bestEffort("refresh routines after deletion", refreshThread(target.botId));
+          },
+        }
+      : null;
   return {
     editorProps,
+    requestRoutineDelete,
     deleteDialogProps,
     editingRoutine,
     restoreRoutine,

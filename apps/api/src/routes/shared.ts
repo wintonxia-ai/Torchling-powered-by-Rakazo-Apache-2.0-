@@ -135,6 +135,20 @@ export async function deploymentModelAccess(
 
 /** The main model chat runs: the member's while it can run, else the deployment's. */
 export async function modelSetup(deps: RouterDeps, actor: Actor) {
+  if (companyWorkspaceOrg()) {
+    const main = await resolveMemberMainModel(
+      { prisma: deps.prisma, secretStore: deps.secrets },
+      actor,
+    );
+    return {
+      main,
+      model: main,
+      settings: null,
+      creditsAvailable: false,
+      hasDeployment: false,
+      needsModel: !main,
+    };
+  }
   const [member, settings] = await Promise.all([
     resolveMemberMainModel({ prisma: deps.prisma, secretStore: deps.secrets }, actor),
     deps.prisma.deploymentSettings.findUnique({ where: { id: "default" } }),

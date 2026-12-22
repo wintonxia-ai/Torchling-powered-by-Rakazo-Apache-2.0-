@@ -1,3 +1,4 @@
+import { IDENTITY_CONFIRMATION_REQUIRED } from "@rakazo/contracts";
 import {
   Badge,
   Button,
@@ -22,6 +23,7 @@ import {
 import { ChevronRight, KeyRound } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { useIdentityConfirmation } from "../../components/account/ConfirmIdentityDialog";
 import { designatedBot, mainBotKey } from "../../lib/query/main-bot";
 import { queryClient } from "../../lib/query/query";
 import { nativeManager } from "../../shell-v3/directory";
@@ -37,7 +39,14 @@ import {
 } from "../torchling/ledger/LedgerSettings";
 
 import type { QueueSummary } from "./AppointmentsPage";
-import { AppointmentsPage, AppointmentWorkspace, RejectDialog } from "./AppointmentsPage";
+import {
+  AppointmentsPage,
+  AppointmentWorkspace,
+  endpoint as appointmentEndpoint,
+  headers as appointmentHeaders,
+  approvalError,
+  RejectDialog,
+} from "./AppointmentsPage";
 import { useWorkspaceRoster, WorkspaceOverview } from "./WorkspaceOverview";
 import type { Post } from "./WorkspacePostEditor";
 import { choices, PostEditor, Recipients } from "./WorkspacePostEditor";
@@ -66,6 +75,8 @@ type Application = {
   reason: string;
   decision_reason?: string | null;
   result_id?: string | null;
+  ledgerAllowed?: boolean;
+  postState?: { version: number; status: "active" | "suspended" | "revoked" } | null;
   state: "withdrawn" | "pending" | "approved" | "rejected";
   audience: string[];
   applicant: string;
@@ -111,6 +122,10 @@ export function CompanyWorkspacesPage({
   const [data, setData] = useState<Catalog | null>(null),
     [message, setMessage] = useState(""),
     [busy, setBusy] = useState(false);
+  const { withIdentityConfirmation, identityDialog } = useIdentityConfirmation();
+  const [manage, setManage] = useState<{ row: Application; action: "suspend" | "revoke" }>();
+  const [revision, refreshQueues] = useState(0);
+  const postIntent = useIntent();
   const [approvalList, setApprovalList] = useState<"pending" | "processed">("pending");
   const [bot, setBot] = useState(""),
     [brief, setBrief] = useState(""),
@@ -151,6 +166,42 @@ export function CompanyWorkspacesPage({
   useEffect(() => {
     void load().catch((e) => setMessage(e.message));
   }, [load]);
+  async function stopPost(row: Application, action: "suspend" | "revoke", reason: string) {
+    if (busy || !data || !row.postState) return;
+    setManage(undefined);
+    setBusy(true);
+    setMessage("");
+    const command = { id: row.id, action, reason, version: row.postState.version };
+    const nonce = postIntent([data.uid, command]);
+    try {
+      const ok = await withIdentityConfirmation(async () => {
+        const result = await fetch(appointmentEndpoint, {
+          method: "POST",
+          headers: appointmentHeaders(data.spaces.find((s) => s.kind === "private")?.id ?? null),
+          body: JSON.stringify({ ...command, nonce }),
+        });
+        const receipt = await result.json();
+        if (result.status === 403 && receipt.code === "CONFIRM_IDENTITY_REQUIRED")
+          throw Object.assign(Error("请验证本人身份"), { code: IDENTITY_CONFIRMATION_REQUIRED });
+        if (!result.ok)
+          throw Error(approvalError(receipt.code ?? receipt.error, "操作失败，请刷新后重试。"));
+        return true;
+      });
+      if (!ok) return;
+      postIntent.clear();
+      refreshQueues((n) => n + 1);
+      await load().then(
+        () => setMessage(action === "suspend" ? "公共岗位已暂停。" : "公共岗位已撤权。"),
+        () => setMessage("操作已受理，请刷新核对岗位状态。"),
+      );
+    } catch (e) {
+      setMessage(
+        e instanceof Error && !(e instanceof TypeError) ? e.message : "操作失败，请刷新后重试。",
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
   async function send(body: Record<string, unknown>) {
     if (busy) return;
     setBusy(true);
@@ -165,11 +216,17 @@ export function CompanyWorkspacesPage({
         body: JSON.stringify(body),
       });
       const out = await r.json();
-      if (!r.ok) throw Error(out.error || "操作失败");
+      if (!r.ok)
+        throw Error(
+          r.status === 409 && out.error
+            ? out.error
+            : approvalError(out.code, out.error || "操作失败"),
+        );
       const refreshed = await load().then(
         () => true,
         () => false,
       );
+      if (body.action === "decide") refreshQueues((n) => n + 1);
       if (body.action === "bot" || body.action === "project") {
         if (body.action === "bot") {
           intent.clear();
@@ -227,7 +284,7 @@ export function CompanyWorkspacesPage({
   const hideOrdinary =
     approving && shared.length > 0 && approvalList === "pending" && !requests.length;
   const queues = shared.map((s) => summaries[s.id]);
-  const partial = queues.some((q) => !q || q.more);
+  const partial = queues.some((q) => !q || q.more || q.failed);
   const appointments = queues.reduce((n, q) => n + (q?.pending ?? 0), 0);
   const expired = queues.reduce((n, q) => n + (q?.expired ?? 0), 0);
   const people = data?.people.filter((p) => p.id !== data.uid) ?? [];
@@ -285,7 +342,7 @@ export function CompanyWorkspacesPage({
       : undefined;
   const eligible = people.filter((p) => verified?.includes(p.id));
   const marked = people.map((p) =>
-    eligible.includes(p) ? { ...p, name: p.name + "（可审批）" } : p,
+    eligible.includes(p) ? { ...p, name: `${p.name}（可审批）` } : p,
   );
   function renderPost(data: Catalog, p: Post) {
     return (
@@ -376,6 +433,16 @@ export function CompanyWorkspacesPage({
             )}
           </nav>
         </>
+      )}
+      {identityDialog}
+      {manage && (
+        <RejectDialog
+          name={manage.row.snapshot.name}
+          action={manage.action === "suspend" ? "暂停" : "撤权"}
+          busy={busy}
+          cancel={() => setManage(undefined)}
+          confirm={(reason) => void stopPost(manage.row, manage.action, reason)}
+        />
       )}
       {reject && (
         <RejectDialog
@@ -753,7 +820,7 @@ export function CompanyWorkspacesPage({
                         <span>普通申请 {requests.length}</span>
                         <span>有效任命 {appointments}</span>
                         <span>已过期 {expired}</span>
-                        {queues.some((q) => !q) && "（部分任命尚未读取）"}
+                        {queues.some((q) => q?.failed) && "（部分任命尚未读取）"}
                       </span>
                     )}
                   </div>
@@ -825,14 +892,17 @@ export function CompanyWorkspacesPage({
                             </p>
                           )}
                           {r.decision_reason && <p>驳回理由， {r.decision_reason}</p>}
-                          {r.kind === "bot" && r.state === "approved" && r.result_id && (
-                            <Link
-                              className="underline"
-                              to={`/app/public/${encodeURIComponent(r.result_id)}`}
-                            >
-                              发起对话
-                            </Link>
-                          )}
+                          {r.kind === "bot" &&
+                            r.state === "approved" &&
+                            r.result_id &&
+                            (!r.postState || r.postState.status === "active") && (
+                              <Link
+                                className="underline"
+                                to={`/app/public/${encodeURIComponent(r.result_id)}`}
+                              >
+                                发起对话
+                              </Link>
+                            )}
                           {r.kind === "bot" &&
                             r.applicant === data.uid &&
                             r.state === "rejected" && (
@@ -922,7 +992,11 @@ export function CompanyWorkspacesPage({
                                   : "secondary"
                             }
                           >
-                            {states[r.state]}
+                            {r.postState?.status === "revoked"
+                              ? "已撤权"
+                              : r.postState?.status === "suspended"
+                                ? "已暂停"
+                                : states[r.state]}
                           </Badge>
                         </TableCell>
                         <TableCell>
@@ -938,12 +1012,13 @@ export function CompanyWorkspacesPage({
                           ) : approving &&
                             r.state === "pending" &&
                             r.applicant !== data.uid &&
-                            (r.kind !== "bot" || data.canDecideBot === true) ? (
+                            (r.kind !== "bot" ||
+                              (data.canDecideBot === true && r.ledgerAllowed !== false)) ? (
                             <div className="flex gap-2">
                               {[true, false].map((approve) => (
                                 <Button
                                   key={String(approve)}
-                                  variant="outline"
+                                  variant={approve ? "default" : "outline"}
                                   size="sm"
                                   disabled={busy}
                                   onClick={() =>
@@ -956,8 +1031,40 @@ export function CompanyWorkspacesPage({
                                 </Button>
                               ))}
                             </div>
+                          ) : r.state === "pending" && r.kind === "bot" && approving ? (
+                            <span className="text-body-sm text-muted-foreground">
+                              {r.ledgerAllowed === false ? "需台账签署人审批" : "无审批资格"}
+                            </span>
                           ) : r.decided_at ? (
                             <>
+                              {approving &&
+                                r.kind === "bot" &&
+                                r.state === "approved" &&
+                                r.applicant !== data.uid &&
+                                data.canDecideBot === true &&
+                                r.postState &&
+                                r.postState.status !== "revoked" && (
+                                  <div className="mb-2 flex flex-wrap gap-2">
+                                    {r.postState.status === "active" && (
+                                      <Button
+                                        variant="outline"
+                                        size="sm"
+                                        disabled={busy}
+                                        onClick={() => setManage({ row: r, action: "suspend" })}
+                                      >
+                                        暂停
+                                      </Button>
+                                    )}
+                                    <Button
+                                      variant="outline"
+                                      size="sm"
+                                      disabled={busy}
+                                      onClick={() => setManage({ row: r, action: "revoke" })}
+                                    >
+                                      撤权
+                                    </Button>
+                                  </div>
+                                )}
                               {data.people.find((p) => p.id === r.decided_by)?.name ?? "管理员"}
                               <time
                                 className="block text-body-sm text-muted-foreground"
@@ -987,7 +1094,7 @@ export function CompanyWorkspacesPage({
               {approving &&
                 shared.map((s) => (
                   <AppointmentWorkspace
-                    key={s.id + approvalList}
+                    key={s.id + approvalList + revision}
                     space={s.id}
                     reviewSpace={data.spaces.find((x) => x.kind === "private")?.id ?? s.id}
                     embedded

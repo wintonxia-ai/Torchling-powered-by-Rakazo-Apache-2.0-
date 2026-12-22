@@ -12,6 +12,7 @@ import {
 } from "@rakazo/core";
 import { sitesInText, urlSite } from "@rakazo/core/egress";
 import {
+  companyWorkspaceOrg,
   findAutoReviewPreference,
   listApprovalRules,
   readMessageBlocks,
@@ -115,7 +116,9 @@ export function createRunTrustLoaders(
   };
   let approvalModelPromise: Promise<EffectiveModelRole> | undefined;
   const loadApprovalModel = () =>
-    (approvalModelPromise ??= modelCreditBillingEnabled(deps).then((includedApproval) =>
+    (approvalModelPromise ??= (
+      companyWorkspaceOrg() ? Promise.resolve(false) : modelCreditBillingEnabled(deps)
+    ).then((includedApproval) =>
       effectiveModelRole(deps.prisma, { userId: run.userId, spaceId: run.spaceId }, "approval", {
         includedApproval,
       }),

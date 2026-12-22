@@ -1,5 +1,5 @@
 import type { AgentRuntimeEvent, AutoReviewProvider } from "@rakazo/adapter-kit";
-import { recordUsage } from "@rakazo/db";
+import { companyWorkspaceOrg, recordUsage } from "@rakazo/db";
 import type { AutoReviewChecker } from "../../approvals/auto-review.js";
 import {
   autoReviewTimeoutMs,
@@ -24,6 +24,7 @@ import { modelCreditBillingEnabled, resolveModelKey } from "./run-model.js";
 export async function includedAutoReviewChecker(
   deps: Pick<ExecutorDeps, "prisma" | "billingEnabled">,
 ): Promise<AutoReviewChecker | null> {
+  if (companyWorkspaceOrg()) return null;
   return includedReviewChecker(await modelCreditBillingEnabled(deps));
 }
 
@@ -48,7 +49,10 @@ export async function autoReviewCheckerProvider(
 ): Promise<AutoReviewProvider> {
   const { runId, spaceId, userId, botId, threadId, operationId } = scope;
   const { injectedReview, memberChecker, registerSecrets } = options;
-  if (injectedReview) return injectedReview;
+  const enterprise = companyWorkspaceOrg();
+  if (injectedReview && !enterprise) return injectedReview;
+  if (enterprise && !checker.credentialId?.startsWith("organization:approval:"))
+    throw new CheckerConnectionUnavailableError();
   const deploymentChoice = !memberChecker && !checker.credentialId && !checker.creditOfferingId;
   const kind =
     memberChecker || (checker.provider !== "jev" && checker.provider !== "scripted")
@@ -66,7 +70,7 @@ export async function autoReviewCheckerProvider(
     Boolean(decisionModel(checker.provider, checker.model)) &&
     isAutoReviewCheckerConfigured({ checker });
   const reviewCredential =
-    checker.creditOfferingId || included || kind === "jev" || kind === "scripted"
+    enterprise || checker.creditOfferingId || included || kind === "jev" || kind === "scripted"
       ? null
       : await findConnectedModelCredential(
           deps.prisma,
@@ -89,16 +93,18 @@ export async function autoReviewCheckerProvider(
       })
     : undefined;
   const onUsage = (event: Extract<AgentRuntimeEvent, { type: "usage" }>) =>
-    recordUsage(deps.prisma, event, {
-      spaceId,
-      userId,
-      botId,
-      parentRunId: runId,
-      runId,
-      operationId,
-      operationKind: "setup",
-      fundingSource: operatorFunded ? "operator" : "customer",
-    });
+    event.accounted
+      ? Promise.resolve()
+      : recordUsage(deps.prisma, enterprise ? { ...event, billing: "organization" } : event, {
+          spaceId,
+          userId,
+          botId,
+          parentRunId: runId,
+          runId,
+          operationId,
+          operationKind: "setup",
+          fundingSource: operatorFunded ? "operator" : "customer",
+        });
   if (kind === "jev" || kind === "scripted") {
     return createAutoReviewProvider(kind, {
       callObserver: operatorObserver,
@@ -106,6 +112,7 @@ export async function autoReviewCheckerProvider(
     });
   }
   if (
+    !enterprise &&
     (memberChecker || checker.credentialId) &&
     !reviewCredential &&
     !checker.creditOfferingId &&
@@ -128,6 +135,7 @@ export async function autoReviewCheckerProvider(
         checker.model,
         registerSecrets,
         {
+          connectionId: enterprise ? checker.credentialId : undefined,
           creditOfferingId: checker.creditOfferingId,
           requireStoredSecret: Boolean(checker.credentialId),
           operatorFunded,

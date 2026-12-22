@@ -127,6 +127,9 @@ it("collapses only an empty board, keeps creation reachable and expands on deman
   const expand = host.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!;
   expect(expand.textContent).toContain("展开");
   expect(expand.textContent).toContain("0");
+  expect(host.querySelector('a[aria-label="在当前空间新建任务"]')?.getAttribute("title")).toBe(
+    "新建任务",
+  );
   expect(host.querySelector('a[aria-label="在当前空间新建任务"]')?.getAttribute("href")).toContain(
     "mode=create&leadBotId=bot",
   );

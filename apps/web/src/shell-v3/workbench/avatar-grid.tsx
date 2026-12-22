@@ -1,5 +1,5 @@
 import { BotAvatar, Button } from "@rakazo/ui-web";
-import { ChevronDown, ChevronRight, Star } from "lucide-react";
+import { ChevronDown, ChevronRight, Plus, Star } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { BotPreview } from "./bot-preview";
@@ -74,11 +74,13 @@ export function AvatarGrid({
   selected,
   filter,
   close,
+  createBot,
 }: {
   roster: Roster;
   selected?: Card;
   filter: string;
   close: () => void;
+  createBot?: () => void;
 }) {
   const term = filter.trim().toLowerCase();
   const groups = useMemo(() => directoryGroups(roster, term), [roster, term]);
@@ -99,26 +101,46 @@ export function AvatarGrid({
   const hidden = term ? hiddenMatches : collapsed;
   const toggle = term ? setHiddenMatches : setCollapsed;
   const dismiss = () => show(undefined);
+  const create = createBot && (
+    <Button
+      size="sm"
+      variant="secondary"
+      className="shrink-0 text-tone-gold hover:bg-tone-gold/10"
+      title="新建私人 Bot"
+      onClick={createBot}
+    >
+      <Plus aria-hidden="true" />
+      新建 Bot
+    </Button>
+  );
   return (
     <div className="space-y-1 px-2 pb-2">
-      {!groups.length && <p className="px-2 py-2 text-label text-muted-foreground">无匹配项</p>}
+      {!groups.some((group) => group.id === "personal") && create}
+      {!groups.length && (term || !create) && (
+        <p className="px-2 py-2 text-label text-muted-foreground">无匹配项</p>
+      )}
       {groups.map(({ id, name, cards }) => {
         const folded = hidden.includes(id);
         return (
           <section key={id} aria-label={name} className="flex flex-col">
-            <Button
-              variant="ghost"
-              size="xs"
-              aria-expanded={!folded}
-              className="w-full justify-start px-1.5 text-muted-foreground aria-expanded:bg-transparent aria-expanded:text-muted-foreground aria-expanded:hover:bg-accent aria-expanded:hover:text-foreground"
-              onClick={() => toggle(folded ? hidden.filter((key) => key !== id) : [...hidden, id])}
-            >
-              <span className="truncate font-medium" title={name}>
-                {highlight(name, term)}
-              </span>
-              <span className="ms-auto shrink-0 text-caption tabular-nums">{cards.length}</span>
-              {folded ? <ChevronRight /> : <ChevronDown />}
-            </Button>
+            <div className="flex items-center gap-1">
+              <Button
+                variant="ghost"
+                size="xs"
+                aria-expanded={!folded}
+                className="min-w-0 flex-1 justify-start px-1.5 text-muted-foreground aria-expanded:bg-transparent aria-expanded:text-muted-foreground aria-expanded:hover:bg-accent aria-expanded:hover:text-foreground"
+                onClick={() =>
+                  toggle(folded ? hidden.filter((key) => key !== id) : [...hidden, id])
+                }
+              >
+                <span className="truncate font-medium" title={name}>
+                  {highlight(name, term)}
+                </span>
+                <span className="ms-auto shrink-0 text-caption tabular-nums">{cards.length}</span>
+                {folded ? <ChevronRight /> : <ChevronDown />}
+              </Button>
+              {id === "personal" && create}
+            </div>
             {!folded &&
               (!cards.length ? (
                 <p className="px-2 py-1.5 text-label text-muted-foreground">暂无可用的 Bot</p>

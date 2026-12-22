@@ -70,24 +70,6 @@ const teamBoard = new Set([
 ]);
 // Only platform listings. Template origins are scoped by both user and space.
 const catalogReads = new Set(["bots.templates", "marketplace.catalog"]);
-// Only account settings may write model credentials. Enterprise routing publishes
-// a reference to an existing connection through its own authorized route.
-const accountModelWrites = new Set([
-  "models.connect",
-  "models.beginOAuth",
-  "models.finishOAuth",
-  "models.rename",
-  "models.saveModelSettings",
-  "models.disconnect",
-  "models.setRole",
-  "models.setMedia",
-]);
-const scopedModelWrites = new Set([
-  "models.connect",
-  "models.beginOAuth",
-  "models.setRole",
-  "models.setMedia",
-]);
 export async function checkCompanyRpc(
   db: PrismaClient,
   actor: Actor,
@@ -133,35 +115,47 @@ export async function checkCompanyRpc(
     ["modelProvider", "modelId", "modelCredentialId", "voiceId"].some((k) => k in input)
   )
     return refuse();
-  if (op === "spaceSettings.setOverride") return refuse();
   if (
-    op === "models.organizationConnections.create" ||
-    op === "models.organizationConnections.select" ||
-    op === "models.setDefault" ||
-    op === "models.setBackups"
-  ) {
-    throw new ORPCError("FORBIDDEN", { message: "请在「设置 → 模型」中统一管理模型。" });
-  }
-  if (accountModelWrites.has(op)) {
-    // An omitted scope can fall back to an old Space override.
+    (op === "routines.create" || op === "routines.update" || op === "bots.create") &&
+    input &&
+    typeof input === "object" &&
+    (("modelId" in input && input.modelId) ||
+      ("modelProvider" in input && input.modelProvider) ||
+      ("modelCredentialId" in input && input.modelCredentialId))
+  )
+    return refuse();
+  if (op === "spaceSettings.setOverride") return refuse();
+  if (op.startsWith("models.")) {
+    if (op === "models.list" || op === "models.organizationConnections.available") return;
     if (
-      current.kind !== "private" ||
-      (scopedModelWrites.has(op) &&
-        !(input && typeof input === "object" && "scope" in input && input.scope === "account"))
+      op === "models.organizationConnections.pool" ||
+      op === "models.organizationConnections.managePool"
     ) {
-      throw new ORPCError("FORBIDDEN", { message: "请在「设置 → 模型」中统一管理模型。" });
+      if (
+        await db.member.findFirst({
+          where: {
+            organizationId: org,
+            userId: actor.userId,
+            role: { in: ["owner", "admin"] },
+            user: { deactivatedAt: null },
+          },
+          select: { id: true },
+        })
+      )
+        return;
     }
-    const admin = await db.member.findFirst({
-      where: {
-        organizationId: org,
-        userId: actor.userId,
-        role: { in: ["admin", "owner"] },
-        user: { deactivatedAt: null },
-      },
-      select: { id: true },
+    throw new ORPCError("FORBIDDEN", {
+      message: "企业云模型由管理员在「管理 → 智能权限」中统一管理。个人模型请绑定本机 Harness。",
     });
-    if (!admin) return refuse();
   }
+  if (
+    op === "voice.connect" &&
+    input &&
+    typeof input === "object" &&
+    "modelCredentialId" in input &&
+    input.modelCredentialId
+  )
+    return refuse();
   if (
     current.kind === "shared" &&
     op.startsWith("threads.") &&

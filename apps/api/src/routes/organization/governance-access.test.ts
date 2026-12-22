@@ -492,7 +492,12 @@ it("checks the independent service identity, all four draft endpoints, audit and
     await setup(db);
     await appoint(db);
     const { pool } = await route(db, "owner");
-    await db.exec("RESET ROLE;" + ledger);
+    const projections = sql("prod-install/14-service-scopes");
+    const tasks = projections.slice(
+      projections.indexOf("CREATE OR REPLACE VIEW torchling_governance.bound_project_tasks"),
+      projections.indexOf("GRANT SELECT(native_task_id,grant_id)"),
+    );
+    await db.exec(`RESET ROLE;${tasks}${ledger}`);
     for (const table of ["principals", "project_sources", "rakazo_organization_binding"]) {
       await expect(db.query("SELECT * FROM torchling_governance." + table)).rejects.toMatchObject({
         code: "42501",

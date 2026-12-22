@@ -262,7 +262,8 @@ function fixture(userId = "member") {
       }
       if (
         sql.startsWith("SELECT b.id,b.name,b.id=h.main_bot") ||
-        sql.startsWith("SELECT u.id,u.name,u.email,u.image") ||
+        // The workspace fixture is a member. Its directory must omit email.
+        sql.startsWith("SELECT u.id,u.name,u.image FROM public.member") ||
         sql.startsWith("SELECT id,kind,source,snapshot")
       ) {
         expect(space).toBe("home");

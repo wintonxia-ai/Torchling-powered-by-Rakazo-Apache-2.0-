@@ -2,11 +2,12 @@ import { Trans } from "@lingui/react/macro";
 import type { Bot, BotAvatarSet, BotSection, Group } from "@rakazo/contracts";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import type { ComponentProps, RefObject } from "react";
-import { useDeferredValue, useState } from "react";
+import { useContext, useDeferredValue, useState } from "react";
 import { PAGE_PARAM } from "../../lib/pages/pages";
 import { useSpaceQueries } from "../../lib/query/query";
 import type { createSpaceRpc, RpcClient } from "../../lib/query/rpc";
 import { selectSpace } from "../../lib/query/rpc";
+import { DeskContext } from "../../shell-v3/workbench/target";
 import type { CreateBotDialogInput } from "./bots/create-bot-dialog";
 import { CreateBotDialog } from "./bots/create-bot-dialog";
 import type { CommandPaletteAction } from "./command-palette";
@@ -117,6 +118,7 @@ export function ShellDialogs({
     commandPaletteOpen,
     setCommandPaletteOpen,
   } = dialogs;
+  const desk = useContext(DeskContext);
   const queries = useSpaceQueries();
   const [pageSearch, setPageSearch] = useState("");
   const pageQuery = useDeferredValue(pageSearch.trim());
@@ -233,6 +235,7 @@ export function ShellDialogs({
 
       {createBotOpen ? (
         <CreateBotDialog
+          privateBot={!!desk?.openCreatedBot}
           avatarSet={botAvatarSet}
           onCancel={() => setCreateBotOpen(false)}
           onCreate={createBot}

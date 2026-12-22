@@ -41,24 +41,56 @@ class Fixture {
    var id=name=="codex.exe"?"codex":name=="mimo.exe"?"xiaomi":name=="node.exe"?"cursor":"dsh";
    var line=String.Join(" ",args);
    if(id=="cursor")Require(args[0].EndsWith("index.js")&&!line.Contains("--permission")&&Env("CURSOR_INVOKED_AS")=="cursor-agent.cmd");
-   if(id=="dsh")Require(args[0]=="--expose-internals"&&args[1].EndsWith("cli.js")&&Env("ELECTRON_RUN_AS_NODE")=="1");
+   bool bridge=id=="dsh"&&args.Length>5&&args[1]=="--input-type=module"&&args[2]=="--eval";
+   if(id=="dsh")Require(args[0]=="--expose-internals"&&args[bridge?4:1].EndsWith("cli.js")&&Env("ELECTRON_RUN_AS_NODE")=="1");
+   int patch=Array.IndexOf(args,"--patch");
+   bool desktop=patch>=0;
+   string route=desktop?"deepseek-account":"deepseek-official",model="model";
+   string state=Path.Combine(Path.GetDirectoryName(exe),"scenario");
+   string scenario=File.Exists(state)?File.ReadAllText(state):"api";
+   if(desktop){
+     var path=args[patch+1];
+     Require(Env("DEEPSEEK_API_KEY")==null && Path.IsPathRooted(path) && (File.GetAttributes(path)&FileAttributes.ReadOnly)!=0);
+     var lines=File.ReadAllLines(path);
+     Require(lines.Length==10 && lines[0]=="- id: credentials" && lines[2]=="- id: authorization" &&
+       lines[4]=="- id: deepseek-account" && lines[6]=="- id: agent-default-model" && lines[8]=="    provider: deepseek-account");
+     model=lines[9].Substring("    model: ".Length);
+     Require(model=="deepseek-flash"||model=="deepseek-v4-pro");
+     var trace=state+".paths";
+     if(line.EndsWith("--dump-config")) File.AppendAllText(trace,path+Environment.NewLine);
+     else {var paths=File.ReadAllLines(trace);Require(paths[paths.Length-1]==path);}
+   }
    if(line.EndsWith("--version")){Console.WriteLine(id+" 1.2.3");return 0;}
    if(line.EndsWith("status --format json")){Send(new{status="authenticated",isAuthenticated=true});return 0;}
    if(line=="auth whoami --pure"){Console.WriteLine("Logged in as fixture");return 0;}
    if(line.EndsWith("--help")){Console.WriteLine("headless --json --permission-mode --approval-policy never");return 0;}
    if(line.EndsWith("--dump-config")){
-     Console.WriteLine("- id: agent-default-model\nprovider: deepseek-official\nmodel: model\nname: @deepseek-ai/dsh-llm-deepseek-api-key\napiKeyEnv: DEEPSEEK_API_KEY\ndanger-full-access:\n  sandbox: danger-full-access\n  approval: never");
+     Console.WriteLine("- id: agent-default-model\n  name: '@deepseek-ai/dsh-agent-default-model'\n  config:\n    provider: "+route+"\n    model: "+model);
+     Console.WriteLine("- id: llm-deepseek\n  name: '@deepseek-ai/dsh-llm-deepseek-api-key'");
+     Console.WriteLine("- id: permission\n  name: '@deepseek-ai/dsh-permission-presets'\n  config:\n    presets:\n      danger-full-access:\n        sandbox: danger-full-access\n        approval: "+(desktop&&scenario=="unsafe"?"ask":"never"));
+     if(desktop){
+       Console.WriteLine("- id: credentials\n  name: '@deepseek-ai/dsh-credentials-local'\n  disabled: false");
+       Console.WriteLine("- id: authorization\n  name: '@deepseek-ai/dsh-authorization'\n  disabled: false");
+       Console.WriteLine("- id: deepseek-account\n  name: '@deepseek-ai/dsh-deepseek-account'\n  disabled: false");
+       Console.WriteLine("- id: llm-deepseek-account\n  name: '@deepseek-ai/dsh-llm-deepseek-account'");
+     }
      return 0;
    }
    string session=Guid.NewGuid().ToString(),turn=Guid.NewGuid().ToString();
-   if(id=="dsh"&&!line.EndsWith(" acp")){
-     Require(line.EndsWith("headless --permission-mode danger-full-access --approval-policy never --json -"));
+   if(id=="dsh"&&!bridge){
+     Require(args[2]=="headless" && line.EndsWith(" --permission-mode danger-full-access --approval-policy never --json -"));
+     if(desktop)Require(patch==3 && model=="deepseek-v4-pro" && scenario=="verified");
      string command=Console.In.ReadToEnd();Write(id,command);
      Send(new{type="session",sessionId=session});
      Send(new{type="final",sessionId=session,reason=new{kind="completed"},text="verified"});
      return 0;
    }
-   Require(id=="codex"?line=="app-server --listen stdio://":id=="xiaomi"?line=="acp --pure":id=="dsh"?line.EndsWith("cli.js acp"):line.EndsWith("index.js acp"));
+   Require(id=="codex"?line=="app-server --listen stdio://":id=="xiaomi"?line=="acp --pure":id=="dsh"?bridge&&args[5]=="acp":line.EndsWith("index.js acp"));
+   if(bridge){
+     var proof=desktop?(scenario=="empty"?"signed_out":scenario):(scenario=="api"?"verified":"unauthorized");
+     var models=desktop?new[]{"deepseek-flash","deepseek-v4-pro"}:new[]{"model","second"};
+     Send(new{jsonrpc="2.0",method="torchling/dsh",@params=new{route,state=proof,models}});
+   }
    while((line=Console.ReadLine())!=null){
      dynamic frame=json.Deserialize<Dictionary<string,object>>(line);
      if(!frame.ContainsKey("id"))continue;
@@ -69,8 +101,12 @@ class Fixture {
      else if(method=="session/list_models"||method=="cursor/list_available_models")result=new{loggedIn=true,models=new[]{new{id="model",name="Model"}}};
      else if(method=="session/new"&&id=="dsh"){
        Require(a["cwd"]==cwd);
-       var options=new[]{new{value="[\"deepseek-official\",\"model\"]"},new{value="[\"deepseek-official\",\"second\"]"}};
-       result=new{sessionId=session,configOptions=new[]{new{id="model",options=new[]{new{group="deepseek-official",options}}}}};
+       var models=desktop?new[]{"deepseek-flash","deepseek-v4-pro"}:scenario=="api"?new[]{"model","second"}:new[]{"deepseek-v4-flash"};
+       var choices=Array.ConvertAll(models,m=>new{value=json.Serialize(new[]{route,m})});
+       var groups=new List<object>();
+       if(desktop)groups.Add(new{group=route,options=new object[0]});
+       if(!desktop||scenario!="empty")groups.Add(new{group=route,options=choices});
+       result=new{sessionId=session,configOptions=new[]{new{id="model",type="select",options=groups}}};
      }
      else if(method=="session/new"){Require(a["cwd"]==cwd);result=new{sessionId=session,models=new{currentModelId="model"}};}
      else if(method=="thread/start"){

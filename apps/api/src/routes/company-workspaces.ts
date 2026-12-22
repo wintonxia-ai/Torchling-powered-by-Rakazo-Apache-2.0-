@@ -81,6 +81,7 @@ class Denied extends Error {
   constructor(
     message: string,
     readonly status: 403 | 404 | 409 = 403,
+    readonly code?: string,
   ) {
     super(message);
   }
@@ -287,16 +288,26 @@ async function apply(
     return { id: w.id, space: c.space, state: "approved" };
   }
   if (c.action === "decide") {
-    if (!admin) throw new Denied("需要企业管理员审批");
+    if (!admin) throw new Denied("需要企业管理员审批", 403, "ADMIN_REQUIRED");
     // Preserve Wave 1's early refusal before the decision function takes the row lock.
     const applicant = await tx.query(
-      `SELECT applicant,(kind<>'bot' OR cardinality(audience)=0 OR $3=ANY(audience)) IS TRUE AS visible
+      `SELECT applicant,kind,(kind<>'bot' OR cardinality(audience)=0 OR $3=ANY(audience)) IS TRUE AS visible
        FROM torchling_governance.workspace_requests WHERE id=$1 AND org=$2`,
       [c.id, org, user],
     );
     if (!applicant.rowCount) throw new Denied("申请不存在", 404);
-    if (applicant.rows[0].applicant === user) throw new Denied("请由另一位管理员审批本人申请");
-    if (!applicant.rows[0].visible) throw new Denied("申请不可处理或无审批权限");
+    if (applicant.rows[0].applicant === user)
+      throw new Denied("请由另一位管理员审批本人申请", 403, "PERSON_CONFLICT");
+    if (!applicant.rows[0].visible)
+      throw new Denied("申请不可处理或无审批权限", 403, "ADMIN_REQUIRED");
+    if (applicant.rows[0].kind === "bot") {
+      const {
+        rows: [access],
+      } = await tx.query("SELECT torchling_governance.workspace_post_access($1,true) AS denial", [
+        sid,
+      ]);
+      if (access.denial) throw new Denied("没有公共岗位审批资格", 403, access.denial);
+    }
   }
   const {
     rows: [{ result }],
@@ -306,8 +317,14 @@ async function apply(
     c.action === "withdraw" ? "withdrawn" : c.approve ? "approved" : "rejected",
     c.action === "decide" ? (c.reason ?? null) : null,
   ]);
-  if (!result) throw new Denied("申请不可处理或无审批权限");
-  if (result.missingOwner) throw new Denied("申请人尚未完成治理身份登记，请联系管理员", 409);
+  if (!result) throw new Denied("申请不可处理或无审批权限", 403, "ADMIN_REQUIRED");
+  if (result.personConflict) throw new Denied("申请人与审批人须为不同人员", 403, "PERSON_CONFLICT");
+  if (result.missingOwner)
+    throw new Denied(
+      "申请人尚未完成治理身份登记，请联系管理员",
+      409,
+      "HUMAN_REGISTRATION_REQUIRED",
+    );
   if (result.conflict) throw new Denied("申请已处理", 409);
   return result;
 }
@@ -516,16 +533,21 @@ export function mountCompanyWorkspaces(
       ).rows;
       const requests = (
         await tx.query(
-          `SELECT id,kind,source,snapshot,reason,decision_reason,prior_id,state,audience,applicant,created_at,decided_at,decided_by,result_id FROM torchling_governance.workspace_requests WHERE org=$1 AND (applicant=$2 OR ($3 AND (kind<>'bot' OR cardinality(audience)=0 OR $2=ANY(audience)))) ORDER BY created_at DESC`,
-          [org, uid, admin],
+          `SELECT id,kind,source,snapshot,reason,decision_reason,prior_id,state,audience,applicant,created_at,decided_at,decided_by,result_id,
+          CASE WHEN kind='bot' AND state='approved' THEN torchling_governance.workspace_post_state($4,id) END AS "postState",
+          CASE WHEN kind='bot' AND state='pending' AND coalesce(snapshot#>>'{ledger,writeMode}','none')<>'none'
+            THEN torchling_governance.workspace_bot_approver($4) ELSE true END AS "ledgerAllowed"
+          FROM torchling_governance.workspace_requests WHERE org=$1 AND (applicant=$2 OR ($3 AND (kind<>'bot' OR cardinality(audience)=0 OR $2=ANY(audience)))) ORDER BY created_at DESC`,
+          [org, uid, admin, session.sessionId],
         )
       ).rows;
       const canDecideBot =
         admin &&
         (
-          await tx.query("SELECT torchling_governance.workspace_bot_approver($1) AS allowed", [
-            session.sessionId,
-          ])
+          await tx.query(
+            "SELECT torchling_governance.workspace_org_public_post_approver($1) AS allowed",
+            [session.sessionId],
+          )
         ).rows[0]?.allowed === true;
       const posts = await workspacePosts(tx, org, uid, admin);
       await tx.query("COMMIT");
@@ -544,7 +566,7 @@ export function mountCompanyWorkspaces(
       });
     } catch (e) {
       await tx.query("ROLLBACK");
-      if (e instanceof Denied) return c.json({ error: e.message }, e.status);
+      if (e instanceof Denied) return c.json({ error: e.message, code: e.code }, e.status);
       if ((e as { code?: string }).code === "23505")
         return c.json({ error: "已有待审或获批申请" }, 409);
       throw e;

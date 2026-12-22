@@ -112,7 +112,7 @@ async function enroll(
   await tx.member.create({
     data: { id: randomUUID(), organizationId: org, userId, role: "member", createdAt: new Date() },
   });
-  const space = await ensureCompanyHomeInTransaction(tx, org, userId);
+  const space = await ensureCompanyHomeInTransaction(tx, org, userId, "join");
   if (!space) throw Error("企业私人空间初始化失败");
   await tx.securityEvent.create({
     data: { type: "auth.sign_up", userId, metadata: { via: "/invitation/accept-signup" } },

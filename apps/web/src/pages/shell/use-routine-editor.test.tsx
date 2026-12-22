@@ -42,6 +42,9 @@ const routine: Routine = {
 let root: Root;
 let editor: ReturnType<typeof useRoutineEditor>;
 let finishUpdate: Deferred<Routine>;
+const remove = vi.fn();
+const setPanel = vi.fn();
+const onDeleted = vi.fn();
 const update = vi.fn();
 const create = vi.fn();
 const ensureWebhookSecret = vi.fn();
@@ -55,7 +58,7 @@ const activeBotId = { current: "" };
 function Harness() {
   editor = useRoutineEditor({
     rpc: {
-      routines: { update, create, testRun },
+      routines: { update, create, testRun, remove },
       bots: { ensureWebhookSecret, rotateWebhookSecret },
     } as unknown as ReturnType<typeof createSpaceRpc>,
     active: activeBot,
@@ -65,7 +68,8 @@ function Harness() {
     setBots: () => {},
     refreshThread,
     openGroup,
-    setPanel: () => {},
+    setPanel,
+    onDeleted,
   });
   return null;
 }
@@ -86,6 +90,31 @@ afterEach(() => {
   act(() => root.unmount());
   vi.unstubAllGlobals();
   vi.clearAllMocks();
+});
+
+it("TLP2-0003 confirms a saved routine, refreshes the thread and closes the drawer", async () => {
+  act(() => editor.startRoutine(routine));
+  act(() => editor.editorProps!.onDelete());
+  expect(remove).not.toHaveBeenCalled();
+  expect(editor.deleteDialogProps?.item).toEqual(routine);
+  act(() => editor.deleteDialogProps!.onCancel());
+  expect(editor.deleteDialogProps).toBeNull();
+  expect(remove).not.toHaveBeenCalled();
+  act(() => editor.requestRoutineDelete(routine));
+  await act(async () => editor.deleteDialogProps!.onConfirm());
+  expect(remove).toHaveBeenCalledExactlyOnceWith({ routineId: routine.id });
+  expect(onDeleted).toHaveBeenCalledWith(routine);
+  expect(refreshThread).toHaveBeenCalledWith(routine.botId);
+  expect(setPanel).toHaveBeenLastCalledWith(null);
+  expect(editor.editingRoutine).toBeNull();
+  expect(editor.deleteDialogProps).toBeNull();
+});
+
+it("does not delete another Bot's or a read-only routine", () => {
+  act(() => editor.requestRoutineDelete({ ...routine, editable: false }));
+  expect(editor.deleteDialogProps).toBeNull();
+  act(() => editor.requestRoutineDelete({ ...routine, botId: "other" }));
+  expect(editor.deleteDialogProps).toBeNull();
 });
 
 it("keeps edits made while a save is in flight", async () => {

@@ -14,10 +14,13 @@ import type { Installation } from "../../discovery/installation.js";
 import { launchSpec, resolveInstallation, selected } from "../../discovery/installation.js";
 import { agentProbe, reasons, runtimeVersion } from "../../discovery/probe-agents.js";
 import { drivers } from "../../harness/driver.js";
-import { dshAccount, headless } from "../../harness/dsh.js";
+import { headless } from "../../harness/dsh.js";
+import type { DshRoute } from "../../harness/dsh-account.js";
+import { accountModels, dshAccount, dshAcpArgs } from "../../harness/dsh-account.js";
 import type { NativeRoot } from "../../workspace/full-access.js";
 import { fullAccessRoot, lockWorkspace, rejectOverlap } from "../../workspace/full-access.js";
 import { checkRoot, exactFile, readonlyRoot } from "../../workspace/readonly.js";
+import { desktopPatch } from "./dsh-patch.js";
 import { launchJob } from "./job.js";
 
 type Id = AgentProbe["agentId"];
@@ -27,7 +30,13 @@ const messages = {
   pin_required: "请独立核对本机引擎、依赖和配套程序摘要并固定后重试。尚未运行该程序",
   native_ready: "已核验本机原生授权与模型，仍需服务端准入及绑定确认",
   native_login_required: "未能确认引擎的本机登录，请在本机完成原生登录后重试",
-  dsh_login_required: "未核实 headless 授权。桌面登录不能证明命令行可用，请核对独立授权和权限预设",
+  dsh_login_required: "未能核实 API Key 或桌面账号授权，请检查登录及官方模型目录",
+  dsh_desktop_signed_out: "API Key 未授权，桌面账号未登录",
+  dsh_desktop_expired: "桌面账号授权已失效或已变更，请重新登录",
+  dsh_catalog_unverified: "未能从官方服务核实账号或在线模型目录",
+  dsh_acp_no_model_group: "ACP 未返回有效账号模型组",
+  dsh_placeholder_only: "仅见单个模型占位项，无法确认可用模型",
+  dsh_selected_missing: "ACP 与在线目录未共同确认所选模型",
   cursor_account_ready: "已确认 Cursor 账号登录，但没有可核验的模型清单，暂不派发",
   job_failed: "原生作业未安全启动或未取得退出证明",
   root_rejected: "真实目录与程序或凭据目录重叠，或目录已变更",
@@ -64,8 +73,21 @@ function trusted(id: Id, entry: Installation, companion?: string) {
     case "dsh":
       return (
         entry.kind === "dsh-electron" &&
-        entry.binaryDigest === "96062a66a78baa8a4e8ddbf16f21057f9719043c37c8de8c05d04fa062d3029a" &&
-        entry.bundleDigest === "99d4ec31b521e355737f63d276160a51b4c931b81ae1c67d66baf22f54a6aef2"
+        // 0.2.2-rc.5 nightly
+        ((entry.binaryDigest ===
+          "96062a66a78baa8a4e8ddbf16f21057f9719043c37c8de8c05d04fa062d3029a" &&
+          entry.bundleDigest ===
+            "99d4ec31b521e355737f63d276160a51b4c931b81ae1c67d66baf22f54a6aef2") ||
+          // 0.3.0-rc.4 stable
+          (entry.binaryDigest ===
+            "4223910850626b0d523d61d3196ff5404fe232597e6bc29e1e44fca19ce0f96e" &&
+            entry.bundleDigest ===
+              "793ddbe3b56e8a5af016975d74cd69647820baf664ccbc7c4dceaf69fb51d043") ||
+          // 0.2.2-rc.5 stable
+          (entry.binaryDigest ===
+            "7be9130b68bbf9e19ab30ae7e388fe08a090632b901bd2b0af1099a537263e71" &&
+            entry.bundleDigest ===
+              "a8f15632acffd7b0e502caa7ec56d8351b680a0a1908e769092b39101db72850"))
       );
     default:
       return false;
@@ -134,13 +156,18 @@ async function probeJob<T>(
   root: NativeRoot,
   args: string[],
   read: (job: Job) => Promise<T>,
+  lease?: () => number,
 ) {
   const end = Date.now() + 16000;
-  const until = () => Math.min(Date.now() + 4000, end);
+  const until = () => Math.min(Date.now() + 4000, end, lease?.() ?? end);
+  if (until() <= Date.now()) throw Error("expired permit");
+  const { prefix } = launchSpec(entry);
   const job = await launchJob(
     host,
     entry.binary,
-    [...launchSpec(entry).prefix, ...args],
+    entry.kind === "dsh-electron" && args[0] === "acp"
+      ? dshAcpArgs(prefix, args)
+      : [...prefix, ...args],
     root.path,
     env,
     { job: randomUUID(), fullAccessKey: root.key, until },
@@ -172,6 +199,75 @@ async function probeJob<T>(
     await job.terminate();
   }
 }
+type Desktop = { route: DshRoute; version: string };
+type Patch = ReturnType<typeof desktopPatch>;
+type Account = Awaited<ReturnType<typeof dshAccount>>;
+
+async function verifyDesktop(
+  host: string,
+  entry: Installation,
+  env: NodeJS.ProcessEnv,
+  probe: NativeRoot,
+  version: string,
+  patch?: Patch,
+  lease?: () => number,
+) {
+  const driver = headless(version, false, true, patch);
+  patch?.check();
+  const info = await probeJob(
+    host,
+    entry,
+    env,
+    probe,
+    driver.probeArgs ?? driver.args,
+    driver.probe,
+    lease,
+  );
+  const selected = info.models[0];
+  if (!selected) throw Error("no_models");
+  const route = patch ? "deepseek-account" : "deepseek-official";
+  patch?.check();
+  const account = await probeJob(
+    host,
+    entry,
+    env,
+    probe,
+    patch ? ["acp", "--patch", patch.path] : ["acp"],
+    (job) => dshAccount(job, probe.path, selected.modelId, route),
+    lease,
+  );
+  return {
+    driver,
+    account,
+    configModelCount: info.models.length,
+    info: {
+      ...info,
+      loggedIn: account.loggedIn,
+      models: account.models.map((modelId) => ({ ...selected, modelId, label: modelId })),
+    },
+  };
+}
+
+function loginReason(reason: string): Code {
+  switch (reason) {
+    case "signed_out":
+      return "dsh_desktop_signed_out";
+    case "expired":
+      return "dsh_desktop_expired";
+    case "no_model_group":
+      return "dsh_acp_no_model_group";
+    case "placeholder_only":
+      return "dsh_placeholder_only";
+    case "selected_missing":
+      return "dsh_selected_missing";
+    case "local_catalog":
+    case "unverified":
+      return "dsh_catalog_unverified";
+    default:
+      return "dsh_login_required";
+  }
+}
+
 function engine(
   root: NativeRoot,
   id: Id,
@@ -181,6 +277,7 @@ function engine(
   agent: AgentProbe,
   driver: typeof drivers.codex,
   env: NodeJS.ProcessEnv,
+  desktop?: Desktop,
 ) {
   function check() {
     checkRoot(root);
@@ -203,23 +300,53 @@ function engine(
     agent,
     driver,
     check,
-    async launch(until: () => number) {
+    async launch(until: () => number, requestedModel?: string) {
       const release = lockWorkspace(root),
         job = randomUUID();
+      let patch: Patch | undefined;
+      let execution = driver;
       try {
         check();
+        if (desktop) {
+          if (!requestedModel || !agent.models.some((m) => m.modelId === requestedModel))
+            throw Error("no_models");
+          if (desktop.route === "deepseek-account") patch = desktopPatch(requestedModel);
+          const dir = mkdtempSync(join(tmpdir(), "tl-native-"));
+          const anchor = readonlyRoot(dir);
+          try {
+            const verified = await verifyDesktop(
+              host,
+              entry,
+              env,
+              fullAccessRoot(dir, host),
+              desktop.version,
+              patch,
+              until,
+            );
+            if (!verified.account.loggedIn || !verified.account.models.includes(requestedModel))
+              throw Error("login_required");
+            execution = verified.driver;
+          } finally {
+            checkRoot(anchor);
+            rmSync(dir, { recursive: true, maxRetries: 3 });
+          }
+          check();
+          patch?.check();
+        }
         if (until() <= Date.now()) throw Error("expired permit");
         const task = await launchJob(
           host,
           entry.binary,
-          [...launchSpec(entry).prefix, ...driver.args],
+          [...launchSpec(entry).prefix, ...execution.args],
           root.path,
           env,
           { job, until, fullAccessKey: root.key },
         );
-        return { task, realRoot: { job, work: root.path, release } };
+        if (patch) task.exit = task.exit.finally(patch.close);
+        return { task, driver: execution, realRoot: { job, work: root.path, release } };
       } catch (error) {
         release();
+        patch?.close();
         throw error;
       }
     },
@@ -243,6 +370,9 @@ export async function scanNative(path: string) {
       protocolVersion: string | null = null,
       modelCount: number | null = null;
     let entry: Installation | undefined, companionDigest: string | undefined;
+    let apiKeyProbe: Account["detail"] | undefined, desktopProbe: Account["detail"] | undefined;
+    let configModelCount: number | null = null,
+      desktopRoute: Desktop | undefined;
     function report(code: Code, agent?: AgentProbe) {
       const reason = messages[code];
       const failed: AgentProbe = {
@@ -252,7 +382,7 @@ export async function scanNative(path: string) {
         status:
           code === "entry_missing"
             ? "not_installed"
-            : code === "native_login_required" || code === "dsh_login_required"
+            : code === "native_login_required" || code.startsWith("dsh_")
               ? "not_logged_in"
               : code === "cursor_account_ready" || code === "no_models"
                 ? "no_models"
@@ -267,6 +397,18 @@ export async function scanNative(path: string) {
           protocolVersion,
           installationKind: entry?.kind ?? null,
           modelCount,
+          ...(entry?.kind === "dsh-electron"
+            ? {
+                dshRoute: agent ? desktopRoute?.route : null,
+                configModelCount,
+                acpModelCount: (desktopProbe ?? apiKeyProbe)?.acpModelCount ?? null,
+                apiKeyProbe,
+                desktopProbe,
+                ...(agent && desktopRoute?.route === "deepseek-account"
+                  ? { modelIds: agent.models.map((m) => m.modelId) }
+                  : {}),
+              }
+            : {}),
           status: value.status,
           phase,
           reasonCode: code,
@@ -306,7 +448,8 @@ export async function scanNative(path: string) {
           return report("version_invalid");
         phase = "protocol";
         const desktop = entry.kind === "dsh-electron";
-        const driver = desktop ? headless(version, false, true) : drivers[id];
+        let driver = drivers[id];
+        let info: Awaited<ReturnType<typeof driver.probe>>;
         if (desktop) {
           const help = await output(["headless", "--help"]);
           if (
@@ -315,45 +458,65 @@ export async function scanNative(path: string) {
             )
           )
             return report("protocol_incompatible");
-        }
-        const args = driver.probeArgs ?? driver.args;
-        const info = await probeJob(host, install, env, probe, args, (task) =>
-          driver.protocols.includes("acp-v1")
-            ? discoverAcp(
-                task,
-                probe.path,
-                id === "cursor",
-                (value) => {
-                  protocolVersion = value;
-                },
-                id === "dsh",
-              )
-            : driver.probe(task, probe.path),
-        ).catch(async (error) => {
-          if (
-            id === "cursor" &&
-            protocolVersion &&
-            error instanceof Error &&
-            error.message === "cursor_inventory_missing"
-          ) {
-            phase = "login";
-            const state = JSON.parse(await output(["status", "--format", "json"]));
-            if (state.status === "authenticated" && state.isAuthenticated === true)
-              throw Error("cursor_account_ready");
-            throw Error("login_required");
+          let candidate = await verifyDesktop(host, install, env, probe, version);
+          configModelCount = candidate.configModelCount;
+          protocolVersion = candidate.info.protocolVersion;
+          apiKeyProbe = candidate.account.detail;
+          modelCount = 0;
+          if (apiKeyProbe.reason === "protocol_mismatch") return report("protocol_incompatible");
+          if (!candidate.account.loggedIn) {
+            delete env.DEEPSEEK_API_KEY;
+            const patch = desktopPatch(accountModels[0]);
+            try {
+              candidate = await verifyDesktop(host, install, env, probe, version, patch);
+              desktopProbe = candidate.account.detail;
+              configModelCount = candidate.configModelCount;
+            } finally {
+              patch.close();
+            }
+            if (desktopProbe.reason === "protocol_mismatch") return report("protocol_incompatible");
+            if (!candidate.account.loggedIn) {
+              phase = "login";
+              return report(loginReason(desktopProbe.reason));
+            }
           }
-          throw error;
-        });
+          desktopRoute = { route: candidate.account.detail.route, version };
+          driver = candidate.driver;
+          info = candidate.info;
+        } else {
+          const args = driver.probeArgs ?? driver.args;
+          info = await probeJob(host, install, env, probe, args, (task) =>
+            driver.protocols.includes("acp-v1")
+              ? discoverAcp(
+                  task,
+                  probe.path,
+                  id === "cursor",
+                  (value) => {
+                    protocolVersion = value;
+                  },
+                  id === "dsh",
+                )
+              : driver.probe(task, probe.path),
+          ).catch(async (error) => {
+            if (
+              id === "cursor" &&
+              protocolVersion &&
+              error instanceof Error &&
+              error.message === "cursor_inventory_missing"
+            ) {
+              phase = "login";
+              const state = JSON.parse(await output(["status", "--format", "json"]));
+              if (state.status === "authenticated" && state.isAuthenticated === true)
+                throw Error("cursor_account_ready");
+              throw Error("login_required");
+            }
+            throw error;
+          });
+        }
         protocolVersion = info.protocolVersion;
         modelCount = info.models.length;
         phase = "login";
-        if (desktop) {
-          const selectedModel = info.models[0]?.modelId;
-          if (!selectedModel) return report("no_models");
-          info.loggedIn = await probeJob(host, install, env, probe, ["acp"], (job) =>
-            dshAccount(job, probe.path, selectedModel),
-          );
-        } else if (id === "cursor") {
+        if (id === "cursor") {
           const state = JSON.parse(await output(["status", "--format", "json"]));
           if (state.status !== "authenticated" || state.isAuthenticated !== true)
             return report("native_login_required");
@@ -393,7 +556,10 @@ export async function scanNative(path: string) {
           status: "available",
           reason: null,
         });
-        engines.set(id, engine(root, id, entry, host, hostDigest, agent, driver, env));
+        engines.set(
+          id,
+          engine(root, id, entry, host, hostDigest, agent, driver, env, desktopRoute),
+        );
         phase = "ready";
         return report("native_ready", agent);
       } finally {

@@ -1,4 +1,3 @@
-import { companyWorkspaceOrg } from "../spaces/company-workspace.js";
 import type {
   MediaModelRole,
   ModelRole,
@@ -12,10 +11,13 @@ import {
   modelRoleChoiceKey,
   ThinkingLevelSchema,
 } from "@rakazo/contracts";
+import { ClientError } from "@rakazo/core";
 import type { PrismaClient } from "../database/client.js";
 import { Prisma } from "../database/client.js";
 import { runAsSystemInTransaction } from "../database/row-security.js";
 import { withTransactionRetry } from "../database/transaction-retry.js";
+import { policySql } from "../spaces/company-policy.js";
+import { companyWorkspaceOrg } from "../spaces/company-workspace.js";
 import { lockSpaceSettings, settingsTarget } from "../spaces/space-settings.js";
 
 type Scope = { userId: string; spaceId: string };
@@ -93,6 +95,32 @@ export async function modelRoleTarget(
   };
 }
 
+/** Company roles carry a server-owned connection identity through retries.
+ * A disabled primary never promotes another row to position zero. */
+export async function enterpriseRole(
+  prisma: object,
+  scope: Scope,
+  role: StoredRole,
+): Promise<ModelRoleSettings> {
+  const org = companyWorkspaceOrg();
+  if (!org) throw new ClientError("FORBIDDEN", "企业模型池未启用");
+  const purpose = role === "image" || role === "video" ? "media" : role;
+  const rows = await policySql(prisma).$queryRaw<StoredChoice[]>`
+  SELECT r.provider,r."modelId",r.position,r."thinkingLevel",r.role,
+    'organization:'||CASE WHEN r.role='main' THEN r.alias ELSE r.role||':'||r.id END AS "credentialId"
+  FROM torchling_governance.enterprise_role_models r
+  JOIN public.member m ON m."organizationId"=r."organizationId" AND m."userId"=${scope.userId}
+  JOIN public."user" u ON u.id=m."userId" AND u."deactivatedAt" IS NULL
+  WHERE r."organizationId"=${org} AND r.role=${purpose} AND m.role IN ('owner','admin','member')
+    AND EXISTS(SELECT FROM torchling_governance.visible_workspaces(${org},${scope.userId}) v WHERE v.id=${scope.spaceId})
+  ORDER BY r.position`;
+  const primary = rows.find((r) => r.position === 0);
+  return {
+    primary: primary ? roleChoice(primary) : null,
+    backups: rows.filter((r) => r.position > 0).map(roleChoice),
+  };
+}
+
 /** The member's ordered models for a purpose as they apply in the Space, or in `requested`. */
 export async function appliedModelRole(
   prisma: RoleClient & Pick<PrismaClient, "spaceSettingOverride">,
@@ -100,6 +128,7 @@ export async function appliedModelRole(
   role: StoredRole,
   requested?: SettingsScope,
 ): Promise<ModelRoleSettings> {
+  if (companyWorkspaceOrg()) return enterpriseRole(prisma, scope, role);
   return getModelRole(prisma, await modelRoleTarget(prisma, scope, requested), role);
 }
 
@@ -109,6 +138,7 @@ export async function getModelRole(
   target: ModelRoleTarget,
   role: StoredRole,
 ): Promise<ModelRoleSettings> {
+  if (companyWorkspaceOrg()) return enterpriseRole(prisma, target, role);
   const { table, owner } = roleRows(prisma, target);
   const rows = await table.findMany({
     where: { ...owner, role },
@@ -146,6 +176,8 @@ export async function updateModelRole(
   role: StoredRole,
   patch: Partial<ModelRoleSettings>,
 ): Promise<ModelRoleSettings> {
+  if (companyWorkspaceOrg())
+    throw new ClientError("FORBIDDEN", "请在管理 → 智能权限中配置企业模型");
   return withTransactionRetry(() =>
     prisma.$transaction(
       async (tx) => {
@@ -164,20 +196,6 @@ export async function updateModelRole(
           if (users.length !== 1) throw new Error("Model settings owner not found");
         }
         const saved = await writeModelRole(tx, resolved, role, patch);
-        // Only a validated account-level platform save can change the shared reply list.
-        const company = companyWorkspaceOrg();
-        if (company && role === "main" && target.scope === "account" && resolved.scope === "account") {
-          const changed = await tx.$executeRaw`
-            INSERT INTO torchling_governance.platform_reply_source(org, membership)
-            SELECT m."organizationId", m.id FROM public.member m
-            JOIN public."user" u ON u.id=m."userId" AND u."deactivatedAt" IS NULL
-            WHERE m."organizationId"=${company} AND m."userId"=${target.userId}
-              AND m.role IN ('admin','owner')
-              AND EXISTS (SELECT 1 FROM torchling_governance.personal_workspaces h
-                WHERE h.org=m."organizationId" AND h.uid=m."userId" AND h.space=${target.spaceId})
-            ON CONFLICT (org) DO UPDATE SET membership=excluded.membership`;
-          if (changed !== 1) throw new Error("平台模型须由在职管理员在设置中保存");
-        }
         // A main model chosen for the list this Space runs replaces its organization model.
         if (
           role === "main" &&
@@ -216,6 +234,7 @@ export async function writeModelRole(
   role: StoredRole,
   patch: Partial<ModelRoleSettings>,
 ): Promise<ModelRoleSettings> {
+  if (companyWorkspaceOrg()) throw new ClientError("FORBIDDEN", "企业不支持个人模型");
   const { table, owner } = roleRows(tx, target);
   const current = await getModelRole(tx, target, role);
   const saved = [...(current.primary ? [current.primary] : []), ...current.backups];

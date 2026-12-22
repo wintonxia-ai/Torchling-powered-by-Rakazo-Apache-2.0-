@@ -1,7 +1,7 @@
 import type { Bot } from "@rakazo/contracts";
 import { bestEffort } from "@rakazo/logging/best-effort";
 import type { Ref } from "react";
-import { useCallback } from "react";
+import { useCallback, useContext } from "react";
 import type { RpcClient } from "../../lib/query/rpc";
 import type { CreateBotDialogInput } from "../../pages/shell/bots/create-bot-dialog";
 import { useTeaching } from "../../pages/shell/bots/use-teaching";
@@ -11,6 +11,7 @@ import { useRosterDrop } from "../../pages/shell/sidebar/use-space-roster";
 import { usePaletteActions } from "../../pages/shell/use-palette-actions";
 import { useSpaceActions } from "../../pages/shell/use-space-actions";
 import { workspaceControls } from "../../pages/shell/workspace-controls";
+import { DeskContext } from "./target";
 import type { WorkbenchComposer } from "./use-workbench-composer";
 import { useWorkbenchComposer } from "./use-workbench-composer";
 import type { WorkbenchConversation } from "./use-workbench-conversation";
@@ -38,6 +39,7 @@ export type WorkbenchController = Session &
   };
 
 export function useWorkbenchController(sidebarScrollRef: Ref<HTMLDivElement>): WorkbenchController {
+  const desk = useContext(DeskContext);
   const sessionState = useWorkbenchSession();
   const conversation = useWorkbenchConversation(sessionState);
   const editor = useWorkbenchComposer(sessionState, conversation);
@@ -143,7 +145,8 @@ export function useWorkbenchController(sidebarScrollRef: Ref<HTMLDivElement>): W
 
   function openCreatedBot(bot: Bot) {
     roster.addCreatedBot(bot);
-    navigate(`/app/${bot.id}`);
+    if (desk?.openCreatedBot && desk.spaceId === bot.spaceId) desk.openCreatedBot(bot.id);
+    else navigate(`/app/${bot.id}`);
     setPanel(null);
   }
 

@@ -14,6 +14,7 @@ import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Notice } from "../../../components/Notice";
 import { TorchlingModal } from "../../../components/TorchlingModal";
+import { usePrivateBotCreation } from "../../../shell-v3/workbench/private-bot";
 import { useWorkspace } from "../../../shell-v3/workspace-context";
 import { AiOrganizations } from "../../role-workbench/ai-organizations";
 import { LinkedBots } from "../ledger/LinkedBots";
@@ -326,6 +327,7 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
   const { admin, uid, home: rosterHome, refreshDirectory } = useStudio();
   const client = useQueryClient(),
     library = useLibrary();
+  const creation = usePrivateBotCreation();
   const [expanded, fold] = useState(true);
   const [params] = useSearchParams();
   const [action, setAction] = useState<
@@ -361,6 +363,7 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
     ...(library.data?.items.filter((t) => !t.archived) ?? []),
     ...(library.data?.platform ?? []),
   ];
+  const botTemplates = options.filter((o) => o.family === "bot-templates");
   const roles = options.filter((t) => t.family === "role-templates");
   const role = roles.find((t) => t.id === position);
   const openBot = useOpenBot();
@@ -390,6 +393,7 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
     return <Transfer team={team} roster={roster} back={back} />;
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-auto md:flex-row">
+      {creation.dialog}
       <nav
         aria-label="独立 Bot 目录"
         className="shrink-0 space-y-3 overflow-y-auto border-e bg-dialog p-4 md:w-[344px]"
@@ -400,7 +404,7 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
           name="我的私人 Bot"
           items={items("private")}
           openBot={openBot}
-          add={admin ? () => add("private") : undefined}
+          add={selected === "private" ? undefined : creation.open}
         />
         <Branch
           id="public"
@@ -437,41 +441,45 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
           </div>
         )}
       </nav>
-      <div className="min-w-0 flex-1 space-y-3 overflow-y-auto p-4 xl:p-5">
+      <div className="min-w-0 shrink-0 space-y-3 p-4 md:flex-1 md:overflow-y-auto xl:p-5">
         <header className="flex flex-wrap items-center gap-3">
           <SectionHeading variant="heading">
             {team?.name ?? (selected === "public" ? "企业公共服务 Bot" : "我的私人 Bot")}
           </SectionHeading>
           <Badge variant="outline">{list.length} 台</Badge>
+          {selected === "private" && creation.open && (
+            <Button onClick={creation.open}>
+              <Plus aria-hidden="true" />
+              添加 Bot
+            </Button>
+          )}
         </header>
         {admin && (
           <>
             {team?.edit && library.data?.writes && (
-              <Configuration key={"config-" + team.id} team={team} />
+              <Configuration key={`config-${team.id}`} team={team} />
             )}
             {choosing && (
-              <div className="space-y-2 rounded-xl bg-muted p-4">
-                <strong>先选择工作方式</strong>
+              <TorchlingModal title="选择 Bot 模板" onClose={() => setChoosing(false)}>
+                {!botTemplates.length && <p role="status">暂无可用的 Bot 模板。</p>}
                 <div className="flex flex-wrap gap-2">
-                  {options
-                    .filter((o) => o.family === "bot-templates")
-                    .map((t) => (
-                      <Button
-                        variant="secondary"
-                        key={t.id}
-                        onClick={() => {
-                          setChoosing(false);
-                          apply(t);
-                        }}
-                      >
-                        {t.design.name}
-                      </Button>
-                    ))}
+                  {botTemplates.map((t) => (
+                    <Button
+                      variant="secondary"
+                      key={t.id}
+                      onClick={() => {
+                        setChoosing(false);
+                        apply(t);
+                      }}
+                    >
+                      {t.design.name}
+                    </Button>
+                  ))}
                 </div>
                 <Button size="sm" variant="ghost" onClick={() => setChoosing(false)}>
                   取消
                 </Button>
-              </div>
+              </TorchlingModal>
             )}
             {team && <InternalGovernance key={team.id} teamId={team.id} />}
             {library.isError && (
@@ -480,12 +488,19 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
               </Notice>
             )}
             <div className="flex flex-wrap items-center gap-2">
-              {(!team || team.edit) && (
-                <Button disabled={!library.data} onClick={() => add(selected)}>
-                  <Plus />
-                  添加 Bot
-                </Button>
-              )}
+              {selected === "private"
+                ? creation.home &&
+                  botTemplates.length > 0 && (
+                    <Button variant="outline" onClick={() => add(selected)}>
+                      从模板添加
+                    </Button>
+                  )
+                : (!team || team.edit) && (
+                    <Button disabled={!library.data} onClick={() => add(selected)}>
+                      <Plus />
+                      添加 Bot
+                    </Button>
+                  )}
               {(!team || team.edit) && (
                 <Button variant="outline" onClick={() => setAction("dispatch")}>
                   编入/调配组织
@@ -613,7 +628,7 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
           <>
             {team && action !== "manage" && (
               <LinkedBots
-                key={"sources-" + team.id}
+                key={`sources-${team.id}`}
                 ctx={{ uid, home: rosterHome, team: team.id }}
                 space={team.space}
               />

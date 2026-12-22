@@ -1,4 +1,4 @@
-炬灵 CLI 3.0.5 使用说明
+炬灵 CLI 3.0.6 使用说明
 
 适用于 64 位 Windows。请先安装 64 位 Node.js 24 或更高版本。
 完整解压到本地文件夹，在这个文件夹的地址栏输入 cmd，按回车。
@@ -56,7 +56,14 @@ torchling-runtime.cmd start --allow-readonly-root "D:\授权资料"
 已经发生的更改无法自动撤销。未核验引擎、未登录或没有可用模型时不派发。
 TORCHLING_AGENT_ID 可进一步限定引擎。新增版本需由管理员独立核准并设置下列摘要，
 Codex 还需 TORCHLING_CODEX_CODE_MODE_HOST_SHA256。不要直接信任 PATH 返回的新程序。
-DeepSeek 桌面版使用 headless 和当前账号。未能从 ACP 核对所选模型时不派发。
+已内置 DeepSeek Harness 0.3.0-rc.4、0.2.2-rc.5 已核准的 Windows x64 stable 摘要。
+优先检查 API Key。未授权时使用同一 Windows 用户的桌面登录，由官方服务在线核验账号和模型。
+仅在完全访问模式使用本次调用的临时只读配置，结束后清理。不需要导出或复制登录文件。
+普通和只读检查的 default_config_only 表示仅看到默认配置。完全访问的 dshRoute 表示核验通过的路由。
+configModelCount 是配置模型数，acpModelCount 是本次所选路由的 ACP 去重模型数，null 表示未探测。
+完全访问时 modelCount 为已核实的模型数。apiKeyProbe、desktopProbe 仅含路由、原因与分组统计。
+signed_out 或 expired 请在桌面端重新登录。local_catalog 或 unverified 请先确认能连接官方账号和模型服务。
+placeholder_only 仅见占位项，no_model_group 未发现有效分组，selected_missing 缺少所选模型。
 需要专用授权时，须先固定入口和依赖摘要并设置 TORCHLING_INTERNET_CLIENT=1，
 再由受保护的环境提供 TORCHLING_DEEPSEEK_API_KEY。不要在命令行或报告中填写密钥。
 
@@ -67,7 +74,7 @@ DeepSeek Harness 使用其桌面程序与配套脚本。请保留安装目录原
 可用 TORCHLING_AGENT_ID 限定允许自检的引擎，用逗号分隔 codex,xiaomi,dsh,cursor。
 如需指明入口，可设置 TORCHLING_CODEX、TORCHLING_XIAOMI、TORCHLING_DSH、TORCHLING_CURSOR。
 为这些变量名加 _SHA256 固定核准过的程序摘要，多文件安装额外加 _BUNDLE_SHA256 固定依赖摘要。
-本版更新了 DeepSeek 的运行文件清单。升级后请重新核对主机和引擎依赖摘要。
+升级后请重新核对主机和引擎依赖摘要。
 请使用独立核验过的值。程序或依赖更新后需重新核验。服务器需逐条核对 agentId、protocolVersion、
 deviceId、version、rootRef、binaryDigest、hostDigest 和出现时的 bundleDigest。
 下列为只读隔离配置。仅对已核准的程序配置本机登录授权。Codex 可指定 TORCHLING_CODEX_AUTH_FILE 指向 auth.json，

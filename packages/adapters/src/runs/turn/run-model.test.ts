@@ -27,7 +27,7 @@ it("rechecks the Bot's catalog membership before opening the enterprise model fo
           expect(params).toEqual(["org", "employee", "assigned", "storage"]);
           return [{ space: allowed ? "catalog" : null }];
         }
-        if (query.includes("platform_reply_source"))
+        if (query.includes("enterprise_role_models"))
           return [{ secretId: "fixture", ciphertext: "sealed" }];
         return [];
       },
@@ -40,12 +40,13 @@ it("rechecks the Bot's catalog membership before opening the enterprise model fo
     await expect(resolve()).resolves.toMatchObject({
       id: "test",
       connectionId: "organization:reply_main",
+      billing: "organization",
     });
     expect(JSON.stringify(deps.prisma.organization.findFirst.mock.calls)).toContain(
       '"id":"catalog"',
     );
     allowed = false;
-    await expect(resolve()).rejects.toThrow("Choose an available organization model");
+    await expect(resolve()).rejects.toThrow("The selected organization model is unavailable");
     expect(load).toHaveBeenCalledOnce();
   } finally {
     vi.unstubAllEnvs();

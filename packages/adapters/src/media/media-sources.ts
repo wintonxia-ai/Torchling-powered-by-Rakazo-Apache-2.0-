@@ -3,6 +3,7 @@ import type { MediaModelRole, ModelRoleSettings } from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
 import {
   appliedModelRole,
+  companyWorkspaceOrg,
   JsonColumnMismatchError,
   newestModelCredentialOrder,
   readJsonColumn,
@@ -16,7 +17,9 @@ import {
 } from "../models/model-provider-allowlist.js";
 import type { ModelProviderDefinition } from "../models/model-provider-registry.js";
 import { modelProviderDefinition, modelProviders } from "../models/model-provider-registry.js";
+import { selectedOrganizationModelConnection } from "../models/model-roles.js";
 import { parseModelSecret } from "../models/model-secret.js";
+import { OPENAI_IMAGE_MODELS } from "../providers/media/openai/openai-media.js";
 import type { MediaKind } from "./media-models.js";
 
 /**
@@ -87,6 +90,19 @@ export function connectionMedia(provider: string): ConnectionMedia | undefined {
   return modelProviderDefinition(provider)?.media;
 }
 
+/** The pool advertises only media identifiers known locally, without remote catalog I/O under a lock. */
+export function enterpriseMediaKind(provider: string, modelId: string): MediaModelRole | undefined {
+  const media = connectionMedia(provider);
+  if (!media) return undefined;
+  if (
+    media.images?.defaultModel.id === modelId ||
+    (provider === "openai" && OPENAI_IMAGE_MODELS.some((model) => model.id === modelId))
+  )
+    return "image";
+  if (media.video?.defaultModel.id === modelId) return "video";
+  return undefined;
+}
+
 export const ROLE_KIND = { image: "images", video: "video" } as const satisfies Record<
   MediaModelRole,
   MediaKind
@@ -97,6 +113,7 @@ export async function mediaConnections(
   prisma: Pick<PrismaClient, "userModelCredential">,
   userId: string,
 ) {
+  if (companyWorkspaceOrg()) return [];
   const connections = await prisma.userModelCredential.findMany({
     where: { userId, provider: { in: Object.keys(modelProviders).filter(connectionMedia) } },
     orderBy: newestModelCredentialOrder,
@@ -161,20 +178,72 @@ export function mediaVideoProviderForSource(
   deps: MediaSourceDeps,
   userId: string,
   source: MediaSourceRecord,
+  spaceId?: string,
 ): Promise<MediaGenerationProvider | undefined> {
+  if (companyWorkspaceOrg()) {
+    if (!spaceId || source.kind !== "connection") return Promise.resolve(undefined);
+    return enterpriseMedia(deps, { userId, spaceId }, "video").then((item) =>
+      item?.record.kind === "connection" &&
+      item.record.connectionId === source.connectionId &&
+      item.record.model === source.model
+        ? item.provider
+        : undefined,
+    );
+  }
   return source.kind === "hosted"
     ? Promise.resolve(deps.mediaGeneration)
     : connectionProvider(deps, userId, source.connectionId, { videoModel: source.model });
 }
 
-/**
- * Where a run's images and videos come from: the model the owner chose for each, else the
- * newest connection that makes it, else the deployment's provider.
- */
+/** Resolve the active media grant again for each call, including polling. */
+async function enterpriseMedia(
+  deps: MediaSourceDeps,
+  scope: { userId: string; spaceId: string },
+  role: MediaModelRole,
+): Promise<ResolvedMediaSource | undefined> {
+  const { primary } = await appliedModelRole(deps.prisma, scope, role);
+  if (!primary?.credentialId?.startsWith("organization:media:")) return undefined;
+  const media = connectionMedia(primary.provider);
+  if (!media?.[ROLE_KIND[role]] || enterpriseMediaKind(primary.provider, primary.modelId) !== role)
+    return undefined;
+  const row = await selectedOrganizationModelConnection(
+    deps.prisma as PrismaClient,
+    scope,
+    primary.credentialId,
+    primary.provider,
+    primary.modelId,
+  );
+  if (!row) return undefined;
+  const secret = parseModelSecret(await deps.secretStore.load(row.ciphertext, row.secretId));
+  if (secret.kind !== "api_key") return undefined;
+  const model = primary.modelId;
+  return {
+    record: { kind: "connection", connectionId: primary.credentialId, model },
+    provider: media.create({
+      apiKey: secret.key,
+      zeroDataRetention: secret.zeroDataRetention,
+      ...(role === "image" ? { imageModel: model } : { videoModel: model }),
+    }),
+  };
+}
+
 export async function resolveRunMediaSources(
   deps: MediaSourceDeps,
   scope: { userId: string; spaceId: string },
 ): Promise<RunMediaSources> {
+  if (companyWorkspaceOrg()) {
+    const { primary } = await appliedModelRole(deps.prisma, scope, "image");
+    const kind = primary && enterpriseMediaKind(primary.provider, primary.modelId);
+    const source = (role: MediaModelRole) =>
+      kind === role
+        ? async () => {
+            const value = await enterpriseMedia(deps, scope, role);
+            if (!value) throw Error("企业媒体模型未授权或已停用");
+            return value;
+          }
+        : undefined;
+    return { image: source("image"), video: source("video") };
+  }
   const connections = await mediaConnections(deps.prisma, scope.userId);
   // A choice can only name a connection, so without one there is nothing to read.
   const [image, video] = connections.length

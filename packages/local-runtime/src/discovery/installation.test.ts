@@ -216,6 +216,10 @@ else if(args.join(" ")==="acp"){
         phase: "auth",
         version: "0.179.0",
         modelCount: 1,
+        configModelCount: 1,
+        acpModelCount: null,
+        dshRoute: null,
+        configReason: "default_config_only",
       });
       expect(result.agents.find((a) => a.agentId === "cursor")).toMatchObject({
         version: "2026.12.15-99da7c2",

@@ -11,6 +11,7 @@ import { MODEL_UNPRICED_FOR_CREDITS_ERROR } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
 import {
   chooseModelCredential,
+  companyWorkspaceOrg,
   findModelCredential,
   findModelCredentialById,
   GUEST_ROLE,
@@ -666,6 +667,7 @@ export async function findConnectedModelCredential(
   modelId?: string | null,
   resolution: ConnectedModelResolution = {},
 ): Promise<ModelCredential> {
+  if (companyWorkspaceOrg()) return null;
   if (resolution.credentialId)
     return findModelCredentialById(prisma, actor, resolution.credentialId, provider);
   if (resolution.preferredCredentialId) {
@@ -829,6 +831,8 @@ export async function validateBotModelChange(
     provider !== input.current?.provider ||
     model !== input.current?.model ||
     credentialId !== (input.current?.credentialId ?? null);
+  if (companyWorkspaceOrg() && changing && (provider || model || credentialId))
+    return { ok: false, error: "请联系管理员在管理 → 智能权限中设置企业模型" };
   if (changing && provider && model) {
     if (!modelProviderAllowed(modelProviderAllowlist(), provider)) {
       return { ok: false, error: MODEL_PROVIDER_NOT_ALLOWED_ERROR };
@@ -1193,6 +1197,7 @@ export async function hasHostedModelCredits(
   provider: string,
   allowPersonal = false,
 ): Promise<boolean> {
+  if (companyWorkspaceOrg()) return false;
   const deployment = resolveDeploymentModel();
   if (
     !deployment.configured ||

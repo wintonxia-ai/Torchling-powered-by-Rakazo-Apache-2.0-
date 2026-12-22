@@ -35,6 +35,7 @@ export const DeskContext = createContext<{
   uid: string;
   rpc: RpcClient;
   open: () => void;
+  openCreatedBot?: (id: string) => void;
 } | null>(null);
 export function destination(c: Card) {
   return c.assignmentId

@@ -87,9 +87,9 @@ it("shows frameless Linux controls with the rail disabled", () => {
   const chrome = header.querySelector("div.app-drag");
   const buttons = [...(chrome?.querySelectorAll("button") ?? [])];
   expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
-    "Close",
-    "Minimize",
-    "Fullscreen",
+    "关闭窗口",
+    "最小化窗口",
+    "最大化或还原窗口",
   ]);
 
   expect(renderHeader(true).classList).toContain("pt-5");

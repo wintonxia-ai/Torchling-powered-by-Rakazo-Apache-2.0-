@@ -265,9 +265,11 @@ export async function loadRunRecords(
       }),
     ),
     pinnedComputerModels ? Promise.resolve(null) : resolveMemberMainModel(deps, run),
-    deps.prisma.deploymentSettings.findUnique({
-      where: { id: "default" },
-    }),
+    companyWorkspaceOrg()
+      ? null
+      : deps.prisma.deploymentSettings.findUnique({
+          where: { id: "default" },
+        }),
     deps.memoryProviders.resolve(run.spaceId),
     deps.prisma.taughtSkill.findMany({
       where: { botId: run.botId, spaceId: run.spaceId, status: "saved" },
@@ -362,7 +364,7 @@ export async function loadRunRecords(
   const modelChoice = runModelChoice(run, bot);
   const hasModelOverride = Boolean(modelChoice.modelProvider && modelChoice.modelId);
   const overrideCredential =
-    !pinnedComputerModels && hasModelOverride && modelChoice.modelProvider
+    !companyWorkspaceOrg() && !pinnedComputerModels && hasModelOverride && modelChoice.modelProvider
       ? await findConnectedModelCredential(
           deps.prisma,
           deps.secretStore,

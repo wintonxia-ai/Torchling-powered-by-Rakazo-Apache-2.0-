@@ -1,10 +1,9 @@
 export type RouterConfig = { base: string | null; version: string; revision: number };
 export type RouterModel = { id: string; label: string; modelId: string; provider: string };
-export type AccountModel = RouterModel & { connectionName: string };
 export type RouterSnapshot = {
   config: RouterConfig;
   models: RouterModel[];
-  candidates: AccountModel[];
+
   versions: { version: string; digest: string }[];
 };
 
@@ -40,10 +39,3 @@ export async function callRouter<T = RouterSnapshot>(
   }
   return json as T;
 }
-
-export function accountModelLabel(model: AccountModel, options: readonly AccountModel[]) {
-  const duplicate = options.some((m) => m.id !== model.id && m.label === model.label);
-  return duplicate ? `${model.label}（${model.connectionName}）` : model.label;
-}
-export const enableModelDescription =
-  "用于平台智能路由，调用费用由该连接承担。聊天中的手动选项仅来自主模型和备用模型。";

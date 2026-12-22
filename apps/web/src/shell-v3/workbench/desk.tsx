@@ -15,6 +15,7 @@ import { deniedAssignments } from "../space-selection";
 import { useWorkspace } from "../workspace-context";
 import { AvatarGrid } from "./avatar-grid";
 import { Divider, directoryStyle, PaneLayout } from "./columns";
+import { usePrivateBotCreation } from "./private-bot";
 import { SpaceTasks } from "./space-tasks";
 import { Supervision } from "./supervision";
 import type { Card, Roster } from "./target";
@@ -27,6 +28,7 @@ function Directory({
   close,
   error,
   retry,
+  createBot,
 }: {
   roster?: Roster;
   selected?: Card;
@@ -34,6 +36,7 @@ function Directory({
   close: () => void;
   error: boolean;
   retry: () => void;
+  createBot?: () => void;
 }) {
   const [filter, setFilter] = useState("");
   return (
@@ -98,7 +101,13 @@ function Directory({
             </p>
           )}
           {roster ? (
-            <AvatarGrid roster={roster} selected={selected} filter={filter} close={close} />
+            <AvatarGrid
+              createBot={createBot}
+              roster={roster}
+              selected={selected}
+              filter={filter}
+              close={close}
+            />
           ) : (
             !error && <p className="px-4 py-1.5 text-label text-muted-foreground">正在读取目录…</p>
           )}
@@ -187,6 +196,7 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
       organizations: fresh.organizations.map((t) => ({ ...t, bots: t.bots.map(rename) })),
     };
   }, [query.error, query.data, revoked, spaces, states]);
+  const creation = usePrivateBotCreation(roster?.personal[0]?.avatarSet, () => setOpen(false));
   const card =
     roster && !assignmentUnavailable
       ? selectCard(
@@ -215,8 +225,10 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
       data-testid="workbench-shell"
       className="relative flex h-full min-h-0 min-w-0 flex-1 overflow-hidden"
     >
+      {creation.dialog}
       <PaneLayout>
         <Directory
+          createBot={creation.open}
           roster={roster}
           selected={card}
           open={open}
@@ -252,7 +264,16 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
                     revoke={revoke}
                   />
                 ) : (
-                  <DeskContext.Provider value={{ uid, card, spaceId, rpc, open: openMenu }}>
+                  <DeskContext.Provider
+                    value={{
+                      uid,
+                      card,
+                      spaceId,
+                      rpc,
+                      open: openMenu,
+                      openCreatedBot: creation.home === spaceId ? creation.created : undefined,
+                    }}
+                  >
                     <SpaceRpcProvider spaceId={spaceId}>{renderChat()}</SpaceRpcProvider>
                   </DeskContext.Provider>
                 )

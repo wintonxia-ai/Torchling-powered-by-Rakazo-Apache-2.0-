@@ -13,6 +13,8 @@ import type { MediaModelOption } from "./media-models.js";
 import type { MediaConnection } from "./media-sources.js";
 import { mediaChoice, mediaConnections, ROLE_KIND } from "./media-sources.js";
 
+export { enterpriseMediaKind } from "./media-sources.js";
+
 type ChoiceClient = Pick<
   PrismaClient,
   "userModelCredential" | "userModelRoleChoice" | "spaceModelRoleChoice"

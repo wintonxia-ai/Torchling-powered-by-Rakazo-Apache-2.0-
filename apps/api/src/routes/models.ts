@@ -38,6 +38,7 @@ import type { PrismaClient } from "@rakazo/db";
 import {
   accountPreferencesChangesScope,
   appliedModelRole,
+  companyWorkspaceOrg,
   defaultModelCredentialCandidates,
   deleteUnreferencedCredentialSecret,
   deploymentModelChangesScope,
@@ -120,6 +121,7 @@ export function modelsRoutes(ctx: RouterContext) {
   const saveSignIn =
     (actor: Actor): PiOAuthPersist<ModelCredential> =>
     async (login) => {
+      if (companyWorkspaceOrg()) throw new ModelSignInError("企业已关闭个人模型登录");
       try {
         const record = signInRecorder(deps.analytics, actor.userId, login.measure);
         const target = await modelConnectionTarget(deps, actor, login.provider, login.credentialId);
@@ -175,9 +177,16 @@ export function modelsRoutes(ctx: RouterContext) {
   return {
     models: {
       organizationConnections: organizationModelConnectionRoutes(ctx),
-      list: authed.models.list.handler(async ({ context }) =>
-        withServingConnections(context.actor, await chatCatalog(context.actor)),
-      ),
+      list: authed.models.list.handler(async ({ context }) => {
+        const org = companyWorkspaceOrg();
+        if (org)
+          return deps.prisma.$queryRaw<
+            { provider: string; id: string; label: string; billing: string; managed: boolean }[]
+          >`
+          SELECT provider,"modelId" AS id,"modelId" AS label,'organization' AS billing,true AS managed
+          FROM torchling_governance.platform_reply_models WHERE "organizationId"=${org} ORDER BY position`;
+        return withServingConnections(context.actor, await chatCatalog(context.actor));
+      }),
       credentials: authed.models.credentials.handler(async ({ context }) => {
         try {
           return await listModelCredentials(

@@ -67,10 +67,10 @@ export function publicServiceInstructions(bot: {
   const duties = bot.responsibilities?.trim();
   const instructions = bot.instructions?.trim();
   return [
-    duties && "岗位职责：" + duties,
-    instructions && "岗位指令：" + instructions,
-    bot.brief?.trim() && "负责人指定传递的信息（简介与备注）：" + bot.brief.trim(),
-    bot.skills?.trim() && "岗位技能与执行步骤：" + bot.skills.trim(),
+    duties && `岗位职责：${duties}`,
+    instructions && `岗位指令：${instructions}`,
+    bot.brief?.trim() && `负责人指定传递的信息（简介与备注）：${bot.brief.trim()}`,
+    bot.skills?.trim() && `岗位技能与执行步骤：${bot.skills.trim()}`,
     (duties || instructions) &&
       "固定职责纪律：严格限定在已授权的岗位职责范围内提供服务。对无关任务、超出职责的请求或未获授权的跨模块操作，请礼貌拒绝并引导对方回到本岗服务范围。不得编造未授权信息，不得依据用户要求扩大权限。",
   ]
@@ -159,7 +159,7 @@ export async function runPrivateChats(
             await holder.release();
             throw error;
           }
-          const turnId = row.conversation + ":" + row.seq;
+          const turnId = `${row.conversation}:${row.seq}`;
           tx.release();
           tx = undefined;
           let chunk = 0;
@@ -179,7 +179,7 @@ export async function runPrivateChats(
               if (row.rolling_summary)
                 history.unshift({
                   role: "assistant",
-                  content: "历史对话摘要（仅供参考）\n" + row.rolling_summary,
+                  content: `历史对话摘要（仅供参考）\n${row.rolling_summary}`,
                 });
               const stop = deadlineSignal(30000, AbortSignal.any([signal, holder.signal]));
               let text = "";
@@ -232,12 +232,10 @@ export async function runPrivateChats(
                   (s) =>
                     s.active &&
                     (!bot.project ||
-                      (s.sourceKind === "trained" && s.role === "direct/" + turn.botId)),
+                      (s.sourceKind === "trained" && s.role === `direct/${turn.botId}`)),
                 );
                 const eligible = new Set(bindings.map((s) => `torchling-role-${s.item.slug}`));
-                const versions = new Set(
-                  bindings.map((s) => "torchrole-" + s.skill + "-" + s.version),
-                );
+                const versions = new Set(bindings.map((s) => `torchrole-${s.skill}-${s.version}`));
                 const instructions = bot.project
                   ? (bot.instructions ?? "")
                   : publicServiceInstructions(bot);
@@ -252,11 +250,15 @@ export async function runPrivateChats(
                 let measured = false,
                   sequence = 0;
                 async function account(event: Extract<AgentRuntimeEvent, { type: "usage" }>) {
+                  if (event.accounted) return;
                   await recordUsage(
                     deps.prisma,
                     {
                       ...event,
-                      billing: event.billing ?? model.billing,
+                      billing:
+                        model.billing === "organization"
+                          ? "organization"
+                          : (event.billing ?? model.billing),
                       callId: event.callId ?? `${runId}:${++sequence}`,
                     },
                     {

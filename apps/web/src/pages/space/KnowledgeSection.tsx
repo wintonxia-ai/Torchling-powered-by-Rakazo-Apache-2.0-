@@ -339,14 +339,14 @@ export function MemoryDocumentList({
     event.currentTarget.value = "";
     if (!file) return;
     if (file.size > MEMORY_DOCUMENT_MAX_BYTES) {
-      setImportError(t`Markdown 文件不能超过 200 KB。`);
+      setImportError("Markdown 文件不能超过 200 KB。");
       return;
     }
     try {
       const content = await readTextFile(file);
       openCreateDialog(importMarkdownPath(file.name), content);
     } catch {
-      setImportError(t`读取文件失败，请重试。`);
+      setImportError("读取文件失败，请重试。");
     }
   }
 
@@ -364,8 +364,8 @@ export function MemoryDocumentList({
   const toolbar = (
     <div className="mb-3 flex flex-wrap items-center gap-2">
       <Input
-        aria-label={t`搜索知识库`}
-        placeholder={t`搜索知识库…`}
+        aria-label="搜索知识库"
+        placeholder="搜索知识库…"
         value={searchInput}
         disabled={loading}
         onChange={(event) => setSearchInput(event.currentTarget.value)}
@@ -373,7 +373,7 @@ export function MemoryDocumentList({
       />
       {searchInput ? (
         <Button variant="ghost" size="sm" type="button" onClick={() => setSearchInput("")}>
-          {t`清空搜索`}
+          清空搜索
         </Button>
       ) : null}
       <Button
@@ -383,16 +383,20 @@ export function MemoryDocumentList({
         disabled={busy}
         onClick={() => openCreateDialog()}
       >
-        {t`新建文档`}
+        新建文档
       </Button>
       <details className="basis-full">
-        <summary className="cursor-pointer text-body-sm text-muted-foreground">{t`从本机导入文档`}</summary>
-        <p className="my-2 text-body-sm text-muted-foreground">{t`选择不超过 200 KB 的 Markdown 或纯文本文件。预览并保存后，内容会加入知识库。`}</p>
+        <summary className="cursor-pointer text-body-sm text-muted-foreground">
+          从本机导入文档
+        </summary>
+        <p className="my-2 text-body-sm text-muted-foreground">
+          选择不超过 200 KB 的 Markdown 或纯文本文件。预览并保存后，内容会加入知识库。
+        </p>
         <input
           ref={importInputRef}
           type="file"
           accept=".md,.txt,text/markdown,text/plain"
-          aria-label={t`导入 Markdown 文件`}
+          aria-label="导入 Markdown 文件"
           className="sr-only"
           onChange={(event) => void importMarkdown(event)}
         />
@@ -403,7 +407,7 @@ export function MemoryDocumentList({
           disabled={busy}
           onClick={() => importInputRef.current?.click()}
         >
-          {t`导入 Markdown`}
+          导入 Markdown
         </Button>
       </details>
     </div>
@@ -419,7 +423,7 @@ export function MemoryDocumentList({
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{t`新建文档`}</DialogTitle>
+          <DialogTitle>新建文档</DialogTitle>
         </DialogHeader>
         <form
           onSubmit={(event) => {
@@ -429,20 +433,20 @@ export function MemoryDocumentList({
           }}
         >
           <div className="flex flex-col gap-3">
-            <FieldLabel htmlFor={`${docFormId}-path`}>{t`文档路径`}</FieldLabel>
+            <FieldLabel htmlFor={`${docFormId}-path`}>文档路径</FieldLabel>
             <Input
               id={`${docFormId}-path`}
-              aria-label={t`文档路径`}
+              aria-label="文档路径"
               placeholder="notes/说明.md"
               value={docPath}
               disabled={create.pending}
               onChange={(event) => setDocPath(event.currentTarget.value)}
               required
             />
-            <FieldLabel htmlFor={`${docFormId}-body`}>{t`文档正文`}</FieldLabel>
+            <FieldLabel htmlFor={`${docFormId}-body`}>文档正文</FieldLabel>
             <Textarea
               id={`${docFormId}-body`}
-              aria-label={t`文档正文`}
+              aria-label="文档正文"
               value={docContent}
               rows={10}
               disabled={create.pending}
@@ -464,13 +468,13 @@ export function MemoryDocumentList({
                 setDocDialogOpen(false);
               }}
             >
-              {t`取消`}
+              取消
             </Button>
             <Button
               type="submit"
               disabled={create.pending || !docPath.trim() || !docContent.trim()}
             >
-              {t`保存文档`}
+              保存文档
             </Button>
           </DialogFooter>
         </form>
@@ -528,11 +532,11 @@ export function MemoryDocumentList({
         ) : null}
         {searchText && searchQuery.isError ? (
           <div className="pb-2 text-body-sm text-muted-foreground">
-            {t`服务端检索失败，已按本地筛选显示。`}
+            服务端检索失败，已按本地筛选显示。
           </div>
         ) : null}
         {searchText && !loading && shownDocs.length === 0 ? (
-          <div className="py-1 text-body-sm text-muted-foreground">{t`没有匹配的知识文档`}</div>
+          <div className="py-1 text-body-sm text-muted-foreground">没有匹配的知识文档</div>
         ) : null}
         <div>
           {shownDocs.map((doc) => (
@@ -612,7 +616,7 @@ export function MemoryDocumentList({
                       <>
                         {confirmingDelete ? (
                           <span className="self-center text-label text-muted-foreground">
-                            {t`删除后不可恢复。`}
+                            删除后不可恢复。
                           </span>
                         ) : null}
                         <Button
@@ -641,7 +645,7 @@ export function MemoryDocumentList({
             disabled={searchQuery.isFetchingNextPage}
             onClick={() => void searchQuery.fetchNextPage()}
           >
-            {searchQuery.isFetchingNextPage ? t`正在继续检索…` : t`继续检索`}
+            {searchQuery.isFetchingNextPage ? "正在继续检索…" : "继续检索"}
           </Button>
         ) : null}
         {compact && docs.length > 5 && !showAll && !searchText ? (
@@ -740,9 +744,9 @@ function SkillFields({
   return (
     <FieldGroup>
       <Field>
-        <FieldLabel htmlFor={id + "-name"}>技能名称</FieldLabel>
+        <FieldLabel htmlFor={`${id}-name`}>技能名称</FieldLabel>
         <Input
-          id={id + "-name"}
+          id={`${id}-name`}
           disabled={busy}
           value={fields.name}
           maxLength={80}
@@ -751,9 +755,9 @@ function SkillFields({
         />
       </Field>
       <Field>
-        <FieldLabel htmlFor={id + "-purpose"}>一句话用途</FieldLabel>
+        <FieldLabel htmlFor={`${id}-purpose`}>一句话用途</FieldLabel>
         <Input
-          id={id + "-purpose"}
+          id={`${id}-purpose`}
           disabled={busy}
           value={fields.description}
           maxLength={2000}
@@ -762,9 +766,9 @@ function SkillFields({
         />
       </Field>
       <Field>
-        <FieldLabel htmlFor={id + "-steps"}>执行步骤与注意事项</FieldLabel>
+        <FieldLabel htmlFor={`${id}-steps`}>执行步骤与注意事项</FieldLabel>
         <Textarea
-          id={id + "-steps"}
+          id={`${id}-steps`}
           disabled={busy}
           value={fields.body}
           rows={8}

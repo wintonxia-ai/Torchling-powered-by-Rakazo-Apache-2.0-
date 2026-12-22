@@ -278,7 +278,7 @@ describe("company model settings", () => {
       }
     }
   });
-  it("preserves administrator account settings and read access", async () => {
+  it("only allows the enterprise pool and public summaries in company mode", async () => {
     for (const op of [
       "models.connect",
       "models.beginOAuth",
@@ -288,11 +288,34 @@ describe("company model settings", () => {
       "models.rename",
       "models.saveModelSettings",
       "models.disconnect",
+      "models.submitOAuthCode",
+      "models.completeOAuth",
+      "models.cancelOAuth",
+      "models.probeCatalog",
+      "models.probeOpenAiCompatible",
+      "models.credentials",
+      "models.disconnectPreview",
+      "models.backups",
+      "models.role",
+      "models.media",
+      "models.forRole",
+      "models.deployment.get",
+      "models.deployment.update",
+      "models.organizationConnections.list",
+      "models.organizationConnections.remove",
+      "models.future",
     ]) {
-      await expect(check("other", op, { scope: "account" })).resolves.toBeUndefined();
+      await expect(check("other", op, { scope: "account" })).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
       await expect(check("other", op, { scope: "account" }, false)).rejects.toMatchObject({
         code: "FORBIDDEN",
       });
+    }
+    for (const action of ["pool", "managePool"]) {
+      const op = `models.organizationConnections.${action}`;
+      await expect(check("other", op, {})).resolves.toBeUndefined();
+      await expect(check("other", op, {}, false)).rejects.toMatchObject({ code: "FORBIDDEN" });
     }
     await expect(check("team", "models.list", {}, false)).resolves.toBeUndefined();
   });
@@ -355,7 +378,7 @@ it("allows batched mention reads without granting routine edits", async () => {
 it("isolates the catalogue from foreign principals without granting table access", () => {
   const read = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8");
   const root = "../../../../yansheng/governance/";
-  const sql = read(root + "company-workspaces.sql");
+  const sql = read(`${root}company-workspaces.sql`);
   const helper = sql.slice(
     sql.indexOf("FUNCTION torchling_governance.bot_principal_active"),
     sql.indexOf("-- Resolve the employee-facing"),
@@ -369,11 +392,11 @@ it("isolates the catalogue from foreign principals without granting table access
   expect(helper).toContain("FROM PUBLIC");
   expect(helper).toContain("TO rakazo_app");
   expect(sql).toContain("bot_principal_active(org_id, b.id)");
-  const studio = read(root + "organization/studio.sql");
+  const studio = read(`${root}organization/studio.sql`);
   expect(studio).not.toContain("f.organization_id=company");
   expect(studio.match(/f.organization_id=ob.organization_id/g)).toHaveLength(4);
   expect(studio.match(/ob.platform_organization_id=company/g)).toHaveLength(4);
-  expect(read(root + "organization/enterprise-bot-profile.sql")).toContain(
+  expect(read(`${root}organization/enterprise-bot-profile.sql`)).toContain(
     "f.organization_id=c.org",
   );
   const route = read("./company-workspaces.ts");

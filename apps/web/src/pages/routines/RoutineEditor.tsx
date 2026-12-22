@@ -15,7 +15,7 @@ import {
   Textarea,
 } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft, X } from "lucide-react";
+import { ChevronLeft, Trash2, X } from "lucide-react";
 import { useId, useLayoutEffect, useState } from "react";
 import { useIdentityConfirmation } from "../../components/account/ConfirmIdentityDialog";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -175,7 +175,7 @@ export function RoutineEditor({
         </div>
       )}
 
-      <div className="mb-5 flex items-center justify-between gap-3">
+      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <label
           htmlFor={`${fieldId}-active`}
           className="flex items-center gap-2.5 text-body text-foreground/75"
@@ -193,8 +193,9 @@ export function RoutineEditor({
         </label>
         <div className="flex items-center gap-2">
           {/* A draft is discarded by going back; only a saved routine can be deleted. */}
-          {editing ? (
-            <Button variant="secondary" disabled={saving || running} onClick={onDelete}>
+          {editing && !readOnly ? (
+            <Button variant="destructive-secondary" disabled={saving || running} onClick={onDelete}>
+              <Trash2 aria-hidden="true" />
               <Trans>Delete</Trans>
             </Button>
           ) : null}

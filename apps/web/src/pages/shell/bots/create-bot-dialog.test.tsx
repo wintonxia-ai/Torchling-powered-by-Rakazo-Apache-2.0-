@@ -72,6 +72,29 @@ async function click(element: HTMLElement) {
 }
 
 describe("CreateBotDialog", () => {
+  it("TLP2-0005 reports a missing name on blur, clearing and submission", async () => {
+    const create = vi.fn();
+    await render(create);
+    const input = document.querySelector<HTMLInputElement>('input[placeholder="Name your Bot"]')!;
+    expect(document.querySelector('[data-slot="field-error"]')).toBeNull();
+    await act(async () => {
+      input.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    });
+    const message = () =>
+      document.getElementById(input.getAttribute("aria-describedby") ?? "")?.textContent;
+    expect(message()).toBe("请输入 Bot 名称");
+    await typeName("记录员");
+    expect(input.getAttribute("aria-invalid")).toBe("false");
+    expect(message()).toBeUndefined();
+    await typeName("   ");
+    expect(message()).toBe("请输入 Bot 名称");
+    expect(button("Create").disabled).toBe(true);
+    await act(async () => {
+      input.form!.requestSubmit();
+    });
+    expect(create).not.toHaveBeenCalled();
+  });
+
   it("creates only once the name is not blank", async () => {
     const onCreate = vi.fn(async () => undefined);
     await render(onCreate);

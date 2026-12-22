@@ -7,6 +7,7 @@ import {
   ensureCompanyHome,
   evolutionCharter,
   evolutionMembers,
+  syncCompanyHuman,
   withTransactionRetry,
 } from "@rakazo/db";
 
@@ -122,6 +123,7 @@ export async function initializeInvitedAccount(
   return withTransactionRetry(async () => {
     const home = await invitedHome(prisma, org, uid);
     if (!home) return "ineligible";
+    if (home.space) await syncCompanyHuman(prisma, org, uid, "login");
     if (complete(home)) return "ready";
     if (!home.space) {
       // This helper locks by (company, user), checks membership again, and commits

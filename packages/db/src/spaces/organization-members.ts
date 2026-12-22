@@ -7,7 +7,7 @@ import { Prisma } from "../database/client.js";
 import { IsolationError } from "../database/scope.js";
 import { withTransactionRetry } from "../database/transaction-retry.js";
 import { companyMembership, companyWorkspaceOrg } from "./company-workspace.js";
-import { ensureCompanyHomeInTransaction } from "./private-ai-organizations.js";
+import { ensureCompanyHomeInTransaction, syncCompanyHuman } from "./private-ai-organizations.js";
 import {
   ACTIVE_SPACE,
   createOwnSpace,
@@ -128,7 +128,7 @@ export async function liveCompanySpace(db: Pick<PrismaClient, "$queryRaw">, org:
   return space;
 }
 
-async function requireInvitationManager(tx: Prisma.TransactionClient, org: string, uid: string) {
+async function requireMembershipManager(tx: Prisma.TransactionClient, org: string, uid: string) {
   const company = companyWorkspaceOrg();
   if (!company) return requireManager(tx, org, uid);
   if (company !== org || !(await liveCompanySpace(tx, org))) throw new IsolationError();
@@ -345,7 +345,7 @@ export async function createOrganizationInvitation(
   return withTransactionRetry(() =>
     prisma.$transaction(async (tx) => {
       await lockOrganizationMembers(tx, input.organizationId);
-      await requireInvitationManager(tx, input.organizationId, input.userId);
+      await requireMembershipManager(tx, input.organizationId, input.userId);
       const existing = await tx.member.findFirst({
         where: {
           organizationId: input.organizationId,
@@ -420,7 +420,7 @@ export async function cancelOrganizationInvitation(
 ): Promise<boolean> {
   return prisma.$transaction(async (tx) => {
     await lockOrganizationMembers(tx, input.organizationId);
-    await requireInvitationManager(tx, input.organizationId, input.userId);
+    await requireMembershipManager(tx, input.organizationId, input.userId);
     const { count } = await tx.invitation.updateMany({
       where: { id: input.invitationId, organizationId: input.organizationId, status: PENDING },
       data: { status: "canceled" },
@@ -565,7 +565,12 @@ export async function acceptOrganizationInvitation(
           });
         }
         if (company) {
-          const spaceId = await ensureCompanyHomeInTransaction(tx, organizationId, input.userId);
+          const spaceId = await ensureCompanyHomeInTransaction(
+            tx,
+            organizationId,
+            input.userId,
+            "join",
+          );
           if (!spaceId) throw new OrganizationInvitationNotFoundError();
           return { organizationId, spaceId };
         }
@@ -625,8 +630,23 @@ export async function setOrganizationMemberRole(
 ) {
   return prisma.$transaction(async (tx) => {
     await lockOrganizationMembers(tx, input.organizationId);
-    await requireManager(tx, input.organizationId, input.userId);
-    const target = await memberRole(tx, input.organizationId, input.memberUserId);
+    await requireMembershipManager(tx, input.organizationId, input.userId);
+    const company = companyWorkspaceOrg() === input.organizationId;
+    // The company manager check has locked the mapped shared Space. A
+    // private-first company need not have a legacy default Space.
+    const target = company
+      ? (
+          await tx.member.findFirst({
+            where: {
+              organizationId: input.organizationId,
+              userId: input.memberUserId,
+              role: { in: ["owner", "admin", "member"] },
+              user: { deactivatedAt: null },
+            },
+            select: { role: true },
+          })
+        )?.role
+      : await memberRole(tx, input.organizationId, input.memberUserId);
     if (!target) throw new OrganizationMemberNotFoundError();
     if (target === "owner") throw new OrganizationOwnerUnchangeableError();
     await tx.member.update({
@@ -635,6 +655,7 @@ export async function setOrganizationMemberRole(
       },
       data: { role: input.role },
     });
+    if (company) await syncCompanyHuman(tx, input.organizationId, input.memberUserId, "role");
     const demotedEpoch =
       target === "admin" && input.role === "member"
         ? await advanceAdminEpoch(tx, input)
@@ -670,7 +691,7 @@ export async function revokeOrganizationMember(
 ) {
   return prisma.$transaction(async (tx) => {
     await lockOrganizationMembers(tx, input.organizationId);
-    await requireManager(tx, input.organizationId, input.userId);
+    await requireMembershipManager(tx, input.organizationId, input.userId);
     if (input.memberUserId === input.userId) throw new OrganizationAdminRequiredError();
     const target = await tx.member.findUnique({
       where: {
@@ -680,6 +701,7 @@ export async function revokeOrganizationMember(
     });
     if (!target) throw new OrganizationMemberNotFoundError();
     if (isOwnerRole(target.role)) throw new OrganizationOwnerUnchangeableError();
+    // The member trigger revokes governance identity and seats in this same transaction.
     if (target.role !== GUEST_ROLE)
       await tx.member.update({
         where: {

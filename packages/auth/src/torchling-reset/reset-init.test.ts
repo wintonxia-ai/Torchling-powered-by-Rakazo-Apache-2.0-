@@ -89,6 +89,10 @@ function persistence() {
           return 1;
         }
         expect(locked).toBe(true);
+        if (sql.includes("sync_company_human(")) {
+          expect(args).toEqual([org, uid, "login"]);
+          return 1;
+        }
         if (sql.includes("ensure_workspaces(")) {
           expect(args).toEqual([org, uid]);
           if (!eligible()) return 0;
@@ -213,6 +217,11 @@ function fixture() {
   const prisma = {
     authData,
     $queryRaw: db.query,
+    $executeRaw: vi.fn(async (strings: TemplateStringsArray, ...args: unknown[]) => {
+      expect(strings.join("?")).toContain("sync_company_human(");
+      expect(args).toEqual([org, uid, "login"]);
+      return 1;
+    }),
     $transaction: db.transaction,
     user: { findUnique: async () => ({ locale: "en" }) },
     pageApp: { deleteMany: revoke },

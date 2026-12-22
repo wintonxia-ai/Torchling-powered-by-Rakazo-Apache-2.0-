@@ -19,10 +19,18 @@ function enterpriseError(
   if (error.kind === "rate") return "模型请求过于频繁，请稍后重试。";
   if (error.kind === "context") return "对话内容过长，请缩短消息或压缩上下文后重试。";
   if (
+    error.status !== 402 &&
+    /\bbilling\b|计费策略/i.test(error.details) &&
+    (/\binvalid_type\b|配置缺失|未配置/i.test(error.details) ||
+      (/\bpolicies\b|\bconfig(?:uration)?\b/i.test(error.details) &&
+        /\b(?:undefined|missing|required|null)\b/i.test(error.details)))
+  )
+    return "企业模型与计费策略尚未配置完整，请联系企业管理员核查服务端配置。";
+  if (
     error.recovery === "plan" ||
     error.status === 402 ||
     ["quota", "credits", "credit", "key", "budget"].includes(error.kind ?? "") ||
-    /配额|额度|余额|quota|credits|billing|computer hours/i.test(error.details)
+    /配额|额度|余额|quota|credits|computer hours/i.test(error.details)
   )
     return "当前可用额度不足，请联系企业管理员在「管理 → 用量」中核查。";
   if (

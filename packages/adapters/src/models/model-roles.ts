@@ -102,6 +102,7 @@ export async function effectiveModelRole(
 ): Promise<EffectiveModelRole> {
   const own = await appliedModelRole(prisma, scope, role, requested);
   if (own.primary) return { ...own, primarySource: "member" };
+  if (companyWorkspaceOrg()) return { primary: null, backups: [], primarySource: null };
   const deployment = deploymentModelRole(role, defaults);
   return {
     primary: deployment.primary,
@@ -193,50 +194,29 @@ export async function selectedOrganizationModelConnection(
           },
         }
       : organizationModelConnectionIn(membershipScope, id);
-    if (org && id.startsWith("reply_")) {
+    if (org) {
       const access = await prisma.organization.findFirst({
         where: { AND: [{ id: org }, accessFilter.organization] },
         select: { id: true },
       });
       if (!access) return null;
-      // Recheck the exact platform role and credential at use time, including after revocation.
-      const [reply] = await prisma.$queryRaw<
+      // Role-specific ids cannot turn an approval or computer credential into a router candidate.
+      const [row] = await prisma.$queryRaw<
         { ciphertext: string; secretId: string; supportsImages: boolean }[]
       >`
-        SELECT s.ciphertext,s.id AS "secretId",c."supportsImages"
-        FROM torchling_governance.platform_reply_models v
-        JOIN torchling_governance.platform_reply_source src ON src.org=v."organizationId"
-        JOIN public.member m ON m.id=src.membership AND m."organizationId"=src.org
-        JOIN public.user_model_role_choices r ON r."userId"=m."userId" AND r.role='main'
-          AND r.position=v.position AND r.provider=v.provider AND r."modelId"=v."modelId"
-        JOIN public.user_model_credentials c ON c.id=r."credentialId" AND c."userId"=m."userId" AND c.provider=r.provider
-        JOIN public.secrets s ON s.id=c."secretId" AND s."userId"=m."userId" AND s.kind='model'
-          AND s."spaceId" IS NULL AND s."organizationId" IS NULL
-        JOIN public."user" consumer ON consumer.id=${scope.userId} AND consumer."deactivatedAt" IS NULL
-        JOIN public.spaces space ON space.id=${scope.spaceId} AND space."organizationId"=src.org
-          AND space."pausedAt" IS NULL AND space."deletingAt" IS NULL
-        WHERE src.org=${org} AND v.id=${id} AND v.provider=${provider} AND v."modelId"=${modelId}`;
-      return reply ?? null;
+        SELECT c.ciphertext,c."secretId",c."supportsImages" FROM torchling_governance.enterprise_role_models r
+        JOIN public.organization_model_connections c ON c.id=r.id AND c."organizationId"=r."organizationId"
+        JOIN public."user" u ON u.id=${scope.userId} AND u."deactivatedAt" IS NULL
+        JOIN public.spaces s ON s.id=${scope.spaceId} AND s."organizationId"=r."organizationId"
+           AND s."pausedAt" IS NULL AND s."deletingAt" IS NULL
+        WHERE r."organizationId"=${org} AND r.provider=${provider} AND r."modelId"=${modelId}
+          AND CASE WHEN r.role='main' THEN r.alias=${id} OR r.id=${id} ELSE r.role||':'||r.id=${id} END`;
+      return row ?? null;
     }
-    const row = await prisma.organizationModelConnection.findFirst({
-      where: { id, provider, modelId, ...(org ? { organizationId: org } : {}), ...accessFilter },
+    return prisma.organizationModelConnection.findFirst({
+      where: { id, provider, modelId, ...accessFilter },
       select: { ciphertext: true, secretId: true, supportsImages: true },
     });
-    if (!row || row.ciphertext || !org) return row;
-    // A linked model can use only the publisher's saved model connection while the
-    // organization grant, membership, model and requesting member are all still valid.
-    const [linked] = await prisma.$queryRaw<
-      { ciphertext: string; secretId: string; supportsImages: boolean }[]
-    >`
-      SELECT s.ciphertext,s.id AS "secretId",model."supportsImages" FROM public.organization_model_connections model
-      JOIN torchling_governance.available_router_models visible ON visible.id=model.id
-      JOIN public.user_model_credentials c ON c.id=model."torchlingCredentialId" AND c.provider=model.provider
-      JOIN public.secrets s ON s.id=c."secretId" AND s."userId"=c."userId" AND s.kind='model' AND s."spaceId" IS NULL AND s."organizationId" IS NULL
-      JOIN public.member consumer ON consumer."organizationId"=model."organizationId" AND consumer."userId"=${scope.userId}
-      JOIN public."user" u ON u.id=consumer."userId" AND u."deactivatedAt" IS NULL
-      JOIN public.spaces space ON space.id=${scope.spaceId} AND space."organizationId"=consumer."organizationId"
-      WHERE model.id=${id} AND model."organizationId"=${org} AND model.provider=${provider} AND model."modelId"=${modelId}`;
-    return linked ?? null;
   });
 }
 
@@ -314,6 +294,18 @@ export function selectConfiguredModel(input: {
   defaults: DeploymentModelDefaults;
 }) {
   const { override: bot, overrideCredential, main } = input;
+  if (companyWorkspaceOrg()) {
+    const allowed = main?.organizationConnectionId ? main : null;
+    return {
+      provider: allowed?.provider,
+      id: allowed?.modelId ?? null,
+      credential: null,
+      connectionId: allowed
+        ? ORGANIZATION_MODEL_CONNECTION_PREFIX + allowed.organizationConnectionId
+        : undefined,
+      thinkingLevel: allowed?.thinkingLevel ?? null,
+    };
+  }
   const hasOverride = Boolean(bot?.modelProvider && usableModelId(bot.modelId));
   // A model runs on its own connection, or on the deployment's for its funded provider.
   const runnable = (

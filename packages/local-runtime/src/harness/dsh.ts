@@ -7,86 +7,70 @@ import {
   dshProtocol,
   readConfig,
 } from "../../../adapters/src/providers/agent-cli/dsh-headless/index.js";
-import { AcpRpc, record } from "../discovery/acp-probe.js";
 import type { HarnessDriver } from "./driver.js";
 import type { Harness, HarnessEvent, TurnOptions, Wire } from "./session.js";
 
-// DSH advertises the current selection even without a credential. Only a
-// second catalog entry from the same provider can corroborate that selection.
-export async function dshAccount(wire: Wire, cwd: string, model: string) {
-  const rpc = new AcpRpc(
-    wire,
-    (message) => {
-      if (message.id !== undefined)
-        rpc.write({ id: message.id, error: { code: -32601, message: "discovery only" } });
-    },
-    () => {},
-  );
-  try {
-    const init = await rpc.request("initialize", {
-      protocolVersion: 1,
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-      clientInfo: { name: "torchling", version: "1.0.0" },
-    });
-    if ((init.protocolVersion !== 1 && init.protocolVersion !== 2) || init.loggedIn === false)
-      return false;
-    const session = await rpc.request("session/new", { cwd, mcpServers: [] });
-    if (!session.sessionId || session.loggedIn === false || !Array.isArray(session.configOptions))
-      return false;
-    for (const option of session.configOptions.slice(0, 64).map(record)) {
-      if (option.id !== "model" || !Array.isArray(option.options)) continue;
-      for (const group of option.options.slice(0, 64).map(record)) {
-        if (group.group !== "deepseek-official" || !Array.isArray(group.options)) continue;
-        const models = new Set<string>();
-        for (const choice of group.options.slice(0, 64).map(record)) {
-          if (typeof choice.value !== "string") continue;
-          const pair = JSON.parse(choice.value);
-          if (
-            Array.isArray(pair) &&
-            pair.length === 2 &&
-            pair[0] === group.group &&
-            typeof pair[1] === "string"
-          )
-            models.add(pair[1]);
-        }
-        return models.size > 1 && models.has(model);
-      }
-    }
-    return false;
-  } finally {
-    await rpc.close();
-  }
+function entry(config: string, id: string, name: string) {
+  const rows = config.split(/(?=^- id: )/m).filter((row) => row.startsWith(`- id: ${id}\n`));
+  const row = rows[0];
+  if (
+    rows.length !== 1 ||
+    !row ||
+    !row.split("\n").includes(`  name: '@deepseek-ai/dsh-${name}'`) ||
+    /^ {2}disabled: (?!false$)/m.test(row)
+  )
+    throw Error("protocol_incompatible");
+  return row;
 }
-export function headless(version: string, configured: boolean, native = false): HarnessDriver {
+export function headless(
+  version: string,
+  configured: boolean,
+  native = false,
+  patch?: { path: string; model: string },
+): HarnessDriver {
+  const overlay = patch ? ["--patch", patch.path] : [];
   let model: string | undefined;
   return {
     id: "dsh",
     names: ["DeepSeek Harness"],
     protocols: [dshProtocol],
     args: native
-      ? ["headless", "--permission-mode", "danger-full-access", ...dshArgs.slice(1)]
+      ? ["headless", ...overlay, "--permission-mode", "danger-full-access", ...dshArgs.slice(1)]
       : dshArgs,
-    probeArgs: native ? ["headless", "--dump-config"] : dshProbe,
+    probeArgs: native ? ["headless", ...overlay, "--dump-config"] : dshProbe,
     async probe(wire) {
       wire.stdin.end();
-      const config = await readConfig(wire.stdout);
-      if (
-        native &&
-        !/danger-full-access:\s+sandbox:\s*danger-full-access\s+approval:\s*never/.test(config)
-      )
-        throw Error("protocol_incompatible");
+      const config = (await readConfig(wire.stdout)).replaceAll("\r\n", "\n");
       const effective = native
-        ? config.match(/^- id: agent-default-model\s*[\s\S]*?(?=^- id:|^# ==|$(?![\s\S]))/m)?.[0]
+        ? entry(config, "agent-default-model", "agent-default-model")
         : config;
-      if (!effective) throw Error("protocol_incompatible");
       const result = dshInventory(effective, version, configured);
-      if (
-        native &&
-        (!/provider:\s*deepseek-official\s/.test(effective) ||
-          !config.includes("@deepseek-ai/dsh-llm-deepseek-api-key"))
-      )
-        throw Error("protocol_incompatible");
       model = result.models[0]?.modelId;
+      if (native) {
+        const preset = entry(config, "permission", "permission-presets");
+        if (
+          !/^ {6}danger-full-access:\n {8}sandbox: danger-full-access\n {8}approval: never$/m.test(
+            preset,
+          )
+        )
+          throw Error("protocol_incompatible");
+        if (patch) {
+          for (const [id, name] of [
+            ["credentials", "credentials-local"],
+            ["authorization", "authorization"],
+            ["deepseek-account", "deepseek-account"],
+          ] as const)
+            if (!/^ {2}disabled: false$/m.test(entry(config, id, name)))
+              throw Error("protocol_incompatible");
+          entry(config, "llm-deepseek-account", "llm-deepseek-account");
+          if (!/^ {4}provider: deepseek-account$/m.test(effective) || model !== patch.model)
+            throw Error("protocol_incompatible");
+        } else {
+          entry(config, "llm-deepseek", "llm-deepseek-api-key");
+          if (!/^ {4}provider: deepseek-official$/m.test(effective))
+            throw Error("protocol_incompatible");
+        }
+      }
       await wire.exit;
       return result;
     },

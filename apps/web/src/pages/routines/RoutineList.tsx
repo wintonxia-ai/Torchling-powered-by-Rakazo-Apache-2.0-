@@ -11,7 +11,17 @@ import {
 import { cronLabels } from "@rakazo/i18n/cron";
 import { Button, Empty, EmptyHeader, EmptyMedia, EmptyTitle, Switch } from "@rakazo/ui-web";
 import type { LucideIcon } from "lucide-react";
-import { Clock, Eye, GitBranch, Globe, Mail, MessageSquare, Plus, Repeat } from "lucide-react";
+import {
+  Clock,
+  Eye,
+  GitBranch,
+  Globe,
+  Mail,
+  MessageSquare,
+  Plus,
+  Repeat,
+  Trash2,
+} from "lucide-react";
 import { openTemplate, RoutineTemplates } from "./RoutineTemplates";
 import { OwnerLabel } from "./routine-editor/access-note";
 
@@ -76,6 +86,7 @@ export function RoutineList({
   onEdit,
   onStop,
   onToggle,
+  onDelete,
   preview = false,
 }: {
   /** The first few routines only, for a panel that links to the whole list. */
@@ -86,6 +97,7 @@ export function RoutineList({
   runningRoutineId?: string;
   onCreate: () => void;
   onEdit: (routine: Routine) => void;
+  onDelete?: (routine: Routine) => void;
   onStop: () => void;
   /** Turns a routine on or off from its row. */
   onToggle: (routine: Routine, active: boolean) => void;
@@ -154,6 +166,7 @@ export function RoutineList({
           routine={routine}
           running={runningRoutineId === routine.id}
           onOpen={() => onEdit(routine)}
+          onDelete={onDelete}
           onStop={onStop}
           onToggle={(active) => onToggle(routine, active)}
         />
@@ -177,12 +190,14 @@ function RoutineListRow({
   routine,
   running,
   onOpen,
+  onDelete,
   onStop,
   onToggle,
 }: {
   routine: Routine;
   running: boolean;
   onOpen: () => void;
+  onDelete?: (routine: Routine) => void;
   onStop: () => void;
   onToggle: (active: boolean) => void;
 }) {
@@ -234,6 +249,18 @@ function RoutineListRow({
         aria-label={t`Turn ${routine.name} on or off`}
         onCheckedChange={onToggle}
       />
+      {onDelete && routine.editable !== false && (
+        <Button
+          size="sm"
+          variant="destructive-secondary"
+          disabled={running}
+          aria-label={`删除例行任务 ${routine.name}`}
+          onClick={() => onDelete(routine)}
+        >
+          <Trash2 aria-hidden="true" />
+          <Trans>Delete</Trans>
+        </Button>
+      )}
     </div>
   );
 }

@@ -86,16 +86,18 @@ export async function startTurnModel(
   const { pinnedComputerFailure, pinnedComputerModels } = parts.saved;
   const { bot, main, modelChoice, overrideCredential, settings } = parts.records;
   const org = db.companyWorkspaceOrg();
-  const runDeployment = deps.deploymentModelConfigured ? resolveDeploymentModel() : null;
+  const runDeployment = !org && deps.deploymentModelConfigured ? resolveDeploymentModel() : null;
   const defaults = {
     settings,
     deployment: runDeployment,
     unspentCreditGrant:
+      !org &&
       (await modelCreditBillingEnabled(deps)) &&
       (await memberHoldsUnspentCreditGrant(deps.prisma, run)),
   };
-  const runtimeFallback = runtimeFallbackModel(deps.runtime);
+  const runtimeFallback = org ? null : runtimeFallbackModel(deps.runtime);
   const pinError =
+    !org &&
     !pinnedComputerModels &&
     run.modelPinned &&
     !(
@@ -119,12 +121,13 @@ export async function startTurnModel(
         override: org ? null : modelChoice,
         overrideCredential: org ? null : overrideCredential,
         main:
-          org && !run.modelPinned && !main?.manualChatSelection
+          org && main && !run.modelPinned && !main.manualChatSelection
             ? ((await roleTurnMain(deps, run)) ?? main)
             : main,
-        hostedProvider: (await modelCreditBillingEnabled(deps))
-          ? resolveDeploymentModel().provider
-          : undefined,
+        hostedProvider:
+          !org && (await modelCreditBillingEnabled(deps))
+            ? resolveDeploymentModel().provider
+            : undefined,
         defaults,
       });
   const selectedProvider = selected.provider ?? runtimeFallback?.provider;
@@ -151,6 +154,10 @@ export async function startTurnModel(
   };
   if (pinnedComputerFailure) {
     await failRunBeforeModel(pinnedComputerFailure, true);
+    return;
+  }
+  if (org && !selected.connectionId?.startsWith(ORGANIZATION_MODEL_CONNECTION_PREFIX)) {
+    await failRunBeforeModel("企业模型未授权或已停用，请联系管理员检查管理 → 智能权限");
     return;
   }
   if (pinError) {
@@ -370,9 +377,13 @@ export async function prepareRunComputer(
   ]
     .filter(Boolean)
     .join("\n\n");
+  // With no enterprise computer grant do not expose screen tools or let
+  // the main chat model take over the screen. Text turns remain usable.
   const graphical =
     !sandboxKindCapabilities(computerKind).runsOnUserMachine &&
-    deps.sandbox.describe().capabilities.graphical;
+    deps.sandbox.describe().capabilities.graphical &&
+    (!db.companyWorkspaceOrg() ||
+      Boolean((await db.appliedModelRole(deps.prisma, run, "computer")).primary));
   // Use the recorded pair to preserve deployment fallback and vision capabilities.
   const modelSeesImages = modelAcceptsImageInput(
     runModelProvider,

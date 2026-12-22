@@ -13,6 +13,7 @@ import {
 } from "@rakazo/db";
 import { createModelConnector } from "../models/model-credentials.js";
 import type { RouterContext } from "./context.js";
+import { enterprisePoolRoutes } from "./enterprise-model-pool.js";
 
 const connectionSummary = { id: true, provider: true, modelId: true, label: true } as const;
 
@@ -22,7 +23,8 @@ class OrganizationModelConnectionNotFoundError extends ClientError {
   }
 }
 
-export function organizationModelConnectionRoutes({ deps, authed, codexCatalog }: RouterContext) {
+export function organizationModelConnectionRoutes(ctx: RouterContext) {
+  const { deps, authed, codexCatalog } = ctx;
   const { verifyModelConnection } = createModelConnector(deps, codexCatalog);
   const procedures = authed.models.organizationConnections;
 
@@ -31,9 +33,10 @@ export function organizationModelConnectionRoutes({ deps, authed, codexCatalog }
   });
 
   return {
+    ...enterprisePoolRoutes(ctx),
     available: procedures.available.handler(({ context: { actor } }) =>
       runAsSystem("read organization model choices for a Space member", async () => {
-        // The company picker uses the account router. A legacy Space assignment
+        // The company picker uses the enterprise reply catalog. A legacy Space assignment
         // cannot be selected here, even by an older client.
         if (companyWorkspaceOrg()) return { connections: [], selectedId: null, canManage: false };
         const membership = await deps.prisma.spaceMember.findUnique({

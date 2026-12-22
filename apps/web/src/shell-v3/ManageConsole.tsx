@@ -1,11 +1,12 @@
 import { ChartNoAxesColumn, ListChecks, RadioTower, ScanSearch, ShieldCheck } from "lucide-react";
 import { Link, Navigate, useLocation, useSearchParams } from "react-router-dom";
 import { lazyComponent } from "../lib/platform/preload-recovery";
+import { SpaceRpcProvider } from "../lib/query/space-rpc";
 import { AdminDefaultsPage } from "../pages/auth/AdminDefaultsPage";
+import { CompanyUsageTable } from "../pages/auth/CompanyUsageTable";
 import { CompanyWorkspacesPage } from "../pages/auth/CompanyWorkspacesPage";
 import { TorchlingRouterSettings } from "../pages/model-settings/torchling-router-settings";
 import { DebugWindow } from "../pages/settings/DebugWindow";
-import { UsageSettingsPanel } from "../pages/settings/UsageSettingsPanel";
 import { ProjectAdmin } from "../pages/torchling/ProjectAdmin";
 import { GrokOrgPermissionsPanel as OrganizationPermissions } from "../pages/torchling/permissions/GrokOrgPermissionsPanel";
 import { Embedded } from "./Embedded";
@@ -75,7 +76,7 @@ export function ManageConsole({ tab }: { tab?: string }) {
     ([id]) => id !== "external-services" || !!activeSpaceId,
   );
   if (tab === "external-services" && (!activeSpaceId || data.admin !== true)) return <Forbidden />;
-  if (tab === "debug" ? !debugView : !data.admin) return <Forbidden />;
+  if (tab === "debug" ? !debugView : data.admin !== true) return <Forbidden />;
   const home = data.spaces.find((s) => s.kind === "private");
   const review = params.get("review");
   if ((!tab || tab === "collaboration") && (review === "project" || review === "bot"))
@@ -107,6 +108,11 @@ export function ManageConsole({ tab }: { tab?: string }) {
         {active === "permissions" ? (
           <div className="min-h-0 flex-1 overflow-auto">
             <div className="mx-auto w-full max-w-5xl px-4 pt-5 sm:px-6">
+              {data.admin === true && (
+                <SpaceRpcProvider spaceId={home?.id ?? activeSpaceId}>
+                  <AdminDefaultsPage key={data.uid} surface="embedded" userId={data.uid} />
+                </SpaceRpcProvider>
+              )}
               {home ? (
                 <TorchlingRouterSettings
                   key={JSON.stringify([data.uid, home.id])}
@@ -118,7 +124,6 @@ export function ManageConsole({ tab }: { tab?: string }) {
               )}
             </div>
             <OrganizationPermissions />
-            <AdminDefaultsPage surface="embedded" />
           </div>
         ) : (
           <div className="mx-auto w-full max-w-6xl px-2 py-4 md:p-6">
@@ -129,7 +134,9 @@ export function ManageConsole({ tab }: { tab?: string }) {
                 bots={data.publicBots}
               />
             )}
-            {active === "usage" && <UsageSettingsPanel />}
+            {active === "usage" && data.admin === true && (
+              <CompanyUsageTable key={data.uid} enterpriseOnly />
+            )}
             {active === "debug" && (
               <DebugWindow surface="embedded" access={data.admin ? "admin" : "approved"} />
             )}

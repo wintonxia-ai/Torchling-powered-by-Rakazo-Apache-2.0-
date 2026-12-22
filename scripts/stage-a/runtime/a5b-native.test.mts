@@ -605,3 +605,106 @@ it("locks a physical root across engines, denies stale permits and terminates on
     rmSync(dir, { recursive: true, maxRetries: 4 });
   }
 });
+
+it("verifies Desktop under JobHost, rechecks sign-out, runs the approved second model and removes every patch", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "tl-account-"));
+  const root = join(dir, "work");
+  try {
+    mkdirSync(root);
+    setup(dir);
+    vi.stubEnv("TORCHLING_AGENT_ID", "dsh");
+    vi.stubEnv("TORCHLING_INTERNET_CLIENT", "1");
+    vi.stubEnv("DSH_HOME", join(dir, "blank"));
+    mkdirSync(join(dir, "blank"));
+    const scenario = join(dir, "dsh", "scenario");
+    const patches = () =>
+      readFileSync(scenario + ".paths", "utf8")
+        .trim()
+        .split(/\r?\n/);
+    const clean = () => {
+      const paths = patches();
+      expect(new Set(paths).size).toBe(paths.length);
+      for (const path of paths) expect(existsSync(path)).toBe(false);
+    };
+    for (const [state, reason] of [
+      ["empty", "dsh_desktop_signed_out"],
+      ["expired", "dsh_desktop_expired"],
+      ["local_catalog", "dsh_catalog_unverified"],
+      ["unsafe", "protocol_incompatible"],
+    ] as const) {
+      writeFileSync(scenario, state);
+      const offline = await scanNative(root);
+      expect(offline.engines.size).toBe(0);
+      expect(offline.details[0]).toMatchObject({
+        reasonCode: reason,
+        status: state === "unsafe" ? "probe_failed" : "not_logged_in",
+        nativeAuthVerified: false,
+        jobVerified: false,
+        apiKeyProbe: { reason: "placeholder_only", acpModelCount: 1 },
+        configModelCount: 1,
+      });
+      clean();
+    }
+    writeFileSync(scenario, "verified");
+    const scan = await scanNative(root);
+    const model = "deepseek-v4-pro";
+    expect(scan.details[0]).toMatchObject({
+      status: "available",
+      phase: "ready",
+      reasonCode: "native_ready",
+      nativeAuthVerified: true,
+      jobVerified: true,
+      dshRoute: "deepseek-account",
+      configModelCount: 1,
+      acpModelCount: 2,
+      modelCount: 2,
+      desktopProbe: { emptyGroups: 1, reason: "verified" },
+      modelIds: ["deepseek-flash", model],
+    });
+    expect(JSON.stringify(scan.details)).not.toMatch(
+      /sessionId|disposable-test|account\.yml|[A-Z]:\\\\|@deepseek-ai/,
+    );
+    clean();
+    const engine = scan.engines.get("dsh");
+    if (!engine) throw Error("missing account engine");
+    const launch = () => engine.launch(() => Date.now() + 3500, model);
+    writeFileSync(scenario, "signed_out");
+    await expect(launch()).rejects.toThrow("login_required");
+    clean();
+    writeFileSync(scenario, "verified");
+    writeFileSync(join(root, "marker.txt"), "local proof");
+    const { task, driver, realRoot } = await launch();
+    try {
+      expect(task.mode).toBe("full_access");
+      const harness = driver.createHarness(task, {
+        work: root,
+        guard: () => {},
+        native: { mode: "full_access", model },
+      });
+      await harness.open(root, model, {
+        permissionMode: "full_access",
+        reasoningEffort: "default",
+      });
+      await harness.prompt("write");
+      const events = [];
+      for await (const e of harness.events(new AbortController().signal)) events.push(e);
+      expect(events.at(-1)).toMatchObject({ kind: "terminal", status: "completed" });
+      const exit = await task.exit;
+      expect(exit).toMatchObject({ code: 0, verified: true });
+      expect(exit.total).toBeGreaterThanOrEqual(2);
+      expect(readFileSync(join(root, "dsh.txt"), "utf8")).toBe("local proof+child");
+    } finally {
+      await task.terminate();
+      realRoot.release();
+    }
+    clean();
+    vi.stubEnv("TORCHLING_DSH_SHA256", undefined);
+    vi.stubEnv("TORCHLING_DSH_BUNDLE_SHA256", undefined);
+    expect((await scanNative(root)).details[0]?.reasonCode).toBe("pin_required");
+    vi.stubEnv("TORCHLING_DSH_BUNDLE_SHA256", "0".repeat(64));
+    expect((await scanNative(root)).details[0]?.reasonCode).toBe("binary_digest_mismatch");
+  } finally {
+    vi.unstubAllEnvs();
+    rmSync(dir, { recursive: true, maxRetries: 4 });
+  }
+}, 40000);

@@ -8,11 +8,7 @@ import type {
   RouterConfig as Config,
   RouterSnapshot as Snapshot,
 } from "../../lib/models/torchling-router";
-import {
-  accountModelLabel,
-  callRouter as call,
-  enableModelDescription,
-} from "../../lib/models/torchling-router";
+import { callRouter as call } from "../../lib/models/torchling-router";
 import { downloadArtifactBytes } from "../../lib/pages/artifact-open";
 
 export function TorchlingRouterSettings({ userId, spaceId }: { userId: string; spaceId: string }) {
@@ -81,18 +77,12 @@ export function TorchlingRouterSettings({ userId, spaceId }: { userId: string; s
   if (error && !data) return <Notice tone="error">{error.message}</Notice>;
   if (!data || !config) return <p role="status">正在读取智能路由…</p>;
   const dirty = draft && (draft.version !== data.config.version || draft.base !== data.config.base);
-  const candidates = data.candidates ?? [];
-  const pendingBase = candidates.find((m) => config.base === `account:${m.id}`);
   const models = [
     { value: "", label: "跟随本轮答复模型" },
     ...data.models.map((m) => ({ value: m.id, label: m.label || m.modelId })),
-    ...candidates.map((m) => ({
-      value: `account:${m.id}`,
-      label: `${accountModelLabel(m, candidates)}（可用于路由）`,
-    })),
   ];
-  if (config.base && !pendingBase && !data.models.some((m) => m.id === config.base))
-    models.push({ value: config.base, label: "原模型连接已移除" });
+  const unavailable = config.base && !data.models.some((m) => m.id === config.base);
+  const registered = data.versions.some((v) => v.version === config.version);
   return (
     <SettingsGroup
       title={
@@ -104,17 +94,23 @@ export function TorchlingRouterSettings({ userId, spaceId }: { userId: string; s
       className="mb-8"
       data-testid="torchling-router-settings"
     >
+      {unavailable && (
+        <Notice tone="error">
+          原基础模型已停用或撤销。请重新选择，或
+          <Button size="sm" variant="ghost" onClick={() => setDraft({ ...config, base: null })}>
+            改为跟随本轮答复模型
+          </Button>
+        </Notice>
+      )}
       <SettingsRow
         label="基础模型"
         labelFor={`${id}-base`}
-        description={
-          pendingBase ? enableModelDescription : "用于识别意图、匹配岗位并生成执行计划。"
-        }
+        description="仅可选用已启用的企业主模型，用于识别意图、匹配岗位并生成执行计划。"
         control={
           <OptionSelect
             id={`${id}-base`}
             className="w-56"
-            value={config.base ?? ""}
+            value={unavailable ? "" : (config.base ?? "")}
             disabled={write.isPending}
             options={models}
             onValueChange={(v) => setDraft({ ...config, base: v || null })}
@@ -129,10 +125,15 @@ export function TorchlingRouterSettings({ userId, spaceId }: { userId: string; s
             id={`${id}-release`}
             className="w-56"
             value={config.version}
-            options={data.versions.map((v) => ({
-              value: v.version,
-              label: `版本 ${v.version}`,
-            }))}
+            options={[
+              ...(registered
+                ? []
+                : [{ value: config.version, label: `当前版本 ${config.version}` }]),
+              ...data.versions.map((v) => ({
+                value: v.version,
+                label: `版本 ${v.version}`,
+              })),
+            ]}
             disabled={write.isPending}
             onValueChange={(v) => setDraft({ ...config, version: v })}
           />
@@ -159,7 +160,12 @@ export function TorchlingRouterSettings({ userId, spaceId }: { userId: string; s
             void upload(input);
           }}
         />
-        <Button size="sm" variant="ghost" disabled={loading} onClick={() => void download()}>
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={loading || !registered}
+          onClick={() => void download()}
+        >
           下载源码
         </Button>
         {dirty && (
@@ -172,7 +178,6 @@ export function TorchlingRouterSettings({ userId, spaceId }: { userId: string; s
                 {
                   action: "activate",
                   ...draft,
-                  ...(pendingBase ? { base: pendingBase.id, enableBase: true } : {}),
                 },
                 { onSuccess: () => toast.success("路由设置已生效") },
               )

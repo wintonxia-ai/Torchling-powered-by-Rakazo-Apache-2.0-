@@ -1,6 +1,7 @@
 import type { SecretStore } from "@rakazo/adapter-kit";
-import type { RouterConnection } from "@rakazo/adapters";
+
 import {
+  builtinVersion,
   compileRouter,
   routerSettings,
   routerVersion,
@@ -9,16 +10,12 @@ import {
 import type { Actor } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
-import { companyPolicyOrg, companyWorkspaceOrg, runAsSystemInTransaction } from "@rakazo/db";
+import { companyPolicyOrg, companyWorkspaceOrg } from "@rakazo/db";
 import type { Hono } from "hono";
 import { z } from "zod";
 import { parseJson } from "../../http/http-body.js";
 import { requestBodyLimit } from "../../http/request-body-limit.js";
-import {
-  accountRouterModels,
-  enableAccountRouterModel,
-  pickerCandidate,
-} from "../router-account-models.js";
+import { enterpriseRouterModels } from "../router-account-models.js";
 
 const path = "/api/v1/torchling/router";
 const write = z.discriminatedUnion("action", [
@@ -27,14 +24,14 @@ const write = z.discriminatedUnion("action", [
     action: z.literal("activate"),
     version: z.string().regex(routerVersionPattern),
     base: z.string().min(1).max(180).nullable(),
-    enableBase: z.literal(true).optional(),
+
     revision: z.number().int().nonnegative().max(2147483646),
   }),
 ]);
 export function mountExecutionRouter(
   app: Hono,
   prisma: PrismaClient,
-  secrets: Pick<SecretStore, "load">,
+  _secrets: Pick<SecretStore, "load">,
   origin: string,
   sessionFor: (request: Request) => Promise<{ actor: Actor } | null>,
 ) {
@@ -59,20 +56,6 @@ export function mountExecutionRouter(
         const org = await companyPolicyOrg(tx, session.actor, true);
         if (!org) throw new ClientError("NOT_FOUND", "企业不可用");
         const adminId = session.actor.userId;
-        let accountChoices: ReturnType<typeof accountRouterModels> | undefined;
-        const candidates = () =>
-          (accountChoices ??= accountRouterModels(tx, secrets, org, adminId));
-        const enable = async (id: string) => {
-          const source = (await candidates()).find((m) => m.id === id);
-          if (!source) throw new ClientError("BAD_REQUEST", "这条模型连接已不可用，请重新选择");
-          // The administrator and their credential were checked in tenant context.
-          // Only the guarded organization link write needs the native model service scope.
-          await runAsSystemInTransaction(
-            tx,
-            "link one verified admin model to its organization",
-            () => enableAccountRouterModel(tx, org, adminId, source),
-          );
-        };
         if (command) {
           await tx.$queryRaw`SELECT id FROM public.organization WHERE id=${org} FOR UPDATE`;
           if (command.action === "upload") {
@@ -95,8 +78,13 @@ export function mountExecutionRouter(
           } else {
             const current = await routerSettings(tx, org);
             const valid = await routerVersion(tx, org, command.version);
-            if (!valid) throw new ClientError("BAD_REQUEST", "请选择本企业已登记的路由版本");
-            if (command.enableBase && command.base) await enable(command.base);
+            // An empty version registry still has a built-in default. A base-only edit must not require uploading a plugin.
+            if (
+              !valid &&
+              !(command.version === builtinVersion && current.version === builtinVersion)
+            )
+              throw new ClientError("BAD_REQUEST", "请选择本企业已登记的路由版本");
+
             if (command.base) {
               const [model] = await tx.$queryRaw<
                 { id: string }[]
@@ -123,18 +111,12 @@ export function mountExecutionRouter(
         }
         const [config, models, versions] = await Promise.all([
           routerSettings(tx, org),
-          tx.$queryRaw<
-            RouterConnection[]
-          >`SELECT id,label,provider,"modelId" FROM torchling_governance.available_router_models WHERE "organizationId"=${org} ORDER BY label,id`,
+          enterpriseRouterModels(tx, org),
           tx.$queryRaw<
             { version: string; digest: string }[]
           >`SELECT version,digest FROM torchling_governance.router_versions WHERE org IN ('',${org}) ORDER BY registered_at DESC,version`,
         ]);
-        const published = new Set(models.map((m) => m.id));
-        const available = (await candidates())
-          .filter((m) => !published.has(m.id))
-          .map(pickerCandidate);
-        return { config, models, versions, candidates: available };
+        return { config, models, versions };
       });
       return c.json(result);
     } catch (e) {
