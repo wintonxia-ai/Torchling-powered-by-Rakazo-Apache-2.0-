@@ -46,18 +46,22 @@ export function forgetWavePool(tx: Tx) {
   active.delete(tx);
 }
 
+export type WorkTransactionMode = "default" | "read-only" | "locking-read";
+
 // SET LOCAL and transaction-local GUCs expire together. Never return a client
 // to the pool if PostgreSQL could not confirm the rollback.
 export async function workTransaction<T>(
   pool: Pool,
   run: (tx: Tx) => Promise<T>,
-  readOnly = false,
+  mode: WorkTransactionMode = "default",
 ) {
   const tx = await pool.connect();
   let discard = false;
   try {
     await tx.query("BEGIN");
-    if (readOnly) await tx.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+    if (mode === "read-only")
+      await tx.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+    if (mode === "locking-read") await tx.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
     await tx.query("SET LOCAL lock_timeout = '4s'");
     if (wavePool(pool)) await bindWavePool(pool, tx);
     const result = await run(tx);

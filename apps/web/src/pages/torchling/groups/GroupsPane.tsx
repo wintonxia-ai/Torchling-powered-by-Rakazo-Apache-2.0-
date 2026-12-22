@@ -47,7 +47,7 @@ function memberBadge(kind: "human" | "bot") {
 
 function buildTaskLink(spaceId: string, threadId: string, messageId: string): string {
   const q = new URLSearchParams({ mode: "create", spaceId, threadId, messageId });
-  return `/torchling/tasks?${q.toString()}`;
+  return `/w/tasks/list?${q.toString()}`;
 }
 
 function rid(): string {

@@ -11,7 +11,7 @@ import { runtimeProfileReady } from "../../../scripts/stage-a/prod/runtime-profi
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const fromDb = createRequire(join(root, "packages/db/package.json"));
-const planHash = "d58702eafd3e1ae7e06e716a7bf3af9ac428a2a24b274cdb67176f6a1fc638cd";
+const planHash = "f75a4aeb6f94901f9846dab24aa03edc23687c3df62ff6cc005167d0a304c553";
 const count = 377;
 const cli = "apps/api/dist/cli/migrate-database.js";
 const read = (path) => readFileSync(join(root, path));
@@ -343,6 +343,29 @@ async function audit(db, tables) {
   );
   assert.ok(binding, "Unexpected runtime binding privileges or policies");
   assert.ok((await one(db, runtimeProfileReady)).ready, "Unexpected full access constraints");
+  assert.ok(
+    (
+      await one(
+        db,
+        `SELECT has_schema_privilege('rakazo_w5_schedule','torchling_governance','USAGE')
+      AND NOT has_schema_privilege('rakazo_w5_schedule','torchling_governance','CREATE')
+      AND bool_and(c.relrowsecurity
+        AND NOT has_table_privilege('rakazo_w5_schedule',c.oid,'SELECT,DELETE,TRUNCATE,TRIGGER')
+        AND NOT has_any_column_privilege('rakazo_w5_schedule',c.oid,'INSERT,UPDATE,REFERENCES')
+        AND ARRAY(SELECT attname::text FROM pg_attribute
+          WHERE attrelid=c.oid AND attnum>0 AND NOT attisdropped
+            AND has_column_privilege('rakazo_w5_schedule',c.oid,attnum,'SELECT')
+          ORDER BY attname COLLATE "C") = expected.columns
+        AND EXISTS (SELECT FROM pg_policy WHERE polrelid=c.oid AND polname='narrow_w5_schedule'
+          AND NOT polpermissive AND polcmd='r' AND polroles=ARRAY['rakazo_w5_schedule'::regrole::oid]))
+      AS ready
+    FROM (VALUES ('public.member'::regclass,ARRAY['organizationId','role','userId']),
+                 ('public."user"'::regclass,ARRAY['deactivatedAt','id'])) AS expected(rel,columns)
+    JOIN pg_class c ON c.oid=expected.rel`,
+      )
+    ).ready,
+    "Unexpected W5 schedule privileges or policies",
+  );
   const { retention } = await one(
     db,
     `SELECT bool_and(c.relrowsecurity AND c.relforcerowsecurity

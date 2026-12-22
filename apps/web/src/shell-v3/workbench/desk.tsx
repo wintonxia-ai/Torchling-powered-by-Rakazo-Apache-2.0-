@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { Suspense, useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import { ErrorBoundary, SectionLoadFailed } from "../../components/ErrorBoundary";
+import { WorkbenchLoading } from "../../components/PageLoading";
 import { createSpaceRpc } from "../../lib/query/rpc";
 import { SpaceRpcProvider } from "../../lib/query/space-rpc";
 import { AiOrgInternalWorkflowPanel } from "../../pages/torchling/workflows/AiOrgInternalWorkflowPanel";
@@ -104,7 +105,12 @@ function Directory({
         </div>
         {selected && roster && (
           <SpaceTasks
-            key={JSON.stringify([roster.uid, selected.spaceId])}
+            key={JSON.stringify([
+              roster.uid,
+              selected.spaceId,
+              selected.botId,
+              selected.assignmentId,
+            ])}
             uid={roster.uid}
             card={selected}
           />
@@ -203,11 +209,7 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
     for (const k of drafts.keys()) if (!available.has(k)) drafts.delete(k);
   }, [drafts, roster]);
   const openMenu = () => setOpen(true);
-  const loading = (
-    <p role="status" className="m-auto text-body-sm text-muted-foreground">
-      正在打开会话…
-    </p>
-  );
+  const loading = <WorkbenchLoading />;
   return (
     <div
       data-testid="workbench-shell"

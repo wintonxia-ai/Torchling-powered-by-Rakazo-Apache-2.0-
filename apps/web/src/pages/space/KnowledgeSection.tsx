@@ -385,23 +385,27 @@ export function MemoryDocumentList({
       >
         {t`新建文档`}
       </Button>
-      <input
-        ref={importInputRef}
-        type="file"
-        accept=".md,.txt,text/markdown,text/plain"
-        aria-label={t`导入 Markdown 文件`}
-        className="sr-only"
-        onChange={(event) => void importMarkdown(event)}
-      />
-      <Button
-        variant="secondary"
-        size="sm"
-        type="button"
-        disabled={busy}
-        onClick={() => importInputRef.current?.click()}
-      >
-        {t`导入 Markdown`}
-      </Button>
+      <details className="basis-full">
+        <summary className="cursor-pointer text-body-sm text-muted-foreground">{t`从本机导入文档`}</summary>
+        <p className="my-2 text-body-sm text-muted-foreground">{t`选择不超过 200 KB 的 Markdown 或纯文本文件。预览并保存后，内容会加入知识库。`}</p>
+        <input
+          ref={importInputRef}
+          type="file"
+          accept=".md,.txt,text/markdown,text/plain"
+          aria-label={t`导入 Markdown 文件`}
+          className="sr-only"
+          onChange={(event) => void importMarkdown(event)}
+        />
+        <Button
+          variant="secondary"
+          size="sm"
+          type="button"
+          disabled={busy}
+          onClick={() => importInputRef.current?.click()}
+        >
+          {t`导入 Markdown`}
+        </Button>
+      </details>
     </div>
   );
   const createDialog = (
@@ -777,6 +781,7 @@ function SkillFields({
 
 /** Your own skills in this space, plus the built-in ones; plugin skills are listed by plugin. */
 export function AgentSkills({
+  canCreate = true,
   search = "",
   actionSlot,
   onViewChange,
@@ -784,6 +789,7 @@ export function AgentSkills({
   trainedIds,
 }: {
   search?: string;
+  canCreate?: boolean;
   actionSlot?: HTMLElement | null;
   onViewChange?: (viewing: boolean) => void;
   sourceFilter?: "builtin" | "user";
@@ -1157,7 +1163,7 @@ export function AgentSkills({
             ) : null}
           </div>
         </div>
-      ) : (sourceFilter === "builtin" && !actionSlot) || trainedIds ? null : (
+      ) : !canCreate || (sourceFilter === "builtin" && !actionSlot) || trainedIds ? null : (
         renderAction(
           <Button
             type="button"

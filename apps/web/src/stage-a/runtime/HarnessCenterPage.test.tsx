@@ -487,6 +487,10 @@ it("parses the frozen directory, node, pairing, preview, commit and replay respo
 it("derives four separate pairing and readiness states, without claiming a browser as this computer", async () => {
   await show({ ...data, nodes: [], limits: { ...data.limits, pairedCount: 0, onlineCount: 0 } });
   expect(host.textContent).toContain("待配对");
+  expect(host.textContent).not.toContain("Local Runtime");
+  expect(host.textContent).toContain("本机运行器");
+  expect(host.textContent).toContain("请先连接电脑");
+  expect([...host.querySelectorAll("button")].some((b) => b.textContent === "绑定")).toBe(false);
   const parsed = catalogSchema.parse(data);
   expect(computerState(parsed.nodes[1]!)).toBe("已配对待连接");
   expect(computerState({ ...parsed.nodes[0]!, enabled: false })).toBe("在线");
@@ -535,6 +539,8 @@ it("keeps healthy rows on partial failure, and prevents writes to a read-only di
   expect(host.textContent).toContain("展示上次发现结果");
   expect(button("添加远程电脑").disabled).toBe(true);
   expect(button("解绑").disabled).toBe(true);
+  expect(host.textContent).toContain("当前仅可查看绑定");
+  expect([...host.querySelectorAll("button")].some((b) => b.textContent === "绑定")).toBe(false);
   expect(button("重试").disabled).toBe(false);
 });
 it("links selection to configuration without mixing archived or paginated bots", async () => {
@@ -577,7 +583,8 @@ it("links selection to configuration without mixing archived or paginated bots",
   await click("清除搜索");
   expect(input.value).toBe("");
   await click(remote!.name);
-  expect(button("绑定").disabled).toBe(true);
+  expect([...host.querySelectorAll("button")].some((b) => b.textContent === "绑定")).toBe(false);
+  expect(host.textContent).toContain("请选择在线电脑");
   expect(host.textContent).toContain("上次发现结果");
 });
 it.each(["light", "dark"])("keeps command and short-lived code separate (%s)", async (theme) => {

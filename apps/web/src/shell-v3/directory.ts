@@ -18,6 +18,7 @@ export type Space = Person & { kind: string; manager?: boolean; nativeManager?: 
 export type Directory = {
   uid: string;
   admin: boolean;
+  evolutionEnabled?: boolean;
   canReviewBots?: boolean;
   posts?: {
     id: string;

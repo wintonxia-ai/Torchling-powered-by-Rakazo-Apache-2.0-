@@ -408,12 +408,15 @@ it("draws every bar on one baseline and puts the dates in a separate row", async
     await panel.pick("7 days");
     // jsdom does no layout, so this checks the structure that gives the shared baseline,
     // not the measured pixels.
+    const advanced = panel.container.querySelector("details");
+    expect(advanced?.open).toBe(false);
+    expect(advanced?.textContent).toContain("预留、核销与释放");
     const bars = panel.container.querySelector('[data-testid="usage-bars"]')!;
     const axis = panel.container.querySelector('[data-testid="usage-axis"]')!;
     expect(bars.children).toHaveLength(30);
     for (const bar of bars.children) {
       expect(bar.textContent).toBe("");
-      expect(bar.getAttribute("aria-label")).toMatch(/tokens/);
+      expect(bar.getAttribute("aria-label")).toContain("模型用量");
     }
     expect(bars.contains(axis)).toBe(false);
     expect(axis.getAttribute("aria-hidden")).toBe("true");

@@ -243,7 +243,7 @@ function BotDetails({ id, close, changePanel }: DialogProps & { id: string }) {
             initialSpec={params.get("spec") ?? undefined}
             url={`/api/v1/torchling/company-bots/${encodeURIComponent(id)}/private-chat/specs`}
           />
-        ) : !item.edit ? (
+        ) : !admin || !item.edit ? (
           <Summary item={item} initial={initial} />
         ) : item.kind === "public" ? (
           <EnterpriseProfile botId={id} initial={initial} />

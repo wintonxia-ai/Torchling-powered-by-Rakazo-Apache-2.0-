@@ -17,17 +17,19 @@ const bot = {
   space: "catalog",
   edit: false,
 };
+let admin = false;
 const detail = vi.fn();
 vi.mock("../../../shell-v3/workspace-context", async (original) => ({
   ...(await original()),
   useWorkspace: () => ({
-    data: { uid: "user", admin: false, spaces: [{ id: "home", kind: "private" }], bots: [] },
+    data: { uid: "user", admin, spaces: [{ id: "home", kind: "private" }], bots: [] },
     activeSpaceId: "home",
   }),
 }));
 
 let host: HTMLDivElement, root: ReturnType<typeof createQueryRoot>;
 beforeEach(() => {
+  admin = false;
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("matchMedia", () => ({
     matches: true,
@@ -94,6 +96,18 @@ async function until(assertion: () => void) {
 function dialog() {
   return document.querySelector('[role="dialog"][aria-modal="true"]');
 }
+
+it.each(["member", "admin", "owner"])(
+  "TLP1-10 %s can browse and only enterprise admins see organization management",
+  async (role) => {
+    admin = role !== "member";
+    await mount(base + "?group=public");
+    await until(() => expect(host.querySelector('a[href="' + botPath(bot.id) + '"]')).toBeTruthy());
+    const buttons = Array.from(host.querySelectorAll("button"), (b) => b.textContent?.trim());
+    for (const label of ["权限", "新建 AI 组织", "编入/调配组织", "添加 Bot"])
+      expect(buttons.includes(label)).toBe(admin);
+  },
+);
 
 it("opens a card in a portal and returns to the same collapsed directory after closing", async () => {
   const url = `${base}?group=public`;

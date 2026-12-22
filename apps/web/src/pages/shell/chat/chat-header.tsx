@@ -2,19 +2,27 @@ import { useLingui } from "@lingui/react/macro";
 import type { Bot, Group, ThreadSnapshot } from "@rakazo/contracts";
 import { MEETING_CALENDAR_RETURN_PARAM } from "@rakazo/contracts";
 import { BotAvatar, Button, GroupAvatar } from "@rakazo/ui-web";
-import { ChevronRight, Gift, Menu, Phone, Repeat, Video } from "lucide-react";
+import { ChevronRight, ClipboardCheck, Menu, Phone, Repeat, Video } from "lucide-react";
 import type { ReactNode } from "react";
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
-import { useBilling } from "../../../components/billing/SubscriptionGate";
+import {
+  cloneElement,
+  isValidElement,
+  lazy,
+  Suspense,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { IconTooltip } from "../../../components/IconTooltip";
-import { InviteDialog } from "../../../components/spaces/InviteDialog";
 import { WindowChrome } from "../../../components/WindowChrome";
 import { desktopBridge, windowChromeKind } from "../../../lib/platform/desktop";
+import { useEvolutionAccess } from "../../../shell-v3/enterprise-access";
 
 const MeetingsDialog = lazy(() => import("../meetings/meetings-dialog"));
 
-/** The floating header over the transcript: navigation, the chat's name, call and invite. */
+/** The floating header over the transcript: navigation, the chat's name, call and governance history. */
 export function ChatHeader({
   inGroup,
   active,
@@ -46,9 +54,7 @@ export function ChatHeader({
   onCall: (bot: Bot) => void;
 }) {
   const { t } = useLingui();
-  const billing = useBilling();
-  const referral = embeddedActions ? null : billing.status?.referral;
-  const [inviteOpen, setInviteOpen] = useState(false);
+  const evolution = useEvolutionAccess(undefined, active?.spaceId);
   const macChrome = windowChromeKind(desktopBridge()) === "darwin";
   const header = useRef<HTMLDivElement>(null);
   const embedded = Boolean(embeddedActions);
@@ -227,7 +233,13 @@ export function ChatHeader({
             {t`Routines`}
           </Button>
         ) : null}
-        {embeddedActions}
+        {isValidElement<{ to?: string; children: ReactNode }>(embeddedActions) &&
+        embeddedActions.type === Link &&
+        typeof embeddedActions.props.to === "string" &&
+        embeddedActions.props.to.startsWith("/w/org/ai-workflow?")
+          ? evolution &&
+            cloneElement(embeddedActions, {}, <ClipboardCheck className="size-5" aria-hidden />)
+          : embeddedActions}
         {phoneCallsEnabled && !inGroup && active ? (
           <IconTooltip label={inCall ? t`Open call` : t`Call`}>
             <Button
@@ -247,23 +259,7 @@ export function ChatHeader({
         {meetingsEnabled && !inGroup && active ? (
           <MeetingsControl key={active.id} botId={active.id} />
         ) : null}
-        {referral && !inGroup && active ? (
-          <IconTooltip label={t`Invite a friend`}>
-            <Button
-              variant="floating"
-              size="icon-lg"
-              aria-label={t`Invite a friend`}
-              onClick={() => setInviteOpen(true)}
-              className="app-no-drag"
-            >
-              <Gift strokeWidth={1.75} className="size-4.5" />
-            </Button>
-          </IconTooltip>
-        ) : null}
       </div>
-      {referral ? (
-        <InviteDialog referral={referral} open={inviteOpen} onOpenChange={setInviteOpen} />
-      ) : null}
     </div>
   );
 }

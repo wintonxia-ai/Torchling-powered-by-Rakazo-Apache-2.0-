@@ -832,3 +832,20 @@ it("limits quick creation to the still visible part of a stale multi-selection",
   await click(button("投标组"));
   expect(location.search).toContain("spaceId=project");
 });
+
+it.each([500, 503, 599])(
+  "preserves overview filters and retries a %i without blaming form input",
+  async (status) => {
+    let calls = 0;
+    request.mockImplementation(async (url) => {
+      if (!String(url).includes("work-overview")) return list([]);
+      return ++calls === 1 ? new Response(null, { status }) : overview(0);
+    });
+    await mount(<TasksPage />, "/w/tasks?scope=project&q=plan");
+    expect(host.textContent).toContain("任务服务暂时不可用，请稍后点击重试");
+    expect(host.textContent).not.toContain("核对内容");
+    await click(button("重试"));
+    expect(host.textContent).toContain("任务列表已恢复");
+    expect(location.search).toBe("?scope=project&q=plan");
+  },
+);

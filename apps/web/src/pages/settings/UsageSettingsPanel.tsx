@@ -226,7 +226,7 @@ export function UsageSettingsPanel({
         {[
           { label: t`Runs`, value: number(totals?.runs) },
           {
-            label: t`Tokens`,
+            label: t`模型用量`,
             value: `${number(totals?.totalTokens)}${totals?.tokensPartial ? "+" : ""}`,
           },
           { label: t`Cost`, value: cost(totals?.costUsd) },
@@ -239,11 +239,14 @@ export function UsageSettingsPanel({
           </SettingsCard>
         ))}
       </dl>
-      <p className="text-body-sm text-muted-foreground">
-        {range === "all" ? "全量历史" : "所选时段"}内，Token 总计按当前筛选范围汇总。+
-        表示部分数据缺失。明细仅展示可核实的分项，缺少输入或输出记录时显示
-        —，不能据此反推总量。预留、核销与释放按运行估算，费用未上报时不代表零支出。
-      </p>
+      <details>
+        <summary className="cursor-pointer text-body-sm font-medium">{t`高级详情`}</summary>
+        <p className="text-body-sm text-muted-foreground">
+          {range === "all" ? "全量历史" : "所选时段"}内，Token 总计按当前筛选范围汇总。+
+          表示部分数据缺失。明细仅展示可核实的分项，缺少输入或输出记录时显示
+          —，不能据此反推总量。预留、核销与释放按运行估算，费用未上报时不代表零支出。
+        </p>
+      </details>
 
       {overTime.length > 0 ? (
         <SettingsCard className="py-3">
@@ -259,7 +262,7 @@ export function UsageSettingsPanel({
                 : value === 0
                   ? 0
                   : Math.max(4, Math.round((value / maxTokens) * 100));
-              const label = t`${dayLabel(point.date)}: ${number(point.totalTokens)} tokens, ${cost(point.costUsd)}`;
+              const label = t`${dayLabel(point.date)}，模型用量 ${number(point.totalTokens)}，费用 ${cost(point.costUsd)}`;
               return (
                 <Tooltip key={point.date}>
                   <TooltipTrigger
@@ -388,7 +391,7 @@ export function UsageSettingsPanel({
                   <Trans>Runs</Trans>
                 </TableHead>
                 <TableHead className="text-right text-muted-foreground">
-                  <Trans>Tokens</Trans>
+                  <Trans>模型用量</Trans>
                 </TableHead>
                 <TableHead className="text-right text-muted-foreground">
                   <Trans>Cost</Trans>

@@ -14,7 +14,6 @@ import { SettingsGroup, SettingsRow } from "../../components/settings/SettingsRo
 import { VaultSettings } from "../../components/vault/VaultSettings";
 import { useSave, useSpaceQueries } from "../../lib/query/query";
 import { errorText } from "../../lib/query/user-error";
-import { ModelSettingsOverlay } from "../model-settings/ModelSettingsOverlay";
 import { MemoryProviderSettings } from "./MemorySettingsOverlay";
 import { VoiceSettingsOverlay } from "./VoiceSettingsOverlay";
 
@@ -84,11 +83,6 @@ export function SpaceSettingOverrides({
     busy?: boolean;
   }[] = [
     {
-      id: "models",
-      label: t`Models`,
-      panel: () => <ModelSettingsOverlay embedded scope="space" onClose={onClose} />,
-    },
-    {
       id: "voice",
       label: t`Voice`,
       panel: () => (
@@ -115,11 +109,6 @@ export function SpaceSettingOverrides({
     },
   ];
 
-  const visibleSettings =
-    import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1"
-      ? settings.filter(({ id }) => id !== "models")
-      : settings;
-
   if (overrides.data === undefined) {
     return overrides.isError ? (
       <Notice tone="error">
@@ -136,7 +125,7 @@ export function SpaceSettingOverrides({
   const memoryUnknown = ownsSpace && memory.isError;
   if (
     hideUntilCustomized &&
-    !visibleSettings.some(({ id }) => customized.includes(id)) &&
+    !settings.some(({ id }) => customized.includes(id)) &&
     !memoryCustomized &&
     !memoryUnknown &&
     !computerSize.data?.savedSize
@@ -148,7 +137,7 @@ export function SpaceSettingOverrides({
   return (
     <div className="space-y-3">
       <SettingsGroup title={t`Settings for this Space`} data-testid="space-setting-overrides">
-        {visibleSettings.map(({ id, label, panel, resetConfirmation, busy }) => {
+        {settings.map(({ id, label, panel, resetConfirmation, busy }) => {
           if (personalVault && id === "credentials") {
             return (
               <div key={id} className="px-4 py-3">

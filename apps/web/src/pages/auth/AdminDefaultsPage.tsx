@@ -98,12 +98,12 @@ function Defaults({ computer, embedded }: { computer: boolean; embedded: boolean
           </SectionHeading>
           <Badge variant="jade">管理员</Badge>
         </div>
-        <p className="text-body text-muted-foreground">设置成员没有个人模型时使用的服务和模型。</p>
+        <p className="text-body text-muted-foreground">配置企业智能路由使用的默认服务和模型。</p>
       </header>
       <div className="grid gap-5 rounded-2xl border bg-muted/50 p-3 sm:p-5 @3xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-5">
           <SettingsCard className="flex flex-1 flex-col gap-5 sm:p-6 [&_section]:mb-0 [&_form]:mt-5 [&_form]:gap-5">
-            <DeploymentModelSettings />
+            <DeploymentModelSettings enterprise={embedded} />
             {read.isPending && <p role="status">正在读取模型配置…</p>}
             {read.isError && (
               <Button
@@ -129,10 +129,10 @@ function Defaults({ computer, embedded }: { computer: boolean; embedded: boolean
             <SettingsCard>
               <section data-testid="deployment-computer-settings" className="space-y-3">
                 <SectionHeading>
-                  <Trans>Bot computers</Trans>
+                  {embedded ? "智能体运行环境" : <Trans>Bot computers</Trans>}
                 </SectionHeading>
                 <p className="text-body-sm text-muted-foreground">
-                  为 Bot 配置运行任务时使用的电脑提供商。
+                  为智能体选择运行任务时使用的电脑提供商。
                 </p>
                 <ComputerProviderSettings scope="deployment" />
               </section>
@@ -147,10 +147,10 @@ function Defaults({ computer, embedded }: { computer: boolean; embedded: boolean
               <span className="wrap-anywhere text-body font-medium text-tone-jade">{current}</span>
             }
           />
-          <SettingsRow label="适用范围" description="已设置个人模型的成员继续使用自己的配置。" />
+          <SettingsRow label="适用范围" description="作用于使用企业默认配置的会话。" />
           <SettingsRow label="访问权限" description="切换默认模型不会授予新的访问权限。" />
           <SettingsRow
-            label="Bot 电脑配置"
+            label="智能体运行环境"
             description={computer ? "可单独设置任务运行环境。" : "服务器未开放电脑提供商设置。"}
             control={
               <Badge variant={computer ? "sky" : "secondary"}>

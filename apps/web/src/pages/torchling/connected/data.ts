@@ -12,8 +12,21 @@ import { fetchWorkItems, WaveError, workScheduleKey } from "./wave5/schedule-wor
 export type WorkspaceDirectory = {
   uid: string;
   admin?: boolean;
-  spaces: { id: string; kind: string }[];
+  spaces: { id: string; kind: string; manager?: boolean }[];
 };
+
+// A shared directory may be browsable without allowing work in that space.
+export function scheduleSpaces(spaces: WorkspaceDirectory["spaces"]) {
+  return spaces
+    .filter(
+      ({ kind, manager }) =>
+        kind === "private" ||
+        kind === "project" ||
+        kind === "ai-organization" ||
+        (kind === "shared" && manager === true),
+    )
+    .map(({ id }) => id);
+}
 
 /** What the read-only accounts route answers for one section. */
 export type ConnectedAccounts = {

@@ -1,19 +1,19 @@
 import { useLingui } from "@lingui/react/macro";
-import type { BotAvatarSet } from "@rakazo/contracts";
 import { activeOrganizationForSpace, canManageOrganizationMembers } from "@rakazo/core";
 import { Button, SectionHeading } from "@rakazo/ui-web";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ComputerDeviceSettings } from "../../../components/computers/ComputerDeviceSettings";
+import { useNavigate } from "react-router-dom";
 import { Notice } from "../../../components/Notice";
 import { SettingsPageHeader } from "../../../components/settings/SettingsPageHeader";
+import { SettingsGroup, SettingsListRow } from "../../../components/settings/SettingsRows";
 import { OrganizationMembersSettings } from "../../../components/spaces/OrganizationMembersSettings";
 import { VaultSettings } from "../../../components/vault/VaultSettings";
-import { useQueryUserId, useSave, useSpaceQueries } from "../../../lib/query/query";
+import { useQueryUserId, useSpaceQueries } from "../../../lib/query/query";
 import { SpaceRpcProvider } from "../../../lib/query/space-rpc";
 import { organizationsQuery } from "../../../lib/spaces/organizations";
+import { useEnterpriseAdmin } from "../../../shell-v3/enterprise-access";
 import { homeOrganization } from "../../../shell-v3/home-organization";
 import { useWorkspaceHome } from "../../../shell-v3/workspace-context";
-import { ModelSettingsOverlay } from "../../model-settings/ModelSettingsOverlay";
 import { GeneralSettingsPanels } from "../../settings/AccountSettingsOverlay";
 import { MemorySettingsOverlay } from "../../settings/MemorySettingsOverlay";
 import { VoiceSettingsOverlay } from "../../settings/VoiceSettingsOverlay";
@@ -73,7 +73,7 @@ export function MembersPanel({ onBack }: { onBack: () => void }) {
 }
 
 type PanelProps = {
-  page: "general" | "models" | "vault" | "memory" | "voice" | "computer";
+  page: "general" | "vault" | "memory" | "voice";
   user: AccountActions["user"];
   onEditAccount: () => void;
   onBusyChange: (busy: boolean) => void;
@@ -88,17 +88,17 @@ export function SettingsPanel({ page, user, onEditAccount, onBusyChange, onClose
     ...queries.me.queryOptions(),
     enabled: page === "general",
   });
-  const spaces = useQuery({ ...queries.spaces.list.queryOptions(), enabled: page !== "computer" });
-  const style = useSave({
-    save: (botAvatarSet: BotAvatarSet, client) => client.preferences.update({ botAvatarSet }),
-    stale: [queries.me.key(), queries.spaces.list.key()],
-    failed: t`无法更新 Bot 风格`,
-  });
-  if (page === "computer") return <ComputerDeviceSettings />;
+  const spaces = useQuery(queries.spaces.list.queryOptions());
+  const navigate = useNavigate();
+  const admin = useEnterpriseAdmin(user.uid);
+  function go(path: string) {
+    onClose();
+    void navigate(path);
+  }
   if (spaces.isError) return <ReadError retry={() => void spaces.refetch()} />;
   if (!spaces.data) return <Loading />;
   const access = workspaceControls(spaces.data.spaces);
-  if (!access.showsSection(page)) {
+  if (page !== "general" && (!admin || (page !== "vault" && !access.showsSection(page)))) {
     return (
       <p
         role="status"
@@ -107,19 +107,8 @@ export function SettingsPanel({ page, user, onEditAccount, onBusyChange, onClose
     );
   }
   switch (page) {
-    case "models":
-      return (
-        <SpaceRpcProvider spaceId={access.home?.id ?? null}>
-          <ModelSettingsOverlay
-            embedded
-            scope="account"
-            showTorchlingRouter={access.accountAdmin}
-            onClose={onClose}
-          />
-        </SpaceRpcProvider>
-      );
     case "vault":
-      if (access.governed && !access.home) return <ReadError retry={() => void spaces.refetch()} />;
+      if (!access.home) return <ReadError retry={() => void spaces.refetch()} />;
       return (
         <SpaceRpcProvider spaceId={access.home?.id ?? null}>
           <VaultSettings scope={access.home ? "space" : "account"} onBusyChange={onBusyChange} />
@@ -150,22 +139,31 @@ export function SettingsPanel({ page, user, onEditAccount, onBusyChange, onClose
     return <ReadError retry={() => void me.refetch()} />;
   if (!me.data) return <Loading />;
   return (
-    <GeneralSettingsPanels
-      name={user.name}
-      email={user.email}
-      onEditAccount={onEditAccount}
-      accountControls={access.accountAdmin}
-      timezone={me.data.timezone}
-      onTimezoneChange={
-        access.accountAdmin
-          ? async (timezone, client) => {
-              const next = await client.preferences.update({ timezone });
-              queryClient.setQueryData(queries.me.queryKey(), next);
-            }
-          : undefined
-      }
-      botAvatarSet={me.data.botAvatarSet}
-      onBotAvatarSetChange={access.accountAdmin ? async (value) => style.run(value) : undefined}
-    />
+    <div className="space-y-6">
+      <GeneralSettingsPanels
+        name={user.name}
+        email={user.email}
+        onEditAccount={onEditAccount}
+        accountControls={false}
+        timezone={me.data.timezone}
+        onTimezoneChange={
+          access.accountAdmin
+            ? async (timezone, client) => {
+                const next = await client.preferences.update({ timezone });
+                queryClient.setQueryData(queries.me.queryKey(), next);
+              }
+            : undefined
+        }
+      />
+      <SettingsGroup>
+        {admin && (
+          <SettingsListRow label={t`智能权限`} onClick={() => go("/w/manage/permissions")} />
+        )}
+        <SettingsListRow
+          label={t`本机电脑与本地工具`}
+          onClick={() => go("/w/capability/harness")}
+        />
+      </SettingsGroup>
+    </div>
   );
 }

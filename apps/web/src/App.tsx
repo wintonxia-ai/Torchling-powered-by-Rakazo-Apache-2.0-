@@ -58,7 +58,7 @@ import { SharedPagePage } from "./pages/SharedPage";
 import { TorchlingHomePage } from "./pages/TorchlingHomePage";
 import { isStandalone } from "./pwa/standalone";
 import { CustomerPortal } from "./shell-v3/CustomerPortal";
-import { isCustomerPath } from "./shell-v3/runtime";
+import { isCustomerPath, isWorkbenchPath } from "./shell-v3/runtime";
 
 const ShellPage = lazyComponent(() => import("./pages/Shell").then((m) => m.ShellPage));
 
@@ -255,7 +255,11 @@ function SessionApp() {
   if (showSessionUnavailable(gate, nextHolding)) {
     return <SessionUnavailable refetch={session.refetch} />;
   }
-  const loadingScreen = pathname.startsWith("/sign-in") ? "login" : undefined;
+  const loadingScreen = pathname.startsWith("/sign-in")
+    ? "login"
+    : isWorkbenchPath(pathname)
+      ? "workbench"
+      : undefined;
   if (gate === "loading" && !nextHoldingAnonymous) {
     return <PageLoading screen={loadingScreen} data-rakazo-app-state="session-pending" />;
   }
@@ -532,7 +536,7 @@ function SessionApp() {
               <Route
                 element={
                   user ? (
-                    <SubscriptionGate fallback={<PageLoading />}>
+                    <SubscriptionGate fallback={<PageLoading screen={loadingScreen} />}>
                       <Outlet />
                     </SubscriptionGate>
                   ) : (

@@ -354,3 +354,23 @@ it("focuses a colleague picker, excludes self, and cancels without changing the 
     data.people = [];
   }
 });
+
+it("opens the group dialog from the empty conversation panel", async () => {
+  hasHistory = false;
+  await start();
+  await ready("发起群聊");
+  const create = [...host.querySelectorAll("button")].find((b) => b.textContent === "发起群聊");
+  await act(async () => create!.click());
+  expect(document.querySelector('[role="dialog"] input[aria-label="群名称"]')).toBeTruthy();
+});
+it("keeps the collaboration hint when no group space is available", async () => {
+  hasHistory = false;
+  space = null;
+  await start();
+  await ready("发起群聊");
+  expect(host.textContent).not.toContain("暂无可用的协作空间");
+  const create = [...host.querySelectorAll("button")].find((b) => b.textContent === "发起群聊");
+  await act(async () => create!.click());
+  await ready("暂无可用的协作空间");
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+});

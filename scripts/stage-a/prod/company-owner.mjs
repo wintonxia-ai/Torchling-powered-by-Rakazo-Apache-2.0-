@@ -81,7 +81,8 @@ export async function companyTransaction(database, url, work, { allowRc3Ledger =
       (SELECT count(*)=377 AND bool_and(finished_at IS NOT NULL AND rolled_back_at IS NULL)
         FROM public._prisma_migrations)
       AND (SELECT
-          (count(*)=152 AND min(step)=378 AND max(step)=529 AND bool_and(plan_sha256=$1))
+          (count(*)=153 AND min(step)=378 AND max(step)=530 AND bool_and(plan_sha256=$1))
+          OR (count(*)=152 AND min(step)=378 AND max(step)=529 AND bool_and(plan_sha256='d58702eafd3e1ae7e06e716a7bf3af9ac428a2a24b274cdb67176f6a1fc638cd'))
           OR (count(*)=151 AND min(step)=378 AND max(step)=528 AND bool_and(plan_sha256='3b67ca25cd1f2ed70f7a9434ea802e9eb2f2715eae4eafc2ac2927d982352959'))
           OR (count(*)=150 AND min(step)=378 AND max(step)=527
             AND bool_and(plan_sha256='5c2eba279d26c4497af3cd1f68e62a77242e9f73e5422d254556cb588031f181')
@@ -102,12 +103,15 @@ export async function companyTransaction(database, url, work, { allowRc3Ledger =
     ensure(
       audit.ready &&
         sha256(regular(manifest)) ===
-          "d58702eafd3e1ae7e06e716a7bf3af9ac428a2a24b274cdb67176f6a1fc638cd",
+          "f75a4aeb6f94901f9846dab24aa03edc23687c3df62ff6cc005167d0a304c553",
     );
     const expected = JSON.parse(regular(manifest).toString("utf8")).steps;
     const ledger = await db.query(
       "SELECT step,path,role_name,sha256 FROM torchling_install.migrations ORDER BY step",
     );
+    // Only the reviewed legacy plans used the original DBA preparation at step 500.
+    if (ledger.rows.at(-1)?.step < 530)
+      expected[499].sha256 = "51575649b853b40a7a02c39b7a2b9145871a313bfc876f6db810b8b99537d97b";
     for (const row of ledger.rows) {
       const step = expected[row.step - 1];
       ensure(step.path === row.path && step.role === row.role_name && step.sha256 === row.sha256);

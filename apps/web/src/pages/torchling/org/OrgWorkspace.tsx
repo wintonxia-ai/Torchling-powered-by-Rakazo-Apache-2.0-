@@ -124,6 +124,7 @@ export function OrgWorkspace({
                 <div className="torch-card-elevated min-w-0 flex-1 self-stretch overflow-y-auto rounded-xl">
                   <OrgMemberPane
                     rows={enterprisePaneRows(structure, selectedId)}
+                    departments={new Map(structure.nodes.map((node) => [node.id, node.name]))}
                     onOpenPersona={open}
                     onOpenRole={onOpenRole}
                   />
@@ -147,6 +148,7 @@ export function OrgWorkspace({
                 <div className="min-w-0 flex-1 space-y-4">
                   <div className="torch-card-elevated rounded-xl">
                     <OrgMemberPane
+                      group={selection.title}
                       rows={aiOrgPaneRows(structure, selectedId).map((member) => ({
                         type: "member" as const,
                         member,

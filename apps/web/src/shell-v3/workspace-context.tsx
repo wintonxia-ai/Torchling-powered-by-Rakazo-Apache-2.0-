@@ -22,6 +22,7 @@ import { debugSignal, useDebugAccess } from "../stage-a/schedule/debug-session";
 import { createArtifactActivity } from "./artifact-activity";
 import type { Directory } from "./directory";
 import { workingSpaces } from "./directory";
+import { EnterpriseAccess } from "./enterprise-access";
 import { botLabels } from "./file-spaces/labels";
 import { skillsRedirect, workspaceRoute } from "./registry";
 import { deniedAssignments, useSpaceSelection } from "./space-selection";
@@ -98,6 +99,7 @@ export function useWorkspace() {
 export function WorkspaceContextProvider({ uid, children }: { uid: string; children: ReactNode }) {
   const { pathname, search } = useLocation();
   const debugVersion = useDebugAccess();
+  const [blocked, setBlocked] = useState<{ uid: string; spaces: ReadonlySet<string> }>();
   const [live, setLive] = useState<{ uid: string; id: string }>();
   const [approved, setApproved] = useState<{ uid: string; session: AbortSignal } | null>(null);
   const [params] = useSearchParams();
@@ -125,6 +127,7 @@ export function WorkspaceContextProvider({ uid, children }: { uid: string; child
         s.kind === "private" ? { ...s, name: s.name.replace(/的工作台$/u, "的私人空间") } : s,
       );
       const subscription = r.headers.get("X-Torchling-Live");
+      data.evolutionEnabled = !!subscription && data.evolutionEnabled === true;
       if (!signal.aborted) setLive(subscription ? { uid, id: subscription } : undefined);
       if (!original.aborted && !signal.aborted)
         setApproved(
@@ -231,7 +234,7 @@ export function WorkspaceContextProvider({ uid, children }: { uid: string; child
         工作空间不可用 <Button onClick={() => void directory.refetch()}>重试</Button>
       </Notice>
     );
-  if (!data) return <PageLoading />;
+  if (!data) return <PageLoading screen={route === "workbench" ? "workbench" : undefined} />;
   // Groups also read the URL. Replace only known private links, never
   // retarget a revoked project or a conversation in an unknown space.
   if (
@@ -282,9 +285,30 @@ export function WorkspaceContextProvider({ uid, children }: { uid: string; child
         },
       }}
     >
-      <StageWorkspace uid={uid} space={activeSpaceId} id={live?.uid === uid ? live.id : undefined}>
-        {children}
-      </StageWorkspace>
+      <EnterpriseAccess.Provider
+        value={{
+          uid: data.uid,
+          admin: data.admin,
+          evolutionEnabled: data.evolutionEnabled,
+          blockedSpaces: blocked?.uid === uid ? blocked.spaces : undefined,
+          blockEvolution: (space) =>
+            setBlocked((current) => {
+              if (current?.uid === uid && current.spaces.has(space)) return current;
+              return {
+                uid,
+                spaces: new Set(current?.uid === uid ? current.spaces : []).add(space),
+              };
+            }),
+        }}
+      >
+        <StageWorkspace
+          uid={uid}
+          space={activeSpaceId}
+          id={live?.uid === uid ? live.id : undefined}
+        >
+          {children}
+        </StageWorkspace>
+      </EnterpriseAccess.Provider>
     </WorkspaceContext.Provider>
   );
 }

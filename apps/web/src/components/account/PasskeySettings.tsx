@@ -9,6 +9,7 @@ import {
   usePasskeysSupported,
   usePasskeysVersion,
 } from "../../lib/auth/passkeys";
+import { enterpriseUI } from "../../lib/enterprise";
 import { formatRelativeTime } from "../../lib/locale/relative-time";
 import { useSave } from "../../lib/query/query";
 import { ConfirmDialog } from "../ConfirmDialog";
@@ -60,11 +61,20 @@ function PasskeyList({ onRetry }: { onRetry: () => void }) {
   const change = useSave({
     save: async (action: () => Promise<{ error?: unknown }>) => {
       const result = await action().catch(() => {
-        throw new Error(t`Could not reach the server`);
+        throw new Error(
+          enterpriseUI() ? "未能完成验证，请检查设备或网络后重试。" : t`Could not reach the server`,
+        );
       });
-      // A cancelled prompt fails without a message, so nothing is shown.
-      if (result.error)
+      if (result.error) {
+        if (enterpriseUI()) {
+          const reason = passkeyErrorText(
+            result.error,
+            "无法验证通行密钥，请检查设备支持情况后重试。",
+          );
+          throw new Error(reason ?? "通行密钥验证已取消，可重新尝试。");
+        }
         throw new Error(passkeyErrorText(result.error, t`Could not continue`) ?? "");
+      }
       // Sent even after this list is gone: it remounts the list fresh and closes an open offer.
       passkeysChanged();
     },
@@ -99,9 +109,18 @@ function PasskeyList({ onRetry }: { onRetry: () => void }) {
             variant="secondary"
             size="sm"
             disabled={pending}
-            onClick={() => change.run(() => authClient.passkey.addPasskey())}
+            onClick={() =>
+              change.run(async () => {
+                const result = await authClient.passkey.addPasskey();
+                if (enterpriseUI() && !result.error) {
+                  if (!result.data) throw new Error("未完成通行密钥注册，请重试。");
+                  toast.success("已添加通行密钥");
+                }
+                return result;
+              })
+            }
           >
-            <Trans>Add passkey</Trans>
+            {pending && enterpriseUI() ? "正在验证…" : <Trans>Add passkey</Trans>}
           </Button>
         }
       >

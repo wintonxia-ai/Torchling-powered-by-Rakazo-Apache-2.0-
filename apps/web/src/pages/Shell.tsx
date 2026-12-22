@@ -336,10 +336,6 @@ function SpaceShell({
           active={active}
           peerBot={view.resolveBot}
           openNewSpace={() => dialogs.setNewSpaceOpen(true)}
-          onOpenBot={(bot) => {
-            openCreatedBot(bot);
-            void bestEffort("refresh bots after opening one", refreshBots());
-          }}
         />
       </Suspense>
 
@@ -412,9 +408,7 @@ function SpaceShell({
           </MessageSharing.Provider>
         </InboundOriginProvider>
       ) : embedded ? (
-        <p role="status" className="m-auto text-body-sm text-muted-foreground">
-          正在打开会话…
-        </p>
+        <PageLoading screen="workbench" />
       ) : (
         <PageLoading />
       )}

@@ -2,6 +2,7 @@
 
 import type { Deferred } from "@rakazo/core/test-async";
 import { deferred } from "@rakazo/core/test-async";
+import { toast } from "@rakazo/ui-web";
 import type { ComponentProps, ReactNode } from "react";
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -24,7 +25,7 @@ vi.mock("@rakazo/ui-web", () => {
       ...props
     }: ComponentProps<"button"> & { variant?: string; size?: string }) => <button {...props} />,
     Input: (props: ComponentProps<"input">) => <input {...props} />,
-    toast: { error: vi.fn() },
+    toast: { error: vi.fn(), success: vi.fn() },
     AlertDialog: Plain,
     AlertDialogAction: Plain,
     AlertDialogCancel: Plain,
@@ -69,6 +70,18 @@ function buttonNamed(label: string) {
   return [...host.querySelectorAll("button")].find((button) => button.textContent === label);
 }
 
+it("TLP1-16 confirms an interrupted registration instead of failing silently", async () => {
+  vi.stubEnv("VITE_TORCHLING_V3", "1");
+  vi.mocked(authClient.passkey.listUserPasskeys).mockResolvedValue({ data: [], error: null });
+  vi.mocked(authClient.passkey.addPasskey).mockResolvedValue({
+    data: null,
+    error: { code: "AUTH_CANCELLED" },
+  } as never);
+  await act(async () => root.render(<PasskeySettings />));
+  await act(async () => buttonNamed("Add passkey")!.click());
+  expect(toast.error).toHaveBeenCalledWith("通行密钥验证已取消，可重新尝试。");
+  expect(toast.success).not.toHaveBeenCalled();
+});
 it("reports a failed load with a retry instead of an empty list", async () => {
   vi.mocked(authClient.passkey.listUserPasskeys)
     .mockResolvedValueOnce({ data: null, error: { status: 500 } } as never)

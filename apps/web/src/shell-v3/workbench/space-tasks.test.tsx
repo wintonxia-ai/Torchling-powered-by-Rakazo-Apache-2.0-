@@ -26,15 +26,16 @@ const card: Card = {
   unread: 0,
 };
 
+let total = 3;
 vi.mock("./use-insight", () => ({
   useInsight: () => ({
     data: {
       data: {
         spaceId: card.spaceId,
         available: true,
-        total: 3,
-        counts: { running: 3, mine: 0, review: 0, done: 0, blocked: 0, total: 3 },
-        orders: ["核对方案", "准备交付", "协调排期"].map((title, index) => ({
+        total,
+        counts: { running: total, mine: 0, review: 0, done: 0, blocked: 0, total },
+        orders: ["核对方案", "准备交付", "协调排期"].slice(0, total).map((title, index) => ({
           ...card,
           id: `work&${index}`,
           state: "open",
@@ -97,6 +98,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   await act(async () => root.unmount());
+  total = 3;
   router.dispose();
   host.remove();
   vi.unstubAllGlobals();
@@ -115,6 +117,29 @@ async function open(target: HTMLElement, workId: string) {
   });
   expect(state.fromWorkbench).toMatchObject({ uid: "me", spaceId: card.spaceId, workId });
 }
+
+it("collapses only an empty board, keeps creation reachable and expands on demand", async () => {
+  const renderBoard = () =>
+    act(async () => root.render(<RouterProvider router={router} key={total} />));
+  total = 0;
+  await renderBoard();
+  expect(host.textContent).not.toContain("当前范围暂无任务");
+  const expand = host.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!;
+  expect(expand.textContent).toContain("展开");
+  expect(expand.textContent).toContain("0");
+  expect(host.querySelector('a[aria-label="在当前空间新建任务"]')?.getAttribute("href")).toContain(
+    "mode=create&leadBotId=bot",
+  );
+  await act(async () => expand.click());
+  expect(host.textContent).toContain("当前范围暂无任务");
+  expect(expand.getAttribute("aria-expanded")).toBe("true");
+  await act(async () => expand.click());
+  expect(host.textContent).not.toContain("当前范围暂无任务");
+  expect(localStorage.getItem("torchling.workbench.tasks.v1.me")).toBeNull();
+  total = 3;
+  await renderBoard();
+  expect(row("核对方案")).toBeTruthy();
+});
 
 it("opens the current user's live decision from the row action", async () => {
   const task = row("核对方案");

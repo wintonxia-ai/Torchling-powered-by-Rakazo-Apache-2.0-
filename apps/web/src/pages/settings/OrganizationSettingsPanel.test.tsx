@@ -229,7 +229,7 @@ describe("renaming the organization", () => {
   });
 
   it("keeps the enterprise panel free of a second key editor for owners", async () => {
-    vi.stubEnv("VITE_TORCHLING_ISOLATED_GOVERNANCE", "1");
+    vi.stubEnv("VITE_TORCHLING_V3", "1");
     try {
       await render();
       const panel = container.querySelector('[data-testid="organization-settings"]')!;

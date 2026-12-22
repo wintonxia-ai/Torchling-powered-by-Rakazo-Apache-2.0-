@@ -2,7 +2,7 @@ import { useLingui } from "@lingui/react/macro";
 import { Button, toast } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { Navigate, useNavigate } from "react-router-dom";
 import { Notice } from "../../../components/Notice";
 import { SETTINGS_CONTENT_WIDTH } from "../../../components/settings/SettingsRows";
 import { TorchlingModal } from "../../../components/TorchlingModal";
@@ -10,6 +10,7 @@ import { authClient } from "../../../lib/auth/auth";
 import { useSignOut } from "../../../lib/auth/sign-out";
 import { useSpaceQueries } from "../../../lib/query/query";
 import { SpaceRpcProvider } from "../../../lib/query/space-rpc";
+import { useEnterpriseAdmin } from "../../../shell-v3/enterprise-access";
 import type { SettingsPage } from "../../../shell-v3/settings-registry";
 import { settingsRegistry } from "../../../shell-v3/settings-registry";
 import { useWorkspace } from "../../../shell-v3/workspace-context";
@@ -72,19 +73,24 @@ function AccountSettings({
   const { t } = useLingui();
   const spaces = useQuery(useSpaceQueries().spaces.list.queryOptions());
   const access = spaces.data && workspaceControls(spaces.data.spaces);
+  const admin = useEnterpriseAdmin(account.user.uid);
   const sections = settingsRegistry.filter(
     ([id]) =>
       id === "account" ||
-      id === "computer" ||
       id === "general" ||
-      id === "vault" ||
-      access?.showsSection(id),
+      (admin &&
+        (id === "vault" || (id !== "models" && id !== "computer" && access?.showsSection(id)))),
   );
   const [selected, select] = useState(initialPage);
   const page = onNavigate ? initialPage : selected;
   const setPage = onNavigate ?? select;
   const [busy, setBusy] = useState(false);
   const blocked = busy || account.signingOut;
+  if (page === "computer") return <Navigate replace to="/w/capability/harness" />;
+  if (page === "models")
+    return <Navigate replace to={admin ? "/w/manage/permissions" : "/w/settings/general"} />;
+  if (!admin && page !== "general" && page !== "account")
+    return <Navigate replace to="/w/settings/general" />;
   const members = page === "members";
   const contentWidth = page === "memory" ? "" : `mx-auto ${SETTINGS_CONTENT_WIDTH}`;
   const title = members ? t`邀请成员` : settingsRegistry.find(([id]) => id === page)?.[1];
@@ -128,7 +134,7 @@ function AccountSettings({
               <AccountPanel
                 {...account}
                 singleSignOut={singleSignOut}
-                onInvite={() => setPage("members")}
+                onInvite={admin ? () => setPage("members") : undefined}
               />
             ) : (
               <SettingsPanel

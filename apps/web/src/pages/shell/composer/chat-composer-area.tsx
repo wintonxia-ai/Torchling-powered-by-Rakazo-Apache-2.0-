@@ -11,7 +11,9 @@ import { toast } from "@rakazo/ui-web";
 import { useIsMutating } from "@tanstack/react-query";
 import type { ComponentProps } from "react";
 import { Notice } from "../../../components/Notice";
+import { enterpriseUI } from "../../../lib/enterprise";
 import type { ArtifactTarget } from "../../../lib/pages/artifact-open";
+import { useEnterpriseAdmin } from "../../../shell-v3/enterprise-access";
 import { EnterpriseModelPicker } from "../chat/EnterpriseModelPicker";
 import type { Panel } from "../right-panel-state";
 import type { SettingsSection } from "../shell-overlay-url";
@@ -79,11 +81,10 @@ export function ChatComposerArea({
   setModelFocusRequest: (request: number) => void;
 }) {
   const { t } = useLingui();
-  const enterprise =
-    import.meta.env.VITE_TORCHLING_V3 === "1" ||
-    import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1";
+  const enterprise = enterpriseUI();
+  const admin = useEnterpriseAdmin(meId ?? null);
   const switching = useIsMutating({ mutationKey: ["save-bot-model", active?.id] }) > 0;
-  const explain = () => toast.info("模型渠道与密钥由企业管理员在管理中配置");
+  const explain = () => toast.info("请联系企业管理员在「管理 → 智能权限」中核查模型配置。");
   if (!active && !activeGroup) return null;
   const { replyTarget } = composer;
   const authorOf = (message: ThreadMessage) =>
@@ -108,17 +109,15 @@ export function ChatComposerArea({
         key={chatKey}
         draftKey={chatKey}
         enterToSend={enterToSend}
-        sendColors={
-          import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" ? undefined : sendColors
-        }
+        sendColors={enterprise ? undefined : sendColors}
         modelPicker={
-          enterprise && active && !inGroup ? (
+          enterprise && admin && active && !inGroup ? (
             <EnterpriseModelPicker
               disabled={recordingSkill || composer.sending}
               key={active.id}
               bot={active.id}
             />
-          ) : modelPicker && active && !inGroup ? (
+          ) : !enterprise && modelPicker && active && !inGroup ? (
             <ComposerModelPicker
               bot={active}
               disabled={recordingSkill}
@@ -160,7 +159,6 @@ export function ChatComposerArea({
           } else openSettings("models");
         }}
         onOpenConnections={enterprise ? explain : () => openSettings("models")}
-        onOpenBilling={() => openSettings("billing")}
         runError={composer.displayedRunError}
         runErrorId={composer.displayedRunErrorId}
         onRunErrorPresented={composer.handleRunErrorPresented}

@@ -2,8 +2,6 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import type {
   AccountChatPreferencesPatch,
   AccountSecurity,
-  Bot,
-  BotAvatarSet,
   SignInProvider,
 } from "@rakazo/contracts";
 import {
@@ -52,14 +50,13 @@ import { fetchAuthCapabilities } from "../../lib/auth/auth-capabilities";
 import { usePasskeysSupported } from "../../lib/auth/passkeys";
 import { toolActivityPreference } from "../../lib/chat/tool-activity-preference";
 import { composerEnterToSendPreference } from "../../lib/composer/composer-enter-to-send-pref";
+import { enterpriseUI } from "../../lib/enterprise";
 import { getActiveUiLocale, setUiLocale } from "../../lib/locale/i18n";
 import { keepTimezone } from "../../lib/locale/kept-timezone";
 import { timezoneLabel, timezoneOptions } from "../../lib/locale/local-timezone";
 import type { UiLocale } from "../../lib/locale/ui-locale";
 import { UI_LOCALES } from "../../lib/locale/ui-locale";
 import { desktopBridge } from "../../lib/platform/desktop";
-import type { BotsSidebarDensity } from "../../lib/preferences/bots-sidebar-density-pref";
-import { botsSidebarDensityPreference } from "../../lib/preferences/bots-sidebar-density-pref";
 import {
   chatPreferencesQuery,
   deviceChatPreferences,
@@ -71,7 +68,6 @@ import { getUiAppearancePreference, setUiAppearance } from "../../lib/preference
 import { useQueryUserId, useSave, useSpaceQueries } from "../../lib/query/query";
 import type { RpcClient } from "../../lib/query/rpc";
 import { authErrorText } from "../../lib/query/user-error";
-import { CustomAvatarsOption } from "../shell/bots/custom-avatars-option";
 import { AppIconPicker } from "./AppIconPicker";
 import { MemberAvatar } from "./MemberAvatar";
 
@@ -84,13 +80,8 @@ export type SettingsGeneralProps = {
   /** The user's saved IANA timezone, or null before one is set. */
   timezone?: string | null;
   onTimezoneChange?: (timezone: string, client: RpcClient) => Promise<void>;
-  /** The icon set new and unpinned bots wear; absent from servers that predate it. */
-  botAvatarSet?: BotAvatarSet;
-  onBotAvatarSetChange?: (set: BotAvatarSet) => Promise<void>;
   onAccountImported?: () => Promise<void>;
   onImportAgent?: () => void;
-  /** Opens a bot's chat, such as the one that makes a set of avatars. */
-  onOpenBot?: (bot: Bot) => void;
 };
 
 export function GeneralSettingsPanels({
@@ -101,11 +92,8 @@ export function GeneralSettingsPanels({
   onNameSaved,
   timezone = null,
   onTimezoneChange,
-  botAvatarSet,
-  onBotAvatarSetChange,
   onAccountImported,
   onImportAgent,
-  onOpenBot,
 }: SettingsGeneralProps) {
   const { t } = useLingui();
   const avatar = authClient.useSession().data?.user.image ?? null;
@@ -153,9 +141,6 @@ export function GeneralSettingsPanels({
   const [appearance, setAppearance] = useState<AppearancePreference>(() =>
     getUiAppearancePreference(),
   );
-  const sidebarDensity = botsSidebarDensityPreference.use();
-  const sidebarDensityLabelId = useId();
-  const botStyleLabelId = useId();
   const showToolActivity = toolActivityPreference.use();
   const enterToSend = composerEnterToSendPreference.use();
   const loadRemoteImages = remoteImagesPreference.use();
@@ -165,6 +150,7 @@ export function GeneralSettingsPanels({
   );
   const [providers, setProviders] = useState<SignInProvider[]>([]);
   const passkeysSupported = usePasskeysSupported();
+  const personalControls = !enterpriseUI() && accountControls;
   useEffect(() => {
     let active = true;
     void fetchAuthCapabilities()
@@ -342,66 +328,7 @@ export function GeneralSettingsPanels({
             />
           }
         />
-        {onBotAvatarSetChange ? (
-          <SettingsRow
-            description="原始使用默认头像，炬灵使用品牌头像。仅改变显示样式，不影响 Bot 的能力和设置。"
-            label={
-              <span id={botStyleLabelId}>
-                <Trans>Bot style</Trans>
-              </span>
-            }
-            control={
-              <ToggleGroup
-                aria-labelledby={botStyleLabelId}
-                data-testid="bot-style-select"
-                value={botAvatarSet ? [botAvatarSet] : []}
-                onValueChange={([next]) => {
-                  if (!next || next === botAvatarSet || next === "custom") return;
-                  onBotAvatarSetChange(next as BotAvatarSet).catch(() =>
-                    toast.error(t`Couldn't update bot style`),
-                  );
-                }}
-                spacing={1}
-                variant="segmented"
-                className="grid min-w-0 auto-cols-fr grid-flow-col"
-              >
-                <ToggleGroupItem value="organic">
-                  <Trans>Original</Trans>
-                </ToggleGroupItem>
-                <ToggleGroupItem value="rakazo">炬灵</ToggleGroupItem>
-                {onOpenBot ? <CustomAvatarsOption onOpenBot={onOpenBot} /> : null}
-              </ToggleGroup>
-            }
-          />
-        ) : null}
         <AppIconPicker />
-        <SettingsRow
-          label={
-            <span id={sidebarDensityLabelId}>
-              <Trans>Sidebar density</Trans>
-            </span>
-          }
-          control={
-            <ToggleGroup
-              aria-labelledby={sidebarDensityLabelId}
-              data-testid="bots-sidebar-density-select"
-              value={[sidebarDensity]}
-              onValueChange={([next]) => {
-                if (next) botsSidebarDensityPreference.set(next as BotsSidebarDensity);
-              }}
-              spacing={1}
-              variant="segmented"
-              className="grid min-w-0 grid-cols-2"
-            >
-              <ToggleGroupItem value="comfortable" data-testid="bots-sidebar-density-comfortable">
-                <Trans>Comfortable</Trans>
-              </ToggleGroupItem>
-              <ToggleGroupItem value="compact" data-testid="bots-sidebar-density-compact">
-                <Trans>Compact</Trans>
-              </ToggleGroupItem>
-            </ToggleGroup>
-          }
-        />
         <SettingsRow
           label={<Trans>Language</Trans>}
           control={<UiLocalePicker value={locale} onChange={chooseLocale} />}
@@ -454,35 +381,31 @@ export function GeneralSettingsPanels({
           checked={enterToSend}
           onCheckedChange={(checked) => composerEnterToSendPreference.set(checked)}
         />
-        {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE !== "1" && (
-          <SettingsSwitchRow
-            label={<Trans>Model picker in chat</Trans>}
-            data-testid="composer-model-picker-toggle"
-            checked={chat.composerModelPicker}
-            disabled={chatSaveDisabled}
-            onCheckedChange={(checked) => changeChatPreference("composerModelPicker", checked)}
-          />
-        )}
-        <SettingsSwitchRow
-          label={<Trans>Stream replies</Trans>}
-          data-testid="response-streaming-toggle"
-          checked={chat.streamReplies}
-          disabled={chatSaveDisabled}
-          onCheckedChange={(checked) => changeChatPreference("streamReplies", checked)}
-        />
-        <SettingsSwitchRow
-          label={<Trans>Show tool activity</Trans>}
-          data-testid="tool-activity-toggle"
-          checked={showToolActivity}
-          onCheckedChange={(checked) => toolActivityPreference.set(checked)}
-        />
-        <SettingsSwitchRow
-          label={<Trans>Load web images automatically</Trans>}
-          data-testid="remote-images-toggle"
-          checked={loadRemoteImages}
-          onCheckedChange={(checked) => remoteImagesPreference.set(checked)}
-        />
       </SettingsGroup>
+      <details className="group">
+        <summary className="cursor-pointer py-2 text-body font-medium">{t`高级设置`}</summary>
+        <SettingsGroup>
+          <SettingsSwitchRow
+            label={<Trans>Stream replies</Trans>}
+            data-testid="response-streaming-toggle"
+            checked={chat.streamReplies}
+            disabled={chatSaveDisabled}
+            onCheckedChange={(checked) => changeChatPreference("streamReplies", checked)}
+          />
+          <SettingsSwitchRow
+            label={<Trans>Show tool activity</Trans>}
+            data-testid="tool-activity-toggle"
+            checked={showToolActivity}
+            onCheckedChange={(checked) => toolActivityPreference.set(checked)}
+          />
+          <SettingsSwitchRow
+            label={<Trans>Load web images automatically</Trans>}
+            data-testid="remote-images-toggle"
+            checked={loadRemoteImages}
+            onCheckedChange={(checked) => remoteImagesPreference.set(checked)}
+          />
+        </SettingsGroup>
+      </details>
 
       {desktopBridge() && me?.chatPreferences?.notificationSounds !== undefined ? (
         <SettingsGroup title={<Trans>Notifications</Trans>}>
@@ -495,7 +418,7 @@ export function GeneralSettingsPanels({
         </SettingsGroup>
       ) : null}
 
-      {accountControls && <TrustedLinkSitesSettings />}
+      {personalControls && <TrustedLinkSitesSettings />}
 
       {showPassword || canLinkSso || passkeysSupported || unlinkedProviders.length > 0 ? (
         <SettingsGroup title={<Trans>Security</Trans>}>
@@ -511,14 +434,14 @@ export function GeneralSettingsPanels({
           {unlinkedProviders.map((provider) => (
             <LinkSsoRow key={provider.id} provider={provider} onSecurity={setAccountSecurity} />
           ))}
-          <PasskeySettings />
+          {passkeysSupported && <PasskeySettings />}
         </SettingsGroup>
       ) : null}
 
       {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" && (
         <DirectoryCredentialsSettings key={queryUserId} />
       )}
-      {accountControls && (
+      {personalControls && (
         <>
           <ApiKeysSettings />
           <McpClientsSettings />

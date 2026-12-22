@@ -1,4 +1,4 @@
-import { isCustomerPath } from "./shell-v3/runtime";
+import { isCustomerPath, isWorkbenchPath } from "./shell-v3/runtime";
 import "./styles.css";
 
 // Never include URL, stack, message or rejection reason in the fallback log.
@@ -15,6 +15,14 @@ async function start() {
       },
     );
   } else {
+    if (isWorkbenchPath(window.location.pathname)) {
+      // Show the same placeholder before the employee bundle and translations arrive.
+      const status = document.createElement("div");
+      status.className = "torch-workbench-loading";
+      status.setAttribute("role", "status");
+      status.textContent = "正在打开工作台…";
+      document.getElementById("root")?.replaceChildren(status);
+    }
     await import("./employee-root");
   }
 }

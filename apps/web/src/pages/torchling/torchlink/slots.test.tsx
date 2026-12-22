@@ -523,3 +523,83 @@ it.each([false, true])(
     expect(host.querySelector('[role="alert"]')).toBeNull();
   },
 );
+
+it.each([401, 403, 502])(
+  "keeps upstream mail diagnostics out of the UI (%i) and recovers",
+  async (code) => {
+    const serve = request.getMockImplementation()!;
+    request.mockImplementation(async (input, init) =>
+      String(input).endsWith("/session/me")
+        ? Response.json({ message: "SSO Ed25519 signature 断言 failed" }, { status: code })
+        : serve(input, init),
+    );
+    await show(mail);
+    await ready(
+      code === 403
+        ? "暂无访问权限"
+        : code === 401
+          ? "企业邮箱暂未完成授权连接"
+          : "邮件加载超时或暂时无响应",
+    );
+    expect(host.textContent).not.toMatch(
+      /SSO|Ed25519|断言|signature|failed|登录状态|重新登录|401|403/,
+    );
+    request.mockImplementation(serve);
+    await retryMail();
+  },
+);
+it.each([401, 403])(
+  "stops after a single denied week probe (%i) until explicit retry",
+  async (code) => {
+    const serve = request.getMockImplementation()!;
+    request.mockImplementation(async (input, init) =>
+      String(input).includes("/calendar/week")
+        ? Response.json({ message: "denied" }, { status: code })
+        : serve(input, init),
+    );
+    await show(calendar);
+    await ready("重试外部日历");
+    await ready("团队任务");
+    expect(proxyCalls()).toHaveLength(1);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).not.toMatch(/denied|授权失败|外部技术交流/);
+    await act(async () =>
+      root.queryClient.invalidateQueries({ queryKey: ["torchling", "u", "torchlink", "home"] }),
+    );
+    expect(proxyCalls()).toHaveLength(1);
+    request.mockImplementation(serve);
+    await act(async () =>
+      [...host.querySelectorAll("button")].find((b) => b.textContent === "重试外部日历")!.click(),
+    );
+    await ready("外部技术交流");
+    expect(proxyCalls()).toHaveLength(13);
+  },
+);
+it("also stops when the first availability request is refused", async () => {
+  const serve = request.getMockImplementation()!;
+  request.mockImplementation(async (input, init) =>
+    String(input).includes("/calendar/external-preview")
+      ? Response.json({}, { status: 403 })
+      : serve(input, init),
+  );
+  await show(calendar);
+  await ready("重试外部日历");
+  expect(proxyCalls()).toHaveLength(2);
+  expect(host.querySelector("[data-torchlink-readonly]")).toBeNull();
+});
+it.each([true, false])(
+  "opens actionable calendar guidance without writes, connected=%s",
+  async (connected) => {
+    configured = connected;
+    await show(calendar);
+    await ready(connected ? "外部技术交流" : "团队任务");
+    await act(async () =>
+      [...host.querySelectorAll("button")].find((b) => b.textContent === "新建日程")!.click(),
+    );
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.textContent).toContain(connected ? "当前日历仅支持查看" : "还没有连接日历");
+    expect(dialog.querySelector('a[href="/w/capability/apps"]')).toBeTruthy();
+    expect(dialog.querySelector('a[href="/w/tasks?mode=create"]')).toBeTruthy();
+    expect(proxyCalls().every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
+  },
+);

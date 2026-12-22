@@ -26,7 +26,7 @@ function draftFrom(settings: Settings): Draft {
  * An admin's choice of the model members without their own run on, and the key that pays for
  * it. "Default" goes back to the server's own. The key never comes back from the server.
  */
-export function DeploymentModelSettings() {
+export function DeploymentModelSettings({ enterprise = false }: { enterprise?: boolean } = {}) {
   const { t } = useLingui();
   const providerId = useId();
   const keyId = useId();
@@ -37,7 +37,7 @@ export function DeploymentModelSettings() {
   // Null until edited, so what the server holds shows until then.
   const [edited, setEdited] = useState<Draft | null>(null);
   const save = useSave({
-    failed: t`Could not save model settings`,
+    failed: enterprise ? "无法保存企业模型配置" : t`Could not save model settings`,
     save: (next: Draft, client) =>
       client.models.deployment.update(
         next.provider
@@ -52,14 +52,16 @@ export function DeploymentModelSettings() {
     stale: [queries.models.key(), queries.me.key()],
     onSaved: () => {
       setEdited(null);
-      toast.success(t`Saved`);
+      toast.success(enterprise ? "企业模型配置已保存" : t`Saved`);
     },
   });
 
   if (!settings) {
     return read.error ? (
       <Notice tone="error" className="mb-8">
-        {errorText(read.error, t`Could not load model settings`)}
+        {enterprise
+          ? "无法读取企业模型配置，请稍后重试。"
+          : errorText(read.error, t`Could not load model settings`)}
       </Notice>
     ) : null;
   }
@@ -76,7 +78,7 @@ export function DeploymentModelSettings() {
   return (
     <section className="mb-8" data-testid="deployment-model-settings">
       <SectionHeading className="mb-2.5">
-        <Trans>Default model</Trans>
+        {enterprise ? "企业默认模型" : <Trans>Default model</Trans>}
       </SectionHeading>
       <form
         className="grid gap-3"
@@ -90,7 +92,7 @@ export function DeploymentModelSettings() {
           <FieldGroup>
             <Field>
               <FieldLabel htmlFor={providerId}>
-                <Trans>Provider</Trans>
+                {enterprise ? "服务提供商" : <Trans>Provider</Trans>}
               </FieldLabel>
               <OptionSelect
                 id={providerId}
@@ -107,7 +109,7 @@ export function DeploymentModelSettings() {
                   })
                 }
                 options={[
-                  { value: "", label: t`Default` },
+                  { value: "", label: enterprise ? "默认" : t`Default` },
                   ...settings.providers.map((entry) => ({ value: entry.id, label: entry.name })),
                 ]}
               />
@@ -116,7 +118,7 @@ export function DeploymentModelSettings() {
               <>
                 <Field>
                   <FieldLabel htmlFor={keyId}>
-                    <Trans>API key</Trans>
+                    {enterprise ? "企业服务密钥" : <Trans>API key</Trans>}
                   </FieldLabel>
                   <Input
                     id={keyId}
@@ -124,14 +126,14 @@ export function DeploymentModelSettings() {
                     autoComplete="off"
                     spellCheck={false}
                     value={draft.apiKey}
-                    placeholder={keySaved ? t`Saved` : undefined}
+                    placeholder={keySaved ? (enterprise ? "已保存" : t`Saved`) : undefined}
                     required={!keySaved}
                     onChange={(event) => set({ apiKey: event.target.value })}
                   />
                 </Field>
                 <Field>
                   <FieldLabel htmlFor={modelId}>
-                    <Trans>Model</Trans>
+                    {enterprise ? "模型" : <Trans>Model</Trans>}
                   </FieldLabel>
                   <OptionSelect
                     id={modelId}
@@ -150,7 +152,7 @@ export function DeploymentModelSettings() {
         </fieldset>
         <div className="flex items-center gap-3">
           <Button type="submit" size="sm" disabled={save.pending || (!edited && !setAside)}>
-            <Trans>Save</Trans>
+            {enterprise ? "保存配置" : <Trans>Save</Trans>}
           </Button>
         </div>
       </form>

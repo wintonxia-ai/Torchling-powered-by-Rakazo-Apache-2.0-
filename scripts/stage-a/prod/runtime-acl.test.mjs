@@ -15,12 +15,18 @@ test("production pins every non-probe route migration before its ACL", () => {
   const files = readdirSync(resolve(root, routes), { recursive: true, encoding: "utf8" })
     .filter((file) => file.endsWith(".sql") && !file.endsWith(".probe.sql"))
     .map((file) => routes + file.replaceAll("\\", "/"));
-  assert.equal(paths.length, 529);
+  assert.equal(paths.length, 530);
   assert.deepEqual(paths.filter((p) => p.startsWith(routes)).sort(), files.sort());
-  assert.ok(paths.at(-4).endsWith("/15-force.sql"));
-  assert.ok(paths.at(-3).endsWith("/16-runtime-binding-grants.sql"));
-  assert.ok(paths.at(-2).endsWith("/17-runtime-four-harnesses.sql"));
-  assert.ok(paths.at(-1).endsWith("/18-runtime-full-access.sql"));
+  assert.ok(paths.at(-5).endsWith("/15-force.sql"));
+  assert.ok(paths.at(-4).endsWith("/16-runtime-binding-grants.sql"));
+  assert.ok(paths.at(-3).endsWith("/17-runtime-four-harnesses.sql"));
+  assert.ok(paths.at(-2).endsWith("/18-runtime-full-access.sql"));
+  assert.ok(paths.at(-1).endsWith("/19-w5-schedule-role-grants.sql"));
+  const online = readFileSync(resolve(root, paths.at(-1)), "utf8");
+  const prepare = readFileSync(resolve(root, paths[499]), "utf8");
+  const grants = online.slice(online.indexOf("GRANT USAGE"), online.indexOf("DO $verify$")).trim();
+  assert.equal(grants.match(/AS RESTRICTIVE FOR SELECT TO rakazo_w5_schedule/g)?.length, 2);
+  assert.ok(prepare.includes(grants));
   for (const channel of ["torchling-dialogues", "torchling-groups"]) {
     assert.ok(
       paths.indexOf(routes + channel + "/messaging.sql") <
@@ -59,6 +65,26 @@ if (url) {
         )
       ).rows;
       assert.deepEqual(tables, { total: 311, forced: 311 });
+      assert.deepEqual(
+        (
+          await db.query(`SELECT has_schema_privilege('rakazo_w5_schedule','torchling_governance','USAGE')
+      AND NOT has_schema_privilege('rakazo_w5_schedule','torchling_governance','CREATE')
+      AND bool_and(c.relrowsecurity
+        AND NOT has_table_privilege('rakazo_w5_schedule',c.oid,'SELECT,DELETE,TRUNCATE,TRIGGER')
+        AND NOT has_any_column_privilege('rakazo_w5_schedule',c.oid,'INSERT,UPDATE,REFERENCES')
+        AND ARRAY(SELECT attname::text FROM pg_attribute
+          WHERE attrelid=c.oid AND attnum>0 AND NOT attisdropped
+            AND has_column_privilege('rakazo_w5_schedule',c.oid,attnum,'SELECT')
+          ORDER BY attname COLLATE "C") = expected.columns
+        AND EXISTS (SELECT FROM pg_policy WHERE polrelid=c.oid AND polname='narrow_w5_schedule'
+          AND NOT polpermissive AND polcmd='r' AND polroles=ARRAY['rakazo_w5_schedule'::regrole::oid]))
+      AS ready
+    FROM (VALUES ('public.member'::regclass,ARRAY['organizationId','role','userId']),
+                 ('public."user"'::regclass,ARRAY['deactivatedAt','id'])) AS expected(rel,columns)
+    JOIN pg_class c ON c.oid=expected.rel`)
+        ).rows,
+        [{ ready: true }],
+      );
       for (const [rel, access] of [
         ["bot_device_binding", "SELECT,INSERT,UPDATE,DELETE"],
         ["device_binding_events", "SELECT,INSERT,UPDATE,DELETE"],

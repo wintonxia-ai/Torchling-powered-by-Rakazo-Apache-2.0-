@@ -7,7 +7,9 @@ import type { ComponentProps, ReactNode } from "react";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { createRoot } from "react-dom/client";
+import { Link, MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { EnterpriseAccess } from "../../../shell-v3/enterprise-access";
 
 const billing = vi.hoisted(() => ({ status: null as Partial<BillingStatus> | null }));
 const writeText = vi.hoisted(() => vi.fn(async () => undefined));
@@ -113,6 +115,54 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it.each([
+  ["member", true, false],
+  ["admin", false, false],
+  ["owner", true, true],
+  ["admin", true, true],
+  ["denied", true, false],
+] as const)(
+  "ADM-10/TLP1-07 %s evolution=%s gates the audit link and removes the gift",
+  (role, enabled, shown) => {
+    billing.status = { referral: { url: "https://example.test/", rewards: 1 } };
+    act(() =>
+      root.render(
+        <MemoryRouter>
+          <EnterpriseAccess.Provider
+            value={{
+              uid: role,
+              admin: role !== "member",
+              evolutionEnabled: enabled,
+              blockedSpaces: role === "denied" ? new Set(["private"]) : undefined,
+            }}
+          >
+            <ChatHeader
+              embeddedActions={
+                <Link to="/w/org/ai-workflow?scope=personal_home" aria-label="治理提案与审计记录">
+                  旧图标
+                </Link>
+              }
+              inGroup={false}
+              active={{ id: "b", spaceId: "private", name: "助手", color: BOT_COLORS[0] } as Bot}
+              activeGroup={undefined}
+              activeSnapshot={null}
+              phoneCallsEnabled={false}
+              voiceReady={false}
+              inCall={false}
+              panelOpen={false}
+              onOpenNavigation={vi.fn()}
+              onTogglePanel={vi.fn()}
+              onCall={vi.fn()}
+            />
+          </EnterpriseAccess.Provider>
+        </MemoryRouter>,
+      ),
+    );
+    expect(gift()).toBeNull();
+    expect(Boolean(container.querySelector('a[aria-label="治理提案与审计记录"] svg'))).toBe(shown);
+    expect(container.textContent).not.toContain("旧图标");
+  },
+);
 function renderHeader({ inGroup = false } = {}) {
   act(() =>
     root.render(
@@ -158,31 +208,15 @@ it("shows no gift when the account cannot invite", () => {
   expect(gift()).toBeNull();
 });
 
-it("shows the gift only in a bot chat, as mobile does", () => {
+it("hides referrals in groups", () => {
   billing.status = { referral: { url: "https://example.test/sign-up?ref=abc", rewards: 0 } };
   renderHeader({ inGroup: true });
   expect(gift()).toBeNull();
 });
 
-it("opens the invite with both rewards and copies the link", async () => {
+it("hides referrals even when the account has rewards", () => {
   billing.status = { referral: { url: "https://example.test/sign-up?ref=abc", rewards: 2 } };
   renderHeader();
-  act(() => gift()!.click());
-  const dialog = container.querySelector('[role="dialog"]')!;
-  expect(dialog.textContent).toContain("Give a friend 2 weeks free");
-  expect(dialog.textContent).toContain("They get 2 weeks free.");
-  expect(dialog.textContent).toContain(
-    "You get a free month when they start their trial with a new card.",
-  );
-  // The link is also shown, so it can be copied by hand.
-  expect(dialog.querySelector<HTMLInputElement>('input[aria-label="Invite link"]')?.value).toBe(
-    "https://example.test/sign-up?ref=abc",
-  );
-  expect(dialog.textContent).toContain("2 free months earned");
-  const copy = [...dialog.querySelectorAll("button")].find(
-    (button) => button.textContent === "Copy link",
-  )!;
-  await act(async () => copy.click());
-  expect(writeText).toHaveBeenCalledWith("https://example.test/sign-up?ref=abc");
-  expect(dialog.textContent).toContain("Copied");
+  expect(gift()).toBeNull();
+  expect(container.querySelector('[role="dialog"]')).toBeNull();
 });

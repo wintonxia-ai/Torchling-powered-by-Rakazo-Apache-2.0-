@@ -14,11 +14,13 @@ import { Empty } from "@rakazo/ui-web/components/ui/empty";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft } from "lucide-react";
 import { useCallback, useEffect, useId, useState } from "react";
+import { enterpriseUI } from "../../lib/enterprise";
 import { followStream } from "../../lib/query/follow-stream";
 import { useQueryUserId, useSpaceQueries } from "../../lib/query/query";
 import { selectedSpaceId } from "../../lib/query/rpc";
 import { useEventListener } from "../../lib/use-event-listener";
 import { AgentSkills } from "../../pages/space/KnowledgeSection";
+import { useEnterpriseAdmin } from "../../shell-v3/enterprise-access";
 import { BotTrainingIndex } from "./native-skill-training";
 import { OfficialSkills } from "./official-skills";
 import type { PluginSelection } from "./plugin-marketplace";
@@ -71,15 +73,25 @@ function skillCount(install: CapabilityInstall) {
 }
 
 /** Your skills in this space, the skills plugins added, and skill packs to browse. */
-export function SkillsPanel({
-  bots = [],
-  activeBotId,
-  openChat,
-}: {
+type SkillsProps = {
   bots?: Bot[];
   activeBotId?: string;
   openChat?: (bot: Bot) => void;
-} = {}) {
+};
+export function SkillsPanel(props: SkillsProps = {}) {
+  const user = useQueryUserId();
+  const admin = useEnterpriseAdmin(user ?? null);
+  const canImport = !enterpriseUI() || admin;
+  // Discard open import and creation forms when the account or role changes.
+  return <SkillsContent key={JSON.stringify([user, canImport])} {...props} canImport={canImport} />;
+}
+
+function SkillsContent({
+  bots = [],
+  activeBotId,
+  openChat,
+  canImport,
+}: SkillsProps & { canImport: boolean }) {
   const { t } = useLingui();
   const queries = useSpaceQueries();
   const queryClient = useQueryClient();
@@ -115,12 +127,13 @@ export function SkillsPanel({
   const [category, pick] = useState<"全部" | "官方与内置" | "我的技能" | "三方发现">("全部");
   const [viewingSkill, setViewingSkill] = useState(false);
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
-  const discover = center || category === "全部" || category === "三方发现";
+  const discover = canImport && (center || category === "全部" || category === "三方发现");
   const [query, setQuery] = useState("");
   const [selection, setSelection] = useState<PluginSelection | null>(null);
   const [importing, setImporting] = useState(false);
   const [gitSource, setGitSource] = useState("");
-  const browsePacks = !center || source === "第三方" || importing || Boolean(selection);
+  const browsePacks =
+    canImport && (!center || source === "第三方" || importing || Boolean(selection));
   const catalog = useQuery({
     ...queries.marketplace.catalog.queryOptions({ input: { query: "" }, staleTime: 60_000 }),
     enabled: browsePacks,
@@ -235,12 +248,16 @@ export function SkillsPanel({
     if (center && source === "Bot 自训练")
       return <BotTrainingIndex bots={bots} activeBotId={activeBotId} openChat={openChat} />;
     if (center && source === "自建")
-      return <AgentSkills key="user-skills" sourceFilter="user" onViewChange={setViewingSkill} />;
+      return (
+        <AgentSkills
+          key="user-skills"
+          canCreate={canImport}
+          sourceFilter="user"
+          onViewChange={setViewingSkill}
+        />
+      );
     return (
       <div className="mx-auto max-w-6xl space-y-7">
-        {!viewingSkill && !center && (category === "全部" || category === "官方与内置") && (
-          <GovernanceSkills search={query} />
-        )}
         {!center && (
           <section data-testid="your-skills" hidden={!viewingSkill && category === "三方发现"}>
             {!viewingSkill && (
@@ -251,6 +268,7 @@ export function SkillsPanel({
             <div className="px-2.5">
               <AgentSkills
                 onViewChange={setViewingSkill}
+                canCreate={canImport}
                 actionSlot={slot}
                 search={query}
                 sourceFilter={
@@ -263,6 +281,9 @@ export function SkillsPanel({
               />
             </div>
           </section>
+        )}
+        {!viewingSkill && !center && (category === "全部" || category === "官方与内置") && (
+          <GovernanceSkills search={query} />
         )}
         {!viewingSkill && discover && (
           <>
@@ -395,21 +416,23 @@ export function SkillsPanel({
         <div className="mx-auto flex w-full max-w-6xl shrink-0 flex-wrap items-center gap-3 px-4 pt-4 sm:px-7">
           {!center && (
             <nav
-              className="flex max-w-full gap-1 overflow-auto rounded-full bg-muted p-1"
+              className="flex max-w-full flex-wrap gap-1 rounded-xl bg-muted p-1"
               aria-label="技能分类"
             >
-              {(["全部", "官方与内置", "我的技能", "三方发现"] as const).map((c) => (
-                <Button
-                  key={c}
-                  size="sm"
-                  variant="ghost"
-                  className="rounded-full aria-pressed:bg-card aria-pressed:text-tone-jade aria-pressed:shadow-sm"
-                  aria-pressed={category === c}
-                  onClick={() => pick(c)}
-                >
-                  {c}
-                </Button>
-              ))}
+              {(["全部", "官方与内置", "我的技能", "三方发现"] as const)
+                .filter((c) => canImport || c !== "三方发现")
+                .map((c) => (
+                  <Button
+                    key={c}
+                    size="sm"
+                    variant="ghost"
+                    className="rounded-full aria-pressed:bg-card aria-pressed:text-tone-jade aria-pressed:shadow-sm"
+                    aria-pressed={category === c}
+                    onClick={() => pick(c)}
+                  >
+                    {c}
+                  </Button>
+                ))}
             </nav>
           )}
           {(!center || source === "第三方") && (
@@ -430,24 +453,26 @@ export function SkillsPanel({
           {center && (
             <nav
               aria-label="技能来源"
-              className="flex max-w-full items-center gap-1 overflow-x-auto rounded-full border bg-muted p-1"
+              className="flex max-w-full flex-wrap items-center gap-1 rounded-xl border bg-muted p-1"
             >
-              {(["官方", "第三方", "自建", "Bot 自训练"] as const).map((tab) => (
-                <Button
-                  type="button"
-                  key={tab}
-                  className="shrink-0 rounded-full aria-pressed:bg-card aria-pressed:text-tone-jade aria-pressed:shadow-sm"
-                  variant={source === tab ? "secondary" : "ghost"}
-                  size="sm"
-                  aria-pressed={source === tab}
-                  onClick={() => setSource(tab)}
-                >
-                  {tab === "Bot 自训练" ? tab : `${tab}技能`}
-                </Button>
-              ))}
+              {(["官方", "第三方", "自建", "Bot 自训练"] as const)
+                .filter((tab) => canImport || tab !== "第三方")
+                .map((tab) => (
+                  <Button
+                    type="button"
+                    key={tab}
+                    className="shrink-0 rounded-full aria-pressed:bg-card aria-pressed:text-tone-jade aria-pressed:shadow-sm"
+                    variant={source === tab ? "secondary" : "ghost"}
+                    size="sm"
+                    aria-pressed={source === tab}
+                    onClick={() => setSource(tab)}
+                  >
+                    {tab === "Bot 自训练" ? tab : `${tab}技能`}
+                  </Button>
+                ))}
             </nav>
           )}
-          {(!center || source === "第三方") && (
+          {canImport && (!center || source === "第三方") && (
             <details className="min-w-0 max-w-full text-body-sm">
               <summary className="cursor-pointer py-2 font-medium">高级导入</summary>
               <span

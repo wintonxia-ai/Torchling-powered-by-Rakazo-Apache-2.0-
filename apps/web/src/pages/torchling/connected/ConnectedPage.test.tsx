@@ -1042,3 +1042,36 @@ it("removes an open example when the server reports a revoked connection", async
     false,
   );
 });
+
+it("only requests work in actionable spaces, including explicitly managed shared spaces", async () => {
+  const seen: string[] = [];
+  request.mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (url.endsWith("/workspaces"))
+      return Response.json({
+        ...directory(),
+        spaces: [
+          ...directory().spaces,
+          { id: "ai", kind: "ai-organization" },
+          { id: "allowed", kind: "shared", manager: true },
+          { id: "missing", kind: "shared" },
+          { id: "denied", kind: "shared", manager: false },
+          { id: "unknown", kind: "other", manager: true },
+        ],
+      });
+    if (url.includes("/connected/accounts"))
+      return Response.json(accountsBody({ section: "calendar", accounts: [] }));
+    if (url.includes("/work-items")) {
+      seen.push(new Headers(init?.headers).get("x-rakazo-space-id")!);
+      return Response.json({
+        ok: true,
+        uid: "u1",
+        layers: {},
+        viewerTz: new URL(url, "https://example.invalid").searchParams.get("viewerTz"),
+      });
+    }
+    return Response.json({ configured: false });
+  });
+  await renderPage("calendar");
+  await vi.waitFor(() => expect(seen.sort()).toEqual(["ai", "allowed", "project", "s1"]));
+});

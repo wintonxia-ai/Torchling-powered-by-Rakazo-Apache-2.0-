@@ -159,7 +159,7 @@ export function BindingAction({
   return (
     <div className="min-w-0 space-y-2">
       <div className="flex flex-wrap gap-1">
-        {!old && (!inline || target) && (
+        {!old && target && (inline || (center.writable && !denied)) && (
           <Button
             variant="outline"
             size="sm"
@@ -299,6 +299,15 @@ export function BotBindingSection({
           />
         )}
       </div>
+      {bots.length > 0 && (!center.writable || !target) && (
+        <p className="text-body-sm text-muted-foreground">
+          {!center.writable
+            ? "当前仅可查看绑定，请联系管理员核实权限。"
+            : !device
+              ? "请先连接电脑，再配置智能体并绑定 Bot。"
+              : "请选择在线电脑并完成智能体配置后再绑定。"}
+        </p>
+      )}
       {!bots.length && <p>{partial ? "目录未完整加载，请重试。" : "暂无可绑定的在岗 Bot。"}</p>}
       {bots.length > 0 && !matches.length && (
         <Button variant="outline" onClick={() => setFilter("")}>

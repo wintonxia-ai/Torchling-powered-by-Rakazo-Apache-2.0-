@@ -29,6 +29,7 @@ import { ErrorBoundary, SectionLoadFailed } from "../../../components/ErrorBound
 import { PagesList } from "../../../components/pages/PagesList";
 import { botProfilePatch } from "../../../lib/bots/bot-profile-patch";
 import { composerDraftKey, offerComposerText } from "../../../lib/composer/composer-draft";
+import { enterpriseUI } from "../../../lib/enterprise";
 import { lazyComponent } from "../../../lib/platform/preload-recovery";
 import { useSpaceQueries } from "../../../lib/query/query";
 import { errorText } from "../../../lib/query/user-error";
@@ -212,13 +213,22 @@ export function BotSettings({
   }, [bot.disabledBuiltinTools]);
   // Shared with the model and voice settings, so a revisit paints at once and refreshes behind.
   const queries = useSpaceQueries();
+  const companyProfile = enterpriseUI();
   const team = useOrganizationBot(bot.spaceId);
   const homeKind = usePersonalBotKind(bot.spaceId, bot.id);
   const [action, setAction] = useState<"archive" | "restore" | null>(null);
   const refresh = { refetchOnMount: "always", enabled: !team } as const;
   const voices = useQuery({ ...queries.voice.voices.queryOptions({ input: {} }), ...refresh }).data;
-  const credentialsQuery = useQuery({ ...queries.models.credentials.queryOptions(), ...refresh });
-  const catalogQuery = useQuery({ ...queries.models.list.queryOptions(), ...refresh });
+  const credentialsQuery = useQuery({
+    ...queries.models.credentials.queryOptions(),
+    ...refresh,
+    enabled: !team && !companyProfile,
+  });
+  const catalogQuery = useQuery({
+    ...queries.models.list.queryOptions(),
+    ...refresh,
+    enabled: !team && !companyProfile,
+  });
   const meQuery = useQuery({ ...queries.me.queryOptions(), ...refresh });
   const credentials = credentialsQuery.data ?? NO_CREDENTIALS;
   const catalog = catalogQuery.data ?? NO_CATALOG;
@@ -384,18 +394,22 @@ export function BotSettings({
         computerMode,
         autoSpeak,
         voiceId: voiceId || null,
-        modelProvider: selected?.provider ?? null,
-        modelId: selected?.modelId ?? null,
-        modelCredentialId: selected?.credentialId ?? null,
-        ...(modelMetaReady &&
-        (thinkingOptions.length > 0 ||
-          (selected?.provider ?? null) !== bot.modelProvider ||
-          (selected?.modelId ?? null) !== bot.modelId ||
-          (selected?.credentialId ?? null) !== (bot.modelCredentialId ?? null))
+        ...(!companyProfile
           ? {
-              thinkingLevel: thinkingOptions.length
-                ? ((thinkingLevel || null) as ThinkingLevel | null)
-                : null,
+              modelProvider: selected?.provider ?? null,
+              modelId: selected?.modelId ?? null,
+              modelCredentialId: selected?.credentialId ?? null,
+              ...(modelMetaReady &&
+              (thinkingOptions.length > 0 ||
+                (selected?.provider ?? null) !== bot.modelProvider ||
+                (selected?.modelId ?? null) !== bot.modelId ||
+                (selected?.credentialId ?? null) !== (bot.modelCredentialId ?? null))
+                ? {
+                    thinkingLevel: thinkingOptions.length
+                      ? ((thinkingLevel || null) as ThinkingLevel | null)
+                      : null,
+                  }
+                : {}),
             }
           : {}),
       };
@@ -544,7 +558,6 @@ export function BotSettings({
     </Button>
   );
 
-  const companyProfile = import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1";
   const instructions = team ? (
     <p>组织 Bot 的岗位与职责由组织负责人在成员管理中调整。</p>
   ) : (
@@ -773,21 +786,23 @@ export function BotSettings({
               {/* Stays mounted so an instructions or description draft survives folding it away. */}
               <div id={`${ids}-settings`} hidden={!settingsOpen} className="space-y-6 pt-2">
                 <SettingsCard>
-                  <ModelRow
-                    ids={ids}
-                    containerRef={modelRef}
-                    choices={modelChoices}
-                    value={shownKey}
-                    onModelChange={(key) => {
-                      setModelKey(savedModelKey(key));
-                      setThinkingLevel("");
-                    }}
-                    thinkingOptions={thinkingOptions}
-                    thinkingLevel={(thinkingLevel || defaultThinkingLevel) as ThinkingLevel}
-                    onThinkingLevelChange={(level) =>
-                      setThinkingLevel(savedThinkingLevel(level as ThinkingLevel) ?? "")
-                    }
-                  />
+                  {!companyProfile && (
+                    <ModelRow
+                      ids={ids}
+                      containerRef={modelRef}
+                      choices={modelChoices}
+                      value={shownKey}
+                      onModelChange={(key) => {
+                        setModelKey(savedModelKey(key));
+                        setThinkingLevel("");
+                      }}
+                      thinkingOptions={thinkingOptions}
+                      thinkingLevel={(thinkingLevel || defaultThinkingLevel) as ThinkingLevel}
+                      onThinkingLevelChange={(level) =>
+                        setThinkingLevel(savedThinkingLevel(level as ThinkingLevel) ?? "")
+                      }
+                    />
+                  )}
                   <SwitchRow
                     id={`${ids}-notify-finish`}
                     label={<Trans>Notifications</Trans>}

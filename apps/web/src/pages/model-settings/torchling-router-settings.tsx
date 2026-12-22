@@ -79,7 +79,7 @@ export function TorchlingRouterSettings({ userId, spaceId }: { userId: string; s
     }
   }
   if (error && !data) return <Notice tone="error">{error.message}</Notice>;
-  if (!data || !config) return null;
+  if (!data || !config) return <p role="status">正在读取智能路由…</p>;
   const dirty = draft && (draft.version !== data.config.version || draft.base !== data.config.base);
   const candidates = data.candidates ?? [];
   const pendingBase = candidates.find((m) => config.base === `account:${m.id}`);
@@ -98,7 +98,7 @@ export function TorchlingRouterSettings({ userId, spaceId }: { userId: string; s
       title={
         <span className="flex items-center gap-2">
           <TorchlingMark className="size-5 shrink-0 object-contain" />
-          Torchling 路由模型
+          炬灵智能路由
         </span>
       }
       className="mb-8"
@@ -131,7 +131,7 @@ export function TorchlingRouterSettings({ userId, spaceId }: { userId: string; s
             value={config.version}
             options={data.versions.map((v) => ({
               value: v.version,
-              label: `Torchling V${v.version}`,
+              label: `版本 ${v.version}`,
             }))}
             disabled={write.isPending}
             onValueChange={(v) => setDraft({ ...config, version: v })}

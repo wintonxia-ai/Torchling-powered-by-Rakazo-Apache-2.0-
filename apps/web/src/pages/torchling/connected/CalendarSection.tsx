@@ -1,6 +1,7 @@
 import {
   Badge,
   Button,
+  buttonVariants,
   Checkbox,
   FieldLabel,
   Input,
@@ -13,9 +14,10 @@ import {
   TabsTrigger,
 } from "@rakazo/ui-web";
 import { skipToken, useQuery } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import type { ReactNode } from "react";
 import { useId, useState } from "react";
+import { Link } from "react-router-dom";
 import { Notice } from "../../../components/Notice";
 import { TorchlingModal } from "../../../components/TorchlingModal";
 import { useExternalLayer } from "../torchlink/external-layer";
@@ -298,6 +300,7 @@ export function CalendarSection({
   preview: boolean;
 }) {
   const today = new Date();
+  const [creating, setCreating] = useState(false);
   const [inspected, inspect] = useState("");
   const [selected, pick] = useState(() => plusDays(today, 0));
   const [period, setPeriod] = useState<Period>("month");
@@ -311,6 +314,7 @@ export function CalendarSection({
   ) {
     remember({ id: account.id, state: account.state, preview });
     inspect("");
+    setCreating(false);
     setHidden(new Set());
     if (previous.id) setSearch("");
   }
@@ -479,7 +483,35 @@ export function CalendarSection({
             ))}
           </TabsList>
         </Tabs>
+        {!tutorial && (
+          <Button size="sm" onClick={() => setCreating(true)}>
+            <Plus aria-hidden className="size-4" />
+            新建日程
+          </Button>
+        )}
       </header>
+      {creating && !tutorial && (
+        <TorchlingModal title="新建日程" onClose={() => setCreating(false)}>
+          <p className="text-body-sm text-muted-foreground">
+            {external.connected || readable || account.state === "connected"
+              ? "当前日历仅支持查看。请在原日历中添加日程，或新建工作任务后安排日期。"
+              : "还没有连接日历。请前往应用中心配置日历，或新建工作任务后安排日期。"}
+          </p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <Link
+              className={buttonVariants({ variant: "outline", size: "sm" })}
+              to="/w/capability/apps"
+            >
+              配置日历
+            </Link>
+            {!!workSpaces?.length && (
+              <Link className={buttonVariants({ size: "sm" })} to="/w/tasks?mode=create">
+                新建工作任务
+              </Link>
+            )}
+          </div>
+        </TorchlingModal>
+      )}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
         <aside className="flex shrink-0 flex-wrap gap-4 overflow-auto border-e bg-dialog px-4 py-3 max-md:max-h-56 md:block md:w-[248px] md:space-y-5">
           <div className="max-md:hidden">

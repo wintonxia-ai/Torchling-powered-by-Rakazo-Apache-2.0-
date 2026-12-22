@@ -16,15 +16,15 @@ import { AppointmentsPage } from "../pages/auth/AppointmentsPage";
 import { ProjectDecisionPage } from "../pages/auth/ProjectDecisionPage";
 import { AiDirectory, ManageTeams } from "../pages/torchling/org/AiDirectory";
 import { BotCenter } from "../pages/torchling/org/BotCenter";
-import { CurrentNorm } from "../pages/torchling/org/CurrentNorm";
 import { OrgNavigation } from "../pages/torchling/org/Navigation";
 import { botPath, useRoster } from "../pages/torchling/org/studio";
 import { TemplateLibraryShell } from "../pages/torchling/org/TemplateLibraryShell";
 import { PermissionShortcut } from "../pages/torchling/permissions/GrokOrgPermissionsPanel";
 import { EvolutionProposalInbox } from "../stage-a/evolution/EvolutionProposalInbox";
 import { Embedded, ModuleTabs } from "./Embedded";
+import { useEvolutionAccess } from "./enterprise-access";
 import { Forbidden } from "./Forbidden";
-import { auxiliary, orgTabs } from "./registry";
+import { auxiliary, orgTabs, templateTabs } from "./registry";
 import { useWorkspace } from "./workspace-context";
 
 const InternalWorkflowPage = lazyComponent(() =>
@@ -80,10 +80,12 @@ export function Organization({ tab }: { tab?: string }) {
     navigate = useNavigate();
   const [params] = useSearchParams();
   const match = useMatch("/w/org/ai-orgs/bots/:botId");
+  const evolution = useEvolutionAccess(data.uid, activeSpaceId ?? undefined);
   if (tab === "ai-workflow") {
     const teamId = params.get("orgId"),
       spaceId = params.get("spaceId");
     if (params.get("scope") === "personal_home") {
+      if (!evolution) return <WorkflowGuide unavailable />;
       const { userId, leader, threadId } = location.state ?? {};
       if (
         teamId ||
@@ -182,6 +184,7 @@ export function Organization({ tab }: { tab?: string }) {
     return (
       <Navigate replace to={{ pathname: target, search: next.toString(), hash: location.hash }} />
     );
+  const templates = family && family !== "norms";
   const detail = match?.params.botId;
   const selectNode = (id?: string) => {
     const search = new URLSearchParams(params);
@@ -191,7 +194,12 @@ export function Organization({ tab }: { tab?: string }) {
   };
   return (
     <Embedded surface="embedded">
-      <ModuleTabs label="组织资料" root="/w/org" items={orgTabs} active={active}>
+      <ModuleTabs
+        label="组织资料"
+        root="/w/org"
+        items={orgTabs}
+        active={templates ? templateTabs[0][0] : active}
+      >
         {active === "ai-orgs" && activeSpaceId && (
           <Link
             className="text-body-sm underline"
@@ -200,9 +208,25 @@ export function Organization({ tab }: { tab?: string }) {
             相关会议与决议
           </Link>
         )}
-        <PermissionShortcut />
-        {!active && <CurrentNorm key={data.uid} />}
+        {admin && <PermissionShortcut />}
       </ModuleTabs>
+      {templates && (
+        <nav
+          aria-label="模板分类"
+          className="flex shrink-0 flex-wrap items-center gap-1 border-b px-3 py-2 sm:px-5"
+        >
+          {templateTabs.map(([id, label]) => (
+            <Link
+              key={id}
+              to={`/w/org/${id}`}
+              aria-current={active === id ? "page" : undefined}
+              className="rounded-lg px-2 py-2 text-body-sm text-muted-foreground hover:bg-accent focus-visible:outline-focus-accent aria-[current=page]:bg-secondary aria-[current=page]:font-medium aria-[current=page]:text-foreground sm:px-3"
+            >
+              {label}
+            </Link>
+          ))}
+        </nav>
+      )}
       <div
         data-org-page={active || "structure"}
         key={[data.uid, admin, activeSpaceId, active, detail].join("/")}
@@ -227,7 +251,7 @@ export function Organization({ tab }: { tab?: string }) {
             ) : tab === "project-trace" ? (
               <ProjectDecisionPage />
             ) : tab === "ai-orgs" ? (
-              params.get("manage") === "1" ? (
+              admin && params.get("manage") === "1" ? (
                 <ManageTeams />
               ) : (
                 <AiDirectory />

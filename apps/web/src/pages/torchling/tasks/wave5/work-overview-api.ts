@@ -241,9 +241,11 @@ export function useOverview(search: string, depth = 1, anchor?: string) {
           remaining: error instanceof ChangedSelection ? error.remaining : undefined,
           denied: error instanceof WorkApiError && [401, 403].includes(error.status),
           error:
-            error instanceof WorkApiError && error.status === 404
-              ? "任务服务暂不可用，请重试或联系管理员"
-              : workMessage(error),
+            error instanceof WorkApiError && error.status >= 500 && error.status < 600
+              ? "任务服务暂时不可用，请稍后点击重试"
+              : error instanceof WorkApiError && error.status === 404
+                ? "任务服务暂不可用，请重试或联系管理员"
+                : workMessage(error),
         });
     });
     return () => controller.abort();

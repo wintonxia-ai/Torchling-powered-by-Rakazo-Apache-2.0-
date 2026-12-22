@@ -99,61 +99,55 @@ export function useContextRing(botId: string, conversationId?: string) {
   const delta =
     resultOfThisRun?.after.conversationId === conversationId ? resultOfThisRun : undefined;
   const percent = data?.remainingPercent ?? 0;
-  const title = data
-    ? (measured ? "上下文余量 " : "估算余量 ") + percent + "%"
-    : "上下文余量暂不可用";
+  const title = (measured ? "上下文余量 " : "估算余量 ") + percent + "%";
   const ring = (
     <div className="relative flex shrink-0">
-      <Button
-        type="button"
-        size="icon-sm"
-        variant="ghost"
-        className="rounded-full"
-        aria-label={title}
-        title={title}
-        aria-expanded={open}
-        onClick={() => {
-          if (!open && conversationId) void refetch();
-          setOpen(!open);
-        }}
-      >
-        <svg
-          aria-hidden="true"
-          viewBox="0 0 24 24"
-          className={
-            "size-5 " +
-            (!data
-              ? "text-muted-foreground"
-              : percent < 12
-                ? "text-destructive"
-                : percent < 30
-                  ? "text-warning"
-                  : "text-tone-jade")
-          }
+      {data && (
+        <Button
+          type="button"
+          size="icon-sm"
+          variant="ghost"
+          className="rounded-full"
+          aria-label={title}
+          title={title}
+          aria-expanded={open}
+          onClick={() => {
+            if (!open && conversationId) void refetch();
+            setOpen(!open);
+          }}
         >
-          <circle
-            cx="12"
-            cy="12"
-            r="9"
-            strokeWidth="3"
-            fill="none"
-            stroke="currentColor"
-            opacity=".18"
-          />
-          <circle
-            cx="12"
-            cy="12"
-            r="9"
-            strokeWidth="3"
-            fill="none"
-            stroke="currentColor"
-            strokeLinecap="round"
-            pathLength="100"
-            strokeDasharray={percent + " 100"}
-            transform="rotate(-90 12 12)"
-          />
-        </svg>
-      </Button>
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 24 24"
+            className={
+              "size-5 " +
+              (percent < 12 ? "text-destructive" : percent < 30 ? "text-warning" : "text-tone-jade")
+            }
+          >
+            <circle
+              cx="12"
+              cy="12"
+              r="9"
+              strokeWidth="3"
+              fill="none"
+              stroke="currentColor"
+              opacity=".18"
+            />
+            <circle
+              cx="12"
+              cy="12"
+              r="9"
+              strokeWidth="3"
+              fill="none"
+              stroke="currentColor"
+              strokeLinecap="round"
+              pathLength="100"
+              strokeDasharray={percent + " 100"}
+              transform="rotate(-90 12 12)"
+            />
+          </svg>
+        </Button>
+      )}
       {open && (
         <section
           aria-label="会话上下文"
@@ -226,7 +220,7 @@ export function useContextRing(botId: string, conversationId?: string) {
     </div>
   );
   return {
-    ring,
+    ring: data || open ? ring : null,
     preview: () => {
       setOpen(true);
       if (conversationId) void refetch();

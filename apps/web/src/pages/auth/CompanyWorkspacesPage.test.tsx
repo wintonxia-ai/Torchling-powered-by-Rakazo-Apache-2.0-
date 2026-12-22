@@ -18,7 +18,7 @@ vi.mock("@rakazo/ui-web", async (importOriginal) => ({
   ),
 }));
 afterEach(() => vi.unstubAllGlobals());
-it.each(["owner", "member"])(
+it.each(["owner", "admin", "member", "closed"])(
   "binds %s to the public directory and excludes the applicant",
   async (uid) => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -44,6 +44,7 @@ it.each(["owner", "member"])(
               }
             : {
                 uid,
+                admin: uid !== "member",
                 spaces: [
                   { id: "home", kind: "private" },
                   { id: "test-shared", kind: "shared" },
@@ -56,6 +57,7 @@ it.each(["owner", "member"])(
                 ],
                 requests: [],
               },
+        { headers: uid === "closed" ? {} : { "X-Torchling-Live": "enabled" } },
       ),
     );
     vi.stubGlobal("fetch", request);
@@ -67,10 +69,7 @@ it.each(["owner", "member"])(
           </MemoryRouter>,
         ),
       );
-      expect(request).toHaveBeenCalledWith(
-        path,
-        expect.objectContaining({ headers: { "x-rakazo-space-id": "test-shared" } }),
-      );
+      expect(request.mock.calls.some(([url]) => url === path)).toBe(false);
       expect(host.querySelector("#post-name")).toBeNull();
       await act(async () => host.querySelector<HTMLButtonElement>("#ws-bot")!.click());
       for (const id of [
@@ -87,11 +86,18 @@ it.each(["owner", "member"])(
           ?.disabled,
       ).toBe(true);
       await act(async () => host.querySelector<HTMLButtonElement>("#audience-kind")!.click());
-      expect(host.textContent).toContain("申请人须回避");
-      expect(host.textContent?.includes("甲（可审批）")).toBe(uid !== "owner");
+      const allowed = uid === "owner" || uid === "admin";
+      expect(request.mock.calls.some(([url]) => url === path)).toBe(allowed);
+      if (allowed)
+        expect(request).toHaveBeenCalledWith(
+          path,
+          expect.objectContaining({ headers: { "x-rakazo-space-id": "test-shared" } }),
+        );
+      expect(host.textContent?.includes("申请人须回避")).toBe(allowed);
+      expect(host.textContent?.includes("甲（可审批）")).toBe(uid === "admin");
       expect(host.querySelector<HTMLInputElement>('input[value="none"]')?.checked).toBe(true);
       expect(host.querySelectorAll('fieldset input[type="checkbox"]:checked')).toHaveLength(
-        uid === "owner" ? 0 : 1,
+        uid === "admin" ? 1 : 0,
       );
     } finally {
       await act(async () => root.unmount());

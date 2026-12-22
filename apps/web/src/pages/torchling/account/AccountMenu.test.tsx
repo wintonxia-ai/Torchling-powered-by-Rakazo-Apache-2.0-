@@ -4,15 +4,20 @@ import { flush } from "@rakazo/core/test-async";
 import { QueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { act } from "react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryUserProvider, spaceQueries } from "../../../lib/query/query";
 import { createQueryRoot } from "../../../lib/query/query-root.test-support";
 import { organizationMembersQuery, organizationsQuery } from "../../../lib/spaces/organizations";
+import { EnterpriseAccess } from "../../../shell-v3/enterprise-access";
 import { AccountMenu } from "./AccountMenu";
+import { SettingsRoute } from "./SettingsDialog";
 
 const { home } = vi.hoisted(() => ({ home: vi.fn<() => string | undefined>() }));
-vi.mock("../../../shell-v3/workspace-context", () => ({ useWorkspaceHome: home }));
+vi.mock("../../../shell-v3/workspace-context", () => ({
+  useWorkspaceHome: home,
+  useWorkspace: () => ({ lastMessages: "/w/messages" }),
+}));
 
 const { logOut, updateUser, refresh } = vi.hoisted(() => ({
   logOut: vi.fn(),
@@ -94,7 +99,9 @@ beforeEach(async () => {
     root.render(
       <MemoryRouter>
         <QueryUserProvider value="member">
-          <AccountMenu uid="member" name="示例成员" />
+          <EnterpriseAccess.Provider value={{ uid: "member", admin: true }}>
+            <AccountMenu uid="member" name="示例成员" />
+          </EnterpriseAccess.Provider>
         </QueryUserProvider>
       </MemoryRouter>,
     ),
@@ -155,7 +162,6 @@ it("opens settings in place and routes Edit from General to the account without 
     "通用",
     "账户",
     "保管库",
-    "电脑",
   ]);
   await open("Edit");
   expect(dialog.querySelector("nav [aria-current=page]")?.textContent).toBe("账户");
@@ -257,18 +263,93 @@ it("binds the V3 vault to the member's private space", async () => {
   );
 });
 
-it("does not mount account model controls for a governed member without permission", async () => {
+it("blocks invitation and vault for an ordinary member with a personal home", async () => {
+  await act(async () =>
+    root.render(
+      <MemoryRouter>
+        <QueryUserProvider value="member">
+          <EnterpriseAccess.Provider value={{ uid: "member", admin: false }}>
+            <AccountMenu uid="member" name="示例成员" />
+          </EnterpriseAccess.Provider>
+        </QueryUserProvider>
+      </MemoryRouter>,
+    ),
+  );
+  expect(document.body.textContent).not.toContain("邀请成员");
   await open("设置");
   const nav = document.querySelector("[role=dialog] nav")!;
-  expect(nav.textContent).toContain("保管库");
+  expect(nav.textContent).not.toContain("保管库");
   expect(nav.textContent).not.toMatch(/模型|记忆|语音/);
-  expect(fetch).not.toHaveBeenCalled();
+  await open("账户");
+  expect(document.body.textContent).not.toContain("邀请成员");
 });
 
-it("switches appearance directly from the account menu", async () => {
-  const toggle = document.querySelector<HTMLElement>('[role="menuitemcheckbox"]')!;
-  const prior = toggle.getAttribute("aria-checked") === "true";
-  vi.stubGlobal("matchMedia", () => ({ matches: false }));
-  await act(async () => toggle.click());
-  expect(document.documentElement.dataset.theme).toBe(prior ? "light" : "dark");
+it("leaves appearance to the workspace theme control", () => {
+  expect(document.querySelector('[role="menuitemcheckbox"]')).toBeNull();
 });
+function Location() {
+  return <output>{useLocation().pathname}</output>;
+}
+it.each(["owner", "admin", "member"])(
+  "ADM-01/06/07/08/09/11 %s gets only intended settings and can exit to local tools",
+  async (role) => {
+    const admin = role !== "member";
+    await act(async () =>
+      root.render(
+        <MemoryRouter>
+          <QueryUserProvider value="member">
+            <EnterpriseAccess.Provider value={{ uid: "member", admin }}>
+              <AccountMenu uid="member" name="示例成员" />
+              <Location />
+            </EnterpriseAccess.Provider>
+          </QueryUserProvider>
+        </MemoryRouter>,
+      ),
+    );
+    expect(document.body.textContent?.includes("邀请成员")).toBe(admin);
+    await open("设置");
+    const dialog = document.querySelector('[role="dialog"]')!;
+    const nav = dialog.querySelector("nav")!;
+    expect(nav.textContent).not.toMatch(/模型|电脑/);
+    expect(nav.textContent?.includes("保管库")).toBe(admin);
+    expect(dialog.textContent?.includes("智能权限")).toBe(admin);
+    expect(dialog.textContent).not.toMatch(
+      /API keys|Trusted|Delete account|Import an agent|Export account|ZIP|Bot style|Sidebar density|Model picker in chat/,
+    );
+    expect(dialog.querySelector('[data-testid="account-data"]')).toBeNull();
+    const advanced = dialog.querySelector("details")!;
+    expect(advanced.open).toBe(false);
+    expect(advanced.querySelector("summary")?.textContent).toBe("高级设置");
+    expect(advanced.querySelectorAll('[role="switch"]')).toHaveLength(3);
+    await open("本机电脑与本地工具");
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(host.querySelector("output")?.textContent).toBe("/w/capability/harness");
+  },
+);
+it.each([
+  ["members", false, "/w/settings/general"],
+  ["vault", false, "/w/settings/general"],
+  ["models", false, "/w/settings/general"],
+  ["models", true, "/w/manage/permissions"],
+  ["computer", true, "/w/capability/harness"],
+  ["computer", false, "/w/capability/harness"],
+] as const)(
+  "ADM-07/08/09 deep link %s admin=%s redirects to %s without stale content",
+  async (page, admin, target) => {
+    await act(async () =>
+      root.render(
+        <MemoryRouter key="route" initialEntries={["/w/settings/" + page]}>
+          <QueryUserProvider value="member">
+            <EnterpriseAccess.Provider value={{ uid: "member", admin }}>
+              <SettingsRoute page={page} uid="member" />
+              <Location />
+            </EnterpriseAccess.Provider>
+          </QueryUserProvider>
+        </MemoryRouter>,
+      ),
+    );
+    expect(host.querySelector("output")?.textContent).toBe(target);
+    expect(host.querySelector("input[type=email],[data-vault-scope]")).toBeNull();
+    expect(fetch).not.toHaveBeenCalled();
+  },
+);

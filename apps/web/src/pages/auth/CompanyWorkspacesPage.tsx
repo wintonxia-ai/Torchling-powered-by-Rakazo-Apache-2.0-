@@ -78,12 +78,13 @@ type Catalog = {
   posts: Post[];
   uid: string;
   admin: boolean;
+  evolutionEnabled?: boolean;
   canDecideBot?: boolean;
 
   spaces: Space[];
   projects: { id: string }[];
   bots: (Item & { skills: Item[]; isMain: boolean })[];
-  people: (Item & { email: string; image: string | null })[];
+  people: (Item & { email?: string; image: string | null })[];
   publicBots: Item[];
   requests: Application[];
 };
@@ -133,10 +134,14 @@ export function CompanyWorkspacesPage({
   useEffect(() => {
     onAdmin?.(Boolean(data?.admin));
   }, [data?.admin, onAdmin]);
+  const [approversAvailable, setApproversAvailable] = useState(false);
   const load = useCallback(async () => {
     const r = await fetch(url, { cache: "no-store" });
     if (!r.ok) throw Error("无法读取当前账号的空间");
     const catalog: Catalog = await r.json();
+    const live = Boolean(r.headers.get("X-Torchling-Live"));
+    catalog.evolutionEnabled = live && catalog.evolutionEnabled === true;
+    setApproversAvailable(live);
     const queryKey = mainBotKey(catalog.uid);
     await queryClient.cancelQueries({ queryKey, exact: true });
     queryClient.setQueryData(queryKey, designatedBot(catalog));
@@ -230,11 +235,12 @@ export function CompanyWorkspacesPage({
   const [mandateError, setMandateError] = useState("");
   const [attempt, retry] = useState(0);
   const [mandate, setMandate] = useState<{ uid: string; space: string; approverIds: string[] }>();
+  const checkApprovers = approversAvailable && data?.admin === true && recipients !== null;
   useEffect(() => {
     const uid = data?.uid;
     setMandate(undefined);
     setMandateError("");
-    if (!uid || section !== "bot" || !target) return;
+    if (!checkApprovers || !uid || section !== "bot" || !target) return;
     const ac = new AbortController();
     void fetch("/api/v1/torchling/stage-a/approvers", {
       cache: "no-store",
@@ -272,7 +278,7 @@ export function CompanyWorkspacesPage({
         if (!ac.signal.aborted) setMandateError("网络连接异常，未能读取审批人。");
       });
     return () => ac.abort();
-  }, [data, section, target, attempt]);
+  }, [checkApprovers, data, section, target, attempt]);
   const verified =
     mandate && mandate.uid === data?.uid && mandate.space === target
       ? mandate.approverIds
@@ -495,15 +501,17 @@ export function CompanyWorkspacesPage({
               <ul className="grid gap-x-6 divide-y divide-border lg:grid-cols-2">
                 {data.people.map((p) => (
                   <li key={p.id} className="flex min-w-0 items-center gap-3 py-3">
-                    <MemberAvatar name={p.name || p.email} image={p.image} />
+                    <MemberAvatar name={p.name || p.email || "企业成员"} image={p.image} />
                     <div className="min-w-0">
-                      <p className="truncate font-medium">{p.name || p.email}</p>
-                      <a
-                        className="break-all text-body-sm text-muted-foreground hover:underline"
-                        href={`mailto:${p.email}`}
-                      >
-                        {p.email}
-                      </a>
+                      <p className="truncate font-medium">{p.name || p.email || "企业成员"}</p>
+                      {data.admin && p.email && (
+                        <a
+                          className="break-all text-body-sm text-muted-foreground hover:underline"
+                          href={`mailto:${p.email}`}
+                        >
+                          {p.email}
+                        </a>
+                      )}
                     </div>
                   </li>
                 ))}
@@ -624,7 +632,7 @@ export function CompanyWorkspacesPage({
                           {recipients && (
                             <Recipients people={marked} ids={recipients} change={setRecipients} />
                           )}
-                          {recipients && (
+                          {recipients && checkApprovers && (
                             <p>
                               审批人须在受众内才能查看申请，申请人须回避。
                               {mandateError ? (

@@ -25,9 +25,13 @@ export function fitTaskHeight(height: number, limit: number) {
     : Math.min(limit, Math.max(minOpen, Math.round(height)));
 }
 
-export function useTaskSplit(uid: string) {
+export function useTaskSplit(uid: string, empty: boolean) {
   const key = "torchling.workbench.tasks.v1." + uid;
   const [pref, setPref] = useState(() => load(key));
+  const [emptyExpanded, setEmptyExpanded] = useState(false);
+  useLayoutEffect(() => {
+    if (!empty) setEmptyExpanded(false);
+  }, [empty]);
   const [limit, setLimit] = useState(480);
   const [dragHeight, setDragHeight] = useState<number | null>(null);
   const ref = useRef<HTMLHRElement>(null);
@@ -41,13 +45,20 @@ export function useTaskSplit(uid: string) {
     resize();
     return () => observer.disconnect();
   }, []);
-  const height = fitTaskHeight(dragHeight ?? (pref.collapsed ? bar : pref.height), limit);
+  const minimized = empty ? !emptyExpanded : pref.collapsed;
+  const height = fitTaskHeight(dragHeight ?? (minimized ? bar : pref.height), limit);
   const collapsed = height === bar;
   function save(value: number) {
     const fitted = fitTaskHeight(value, limit);
     const next = { height: fitted === bar ? pref.height : fitted, collapsed: fitted === bar };
-    setPref(next);
     setDragHeight(null);
+    // Opening an empty list is temporary and must not change populated lists.
+    if (empty) {
+      setEmptyExpanded(!next.collapsed);
+      setPref({ ...pref, height: next.height });
+      return;
+    }
+    setPref(next);
     try {
       localStorage.setItem(key, JSON.stringify(next));
     } catch {

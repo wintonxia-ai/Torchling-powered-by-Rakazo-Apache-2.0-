@@ -12,14 +12,20 @@ vi.mock("./LibraryHistory", () => ({
   SpecIndex: () => null,
   DesignHistory: () => null,
 }));
+let admin = true;
 vi.mock("./studio", async (original) => ({
   ...(await original<typeof import("./studio")>()),
-  useStudio: () => ({ home: "home", uid: "owner", admin: true }),
+  useStudio: () => ({ home: "home", uid: "owner", admin }),
   useLibrary: () => ({
     data: {
       editable: true,
       writes: true,
-      platform: [{ ...item, kind: "platform", id: "public" }],
+      platform: ["norms", "bot-templates", "role-templates", "ai-org-templates"].map((family) => ({
+        ...item,
+        family,
+        kind: "platform",
+        id: family === "norms" ? "public" : family,
+      })),
       items: [item],
     },
   }),
@@ -46,6 +52,7 @@ let host: HTMLDivElement;
 let root: ReturnType<typeof createQueryRoot>;
 
 beforeEach(async () => {
+  admin = true;
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("fetch", request.mockReset().mockRejectedValue(Error("意外请求")));
@@ -88,6 +95,27 @@ async function advance(ms: number) {
     await vi.advanceTimersByTimeAsync(ms);
   });
 }
+it.each(["owner", "admin", "member"])(
+  "TLP1-11 %s has consistent actions across three template families",
+  async (role) => {
+    admin = role !== "member";
+    for (const family of ["bot-templates", "role-templates", "ai-org-templates"] as const) {
+      await act(async () =>
+        root.render(
+          <MemoryRouter key={family}>
+            <TemplateLibraryShell family={family} />
+          </MemoryRouter>,
+        ),
+      );
+      expect(host.textContent?.includes("只读浏览")).toBe(!admin);
+      expect(host.textContent?.includes("新建自有模板")).toBe(admin);
+      const buttons = host.querySelectorAll('section[aria-label="平台公共模板库"] button');
+      expect(buttons).toHaveLength(admin ? 3 : 1);
+      expect(buttons[0]?.getAttribute("aria-label")).toMatch(/^预览 /);
+    }
+  },
+);
+
 it("规范命中时无提示，连续编辑后只读预览一次，失配显条，还原原文立即消失", async () => {
   request.mockResolvedValueOnce(response(false));
   expect(document.body.textContent).not.toContain(notice);

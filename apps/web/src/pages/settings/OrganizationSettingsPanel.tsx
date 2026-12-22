@@ -22,7 +22,6 @@ import { SpaceRpcProvider } from "../../lib/query/space-rpc";
 import { errorText } from "../../lib/query/user-error";
 import type { Organization } from "../../lib/spaces/organizations";
 import { organizationsQuery, useOrganizations } from "../../lib/spaces/organizations";
-import { OrganizationModelsSettings } from "./OrganizationModelsSettings";
 import { OrganizationVaultSettings } from "./OrganizationVaultSettings";
 
 export type OrganizationPage = "main" | "members" | "log" | "vault" | "models";
@@ -112,7 +111,6 @@ function OrganizationSettings({
   const { t } = useLingui();
   const userId = useQueryUserId();
   const nameId = useId();
-  const showLegacyModels = import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE !== "1" && canManageOrganizationMembers(organization);
   const [draft, setDraft] = useState(organization.name);
   const rename = useSave({
     save: (name: string, rpc) =>
@@ -158,13 +156,6 @@ function OrganizationSettings({
     return (
       <SpaceRpcProvider spaceId={organization.defaultSpaceId}>
         <OrganizationVaultSettings onBack={() => onPageChange("main")} />
-      </SpaceRpcProvider>
-    );
-
-  if (page === "models" && showLegacyModels)
-    return (
-      <SpaceRpcProvider spaceId={organization.defaultSpaceId}>
-        <OrganizationModelsSettings onBack={() => onPageChange("main")} />
       </SpaceRpcProvider>
     );
 
@@ -217,19 +208,6 @@ function OrganizationSettings({
             <ChevronRight aria-hidden="true" className="size-4 rtl:rotate-180" />
           </span>
         </button>
-        {showLegacyModels && (
-          <button
-            type="button"
-            className={settingsLinkClassName}
-            onClick={() => onPageChange("models")}
-          >
-            <Trans>Models</Trans>
-            <ChevronRight
-              aria-hidden="true"
-              className="size-4 text-muted-foreground rtl:rotate-180"
-            />
-          </button>
-        )}
         {canManageOrganizationMembers(organization) && (
           <button
             type="button"

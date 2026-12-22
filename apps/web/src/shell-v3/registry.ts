@@ -29,13 +29,18 @@ export const management = [
   ["collaboration", "协作审批"],
   ["external-services", "对外服务发布台"],
 ] as const;
-export const auxiliary = [
-  ["norms", "企业规范"],
+export const templateTabs = [
   ["bot-templates", "Bot 模板"],
   ["role-templates", "岗位模板"],
   ["ai-org-templates", "AI 组织模板"],
 ] as const;
-export const orgTabs = [["", "企业组织"], ["ai-orgs", "AI 组织"], ...auxiliary] as const;
+export const auxiliary = [["norms", "企业规范"], ...templateTabs] as const;
+export const orgTabs = [
+  ["", "企业组织"],
+  ["ai-orgs", "AI 组织"],
+  auxiliary[0],
+  [templateTabs[0][0], "模板库"],
+] as const;
 export const capabilities = [
   ["skills", "技能中心"],
   ["apps", "应用中心"],

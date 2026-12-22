@@ -13,9 +13,10 @@ import { WorkbenchChatArea } from "../../shell-v3/workbench/chat-area";
 import { OrgNavigation } from "../torchling/org/Navigation";
 import { AiOrganizations } from "./ai-organizations";
 
+let admin = false;
 vi.mock("../../shell-v3/workspace-context", () => ({
   useWorkspace: () => ({
-    data: { admin: false, uid: "employee", spaces: [{ id: "home", kind: "private" }] },
+    data: { admin, uid: "employee", spaces: [{ id: "home", kind: "private" }] },
     refreshDirectory: refreshSpaces,
   }),
 }));
@@ -76,6 +77,7 @@ let root: ReturnType<typeof createQueryRoot>, host: HTMLDivElement;
 beforeEach(() => {
   host = document.body.appendChild(document.createElement("div"));
   root = createQueryRoot(host);
+  admin = false;
   refreshSpaces.mockReset().mockResolvedValue(undefined);
   get
     .mockReset()
@@ -98,6 +100,8 @@ beforeEach(() => {
     if (url.startsWith("/api/v1/torchling/ai-organizations/member-confirmations"))
       return inbox(url, init);
     if (url.startsWith("/api/v1/torchling/positions")) return position(url, init);
+    if (url === "/api/v1/torchling/org/studio")
+      return Response.json({ bots: [], teams: [], items: [], platform: [] });
     if (url !== "/api/v1/torchling/ai-organizations") throw Error("unexpected request");
     return init.method === "POST" ? post(init) : get();
   });
@@ -424,7 +428,36 @@ it("uses the existing team for additions and removals without mutating the leade
   expect(host.textContent).toContain("保留历史记录");
   expect(inbox).not.toHaveBeenCalled();
 });
-it("redirects the private teams alias into the same AI organization management pane", async () => {
+it.each([false, true])(
+  "checks enterprise permission on the private teams alias for admin=%s",
+  async (allowed) => {
+    admin = allowed;
+    get.mockResolvedValueOnce(
+      Response.json({ templates, canCreatePrivateTeam: true, items: [team] }),
+    );
+    await act(async () =>
+      root.render(
+        <QueryUserProvider value="employee">
+          <SpaceRpcProvider spaceId="home">
+            <MemoryRouter initialEntries={["/w/org/private-teams"]}>
+              <Routes>
+                <Route path="/w/org/ai-orgs" element={<Organization tab="ai-orgs" />} />
+                <Route path="/w/org/private-teams" element={<Organization tab="private-teams" />} />
+              </Routes>
+            </MemoryRouter>
+          </SpaceRpcProvider>
+        </QueryUserProvider>,
+      ),
+    );
+    await ready(allowed ? "新建 AI 组织" : "我的私人 Bot");
+    expect(host.querySelector('[data-org-page="ai-orgs"]')).toBeTruthy();
+    expect(host.querySelector('a[href="/w/org/admin"]')).toBeNull();
+    expect(Boolean(button("新建 AI 组织"))).toBe(allowed);
+    expect(Boolean(button("编辑组织纲领"))).toBe(allowed);
+    expect(post).not.toHaveBeenCalled();
+  },
+);
+it("limits private team editing to manageable teams and submits scoped membership proposals", async () => {
   get.mockResolvedValueOnce(
     Response.json({
       templates,
@@ -437,24 +470,23 @@ it("redirects the private teams alias into the same AI organization management p
     root.render(
       <QueryUserProvider value="employee">
         <SpaceRpcProvider spaceId="home">
-          <MemoryRouter initialEntries={["/w/org/private-teams"]}>
-            <Routes>
-              <Route path="/w/org/ai-orgs" element={<Organization tab="ai-orgs" />} />
-              <Route path="/w/org/private-teams" element={<Organization tab="private-teams" />} />
-            </Routes>
-          </MemoryRouter>
+          <AiOrganizations
+            surface="embedded"
+            readOnly={false}
+            privateTeams
+            openChat={openChat}
+            refreshSpaces={refreshSpaces}
+          />
         </SpaceRpcProvider>
       </QueryUserProvider>,
     ),
   );
   await ready("新建 AI 组织");
-  expect(host.querySelector('a[href="/w/org/admin"]')).toBeNull();
   const editable = [...host.querySelectorAll("button")].filter(
     (el) => el.textContent === "编辑组织纲领",
   );
   expect(editable).toHaveLength(1);
   expect(editable[0]!.closest("div")?.parentElement?.textContent).toContain("测试组");
-  expect(host.querySelector('[data-org-page="ai-orgs"]')).toBeTruthy();
   const toggles = [...host.querySelectorAll("button")].filter((b) =>
     b.textContent?.includes("成员与初始能力"),
   );

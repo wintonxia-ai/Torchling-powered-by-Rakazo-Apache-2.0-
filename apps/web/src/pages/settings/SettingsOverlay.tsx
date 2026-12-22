@@ -1,6 +1,5 @@
 import { useLingui } from "@lingui/react/macro";
 import { useTimeout } from "@rakazo/chat-ui/hooks";
-import type { Bot, BotAvatarSet } from "@rakazo/contracts";
 import { Button, SectionHeading } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight } from "lucide-react";
@@ -73,11 +72,8 @@ export function SettingsOverlay({
   onNameSaved,
   timezone,
   onTimezoneChange,
-  botAvatarSet,
-  onBotAvatarSetChange,
   onAccountImported,
   onImportAgent,
-  onOpenBot,
   billingEnabled = false,
   sandboxProvider,
   onSandboxProviderChange,
@@ -103,11 +99,8 @@ export function SettingsOverlay({
   onNameSaved?: () => Promise<void>;
   timezone: string | null;
   onTimezoneChange: (timezone: string, client: RpcClient) => Promise<void>;
-  botAvatarSet?: BotAvatarSet;
-  onBotAvatarSetChange?: (set: BotAvatarSet) => Promise<void>;
   onAccountImported?: () => Promise<void>;
   onImportAgent?: () => void;
-  onOpenBot?: (bot: Bot) => void;
   billingEnabled?: boolean;
   sandboxProvider?: string | null;
   onSandboxProviderChange?: (sandboxProvider: string) => void;
@@ -501,11 +494,8 @@ export function SettingsOverlay({
                     timezone={timezone}
                     accountControls={access.accountAdmin}
                     onTimezoneChange={access.accountAdmin ? onTimezoneChange : undefined}
-                    botAvatarSet={botAvatarSet}
-                    onBotAvatarSetChange={access.accountAdmin ? onBotAvatarSetChange : undefined}
                     onAccountImported={onAccountImported}
                     onImportAgent={onImportAgent}
-                    onOpenBot={onOpenBot}
                   />
                 ) : null}
                 {section === "spaces" ? (
@@ -619,12 +609,7 @@ export function SettingsOverlay({
                 ) : null}
                 {section === "updates" && showUpdates ? <UpdatesSettingsPanel /> : null}
                 {section === "models" ? (
-                  <ModelSettingsOverlay
-                    embedded
-                    showTorchlingRouter={access.accountAdmin}
-                    scope="account"
-                    onClose={requestClose}
-                  />
+                  <ModelSettingsOverlay embedded scope="account" onClose={requestClose} />
                 ) : null}
                 {section === "memory" ? (
                   <MemorySettingsOverlay onBusyChange={setMemoryBusy} />

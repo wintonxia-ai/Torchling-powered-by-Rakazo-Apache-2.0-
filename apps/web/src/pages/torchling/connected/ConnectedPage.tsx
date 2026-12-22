@@ -10,6 +10,7 @@ import { CalendarSection } from "./CalendarSection";
 import type { WorkspaceDirectory } from "./data";
 import {
   ConnectedAccessError,
+  scheduleSpaces,
   useConnectedAccounts,
   useConnectedSignals,
   useWorkspaceDirectory,
@@ -364,7 +365,7 @@ function ReaderPage({
             calendar ? "calendar" : [reader.id, reader.state, preview],
           ])}
           connectionBanner={calendar && !authorized ? connectionBanner : undefined}
-          workSpaces={calendar ? directory.data.spaces.map((s) => s.id) : undefined}
+          workSpaces={calendar ? scheduleSpaces(directory.data.spaces) : undefined}
           heading={heading}
           uid={uid}
           spaceId={privateSpace?.id ?? ""}

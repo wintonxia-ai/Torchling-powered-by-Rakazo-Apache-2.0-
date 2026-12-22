@@ -6,6 +6,7 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { SpaceRpcProvider } from "../../../lib/query/space-rpc";
 import { LiveSlots } from "../../../stage-a/live/slots";
 import { DebugAction } from "../../../stage-a/schedule/DebugAction";
 import { MessageHoverActions } from "./message-hover-actions";
@@ -73,6 +74,38 @@ afterEach(() => {
   Reflect.deleteProperty(document, "execCommand");
 });
 
+it.each([
+  ["/w/messages?group=g&spaceId=shared", true],
+  ["/w/messages?group=g&spaceId=wrong", false],
+  ["/w/messages?person=a", false],
+  ["/w/workbench", false],
+  ["/app/g/g", true],
+] as const)(
+  "ADM-10 limits conversion to an identified collaboration conversation %s",
+  async (url, shown) => {
+    vi.stubEnv("VITE_TORCHLING_V3", "1");
+    history.replaceState({}, "", url);
+    try {
+      act(() =>
+        root.render(
+          <SpaceRpcProvider spaceId="shared">
+            <MessageHoverActions
+              message={message}
+              side="start"
+              onReply={vi.fn()}
+              onMarkUnread={vi.fn()}
+              onReact={vi.fn()}
+            />
+          </SpaceRpcProvider>,
+        ),
+      );
+      await click(document.querySelector('button[aria-label="More"]'));
+      expect(Boolean(menuItem("转为任务"))).toBe(shown);
+    } finally {
+      history.replaceState({}, "", "/");
+    }
+  },
+);
 it("reports a copied message separately and keeps the same More button usable", async () => {
   let copiedText = "";
   stubExecCommand((active) => {

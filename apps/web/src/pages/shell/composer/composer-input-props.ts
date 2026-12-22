@@ -17,7 +17,6 @@ export type ComposerInputProps = {
   onDraftEdited?: () => void;
   onOpenModels: () => void;
   onOpenConnections: () => void;
-  onOpenBilling: () => void;
   runError: string | null;
   runErrorId: string | null;
   onRunErrorPresented: (runId: string) => void;

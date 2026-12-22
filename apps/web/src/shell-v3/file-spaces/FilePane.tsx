@@ -9,6 +9,7 @@ import {
   List,
   MoreHorizontal,
   Trash2,
+  Upload,
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { lazy, Suspense, useEffect, useState } from "react";
@@ -33,6 +34,7 @@ import { ancestors, client, failure, fileParams, formatSize, payload } from "./c
 const GlbPreviewViewer = lazy(() => import("./GlbPreviewViewer"));
 
 type Props = {
+  searching?: boolean;
   space: Space;
   page: Page;
   view: string;
@@ -214,7 +216,9 @@ export function SpaceGuide({
   title,
   children,
   action,
+  dropZone = false,
 }: {
+  dropZone?: boolean;
   icon: LucideIcon;
   title: string;
   children: ReactNode;
@@ -224,7 +228,7 @@ export function SpaceGuide({
     <div className="flex min-h-full w-full items-center justify-center py-6">
       <section
         role="status"
-        className="flex w-full min-w-0 max-w-xl flex-col items-center gap-3 rounded-2xl border bg-card px-5 py-8 text-center wrap-anywhere sm:px-10 sm:py-10"
+        className={`flex w-full min-w-0 flex-col items-center gap-3 rounded-2xl border bg-card px-5 py-8 text-center wrap-anywhere sm:px-10 sm:py-10 ${dropZone ? "max-w-2xl border-dashed border-muted-foreground/50 2xl:max-w-3xl 2xl:py-16" : "max-w-xl"}`}
       >
         <div className="rounded-xl bg-muted p-3 text-muted-foreground">
           <Icon className="size-6" aria-hidden="true" />
@@ -242,7 +246,32 @@ export function SpaceGuide({
 export function FilePane(props: Props) {
   return <Disk key={JSON.stringify([props.space.id, props.parent, props.view])} {...props} />;
 }
-function Disk({ space, page, view, parent, request, open, refresh, denied }: Props) {
+function FirstUpload({ create }: { create: () => void }) {
+  const picker = useResumablePicker();
+  return (
+    <SpaceGuide
+      icon={Upload}
+      title="将文件拖到这里"
+      dropZone
+      action={
+        <>
+          <Button disabled={!picker?.enabled} onClick={picker?.choose}>
+            <Upload />
+            上传第一个文件
+          </Button>
+          <Button variant="outline" onClick={create}>
+            <FileText />
+            新建文档
+          </Button>
+        </>
+      }
+    >
+      单个文件不超过 512 MiB。
+    </SpaceGuide>
+  );
+}
+
+function Disk({ space, page, view, parent, request, open, refresh, denied, searching }: Props) {
   const [grid, toggle] = useState(false);
   const [panel, show] = useState<Panel>();
   const [preview, inspect] = useState<Partial<Entry> & Pick<Entry, "name" | "size">>();
@@ -274,6 +303,8 @@ function Disk({ space, page, view, parent, request, open, refresh, denied }: Pro
       downloadBlob(await send<Blob>("read", { id: item.id }), item.name);
     });
   const local = space.kind !== "drive";
+  const firstUpload =
+    manage && !view && !searching && !page.rows.length && local && space.kind !== "ai-org";
   const contents = (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       {refs?.docId && (
@@ -325,7 +356,7 @@ function Disk({ space, page, view, parent, request, open, refresh, denied }: Pro
       <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
         {manage && (
           <>
-            {local ? (
+            {firstUpload ? null : local ? (
               <FileButton text label="上传" />
             ) : (
               <ExternalFileButton
@@ -345,10 +376,12 @@ function Disk({ space, page, view, parent, request, open, refresh, denied }: Pro
               <FolderPlus />
               新建文件夹
             </Button>
-            <Button size="sm" variant="outline" onClick={() => show({ mode: "doc" })}>
-              <FileText />
-              新建文档
-            </Button>
+            {!firstUpload && (
+              <Button size="sm" variant="outline" onClick={() => show({ mode: "doc" })}>
+                <FileText />
+                新建文档
+              </Button>
+            )}
           </>
         )}
         <span className="ms-auto text-label text-muted-foreground">{page.rows.length} 项</span>
@@ -367,7 +400,13 @@ function Disk({ space, page, view, parent, request, open, refresh, denied }: Pro
         className="min-h-0 flex-1 overflow-auto px-4"
         aria-label={grid ? "缩略图网格" : "文件列表"}
       >
-        {!page.rows.length ? (
+        {firstUpload ? (
+          <FirstUpload create={() => show({ mode: "doc" })} />
+        ) : !page.rows.length && searching ? (
+          <SpaceGuide icon={Folder} title="没有匹配的文件">
+            请尝试其他关键词。
+          </SpaceGuide>
+        ) : !page.rows.length ? (
           <SpaceGuide
             icon={view === "trash" ? Trash2 : Folder}
             title={
@@ -396,7 +435,7 @@ function Disk({ space, page, view, parent, request, open, refresh, denied }: Pro
                 ? "打开空间中的文件后，可以在这里快速找回。"
                 : manage
                   ? "上传第一份资料，或按协作主题整理文件夹。"
-                  : "你可以查看这里的共享资料。请联系空间负责人添加文件。"}
+                  : "当前目录只读。请联系空间负责人添加文件或调整权限。"}
           </SpaceGuide>
         ) : (
           <div

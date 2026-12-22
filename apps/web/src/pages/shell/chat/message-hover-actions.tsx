@@ -61,6 +61,16 @@ export function MessageHoverActions({
 }) {
   const { t } = useLingui();
   const boundSpace = useBoundSpaceId();
+  const spaceId = boundSpace === undefined ? selectedSpaceId() : boundSpace;
+  const { pathname, search } = window.location;
+  const query = new URLSearchParams(search);
+  const collaboration =
+    /^\/app\/g\/[^/]+\/?$/.test(pathname) ||
+    (/^\/w\/messages\/?$/.test(pathname) &&
+      !!query.get("group") &&
+      !query.has("bot") &&
+      !query.has("person"));
+
   const [copiedNow, copy, copyFailed, resetCopy, copyFailedText] = useCopyText();
   // The text the last successful copy put on the clipboard: a message that changes during the
   // confirmation no longer shows as copied.
@@ -186,19 +196,21 @@ export function MessageHoverActions({
           </IconTooltip>
           <DropdownMenuContent align={side === "end" ? "start" : "end"} className="w-auto">
             {import.meta.env.VITE_TORCHLING_V3 === "1" &&
-              import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" &&
-              window.location.pathname.startsWith("/app/g/") &&
+              collaboration &&
+              spaceId &&
+              (!query.has("spaceId") || query.get("spaceId") === spaceId) &&
+              message.threadId.trim() &&
+              message.id.trim() &&
               (message.role === "user" || message.role === "bot") && (
                 <DropdownMenuItem
                   onClick={() => {
                     const params = new URLSearchParams({
                       mode: "create",
+                      spaceId,
                       threadId: message.threadId,
                       messageId: message.id,
                     });
-                    const spaceId = selectedSpaceId();
-                    if (spaceId) params.set("spaceId", spaceId);
-                    window.location.assign(`/torchling/tasks?${params}`);
+                    window.location.assign(`/w/tasks/list?${params}`);
                   }}
                 >
                   转为任务

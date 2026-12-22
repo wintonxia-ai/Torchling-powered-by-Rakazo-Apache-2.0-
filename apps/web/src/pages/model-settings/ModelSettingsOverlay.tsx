@@ -2,7 +2,6 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import type { ModelSignInCancelReason, SettingsScope } from "@rakazo/contracts";
 import {
   modelConnectionNames,
-  modelRoleChoiceKey,
   OPENAI_COMPATIBLE_PROVIDER_ID,
   savedCompatibleEndpointMatches,
 } from "@rakazo/contracts";
@@ -38,14 +37,12 @@ import { useSpaceQueries } from "../../lib/query/query";
 import { CompatibleModelFields } from "./compatible-model-fields";
 import { CompatibleKeyInput, ConnectionControls } from "./connection-controls";
 import type { ModelRoleConnectIntent } from "./ModelRoleSettings";
-import { TorchlingRouterSettings } from "./torchling-router-settings";
 import { ModelRoleSettings, useModelRole } from "./ModelRoleSettings";
 import { MediaModelSettings } from "./media-model-settings";
 import { ModelSettingsPanel } from "./model-settings-panel";
 import { ProviderPage } from "./provider-page";
 import { ConnectionNameField, ProvidersSection } from "./providers-section";
 import type { ConnectableProvider } from "./role-model-picker";
-import { SpaceBotsModelButton } from "./space-bots-model";
 import { useModelSettings } from "./use-model-settings";
 
 /** A connection's page, or a model's, with where its Back returns. */
@@ -56,13 +53,11 @@ type SettingsPage =
 export function ModelSettingsOverlay({
   onClose,
   embedded = false,
-  showTorchlingRouter=false,
   scope,
 }: {
   onClose: () => void;
   /** Render the content only, inside the shared Settings shell's scroller. */
   embedded?: boolean;
-  showTorchlingRouter?:boolean;
   /**
    * The account's models, or the bound Space's own when it overrides them. Connections are
    * account-wide, so a Space shows only its role lists.
@@ -388,18 +383,6 @@ export function ModelSettingsOverlay({
             panel={connectionAt === "main" ? panelFor(true) : null}
             thinking
             onChanged={() => void refresh()}
-            headerAction={
-              // Waits for the main role so its first key is what was already saved.
-              mainRole && !me.needsModel && import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE !== "1" ? (
-                <SpaceBotsModelButton
-                  mainModelKey={`${me.spaceId}:${
-                    mainChoice
-                      ? modelRoleChoiceKey(mainChoice)
-                      : `${me.defaultProvider ?? ""}:${me.defaultModel ?? ""}`
-                  }`}
-                />
-              ) : null
-            }
             primaryMenuItems={
               showComputer ? null : (
                 <DropdownMenuItem onClick={() => setComputerOpened(true)}>
@@ -452,8 +435,6 @@ export function ModelSettingsOverlay({
               connectionIds={credentials.map((credential) => credential.id)}
             />
           )}
-          {scope === "account" && showTorchlingRouter && import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" ?
-            <TorchlingRouterSettings key={me.spaceId} userId={me.userId} spaceId={me.spaceId} /> : null}
           {scope === "space" || firstConnection ? null : (
             <ProvidersSection
               credentials={credentials}

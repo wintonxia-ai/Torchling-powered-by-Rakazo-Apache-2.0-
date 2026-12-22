@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  MessageCircle,
   PanelRight,
   Pin,
   Plus,
@@ -356,6 +357,11 @@ export function Messages() {
     return { [keyOf[c.kind]]: c.id, ...(spaceId ? { spaceId } : {}) };
   };
   const group = !reviewing && params.has("group");
+  const startGroup = () => {
+    if (activeSpaceId) setDraft("group");
+    else set({ group: "" });
+    compose(false);
+  };
   const groupUnavailable = !activeSpaceId && (group || filter === "group");
   const open = (c: Contact) => {
     if (panel.compact) panel.setOpen(false);
@@ -429,14 +435,7 @@ export function Messages() {
             >
               发起私聊
             </Button>
-            <Button
-              variant="ghost"
-              onClick={() => {
-                if (activeSpaceId) setDraft("group");
-                else set({ group: "" });
-                compose(false);
-              }}
-            >
+            <Button variant="ghost" onClick={startGroup}>
               创建群
             </Button>
           </div>
@@ -675,6 +674,16 @@ export function Messages() {
                     other={active}
                     self={data.people.find((p) => p.id === uid)}
                   />
+                ) : automatic && filter !== "group" ? (
+                  <div className="m-auto flex flex-col items-center gap-3 p-4 text-center">
+                    <MessageCircle aria-hidden className="size-7 text-muted-foreground" />
+                    <p role="status" className="text-body-sm text-muted-foreground">
+                      选择会话或发起私聊
+                    </p>
+                    <Button size="sm" onClick={startGroup}>
+                      发起群聊
+                    </Button>
+                  </div>
                 ) : (
                   <p role="status" className="m-auto text-muted-foreground">
                     {filter === "group"
@@ -683,9 +692,7 @@ export function Messages() {
                         : query
                           ? null
                           : "暂无群"
-                      : automatic
-                        ? "选择会话或发起私聊"
-                        : "当前会话不可用"}
+                      : "当前会话不可用"}
                   </p>
                 )}
               </>

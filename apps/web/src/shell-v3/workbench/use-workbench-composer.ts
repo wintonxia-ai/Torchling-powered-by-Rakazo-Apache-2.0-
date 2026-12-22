@@ -36,7 +36,7 @@ export function useWorkbenchComposer(
   } = sessionState.state;
   const { searchParams, setSearchParams, botsRef, firstBotDue, snapshot, rightPanel } =
     sessionState.sync;
-  const { pages, inGroup, active, activeGroup, computerState, read, refreshThread, openSettings } =
+  const { pages, inGroup, active, activeGroup, computerState, read, refreshThread } =
     conversation.state;
   const {
     routeChat,
@@ -131,7 +131,6 @@ export function useWorkbenchComposer(
     sandboxProvider: bootstrapMe?.sandboxProvider,
     refreshThread,
     refreshGroupThread: (id) => refreshGroupThreadRef.current(id),
-    onUpgrade: () => openSettings("billing"),
     onSendError: (message) => composer.setSendError(message),
   });
   const { computerBot, openComputer } = computerControls;

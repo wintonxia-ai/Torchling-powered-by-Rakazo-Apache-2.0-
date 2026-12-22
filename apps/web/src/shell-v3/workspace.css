@@ -25,6 +25,39 @@ body[data-torchling-workspace],
   --glass-shine: rgb(255 255 255 / 0.8);
 }
 
+.torch-workbench-loading {
+  --placeholder: color-mix(in srgb, var(--action-fill) 9%, var(--accent));
+  display: grid;
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+  width: 100%;
+  grid-template-columns: min(100%, 36rem);
+  place-content: center;
+  gap: 1.25rem;
+  padding: 1.5rem;
+  background: var(--background);
+  color: var(--muted-foreground);
+  font-size: var(--text-body-sm);
+}
+.torch-workbench-loading::before,
+.torch-workbench-loading::after {
+  content: "";
+  border-radius: var(--torch-panel-radius);
+  background-color: var(--placeholder);
+}
+.torch-workbench-loading::before {
+  width: 42%;
+  height: 0.875rem;
+  margin-bottom: 1.25rem;
+  box-shadow: 0 1.5rem 0 -0.125rem var(--placeholder);
+}
+.torch-workbench-loading::after {
+  height: clamp(3rem, 10vh, 6rem);
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--action-fill) 3%, var(--card));
+}
+
 .torch-viewport,
 .torch-app-frame,
 .torch-main-canvas,

@@ -5,12 +5,18 @@ import type { PaneRow } from "./model";
 import { compositionLabel, holderKindLabel, memberRoleLabel } from "./model";
 import type { OrgMember } from "./types";
 
+const columns = "lg:grid lg:grid-cols-[1.3fr_1fr_1fr_1fr_minmax(9rem,0.8fr)] lg:gap-4";
+
 export function OrgMemberPane({
   rows,
+  departments,
+  group,
   onOpenPersona,
   onOpenRole,
 }: {
   rows: readonly PaneRow[];
+  departments?: ReadonlyMap<string, string>;
+  group?: string;
   onOpenPersona?: (memberId: string) => void;
   onOpenRole?: (memberId: string) => void;
 }) {
@@ -25,13 +31,25 @@ export function OrgMemberPane({
       </Empty>
     );
   }
+  const department = (member: OrgMember) =>
+    group ?? (member.deptId ? departments?.get(member.deptId) : "企业直属");
   return (
-    <ul className="flex flex-col">
-      <li className="flex items-center justify-between bg-muted/60 px-4 py-3 text-label text-muted-foreground">
-        成员{" "}
-        <Badge variant="jade">
-          {rows.reduce((count, row) => count + (row.type === "dept" ? row.members.length : 1), 0)}
-        </Badge>
+    <ul className="flex min-w-0 flex-col">
+      <li
+        className={
+          columns + " flex items-center bg-muted/60 px-4 py-2.5 text-label text-muted-foreground"
+        }
+      >
+        <span className="flex items-center gap-2">
+          成员{" "}
+          <Badge variant="jade">
+            {rows.reduce((count, row) => count + (row.type === "dept" ? row.members.length : 1), 0)}
+          </Badge>
+        </span>
+        <span className="hidden lg:block">业务岗位</span>
+        <span className="hidden lg:block">角色</span>
+        <span className="hidden lg:block">{departments ? "所属部门" : "归属"}</span>
+        <span className="hidden lg:block">协作身份</span>
       </li>
       {rows.map((row) =>
         row.type === "dept" ? (
@@ -46,7 +64,7 @@ export function OrgMemberPane({
                 <MemberRow
                   key={`${member.kind}/${member.id}`}
                   member={member}
-                  depth={1}
+                  department={department(member)}
                   onOpenPersona={onOpenPersona}
                   onOpenRole={onOpenRole}
                 />
@@ -57,7 +75,7 @@ export function OrgMemberPane({
           <MemberRow
             key={`${row.member.kind}/${row.member.id}`}
             member={row.member}
-            depth={0}
+            department={department(row.member)}
             onOpenPersona={onOpenPersona}
             onOpenRole={onOpenRole}
           />
@@ -69,39 +87,45 @@ export function OrgMemberPane({
 
 function MemberRow({
   member,
-  depth,
+  department,
   onOpenPersona,
   onOpenRole,
 }: {
   member: OrgMember;
-  depth: number;
+  department?: string;
   onOpenPersona?: (memberId: string) => void;
   onOpenRole?: (memberId: string) => void;
 }) {
   const { t } = useLingui();
   return (
     <li
-      className="group grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-3 border-b border-border px-4 py-3 last:border-0 hover:bg-tone-jade/5"
-      style={{ paddingInlineStart: `${16 + depth * 18}px` }}
+      className={
+        columns +
+        " grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 border-b px-4 py-2 text-body-sm wrap-anywhere last:border-0 hover:bg-accent"
+      }
     >
-      <Identity name={member.name} bot={member.kind === "bot"} />
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-        <div className="flex min-w-0 max-w-full items-center gap-2 sm:w-56">
-          <span className="min-w-0 text-body font-medium wrap-anywhere">{member.name}</span>
-          <Badge variant={member.kind === "human" ? "sky" : "violet"}>
-            {holderKindLabel(member.kind, member.main)}
-          </Badge>
-        </div>
+      <span className="flex min-w-0 items-center gap-2 font-medium">
+        <Identity name={member.name} bot={member.kind === "bot"} />
+        {member.name}
+      </span>
+      <span className="max-lg:col-span-2 max-lg:text-label">
         {member.businessTitle ? (
-          <Badge variant="outline" className="max-w-full whitespace-normal wrap-anywhere">
-            {t`业务岗位：${member.businessTitle}`}
-          </Badge>
-        ) : null}
-        <span className="max-w-full wrap-anywhere rounded-full bg-muted px-3 py-1 text-label text-muted-foreground">
-          {memberRoleLabel(member)}
-        </span>
-      </div>
-      <span className="flex shrink-0 items-center gap-1.5 motion-safe:transition-opacity pointer-fine:opacity-90 group-hover:opacity-100 group-focus-within:opacity-100">
+          <>
+            <span className="lg:sr-only">{t`业务岗位：`}</span>
+            {member.businessTitle}
+          </>
+        ) : (
+          <span className="hidden text-muted-foreground lg:inline">未填写</span>
+        )}
+      </span>
+      <span className="text-muted-foreground max-lg:text-label">{memberRoleLabel(member)}</span>
+      <span className="text-muted-foreground max-lg:text-end max-lg:text-label">
+        {department ?? "未标明"}
+      </span>
+      <span className="flex flex-wrap items-center gap-1 max-lg:col-start-2 max-lg:row-start-1 max-lg:justify-end">
+        <Badge variant={member.kind === "human" ? "sky" : "violet"}>
+          {holderKindLabel(member.kind, member.main)}
+        </Badge>
         {member.kind === "bot" && onOpenPersona ? (
           <Button variant="text" size="xs" onClick={() => onOpenPersona(member.id)}>
             {t`Bot 档案`}

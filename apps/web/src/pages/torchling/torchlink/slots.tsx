@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { Component, lazy, Suspense, useState } from "react";
 import { lazyComponent } from "../../../lib/platform/preload-recovery";
 import { useConnection } from "./connection";
+import type { MailState } from "./runtime";
 
 const Passport = lazy(async () => ({ default: (await import("./runtime")).Passport }));
 
@@ -31,14 +32,14 @@ export function MailSlot(props: MailProps) {
 function Mailbox(props: MailProps) {
   const [attempt, retry] = useState(0);
   const [failed, fail] = useState(false);
-  const fallback = (
+  const fallback = (message = "邮件加载超时或暂时无响应") => (
     <div className="grid flex-1 place-items-center bg-background p-6">
       <section
         role="alert"
         className="flex flex-col items-center gap-4 rounded-2xl border bg-card px-10 py-8 text-center shadow-sm"
       >
         <Mail aria-hidden className="size-6 text-tone-gold" />
-        <h2 className="text-body-lg font-semibold">邮件加载超时或暂时无响应</h2>
+        <h2 className="text-body-lg font-semibold">{message}</h2>
         <Button
           size="sm"
           onClick={() => {
@@ -51,9 +52,9 @@ function Mailbox(props: MailProps) {
       </section>
     </div>
   );
-  if (failed) return fallback;
+  if (failed) return fallback();
   return (
-    <Boundary key={attempt} fallback={fallback}>
+    <Boundary key={attempt} fallback={fallback()}>
       <MailAttempt {...props} onTimeout={() => fail(true)} fallback={fallback} />
     </Boundary>
   );
@@ -67,12 +68,12 @@ function MailAttempt({
   fallback,
 }: MailProps & {
   onTimeout: () => void;
-  fallback: ReactNode;
+  fallback: (message?: string) => ReactNode;
 }) {
   // A new attempt gets a fresh lazy component, including after a rejected import.
   const [Embedded] = useState(() => lazyComponent(() => import("./runtime").then((m) => m.Mail)));
   const status = useConnection(uid, spaceId, !!spaceId);
-  const [startup, settle] = useState<"pending" | "ready" | "failed">("pending");
+  const [startup, settle] = useState<"pending" | MailState>("pending");
   if (startup !== "pending" && (status.data !== true || status.isError)) settle("pending");
   const waiting = status.isPending || (status.data === true && startup === "pending");
   useTimeout(onTimeout, waiting && !status.isError ? 8_000 : null);
@@ -82,9 +83,12 @@ function MailAttempt({
     </p>
   );
   if (!spaceId || status.isPending) return loading;
-  if (status.isError || startup === "failed") return fallback;
+  if (status.isError || startup === "failed") return fallback();
+  if (startup === "authorization")
+    return fallback("企业邮箱暂未完成授权连接，请稍后刷新或联系管理员核对邮箱配置。");
+  if (startup === "forbidden") return fallback("企业邮箱暂无访问权限，请联系管理员核对邮箱权限。");
   // Older deployments only support a private read-only mailbox.
-  if (status.data === null) return children ?? fallback;
+  if (status.data === null) return children ?? fallback();
   if (!status.data)
     return (
       <div className="grid flex-1 place-items-center bg-background p-6">

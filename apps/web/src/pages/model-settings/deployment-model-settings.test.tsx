@@ -90,13 +90,13 @@ afterEach(async () => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = false;
 });
 
-async function render() {
+async function render(enterprise = false) {
   await act(async () =>
     root.render(
       <QueryClientProvider
         client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
       >
-        <DeploymentModelSettings />
+        <DeploymentModelSettings enterprise={enterprise} />
       </QueryClientProvider>,
     ),
   );
@@ -159,6 +159,17 @@ it("offers to remove a saved key whose model no longer runs", async () => {
   await act(() => vi.waitFor(() => expect(host.querySelector("form")).toBeNull()));
 });
 
+it("ADM-09 uses enterprise terminology without revealing a saved key", async () => {
+  deployment.get.mockResolvedValue(saved);
+  await render(true);
+  expect(host.textContent).toContain("企业默认模型");
+  expect(field("服务提供商")).toBeTruthy();
+  expect(field("模型")).toBeTruthy();
+  const key = field("企业服务密钥") as HTMLInputElement;
+  expect(key.value).toBe("");
+  expect(key.placeholder).toBe("已保存");
+  expect(host.textContent).not.toMatch(/Default model|API key|Grok/);
+});
 it("keeps the saved key when only the model changes", async () => {
   deployment.get.mockResolvedValue(saved);
   deployment.update.mockResolvedValue({ ...saved, modelId: "large-model" });

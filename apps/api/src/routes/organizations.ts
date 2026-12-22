@@ -116,6 +116,8 @@ export function organizationsRoutes(ctx: RouterContext) {
               organizationId: input.organizationId,
               userId: context.actor.userId,
             });
+            if (companyWorkspaceOrg() && !listed.canManage)
+              throw new ORPCError("FORBIDDEN", { message: "仅企业所有者或管理员可查看成员列表。" });
             return {
               ...listed,
               invitations: listed.invitations.map((invitation) => ({

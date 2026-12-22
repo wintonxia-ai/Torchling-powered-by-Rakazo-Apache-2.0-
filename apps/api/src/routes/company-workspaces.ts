@@ -510,7 +510,7 @@ export function mountCompanyWorkspaces(
       ).rows;
       const people = (
         await tx.query(
-          `SELECT u.id,u.name,u.email,u.image FROM public.member m JOIN public."user" u ON u.id=m."userId" WHERE m."organizationId"=$1 AND m.role IN ('member','owner','admin') AND u."deactivatedAt" IS NULL ORDER BY u.name,u.id`,
+          `SELECT u.id,u.name,${admin ? "u.email," : ""}u.image FROM public.member m JOIN public."user" u ON u.id=m."userId" WHERE m."organizationId"=$1 AND m.role IN ('member','owner','admin') AND u."deactivatedAt" IS NULL ORDER BY u.name,u.id`,
           [org],
         )
       ).rows;
@@ -532,6 +532,7 @@ export function mountCompanyWorkspaces(
       return c.json({
         uid,
         admin,
+        evolutionEnabled: admin && process.env.TORCHLING_AI_ORG_EVOLUTION_PROPOSALS === "1",
         canDecideBot,
         spaces,
         projects,

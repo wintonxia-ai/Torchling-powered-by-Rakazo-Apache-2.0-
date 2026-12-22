@@ -26,6 +26,7 @@ import { withSpaceHeaders } from "../../../lib/query/rpc";
 import { useBoundSpaceId } from "../../../lib/query/space-rpc";
 import { errorText } from "../../../lib/query/user-error";
 import { useEventListener } from "../../../lib/use-event-listener";
+import { useEnterpriseAdmin } from "../../../shell-v3/enterprise-access";
 import { useWorkspaceHome } from "../../../shell-v3/workspace-context";
 import { delayed, Messages } from "../../../stage-a/live/Messages";
 import { useLiveRefresh, useTurnText } from "../../../stage-a/live/transport";
@@ -461,6 +462,7 @@ function ActiveChat({
   const { turns, reviewer, representative } = page;
   const insights = useQueryClient();
   const actor = useQueryUserId();
+  const admin = useEnterpriseAdmin(actor);
   const last = turns.at(-1);
   const latestState = last?.state;
   useEffect(() => {
@@ -911,13 +913,15 @@ function ActiveChat({
                   setNonce(crypto.randomUUID());
                 }}
               />
-              <EnterpriseModelPicker
-                publicChat
-                projectId={projectId}
-                disabled={busy}
-                key={bot}
-                bot={bot}
-              />{" "}
+              {admin && (
+                <EnterpriseModelPicker
+                  publicChat
+                  projectId={projectId}
+                  disabled={busy}
+                  key={bot}
+                  bot={bot}
+                />
+              )}
               {quick.ring}
               <Button
                 className="torch-btn-gold rounded-full px-5"

@@ -11,6 +11,20 @@ vi.mock("@rakazo/ui-web", async () => {
   return { Spinner };
 });
 
+it("keeps a static workbench skeleton throughout the session check", () => {
+  i18n.load("en", {});
+  i18n.activate("en");
+  const markup = renderToStaticMarkup(
+    <I18nProvider i18n={i18n}>
+      <PageLoading screen="workbench" data-rakazo-app-state="session-pending" />
+    </I18nProvider>,
+  );
+  expect(markup).toContain("torch-workbench-loading");
+  expect(markup).toContain("正在打开工作台");
+  expect(markup).toContain("session-pending");
+  expect(markup).not.toContain("<svg");
+});
+
 it("stops the spinner rotating when reduced motion is requested", () => {
   i18n.load("en", {});
   i18n.activate("en");

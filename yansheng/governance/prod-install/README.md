@@ -23,7 +23,7 @@ node yansheng/governance/prod-install/install.mjs --check
 node yansheng/governance/prod-install/install.mjs --database empty_release
 ```
 
-命令遇错退出非零。成功时末条 JSON 事件为 `complete`。首轮应显示 `prisma=377, applied=152, skipped=0, forced=117, governanceForced=311`，复验应显示 `prisma=377, applied=0, skipped=152, forced=117, governanceForced=311`。禁止重放旧诊断清单。已完成 526 步的 RC3 可依次单独执行第 527、528 和 529 步。
+命令遇错退出非零。成功时末条 JSON 事件为 `complete`。首轮应显示 `prisma=377, applied=153, skipped=0, forced=117, governanceForced=311`，复验应显示 `prisma=377, applied=0, skipped=153, forced=117, governanceForced=311`。禁止重放旧诊断清单。已完成 526 步的 RC3 可依次单独执行第 527、528、529 和 530 步。
 
 ## 顺序和恢复
 
@@ -42,3 +42,5 @@ node yansheng/governance/prod-install/install.mjs --database empty_release
 第 529 步增加完全访问档和绑定授权引用。核对 PG15、备份与恢复点、527 权限及 528 约束后，以 tlowner 直连在低峰执行 `psql -X -v ON_ERROR_STOP=1 -f yansheng/governance/prod-install/18-runtime-full-access.sql`。可重复执行，不改存量行及账本。等待锁超过 4 秒或校验失败时回滚并排查。分发安装器时一并包含 scripts/stage-a/prod/runtime-profile.mjs。
 
 先升级数据库和兼容服务端，再更新网页和客户端。完全访问默认关闭。只在 API 签名资源中启用 STAGE_A_RUNTIME_FULL_ACCESS_DISPATCH=1 和精确的 STAGE_A_RUNTIME_FULL_ACCESS_HOSTS，必须使用 TLS、独立绑定库账号和已启用设备。撤权需切换全部实例，停止续许可并核对退出与释放，保留历史数据和解绑路径。
+
+第 530 步为工作日程角色补齐策略依赖。已执行至第 529 步的 PG15 实例，核实备份后以 tlowner 直连，在低峰期执行 `psql -X -v ON_ERROR_STOP=1 -f yansheng/governance/prod-install/19-w5-schedule-role-grants.sql`。可重跑，原账本不变。锁超时或权限校验失败时回滚并排查。已安装实例无需重放第 500 步。

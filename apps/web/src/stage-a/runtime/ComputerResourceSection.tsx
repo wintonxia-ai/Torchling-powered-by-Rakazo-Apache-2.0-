@@ -75,8 +75,8 @@ function PairDialog({
     >
       <div className={controls + " space-y-4 text-body-sm"}>
         <p>
-          在{kind === "local" ? "当前" : "目标"}电脑安装同版本炬灵 Local Runtime
-          离线包，按发布清单核对 SHA-256。
+          在{kind === "local" ? "当前" : "目标"}电脑安装同版本炬灵本机运行器离线包，按发布清单核对
+          SHA-256。
         </p>
         {ticket ? (
           <>
@@ -268,8 +268,7 @@ export function ComputerResourceSection({
             {!nodes.length && (
               <span className="me-2 inline-block size-2 rounded-full border border-current" />
             )}
-            {!nodes.length ? "尚未配对电脑　待配对" : "当前设备身份未核验"}　使用炬灵 Local Runtime
-            连接
+            {!nodes.length ? "尚未配对电脑　待配对" : "当前设备身份未核验"}　使用炬灵本机运行器连接
           </span>
           <Button
             ref={local}
@@ -283,7 +282,7 @@ export function ComputerResourceSection({
       )}
       {notice && <p role="status">{notice}</p>}
       {nodes.length > 0 && !l.onlineCount && (
-        <p>已配对的电脑均离线。请在电脑上启动炬灵 Local Runtime。</p>
+        <p>已配对的电脑均离线。请在电脑上启动炬灵本机运行器。</p>
       )}
       {groups.map((label, i) => {
         const items = nodes.filter(

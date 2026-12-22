@@ -188,6 +188,8 @@ async function start(
       });
     if (url === "/api/v1/torchling/org/studio")
       return Response.json({
+        items: [],
+        platform: [],
         bots: [],
         teams: [
           { id: "removed", space: "hidden" },
@@ -893,9 +895,9 @@ const aux = ["企业规范", "Bot 模板", "岗位模板", "AI 组织模板"];
 vi.mock("../pages/torchling/org/TemplateLibraryShell", () => ({
   TemplateLibraryShell: ({ family }: { family: string }) => <div data-library={family} />,
 }));
-const labelsForOrg = ["企业组织", "AI 组织", ...aux];
+const labelsForOrg = ["企业组织", "AI 组织", "企业规范", "模板库"];
 it.each(["pending", "error", "ready"])(
-  "keeps four auxiliary links when structure is %s",
+  "keeps the four primary links and all template groups when structure is %s",
   async (state) => {
     const loading = new Promise<never>(() => {});
     if (state === "error") vi.spyOn(console, "error").mockImplementation(() => {});
@@ -942,9 +944,10 @@ it.each(["pending", "error", "ready"])(
       '[data-library="role-templates"]',
       '[data-library="ai-org-templates"]',
     ].entries()) {
-      await click(aux[i] ?? "missing auxiliary link");
+      await click(i === 1 ? "模板库" : (aux[i] ?? "missing auxiliary link"));
       await ready(selector);
-      expect(labels('nav[aria-label="组织资料"]')).toEqual(["企业组织", "AI 组织", ...aux]);
+      expect(labels('nav[aria-label="组织资料"]')).toEqual(labelsForOrg);
+      if (i > 0) expect(labels('nav[aria-label="模板分类"]')).toEqual(aux.slice(1));
     }
   },
 );
@@ -963,18 +966,26 @@ it("opens the position deep link and keeps the active tab in sync through all si
     "role-templates",
     "ai-org-templates",
   ].entries()) {
-    const link = host.querySelectorAll<HTMLAnchorElement>(`${nav} a`)[index]!;
+    const link =
+      index <= 3
+        ? host.querySelectorAll<HTMLAnchorElement>(`${nav} a`)[index]!
+        : host.querySelectorAll<HTMLAnchorElement>('nav[aria-label="模板分类"] a')[index - 3]!;
     const path = link.getAttribute("href")!;
     await act(async () => link.click());
     await ready(`[data-org-page="${page}"]`);
+    if (page === "ai-orgs") await ready('nav[aria-label="独立 Bot 目录"]');
     expect(host.querySelector(`${nav} a[aria-current="page"]`)?.textContent).toBe(
-      labelsForOrg[index],
+      labelsForOrg[Math.min(3, index)],
     );
+    if (index >= 3)
+      expect(
+        host.querySelector('nav[aria-label="模板分类"] a[aria-current="page"]')?.textContent,
+      ).toBe(aux[index - 2]);
     expect(router.state.location.pathname).toBe(path);
   }
 });
 
-it("shows six canonical organization links for admins", async () => {
+it("shows four organization links without a duplicate norms button for admins", async () => {
   structure.mockImplementation(() => <div data-primary="member" />);
   await start("/w/org", true);
   await ready('[data-primary="member"]');
@@ -985,10 +996,8 @@ it("shows six canonical organization links for admins", async () => {
     "/w/org/ai-orgs",
     "/w/org/norms",
     "/w/org/bot-templates",
-    "/w/org/role-templates",
-    "/w/org/ai-org-templates",
   ]);
-  expect(host.textContent).toContain("现行企业规范");
+  expect(host.textContent).not.toContain("现行企业规范");
   expect(host.textContent).not.toContain("返回企业组织");
 });
 

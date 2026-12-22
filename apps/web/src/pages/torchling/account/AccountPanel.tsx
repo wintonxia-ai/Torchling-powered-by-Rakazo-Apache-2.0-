@@ -59,7 +59,7 @@ export function AccountPanel({
   signingOut,
   onInvite,
   singleSignOut,
-}: AccountActions & { onInvite: () => void; singleSignOut?: boolean }) {
+}: AccountActions & { onInvite?: () => void; singleSignOut?: boolean }) {
   const { t } = useLingui();
   const { refetch } = authClient.useSession();
   const queries = useSpaceQueries();
@@ -98,7 +98,11 @@ export function AccountPanel({
     <div className="space-y-8">
       <SettingsGroup
         title={t`个人资料`}
-        action={<Button variant="text" disabled={busy} onClick={onInvite}>{t`邀请成员`}</Button>}
+        action={
+          onInvite && (
+            <Button variant="text" disabled={busy} onClick={onInvite}>{t`邀请成员`}</Button>
+          )
+        }
       >
         <SettingsRow
           label={

@@ -13,10 +13,29 @@ function useAdapter(spaceId?: string) {
   return useMemo(() => new HttpDataAdapter(adapterOptions(spaceId)), [spaceId]);
 }
 
-type Startup = (result: "ready" | "failed") => void;
+export type MailState = "ready" | "failed" | "authorization" | "forbidden";
+type Startup = (result: MailState) => void;
+
+function mailOptions(spaceId: string, signal: AbortSignal, settle: Startup) {
+  const options = adapterOptions(spaceId, signal);
+  return {
+    ...options,
+    fetchImpl: async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await options.fetchImpl(input, init);
+      if (response.ok) return response;
+      // The embedded client prints upstream messages verbatim, even after startup.
+      if (response.status === 401 || response.status === 403)
+        settle(response.status === 401 ? "authorization" : "forbidden");
+      return Response.json(
+        { message: "企业邮箱暂时不可用，请稍后重试。" },
+        { status: response.status },
+      );
+    },
+  };
+}
 
 // The mount has no ready callback. Observe its own validated reads without issuing
-// a second session request or inspecting rendered text. Leave access denials to the mount.
+// a second session request or inspecting rendered text.
 class MailAdapter extends HttpDataAdapter {
   private readonly pending = new Set(["session", "control", "sync"]);
   constructor(
@@ -24,25 +43,22 @@ class MailAdapter extends HttpDataAdapter {
     signal: AbortSignal,
     private readonly settle: Startup,
   ) {
-    super(adapterOptions(spaceId, signal));
+    super(mailOptions(spaceId, signal, settle));
   }
 
   private async observe(step: string, request: Promise<unknown>) {
-    if (!this.pending.has(step)) return request;
     try {
       const result = await request;
       if (this.pending.delete(step) && !this.pending.size) this.settle("ready");
       return result;
     } catch (error) {
-      if (this.pending.size) {
+      const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
+      const denied = code === "401_UNAUTHENTICATED" || code === "403_FORBIDDEN";
+      if (denied || this.pending.size) {
         this.pending.clear();
-        const denied =
-          error instanceof Error &&
-          "code" in error &&
-          (error.code === "401_UNAUTHENTICATED" || error.code === "403_FORBIDDEN");
-        this.settle(denied ? "ready" : "failed");
+        this.settle(denied ? (code === "403_FORBIDDEN" ? "forbidden" : "authorization") : "failed");
       }
-      throw error;
+      throw new Error("企业邮箱暂时不可用，请稍后重试。");
     }
   }
 

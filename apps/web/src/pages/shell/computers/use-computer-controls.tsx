@@ -42,7 +42,6 @@ export function useComputerControls({
   sandboxProvider,
   refreshThread,
   refreshGroupThread,
-  onUpgrade,
   onSendError,
 }: {
   rpc: ReturnType<typeof createSpaceRpc>;
@@ -61,7 +60,6 @@ export function useComputerControls({
     options?: { readScreen?: boolean },
   ) => Promise<ThreadSnapshot>;
   refreshGroupThread: (groupId: string) => Promise<ThreadSnapshot>;
-  onUpgrade: () => void;
   onSendError: (message: string) => void;
 }) {
   const { t } = useLingui();
@@ -484,7 +482,6 @@ export function useComputerControls({
           : !booting && computer?.state === "error"
             ? t`Computer failed to boot`
             : null));
-  // Retrying cannot help once the hours are spent; only a plan change can.
   const allowanceUsed = computer?.state !== "running" && isComputerAllowanceUsed(computerFailure);
   const busyBotName =
     !running && refusedBootBotId === computer?.botId ? computer?.busyBotName : null;
@@ -495,12 +492,12 @@ export function useComputerControls({
           <Trans>Screen not connected</Trans>
         </p>
       ) : null}
-      <p className="text-destructive">{computerFailure}</p>
-      {allowanceUsed ? (
-        <Button variant="outline" size="sm" onClick={onUpgrade}>
-          <Trans>Upgrade</Trans>
-        </Button>
-      ) : (
+      <p className="text-destructive">
+        {allowanceUsed
+          ? "电脑可用时长不足，请联系企业管理员在「管理 → 用量」中核查。"
+          : computerFailure}
+      </p>
+      {!allowanceUsed && (
         <Button
           variant="outline"
           size="sm"

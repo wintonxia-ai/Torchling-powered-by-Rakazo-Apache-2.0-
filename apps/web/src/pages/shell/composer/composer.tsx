@@ -93,7 +93,6 @@ const ComposerBody = memo(function Composer({
   onDraftEdited,
   onOpenModels,
   onOpenConnections,
-  onOpenBilling,
   runError,
   runErrorId,
   onRunErrorPresented,
@@ -646,7 +645,6 @@ const ComposerBody = memo(function Composer({
           onRunErrorPresented={onRunErrorPresented}
           onOpenModels={onOpenModels}
           onOpenConnections={onOpenConnections}
-          onOpenBilling={onOpenBilling}
           onDismissError={onDismissError}
           onRetryRun={onRetryRun}
           textareaRef={textareaRef}
@@ -926,7 +924,7 @@ const ComposerBody = memo(function Composer({
               autoComplete="off"
               dir="auto"
               rows={1}
-              className={`${COMPOSER_TEXT} block max-h-25 min-h-[24px] w-full resize-none overflow-y-auto bg-transparent caret-foreground outline-none placeholder:text-muted-foreground selection:bg-ring/30 disabled:opacity-40 forced-colors:text-[CanvasText] ${imeComposing ? "text-foreground" : "text-transparent selection:text-transparent"}`}
+              className={`${COMPOSER_TEXT} block max-h-25 min-h-[24px] w-full resize-none overflow-y-auto bg-transparent caret-foreground outline-none focus-visible:ring-2 focus-visible:ring-focus-accent placeholder:text-muted-foreground selection:bg-ring/30 disabled:opacity-40 forced-colors:text-[CanvasText] ${imeComposing ? "text-foreground" : "text-transparent selection:text-transparent"}`}
             />
             <ComposerMentionHighlights
               ref={mirrorRef}

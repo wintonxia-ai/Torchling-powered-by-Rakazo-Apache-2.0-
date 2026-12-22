@@ -196,13 +196,13 @@ export function TemplateLibraryShell({ family }: { family: Family }) {
   const Icon = symbols[family];
   const personaId = params.get("persona");
   useEffect(() => {
-    if (personaId && family === "bot-templates" && query.data?.platform) {
+    if (canEdit && personaId && family === "bot-templates" && query.data?.platform) {
       const found = query.data.platform.find(
         (t) => t.family === family && t.id === personaId && t.payload,
       );
       if (found) apply(found);
     }
-  }, [family, personaId, query.data?.platform]);
+  }, [canEdit, family, personaId, query.data?.platform]);
   const matches = (t: Template) =>
     [t.design.name, t.design.notes, t.design.body].some((v) =>
       v.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()),
@@ -292,19 +292,17 @@ export function TemplateLibraryShell({ family }: { family: Family }) {
             {inModal ? "引用到本企业" : "预览并引用"}
           </Button>
         ))}
-      {!(inModal && canEdit && t.payload) &&
-        !t.archived &&
-        (canEdit || (t.payload && family !== "norms")) && (
-          <Button
-            size="sm"
-            onClick={() => {
-              open();
-              apply(t);
-            }}
-          >
-            {family === "bot-templates" && t.payload ? "用这个性格创建" : verbs[family]}
-          </Button>
-        )}
+      {canEdit && !(inModal && t.payload) && !t.archived && (
+        <Button
+          size="sm"
+          onClick={() => {
+            open();
+            apply(t);
+          }}
+        >
+          {family === "bot-templates" && t.payload ? "用这个性格创建" : verbs[family]}
+        </Button>
+      )}
     </div>
   );
   function section(title: string, items: Template[], own: boolean) {
@@ -646,7 +644,7 @@ export function TemplateLibraryShell({ family }: { family: Family }) {
         )}
         {mutation.isError && <Notice tone="error">{mutation.error.message}</Notice>}
       </TorchlingModal>
-      {applying && (
+      {canEdit && applying && (
         <ApplyTemplate
           item={applying}
           initialBot={params.get("capability-bot") ?? undefined}

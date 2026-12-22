@@ -158,6 +158,8 @@ async function fixture(size = 1, withDetails = false, initiallyLinked = true) {
   const items = Array.from({ length: size }, (_, i) => ({
     id: `w${i + 1}`,
     title: `私有任务 ${i + 1}`,
+    objective: "核对任务来源",
+    criteria: "完成核对",
     creator: { id: "u1", name: "小乔" },
     reviewer: { id: "u1", name: "小乔" },
     leadBot: { id: "main", name: "助手" },

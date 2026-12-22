@@ -681,6 +681,7 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
             )}
             {active && page ? (
               <FilePane
+                searching={Boolean(q)}
                 space={active}
                 page={page}
                 request={request}

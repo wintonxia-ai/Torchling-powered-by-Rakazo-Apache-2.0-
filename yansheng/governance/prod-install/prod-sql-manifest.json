@@ -3642,7 +3642,7 @@
       "path": "scripts/stage-a/prod/w5-role-prepare.sql",
       "phase": "w5-dba",
       "role": "DBA",
-      "sha256": "51575649b853b40a7a02c39b7a2b9145871a313bfc876f6db810b8b99537d97b"
+      "sha256": "41244133093accc24d1583b41c5248d37693420205d382c7372969699d61d0c1"
     },
     {
       "step": 501,
@@ -3846,6 +3846,13 @@
       "phase": "runtime",
       "role": "tlowner",
       "sha256": "a496af3493c8ad1c1b79b5c5c6401a39c2f887ab169cbe22115d5e1ae8d0165d"
+    },
+    {
+      "step": 530,
+      "path": "yansheng/governance/prod-install/19-w5-schedule-role-grants.sql",
+      "phase": "runtime",
+      "role": "tlowner",
+      "sha256": "5c479079f6122e1ee40f782c6b1694cacbfaa0110048ef84a451b4b916add2fe"
     }
   ]
 }

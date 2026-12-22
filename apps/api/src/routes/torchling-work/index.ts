@@ -11,6 +11,7 @@ import type { Handler, Context as HttpContext } from "hono";
 import { Hono } from "hono";
 import { requestBodyLimit } from "../../http/request-body-limit.js";
 import { WaveError } from "../../torchling/wave5/group-intake-bridge.js";
+import type { WorkTransactionMode } from "../../torchling/wave5/pool-role.js";
 import { requireSealPool, workTransaction } from "../../torchling/wave5/pool-role.js";
 import { registerWave5Host, wave5BHosts, wave5Execution } from "../../torchling/wave5/routes-p1.js";
 import { mountTorchlingGoals } from "../torchling-goals/index.js";
@@ -42,12 +43,27 @@ import { detail, list } from "./reads.js";
 
 type Operation = (ctx: Context) => Promise<unknown>;
 
+// group_readable_messages rechecks membership with FOR SHARE. Only these
+// projections need row locks, even when the overview returns no records.
+function workReadMode(c: HttpContext): WorkTransactionMode {
+  const path = c.req.path;
+  if (
+    path === "/api/torchling/work-overview" ||
+    /^\/api\/torchling\/work\/[0-9a-f-]{36}$/i.test(path) ||
+    (path === "/api/torchling/work-cards" && c.req.query("hostKind") === "managed_group")
+  )
+    return "locking-read";
+  return /^\/api\/torchling\/(work-cards|work(?:\/?|\/[0-9a-f-]{36}\/.*))$/i.test(path)
+    ? "read-only"
+    : "default";
+}
+
 async function transact<T>(
   pool: Pool,
   prisma: PrismaClient,
   identity: Identity,
   work: (ctx: Context) => Promise<T>,
-  readOnly = false,
+  mode: WorkTransactionMode = "default",
 ) {
   try {
     return await workTransaction(
@@ -60,7 +76,7 @@ async function transact<T>(
         );
         return work(ctx);
       },
-      readOnly,
+      mode,
     );
   } catch (error) {
     if (
@@ -188,18 +204,13 @@ export function mountTorchlingWork(
             }),
           );
         const result = await runAsTenant(session.actor, async () => {
-          const readOnly =
-            wavePool(pool) &&
-            !write &&
-            /^\/api\/torchling\/(work-overview|work-cards|work(?:\/?|\/[0-9a-f-]{36}(?:\/.*)?))$/.test(
-              c.req.path,
-            );
+          const mode = wavePool(pool) && !write ? workReadMode(c) : "default";
           const ready = await transact(
             connectionPool,
             prisma,
             { org, spaceId, userId },
             run,
-            readOnly,
+            mode,
           ).catch(async (error) => {
             if (error instanceof ClientError && c.req.path.endsWith("/delegations")) {
               const workId = uuid.safeParse(c.req.param("workId"));

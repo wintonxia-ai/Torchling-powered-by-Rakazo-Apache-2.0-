@@ -192,6 +192,17 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+it.each(["owner", "admin", "member"])(
+  "ADM-03 %s has no model override even with saved settings",
+  async (role) => {
+    spaceSettings.overrides.mockResolvedValue(["models"]);
+    memory.providerConfig.mockResolvedValue(null);
+    await render(<SpaceSettingOverrides onClose={vi.fn()} ownsSpace={role !== "member"} />);
+    await vi.waitFor(() => expect(button("Customize Voice")).not.toBeNull());
+    expect(container.querySelector('[data-testid="models-panel"]')).toBeNull();
+    expect(button("Customize Models")).toBeNull();
+  },
+);
 it("follows the account until a setting is customized, then edits the Space's own copy", async () => {
   spaceSettings.overrides.mockResolvedValue([]);
   spaceSettings.setOverride.mockImplementation(
@@ -199,11 +210,12 @@ it("follows the account until a setting is customized, then edits the Space's ow
       enabled ? [setting] : [],
   );
   await render();
-  await vi.waitFor(() => expect(button("Customize Models")).not.toBeNull());
+  await vi.waitFor(() => expect(button("Customize Voice")).not.toBeNull());
+  expect(button("Customize Models")).toBeNull();
   expect(button("Customize Voice")?.textContent).toBe("Customize");
   expect(button("Customize Approvals")).not.toBeNull();
   expect(button("Customize Vault")).not.toBeNull();
-  expect(container.textContent?.match(/Same as your account/g)).toHaveLength(4);
+  expect(container.textContent?.match(/Same as your account/g)).toHaveLength(3);
   expect(panels).toEqual([]);
   // The calls go to the space these settings are bound to, not the selected one.
   expect(rpcForSpace).toHaveBeenCalledWith("space-a");
@@ -215,7 +227,7 @@ it("follows the account until a setting is customized, then edits the Space's ow
   );
   expect(new Set(panels)).toEqual(new Set(["voice:space"]));
   expect(button("Use account settings for Voice")?.textContent).toBe("Use account settings");
-  expect(container.textContent?.match(/Same as your account/g)).toHaveLength(3);
+  expect(container.textContent?.match(/Same as your account/g)).toHaveLength(2);
 
   await click("Use account settings for Voice");
   expect(spaceSettings.setOverride).toHaveBeenLastCalledWith({ setting: "voice", enabled: false });
@@ -227,11 +239,11 @@ it("opens the panels a Space already customizes", async () => {
   spaceSettings.overrides.mockResolvedValue(["models", "confirmations"]);
   await render();
   await vi.waitFor(() =>
-    expect(container.querySelector('[data-testid="models-panel"]')).not.toBeNull(),
+    expect(container.querySelector('[data-testid="confirmations-panel"]')).not.toBeNull(),
   );
-  expect(container.querySelector('[data-testid="confirmations-panel"]')).not.toBeNull();
+  expect(container.querySelector('[data-testid="models-panel"]')).toBeNull();
   expect(container.querySelector('[data-testid="voice-panel"]')).toBeNull();
-  expect(new Set(panels)).toEqual(new Set(["models:space", "confirmations:space"]));
+  expect(new Set(panels)).toEqual(new Set(["confirmations:space"]));
 });
 
 it("shows a lone Space's overrides only once one is customized", async () => {
@@ -294,10 +306,10 @@ it("keeps the row as it was when customizing fails", async () => {
   spaceSettings.overrides.mockResolvedValue([]);
   spaceSettings.setOverride.mockRejectedValue(new Error("Space is unavailable"));
   await render();
-  await vi.waitFor(() => expect(button("Customize Models")).not.toBeNull());
-  await click("Customize Models");
+  await vi.waitFor(() => expect(button("Customize Voice")).not.toBeNull());
+  await click("Customize Voice");
   await vi.waitFor(() => expect(toastError).toHaveBeenCalledWith("Space is unavailable"));
-  expect(button("Customize Models")).not.toBeNull();
+  expect(button("Customize Voice")).not.toBeNull();
   expect(panels).toEqual([]);
 });
 
@@ -308,7 +320,7 @@ it("lets the Space's owner give it its own memory provider, and disconnects it o
   await render(<SpaceSettingOverrides ownsSpace onClose={() => undefined} />);
   await vi.waitFor(() => expect(button("Customize Memory provider")).not.toBeNull());
   expect(memory.providerConfig.mock.calls[0]?.[0]).toEqual({ scope: "space" });
-  expect(container.textContent?.match(/Same as your account/g)).toHaveLength(5);
+  expect(container.textContent?.match(/Same as your account/g)).toHaveLength(4);
 
   // Nothing is saved until the Space's own provider connects, so customizing only opens it.
   await click("Customize Memory provider");
@@ -343,7 +355,7 @@ it("lets the Space's owner give it its own memory provider, and disconnects it o
 it("leaves a member's Space following its owner's memory provider", async () => {
   spaceSettings.overrides.mockResolvedValue([]);
   await render();
-  await vi.waitFor(() => expect(button("Customize Models")).not.toBeNull());
+  await vi.waitFor(() => expect(button("Customize Voice")).not.toBeNull());
   expect(button("Customize Memory provider")).toBeNull();
   expect(memory.providerConfig).not.toHaveBeenCalled();
 });

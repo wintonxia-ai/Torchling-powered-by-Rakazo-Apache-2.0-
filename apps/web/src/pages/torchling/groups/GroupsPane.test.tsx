@@ -162,6 +162,7 @@ function renderAt(path: string) {
         <MemoryRouter initialEntries={[path]}>
           <Routes>
             <Route path="/torchling/messages" element={<GroupsPane uid="u1" />} />
+            <Route path="/w/messages" element={<GroupsPane uid="u1" />} />
           </Routes>
         </MemoryRouter>
       </QueryClientProvider>,
@@ -387,6 +388,29 @@ it.each([
   },
 );
 
+it.each(["admin", "owner", "member", "readonly"])(
+  "ADM-10 %s converts only writable V3 group messages",
+  async (role) => {
+    request
+      .mockResolvedValueOnce(okList([]))
+      .mockResolvedValueOnce(
+        okDetail({
+          permissions: {
+            canSend: role !== "readonly",
+            canManage: role === "admin" || role === "owner",
+          },
+        }),
+      )
+      .mockResolvedValueOnce(okMessages());
+    await renderAt("/w/messages?group=tlg_abc&spaceId=s1");
+    await flush();
+    expect(container.textContent).toContain("大家好，请汇总本周进度");
+    const href = container.querySelector('a[href*="mode=create"]')?.getAttribute("href");
+    if (role === "readonly") expect(href).toBeUndefined();
+    else
+      expect(href).toBe("/w/tasks/list?mode=create&spaceId=s1&threadId=tlt_def&messageId=tlm_m1");
+  },
+);
 it("builds convert-to-task link with spaceId threadId messageId and no body", async () => {
   request
     .mockResolvedValueOnce(okList([]))

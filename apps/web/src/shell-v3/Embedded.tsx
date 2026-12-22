@@ -40,10 +40,14 @@ export function ModuleTabs({
   search?: string;
 }) {
   const location = useLocation();
+  const compact = root === "/w/org" || root === "/w/capability";
+  // The legacy workflow editor keeps its return link. The apps catalog has no extra tab.
+  const appsCatalog =
+    root === "/w/capability" && active === "apps" && !location.pathname.endsWith("/workflows");
   return (
     <nav
       aria-label={label}
-      className={`torch-module-tabs flex h-[52px] w-full min-w-0 scroll-smooth whitespace-nowrap shrink-0 items-stretch gap-1 overflow-x-auto border-b px-5 ${root === "/w/tasks" ? "max-md:h-auto max-md:flex-wrap max-md:[&>a]:min-h-10 max-md:[&>div]:w-full max-md:[&>div]:justify-end max-md:[&>div]:ps-0 max-md:[&>div]:pb-2 max-md:[&>div:empty]:hidden" : ""}`}
+      className={`torch-module-tabs flex h-[52px] w-full min-w-0 scroll-smooth whitespace-nowrap shrink-0 items-stretch gap-1 overflow-x-auto border-b px-5 ${compact || root === "/w/tasks" ? "max-md:h-auto max-md:flex-wrap max-md:[&>a]:min-h-10 max-md:[&>div]:w-full max-md:[&>div]:justify-end max-md:[&>div]:ps-0 max-md:[&>div]:pb-2 max-md:[&>div:empty]:hidden" : ""}`}
     >
       {items.map(([id, text]) => (
         <Link
@@ -57,12 +61,14 @@ export function ModuleTabs({
           }
           ref={active === id ? revealActive : undefined}
           aria-current={active === id ? "page" : undefined}
-          className="flex shrink-0 items-center px-3 text-body-sm text-muted-foreground motion-safe:transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-[current=page]:font-medium aria-[current=page]:text-foreground"
+          className={`flex shrink-0 items-center px-3 text-body-sm text-muted-foreground motion-safe:transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring aria-[current=page]:font-medium aria-[current=page]:text-foreground ${compact ? "max-md:px-1.5" : ""}`}
         >
           {text}
         </Link>
       ))}
-      {children && <div className="ms-auto flex shrink-0 items-center gap-2 ps-3">{children}</div>}
+      {!appsCatalog && children && (
+        <div className="ms-auto flex shrink-0 items-center gap-2 ps-3">{children}</div>
+      )}
     </nav>
   );
 }

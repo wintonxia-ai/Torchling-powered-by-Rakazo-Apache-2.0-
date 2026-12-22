@@ -37,7 +37,6 @@ type Board = {
   orders: Order[];
 };
 export function SpaceTasks({ uid, card }: { uid: string; card: Card }) {
-  const split = useTaskSplit(uid);
   const location = useLocation();
   const [filter, choose] = useState<Filter>("all");
   const [offset, page] = useState(0);
@@ -52,6 +51,9 @@ export function SpaceTasks({ uid, card }: { uid: string; card: Card }) {
     { filter, offset: String(offset) },
   );
   const data = query.isError ? undefined : query.data?.data;
+  const empty =
+    data?.available === true && data.spaceId === card.spaceId && data.counts.total === 0;
+  const split = useTaskSplit(uid, empty);
   // The sidebar page only decorates the visible orders. Message anchors have their own read.
   const filters = new URLSearchParams({ spaceId: card.spaceId });
   for (const order of data?.orders ?? []) filters.append("workId", order.id);
@@ -93,18 +95,22 @@ export function SpaceTasks({ uid, card }: { uid: string; card: Card }) {
         className="flex min-h-0 shrink-0 flex-col overflow-y-auto bg-dialog/65 text-label"
       >
         <div className="flex shrink-0 items-center gap-1 px-3 py-1.5">
-          <strong className="min-w-0 flex-1 truncate text-body-sm" title={title}>
-            {title}
-          </strong>{" "}
-          {split.collapsed && (
-            <button
-              type="button"
-              className="shrink-0 cursor-pointer rounded-md px-2 py-1 text-tone-jade hover:bg-muted"
-              onClick={split.toggle}
-            >
-              展开{data?.available ? ` ${data.counts.total}` : ""}
-            </button>
-          )}
+          <button
+            type="button"
+            className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md py-1 pe-1 text-start hover:bg-muted focus-visible:outline-focus-accent"
+            aria-expanded={!split.collapsed}
+            onClick={split.toggle}
+          >
+            <strong className="min-w-0 truncate text-body-sm" title={title}>
+              {title}
+            </strong>
+            {data?.available && (
+              <span className="tabular-nums text-muted-foreground">{data.counts.total}</span>
+            )}
+            <span className="ms-auto shrink-0 text-muted-foreground">
+              {split.collapsed ? "展开" : "收起"}
+            </span>
+          </button>
           {data?.available && (
             <Link
               to={`${base}&mode=create&leadBotId=${encodeURIComponent(card.botId)}`}

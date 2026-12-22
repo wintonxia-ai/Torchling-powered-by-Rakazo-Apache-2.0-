@@ -1,10 +1,11 @@
 import { Button } from "@rakazo/ui-web";
 import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Notice } from "../../components/Notice";
 import { useSave } from "../../lib/query/query";
 import { SpaceRpcProvider } from "../../lib/query/space-rpc";
+import { EnterpriseAccess, useEvolutionAccess } from "../../shell-v3/enterprise-access";
 import type { Audit } from "../live/AuditCard";
 import { AuditCard } from "../live/AuditCard";
 import { useLiveRefresh } from "../live/transport";
@@ -47,6 +48,8 @@ function Retry({ label, reload }: { label: string; reload: () => unknown }) {
   );
 }
 export function EvolutionProposalInbox(props: Props) {
+  const available = useEvolutionAccess(props.user, props.space);
+  if (import.meta.env.VITE_TORCHLING_V3 === "1" && !available) return <>{props.legacy}</>;
   const { user, space, teamId, leader, threadId } = props;
   if (!user || !space || !(teamId || (leader && threadId))) return null;
   if (props.scopeKind === "personal_home" && (teamId != null || !leader || !threadId)) return null;
@@ -130,6 +133,12 @@ function Inbox(props: Props) {
   const invalid = [pending.error, historyQuery.error].some(
     (err) => err instanceof Refusal && err.denied && err.code !== "FEATURE_DISABLED",
   );
+  // A live deployment can still refuse a particular workspace. Stop automatic
+  // focus and stream reads there until a fresh session rechecks access.
+  const blockEvolution = useContext(EnterpriseAccess)?.blockEvolution;
+  useEffect(() => {
+    if (import.meta.env.VITE_TORCHLING_V3 === "1" && (invalid || disabled)) blockEvolution?.(space);
+  }, [blockEvolution, disabled, invalid, space]);
   const hidden = lost || invalid || (props.view === "composer" && disabled);
   const activeTeam = useRef(teamId);
   activeTeam.current = hidden ? undefined : teamId;
@@ -199,6 +208,7 @@ function Inbox(props: Props) {
     );
   }
   useLiveRefresh(() => {
+    if (import.meta.env.VITE_TORCHLING_V3 === "1" && (disabled || lost || invalid)) return;
     if (props.view === "history" && !personal) {
       deny(false);
       void historyQuery.refetch();

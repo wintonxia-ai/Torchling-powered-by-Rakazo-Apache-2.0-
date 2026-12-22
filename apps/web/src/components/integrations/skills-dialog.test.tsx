@@ -35,12 +35,20 @@ vi.mock("../../lib/query/query", () => {
   return { useSpaceQueries: () => queries, useQueryUserId: () => "viewer" };
 });
 vi.mock("../../pages/space/KnowledgeSection", () => ({
-  AgentSkills: ({ onViewChange }: { onViewChange: (value: boolean) => void }) => (
+  AgentSkills: ({
+    onViewChange,
+    canCreate,
+  }: {
+    canCreate: boolean;
+    onViewChange: (value: boolean) => void;
+  }) => (
     <>
       <p>Personal skill fixture</p>
-      <button type="button" onClick={() => onViewChange(true)}>
-        新建技能
-      </button>
+      {canCreate && (
+        <button type="button" onClick={() => onViewChange(true)}>
+          新建技能
+        </button>
+      )}
       <button type="button" onClick={() => onViewChange(false)}>
         取消
       </button>
@@ -94,6 +102,7 @@ vi.mock("@rakazo/ui-web", () => {
   };
 });
 
+import { EnterpriseAccess } from "../../shell-v3/enterprise-access";
 import { SkillsPanel } from "./skills-dialog";
 
 function entry(id: string, displayName: string) {
@@ -168,11 +177,13 @@ function type(text: string) {
   });
 }
 
-async function render() {
+async function render(admin = true, uid = "viewer") {
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
-        <SkillsPanel />
+        <EnterpriseAccess.Provider value={{ admin, uid }}>
+          <SkillsPanel />
+        </EnterpriseAccess.Provider>
       </QueryClientProvider>,
     ),
   );
@@ -194,7 +205,39 @@ afterEach(() => {
   container.remove();
   client.clear();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.resetAllMocks();
+});
+
+it.each([
+  [false, "viewer"],
+  [true, "previous-user"],
+] as const)(
+  "keeps personal skills first without external entry points for admin=%s, uid=%s",
+  async (admin, uid) => {
+    vi.stubEnv("VITE_TORCHLING_V3", "1");
+    await render(admin, uid);
+    expect(
+      container.querySelector('[data-testid="your-skills"] + details:not([open])'),
+    ).toBeTruthy();
+    expect(container.textContent).not.toMatch(/三方发现|GitHub|新建技能|高级导入/);
+    expect(api.catalog).not.toHaveBeenCalled();
+    expect(api.installs).not.toHaveBeenCalled();
+  },
+);
+
+it("closes a pending import on enterprise role loss", async () => {
+  vi.stubEnv("VITE_TORCHLING_V3", "1");
+  api.catalog.mockResolvedValue(catalog);
+  await render();
+  const button = () =>
+    [...container.querySelectorAll("button")].find((b) => b.textContent === "从 GitHub 导入")!;
+  await act(async () => vi.waitFor(() => expect(button().disabled).toBe(false)));
+  await act(async () => button().click());
+  expect(container.querySelector("#skills-git-url")).toBeTruthy();
+  await render(false);
+  expect(container.querySelector("#skills-git-url")).toBeNull();
+  expect(container.textContent).not.toMatch(/三方发现|GitHub|新建技能/);
 });
 
 it("refetches the open skill list on a lifecycle signal and on return to the window", async () => {

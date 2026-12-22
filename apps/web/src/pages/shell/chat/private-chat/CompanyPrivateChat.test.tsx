@@ -6,11 +6,14 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryUserProvider } from "../../../../lib/query/query";
 import { createQueryRoot } from "../../../../lib/query/query-root.test-support";
 import { SpaceRpcProvider } from "../../../../lib/query/space-rpc";
+import { EnterpriseAccess } from "../../../../shell-v3/enterprise-access";
 import { RecallAction } from "../../../../stage-a/live/RecallAction";
 import { announce } from "../../../../stage-a/live/transport";
 import { CompanyPrivateChat } from "../CompanyPrivateChat";
 
-vi.mock("../EnterpriseModelPicker", () => ({ EnterpriseModelPicker: () => null }));
+vi.mock("../EnterpriseModelPicker", () => ({
+  EnterpriseModelPicker: () => <div data-testid="enterprise-picker">已授权目录</div>,
+}));
 vi.mock("../../../settings/EnterpriseStandardsSettings", () => ({
   BotEnterpriseStandard: () => null,
 }));
@@ -71,15 +74,17 @@ async function show(
   await act(async () =>
     root.render(
       <QueryUserProvider value={uid}>
-        <SpaceRpcProvider spaceId={space}>
-          <CompanyPrivateChat
-            projectId={projectId}
-            bot={bot}
-            name="测试岗位"
-            openMenu={() => {}}
-            headerActions={embedded ? <button type="button">工作台入口</button> : undefined}
-          />
-        </SpaceRpcProvider>
+        <EnterpriseAccess.Provider value={{ uid, admin: uid === "owner" || uid === "admin" }}>
+          <SpaceRpcProvider spaceId={space}>
+            <CompanyPrivateChat
+              projectId={projectId}
+              bot={bot}
+              name="测试岗位"
+              openMenu={() => {}}
+              headerActions={embedded ? <button type="button">工作台入口</button> : undefined}
+            />
+          </SpaceRpcProvider>
+        </EnterpriseAccess.Provider>
       </QueryUserProvider>,
     ),
   );
@@ -98,6 +103,15 @@ async function click(text: string) {
     await flush();
   });
 }
+it.each(["member", "admin", "owner"])(
+  "ADM-01 %s private chat mounts only the authorized picker",
+  async (role) => {
+    request.mockResolvedValueOnce(Response.json(allowed));
+    await show("bot", role);
+    expect(host.querySelector('textarea[aria-label="私聊消息"]')).toBeTruthy();
+    expect(!!host.querySelector('[data-testid="enterprise-picker"]')).toBe(role !== "member");
+  },
+);
 it.each(["suspended", "retired"] as const)(
   "opens only explicit %s history without a composer",
   async (reason) => {

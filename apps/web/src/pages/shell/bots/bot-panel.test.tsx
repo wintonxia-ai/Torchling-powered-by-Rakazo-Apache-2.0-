@@ -12,6 +12,7 @@ import type { Root } from "react-dom/client";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EnterpriseAccess } from "../../../shell-v3/enterprise-access";
 
 vi.mock("../../../lib/query/rpc", () => {
   const rpc = {
@@ -204,17 +205,28 @@ const onSave = vi.fn(
 );
 const onExport = vi.fn(async () => undefined);
 
-async function render(description = "Billing", overrides: Partial<Bot> = {}, focusModel = 0) {
+async function render(
+  description = "Billing",
+  overrides: Partial<Bot> = {},
+  focusModel = 0,
+  role = "member",
+) {
   await act(async () => {
     root.render(
       <QueryClientProvider client={queryClient}>
-        <MemoryRouter><BotSettings
-          focusModel={focusModel}
-          bot={bot(description, overrides)}
-          onSave={onSave}
-          onExport={onExport}
-          onClear={() => undefined}
-        /></MemoryRouter>
+        <MemoryRouter>
+          <EnterpriseAccess.Provider
+            value={{ uid: role, admin: role === "owner" || role === "admin" }}
+          >
+            <BotSettings
+              focusModel={focusModel}
+              bot={bot(description, overrides)}
+              onSave={onSave}
+              onExport={onExport}
+              onClear={() => undefined}
+            />
+          </EnterpriseAccess.Provider>
+        </MemoryRouter>
       </QueryClientProvider>,
     );
   });
@@ -279,6 +291,8 @@ async function selectThinking(label: string) {
 }
 
 beforeEach(() => {
+  // Exercise classic controls separately. The enterprise card cases explicitly select V3.
+  vi.stubEnv("VITE_TORCHLING_V3", undefined);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   onSave.mockReset().mockResolvedValue(undefined);
   onExport.mockReset().mockResolvedValue(undefined);
@@ -323,6 +337,25 @@ it("shows the profile and folds the settings away", async () => {
   ).toEqual(["Model", "Notifications", "Own computer"]);
 });
 
+it.each(["owner", "admin", "member"])(
+  "ADM-05 %s sees and saves an enterprise card without a personal override",
+  async (role) => {
+    vi.stubEnv("VITE_TORCHLING_V3", "1");
+    await render("示例", {}, 0, role);
+    expect(container.querySelector('[data-testid="bot-profile"]')?.textContent).toContain(
+      "协作名片",
+    );
+    expect(container.textContent).not.toContain("How other bots");
+    expect(container.querySelector('button[id$="-model"]')).toBeNull();
+    await setDescription("汇总周报");
+    await act(async () => {
+      descriptionField().dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+      await flush();
+    });
+    expect(onSave).toHaveBeenCalledWith({ description: "汇总周报" });
+    expect(container.textContent).toContain("协作名片已保存");
+  },
+);
 it("shows the company profile beside the avatar with independent sources and no save on open", async () => {
   vi.stubEnv("VITE_TORCHLING_ISOLATED_GOVERNANCE", "1");
   try {
@@ -350,7 +383,9 @@ it("shows the company profile beside the avatar with independent sources and no 
     expect(rows[0]?.textContent).toContain("先写进展");
     expect(rows[4]?.textContent).toContain("点文件名读笔记");
     expect(rows[5]?.textContent).toContain("会议纪要");
-    expect(profile.querySelector('[data-testid="profile-positions"] a')?.textContent).toContain("打开岗位工作台");
+    expect(profile.querySelector('[data-testid="profile-positions"] a')?.textContent).toContain(
+      "打开岗位工作台",
+    );
     expect(profile.querySelector("details[open]")).toBeNull();
     await act(async () => guide.click());
     expect(rows.map((row) => row.textContent)).toEqual(summaries);

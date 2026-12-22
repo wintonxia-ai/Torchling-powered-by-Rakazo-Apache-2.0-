@@ -1,13 +1,43 @@
 import { i18n } from "@lingui/core";
 import { useLingui } from "@lingui/react/macro";
-import { computerHoursOut } from "@rakazo/contracts";
 import { isModelRequiredSendError, normalizeRunError } from "@rakazo/core";
 import { translateRunError } from "@rakazo/i18n/run-error";
 import { Button } from "@rakazo/ui-web";
 import { FileIcon, RotateCw, X } from "lucide-react";
 import type { RefObject } from "react";
 import { useEffect, useId, useRef } from "react";
-import { useBilling } from "../../../components/billing/SubscriptionGate";
+import { enterpriseUI } from "../../../lib/enterprise";
+
+function enterpriseError(
+  send: string | null,
+  run: ReturnType<typeof normalizeRunError> | null,
+  image: boolean,
+) {
+  if (image) return "当前模型无法识别图片，可以改为发送文件。";
+  const error = send ? normalizeRunError(send) : run;
+  if (!error) return null;
+  if (error.kind === "rate") return "模型请求过于频繁，请稍后重试。";
+  if (error.kind === "context") return "对话内容过长，请缩短消息或压缩上下文后重试。";
+  if (
+    error.recovery === "plan" ||
+    error.status === 402 ||
+    ["quota", "credits", "credit", "key", "budget"].includes(error.kind ?? "") ||
+    /配额|额度|余额|quota|credits|billing|computer hours/i.test(error.details)
+  )
+    return "当前可用额度不足，请联系企业管理员在「管理 → 用量」中核查。";
+  if (
+    isModelRequiredSendError(send) ||
+    error.recovery === "model" ||
+    error.recovery === "connection" ||
+    error.kind === "auth"
+  )
+    return "当前会话没有可用模型，请联系企业管理员在「管理 → 智能权限」中核查模型与授权。";
+  if (/^[\p{Script=Han}][\p{Script=Han}，。！？、\d\s「」→]+$/u.test(error.summary))
+    return error.summary;
+  return send
+    ? "消息未发送，请检查网络和附件后重试。"
+    : "本次回复未完成，请稍后重试。若问题持续，请联系企业管理员。";
+}
 
 export function ComposerError({
   sendError,
@@ -18,7 +48,6 @@ export function ComposerError({
   onRunErrorPresented,
   onOpenModels,
   onOpenConnections,
-  onOpenBilling,
   onDismissError,
   onRetryRun,
   textareaRef,
@@ -32,13 +61,12 @@ export function ComposerError({
   onRunErrorPresented: (runId: string) => void;
   onOpenModels: () => void;
   onOpenConnections: () => void;
-  onOpenBilling: () => void;
   onDismissError: () => void;
   onRetryRun?: () => void;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
 }) {
   const { t } = useLingui();
-  const billing = useBilling().status;
+  const enterprise = enterpriseUI();
   const runErrorRef = useRef<HTMLDivElement>(null);
   const fileNoteId = useId();
   const presentedRunErrorIdRef = useRef<string | null>(null);
@@ -123,35 +151,15 @@ export function ComposerError({
     : null;
   // The one action that fixes the failure; a transient one already says to try again.
   const recovery = sendError ? undefined : normalizedRunError?.recovery;
-  const hoursOut = recovery === "plan" && billing ? computerHoursOut(billing) : null;
-  const hoursOutSummary =
-    hoursOut === "trial"
-      ? t`Your trial's computer hours are used up.`
-      : hoursOut === "cancelled_trial"
-        ? t`Cancelled trials have no computer hours.`
-        : hoursOut === "plan"
-          ? t`This month's computer hours are used up.`
-          : null;
   const recoveryAction =
-    recovery === "model"
+    !enterprise && recovery === "model"
       ? { label: t`Choose a model`, onClick: onOpenModels }
-      : recovery === "connection"
+      : !enterprise && recovery === "connection"
         ? {
             label: normalizedRunError?.kind === "auth" ? t`Replace key` : t`Connect a model`,
             onClick: onOpenConnections,
           }
-        : hoursOut && billing?.canManage
-          ? {
-              label:
-                hoursOut === "trial"
-                  ? t`Start plan now`
-                  : hoursOut === "cancelled_trial"
-                    ? t`Renew plan`
-                    : t`Upgrade`,
-              onClick: onOpenBilling,
-            }
-          : null;
-
+        : null;
   const warning = Boolean(sendError) && imageConfirmation;
   return sendError || runError ? (
     <div
@@ -161,19 +169,19 @@ export function ComposerError({
       className={`mb-3 flex items-center gap-2 rounded-[14px] border px-4 py-2 text-body-sm animate-in fade-in-0 slide-in-from-bottom-1 duration-150 motion-reduce:animate-none ${warning ? "border-warning/40 bg-warning/10 text-warning" : "border-destructive/40 bg-destructive/10 text-destructive"}`}
     >
       <div className="min-w-0 flex-1">
-        {isModelRequiredSendError(sendError) ? (
+        {enterprise ? (
+          enterpriseError(sendError, normalizedRunError, warning)
+        ) : isModelRequiredSendError(sendError) ? (
           <button
             type="button"
             data-testid="composer-error-open-models"
             onClick={onOpenConnections}
             className="text-left underline underline-offset-2 hover:text-foreground"
           >
-            {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1"
-              ? "消息未发送。当前会话没有可用模型，请检查「设置 → 模型」或联系企业管理员。"
-              : sendError}
+            {sendError}
           </button>
         ) : (
-          (sendError ?? hoursOutSummary ?? normalizedRunError?.summary ?? null)
+          (sendError ?? normalizedRunError?.summary ?? null)
         )}
         {warning && onSendAsFile ? (
           <div className="mt-2 flex flex-wrap gap-2">
@@ -185,13 +193,20 @@ export function ComposerError({
               onClick={onSendAsFile}
             >
               <FileIcon data-icon="inline-start" aria-hidden="true" />
-              {t`Send as file`}
+              {enterprise ? "作为文件发送" : t`Send as file`}
             </Button>
-            <Button type="button" variant="outline" size="sm" onClick={onOpenModels}>
-              {t`Change model`}
-            </Button>
+            {!enterprise && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={onOpenModels}
+              >{t`Change model`}</Button>
+            )}
             <p id={fileNoteId} className="basis-full text-label text-muted-foreground">
-              {t`The bot can use the file but won't see the picture.`}
+              {enterprise
+                ? "智能体可以使用附件，但无法识别图中内容。"
+                : t`The bot can use the file but won't see the picture.`}
             </p>
           </div>
         ) : null}
@@ -208,7 +223,7 @@ export function ComposerError({
             </button>
           </>
         ) : null}
-        {!sendError && runError ? (
+        {!enterprise && !sendError && runError ? (
           <details key={runError} className="mt-1">
             <summary className="w-fit cursor-pointer">{t`Details`}</summary>
             <pre className="mt-2 whitespace-pre-wrap break-words text-label">
@@ -226,12 +241,12 @@ export function ComposerError({
           onClick={onRetryRun}
         >
           <RotateCw data-icon="inline-start" aria-hidden="true" />
-          {t`Try again`}
+          {enterprise ? "重试" : t`Try again`}
         </Button>
       ) : null}
       <button
         type="button"
-        aria-label={t`Dismiss error`}
+        aria-label={enterprise ? "关闭错误提示" : t`Dismiss error`}
         data-testid="composer-error-dismiss"
         onClick={() => {
           onDismissError();

@@ -2,41 +2,21 @@ import { useLingui } from "@lingui/react/macro";
 import { displayName } from "@rakazo/core";
 import {
   DropdownMenu,
-  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
   toast,
 } from "@rakazo/ui-web";
-import { Moon } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
 import { authClient } from "../../../lib/auth/auth";
 import { useSignOut } from "../../../lib/auth/sign-out";
-import { setUiAppearance } from "../../../lib/preferences/ui-appearance";
 import { torchlingServiceLinks } from "../../../lib/torchling-service-links";
+import { useEnterpriseAdmin } from "../../../shell-v3/enterprise-access";
 import type { SettingsPage } from "../../../shell-v3/settings-registry";
 import { MemberAvatar } from "../../settings/MemberAvatar";
 
 const SettingsDialog = lazy(() => import("./SettingsDialog"));
-
-function AppearanceChoice() {
-  const { t } = useLingui();
-  const [dark, setDark] = useState(() => document.documentElement.dataset.theme !== "light");
-  return (
-    <DropdownMenuCheckboxItem
-      className="px-2.5 py-2"
-      checked={dark}
-      onCheckedChange={(checked) => {
-        setDark(setUiAppearance(checked ? "dark" : "light") === "dark");
-      }}
-    >
-      <Moon aria-hidden />
-      {t`深色外观`}
-    </DropdownMenuCheckboxItem>
-  );
-}
-
 export function AccountMenu({
   uid,
   name,
@@ -49,6 +29,7 @@ export function AccountMenu({
   onDismiss?: () => void;
 }) {
   const { t } = useLingui();
+  const admin = useEnterpriseAdmin(uid);
   const [selected, setDialog] = useState<SettingsPage | "members" | null>(null);
   const dialog = linked ?? selected;
   const { data } = authClient.useSession();
@@ -77,7 +58,7 @@ export function AccountMenu({
             <span className="truncate">{label}</span>
           </div>
           <DropdownMenuSeparator />
-          <AppearanceChoice />
+
           <DropdownMenuItem onClick={() => setDialog("general")}>{t`设置`}</DropdownMenuItem>
           <DropdownMenuItem
             render={
@@ -97,7 +78,9 @@ export function AccountMenu({
           >
             {t`企业官网`}
           </DropdownMenuItem>
-          <DropdownMenuItem onClick={() => setDialog("members")}>{t`邀请成员`}</DropdownMenuItem>
+          {admin && user && (
+            <DropdownMenuItem onClick={() => setDialog("members")}>{t`邀请成员`}</DropdownMenuItem>
+          )}
           <DropdownMenuItem disabled={signingOut} onClick={logOut}>{t`退出登录`}</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

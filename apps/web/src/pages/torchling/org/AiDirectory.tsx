@@ -39,6 +39,7 @@ import { useStructure } from "./useStructure";
 export function ManageTeams({ team }: { team?: string }) {
   const { admin, refreshDirectory } = useStudio(),
     navigate = useNavigate();
+  if (!admin) return null;
   return (
     <AiOrganizations
       surface="embedded"
@@ -330,7 +331,7 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
   const [action, setAction] = useState<
     "assign" | "dispatch" | "transfer" | "manage" | "archive" | undefined
   >(
-    params.get("panel") === "positions"
+    admin && params.get("panel") === "positions"
       ? "assign"
       : params.get("panel") === "transfer" && admin
         ? "transfer"
@@ -399,7 +400,7 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
           name="我的私人 Bot"
           items={items("private")}
           openBot={openBot}
-          add={() => add("private")}
+          add={admin ? () => add("private") : undefined}
         />
         <Branch
           id="public"
@@ -428,9 +429,11 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
                 openBot={openBot}
               />
             ))}
-            <Link className="block p-3 text-link" to="/w/org/ai-org-templates">
-              从蓝图创建 AI 组织
-            </Link>
+            {admin && (
+              <Link className="block p-3 text-link" to="/w/org/ai-org-templates">
+                从蓝图创建 AI 组织
+              </Link>
+            )}
           </div>
         )}
       </nav>
@@ -441,121 +444,125 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
           </SectionHeading>
           <Badge variant="outline">{list.length} 台</Badge>
         </header>
-        {team?.edit && library.data?.writes && (
-          <Configuration key={"config-" + team.id} team={team} />
-        )}
-        {choosing && (
-          <div className="space-y-2 rounded-xl bg-muted p-4">
-            <strong>先选择工作方式</strong>
-            <div className="flex flex-wrap gap-2">
-              {options
-                .filter((o) => o.family === "bot-templates")
-                .map((t) => (
-                  <Button
-                    variant="secondary"
-                    key={t.id}
-                    onClick={() => {
-                      setChoosing(false);
-                      apply(t);
-                    }}
-                  >
-                    {t.design.name}
-                  </Button>
-                ))}
-            </div>
-            <Button size="sm" variant="ghost" onClick={() => setChoosing(false)}>
-              取消
-            </Button>
-          </div>
-        )}
-        {team && <InternalGovernance key={team.id} teamId={team.id} />}
-        {library.isError && (
-          <Notice tone="error">
-            模板读取失败。<Button onClick={() => void library.refetch()}>重试</Button>
-          </Notice>
-        )}
-        <div className="flex flex-wrap items-center gap-2">
-          {(!team || team.edit) && (
-            <Button disabled={!library.data} onClick={() => add(selected)}>
-              <Plus />
-              添加 Bot
-            </Button>
-          )}
-          {(!team || team.edit) && (
-            <Button variant="outline" onClick={() => setAction("dispatch")}>
-              编入/调配组织
-            </Button>
-          )}
-          {bot?.edit && (
-            <Button variant="outline" onClick={() => setAction("assign")}>
-              设置/变更岗位与职责
-            </Button>
-          )}
-          {team && admin && team.edit && (
-            <Button variant="outline" onClick={() => setAction("transfer")}>
-              负责人换任
-            </Button>
-          )}
-          <Button
-            variant="ghost"
-            onClick={() => setAction(action === "manage" ? undefined : "manage")}
-          >
-            {action === "manage" ? "收起组织管理" : team ? "纲领与成员管理" : "新建 AI 组织"}
-          </Button>
-          {team?.edit && !team.isDefault && (
-            <Button variant="outline" onClick={() => setAction("archive")}>
-              归档 AI 组织
-            </Button>
-          )}
-        </div>
-        {action === "archive" && team?.edit && !team.isDefault && (
-          <ArchiveAiOrgDialog team={team} onClose={() => setAction(undefined)} />
-        )}
-        {action === "assign" && (
-          <Card className="gap-3 p-4">
-            <FieldGroup>
-              <FieldLabel>选择 Bot</FieldLabel>
-              <OptionSelect
-                aria-label="选择 Bot"
-                value={bot?.id ?? null}
-                onValueChange={choose}
-                options={list
-                  .filter((b) => b.edit && !(b.main && b.kind === "team"))
-                  .map((b) => ({ value: b.id, label: botLabel(b) }))}
-              />
-              <FieldLabel>岗位模板</FieldLabel>
-              <OptionSelect
-                aria-label="岗位模板"
-                value={role?.id ?? null}
-                onValueChange={pick}
-                options={roles.map((r) => ({ value: r.id, label: r.design.name }))}
-              />
-              {bot?.pending ? (
-                <p>请先在负责人会话确认入组。</p>
-              ) : (
-                <Button disabled={!role || !bot} onClick={() => apply(role)}>
-                  微调职责并设岗
+        {admin && (
+          <>
+            {team?.edit && library.data?.writes && (
+              <Configuration key={"config-" + team.id} team={team} />
+            )}
+            {choosing && (
+              <div className="space-y-2 rounded-xl bg-muted p-4">
+                <strong>先选择工作方式</strong>
+                <div className="flex flex-wrap gap-2">
+                  {options
+                    .filter((o) => o.family === "bot-templates")
+                    .map((t) => (
+                      <Button
+                        variant="secondary"
+                        key={t.id}
+                        onClick={() => {
+                          setChoosing(false);
+                          apply(t);
+                        }}
+                      >
+                        {t.design.name}
+                      </Button>
+                    ))}
+                </div>
+                <Button size="sm" variant="ghost" onClick={() => setChoosing(false)}>
+                  取消
+                </Button>
+              </div>
+            )}
+            {team && <InternalGovernance key={team.id} teamId={team.id} />}
+            {library.isError && (
+              <Notice tone="error">
+                模板读取失败。<Button onClick={() => void library.refetch()}>重试</Button>
+              </Notice>
+            )}
+            <div className="flex flex-wrap items-center gap-2">
+              {(!team || team.edit) && (
+                <Button disabled={!library.data} onClick={() => add(selected)}>
+                  <Plus />
+                  添加 Bot
                 </Button>
               )}
-            </FieldGroup>
-          </Card>
-        )}
-        {action === "dispatch" && (
-          <DispatchBot roster={roster} team={team} selected={bot} close={back} />
-        )}
-        {action === "manage" && <ManageTeams team={team?.id} />}
-        {team && (
-          <Link
-            className="inline-block text-body-sm text-link"
-            to={
-              "/app/" +
-              encodeURIComponent(team.leader) +
-              "?" +
-              new URLSearchParams({ spaceId: team.space })
-            }
-          >
-            进入负责人会话确认提案
-          </Link>
+              {(!team || team.edit) && (
+                <Button variant="outline" onClick={() => setAction("dispatch")}>
+                  编入/调配组织
+                </Button>
+              )}
+              {bot?.edit && (
+                <Button variant="outline" onClick={() => setAction("assign")}>
+                  设置/变更岗位与职责
+                </Button>
+              )}
+              {team && admin && team.edit && (
+                <Button variant="outline" onClick={() => setAction("transfer")}>
+                  负责人换任
+                </Button>
+              )}
+              <Button
+                variant="ghost"
+                onClick={() => setAction(action === "manage" ? undefined : "manage")}
+              >
+                {action === "manage" ? "收起组织管理" : team ? "纲领与成员管理" : "新建 AI 组织"}
+              </Button>
+              {team?.edit && !team.isDefault && (
+                <Button variant="outline" onClick={() => setAction("archive")}>
+                  归档 AI 组织
+                </Button>
+              )}
+            </div>
+            {action === "archive" && team?.edit && !team.isDefault && (
+              <ArchiveAiOrgDialog team={team} onClose={() => setAction(undefined)} />
+            )}
+            {action === "assign" && (
+              <Card className="gap-3 p-4">
+                <FieldGroup>
+                  <FieldLabel>选择 Bot</FieldLabel>
+                  <OptionSelect
+                    aria-label="选择 Bot"
+                    value={bot?.id ?? null}
+                    onValueChange={choose}
+                    options={list
+                      .filter((b) => b.edit && !(b.main && b.kind === "team"))
+                      .map((b) => ({ value: b.id, label: botLabel(b) }))}
+                  />
+                  <FieldLabel>岗位模板</FieldLabel>
+                  <OptionSelect
+                    aria-label="岗位模板"
+                    value={role?.id ?? null}
+                    onValueChange={pick}
+                    options={roles.map((r) => ({ value: r.id, label: r.design.name }))}
+                  />
+                  {bot?.pending ? (
+                    <p>请先在负责人会话确认入组。</p>
+                  ) : (
+                    <Button disabled={!role || !bot} onClick={() => apply(role)}>
+                      微调职责并设岗
+                    </Button>
+                  )}
+                </FieldGroup>
+              </Card>
+            )}
+            {action === "dispatch" && (
+              <DispatchBot roster={roster} team={team} selected={bot} close={back} />
+            )}
+            {action === "manage" && <ManageTeams team={team?.id} />}
+            {team && (
+              <Link
+                className="inline-block text-body-sm text-link"
+                to={
+                  "/app/" +
+                  encodeURIComponent(team.leader) +
+                  "?" +
+                  new URLSearchParams({ spaceId: team.space })
+                }
+              >
+                进入负责人会话确认提案
+              </Link>
+            )}
+          </>
         )}
         <div className="flex flex-wrap items-stretch gap-3">
           {list.map((b) => (
@@ -587,42 +594,48 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
                   openBot(b.id);
                 }}
               >
-                {b.edit ? "配置 Bot" : "查看公开档案"}
+                {admin && b.edit ? "配置 Bot" : "查看公开档案"}
               </Link>
-              <div className="mt-auto border-t pt-2">
-                <BotLifecycle item={b} roster={roster} transfer={() => setAction("transfer")} />
-              </div>
+              {admin && (
+                <div className="mt-auto border-t pt-2">
+                  <BotLifecycle item={b} roster={roster} transfer={() => setAction("transfer")} />
+                </div>
+              )}
             </Card>
           ))}
         </div>
-        {team && action !== "manage" && (
-          <LinkedBots
-            key={"sources-" + team.id}
-            ctx={{ uid, home: rosterHome, team: team.id }}
-            space={team.space}
-          />
-        )}
-        {selected === "private" && <ArchivedBots />}
-        {selected === "public" && !!roster.retired?.length && (
-          <RetiredServices items={roster.retired} />
-        )}
         {!list.length && (
           <p className="rounded-xl border border-dashed p-5 text-muted-foreground">
             该组暂无可见的独立 Bot。
           </p>
         )}
-        {selected === "public" && (
-          <Link to="/w/org/appointments?scope=public" className="text-link">
-            公共岗位任命与审批记录
-          </Link>
-        )}
-        {template && (
-          <ApplyTemplate
-            item={template}
-            initialBot={bot?.linked ? `linked/${bot.team}/${bot.id}` : bot?.id}
-            initialTarget={target}
-            onClose={() => apply(undefined)}
-          />
+        {admin && (
+          <>
+            {team && action !== "manage" && (
+              <LinkedBots
+                key={"sources-" + team.id}
+                ctx={{ uid, home: rosterHome, team: team.id }}
+                space={team.space}
+              />
+            )}
+            {selected === "private" && <ArchivedBots />}
+            {selected === "public" && !!roster.retired?.length && (
+              <RetiredServices items={roster.retired} />
+            )}
+            {selected === "public" && (
+              <Link to="/w/org/appointments?scope=public" className="text-link">
+                公共岗位任命与审批记录
+              </Link>
+            )}
+            {template && (
+              <ApplyTemplate
+                item={template}
+                initialBot={bot?.linked ? `linked/${bot.team}/${bot.id}` : bot?.id}
+                initialTarget={target}
+                onClose={() => apply(undefined)}
+              />
+            )}
+          </>
         )}
       </div>
     </div>

@@ -5,7 +5,6 @@ import {
   AtSign,
   BookOpen,
   CheckCircle2,
-  ChevronRight,
   FileText,
   Lightbulb,
   Paperclip,
@@ -252,6 +251,12 @@ function useActiveBar({
                 focus();
               },
             })),
+            ...(data?.connectors ?? []).map((c) => ({
+              group: "插件 / 连接器",
+              label: c,
+              icon: <Plug size={16} />,
+              run: () => insert(`【连接器 ${c}】 `),
+            })),
           ]
         : [
             {
@@ -272,15 +277,6 @@ function useActiveBar({
                   },
                 ]
               : []),
-            modeItem("teach"),
-            modeItem("goal"),
-            modeItem("plan"),
-            ...(data?.connectors ?? []).map((c) => ({
-              group: "插件 / 连接器",
-              label: c,
-              icon: <Plug size={16} />,
-              run: () => insert(`【连接器 ${c}】 `),
-            })),
           ];
   const rows = items.filter(
     (item) =>
@@ -615,27 +611,6 @@ function useActiveBar({
                 <p className="p-3 text-body-sm text-muted-foreground">
                   {query.isPending ? "正在加载…" : "无匹配项"}
                 </p>
-              )}
-              {menu === "more" && !data?.connectors.length && (
-                <div className="mx-2 mt-1 border-t py-2 text-caption text-muted-foreground">
-                  插件 / 连接器，暂无可用连接
-                </div>
-              )}
-              {menu === "more" && data && !terminal && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  className="w-full justify-between text-caption text-muted-foreground"
-                  onClick={() => {
-                    close();
-                    setSettings(true);
-                  }}
-                >
-                  {data.kind === "private" ? "私人空间" : "遵循组织授权"}，
-                  {modeName[data.policy.mode]}
-                  <ChevronRight size={14} />
-                </Button>
               )}
             </>
           )}

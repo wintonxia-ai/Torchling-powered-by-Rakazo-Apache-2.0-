@@ -57,6 +57,45 @@ it("discards a client on rollback failure and detaches its role", async () => {
   expect(client.release).toHaveBeenCalledWith(true);
   await expect(restoreWaveBase(client as unknown as Context["tx"])).rejects.toThrow();
 });
+it.each([
+  ["work", true],
+  ["work-cards?hostKind=native_group&threadId=t&messageId=m", true],
+  ["work-cards?hostKind=managed_group&threadId=tlt_g&messageId=tlm_m", false],
+  ["work-overview", false],
+  ["work/10000000-0000-4000-8000-000000000001", false],
+] as const)("selects the snapshot before authorization for %s", async (route, strict) => {
+  vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+  vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "test_org");
+  const web = new Hono();
+  const query = vi.fn(async (_sql: string) => ({ rows: [] }));
+  const client = { query, release: vi.fn() };
+  const pool = { connect: async () => client } as unknown as Pool;
+  const actor = {
+    userId: "user",
+    spaceId: "space",
+    email: "user@example.invalid",
+    isDeploymentOwner: false,
+  };
+  try {
+    mountTorchlingWork(web, pool, "https://example.invalid", {} as PrismaClient, async () => ({
+      actor,
+    }));
+    mountWave5P1(web);
+    const response = await web.request("/api/torchling/" + route);
+    expect(response.status).toBe(403);
+    const calls = query.mock.calls.map(([sql]) => sql);
+    expect(calls.slice(0, 4)).toEqual([
+      "BEGIN",
+      "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ" + (strict ? ", READ ONLY" : ""),
+      "SET LOCAL lock_timeout = '4s'",
+      "SET LOCAL ROLE rakazo_app",
+    ]);
+    expect(calls.at(-1)).toBe("ROLLBACK");
+    expect(client.release).toHaveBeenCalledWith(false);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
 it("keeps legacy seal registration explicit", async () => {
   const pool = {},
     tx = { query: vi.fn() };

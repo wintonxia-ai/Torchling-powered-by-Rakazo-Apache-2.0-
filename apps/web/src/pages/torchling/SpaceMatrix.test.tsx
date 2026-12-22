@@ -60,7 +60,7 @@ async function render(scope: string) {
     ),
   );
 }
-function fixture(permission = "access") {
+function fixture(permission = "access", kind = "private") {
   request.mockImplementation(async (url: string, init: RequestInit) => {
     const body = JSON.parse(String(init.body));
     const data = url.endsWith("/catalog")
@@ -68,9 +68,7 @@ function fixture(permission = "access") {
           uid: "u",
           org: "fixture",
           createCompany: false,
-          spaces: [
-            { kind: "private", name: "私人空间", id: "private", permission, quota: 1024, used: 2 },
-          ],
+          spaces: [{ kind, name: "私人空间", id: "private", permission, quota: 1024, used: 2 }],
         }
       : url.endsWith("/status")
         ? { configured: false, bound: false, label: "谷歌云盘", bots: [], setup: "请联系管理员" }
@@ -97,6 +95,8 @@ it("uses only the file catalog, never private chats or unsupported customer scop
   expect(container.querySelectorAll("button[aria-expanded]").length).toBeGreaterThan(3);
   expect(container.textContent).not.toMatch(/新建|上传|空间权限/);
   expect(container.querySelector('input[type="file"]')).toBeNull();
+  expect(container.textContent).toContain("当前目录只读");
+  expect(container.textContent).not.toContain("将文件拖到这里");
 });
 it("keeps an explicit legacy artifact URL separate from shared files", async () => {
   await act(async () =>
@@ -111,6 +111,27 @@ it("keeps an explicit legacy artifact URL separate from shared files", async () 
   expect(container.textContent).toContain("私人文件内容");
   expect(request).not.toHaveBeenCalled();
 });
+it.each(["private", "company", "project"])(
+  "reuses the upload queue and document editor in an empty %s directory",
+  async (kind) => {
+    fixture("manage", kind);
+    await render(kind);
+    const card = container.querySelector('main section[role="status"]')!;
+    expect(card.classList.contains("border-dashed")).toBe(true);
+    const [upload, create] = card.querySelectorAll("button");
+    expect(upload?.textContent).toBe("上传第一个文件");
+    expect(create?.textContent).toBe("新建文档");
+    const choose = vi.spyOn(
+      container.querySelector<HTMLInputElement>('input[type="file"]')!,
+      "click",
+    );
+    await act(async () => upload!.click());
+    expect(choose).toHaveBeenCalledOnce();
+    await act(async () => create!.click());
+    expect(document.querySelector('input[aria-label="名称"]')).toBeTruthy();
+  },
+);
+
 it("allows file management without regranting", async () => {
   fixture("manage");
   await render("all");

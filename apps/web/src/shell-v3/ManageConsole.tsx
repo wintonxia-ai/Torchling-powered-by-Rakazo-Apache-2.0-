@@ -3,10 +3,11 @@ import { Link, Navigate, useLocation, useSearchParams } from "react-router-dom";
 import { lazyComponent } from "../lib/platform/preload-recovery";
 import { AdminDefaultsPage } from "../pages/auth/AdminDefaultsPage";
 import { CompanyWorkspacesPage } from "../pages/auth/CompanyWorkspacesPage";
+import { TorchlingRouterSettings } from "../pages/model-settings/torchling-router-settings";
 import { DebugWindow } from "../pages/settings/DebugWindow";
 import { UsageSettingsPanel } from "../pages/settings/UsageSettingsPanel";
 import { ProjectAdmin } from "../pages/torchling/ProjectAdmin";
-import { GrokOrgPermissionsPanel } from "../pages/torchling/permissions/GrokOrgPermissionsPanel";
+import { GrokOrgPermissionsPanel as OrganizationPermissions } from "../pages/torchling/permissions/GrokOrgPermissionsPanel";
 import { Embedded } from "./Embedded";
 import { Forbidden } from "./Forbidden";
 import { visibleManagement } from "./registry";
@@ -75,6 +76,7 @@ export function ManageConsole({ tab }: { tab?: string }) {
   );
   if (tab === "external-services" && (!activeSpaceId || data.admin !== true)) return <Forbidden />;
   if (tab === "debug" ? !debugView : !data.admin) return <Forbidden />;
+  const home = data.spaces.find((s) => s.kind === "private");
   const review = params.get("review");
   if ((!tab || tab === "collaboration") && (review === "project" || review === "bot"))
     return <Navigate replace to={`/w/space/workspaces?section=${review}`} />;
@@ -104,7 +106,18 @@ export function ManageConsole({ tab }: { tab?: string }) {
       <Embedded surface="embedded">
         {active === "permissions" ? (
           <div className="min-h-0 flex-1 overflow-auto">
-            <GrokOrgPermissionsPanel />
+            <div className="mx-auto w-full max-w-5xl px-4 pt-5 sm:px-6">
+              {home ? (
+                <TorchlingRouterSettings
+                  key={JSON.stringify([data.uid, home.id])}
+                  userId={data.uid}
+                  spaceId={home.id}
+                />
+              ) : (
+                <p role="status">暂未找到私人空间，无法加载智能路由。</p>
+              )}
+            </div>
+            <OrganizationPermissions />
             <AdminDefaultsPage surface="embedded" />
           </div>
         ) : (

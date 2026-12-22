@@ -6,7 +6,9 @@ import type { ReactNode } from "react";
 import { useEffect, useState } from "react";
 import { bootstrapI18n, getActiveUiLocale } from "../lib/locale/i18n";
 import { resolveUiLocale } from "../lib/locale/ui-locale";
+import { isWorkbenchPath } from "../shell-v3/runtime";
 import { MarkdownChrome } from "./messages/markdown-copy";
+import { WorkbenchLoading } from "./PageLoading";
 
 export function I18nBootstrap({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(() => i18n.locale === getActiveUiLocale());
@@ -23,6 +25,8 @@ export function I18nBootstrap({ children }: { children: ReactNode }) {
   }, []);
 
   if (!ready) {
+    if (isWorkbenchPath(window.location.pathname))
+      return <WorkbenchLoading data-rakazo-app-state="i18n-pending" />;
     return (
       <div
         className="grid h-full place-items-center text-muted-foreground/80"

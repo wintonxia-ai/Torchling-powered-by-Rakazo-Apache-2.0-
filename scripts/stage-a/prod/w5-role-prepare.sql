@@ -30,6 +30,29 @@ BEGIN
   END IF;
 END
 $prepare$;
+-- The grant predicate joins these columns as the specialist, not the pool base.
+GRANT USAGE ON SCHEMA torchling_governance TO rakazo_w5_schedule;
+GRANT SELECT ("organizationId", "userId", role) ON TABLE public.member TO rakazo_w5_schedule;
+GRANT SELECT (id, "deactivatedAt") ON TABLE public."user" TO rakazo_w5_schedule;
+
+-- evolution_legacy is permissive. Restrict both sides of the join independently.
+DROP POLICY IF EXISTS narrow_w5_schedule ON public.member;
+CREATE POLICY narrow_w5_schedule ON public.member AS RESTRICTIVE FOR SELECT TO rakazo_w5_schedule
+ USING (current_setting('app.rls_bypass',true)='off'
+   AND nullif(current_setting('app.space_id',true),'') IS NOT NULL
+   AND "organizationId"=nullif(current_setting('app.org_id',true),'')
+   AND "userId"=nullif(current_setting('app.user_id',true),'')
+   AND role IN ('owner','admin','member'));
+DROP POLICY IF EXISTS narrow_w5_schedule ON public."user";
+CREATE POLICY narrow_w5_schedule ON public."user" AS RESTRICTIVE FOR SELECT TO rakazo_w5_schedule
+ USING (current_setting('app.rls_bypass',true)='off'
+   AND nullif(current_setting('app.space_id',true),'') IS NOT NULL
+   AND id=nullif(current_setting('app.user_id',true),'')
+   AND "deactivatedAt" IS NULL
+   AND EXISTS (SELECT FROM public.member m
+     WHERE m."organizationId"=nullif(current_setting('app.org_id',true),'')
+       AND m."userId"="user".id AND m.role IN ('owner','admin','member')));
+
 GRANT USAGE ON SCHEMA public, torchling_governance TO tl_w5_base;
 GRANT EXECUTE ON FUNCTION public.app_rls_bypass(),
  torchling_governance.visible_workspaces(text,text),

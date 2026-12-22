@@ -574,7 +574,7 @@ it.each(["__AbCdEfGh__", "demo", "demo@example.com"])(
   },
 );
 
-it.each(["💬", "__AbCdEfGh__"])(
+it.each(["\u{1F4AC}", "__AbCdEfGh__"])(
   "rejects unsupported name %s without losing the current name",
   async (name) => {
     vi.mocked(authClient.updateUser).mockClear();
@@ -645,24 +645,25 @@ it("closes the name editor before refresh finishes and ignores a refresh failure
   }
 });
 
-it("keeps bot style available without a saved value and saves an explicit Original choice", async () => {
+it("keeps technical choices collapsed and removes obsolete appearance and model switches", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  const onChange = vi.fn(async () => {});
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
   try {
     await act(async () => {
-      root.render(<GeneralSettingsPanels name="Tester" onBotAvatarSetChange={onChange} />);
+      root.render(<GeneralSettingsPanels name="Tester" />);
     });
     const picker = container.querySelector('[data-testid="bot-style-select"]');
-    expect(picker).not.toBeNull();
-    const original = Array.from(picker!.querySelectorAll("button")).find(
-      (button) => button.textContent === "Original",
-    )!;
-    expect(original.getAttribute("aria-pressed")).toBe("false");
-    await act(async () => original.click());
-    expect(onChange).toHaveBeenCalledWith("organic");
+    expect(picker).toBeNull();
+    expect(container.querySelector('[data-testid="bots-sidebar-density-select"]')).toBeNull();
+    expect(container.querySelector('[data-testid="composer-model-picker-toggle"]')).toBeNull();
+    const advanced = container
+      .querySelector('[data-testid="tool-activity-toggle"]')
+      ?.closest("details");
+    expect(advanced?.open).toBe(false);
+    expect(advanced?.querySelector('[data-testid="remote-images-toggle"]')).toBeTruthy();
+    expect(advanced?.querySelector('[data-testid="response-streaming-toggle"]')).toBeTruthy();
   } finally {
     await act(async () => root.unmount());
     container.remove();

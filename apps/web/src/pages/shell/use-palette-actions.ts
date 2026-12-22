@@ -18,6 +18,7 @@ import { computersAreUnavailable } from "../../lib/computers/computer-sandbox";
 import { desktopBridge } from "../../lib/platform/desktop";
 import type { AppearancePreference } from "../../lib/preferences/ui-appearance";
 import { getUiAppearancePreference, setUiAppearance } from "../../lib/preferences/ui-appearance";
+import { useEnterpriseAdmin } from "../../shell-v3/enterprise-access";
 import { useSettingsNavItems } from "../settings/settings-nav";
 import type { CommandPaletteAction } from "./command-palette";
 import type { SettingsSection, ShellOverlay } from "./shell-overlay-url";
@@ -47,6 +48,7 @@ export function usePaletteActions({
   openSettings: (section: SettingsSection) => void;
 }): CommandPaletteAction[] {
   const { t } = useLingui();
+  const admin = useEnterpriseAdmin(me?.userId ?? null);
   const settingsNavItems = useSettingsNavItems({
     messaging: messagingEnabled,
     wallet: Boolean(me?.paymentWalletProvider),
@@ -132,6 +134,15 @@ export function usePaletteActions({
       onSelect: () => setUiAppearance(value),
     })),
   ].filter((action) => {
+    if (import.meta.env.VITE_TORCHLING_V3 === "1") {
+      if (
+        ["settings-models", "settings-computer", "settings-billing", "import-agent"].includes(
+          action.id,
+        )
+      )
+        return false;
+      if (!admin && ["settings-vault", "settings-usage"].includes(action.id)) return false;
+    }
     if (!controls?.governed) return true;
     if (action.id === "new-space") return false;
     return (

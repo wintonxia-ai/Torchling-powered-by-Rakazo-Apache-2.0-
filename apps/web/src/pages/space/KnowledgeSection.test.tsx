@@ -538,6 +538,25 @@ it.each(["missing", "failed"])(
   },
 );
 
+it("TLP1-15 explains local document formats inside a collapsed disclosure", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  memoryApi.list.mockReset().mockResolvedValue([]);
+  try {
+    await show(root, <KnowledgeSection botId="fixture" profile />);
+    const details = host
+      .querySelector<HTMLInputElement>('input[type="file"][accept*=".md"]')
+      ?.closest("details");
+    expect(details?.open).toBe(false);
+    expect(details?.textContent).toContain("200 KB");
+    expect(details?.textContent).toContain("预览并保存");
+    expect(details?.querySelector("button")?.textContent).toContain("导入 Markdown");
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
 it("opens skills from the composer's cached list and saves back into it", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const entry = (id: string, name: string): AgentSkillCatalogEntry => ({
