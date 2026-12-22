@@ -9,6 +9,7 @@ import {
 } from "@rakazo/adapters";
 import { ConnectionSetupError } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
+import type { LocalVoice } from "@rakazo/core/node/stage-a-boot";
 
 /**
  * Another server or speech model has its own voices, so saved voice choices cannot carry
@@ -38,6 +39,8 @@ export function voiceCredentialPlaintext(input: {
   /** The stored secret for this provider; blank fields keep its key and models. */
   previousPlaintext?: string;
   allowPrivateEndpoint?: boolean;
+  localVoice?: LocalVoice;
+  dictationOnly?: boolean;
   /** With no key, the account's model connection to use; omitted uses the preferred one. */
   modelCredentialId?: string;
 }): string {
@@ -55,11 +58,13 @@ export function voiceCredentialPlaintext(input: {
     }
     return input.plaintext;
   }
+  if (input.dictationOnly && (input.sttBaseUrl || input.sttApiKey))
+    throw new ClientError("BAD_REQUEST", "仅听写请使用主地址和主密钥。");
   try {
     return serializeOpenAiCompatibleVoiceSecret(
       {
         baseUrl: input.baseUrl ?? "",
-        sttBaseUrl: input.sttBaseUrl,
+        sttBaseUrl: input.dictationOnly ? "" : input.sttBaseUrl,
         apiKey: input.plaintext,
         sttApiKey: input.sttApiKey,
         ttsModel: input.ttsModel,
@@ -67,7 +72,11 @@ export function voiceCredentialPlaintext(input: {
         transcriptionVocabulary: input.transcriptionVocabulary,
       },
       input.previousPlaintext,
-      { allowPrivate: input.allowPrivateEndpoint },
+      {
+        allowPrivate: input.allowPrivateEndpoint,
+        localVoice: input.localVoice,
+        dictationOnly: input.dictationOnly,
+      },
     );
   } catch (error) {
     if (error instanceof ConnectionSetupError) throw new ClientError("BAD_REQUEST", error.message);

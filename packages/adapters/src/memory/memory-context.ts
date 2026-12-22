@@ -2,8 +2,10 @@ import { createHash } from "node:crypto";
 import type { AdapterContext, MemorySnapshot, MemoryStore } from "@rakazo/adapter-kit";
 import { MEMORY_ARCHIVE_PATH, MEMORY_INDEX_PATH } from "@rakazo/contracts";
 import { byteLength, escapePromptData, truncateUtf8 } from "@rakazo/core";
+import type { LocalEmbedding } from "@rakazo/core/node/stage-a-boot";
 import { bestEffort } from "@rakazo/logging";
 import { isPinnedEntry, rankMemoryPassages } from "../../../memory/src/entry-policy.js";
+import { rerankLocal } from "./local-rerank.js";
 import type { MemoryPromptDocument } from "./memory-context.prompt.js";
 import {
   buildAgentMemoryPrompt,
@@ -29,6 +31,7 @@ export async function loadAgentMemoryContext(
 
 type MemoryContextOptions = {
   today?: string;
+  localEmbedding?: LocalEmbedding;
   maxBytes?: number;
   query?: string;
   maxShortTermDfRatio?: number;
@@ -75,7 +78,12 @@ export async function loadLayeredAgentMemoryContext(
     (documents.length && context.runId && memory.memoryQuery
       ? await bestEffort("load current memory query", memory.memoryQuery(botId, context))
       : undefined);
-  return buildLayeredMemoryPrompt(documents, { ...options, query });
+  const local = options.localEmbedding;
+  const prepared = prepareMemory(documents, { ...options, query }, local ? 8 : 5);
+  if (!("hits" in prepared)) return prepared;
+  const ranked =
+    local && query ? await rerankLocal(local, query, prepared.hits, context.signal) : prepared.hits;
+  return renderMemory(prepared, ranked.slice(0, 5));
 }
 
 function sha256(value: string) {
@@ -90,11 +98,24 @@ export function buildLayeredMemoryPrompt(
   input: readonly MemoryPromptDocument[],
   options: MemoryContextOptions = {},
 ): LayeredMemoryPrompt {
+  const prepared = prepareMemory(input, options, 5);
+  return "hits" in prepared ? renderMemory(prepared, prepared.hits) : prepared;
+}
+
+function prepareMemory(
+  input: readonly MemoryPromptDocument[],
+  options: MemoryContextOptions,
+  limit: number,
+) {
   const documents = input.filter((doc) => doc.path !== MEMORY_ARCHIVE_PATH);
   const maxBytes = Math.max(0, options.maxBytes ?? 8192);
   const entryHashes = new Set<string>();
   if (!documents.length || maxBytes < byteLength(PREAMBLE + CLOSING)) {
-    return { frozenHeadBlock: "", frozenRevisionHash: sha256(""), entryHashes };
+    return {
+      frozenHeadBlock: "",
+      frozenRevisionHash: sha256(""),
+      entryHashes,
+    } as LayeredMemoryPrompt;
   }
   // A content projection avoids a process-wide cache of private data. Revision numbers,
   // timestamps and byte counters never enter the frozen block, even after a cold start.
@@ -122,14 +143,21 @@ export function buildLayeredMemoryPrompt(
     PREAMBLE + [...pins.bot.sort(), ...pins.user.sort()].join(""),
     Math.min(budget, HEAD_BYTES),
   );
-  let remaining = budget - byteLength(frozenHeadBlock);
+  const remaining = budget - byteLength(frozenHeadBlock);
   const hits = options.query
     ? rankMemoryPassages(entries, options.query, {
         autoRecall: true,
-        limit: 5,
+        limit,
         maxShortTermDfRatio: options.maxShortTermDfRatio,
       })
     : [];
+  return { options, entries, hits, remaining, maxBytes, entryHashes, frozenHeadBlock };
+}
+
+type Prepared = Exclude<ReturnType<typeof prepareMemory>, LayeredMemoryPrompt>;
+function renderMemory(prepared: Prepared, hits: Prepared["hits"]): LayeredMemoryPrompt {
+  const { options, entries, maxBytes, entryHashes, frozenHeadBlock } = prepared;
+  let remaining = prepared.remaining;
   const recalled = new Set<string>();
   let recall = "";
   const closeRecall = "\n</memory_recall>";

@@ -104,7 +104,7 @@ describe("passkeyErrorText", () => {
   });
 
   it("asks for a fresh sign-in and hides browser detail", () => {
-    expect(passkeyErrorText({ code: "SESSION_NOT_FRESH" }, "Fallback")).toBe("Sign in again");
+    expect(passkeyErrorText({ code: "SESSION_NOT_FRESH" }, "Fallback")).toBe("请重新登录。");
     expect(
       passkeyErrorText(
         { code: "ERROR_INVALID_RP_ID", message: 'The RP ID "x" is invalid for this domain' },
@@ -115,10 +115,10 @@ describe("passkeyErrorText", () => {
 
   it("uses the shared auth error copy for server gates", () => {
     expect(passkeyErrorText({ code: "REGISTRATION_CLOSED" }, "Fallback")).toBe(
-      "Registration is closed",
+      "暂不开放注册，请联系管理员。",
     );
     expect(passkeyErrorText({ code: "EMAIL_VERIFICATION_REQUIRED" }, "Fallback")).toBe(
-      "Email verification required",
+      "请先打开验证邮件，完成邮箱验证。",
     );
   });
 });

@@ -6,7 +6,11 @@ import { hasRuntimeLoopback, verifyDescriptor } from "./descriptor.js";
 import type { BootProfile, BootProvenance, ResolvedBootConfig } from "./index.js";
 import { assertCleanBoot, assertCleanBootSources, CleanBootViolationError } from "./index.js";
 
+import { checkLocalServices } from "./local-services.js";
 import { violation } from "./validate.js";
+
+export type { LocalEmbedding, LocalVoice } from "./local-services.js";
+export { isLocalTarget } from "./local-services.js";
 
 const matches = (value: string, expected: unknown) =>
   typeof expected === "string" &&
@@ -42,7 +46,13 @@ export function previewOrganization() {
     ? preview
     : undefined;
 }
-export function checkSnapshot(): BootSnapshot | undefined {
+// Only the exact frozen environment that passed the signature, resource and
+// profile checks can supply a local transport. loadEnv(process.env) cannot.
+const localServices = new WeakMap<NodeJS.ProcessEnv, ReturnType<typeof checkLocalServices>>();
+export function signedLocalServices(source: NodeJS.ProcessEnv) {
+  return localServices.get(source);
+}
+export function checkSnapshot(service: "api" | "worker" = "api"): BootSnapshot | undefined {
   preview = undefined;
   try {
     const raw = readFileSync(process.env.STAGE_A_BOOT_PLAN ?? "stage-a-boot.json", "utf8");
@@ -196,6 +206,7 @@ export function checkSnapshot(): BootSnapshot | undefined {
     ) {
       preview = env.TORCHLING_COMPANY_WORKSPACE_ORG?.trim();
     }
+    localServices.set(accepted.env, immutable(checkLocalServices(service, env, plan.resources)));
     return accepted;
   } catch (e) {
     const diagnostic =

@@ -19,14 +19,14 @@ export function PageLoading({
         <span role="status" className="flex items-center gap-3 text-body text-muted-foreground">
           <Spinner
             className="size-5 text-muted-foreground motion-reduce:animate-none"
-            aria-label={t`Loading…`}
+            aria-label={t`正在加载…`}
             aria-hidden
           />
           {screen === "login"
             ? "正在打开炬灵登录页…"
             : screen === "workbench"
               ? "正在打开工作台…"
-              : t`Loading…`}
+              : t`正在加载…`}
         </span>
         {screen && (
           <div className="mt-5 space-y-3" aria-hidden>

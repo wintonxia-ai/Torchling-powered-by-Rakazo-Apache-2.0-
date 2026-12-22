@@ -31,7 +31,7 @@ export function usePasskeySignIn({ onSignedIn, onError, autoFill = false }: Pass
     if (!mounted.current) return;
     const { onSignedIn, onError, t } = callbacks.current;
     if (result.error) {
-      const message = passkeyErrorText(result.error, t`Could not continue`);
+      const message = passkeyErrorText(result.error, t`暂时无法使用通行密钥登录，请重试。`);
       if (message) onError(message);
       return;
     }
@@ -93,7 +93,7 @@ export function PasskeySignIn({
       className={className}
       onClick={passkey.start}
     >
-      <Trans>Sign in with passkey</Trans>
+      <Trans>使用通行密钥登录</Trans>
     </Button>
   );
 }

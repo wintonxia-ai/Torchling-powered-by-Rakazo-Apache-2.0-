@@ -260,6 +260,13 @@ export async function loadTurnContext(
         ? Promise.resolve("")
         : loadAgentMemoryContext(deps.memory, bot.id, context, {
             today: latestEndedDate(deps.now?.() ?? new Date()),
+            localEmbedding:
+              !parts.records.hasExclusions &&
+              threadContext.includeSemanticRecall &&
+              !peerMessage &&
+              (run.trigger === "user" || run.trigger === "follow_up")
+                ? deps.localEmbedding
+                : undefined,
           }),
       savedContextHidden
         ? Promise.resolve("")

@@ -19,7 +19,7 @@ function lastSignIn() {
 function LastUsed() {
   return (
     <span className="absolute end-4 text-body-sm font-normal text-muted-foreground max-sm:-top-2.5 max-sm:end-3 max-sm:rounded-full max-sm:border max-sm:bg-card max-sm:px-2 max-sm:text-caption">
-      <Trans>Last used</Trans>
+      <Trans>上次使用</Trans>
     </span>
   );
 }
@@ -60,7 +60,7 @@ export function SocialSignInButtons({
             </svg>
           ) : null}
           <span className="truncate">
-            <Trans>Continue with {provider.name}</Trans>
+            <Trans>使用 {provider.name} 登录</Trans>
           </span>
           {last === provider.id ? <LastUsed /> : null}
         </Button>
@@ -75,7 +75,7 @@ export function SocialSignInButtons({
           onClick={onEmail}
         >
           <Mail />
-          <Trans>Continue with email</Trans>
+          <Trans>使用邮箱</Trans>
           {last === "email" ? <LastUsed /> : null}
         </Button>
       ) : null}
@@ -89,7 +89,7 @@ export function SocialSignInButtons({
           onClick={onPasskey}
         >
           <KeyRound />
-          <Trans>Continue with passkey</Trans>
+          <Trans>使用通行密钥登录</Trans>
           {last === "passkey" ? <LastUsed /> : null}
         </Button>
       ) : null}
@@ -104,7 +104,7 @@ export function SocialSignInButtons({
           onClick={() => onPress(provider.id)}
         >
           <span className="truncate">
-            <Trans>Continue with {provider.name}</Trans>
+            <Trans>使用 {provider.name} 登录</Trans>
           </span>
         </Button>
       ))}

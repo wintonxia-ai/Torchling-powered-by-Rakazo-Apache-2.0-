@@ -419,10 +419,10 @@ test("start a trial with the tier and billing period chosen before sign-up", asy
 
   await page.goto("/app?plans=pro&interval=month");
   await openEmailSignIn(page);
-  await page.getByPlaceholder("Your name").fill("Demo Customer");
-  await page.getByPlaceholder("Your email address").fill(`pricing-trial-${Date.now()}@rakazo.test`);
-  await page.getByPlaceholder("Password").fill("password12");
-  await page.getByRole("button", { name: "Create account" }).click();
+  await page.getByPlaceholder("请输入姓名（选填）").fill("Demo Customer");
+  await page.getByPlaceholder("请输入邮箱地址").fill(`pricing-trial-${Date.now()}@rakazo.test`);
+  await page.getByLabel("密码", { exact: true }).fill("password12");
+  await page.getByRole("button", { name: "注册" }).click();
 
   const plan = page.getByRole("combobox", { name: "Plan" });
   await expect(plan).toContainText("Pro");

@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const fromDb = createRequire(join(root, "packages/db/package.json"));
-const planHash = "b8d75e4fd349997dc4115a82969f33a128abbd5934518c15418718aacebfacdd";
+const planHash = "5c2eba279d26c4497af3cd1f68e62a77242e9f73e5422d254556cb588031f181";
 const count = 377;
 const cli = "apps/api/dist/cli/migrate-database.js";
 const read = (path) => readFileSync(join(root, path));
@@ -324,6 +324,22 @@ async function audit(db, tables) {
      FROM pg_class WHERE relnamespace='torchling_governance'::regnamespace AND relkind IN ('r','p')`,
   );
   assert.ok(secured, "Unexpected runtime privileges, view barriers or governance RLS");
+  const { binding } = await one(
+    db,
+    `SELECT has_schema_privilege('tl_runtime_binding','torchling_governance','USAGE')
+       AND has_column_privilege('tl_runtime_binding','torchling_governance.harness_requests','result','UPDATE')
+       AND has_column_privilege('tl_runtime_binding','torchling_governance.bot_device_binding','ends_at','UPDATE')
+       AND has_column_privilege('tl_runtime_binding','public.user_devices','tokenHash','INSERT')
+       AND NOT has_column_privilege('tl_runtime_binding','public.user_devices','tokenHash','SELECT,UPDATE')
+       AND NOT has_column_privilege('tl_runtime_binding','public.session','token','SELECT')
+       AND NOT has_any_column_privilege('tl_runtime_binding','torchling_governance.a_local_event','SELECT,INSERT,UPDATE')
+       AND NOT has_any_column_privilege('rakazo_app','torchling_governance.bot_device_binding','SELECT,INSERT,UPDATE')
+       AND NOT has_any_column_privilege('rakazo_app','torchling_governance.harness_requests','SELECT,INSERT,UPDATE')
+       AND (SELECT relrowsecurity FROM pg_class WHERE oid='public.user_devices'::regclass)
+       AND (SELECT count(*)=15 FROM pg_policy WHERE polroles=ARRAY['tl_runtime_binding'::regrole::oid]
+         AND left(polname,3)='rb_') AS binding`,
+  );
+  assert.ok(binding, "Unexpected runtime binding privileges or policies");
   const { retention } = await one(
     db,
     `SELECT bool_and(c.relrowsecurity AND c.relforcerowsecurity

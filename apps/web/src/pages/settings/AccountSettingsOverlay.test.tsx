@@ -139,7 +139,7 @@ vi.mock("../../lib/auth/auth", () => ({
   authClient: { changePassword: vi.fn(), updateUser: vi.fn(), useSession: () => ({ data: null }) },
 }));
 vi.mock("../../lib/locale/i18n", () => ({
-  getActiveUiLocale: () => "en",
+  getActiveUiLocale: vi.fn(() => "en"),
   setUiLocale: (locale: string) => Promise.resolve(locale),
 }));
 vi.mock("../../lib/preferences/ui-appearance", () => ({
@@ -153,6 +153,8 @@ import {
   COMPOSER_ENTER_TO_SEND_STORAGE_KEY,
   composerEnterToSendPreference,
 } from "../../lib/composer/composer-enter-to-send-pref";
+import { getActiveUiLocale } from "../../lib/locale/i18n";
+import { timezoneLabel } from "../../lib/locale/local-timezone";
 import { remoteImagesPreference } from "../../lib/preferences/remote-images-preference";
 import { GeneralSettingsPanels } from "./AccountSettingsOverlay";
 
@@ -186,7 +188,7 @@ it.each([undefined, null, "device", "different"])(
         ),
       );
       expect(container.querySelector('[data-testid="timezone-select"]')?.textContent).toBe(
-        (timezone ?? deviceTimezone).replaceAll("_", " "),
+        timezoneLabel(timezone ?? deviceTimezone, "en"),
       );
       expect(Boolean(container.querySelector('[data-testid="timezone-use-device"]'))).toBe(
         saved === "different",
@@ -197,6 +199,43 @@ it.each([undefined, null, "device", "different"])(
     }
   },
 );
+
+it("shows Chinese timezone labels in the popup and trigger but saves the IANA ID", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.mocked(getActiveUiLocale).mockReturnValueOnce("zh-CN");
+  vi.spyOn(Intl, "supportedValuesOf").mockReturnValue([
+    "Asia/Shanghai",
+    "Asia/Tokyo",
+    "Asia/Qyzylorda",
+    "Asia/Srednekolymsk",
+  ]);
+  const save = vi.fn(async () => {});
+  const container = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(container);
+  const render = (timezone: string) =>
+    root.render(<GeneralSettingsPanels name="Test" timezone={timezone} onTimezoneChange={save} />);
+  try {
+    await act(async () => render("Asia/Tokyo"));
+    const trigger = container.querySelector<HTMLButtonElement>('[data-testid="timezone-select"]')!;
+    expect(trigger.textContent).toBe("UTC+09:00 · 日本（东京）");
+    await act(async () => trigger.click());
+    const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+    expect(options[0]?.textContent).toBe("UTC+08:00 · 中国（上海/北京）");
+    expect(options.map((option) => option.textContent).join(" ")).not.toContain("Asia/");
+    expect(document.querySelector('[role="listbox"]')?.textContent).toContain("克孜洛尔达");
+    await act(async () => options[0]!.click());
+    expect(save).toHaveBeenCalledExactlyOnceWith("Asia/Shanghai", expect.anything());
+    await act(async () => render("Asia/Shanghai"));
+    expect(trigger.textContent).toBe("UTC+08:00 · 中国（上海/北京）");
+    expect(container.querySelector('[data-testid="timezone-settings"]')?.textContent).not.toContain(
+      "Asia/",
+    );
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});
 
 it("flips the stored tool activity preference from the settings toggle", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

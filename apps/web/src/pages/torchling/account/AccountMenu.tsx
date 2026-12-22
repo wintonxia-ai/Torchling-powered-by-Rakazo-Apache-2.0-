@@ -95,7 +95,7 @@ export function AccountMenu({
               />
             }
           >
-            {t`企业`}
+            {t`企业官网`}
           </DropdownMenuItem>
           <DropdownMenuItem onClick={() => setDialog("members")}>{t`邀请成员`}</DropdownMenuItem>
           <DropdownMenuItem disabled={signingOut} onClick={logOut}>{t`退出登录`}</DropdownMenuItem>

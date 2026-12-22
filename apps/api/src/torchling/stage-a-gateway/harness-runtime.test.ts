@@ -8,6 +8,48 @@ import type { Mount } from "../stage-a-composition/status.js";
 import { transact } from "../stage-a-composition/status.js";
 import { mountRuntime } from "./bind.js";
 import { Gateway } from "./gateway.js";
+import { runtimeService } from "./runtime.js";
+
+it("scopes a revocation sweep before reading the owner's home and then the devices", async () => {
+  const controller = new AbortController();
+  let scope: unknown[] = [];
+  const db = {
+    release() {},
+    async query(sql: string, values: unknown[] = []) {
+      if (sql.includes("set_config('app.org_id'")) scope = values;
+      if (sql.includes("FROM torchling_governance.personal_workspaces")) {
+        expect(scope).toEqual(["org", "", "owner"]);
+        return { rows: [{ space: "home" }] };
+      }
+      if (sql.includes("FROM public.user_devices")) {
+        expect(scope).toEqual(["org", "home", "owner"]);
+        return { rows: [{ id: "revoked" }] };
+      }
+      return { rows: [], rowCount: 1 };
+    },
+  };
+  const pool = { connect: async () => db };
+  const service = runtimeService(
+    ...([
+      pool,
+      "org",
+      {},
+      {},
+      controller.signal,
+      { env: {} },
+      undefined,
+      pool,
+    ] as unknown as Parameters<typeof runtimeService>),
+  );
+  try {
+    const changed = vi.fn();
+    service.watchers.add(changed);
+    await service.sweep("owner");
+    expect(changed).toHaveBeenCalledWith("owner");
+  } finally {
+    controller.abort();
+  }
+});
 
 const inventory = {
   v: 1,

@@ -51,6 +51,8 @@ import {
   resolveScreenProxySecret,
   resolveSupervisorToken,
 } from "@rakazo/core/node/secrets-guard";
+import type { LocalVoice } from "@rakazo/core/node/stage-a-boot";
+import { signedLocalServices } from "@rakazo/core/node/stage-a-boot";
 import { getLogger, monitoringPseudonymSecret } from "@rakazo/logging";
 import type { CreditCode } from "./billing/credit-codes.js";
 import { parseCreditCodes } from "./billing/credit-codes.js";
@@ -62,6 +64,7 @@ export { resolveCloudAgentProvider, resolveSandboxProvider } from "@rakazo/adapt
 export interface AppEnv extends MessagingEnvironmentValues {
   firstAccountSetup?: boolean;
   firstAdminEmail?: string;
+  localVoice?: LocalVoice;
   deploymentVoice?: DeploymentVoice;
   passwordAuth?: boolean;
   /** Opt-in Have I Been Pwned check for new passwords. Default off: it calls an outside service. */
@@ -361,6 +364,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     maxUploadSizeBytes: uploadSizeFromEnv(source),
     workspaceSaveLimits: workspaceSaveLimits(source),
     maxAttachmentsPerMessage: attachmentCountFromEnv(source),
+    localVoice: signedLocalServices(source)?.voice,
     deploymentVoice: deploymentVoiceFromEnv(
       source.DEPLOYMENT_VOICE,
       source.MCP_ALLOW_PRIVATE_ENDPOINT === "true",

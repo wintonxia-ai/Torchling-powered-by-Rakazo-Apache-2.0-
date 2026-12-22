@@ -35,16 +35,16 @@ async function mockSignedOut(page: Page, providers: typeof both | []) {
 test("sign-in offers Google and Apple before email", async ({ page }, testInfo) => {
   await mockSignedOut(page, both);
   await page.goto("/sign-in");
-  await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
-  const google = page.getByRole("button", { name: "Continue with Google" });
-  const apple = page.getByRole("button", { name: "Continue with Apple" });
-  const emailChoice = page.getByRole("button", { name: "Continue with email" });
+  await expect(page.getByRole("heading", { name: "炬灵 Torchling" })).toBeVisible();
+  const google = page.getByRole("button", { name: "使用 Google 登录" });
+  const apple = page.getByRole("button", { name: "使用 Apple 登录" });
+  const emailChoice = page.getByRole("button", { name: "使用邮箱" });
   await expect(google).toBeVisible();
   await expect(apple).toBeVisible();
   await expect(emailChoice).toBeVisible();
 
-  await expect(page.getByRole("link", { name: "Sign up" })).toBeVisible();
-  await expect(page.getByLabel("Email", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "注册" })).toBeVisible();
+  await expect(page.getByLabel("邮箱", { exact: true })).toHaveCount(0);
   const googleBox = await google.boundingBox();
   const appleBox = await apple.boundingBox();
   const emailBox = await emailChoice.boundingBox();
@@ -65,16 +65,16 @@ test("sign-in offers Google and Apple before email", async ({ page }, testInfo) 
   await page.emulateMedia({ colorScheme: "light" });
 
   await emailChoice.click();
-  await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
-  await expect(page.getByLabel("Email", { exact: true })).toBeVisible();
-  await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Forgot password?" })).toBeVisible();
-  const back = page.getByRole("button", { name: "Back", exact: true });
+  await expect(page.getByRole("heading", { name: "炬灵 Torchling" })).toBeVisible();
+  await expect(page.getByLabel("邮箱", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("密码", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "忘记密码？" })).toBeVisible();
+  const back = page.getByRole("button", { name: "返回", exact: true });
   await expect(back).toBeVisible();
   await expect(back.locator("svg")).toBeVisible();
   await expect(google).toHaveCount(0);
   const backBox = await back.boundingBox();
-  const emailField = await page.getByLabel("Email", { exact: true }).boundingBox();
+  const emailField = await page.getByLabel("邮箱", { exact: true }).boundingBox();
   expect(backBox && emailField && Math.abs(backBox.x - emailField.x) < 24).toBeTruthy();
   await captureScreenshot(page, testInfo, "sign-in-email");
 
@@ -84,22 +84,22 @@ test("sign-in offers Google and Apple before email", async ({ page }, testInfo) 
   await page.emulateMedia({ colorScheme: "light" });
 
   // Switching to sign up from the email form stays on the form.
-  await page.getByRole("link", { name: "Sign up" }).click();
+  await page.getByRole("link", { name: "注册" }).click();
   await expect(page).toHaveURL("/sign-up/email");
-  await expect(page.getByRole("heading", { name: "Create your account" })).toBeVisible();
-  await expect(page.getByLabel("Name")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "注册炬灵账号" })).toBeVisible();
+  await expect(page.getByLabel("姓名")).toBeVisible();
   await captureScreenshot(page, testInfo, "sign-up-email");
   await back.click();
   await expect(page).toHaveURL("/sign-in");
   await expect(emailChoice).toBeVisible();
 
   await page.goto("/sign-up");
-  await expect(page.getByRole("heading", { name: "Create your account" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Continue with Google" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Continue with Apple" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Continue with email" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Sign in" })).toBeVisible();
-  await expect(page.getByLabel("Name")).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "注册炬灵账号" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "使用 Google 登录" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "使用 Apple 登录" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "使用邮箱" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "登录" })).toBeVisible();
+  await expect(page.getByLabel("姓名")).toHaveCount(0);
   await captureScreenshot(page, testInfo, "sign-up-chooser");
 });
 
@@ -109,29 +109,29 @@ for (const path of ["/sign-in", "/sign-up"]) {
     const query = "?next=%2Finvite%2Fexample-token";
     await page.goto("/forgot-password");
     await page.goto(`${path}${query}`);
-    await page.getByRole("button", { name: "Continue with email" }).click();
+    await page.getByRole("button", { name: "使用邮箱" }).click();
     await expect(page).toHaveURL(`${path}/email${query}`);
-    await expect(page.getByLabel("Email", { exact: true })).toBeVisible();
+    await expect(page.getByLabel("邮箱", { exact: true })).toBeVisible();
 
     await page.goBack();
     await expect(page).toHaveURL(`${path}${query}`);
-    await expect(page.getByRole("button", { name: "Continue with email" })).toBeVisible();
-    await expect(page.getByLabel("Email", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "使用邮箱" })).toBeVisible();
+    await expect(page.getByLabel("邮箱", { exact: true })).toHaveCount(0);
     await page.goForward();
     await expect(page).toHaveURL(`${path}/email${query}`);
-    await expect(page.getByLabel("Email", { exact: true })).toBeVisible();
+    await expect(page.getByLabel("邮箱", { exact: true })).toBeVisible();
     await page.reload();
-    await expect(page.getByLabel("Email", { exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(page.getByLabel("邮箱", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "返回", exact: true }).click();
     await expect(page).toHaveURL(`${path}${query}`);
     await page.goBack();
     await expect(page).toHaveURL("/forgot-password");
 
     // A direct link has no chooser entry in its history.
     await page.goto(`${path}/email${query}`);
-    await page.getByRole("button", { name: "Back", exact: true }).click();
+    await page.getByRole("button", { name: "返回", exact: true }).click();
     await expect(page).toHaveURL(`${path}${query}`);
-    await expect(page.getByRole("button", { name: "Continue with email" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "使用邮箱" })).toBeVisible();
   });
 
   test(`${path} ignores an email-code response after browser Back`, async ({ page }) => {
@@ -148,21 +148,21 @@ for (const path of ["/sign-in", "/sign-up"]) {
       await route.fulfill({ json: { success: true } });
     });
     await page.goto(path);
-    await page.getByRole("button", { name: "Continue with email" }).click();
-    await page.getByLabel("Email", { exact: true }).fill("person@example.test");
+    await page.getByRole("button", { name: "使用邮箱" }).click();
+    await page.getByLabel("邮箱", { exact: true }).fill("person@example.test");
     const request = page.waitForRequest("**/api/auth/email-otp/send-verification-otp");
-    await page.getByRole("button", { name: "Continue", exact: true }).click();
+    await page.getByRole("button", { name: "获取验证码", exact: true }).click();
     await request;
     await page.goBack();
     await expect(page).toHaveURL(path);
     const response = page.waitForResponse("**/api/auth/email-otp/send-verification-otp");
     finishRequest();
     await response;
-    await expect(page.getByRole("button", { name: "Continue with email" })).toBeVisible();
-    await expect(page.getByRole("heading", { name: "Check your email" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "使用邮箱" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "请输入邮箱验证码" })).toHaveCount(0);
     await page.goForward();
-    await expect(page.getByLabel("Email", { exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Continue", exact: true })).toBeEnabled();
+    await expect(page.getByLabel("邮箱", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "获取验证码", exact: true })).toBeEnabled();
   });
 }
 
@@ -174,9 +174,9 @@ test("returning people see the sign-in method they used last", async ({ page }, 
       { name: LAST_SIGN_IN_COOKIE, value: "google", url: testInfo.project.use.baseURL! },
     ]);
   await page.goto("/sign-in");
-  const google = page.getByRole("button", { name: "Continue with Google" });
-  await expect(google.getByText("Last used")).toBeVisible();
-  await expect(page.getByText("Last used")).toHaveCount(1);
+  const google = page.getByRole("button", { name: "使用 Google 登录" });
+  await expect(google.getByText("上次使用")).toBeVisible();
+  await expect(page.getByText("上次使用")).toHaveCount(1);
   await captureScreenshot(page, testInfo, "sign-in-last-used");
 
   await page.emulateMedia({ colorScheme: "dark" });
@@ -184,7 +184,7 @@ test("returning people see the sign-in method they used last", async ({ page }, 
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.emulateMedia({ colorScheme: "light" });
-  await expect(google.getByText("Last used")).toBeVisible();
+  await expect(google.getByText("上次使用")).toBeVisible();
   await captureScreenshot(page, testInfo, "sign-in-last-used-mobile");
 });
 
@@ -195,8 +195,8 @@ test("a successful email sign-up is remembered for the next sign-in", async ({ p
   expect(cookie?.httpOnly).toBe(false);
   await mockSignedOut(page, both);
   await page.goto("/sign-in");
-  const emailChoice = page.getByRole("button", { name: "Continue with email" });
-  await expect(emailChoice.getByText("Last used")).toBeVisible();
+  const emailChoice = page.getByRole("button", { name: "使用邮箱" });
+  await expect(emailChoice.getByText("上次使用")).toBeVisible();
 });
 
 test("one provider spans the chooser row", async ({ page }, testInfo) => {
@@ -204,10 +204,10 @@ test("one provider spans the chooser row", async ({ page }, testInfo) => {
     { id: "google", name: "Google", presentation: socialPresentation("google") },
   ]);
   await page.goto("/sign-in");
-  const google = page.getByRole("button", { name: "Continue with Google" });
-  const emailChoice = page.getByRole("button", { name: "Continue with email" });
+  const google = page.getByRole("button", { name: "使用 Google 登录" });
+  const emailChoice = page.getByRole("button", { name: "使用邮箱" });
   await expect(google).toBeVisible();
-  await expect(page.getByRole("button", { name: "Continue with Apple" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "使用 Apple 登录" })).toHaveCount(0);
   const googleBox = await google.boundingBox();
   const emailBox = await emailChoice.boundingBox();
   const card = page.locator("form");
@@ -220,13 +220,13 @@ test("one provider spans the chooser row", async ({ page }, testInfo) => {
 test("sign-in hides the chooser when none are configured", async ({ page }, testInfo) => {
   await mockSignedOut(page, []);
   await page.goto("/sign-in");
-  await expect(page.getByRole("heading", { name: "Sign in to Rakazo" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "炬灵 Torchling" })).toBeVisible();
   await expect(page.getByText("Welcome back")).toHaveCount(0);
-  await expect(page.getByLabel("Email", { exact: true })).toBeVisible();
-  await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Continue with email" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Back", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Continue with Google" })).toHaveCount(0);
+  await expect(page.getByLabel("邮箱", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("密码", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "使用邮箱" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "返回", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "使用 Google 登录" })).toHaveCount(0);
   await captureScreenshot(page, testInfo, "sign-in-no-social");
 });
 
@@ -234,8 +234,8 @@ test("chooser stacks the providers on a phone", async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await mockSignedOut(page, both);
   await page.goto("/sign-in");
-  const google = page.getByRole("button", { name: "Continue with Google" });
-  const apple = page.getByRole("button", { name: "Continue with Apple" });
+  const google = page.getByRole("button", { name: "使用 Google 登录" });
+  const apple = page.getByRole("button", { name: "使用 Apple 登录" });
   await expect(google).toBeVisible();
   const googleBox = await google.boundingBox();
   const appleBox = await apple.boundingBox();
@@ -250,12 +250,12 @@ test("provider-only sign-in keeps both provider actions as buttons", async ({ pa
     route.fulfill({ json: { ...passwordOnly, passwordAuth: false, providers: both } }),
   );
   await page.goto("/sign-in");
-  for (const name of ["Continue with Google", "Continue with Apple"]) {
+  for (const name of ["使用 Google 登录", "使用 Apple 登录"]) {
     const button = page.getByRole("button", { name });
     await expect(button).toBeVisible();
     expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   }
-  await expect(page.getByLabel("Password", { exact: true })).toHaveCount(0);
+  await expect(page.getByLabel("密码", { exact: true })).toHaveCount(0);
   await captureScreenshot(page, testInfo, "sign-in-provider-only");
 });
 
@@ -313,7 +313,7 @@ test("provider errors stay centered below a contained stack", async ({ page }, t
   );
   await page.goto("/sign-in?error=account_not_linked");
   const form = page.locator("form");
-  const choices = form.getByRole("button", { name: /^Continue with (Google|Apple|email)$/ });
+  const choices = form.getByRole("button", { name: /^(使用 (Google|Apple) 登录|使用邮箱)$/ });
   await expect(choices).toHaveCount(3);
   const formBox = (await form.boundingBox())!;
   let previousBottom = 0;
@@ -324,7 +324,7 @@ test("provider errors stay centered below a contained stack", async ({ page }, t
     expect(box.y).toBeGreaterThanOrEqual(previousBottom);
     previousBottom = box.y + box.height;
   }
-  const sso = form.getByRole("button", { name: "Continue with Company", exact: true });
+  const sso = form.getByRole("button", { name: "使用 Company 登录", exact: true });
   await expect(sso).toBeVisible();
   const ssoBox = (await sso.boundingBox())!;
   expect(ssoBox.y).toBeGreaterThanOrEqual(previousBottom);
@@ -353,7 +353,7 @@ test("long organization names stay inside the sign-in card", async ({ page }) =>
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await page.goto("/sign-in");
-    const company = page.getByRole("button", { name: `Continue with ${name}`, exact: true });
+    const company = page.getByRole("button", { name: `使用 ${name} 登录`, exact: true });
     await expect(company).toBeVisible();
     const box = (await company.boundingBox())!;
     const formBox = (await page.locator("form").boundingBox())!;

@@ -20,6 +20,7 @@ import type {
   TransactionalEmailProvider,
   WebProvider,
 } from "@rakazo/adapter-kit";
+import type { LocalEmbedding } from "@rakazo/core/node/stage-a-boot";
 import type { FinalizeRunInput, PrismaClient, RunLease, ThreadEvents } from "@rakazo/db";
 import type {
   CloudAgentConnection,
@@ -63,6 +64,7 @@ export interface ExecutorDeps {
   runtime: AgentRuntime;
   sandbox: SandboxProvider;
   memory: MemoryStore;
+  localEmbedding?: LocalEmbedding;
   memoryProviders: MemoryProviderResolver;
   home: AgentHomeStore;
   artifacts?: ArtifactStore;

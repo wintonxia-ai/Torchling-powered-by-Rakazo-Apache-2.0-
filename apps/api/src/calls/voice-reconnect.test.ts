@@ -7,7 +7,7 @@ import * as db from "@rakazo/db";
 import { describe, expect, it, vi } from "vitest";
 import { handleRpcError } from "../rpc-errors.js";
 import type { VoiceDeps } from "./voice.js";
-import { persistVoiceCredential } from "./voice.js";
+import { persistVoiceCredential, toVoiceStatus, transcribeVoice } from "./voice.js";
 
 const actor = { userId: "user", spaceId: "space" } as Actor;
 const form = {
@@ -294,4 +294,60 @@ it("keeps the caller's cancellation instead of translating it into a store outag
   });
   await expect(f.save(stop.signal)).rejects.toBe(reason);
   f.expectUnchanged();
+});
+
+it("preserves a company dictation-only connection and applies the tenant glossary after recognition", async () => {
+  const localVoice = {
+    stt: {
+      origin: "http://127.0.0.1:18181",
+      model: "sensevoice-small-int8",
+      version: "1",
+      credential: "company-stt",
+    },
+  } as const;
+  const provider = form.provider;
+  const verify = vi.fn().mockResolvedValue({ ok: true });
+  const listVoices = vi.fn();
+  const transcribe = vi.fn().mockResolvedValue({ text: "测试词" });
+  const create = vi
+    .spyOn(adapters, "createVoiceProvider")
+    .mockReturnValue({ verify, listVoices, transcribe } as never);
+  vi.spyOn(db, "companyWorkspaceOrg").mockReturnValue("org");
+  vi.spyOn(db, "companyPolicyOrg").mockResolvedValue("org");
+  const correct = vi
+    .spyOn(db, "correctVoiceTranscript")
+    .mockResolvedValue({ text: "试验专名", replacements: [{ from: "测试词", to: "试验专名" }] });
+  const row = { provider, voiceId: "", speechModel: "", ciphertext: "sealed", secretId: "id" };
+  const put = vi.fn().mockResolvedValue({ id: "id", ciphertext: "sealed" });
+  const change = vi.fn().mockResolvedValue([{ ok: true }]);
+  const deps = {
+    env: { localVoice, mcpAllowPrivateEndpoint: false },
+    prisma: {
+      $queryRaw: vi.fn().mockResolvedValueOnce([]).mockResolvedValue([row]),
+      $transaction: vi.fn((work) => work({ $queryRaw: change })),
+    },
+    secrets: { put, load: vi.fn(async () => put.mock.calls[0]?.[0]) },
+  } as unknown as VoiceDeps;
+  const saved = await persistVoiceCredential(deps, actor, {
+    provider,
+    baseUrl: localVoice.stt.origin,
+    voiceId: "",
+    sttModel: localVoice.stt.model,
+    plaintext: "a".repeat(64),
+  });
+  expect(saved).toMatchObject({ voiceId: "", ttsModel: "", sttModel: localVoice.stt.model });
+  expect(toVoiceStatus(saved)).toMatchObject({
+    configured: true,
+    ready: false,
+    transcribe: true,
+    voiceId: "",
+  });
+  expect(listVoices).not.toHaveBeenCalled();
+  expect(change.mock.calls[0]?.[5]).toBe("");
+  expect(create).toHaveBeenCalledWith(provider, { localVoice, allowPrivateEndpoint: false });
+  expect(
+    (await transcribeVoice(deps, actor, { audio: new Uint8Array([1]), mimeType: "audio/webm" }))
+      .text,
+  ).toBe("试验专名");
+  expect(correct).toHaveBeenCalledWith(deps.prisma, actor, "测试词");
 });

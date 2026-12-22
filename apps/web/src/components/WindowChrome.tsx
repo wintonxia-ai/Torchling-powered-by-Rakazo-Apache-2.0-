@@ -28,19 +28,19 @@ export function WindowChrome({ className }: { className?: string }) {
       <button
         type="button"
         className="app-no-drag h-3 w-3 rounded-full bg-[#FF5F57]" /* craft-disable */
-        aria-label={t`Close`}
+        aria-label={t`关闭窗口`}
         onClick={() => void desktop?.window.close()}
       />
       <button
         type="button"
         className="app-no-drag h-3 w-3 rounded-full bg-[#FEBC2E]" /* craft-disable */
-        aria-label={t`Minimize`}
+        aria-label={t`最小化窗口`}
         onClick={() => void desktop?.window.minimize()}
       />
       <button
         type="button"
         className="app-no-drag h-3 w-3 rounded-full bg-[#28C840]" /* craft-disable */
-        aria-label={t`Fullscreen`}
+        aria-label={t`最大化或还原窗口`}
         onClick={() => void desktop?.window.toggleMaximize()}
       />
     </div>

@@ -421,7 +421,7 @@ import { mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { vi } from "vitest";
-import { checkSnapshot } from "./snapshot.js";
+import { checkSnapshot, signedLocalServices } from "./snapshot.js";
 
 describe("Signed integration and document resources", () => {
   it.each(["development", "production"] as const)(
@@ -469,6 +469,30 @@ describe("Signed integration and document resources", () => {
       }
       try {
         writeFileSync(web, rawWeb);
+        if (profile === "production") {
+          const stt = {
+            origin: "http://127.0.0.1:18181",
+            model: "sensevoice-small-int8",
+            version: "1",
+            credential: "company-stt",
+          };
+          configure(
+            {
+              ...resources,
+              TORCHLING_COMPANY_WORKSPACE_ORG: "isolated",
+              MODEL_LOCAL_SERVICES: JSON.stringify({ stt }),
+            },
+            { resolved: { ...plan.resolved, flags: { TORCHLING_PRODUCTION_GOVERNANCE: "1" } } },
+          );
+          process.env.TORCHLING_PRODUCTION_GOVERNANCE = "1";
+          const verified = checkSnapshot("api")!;
+          expect(signedLocalServices(verified.env)?.voice?.stt).toEqual(stt);
+          expect(signedLocalServices({ ...verified.env })).toBeUndefined();
+          expect(signedLocalServices(process.env)).toBeUndefined();
+          expect(checkSnapshot("worker")).toBeUndefined();
+          process.env.MODEL_LOCAL_SERVICES += " ";
+          expect(checkSnapshot("api")).toBeUndefined();
+        }
         configure(resources);
         expect(checkSnapshot()?.profile).toBe(profile);
         for (const value of ["", "0", "1"]) {

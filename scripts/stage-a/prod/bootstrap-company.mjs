@@ -74,7 +74,7 @@ export async function bootstrapCompany({ database, name, slug }, env) {
       `SELECT
       (SELECT count(*)=377 AND bool_and(finished_at IS NOT NULL AND rolled_back_at IS NULL)
         FROM public._prisma_migrations)
-      AND (SELECT count(*)=149 AND min(step)=378 AND max(step)=526 AND bool_and(plan_sha256=$1)
+      AND (SELECT count(*)=150 AND min(step)=378 AND max(step)=527 AND bool_and(plan_sha256=$1)
         FROM torchling_install.migrations)
       AND (SELECT count(*)=311 AND bool_and(relrowsecurity AND relforcerowsecurity)
         FROM pg_class WHERE relnamespace='torchling_governance'::regnamespace AND relkind IN ('r','p'))

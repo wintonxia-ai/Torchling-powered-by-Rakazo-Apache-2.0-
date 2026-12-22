@@ -86,8 +86,8 @@ export async function signup(
 
 /** Opens the email form when the server offers a provider chooser first. */
 export async function openEmailSignIn(page: Page) {
-  const email = page.getByLabel("Email", { exact: true });
-  const choice = page.getByRole("button", { name: "Continue with email" });
+  const email = page.getByLabel("邮箱", { exact: true });
+  const choice = page.getByRole("button", { name: "使用邮箱" });
   await expect(email.or(choice)).toBeVisible();
   if (await choice.isVisible()) await choice.click();
   await expect(email).toBeVisible();
@@ -101,13 +101,13 @@ export async function signupThroughForm(
   testInfo?: TestInfo,
 ) {
   await page.goto("/sign-up");
-  await expect(page.getByRole("heading", { name: "Create your account" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "注册炬灵账号" })).toBeVisible();
   await openEmailSignIn(page);
   if (testInfo) await captureScreenshot(page, testInfo, "01-sign-up");
-  await page.getByPlaceholder("Your name").fill(name);
-  await page.getByPlaceholder("Your email address").fill(email);
-  await page.getByPlaceholder("Password").fill(password);
-  await page.getByRole("button", { name: "Create account" }).click();
+  await page.getByPlaceholder("请输入姓名（选填）").fill(name);
+  await page.getByPlaceholder("请输入邮箱地址").fill(email);
+  await page.getByLabel("密码", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "注册" }).click();
 }
 
 /**

@@ -312,6 +312,69 @@ test("signed production preflight uses the real boot snapshot and never prints i
     ),
   );
 });
+test("local services require separate signed API and worker inventories", (t) => {
+  const { root, api } = fixture(temp(t));
+  const key = generateKeyPairSync("ed25519");
+  const web = readFileSync(api.STAGE_A_WEB_INVENTORY);
+  const stt = {
+    origin: "http://127.0.0.1:18181",
+    model: "sensevoice-small-int8",
+    version: "1",
+    credential: "company-stt",
+  };
+  const tts = {
+    origin: "http://127.0.0.1:18183",
+    model: "kokoro-zh",
+    version: "1",
+    credential: "company-tts",
+  };
+  const embed = {
+    origin: "http://127.0.0.1:18182",
+    model: "bge-small-zh-v1.5",
+    version: "1",
+    credential: "MODEL_LOCAL_EMBED_TOKEN",
+  };
+  const plan = (service, services, extra = {}) =>
+    inputs(root, service, web, key, { MODEL_LOCAL_SERVICES: JSON.stringify(services), ...extra });
+  const check = (service, env, status) => {
+    const result = invoke("preflight", ["--root", root, "--service", service], env);
+    assert.equal(result.status, status, result.stderr);
+    assert.ok(!(result.stdout + result.stderr).includes("b".repeat(64)));
+  };
+  const token = { MODEL_LOCAL_EMBED_TOKEN: "b".repeat(64) };
+  check("api", plan("api", { stt }), 0);
+  const both = plan("api", { stt, tts });
+  check("api", both, 0);
+  check("api", { ...both, STAGE_A_PLAN_SIGNATURE: "" }, 1);
+  check("api", { ...both, MODEL_LOCAL_SERVICES: JSON.stringify({ stt }) }, 1);
+  const unsigned = inputs(root, "api", web, key);
+  check("api", { ...unsigned, MODEL_LOCAL_SERVICES: JSON.stringify({ stt }) }, 1);
+  check("api", plan("api", { stt }, { RAKAZO_LOOPBACK_HOST: "localhost" }), 1);
+  check("api", plan("api", { stt }, { MODEL_LOCAL_EMBED_TOKEN: "b".repeat(64) }), 1);
+  check("api", plan("api", { stt, token: "not-a-reference" }), 1);
+  const worker = plan("worker", { embed }, token);
+  check("worker", worker, 0);
+  check("worker", { ...worker, MODEL_LOCAL_EMBED_TOKEN: "c".repeat(64) }, 1);
+  check("worker", plan("worker", { stt }), 1);
+  check("api", plan("api", { embed }, token), 1);
+  check("api", plan("api", { stt }, { MCP_ALLOW_PRIVATE_ENDPOINT: "true" }), 1);
+  for (const origin of [
+    "http://0.0.0.0:18181",
+    "http://example.invalid",
+    "https://127.0.0.1:18181",
+    "http://127.1:18181",
+    tts.origin,
+    `${stt.origin}/../`,
+    `${stt.origin}?x`,
+    "http://user@127.0.0.1:18181",
+    "http://8.8.8.8:18181",
+  ]) {
+    const env = plan("api", { stt: { ...stt, origin } });
+    assert.throws(() =>
+      checkResources("api", env, JSON.parse(readFileSync(env.STAGE_A_BOOT_PLAN, "utf8"))),
+    );
+  }
+});
 test("first admin is a signed production resource, never a server flag", (t) => {
   const { root, api } = fixture(temp(t));
   const key = generateKeyPairSync("ed25519");

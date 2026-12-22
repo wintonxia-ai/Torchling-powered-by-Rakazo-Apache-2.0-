@@ -3,14 +3,27 @@ import {
   listVoiceCatalog,
   modelProviderAllowed,
   modelProviderAllowlist,
+  OPENAI_COMPATIBLE_VOICE_PROVIDER_ID,
   parseModelConnectionVoiceSecret,
   voiceCatalogEntry,
 } from "@rakazo/adapters";
 import type { Actor, VoiceCatalogEntry } from "@rakazo/contracts";
 import { connectionDisplayName } from "@rakazo/contracts";
-import { companyWorkspaceOrg, modelCredentialProviderFilter, newestModelCredentialOrder } from "@rakazo/db";
+import {
+  companyWorkspaceOrg,
+  modelCredentialProviderFilter,
+  newestModelCredentialOrder,
+} from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import type { VoiceDeps } from "./voice.js";
+
+export function voiceOptions(deps: VoiceDeps, provider: string) {
+  if (provider !== OPENAI_COMPATIBLE_VOICE_PROVIDER_ID) return {};
+  return {
+    allowPrivateEndpoint: deps.env?.mcpAllowPrivateEndpoint === true,
+    localVoice: companyWorkspaceOrg() ? deps.env?.localVoice : undefined,
+  };
+}
 
 /**
  * The catalog as this account sees it. A provider that can use a model connection lists the
@@ -20,8 +33,8 @@ export async function accountVoiceCatalog(
   deps: VoiceDeps,
   actor: Pick<Actor, "userId">,
 ): Promise<VoiceCatalogEntry[]> {
-  const catalog = listVoiceCatalog({ allowPrivateEndpoint: deps.env?.mcpAllowPrivateEndpoint });
-  if(companyWorkspaceOrg())return catalog.map(({modelConnection:_,...provider})=>provider);
+  const catalog = listVoiceCatalog(voiceOptions(deps, OPENAI_COMPATIBLE_VOICE_PROVIDER_ID));
+  if (companyWorkspaceOrg()) return catalog.map(({ modelConnection: _, ...provider }) => provider);
   const allowlist = modelProviderAllowlist();
   return Promise.all(
     catalog.map(async ({ modelConnection, ...entry }) => {

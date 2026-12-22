@@ -79,9 +79,9 @@ test("adds a passkey after signup and signs in with it", async ({ page }, testIn
   await account.click();
   await page.getByRole("button", { name: "Log out" }).click();
   await openEmailSignIn(page);
-  const signIn = page.getByRole("button", { name: "Sign in with passkey" });
+  const signIn = page.getByRole("button", { name: "使用通行密钥登录" });
   await expect(signIn).toBeVisible();
-  await expect(page.getByLabel("Email")).toHaveAttribute("autocomplete", "username webauthn");
+  await expect(page.getByLabel("邮箱")).toHaveAttribute("autocomplete", "username webauthn");
   await captureScreenshot(page, testInfo, "passkey-sign-in");
   // Listen first: the pending autofill request may answer as soon as presence returns.
   signedIn = verified();
@@ -100,9 +100,9 @@ test("adds a passkey after signup and signs in with it", async ({ page }, testIn
   });
   await account.click();
   await page.getByRole("button", { name: "Log out" }).click();
-  const choice = page.getByRole("button", { name: /^Continue with passkey/ });
+  const choice = page.getByRole("button", { name: /^使用通行密钥登录/ });
   await expect(choice).toBeVisible();
-  await expect(choice).toContainText("Last used");
+  await expect(choice).toContainText("上次使用");
   await captureScreenshot(page, testInfo, "passkey-sign-in-chooser");
   signedIn = verified();
   await choice.click();

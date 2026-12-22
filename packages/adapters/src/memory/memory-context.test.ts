@@ -1,6 +1,8 @@
 import type { AdapterContext, MemorySnapshot, MemoryStore } from "@rakazo/adapter-kit";
+import { deferred } from "@rakazo/core/test-async";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { loadAgentMemoryContext } from "./memory-context.js";
+import * as transport from "../network/undici-fetch.js";
+import { loadAgentMemoryContext, loadLayeredAgentMemoryContext } from "./memory-context.js";
 import { agentMemoryMaxBytes, buildAgentMemoryPrompt } from "./memory-context.prompt.js";
 
 const context: AdapterContext = {
@@ -504,5 +506,86 @@ describe("memory prompt escaping", () => {
     ]);
 
     expect(plan.documents[0]).toMatchObject({ totalBytes: 8, includedBytes: 8, truncated: false });
+  });
+});
+
+describe("Worker local embedding", () => {
+  const localEmbedding = {
+    origin: "http://127.0.0.1:18182",
+    model: "bge-small-zh-v1.5",
+    version: "1",
+    credential: "MODEL_LOCAL_EMBED_TOKEN",
+    token: "c".repeat(64),
+  } as const;
+  const lines = Array.from({ length: 10 }, (_, i) => `orchard fruit ${i}`);
+  const docs = [
+    document(
+      "id",
+      "MEMORY.md",
+      [
+        "[pin] orchard private",
+        "orchard expired (saved 2026-01-01, ends 2026-02-01)",
+        ...lines,
+      ].join("\n"),
+      1,
+      "2026-03-01",
+    ),
+    document("old", "ARCHIVE.md", "orchard archived", 1, "2026-03-01"),
+  ];
+  const memory = storeWith(async ({ scope }) => snapshot(scope === "bot" ? docs : []));
+  const load = (enabled = true, query = "orchard") =>
+    loadLayeredAgentMemoryContext(memory, "bot-1", context, {
+      query,
+      today: "2026-03-02",
+      localEmbedding: enabled ? localEmbedding : undefined,
+    });
+  const answer = (dims = 512) =>
+    Response.json(
+      {
+        model: localEmbedding.model,
+        data: Array.from({ length: 9 }, (_, index) => ({
+          index,
+          embedding: [index === 0 || index === 8 ? 1 : -1, ...Array(dims - 1).fill(0)],
+        })),
+      },
+      { headers: { "x-local-model": localEmbedding.model, "x-local-version": "1" } },
+    );
+  afterEach(() => vi.restoreAllMocks());
+  it("reranks eight active non-pinned hits using cosine and keeps five inside the same budget", async () => {
+    const send = vi.spyOn(transport, "dispatcherFetch").mockResolvedValue(answer());
+    const baseline = await load(false);
+    expect(send).not.toHaveBeenCalled();
+    const result = await load();
+    expect(send).toHaveBeenCalledOnce();
+    const [url, init] = send.mock.calls[0]!;
+    expect(url).toBe("http://127.0.0.1:18182/v1/embeddings");
+    expect(init).toMatchObject({
+      method: "POST",
+      redirect: "error",
+      headers: { authorization: `Bearer ${localEmbedding.token}` },
+    });
+    expect(JSON.parse(String(init?.body)).input).toEqual(["orchard", ...lines.slice(0, 8)]);
+    expect(baseline.recalledTopicBlock).not.toContain(lines[7]);
+    expect(result.recalledTopicBlock?.indexOf(lines[7]!)).toBeLessThan(
+      result.recalledTopicBlock!.indexOf(lines[0]!),
+    );
+    expect(result.recalledTopicBlock?.match(/orchard fruit/g)).toHaveLength(5);
+    expect(result.frozenHeadBlock).toEqual(baseline.frozenHeadBlock);
+    expect(Buffer.byteLength(result.text!)).toBeLessThanOrEqual(8192);
+  });
+  it("preserves the full original prompt on busy, malformed or stalled inference", async () => {
+    const baseline = await load(false);
+    const send = vi
+      .spyOn(transport, "dispatcherFetch")
+      .mockResolvedValueOnce(new Response(null, { status: 429 }))
+      .mockResolvedValueOnce(answer(511))
+      .mockReturnValueOnce(deferred<Response>().promise);
+    for (let i = 0; i < 3; i++) expect(await load()).toEqual(baseline);
+    expect(send.mock.calls[2]?.[1]?.signal?.aborted).toBe(true);
+  });
+  it("never forwards a query containing credentials", async () => {
+    const send = vi.spyOn(transport, "dispatcherFetch").mockResolvedValue(answer());
+    await load(true, "orchard password=private");
+    expect(send).not.toHaveBeenCalled();
   });
 });

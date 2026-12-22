@@ -1421,3 +1421,84 @@ describe("the API key stays with the server URL it was typed for", () => {
     }
   });
 });
+
+it("keeps an explicit company dictation-only choice across refresh without requesting voices", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const entry = {
+    id: "openai-compatible",
+    name: "Self-hosted",
+    description: "",
+    transcribe: true,
+    freeformVoice: true,
+  };
+  const saved = {
+    ...fish,
+    id: "local",
+    provider: entry.id,
+    voiceId: "",
+    endpoint: "http://127.0.0.1:18181/v1",
+    sttModel: "sensevoice-small-int8",
+    ttsModel: "",
+    sttEndpoint: "",
+  };
+  voice.catalog.mockResolvedValue([entry]);
+  voice.credentials.mockResolvedValueOnce([]).mockResolvedValue([saved]);
+  voice.status.mockResolvedValue({
+    configured: true,
+    ready: false,
+    transcribe: true,
+    provider: entry.id,
+    voiceId: "",
+  });
+  voice.voices.mockClear().mockResolvedValue([{ id: "unwanted", label: "Default" }]);
+  voice.connect.mockReset().mockResolvedValue(saved);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  const button = (label: string) =>
+    [...container.querySelectorAll("button")].find((x) => x.textContent === label);
+  try {
+    await act(async () =>
+      root.render(
+        withQueries(
+          <VoiceSettingsOverlay enterprise embedded scope="account" onClose={() => undefined} />,
+        ),
+      ),
+    );
+    const mode = () => container.querySelector<HTMLElement>('[role="switch"]')!;
+    expect(container.textContent).toContain("仅语音转文字（不启用朗读）");
+    await act(async () => mode().click());
+    expect(container.textContent).not.toContain("Speech model");
+    expect(button("Connect")?.disabled).toBe(true);
+    for (const [label, value] of [
+      ["Server URL", saved.endpoint],
+      ["Transcription model", saved.sttModel],
+    ] as const) {
+      const input = labelledInput(container, label);
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+          input,
+          value,
+        );
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    }
+    await act(async () => button("Connect")?.click());
+    expect(voice.connect).toHaveBeenCalledWith(
+      expect.objectContaining({
+        voiceId: "",
+        sttModel: saved.sttModel,
+        ttsModel: undefined,
+        sttBaseUrl: "",
+      }),
+    );
+    expect(mode().getAttribute("aria-checked")).toBe("true");
+    expect(button("Reconnect")).toBeDefined();
+    expect(voice.voices).not.toHaveBeenCalled();
+    expect(container.querySelector("datalist")).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});

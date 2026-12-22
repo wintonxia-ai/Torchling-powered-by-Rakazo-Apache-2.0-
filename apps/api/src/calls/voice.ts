@@ -48,9 +48,9 @@ import { bestEffort, getLogger } from "@rakazo/logging";
 import { markExpectedFailure } from "@rakazo/logging/hono";
 import type { Context, Hono } from "hono";
 import type { isTrustedOrigin } from "../auth/trusted-origins.js";
+import type { AppEnv } from "../env.js";
 import { readBoundedBody } from "../http/http-body.js";
 import { crossSiteCookieRequest } from "../http/rpc-route.js";
-import type { DeploymentVoice } from "../voice/deployment-config.js";
 import { hasDeploymentVoiceConsent } from "../voice/deployment-consent.js";
 import { voiceHttpError } from "../voice/http-errors.js";
 import { TRANSCRIBE, withSpeechCost } from "../voice/operator-cost.js";
@@ -61,31 +61,20 @@ import {
   voiceChoicesChanged,
   voiceCredentialPlaintext,
 } from "./voice-credential-settings.js";
-import { voiceLinkOf } from "./voice-model-connection.js";
+import { voiceLinkOf, voiceOptions } from "./voice-model-connection.js";
 
 export { speechModelValue, voiceChoicesChanged, voiceCredentialPlaintext };
 
 export interface VoiceDeps {
   prisma: PrismaClient;
   secrets: SecretStore;
-  /** The instance flag (`MCP_ALLOW_PRIVATE_ENDPOINT`). */
-  env?: { mcpAllowPrivateEndpoint?: boolean; deploymentVoice?: DeploymentVoice };
+  env?: Partial<Pick<AppEnv, "mcpAllowPrivateEndpoint" | "deploymentVoice" | "localVoice">>;
   /** Set only when `VOICE_SUMMARY_MIN_CHARS` turns spoken summaries on. */
   speechSummary?: { summarize: SpeechSummarizer; minChars: number };
 }
 
-/** A self-hosted speech server on a private address is limited like model endpoints. */
-async function voiceMayUsePrivateEndpoint(deps: VoiceDeps, provider: string) {
-  return (
-    provider === OPENAI_COMPATIBLE_VOICE_PROVIDER_ID && deps.env?.mcpAllowPrivateEndpoint === true
-  );
-}
-
-/** The voice adapter for a credential, with the caller's private-endpoint decision. */
 export async function voiceProviderFor(deps: VoiceDeps, provider: string) {
-  return createVoiceProvider(provider, {
-    allowPrivateEndpoint: await voiceMayUsePrivateEndpoint(deps, provider),
-  });
+  return createVoiceProvider(provider, voiceOptions(deps, provider));
 }
 
 const SPEAK_TIMEOUT_MS = 60_000;
@@ -435,10 +424,10 @@ export async function persistVoiceCredential(
   if (!isVoiceProviderId(input.provider)) {
     throw new ORPCError("BAD_REQUEST", { message: "Unknown voice provider." });
   }
-  // Refuse invalid endpoints before consulting stored settings. Only a reconnect
-  // needs a second pass to merge and validate the inherited fields.
-  const allowPrivateEndpoint = await voiceMayUsePrivateEndpoint(deps, input.provider);
-  const form = { ...input, allowPrivateEndpoint };
+  // Reject bad endpoints before reading the old secret, then recheck merged settings.
+  const options = voiceOptions(deps, input.provider);
+  const dictationOnly = company.dictationOnly(input);
+  const form = { ...input, ...options, dictationOnly };
   const submitted = voiceCredentialPlaintext(form);
   const previousPlaintext =
     input.provider === OPENAI_COMPATIBLE_VOICE_PROVIDER_ID
@@ -458,7 +447,7 @@ export async function persistVoiceCredential(
     voiceCatalogEntry(input.provider)?.speechModel && input.speechModel !== undefined
       ? speechModelValue(input.speechModel)
       : undefined;
-  const provider = createVoiceProvider(input.provider, { allowPrivateEndpoint });
+  const provider = createVoiceProvider(input.provider, options);
   let apiKey: string;
   try {
     apiKey = await resolveVoiceKey(
@@ -498,7 +487,7 @@ export async function persistVoiceCredential(
   }
   let voiceId = choicesChanged ? "" : (input.voiceId?.trim() ?? "");
   let validVoiceIds: string[] = [];
-  if (!voiceId && !company.dictationOnly(input)) {
+  if (!voiceId && !dictationOnly) {
     const voices = await withVoiceConnection(
       input.provider,
       isModelConnectionVoiceSecret(plaintext),
@@ -520,7 +509,7 @@ export async function persistVoiceCredential(
       plaintext,
       input.signal,
     );
-    return toVoiceCredential(row);
+    return toVoiceCredential({ ...row, server });
   }
   const stored = await putVoiceSecret(deps.secrets, plaintext, voiceContext(actor, input.signal));
   const cred = await withTransactionRetry(() =>

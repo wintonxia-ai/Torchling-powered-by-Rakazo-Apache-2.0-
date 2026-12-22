@@ -15,9 +15,10 @@ test("production pins every non-probe route migration before its ACL", () => {
   const files = readdirSync(resolve(root, routes), { recursive: true, encoding: "utf8" })
     .filter((file) => file.endsWith(".sql") && !file.endsWith(".probe.sql"))
     .map((file) => routes + file.replaceAll("\\", "/"));
-  assert.equal(paths.length, 526);
+  assert.equal(paths.length, 527);
   assert.deepEqual(paths.filter((p) => p.startsWith(routes)).sort(), files.sort());
-  assert.ok(paths.at(-1).endsWith("/15-force.sql"));
+  assert.ok(paths.at(-2).endsWith("/15-force.sql"));
+  assert.ok(paths.at(-1).endsWith("/16-runtime-binding-grants.sql"));
   for (const channel of ["torchling-dialogues", "torchling-groups"]) {
     assert.ok(
       paths.indexOf(routes + channel + "/messaging.sql") <
@@ -57,6 +58,9 @@ if (url) {
       ).rows;
       assert.deepEqual(tables, { total: 311, forced: 311 });
       for (const [rel, access] of [
+        ["bot_device_binding", "SELECT,INSERT,UPDATE,DELETE"],
+        ["device_binding_events", "SELECT,INSERT,UPDATE,DELETE"],
+        ["harness_requests", "SELECT,INSERT,UPDATE,DELETE"],
         ["workflow_coordinators", "SELECT"],
         ["company_workspaces", "UPDATE"],
         ["ai_org_members", "UPDATE"],

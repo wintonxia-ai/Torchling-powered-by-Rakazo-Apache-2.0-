@@ -382,6 +382,8 @@ export type RuntimeService = ReturnType<typeof runtimeService>;
 async function bindingSweep(pool: Pool | undefined, orgId: string, userId: string) {
   if (!pool) return [];
   return bindingTransaction(pool, async (db) => {
+    // Home lookup runs before the space is known. Bind the actor first.
+    await runtimeScope(db, { orgId, userId, spaceId: "" });
     const {
       rows: [home],
     } = await db.query(

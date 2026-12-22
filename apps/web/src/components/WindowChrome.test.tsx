@@ -51,8 +51,8 @@ it.each(["win32", "linux"])("renders three controls on frameless %s", (platform)
   act(() => root.render(<WindowChrome />));
   const buttons = [...host.querySelectorAll("button")];
   expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
-    "Close",
-    "Minimize",
-    "Fullscreen",
+    "关闭窗口",
+    "最小化窗口",
+    "最大化或还原窗口",
   ]);
 });

@@ -25,6 +25,11 @@ const zhTools = new Map([
   ["create_space", "创建空间"],
   ["delete_email", "删除邮件"],
   ["delete_shared_memory", "删除共享记忆"],
+  ["doc_apply_patch", "应用文档修改"],
+  ["doc_diff_revisions", "对比文档版本"],
+  ["doc_outline", "查看文档大纲"],
+  ["doc_propose_patch", "提出文档修改建议"],
+  ["doc_read_range", "读取文档片段"],
   ["end_call", "结束通话"],
   ["feedback", "提交反馈"],
   ["forget_memory", "删除记忆"],
@@ -103,6 +108,7 @@ const zhTools = new Map([
   ["user_computer_shell", "在用户电脑执行命令"],
   ["web_fetch", "获取网页内容"],
   ["web_search", "搜索网络"],
+  ["work_request_decision", "请求人工决策"],
   ["write_file", "写入文件"],
 ]);
 

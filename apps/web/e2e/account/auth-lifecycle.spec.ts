@@ -9,7 +9,7 @@ import {
 } from "../helpers/helpers";
 
 test(
-  "sign-up stays blank until session and sign-in options are ready",
+  "sign-up shows progress without a form until session and sign-in options are ready",
   { tag: "@nightly" },
   async ({ page }, testInfo) => {
     let releaseSession = () => {};
@@ -33,19 +33,21 @@ test(
 
     await page.goto("/sign-up");
     await expect(page.locator('[data-rakazo-app-state="session-pending"]')).toBeVisible();
-    await expect(page.locator("#root")).toHaveText("");
+    await expect(page.locator("#root")).toHaveText("正在加载…");
+    await expect(page.locator("form")).toHaveCount(0);
     await captureScreenshot(page, testInfo, "signup-session-pending");
 
     const capabilitiesRequested = page.waitForRequest("**/api/auth/capabilities");
     releaseSession();
     await capabilitiesRequested;
     await expect(page.locator('[data-rakazo-app-state="ready"]')).toBeVisible();
-    await expect(page.locator("#root")).toHaveText("");
+    await expect(page.locator("#root")).toHaveText("正在加载…");
+    await expect(page.locator("form")).toHaveCount(0);
     await captureScreenshot(page, testInfo, "signup-options-pending");
 
     releaseCapabilities();
-    await expect(page.getByRole("heading", { name: "Create your account" })).toBeVisible();
-    await expect(page.getByLabel("Email", { exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "注册炬灵账号" })).toBeVisible();
+    await expect(page.getByLabel("邮箱", { exact: true })).toBeVisible();
     await captureScreenshot(page, testInfo, "signup-ready");
   },
 );
@@ -64,18 +66,18 @@ test("signup suggests a fix for a mistyped email domain", async ({ page }, testI
     });
   });
   await page.goto("/sign-up");
-  await page.getByLabel("Name").fill("Typo User");
-  await page.getByLabel("Email").fill("typo@gmial.com");
-  await page.getByLabel("Password", { exact: true }).fill("password12");
-  await page.getByRole("button", { name: "Create account", exact: true }).click();
+  await page.getByLabel("姓名").fill("Typo User");
+  await page.getByLabel("邮箱").fill("typo@gmial.com");
+  await page.getByLabel("密码", { exact: true }).fill("password12");
+  await page.getByRole("button", { name: "注册", exact: true }).click();
   const fix = page.getByRole("button", { name: "typo@gmail.com" });
   await expect(fix).toBeVisible();
   expect(signups).toBe(0);
   await captureScreenshot(page, testInfo, "signup-email-typo");
   await fix.click();
-  await expect(page.getByLabel("Email")).toHaveValue("typo@gmail.com");
-  await page.getByRole("button", { name: "Create account", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
+  await expect(page.getByLabel("邮箱")).toHaveValue("typo@gmail.com");
+  await page.getByRole("button", { name: "注册", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "请查收邮件" })).toBeVisible();
   expect(signups).toBe(1);
 });
 
@@ -95,17 +97,17 @@ test(
       }),
     );
     await page.goto("/sign-up");
-    await page.getByLabel("Name").fill("Pending User");
-    await page.getByLabel("Email").fill("pending@example.test");
-    await page.getByLabel("Password", { exact: true }).fill("password12");
-    await page.getByRole("button", { name: "Create account", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
+    await page.getByLabel("姓名").fill("Pending User");
+    await page.getByLabel("邮箱").fill("pending@example.test");
+    await page.getByLabel("密码", { exact: true }).fill("password12");
+    await page.getByRole("button", { name: "注册", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "请查收邮件" })).toBeVisible();
     await expect(page).toHaveURL(/\/sign-up\?verify=email$/);
     await page.reload();
-    await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "请查收邮件" })).toBeVisible();
     await captureScreenshot(page, testInfo, "signup-verification-required");
-    await page.getByRole("link", { name: "Back to sign in" }).click();
-    await expect(page.getByRole("heading", { name: "Sign in to Rakazo" })).toBeVisible();
+    await page.getByRole("link", { name: "返回登录" }).click();
+    await expect(page.getByRole("heading", { name: "炬灵 Torchling" })).toBeVisible();
   },
 );
 
@@ -122,12 +124,12 @@ test(
     await page.setViewportSize({ width: 320, height: 640 });
     await page.goto("/");
     await expect(page).toHaveURL(/\/sign-up$/);
-    await expect(page.getByRole("heading", { name: "Create your account" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "注册炬灵账号" })).toBeVisible();
     await expect(page.locator("body")).toHaveJSProperty("scrollWidth", 320);
     await captureScreenshot(page, testInfo, "logged-out-sign-up-phone");
-    await page.getByRole("link", { name: "Sign in", exact: true }).click();
+    await page.getByRole("link", { name: "登录", exact: true }).click();
     await expect(page).toHaveURL(/\/sign-in$/);
-    await expect(page.getByRole("heading", { name: "Sign in to Rakazo" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "炬灵 Torchling" })).toBeVisible();
   },
 );
 
@@ -135,7 +137,7 @@ test("a deactivated account's sign-in says so", async ({ page }, testInfo) => {
   await page.route("**/api/auth/get-session**", (route) => route.fulfill({ json: null }));
   // Where a refused SSO sign-in lands; password and code sign-in show the same text.
   await page.goto("/sign-in?error=ACCOUNT_DEACTIVATED");
-  await expect(page.getByText("This account is deactivated")).toBeVisible();
+  await expect(page.getByText("账号已停用，请联系管理员。")).toBeVisible();
   await captureScreenshot(page, testInfo, "sign-in-account-deactivated");
 });
 
@@ -156,8 +158,8 @@ test("a browser outside the desktop app opens sign-in on its local server", asyn
   );
   await page.goto("/");
   await expect(page).toHaveURL(/\/sign-in$/);
-  await expect(page.getByRole("heading", { name: "Sign in to Rakazo" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Sign up", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "炬灵 Torchling" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "注册", exact: true })).toHaveCount(0);
   await captureScreenshot(page, testInfo, "local-account-sign-in");
 
   await page.goto("/sign-up/email?next=%2Fintegrations%2Fsetup");
@@ -183,9 +185,9 @@ test("logout protects bot deep links and sign-in restores the session", async ({
 
   await page.goto("/sign-up");
   await openEmailSignIn(page);
-  await expect(page.getByLabel("Name")).toHaveAttribute("autocomplete", "name");
-  await expect(page.getByLabel("Email")).toHaveAttribute("autocomplete", "username");
-  await expect(page.getByLabel("Password", { exact: true })).toHaveAttribute(
+  await expect(page.getByLabel("姓名")).toHaveAttribute("autocomplete", "name");
+  await expect(page.getByLabel("邮箱")).toHaveAttribute("autocomplete", "username");
+  await expect(page.getByLabel("密码", { exact: true })).toHaveAttribute(
     "autocomplete",
     "new-password",
   );
@@ -223,7 +225,7 @@ test("logout protects bot deep links and sign-in restores the session", async ({
   };
   page.on("request", trackRefresh);
   await page.getByRole("button", { name: "Log out" }).click();
-  await expect(page.getByRole("heading", { name: "Sign in to Rakazo" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "炬灵 Torchling" })).toBeVisible();
   page.off("request", trackRefresh);
   await Promise.all(refreshes);
   await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 250)));
@@ -231,37 +233,33 @@ test("logout protects bot deep links and sign-in restores the session", async ({
   // Someone who has signed in here before reopens the app to sign in, not to a new account.
   await page.goto("/");
   await expect(page).toHaveURL(/\/sign-in$/);
-  await expect(page.getByRole("heading", { name: "Sign in to Rakazo" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "炬灵 Torchling" })).toBeVisible();
   await captureScreenshot(page, testInfo, "37-logged-out-returning");
 
   const isProtectedSignIn = (url: URL) =>
     url.pathname === "/sign-in" && url.searchParams.get("next") === protectedBotPath;
   await page.goto(protectedBotPath);
   await expect(page).toHaveURL(isProtectedSignIn);
-  await expect(page.getByRole("heading", { name: "Sign in to Rakazo" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "炬灵 Torchling" })).toBeVisible();
   await expect(page.getByText("Chief", { exact: true })).toHaveCount(0);
   await expect(page.getByText(userName, { exact: true })).toHaveCount(0);
   await openEmailSignIn(page);
-  await expect(page.getByLabel("Email")).toHaveAttribute("autocomplete", "username webauthn");
-  await expect(page.getByLabel("Password", { exact: true })).toHaveAttribute(
+  await expect(page.getByLabel("邮箱")).toHaveAttribute("autocomplete", "username webauthn");
+  await expect(page.getByLabel("密码", { exact: true })).toHaveAttribute(
     "autocomplete",
     "current-password",
   );
   await captureScreenshot(page, testInfo, "38-protected-deep-link-sign-in");
 
-  await page.getByPlaceholder("Your email address").fill(email);
-  await page.getByPlaceholder("Password").fill("wrong-password12");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(
-    page
-      .locator("form")
-      .getByText(/invalid email or password|invalid credentials|incorrect password/i),
-  ).toBeVisible();
+  await page.getByPlaceholder("请输入邮箱地址").fill(email);
+  await page.getByLabel("密码", { exact: true }).fill("wrong-password12");
+  await page.getByRole("button", { name: "登录", exact: true }).click();
+  await expect(page.locator("form").getByText("邮箱或密码不正确，请检查后重试。")).toBeVisible();
   await expect(page).toHaveURL(isProtectedSignIn);
   await captureScreenshot(page, testInfo, "39-invalid-credentials");
 
-  await page.getByPlaceholder("Password").fill(password);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.getByLabel("密码", { exact: true }).fill(password);
+  await page.getByRole("button", { name: "登录", exact: true }).click();
   await page.waitForURL((url) => url.pathname === protectedBotPath, {
     timeout: 20_000,
   });
@@ -355,14 +353,14 @@ test("changes and recovers an email password", async ({ page }, testInfo) => {
   await page.getByRole("button", { name: new RegExp(userName, "i") }).click();
   await page.getByRole("button", { name: "Log out" }).click();
   await openEmailSignIn(page);
-  await expect(page.getByRole("link", { name: "Forgot password?" })).toBeVisible();
-  await page.getByRole("link", { name: "Forgot password?" }).click();
-  await expect(page.getByRole("heading", { name: "Reset your password" })).toBeVisible();
-  await page.getByLabel("Email").fill(email);
-  await expect(page.getByLabel("Email")).toHaveValue(email);
-  await page.getByRole("button", { name: "Send reset link" }).click();
-  await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Reset your password" })).not.toBeVisible();
+  await expect(page.getByRole("link", { name: "忘记密码？" })).toBeVisible();
+  await page.getByRole("link", { name: "忘记密码？" }).click();
+  await expect(page.getByRole("heading", { name: "找回密码" })).toBeVisible();
+  await page.getByLabel("邮箱").fill(email);
+  await expect(page.getByLabel("邮箱")).toHaveValue(email);
+  await page.getByRole("button", { name: "发送重置链接" }).click();
+  await expect(page.getByRole("heading", { name: "请查收邮件" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "找回密码" })).not.toBeVisible();
   await captureScreenshot(page, testInfo, "42-password-reset-requested");
 
   const emailApi = process.env.API_URL ?? "http://127.0.0.1:3110";
@@ -403,15 +401,15 @@ test("changes and recovers an email password", async ({ page }, testInfo) => {
   }
 
   await page.goto(resetUrl!);
-  await expect(page.getByRole("heading", { name: "Choose a new password" })).toBeVisible();
-  await page.getByLabel("New password").fill(resetPassword);
-  await page.getByLabel("Confirm password").fill(resetPassword);
-  await page.getByRole("button", { name: "Reset password" }).click();
-  await expect(page.getByText("Password updated")).toBeVisible();
-  await page.getByRole("link", { name: "Sign in" }).click();
+  await expect(page.getByRole("heading", { name: "设置新密码" })).toBeVisible();
+  await page.getByLabel("新密码", { exact: true }).fill(resetPassword);
+  await page.getByLabel("确认新密码").fill(resetPassword);
+  await page.getByRole("button", { name: "重置密码" }).click();
+  await expect(page.getByText("密码已更新")).toBeVisible();
+  await page.getByRole("link", { name: "登录" }).click();
   await openEmailSignIn(page);
-  await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password", { exact: true }).fill(resetPassword);
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
+  await page.getByLabel("邮箱").fill(email);
+  await page.getByLabel("密码", { exact: true }).fill(resetPassword);
+  await page.getByRole("button", { name: "登录", exact: true }).click();
   await page.waitForURL(/\/app(?:\/|$)/);
 });

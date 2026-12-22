@@ -48,7 +48,7 @@ export function AuthBrand() {
         alt=""
       />
       <span className="text-heading1 font-semibold tracking-tight">让智慧成为组织的力量</span>
-      <span className="text-body-lg tracking-widest text-tone-gold">AI 数字员工组织平台</span>
+      <span className="text-body-lg tracking-widest text-tone-gold">数字员工组织平台</span>
     </aside>
   );
 }

@@ -70,6 +70,7 @@ import {
 import { resolveEncryptionKey, resolveSupervisorToken } from "@rakazo/core/node/secrets-guard";
 import { stopOnShutdownSignals } from "@rakazo/core/node/shutdown-signals";
 import type { BootSnapshot } from "@rakazo/core/node/stage-a-boot";
+import { signedLocalServices } from "@rakazo/core/node/stage-a-boot";
 import { configuration } from "@rakazo/core/node/torchlink-assertion";
 import {
   companyWorkspaceOrg,
@@ -272,6 +273,7 @@ export async function start(
         codexCatalog: new CodexCatalogCache(),
         sandbox,
         memory: new MarkdownMemoryStore(prisma),
+        localEmbedding: signedLocalServices(source)?.embedding,
         memoryProviders,
         home,
         artifacts,

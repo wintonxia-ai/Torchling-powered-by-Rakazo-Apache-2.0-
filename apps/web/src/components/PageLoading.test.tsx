@@ -22,6 +22,6 @@ it("stops the spinner rotating when reduced motion is requested", () => {
   const spinner = new DOMParser()
     .parseFromString(markup, "text/html")
     .querySelector('svg[role="status"]');
-  expect(spinner?.getAttribute("aria-label")).toBe("Loading…");
+  expect(spinner?.getAttribute("aria-label")).toBe("正在加载…");
   expect(spinner?.classList.contains("motion-reduce:animate-none")).toBe(true);
 });

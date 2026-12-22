@@ -672,13 +672,13 @@ function SessionUnavailable({ refetch }: { refetch: () => Promise<void> }) {
   return (
     <div className="grid h-full place-items-center bg-background px-6 text-center">
       <div className="flex flex-col items-center">
-        <LoadingState label={t`Reconnecting`} />
+        <LoadingState label={t`正在重新连接…`} />
         <p className="mt-3 text-body text-muted-foreground/80">
-          <Trans>Can&apos;t reach the server.</Trans>
+          <Trans>暂时无法连接服务器，请检查网络。</Trans>
         </p>
         <div className="mt-4">
           <Button variant="secondary" onClick={() => setRetry({ attempt: 0, delay: 0 })}>
-            <Trans>Retry now</Trans>
+            <Trans>立即重试</Trans>
           </Button>
         </div>
       </div>
@@ -695,11 +695,11 @@ function AppFailed() {
     >
       <div className="flex flex-col items-center">
         <p className="text-body text-muted-foreground/80">
-          <Trans>Something went wrong. Try again.</Trans>
+          <Trans>页面加载失败，请刷新后重试。</Trans>
         </p>
         <div className="mt-4">
           <Button variant="secondary" onClick={() => window.location.reload()}>
-            <Trans>Refresh</Trans>
+            <Trans>刷新</Trans>
           </Button>
         </div>
       </div>

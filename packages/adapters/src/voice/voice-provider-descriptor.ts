@@ -1,7 +1,10 @@
 import type { VoiceProvider, VoiceUsage } from "@rakazo/adapter-kit";
 import type { VoiceCatalogEntry } from "@rakazo/contracts";
 
+import type { LocalVoice } from "@rakazo/core/node/stage-a-boot";
+
 export interface VoiceProviderOptions {
+  localVoice?: LocalVoice;
   /** The caller's decision that this connection may reach a private address. */
   allowPrivateEndpoint?: boolean;
 }

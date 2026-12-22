@@ -137,6 +137,7 @@ export function SettingsPanel({ page, user, onEditAccount, onBusyChange, onClose
             </div>
           ) : null}
           <VoiceSettingsOverlay
+            enterprise={access.governed}
             embedded
             scope="account"
             onClose={onClose}

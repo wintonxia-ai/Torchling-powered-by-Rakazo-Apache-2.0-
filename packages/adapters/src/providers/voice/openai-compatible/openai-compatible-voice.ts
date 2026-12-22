@@ -16,12 +16,14 @@ import {
   OPENAI_COMPATIBLE_PROVIDER_ID,
 } from "@rakazo/contracts";
 import { deadlineSignal, redactSecrets } from "@rakazo/core";
+import type { LocalVoice } from "@rakazo/core/node/stage-a-boot";
 import {
   assertAllowedOpenAiCompatibleUrl,
   assertHttpsForKeyedOpenAiCompatibleUrl,
   normalizeOpenAiCompatibleBaseUrl,
   openAiCompatAllowPublicHosts,
 } from "../../../models/endpoints/openai-compatible-url.js";
+import { localInference } from "../../../network/local-inference.js";
 import { createOpenAiCompatibleFetch } from "../../../runtime/pi/models/pi-openai-compatible-provider.js";
 import {
   readVoiceAudio,
@@ -75,6 +77,36 @@ export interface OpenAiCompatibleVoiceSecret {
   transcriptionVocabulary?: string;
 }
 
+// In local mode only two connections are valid. The main key belongs to
+// STT in dictation mode and to TTS only when a separate STT server is set.
+function localServer(local: LocalVoice, url: string, speech: boolean) {
+  const target = speech ? local.tts : local.stt;
+  if (!target || (url !== target.origin && url !== `${target.origin}/v1`))
+    throw new ConnectionSetupError("请选择已批准的本机语音服务地址。");
+  return new URL(`${target.origin}/v1`);
+}
+
+function validateLocal(
+  secret: OpenAiCompatibleVoiceSecret,
+  local: LocalVoice,
+  requireKey: boolean,
+) {
+  const dual = Boolean(secret.ttsModel);
+  const valid = (key?: string) => (key ? /^[a-f0-9]{64}$/.test(key) : !requireKey);
+  if (
+    secret.baseUrl !== localServer(local, secret.baseUrl, dual).href ||
+    secret.sttModel !== local.stt.model ||
+    !valid(secret.apiKey) ||
+    (dual
+      ? secret.ttsModel !== local.tts?.model ||
+        secret.sttBaseUrl !== `${local.stt.origin}/v1` ||
+        !valid(secret.sttApiKey) ||
+        (secret.apiKey && secret.apiKey === secret.sttApiKey)
+      : secret.sttBaseUrl || secret.sttApiKey)
+  )
+    throw new ConnectionSetupError("请核对本机语音模式、模型和各服务独立密钥。");
+}
+
 /** Names the field a refused transcription URL came from; any other failure passes through. */
 function transcriptionUrlError(error: unknown): unknown {
   return error instanceof ConnectionSetupError
@@ -110,17 +142,29 @@ export function serializeOpenAiCompatibleVoiceSecret(
     transcriptionVocabulary?: string;
   },
   previousPlaintext?: string,
-  policy?: { allowPrivate?: boolean },
+  policy?: { allowPrivate?: boolean; localVoice?: LocalVoice; dictationOnly?: boolean },
 ): string {
-  const url = assertAllowedOpenAiCompatibleUrl(input.baseUrl, policy);
+  const local = policy?.localVoice;
+  const url = local
+    ? localServer(local, input.baseUrl, !policy?.dictationOnly)
+    : assertAllowedOpenAiCompatibleUrl(input.baseUrl, policy);
   const baseUrl = normalizeOpenAiCompatibleBaseUrl(input.baseUrl);
   const previous = previousPlaintext ? tryParseSecret(previousPlaintext) : undefined;
   const same = previous?.baseUrl === baseUrl ? previous : undefined;
   // The transcription server and its key belong together, whatever happens to the main one.
-  const sttInput = input.sttBaseUrl === undefined ? previous?.sttBaseUrl : input.sttBaseUrl.trim();
+  const sttInput =
+    input.sttBaseUrl === undefined
+      ? previous?.sttBaseUrl
+      : local
+        ? input.sttBaseUrl
+        : input.sttBaseUrl.trim();
   let sttUrl: URL | undefined;
   try {
-    sttUrl = sttInput ? assertAllowedOpenAiCompatibleUrl(sttInput, policy) : undefined;
+    sttUrl = sttInput
+      ? local
+        ? localServer(local, sttInput, false)
+        : assertAllowedOpenAiCompatibleUrl(sttInput, policy)
+      : undefined;
   } catch (error) {
     throw transcriptionUrlError(error);
   }
@@ -156,17 +200,16 @@ export function serializeOpenAiCompatibleVoiceSecret(
     ...(apiKey ? { apiKey } : {}),
     ...(sttApiKey ? { sttApiKey } : {}),
     ...(transcriptionVocabulary ? { transcriptionVocabulary } : {}),
-    ttsModel: modelIdOrDefault(
-      input.ttsModel || same?.ttsModel,
-      DEFAULT_COMPATIBLE_TTS_MODEL,
-      "Speech",
-    ),
+    ttsModel: policy?.dictationOnly
+      ? ""
+      : modelIdOrDefault(input.ttsModel || same?.ttsModel, DEFAULT_COMPATIBLE_TTS_MODEL, "Speech"),
     sttModel: modelIdOrDefault(
       input.sttModel || sameStt?.sttModel,
       DEFAULT_COMPATIBLE_STT_MODEL,
       "Transcription",
     ),
   };
+  if (local) validateLocal(secret, local, false);
   return JSON.stringify(secret);
 }
 
@@ -426,7 +469,17 @@ function endpoint(secret: OpenAiCompatibleVoiceSecret, path: string, baseUrl = s
 export class OpenAiCompatibleVoiceProvider implements VoiceProvider {
   private readonly fetch: typeof globalThis.fetch;
 
-  constructor(options: { fetch?: typeof globalThis.fetch; allowPrivateEndpoint?: boolean } = {}) {
+  private readonly local?: LocalVoice;
+  private readonly send?: typeof globalThis.fetch;
+  constructor(
+    options: {
+      fetch?: typeof globalThis.fetch;
+      allowPrivateEndpoint?: boolean;
+      localVoice?: LocalVoice;
+    } = {},
+  ) {
+    this.local = options.localVoice;
+    this.send = options.fetch;
     this.fetch = createOpenAiCompatibleFetch(options.fetch, undefined, {
       allowPrivate: options.allowPrivateEndpoint,
     });
@@ -452,6 +505,19 @@ export class OpenAiCompatibleVoiceProvider implements VoiceProvider {
     const signal = deadlineSignal(VERIFY_DEADLINE_MS, context.signal);
     const origin = new URL(secret.baseUrl).origin;
     try {
+      if (this.local) {
+        validateLocal(secret, this.local, true);
+        const models = async (target: LocalVoice["stt"] | LocalVoice["tts"], token?: string) => {
+          if (!target) return false;
+          const res = await localInference(target, "models", token, signal, undefined, this.send);
+          const data = (await readVoiceJson(res)) as { data?: { id?: string }[] } | null;
+          return res.ok && data?.data?.[0]?.id === target.model;
+        };
+        const ok =
+          (await models(this.local.stt, secret.sttBaseUrl ? secret.sttApiKey : secret.apiKey)) &&
+          (!secret.ttsModel || (await models(this.local.tts, secret.apiKey)));
+        return ok ? { ok: true } : { ok: false, message: "本机语音模型或凭据校验失败。" };
+      }
       let res = await this.fetch(endpoint(secret, "models"), {
         headers: headers(secret),
         signal,
@@ -480,6 +546,21 @@ export class OpenAiCompatibleVoiceProvider implements VoiceProvider {
 
   async listVoices(apiKey: string, context: AdapterContext): Promise<VoiceInfo[]> {
     const secret = parseOpenAiCompatibleVoiceSecret(apiKey);
+    if (!secret.ttsModel) return [];
+    if (this.local) {
+      validateLocal(secret, this.local, true);
+      const res = await localInference(
+        this.local.tts!,
+        "audio/voices",
+        secret.apiKey,
+        deadlineSignal(LIST_VOICES_DEADLINE_MS, context.signal),
+        undefined,
+        this.send,
+      );
+      const voices = parseCompatibleVoiceList(await readVoiceJson(res));
+      if (!res.ok || !voices.length) throw Error("本机朗读服务未返回音色。");
+      return voices;
+    }
     try {
       const res = await this.fetch(
         `${endpoint(secret, "audio/voices")}?model=${encodeURIComponent(secret.ttsModel)}`,
@@ -505,6 +586,27 @@ export class OpenAiCompatibleVoiceProvider implements VoiceProvider {
   async synthesize(request: VoiceSynthesizeRequest, context: AdapterContext): Promise<SpeechClip> {
     const secret = parseOpenAiCompatibleVoiceSecret(request.apiKey);
     const signal = deadlineSignal(SPEAK_DEADLINE_MS, request.signal ?? context.signal);
+    if (!secret.ttsModel) throw Error("此连接仅支持听写。");
+    if (this.local) {
+      validateLocal(secret, this.local, true);
+      const res = await localInference(
+        this.local.tts!,
+        "audio/speech",
+        secret.apiKey,
+        signal,
+        JSON.stringify({
+          model: secret.ttsModel,
+          voice: request.voiceId,
+          input: request.text,
+          response_format: "mp3",
+          lang_code: "z",
+        }),
+        this.send,
+      );
+      if (!res.ok)
+        throw serverError(res.status, "speaking", await readVoiceJson(res), secret.apiKey);
+      return speechClip(res, signal);
+    }
     // Set once the server has refused lang_code, so no later attempt sends it again.
     let langRefused = false;
     /**
@@ -572,13 +674,23 @@ export class OpenAiCompatibleVoiceProvider implements VoiceProvider {
       new Blob([new Uint8Array(request.audio)], { type: request.mimeType || "audio/webm" }),
       speechUploadName(request.mimeType),
     );
-    const url = endpoint(secret, "audio/transcriptions", secret.sttBaseUrl);
-    const res = await this.fetch(url, {
-      method: "POST",
-      headers: bearer(apiKey),
-      body: form,
-      signal: deadlineSignal(TRANSCRIBE_DEADLINE_MS, request.signal ?? context.signal),
-    });
+    if (this.local) validateLocal(secret, this.local, true);
+    const signal = deadlineSignal(TRANSCRIBE_DEADLINE_MS, request.signal ?? context.signal);
+    const res = this.local
+      ? await localInference(
+          this.local.stt,
+          "audio/transcriptions",
+          apiKey,
+          signal,
+          form,
+          this.send,
+        )
+      : await this.fetch(endpoint(secret, "audio/transcriptions", secret.sttBaseUrl), {
+          method: "POST",
+          headers: bearer(apiKey),
+          body: form,
+          signal,
+        });
     const raw = await readVoiceText(res);
     const type = mediaType(res);
     if (!res.ok) {
@@ -660,7 +772,7 @@ export const openAiCompatibleVoice: VoiceProviderDefinition = {
     transcriptionVocabulary: true,
     freeformVoice: true,
   },
-  listed: ({ allowPrivateEndpoint }) =>
-    allowPrivateEndpoint === true || openAiCompatAllowPublicHosts(),
-  create: ({ allowPrivateEndpoint }) => new OpenAiCompatibleVoiceProvider({ allowPrivateEndpoint }),
+  listed: ({ allowPrivateEndpoint, localVoice }) =>
+    Boolean(localVoice) || allowPrivateEndpoint === true || openAiCompatAllowPublicHosts(),
+  create: (options) => new OpenAiCompatibleVoiceProvider(options),
 };

@@ -11,7 +11,7 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
     );
     await page.goto("/app");
 
-    const label = page.getByText("Reconnecting", { exact: true });
+    const label = page.getByText("正在重新连接…", { exact: true });
     await expect(label).toBeVisible();
     const pixels = label.locator("xpath=../..").locator('[aria-hidden="true"] > span');
     await expect(pixels).toHaveCount(9);
@@ -29,8 +29,8 @@ for (const reducedMotion of ["no-preference", "reduce"] as const) {
     } else {
       await expect(label).toHaveCSS("background-image", /linear-gradient/);
     }
-    await expect(page.getByText("Can't reach the server.")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Retry now" })).toBeEnabled();
+    await expect(page.getByText("暂时无法连接服务器，请检查网络。")).toBeVisible();
+    await expect(page.getByRole("button", { name: "立即重试" })).toBeEnabled();
     await captureScreenshot(page, testInfo, `reconnect-loading-${reducedMotion}`);
   });
 }

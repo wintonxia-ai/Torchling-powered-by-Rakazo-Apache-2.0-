@@ -946,3 +946,126 @@ it("does not expose transport error details while verifying a keyed server", asy
     message: "Couldn't reach the speech server at http://192.168.1.20:8880.",
   });
 });
+
+describe("signed company speech", () => {
+  const stt = {
+    origin: "http://127.0.0.1:18181",
+    model: "sensevoice-small-int8",
+    version: "1",
+    credential: "company-stt",
+  } as const;
+  const tts = {
+    origin: "http://127.0.0.1:18183",
+    model: "kokoro-zh",
+    version: "1",
+    credential: "company-tts",
+  } as const;
+  const localVoice = { stt, tts };
+  const dictation = { baseUrl: stt.origin, sttModel: stt.model, apiKey: "a".repeat(64) };
+  const dual = {
+    baseUrl: tts.origin,
+    sttBaseUrl: stt.origin,
+    ttsModel: tts.model,
+    sttModel: stt.model,
+    apiKey: "b".repeat(64),
+    sttApiKey: dictation.apiKey,
+  };
+  const answer = (target: typeof stt | typeof tts, data: unknown) =>
+    Response.json(data, {
+      headers: { "x-local-model": target.model, "x-local-version": target.version },
+    });
+  it("never routes an unapproved host, port, model or saved URL through the local transport", async () => {
+    const fetch = vi.fn();
+    const adapter = new OpenAiCompatibleVoiceProvider({ localVoice, fetch });
+    expect(() => serializeOpenAiCompatibleVoiceSecret(dictation)).toThrow(ConnectionSetupError);
+    for (const url of [
+      "http://192.168.1.2",
+      "http://127.1:18181",
+      tts.origin,
+      `${stt.origin}/extra/../v1`,
+      `${stt.origin}?query`,
+    ]) {
+      expect(() =>
+        serializeOpenAiCompatibleVoiceSecret({ ...dictation, baseUrl: url }, undefined, {
+          localVoice,
+          dictationOnly: true,
+        }),
+      ).toThrow(ConnectionSetupError);
+      const apiKey = JSON.stringify({
+        kind: "openai_compatible",
+        ...dictation,
+        ttsModel: "",
+        baseUrl: url,
+      });
+      await expect(
+        adapter.transcribe({ apiKey, audio: new Uint8Array([1]), mimeType: "audio/webm" }, ctx),
+      ).rejects.toThrow();
+    }
+    expect(() =>
+      serializeOpenAiCompatibleVoiceSecret({ ...dual, sttModel: "wrong" }, undefined, {
+        localVoice,
+      }),
+    ).toThrow();
+    expect(() =>
+      serializeOpenAiCompatibleVoiceSecret({ ...dual, apiKey: dual.sttApiKey }, undefined, {
+        localVoice,
+      }),
+    ).toThrow();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+  it("reconnects as dictation only without listing or synthesizing voices", async () => {
+    const previous = serializeOpenAiCompatibleVoiceSecret(dual, undefined, { localVoice });
+    const apiKey = serializeOpenAiCompatibleVoiceSecret(
+      { ...dictation, sttBaseUrl: "" },
+      previous,
+      { localVoice, dictationOnly: true },
+    );
+    const fetch = vi.fn().mockResolvedValueOnce(answer(stt, { text: "听写" }));
+    const adapter = new OpenAiCompatibleVoiceProvider({ localVoice, fetch });
+    expect(await adapter.listVoices(apiKey, ctx)).toEqual([]);
+    await expect(
+      adapter.synthesize({ apiKey, text: "test", voiceId: "voice" }, ctx),
+    ).rejects.toThrow();
+    await expect(
+      adapter.transcribe({ apiKey, audio: new Uint8Array([1]), mimeType: "audio/webm" }, ctx),
+    ).resolves.toEqual({ text: "听写" });
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledWith(
+      `${stt.origin}/v1/audio/transcriptions`,
+      expect.objectContaining({
+        method: "POST",
+        redirect: "error",
+        body: expect.any(FormData),
+        headers: { authorization: `Bearer ${dictation.apiKey}` },
+      }),
+    );
+  });
+  it("checks each model and bearer separately and refuses redirects and version mismatches", async () => {
+    const apiKey = serializeOpenAiCompatibleVoiceSecret(dual, undefined, { localVoice });
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(answer(stt, { data: [{ id: stt.model }] }))
+      .mockResolvedValueOnce(answer(tts, { data: [{ id: tts.model }] }))
+      .mockResolvedValueOnce(Response.redirect("https://example.invalid"))
+      .mockResolvedValueOnce(Response.json({ data: [{ id: stt.model }] }));
+    const adapter = new OpenAiCompatibleVoiceProvider({ localVoice, fetch });
+    expect((await adapter.verify(apiKey, ctx)).ok).toBe(true);
+    for (const [i, target, token] of [
+      [1, stt, dual.sttApiKey],
+      [2, tts, dual.apiKey],
+    ] as const) {
+      expect(fetch).toHaveBeenNthCalledWith(
+        i,
+        `${target.origin}/v1/models`,
+        expect.objectContaining({
+          method: "GET",
+          redirect: "error",
+          headers: { authorization: `Bearer ${token}` },
+        }),
+      );
+    }
+    expect((await adapter.verify(apiKey, ctx)).ok).toBe(false);
+    expect((await adapter.verify(apiKey, ctx)).ok).toBe(false);
+    expect(fetch).toHaveBeenCalledTimes(4);
+  });
+});

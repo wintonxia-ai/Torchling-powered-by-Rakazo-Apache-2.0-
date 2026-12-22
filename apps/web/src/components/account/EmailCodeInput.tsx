@@ -20,7 +20,7 @@ export function EmailCodeInput({
   return (
     <div className="flex w-full justify-center">
       <InputOTP
-        aria-label={t({ message: "Code", context: "email sign-in" })}
+        aria-label={t({ message: "邮箱验证码", context: "email sign-in" })}
         maxLength={EMAIL_CODE_LENGTH}
         pattern={"^\\d+$"}
         inputMode="numeric"

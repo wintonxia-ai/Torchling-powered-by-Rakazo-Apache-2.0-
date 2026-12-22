@@ -54,17 +54,16 @@ import { VoiceModelConnectionActions } from "./voice-model-connection-actions";
 export function VoiceSettingsOverlay({
   onClose,
   embedded = false,
+  enterprise = false,
   onBusyChange,
   scope,
 }: {
   onClose: () => void;
   /** Render the content only, inside the shared Settings shell's scroller. */
   embedded?: boolean;
+  enterprise?: boolean;
   onBusyChange?: (busy: boolean) => void;
-  /**
-   * The account's voice, or the bound Space's own when it overrides it. Connections are
-   * account-wide, so a Space only picks among them and connects missing ones.
-   */
+  /** Connections are account-wide. Spaces can override the selected voice. */
   scope: SettingsScope;
 }) {
   const rpc = useSpaceRpc();
@@ -120,8 +119,10 @@ export function VoiceSettingsOverlay({
   const speechModelChoices = modelList.provider === provider ? modelList.models : NO_MODELS;
   const [apiKey, setApiKey] = useState("");
   const [voiceId, setVoiceId] = useState(
-    cached?.credential?.voiceId || (cached?.credential ? (cached.voices[0]?.id ?? "") : ""),
+    cached?.credential?.voiceId ||
+      (!enterprise && cached?.credential ? (cached.voices[0]?.id ?? "") : ""),
   );
+  const [dictationDraft, setDictationDraft] = useState<boolean>();
   const [speechModel, setSpeechModel] = useState(cached?.credential?.speechModel ?? "");
   const [baseUrl, setBaseUrl] = useState(cached?.credential?.endpoint ?? "");
   const [ttsModel, setTtsModel] = useState(cached?.credential?.ttsModel ?? "");
@@ -157,7 +158,6 @@ export function VoiceSettingsOverlay({
   const [error, setError] = useState<string | null>(null);
   // With a model connection on offer, the key form stays folded until asked for.
   const [keyShownFor, setKeyShownFor] = useState<string | null>(null);
-  // The Models sign-in saves a model connection, which this provider's voice then uses.
   const signIn = useModelOAuthSignIn({
     onClearError: () => setError(null),
     onError: setError,
@@ -177,7 +177,6 @@ export function VoiceSettingsOverlay({
 
   const busy = pending !== null;
 
-  // Opening the fold swaps the summary for the form, so focus moves to the key field.
   useEffect(() => {
     if (keyShownFor) document.getElementById(apiKeyId)?.focus();
   }, [keyShownFor, apiKeyId]);
@@ -191,11 +190,7 @@ export function VoiceSettingsOverlay({
     onBusyChange?.(next !== null);
   }
 
-  /**
-   * Fill the form from the provider's saved credential; voices load without blocking the form.
-   * A background refresh of the provider already on screen keeps only the fields the user has
-   * edited; the rest follow the saved settings, which may have changed elsewhere.
-   */
+  // Refresh untouched fields immediately, then load voices in the background.
   function showProvider(
     nextProvider: string,
     nextCredentials: VoiceCredential[],
@@ -207,6 +202,7 @@ export function VoiceSettingsOverlay({
     const keep = (field: VoiceDraftField) => keepForm && edited.current.has(field);
     if (!keepForm) {
       edited.current.clear();
+      setDictationDraft(undefined);
       providerRef.current = nextProvider;
       setProvider(nextProvider);
       setVoiceList({ provider: nextProvider, voices: [] });
@@ -218,7 +214,8 @@ export function VoiceSettingsOverlay({
     if (!keep("sttModel")) setSttModel(cred?.sttModel ?? "");
     if (!keep("transcriptionVocabulary")) setTranscriptionVocabulary(undefined);
     if (!keep("sttBaseUrl")) setSttBaseUrl(cred?.sttEndpoint ?? "");
-    if (!cred) return Promise.resolve();
+    if (!cred || (enterprise && nextProvider === OPENAI_COMPATIBLE_PROVIDER_ID && !activeVoice))
+      return Promise.resolve();
     return queryClient
       .fetchQuery(
         queries.voice.voices.queryOptions({
@@ -301,8 +298,8 @@ export function VoiceSettingsOverlay({
   );
 
   const selfHosted = selected?.id === OPENAI_COMPATIBLE_PROVIDER_ID;
-  // A provider that lists its models lists each model's voices, so typing is the way out only
-  // when a model names none.
+  const savedDictation = enterprise && selfHosted && credential?.voiceId === "";
+  const dictationOnly = enterprise && selfHosted && (dictationDraft ?? savedDictation);
   const typedVoice =
     Boolean(selected?.freeformVoice) && (!selected?.speechModels || voices.length === 0);
   const listsSpeechModels = Boolean(selected?.speechModels) && Boolean(credential);
@@ -328,15 +325,20 @@ export function VoiceSettingsOverlay({
       current = false;
     };
   }, [listsSpeechModels, selectedId, scope, queryClient, queries]);
-  // Connections are managed from the account; a Space can still connect one it lacks.
   const managesConnection = scope === "account" || !credential;
   const keyless = Boolean(selected?.keyless);
-  const { linked, canConnect, modelConnections, modelSignIn } = voiceConnectionForm({
+  const {
+    linked,
+    canConnect: valid,
+    modelConnections,
+    modelSignIn,
+  } = voiceConnectionForm({
     entry: selected,
     credential,
     apiKey,
     baseUrl,
   });
+  const canConnect = valid && (!dictationOnly || Boolean(sttModel.trim()));
   const offersModelConnection = modelConnections.length > 0 || Boolean(modelSignIn);
   const keyFolded =
     !linked && !credential?.hasKey && offersModelConnection && keyShownFor !== selected?.id;
@@ -359,19 +361,19 @@ export function VoiceSettingsOverlay({
           apiKey: sentApiKey.trim(),
           ...(modelCredentialId ? { modelCredentialId } : {}),
           // The server drops this voice when the address or speech model really changed.
-          voiceId: voiceId || undefined,
+          voiceId: dictationOnly ? "" : voiceId || undefined,
           ...(selected.speechModel ? { speechModel: speechModel.trim() } : {}),
           ...(selfHosted
             ? {
                 baseUrl: baseUrl.trim(),
-                ttsModel: ttsModel.trim() || undefined,
+                ttsModel: dictationOnly ? undefined : ttsModel.trim() || undefined,
                 sttModel: sttModel.trim() || undefined,
                 ...(selected.transcriptionVocabulary &&
                 edited.current.has("transcriptionVocabulary")
                   ? { transcriptionVocabulary }
                   : {}),
-                sttBaseUrl: sttBaseUrl.trim(),
-                sttApiKey: sentSttApiKey.trim(),
+                sttBaseUrl: dictationOnly ? "" : sttBaseUrl.trim(),
+                sttApiKey: dictationOnly ? "" : sentSttApiKey.trim(),
               }
             : {}),
         });
@@ -382,13 +384,11 @@ export function VoiceSettingsOverlay({
       // A key typed while the connect ran was not saved; keep it for the next try.
       setApiKey((current) => (current === sentApiKey ? "" : current));
       setSttApiKey((current) => (current === sentSttApiKey ? "" : current));
-      // The connect saved the voice the server kept for these values, and the
-      // disabled field cannot hold a newer edit, so the voice follows the saved one.
       edited.current.delete("voiceId");
+      setDictationDraft(undefined);
       edited.current = remainingVoiceDraftEdits(edited.current, sent, connection.current);
       toast.success(t`Connected ${selected.name}`);
-      // The saved connection (the server may have picked another voice for a new address) shows
-      // at once in untouched fields, so a failed read after it cannot leave stale values to send.
+      // Keep the saved settings visible even if reloading the catalog fails.
       const nextCredentials = credentials.some((entry) => entry.provider === connected.provider)
         ? credentials.map((entry) => (entry.provider === connected.provider ? connected : entry))
         : [...credentials, connected];
@@ -640,7 +640,9 @@ export function VoiceSettingsOverlay({
                             edited.current.add("baseUrl");
                             setBaseUrl(event.target.value);
                           }}
-                          placeholder="http://192.168.1.10:8880/v1"
+                          placeholder={
+                            enterprise ? "请输入语音服务地址" : "http://192.168.1.10:8880/v1"
+                          }
                         />
                       </Field>
                     ) : null}
@@ -660,34 +662,48 @@ export function VoiceSettingsOverlay({
                             setApiKey(event.target.value);
                           }}
                           placeholder={
-                            selfHosted
-                              ? t`Optional`
-                              : credential
-                                ? t`Paste a replacement key`
-                                : t`Paste your API key`
+                            selfHosted && enterprise
+                              ? "请输入该服务的专用密钥"
+                              : selfHosted
+                                ? t`Optional`
+                                : credential
+                                  ? t`Paste a replacement key`
+                                  : t`Paste your API key`
                           }
                         />
                       </Field>
                     )}
                     {selfHosted ? (
                       <>
-                        <Field className="mt-5">
-                          <FieldLabel htmlFor={ttsModelId}>
-                            <Trans>Speech model</Trans>
-                          </FieldLabel>
-                          <Input
-                            id={ttsModelId}
-                            autoComplete="off"
-                            spellCheck={false}
-                            value={ttsModel}
-                            maxLength={200}
-                            onChange={(event) => {
-                              edited.current.add("ttsModel");
-                              setTtsModel(event.target.value);
-                            }}
-                            placeholder={DEFAULT_COMPATIBLE_TTS_MODEL}
+                        {enterprise && (
+                          <SettingsSwitchRow
+                            label="仅语音转文字（不启用朗读）"
+                            checked={dictationOnly}
+                            disabled={busy}
+                            onCheckedChange={setDictationDraft}
                           />
-                        </Field>
+                        )}
+                        {!dictationOnly && (
+                          <Field className="mt-5">
+                            <FieldLabel htmlFor={ttsModelId}>
+                              <Trans>Speech model</Trans>
+                            </FieldLabel>
+                            <Input
+                              id={ttsModelId}
+                              autoComplete="off"
+                              spellCheck={false}
+                              value={ttsModel}
+                              maxLength={200}
+                              onChange={(event) => {
+                                edited.current.add("ttsModel");
+                                setTtsModel(event.target.value);
+                              }}
+                              placeholder={
+                                enterprise ? "请填写朗读模型名称" : DEFAULT_COMPATIBLE_TTS_MODEL
+                              }
+                            />
+                          </Field>
+                        )}
                         <Field className="mt-5">
                           <FieldLabel htmlFor={sttModelId}>
                             <Trans>Transcription model</Trans>
@@ -702,7 +718,9 @@ export function VoiceSettingsOverlay({
                               edited.current.add("sttModel");
                               setSttModel(event.target.value);
                             }}
-                            placeholder={DEFAULT_COMPATIBLE_STT_MODEL}
+                            placeholder={
+                              enterprise ? "请填写转写模型名称" : DEFAULT_COMPATIBLE_STT_MODEL
+                            }
                           />
                         </Field>
                         {selected.transcriptionVocabulary ? (
@@ -729,24 +747,26 @@ export function VoiceSettingsOverlay({
                             />
                           </Field>
                         ) : null}
-                        <Field className="mt-5">
-                          <FieldLabel htmlFor={sttBaseUrlId}>
-                            <Trans>Transcription server URL</Trans>
-                          </FieldLabel>
-                          <Input
-                            id={sttBaseUrlId}
-                            type="url"
-                            autoComplete="off"
-                            spellCheck={false}
-                            value={sttBaseUrl}
-                            onChange={(event) => {
-                              edited.current.add("sttBaseUrl");
-                              setSttBaseUrl(event.target.value);
-                            }}
-                            placeholder={baseUrl.trim() || "http://192.168.1.10:8880/v1"}
-                          />
-                        </Field>
-                        {sttBaseUrl.trim() ? (
+                        {!dictationOnly && (
+                          <Field className="mt-5">
+                            <FieldLabel htmlFor={sttBaseUrlId}>
+                              <Trans>Transcription server URL</Trans>
+                            </FieldLabel>
+                            <Input
+                              id={sttBaseUrlId}
+                              type="url"
+                              autoComplete="off"
+                              spellCheck={false}
+                              value={sttBaseUrl}
+                              onChange={(event) => {
+                                edited.current.add("sttBaseUrl");
+                                setSttBaseUrl(event.target.value);
+                              }}
+                              placeholder={baseUrl.trim() || "http://192.168.1.10:8880/v1"}
+                            />
+                          </Field>
+                        )}
+                        {!dictationOnly && sttBaseUrl.trim() ? (
                           <Field className="mt-5">
                             <FieldLabel htmlFor={sttApiKeyId}>
                               <Trans>Transcription API key</Trans>
@@ -761,7 +781,7 @@ export function VoiceSettingsOverlay({
                                 edited.current.add("sttBaseUrl");
                                 setSttApiKey(event.target.value);
                               }}
-                              placeholder={t`Optional`}
+                              placeholder={enterprise ? "请输入转写服务的专用密钥" : t`Optional`}
                             />
                           </Field>
                         ) : null}
@@ -794,7 +814,7 @@ export function VoiceSettingsOverlay({
               </div>
             </SettingsRow>
           ) : null}
-          {selected && credential ? (
+          {selected && credential && !dictationOnly && !savedDictation ? (
             <SettingsRow
               label={t`Voice`}
               labelFor={voiceSelectId}

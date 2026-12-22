@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tsImport } from "tsx/esm/api";
 import { hasRuntimeLoopback } from "../../../packages/core/src/node/stage-a-preflight/descriptor.ts";
+import { checkLocalServices } from "../../../packages/core/src/node/stage-a-preflight/local-services.ts";
 import { exact, sqlInventory } from "./inventory.mjs";
 import { cli, ensure, equal, options, regular, sha256, webGate } from "./web-gate.mjs";
 
@@ -55,6 +56,7 @@ export function checkResources(service, env, plan) {
       !Array.isArray(plan.resources),
   );
   ensure(!hasRuntimeLoopback(env) && !hasRuntimeLoopback(plan));
+  checkLocalServices(service, env, plan.resources);
   const keys = Object.keys(env);
   ensure(!keys.some((k) => banned.test(k)));
   const worker = service === "worker";
@@ -137,7 +139,7 @@ export async function preflight(service, root) {
     "../../../packages/core/src/node/stage-a-preflight/snapshot.ts",
     import.meta.url,
   );
-  ensure(checkSnapshot()?.profile === "production");
+  ensure(checkSnapshot(service)?.profile === "production");
   const parsed = JSON.parse(web.toString("utf8"));
   exact(parsed.flags, ["VITE_TORCHLING_V3"]);
   ensure(

@@ -7,15 +7,7 @@ import {
   signupRequiresEmailVerification,
   suggestEmailCorrection,
 } from "@rakazo/core";
-import {
-  Button,
-  buttonVariants,
-  Field,
-  FieldGroup,
-  FieldLabel,
-  Input,
-  Label,
-} from "@rakazo/ui-web";
+import { Button, buttonVariants, Input, InputRevealLabelsProvider, Label } from "@rakazo/ui-web";
 import { ChevronLeft } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
@@ -27,6 +19,13 @@ import { WindowChrome } from "../../components/WindowChrome";
 import { authClient } from "../../lib/auth/auth";
 import type { AuthCapabilities } from "../../lib/auth/auth-capabilities";
 import { fetchAuthCapabilities } from "../../lib/auth/auth-capabilities";
+import {
+  authErrorText,
+  clearCredentialHint,
+  credentialIssueText,
+  SETUP_PASSWORD_LENGTH,
+  showCredentialHint,
+} from "../../lib/auth/auth-copy";
 import {
   readFirstAccountSetupToken,
   storeFirstAccountSetupToken,
@@ -41,8 +40,8 @@ import { holdSsoAutoStart, ssoAutoStartAllowed } from "../../lib/auth/sso-auto-s
 import { runSsoFlow } from "../../lib/auth/sso-flow";
 import { desktopBridge, windowChromeKind } from "../../lib/platform/desktop";
 import { clearSpaceSelection } from "../../lib/query/rpc";
-import { authErrorText, credentialIssueText } from "../../lib/query/user-error";
 import { torchlingServiceLinks } from "../../lib/torchling-service-links";
+import { FirstAccountFields, SetupInstructions } from "./FirstAccountSetup";
 import { AuthBrand, PublicAppearance, PublicLandscape } from "./PublicBrand";
 import { useAuthAction } from "./use-auth-action";
 
@@ -86,7 +85,7 @@ export function AuthPage({
   const [error, setError] = useState<string | null>(() => {
     const code = searchParams.get("error");
     if (!code) return null;
-    return authErrorText({ code }, t`Could not continue`);
+    return authErrorText({ code }, t`登录失败，请稍后重试。`);
   });
   const { pending, run, enter } = useAuthAction();
   const [resetSent, setResetSent] = useState(false);
@@ -140,16 +139,17 @@ export function AuthPage({
     reset?.passwordAuth && providers.length > 0 && mode !== "forgot" && !sent && !codeStep,
   );
   const passwordFieldId = mode === "in" ? "current-password" : "new-password";
-  const title =
-    sent || codeStep ? (
-      <Trans>Check your email</Trans>
-    ) : mode === "in" ? (
-      "炬灵 Torchling"
-    ) : mode === "up" ? (
-      <Trans>Create your account</Trans>
-    ) : (
-      <Trans>Reset your password</Trans>
-    );
+  const title = codeStep ? (
+    <Trans>请输入邮箱验证码</Trans>
+  ) : sent ? (
+    <Trans>请查收邮件</Trans>
+  ) : mode === "in" ? (
+    "炬灵 Torchling"
+  ) : mode === "up" ? (
+    <Trans>注册炬灵账号</Trans>
+  ) : (
+    <Trans>找回密码</Trans>
+  );
 
   useEffect(() => {
     setReset(null);
@@ -250,7 +250,7 @@ export function AuthPage({
           if (response.status === 403) {
             clearSetupToken();
             setPassword("");
-            setError(t`This setup link is invalid or expired.`);
+            setError(t`开通链接无效或已过期。请核对管理员邮箱，再从服务器获取新链接。`);
             return;
           }
           if (!response.ok) {
@@ -261,8 +261,12 @@ export function AuthPage({
                 : null;
             setError(
               response.status === 429
-                ? t`Setup is busy. Try again shortly.`
-                : authErrorText(problem, t`Could not create your account`),
+                ? t`正在处理其他开通请求，请稍后重试。`
+                : authErrorText(
+                    problem,
+                    t`开通失败，请核对管理员邮箱和密码后重试。`,
+                    SETUP_PASSWORD_LENGTH,
+                  ),
             );
             return;
           }
@@ -279,7 +283,7 @@ export function AuthPage({
         }
         if (mode === "forgot") {
           if (!reset?.passwordReset || !reset.resetUrl) {
-            setError(t`Password recovery is not configured for this server`);
+            setError(t`暂时无法找回密码，请联系管理员。`);
             return;
           }
           const result = await authClient.requestPasswordReset({
@@ -287,7 +291,7 @@ export function AuthPage({
             redirectTo: reset.resetUrl,
           });
           if (result.error) {
-            setError(authErrorText(result.error, t`Could not send reset email`));
+            setError(authErrorText(result.error, t`未能发送重置密码的邮件，请稍后重试。`));
             return;
           }
           setResetSent(true);
@@ -300,7 +304,7 @@ export function AuthPage({
             type: "sign-in",
           });
           if (request.error) {
-            setError(authErrorText(request.error, t`Could not continue`));
+            setError(authErrorText(request.error, t`未能发送验证码，请稍后重试。`));
             return;
           }
           setCode("");
@@ -312,11 +316,16 @@ export function AuthPage({
             ? await authClient.signUp.email({
                 email: trimmedEmail,
                 password,
-                name: name || trimmedEmail.split("@")[0] || "User",
+                name: name || trimmedEmail.split("@")[0] || "用户",
               })
             : await authClient.signIn.email({ email: trimmedEmail, password });
         if (result.error) {
-          setError(authErrorText(result.error, t`Could not continue`));
+          setError(
+            authErrorText(
+              result.error,
+              mode === "up" ? t`注册失败，请稍后重试。` : t`登录失败，请稍后重试。`,
+            ),
+          );
           return;
         }
         if (mode === "up" && signupRequiresEmailVerification(result.data)) {
@@ -329,7 +338,7 @@ export function AuthPage({
           clearSetupToken();
           goToSetupSignIn(true);
         } else {
-          setError(t`Could not reach the server`);
+          setError(t`无法连接服务器，请检查网络后重试。`);
         }
       }
     });
@@ -345,16 +354,16 @@ export function AuthPage({
           email: trimmedEmail,
           otp,
           // Only used when this creates the account.
-          name: mode === "up" ? name || trimmedEmail.split("@")[0] || "User" : undefined,
+          name: mode === "up" ? name || trimmedEmail.split("@")[0] || "用户" : undefined,
         });
         if (result.error) {
-          setError(authErrorText(result.error, t`Could not continue`));
+          setError(authErrorText(result.error, t`验证失败，请重新输入验证码。`));
           setCode("");
           return;
         }
         enterApp();
       } catch {
-        setError(t`Could not reach the server`);
+        setError(t`无法连接服务器，请检查网络后重试。`);
       }
     });
   }
@@ -372,14 +381,14 @@ export function AuthPage({
       try {
         const result = await authClient.signIn.email(account);
         if (result.error) {
-          setError(authErrorText(result.error, t`Could not continue`));
+          setError(authErrorText(result.error, t`登录失败，请稍后重试。`));
           return;
         }
         // Sign-up sends a signed-in user to new-account onboarding; the demo account already exists.
         if (mode === "up") navigate(`/sign-in${nextQuery}`, { replace: true });
         enterApp();
       } catch {
-        setError(t`Could not reach the server`);
+        setError(t`无法连接服务器，请检查网络后重试。`);
       }
     });
   }
@@ -404,9 +413,9 @@ export function AuthPage({
           }),
         [signedInHome, "/onboarding", "/integrations/setup", "/sign-in", ...(next ? [next] : [])],
       );
-      if (result.error) setError(authErrorText(result.error, t`Could not continue`));
+      if (result.error) setError(authErrorText(result.error, t`登录失败，请稍后重试。`));
     } catch {
-      setError(t`Could not continue`);
+      setError(t`登录失败，请稍后重试。`);
     }
   }
 
@@ -414,15 +423,15 @@ export function AuthPage({
     emailSuggestion && emailBlurred ? (
       <p role="status" className="mt-2 text-body text-warning">
         <Trans>
-          Did you mean{" "}
+          您要填写的是{" "}
           <button
             type="button"
             className="font-medium underline"
             onClick={() => updateEmail(emailSuggestion)}
           >
             {emailSuggestion}
-          </button>
-          ?
+          </button>{" "}
+          吗？
         </Trans>
       </p>
     ) : null;
@@ -437,60 +446,24 @@ export function AuthPage({
       </Notice>
     ) : null;
     return (
-      <AuthFrame title={"设置炬灵 Torchling"} onSubmit={submit}>
+      <AuthFrame title={<Trans>首次开通炬灵</Trans>} onSubmit={submit}>
         {setupToken ? (
           <>
-            <FieldGroup>
-              <Field>
-                <FieldLabel htmlFor="setup-email">
-                  <Trans>Email</Trans>
-                </FieldLabel>
-                <Input
-                  id="setup-email"
-                  type="email"
-                  autoComplete="username"
-                  required
-                  value={email}
-                  onChange={(event) => updateEmail(event.target.value)}
-                  onBlur={() => setEmailBlurred(true)}
-                />
-                {emailTypoHint}
-              </Field>
-              <Field>
-                <FieldLabel htmlFor="setup-password">
-                  <Trans>Password</Trans>
-                </FieldLabel>
-                <Input
-                  id="setup-password"
-                  type="password"
-                  autoComplete="new-password"
-                  required
-                  minLength={16}
-                  maxLength={MAX_PASSWORD_LENGTH}
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                />
-              </Field>
-            </FieldGroup>
+            <FirstAccountFields
+              email={email}
+              password={password}
+              onEmail={updateEmail}
+              onPassword={setPassword}
+              onEmailBlur={() => setEmailBlurred(true)}
+              emailTypoHint={emailTypoHint}
+            />
             {setupError}
             <Button className={submitClass} type="submit" disabled={pending}>
-              <Trans>Create account</Trans>
+              {pending ? <Trans>正在开通…</Trans> : <Trans>完成开通</Trans>}
             </Button>
           </>
         ) : (
-          <>
-            {setupError ?? (
-              <p className="text-center text-body text-muted-foreground">
-                <Trans>Open the setup link from your server.</Trans>
-              </p>
-            )}
-            <a
-              className="text-body text-muted-foreground underline"
-              href="https://github.com/elie222/rakazo/blob/main/docs/self-host-accounts.md#first-account-setup-link"
-            >
-              <Trans>Get a setup link</Trans>
-            </a>
-          </>
+          <SetupInstructions error={setupError} />
         )}
       </AuthFrame>
     );
@@ -520,20 +493,20 @@ export function AuthPage({
             }}
           >
             <ChevronLeft />
-            <Trans>Back</Trans>
+            <Trans>返回</Trans>
           </Button>
         ) : null
       }
     >
       {firstAccountCreated ? (
         <p role="status" className="mb-4 text-center text-body text-muted-foreground">
-          <Trans>Your account was created.</Trans>
+          <Trans>管理员账号已开通，请用刚设置的密码登录。</Trans>
         </p>
       ) : null}
       {sent ? (
         <div className="w-full text-center">
           <Link to={`/sign-in${nextQuery}`} className="font-medium text-tone-jade hover:underline">
-            <Trans>Back to sign in</Trans>
+            <Trans>返回登录</Trans>
           </Link>
         </div>
       ) : (
@@ -541,14 +514,14 @@ export function AuthPage({
           {capabilityError ? (
             <div role="alert" className="w-full text-center">
               <p>
-                <Trans>Could not load sign-in options</Trans>
+                <Trans>暂时无法加载登录方式，请重试。</Trans>
               </p>
               <Button
                 type="button"
                 variant="outline"
                 onClick={() => setCapabilityAttempt((attempt) => attempt + 1)}
               >
-                <Trans>Retry</Trans>
+                <Trans>重试</Trans>
               </Button>
             </div>
           ) : null}
@@ -584,22 +557,22 @@ export function AuthPage({
                 <p className="mt-8 text-center text-muted-foreground">
                   {mode === "in" ? (
                     <>
-                      <Trans>Don’t have an account?</Trans>{" "}
+                      <Trans>还没有账号？</Trans>{" "}
                       <Link
                         to={`/sign-up${nextQuery}`}
                         className="font-medium text-tone-jade hover:underline"
                       >
-                        <Trans>Sign up</Trans>
+                        <Trans>注册</Trans>
                       </Link>
                     </>
                   ) : (
                     <>
-                      <Trans>Already have an account?</Trans>{" "}
+                      <Trans>已有账号？</Trans>{" "}
                       <Link
                         to={`/sign-in${nextQuery}`}
                         className="font-medium text-tone-jade hover:underline"
                       >
-                        <Trans>Sign in</Trans>
+                        <Trans>登录</Trans>
                       </Link>
                     </>
                   )}
@@ -612,7 +585,7 @@ export function AuthPage({
               {mode === "up" && !codeStep ? (
                 <div className="mb-4 w-full">
                   <Label htmlFor="name" className="text-muted-foreground">
-                    <Trans>Name</Trans>
+                    <Trans>姓名</Trans>
                   </Label>
                   <Input
                     id="name"
@@ -620,7 +593,7 @@ export function AuthPage({
                     autoComplete="name"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
-                    placeholder={t`Your name`}
+                    placeholder={t`请输入姓名（选填）`}
                     size="xl"
                     className={fieldClass}
                   />
@@ -635,7 +608,7 @@ export function AuthPage({
               ) : (
                 <div className="w-full">
                   <Label htmlFor="email" className="text-muted-foreground">
-                    <Trans>Email</Trans>
+                    <Trans>邮箱</Trans>
                   </Label>
                   <Input
                     id="email"
@@ -644,7 +617,7 @@ export function AuthPage({
                     value={email}
                     onChange={(event) => updateEmail(event.target.value)}
                     onBlur={() => setEmailBlurred(true)}
-                    placeholder={t`Your email address`}
+                    placeholder={t`请输入邮箱地址`}
                     type="email"
                     required
                     size="xl"
@@ -656,7 +629,7 @@ export function AuthPage({
               {mode !== "forgot" && !codeStep ? (
                 <div className="mt-4 w-full">
                   <Label htmlFor={passwordFieldId} className="text-muted-foreground">
-                    <Trans>Password</Trans>
+                    <Trans>密码</Trans>
                   </Label>
                   <Input
                     id={passwordFieldId}
@@ -664,7 +637,13 @@ export function AuthPage({
                     autoComplete={mode === "in" ? "current-password" : "new-password"}
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder={t`Password`}
+                    placeholder={
+                      useCode
+                        ? t`输入密码，或留空获取邮箱验证码`
+                        : mode === "up"
+                          ? t`请设置至少 ${MIN_PASSWORD_LENGTH} 位的密码`
+                          : t`请输入密码`
+                    }
                     type="password"
                     required={!useCode}
                     minLength={mode === "up" ? MIN_PASSWORD_LENGTH : undefined}
@@ -678,7 +657,7 @@ export function AuthPage({
                         to={`/forgot-password${next ? `?next=${encodeURIComponent(next)}` : ""}`}
                         className="font-medium text-tone-jade hover:underline"
                       >
-                        <Trans>Forgot password?</Trans>
+                        <Trans>忘记密码？</Trans>
                       </Link>
                     </div>
                   ) : null}
@@ -696,15 +675,19 @@ export function AuthPage({
                 className={submitClass}
               >
                 {pending ? (
-                  <Trans>Working…</Trans>
+                  <Trans>处理中…</Trans>
                 ) : codeMode ? (
-                  <Trans>Continue</Trans>
+                  codeStep ? (
+                    <Trans>验证</Trans>
+                  ) : (
+                    <Trans>获取验证码</Trans>
+                  )
                 ) : mode === "in" ? (
-                  <Trans>Sign in</Trans>
+                  <Trans>登录</Trans>
                 ) : mode === "forgot" ? (
-                  <Trans>Send reset link</Trans>
+                  <Trans>发送重置链接</Trans>
                 ) : (
-                  <Trans>Create account</Trans>
+                  <Trans>注册</Trans>
                 )}
               </Button>
               {reset?.demoAccount && mode !== "forgot" && !codeStep ? (
@@ -716,7 +699,7 @@ export function AuthPage({
                   className={submitClass}
                   onClick={() => reset.demoAccount && void signInAsDemo(reset.demoAccount)}
                 >
-                  <Trans>Sign in with demo account</Trans>
+                  <Trans>使用演示账号登录</Trans>
                 </Button>
               ) : null}
               {codeStep ? (
@@ -728,33 +711,33 @@ export function AuthPage({
                   className="mt-3 text-muted-foreground"
                   onClick={leaveCodeStep}
                 >
-                  <Trans>Back</Trans>
+                  <Trans>返回</Trans>
                 </Button>
               ) : null}
               {!codeStep && showAccountSwitch ? (
                 <p className="mt-8 text-center text-muted-foreground">
                   {mode === "in" ? (
                     <>
-                      <Trans>Don’t have an account?</Trans>{" "}
+                      <Trans>还没有账号？</Trans>{" "}
                       <Link
                         to={`/sign-up${presented ? "/email" : ""}${nextQuery}`}
                         replace={presented}
                         state={location.state}
                         className="font-medium text-tone-jade hover:underline"
                       >
-                        <Trans>Sign up</Trans>
+                        <Trans>注册</Trans>
                       </Link>
                     </>
                   ) : mode === "up" ? (
                     <>
-                      <Trans>Already have an account?</Trans>{" "}
+                      <Trans>已有账号？</Trans>{" "}
                       <Link
                         to={`/sign-in${presented ? "/email" : ""}${nextQuery}`}
                         replace={presented}
                         state={location.state}
                         className="font-medium text-tone-jade hover:underline"
                       >
-                        <Trans>Sign in</Trans>
+                        <Trans>登录</Trans>
                       </Link>
                     </>
                   ) : (
@@ -762,7 +745,7 @@ export function AuthPage({
                       to={`/sign-in${nextQuery}`}
                       className="font-medium text-tone-jade hover:underline"
                     >
-                      <Trans>Back to sign in</Trans>
+                      <Trans>返回登录</Trans>
                     </Link>
                   )}
                 </p>
@@ -783,7 +766,9 @@ export function PasswordResetPage() {
   const { pending, run } = useAuthAction();
   const [complete, setComplete] = useState(false);
   const [error, setError] = useState<string | null>(
-    params.get("error") || !params.get("token") ? t`This reset link is invalid or expired` : null,
+    params.get("error") || !params.get("token")
+      ? t`重置密码的链接无效或已过期，请重新申请。`
+      : null,
   );
 
   async function submit(event: React.FormEvent) {
@@ -791,7 +776,7 @@ export function PasswordResetPage() {
     const token = params.get("token");
     if (!token) return;
     if (password !== confirmation) {
-      setError(t`Passwords do not match`);
+      setError(t`两次输入的密码不一致，请重新输入。`);
       return;
     }
     run(async () => {
@@ -799,38 +784,38 @@ export function PasswordResetPage() {
       try {
         const result = await authClient.resetPassword({ newPassword: password, token });
         if (result.error) {
-          setError(authErrorText(result.error, t`Could not reset password`));
+          setError(authErrorText(result.error, t`未能重置密码，请稍后重试。`));
           return;
         }
         setComplete(true);
       } catch {
-        setError(t`Could not reach the server`);
+        setError(t`无法连接服务器，请检查网络后重试。`);
       }
     });
   }
 
   return (
-    <AuthFrame onSubmit={submit} title={<Trans>Choose a new password</Trans>}>
+    <AuthFrame onSubmit={submit} title={<Trans>设置新密码</Trans>}>
       {complete ? (
         <div role="status" className="w-full text-center">
           <p className="text-heading3">
-            <Trans>Password updated</Trans>
+            <Trans>密码已更新</Trans>
           </p>
           <Link to="/sign-in" className="mt-6 inline-block font-medium">
-            <Trans>Sign in</Trans>
+            <Trans>登录</Trans>
           </Link>
         </div>
       ) : (
         <>
           <PasswordField
             id="new-password"
-            label={t`New password`}
+            label={t`新密码`}
             value={password}
             onChange={setPassword}
           />
           <PasswordField
             id="confirm-password"
-            label={t`Confirm password`}
+            label={t`确认新密码`}
             value={confirmation}
             onChange={setConfirmation}
             className="mt-4"
@@ -846,10 +831,10 @@ export function PasswordResetPage() {
             disabled={pending || !params.get("token")}
             className={submitClass}
           >
-            {pending ? <Trans>Working…</Trans> : <Trans>Reset password</Trans>}
+            {pending ? <Trans>处理中…</Trans> : <Trans>重置密码</Trans>}
           </Button>
           <Link to="/sign-in" className="mt-6 font-medium">
-            <Trans>Back to sign in</Trans>
+            <Trans>返回登录</Trans>
           </Link>
         </>
       )}
@@ -872,6 +857,7 @@ export function AuthFrame({
   onSubmit: (event: React.FormEvent) => void;
   children: React.ReactNode;
 }) {
+  const { t } = useLingui();
   const desktop = desktopBridge();
   const server = desktop?.server;
   const hasWindowChrome = windowChromeKind(desktop) !== "none";
@@ -890,6 +876,8 @@ export function AuthFrame({
         <AuthBrand />
         <form
           onSubmit={onSubmit}
+          onInvalidCapture={showCredentialHint}
+          onInputCapture={clearCredentialHint}
           className={`flex w-full flex-col rounded-3xl bg-card/85! backdrop-blur-xl ${surface ? "max-w-[520px]" : "max-w-[460px] items-center"}`}
         >
           {leading ? <div className="mb-4 self-start">{leading}</div> : null}
@@ -917,7 +905,9 @@ export function AuthFrame({
               </p>
             ) : null}
           </div>
-          {children}
+          <InputRevealLabelsProvider show={t`显示密码`} hide={t`隐藏密码`}>
+            {children}
+          </InputRevealLabelsProvider>
         </form>
       </div>
       <div className={hasWindowChrome ? "absolute end-4 top-12" : "absolute end-4 top-4"}>
@@ -938,14 +928,9 @@ export function AuthFrame({
       {server ? (
         <div className="flex justify-center pb-6">
           <Button type="button" variant="text" size="sm" onClick={() => void server.change()}>
-            <Trans>Change server</Trans>
+            <Trans>更换服务器</Trans>
           </Button>
         </div>
-      ) : null}
-      {yanshengSignIn ? (
-        <footer className="px-6 pb-3 text-center text-caption text-muted-foreground">
-          Torchling powered by Rakazo (Apache-2.0)
-        </footer>
       ) : null}
     </div>
   );
@@ -964,6 +949,7 @@ function PasswordField({
   onChange: (value: string) => void;
   className?: string;
 }) {
+  const { t } = useLingui();
   return (
     <div className={`w-full ${className}`}>
       <Label htmlFor={id} className="text-muted-foreground">
@@ -975,6 +961,11 @@ function PasswordField({
         autoComplete="new-password"
         type="password"
         required
+        placeholder={
+          id === "new-password"
+            ? t`请设置至少 ${MIN_PASSWORD_LENGTH} 位的密码`
+            : t`请再次输入新密码`
+        }
         minLength={MIN_PASSWORD_LENGTH}
         maxLength={MAX_PASSWORD_LENGTH}
         value={value}

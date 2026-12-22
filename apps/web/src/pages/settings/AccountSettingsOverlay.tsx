@@ -28,7 +28,7 @@ import {
 } from "@rakazo/ui-web";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { AccountAccess, LinkSsoRow } from "../../components/account/AccountAccess";
 import { PasskeySettings } from "../../components/account/PasskeySettings";
 import { ComputerProviderSettings } from "../../components/computers/ComputerProviderSettings";
@@ -54,7 +54,7 @@ import { toolActivityPreference } from "../../lib/chat/tool-activity-preference"
 import { composerEnterToSendPreference } from "../../lib/composer/composer-enter-to-send-pref";
 import { getActiveUiLocale, setUiLocale } from "../../lib/locale/i18n";
 import { keepTimezone } from "../../lib/locale/kept-timezone";
-import { timezoneOptions } from "../../lib/locale/local-timezone";
+import { timezoneLabel, timezoneOptions } from "../../lib/locale/local-timezone";
 import type { UiLocale } from "../../lib/locale/ui-locale";
 import { UI_LOCALES } from "../../lib/locale/ui-locale";
 import { desktopBridge } from "../../lib/platform/desktop";
@@ -223,6 +223,11 @@ export function GeneralSettingsPanels({
   });
   const timezonePending = timezoneSave.pending;
   const selectedTimezone = timezone ?? deviceTimezone;
+  const canChooseTimezone = Boolean(onTimezoneChange);
+  const zones = useMemo(
+    () => (canChooseTimezone ? timezoneOptions(selectedTimezone, locale) : []),
+    [canChooseTimezone, selectedTimezone, locale],
+  );
 
   function chooseLocale(next: UiLocale) {
     if (next === locale) return;
@@ -415,12 +420,9 @@ export function GeneralSettingsPanels({
                   data-testid="timezone-select"
                   value={selectedTimezone}
                   disabled={timezonePending}
-                  options={timezoneOptions(selectedTimezone).map((zone) => ({
-                    value: zone,
-                    label: zone.replaceAll("_", " "),
-                  }))}
-                  onValueChange={(zone) => chooseTimezone(zone)}
-                  className="w-56 max-w-full"
+                  options={zones}
+                  onValueChange={chooseTimezone}
+                  className="w-fit max-w-full min-w-56 text-body-sm"
                 />
               }
             >
@@ -435,7 +437,7 @@ export function GeneralSettingsPanels({
                     onClick={() => chooseTimezone(deviceTimezone)}
                   >
                     <Trans comment="Switches the saved timezone to this device's, e.g. 'Use Pacific/Auckland'">
-                      Use {deviceTimezone.replaceAll("_", " ")}
+                      Use {timezoneLabel(deviceTimezone, locale)}
                     </Trans>
                   </Button>
                 </div>

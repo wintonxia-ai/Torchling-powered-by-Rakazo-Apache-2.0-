@@ -4,8 +4,8 @@ import { WebAuthnAbortService } from "@simplewebauthn/browser";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { RakazoDesktop } from "../platform/desktop";
 import { desktopBridge } from "../platform/desktop";
-import { authErrorText } from "../query/user-error";
 import { fetchAuthCapabilities } from "./auth-capabilities";
+import { authErrorText } from "./auth-copy";
 
 type PasskeyBrowser = {
   host: string;
@@ -126,7 +126,7 @@ export function passkeyErrorText(error: unknown, fallback: string): string | nul
   const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
   if (typeof code === "string" && CANCELLED_CODES.has(code)) return null;
   // Adding a passkey needs a recent sign-in.
-  if (code === "SESSION_NOT_FRESH") return t`Sign in again`;
+  if (code === "SESSION_NOT_FRESH") return t`请重新登录。`;
   // Other browser WebAuthn errors carry implementation detail.
   if (typeof code === "string" && code.startsWith("ERROR_")) return fallback;
   return authErrorText(error, fallback);

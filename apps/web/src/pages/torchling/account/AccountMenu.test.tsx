@@ -127,19 +127,23 @@ async function open(text: string) {
   });
 }
 
-it("opens the five account actions in order with local documentation and the company link", async () => {
+it("opens the five account actions in order with the help center and company site in new tabs", async () => {
   expect(host.querySelector("button")?.title).toBe("示例成员");
   expect(host.querySelector("img")?.getAttribute("src")).toBe("/avatar.png");
   const items = Array.from(document.querySelectorAll("[role=menuitem]"));
   expect(items.map((item) => item.textContent)).toEqual([
     "设置",
     "文档",
-    "企业",
+    "企业官网",
     "邀请成员",
     "退出登录",
   ]);
   expect(items[1]?.getAttribute("href")).toBe("https://www.torchling.com/explore/");
   expect(items[2]?.getAttribute("href")).toBe("https://www.torchling.com");
+  for (const link of [items[1], items[2]]) {
+    expect(link?.getAttribute("target")).toBe("_blank");
+    expect(link?.getAttribute("rel")).toBe("noopener noreferrer");
+  }
   await act(async () => button("退出登录").click());
   expect(logOut).toHaveBeenCalledOnce();
 });

@@ -10,7 +10,7 @@ import { fetchAuthCapabilities } from "../../lib/auth/auth-capabilities";
 import type * as Passkeys from "../../lib/auth/passkeys";
 import { usePasskeysSupported } from "../../lib/auth/passkeys";
 import { clearSpaceSelection } from "../../lib/query/rpc";
-import { AuthPage } from "./Auth";
+import { AuthPage, PasswordResetPage } from "./Auth";
 
 vi.mock("@lingui/react/macro", () => ({
   useLingui: () => ({
@@ -23,6 +23,10 @@ vi.mock("@lingui/react/macro", () => ({
 }));
 vi.mock("@rakazo/ui-web", () => ({
   Spinner: () => <svg aria-hidden />,
+  FieldGroup: "div",
+  Field: "div",
+  FieldLabel: "label",
+  InputRevealLabelsProvider: ({ children }: { children: ReactNode }) => children,
   Button: ({
     children,
     variant,
@@ -77,6 +81,8 @@ vi.mock("@rakazo/ui-web", () => ({
 vi.mock("../../lib/auth/auth-capabilities", () => ({ fetchAuthCapabilities: vi.fn() }));
 vi.mock("../../lib/auth/auth", () => ({
   authClient: {
+    signUp: { email: vi.fn() },
+    resetPassword: vi.fn(),
     signIn: {
       social: vi.fn(async () => ({})),
       email: vi.fn(),
@@ -103,6 +109,7 @@ const capabilities: AuthCapabilities = {
 let host: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.clearAllMocks();
   host = document.createElement("div");
   document.body.append(host);
@@ -112,8 +119,10 @@ afterEach(async () => {
   await act(async () => root.unmount());
   host.remove();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   delete window.rakazoDesktop;
   localStorage.clear();
+  sessionStorage.clear();
 });
 async function render(mode: "in" | "up" | "forgot" = "in", entry = "/") {
   await act(async () =>
@@ -150,7 +159,7 @@ it.each(["in", "up", "forgot"] as const)(
     await render(mode);
     expect(host.querySelector("input")).toBeNull();
     expect(host.querySelector('[role="status"]')?.textContent).toBe(
-      mode === "in" ? "正在打开炬灵登录页…" : "Loading…",
+      mode === "in" ? "正在打开炬灵登录页…" : "正在加载…",
     );
     expect(host.querySelector("form")).toBeNull();
   },
@@ -158,7 +167,7 @@ it.each(["in", "up", "forgot"] as const)(
 it.each(["in", "up"] as const)("offers SSO and hides credentials on %s", async (mode) => {
   vi.mocked(fetchAuthCapabilities).mockResolvedValue(capabilities);
   await render(mode);
-  expect(host.textContent).toContain("Continue with Example");
+  expect(host.textContent).toContain("使用 Example 登录");
   expect(host.querySelector("input")).toBeNull();
   const sso = host.querySelector("button")!;
   expect(sso.dataset.variant).toBe("outline");
@@ -169,20 +178,20 @@ it("retries failed capabilities without exposing a password form", async () => {
     .mockRejectedValueOnce(new Error())
     .mockResolvedValueOnce(capabilities);
   await render();
-  expect(host.textContent).toContain("Could not load sign-in options");
+  expect(host.textContent).toContain("暂时无法加载登录方式，请重试。");
   expect(host.querySelector("input")).toBeNull();
   const retry = [...host.querySelectorAll("button")].find(
-    (button) => button.textContent === "Retry",
+    (button) => button.textContent === "重试",
   )!;
   await act(async () => retry.click());
   expect(fetchAuthCapabilities).toHaveBeenCalledTimes(2);
-  expect(host.textContent).toContain("Continue with Example");
+  expect(host.textContent).toContain("使用 Example 登录");
 });
 it.each(["in", "up"] as const)("offers providers before the email form on %s", async (mode) => {
   vi.mocked(fetchAuthCapabilities).mockResolvedValue({ ...capabilities, passwordAuth: true });
   await render(mode);
-  const provider = button("Continue with Example");
-  const emailChoice = button("Continue with email");
+  const provider = button("使用 Example 登录");
+  const emailChoice = button("使用邮箱");
   expect(host.querySelector('input[name="email"]')).toBeNull();
   expect(provider.dataset.variant).toBe("outline");
   expect(provider.className).toContain("w-full");
@@ -194,10 +203,10 @@ it.each(["in", "up"] as const)("offers providers before the email form on %s", a
   ).toBeTruthy();
   await act(async () => emailChoice.click());
   expect(host.querySelector('input[name="email"]')).not.toBeNull();
-  expect(button("Back")).toBeDefined();
-  await act(async () => button("Back").click());
+  expect(button("返回")).toBeDefined();
+  await act(async () => button("返回").click());
   expect(host.querySelector('input[name="email"]')).toBeNull();
-  expect(button("Continue with Example")).toBeDefined();
+  expect(button("使用 Example 登录")).toBeDefined();
 });
 
 it("shows a configured provider beside the password form and hides the rest", async () => {
@@ -213,9 +222,9 @@ it("shows a configured provider beside the password form and hides the rest", as
   });
   await render();
   expect(host.querySelector('input[name="email"]')).toBeNull();
-  const google = button("Continue with Google");
-  const apple = button("Continue with Apple");
-  const emailChoice = button("Continue with email");
+  const google = button("使用 Google 登录");
+  const apple = button("使用 Apple 登录");
+  const emailChoice = button("使用邮箱");
   expect(google.dataset.variant).toBe("outline");
   expect(apple.dataset.variant).toBe("outline");
   expect(google.parentElement).toBe(apple.parentElement);
@@ -240,7 +249,7 @@ it("shows a configured provider beside the password form and hides the rest", as
     providers: [],
   });
   await render("up");
-  expect(host.textContent).not.toContain("Continue with");
+  expect(host.textContent).not.toContain("使用 ");
   expect(host.querySelector('input[name="email"]')).not.toBeNull();
 });
 
@@ -248,9 +257,9 @@ it("keeps passkeys out of both Yansheng sign-in steps on supported browsers", as
   vi.mocked(usePasskeysSupported).mockReturnValue(true);
   vi.mocked(fetchAuthCapabilities).mockResolvedValue({ ...capabilities, passwordAuth: true });
   await render();
-  expect(button("Continue with passkey")).toBeUndefined();
-  await act(async () => button("Continue with email").click());
-  expect(button("Sign in with passkey")).toBeUndefined();
+  expect(button("使用通行密钥登录")).toBeUndefined();
+  await act(async () => button("使用邮箱").click());
+  expect(button("使用通行密钥登录")).toBeUndefined();
   expect(host.querySelector('input[autocomplete~="webauthn"]')).toBeNull();
   expect(authClient.signIn.passkey).not.toHaveBeenCalled();
 });
@@ -258,7 +267,7 @@ it("keeps passkeys out of both Yansheng sign-in steps on supported browsers", as
 it("hides SSO in password recovery", async () => {
   vi.mocked(fetchAuthCapabilities).mockResolvedValue({ ...capabilities, passwordAuth: true });
   await render("forgot");
-  expect(host.textContent).not.toContain("Continue with Example");
+  expect(host.textContent).not.toContain("使用 Example 登录");
 });
 
 it("selects a non-redirecting SSO request on desktop", async () => {
@@ -271,7 +280,7 @@ it("selects a non-redirecting SSO request on desktop", async () => {
   });
   await render();
   const button = Array.from(host.querySelectorAll("button")).find((button) =>
-    button.textContent?.includes("Continue with"),
+    button.textContent?.includes("使用 "),
   );
   expect(button).toBeDefined();
   await act(async () => button!.click());
@@ -286,7 +295,7 @@ it("lets the desktop app change its server from sign in", async () => {
   vi.mocked(fetchAuthCapabilities).mockResolvedValue(capabilities);
   await render();
   const button = Array.from(host.querySelectorAll("button")).find(
-    (button) => button.textContent === "Change server",
+    (button) => button.textContent === "更换服务器",
   )!;
   await act(async () => button.click());
   expect(change).toHaveBeenCalledOnce();
@@ -295,7 +304,7 @@ it("lets the desktop app change its server from sign in", async () => {
 it("offers no server change in a browser", async () => {
   vi.mocked(fetchAuthCapabilities).mockResolvedValue(capabilities);
   await render();
-  expect(host.textContent).not.toContain("Change server");
+  expect(host.textContent).not.toContain("更换服务器");
 });
 
 it("keeps SSO available for retry while an authorization request is pending", async () => {
@@ -303,7 +312,7 @@ it("keeps SSO available for retry while an authorization request is pending", as
   vi.mocked(authClient.signIn.social).mockReturnValue(new Promise(() => undefined));
   await render();
   const button = Array.from(host.querySelectorAll("button")).find((button) =>
-    button.textContent?.includes("Continue with"),
+    button.textContent?.includes("使用 "),
   )!;
   await act(async () => button.click());
   expect(button.disabled).toBe(false);
@@ -328,7 +337,7 @@ it("starts the only provider once, and waits for a click on the next visit", asy
   root = createRoot(host);
   await render();
   expect(authClient.signIn.social).toHaveBeenCalledOnce();
-  expect(host.textContent).toContain("Continue with Example");
+  expect(host.textContent).toContain("使用 Example 登录");
 });
 
 it("starts the only provider from sign-up, where a first visit lands", async () => {
@@ -364,6 +373,177 @@ it("waits for a click on desktop, where sign-in opens a window", async () => {
   expect(authClient.signIn.social).not.toHaveBeenCalled();
 });
 
+const passwordOnly: AuthCapabilities = { ...capabilities, sso: null, passwordAuth: true };
+const setup: AuthCapabilities = {
+  ...passwordOnly,
+  firstAccountSetup: true,
+  registrationOpen: false,
+};
+
+it.each(["in", "up"] as const)(
+  "explains first activation before showing credentials on %s",
+  async (mode) => {
+    vi.mocked(fetchAuthCapabilities).mockResolvedValue(setup);
+    await render(mode, mode === "in" ? "/sign-in" : "/sign-up");
+    const form = host.querySelector("form")!;
+    expect(form.querySelector("h1")?.textContent).toBe("首次开通炬灵");
+    expect(form.textContent).toContain(
+      "请先在服务器上生成专属开通链接。链接只能用一次，15 分钟内有效。",
+    );
+    expect(form.textContent).toContain("打开链接，填写管理员邮箱，设置至少 16 位的密码。");
+    expect(form.textContent).toContain("开通后，刷新本页即可登录。");
+    expect(form.querySelector("input")).toBeNull();
+    expect(form.querySelector("button[type=submit]")).toBeNull();
+    const help = form.querySelector("a")!;
+    expect(help.textContent).toBe("查看帮助中心");
+    expect(help.href).toBe("https://www.torchling.com/explore/");
+    expect(host.textContent).not.toMatch(/Rakazo|setup link/i);
+  },
+);
+
+it("keeps the administrator password requirement visible and translates browser validation", async () => {
+  vi.mocked(fetchAuthCapabilities).mockResolvedValue(setup);
+  const post = vi.spyOn(globalThis, "fetch");
+  await render("up", "/sign-up#setup=example");
+  const email = host.querySelector<HTMLInputElement>("#setup-email")!;
+  const password = host.querySelector<HTMLInputElement>("#setup-password")!;
+  expect(email.labels?.[0]?.textContent).toBe("管理员邮箱");
+  expect(email.placeholder).toBe("请输入管理员邮箱");
+  expect(password.labels?.[0]?.textContent).toBe("设置密码（至少 16 位）");
+  expect(password.placeholder).toBe("请输入密码");
+  expect(password.minLength).toBe(16);
+  expect(password.maxLength).toBe(128);
+  expect(button("完成开通")).toBeDefined();
+  await enter(email, "invalid");
+  await submit();
+  expect(email.validationMessage).toBe("请输入正确的邮箱地址。");
+  expect(password.validationMessage).toBe("请输入密码。");
+  await enter(email, "admin@example.test");
+  await enter(password, "example-password");
+  expect(email.validationMessage).toBe("");
+  expect(password.validationMessage).toBe("");
+  expect(post).not.toHaveBeenCalled();
+});
+
+it("removes a rejected setup link and offers help without exposing the token", async () => {
+  vi.mocked(fetchAuthCapabilities).mockResolvedValue(setup);
+  const post = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 403 }));
+  await render("in", "/sign-in#setup=example");
+  await enter(host.querySelector("#setup-email"), "admin@example.test");
+  await enter(host.querySelector("#setup-password"), "example-password");
+  await submit();
+  expect(post).toHaveBeenCalledWith(
+    "/api/auth/first-account",
+    expect.objectContaining({
+      method: "POST",
+      body: JSON.stringify({
+        email: "admin@example.test",
+        password: "example-password",
+        token: "example",
+      }),
+    }),
+  );
+  expect(host.querySelector("[role=alert]")?.textContent).toBe(
+    "开通链接无效或已过期。请核对管理员邮箱，再从服务器获取新链接。",
+  );
+  expect(host.querySelector("form a")?.getAttribute("href")).toBe(
+    "https://www.torchling.com/explore/",
+  );
+  expect(host.querySelector("input")).toBeNull();
+  expect(sessionStorage.getItem("rakazo.firstAccountSetupToken")).toBeNull();
+  expect(host.textContent).not.toContain("example");
+});
+
+it.each([
+  [400, "PASSWORD_COMPROMISED", "这个密码曾经泄露，请换一个密码。"],
+  [400, "PASSWORD_TOO_SHORT", "密码至少需要 16 位。"],
+  [400, "INVALID_EMAIL", "请输入正确的邮箱地址。"],
+  [429, "", "正在处理其他开通请求，请稍后重试。"],
+  [500, "", "开通失败，请核对管理员邮箱和密码后重试。"],
+] as const)("keeps the setup form available on %s %s", async (status, code, text) => {
+  vi.mocked(fetchAuthCapabilities).mockResolvedValue(setup);
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(
+    Response.json({ code, message: "Server error" }, { status }),
+  );
+  await render("up", "/sign-up#setup=example");
+  await enter(host.querySelector("#setup-email"), "admin@example.test");
+  await enter(host.querySelector("#setup-password"), "example-password");
+  await submit();
+  expect(host.querySelector("[role=alert]")?.textContent).toBe(text);
+  expect(button("完成开通").disabled).toBe(false);
+});
+
+it.each([
+  ["INVALID_EMAIL_OR_PASSWORD", "邮箱或密码不正确，请检查后重试。"],
+  ["ACCOUNT_DEACTIVATED", "账号已停用，请联系管理员。"],
+  ["UNKNOWN", "登录失败，请稍后重试。"],
+] as const)("never shows upstream error text on sign-in for %s", async (code, text) => {
+  vi.mocked(fetchAuthCapabilities).mockResolvedValue(passwordOnly);
+  vi.mocked(authClient.signIn.email).mockResolvedValue({
+    data: null,
+    error: { code, message: "Invalid email or password", status: 401, statusText: "" },
+  } as never);
+  await render("in", "/sign-in");
+  expect(host.textContent).not.toContain("Rakazo");
+  await enter(host.querySelector("#email"), "person@example.test");
+  await enter(host.querySelector("#current-password"), "example-password");
+  await submit();
+  expect(host.querySelector("[role=alert]")?.textContent).toBe(text);
+});
+
+it("explains the normal registration minimum and keeps registration errors in Chinese", async () => {
+  vi.mocked(fetchAuthCapabilities).mockResolvedValue(passwordOnly);
+  vi.mocked(authClient.signUp.email).mockResolvedValue({
+    data: null,
+    error: {
+      code: "REGISTRATION_CLOSED",
+      message: "Registration is closed",
+      status: 400,
+      statusText: "",
+    },
+  } as never);
+  await render("up", "/sign-up");
+  expect(host.querySelector("h1")?.textContent).toBe("注册炬灵账号");
+  expect(host.querySelector("#name")?.getAttribute("placeholder")).toBe("请输入姓名（选填）");
+  expect(host.querySelector("#new-password")?.getAttribute("minlength")).toBe("8");
+  expect(host.querySelector("#new-password")?.getAttribute("placeholder")).toContain("至少 8 位");
+  await enter(host.querySelector("#email"), "person@example.test");
+  await enter(host.querySelector("#new-password"), "example-password");
+  await submit();
+  expect(host.querySelector("[role=alert]")?.textContent).toBe("暂不开放注册，请联系管理员。");
+});
+
+it("explains expired password links and keeps submission disabled without a token", async () => {
+  await act(async () =>
+    root.render(
+      <MemoryRouter initialEntries={["/reset-password?error=invalid"]}>
+        <PasswordResetPage />
+      </MemoryRouter>,
+    ),
+  );
+  expect(host.querySelector("[role=alert]")?.textContent).toBe(
+    "重置密码的链接无效或已过期，请重新申请。",
+  );
+  expect(button("重置密码").disabled).toBe(true);
+});
+
+it("explains a mismatched password confirmation before sending a reset", async () => {
+  await act(async () =>
+    root.render(
+      <MemoryRouter initialEntries={["/reset-password?token=example"]}>
+        <PasswordResetPage />
+      </MemoryRouter>,
+    ),
+  );
+  await enter(host.querySelector("#new-password"), "example-password");
+  await enter(host.querySelector("#confirm-password"), "different-password");
+  await submit();
+  expect(host.querySelector("[role=alert]")?.textContent).toBe(
+    "两次输入的密码不一致，请重新输入。",
+  );
+  expect(authClient.resetPassword).not.toHaveBeenCalled();
+});
+
 const codeCapabilities: AuthCapabilities = {
   ...capabilities,
   sso: null,
@@ -380,14 +560,14 @@ it("signs in with an emailed code when the password is blank", async () => {
   vi.mocked(authClient.signIn.emailOtp).mockResolvedValue({ data: {}, error: null } as never);
   await render();
   await enter(host.querySelector('input[name="email"]'), " person@example.com ");
-  expect(host.querySelector('button[type="submit"]')!.textContent).toBe("Continue");
+  expect(host.querySelector('button[type="submit"]')!.textContent).toBe("获取验证码");
   await submit();
   expect(authClient.emailOtp.sendVerificationOtp).toHaveBeenCalledWith({
     email: "person@example.com",
     type: "sign-in",
   });
-  expect(host.querySelector("h1")!.textContent).toBe("Check your email");
-  const code = host.querySelector('input[aria-label="Code"]')!;
+  expect(host.querySelector("h1")!.textContent).toBe("请输入邮箱验证码");
+  const code = host.querySelector('input[aria-label="邮箱验证码"]')!;
   expect(code.getAttribute("autocomplete")).toBe("one-time-code");
   await enter(code, "123456");
   expect(authClient.signIn.emailOtp).toHaveBeenCalledWith({
@@ -397,7 +577,7 @@ it("signs in with an emailed code when the password is blank", async () => {
   });
   // The session refetch moves a signed-in user on; until then the form stays busy.
   expect(clearSpaceSelection).toHaveBeenCalled();
-  expect(button("Working…").disabled).toBe(true);
+  expect(button("处理中…").disabled).toBe(true);
 });
 
 it("keeps an invite as the destination when switching to sign-in", async () => {
@@ -424,15 +604,15 @@ it("names a new account and keeps the email when going back from the code", asyn
   await enter(host.querySelector('input[name="name"]'), "Ada");
   await enter(host.querySelector('input[name="email"]'), "ada@example.com");
   await submit();
-  await enter(host.querySelector('input[aria-label="Code"]'), "111111");
-  expect(host.querySelector('[role="alert"]')!.textContent).toBe("Invalid code");
-  await act(async () => button("Back").click());
+  await enter(host.querySelector('input[aria-label="邮箱验证码"]'), "111111");
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe("验证码不正确，请重新输入。");
+  await act(async () => button("返回").click());
   expect(host.querySelector<HTMLInputElement>('input[name="email"]')!.value).toBe(
     "ada@example.com",
   );
   await submit();
   expect(authClient.emailOtp.sendVerificationOtp).toHaveBeenCalledTimes(2);
-  await enter(host.querySelector('input[aria-label="Code"]'), "222222");
+  await enter(host.querySelector('input[aria-label="邮箱验证码"]'), "222222");
   expect(authClient.signIn.emailOtp).toHaveBeenLastCalledWith({
     email: "ada@example.com",
     otp: "222222",
@@ -440,7 +620,7 @@ it("names a new account and keeps the email when going back from the code", asyn
   });
   // The session refetch moves a signed-in user on; until then the form stays busy.
   expect(clearSpaceSelection).toHaveBeenCalled();
-  expect(button("Working…").disabled).toBe(true);
+  expect(button("处理中…").disabled).toBe(true);
 });
 
 it("sends the code on the first Continue but never submits an unfinished code", async () => {
@@ -457,7 +637,7 @@ it("sends the code on the first Continue but never submits an unfinished code", 
   const continueButton = host.querySelector<HTMLButtonElement>('button[type="submit"]')!;
   expect(continueButton.disabled).toBe(true);
   await submit();
-  await enter(host.querySelector('input[aria-label="Code"]'), "12345");
+  await enter(host.querySelector('input[aria-label="邮箱验证码"]'), "12345");
   expect(continueButton.disabled).toBe(true);
   await submit();
   expect(authClient.signIn.emailOtp).not.toHaveBeenCalled();
@@ -470,11 +650,11 @@ it("signs in with a typed password and emails a code when it is blank", async ()
   await render();
   const password = host.querySelector<HTMLInputElement>('input[type="password"]')!;
   expect(password.required).toBe(false);
-  expect(host.querySelector('button[type="submit"]')!.textContent).toBe("Continue");
-  expect(host.textContent).not.toContain("Use password");
+  expect(host.querySelector('button[type="submit"]')!.textContent).toBe("获取验证码");
+  expect(host.textContent).not.toContain("使用密码");
   await enter(host.querySelector('input[name="email"]'), "person@example.com");
   await enter(password, "example-password");
-  expect(host.querySelector('button[type="submit"]')!.textContent).toBe("Sign in");
+  expect(host.querySelector('button[type="submit"]')!.textContent).toBe("登录");
   await submit();
   expect(authClient.signIn.email).toHaveBeenCalledWith({
     email: "person@example.com",
@@ -488,7 +668,7 @@ it("leaves the password form unchanged without email codes", async () => {
   await render();
   expect(host.querySelector('input[type="password"]')).not.toBeNull();
   expect(host.querySelector<HTMLInputElement>('input[type="password"]')!.required).toBe(true);
-  expect(host.querySelector('button[type="submit"]')!.textContent).toBe("Sign in");
+  expect(host.querySelector('button[type="submit"]')!.textContent).toBe("登录");
 });
 
 it.each(["in", "up"] as const)(
@@ -505,7 +685,7 @@ it.each(["in", "up"] as const)(
         </MemoryRouter>,
       ),
     );
-    await act(async () => button("Sign in with demo account").click());
+    await act(async () => button("使用演示账号登录").click());
     expect(authClient.signIn.email).toHaveBeenCalledWith(demoAccount);
     expect(host.querySelector("[data-testid=location]")!.textContent).toBe(
       mode === "up" ? "/sign-in" : "/sign-up",
@@ -516,5 +696,5 @@ it.each(["in", "up"] as const)(
 it("offers no demo sign-in on other servers", async () => {
   vi.mocked(fetchAuthCapabilities).mockResolvedValue(codeCapabilities);
   await render();
-  expect(button("Sign in with demo account")).toBeUndefined();
+  expect(button("使用演示账号登录")).toBeUndefined();
 });
