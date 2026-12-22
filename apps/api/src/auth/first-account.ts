@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Auth } from "@rakazo/auth";
 import { checkBreachedPassword } from "@rakazo/auth";
+import { firstAccountEmailSchema } from "@rakazo/contracts";
 import { isMessagingEmail, MAX_PASSWORD_LENGTH } from "@rakazo/core";
 import type { Db, HeldLease } from "@rakazo/db";
 import {
@@ -19,11 +20,12 @@ import type { AppEnv } from "../env.js";
 import {
   firstAccountAvailable,
   firstAccountTokenWhere,
+  lockFirstCompany,
   withFirstAccountSetupTransaction,
 } from "./first-account-link.js";
 
 const firstAccountInput = z.object({
-  email: z.string().trim().toLowerCase().max(254).email(),
+  email: firstAccountEmailSchema,
   password: z.string().min(16).max(MAX_PASSWORD_LENGTH),
   token: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
 });
@@ -31,13 +33,12 @@ const firstAccountInput = z.object({
 async function claimFirstAccount(
   prisma: Db,
   lease: HeldLease,
+  org: string | undefined,
   { email, hash, token }: { email: string; hash: string; token: string },
 ) {
   return withFirstAccountSetupTransaction(prisma, async (tx) => {
     if (!(await firstAccountAvailable(tx))) return { status: 409 } as const;
-    const org = process.env.NODE_ENV === "production" ? companyWorkspaceOrg() : undefined;
-    if (org && email !== process.env.TORCHLING_FIRST_ADMIN_EMAIL?.trim().toLowerCase())
-      return { status: 403 } as const;
+    if (org && !(await lockFirstCompany(tx, org))) return { status: 403 } as const;
     const consumed = await tx.verification.deleteMany({ where: firstAccountTokenWhere(token) });
     if (!consumed.count) return { status: 403 } as const;
 
@@ -55,12 +56,14 @@ async function claimFirstAccount(
       select: { id: true },
     });
     if (org) {
-      // The pre-provisioned company has no members until the one-time setup token is redeemed.
-      const company = await tx.$queryRaw<{ org: string }[]>`SELECT org FROM torchling_governance.company_workspaces
-        WHERE org=${org} AND NOT EXISTS (SELECT FROM public.member WHERE "organizationId"=${org}) FOR UPDATE`;
-      if (!company.length) throw new Error("Expected a new Torchling company");
       await tx.member.create({
-        data: { id: randomUUID(), organizationId: org, userId: user.id, role: "owner", createdAt: new Date() },
+        data: {
+          id: randomUUID(),
+          organizationId: org,
+          userId: user.id,
+          role: "owner",
+          createdAt: new Date(),
+        },
       });
     } else {
       await bootstrapUserSpace(tx, user);
@@ -85,6 +88,8 @@ export function mountFirstAccount(
   }: { env: AppEnv; auth: Auth; prisma: Db; onSetupClosed: () => void },
 ) {
   if (!env.firstAccountSetup) return;
+  const org = process.env.NODE_ENV === "production" ? companyWorkspaceOrg() : undefined;
+  const closed = org ? 403 : 409;
 
   app.post("/api/auth/first-account", async (c) => {
     if (c.req.header("origin") !== new URL(env.webOrigin).origin) return c.body(null, 403);
@@ -108,13 +113,13 @@ export function mountFirstAccount(
       const { token, email, password } = parsed.data;
       if (!(await firstAccountAvailable(prisma))) {
         onSetupClosed();
-        return c.body(null, 409);
+        return c.body(null, closed);
       }
       const verification = await prisma.verification.findUnique({
         where: firstAccountTokenWhere(token),
         select: { id: true },
       });
-      if (!verification) return c.body(null, 403);
+      if (!verification || (org && email !== env.firstAdminEmail)) return c.body(null, 403);
       if (isMessagingEmail(email)) return c.json({ code: "EMAIL_NOT_AVAILABLE" }, 400);
 
       try {
@@ -131,17 +136,19 @@ export function mountFirstAccount(
               return { status: 400, code: "PASSWORD_COMPROMISED" } as const;
             }
             const hash = await context.password.hash(password);
-            return claimFirstAccount(prisma, lease, { email, hash, token });
+            return claimFirstAccount(prisma, lease, org, { email, hash, token });
           },
         );
         if (claim.status === 400) return c.json({ code: claim.code }, 400);
         if (claim.status === 204 || claim.status === 409) onSetupClosed();
+        if (claim.status === 409) return c.body(null, closed);
         if (claim.status === 204) {
           await recordSecurityEvent({
             type: "auth.sign_up",
             userId: claim.userId,
             metadata: { via: "/first-account" },
           });
+          if (org) return c.body(null, 200);
         }
         return c.body(null, claim.status);
       } catch (error) {

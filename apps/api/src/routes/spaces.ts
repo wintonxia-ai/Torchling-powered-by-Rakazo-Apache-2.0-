@@ -382,8 +382,8 @@ async function memberSpaceNavigation(
     ? await deps.prisma.$queryRaw<{ space: string; leader: string }[]>`
       SELECT a.space_id AS space,a.leader FROM torchling_governance.ai_organizations a
       JOIN torchling_governance.ai_org_members am ON am.ai_org=a.id AND am.bot=a.leader
-      JOIN torchling_governance.workflow_coordinators w ON w.org=a.org AND w.owner_id=a.owner_id
-        AND w.space_id=a.space_id AND w.bot=a.leader AND w.active
+      JOIN torchling_governance.current_private_coordinators w ON w.org=a.org AND w.owner_id=a.owner_id
+        AND w.space_id=a.space_id AND w.bot=a.leader
       JOIN public.bots b ON b.id=a.leader AND b."userId"=a.owner_id AND b."spaceId"=a.space_id AND b."archivedAt" IS NULL
       JOIN public.spaces s ON s.id=a.space_id AND s."organizationId"=a.org AND s."pausedAt" IS NULL AND s."deletingAt" IS NULL
       JOIN public.space_members sm ON sm."spaceId"=s.id AND sm."userId"=a.owner_id AND sm."organizationId"=a.org AND sm.role='owner'

@@ -1,3 +1,4 @@
+// @ts-check
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { generateKeyPairSync, sign } from "node:crypto";
@@ -40,7 +41,7 @@ const system = Object.fromEntries(
   ].map((k) => [k, process.env[k]]),
 );
 function invoke(script, args, env = system) {
-  return spawnSync(process.execPath, [join(import.meta.dirname, script + ".mjs"), ...args], {
+  return spawnSync(process.execPath, [join(import.meta.dirname, `${script}.mjs`), ...args], {
     env,
     encoding: "utf8",
     windowsHide: true,
@@ -60,9 +61,10 @@ function write(path, data) {
 }
 function pair(folder, name) {
   const key = generateKeyPairSync("ed25519");
-  write(join(folder, name + ".pub"), key.publicKey.export({ type: "spki", format: "pem" }));
+  write(join(folder, `${name}.pub`), key.publicKey.export({ type: "spki", format: "pem" }));
   return key;
 }
+/** @returns {Record<string, string>} */
 function inputs(root, service, web, key, extra = {}) {
   const resources = {
     ...extra,
@@ -110,7 +112,7 @@ function inputs(root, service, web, key, extra = {}) {
     webManifestDigest: sha256(web),
   };
   const raw = JSON.stringify(plan);
-  const file = join(root, "app", service + ".json");
+  const file = join(root, "app", `${service}.json`);
   write(file, raw);
   return {
     ...system,
@@ -158,7 +160,7 @@ function fixture(control) {
     const api = inputs(root, "api", data, key),
       worker = inputs(root, "worker", data, key);
     const images = Object.fromEntries(
-      ["api", "worker", "web", "edge"].map((x) => [x, "sha256:" + sha256(x)]),
+      ["api", "worker", "web", "edge"].map((x) => [x, `sha256:${sha256(x)}`]),
     );
     write(join(root, "metadata.json"), {
       releaseId: id,
@@ -213,10 +215,11 @@ for (const [name, content] of [
   ["a.css", "@grpc/grpc-js"],
   ["c.mjs.gz", gzipSync("node:http2")],
 ])
-  test("blocks archived " + name + " and current copies", (t) => {
+  test(`blocks archived ${name} and current copies`, (t) => {
     const dir = temp(t),
       archive = temp(t);
     write(join(dir, "index.html"), "ok");
+    assert(typeof name === "string");
     write(join(archive, name), content);
     assert.throws(() => webGate(dir, archive));
     assert.throws(() => webGate(archive));
@@ -240,7 +243,7 @@ test("requires independent trust and detects even re-signed manifest drift", (t)
     assert.throws(() => verifyRelease(root, manifest, trust));
   }
   unlinkSync(join(root, "web/surplus.js"));
-  const data = JSON.parse(readFileSync(manifest));
+  const data = JSON.parse(readFileSync(manifest, "utf8"));
   data.undeclared = true;
   write(manifest, data);
   assert.throws(() => verifyRelease(root, manifest, trust));
@@ -251,10 +254,7 @@ test("requires independent trust and detects even re-signed manifest drift", (t)
 test("signed production preflight uses the real boot snapshot and never prints input values", (t) => {
   const { root, api, worker } = fixture(temp(t));
   const args = (service) => ["--root", root, "--service", service];
-  for (const [name, env] of [
-    ["api", api],
-    ["worker", worker],
-  ]) {
+  for (const [name, env] of Object.entries({ api, worker })) {
     const result = invoke("preflight", args(name), env);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(JSON.parse(result.stdout).sql, 35);
@@ -262,7 +262,7 @@ test("signed production preflight uses the real boot snapshot and never prints i
   for (const patch of [
     { STAGE_A_PLAN_SIGNATURE: "" },
     { STAGE_A_PLAN_SIGNATURE: "AAAA" },
-    { DOCUMENT_PROMOTION_HMAC_SECRET: marker + "!" },
+    { DOCUMENT_PROMOTION_HMAC_SECRET: `${marker}!` },
     { DOCUMENT_PROMOTION_HMAC_SECRET: undefined },
     { TORCHLINK_EXTRA: marker },
     { STAGE_A_RUNTIME_LOOPBACK: "" },
@@ -289,7 +289,7 @@ test("signed production preflight uses the real boot snapshot and never prints i
       checkResources(
         "api",
         { ...api, [name]: "0" },
-        JSON.parse(readFileSync(api.STAGE_A_BOOT_PLAN)),
+        JSON.parse(readFileSync(api.STAGE_A_BOOT_PLAN, "utf8")),
       ),
     );
   for (const service of ["api", "worker"]) {
@@ -297,7 +297,7 @@ test("signed production preflight uses the real boot snapshot and never prints i
     const web = readFileSync(api.STAGE_A_WEB_INVENTORY);
     for (const value of ["", "0", "1"]) {
       const env = inputs(root, service, web, key, { STAGE_A_RUNTIME_LOOPBACK: value });
-      const plan = JSON.parse(readFileSync(env.STAGE_A_BOOT_PLAN));
+      const plan = JSON.parse(readFileSync(env.STAGE_A_BOOT_PLAN, "utf8"));
       assert.throws(() => checkResources(service, env, plan));
       assert.equal(invoke("preflight", args(service), env).status, 1);
       delete env.STAGE_A_RUNTIME_LOOPBACK;
@@ -308,9 +308,40 @@ test("signed production preflight uses the real boot snapshot and never prints i
     checkResources(
       "worker",
       { ...worker, STAGE_A_RUNTIME_TLS_KEY: marker },
-      JSON.parse(readFileSync(worker.STAGE_A_BOOT_PLAN)),
+      JSON.parse(readFileSync(worker.STAGE_A_BOOT_PLAN, "utf8")),
     ),
   );
+});
+test("first admin is a signed production resource, never a server flag", (t) => {
+  const { root, api } = fixture(temp(t));
+  const key = generateKeyPairSync("ed25519");
+  const web = readFileSync(api.STAGE_A_WEB_INVENTORY);
+  const email = "admin@example.invalid";
+  const setup = { RAKAZO_FIRST_ACCOUNT_SETUP: "true", SIGNUPS_ENABLED: "false" };
+  const check = (service, env, expected) => {
+    const result = invoke("preflight", ["--root", root, "--service", service], env);
+    assert.equal(result.status, expected, result.stderr);
+    assert.ok(!(result.stdout + result.stderr).includes(email));
+    if (!expected) assert.equal(JSON.parse(result.stdout).verified, true);
+  };
+  for (const service of ["api", "worker"]) {
+    const extra = service === "api" ? setup : {};
+    const env = inputs(root, service, web, key, { ...extra, TORCHLING_FIRST_ADMIN_EMAIL: email });
+    check(service, env, 0);
+    check(service, { ...env, TORCHLING_FIRST_ADMIN_EMAIL: "other@example.invalid" }, 1);
+    check(service, { ...env, TORCHLING_UNDECLARED_TEST: "0" }, 1);
+  }
+  for (const patch of [
+    {},
+    { TORCHLING_FIRST_ADMIN_EMAIL: "invalid" },
+    { TORCHLING_FIRST_ADMIN_EMAIL: "admin@messaging.invalid" },
+    { TORCHLING_FIRST_ADMIN_EMAIL: email, SIGNUPS_ENABLED: "true" },
+    { TORCHLING_FIRST_ADMIN_EMAIL: email, AUTH_PASSWORD_ENABLED: "false" },
+    { TORCHLING_FIRST_ADMIN_EMAIL: email, TORCHLING_ISOLATED_DRAFTS: "0" },
+  ])
+    check("api", inputs(root, "api", web, key, { ...setup, ...patch }), 1);
+  const unsigned = inputs(root, "api", web, key, setup);
+  check("api", { ...unsigned, TORCHLING_FIRST_ADMIN_EMAIL: email }, 1);
 });
 test("rollback binds a signed predecessor and ticket to the environment, with lock and replay protection", (t) => {
   const dir = temp(t),
@@ -342,10 +373,14 @@ test("rollback binds a signed predecessor and ticket to the environment, with lo
   write(file, "invalid");
   assert.throws(() => rollback(apply, env));
   write(file, "api.js");
-  assert.equal(rollback(apply, env).completed, 6);
+  const applied = rollback(apply, env);
+  assert("completed" in applied);
+  assert.equal(applied.completed, 6);
   const state = join(dir, "state/C1.json");
   const first = readFileSync(state);
-  assert.equal(rollback(apply, env).completed, 6);
+  const repeated = rollback(apply, env);
+  assert("completed" in repeated);
+  assert.equal(repeated.completed, 6);
   assert.deepEqual(first, readFileSync(state));
   assert.ok(!existsSync(lock));
   write(join(dir, "tickets/C1.json"), "{}");

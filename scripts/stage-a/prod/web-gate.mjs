@@ -76,6 +76,12 @@ export function webGate(dist = "apps/web/dist", archive) {
   ensure(files.length > 0, "empty dist");
   return { files, archive: archive ? scan(archive) : [] };
 }
+/**
+ * @template {string} S
+ * @template {string} [B=never]
+ * @param {S[]} strings
+ * @param {B[]} [booleans]
+ */
 export function options(strings, booleans = []) {
   const spec = Object.fromEntries([
     ...strings.map((k) => [k, { type: "string" }]),
@@ -83,7 +89,7 @@ export function options(strings, booleans = []) {
   ]);
   const { values, tokens } = parseArgs({ options: spec, tokens: true });
   ensure(tokens.length === Object.keys(values).length, "duplicate option");
-  return values;
+  return /** @type {Partial<Record<S, string> & Record<B, boolean>>} */ (values);
 }
 export async function cli(name, run) {
   try {

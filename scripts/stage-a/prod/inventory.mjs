@@ -36,7 +36,7 @@ export function sqlInventory(path) {
   const { verifiedFiles } = verifyManifest(path);
   ensure(verifiedFiles === 35);
   const order = regular(join(path, "00-manifest/order.json"));
-  const sql = JSON.parse(order).files;
+  const sql = JSON.parse(order.toString("utf8")).files;
   ensure(sql.length === verifiedFiles);
   return {
     orderSha256: sha256(order),
@@ -52,7 +52,7 @@ export function buildInventory(root) {
   directory(root, ["metadata.json", "app", "web", "stage-a", ...(old ? ["archive"] : [])]);
   directory(app, entries);
   const meta = regular(join(root, "metadata.json"));
-  const m = JSON.parse(meta);
+  const m = JSON.parse(meta.toString("utf8"));
   exact(m, ["releaseId", "target", "gitSha", "configVersion", "previous", "images"]);
   exact(m.previous, ["releaseId", "sha256"]);
   exact(m.images, ["api", "worker", "web", "edge"]);
@@ -80,7 +80,7 @@ export function buildInventory(root) {
       ),
     );
   const webBuildId = regular(join(web, "build-id")).toString().trim();
-  const inventory = JSON.parse(regular(join(web, "stage-a-web.json")));
+  const inventory = JSON.parse(regular(join(web, "stage-a-web.json")).toString("utf8"));
   ensure(validId(webBuildId) && inventory.buildId === webBuildId);
   exact(inventory.flags, ["VITE_TORCHLING_V3"]);
   ensure(
@@ -95,7 +95,7 @@ export function buildInventory(root) {
     const data = regular(join(app, name));
     ensure(data.length);
     if (name.endsWith(".json")) {
-      const plan = JSON.parse(data);
+      const plan = JSON.parse(data.toString("utf8"));
       ensure(
         plan.profile === "production" &&
           equal(plan.webManifestDigest, files.get("stage-a-web.json").sha256),

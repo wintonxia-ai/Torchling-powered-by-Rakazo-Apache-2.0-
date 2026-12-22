@@ -1,3 +1,4 @@
+// @ts-check
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { tsImport } from "tsx/esm/api";
@@ -38,7 +39,7 @@ const torch = [
   "TORCHLINK_BOT_MAIL_DOMAIN",
 ];
 const settings =
-  /^(?:STAGE_A_(?:MODEL|SIGNER|BILLING|EVOLUTION_|RUNTIME_)|TORCHLINK_|DATABASE_|REALTIME_|DB_|STORAGE_|PUBLIC_KEY|MASTER_KEY_|VAPID_|S3_|MODEL_|QUEUE_|SIGNING_|AUTH_|BETTER_AUTH_|USER_DEVICE|DOCUMENT_|TRUSTED_PROXIES|CLIENT_IP_HEADER|API_|ENCRYPTION_|CONTENT_ENCRYPTION|GRAPHILE_|RUN_DRAIN_|SIGNUP|OIDC_|RAKAZO_EXTRA_AUTH_)/i;
+  /^(?:STAGE_A_(?:MODEL|SIGNER|BILLING|EVOLUTION_|RUNTIME_)|TORCHLINK_|DATABASE_|REALTIME_|DB_|STORAGE_|PUBLIC_KEY|MASTER_KEY_|VAPID_|S3_|MODEL_|QUEUE_|SIGNING_|AUTH_|BETTER_AUTH_|USER_DEVICE|DOCUMENT_|TRUSTED_PROXIES|CLIENT_IP_HEADER|API_|ENCRYPTION_|CONTENT_ENCRYPTION|GRAPHILE_|RUN_DRAIN_|SIGNUP|OIDC_|RAKAZO_EXTRA_AUTH_|TORCHLING_FIRST_ADMIN_EMAIL$|RAKAZO_FIRST_ACCOUNT_SETUP$)/i;
 export function checkResources(service, env, plan) {
   ensure(
     ["api", "worker"].includes(service) &&
@@ -128,16 +129,16 @@ export async function preflight(service, root) {
   const dist = join(root, "web");
   ensure(["api", "worker"].includes(service));
   ensure(
-    equal(sha256(plan), sha256(regular(join(root, "app", service + ".json")))) &&
+    equal(sha256(plan), sha256(regular(join(root, "app", `${service}.json`)))) &&
       equal(sha256(web), sha256(regular(join(dist, "stage-a-web.json")))),
   );
-  checkResources(service, env, JSON.parse(plan));
+  checkResources(service, env, JSON.parse(plan.toString("utf8")));
   const { checkSnapshot } = await tsImport(
     "../../../packages/core/src/node/stage-a-preflight/snapshot.ts",
     import.meta.url,
   );
   ensure(checkSnapshot()?.profile === "production");
-  const parsed = JSON.parse(web);
+  const parsed = JSON.parse(web.toString("utf8"));
   exact(parsed.flags, ["VITE_TORCHLING_V3"]);
   ensure(
     parsed.flags.VITE_TORCHLING_V3 === "1" &&
@@ -162,5 +163,6 @@ export async function preflight(service, root) {
 if (import.meta.main)
   await cli("preflight", async () => {
     const args = options(["root", "service"]);
+    if (typeof args.root !== "string") throw Error("missing release root");
     return preflight(args.service, resolve(args.root));
   });

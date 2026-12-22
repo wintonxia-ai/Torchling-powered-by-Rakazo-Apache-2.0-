@@ -14,6 +14,7 @@ const upgrade = {
   "Sec-WebSocket-Version": "13",
   "Sec-WebSocket-Key": randomBytes(16).toString("base64"),
 };
+/** @type {Array<[string, number, Record<string, string>?, string?]>} */
 const probes = [
   ["/health", 200],
   ["/internal/health", 404],

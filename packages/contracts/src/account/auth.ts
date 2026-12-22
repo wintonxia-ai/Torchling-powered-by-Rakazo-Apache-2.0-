@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export const firstAccountEmailSchema = z.string().trim().toLowerCase().max(254).email();
+
 export const signInProviderSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),

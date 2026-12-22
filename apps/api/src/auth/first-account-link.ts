@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { MESSAGING_EMAIL_SUFFIX } from "@rakazo/core";
 import type { Db, Prisma } from "@rakazo/db";
-import { runAsSystem } from "@rakazo/db";
+import { companyWorkspaceOrg, runAsSystem } from "@rakazo/db";
 
 const verificationId = "rakazo:first-account";
 const linkLifetimeMs = 15 * 60 * 1000;
@@ -67,10 +67,27 @@ export function withFirstAccountSetupTransaction<T>(
   );
 }
 
+// Serialize with FK checks on member inserts without granting UPDATE on governance data.
+// Read membership in a new statement after acquiring the parent lock.
+export async function lockFirstCompany(tx: Prisma.TransactionClient, org: string) {
+  const parent = await tx.$queryRaw<
+    { id: string }[]
+  >`SELECT id FROM public.organization WHERE id=${org} FOR UPDATE`;
+  if (!parent.length) return false;
+  const company = await tx.$queryRaw<{ org: string }[]>`
+    SELECT c.org FROM torchling_governance.company_workspaces c
+    JOIN public.spaces s ON s.id=c.shared AND s."organizationId"=c.org
+    WHERE c.org=${org} AND s."pausedAt" IS NULL AND s."deletingAt" IS NULL
+      AND NOT EXISTS (SELECT FROM public.member WHERE "organizationId"=c.org)`;
+  return company.length === 1;
+}
+
 export async function issueFirstAccountLink(prisma: Db, origin: string, now = Date.now()) {
   return runAsSystem("issue a private first-account link", () =>
     withFirstAccountSetupTransaction(prisma, async (tx) => {
       if (!(await firstAccountAvailable(tx))) return null;
+      const org = process.env.NODE_ENV === "production" ? companyWorkspaceOrg() : undefined;
+      if (org && !(await lockFirstCompany(tx, org))) return null;
       const token = randomBytes(32).toString("base64url");
       const value = tokenDigest(token);
       const expiresAt = new Date(now + linkLifetimeMs);

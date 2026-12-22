@@ -67,7 +67,7 @@ export function rollback(args, env = process.env) {
       "public-key": join(control, "change.pub"),
       signature: join(control, "tickets", ticket + ".sig"),
     });
-    const binding = JSON.parse(approved);
+    const binding = JSON.parse(approved.toString("utf8"));
     exact(binding, [
       "ticket",
       "target",
@@ -91,7 +91,7 @@ export function rollback(args, env = process.env) {
     const adapter = join(control, "application-switch.mjs");
     const journal = join(control, "state", ticket + ".json");
     const state = existsSync(journal)
-      ? JSON.parse(regular(journal))
+      ? JSON.parse(regular(journal).toString("utf8"))
       : { approval: sha256(approved), completed: 0 };
     ensure(
       equal(state.approval, sha256(approved)) &&
@@ -116,7 +116,7 @@ export function rollback(args, env = process.env) {
           cwd: control,
         },
       );
-      const receipt = JSON.parse(response);
+      const receipt = JSON.parse(response.toString("utf8"));
       ensure(
         receipt.ok === true &&
           receipt.step === step &&

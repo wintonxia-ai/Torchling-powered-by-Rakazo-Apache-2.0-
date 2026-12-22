@@ -1,5 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
+import { firstAccountEmailSchema } from "@rakazo/contracts";
+import { isMessagingEmail } from "../../account/signup-policy.js";
 import { hasRuntimeLoopback, verifyDescriptor } from "./descriptor.js";
 import type { BootProfile, BootProvenance, ResolvedBootConfig } from "./index.js";
 import { assertCleanBoot, assertCleanBootSources, CleanBootViolationError } from "./index.js";
@@ -61,9 +63,39 @@ export function checkSnapshot(): BootSnapshot | undefined {
     )
       throw Error();
     if (env.RAKAZO_ENV_FILE && env.RAKAZO_ENV_FILE !== "none") throw Error();
+    const email = env.TORCHLING_FIRST_ADMIN_EMAIL;
+    if (
+      plan.profile === "production" &&
+      (email !== undefined ||
+        (env.TORCHLING_PRODUCTION_GOVERNANCE === "1" && env.RAKAZO_FIRST_ACCOUNT_SETUP === "true"))
+    ) {
+      if (
+        env.TORCHLING_PRODUCTION_GOVERNANCE !== "1" ||
+        !env.TORCHLING_COMPANY_WORKSPACE_ORG?.trim() ||
+        !email ||
+        email.trim() !== email ||
+        !firstAccountEmailSchema.safeParse(email).success ||
+        isMessagingEmail(email) ||
+        !Object.hasOwn(plan.resources, "TORCHLING_FIRST_ADMIN_EMAIL")
+      )
+        throw Error();
+      if (
+        env.RAKAZO_FIRST_ACCOUNT_SETUP === "true" &&
+        (!Object.hasOwn(plan.resources, "RAKAZO_FIRST_ACCOUNT_SETUP") ||
+          !Object.hasOwn(plan.resources, "SIGNUPS_ENABLED") ||
+          (env.SIGNUPS_ENABLED !== "false" && env.SIGNUPS_ENABLED !== "0") ||
+          (env.AUTH_PASSWORD_ENABLED !== undefined && env.AUTH_PASSWORD_ENABLED !== "true") ||
+          env.RAKAZO_DESKTOP_STACK_TOKEN)
+      )
+        throw Error();
+    }
     const flags: Record<string, string> = {};
     for (const [key, value] of Object.entries(env)) {
-      if (key.startsWith("TORCHLING_") && key !== "TORCHLING_COMPANY_WORKSPACE_ORG")
+      if (
+        key.startsWith("TORCHLING_") &&
+        key !== "TORCHLING_COMPANY_WORKSPACE_ORG" &&
+        !(plan.profile === "production" && key === "TORCHLING_FIRST_ADMIN_EMAIL")
+      )
         flags[key] = value ?? "";
       if (/^VITE_TORCHLING_|^(?:DEMO|TEST|MOCK|FAKE|SCRIPTED)_/.test(key)) throw Error();
     }
