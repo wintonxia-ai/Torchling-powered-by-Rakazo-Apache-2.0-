@@ -3768,7 +3768,63 @@
       "path": "yansheng/governance/prod-install/10-validate.sql",
       "phase": "validate",
       "role": "tlowner",
-      "sha256": "6fc20885ca84e2d75f3e58a7a55fe5dc63f5ad72faef3480faecf880c802ba29"
+      "sha256": "821c76852453cb709efb671818dee424fb8506ed25af190905c489f40be72700"
+    },
+    {
+      "step": 519,
+      "path": "apps/api/src/routes/torchling-dialogues/messaging.sql",
+      "phase": "runtime",
+      "role": "tlowner",
+      "sha256": "401ef7d521af8a79815ff0556803c3cc29416a257699d947903b9e28ed62e040"
+    },
+    {
+      "step": 520,
+      "path": "apps/api/src/routes/torchling-groups/messaging.sql",
+      "phase": "runtime",
+      "role": "tlowner",
+      "sha256": "edf6b3a11b9c37cb0b4bb16505a87c8446e0a707df0c153f32db8b0bdbfac215"
+    },
+    {
+      "step": 521,
+      "path": "apps/api/src/routes/governance/rich-file-preview.sql",
+      "phase": "runtime",
+      "role": "tlowner",
+      "sha256": "b96ee324a002a06622632a0cdbe00c0acc74770a2de98d768a941e3939f47f38"
+    },
+    {
+      "step": 522,
+      "path": "yansheng/governance/prod-install/11-messaging.sql",
+      "phase": "runtime",
+      "role": "tlowner",
+      "sha256": "64dcd76f8dd5846c179087192fdadb70fe05bda7b0aae7b25111531f017e6ad5"
+    },
+    {
+      "step": 523,
+      "path": "yansheng/governance/prod-install/12-debug-workflow.sql",
+      "phase": "runtime",
+      "role": "tlowner",
+      "sha256": "bfc9aa2a1d20decc66cd93a42cfbf9a2db6f9a6aaec5bc7f682225b74a851b47"
+    },
+    {
+      "step": 524,
+      "path": "yansheng/governance/prod-install/13-runtime-projections.sql",
+      "phase": "runtime",
+      "role": "tlowner",
+      "sha256": "64d2c71feb59c241bc928104a2613ec1332705658614063b8eaad92267d50bab"
+    },
+    {
+      "step": 525,
+      "path": "yansheng/governance/prod-install/14-service-scopes.sql",
+      "phase": "runtime",
+      "role": "tlowner",
+      "sha256": "1ae88c0137860dfd3041312de7d557198279420126a2844692a491a305bed961"
+    },
+    {
+      "step": 526,
+      "path": "yansheng/governance/prod-install/15-force.sql",
+      "phase": "runtime",
+      "role": "tlowner",
+      "sha256": "103d68f301ebd6cd5ea87500d2506adbf5baa2ef4eb18ceab045538da301b49d"
     }
   ]
 }

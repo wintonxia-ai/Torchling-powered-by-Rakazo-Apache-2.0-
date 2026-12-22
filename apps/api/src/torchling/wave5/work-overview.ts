@@ -135,7 +135,7 @@ async function scan(ctx: Context, id: string | null, botId?: string) {
  WHERE $6::text IS NOT NULL AND t.mode='supervision' AND t.bot=w.lead_bot_id AND t.assignment=c.thread_id AND t.space=c.space_id
  AND EXISTS(SELECT FROM jsonb_array_elements(torchling_governance.workbench_conversation($1,$6,t.assignment,'history',NULL,NULL,NULL,NULL)->'turns') m WHERE m->>'id'=c.message_id AND m->>'state'='done')) sup ON c.host_kind IN ('service_message','workbench')
  WHERE c.work_id=w.id AND c.org=w.org AND c.space_id=w.space_id AND c.thread_id=e.origin_thread_id AND c.message_id=e.origin_message_id
- AND ((c.host_kind='managed_group' AND EXISTS(SELECT FROM torchling_governance.group_messages gm WHERE gm.org=c.org AND gm.space_id=c.space_id AND gm.group_id=gc.group_id AND gm.message_id=c.message_id))
+ AND ((c.host_kind='managed_group' AND EXISTS(SELECT FROM torchling_governance.group_readable_messages gm WHERE gm.org=c.org AND gm.space_id=c.space_id AND gm.group_id=gc.group_id AND gm.message_id=c.message_id))
  OR (c.host_kind='native_group' AND ng.id IS NOT NULL AND EXISTS(SELECT FROM public.messages m WHERE m."threadId"=nt.id AND m.id=c.message_id))
  OR (c.host_kind IN ('workbench','service_message') AND (sup.assignment IS NOT NULL OR
  (nt."botId"=w.lead_bot_id AND nt."groupId" IS NULL AND EXISTS(SELECT FROM public.messages m WHERE m."threadId"=nt.id AND m.id=c.message_id AND NOT torchling_governance.workbench_hidden('thread',nt.id,m.id)))

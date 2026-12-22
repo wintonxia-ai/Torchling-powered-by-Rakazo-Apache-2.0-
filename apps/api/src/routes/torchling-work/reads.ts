@@ -247,7 +247,7 @@ async function readableGroup(ctx: Context, pair: Source) {
   } = await ctx.tx.query<{ id: string }>(
     managed
       ? `SELECT g.group_id id FROM torchling_governance.group_conversations g
- JOIN torchling_governance.group_messages m ON m.group_id=g.group_id AND m.org=g.org AND m.space_id=g.space_id
+ JOIN torchling_governance.group_readable_messages m ON m.group_id=g.group_id AND m.org=g.org AND m.space_id=g.space_id
  WHERE g.org=$1 AND g.space_id=$2 AND g.thread_id=$3 AND m.message_id=$4`
       : `SELECT g.id FROM public.chat_groups g JOIN public.threads t ON t."groupId"=g.id JOIN public.messages m ON m."threadId"=t.id
  WHERE g."userId"=$1 AND g."spaceId"=$2 AND t.id=$3 AND m.id=$4 AND g."archivedAt" IS NULL`,

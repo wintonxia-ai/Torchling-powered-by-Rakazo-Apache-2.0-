@@ -83,7 +83,7 @@ async function directory(ctx: Context) {
     const {
       rows: [coordinator],
     } = await ctx.tx.query<{ bot: string }>(
-      "SELECT bot FROM torchling_governance.workflow_coordinators WHERE org=$1 AND space_id=$2 AND owner_id=$3 AND active",
+      "SELECT bot FROM torchling_governance.current_private_coordinators WHERE org=$1 AND space_id=$2 AND owner_id=$3",
       keys(ctx),
     );
     return {

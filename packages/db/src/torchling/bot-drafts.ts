@@ -189,7 +189,7 @@ export function nativeTaskAccess(pool: Pool) {
       } = await tx.query(
         `SELECT d.grant_id,d.space_id,d.bot_id,d.user_id,d.revision,d.epoch,g.project_id,g.task_id
         FROM torchling_governance.chat_task_grants b
-        JOIN torchling_governance.project_grants g USING(grant_id)
+        JOIN torchling_governance.bound_project_tasks g USING(grant_id)
         LEFT JOIN torchling_governance.chat_dispatch d ON d.native_task_id=b.native_task_id
         WHERE b.native_task_id=$1`,
         [taskId],
@@ -236,6 +236,10 @@ export function accessDraftDownload(
 ) {
   return transaction(pool, async (tx) => {
     const traceId = randomUUID();
+    await tx.query(
+      "SELECT set_config('app.user_id',$1,true),set_config('app.draft_key_id',$2,true),set_config('app.rls_bypass','off',true)",
+      [caller.userId, caller.keyId],
+    );
     let draftId = mode === "issue" ? ref : null;
     if (mode === "read") {
       const tokenHash = createHash("sha256").update(ref).digest("hex");

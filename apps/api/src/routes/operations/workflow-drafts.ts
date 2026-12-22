@@ -71,7 +71,7 @@ export function mountWorkflowDrafts(
               (await prisma.$queryRaw`SELECT bot, bot_name AS name, role_key AS "roleId", role_name AS role,
           COALESCE(array_to_string(v.deliverables,chr(10)),'变更、测试报告和提交记录') AS output, ''::text AS criteria
           FROM torchling_governance.workflow_node_engineering_roles r
-          LEFT JOIN torchling_governance.position_versions v ON role_key='position/'||v.id::text WHERE org=${org} AND uid=${actor.userId}
+          LEFT JOIN torchling_governance.published_positions v ON role_key='position/'||v.id::text WHERE org=${org} AND uid=${actor.userId}
           AND home=${actor.spaceId} AND bot=${cfg.bot_id} AND ${"gateway:" + cfg.task_kind}=ANY(task_capabilities) ORDER BY role_name`) as {
                 bot: string;
                 name: string;

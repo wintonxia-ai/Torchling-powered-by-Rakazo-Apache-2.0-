@@ -37,7 +37,7 @@ export async function ownedBots(db: PoolClient, s: Scope, botId?: string) {
  OR EXISTS (SELECT FROM torchling_governance.ai_organizations a WHERE a.org=$1 AND a.space_id=$2 AND a.owner_id=$3 AND a.service_scope = 'internal'))
  AND NOT EXISTS(SELECT FROM torchling_governance.representative_posts WHERE bot=b.id)
  AND NOT EXISTS(SELECT FROM torchling_governance.public_bot_resource_spaces WHERE bot=b.id)
- AND NOT EXISTS(SELECT FROM torchling_governance.principals WHERE bot_id=b.id AND platform='rakazo' AND (kind='public_ai' OR status<>'active'))
+ AND NOT EXISTS(SELECT FROM torchling_governance.excluded_runtime_bots WHERE bot_id=b.id)
  ORDER BY b.name,b.id`,
     [...tenantKeys(s), botId ?? null],
   );

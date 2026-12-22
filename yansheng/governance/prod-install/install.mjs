@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const fromDb = createRequire(join(root, "packages/db/package.json"));
-const planHash = "77fd98331ef1c5afe546c61e4fb21e1929567a7b28433591b3185c8022a23b87";
+const planHash = "b8d75e4fd349997dc4115a82969f33a128abbd5934518c15418718aacebfacdd";
 const count = 377;
 const cli = "apps/api/dist/cli/migrate-database.js";
 const read = (path) => readFileSync(join(root, path));
@@ -306,6 +306,44 @@ async function audit(db, tables) {
     [tables],
   );
   assert.ok(r.n === tables.length && r.forced, "Unexpected a_* inventory or RLS");
+  // Verify effective ACLs again even when the ledger skips every SQL step.
+  await db.query("SELECT torchling_governance.check_governance_access()");
+  const { secured } = await one(
+    db,
+    `SELECT count(*)=311 AND bool_and(relrowsecurity AND relforcerowsecurity)
+      AND NOT has_any_column_privilege('rakazo_app','torchling_governance.workflow_coordinators','SELECT')
+      AND NOT has_any_column_privilege('rakazo_app','torchling_governance.company_workspaces','UPDATE')
+      AND NOT has_any_column_privilege('rakazo_app','torchling_governance.bot_debug_grants','INSERT,UPDATE')
+      AND NOT has_table_privilege('rakazo_app','torchling_governance.bot_debug_grants','DELETE,TRUNCATE')
+      AND NOT EXISTS (SELECT FROM unnest(ARRAY['org','scope_kind','scope_key']) k
+        WHERE has_column_privilege('rakazo_app','torchling_governance.a_doc_revocation_fences',k,'UPDATE'))
+      AND (SELECT count(*)=8 AND bool_and('security_barrier=true'=ANY(reloptions))
+        FROM pg_class WHERE relnamespace='torchling_governance'::regnamespace AND relkind='v'
+          AND relname IN ('personal_debug_events','active_bot_debuggers','group_readable_messages',
+          'visible_group_files','authored_group_files','own_chat_uploads','own_coordinator','current_workflow_engineering_jobs')) AS secured
+     FROM pg_class WHERE relnamespace='torchling_governance'::regnamespace AND relkind IN ('r','p')`,
+  );
+  assert.ok(secured, "Unexpected runtime privileges, view barriers or governance RLS");
+  const { retention } = await one(
+    db,
+    `SELECT bool_and(c.relrowsecurity AND c.relforcerowsecurity
+       AND NOT has_table_privilege('rakazo_app',c.oid,'DELETE,TRUNCATE,TRIGGER')
+       AND NOT has_any_column_privilege('rakazo_app',c.oid,'REFERENCES')
+       AND (SELECT count(*) FROM pg_policy WHERE polrelid=c.oid) = expected.policies
+       AND ARRAY(SELECT attname::text FROM pg_attribute
+         WHERE attrelid=c.oid AND attnum>0 AND NOT attisdropped
+           AND has_column_privilege('rakazo_app',c.oid,attnum,expected.action)
+         ORDER BY attname COLLATE "C") = expected.columns) AS retention
+     FROM (VALUES
+       ('provider_dispatch_events',4,'SELECT',ARRAY['attempt','org','payload_expires','payload_sealed','phase','run','space','uid']),
+       ('provider_dispatch_events',4,'UPDATE',ARRAY['payload_sealed','payload_state']),
+       ('bot_debug_accesses',2,'INSERT',ARRAY['attempt','operation','org','reason','result','run','space','uid']),
+       ('bot_debug_accesses',2,'SELECT',ARRAY[]::text[]),
+       ('bot_debug_accesses',2,'UPDATE',ARRAY[]::text[])
+     ) expected(relation,policies,action,columns)
+     JOIN pg_class c ON c.oid=('torchling_governance.'||expected.relation)::regclass`,
+  );
+  assert.ok(retention, "Unexpected Bot debug retention privileges or RLS");
   const { safe } = await one(
     db,
     `SELECT EXISTS (SELECT FROM rakazo_private.rls_bypass_keys)
@@ -394,6 +432,7 @@ async function main() {
       skipped: done,
       applied: recorded - done,
       forced: tables.length,
+      governanceForced: 311,
     });
   } finally {
     await Promise.all([owner.end(), dba?.end()]);

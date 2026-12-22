@@ -84,14 +84,14 @@ export function mountWorkflowRuns(
         if (!home) throw new ClientError("FORBIDDEN", "请在私人工作台管理个人工作流");
         const [grant] = await tx.$queryRaw<
           { revision: number; active: boolean; bot: string }[]
-        >`SELECT revision,active,bot FROM torchling_governance.workflow_coordinators WHERE org=${org} AND owner_id=${uid} AND space_id=${space}`;
+        >`SELECT revision,active,bot FROM torchling_governance.own_coordinator WHERE org=${org} AND owner_id=${uid} AND space_id=${space}`;
         if (op?.action === "coordinate") {
           if (!home.bot) throw new ClientError("BAD_REQUEST", "请先指定私人主 Bot");
-          const n =
-            await tx.$executeRaw`INSERT INTO torchling_governance.workflow_coordinators(org,owner_id,space_id,bot,active,revision)
-            SELECT ${org},${uid},${space},${home.bot},${op.active},1 WHERE ${op.revision}::int=0 OR EXISTS(SELECT 1 FROM torchling_governance.workflow_coordinators WHERE org=${org} AND owner_id=${uid} AND space_id=${space} AND revision=${op.revision}::int)
-            ON CONFLICT(org,owner_id,space_id) DO UPDATE SET bot=excluded.bot,active=excluded.active,revision=workflow_coordinators.revision+1,changed_at=now() WHERE workflow_coordinators.revision=${op.revision}::int`;
-          if (!n) throw new ClientError("CONFLICT", "协调授权已更新，请刷新");
+          const [changed] = await tx.$queryRaw<
+            { ok: boolean }[]
+          >`SELECT torchling_governance.pi_coordinate(
+            ${org},${uid},${space},${home.bot},${op.active},${op.revision}::int) AS ok`;
+          if (!changed?.ok) throw new ClientError("CONFLICT", "协调授权已更新，请刷新");
           return { ok: true };
         }
         if (op?.action === "unbind_routine") {

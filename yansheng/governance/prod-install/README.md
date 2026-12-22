@@ -23,7 +23,7 @@ node yansheng/governance/prod-install/install.mjs --check
 node yansheng/governance/prod-install/install.mjs --database empty_release
 ```
 
-命令遇错退出非零。成功时末条 JSON 事件为 `complete`。首轮应显示 `prisma=377, applied=141, skipped=0, forced=117`，复验应显示 `prisma=377, applied=0, skipped=141, forced=117`。禁止重放旧诊断清单或单独执行新 SQL 文件。
+命令遇错退出非零。成功时末条 JSON 事件为 `complete`。首轮应显示 `prisma=377, applied=149, skipped=0, forced=117, governanceForced=311`，复验应显示 `prisma=377, applied=0, skipped=149, forced=117, governanceForced=311`。禁止重放旧诊断清单或单独执行新 SQL 文件。
 
 ## 顺序和恢复
 
@@ -31,4 +31,6 @@ node yansheng/governance/prod-install/install.mjs --database empty_release
 2. 首次启动在独立模式创建强制 RLS 的 `torchling_install.migrations`。同时准备 Graphile 0.18.0 空元数据表，调用其原生迁移器完成 20 项队列迁移。Prisma 有迁移会在队列模式存在时调用 add_job，因此必须先完成整个队列安装。不得手工填入迁移编号。
 3. 每次运行都调用正式迁移 CLI，核对原生账本 377 条 SHA-256。随后按步骤号执行治理部分。两份依赖脚本按顺序各出现两次，各自记账。426–431 使用独立静态空库版本，保留 Wave 1 的业务检查和保护条件，不执行克隆脚本。
 4. 原脚本自带事务时，安装器按原始字节分段发送 BEGIN、主体和 COMMIT，在提交前写入同一事务的账本。无显式事务的文件另加事务。已提交的完整前缀按步骤、路径、角色、SQL 摘要和清单摘要逐条核验。遇错回滚当前 SQL；修复环境、核实失败原因后，仅在仍为空库、原生账本无失败记录且发布内容一致时重试。不得清空、伪造或补写账本。若迁移本身需要修改，应重新审定发布包并另建空库。
-5. W5 特例只匹配 workspace_lead 的确切签名、不可转授的 EXECUTE 和指定角色关系。Worker 轮询保留带密钥的系统上下文及租户访问约束。最后验证历史延迟外键和 CHECK 约束。源码逆向补丁仅撤销安装文件，不回退数据库。
+5. W5 特例只匹配 workspace_lead 的确切签名、不可转授的 EXECUTE 和指定角色关系。Worker 轮询保留带密钥的系统上下文及租户访问约束。最后验证历史延迟外键和 CHECK 约束。源码逆向补丁仅撤销源码和安装文件，不回退数据库。
+
+第 519–521 步依次载入私聊、群聊、富文件 SQL，发布目录须包含清单中的三份 apps/api/src/routes 文件。第 522–526 步建立受限投影和行策略，核验全部 311 张治理表与其中 117 张 a_* 表。仅适用于新空库，旧账本不可改写。新 API、Worker 与清单应配套部署。

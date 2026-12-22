@@ -49,7 +49,7 @@ export async function effectiveTaskRoles(
       p.definition->>'quality' AS criteria
     FROM torchling_governance.skill_center_bot_roles(${org},${scope.userId},${scope.spaceId},${scope.botId}) r
     JOIN torchling_governance.skill_center_role_catalog(${org}) c ON c.id=r.id
-    LEFT JOIN torchling_governance.position_versions v ON 'position/'||v.id::text=r.id
+    LEFT JOIN torchling_governance.published_positions v ON 'position/'||v.id::text=r.id
     LEFT JOIN torchling_governance.bot_role_proposals p ON p.org=${org} AND p.status='published' AND 'private/'||p.id::text=r.id
     ORDER BY r.id`;
   if (!rows.length) return [];

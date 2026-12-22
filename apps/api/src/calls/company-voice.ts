@@ -1,7 +1,7 @@
 import { ORPCError } from "@orpc/server";
 import { ClientError } from "@rakazo/core";
 import type { EnterpriseVoiceInfo, PolicyActor } from "@rakazo/db";
-import { companyPolicyOrg, companyWorkspaceOrg } from "@rakazo/db";
+import { companyPolicyOrg, companyWorkspaceOrg, runAsSystem } from "@rakazo/db";
 import type { VoiceDeps } from "./voice.js";
 import { putVoiceSecret, voiceContext } from "./voice.js";
 
@@ -17,11 +17,12 @@ export function dictationOnly(input: { voiceId?: string; sttModel?: string; ttsM
 
 export async function loadCompanyVoice(deps: VoiceDeps, actor: PolicyActor, provider?: string) {
   const org = await companyPolicyOrg(deps.prisma, actor);
-  const rows = await deps.prisma.$queryRaw<
-    (EnterpriseVoiceInfo & { secretId: string; ciphertext: string })[]
-  >`
-    SELECT org AS id,provider,"voiceId","speechModel","secretId",ciphertext FROM torchling_governance.company_voice
-    WHERE org=${org} AND (${provider ?? null}::text IS NULL OR provider=${provider ?? null})`;
+  const rows = await runAsSystem(
+    "Load voice for the verified company",
+    () => deps.prisma.$queryRaw<(EnterpriseVoiceInfo & { secretId: string; ciphertext: string })[]>`
+    SELECT org AS id,provider,"voiceId","speechModel","secretId",ciphertext FROM torchling_governance.service_voice
+    WHERE org=${org} AND (${provider ?? null}::text IS NULL OR provider=${provider ?? null})`,
+  );
   const row = rows[0];
   if (!row) return null;
   const apiKey = await deps.secrets.load(row.ciphertext, row.secretId);

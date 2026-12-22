@@ -47,7 +47,7 @@ export async function resolveAnchor(ctx: Context, a: Anchor) {
       const match = await tx.query(
         a.kind === "managed_group"
           ? `SELECT FROM torchling_governance.group_conversations c
- JOIN torchling_governance.group_messages m USING(org,space_id,group_id)
+ JOIN torchling_governance.group_readable_messages m USING(org,space_id,group_id)
  WHERE c.org=$1 AND c.space_id=$2 AND c.thread_id=$5 AND m.message_id=$6
  AND (SELECT count(DISTINCT p.kind) FROM torchling_governance.group_participants p WHERE p.org=c.org AND p.space_id=c.space_id
  AND p.group_id=c.group_id AND p.left_at IS NULL AND p.revoked_at IS NULL

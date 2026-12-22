@@ -248,7 +248,7 @@ export function mountBotDebug(
           const rows =
             await tx.$queryRaw`SELECT e.bot,b.name,e.task,e.run,e.parent_run,e.conversation,e.message_ref,e.attempt,e.phase,e.provider,e.model,e.status,e.bytes,e.digest,e.fields,e.provenance,e.wire_info,e.at,
             CASE WHEN e.payload_expires<=now() THEN 'expired' ELSE e.payload_state END AS payload_state
-            FROM torchling_governance.provider_dispatch_events e JOIN public.bots b ON b.id=e.bot AND b."spaceId"=e.space AND b."userId"=e.uid
+            FROM torchling_governance.personal_debug_events e JOIN public.bots b ON b.id=e.bot AND b."spaceId"=e.space AND b."userId"=e.uid
             WHERE e.org=${org} AND e.uid=${a.userId} AND e.space=${a.spaceId} AND b."archivedAt" IS NULL
             AND (${op.thread ?? null}::text IS NULL OR (e.conversation=${op.thread ?? null} AND e.message_ref=${message}) OR e.run=ANY(${linkedRuns}::text[]) OR e.parent_run=ANY(${linkedRuns}::text[]))
             AND (${run}::text IS NULL OR ${run} IN(e.run,e.parent_run,e.conversation,e.task,e.message_ref)) ORDER BY e.at DESC LIMIT 100`;
@@ -358,7 +358,7 @@ export function mountBotDebug(
         }
         const [row] = await tx.$queryRaw<
           { sealed: string }[]
-        >`SELECT e.payload_sealed AS sealed FROM torchling_governance.provider_dispatch_events e
+        >`SELECT e.payload_sealed AS sealed FROM torchling_governance.personal_debug_events e
           JOIN public.bots b ON b.id=e.bot AND b."userId"=e.uid AND b."spaceId"=e.space AND b."archivedAt" IS NULL
           WHERE (EXISTS(SELECT 1 FROM public.threads t WHERE t.id=e.conversation AND t."botId"=b.id AND t."userId"=e.uid AND t."spaceId"=e.space AND t."groupId" IS NULL AND t."externalConversationId" IS NULL)
             OR EXISTS(SELECT 1 FROM torchling_governance.workflow_instances i

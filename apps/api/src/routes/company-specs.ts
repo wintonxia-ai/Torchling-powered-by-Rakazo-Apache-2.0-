@@ -90,10 +90,12 @@ export async function manageSpecs(
   manager = permission.manager === true && (manager || permission.project === true);
   if (c.req.method === "GET") {
     const specs = (
-      await tx.query(
-        `SELECT id,title,version,active,CASE WHEN $2 THEN payload ELSE NULL END AS data FROM torchling_governance.bot_specs WHERE publisher=$1 AND (active OR $2) ORDER BY active DESC,title,id`,
-        [bot, manager],
-      )
+      await tx.query(`SELECT * FROM torchling_governance.pi_specs($1,$2,$3,$4)`, [
+        org,
+        sid,
+        bot,
+        manager,
+      ])
     ).rows;
     const info = await control("list", {});
     return info

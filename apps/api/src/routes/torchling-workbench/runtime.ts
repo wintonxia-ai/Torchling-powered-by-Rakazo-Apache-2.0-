@@ -336,7 +336,7 @@ export async function audit(
  (SELECT count(*)::int FROM jsonb_array_elements(e.provenance) f WHERE f->>'kind' IN ('企业规范','组织纲领') AND f->'fields'<>'[]') AS rules,
  (SELECT count(*)::int FROM jsonb_array_elements(e.provenance) f WHERE f->>'kind'='对话历史' AND f->'fields'<>'[]') AS history,
  (SELECT count(*)::int FROM jsonb_array_elements(e.fields) f WHERE f->>'field' LIKE 'tools%') AS tools
- FROM torchling_governance.provider_dispatch_events e JOIN torchling_governance.active_bot_debuggers g USING(org,uid)
+ FROM torchling_governance.personal_debug_events e JOIN torchling_governance.active_bot_debuggers g USING(org,uid)
  JOIN torchling_governance.bot_debug_grants d USING(org,uid)
  WHERE e.org=${org} AND e.uid=${userId} AND e.space=${spaceId} AND e.bot=${botId} AND e.run=${op}
  AND e.conversation=${lens.thread_id} AND e.phase='dispatch' AND e.payload_state='captured' AND e.payload_expires>now()

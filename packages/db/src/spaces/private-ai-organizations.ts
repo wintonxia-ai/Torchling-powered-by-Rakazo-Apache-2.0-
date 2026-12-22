@@ -322,10 +322,10 @@ export async function confirmAiCharter(
       return false;
     const [approved] = await tx.$queryRaw<{ id: string }[]>`WITH applied AS (
       UPDATE torchling_governance.ai_organizations a SET charter=d.charter,revision=a.revision+1
-      FROM torchling_governance.ai_org_changes d,torchling_governance.workflow_coordinators w,public.member m
+      FROM torchling_governance.ai_org_changes d,torchling_governance.current_private_coordinators w,public.member m
       WHERE d.id=${draft}::uuid AND d.ai_org=a.id AND d.author=${actor.userId} AND d.base_revision=a.revision
       AND d.approved_message IS NULL AND a.org=${org} AND a.owner_id=d.author AND a.space_id=${actor.spaceId}
-      AND a.leader=${bot} AND w.org=a.org AND w.owner_id=a.owner_id AND w.space_id=a.space_id AND w.bot=a.leader AND w.active
+      AND a.leader=${bot} AND w.org=a.org AND w.owner_id=a.owner_id AND w.space_id=a.space_id AND w.bot=a.leader
       AND m."organizationId"=a.org AND m."userId"=a.owner_id AND d.created_at<=${message.createdAt} RETURNING d.id)
       UPDATE torchling_governance.ai_org_changes d SET approved_at=now(),approved_message=${message.id}
       FROM applied WHERE applied.id=d.id RETURNING d.id`;

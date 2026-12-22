@@ -169,12 +169,12 @@ export function mountViews(app: Hono, m: Mount) {
     const eligible = await pool.query(
       `SELECT DISTINCT m."userId" AS person_id
        FROM jsonb_to_recordset($2::jsonb) AS allowed(principal text,account text)
-       JOIN torchling_governance.appointment_people p ON p.principal_id::text=allowed.principal
+       JOIN torchling_governance.eligible_approvers p ON p.principal_id::text=allowed.principal
        JOIN public.member m ON m."userId"=coalesce(allowed.account,p.person_id::text)
        JOIN public."user" u ON u.id=m."userId" AND u."deactivatedAt" IS NULL
        JOIN torchling_governance.company_workspaces w ON w.org=m."organizationId"
        JOIN public.space_members s ON s."spaceId"=w.shared AND s."organizationId"=w.org AND s."userId"=u.id
-       WHERE p.enabled AND p.mandate='summer' AND m."organizationId"=$1 AND m.role IN ('admin','owner')`,
+       WHERE m."organizationId"=$1 AND m.role IN ('admin','owner')`,
       [org, JSON.stringify(principals)],
     );
     return { applicant: userId, eligible: eligible.rows.map((p) => p.person_id) };
@@ -342,9 +342,11 @@ export function mountViews(app: Hono, m: Mount) {
           a.approvedBy === userId
         )
           continue;
-        const check = await pool.query(
-          'select 1 from torchling_governance.bot_debug_grants g join public.member m on m."organizationId"=g.org and m."userId"=$4 join public."user" u on u.id=m."userId" and u."deactivatedAt" is null where g.org=$1 and g.uid=$2 and g.active and g.capture_id::text=$3 and g.capture_thread=$5 and g.capture_until>now() and m.role in (\'owner\',\'admin\')',
-          [org, userId, a.grant, a.approvedBy, a.scope.threadId],
+        const check = await transact(pool, a.scope, (db) =>
+          db.query(
+            'select 1 from torchling_governance.bot_debug_grants g join public.member m on m."organizationId"=g.org and m."userId"=$4 join public."user" u on u.id=m."userId" and u."deactivatedAt" is null where g.org=$1 and g.uid=$2 and g.active and g.capture_id::text=$3 and g.capture_thread=$5 and g.capture_until>now() and m.role in (\'owner\',\'admin\')',
+            [org, userId, a.grant, a.approvedBy, a.scope.threadId],
+          ),
         );
         if (check.rowCount === 1 && (await state(a.scope.spaceId))?.kind !== "debug-revoked")
           approvals.push(a);
@@ -456,9 +458,11 @@ export function mountViews(app: Hono, m: Mount) {
         });
       },
       async audit(t, entry, result) {
-        await pool.query(
-          "insert into torchling_governance.bot_debug_accesses(org,uid,space,operation,reason,run,result) values($1,$2,$3,$4,$5,$6,$7)",
-          [org, userId, t.scope.spaceId, "positionDebug", entry, t.inferenceId, result],
+        await transact(pool, t.scope, (db) =>
+          db.query(
+            "insert into torchling_governance.bot_debug_accesses(org,uid,space,operation,reason,run,result) values($1,$2,$3,$4,$5,$6,$7)",
+            [org, userId, t.scope.spaceId, "positionDebug", entry, t.inferenceId, result],
+          ),
         );
       },
       async current(targets) {

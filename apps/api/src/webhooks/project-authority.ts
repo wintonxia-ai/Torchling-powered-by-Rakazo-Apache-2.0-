@@ -1,5 +1,6 @@
 import { createHash, createPublicKey, verify } from "node:crypto";
 import type { Pool } from "@rakazo/db";
+import { runAsSystem } from "@rakazo/db";
 import type { Hono } from "hono";
 import { z } from "zod";
 import { requestBodyLimit } from "../http/request-body-limit.js";
@@ -31,7 +32,9 @@ export function mountProjectAuthority(app: Hono, pool: Pool) {
       sig = c.req.header("x-torchling-signature") ?? "";
     const signed = Buffer.concat([Buffer.from("POST " + path + "\n"), raw]);
     const digest = createHash("sha256").update(signed).digest("hex");
-    const tx = await pool.connect();
+    const tx = await runAsSystem("Verify the signed project authority webhook", () =>
+      pool.connect(),
+    );
     let discard = false;
     let committed = false;
     try {
@@ -40,7 +43,7 @@ export function mountProjectAuthority(app: Hono, pool: Pool) {
       const {
         rows: [s],
       } = await tx.query(
-        "SELECT *,extract(epoch FROM clock_timestamp()) AS now FROM torchling_governance.project_sources WHERE project_id=$1 FOR UPDATE",
+        "SELECT *,extract(epoch FROM clock_timestamp()) AS now FROM torchling_governance.service_sources WHERE project_id=$1 FOR UPDATE",
         [e.project],
       );
       const key = s?.enabled ? createPublicKey(s.public_key_pem) : null;
@@ -71,7 +74,7 @@ export function mountProjectAuthority(app: Hono, pool: Pool) {
       if (e.version <= version) return c.json({ error: "Old event" }, 409);
       if (e.version > version + 1) {
         await tx.query(
-          "UPDATE torchling_governance.project_sources SET highest_seen=greatest(highest_seen,$2) WHERE project_id=$1",
+          "UPDATE torchling_governance.service_sources SET highest_seen=greatest(highest_seen,$2) WHERE project_id=$1",
           [e.project, e.version],
         );
         await tx.query("COMMIT");
@@ -81,11 +84,11 @@ export function mountProjectAuthority(app: Hono, pool: Pool) {
       const {
         rows: [owner],
       } = await tx.query(
-        "SELECT human_id FROM torchling_governance.source_owners o JOIN torchling_governance.principals p ON p.principal_id=o.human_id WHERE o.project_id=$1 AND o.external_id=$2 AND p.kind='human' AND p.status='active' FOR SHARE OF o,p",
+        "SELECT human_id FROM torchling_governance.service_owners o WHERE o.project_id=$1 AND o.external_id=$2",
         [e.project, e.owner],
       );
       await tx.query(
-        `UPDATE torchling_governance.project_sources SET version=$2,highest_seen=greatest(highest_seen,$2),
+        `UPDATE torchling_governance.service_sources SET version=$2,highest_seen=greatest(highest_seen,$2),
         authority_epoch=authority_epoch+CASE WHEN owner_id IS DISTINCT FROM $3::uuid OR state<>$4 THEN 1 ELSE 0 END,
         owner_id=$3,state=$4,valid_until=to_timestamp($5) WHERE project_id=$1`,
         [e.project, e.version, owner?.human_id ?? null, owner ? e.state : "unknown", e.validUntil],

@@ -43,10 +43,15 @@ export async function requireMembership(
   if (org) {
     // Production admission already provisions the home inside the sign-in transaction.
     // Resolving a request must not write to another space before selecting its tenant.
-    let spaces = await companySpaces(prisma, user.id);
+    // Before selecting a tenant, resolve only this authenticated employee's visible memberships.
+    const discover = () =>
+      runAsSystem("resolve signed-in employee workspaces before tenant selection", () =>
+        companySpaces(prisma, user.id),
+      );
+    let spaces = await discover();
     if (process.env.NODE_ENV === "test" && !spaces?.some((space) => space.kind === "private")) {
       await ensureCompanyHome(prisma, org, user.id);
-      spaces = await companySpaces(prisma, user.id);
+      spaces = await discover();
     }
     const selected = requestedSpaceId
       ? spaces?.find((s) => s.id === requestedSpaceId)
