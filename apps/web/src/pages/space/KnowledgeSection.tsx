@@ -999,7 +999,7 @@ export function AgentSkills({
         </div>
       ) : null}
       {!editorOpen ? (
-        <div className="flex flex-wrap items-stretch gap-3 [&>*]:min-w-0 [&>*]:grow [&>*]:basis-80">
+        <div className="flex flex-wrap items-stretch gap-3 [&>*]:min-w-0 [&>*]:max-w-full [&>*]:grow [&>*]:basis-80">
           {skills.map((entry) => (
             <SkillCard key={entry.id} entry={entry} busy={busy} openSkill={openSkill} />
           ))}

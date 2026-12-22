@@ -261,11 +261,11 @@ function SkillsContent({
         {!center && (
           <section data-testid="your-skills" hidden={!viewingSkill && category === "三方发现"}>
             {!viewingSkill && (
-              <SectionHeading variant="label" className="mb-2 px-2.5">
+              <SectionHeading variant="label" className="mb-2 sm:px-2.5">
                 <Trans>Your skills</Trans>
               </SectionHeading>
             )}
-            <div className="px-2.5">
+            <div className="sm:px-2.5">
               <AgentSkills
                 onViewChange={setViewingSkill}
                 canCreate={canImport}
