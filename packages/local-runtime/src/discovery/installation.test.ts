@@ -26,6 +26,17 @@ class Agent {
   var node=Environment.GetEnvironmentVariable("CURSOR_INVOKED_AS")=="cursor-agent.cmd";
   if(electron&&(!cmd.Contains("--expose-internals")||!cmd.Contains("cli.js")))Environment.Exit(6);
   if(node&&!cmd.Contains("index.js"))Environment.Exit(7);
+  if(electron){
+   var dir=AppDomain.CurrentDomain.BaseDirectory;
+   foreach(var part in new[]{"resources/app.asar.unpacked/dsh/node_modules/@deepseek-ai/libreoffice-kit-win32-x64/package.json","resources/app.asar.unpacked/dsh/node_modules/fast-deep-equal/package.json","resources.pak","ffmpeg.dll","snapshot_blob.bin","v8_context_snapshot.bin","icudtl.dat","resources/app.asar"}){
+     var file=Path.Combine(dir,part);
+     if(File.ReadAllBytes(file).Length==0)Environment.Exit(12);
+     if(Environment.GetEnvironmentVariable("TL_INTERNET_CLIENT")!=null){
+       try{File.AppendAllText(file,"blocked");Environment.Exit(13);}catch(UnauthorizedAccessException){}
+       try{File.Delete(file);Environment.Exit(14);}catch(UnauthorizedAccessException){}
+     }
+   }
+  }
   if(cmd.EndsWith("--version")){Console.WriteLine("codex-cli 0.179.0");return;}
   if(node&&cmd.EndsWith("acp --help")){Console.WriteLine("Usage: agent acp");return;}
   if(electron&&cmd.EndsWith("headless --help")){Console.WriteLine("--json --approval-policy");return;}
@@ -44,7 +55,13 @@ class Agent {
   if(cmd!="acp --pure"&&!(node&&cmd.EndsWith("index.js acp")))Environment.Exit(8);
   Console.ReadLine();Console.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1,\"agentInfo\":{\"version\":\"1.2.3\"},\"loggedIn\":true}}");
   Console.ReadLine();Console.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":2,\"error\":{\"code\":-32601}}");
-  if(!Console.ReadLine().Contains("session/new"))Environment.Exit(9);
+  var request=Console.ReadLine();
+  if(!request.Contains("session/new")||!request.Contains("\"mcpServers\":[]"))Environment.Exit(9);
+  if(Environment.GetEnvironmentVariable("TL_INTERNET_CLIENT")=="0"){
+    if(Environment.GetEnvironmentVariable("HOME")!=Environment.GetEnvironmentVariable("USERPROFILE")||File.Exists(Path.Combine(Environment.GetEnvironmentVariable("HOME"),"auth.json")))Environment.Exit(15);
+    Console.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":3,\"error\":{\"code\":-32000,\"message\":\"private\"}}");
+    Console.ReadLine();return;
+  }
   Console.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":3,\"result\":{\"sessionId\":\"s\",\"models\":{\"availableModels\":[{\"modelId\":\"test\"}]}}}");
   Console.ReadLine();
  }
@@ -83,10 +100,26 @@ describe.runIf(process.platform === "win32" && process.arch === "x64")(
       copy("npm/node_modules/@mimo-ai/cli/vendor/mimo.exe");
       mkdirSync(local(cursor), { recursive: true });
       copyFileSync(process.execPath, local(cursor + "/node.exe"));
+      copy(cursor + "/rg.exe");
+      mkdirSync(local(cursor + "/node_modules/sample"), { recursive: true });
+      writeFileSync(local(cursor + "/node_modules/sample/index.js"), "module.exports = 42");
+      writeFileSync(local(cursor + "/agent.index.js"), "module.exports = require('sample')");
+      writeFileSync(local(cursor + "/node_modules/sample/.env"), "omitted");
       writeFileSync(
         local(cursor + "/index.js"),
         String.raw`const fs=require("node:fs"),args=process.argv.slice(2);
 if(process.env.CURSOR_INVOKED_AS!=="cursor-agent.cmd")process.exit(5);
+if(require("./agent.index.js")!==42)process.exit(17);
+if(process.env.TL_INTERNET_CLIENT!==undefined) {
+  const dir=require("node:path").dirname(process.execPath);
+  if(process.env.PATH!==dir||!fs.existsSync(dir+"/rg.exe")||fs.existsSync(dir+"/node_modules/sample/.env"))process.exit(18);
+  if(!process.permission||process.permission.has("child"))process.exit(19);
+  for(const name of ["index.js","node_modules/sample/index.js","rg.exe"]) {
+    try{fs.unlinkSync(dir+"/"+name);process.exit(20)}catch{}
+    try{fs.appendFileSync(dir+"/"+name,"x");process.exit(21)}catch{}
+  }
+  fs.writeFileSync(process.env.HOME+"/check","ok");
+}
 if(args[0]==="--version")console.log("2026.12.15-99da7c2");
 else if(args.join(" ")==="acp --help")console.log("Usage: agent acp");
 else if(args.join(" ")==="acp"){
@@ -94,9 +127,12 @@ else if(args.join(" ")==="acp"){
  const reply=(id,result)=>console.log(JSON.stringify({jsonrpc:"2.0",id,result}));
  require("node:readline").createInterface({input:process.stdin}).on("line",raw=>{
    const {id,method,params}=JSON.parse(raw);
-   if(method==="initialize")reply(id,{protocolVersion:1,agentInfo:{version:"2026.12.15"},loggedIn:true});
-   if(method==="session/list_models")reply(id,{models:[{id:"test"}]});
-   if(method==="session/new")reply(id,{sessionId:"active",models:{currentModelId:"test"}});
+   if(method==="initialize")reply(id,{protocolVersion:1,authMethods:[]});
+   if(method==="session/list_models")console.log(JSON.stringify({jsonrpc:"2.0",id,error:{code:-32601}}));
+   if(method==="session/new"){
+     if(params.cwd!==process.cwd()||params.mcpServers.length)process.exit(22);
+     reply(id,{sessionId:"active",models:{currentModelId:"test",availableModels:[{modelId:"test"}]}});
+   }
    if(method==="session/prompt"){
     prompt=id;
     if(fs.readFileSync("marker.txt","utf8")!=="only in snapshot")process.exit(13);
@@ -113,6 +149,14 @@ else if(args.join(" ")==="acp"){
       writeFileSync(join(root, "marker.txt"), "only in snapshot");
       copy("cursor-agent/versions/2026.12.16/node.exe");
       copy("Programs/DeepSeek Harness/DeepSeek Harness.exe");
+      for (const file of [
+        "resources.pak",
+        "icudtl.dat",
+        "snapshot_blob.bin",
+        "v8_context_snapshot.bin",
+        "ffmpeg.dll",
+      ])
+        writeFileSync(local("Programs/DeepSeek Harness/" + file), "runtime");
       let header: object = { size: 1, offset: "0" };
       for (const part of "dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js"
         .split("/")
@@ -125,6 +169,15 @@ else if(args.join(" ")==="acp"){
       data.copy(asar, 16);
       mkdirSync(local("Programs/DeepSeek Harness/resources"));
       writeFileSync(local("Programs/DeepSeek Harness/resources/app.asar"), asar);
+      const unpacked = local(
+        "Programs/DeepSeek Harness/resources/app.asar.unpacked/dsh/node_modules/fast-deep-equal",
+      );
+      mkdirSync(unpacked, { recursive: true });
+      writeFileSync(join(unpacked, "package.json"), "{}");
+      const metadata = join(unpacked, "..", "@deepseek-ai", "libreoffice-kit-win32-x64");
+      mkdirSync(metadata, { recursive: true });
+      writeFileSync(join(metadata, "package.json"), "{}");
+      writeFileSync(join(metadata, "not-required.exe"), "excluded");
     }, 20000);
     beforeEach(() => {
       vi.stubEnv("APPDATA", base);
@@ -136,7 +189,14 @@ else if(args.join(" ")==="acp"){
         "TORCHLING_JOB_HOST_SHA256",
         createHash("sha256").update(readFileSync(host)).digest("hex"),
       );
-      vi.stubEnv("TORCHLING_CODEX_AUTH_FILE", undefined);
+      for (const key of [
+        "TORCHLING_CODEX_AUTH_FILE",
+        "TORCHLING_INTERNET_CLIENT",
+        "TORCHLING_DEEPSEEK_API_KEY",
+        "TORCHLING_DSH_SHA256",
+        "TORCHLING_DSH_BUNDLE_SHA256",
+      ])
+        vi.stubEnv(key, undefined);
     });
     afterAll(() => {
       vi.unstubAllEnvs();
@@ -151,7 +211,33 @@ else if(args.join(" ")==="acp"){
           .map((a) => a.agentId),
       ).toEqual(["codex", "cursor", "xiaomi"]);
       expect(JSON.stringify(result)).not.toContain("安装 " + base.slice(-6));
-      expect(result.agents.find((a) => a.agentId === "dsh")?.reasonCode).toBe("login_required");
+      expect(result.agents.find((a) => a.agentId === "dsh")).toMatchObject({
+        reasonCode: "login_required",
+        phase: "auth",
+        version: "0.179.0",
+        modelCount: 1,
+      });
+      expect(result.agents.find((a) => a.agentId === "cursor")).toMatchObject({
+        version: "2026.12.15-99da7c2",
+        modelCount: 1,
+        phase: "isolation",
+        reason: expect.any(String),
+      });
+    }, 20000);
+    it("distinguishes MiMo session authorization from ACP incompatibility in an empty AppContainer", async () => {
+      const result = await doctor(root);
+      expect(result.agents.find((a) => a.agentId === "xiaomi")).toMatchObject({
+        reasonCode: "sandbox_login_required",
+        phase: "auth",
+        modelCount: null,
+        reason: expect.stringContaining("默认不读取本机个人登录文件"),
+      });
+      expect(result.agents.find((a) => a.agentId === "dsh")).toMatchObject({
+        reasonCode: "sandbox_login_required",
+        phase: "auth",
+        modelCount: 1,
+      });
+      expect(JSON.stringify(result)).not.toContain("private");
     }, 20000);
     it("runs four independent empty snapshots and submits one authorized DSH turn over stdin", async () => {
       const entry = resolveInstallation("dsh");
@@ -167,6 +253,11 @@ else if(args.join(" ")==="acp"){
         "xiaomi",
       ]);
       const cursor = sandboxes.get("cursor");
+      expect(diagnostics.get("cursor")).toMatchObject({
+        phase: null,
+        modelCount: 1,
+        reasonCode: "isolation_ready",
+      });
       if (!cursor) throw Error("missing cursor");
       const launched = await cursor.launch(() => Date.now() + 3900);
       try {
@@ -187,10 +278,25 @@ else if(args.join(" ")==="acp"){
         await launched.task.terminate();
         launched.snapshot.release();
       }
+      const dep = local("cursor-agent/versions/2026.12.15-99da7c2/node_modules/sample/index.js");
+      const saved = readFileSync(dep);
+      try {
+        writeFileSync(dep, "module.exports = 43");
+        await expect(cursor.launch(() => Date.now() + 3900)).rejects.toThrow(
+          "binary_digest_mismatch",
+        );
+      } finally {
+        writeFileSync(dep, saved);
+      }
       const engine = sandboxes.get("dsh");
       if (!engine) throw Error("missing engine");
       const { snapshot, task } = await engine.launch(() => Date.now() + 3500);
       try {
+        const metadata = join(
+          snapshot.folder,
+          "resources/app.asar.unpacked/dsh/node_modules/@deepseek-ai/libreoffice-kit-win32-x64",
+        );
+        expect(() => readFileSync(join(metadata, "not-required.exe"))).toThrow();
         task.stdin.end("stdin only");
         let output = "";
         for await (const chunk of task.stdout) output += String(chunk);
@@ -204,6 +310,18 @@ else if(args.join(" ")==="acp"){
     it("rejects pin changes, script replacement, junctions and shell shims", () => {
       const env = { APPDATA: base, PATH: base, LOCALAPPDATA: base };
       const ok = resolveInstallation("cursor", env);
+      const electron = resolveInstallation("dsh", env);
+      expect(() => bundle({ ...electron, bundleDigest: undefined }, local("unapproved"))).toThrow(
+        "binary_digest_mismatch",
+      );
+      const pak = local("Programs/DeepSeek Harness/resources.pak");
+      const bytes = readFileSync(pak);
+      try {
+        writeFileSync(pak, "changed");
+        expect(() => bundle(electron)).toThrow("binary_digest_mismatch");
+      } finally {
+        writeFileSync(pak, bytes);
+      }
       expect(ok.binary).toBe(local(cursor + "/node.exe"));
       const script = local(cursor + "/index.js"),
         original = readFileSync(script);

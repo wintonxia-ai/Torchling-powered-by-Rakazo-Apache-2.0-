@@ -14,7 +14,7 @@ import { launchJob } from "./job.js";
 export type Configuration = {
   installation?: Installation;
   version?: string;
-  failure?: (code: string) => void;
+  failure?: (code: string, modelCount?: number, phase?: "models" | "protocol") => void;
   root: string;
   host: string;
   binary: string;
@@ -36,6 +36,7 @@ function environment(dir: string, config?: Configuration): NodeJS.ProcessEnv {
   const entry = config?.installation;
   if (entry) {
     Object.assign(extra, launchSpec(entry).env);
+    if (entry.kind === "cursor-node") extra.PATH = dirname(dir);
     if (entry.kind === "dsh-electron") extra.DSH_HOME = join(dir, ".dsh");
     if (entry.pinned && config?.internetClient) {
       const variable =
@@ -74,6 +75,7 @@ function file(path: string, hash: string) {
 export async function verifyIsolation(config: Configuration) {
   if (process.platform !== "win32" || process.arch !== "x64") return;
   let stage = "root_rejected";
+  let count: number | undefined;
   try {
     const root = readonlyRoot(config.root);
     const id = config.agentId ?? "codex";
@@ -113,10 +115,25 @@ export async function verifyIsolation(config: Configuration) {
       const result = snapshotReadonly(root, engine, empty, install && { install, sha256 });
       try {
         stage = "binary_digest_mismatch";
-        if (entry) bundle(entry, result.folder);
+        if (entry) {
+          if (entry.binary !== binary || entry.binaryDigest !== binaryDigest)
+            throw Error("binary_digest_mismatch");
+          bundle(entry, result.folder);
+        }
+        file(result.exe, binaryDigest);
         const prefix = entry ? launchSpec(entry, result.folder).prefix : [];
         // The sealed snapshot contains no links. Avoid Node traversing inaccessible volume ancestors.
         if (prefix.length) prefix.unshift("--preserve-symlinks", "--preserve-symlinks-main");
+        // Windows lowbox pipes can block Node's child_process.spawn before
+        // initialize (Cursor queries the system code page). Keep native addons
+        // under the OS token, but deny subprocesses in Node itself as well.
+        if (entry?.kind === "cursor-node")
+          prefix.unshift(
+            "--permission",
+            "--allow-fs-read=" + result.folder,
+            "--allow-fs-write=" + result.state,
+            "--allow-addons",
+          );
         return {
           ...result,
           args: [...prefix, ...(empty ? (driver.probeArgs ?? driver.args) : driver.args)],
@@ -149,7 +166,7 @@ export async function verifyIsolation(config: Configuration) {
       probe.release();
       throw Error("isolation failed");
     });
-    const deadline = Date.now() + 15000;
+    const deadline = Date.now() + (driver.protocols.includes("acp-v1") ? 36000 : 15000);
     const renew = setInterval(() => {
       try {
         if (Date.now() < deadline) job.permit(Math.min(Date.now() + 4000, deadline));
@@ -157,13 +174,17 @@ export async function verifyIsolation(config: Configuration) {
         clearInterval(renew);
       }
     }, 1000);
-    stage = "protocol_incompatible";
+    stage = "probe_failed";
     const info = await driver.probe(job, probe.work).finally(async () => {
       clearInterval(renew);
-      if ((await job.stop(job.processRef, async () => {}, 0)) === "exited") probe.release();
+      if ((await job.stop(job.processRef, async () => {}, 0)) !== "exited")
+        throw Error("job_failed");
+      probe.release();
     });
     const exit = await job.exit;
+    if (exit.verified && exit.code === 124 && Date.now() >= deadline) throw Error("probe_timeout");
     if (!exit.verified || exit.code !== 0) throw Error("job_failed");
+    if (info.loggedIn || info.models.length) count = info.models.length;
     if (!info.loggedIn) throw Error("sandbox_login_required");
     if (!info.models.length) throw Error("sandbox_no_models");
     if (!driver.protocols.includes(info.protocolVersion)) throw Error("protocol_incompatible");
@@ -231,19 +252,31 @@ export async function verifyIsolation(config: Configuration) {
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
-    config.failure?.(
+    const failure =
       message === "login_required"
         ? "sandbox_login_required"
         : /deadline|timeout/i.test(message)
           ? "probe_timeout"
           : [
+                "protocol_incompatible",
+                "models_unavailable",
                 "sandbox_login_required",
                 "sandbox_no_models",
                 "job_failed",
                 "version_invalid",
               ].includes(message)
             ? message
-            : stage,
+            : message === "ACP disconnected"
+              ? "sandbox_start_failed"
+              : stage;
+    config.failure?.(
+      failure,
+      count,
+      message === "models_timeout"
+        ? "models"
+        : stage === "probe_failed" && (failure === "probe_timeout" || failure === "probe_failed")
+          ? "protocol"
+          : undefined,
     );
     return;
   }

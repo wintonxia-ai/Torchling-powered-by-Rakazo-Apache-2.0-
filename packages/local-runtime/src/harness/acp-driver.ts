@@ -72,7 +72,7 @@ export class AcpDriver implements Harness {
       this.opened?.session ?? (await this.rpc.request("session/new", { cwd, mcpServers: [] }));
     this.opened = undefined;
     const sessionId = IdSchema.parse(result.sessionId);
-    const models = result.models ? record(result.models) : {};
+    const models = result.models && !Array.isArray(result.models) ? record(result.models) : {};
     if (models.currentModelId !== model) {
       const picked = await this.rpc.request("session/set_model", { sessionId, modelId: model });
       if (picked.currentModelId !== undefined && picked.currentModelId !== model)

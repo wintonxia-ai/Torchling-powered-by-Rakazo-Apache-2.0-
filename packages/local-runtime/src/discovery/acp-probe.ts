@@ -22,17 +22,18 @@ export class AcpRpc {
     private ended: () => void,
   ) {
     const reader = createInterface({ input: wire.stdout });
-    const stop = () => {
+    const stop = (message = "ACP disconnected") => {
       if (this.closed) return;
       this.closed = true;
       reader.close();
-      for (const request of this.pending.values()) request.fail(Error("ACP disconnected"));
+      for (const request of this.pending.values()) request.fail(Error(message));
       this.pending.clear();
       this.ended();
     };
-    wire.stdin.on("error", stop);
-    wire.exit.then(stop, stop);
-    reader.on("error", stop);
+    const disconnect = () => stop();
+    wire.stdin.on("error", disconnect);
+    wire.exit.then(disconnect, disconnect);
+    reader.on("error", disconnect);
     reader.on("line", (line) => {
       try {
         if (Buffer.byteLength(line) > 1048576) throw Error("oversize ACP frame");
@@ -59,12 +60,12 @@ export class AcpRpc {
         } else pending.ok(record(m.result));
         this.pending.delete(m.id);
       } catch {
-        stop();
+        stop("protocol_incompatible");
       }
     });
   }
   write(frame: Json) {
-    if (this.closed) throw Error("closed ACP");
+    if (this.closed) throw Error("ACP disconnected");
     this.wire.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...frame })}\n`);
   }
   async request(method: string, params: Json, timeout = 8000) {
@@ -99,31 +100,51 @@ export class AcpRpc {
 }
 
 export async function initialize(rpc: AcpRpc, cwd?: string, opened?: (session: Json) => void) {
-  const init = await rpc.request("initialize", {
-    protocolVersion: 1,
-    clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-    clientInfo: { name: "torchling", version: "1.0.0" },
-  });
+  const init = await rpc.request(
+    "initialize",
+    {
+      protocolVersion: 1,
+      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      clientInfo: { name: "torchling", version: "1.0.0" },
+    },
+    15000,
+  );
   if (init.protocolVersion !== 1 && init.protocolVersion !== 2)
     throw Error("protocol_incompatible");
-  const agent = record(init.agentInfo);
-  const protocolVersion = `acp-v${init.protocolVersion}`;
-  const userAgent = IdSchema.parse(agent.version);
+  // agentInfo is optional in ACP v1. The installed version comes from --version.
+  const protocolVersion = "acp-v" + init.protocolVersion;
+  const userAgent = IdSchema.safeParse(record(init.agentInfo ?? {}).version).data ?? "";
   const models: AgentProbe["models"] = [];
   if (init.loggedIn === false) return { models, protocolVersion, userAgent, loggedIn: false };
-  // Some drivers expose the model inventory on session/new. Only use that
-  // fallback inside the authorized snapshot, never in a user's home directory.
-  const page = await rpc.request("session/list_models", {}).catch(async (error) => {
-    if (!cwd || !(error instanceof Error) || error.message !== "ACP method unavailable")
-      throw error;
-    const session = await rpc.request("session/new", { cwd, mcpServers: [] });
-    IdSchema.parse(session.sessionId);
-    opened?.(session);
-    return record(session.models);
-  });
-  const rows = page.models ?? page.availableModels;
-  if (!Array.isArray(rows)) throw Error("invalid ACP model list");
+  // list_models is an extension. Never open a session outside the caller's disposable cwd.
+  const page = await rpc
+    .request("session/list_models", {})
+    .catch(async (error) => {
+      if (!cwd || !(error instanceof Error) || error.message !== "ACP method unavailable")
+        throw error;
+      const session = await rpc.request("session/new", { cwd, mcpServers: [] });
+      if (session.loggedIn === false) throw Error("login_required");
+      if (!IdSchema.safeParse(session.sessionId).success) throw Error("models_unavailable");
+      opened?.(session);
+      return session;
+    })
+    .catch((error) => {
+      if (error instanceof Error && error.message === "login_required") throw error;
+      throw Error(
+        error instanceof Error && error.message === "ACP deadline"
+          ? "models_timeout"
+          : "models_unavailable",
+      );
+    });
+  const nested =
+    page.models && typeof page.models === "object" && !Array.isArray(page.models)
+      ? record(page.models)
+      : undefined;
+  if (page.loggedIn === false || nested?.loggedIn === false) throw Error("login_required");
+  const rows = nested?.availableModels ?? nested?.models ?? page.availableModels ?? page.models;
+  if (!Array.isArray(rows)) throw Error("models_unavailable");
   for (const entry of rows.slice(0, 64)) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
     const model = record(entry);
     const value = RuntimeModelSchema.safeParse({
       modelId: model.modelId ?? model.id,
@@ -134,13 +155,16 @@ export async function initialize(rpc: AcpRpc, cwd?: string, opened?: (session: J
     if (value.success && !models.some((x) => x.modelId === value.data.modelId))
       models.push(value.data);
   }
+  if (rows.length && !models.length) throw Error("models_unavailable");
   return {
     models,
     protocolVersion,
     userAgent,
     loggedIn:
-      page.loggedIn !== false &&
-      (page.loggedIn === true || init.loggedIn === true || models.length > 0),
+      page.loggedIn === true ||
+      nested?.loggedIn === true ||
+      init.loggedIn === true ||
+      models.length > 0,
   };
 }
 export async function discoverAcp(wire: Wire, cwd?: string) {
@@ -173,7 +197,7 @@ export async function probeAcp(
     cwd,
     windowsHide: true,
     stdio: ["pipe", "pipe", "ignore"],
-    timeout: 8500,
+    timeout: 35000,
     killSignal: "SIGKILL",
   });
   const exit = once(child, "close").then(([code, signal]) => ({

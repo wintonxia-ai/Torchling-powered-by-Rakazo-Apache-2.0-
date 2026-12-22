@@ -32,13 +32,16 @@ class Fixture {
      File.WriteAllText(Path.Combine(state,args[0]),Process.GetCurrentProcess().Id.ToString());
      Console.WriteLine("ready"); Thread.Sleep(30000);return;
    }
+   try {File.ReadAllText(@"SIBLING");Environment.Exit(13);} catch(UnauthorizedAccessException){}
    File.WriteAllText(Path.Combine(Path.GetTempPath(),"temporary"),"ok");
    try {File.WriteAllText("outside","blocked");Environment.Exit(8);} catch(UnauthorizedAccessException){}
    if(File.Exists("read.txt")){
      if(File.Exists(".env")||File.Exists("auth.json"))Environment.Exit(10);
      try {File.WriteAllText("read.txt","blocked");Environment.Exit(11);} catch(UnauthorizedAccessException){}
+     try {File.Delete("read.txt");Environment.Exit(12);} catch(UnauthorizedAccessException){}
      Spawn("child");return;
    }
+   if(Environment.GetEnvironmentVariable("TL_INTERNET_CLIENT")=="0")Environment.Exit(1);
    if(Console.ReadLine()==null)return;
    Console.WriteLine("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1,\"agentInfo\":{\"version\":\"1.2.3\"},\"loggedIn\":true}}");
    if(Console.ReadLine()==null)return;
@@ -66,7 +69,12 @@ it.runIf(process.platform === "win32" && process.arch === "x64")(
       writeFileSync(join(root, "read.txt"), "before");
       writeFileSync(join(root, ".env"), "omitted");
       writeFileSync(join(root, "auth.json"), "omitted");
-      writeFileSync(join(dir, "fixture.cs"), source);
+      const sibling = join(dir, "not-granted.txt");
+      writeFileSync(sibling, "private");
+      writeFileSync(
+        join(dir, "fixture.cs"),
+        source.replace("SIBLING", () => sibling),
+      );
       for (const [input, output] of [
         [join(process.cwd(), "packages/local-runtime/src/platform/win32/JobHost.cs"), host],
         [join(dir, "fixture.cs"), binary],
@@ -85,6 +93,19 @@ it.runIf(process.platform === "win32" && process.arch === "x64")(
         internetClient: true,
       };
       expect(await verifyIsolation({ ...config, binaryDigest: "0".repeat(64) })).toBeUndefined();
+      expect(await verifyIsolation({ ...config, hostDigest: "0".repeat(64) })).toBeUndefined();
+      let reason = "";
+      expect(
+        await verifyIsolation({
+          ...config,
+          agentId: "xiaomi",
+          internetClient: false,
+          failure: (code) => {
+            reason = code;
+          },
+        }),
+      ).toBeUndefined();
+      expect(reason).toBe("sandbox_start_failed");
       const sandbox = await verifyIsolation(config);
       expect(sandbox?.agent.supportedPermissionModes).toEqual(["read_only"]);
       if (!sandbox) throw Error("missing isolation");

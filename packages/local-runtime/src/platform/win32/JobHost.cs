@@ -127,7 +127,9 @@ class JobHost {
    IntPtr sid;
    var name="torchling."+job;Check(CreateAppContainerProfile(name,name,name,IntPtr.Zero,0,out sid)==0);profile=name;
    var identity=new SecurityIdentifier(sid);
+   // Check the complete staged runtime (including node_modules), not only work.
    int budget=2048;Inspect(cwd,ref budget);
+   int staged=15000;Inspect(root,ref staged,true);
    GrantRead(root,identity);
    GrantState(root,identity);
    var security=new Security{sid=sid};
@@ -170,12 +172,12 @@ class JobHost {
    }
  }
  static bool Expired(){lock(gate)return Now()>=deadline||System.Diagnostics.Stopwatch.GetTimestamp()>=mono;}
- static void Inspect(string root,ref int budget){
+ static void Inspect(string root,ref int budget,bool staged=false){
    SafeDirectory(root);
    foreach(var path in Directory.EnumerateFileSystemEntries(root)){
      var attrs=File.GetAttributes(path);
      Check(--budget>=0 && (attrs&FileAttributes.ReparsePoint)==0);
-     if((attrs&FileAttributes.Directory)!=0&&Path.GetFileName(path)!=".git"&&Path.GetFileName(path)!="node_modules")Inspect(path,ref budget);
+     if((attrs&FileAttributes.Directory)!=0&&(staged||(Path.GetFileName(path)!=".git"&&Path.GetFileName(path)!="node_modules")))Inspect(path,ref budget,staged);
    }
  }
  static int Main(string[] args){

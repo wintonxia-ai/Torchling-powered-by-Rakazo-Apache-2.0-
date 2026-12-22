@@ -12,7 +12,7 @@ const root = resolve(import.meta.dirname, "../../..");
 const runtime = join(root, "packages/local-runtime");
 const target = resolve(process.argv[2] ?? "release");
 const version = JSON.parse(readFileSync(join(runtime, "package.json"), "utf8")).version;
-assert.equal(version, "3.0.2");
+assert.equal(version, "3.0.3");
 assert.equal(process.platform, "win32");
 assert.equal(process.arch, "x64");
 assert.equal(process.versions.node, "24.24.0");
@@ -25,7 +25,7 @@ function host() {
       .replace('||args[1]=="tree"', "")
       .replace(
         "class JobHost {",
-        '[assembly:System.Reflection.AssemblyVersion("3.0.2.0")]\nclass JobHost {',
+        '[assembly:System.Reflection.AssemblyVersion("3.0.3.0")]\nclass JobHost {',
       );
     assert(!source.includes('"tree"'));
     writeFileSync(join(temp, "JobHost.cs"), source);
@@ -99,7 +99,7 @@ const result = await build({
             replace(/"--test", format/g, '"--test", format()');
           }
           if (file.endsWith("/stage-a/local-runtime.ts")) {
-            replace('"3.0.1-stage-a"', '"3.0.2"');
+            replace('"3.0.1-stage-a"', '"3.0.3"');
             replace('z.enum(["development", "demo", "production"])', 'z.literal("production")');
           }
           if (file.endsWith("/cli/credentials.ts")) {
@@ -163,6 +163,10 @@ for (const text of [
   "dsh-headless-jsonl/v1",
   "ELECTRON_RUN_AS_NODE",
   "CURSOR_INVOKED_AS",
+  "rg.exe",
+  "resources.pak",
+  "--allow-fs-write=",
+  "sandbox_start_failed",
   "--pure",
 ])
   assert(code.includes(text), text);
@@ -173,6 +177,7 @@ for (const text of [
   "TORCHLING_RUNTIME_LOOPBACK",
   "TORCHLING_JOB_HOST",
   "treeFixture",
+  "--allow-child-process",
   "direct.cjs",
   "test:summary",
   "--test-reporter",

@@ -86,12 +86,16 @@ export function launchSpec(entry: Installation, folder = dirname(entry.binary)) 
 // are installed into the immutable part of the AppContainer snapshot.
 export function bundle(entry: Installation, folder?: string) {
   if (entry.kind === "native") return;
+  if (folder && !entry.bundleDigest) throw Error("binary_digest_mismatch");
   const root = dirname(entry.binary);
   const files: string[] = [];
   let budget = 12000;
   function add(name: string, required = false) {
     const path = join(root, name);
-    if (!existsSync(path) && !required) return;
+    if (!existsSync(path)) {
+      if (required) throw Error("companion_missing");
+      return;
+    }
     if (--budget < 0) throw Error("entry_invalid");
     if (name.split(sep).some((part) => /[:\r\n]|[. ]$/.test(part))) throw Error("entry_invalid");
     files.push(name);
@@ -115,30 +119,64 @@ export function bundle(entry: Installation, folder?: string) {
   if (entry.kind === "cursor-node") {
     add("index.js", true);
     add("package.json");
+    // The native search helper is resolved at startup, even for ACP discovery.
+    add("rg.exe");
     tree("node_modules");
     for (const name of readdirSync(root))
       if (name !== "index.js" && /\.(?:[cm]?js|node|wasm|dll)$/i.test(name)) add(name);
   } else {
     add(join("resources", "app.asar"), true);
-    // No office suite, voice models or auxiliary tools in a headless job.
+    // The headless loader also reads both package manifests, but the
+    // office binaries and voice models stay out of this snapshot.
+    const unpacked = join("resources", "app.asar.unpacked", "dsh", "node_modules");
+    for (const dep of ["libreoffice-kit", "libreoffice-kit-win32-x64"])
+      add(join(unpacked, "@deepseek-ai", dep, "package.json"));
     for (const dep of [
       "@koromix",
       "koffi",
       "node-addon-require-builtin-win32-x64-msvc",
       "node-pty",
       "@img",
+      // Electron resolves these package entry points outside app.asar, including
+      // the dependency graph loaded by headless --help before the first turn.
+      "@swc",
+      "@vscode",
+      "base64-js",
+      "brotli",
+      "clone",
+      "dfa",
+      "fast-deep-equal",
+      "fontkit",
+      "pako",
+      "restructure",
+      "saxes",
+      "tiny-inflate",
+      "unicode-properties",
+      "unicode-trie",
+      "xmlchars",
     ]) {
-      tree(join("resources", "app.asar.unpacked", "dsh", "node_modules", dep));
+      tree(join(unpacked, dep));
     }
     for (const name of [
+      "resources.pak",
       "icudtl.dat",
       "snapshot_blob.bin",
       "v8_context_snapshot.bin",
-      "chrome_elf.dll",
       "ffmpeg.dll",
+    ])
+      add(name, true);
+    for (const name of [
+      "chrome_100_percent.pak",
+      "chrome_200_percent.pak",
+      "chrome_elf.dll",
       "libEGL.dll",
       "libGLESv2.dll",
       "d3dcompiler_47.dll",
+      "dxcompiler.dll",
+      "dxil.dll",
+      "vulkan-1.dll",
+      "vk_swiftshader.dll",
+      "vk_swiftshader_icd.json",
     ])
       add(name);
   }
@@ -147,15 +185,18 @@ export function bundle(entry: Installation, folder?: string) {
     const file = join(root, name);
     if (relative(root, file) !== name) throw Error("entry_invalid");
     const data = bytes(file);
+    if (!data.length && /\.(?:dat|pak|dll|bin|exe)$/i.test(name)) throw Error("companion_missing");
     remaining -= data.length;
     if (remaining < 0) throw Error("entry_invalid");
     if (name === join("resources", "app.asar")) checkArchive(data);
+    const fingerprint = sha(data);
     if (folder) {
       const target = join(folder, name);
       mkdirSync(dirname(target), { recursive: true });
       writeFileSync(target, data, { flag: "wx" });
+      if (sha(bytes(target)) !== fingerprint) throw Error("binary_digest_mismatch");
     }
-    return [name, sha(data)];
+    return [name, fingerprint];
   });
   const digest = sha(JSON.stringify([entry.kind, entry.binaryDigest, hashes]));
   if (entry.bundleDigest !== undefined && digest !== entry.bundleDigest)

@@ -4,7 +4,7 @@ import type { HarnessTarget } from "@rakazo/contracts/stage-a";
 import { DeviceFrameSchema } from "@rakazo/contracts/stage-a";
 import { expect, it, vi } from "vitest";
 import { discoverAcp, probeAcp } from "../discovery/acp-probe.js";
-import { agentProbe } from "../discovery/probe-agents.js";
+import { agentProbe, diagnosis } from "../discovery/probe-agents.js";
 import { command, header, identity, live } from "../queue/fixtures.js";
 import type { Frame } from "../transport/protocol.js";
 import { digest } from "../transport/protocol.js";
@@ -135,6 +135,51 @@ it("reads ACP facts without opening a session, and requires a separate job proof
   );
   await expect(discoverAcp(acp(99).wire)).rejects.toThrow("protocol_incompatible");
   await expect(probeAcp("unsafe & shim.cmd", [], {}, process.cwd())).rejects.toThrow("native ACP");
+});
+it("distinguishes a missing ACP inventory from an authenticated empty list", async () => {
+  function peer(result: object) {
+    const s = stdio();
+    s.listen((method, id) =>
+      s.send({
+        id,
+        result: method === "initialize" ? { protocolVersion: 1, loggedIn: true } : result,
+      }),
+    );
+    return s.wire;
+  }
+  await expect(discoverAcp(peer({}))).rejects.toThrow("models_unavailable");
+  await expect(discoverAcp(peer({ models: [{ modelId: "bad id" }] }))).rejects.toThrow(
+    "models_unavailable",
+  );
+  const empty = await discoverAcp(peer({ models: { availableModels: [] } }));
+  expect(diagnosis(agentProbe("cursor", "1.2.3", empty))).toMatchObject({
+    phase: "models",
+    modelCount: 0,
+    reasonCode: "no_models",
+  });
+  expect(diagnosis(agentProbe("cursor", "1.2.3"), "models_unavailable")).toMatchObject({
+    phase: "models",
+    modelCount: null,
+    reasonCode: "models_unavailable",
+  });
+});
+it("accepts an absent ACP agentInfo and never sends a Codex notification to ACP", async () => {
+  const s = stdio();
+  s.listen((method, id) => {
+    if (method === "initialize") s.send({ id, result: { protocolVersion: 1, authMethods: [] } });
+    if (method === "session/list_models") s.send({ id, error: { code: -32601 } });
+    if (method === "session/new")
+      s.send({ id, result: { sessionId: "s", models: [{ id: "test" }] } });
+  });
+  const info = await discoverAcp(s.wire, process.cwd());
+  expect(info.userAgent).toBe("");
+  expect(info.models.map((m) => m.modelId)).toEqual(["test"]);
+  expect(s.calls.map((m) => m.method)).toEqual([
+    "initialize",
+    "session/list_models",
+    "session/new",
+  ]);
+  expect(s.calls[2]?.params).toEqual({ cwd: process.cwd(), mcpServers: [] });
 });
 it("redacts the ACP authentication error when session discovery needs a login", async () => {
   const s = stdio();

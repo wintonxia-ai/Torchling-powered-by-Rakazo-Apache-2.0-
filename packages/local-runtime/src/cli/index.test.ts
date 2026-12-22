@@ -29,28 +29,34 @@ it("uses the package version for CLI output and the standalone initialize call",
     clientInfo: { name: "torchling", version: runtime.version },
   });
 });
-it("does not print PATH, host, environment or credentials, or require pairing", async () => {
-  const output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
-  vi.stubEnv("PATH", "private-marker");
-  vi.stubEnv("TORCHLINK_HOST_ASSERTION_SECRET", "private-marker");
-  await main(["doctor"]);
-  expect(output).toHaveBeenCalledTimes(1);
-  const raw = String(output.mock.calls[0]?.[0]);
-  expect(raw).not.toContain("private-marker");
-  expect(JSON.parse(raw)).toEqual({
-    runtimeVersion: runtime.version,
-    protocolVersion: StageAVersionSchema.value,
-    node: process.versions.node,
-    os: { platform: process.platform, arch: process.arch, release: expect.any(String) },
-    path: { entries: 1, absolute: 0 },
-    agents: ["codex", "claude_code", "gemini_cli", "cursor", "dsh", "xiaomi"].map((agentId) => ({
-      agentId,
-      status: "not_installed",
-      reasonCode: "entry_missing",
-      reason: expect.any(String),
-    })),
-  });
-});
+it.each([["doctor"], ["doctor", "--json"]])(
+  "keeps doctor output private and diagnostic (%s %s)",
+  async (...args) => {
+    const output = vi.spyOn(process.stdout, "write").mockReturnValue(true);
+    vi.stubEnv("PATH", "private-marker");
+    vi.stubEnv("TORCHLINK_HOST_ASSERTION_SECRET", "private-marker");
+    await main(args);
+    expect(output).toHaveBeenCalledTimes(1);
+    const raw = String(output.mock.calls[0]?.[0]);
+    expect(raw).not.toContain("private-marker");
+    expect(JSON.parse(raw)).toEqual({
+      runtimeVersion: runtime.version,
+      protocolVersion: StageAVersionSchema.value,
+      node: process.versions.node,
+      os: { platform: process.platform, arch: process.arch, release: expect.any(String) },
+      path: { entries: 1, absolute: 0 },
+      agents: ["codex", "claude_code", "gemini_cli", "cursor", "dsh", "xiaomi"].map((agentId) => ({
+        agentId,
+        status: "not_installed",
+        version: null,
+        modelCount: null,
+        phase: "entry",
+        reasonCode: "entry_missing",
+        reason: expect.any(String),
+      })),
+    });
+  },
+);
 it.runIf(process.platform === "win32")(
   "reports an installed agent without echoing its shim output or location",
   async () => {
@@ -66,6 +72,9 @@ it.runIf(process.platform === "win32")(
       expect(JSON.parse(raw).agents).toContainEqual({
         agentId: "dsh",
         status: "probe_failed",
+        version: null,
+        modelCount: null,
+        phase: "entry",
         reasonCode: "shim_only",
         reason: expect.any(String),
       });

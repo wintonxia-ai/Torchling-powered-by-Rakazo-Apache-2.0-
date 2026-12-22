@@ -25,10 +25,10 @@ export async function doctor(root?: string) {
       release: os.release.match(/^[0-9.]+/)?.[0] ?? null,
     },
     path: { entries: entries.length, absolute: entries.filter(isAbsolute).length },
-    agents: agents.map(({ agentId, admission, protocolVersion, models }) => ({
+    agents: agents.map(({ agentId, admission, protocolVersion }) => ({
       ...diagnostics.get(agentId),
       ...hashes.get(agentId),
-      ...(admission ? { ...admission, protocolVersion, modelCount: models.length } : {}),
+      ...(admission ? { ...admission, protocolVersion } : {}),
     })),
   };
 }

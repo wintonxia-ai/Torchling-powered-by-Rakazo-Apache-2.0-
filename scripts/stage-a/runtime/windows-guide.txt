@@ -1,4 +1,4 @@
-炬灵 CLI 3.0.2 使用说明
+炬灵 CLI 3.0.3 使用说明
 
 适用于 64 位 Windows。请先安装 64 位 Node.js 24 或更高版本。
 完整解压到本地文件夹，在这个文件夹的地址栏输入 cmd，按回车。
@@ -12,6 +12,7 @@ torchling-runtime.cmd inspect
 torchling-runtime.cmd doctor --json
 依次查看 Codex、小米 MiMo、DeepSeek Harness、Cursor Agent 的检查结果。
 Claude Code 和 Gemini CLI 只展示发现结果。看到“未找到”时，请检查安装是否完整。
+version 是本机版本，modelCount 是已探测到的模型数。null 表示尚未确认。phase 标明检查停在哪一步。
 仅看到“未验证隔离”很正常，下一步再选文件夹。检查结果不会显示个人路径、登录令牌或任务内容。
 
 二、选择只读文件夹
@@ -21,7 +22,8 @@ Claude Code 和 Gemini CLI 只展示发现结果。看到“未找到”时，�
 
 torchling-runtime.cmd doctor --allow-readonly-root "D:\授权资料" --json
 
-这一步只用空白副本检查隔离能力，不会派发任务。隔离里的登录状态可能和桌面工具不同。
+这一步只用空白副本检查隔离能力，不会派发任务。为保护个人凭据，沙箱默认不读取本机个人登录文件。
+若 MiMo 在握手前退出，当前版本可能无法在受限目录启动。请保留隔离限制，勿给沙箱开放盘根。
 隔离就绪后还需要管理员核对这台电脑、引擎和文件夹，加入服务器白名单。
 如有引擎提示缺少授权，请联系管理员。不要把登录文件或密钥发到聊天中。
 
@@ -44,6 +46,7 @@ DeepSeek Harness 使用其桌面程序与配套脚本。请保留安装目录原
 可用 TORCHLING_AGENT_ID 限定允许只读自检的引擎，用逗号分隔 codex,xiaomi,dsh,cursor。
 如需指明入口，可设置 TORCHLING_CODEX、TORCHLING_XIAOMI、TORCHLING_DSH、TORCHLING_CURSOR。
 为这些变量名加 _SHA256 固定核准过的程序摘要，多文件安装额外加 _BUNDLE_SHA256 固定依赖摘要。
+本版补齐了 Cursor 和 DeepSeek 的依赖文件，升级后请重新核对 bundleDigest。
 请使用独立核验过的值。程序或依赖更新后需重新核验。服务器需逐条核对 agentId、protocolVersion、
 deviceId、version、rootRef、binaryDigest、hostDigest 和出现时的 bundleDigest。
 仅对已核准的程序配置本机登录授权。Codex 可指定 TORCHLING_CODEX_AUTH_FILE 指向 auth.json，
