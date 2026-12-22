@@ -1,5 +1,5 @@
 import { ORPCError } from "@orpc/server";
-import type { Actor } from "@rakazo/contracts";
+import type { Actor, AgentSkill } from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
 import { companySpaces, companyWorkspaceOrg, isTextAnswerableAsk, pendingAskIn } from "@rakazo/db";
 
@@ -75,6 +75,11 @@ export async function checkCompanyRpc(
   actor: Actor,
   path: readonly string[],
   input: unknown,
+  readCatalogSkill?: (
+    actor: Actor,
+    input: { skillId?: string; name?: string },
+    org: string,
+  ) => Promise<AgentSkill>,
 ) {
   const org = companyWorkspaceOrg();
   if (!org) return;
@@ -84,7 +89,48 @@ export async function checkCompanyRpc(
   const refuse = () => {
     throw new ORPCError("FORBIDDEN", { message: "当前空间权限不允许此操作" });
   };
-  if (!current || (current.kind === "shared" && !current.manager)) return refuse();
+  if (!current) return refuse();
+  if (op === "agentSkills.get") {
+    if (
+      !input ||
+      typeof input !== "object" ||
+      ("spaceId" in input && input.spaceId !== actor.spaceId) ||
+      ("organizationId" in input && input.organizationId !== org)
+    )
+      return refuse();
+    const membership = await db.spaceMember.findFirst({
+      where: {
+        userId: actor.userId,
+        spaceId: actor.spaceId,
+        organizationId: org,
+        space: { pausedAt: null, deletingAt: null },
+        member: { role: { in: ["owner", "admin", "member"] }, user: { deactivatedAt: null } },
+      },
+      select: { role: true },
+    });
+    if (!membership) return refuse();
+    // Owners keep their existing personal reads. Other members get only an
+    // already resolved catalog entry, never a second lookup by a mutable name.
+    if (current.kind === "private" || current.manager) return;
+    if (current.kind === "ai-organization" && membership.role === "owner") {
+      const [owned] = await db.$queryRaw<
+        { id: string }[]
+      >`SELECT id FROM torchling_governance.ai_organizations
+        WHERE org=${org} AND owner_id=${actor.userId} AND space_id=${actor.spaceId}`;
+      if (owned) return;
+    }
+    const skillId = "skillId" in input ? input.skillId : undefined;
+    const name = "name" in input ? input.name : undefined;
+    if (
+      !readCatalogSkill ||
+      (skillId !== undefined && typeof skillId !== "string") ||
+      (name !== undefined && typeof name !== "string") ||
+      (!skillId && !name?.trim())
+    )
+      return refuse();
+    return readCatalogSkill(actor, { skillId, name }, org);
+  }
+  if (current.kind === "shared" && !current.manager) return refuse();
   if (
     [
       "approvalRules.set",
@@ -248,9 +294,7 @@ export async function checkCompanyRpc(
     return;
   if (
     current.kind === "ai-organization" &&
-    ["agentSkills.create", "agentSkills.update", "agentSkills.remove", "agentSkills.get"].includes(
-      op,
-    )
+    ["agentSkills.create", "agentSkills.update", "agentSkills.remove"].includes(op)
   ) {
     if (!input || typeof input !== "object" || ("organization" in input && input.organization))
       return refuse();
@@ -357,13 +401,7 @@ export async function checkCompanyRpc(
       op === "artifacts.getById" ||
       op === "artifacts.listVersions" ||
       catalogReads.has(op) ||
-      [
-        "agentSkills.get",
-        "aiConsent.status",
-        "aiConsent.allow",
-        "aiConsent.decline",
-        "aiConsent.revoke",
-      ].includes(op))
+      ["aiConsent.status", "aiConsent.allow", "aiConsent.decline", "aiConsent.revoke"].includes(op))
   ) {
     const fields = (input ?? {}) as Record<string, unknown>;
     if (

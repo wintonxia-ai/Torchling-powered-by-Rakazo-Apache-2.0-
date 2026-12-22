@@ -84,7 +84,7 @@ function Single({ botId, center }: { botId: string; center: Center }) {
           </Button>
         ) : (
           <a className="inline-flex min-h-9 items-center underline" href="/w/capability/harness">
-            前往 Harness 中心连接电脑
+            前往「连接电脑与选择本地工具」
           </a>
         ))}
       {editing && selected && (

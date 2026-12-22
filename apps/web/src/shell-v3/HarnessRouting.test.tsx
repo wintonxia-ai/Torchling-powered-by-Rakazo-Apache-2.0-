@@ -168,6 +168,33 @@ async function until(check: () => void) {
     { timeout: 8000 },
   );
 }
+it.each(["permissions", "usage", "collaboration"])(
+  "denies %s without waiting for a live snapshot",
+  async (tab) => {
+    root.queryClient.setQueryData(["torchling", "directory", uid], {
+      uid,
+      admin: true,
+      spaces,
+      people: [],
+      bots: [],
+      publicBots: [],
+    });
+    const socket = vi.fn();
+    vi.stubGlobal("WebSocket", socket);
+    vi.stubGlobal("fetch", async () =>
+      Response.json(
+        { uid, admin: false, spaces, people: [], bots: [], publicBots: [] },
+        { headers: { "X-Torchling-Live": "pending" } },
+      ),
+    );
+    await open(`/w/manage/${tab}`);
+    await until(() => expect(host.textContent).toContain("当前账号无权打开管理页面"));
+    expect(host.textContent).not.toContain("正在核对会话权限");
+    expect(socket).not.toHaveBeenCalled();
+    expect(prime).not.toHaveBeenCalled();
+  },
+);
+
 async function expectCatalog() {
   await until(() => expect(rows()).toEqual(["personal", "secondary", "engineering"]));
   expect(host.textContent).not.toMatch(/OpenHands|Orca/);

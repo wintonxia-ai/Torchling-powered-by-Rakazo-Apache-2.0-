@@ -1,11 +1,56 @@
 import { afterEach, expect, it, vi } from "vitest";
 import type { Directory } from "./directory";
 import { allMemberBots, nativeManager, publicAudience, workingSpaces } from "./directory";
-import { auxiliary, botConversation, capabilities, files, tasks, workspaceRoute } from "./registry";
+import {
+  auxiliary,
+  botConversation,
+  capabilities,
+  files,
+  legacyWorkspaceTarget,
+  tasks,
+  workspaceRoute,
+} from "./registry";
 import { isCustomerPath, phaseZero } from "./runtime";
 import { settingsPage, settingsRegistry } from "./settings-registry";
 
 afterEach(() => vi.unstubAllEnvs());
+
+it("normalizes only legacy entry points and leaves panels and deep links intact", () => {
+  for (const [path, target] of [
+    ["/admin", "/w/manage/permissions"],
+    ["/admin/access", "/w/manage/permissions"],
+    ["/admin/defaults", "/w/manage/permissions"],
+    ["/admin/plugins", "/w/manage/permissions"],
+    ["/app", "/w/workbench"],
+    ["/app/board", "/w/space/board"],
+    ["/app/artifacts", "/w/space/artifacts"],
+  ] as const) {
+    const params = new URLSearchParams("spaceId=home");
+    expect(legacyWorkspaceTarget(path, params)).toBe(target);
+    expect(legacyWorkspaceTarget(path + "/", params)).toBe(target);
+    expect(legacyWorkspaceTarget(target, params)).toBeUndefined();
+  }
+  for (const path of [
+    "/admin/torchling",
+    "/app/plans",
+    "/app/import",
+    "/app/settings",
+    "/app/bot",
+    "/app/g/group",
+    "/app/project/id",
+    "/app/public/id",
+    "/app/artifacts/id",
+    "/app/c/id",
+    "/app/x/id",
+    "/app?settings=usage",
+    "/app?plans",
+    "/app?import",
+    "/app?skills",
+  ]) {
+    const url = new URL(path, "http://localhost");
+    expect(legacyWorkspaceTarget(url.pathname, url.searchParams)).toBeUndefined();
+  }
+});
 
 it.each([
   ["/governance/workspaces", "space/workspaces"],

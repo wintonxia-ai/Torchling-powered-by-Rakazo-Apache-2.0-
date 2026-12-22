@@ -1,7 +1,7 @@
 import { i18n } from "@lingui/core";
 import { useLingui } from "@lingui/react/macro";
-import { isModelRequiredSendError, normalizeRunError } from "@rakazo/core";
-import { translateRunError } from "@rakazo/i18n/run-error";
+import { isInternalRunError, isModelRequiredSendError, normalizeRunError } from "@rakazo/core";
+import { internalServiceMessage, translateRunError } from "@rakazo/i18n/run-error";
 import { Button } from "@rakazo/ui-web";
 import { FileIcon, RotateCw, X } from "lucide-react";
 import type { RefObject } from "react";
@@ -16,6 +16,7 @@ function enterpriseError(
   if (image) return "当前模型无法识别图片，可以改为发送文件。";
   const error = send ? normalizeRunError(send) : run;
   if (!error) return null;
+  if (isInternalRunError(error.details)) return internalServiceMessage;
   if (error.kind === "rate") return "模型请求过于频繁，请稍后重试。";
   if (error.kind === "context") return "对话内容过长，请缩短消息或压缩上下文后重试。";
   if (
@@ -188,6 +189,8 @@ export function ComposerError({
           >
             {sendError}
           </button>
+        ) : sendError && isInternalRunError(sendError) ? (
+          normalizeRunError(sendError, translateRunError).summary
         ) : (
           (sendError ?? normalizedRunError?.summary ?? null)
         )}

@@ -25,6 +25,44 @@ function run(path: string, owner = true, input: unknown = {}) {
     input,
   );
 }
+describe("company skill detail", () => {
+  it.each(["project", "shared", "team"])(
+    "restricts %s members to an active catalog read",
+    async (spaceId) => {
+      const member = { ...actor, spaceId };
+      const findFirst = vi.fn(async (): Promise<{ role: string } | null> => ({ role: "member" }));
+      const db = {
+        spaceMember: { findFirst },
+        $queryRaw: async () => [],
+      } as unknown as PrismaClient;
+      const read = vi.fn(async () => {
+        throw new Error("catalog lookup");
+      });
+      const check = (method: string, input: object) =>
+        checkCompanyRpc(db, member, ["agentSkills", method], input, read);
+      for (const input of [{ skillId: "published" }, { name: "Review" }]) {
+        await expect(check("get", input)).rejects.toThrow("catalog lookup");
+        expect(read).toHaveBeenLastCalledWith(member, input, "org");
+      }
+      for (const input of [{ spaceId: "other" }, { organizationId: "foreign" }]) {
+        await expect(check("get", { ...input, skillId: "published" })).rejects.toMatchObject({
+          code: "FORBIDDEN",
+        });
+      }
+      for (const action of ["create", "update", "remove", "setLifecycle"]) {
+        await expect(check(action, { skillId: "published" })).rejects.toMatchObject({
+          code: "FORBIDDEN",
+        });
+      }
+      findFirst.mockResolvedValueOnce(null);
+      await expect(check("get", { skillId: "published" })).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+      expect(read).toHaveBeenCalledTimes(2);
+    },
+  );
+});
+
 describe("company action inbox", () => {
   it("allows an AI organization member to read their inbox without a management role", async () => {
     await expect(run("threads.actionInbox", false)).resolves.toBeUndefined();

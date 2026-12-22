@@ -106,7 +106,7 @@ function Workspace({
   }
   return (
     <main
-      aria-label="Harness 中心"
+      aria-label="连接电脑与选择本地工具"
       className={controls + " flex min-h-0 min-w-0 flex-1 flex-col text-body-sm"}
     >
       <ResourceHeader center={center} data={data} open={open} />

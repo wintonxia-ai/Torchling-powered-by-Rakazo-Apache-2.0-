@@ -15,6 +15,7 @@ import {
   HOSTED_MODEL_CREDITS_REQUIRED_ERROR,
   isImageInputConfirmation,
   isModelRequiredSendError,
+  isServerRunError,
   MISSING_MODEL_RUN_ERROR,
   MISSING_TOOL_FINAL_RESPONSE_ERROR,
   MODEL_CONTEXT_TOO_SMALL_ERROR,
@@ -810,6 +811,30 @@ it("does not expose malformed fallback metadata as user-facing copy", () => {
 });
 
 describe("userRunError", () => {
+  it("redacts SQLSTATE and historical bare PostgreSQL diagnostics before provider classification", () => {
+    const fault = Object.assign(new Error("private_table"), { code: "42501" });
+    for (const error of [
+      fault,
+      new Error("wrapper", { cause: fault }),
+      { code: "42P01", message: "private_table" },
+    ]) {
+      expect(userRunError(error)).toBe("Internal server error");
+    }
+    for (const details of [
+      "permission denied for schema private_schema",
+      "SQLSTATE 42501: private_table",
+      "42501",
+      JSON.stringify({ code: "42501", message: "private_table" }),
+      'relation "private_table" does not exist',
+    ]) {
+      expect(isServerRunError(details)).toBe(true);
+      expect(userRunError(details)).toBe("Internal server error");
+      expect(normalizeRunError(details)).toEqual({
+        summary: "Something went wrong. Try again.",
+        details: "Internal server error",
+      });
+    }
+  });
   it("shows nothing of a database error's query, file or source", () => {
     const database = Object.assign(
       new Error(

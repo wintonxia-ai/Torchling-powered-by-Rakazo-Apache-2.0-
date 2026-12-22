@@ -106,6 +106,20 @@ const INTERNAL_RUN_ERROR = "Internal server error";
 // a lost or refused database connection names the database host or the pool.
 const DATABASE_ERROR =
   /Invalid `[^`]*` invocation|Transaction API error|Transaction already closed|\b(?:Prisma\w*|DriverAdapter)Error\b|\bDatabaseNotReachable\b|Can't reach database server|timeout exceeded when trying to connect|^Connection terminated(?: unexpectedly| due to connection timeout)?\.?$/m;
+// node-postgres supplies SQLSTATE separately. Older runs may contain just the server text.
+const PG_MESSAGE =
+  /\bpermission denied for (?:schema|table|column|sequence|relation|view|database|function|procedure|type)\b|\bSQLSTATE\s*[:=]?\s*[0-9A-Z]{5}\b|^(?:error:\s*)?42501\b|"code"\s*:\s*"42501"|\b(?:relation|column|schema) "[^"\n]+" does not exist\b|\bviolates row-level security policy\b/i;
+function postgresError(error: unknown) {
+  if (!error || typeof error !== "object") return false;
+  const { code, severity, message } = error as Record<string, unknown>;
+  return (
+    (typeof code === "string" &&
+      (code === "42501" ||
+        /^(?:08|22|23|25|28|3D|3F|40|42|53|54|55|57|58|XX)[0-9A-Z]{3}$/.test(code) ||
+        (typeof severity === "string" && /^[0-9A-Z]{5}$/.test(code)))) ||
+    (typeof message === "string" && PG_MESSAGE.test(message))
+  );
+}
 // An indented "at …" line that ends in a source location, as a JavaScript stack frame does.
 const STACK_FRAME = /^\s+at\s.*(?::\d+:\d+\)?|\((?:<anonymous>|native|index \d+)\))\s*$/;
 // A file on the server, never the path part of a web URL: no word character, dot or slash
@@ -122,7 +136,9 @@ export function userRunError(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
   if (
     (error instanceof Error && /^(?:Prisma|DriverAdapter)/.test(error.name)) ||
-    DATABASE_ERROR.test(message)
+    isInternalRunError(message) ||
+    postgresError(error) ||
+    (error instanceof Error && postgresError(error.cause))
   ) {
     return INTERNAL_RUN_ERROR;
   }
@@ -164,7 +180,6 @@ const APP_RUN_ERRORS = new Set([
 
 /** Failures of the deployment itself, which nothing the user changes would fix. */
 const SERVER_RUN_ERRORS = new Set([
-  INTERNAL_RUN_ERROR,
   COMPUTER_RATE_LIMIT_ERROR,
   COMPUTER_PROVIDER_UNAVAILABLE_ERROR,
   COMPUTER_UNRESPONSIVE_ERROR,
@@ -172,8 +187,14 @@ const SERVER_RUN_ERRORS = new Set([
   ...stuckWorkStatusMessages(),
 ]);
 
+export function isInternalRunError(error: string): boolean {
+  return (
+    error.trim() === INTERNAL_RUN_ERROR || PG_MESSAGE.test(error) || DATABASE_ERROR.test(error)
+  );
+}
+
 export function isServerRunError(error: string): boolean {
-  return SERVER_RUN_ERRORS.has(error.trim());
+  return SERVER_RUN_ERRORS.has(error.trim()) || isInternalRunError(error);
 }
 
 export const RUN_ERROR_LIMIT_MESSAGES = {
@@ -349,6 +370,9 @@ export function normalizeRunError(
   providerMessage?: string;
 } {
   const trimmed = details.trim();
+  if (isInternalRunError(trimmed)) {
+    return { summary: translate("Something went wrong. Try again."), details: INTERNAL_RUN_ERROR };
+  }
   const localWindow = trimmed.match(
     /本地上下文超限，(?:无可压缩的早期历史|压缩后仍超窗)。模型上限 [0-9.%，、（） 系统及工具岗位历史输入输出预留估算token]{1,280}。请缩短输入、移除旧主题或切换更大窗口的模型。/u,
   );
@@ -421,9 +445,6 @@ export function normalizeRunError(
       : MODEL_CONNECTION_RUN_ERRORS.has(trimmed)
         ? { summary: translate(trimmed), details, recovery: "connection" }
         : { summary: details, details };
-  }
-  if (trimmed === INTERNAL_RUN_ERROR) {
-    return { summary: translate("Something went wrong. Try again."), details };
   }
   if (trimmed === MODEL_OUTPUT_CUT_ERROR) {
     return {

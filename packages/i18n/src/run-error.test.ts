@@ -48,6 +48,17 @@ it("translates the summary of a reply cut off at the output limit", () => {
   });
 });
 
+it("gives members safe guidance for both old and redacted database failures", () => {
+  i18n.load("zh-CN", {});
+  i18n.activate("zh-CN");
+  for (const details of ["permission denied for schema private_schema", "Internal server error"]) {
+    expect(normalizeRunError(details, translateRunError, i18n.locale)).toEqual({
+      summary: "系统服务暂时异常，请联系管理员排查。",
+      details: "Internal server error",
+    });
+  }
+});
+
 it("translates the summary of an internal server error", () => {
   i18n.load("de", {
     "Something went wrong. Try again.": "Etwas ist schiefgelaufen. Versuche es erneut.",

@@ -176,7 +176,7 @@ it("offers first pairing only for an explicitly local-capable unbound bot", asyn
   respond(catalog([], unbound));
   await open();
   expect(document.querySelector('a[href="/w/capability/harness"]')?.textContent).toBe(
-    "前往 Harness 中心",
+    "前往「连接电脑与选择本地工具」",
   );
   expect(document.body.textContent).not.toContain("换绑");
 });

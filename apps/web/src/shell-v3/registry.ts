@@ -69,6 +69,27 @@ const legacyPanels = [
   ["collaboration", "manage/collaboration"],
 ] as const;
 
+export function legacyWorkspaceTarget(pathname: string, params: URLSearchParams) {
+  switch (pathname.replace(/\/$/, "")) {
+    case "/admin":
+    case "/admin/defaults":
+    case "/admin/access":
+    case "/admin/plugins":
+      return "/w/manage/permissions";
+    case "/app":
+      if (
+        ["plans", "import", "settings"].some((key) => params.has(key)) ||
+        legacyPanels.some(([key]) => params.has(key))
+      )
+        return;
+      return "/w/workbench";
+    case "/app/board":
+      return "/w/space/board";
+    case "/app/artifacts":
+      return "/w/space/artifacts";
+  }
+}
+
 export function skillsRedirect(pathname: string) {
   return /^\/w\/skills\/?$/.test(pathname) ? "/w/capability/skills" : undefined;
 }

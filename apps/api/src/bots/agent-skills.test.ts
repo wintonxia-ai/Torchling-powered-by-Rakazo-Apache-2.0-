@@ -32,7 +32,11 @@ function savedSkill(name: string, source = "user", files: Prisma.JsonValue = nul
   };
 }
 
-type SavedSkillRow = ReturnType<typeof savedSkill>;
+type SavedSkillRow = Omit<ReturnType<typeof savedSkill>, "spaceId" | "userId"> & {
+  spaceId: string | null;
+  userId: string | null;
+  organizationId?: string;
+};
 
 function setup(rows: SavedSkillRow[] = []) {
   type Where = Prisma.AgentSkillWhereInput;
@@ -41,6 +45,7 @@ function setup(rows: SavedSkillRow[] = []) {
       if (key === "OR") {
         return where.OR?.some((branch) => matches(row, branch)) ?? false;
       }
+      if (key === "organization") return row.organizationId === "org";
       if (key === "availableIn") {
         return row.availableIn.some((entry) => entry.spaceId === where.availableIn?.some?.spaceId);
       }
@@ -115,12 +120,61 @@ it("omits inactive IDs in both catalogs without hiding a same-name replacement o
     for (const rows of [await service.list(actor), await service.listWithContent(actor)]) {
       expect(rows.filter((row) => row.name === old.name).map((row) => row.id)).toEqual([live.id]);
     }
-    expect((await service.get(actor, { skillId: old.id })).id).toBe(old.id);
+    await expect(service.get(actor, { skillId: old.id })).rejects.toThrow("Resource not found");
     expect(agentSkill.deleteMany).not.toHaveBeenCalled();
   } finally {
     vi.unstubAllEnvs();
   }
 });
+it("resolves only real builtins and current organization entries for catalog-only reads", async () => {
+  const published = {
+    ...savedSkill("Published"),
+    id: "published",
+    spaceId: null,
+    userId: null,
+    organizationId: "org",
+  };
+  const { service, prisma } = setup([
+    savedSkill("Personal"),
+    published,
+    { ...published, id: "foreign", name: "Foreign", organizationId: "other" },
+  ]);
+  Object.assign(prisma.space, { findFirst: async () => ({ organizationId: "org" }) });
+  const read = (input: { skillId?: string; name?: string }) => service.get(actor, input, "org");
+  for (const [skillId, name] of [
+    ["builtin:Interrogate", "Interrogate"],
+    ["published", "Published"],
+  ] as const) {
+    for (const input of [{ skillId }, { name }])
+      await expect(read(input)).resolves.toMatchObject({ id: skillId, readOnly: true });
+  }
+  for (const input of [
+    { skillId: "builtin:invalid", name: "Published" },
+    { skillId: "saved-1" },
+    { name: "Personal" },
+    { name: "Foreign" },
+    { skillId: "foreign" },
+  ]) {
+    await expect(read(input)).rejects.toMatchObject({ kind: "FORBIDDEN" });
+  }
+  vi.stubEnv(
+    "STAGE_A_RUNTIME_INACTIVE_SKILL_IDS",
+    JSON.stringify(["published", "builtin:Interrogate"]),
+  );
+  try {
+    for (const input of [
+      { skillId: "published" },
+      { name: "Published" },
+      { skillId: "builtin:Interrogate" },
+      { name: "Interrogate" },
+    ]) {
+      await expect(read(input)).rejects.toMatchObject({ kind: "FORBIDDEN" });
+    }
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 it("resolves trimmed identifiers and only suggests the first twenty accessible active skills", async () => {
   const row = savedSkill("Travel");
   const many = Array.from({ length: 30 }, (_, i) => ({
@@ -212,7 +266,7 @@ if (waveDb)
           else {
             expect(result.error).toBeTruthy();
             expect(JSON.stringify(result.availableSkills)).not.toContain(skillId);
-            expect((await service.get(me, { skillId })).id).toBe(skillId);
+            await expect(service.get(me, { skillId })).rejects.toThrow("Resource not found");
           }
           expect(
             (await pool.query("SELECT nullif(current_setting('app.org_id',true),'') AS org"))

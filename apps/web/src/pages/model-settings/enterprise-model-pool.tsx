@@ -150,7 +150,7 @@ function Assignments({
             label={purposes[role]}
             description={
               role === "main"
-                ? "首位为默认答复，其余供成员手动选择。"
+                ? "首位为默认答复，其余作为备用/切换候选。"
                 : role === "media"
                   ? "支持 OpenAI 的 gpt-image-2、gpt-image-1、gpt-image-1-mini，以及 OpenRouter 的 openai/gpt-image-2、google/veo-3.1-lite。"
                   : "仅使用此角色已授权的连接。"

@@ -642,8 +642,14 @@ export function createRouterContext(deps: RouterDeps) {
   });
 
   const authed = os.use(signedIn).use(async ({ context, next, path }, input) => {
-    await checkCompanyRpc(deps.prisma, context.actor, path, input);
-    const result = await next();
+    const catalogSkill = await checkCompanyRpc(
+      deps.prisma,
+      context.actor,
+      path,
+      input,
+      agentSkills.get,
+    );
+    const result = await next({ context: { catalogSkill } });
     const event = procedureSecurityEvent(path, input, context.actor, result.output);
     if (event) await recordSecurityEvent(event);
     const rosterChange = rosterChangeFor(path, context.actor, input, result.output);

@@ -1,6 +1,8 @@
 import { i18n } from "@lingui/core";
 import type { RunErrorTranslator } from "@rakazo/core";
 
+export const internalServiceMessage = "系统服务暂时异常，请联系管理员排查。";
+
 /** Static descriptors keep shared run-error messages in Lingui extraction. */
 export const translateRunError: RunErrorTranslator = (message, values) => {
   switch (message) {
@@ -231,6 +233,7 @@ export const translateRunError: RunErrorTranslator = (message, values) => {
         values,
       });
     case "Something went wrong. Try again.":
+      if (/^zh(?:-|$)/i.test(i18n.locale)) return internalServiceMessage;
       return i18n._({
         id: "Something went wrong. Try again.",
         message: "Something went wrong. Try again.",

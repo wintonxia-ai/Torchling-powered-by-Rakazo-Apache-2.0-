@@ -54,7 +54,7 @@ export async function localJson<T>(space: string, url: string, body?: object): P
     if (response.status === 403)
       throw Error(
         data?.code === "UNVERIFIED_RUNTIME"
-          ? "本机小助手待连接，请先在 Harness 中心核实连接。"
+          ? "本机小助手待连接，请先在「连接电脑与选择本地工具」核实连接。"
           : "当前账号无权查看本机执行记录。",
       );
     if (response.status === 404) throw Error("本工作单暂无本机执行记录。");

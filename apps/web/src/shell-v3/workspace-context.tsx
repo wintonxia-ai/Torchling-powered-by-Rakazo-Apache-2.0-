@@ -32,6 +32,7 @@ export { allMemberBots, workingSpaces } from "./directory";
 
 type Workspace = {
   debugView: boolean;
+  denied: boolean;
   activity: ReturnType<typeof createArtifactActivity>;
   data: Directory;
   directory: UseQueryResult<Directory>;
@@ -139,9 +140,16 @@ export function WorkspaceContextProvider({ uid, children }: { uid: string; child
     },
   });
   // A cached role must not authorize the first render of a fresh tab.
-  const data = directory.isFetchedAfterMount ? directory.data : undefined;
-  const restricted = route.startsWith("manage") || route === "org/admin";
-  const subscribe = Boolean(data) && route !== "workbench" && (!restricted || data?.admin === true);
+  const fresh = directory.isFetchedAfterMount && directory.isSuccess;
+  const data = fresh && directory.data.uid === uid ? directory.data : undefined;
+  const debugView =
+    debugVersion !== null &&
+    (data?.admin === true || (approved?.uid === uid && !approved.session.aborted));
+  const restricted = route === "manage" || route.startsWith("manage/") || route === "org/admin";
+  const denied =
+    Boolean(data) && (route === "manage/debug" ? !debugView : restricted && data?.admin !== true);
+  const subscribe =
+    Boolean(data) && !denied && route !== "workbench" && (!restricted || data?.admin === true);
   useEffect(() => {
     if (!subscribe) return;
     const rpc = createSpaceRpc(null);
@@ -228,7 +236,7 @@ export function WorkspaceContextProvider({ uid, children }: { uid: string; child
   }, [messages, search]);
   const redirect = skillsRedirect(pathname);
   if (redirect) return <Navigate replace to={{ pathname: redirect, search }} />;
-  if (directory.isError || (data && data.uid !== uid))
+  if (directory.isError || (fresh && !data))
     return (
       <Notice tone="error">
         工作空间不可用 <Button onClick={() => void directory.refetch()}>重试</Button>
@@ -267,9 +275,8 @@ export function WorkspaceContextProvider({ uid, children }: { uid: string; child
   return (
     <WorkspaceContext.Provider
       value={{
-        debugView:
-          debugVersion !== null &&
-          (data.admin === true || (approved?.uid === uid && !approved.session.aborted)),
+        debugView,
+        denied,
         activity,
         data,
         directory,
@@ -301,13 +308,17 @@ export function WorkspaceContextProvider({ uid, children }: { uid: string; child
             }),
         }}
       >
-        <StageWorkspace
-          uid={uid}
-          space={activeSpaceId}
-          id={live?.uid === uid ? live.id : undefined}
-        >
-          {children}
-        </StageWorkspace>
+        {denied ? (
+          children
+        ) : (
+          <StageWorkspace
+            uid={uid}
+            space={activeSpaceId}
+            id={live?.uid === uid ? live.id : undefined}
+          >
+            {children}
+          </StageWorkspace>
+        )}
       </EnterpriseAccess.Provider>
     </WorkspaceContext.Provider>
   );

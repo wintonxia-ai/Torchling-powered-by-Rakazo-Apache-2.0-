@@ -85,14 +85,10 @@ export function TorchlingAppShell({ uid }: { uid: string }) {
 }
 function Frame() {
   const { t } = useLingui();
-  const { data, route, activeSpaceId, lastMessages, debugView } = useWorkspace();
+  const { data, route, activeSpaceId, lastMessages, debugView, denied } = useWorkspace();
   const [params, set] = useSearchParams();
   const linked = settingsPage(params.get("settings"));
   const section = route.split("/")[0];
-  const denied =
-    route === "manage/debug"
-      ? !debugView
-      : (section === "manage" || route === "org/admin") && data.admin !== true;
   return (
     <>
       <nav

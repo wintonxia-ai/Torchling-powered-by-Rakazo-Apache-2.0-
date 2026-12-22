@@ -96,9 +96,6 @@ export function Services({ section, tab }: { section: "capability" | "tasks"; ta
       {active === "apps" && !workflows && <PluginsPanel activeBotId={bot} />}
       {active === "harness" && (
         <>
-          <p className="px-5 pt-3 text-body-sm text-muted-foreground">
-            连接电脑后，选择允许助手使用的本地工具。你可以随时在这里查看和调整授权。
-          </p>
           <div className="text-tone-sky [&>p]:bg-tone-sky/5">
             <Slot name="capability.harness.banner" />
           </div>

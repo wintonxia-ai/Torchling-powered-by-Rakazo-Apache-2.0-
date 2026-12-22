@@ -211,7 +211,7 @@ function Options({
       >
         <div className="min-w-0 space-y-1">
           <SectionHeading>设备</SectionHeading>
-          {!nodes.length && <p>请先在 Harness 中心连接电脑。</p>}
+          {!nodes.length && <p>请先前往「连接电脑与选择本地工具」完成配对。</p>}
           {nodes.map((n) => (
             <button
               type="button"
@@ -350,7 +350,7 @@ function Options({
           className="py-1 text-muted-foreground underline-offset-4 hover:underline"
           href="/w/capability/harness"
         >
-          前往 Harness 中心
+          前往「连接电脑与选择本地工具」
         </a>
         {bot.binding?.health === "legacy_binding" ? (
           <p>{status(bot.binding)}</p>

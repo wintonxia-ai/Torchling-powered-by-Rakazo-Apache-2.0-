@@ -155,13 +155,20 @@ export function ResourceHeader({
   }, [open, full, center.writable]);
   return (
     <header className="mx-auto flex w-full max-w-5xl shrink-0 flex-col gap-2 border-b px-3 py-3 md:flex-row md:items-center md:justify-between md:px-5">
-      <div className="flex flex-wrap items-center gap-2">
-        <strong className="text-heading3">Harness 中心</strong>
-        <span className="rounded-full bg-muted px-2 py-1 text-caption tabular-nums">
-          {l.pairedCount}/{l.pairedLimit} 已配对　{l.onlineCount}/{l.onlineLimit} 在线
-        </span>
+      <div className="min-w-0 space-y-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <SectionHeading as="h2" variant="heading" className="text-heading3">
+            连接电脑与选择本地工具
+          </SectionHeading>
+          <span className="rounded-full bg-muted px-2 py-1 text-caption tabular-nums">
+            {l.pairedCount}/{l.pairedLimit} 已配对　{l.onlineCount}/{l.onlineLimit} 在线
+          </span>
+        </div>
+        <p className="text-body-sm text-muted-foreground">
+          默认已由企业云模型驱动，仅需使用本地工具或个人模型时才需连接电脑。
+        </p>
       </div>
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-2 md:shrink-0">
         <Button variant="outline" disabled={center.busy} onClick={center.refresh}>
           <RefreshCw size={15} />
           刷新目录
