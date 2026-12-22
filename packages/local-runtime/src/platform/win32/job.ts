@@ -3,11 +3,17 @@ import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import type { Socket } from "node:net";
 import { createServer } from "node:net";
-import { isAbsolute } from "node:path";
+import { dirname, isAbsolute } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 
-type Bounds = { job: string; until: () => number; treeFixture?: boolean };
+type Bounds = {
+  job: string;
+  until: () => number;
+  treeFixture?: boolean;
+  restricted?: boolean;
+  fullAccessKey?: string;
+};
 type RecordOfJob = { job: string; pid: number; started: string; mode: string };
 export async function launchJob(
   host: string,
@@ -20,7 +26,15 @@ export async function launchJob(
   if (process.platform !== "win32" || process.arch !== "x64" || ![host, exe, cwd].every(isAbsolute))
     throw Error("unverified launcher");
   const job = bounds?.job ?? randomUUID(),
-    mode = bounds ? (bounds.treeFixture ? "tree" : "readonly") : "managed";
+    mode = bounds?.fullAccessKey
+      ? "full_access"
+      : bounds?.restricted
+        ? "restricted"
+        : bounds
+          ? bounds.treeFixture
+            ? "tree"
+            : "readonly"
+          : "managed";
   let control: Socket | undefined;
   const pipe = createServer((socket) => {
     if (control) {
@@ -33,8 +47,9 @@ export async function launchJob(
   });
   pipe.listen("\\\\.\\pipe\\tl-" + job);
   await once(pipe, "listening");
-  const child = spawn(host, [job, mode, exe, ...args], {
-    cwd,
+  const rootArgs = bounds?.fullAccessKey ? [cwd, bounds.fullAccessKey] : [];
+  const child = spawn(host, [job, mode, exe, ...rootArgs, ...args], {
+    cwd: bounds?.fullAccessKey ? dirname(host) : cwd,
     env,
     windowsHide: true,
     stdio: "pipe",
@@ -54,7 +69,8 @@ export async function launchJob(
           data.mode === mode &&
           Number.isSafeInteger(data.pid) &&
           data.pid > 0 &&
-          typeof data.started === "string"
+          typeof data.started === "string" &&
+          /^\d{17,19}$/.test(data.started)
         ) {
           record = data;
           resolve();
@@ -102,12 +118,19 @@ export async function launchJob(
         throw Error("unknown process tree");
     },
     processRef,
+    mode,
     pid: record.pid,
     stdin: child.stdin,
     stdout: child.stdout,
     exit,
     permit(until: number) {
-      if (!bounds || !control?.writable || until <= Date.now() || until > Date.now() + 4200)
+      if (
+        !bounds ||
+        !Number.isSafeInteger(until) ||
+        !control?.writable ||
+        until <= Date.now() ||
+        until > Date.now() + 4200
+      )
         throw Error("invalid execution permit");
       control.write(String(until) + "\n");
     },

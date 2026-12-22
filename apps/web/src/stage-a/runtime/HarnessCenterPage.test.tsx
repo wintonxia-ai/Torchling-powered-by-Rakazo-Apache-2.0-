@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { deferred, flush } from "@rakazo/core/test-async";
+import type { ReactNode } from "react";
 import { act } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -10,6 +11,10 @@ import {
   SingleBotHarnessBindingCard,
 } from "../../pages/torchling/devices/DevicesPage";
 
+vi.mock("@lingui/react/macro", async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  Trans: ({ children }: { children: ReactNode }) => children,
+}));
 const request = vi.fn<typeof fetch>();
 const endpoint = "/api/v1/torchling/stage-a/runtime";
 const directory = { uid: "member", spaces: [{ id: "home", kind: "private" }] };
@@ -696,3 +701,83 @@ it("keeps four distinct discovery states and lets the user choose MiMo", async (
     }),
   ).toBeUndefined();
 });
+
+it.each([false, true])(
+  "requires a manual choice and separate consent in the center or Bot card (single=%s)",
+  async (single) => {
+    const testBot = { ...data.bots[0], binding: null, botId: "test", revision: 0 };
+    const fullAgent = {
+      ...agent,
+      providerLabel: "Codex 本机执行",
+      dataScopeNote: "在授权目录执行命令和修改文件，可使用本机账号及其可访问的资源",
+      supportedPermissionModes: ["full_access"],
+      defaultPermissionMode: null,
+      fullAccessBotIds: ["test"],
+      fullAccessReason: null,
+    };
+    const catalog = {
+      ...data,
+      bots: [testBot],
+      limits: { ...data.limits, pairedCount: 1 },
+      partialErrors: [],
+      nodes: [{ ...live, runtimeVersion: "3.0.4", isolationVerified: false, agents: [fullAgent] }],
+    };
+    await show(catalog, directory, single);
+    if (single) await click("选择电脑");
+    const mode = "完全访问（本地读写与命令执行）";
+    expect(button(mode).getAttribute("aria-pressed")).toBe("false");
+    await click(mode);
+    const response = () => ({
+      confirmationId: crypto.randomUUID(),
+      expiresAt: new Date(Date.now() + 60000).toISOString(),
+      action: "bind",
+      before: null,
+      after: {
+        deviceId: live.deviceId,
+        deviceName: live.name,
+        agentId: "codex",
+        modelId: "gpt-5.3-codex",
+        reasoningEffort: "medium",
+        permissionMode: "full_access",
+      },
+      activeWorkCount: 0,
+      blockingRuns: [],
+      fullAccessRef: "a".repeat(64),
+      riskVersion: 1,
+      rootAlias: "授权目录 · 1234abcd",
+      workIds: [],
+    });
+    respond(response());
+    await click("绑定");
+    await click("继续");
+    expect(document.body.textContent).toContain("停止运行不会撤销");
+    expect(document.querySelectorAll('[role="dialog"],[role="alertdialog"]')).toHaveLength(1);
+    expect(request).toHaveBeenCalledTimes(3);
+    const cancel = Array.from(document.querySelectorAll("button")).find(
+      (b) => b.textContent === "取消" || b.textContent === "Cancel",
+    );
+    expect(cancel).toBeTruthy();
+    await act(async () => cancel?.click());
+    await settle();
+    expect(request).toHaveBeenCalledTimes(3);
+    const preview = response();
+    respond(preview);
+    await click("绑定");
+    await click("继续");
+    const approve = button("确认完全访问并绑定");
+    await act(async () => {
+      approve.click();
+      approve.click();
+    });
+    await settle();
+    const calls = () => request.mock.calls.filter(([url]) => url === endpoint + "/bindings/commit");
+    expect(calls()).toHaveLength(1);
+    expect(JSON.parse(String(calls()[0]?.[1]?.body))).toMatchObject({
+      confirmationId: preview.confirmationId,
+      confirmFullAccess: true,
+    });
+    await click("重试原请求");
+    expect(calls()).toHaveLength(2);
+    expect(calls()[0]?.[1]?.body).toBe(calls()[1]?.[1]?.body);
+  },
+);

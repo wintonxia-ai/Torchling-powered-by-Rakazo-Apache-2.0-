@@ -221,18 +221,35 @@ export function useHarnessCenter(expected?: string) {
         !current ||
         current.revision !== input.expectedRevision ||
         !sameTarget(result.after, input.target) ||
+        (input.target?.permissionMode === "full_access" &&
+          (!result.fullAccessRef ||
+            !result.rootAlias ||
+            result.riskVersion !== 1 ||
+            result.activeWorkCount !== (result.workIds?.length ?? 0))) ||
         result.action !== (input.target ? (current.binding ? "replace" : "bind") : "unbind") ||
         result.before?.deviceId !== current.binding?.deviceId
       )
         throw new Refused(messages.VERSION_CONFLICT);
       return result;
     },
-    async commit(input: Change, preview: Preview, signal: AbortSignal) {
+    async commit(input: Change, preview: Preview, signal: AbortSignal, confirmed = false) {
       const { target, ...other } = input;
+      const full = target?.permissionMode === "full_access";
+      if (
+        full !== confirmed ||
+        !sameTarget(preview.after, target) ||
+        (full && (!preview.fullAccessRef || !preview.rootAlias || preview.riskVersion !== 1))
+      )
+        throw new Refused(mismatch);
       const receipt = await write(
         target ? "/bindings/commit" : "/bindings/unbind",
         receiptSchema,
-        { ...other, confirmationId: preview.confirmationId, ...(target ? { target } : {}) },
+        {
+          ...other,
+          confirmationId: preview.confirmationId,
+          ...(target ? { target } : {}),
+          ...(full ? { confirmFullAccess: true } : {}),
+        },
         signal,
       );
       if (

@@ -7,7 +7,10 @@ import type { Id, PermissionMode, ReasoningEffort } from "@rakazo/contracts/stag
 import { discoverCodexProtocol, IdSchema } from "@rakazo/contracts/stage-a";
 
 type Options = { permissionMode: PermissionMode; reasoningEffort: ReasoningEffort };
+export type NativeScope = { mode: "full_access"; cwd: string; model: string; guard(): void };
 function safety(options?: Options) {
+  if (options?.permissionMode === "full_access")
+    return { approvalPolicy: "never", sandbox: "danger-full-access" };
   if (!options) return { approvalPolicy: "on-request", sandbox: "read-only" };
   const read = options.permissionMode === "read_only";
   return {
@@ -91,7 +94,12 @@ export class AppServer {
   private ready = false;
   private validatedModel?: string;
   private closed = false;
-  constructor(wire: Wire, snapshot?: SnapshotTools) {
+  constructor(
+    wire: Wire,
+    snapshot?: SnapshotTools,
+    private native?: NativeScope,
+  ) {
+    if (native && snapshot) throw Error("conflicting native scope");
     this.wire = wire;
     this.snapshot = snapshot;
     const reader = createInterface({ input: wire.stdout });
@@ -245,6 +253,16 @@ export class AppServer {
     });
   }
   private checkScope(cwd: string, options?: Options) {
+    if (this.native || options?.permissionMode === "full_access") {
+      if (
+        this.native?.mode !== "full_access" ||
+        this.native.cwd !== cwd ||
+        options?.permissionMode !== "full_access" ||
+        this.native.model !== this.validatedModel
+      )
+        throw Error("native scope required");
+      this.native.guard();
+    }
     if (this.snapshot && (options?.permissionMode !== "read_only" || this.snapshot.cwd !== cwd))
       throw Error("snapshot requires read-only scope");
   }
@@ -258,6 +276,17 @@ export class AppServer {
       this.validatedModel = undefined;
       this.fail();
       throw Error("MODEL_MISMATCH 请重新选择已授权的执行模型，线程返回的模型不一致或无法核实");
+    }
+    if (this.native) {
+      this.native.guard();
+      if (
+        response.cwd !== this.native.cwd ||
+        response.approvalPolicy !== "never" ||
+        object(response.sandbox).type !== "dangerFullAccess"
+      ) {
+        this.fail();
+        throw Error("native policy not confirmed");
+      }
     }
     if (this.snapshot) {
       const sandbox = response.sandbox === undefined ? undefined : object(response.sandbox);
@@ -336,7 +365,7 @@ export class AppServer {
               })),
             }
           : {}),
-        ephemeral: false,
+        ephemeral: !!this.native,
       });
       this.checkThread(r, model);
       this.threadId = IdSchema.parse(object(r.thread).id);
@@ -346,6 +375,8 @@ export class AppServer {
     }
   }
   async prompt(text: string, options?: Options) {
+    if (this.native || options?.permissionMode === "full_access")
+      this.checkScope(this.native?.cwd ?? "", options);
     if (
       !this.ready ||
       !this.validatedModel ||
@@ -403,6 +434,8 @@ export class AppServer {
     return { status, exit };
   }
   async resume(threadId: string, cwd: string, verifiedInactive: boolean, options?: Options) {
+    if (this.native || options?.permissionMode === "full_access")
+      throw Error("native history disabled");
     const model = this.validatedModel;
     this.checkScope(cwd, options);
     if (!this.ready || !model || !verifiedInactive || this.threadId || this.busy)

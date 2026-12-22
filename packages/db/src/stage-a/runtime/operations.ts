@@ -6,8 +6,9 @@ import {
   IdSchema,
   LeaseSchema,
   LocalRuntimeProtocolSchema,
-  ReadonlyGrantSchema,
   RuntimeEngineSchema,
+  RuntimeGrantSchema,
+  runtimeScopeDigest,
 } from "@rakazo/contracts/stage-a";
 import type { PoolClient } from "pg";
 import { profileDigest, requireBindingRole, runtimeDigest, tenantKeys } from "./profiles.js";
@@ -22,7 +23,7 @@ function metadata(f: Dispatch) {
     runtimeDigest(body) !== digest ||
     !RuntimeEngineSchema.safeParse(profile.agentId).success ||
     lease.deviceId !== f.deviceId ||
-    profile.permissionMode !== "read_only" ||
+    profile.permissionMode !== grant.mode ||
     profile.deviceId !== f.deviceId ||
     lease.deviceId !== lease.installationId ||
     lease.accountRef !== grant.userId ||
@@ -31,26 +32,19 @@ function metadata(f: Dispatch) {
   )
     throw Error("invalid registration");
   currentLeaseFor(lease, new Date().toISOString()).parse(lease);
-  const { orgId, spaceId, userId, botId, rootRef: workspace, runtimeVersion: version } = grant;
-  const { deviceId, installationId, accountRef, bindingId, bindingRevision } = lease;
-  if (
-    runtimeDigest({
-      orgId,
-      spaceId,
-      userId,
-      botId,
-      workspace,
-      version,
-      deviceId,
-      installationId,
-      accountRef,
-      bindingId,
-      bindingRevision,
-      engine: profile.agentId,
-    }) !== lease.scopeDigest
-  )
+  if (runtimeScopeDigest(grant, profile, lease, f.runId, runtimeDigest) !== lease.scopeDigest)
     throw Error("invalid scope");
-  return { commandId, operationId, grant, profile, lease, digest };
+  return {
+    commandId,
+    operationId,
+    grant,
+    profile,
+    lease,
+    digest,
+    ...(grant.mode === "full_access"
+      ? { threadId: f.spec.id, requestId: f.requestId, dispatchId: f.dispatchId }
+      : {}),
+  };
 }
 // The restricted connection owns the entire reservation. Store only the immutable
 // references and digest. A retry must bring the original dispatch back.
@@ -64,6 +58,7 @@ export async function registerOperation(
   const m = metadata(f);
   const { grant: q, lease: b } = m;
   if (
+    (q.mode === "full_access" && s.threadId !== f.spec.id) ||
     s.orgId !== q.orgId ||
     s.spaceId !== q.spaceId ||
     s.userId !== q.userId ||
@@ -119,7 +114,7 @@ export async function readOperation(db: PoolClient, s: Scope, run: string) {
   );
   if (!r?.checkpoint_ref) throw Error("absent registration");
   const saved = JSON.parse(r.checkpoint_ref);
-  const grant = ReadonlyGrantSchema.parse(saved.grant),
+  const grant = RuntimeGrantSchema.parse(saved.grant),
     lease = LeaseSchema.parse(saved.lease),
     profile = HarnessTargetSchema.parse(saved.profile),
     digest = DigestSchema.parse(saved.digest),
@@ -141,7 +136,16 @@ export async function readOperation(db: PoolClient, s: Scope, run: string) {
     lease.deviceId !== lease.installationId ||
     r.binding_id !== lease.bindingId ||
     r.binding_revision !== lease.bindingRevision ||
-    profile.permissionMode !== "read_only"
+    profile.permissionMode !== grant.mode ||
+    lease.accountRef !== grant.userId ||
+    lease.fence === "0" ||
+    Date.parse(grant.expiresAt) < Date.parse(lease.expiresAt) ||
+    (grant.mode === "full_access" &&
+      (grant.workId !== r.work_id ||
+        r.run_id !== run ||
+        saved.dispatchId !== r.dispatch_id ||
+        !IdSchema.safeParse(saved.threadId).success)) ||
+    runtimeScopeDigest(grant, profile, lease, run, runtimeDigest) !== lease.scopeDigest
   )
     throw Error("invalid authority");
   return {

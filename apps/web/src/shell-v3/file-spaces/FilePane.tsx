@@ -1,4 +1,5 @@
-import { Button, Input, OptionSelect } from "@rakazo/ui-web";
+import { Button, Input, OptionSelect, SectionHeading } from "@rakazo/ui-web";
+import type { LucideIcon } from "lucide-react";
 import {
   ArrowDownToLine,
   FileText,
@@ -7,7 +8,9 @@ import {
   LayoutGrid,
   List,
   MoreHorizontal,
+  Trash2,
 } from "lucide-react";
+import type { ReactNode } from "react";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { downloadBlob } from "../../components/doc-host/api";
 import {
@@ -35,7 +38,7 @@ type Props = {
   view: string;
   parent: string | null;
   request: RequestFiles;
-  open: (folder: string) => void;
+  open: (folder: string | null) => void;
   refresh: () => void;
   denied: () => void;
 };
@@ -206,6 +209,36 @@ function FileOperation({
     </TorchlingModal>
   );
 }
+export function SpaceGuide({
+  icon: Icon,
+  title,
+  children,
+  action,
+}: {
+  icon: LucideIcon;
+  title: string;
+  children: ReactNode;
+  action?: ReactNode;
+}) {
+  return (
+    <div className="flex min-h-full w-full items-center justify-center py-6">
+      <section
+        role="status"
+        className="flex w-full min-w-0 max-w-xl flex-col items-center gap-3 rounded-2xl border bg-card px-5 py-8 text-center wrap-anywhere sm:px-10 sm:py-10"
+      >
+        <div className="rounded-xl bg-muted p-3 text-muted-foreground">
+          <Icon className="size-6" aria-hidden="true" />
+        </div>
+        <SectionHeading variant="title">{title}</SectionHeading>
+        <div className="max-w-sm text-balance text-body-sm leading-relaxed text-muted-foreground">
+          {children}
+        </div>
+        {action && <div className="mt-2 flex flex-wrap justify-center gap-2">{action}</div>}
+      </section>
+    </div>
+  );
+}
+
 export function FilePane(props: Props) {
   return <Disk key={JSON.stringify([props.space.id, props.parent, props.view])} {...props} />;
 }
@@ -335,9 +368,36 @@ function Disk({ space, page, view, parent, request, open, refresh, denied }: Pro
         aria-label={grid ? "缩略图网格" : "文件列表"}
       >
         {!page.rows.length ? (
-          <p className="p-12 text-center text-body-sm text-muted-foreground">
-            {view === "trash" ? "回收站为空" : "暂无文件"}
-          </p>
+          <SpaceGuide
+            icon={view === "trash" ? Trash2 : Folder}
+            title={
+              view === "trash"
+                ? "回收站为空"
+                : view === "recent"
+                  ? "暂无最近查看的文件"
+                  : "暂无文件"
+            }
+            action={
+              view || parent ? (
+                <Button variant="outline" onClick={() => open(null)}>
+                  打开空间根目录
+                </Button>
+              ) : manage ? (
+                <Button variant="outline" onClick={() => show({ mode: "mkdir" })}>
+                  <FolderPlus />
+                  新建文件夹
+                </Button>
+              ) : undefined
+            }
+          >
+            {view === "trash"
+              ? "移入回收站的文件会显示在这里。"
+              : view === "recent"
+                ? "打开空间中的文件后，可以在这里快速找回。"
+                : manage
+                  ? "上传第一份资料，或按协作主题整理文件夹。"
+                  : "你可以查看这里的共享资料。请联系空间负责人添加文件。"}
+          </SpaceGuide>
         ) : (
           <div
             className={

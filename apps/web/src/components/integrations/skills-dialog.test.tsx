@@ -244,6 +244,8 @@ it("shows seven searchable read-only governance guides alongside the official sk
     });
   await choose("官方与内置");
   const section = container.querySelector('[aria-label="平台内置治理技能"]')!;
+  expect(section.hasAttribute("open")).toBe(false);
+  expect(section.querySelector("summary")?.textContent).toContain("组织规则与审批说明（只读）");
   const cards = [...section.querySelectorAll("details")];
   expect(cards).toHaveLength(7);
   expect(section.querySelector("button, input, textarea, [contenteditable]")).toBeNull();
@@ -268,7 +270,10 @@ it("shows seven searchable read-only governance guides alongside the official sk
   }
   type("结构化决策呈报");
   expect(section.querySelectorAll("details")).toHaveLength(1);
-  expect(section.querySelector("summary")?.textContent).toContain("结构化决策呈报");
+  expect(section.hasAttribute("open")).toBe(true);
+  expect(section.querySelector("details")?.querySelector("summary")?.textContent).toContain(
+    "结构化决策呈报",
+  );
   const guide = section.querySelector("p")?.textContent;
   expect(guide).toContain("前 6 项治理技能与对应确认卡");
   expect(guide).toContain(
@@ -309,6 +314,11 @@ it("keeps GitHub import usable when the external catalog is available", async ()
   const button = [...container.querySelectorAll("button")].find(
     (b) => b.textContent === "从 GitHub 导入",
   )!;
+  const advanced = button.closest("details")!;
+  expect(advanced.open).toBe(false);
+  expect(advanced.querySelector("summary")?.textContent).toBe("高级导入");
+  advanced.querySelector("summary")!.click();
+  expect(advanced.open).toBe(true);
   await vi.waitFor(() => expect(button.disabled).toBe(false));
   await act(async () => button.click());
   expect(container.querySelector('[data-testid="skills-git-import"]')).toBeTruthy();

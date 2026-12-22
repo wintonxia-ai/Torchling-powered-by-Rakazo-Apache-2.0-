@@ -744,3 +744,91 @@ it.each([
   expect(document.body.textContent).toContain(label);
   expect(document.body.textContent).not.toContain("等待回写");
 });
+
+it("keeps the filters and reports every overview retry without allowing duplicate requests", async () => {
+  const pending = deferred<Response>();
+  let calls = 0;
+  request.mockImplementation(async (url) => {
+    if (!String(url).includes("work-overview")) return list([]);
+    calls++;
+    if (calls === 2) return pending.promise;
+    if (calls === 3) return overview(0);
+    return new Response("404 Not Found", { status: 404 });
+  });
+  await mount(<TasksPage />, "/w/tasks?scope=project&q=plan");
+  expect(host.textContent).toContain("任务服务暂不可用，请重试或联系管理员");
+  expect(button("快速补建").disabled).toBe(true);
+  expect(host.textContent).toContain("服务暂不可用");
+  await click(button("重试"));
+  expect(host.textContent).toContain("读取中");
+  expect(button("重试中…").disabled).toBe(true);
+  await click(button("重试中…"));
+  expect(calls).toBe(2);
+  await act(async () => pending.resolve(new Response(null, { status: 403 })));
+  expect(host.textContent).toContain("再次读取失败。无法访问");
+  await click(button("重试"));
+  expect(host.textContent).toContain("任务列表已恢复");
+  expect(location.search).toBe("?scope=project&q=plan");
+  expect(button("快速补建").disabled).toBe(false);
+  await click(button("快速补建"));
+  expect(location.search).toContain("mode=create&spaceId=project");
+});
+
+it("exposes a decision list error even with a zero overview count, retries it independently", async () => {
+  const pending = deferred<Response>();
+  let calls = 0;
+  request.mockImplementation(async (url) => {
+    if (String(url).includes("work-overview")) return overview(0);
+    calls++;
+    if (calls === 2) return pending.promise;
+    if (calls === 3) return list([]);
+    return new Response(null, { status: 404 });
+  });
+  await mount(<TasksPage />);
+  await eventually(() => expect(host.textContent).toContain("决策读取失败。任务服务暂不可用"));
+  await click(button("重试"));
+  await eventually(() => expect(button("重试中…").disabled).toBe(true));
+  await act(async () => pending.resolve(new Response(null, { status: 503 })));
+  await eventually(() => expect(host.textContent).toContain("决策再次读取失败"));
+  await click(button("重试"));
+  await eventually(() => expect(host.textContent).toContain("决策已恢复"));
+  expect(calls).toBe(3);
+});
+
+it.each([
+  ["", "暂无可用空间"],
+  ["?scope=gone", "当前筛选无匹配空间"],
+])("explains why quick creation has no target %s", async (filter, hint) => {
+  request.mockImplementation(async (url) =>
+    String(url).includes("work-overview")
+      ? Response.json({
+          ok: true,
+          visibleSpaces: filter ? [{ id: "other", name: "其他空间" }] : [],
+          groups: [],
+          items: [],
+          counts: { total: 0 },
+        })
+      : list([]),
+  );
+  await mount(<TasksPage />, "/w/tasks" + filter);
+  const create = button("快速补建");
+  expect(create.disabled).toBe(true);
+  expect(document.getElementById(create.getAttribute("aria-describedby")!)?.textContent).toBe(hint);
+  await click(create);
+  expect(location.search).toBe(filter);
+});
+
+it("limits quick creation to the still visible part of a stale multi-selection", async () => {
+  request.mockImplementation(async (url) =>
+    String(url).includes("work-overview") ? overview(0) : list([]),
+  );
+  await mount(<TasksPage />, "/w/tasks?scope=gone&scope=project");
+  expect(host.textContent).not.toContain(decision.workTitle);
+  expect(button("快速补建").disabled).toBe(false);
+  await click(button("快速补建"));
+  const picker = document.querySelector('[role="dialog"]')!;
+  expect(picker.textContent).toContain("投标组");
+  expect(picker.textContent).not.toContain("gone");
+  await click(button("投标组"));
+  expect(location.search).toContain("spaceId=project");
+});

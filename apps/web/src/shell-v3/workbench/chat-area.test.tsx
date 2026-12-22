@@ -1,14 +1,22 @@
 // @vitest-environment jsdom
 import { BOT_COLORS } from "@rakazo/contracts";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { ContextType } from "react";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { expect, it, vi } from "vitest";
 import { composerDraftKey, subscribeComposerOffer } from "../../lib/composer/composer-draft";
 import { WorkbenchChatArea } from "./chat-area";
+import { DeskContext } from "./target";
 import type { WorkbenchController } from "./use-workbench-controller";
 
+const insight = vi.hoisted(() => ({
+  data: { data: { spaceId: "home", available: true } },
+  isError: false,
+  revoked: false,
+}));
+vi.mock("./use-insight", () => ({ useInsight: () => insight }));
 vi.mock("../workspace-context", () => ({
   useWorkspace: () => ({ lastMessages: "/w/messages?thread=previous" }),
 }));
@@ -63,6 +71,8 @@ it("offers a single welcome card and each suggestion to the active draft without
     expect(title?.closest('button,a,[role="button"],[tabindex]')).toBeNull();
     expect(title?.querySelector("button,a,[tabindex]")).toBeNull();
     expect(el.querySelector('[data-testid="bot-settings-trigger"]')).toBeNull();
+    expect(el.querySelector('a[href="/w/tasks"]')?.textContent).toContain("交办一项工作");
+    expect(el.querySelector('a[href="/w/messages"]')?.textContent).toContain("加入团队协作");
     const prompts = ["整理本周风险清单", "查看待验收任务", "总结今天的空间产物"];
     for (const prompt of prompts) {
       await act(async () =>
@@ -72,6 +82,43 @@ it("offers a single welcome card and each suggestion to the active draft without
     expect(offer.mock.calls.map(([text]) => text)).toEqual(prompts);
     expect(focusComposer).toHaveBeenCalledTimes(3);
     expect(send).not.toHaveBeenCalled();
+    const desk = {
+      uid: "u",
+      spaceId: "home",
+      card: { leader: true, botId: "main", spaceId: "home" },
+    } as ContextType<typeof DeskContext>;
+    const welcome = () =>
+      act(async () =>
+        root.render(
+          <QueryClientProvider client={client}>
+            <MemoryRouter>
+              <DeskContext.Provider value={desk}>
+                <WorkbenchChatArea
+                  {...props}
+                  {...({
+                    userId: "u",
+                    spaces: [{ id: "home" }],
+                    active: { ...active, spaceId: "home" },
+                  } as unknown as Partial<WorkbenchController>)}
+                  embedded
+                />
+              </DeskContext.Provider>
+            </MemoryRouter>
+          </QueryClientProvider>,
+        ),
+      );
+    await welcome();
+    expect(
+      el.querySelector('a[href="/w/tasks?spaceId=home&mode=create&leadBotId=main"]'),
+    ).toBeTruthy();
+    insight.data.data.spaceId = "another";
+    await welcome();
+    expect(el.querySelector('a[href*="mode=create"]')).toBeNull();
+    insight.data.data.spaceId = "home";
+    insight.isError = true;
+    await welcome();
+    expect(el.querySelector('a[href="/w/tasks"]')?.textContent).toContain("选择空间");
+    insight.isError = false;
     await act(async () =>
       root.render(
         <QueryClientProvider client={client}>
@@ -83,6 +130,7 @@ it("offers a single welcome card and each suggestion to the active draft without
     );
     expect(el.textContent).toContain("消息列表");
     expect(el.textContent).not.toContain("开始对话");
+    expect(el.querySelector('[aria-label="开始协作"]')).toBeNull();
   } finally {
     stop();
     await act(async () => root.unmount());

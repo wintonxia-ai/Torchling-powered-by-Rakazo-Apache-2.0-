@@ -16,6 +16,7 @@ type Context = {
     workId: string;
     fence: string;
     expiresAt: string;
+    native?: { jobVerified: boolean; authVerified: boolean; admissionDigest: string };
     write: boolean;
     isolationVerified: boolean;
     readOnlyVerified: boolean;
@@ -125,6 +126,8 @@ export class Turn {
     if (this.guard) throw Error("turn occupied");
     const profile = frame.profile;
     const mode = profile?.permissionMode ?? "read_only";
+    const native = mode === "full_access";
+    const seen = new Set<string>();
     const guard = () => {
       cb.guard();
       if (!profile) {
@@ -146,11 +149,28 @@ export class Turn {
         !(Date.parse(grant.expiresAt) > Date.now()) ||
         realpathSync.native(context.cwd) !== grant.workspace ||
         context.identity.workspace !== (grant.rootRef ?? grant.workspace) ||
-        (grant.rootRef !== undefined &&
+        (native &&
+          (!grant.native?.authVerified ||
+            !grant.native.jobVerified ||
+            !grant.write ||
+            grant.isolationVerified ||
+            grant.readOnlyVerified ||
+            grant.approvalVerified ||
+            context.resume ||
+            !context.process ||
+            !context.lock ||
+            frame.grant?.mode !== "full_access" ||
+            frame.grant.rootRef !== grant.rootRef ||
+            frame.grant.admissionDigest !== grant.native.admissionDigest ||
+            frame.grant.expiresAt !== grant.expiresAt ||
+            context.cwd !== grant.workspace)) ||
+        (!native &&
+          grant.rootRef !== undefined &&
           (grant.rootRef !== frame.grant?.rootRef || mode !== "read_only" || grant.write)) ||
-        (mode === "read_only"
-          ? !grant.readOnlyVerified
-          : !grant.isolationVerified || !grant.approvalVerified) ||
+        (!native &&
+          (mode === "read_only"
+            ? !grant.readOnlyVerified
+            : !grant.isolationVerified || !grant.approvalVerified)) ||
         (mode === "workspace_write_approved" && !grant.write)
       )
         throw Error("local authority unavailable");
@@ -261,6 +281,22 @@ export class Turn {
           (mode === "workspace_write_approved" && e.effect === "command")
         ) {
           denied();
+          next = events.next();
+          continue;
+        }
+        if (native) {
+          if (
+            profile?.agentId === "codex" ||
+            seen.has(e.rpcId) ||
+            seen.size >= 64 ||
+            (e.effect !== "command" && e.effect !== "file")
+          )
+            denied();
+          else {
+            seen.add(e.rpcId);
+            await check();
+            api.respondPermission(e.rpcId, true);
+          }
           next = events.next();
           continue;
         }

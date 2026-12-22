@@ -2,12 +2,14 @@ import { Button, SectionHeading } from "@rakazo/ui-web";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useEventListener } from "../../lib/use-event-listener";
-import { AgentConfigPanel, controls, resolveTarget } from "./AgentConfigPanel";
+import { AgentConfigPanel, controls } from "./AgentConfigPanel";
 import { BotBindingSection } from "./BotBindingSection";
 import { ComputerResourceSection, ResourceHeader } from "./ComputerResourceSection";
 import type { Center } from "./harness-api";
 import { useHarnessCenter } from "./harness-api";
-import type { Catalog, Computer, Target } from "./harness-schemas";
+import type { Catalog, Computer } from "./harness-schemas";
+import type { Selection } from "./harness-target-resolver";
+import { completeTarget, resolveDraft } from "./harness-target-resolver";
 
 export function DirectoryStatus({ center }: { center: Center }) {
   return (
@@ -85,14 +87,14 @@ function Workspace({
   setOpen: (next: boolean) => void;
 }) {
   const [device, setDevice] = useState<string>();
-  const [draft, setDraft] = useState<Target>();
+  const [draft, setDraft] = useState<Selection>();
   const local = useRef<HTMLButtonElement>(null);
   const panel = useRef<HTMLElement>(null);
   const selected =
     data.nodes.find((n) => n.deviceId === device) ??
     data.nodes.find((n) => n.online) ??
     data.nodes[0];
-  const target = resolveTarget(selected, draft);
+  const target = resolveDraft(selected, draft, !!draft);
   function select(node: Computer) {
     setDevice(node.deviceId);
     if (node.deviceId !== selected?.deviceId) setDraft(undefined);
@@ -139,7 +141,7 @@ function Workspace({
             device={selected?.deviceId}
             data={data}
             center={center}
-            target={target}
+            target={completeTarget(target)}
           />
         </div>
       </div>

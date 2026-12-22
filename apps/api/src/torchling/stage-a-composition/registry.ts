@@ -19,15 +19,21 @@ export function takeLive(app: Hono) {
 }
 
 import { phaseOneRuntime } from "@rakazo/adapters/stage-a";
+import type { FullAccessHost } from "@rakazo/contracts/stage-a";
 import type { BootSnapshot } from "@rakazo/core/node/stage-a-boot";
 import type { Pool } from "@rakazo/db";
 import { companyWorkspaceOrg } from "@rakazo/db";
 import type { requestSessions } from "../../auth/request-session.js";
 import type { Operations } from "../stage-a-gateway/authority.js";
+import type { Admission } from "../stage-a-gateway/operations.js";
 export type Deployment = {
   boot?: BootSnapshot;
   operations?: Operations;
-  execution?: { enabled: true; hosts: import("../stage-a-gateway/operations.js").Admission[] };
+  execution?: {
+    enabled: true;
+    hosts: Admission[];
+    fullAccessHosts?: FullAccessHost[];
+  };
   policies?: unknown;
   billingUrl?: string;
   evolutionDbUrl?: string;

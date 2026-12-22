@@ -409,3 +409,25 @@ it("does not offer a blank group draft after losing active eligibility", async (
   expect(container.textContent).toContain("仍在群内");
   expect(container.querySelector("form")).toBeNull();
 });
+
+it("blocks blank titles during editing, clicking and form submission", async () => {
+  request.mockResolvedValueOnce(okOptions());
+  await render();
+  const submit = container.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  expect(submit.disabled).toBe(true);
+  await typeInto("#create-title", "　   ");
+  expect(container.querySelector("#create-title-error")?.textContent).toContain("请填写任务标题");
+  expect(submit.disabled).toBe(true);
+  await act(async () => {
+    submit.click();
+    container
+      .querySelector("form")!
+      .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+  });
+  expect(request).toHaveBeenCalledTimes(1);
+  await typeInto("#create-title", "  周报  ");
+  expect(submit.disabled).toBe(false);
+  expect(container.querySelector("#create-title-error")).toBeNull();
+  await typeInto("#create-title", "");
+  expect(submit.disabled).toBe(true);
+});

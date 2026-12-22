@@ -1,4 +1,4 @@
-炬灵 CLI 3.0.3 使用说明
+炬灵 CLI 3.0.5 使用说明
 
 适用于 64 位 Windows。请先安装 64 位 Node.js 24 或更高版本。
 完整解压到本地文件夹，在这个文件夹的地址栏输入 cmd，按回车。
@@ -23,7 +23,12 @@ version 是本机版本，modelCount 是已探测到的模型数。null 表示�
 torchling-runtime.cmd doctor --allow-readonly-root "D:\授权资料" --json
 
 这一步只用空白副本检查隔离能力，不会派发任务。为保护个人凭据，沙箱默认不读取本机个人登录文件。
-若 MiMo 在握手前退出，当前版本可能无法在受限目录启动。请保留隔离限制，勿给沙箱开放盘根。
+isolationLevel 为 appcontainer 表示使用 Windows 应用容器。对于核验过的小米 MiMo 0.1.18，
+restricted_job_low 表示使用低完整性受限令牌，禁止创建子进程，工作副本只读，状态单独保存。
+此模式可读取 Windows Users 组等已有权读取的文件。请在专用测试电脑上使用，勿放置共享敏感文件。
+默认限制作业出站带宽并设置离线代理。限速不能代替防火墙。需要严格断网时请先使用系统防火墙。
+MiMo 在系统盘根下创建临时私有目录并在正常退出后清理。请勿更改盘根或个人目录的权限。
+Cursor 若仅确认账号登录和协议握手，会显示 cursor_account_ready 和模型数 null。这一步只表示账号可用。
 隔离就绪后还需要管理员核对这台电脑、引擎和文件夹，加入服务器白名单。
 如有引擎提示缺少授权，请联系管理员。不要把登录文件或密钥发到聊天中。
 
@@ -39,17 +44,33 @@ torchling-runtime.cmd start --allow-readonly-root "D:\授权资料"
 仅想查看安装状态时可用 torchling-runtime.cmd start。重启后请重新运行合适的连接命令。
 按 Ctrl+C 断开。查看连接记录用 torchling-runtime.cmd status，解除配对用 torchling-runtime.cmd logout。
 
+完全访问（本机 Windows 用户权限）
+
+   torchling-runtime.cmd doctor --allow-full-access-root "D:\授权工作目录" --json
+   torchling-runtime.cmd start --allow-full-access-root "D:\授权工作目录"
+
+先在本机核验目录、引擎与登录。诊断不保存执行授权。重启时须重新选择权限和目录。
+只读和完全访问不能同时开启。完全访问使用真实目录、原生工具和当前用户账号。
+引擎可能修改目录外文件、执行命令或联网。请使用独立 Windows 账号并备份重要资料。
+服务端必须核准主机及程序摘要，用户还要在绑定预览中二次确认。切断连接会终止作业，
+已经发生的更改无法自动撤销。未核验引擎、未登录或没有可用模型时不派发。
+TORCHLING_AGENT_ID 可进一步限定引擎。新增版本需由管理员独立核准并设置下列摘要，
+Codex 还需 TORCHLING_CODEX_CODE_MODE_HOST_SHA256。不要直接信任 PATH 返回的新程序。
+DeepSeek 桌面版使用 headless 和当前账号。未能从 ACP 核对所选模型时不派发。
+需要专用授权时，须先固定入口和依赖摘要并设置 TORCHLING_INTERNET_CLIENT=1，
+再由受保护的环境提供 TORCHLING_DEEPSEEK_API_KEY。不要在命令行或报告中填写密钥。
+
 管理员设置
 
 默认查找本机原生程序。小米 MiMo 使用 mimo，Cursor Agent 使用安装目录里的 node.exe 和 index.js，
 DeepSeek Harness 使用其桌面程序与配套脚本。请保留安装目录原有结构。不要指定 .cmd 或 .ps1 文件。
-可用 TORCHLING_AGENT_ID 限定允许只读自检的引擎，用逗号分隔 codex,xiaomi,dsh,cursor。
+可用 TORCHLING_AGENT_ID 限定允许自检的引擎，用逗号分隔 codex,xiaomi,dsh,cursor。
 如需指明入口，可设置 TORCHLING_CODEX、TORCHLING_XIAOMI、TORCHLING_DSH、TORCHLING_CURSOR。
 为这些变量名加 _SHA256 固定核准过的程序摘要，多文件安装额外加 _BUNDLE_SHA256 固定依赖摘要。
-本版补齐了 Cursor 和 DeepSeek 的依赖文件，升级后请重新核对 bundleDigest。
+本版更新了 DeepSeek 的运行文件清单。升级后请重新核对主机和引擎依赖摘要。
 请使用独立核验过的值。程序或依赖更新后需重新核验。服务器需逐条核对 agentId、protocolVersion、
 deviceId、version、rootRef、binaryDigest、hostDigest 和出现时的 bundleDigest。
-仅对已核准的程序配置本机登录授权。Codex 可指定 TORCHLING_CODEX_AUTH_FILE 指向 auth.json，
+下列为只读隔离配置。仅对已核准的程序配置本机登录授权。Codex 可指定 TORCHLING_CODEX_AUTH_FILE 指向 auth.json，
 并用 TORCHLING_CODEX_CODE_MODE_HOST_SHA256 核对配套程序。需要外网时设置 TORCHLING_INTERNET_CLIENT=1。
 如对应版本支持，可用本机受保护的环境设置 TORCHLING_MIMO_API_KEY、TORCHLING_CURSOR_API_KEY、
 TORCHLING_DEEPSEEK_API_KEY。密钥只交给摘要已核准、获准联网的对应隔离进程。

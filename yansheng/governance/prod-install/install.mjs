@@ -1,4 +1,5 @@
 // Node 24. Run from the reviewed, read-only release with its built database CLI.
+
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -6,10 +7,11 @@ import { readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runtimeProfileReady } from "../../../scripts/stage-a/prod/runtime-profile.mjs";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const fromDb = createRequire(join(root, "packages/db/package.json"));
-const planHash = "3b67ca25cd1f2ed70f7a9434ea802e9eb2f2715eae4eafc2ac2927d982352959";
+const planHash = "d58702eafd3e1ae7e06e716a7bf3af9ac428a2a24b274cdb67176f6a1fc638cd";
 const count = 377;
 const cli = "apps/api/dist/cli/migrate-database.js";
 const read = (path) => readFileSync(join(root, path));
@@ -340,6 +342,7 @@ async function audit(db, tables) {
          AND left(polname,3)='rb_') AS binding`,
   );
   assert.ok(binding, "Unexpected runtime binding privileges or policies");
+  assert.ok((await one(db, runtimeProfileReady)).ready, "Unexpected full access constraints");
   const { retention } = await one(
     db,
     `SELECT bool_and(c.relrowsecurity AND c.relforcerowsecurity

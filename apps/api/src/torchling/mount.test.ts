@@ -305,8 +305,16 @@ function fixture(userId = "member") {
   } as unknown as Auth;
   const prisma = {
     $transaction: (fn: (tx: unknown) => Promise<unknown>) => fn({ $queryRaw: async () => [] }),
-    $queryRaw: async () => {
+    $queryRaw: async (sql: TemplateStringsArray, ...args: unknown[]) => {
       const tenant = currentDbContext();
+      if (sql.join("?").includes("torchling_governance.visible_workspaces")) {
+        expect(args).toEqual(["org", userId]);
+        expect(tenant).toEqual({
+          kind: "system",
+          reason: "resolve signed-in employee workspaces before tenant selection",
+        });
+        return [{ id: state.actorSpace, kind: "private", manager: true }];
+      }
       if (tenant) expect(tenant).toEqual({ kind: "tenant", userId, spaceId: state.actorSpace });
       return [{ id: state.actorSpace, kind: "private", manager: true }];
     },
@@ -330,6 +338,52 @@ function fixture(userId = "member") {
     });
   return { app, options, state, leases, touched, writes, logs, post, auth };
 }
+
+describe("document chunks through the platform guard", () => {
+  const root = "/api/v1/torchling/documents/uploads/";
+  const id = "83ffccd9-4321-4567-88ab-0123456789ab";
+  const bytes = new Uint8Array([0, 255, 12]);
+  const binary = "application/octet-stream";
+  it.each(["chunk/1", "chunks/0"])(
+    "passes the original bytes for %s to the signed-in handler",
+    async (suffix) => {
+      const { app } = fixture();
+      const path = root + id + "/" + suffix;
+      app.put(path, async (c) => c.body(await c.req.arrayBuffer()));
+      const result = await app.request(path, {
+        method: "PUT",
+        headers: { origin, "content-type": binary },
+        body: bytes,
+      });
+      expect(result.status).toBe(200);
+      expect(new Uint8Array(await result.arrayBuffer())).toEqual(bytes);
+    },
+  );
+  it.each([
+    [id + "/chunks/0", "application/json", 415, "OCTET_STREAM_REQUIRED"],
+    [id + "/chunk/1", "text/markdown", 415, "OCTET_STREAM_REQUIRED"],
+    ["short/chunks/0", binary, 415, "JSON_REQUIRED"],
+    [id + "/chunks/0/", binary, 415, "JSON_REQUIRED"],
+    [id + "/chunks/x", binary, 415, "JSON_REQUIRED"],
+    [id + "/chunks/0", binary, 403, "INVALID_ORIGIN"],
+    [id + "/chunks/0", "text/plain", 403, "INVALID_ORIGIN"],
+  ] as const)(
+    "checks the origin and media before authentication on %s (%s, %i)",
+    async (path, media, status, code) => {
+      const { app, auth } = fixture();
+      const result = await app.request(root + path, {
+        method: "PUT",
+        headers: { ...(status === 403 ? {} : { origin }), "content-type": media },
+        body: bytes,
+      });
+      expect(result.status).toBe(status);
+      const body = await result.json();
+      expect(body).toMatchObject({ code });
+      if (code === "OCTET_STREAM_REQUIRED") expect(body.error).toContain(binary);
+      expect(auth.api.getSession).not.toHaveBeenCalled();
+    },
+  );
+});
 
 describe("company routes through mountTorchlingPlatform", () => {
   it.each(["/api/torchling/groups", "/api/v1/torchling/projects"])(
@@ -1074,7 +1128,7 @@ it("checks project signatures over the original body without borrowing an employ
   };
   const prior = { digest: createHash("sha256").update(bytes).digest("hex") };
   const query = vi.fn(async (text: string) => {
-    if (text.includes("project_sources")) return { rows: [source] };
+    if (text.includes("torchling_governance.service_sources")) return { rows: [source] };
     if (text.includes("project_events")) return { rows: [prior] };
     expect(["BEGIN", "SET LOCAL lock_timeout='1s'", "ROLLBACK"]).toContain(text);
     return { rows: [] };

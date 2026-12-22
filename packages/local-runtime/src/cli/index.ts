@@ -5,11 +5,12 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { readonlyHost } from "../bootstrap/host.js";
+import { fullAccessHost, readonlyHost } from "../bootstrap/host.js";
 import type { RuntimePorts } from "../bootstrap/index.js";
 import { boot, probeLocalAgents } from "../bootstrap/index.js";
 import { scanLocal } from "../discovery/probe-agents.js";
 import { serveReadonly } from "../mcp/stdio.js";
+import { scanNative } from "../platform/win32/full-access.js";
 
 import { queuePath } from "../queue/store.js";
 import { ClientError } from "./credentials.js";
@@ -165,6 +166,8 @@ export async function main(args: string[], ports?: RuntimePorts) {
         "torchling-runtime.cmd inspect                              检查程序",
         "torchling-runtime.cmd doctor --json                        查看本机引擎",
         'torchling-runtime.cmd doctor --allow-readonly-root "目录"   检查只读隔离',
+        'torchling-runtime.cmd doctor --allow-full-access-root "目录" --json   核验原生账号和程序',
+        'torchling-runtime.cmd start --allow-full-access-root "目录"    完全访问，允许按当前用户权限读写与执行命令',
         "torchling-runtime.cmd pair --server https://torchling.example   按提示配对",
         'torchling-runtime.cmd start --allow-readonly-root "目录"    开启只读连接',
         "torchling-runtime.cmd start                                仅连接并发现",
@@ -212,7 +215,8 @@ export async function main(args: string[], ports?: RuntimePorts) {
       "出于安全原因禁止命令行传配对码，请改用交互输入或 --code-stdin，并清理误录的历史记录。",
     );
   }
-  const { values, positionals } = parseArgs({
+  const { values, positionals, tokens } = parseArgs({
+    tokens: true,
     args,
     allowPositionals: true,
     options: {
@@ -221,11 +225,23 @@ export async function main(args: string[], ports?: RuntimePorts) {
       name: { type: "string" },
       "code-stdin": { type: "boolean" },
       "allow-readonly-root": { type: "string" },
+      "allow-full-access-root": { type: "string" },
       "no-start": { type: "boolean" },
       replace: { type: "boolean" },
     },
   });
   const command = positionals[0];
+  const options = tokens.flatMap((t) => (t.kind === "option" ? [t.name] : []));
+  const native = values["allow-full-access-root"];
+  const read = values["allow-readonly-root"];
+  if (
+    new Set(options).size !== options.length ||
+    (native !== undefined && read !== undefined) ||
+    ((native ?? read) !== undefined &&
+      (!(native ?? read)?.trim() ||
+        (native !== undefined && !["start", "doctor"].includes(command ?? ""))))
+  )
+    throw new ClientError("仅可在 doctor 或 start 指定一个非空授权目录，参数不得重复。");
   if (
     positionals.length !== 1 ||
     (command !== "doctor" && values.json !== undefined) ||
@@ -233,7 +249,10 @@ export async function main(args: string[], ports?: RuntimePorts) {
       Object.keys(values).some(
         (k) =>
           k !== "server" &&
-          !((command === "start" || command === "doctor") && k === "allow-readonly-root") &&
+          !(
+            (command === "start" || command === "doctor") &&
+            (k === "allow-readonly-root" || k === "allow-full-access-root")
+          ) &&
           !(command === "doctor" && k === "json"),
       ))
   )
@@ -241,7 +260,7 @@ export async function main(args: string[], ports?: RuntimePorts) {
   if (command === "version" || command === "doctor") {
     if (values.server) throw Error("invalid options");
     process.stdout.write(
-      `${JSON.stringify(command === "version" ? version : await doctor(values["allow-readonly-root"]))}\n`,
+      `${JSON.stringify(command === "version" ? version : await doctor(read, native))}\n`,
     );
     return;
   }
@@ -280,14 +299,28 @@ export async function main(args: string[], ports?: RuntimePorts) {
       "请使用 pair --server 指定 HTTPS 服务地址，或运行 start、status、logout、version、doctor。",
     );
   const root = values["allow-readonly-root"];
+  if (native) {
+    const paired = select(dir, values.server);
+    const initial = await scanNative(native);
+    process.stdout.write(
+      "完全访问已开启。工作目录 " +
+        native +
+        "。引擎可使用当前 Windows 用户权限读写文件和执行命令，影响可能超出该目录。按 Ctrl+C 停止。\n",
+    );
+    for (const entry of initial.details) process.stdout.write(JSON.stringify(entry) + "\n");
+    if (!initial.engines.size)
+      process.stderr.write("本机尚无通过完全访问核验的引擎，暂不接受派发。\n");
+    ports = fullAccessHost(initial, () => scanNative(native), paired);
+  }
   if (root && !ports) {
     const initial = await scanLocal(root);
-    for (const { agent, runtimeVersion } of initial.sandboxes.values()) {
+    for (const { agent, runtimeVersion, isolationLevel } of initial.sandboxes.values()) {
       process.stdout.write(
         JSON.stringify({
           agentId: agent.agentId,
           protocolVersion: agent.protocolVersion,
           version: runtimeVersion,
+          isolationLevel,
           ...agent.admission,
         }) + "\n",
       );

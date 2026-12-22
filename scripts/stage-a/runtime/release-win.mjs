@@ -12,7 +12,7 @@ const root = resolve(import.meta.dirname, "../../..");
 const runtime = join(root, "packages/local-runtime");
 const target = resolve(process.argv[2] ?? "release");
 const version = JSON.parse(readFileSync(join(runtime, "package.json"), "utf8")).version;
-assert.equal(version, "3.0.3");
+assert.equal(version, "3.0.5");
 assert.equal(process.platform, "win32");
 assert.equal(process.arch, "x64");
 assert.equal(process.versions.node, "24.24.0");
@@ -25,7 +25,7 @@ function host() {
       .replace('||args[1]=="tree"', "")
       .replace(
         "class JobHost {",
-        '[assembly:System.Reflection.AssemblyVersion("3.0.3.0")]\nclass JobHost {',
+        '[assembly:System.Reflection.AssemblyVersion("3.0.5.0")]\nclass JobHost {',
       );
     assert(!source.includes('"tree"'));
     writeFileSync(join(temp, "JobHost.cs"), source);
@@ -99,7 +99,7 @@ const result = await build({
             replace(/"--test", format/g, '"--test", format()');
           }
           if (file.endsWith("/stage-a/local-runtime.ts")) {
-            replace('"3.0.1-stage-a"', '"3.0.3"');
+            replace('"3.0.1-stage-a"', '"3.0.5"');
             replace('z.enum(["development", "demo", "production"])', 'z.literal("production")');
           }
           if (file.endsWith("/cli/credentials.ts")) {
@@ -113,8 +113,11 @@ const result = await build({
               "      else throw new ClientError(unavailable);",
             );
           }
-          if (file.endsWith("/platform/win32/job.ts"))
-            replace('(bounds.treeFixture ? "tree" : "readonly")', '"readonly"');
+          if (file.endsWith("/platform/win32/job.ts")) {
+            // Strip only the synthetic tree branch. The native selector stays intact.
+            replace(/bounds\.treeFixture\s*\? "tree"\s*: "readonly"/, '"readonly"');
+            assert(source.includes('"full_access"') && source.includes('"readonly"'));
+          }
           if (file.endsWith("/platform/win32/isolation.ts")) {
             replace(/,\s*treeFixture = false/, "");
             replace(/\s+treeFixture,\n/, "\n");
@@ -123,7 +126,11 @@ const result = await build({
             replace(/ {2}treeFixture = false,\n/, "");
             replace("a.until), treeFixture);", "a.until));");
           }
-          if (file.endsWith("/discovery/probe-agents.ts") || file.endsWith("/cli/index.ts")) {
+          if (
+            file.endsWith("/platform/win32/full-access.ts") ||
+            file.endsWith("/discovery/probe-agents.ts") ||
+            file.endsWith("/cli/index.ts")
+          ) {
             replace(
               /process\.env\.TORCHLING_JOB_HOST \?\? ""/g,
               'join(import.meta.dirname,"JobHost.exe")',
@@ -166,6 +173,12 @@ for (const text of [
   "rg.exe",
   "resources.pak",
   "--allow-fs-write=",
+  "full_access",
+  "danger-full-access",
+  "--allow-full-access-root",
+  "torchling/full_access/v1",
+  "restricted_job_low",
+  "cursor/list_available_models",
   "sandbox_start_failed",
   "--pure",
 ])
@@ -182,7 +195,9 @@ for (const text of [
   "test:summary",
   "--test-reporter",
   "sourceMappingURL",
-  "workspace:",
+  // The signed scope includes a workspace property. Reject protocol strings.
+  '"workspace:',
+  "'workspace:",
   "@rakazo/",
   "C:\\Users\\",
   "D:\\Codex\\",

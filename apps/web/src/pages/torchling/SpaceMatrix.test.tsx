@@ -8,7 +8,8 @@ import { phaseZero } from "../../shell-v3/runtime";
 import { SpaceMatrix } from "../../shell-v3/SpaceMatrix";
 
 let data: Directory;
-vi.mock("../../lib/query/rpc", () => ({
+vi.mock("../../lib/query/rpc", async (original) => ({
+  ...(await original<typeof import("../../lib/query/rpc")>()),
   withSpaceHeaders: (init: HeadersInit) => new Headers(init),
 }));
 vi.mock("../../shell-v3/Embedded", () => ({
@@ -27,6 +28,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("fetch", request);
   request.mockReset();
+  localStorage.clear();
   container = document.createElement("div");
   document.body.append(container);
   root = createRoot(container);
@@ -143,3 +145,53 @@ it.each(["department", "customer"])(
     expect(request).not.toHaveBeenCalled();
   },
 );
+
+it("keeps the tree on member tabs, including the narrow-screen control, without reading file lists", async () => {
+  fixture();
+  await render("all");
+  const tree = () => container.querySelector('[aria-label="空间范围"]');
+  const group = () =>
+    container.querySelector<HTMLButtonElement>('button[aria-label="我的空间 子项"]')!;
+  const initial = tree();
+  await act(async () => group().click());
+  request.mockClear();
+  await render("workspaces");
+  expect(tree()).toBe(initial);
+  expect(group().getAttribute("aria-expanded")).toBe("false");
+  expect(tree()?.querySelector('[aria-current="page"]')?.textContent).toBe("空间与成员");
+  expect(container.textContent).not.toContain("返回微盘");
+  const menu = container.querySelector<HTMLButtonElement>("button[aria-expanded]")!;
+  await act(async () => menu.click());
+  expect(menu.getAttribute("aria-expanded")).toBe("true");
+  expect(request.mock.calls.some(([url]) => url.endsWith("/list"))).toBe(false);
+  data = { ...data, uid: "other" };
+  await render("workspaces");
+  expect(tree()).not.toBe(initial);
+  expect(container.textContent).not.toContain("私人空间");
+  expect(container.textContent).toContain("微盘目录读取失败");
+});
+it.each([
+  ["company", "暂无可访问的企业微盘"],
+  ["project", "申请项目空间"],
+  ["all", "暂无文件"],
+])("centers the %s state and provides a real destination", async (scope, title) => {
+  fixture();
+  await render(scope!);
+  const card = container.querySelector("main section[role=status]");
+  expect(card?.classList.contains("max-w-xl")).toBe(true);
+  expect(card?.textContent).toContain(title);
+  if (scope === "project")
+    expect(card?.querySelector("a")?.getAttribute("href")).toBe(
+      "/w/space/workspaces?section=project",
+    );
+});
+it("keeps project access and request errors distinct", async () => {
+  fixture();
+  data.spaces.push({ id: "p", kind: "project", name: "项目甲" });
+  await render("project");
+  expect(container.querySelector("main")?.textContent).toContain("核实项目成员身份");
+  expect(container.querySelector("main")?.textContent).not.toContain("申请项目空间");
+  request.mockRejectedValue(new TypeError("network"));
+  await render("all");
+  expect(container.querySelector("main section[role=status]")?.textContent).toContain("重新加载");
+});

@@ -53,6 +53,8 @@ export function TaskCreate({
   const [loading, setLoading] = useState(!sourceIncomplete);
 
   const [title, setTitle] = useState("");
+  const [titleTouched, touchTitle] = useState(false);
+  const missingTitle = !title.trim();
   const [objective, setObjective] = useState("");
   const [scope, setScope] = useState("");
   const [deliverable, setDeliverable] = useState("");
@@ -118,7 +120,7 @@ export function TaskCreate({
   }
 
   function validateDraft(): string | null {
-    if (!title.trim()) return "请填写任务标题。";
+    if (missingTitle) return "请填写任务标题。";
     if (!objective.trim()) return "请填写目标说明。";
     if (!scope.trim()) return "请填写任务范围。";
     if (!deliverable.trim()) return "请填写交付内容。";
@@ -207,6 +209,10 @@ export function TaskCreate({
     e.preventDefault();
     setFormError("");
     if (busy || intent.link) return;
+    if (missingTitle) {
+      touchTitle(true);
+      return;
+    }
     if (preview && !previewExpired) createSave.run();
     else previewSave.run();
   }
@@ -325,10 +331,20 @@ export function TaskCreate({
             disabled={locked}
             id="create-title"
             value={title}
-            onChange={(e) => setTitle(e.target.value)}
+            aria-invalid={titleTouched && missingTitle}
+            aria-describedby={titleTouched && missingTitle ? "create-title-error" : undefined}
+            onChange={(e) => {
+              touchTitle(true);
+              setTitle(e.target.value);
+            }}
+            onBlur={() => touchTitle(true)}
+            onInvalid={() => touchTitle(true)}
             maxLength={200}
             required
           />
+          {titleTouched && missingTitle && (
+            <FieldError id="create-title-error">请填写任务标题。</FieldError>
+          )}
         </Field>
 
         <Field className="sm:col-span-2">
@@ -519,7 +535,7 @@ export function TaskCreate({
 
         <div className="flex gap-2 sm:col-span-2">
           {intent.link ? null : !preview || previewExpired ? (
-            <Button type="submit" disabled={busy}>
+            <Button type="submit" disabled={busy || missingTitle}>
               {busy
                 ? "预览中…"
                 : lastPreview
@@ -534,7 +550,9 @@ export function TaskCreate({
             <>
               <Button
                 type="submit"
-                disabled={busy || (preview.requiresReassignment && !reassignmentConfirmed)}
+                disabled={
+                  busy || missingTitle || (preview.requiresReassignment && !reassignmentConfirmed)
+                }
               >
                 {busy ? "创建中…" : "创建"}
               </Button>

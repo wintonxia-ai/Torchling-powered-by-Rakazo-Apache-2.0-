@@ -744,8 +744,9 @@ export function mountTorchlingPlatform(
     if ((from !== undefined || (write && !service)) && from !== webOrigin)
       return c.json({ error: "请求来源无效", code: "INVALID_ORIGIN" }, 403);
     if (write && method !== "DELETE") {
+      const chunk = /^documents\/uploads\/[\da-f-]{36}\/chunks?\/\d+$/i.test(route);
       const upload =
-        /^documents\/uploads\/[\da-f-]{36}\/chunks?\/\d+$/i.test(route) ||
+        chunk ||
         /^(?:company-bots\/[^/]+\/private-chat\/(?:files|uploads)|desk-files\/[^/]+)$/.test(
           route,
         ) ||
@@ -755,6 +756,14 @@ export function mountTorchlingPlatform(
       if (media !== (upload ? "application/octet-stream" : "application/json")) {
         if (route === "workspaces" || route.startsWith("company-bots/"))
           return c.json({ error: "请求来源无效" }, 403);
+        if (chunk)
+          return c.json(
+            {
+              error: "文件分片需要 application/octet-stream 二进制数据",
+              code: "OCTET_STREAM_REQUIRED",
+            },
+            415,
+          );
         return c.json({ error: "需要 JSON 请求", code: "JSON_REQUIRED" }, 415);
       }
     }

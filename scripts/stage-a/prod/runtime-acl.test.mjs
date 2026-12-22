@@ -15,11 +15,12 @@ test("production pins every non-probe route migration before its ACL", () => {
   const files = readdirSync(resolve(root, routes), { recursive: true, encoding: "utf8" })
     .filter((file) => file.endsWith(".sql") && !file.endsWith(".probe.sql"))
     .map((file) => routes + file.replaceAll("\\", "/"));
-  assert.equal(paths.length, 528);
+  assert.equal(paths.length, 529);
   assert.deepEqual(paths.filter((p) => p.startsWith(routes)).sort(), files.sort());
-  assert.ok(paths.at(-3).endsWith("/15-force.sql"));
-  assert.ok(paths.at(-2).endsWith("/16-runtime-binding-grants.sql"));
-  assert.ok(paths.at(-1).endsWith("/17-runtime-four-harnesses.sql"));
+  assert.ok(paths.at(-4).endsWith("/15-force.sql"));
+  assert.ok(paths.at(-3).endsWith("/16-runtime-binding-grants.sql"));
+  assert.ok(paths.at(-2).endsWith("/17-runtime-four-harnesses.sql"));
+  assert.ok(paths.at(-1).endsWith("/18-runtime-full-access.sql"));
   for (const channel of ["torchling-dialogues", "torchling-groups"]) {
     assert.ok(
       paths.indexOf(routes + channel + "/messaging.sql") <

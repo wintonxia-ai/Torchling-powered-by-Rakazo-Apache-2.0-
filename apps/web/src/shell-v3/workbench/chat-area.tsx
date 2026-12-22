@@ -1,7 +1,7 @@
 import { Trans } from "@lingui/react/macro";
 import { bestEffort } from "@rakazo/logging/best-effort";
-import { BotAvatar, Button } from "@rakazo/ui-web";
-import { History, Plus } from "lucide-react";
+import { BotAvatar, Button, buttonVariants } from "@rakazo/ui-web";
+import { ClipboardPlus, History, Plus, UsersRound } from "lucide-react";
 import { useContext, useLayoutEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { SkillReadScope } from "../../components/messages/SkillReadReceipt";
@@ -19,8 +19,45 @@ import { GoalPrompt } from "../../pages/torchling/goals/GoalPrompt";
 import { cancelHighlight, useHistoryAction } from "../../pages/torchling/history-jump";
 import { ThreadMeetingCard } from "../../pages/torchling/meetings/MeetingPreFlightCard";
 import { EvolutionProposalInbox } from "../../stage-a/evolution/EvolutionProposalInbox";
+import type { Card } from "./target";
 import { DeskContext } from "./target";
+import { useInsight } from "./use-insight";
 import type { WorkbenchController } from "./use-workbench-controller";
+
+function AssignWork({ uid, card }: { uid: string; card: Card }) {
+  const board = useInsight<{ available: boolean; spaceId: string }>(
+    { uid, bot: card.botId, version: card.lastVisibleActivityAt },
+    "tasks",
+    { filter: "all", offset: "0" },
+  );
+  const target = board.data?.data;
+  const allowed =
+    !board.isError && !board.revoked && target?.available && target.spaceId === card.spaceId;
+  return (
+    <AssignLink
+      to={
+        allowed
+          ? "/w/tasks?" +
+            new URLSearchParams({
+              spaceId: card.spaceId,
+              mode: "create",
+              leadBotId: card.botId,
+            })
+          : undefined
+      }
+    />
+  );
+}
+
+function AssignLink({ to }: { to?: string }) {
+  return (
+    <Link className={buttonVariants({ variant: "default" })} to={to ?? "/w/tasks"}>
+      <ClipboardPlus className="size-4" />
+      交办一项工作{!to && " · 选择空间"}
+    </Link>
+  );
+}
+
 export function WorkbenchChatArea({
   embedded,
   groupId,
@@ -102,6 +139,16 @@ export function WorkbenchChatArea({
     space &&
     "personalMainBotId" in space &&
     space.personalMainBotId === active.id;
+  const lead =
+    desk &&
+    desk.uid === userId &&
+    desk.card?.leader &&
+    !desk.card.assignmentId &&
+    desk.card.spaceId === space?.id &&
+    desk.card.botId === active?.id &&
+    !groupId
+      ? desk.card
+      : undefined;
   const [reading, readTopic] = useState<string>();
   function resume() {
     thread.resetHistory();
@@ -348,6 +395,16 @@ export function WorkbenchChatArea({
                     avatarSet={active.avatarSet}
                   />
                   <strong className="wrap-anywhere text-heading3">和{active.name}开始对话</strong>
+                  <nav
+                    aria-label="开始协作"
+                    className="flex max-w-full flex-wrap justify-center gap-2"
+                  >
+                    {lead && userId ? <AssignWork uid={userId} card={lead} /> : <AssignLink />}
+                    <Link className={buttonVariants({ variant: "outline" })} to="/w/messages">
+                      <UsersRound className="size-4" />
+                      加入团队协作
+                    </Link>
+                  </nav>
                   <Button type="button" variant="ghost" onClick={focusComposer}>
                     写第一条消息
                   </Button>

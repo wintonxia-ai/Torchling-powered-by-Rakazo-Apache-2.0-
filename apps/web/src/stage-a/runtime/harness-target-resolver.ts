@@ -3,13 +3,22 @@ import type { Agent, Bot, Computer, Target } from "./harness-schemas";
 import { access, intensity, modes } from "./harness-schemas";
 
 export function allows(n: Computer, a: Agent, p: Target["permissionMode"]) {
-  return a.supportedPermissionModes.includes(p) && (p === "read_only" || n.isolationVerified);
+  if (!a.supportedPermissionModes.includes(p)) return false;
+  if (p === "full_access")
+    return (
+      !n.isolationVerified &&
+      n.nodeKind === "local" &&
+      a.supportedPermissionModes.length === 1 &&
+      a.dispatchable &&
+      !a.fullAccessReason
+    );
+  return p === "read_only" || n.isolationVerified;
 }
 
 export function available(n: Computer, a: Agent) {
   return (
     n.online &&
-    n.isolationVerified &&
+    (n.isolationVerified || allows(n, a, "full_access")) &&
     supportsProtocol(a.agentId, a.protocolVersion) &&
     n.enabled &&
     n.capabilitiesFresh &&
@@ -25,7 +34,22 @@ export function available(n: Computer, a: Agent) {
 
 type Draft = Partial<Pick<NonNullable<Bot["binding"]>, keyof Target>>;
 
-export function resolveTarget(n: Computer | undefined, draft?: Draft | null): Target | undefined {
+export type Selection = Omit<Target, "permissionMode"> & {
+  permissionMode?: Target["permissionMode"];
+};
+export function completeTarget(selection?: Selection): Target | undefined {
+  return selection?.permissionMode
+    ? { ...selection, permissionMode: selection.permissionMode }
+    : undefined;
+}
+export function resolveTarget(n: Computer | undefined, draft?: Draft | null) {
+  return completeTarget(resolveDraft(n, draft));
+}
+export function resolveDraft(
+  n: Computer | undefined,
+  draft?: Draft | null,
+  explicit = false,
+): Selection | undefined {
   if (!n) return;
   const previous = draft?.deviceId === n.deviceId ? draft : undefined;
   const a = previous?.agentId
@@ -44,13 +68,19 @@ export function resolveTarget(n: Computer | undefined, draft?: Draft | null): Ta
   ].find((effort) => effort && model.supportedReasoningEfforts.includes(effort));
   // A different machine or a withdrawn permission must not implicitly raise privileges.
   const canUse = (mode: Target["permissionMode"] | null | undefined) =>
-    mode && allows(n, a, mode) ? mode : undefined;
+    mode && mode !== "full_access" && allows(n, a, mode) ? mode : undefined;
   const permissionMode =
-    canUse(config?.permissionMode) ??
-    (draft ? canUse("read_only") : undefined) ??
-    canUse(a.defaultPermissionMode) ??
-    modes.find((p) => allows(n, a, p));
-  if (!permissionMode || !reasoningEffort) return;
+    explicit &&
+    config?.permissionMode === "full_access" &&
+    config.modelId === model.modelId &&
+    config.reasoningEffort === reasoningEffort &&
+    allows(n, a, "full_access")
+      ? "full_access"
+      : (canUse(config?.permissionMode) ??
+        (draft ? canUse("read_only") : undefined) ??
+        canUse(a.defaultPermissionMode) ??
+        modes.find((p) => p !== "full_access" && allows(n, a, p)));
+  if (!reasoningEffort) return;
   return {
     deviceId: n.deviceId,
     agentId: a.agentId,

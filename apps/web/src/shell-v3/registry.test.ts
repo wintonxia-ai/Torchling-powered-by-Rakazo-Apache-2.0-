@@ -40,7 +40,11 @@ it("retains the Phase 0 embedded entry groups and settings boundary", () => {
   ]);
   expect(files.map((item) => item[1])).toEqual(["全部文件", "我创建的"]);
   expect(tasks.map((item) => item[1])).toEqual(["任务", "目标管理", "工作流", "会议与决议"]);
-  expect(capabilities.map((item) => item[1])).toEqual(["技能中心", "应用中心", "Harness 中心"]);
+  expect(capabilities.map((item) => item[1])).toEqual([
+    "技能中心",
+    "应用中心",
+    "连接电脑与选择本地工具",
+  ]);
   expect(settingsRegistry.map((item) => item[1])).toEqual([
     "通用",
     "账户",

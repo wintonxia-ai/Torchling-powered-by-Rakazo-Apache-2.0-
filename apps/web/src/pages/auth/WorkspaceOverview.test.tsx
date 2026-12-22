@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createQueryRoot } from "../../lib/query/query-root.test-support";
 import { CompanyWorkspacesPage } from "./CompanyWorkspacesPage";
 import type { OverviewSpace } from "./WorkspaceOverview";
-import { WorkspaceOverview } from "./WorkspaceOverview";
+import { WorkspaceDisks, WorkspaceOverview } from "./WorkspaceOverview";
 
 let host: HTMLDivElement;
 let root: ReturnType<typeof createQueryRoot>;
@@ -125,4 +125,72 @@ it("does not show the previous user's candidates", async () => {
   await renderForm("other", true);
   expect(host.querySelector("#ws-bot")).toBeNull();
   expect(host.textContent).toContain("空间成员清单不完整");
+});
+
+it("links each title and action only to authorized disks, keeping controls outside links", async () => {
+  const rows = [
+    space("shared-id", "shared", "企业"),
+    me,
+    space("p", "project", "项目"),
+    space("ai", "ai-organization", "团队"),
+  ];
+  const disks = [
+    ["company", null],
+    ["private", "me"],
+    ["project", "p"],
+    ["ai-org", "ai"],
+    ["private", "shared-id"],
+  ].map(([kind, native], i) => ({
+    kind,
+    native,
+    id: "disk-" + i,
+    name: "资料" + i,
+    authority: false,
+    permission: "access",
+    owner_access: false,
+    used: 0,
+    quota: 0,
+  })) as import("../../shell-v3/file-spaces/client").Space[];
+  async function draw(list: typeof disks, createCompany = false) {
+    await act(async () =>
+      root.render(
+        <MemoryRouter>
+          <WorkspaceDisks.Provider
+            value={{ catalog: { uid: "u", org: "o", spaces: list, createCompany } }}
+          >
+            <WorkspaceOverview
+              spaces={rows}
+              actions={() => <button type="button">管理</button>}
+              retry={vi.fn()}
+            />
+          </WorkspaceDisks.Provider>
+        </MemoryRouter>,
+      ),
+    );
+  }
+  await draw(disks);
+  for (const [index, row] of rows.entries()) {
+    const card = host.querySelector('[data-workspace="' + row.id + '"]')!;
+    const links = [...card.querySelectorAll("a")];
+    expect(links.map((a) => a.getAttribute("href"))).toEqual(
+      Array(2).fill("/w/space/" + disks[index]!.kind + "?disk=disk-" + index),
+    );
+    expect(links[1]?.textContent).toBe("打开微盘");
+    expect(card.querySelector("a button")).toBeNull();
+    links[0]!.focus();
+    expect(document.activeElement).toBe(links[0]);
+  }
+  const shared = host.querySelector('[data-workspace="shared-id"]')!;
+  await draw([...disks, { ...disks[0]!, id: "extra" }]);
+  await act(async () => shared.querySelector<HTMLButtonElement>("h3 button")!.click());
+  expect(shared.querySelector('[aria-expanded="true"]')).toBeTruthy();
+  expect([...shared.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual([
+    "/w/space/company?disk=disk-0",
+    "/w/space/company?disk=extra",
+  ]);
+  await draw(disks.slice(1));
+  expect(shared.querySelector("a")).toBeNull();
+  expect(shared.textContent).toContain("联系管理员");
+  await draw([], true);
+  expect(shared.querySelector("a")?.getAttribute("href")).toBe("/w/space/company");
 });

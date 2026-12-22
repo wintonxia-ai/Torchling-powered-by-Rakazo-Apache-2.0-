@@ -1,7 +1,9 @@
 import {
   AgentIdSchema,
+  DigestSchema,
   engineNames as engineLabels,
   localRuntimeLoopback,
+  PermissionModeSchema,
   ReasoningEffortSchema,
 } from "@rakazo/contracts/stage-a";
 import { z } from "zod";
@@ -11,8 +13,8 @@ const count = z.number().int().nonnegative();
 const time = z.string().datetime();
 const kind = z.enum(["local", "remote"]);
 const effort = ReasoningEffortSchema;
-export const modes = ["read_only", "approve_writes", "workspace_write_approved"] as const;
-const permission = z.enum(modes);
+export const modes = PermissionModeSchema.options;
+const permission = PermissionModeSchema;
 const agentId = AgentIdSchema;
 const model = z.object({
   modelId: id,
@@ -26,6 +28,8 @@ const agent = z.object({
   milestone: z.enum(["m1_ready", "m2_pending"]),
   status: id,
   dispatchable: z.boolean(),
+  fullAccessBotIds: z.array(id).optional(),
+  fullAccessReason: id.nullish(),
   binaryVersion: z.string().nullable(),
   protocolVersion: z.string().nullable(),
   providerLabel: id,
@@ -48,6 +52,7 @@ const node = z.object({
   enabled: z.boolean(),
   isolationVerified: z.boolean(),
   capabilitiesFresh: z.boolean(),
+  capabilityRevision: DigestSchema.optional(),
   lastHeartbeatAt: time.nullable(),
   lastCapabilitiesAt: time.nullable(),
   boundBotCount: count,
@@ -184,6 +189,13 @@ export const previewSchema = z.object({
   before: prior.nullable(),
   after: snapshot.nullable(),
   activeWorkCount: count,
+  fullAccessRef: DigestSchema.optional(),
+  riskVersion: z.literal(1).optional(),
+  rootAlias: z
+    .string()
+    .regex(/^授权目录 · [0-9a-f]{8}$/)
+    .optional(),
+  workIds: z.array(z.uuid()).max(100).optional(),
   blockingRuns: z.array(z.unknown()),
 });
 export const receiptSchema = z.object({
@@ -216,6 +228,7 @@ export const intensity = {
 };
 export const access = {
   read_only: "只读分析",
+  full_access: "完全访问（本地读写与命令执行）",
   approve_writes: "按次审批写入",
   workspace_write_approved: "隔离工作树授权写入",
 };

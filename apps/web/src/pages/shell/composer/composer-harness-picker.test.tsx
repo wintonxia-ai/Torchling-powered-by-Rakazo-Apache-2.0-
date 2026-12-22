@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { flush } from "@rakazo/core/test-async";
+import type { ReactNode } from "react";
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { hasOpenDialog } from "../../../lib/platform/has-open-dialog";
@@ -15,6 +16,10 @@ import { useShellShortcuts } from "../shell-shortcuts";
 import { ComposerHarnessPicker } from "./composer-harness-picker";
 
 const api = "/api/v1/torchling/stage-a/runtime";
+vi.mock("@lingui/react/macro", async (original) => ({
+  ...(await original<Record<string, unknown>>()),
+  Trans: ({ children }: { children: ReactNode }) => children,
+}));
 const request = vi.fn<typeof fetch>();
 const shortcut = vi.fn((_event: unknown) => true);
 const binding = {
@@ -176,13 +181,22 @@ it("offers first pairing only for an explicitly local-capable unbound bot", asyn
   expect(document.body.textContent).not.toContain("换绑");
 });
 it("aligns device permissions and effort before preview, then saves only the confirmed target", async () => {
-  await show();
+  const verified = {
+    ...laptop,
+    isolationVerified: true,
+    agents: laptop.agents.map((a) => ({
+      ...a,
+      supportedPermissionModes: ["read_only" as const],
+      defaultPermissionMode: "read_only" as const,
+    })),
+  };
+  await show([computer, verified]);
   expect(host.textContent).toContain("本机 · Codex · GPT-5.4 · 中 · 按次审批写入");
   await open();
   await click("笔记本");
   for (const name of ["按次审批写入", "隔离工作树授权写入"]) {
     expect(button(name).disabled).toBe(true);
-    expect(button(name).textContent).toContain("隔离未核验（仅允许只读）");
+    expect(button(name).textContent).toContain("暂不支持");
   }
   expect(button("只读分析").getAttribute("aria-pressed")).toBe("true");
   expect(button("高").getAttribute("aria-pressed")).toBe("true");
@@ -216,7 +230,7 @@ it("aligns device permissions and effort before preview, then saves only the con
   });
   respond({ botId: "bot", bindingId: "second", revision: 2, result: "replaced", replayed: false });
   respond(
-    catalog([computer, laptop], {
+    catalog([computer, verified], {
       ...bot,
       revision: 2,
       binding: { ...binding, ...next, deviceName: laptop.name, bindingId: "second", revision: 2 },
@@ -292,3 +306,55 @@ it.each([{ online: false }, { enabled: false }, { capabilitiesFresh: false }])(
     expect(request.mock.calls.some(([url]) => String(url).includes("/bindings/"))).toBe(false);
   },
 );
+
+it("keeps full access opt-in through model changes and the composer confirmation dialog", async () => {
+  const full: Computer = {
+    ...computer,
+    isolationVerified: false,
+    agents: computer.agents.map((a) => ({
+      ...a,
+      fullAccessBotIds: ["bot"],
+      supportedPermissionModes: ["full_access"],
+      defaultPermissionMode: null,
+    })),
+  };
+  await show([full]);
+  respond(catalog([full], bot));
+  await open();
+  expect(button("完全访问").getAttribute("aria-pressed")).toBe("false");
+  await click("完全访问");
+  const compact = document.querySelector<HTMLElement>('[role="option"][data-value="compact"]')!;
+  await act(async () => compact.click());
+  await settle();
+  expect(button("完全访问").getAttribute("aria-pressed")).toBe("false");
+  await click("完全访问");
+  const confirmationId = crypto.randomUUID();
+  respond({
+    confirmationId,
+    expiresAt: new Date(Date.now() + 60000).toISOString(),
+    action: "replace",
+    before: binding,
+    after: {
+      ...target,
+      modelId: "compact",
+      reasoningEffort: "high",
+      permissionMode: "full_access",
+      deviceName: computer.name,
+    },
+    activeWorkCount: 0,
+    blockingRuns: [],
+    riskVersion: 1,
+    rootAlias: "授权目录 · 0123abcd",
+    fullAccessRef: "b".repeat(64),
+  });
+  await click("换绑");
+  await click("继续");
+  const commits = () => request.mock.calls.filter(([url]) => url === api + "/bindings/commit");
+  expect(commits()).toHaveLength(0);
+  await click("确认完全访问并换绑");
+  expect(commits()).toHaveLength(1);
+  expect(JSON.parse(String(commits()[0]?.[1]?.body))).toMatchObject({
+    confirmationId,
+    confirmFullAccess: true,
+  });
+});

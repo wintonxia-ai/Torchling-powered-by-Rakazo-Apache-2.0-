@@ -69,14 +69,16 @@ export function configureRuntime(
 ) {
   const boot = stage?.boot,
     org = companyWorkspaceOrg();
-  if (!org || !pool || !hub || !boot) return {};
+  if (!org || !pool || !boot) return {};
   const url = boot.env.STAGE_A_RUNTIME_DB_URL;
   const nativeDb = url
     ? createPool(url, { poolMax: 2, applicationName: "runtime-binding" })
     : undefined;
+  if (!nativeDb) installChat(prisma, { orgId: org, profileDb: pool }, signal);
   if (
-    !(boot.env.STAGE_A_RUNTIME_TLS_CERT && boot.env.STAGE_A_RUNTIME_TLS_KEY) &&
-    !developmentOrigin(boot)
+    !hub ||
+    (!(boot.env.STAGE_A_RUNTIME_TLS_CERT && boot.env.STAGE_A_RUNTIME_TLS_KEY) &&
+      !developmentOrigin(boot))
   ) {
     if (nativeDb) installChat(prisma, { orgId: org, nativeDb }, signal);
     return { nativeDb };
@@ -121,12 +123,22 @@ export function runtimeService(
   >();
   const find = (id: string) => clients.get(id);
   const delivery =
-    execution?.enabled === true && nativeDb && execution.hosts.length
+    (nativeDb && !injected) ||
+    (nativeDb &&
+      execution?.enabled &&
+      (execution.hosts.length || execution.fullAccessHosts?.length))
       ? new Delivery(nativeDb, find, signal)
       : undefined;
   const operations =
-    delivery && nativeDb && execution
-      ? new ReadonlyOperations(nativeDb, pool, execution.hosts, find, delivery)
+    delivery && nativeDb
+      ? new ReadonlyOperations(
+          nativeDb,
+          pool,
+          execution?.hosts ?? [],
+          find,
+          delivery,
+          execution?.fullAccessHosts,
+        )
       : undefined;
   const ops = operations ?? (execution?.enabled ? injected : undefined);
   const admitted = (id: string, agentId?: AgentProbe["agentId"], target?: HarnessTarget) => {
@@ -250,6 +262,7 @@ export function runtimeService(
       channel: "native",
     });
     const peer: Peer = {
+      wss: req.socket instanceof TLSSocket && req.socket.encrypted,
       v: 1,
       userId,
       deviceId,

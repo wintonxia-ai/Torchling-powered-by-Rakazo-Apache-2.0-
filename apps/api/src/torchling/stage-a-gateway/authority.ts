@@ -25,6 +25,7 @@ import {
   recordObservation,
   requireBindingRole,
   requireHome,
+  runtimeDigest,
   runtimeScope,
   tenantKeys,
 } from "@rakazo/db/stage-a/runtime";
@@ -36,6 +37,7 @@ export type Peer = Parameters<Authority["authenticate"]>[0] & {
   scope: Scope;
   sessionId: string;
   name: string;
+  wss?: boolean;
 };
 export type RunFrame = Extract<LocalRuntimeProtocol, { runId: string }>;
 export type Registered = {
@@ -43,6 +45,8 @@ export type Registered = {
   operationId: string;
   lease: Lease;
   profileDigest?: string;
+  fullAccessRef?: string;
+  factsDigest?: string;
   directory?: {
     workId: string;
     workspaceRef: string;
@@ -122,8 +126,9 @@ export function authority(
         dispatch_id: string;
         state: string;
         release_pending: boolean;
+        native_grant: boolean;
       }>(
-        `SELECT command_id,bot_id,binding_id,binding_revision,account_ref,work_id,workspace_ref,engine_ref,dispatch_id,state,(lock_released_at IS NULL AND turn_ref IN ('accepted','sent','cancelled')) release_pending
+        `SELECT command_id,bot_id,binding_id,binding_revision,account_ref,work_id,workspace_ref,engine_ref,dispatch_id,state,checkpoint_ref::jsonb->'grant'->>'mode'='full_access' AS native_grant,(lock_released_at IS NULL AND turn_ref IN ('accepted','sent','cancelled')) release_pending
  FROM torchling_governance.a_local_run WHERE org=$1 AND space_id=$2 AND user_id=$3 AND installation_id=$4 AND run_id=$5 AND state<>'frozen' FOR UPDATE`,
         [...tenantKeys(s), installationId, runId],
       );
@@ -156,12 +161,14 @@ export function authority(
     const start =
       frame.kind === "dispatch" ||
       frame.kind === "renew" ||
+      (frame.kind === "accepted" && row.native_grant) ||
       frame.kind === "cancel_subagent" ||
       (frame.kind === "approval" && frame.decision === "allow");
     let digest: string | undefined,
       write = false,
       proof: string | undefined;
-    let target: Awaited<ReturnType<typeof readProfile>> = null;
+    let target: NonNullable<Awaited<ReturnType<typeof readProfile>>>["target"] | undefined;
+    let fullAccessRef: string | undefined;
     if (start) {
       if (!current() || !["queued", "running"].includes(row.state)) throw Error("not dispatchable");
       const {
@@ -175,7 +182,9 @@ export function authority(
       );
       if (!binding || (await ownedBots(db, s, s.botId)).length !== 1)
         throw new RuntimeFailure("FORBIDDEN");
-      target = await readProfile(db, s, s.botId, run.bindingId, run.revision, deviceId);
+      const stored = await readProfile(db, s, s.botId, run.bindingId, run.revision, deviceId);
+      target = stored?.target;
+      fullAccessRef = stored?.fullAccessRef;
       if (!target || target.agentId !== row.engine_ref)
         throw new RuntimeFailure("AGENT_NOT_DISPATCHABLE");
       digest = profileDigest(target);
@@ -187,7 +196,9 @@ export function authority(
           frame.workId !== row.work_id)
       )
         throw Error("dispatch mismatch");
-      write = target.permissionMode === "workspace_write_approved";
+      write =
+        target.permissionMode === "workspace_write_approved" ||
+        target.permissionMode === "full_access";
       proof = binding.proof_ref;
       if (
         !(
@@ -240,7 +251,15 @@ export function authority(
       )
         throw new RuntimeFailure("DIRECTORY_FORBIDDEN");
       if (!target || profileDigest(target) !== digest) throw Error("invalid profile");
-      await lockRuntimeTarget(db, scope, target, peer, proof);
+      const locked = await lockRuntimeTarget(db, scope, target, peer, proof);
+      if (
+        target.permissionMode === "full_access" &&
+        (!peer.wss ||
+          !fullAccessRef ||
+          fullAccessRef !== registered.fullAccessRef ||
+          runtimeDigest(locked.facts) !== registered.factsDigest)
+      )
+        throw new RuntimeFailure("DIRECTORY_FORBIDDEN");
       await runtimeScope(db, s);
       currentLeaseFor(lease, new Date().toISOString()).parse(lease);
       if (!current()) throw Error("stale connection");

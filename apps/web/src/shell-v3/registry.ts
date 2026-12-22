@@ -39,7 +39,7 @@ export const orgTabs = [["", "企业组织"], ["ai-orgs", "AI 组织"], ...auxil
 export const capabilities = [
   ["skills", "技能中心"],
   ["apps", "应用中心"],
-  ["harness", "Harness 中心"],
+  ["harness", "连接电脑与选择本地工具"],
 ] as const;
 export const tasks = [
   ["list", "任务"],

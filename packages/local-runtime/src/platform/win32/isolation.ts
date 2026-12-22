@@ -1,7 +1,7 @@
 import { execFile, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import { basename, dirname, isAbsolute, join } from "node:path";
+import { basename, dirname, isAbsolute, join, parse } from "node:path";
 import type { AgentProbe } from "@rakazo/contracts/stage-a";
 import type { Installation } from "../../discovery/installation.js";
 import { bundle, launchSpec } from "../../discovery/installation.js";
@@ -25,6 +25,16 @@ export type Configuration = {
   authFile?: string;
   internetClient?: boolean;
 };
+// Only the independently matched Windows x64 build needs this path.
+// A different interpreter, unknown update or failure never downgrades by retry.
+function bunCompatibility(config: Configuration) {
+  return (
+    config.agentId === "xiaomi" &&
+    config.version === "0.1.18" &&
+    config.installation?.kind === "native" &&
+    config.binaryDigest === "53cc4d10271c20def6084a3cbddf8628ec70ad5e65609a70aa816389385f9362"
+  );
+}
 function environment(dir: string, config?: Configuration): NodeJS.ProcessEnv {
   if (config?.authFile) {
     readonlyRoot(dirname(config.authFile));
@@ -33,6 +43,14 @@ function environment(dir: string, config?: Configuration): NodeJS.ProcessEnv {
   const system = process.env.SystemRoot;
   if (!system || !isAbsolute(system)) throw Error("invalid system directory");
   const extra: NodeJS.ProcessEnv = {};
+  if (config && bunCompatibility(config)) {
+    extra.MIMOCODE_DISABLE_LSP_DOWNLOAD = "1";
+    extra.MIMOCODE_DISABLE_MODELS_FETCH = "1";
+    extra.MIMOCODE_DISABLE_AUTOUPDATE = "1";
+    if (!config.internetClient || !config.installation?.pinned) {
+      extra.HTTP_PROXY = extra.HTTPS_PROXY = "http://localhost:1";
+    }
+  }
   const entry = config?.installation;
   if (entry) {
     Object.assign(extra, launchSpec(entry).env);
@@ -56,7 +74,7 @@ function environment(dir: string, config?: Configuration): NodeJS.ProcessEnv {
     SystemRoot: system,
     WINDIR: system,
     TL_AUTH_SOURCE: config?.authFile,
-    TL_INTERNET_CLIENT: config?.internetClient ? "1" : "0",
+    TL_INTERNET_CLIENT: config?.internetClient && !extra.HTTPS_PROXY ? "1" : "0",
     APPDATA: dir,
     LOCALAPPDATA: dir,
     USERPROFILE: dir,
@@ -81,6 +99,7 @@ export async function verifyIsolation(config: Configuration) {
     const id = config.agentId ?? "codex";
     if (!driverRegistry.isAdmitted(id) || (config.authFile && id !== "codex")) return;
     const entry = config.installation;
+    const restricted = bunCompatibility(config);
     const driver =
       entry?.kind === "dsh-electron"
         ? headless(config.version ?? "", !!environment(root.path, config).DEEPSEEK_API_KEY)
@@ -112,7 +131,26 @@ export async function verifyIsolation(config: Configuration) {
       stage = "binary_digest_mismatch";
       const engine = file(binary, binaryDigest);
       stage = "companion_missing";
-      const result = snapshotReadonly(root, engine, empty, install && { install, sha256 });
+      const privateStage = restricted
+        ? {
+            base: parse(process.env.SystemRoot ?? "").root,
+            reserve(job: string) {
+              execFileSync(host, ["reserve", job], {
+                timeout: 8000,
+                windowsHide: true,
+                env: environment(root.path),
+                stdio: "ignore",
+              });
+            },
+          }
+        : undefined;
+      const result = snapshotReadonly(
+        root,
+        engine,
+        empty,
+        install && { install, sha256 },
+        privateStage,
+      );
       try {
         stage = "binary_digest_mismatch";
         if (entry) {
@@ -161,7 +199,7 @@ export async function verifyIsolation(config: Configuration) {
       probe.args,
       probe.work,
       environment(probe.state, config),
-      { job: probe.job, until: () => Date.now() + 4000 },
+      { job: probe.job, restricted, until: () => Date.now() + 4000 },
     ).catch(() => {
       probe.release();
       throw Error("isolation failed");
@@ -175,7 +213,18 @@ export async function verifyIsolation(config: Configuration) {
       }
     }, 1000);
     stage = "probe_failed";
-    const info = await driver.probe(job, probe.work).finally(async () => {
+    let stoppedAfterInventory = false;
+    const wire =
+      id === "cursor"
+        ? {
+            ...job,
+            async terminate() {
+              await job.terminate();
+              stoppedAfterInventory = true;
+            },
+          }
+        : job;
+    const info = await driver.probe(wire, probe.work).finally(async () => {
       clearInterval(renew);
       if ((await job.stop(job.processRef, async () => {}, 0)) !== "exited")
         throw Error("job_failed");
@@ -183,7 +232,8 @@ export async function verifyIsolation(config: Configuration) {
     });
     const exit = await job.exit;
     if (exit.verified && exit.code === 124 && Date.now() >= deadline) throw Error("probe_timeout");
-    if (!exit.verified || exit.code !== 0) throw Error("job_failed");
+    if (!exit.verified || (exit.code !== 0 && !(stoppedAfterInventory && exit.code === 124)))
+      throw Error("job_failed");
     if (info.loggedIn || info.models.length) count = info.models.length;
     if (!info.loggedIn) throw Error("sandbox_login_required");
     if (!info.models.length) throw Error("sandbox_no_models");
@@ -211,6 +261,7 @@ export async function verifyIsolation(config: Configuration) {
       agent,
       driver,
       runtimeVersion,
+      isolationLevel: restricted ? "restricted_job_low" : "appcontainer",
       check,
       async launch(until: () => number, treeFixture = false) {
         checkRoot(root);
@@ -240,6 +291,7 @@ export async function verifyIsolation(config: Configuration) {
           if (until() <= Date.now()) throw Error("expired permit");
           const task = await launchJob(host, snapshot.exe, snapshot.args, snapshot.work, env, {
             job: snapshot.job,
+            restricted,
             until,
             treeFixture,
           });
@@ -253,22 +305,24 @@ export async function verifyIsolation(config: Configuration) {
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
     const failure =
-      message === "login_required"
-        ? "sandbox_login_required"
-        : /deadline|timeout/i.test(message)
-          ? "probe_timeout"
-          : [
-                "protocol_incompatible",
-                "models_unavailable",
-                "sandbox_login_required",
-                "sandbox_no_models",
-                "job_failed",
-                "version_invalid",
-              ].includes(message)
-            ? message
-            : message === "ACP disconnected"
-              ? "sandbox_start_failed"
-              : stage;
+      message === "cursor_inventory_missing"
+        ? "models_unavailable"
+        : message === "login_required"
+          ? "sandbox_login_required"
+          : /deadline|timeout/i.test(message)
+            ? "probe_timeout"
+            : [
+                  "protocol_incompatible",
+                  "models_unavailable",
+                  "sandbox_login_required",
+                  "sandbox_no_models",
+                  "job_failed",
+                  "version_invalid",
+                ].includes(message)
+              ? message
+              : message === "ACP disconnected"
+                ? "sandbox_start_failed"
+                : stage;
     config.failure?.(
       failure,
       count,

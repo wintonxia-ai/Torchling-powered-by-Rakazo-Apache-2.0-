@@ -309,3 +309,25 @@ it.each(["cursor", "xiaomi", "dsh"])(
     expect(execute.mock.calls[0]?.[0].dispatch.profile?.agentId).toBe(agentId);
   },
 );
+
+it("does not reroute the last full access profile on loss of the binding pool", async () => {
+  const db = {
+    query: vi.fn(async (q: string) => ({
+      rows: q.includes("a_bot_harness_profiles") ? [{ permission_mode: "full_access" }] : [],
+    })),
+    release: vi.fn(),
+  };
+  const deps = { prisma: {} as PrismaClient, events: {} as never };
+  installChat(
+    deps.prisma,
+    { orgId: "org", profileDb: { connect: async () => db } as never },
+    new AbortController().signal,
+  );
+  const send = () =>
+    localChat(deps, actor as Actor, target, { text: "hello", clientNonce: "test" } as never, "sid");
+  await expect(send()).rejects.toThrow("无法核实完全访问绑定");
+  db.query.mockResolvedValue({ rows: [] });
+  expect(await send()).toBeUndefined();
+  db.query.mockRejectedValueOnce(Error("unavailable"));
+  await expect(send()).rejects.toThrow("无法核实完全访问绑定");
+});

@@ -25,8 +25,9 @@ function acp(id: Id, names: string[], args: string[]): HarnessDriver {
     names,
     args,
     protocols: ["acp-v1", "acp-v2"],
-    probe: discoverAcp,
-    createHarness: (wire) => new AcpDriver(wire),
+    probe: (wire, cwd) => discoverAcp(wire, cwd, id === "cursor"),
+    createHarness: (wire, scope) =>
+      new AcpDriver(wire, id === "cursor", scope?.native ? scope : undefined),
   };
 }
 export const drivers: Record<Id, HarnessDriver> = {

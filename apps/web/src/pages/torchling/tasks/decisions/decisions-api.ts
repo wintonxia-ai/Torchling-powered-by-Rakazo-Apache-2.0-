@@ -30,6 +30,8 @@ async function request<T>(suffix: string, init: RequestInit): Promise<T> {
     signal,
   });
   if (!response.ok) {
+    if (response.status === 404 && suffix.startsWith("?"))
+      throw new WorkApiError("任务服务暂不可用，请重试或联系管理员", 404);
     if (response.status === 401) recheckSessionOnUnauthorized(401);
     const data = await readBoundedJsonResponse<{ code?: unknown }>(
       response,
@@ -183,6 +185,7 @@ function useDecisions(
     error: query.error,
     reload: query.refetch,
     loading: query.isLoading,
+    fetching: query.isFetching,
   };
 }
 

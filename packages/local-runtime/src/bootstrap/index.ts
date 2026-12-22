@@ -109,6 +109,12 @@ export function boot(
     const check = () => ensureCurrent(frame.connectionId);
     check();
     if (frame.kind === "gap" && !queue.hasTail(run, frame.fromSeq)) return;
+    if (
+      frame.kind === "dispatch" &&
+      frame.profile?.permissionMode === "full_access" &&
+      (!ports.permit || !ports.prepare)
+    )
+      throw Error("native control unavailable");
     if (ports.permit) {
       if (frame.kind === "revoked") {
         if (queue.savedLease(run).fence !== frame.fence) throw Error("wrong revocation");

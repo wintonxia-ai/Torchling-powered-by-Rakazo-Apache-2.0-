@@ -3839,6 +3839,13 @@
       "phase": "runtime",
       "role": "tlowner",
       "sha256": "4078f8141f3dddd9b6a582c0b58a66e08c776407307cbf26cf6ed5401851dde4"
+    },
+    {
+      "step": 529,
+      "path": "yansheng/governance/prod-install/18-runtime-full-access.sql",
+      "phase": "runtime",
+      "role": "tlowner",
+      "sha256": "a496af3493c8ad1c1b79b5c5c6401a39c2f887ab169cbe22115d5e1ae8d0165d"
     }
   ]
 }

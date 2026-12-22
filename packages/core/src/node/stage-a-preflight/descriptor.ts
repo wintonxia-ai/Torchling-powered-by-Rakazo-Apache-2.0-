@@ -36,6 +36,7 @@ export function verifyDescriptor(raw: string, profile: BootProfile, env: NodeJS.
     return;
   }
   if (
+    env.STAGE_A_RUNTIME_FULL_ACCESS_DISPATCH === "1" ||
     profile === "production" ||
     env.NODE_ENV === "production" ||
     env.TORCHLING_PRODUCTION_GOVERNANCE === "1"

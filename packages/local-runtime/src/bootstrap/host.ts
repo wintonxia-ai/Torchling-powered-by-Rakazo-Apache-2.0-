@@ -1,8 +1,14 @@
 import { randomUUID } from "node:crypto";
+import {
+  FullAccessGrantSchema,
+  runtimeScopeDigest,
+  runtimeScopeInput,
+} from "@rakazo/contracts/stage-a";
 import type { scanLocal } from "../discovery/probe-agents.js";
 import { readonlyDiscovery, runtimeVersion } from "../discovery/probe-agents.js";
 import { jobReference } from "../evidence/collect.js";
 import { Turn } from "../harness/turn.js";
+import type { NativeEngine, NativeScan } from "../platform/win32/full-access.js";
 import type { verifyIsolation } from "../platform/win32/isolation.js";
 import type { Dispatch, Frame, Identity, Proof } from "../transport/protocol.js";
 import { digest, verify } from "../transport/protocol.js";
@@ -17,7 +23,8 @@ function withWorkspace<T extends object>(fields: T, value: string) {
   return result;
 }
 type Verified = NonNullable<Awaited<ReturnType<typeof verifyIsolation>>>;
-type Launch = Awaited<ReturnType<Verified["launch"]>>;
+type Engine = Verified | NativeEngine;
+type Launch = Awaited<ReturnType<Engine["launch"]>>;
 function permitLatch() {
   let resolve = () => {};
   const promise = new Promise<void>((done) => {
@@ -25,9 +32,9 @@ function permitLatch() {
   });
   return { promise, resolve };
 }
-type Scan = Awaited<ReturnType<typeof scanLocal>>;
+type Scan = Awaited<ReturnType<typeof scanLocal>> | NativeScan;
 type Attempt = {
-  sandbox: Verified;
+  sandbox: Engine;
   frame: Dispatch;
   identity: Identity;
   until: number;
@@ -45,8 +52,17 @@ type Observe = (
   value: number,
 ) => void;
 
+type Paired = { deviceId: string; userId: string; spaceId: string };
+export function fullAccessHost(
+  initial: NativeScan,
+  refresh: () => Promise<NativeScan>,
+  paired: Paired,
+  observe?: Observe,
+) {
+  return readonlyHost({ initial, refresh, paired }, observe);
+}
 export function readonlyHost(
-  source: Verified | { initial: Scan; refresh(): Promise<Scan> },
+  source: Verified | { initial: Scan; refresh(): Promise<Scan>; paired?: Paired },
   observe?: Observe,
   treeFixture = false,
 ): RuntimePorts {
@@ -74,7 +90,7 @@ export function readonlyHost(
         async () => {
           await a.turn?.interrupt();
         },
-        a.turn ? 300 : 0,
+        a.turn && !("native" in a.sandbox) ? 300 : 0,
       );
   }
   function watch(a: Attempt, until: number) {
@@ -100,7 +116,9 @@ export function readonlyHost(
       });
       current = await running;
       for (const attempt of attempts.values()) {
-        const agent = current.sandboxes.get(attempt.sandbox.agent.agentId)?.agent;
+        const agent = ("engines" in current ? current.engines : current.sandboxes).get(
+          attempt.sandbox.agent.agentId,
+        )?.agent;
         if (!agent || digest(agent) !== digest(attempt.sandbox.agent)) freeze(attempt);
       }
       return current.discovery;
@@ -108,16 +126,22 @@ export function readonlyHost(
     prepare(f) {
       const q = f.grant,
         p = f.profile;
-      const sandbox = single ?? (p && current?.sandboxes.get(p.agentId));
+      const sandbox =
+        single ??
+        (p &&
+          current &&
+          ("engines" in current ? current.engines : current.sandboxes).get(p.agentId));
       if (!sandbox || running) throw Error("unverified engine");
+      const native = "native" in sandbox;
       const root = sandbox.root;
-      const { accountRef, deviceId, installationId, bindingId, bindingRevision } = f.lease;
+      const { accountRef, deviceId, installationId } = f.lease;
       if (
         !q ||
         !p ||
         p.agentId !== sandbox.agent.agentId ||
         !sandbox.agent.supportedPermissionModes.includes(p.permissionMode) ||
-        p.permissionMode !== "read_only" ||
+        p.permissionMode !== (native ? "full_access" : "read_only") ||
+        q.mode !== p.permissionMode ||
         p.deviceId !== deviceId ||
         q.userId !== accountRef ||
         q.rootRef !== root.ref ||
@@ -127,24 +151,26 @@ export function readonlyHost(
           (m) => m.modelId === p.modelId && m.supportedReasoningEfforts.includes(p.reasoningEffort),
         )
       )
-        throw Error("read-only grant required");
+        throw Error("matching local grant required");
       checkRoot(root);
-      const identity = withWorkspace(
-        {
-          orgId: q.orgId,
-          botId: q.botId,
-          userId: q.userId,
-          spaceId: q.spaceId,
-          version: runtimeVersion,
-          accountRef,
-          deviceId,
-          installationId,
-          bindingId,
-          bindingRevision,
-          engine: p.agentId,
-        },
-        q.rootRef,
-      );
+      if (native) {
+        const proof = sandbox.agent.fullAccessAdmission,
+          paired = multi?.paired;
+        const grant = FullAccessGrantSchema.parse(q);
+        if (
+          !proof ||
+          !paired?.spaceId ||
+          paired.userId !== accountRef ||
+          paired.deviceId !== deviceId ||
+          installationId !== deviceId ||
+          grant.workId !== f.workId ||
+          grant.admissionDigest !== digest(proof) ||
+          Date.parse(grant.expiresAt) > Date.now() + 120000 ||
+          runtimeScopeDigest(grant, p, f.lease, f.runId, digest) !== f.lease.scopeDigest
+        )
+          throw Error("native grant rejected");
+      }
+      const identity = runtimeScopeInput(q, p, f.lease, f.runId, digest);
       verify(f, f.lease, identity, Date.now());
       const prior = attempts.get(f.runId);
       if (prior) {
@@ -169,6 +195,7 @@ export function readonlyHost(
       if (a.frozen) return;
       const until = Date.parse(f.permitUntil ?? "");
       if (
+        f.deviceId !== a.frame.deviceId ||
         f.connectionId !== a.frame.connectionId ||
         digest(f.lease) !== digest(a.frame.lease) ||
         !(
@@ -183,6 +210,7 @@ export function readonlyHost(
       }
       if (until <= a.until) return;
       try {
+        verify(a.frame, a.frame.lease, a.identity, Date.now());
         checkRoot(a.sandbox.root);
         a.process?.task.permit(until);
         a.until = until;
@@ -241,7 +269,9 @@ export function readonlyHost(
         authorized();
         const launched = await sandbox.launch(() => (a.frozen ? 0 : a.until), treeFixture);
         a.process = launched;
-        const { task, snapshot } = launched;
+        const { task } = launched;
+        const native = "realRoot" in launched;
+        const workspace = native ? launched.realRoot : launched.snapshot;
         let status: "completed" | "stopped" | "failed" = "failed";
         try {
           observe?.(runId, "started", task.pid);
@@ -249,7 +279,11 @@ export function readonlyHost(
           authorized();
           task.permit(a.until);
           const turn = new Turn(
-            sandbox.driver.createHarness(task, { work: snapshot.work, guard: authorized }),
+            sandbox.driver.createHarness(task, {
+              work: workspace.work,
+              guard: authorized,
+              ...(native ? { native: { mode: "full_access" as const, model: p.modelId } } : {}),
+            }),
           );
           a.turn = turn;
           const header = {
@@ -263,13 +297,13 @@ export function readonlyHost(
           const result = await turn.run(
             frame,
             {
-              cwd: snapshot.work,
+              cwd: workspace.work,
               model: p.modelId,
               profile: p,
               identity: a.identity,
               input: frame.step.layers[7].map((x) => x.body).join("\n"),
               process: digest(task.processRef),
-              lock: digest(snapshot.job),
+              lock: digest(workspace.job),
               cursor: "0",
               authorization: withWorkspace(
                 {
@@ -277,21 +311,33 @@ export function readonlyHost(
                   workId: frame.workId,
                   fence: lease.fence,
                   expiresAt: q.expiresAt,
-                  write: false,
-                  isolationVerified: true,
-                  readOnlyVerified: true,
+                  write: native,
+                  isolationVerified: !native,
+                  readOnlyVerified: !native,
+                  ...(native
+                    ? {
+                        native: {
+                          jobVerified: task.mode === "full_access",
+                          authVerified:
+                            sandbox.agent.fullAccessAdmission?.nativeAuthVerified === true,
+                          admissionDigest: digest(sandbox.agent.fullAccessAdmission),
+                        },
+                      }
+                    : {}),
                   approvalVerified: false,
                 },
-                snapshot.work,
+                workspace.work,
               ),
             },
             {
               guard: authorized,
               request: approval,
               progress(value) {
+                authorized();
                 update({ ...value, ...header });
               },
               delta({ channel, itemId, text }) {
+                authorized();
                 // Reasoning and tool output stay on the local device.
                 if (channel !== "message") return;
                 for (let offset = 0; offset < text.length; ) {
@@ -331,7 +377,7 @@ export function readonlyHost(
         if (a.frozen) status = "stopped";
         clearTimeout(a.timer);
         a.frozen = true;
-        snapshot.release();
+        workspace.release();
         observe?.(runId, "released", 0);
         report(status);
         return true;

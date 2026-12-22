@@ -128,7 +128,7 @@ else if(args.join(" ")==="acp"){
  require("node:readline").createInterface({input:process.stdin}).on("line",raw=>{
    const {id,method,params}=JSON.parse(raw);
    if(method==="initialize")reply(id,{protocolVersion:1,authMethods:[]});
-   if(method==="session/list_models")console.log(JSON.stringify({jsonrpc:"2.0",id,error:{code:-32601}}));
+   if(method==="cursor/list_available_models")console.log(JSON.stringify({jsonrpc:"2.0",id,error:{code:-32601}}));
    if(method==="session/new"){
      if(params.cwd!==process.cwd()||params.mcpServers.length)process.exit(22);
      reply(id,{sessionId:"active",models:{currentModelId:"test",availableModels:[{modelId:"test"}]}});
@@ -307,6 +307,101 @@ else if(args.join(" ")==="acp"){
         snapshot.release();
       }
     }, 30000);
+    it("shows confirmed Cursor login only in ordinary doctor when ACP has no inventory", async () => {
+      const file = local(cursor + "/index.js"),
+        old = readFileSync(file);
+      try {
+        const peer = String.raw`const args=process.argv.slice(2).join(" ");
+if(args==="--version")console.log("2026.12.15-99da7c2");
+else if(args==="acp --help")console.log("agent acp");
+else if(args==="status --format json")console.log(JSON.stringify({status:"authenticated",isAuthenticated:true,userInfo:{email:"private"}}));
+else require("node:readline").createInterface({input:process.stdin}).on("line",line=>{
+ const {id,method}=JSON.parse(line);
+ const data=method==="initialize"?{result:{protocolVersion:1,authMethods:[{id:"cursor_login"}]}}:{error:{code:method==="session/new"?-32603:-32601,message:"private"}};
+ console.log(JSON.stringify({jsonrpc:"2.0",id,...data}));
+});`;
+        writeFileSync(file, peer);
+        const report = await doctor();
+        const row = report.agents.find((x) => x.agentId === "cursor");
+        expect(row).toMatchObject({
+          status: "available",
+          modelCount: null,
+          reasonCode: "cursor_account_ready",
+          isolationLevel: "not_requested",
+        });
+        expect(row).not.toHaveProperty("hostDigest");
+        expect(JSON.stringify(row)).not.toContain("private");
+        const ordinary = await scanLocal();
+        expect(ordinary.sandboxes.has("cursor")).toBe(false);
+        expect(ordinary.discovery.agents.find((x) => x.agentId === "cursor")?.status).toBe(
+          "unavailable",
+        );
+        writeFileSync(
+          file,
+          peer.replace(
+            'status:"authenticated",isAuthenticated:true',
+            'status:"unauthenticated",isAuthenticated:false',
+          ),
+        );
+        expect((await doctor()).agents.find((x) => x.agentId === "cursor")?.reasonCode).toBe(
+          "login_required",
+        );
+      } finally {
+        writeFileSync(file, old);
+      }
+    });
+    it("stages the rc.1 root layout, optional dependencies and locales while excluding private and desktop payloads", () => {
+      const dir = local("Programs/DeepSeek Harness");
+      const mods = "resources/app.asar.unpacked/dsh/node_modules/";
+      const extra = [
+        "chrome_100_percent.pak",
+        "chrome_200_percent.pak",
+        "d3dcompiler_47.dll",
+        "dxcompiler.dll",
+        "dxil.dll",
+        "libEGL.dll",
+        "libGLESv2.dll",
+        "vk_swiftshader.dll",
+        "vk_swiftshader_icd.json",
+        "vulkan-1.dll",
+        "locales/zh-CN.pak",
+        "helper.dat",
+        "optional.bin",
+        mods + "other/lib/native.node",
+        mods + "other/index.cjs",
+      ];
+      const deny = [
+        "voice-model.bin",
+        "private-key.dat",
+        "Uninstall DeepSeek Harness.exe",
+        "resources/elevate.exe",
+        "resources/app-update.yml",
+        "locales/.env.pak",
+        mods + "other/.env.js",
+        mods + "other/private.key",
+        mods + "other/credentials.json",
+        mods + "sherpa-onnx-win-x64/asr.dll",
+        mods + "@deepseek-ai/libreoffice-kit-win32-x64/office.dll",
+      ];
+      const out = local("rc-snapshot");
+      try {
+        for (const f of [...extra, ...deny]) {
+          mkdirSync(dirname(join(dir, f)), { recursive: true });
+          writeFileSync(join(dir, f), "fixture");
+        }
+        const entry = resolveInstallation("dsh");
+        expect(bundle(entry, out)).toBe(entry.bundleDigest);
+        for (const f of extra) expect(readFileSync(join(out, f), "utf8")).toBe("fixture");
+        for (const f of deny) expect(() => readFileSync(join(out, f))).toThrow();
+        for (const f of extra) {
+          writeFileSync(join(dir, f), "changed");
+          expect(() => bundle(entry)).toThrow("binary_digest_mismatch");
+          writeFileSync(join(dir, f), "fixture");
+        }
+      } finally {
+        for (const f of [...extra, ...deny]) rmSync(join(dir, f), { force: true });
+      }
+    });
     it("rejects pin changes, script replacement, junctions and shell shims", () => {
       const env = { APPDATA: base, PATH: base, LOCALAPPDATA: base };
       const ok = resolveInstallation("cursor", env);

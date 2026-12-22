@@ -1,9 +1,11 @@
 import { Button } from "@rakazo/ui-web";
 import { createContext, useContext, useState } from "react";
-import { AgentConfigPanel, resolveTarget } from "./AgentConfigPanel";
+import { AgentConfigPanel } from "./AgentConfigPanel";
 import { BindingAction, BotSummary } from "./BotBindingSection";
 import type { Center } from "./harness-api";
-import type { Target } from "./harness-schemas";
+import type { Selection } from "./harness-target-resolver";
+import { completeTarget, resolveDraft } from "./harness-target-resolver";
+
 export type NativeRecord = {
   botId: string;
   botName?: string;
@@ -54,7 +56,7 @@ function Single({ botId, center }: { botId: string; center: Center }) {
   const [submitting, setSubmitting] = useState(false);
   const [editing, setEditing] = useState(false);
   const [device, setDevice] = useState<string>();
-  const [draft, setDraft] = useState<Target>();
+  const [draft, setDraft] = useState<Selection>();
   const data = center.data;
   const bot = data?.bots.find((b) => b.botId === botId);
   if (!data || !bot) return <p role="status">该 Bot 已停用或不在你的管理范围内。</p>;
@@ -63,7 +65,7 @@ function Single({ botId, center }: { botId: string; center: Center }) {
     data.nodes.find((n) => n.deviceId === bot.binding?.deviceId) ??
     data.nodes.find((n) => n.online) ??
     data.nodes[0];
-  const target = editing ? resolveTarget(selected, draft ?? bot.binding) : undefined;
+  const target = editing ? resolveDraft(selected, draft ?? bot.binding, !!draft) : undefined;
   return (
     <>
       <BotSummary bot={bot} />
@@ -73,7 +75,10 @@ function Single({ botId, center }: { botId: string; center: Center }) {
             variant="outline"
             aria-expanded={editing}
             disabled={!center.writable || submitting}
-            onClick={() => setEditing(!editing)}
+            onClick={() => {
+              setDraft(undefined);
+              setEditing(!editing);
+            }}
           >
             {editing ? "收起配置" : "选择电脑"}
           </Button>
@@ -110,12 +115,18 @@ function Single({ botId, center }: { botId: string; center: Center }) {
         </fieldset>
       )}
       <BindingAction
-        key={JSON.stringify([selected?.deviceId, bot.revision, target, center.writable])}
+        key={JSON.stringify([
+          selected?.deviceId,
+          selected?.capabilityRevision,
+          bot.revision,
+          target,
+          center.writable,
+        ])}
         center={center}
         bot={bot}
         inline
         onSubmitting={setSubmitting}
-        target={target}
+        target={completeTarget(target)}
       />
     </>
   );

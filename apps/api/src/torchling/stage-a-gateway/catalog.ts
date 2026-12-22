@@ -18,6 +18,7 @@ import {
   tenantKeys,
 } from "@rakazo/db/stage-a/runtime";
 import { transact } from "../stage-a-composition/status.js";
+import type { ReadonlyOperations } from "./operations.js";
 
 export async function ownedSpaces(db: PoolClient, s: Scope) {
   await requireHome(db, s);
@@ -60,6 +61,7 @@ export async function botScope(db: PoolClient, s: Scope, botId: string) {
 export function agentView(
   a: AgentProbe,
   device: {
+    nodeKind?: "local" | "remote";
     platform: string;
     online: boolean;
     enabled: boolean;
@@ -67,14 +69,19 @@ export function agentView(
     capabilitiesFresh: boolean;
   },
 ) {
+  const full =
+    !!a.fullAccessAdmission &&
+    !a.admission &&
+    !device.isolationVerified &&
+    device.nodeKind === "local";
   const m1 =
-    !!a.admission &&
+    (full || !!a.admission) &&
     supportsProtocol(a.agentId, a.protocolVersion) &&
     a.supportedPermissionModes.length === 1;
   const modes = a.supportedPermissionModes.filter(
-    (p) => m1 && p === "read_only" && device.isolationVerified,
+    (p) => m1 && (full ? p === "full_access" : p === "read_only" && device.isolationVerified),
   );
-  const { admission: _pins, ...safe } = a;
+  const { admission: _pins, fullAccessAdmission: _native, ...safe } = a;
   const displayName = engineNames[a.agentId],
     providerLabel = displayName + " 本机执行";
   return {
@@ -82,9 +89,13 @@ export function agentView(
     displayName,
     providerLabel,
     milestone: m1 ? "m1_ready" : "m2_pending",
-    dataScopeNote: "仅发送本次授权工作区文件，不含企业规范全文与个人凭据",
+    fullAccessBotIds: [] as string[],
+    fullAccessReason: full ? null : "未在本机开启完全访问",
+    dataScopeNote: full
+      ? "在授权目录执行命令和修改文件，可使用本机账号及其可访问的资源"
+      : "仅发送本次授权工作区文件，不含企业规范全文与个人凭据",
     supportedPermissionModes: modes,
-    defaultPermissionMode: modes[0] ?? null,
+    defaultPermissionMode: full ? null : (modes[0] ?? null),
     dispatchable:
       m1 &&
       device.online &&
@@ -140,6 +151,7 @@ export async function runtimeNodes(
       ...d,
       incompatible,
       minClientVersion: policy.minClientVersion,
+      capabilityRevision: valid ? runtimeDigest({ device: d.deviceId, digest }) : undefined,
       online: !incompatible && active && online(d.deviceId, sessionId),
       capabilitiesFresh: valid && fresh === true,
       boundBotCount: 0,
@@ -185,6 +197,8 @@ export async function readBots(
   personal: boolean,
   nodes: NodeView[],
   onlyBot?: string,
+  fullAccess?: ReadonlyOperations["fullAccess"],
+  captureRef?: (value: string) => void,
 ) {
   await requireBindingRole(db);
   const bots = [];
@@ -202,11 +216,20 @@ export async function readBots(
     );
     const revision = Number(row?.version ?? 0);
     const node = nodes.find((x) => x.deviceId === row?.device_id);
-    const target =
+    const stored =
       row?.id && !row.legacy
         ? await readProfile(db, s, b.botId, row.id, row.version, row.device_id)
         : null;
-    const health = bindingHealth(node, row?.legacy, target);
+    const target = stored?.target ?? null;
+    if (stored?.fullAccessRef) captureRef?.(stored.fullAccessRef);
+    let health: keyof typeof messages = bindingHealth(node, row?.legacy, target);
+    if (
+      health === "ready" &&
+      target?.permissionMode === "full_access" &&
+      stored?.fullAccessRef !==
+        fullAccess?.(target.deviceId, target.agentId, { ...s, botId: b.botId })?.fullAccessRef
+    )
+      health = "agent_unavailable";
     bots.push({
       ...b,
       spaceId: s.spaceId,
@@ -242,6 +265,7 @@ export async function catalog(
   runtimeAvailable: boolean,
   policy = runtimePolicy(),
   admitted: (deviceId: string, agentId: AgentProbe["agentId"]) => boolean = () => false,
+  fullAccess?: ReadonlyOperations["fullAccess"],
 ) {
   const { spaces, nodes } = await transact(pool, s, async (db) => {
     if (!(await liveSession(db, s.userId, session))) throw new RuntimeFailure("UNAUTHORIZED");
@@ -252,7 +276,9 @@ export async function catalog(
       if (!admitted(n.deviceId, agent.agentId)) {
         agent.dispatchable = false;
         if (agent.status === "available" && agent.milestone === "m1_ready" && n.online)
-          agent.reason = "隔离就绪，服务端未加入白名单";
+          agent.reason = agent.supportedPermissionModes.includes("full_access")
+            ? "服务端未授权此引擎"
+            : "隔离就绪，服务端未加入白名单";
       }
   const partialErrors = nodes
     .filter((n) => !n.online)
@@ -269,7 +295,7 @@ export async function catalog(
       try {
         bots.push(
           ...(await transact(nativeDb, scope, (db) =>
-            readBots(db, scope, space.name, space.id === s.spaceId, nodes),
+            readBots(db, scope, space.name, space.id === s.spaceId, nodes, undefined, fullAccess),
           )),
         );
       } catch (error) {
@@ -280,6 +306,20 @@ export async function catalog(
           code: "FORBIDDEN",
           message: `${space.name} 暂时无法读取，请刷新目录重试`,
         });
+      }
+    }
+  for (const node of nodes)
+    for (const agent of node.agents) {
+      if (!agent.supportedPermissionModes.includes("full_access")) continue;
+      agent.fullAccessBotIds = bots
+        .filter((b) =>
+          fullAccess?.(node.deviceId, agent.agentId, { ...s, spaceId: b.spaceId, botId: b.botId }),
+        )
+        .map((b) => b.botId);
+      if (!agent.fullAccessBotIds.length) {
+        agent.dispatchable = false;
+        agent.fullAccessReason = "服务端未授权此引擎";
+        if (node.online) agent.reason = agent.fullAccessReason;
       }
     }
   for (const node of nodes)

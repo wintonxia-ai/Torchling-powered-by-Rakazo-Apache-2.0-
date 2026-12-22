@@ -6,10 +6,13 @@ import type {
   Scope,
 } from "@rakazo/contracts/stage-a";
 import {
+  DigestSchema,
+  FullAccessAdmissionSchema,
   HarnessTargetSchema,
   PairExchangeSchema,
   RuntimeFactsSchema,
   supportsProtocol,
+  validInstallation,
 } from "@rakazo/contracts/stage-a";
 import type { Pool, PoolClient } from "pg";
 
@@ -314,7 +317,10 @@ export async function recordObservation(db: PoolClient, scope: Tenant, f: Observ
     fields +
       `,capabilities_digest=$5,capabilities_snapshot=$6,os_version=$7,runtime_version=$8,hostname=$9,isolation_verified=$10` +
       base +
-      " AND os_platform=$11",
+      " AND os_platform=$11" +
+      (facts.agents.some((a) => a.fullAccessAdmission)
+        ? " AND node_kind='local' AND octet_length(($6::jsonb)::text)<=262144"
+        : ""),
     [
       ...args,
       f.capabilitiesDigest,
@@ -332,12 +338,18 @@ export function supportsTarget(facts: RuntimeFacts, target: HarnessTarget) {
   const agent = facts.agents.find((a) => a.agentId === target.agentId);
   return (
     facts.os.platform === "win32" &&
-    !!agent?.admission &&
+    !!agent &&
+    (target.permissionMode === "read_only"
+      ? !!agent.admission && !agent.fullAccessAdmission && facts.isolationVerified
+      : target.permissionMode === "full_access" &&
+        !facts.isolationVerified &&
+        !agent.admission &&
+        !!agent.fullAccessAdmission &&
+        FullAccessAdmissionSchema.safeParse(agent.fullAccessAdmission).success &&
+        validInstallation(agent.agentId, agent.protocolVersion, agent.fullAccessAdmission)) &&
     supportsProtocol(agent.agentId, agent.protocolVersion) &&
-    target.permissionMode === "read_only" &&
     agent.supportedPermissionModes.length === 1 &&
     agent.status === "available" &&
-    facts.isolationVerified &&
     facts.os.arch === "x64" &&
     agent.supportedPermissionModes.includes(target.permissionMode) &&
     agent.models.some(
@@ -371,7 +383,7 @@ export async function lockRuntimeTarget(
   const {
     rows: [n],
   } = await db.query(
-    `SELECT enabled,os_platform,isolation_verified,capabilities_digest,capabilities_snapshot,
+    `SELECT enabled,os_platform,node_kind,isolation_verified,capabilities_digest,capabilities_snapshot,
   (last_capabilities_at BETWEEN clock_timestamp()-interval '10 minutes' AND clock_timestamp()) fresh FROM torchling_governance.a_runtime_nodes
  WHERE org=$1 AND space_id=$2 AND user_id=$3 AND device_id=$4 FOR SHARE`,
     [...tenantKeys(s), id],
@@ -386,10 +398,11 @@ export async function lockRuntimeTarget(
     facts.data.os.platform !== n.os_platform ||
     n.isolation_verified !== facts.data.isolationVerified ||
     runtimeDigest(facts.data) !== n.capabilities_digest ||
+    (target.permissionMode === "full_access" && n.node_kind !== "local") ||
     !supportsTarget(facts.data, target)
   )
     throw new RuntimeFailure("AGENT_NOT_DISPATCHABLE");
-  return { proofRef: String(d.proof_ref), deviceName: String(d.name) };
+  return { proofRef: String(d.proof_ref), deviceName: String(d.name), facts: facts.data };
 }
 export async function saveProfile(
   db: PoolClient,
@@ -398,10 +411,14 @@ export async function saveProfile(
   id: string,
   version: string,
   target: HarnessTarget,
+  fullAccessRef?: string,
 ) {
+  const full = target.permissionMode === "full_access";
+  if (full ? !DigestSchema.safeParse(fullAccessRef).success : fullAccessRef !== undefined)
+    throw new RuntimeFailure("DIRECTORY_FORBIDDEN");
   await db.query(
-    `INSERT INTO torchling_governance.a_bot_harness_profiles(org,space_id,user_id,bot_id,binding_id,binding_version,device_id,agent_id,model_id,reasoning_effort,permission_mode,profile_digest)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
+    `INSERT INTO torchling_governance.a_bot_harness_profiles(org,space_id,user_id,bot_id,binding_id,binding_version,device_id,agent_id,model_id,reasoning_effort,permission_mode,profile_digest${full ? ",full_access_ref" : ""})
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12${full ? ",$13" : ""})`,
     [
       ...tenantKeys(s),
       bot,
@@ -413,6 +430,7 @@ export async function saveProfile(
       target.reasoningEffort,
       target.permissionMode,
       profileDigest(target),
+      ...(full ? [fullAccessRef] : []),
     ],
   );
 }
@@ -435,5 +453,12 @@ export async function readProfile(
   const { profile_digest, ...values } = row;
   const target = HarnessTargetSchema.parse(values);
   if (profileDigest(target) !== profile_digest) throw new RuntimeFailure("AGENT_NOT_DISPATCHABLE");
-  return target;
+  if (target.permissionMode !== "full_access") return { target, fullAccessRef: undefined };
+  const {
+    rows: [pin],
+  } = await db.query(
+    `SELECT full_access_ref FROM torchling_governance.a_bot_harness_profiles WHERE org=$1 AND space_id=$2 AND user_id=$3 AND bot_id=$4 AND binding_id=$5 AND binding_version=$6 AND device_id=$7`,
+    [...tenantKeys(s), bot, id, version, device],
+  );
+  return { target, fullAccessRef: DigestSchema.parse(pin?.full_access_ref) };
 }

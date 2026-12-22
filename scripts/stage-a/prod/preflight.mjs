@@ -10,6 +10,8 @@ import { cli, ensure, equal, options, regular, sha256, webGate } from "./web-gat
 const banned =
   /^(?:NODE_TLS_REJECT_UNAUTHORIZED$|RAKAZO_ALLOW_DEV_SECRETS$|RAKAZO_BACKUP_ALLOW_PLAINTEXT$|VITE_|(?:DEMO|TEST|MOCK|FAKE|SCRIPTED)_|TORCHLING_(?:LOCAL_|ISOLATED_|W5_5B_|PUBLIC_LIBRARY_|TEST_|ENGINEERING_TEST_)|TORCHLINK_HOST_ASSERTION_SECRET$)/i;
 const apiOnly = [
+  "STAGE_A_RUNTIME_FULL_ACCESS_DISPATCH",
+  "STAGE_A_RUNTIME_FULL_ACCESS_HOSTS",
   "STAGE_A_RUNTIME_TLS_CERT",
   "STAGE_A_RUNTIME_TLS_KEY",
   "STAGE_A_RUNTIME_DB_URL",
@@ -73,6 +75,20 @@ export function checkResources(service, env, plan) {
           "TRUSTED_PROXIES",
         ]),
   ];
+  if (env.STAGE_A_RUNTIME_FULL_ACCESS_DISPATCH === "1") {
+    ensure(
+      !worker &&
+        env.USER_DEVICES_ENABLED === "true" &&
+        env.STAGE_A_PLAN_SIGNATURE &&
+        env.STAGE_A_PLAN_PUBLIC_KEY &&
+        new URL(env.STAGE_A_RUNTIME_DB_URL).username === "tl_runtime_binding",
+    );
+    required.push(
+      "STAGE_A_RUNTIME_FULL_ACCESS_DISPATCH",
+      "STAGE_A_RUNTIME_FULL_ACCESS_HOSTS",
+      "USER_DEVICES_ENABLED",
+    );
+  }
   if (worker) ensure(apiOnly.every((k) => !(k in env)) && env.RUN_DRAIN_ENABLED === "true");
   else
     ensure(

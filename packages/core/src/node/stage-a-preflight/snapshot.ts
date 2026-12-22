@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { firstAccountEmailSchema } from "@rakazo/contracts";
+import { parseFullAccessHosts } from "@rakazo/contracts/stage-a";
 import { isMessagingEmail } from "../../account/signup-policy.js";
 import { hasRuntimeLoopback, verifyDescriptor } from "./descriptor.js";
 import type { BootProfile, BootProvenance, ResolvedBootConfig } from "./index.js";
@@ -131,6 +132,23 @@ export function checkSnapshot(service: "api" | "worker" = "api"): BootSnapshot |
     if (inventory(plan.resolved.flags) !== inventory(flags))
       throw new CleanBootViolationError(plan.profile, [violation("flags")]);
     if (JSON.stringify(resolved.webFlags) !== JSON.stringify(plan.resolved.webFlags)) throw Error();
+    const fullKeys = ["STAGE_A_RUNTIME_FULL_ACCESS_DISPATCH", "STAGE_A_RUNTIME_FULL_ACCESS_HOSTS"];
+    if (service === "worker" && fullKeys.some((k) => k in env)) throw Error();
+    if (env.STAGE_A_RUNTIME_FULL_ACCESS_DISPATCH === "1") {
+      if (
+        hasRuntimeLoopback(env) ||
+        hasRuntimeLoopback(plan) ||
+        !env.STAGE_A_PLAN_SIGNATURE ||
+        env.USER_DEVICES_ENABLED !== "true" ||
+        !env.STAGE_A_RUNTIME_DB_URL ||
+        new URL(env.STAGE_A_RUNTIME_DB_URL).username !== "tl_runtime_binding" ||
+        !env.STAGE_A_RUNTIME_TLS_CERT ||
+        !env.STAGE_A_RUNTIME_TLS_KEY ||
+        !plan.resources.USER_DEVICES_ENABLED
+      )
+        throw Error();
+      parseFullAccessHosts(env.STAGE_A_RUNTIME_FULL_ACCESS_HOSTS);
+    }
     const required = [
       "DATABASE_URL",
       "DATA_DIR",

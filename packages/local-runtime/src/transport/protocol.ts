@@ -4,6 +4,7 @@ import {
   currentLeaseFor,
   incompatibleRuntime,
   LocalRuntimeProtocolSchema,
+  runtimeScopeDigest,
 } from "@rakazo/contracts/stage-a";
 export type Frame<K extends LocalRuntimeProtocol["kind"]> = Extract<
   LocalRuntimeProtocol,
@@ -66,6 +67,13 @@ export function verify(input: unknown, live: Lease, identity: Identity, now: num
     throw Error("binding unavailable");
   if ("lease" in f) currentLeaseFor(live, new Date(now).toISOString()).parse(f.lease);
   if ("fence" in f && f.fence !== live.fence) throw Error("stale fence");
+  if (
+    f.kind === "dispatch" &&
+    f.grant?.mode === "full_access" &&
+    (!f.profile ||
+      runtimeScopeDigest(f.grant, f.profile, f.lease, f.runId, digest) !== live.scopeDigest)
+  )
+    throw Error("native scope mismatch");
   if (f.kind === "dispatch" && dispatchDigest(f) !== f.digest) throw Error("dispatch digest");
   return f;
 }

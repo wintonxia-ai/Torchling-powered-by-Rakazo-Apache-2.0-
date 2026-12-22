@@ -23,11 +23,11 @@ export function selected(env: NodeJS.ProcessEnv) {
 const dshCli = "dsh/node_modules/@deepseek-ai/dsh-desktop-host/lib/cli.js";
 const sha = (data: Buffer | string) => createHash("sha256").update(data).digest("hex");
 const script = "resources/app.asar/" + dshCli;
-function bytes(file: string) {
+function bytes(file: string, limit = 512 * 1024 * 1024) {
   if (!isAbsolute(file) || resolve(file) !== file || /[:\r\n]|[. ]$/.test(basename(file)))
     throw Error("entry_invalid");
   readonlyRoot(dirname(file));
-  return exactFile(file, 512 * 1024 * 1024);
+  return exactFile(file, limit);
 }
 function nativeDigest(file: string) {
   const data = bytes(file);
@@ -126,65 +126,59 @@ export function bundle(entry: Installation, folder?: string) {
       if (name !== "index.js" && /\.(?:[cm]?js|node|wasm|dll)$/i.test(name)) add(name);
   } else {
     add(join("resources", "app.asar"), true);
-    // The headless loader also reads both package manifests, but the
-    // office binaries and voice models stay out of this snapshot.
-    const unpacked = join("resources", "app.asar.unpacked", "dsh", "node_modules");
-    for (const dep of ["libreoffice-kit", "libreoffice-kit-win32-x64"])
-      add(join(unpacked, "@deepseek-ai", dep, "package.json"));
-    for (const dep of [
-      "@koromix",
-      "koffi",
-      "node-addon-require-builtin-win32-x64-msvc",
-      "node-pty",
-      "@img",
-      // Electron resolves these package entry points outside app.asar, including
-      // the dependency graph loaded by headless --help before the first turn.
-      "@swc",
-      "@vscode",
-      "base64-js",
-      "brotli",
-      "clone",
-      "dfa",
-      "fast-deep-equal",
-      "fontkit",
-      "pako",
-      "restructure",
-      "saxes",
-      "tiny-inflate",
-      "unicode-properties",
-      "unicode-trie",
-      "xmlchars",
-    ]) {
-      tree(join(unpacked, dep));
+    // Electron patch levels move optional libraries in and out of the root.
+    // Keep core requirements, and include discovered files in the same sorted
+    // digest and copy verification as every other companion.
+    const required = new Set(["resources.pak", "icudtl.dat", "ffmpeg.dll"]);
+    const unpacked = join("resources", "app.asar.unpacked", "dsh");
+    const excluded =
+      /(?:office|sherpa|onnx|voice|speech|whisper|private[-_]?key|credentials?|password|api[-_]?key|secrets?|access[-_]?token|(?:^|[-_.])(?:asr|tts|model[s]?|audio[-_]?model|token[s]?|auth|key[s]?|private|cert(?:ificate)?s?|id_rsa|env)(?:[-_.]|$))/i;
+    function runtime(name: string, type: "root" | "locale" | "module", depth = 0) {
+      const path = join(root, name);
+      if (!existsSync(path)) return;
+      if (--budget < 0 || depth > 32) throw Error("entry_invalid");
+      readonlyRoot(path);
+      for (const item of readdirSync(path, { withFileTypes: true })) {
+        const part = item.name;
+        if (part.startsWith(".") || excluded.test(part)) continue;
+        const child = join(name, part);
+        if (item.isSymbolicLink()) throw Error("entry_invalid");
+        if (item.isDirectory()) {
+          if (type === "module") runtime(child, type, depth + 1);
+          continue;
+        }
+        if (!item.isFile()) continue;
+        if (type === "root") {
+          if (!/^[\w.-]+\.(?:dll|bin|pak|dat)$/i.test(part) && part !== "vk_swiftshader_icd.json")
+            continue;
+          required.delete(part.toLowerCase());
+        } else if (type === "locale") {
+          if (!/^[a-z]{2,3}(?:-[a-z0-9]{2,8})*\.pak$/i.test(part)) continue;
+        } else if (
+          !/\.(?:[cm]?js|node|dll|wasm|trie|json)$/i.test(part) &&
+          !/(?:^|[\\/])@vscode[\\/]ripgrep-win32-x64[\\/]bin[\\/]rg\.exe$/i.test(child)
+        )
+          continue;
+        add(child, true);
+      }
     }
-    for (const name of [
-      "resources.pak",
-      "icudtl.dat",
-      "snapshot_blob.bin",
-      "v8_context_snapshot.bin",
-      "ffmpeg.dll",
-    ])
-      add(name, true);
-    for (const name of [
-      "chrome_100_percent.pak",
-      "chrome_200_percent.pak",
-      "chrome_elf.dll",
-      "libEGL.dll",
-      "libGLESv2.dll",
-      "d3dcompiler_47.dll",
-      "dxcompiler.dll",
-      "dxil.dll",
-      "vulkan-1.dll",
-      "vk_swiftshader.dll",
-      "vk_swiftshader_icd.json",
-    ])
-      add(name);
+    runtime("", "root");
+    if (required.size) throw Error("companion_missing");
+    runtime("locales", "locale");
+    runtime(unpacked, "module");
+    // Headless startup reads the office package manifests. Never stage the
+    // office payloads, voice data, desktop updater or auxiliary installers.
+    for (const dep of ["libreoffice-kit", "libreoffice-kit-win32-x64"])
+      add(join(unpacked, "node_modules", "@deepseek-ai", dep, "package.json"));
   }
   let remaining = 1024 * 1024 * 1024;
   const hashes = files.sort().map((name) => {
     const file = join(root, name);
     if (relative(root, file) !== name) throw Error("entry_invalid");
-    const data = bytes(file);
+    const data =
+      entry.kind === "dsh-electron" && name !== join("resources", "app.asar")
+        ? bytes(file, 32 * 1024 * 1024)
+        : bytes(file);
     if (!data.length && /\.(?:dat|pak|dll|bin|exe)$/i.test(name)) throw Error("companion_missing");
     remaining -= data.length;
     if (remaining < 0) throw Error("entry_invalid");

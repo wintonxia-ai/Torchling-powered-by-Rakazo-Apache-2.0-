@@ -120,6 +120,7 @@ export const PermissionModeSchema = z.enum([
   "read_only",
   "approve_writes",
   "workspace_write_approved",
+  "full_access",
 ]);
 export type PermissionMode = z.infer<typeof PermissionModeSchema>;
 export type ReasoningEffort = z.infer<typeof ReasoningEffortSchema>;
@@ -150,6 +151,30 @@ export const RuntimeAdmissionSchema = z.strictObject({
   bundleDigest: DigestSchema.optional(),
   hostDigest: DigestSchema,
 });
+export const ReadonlyAdmissionSchema = RuntimeAdmissionSchema;
+export const InstallationKindSchema = z.enum(["native", "cursor-node", "dsh-electron"]);
+export const FullAccessAdmissionSchema = RuntimeAdmissionSchema.extend({
+  companionDigest: DigestSchema.optional(),
+  installationKind: InstallationKindSchema,
+  jobVerified: z.literal(true),
+  nativeAuthVerified: z.literal(true),
+  capabilityVersion: z.literal(1),
+}).refine((p) => p.installationKind === "native" || !!p.bundleDigest);
+export type FullAccessAdmission = z.infer<typeof FullAccessAdmissionSchema>;
+export function validInstallation(
+  agent: string,
+  protocol: string | null,
+  p: Pick<FullAccessAdmission, "installationKind" | "bundleDigest" | "companionDigest">,
+) {
+  if (agent === "codex" ? !p.companionDigest : !!p.companionDigest) return false;
+  if (p.installationKind === "native") return protocol !== "dsh-headless-jsonl/v1";
+  return (
+    !!p.bundleDigest &&
+    (p.installationKind === "cursor-node"
+      ? agent === "cursor"
+      : agent === "dsh" && protocol === "dsh-headless-jsonl/v1")
+  );
+}
 export const ReadonlyGrantSchema = z.strictObject({
   orgId: IdSchema,
   spaceId: IdSchema,
@@ -161,39 +186,70 @@ export const ReadonlyGrantSchema = z.strictObject({
   mode: z.literal("read_only"),
 });
 export type ReadonlyGrant = z.infer<typeof ReadonlyGrantSchema>;
-export const AgentProbeSchema = z.strictObject({
-  agentId: AgentIdSchema,
-  status: z.enum([
-    "available",
-    "not_installed",
-    "not_logged_in",
-    "no_models",
-    "probe_failed",
-    "protocol_incompatible",
-    "experimental_blocked",
-    "unsupported_platform",
-    "unavailable",
-  ]),
-  admission: RuntimeAdmissionSchema.optional(),
-  binaryVersion: fact.nullable(),
-  protocolVersion: fact.nullable(),
-  reason: fact.nullable(),
-  models: z
-    .array(RuntimeModelSchema)
-    .max(64)
-    .refine((rows) => unique(rows.map((x) => x.modelId))),
-  supportedPermissionModes: z.array(PermissionModeSchema).max(3).refine(unique),
+export const FullAccessGrantSchema = ReadonlyGrantSchema.extend({
+  mode: z.literal("full_access"),
+  workId: IdSchema,
+  fullAccessRef: DigestSchema,
+  admissionDigest: DigestSchema,
 });
+export type FullAccessGrant = z.infer<typeof FullAccessGrantSchema>;
+export const RuntimeGrantSchema = z.discriminatedUnion("mode", [
+  ReadonlyGrantSchema,
+  FullAccessGrantSchema,
+]);
+export type RuntimeGrant = z.infer<typeof RuntimeGrantSchema>;
+export const AgentProbeSchema = z
+  .strictObject({
+    agentId: AgentIdSchema,
+    status: z.enum([
+      "available",
+      "not_installed",
+      "not_logged_in",
+      "no_models",
+      "probe_failed",
+      "protocol_incompatible",
+      "experimental_blocked",
+      "unsupported_platform",
+      "unavailable",
+    ]),
+    admission: RuntimeAdmissionSchema.optional(),
+    fullAccessAdmission: FullAccessAdmissionSchema.optional(),
+    binaryVersion: fact.nullable(),
+    protocolVersion: fact.nullable(),
+    reason: fact.nullable(),
+    models: z
+      .array(RuntimeModelSchema)
+      .max(64)
+      .refine((rows) => unique(rows.map((x) => x.modelId))),
+    supportedPermissionModes: z.array(PermissionModeSchema).max(3).refine(unique),
+  })
+  .refine((a) => {
+    const p = a.fullAccessAdmission;
+    if (!p) return !a.supportedPermissionModes.includes("full_access");
+    return (
+      !a.admission &&
+      a.supportedPermissionModes.length === 1 &&
+      a.supportedPermissionModes[0] === "full_access" &&
+      supportsProtocol(a.agentId, a.protocolVersion) &&
+      validInstallation(a.agentId, a.protocolVersion, p)
+    );
+  });
 export type AgentProbe = z.infer<typeof AgentProbeSchema>;
-export const RuntimeFactsSchema = z.strictObject({
-  os: z.strictObject({ platform: RuntimePlatformSchema, release: fact, arch: fact }),
-  runtimeVersion: fact,
-  isolationVerified: z.boolean(),
-  agents: z
-    .array(AgentProbeSchema)
-    .max(8)
-    .refine((rows) => unique(rows.map((x) => x.agentId))),
-});
+export const RuntimeFactsSchema = z
+  .strictObject({
+    os: z.strictObject({ platform: RuntimePlatformSchema, release: fact, arch: fact }),
+    runtimeVersion: fact,
+    isolationVerified: z.boolean(),
+    agents: z
+      .array(AgentProbeSchema)
+      .max(8)
+      .refine((rows) => unique(rows.map((x) => x.agentId))),
+  })
+  .refine(
+    (f) =>
+      !f.agents.some((a) => a.fullAccessAdmission) ||
+      (!f.isolationVerified && !f.agents.some((a) => a.admission)),
+  );
 export type RuntimeFacts = z.infer<typeof RuntimeFactsSchema>;
 export type RuntimeDiscovery = RuntimeFacts & { nodeKind: "local" | "remote"; hostname: string };
 export const pairCodePattern =
@@ -285,7 +341,7 @@ export const LocalRuntimeProtocolSchema = z
       .object({
         ...command,
         kind: z.literal("dispatch"),
-        grant: ReadonlyGrantSchema.optional(),
+        grant: RuntimeGrantSchema.optional(),
         profile: HarnessTargetSchema.optional(),
         workId: IdSchema,
         dispatchId: IdSchema,
@@ -369,6 +425,27 @@ export const LocalRuntimeProtocolSchema = z
     z.object({ ...run, kind: z.literal("ack"), throughSeq: DecimalSchema }).strict(),
     z.object({ ...run, kind: z.literal("gap"), fromSeq: DecimalSchema }).strict(),
   ])
+  .refine((f) => {
+    if (f.kind === "inventory" && f.agents.some((a) => a.fullAccessAdmission))
+      return f.nodeKind === "local" && !f.isolationVerified && !f.agents.some((a) => a.admission);
+    if (f.kind !== "dispatch") return true;
+    const { profile, grant, lease } = f;
+    if (profile && grant && profile.permissionMode !== grant.mode) return false;
+    if (profile?.permissionMode !== "full_access" && grant?.mode !== "full_access") return true;
+    return (
+      grant?.mode === "full_access" &&
+      profile?.permissionMode === "full_access" &&
+      RuntimeEngineSchema.safeParse(profile.agentId).success &&
+      profile.deviceId === f.deviceId &&
+      lease.installationId === f.deviceId &&
+      lease.accountRef === grant.userId &&
+      grant.workId === f.workId &&
+      f.step.layers[1] === grant.botId &&
+      f.step.layers[3].goal === grant.workId &&
+      f.step.layers[3].procedure === grant.mode &&
+      Date.parse(grant.expiresAt) >= Date.parse(lease.expiresAt)
+    );
+  }, "Inconsistent runtime authority")
   .refine(
     (frame) =>
       frame.kind !== "inventory" ||

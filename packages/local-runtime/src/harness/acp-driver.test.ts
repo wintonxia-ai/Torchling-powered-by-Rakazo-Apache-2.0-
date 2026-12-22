@@ -437,3 +437,75 @@ it("limits session-based ACP model discovery to a supplied sandbox and reuses th
   expect(isolated.calls.filter((call) => call.method === "session/new")).toHaveLength(1);
   await api.close();
 });
+it("uses the Cursor list extension and preserves model values without starting a session", async () => {
+  const s = stdio();
+  s.listen((method, id) => {
+    if (method === "initialize")
+      s.send({ id, result: { protocolVersion: 1, authMethods: [{ id: "cursor_login" }] } });
+    if (method === "cursor/list_available_models")
+      s.send({
+        id,
+        result: {
+          models: [
+            { value: "base", name: "Base", configOptions: [] },
+            { value: "base", name: "duplicate" },
+            { value: "bad id" },
+          ],
+        },
+      });
+  });
+  const info = await discoverAcp(s.wire, "sandbox", true);
+  expect(info.models.map((m) => m.modelId)).toEqual(["base"]);
+  expect(s.calls.map((m) => m.method)).toEqual(["initialize", "cursor/list_available_models"]);
+  expect(s.calls[0]?.params).toMatchObject({
+    clientCapabilities: { _meta: { parameterizedModelPicker: true } },
+  });
+});
+it("accepts grouped ACP model options only and ignores mode and reasoning selectors", async () => {
+  const s = stdio();
+  s.listen((method, id) => {
+    if (method === "initialize") s.send({ id, result: { protocolVersion: 1 } });
+    if (method === "cursor/list_available_models") s.send({ id, error: { code: -32601 } });
+    if (method === "session/new")
+      s.send({
+        id,
+        result: {
+          sessionId: "s",
+          configOptions: [
+            { type: "select", id: "mode", options: [{ value: "private-mode" }] },
+            { type: "select", category: "model_config", id: "level", options: [{ value: "high" }] },
+            {
+              type: "select",
+              category: "model",
+              id: "model",
+              options: [
+                { group: "a", options: [{ value: "one", name: "First" }] },
+                { value: "two" },
+              ],
+            },
+          ],
+        },
+      });
+  });
+  expect((await discoverAcp(s.wire, "sandbox", true)).models.map((m) => m.modelId)).toEqual([
+    "one",
+    "two",
+  ]);
+});
+it("reaps Cursor only after a valid inventory when it ignores stdin EOF", async () => {
+  const stdin = new PassThrough(),
+    stdout = new PassThrough();
+  let finish: () => void = () => {};
+  const exit = new Promise<{ code: number; signal: null }>((resolve) => {
+    finish = () => resolve({ code: 124, signal: null });
+  });
+  const terminate = vi.fn(async () => finish());
+  stdin.on("data", (line) => {
+    const { id, method } = JSON.parse(String(line));
+    const result = method === "initialize" ? { protocolVersion: 1 } : { models: [{ value: "ok" }] };
+    queueMicrotask(() => stdout.write(JSON.stringify({ id, jsonrpc: "2.0", result }) + "\n"));
+  });
+  const info = await discoverAcp({ stdin, stdout, exit, terminate }, "workspace", true);
+  expect(terminate).toHaveBeenCalledTimes(1);
+  expect(info.models.map((model) => model.modelId)).toEqual(["ok"]);
+});

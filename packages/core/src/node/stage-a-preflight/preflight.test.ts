@@ -495,6 +495,41 @@ describe("Signed integration and document resources", () => {
         }
         configure(resources);
         expect(checkSnapshot()?.profile).toBe(profile);
+        const full = {
+          ...resources,
+          STAGE_A_RUNTIME_FULL_ACCESS_DISPATCH: "1",
+          STAGE_A_RUNTIME_FULL_ACCESS_HOSTS: JSON.stringify([
+            {
+              orgId: "org",
+              homeSpaceId: "home",
+              userId: "user",
+              deviceId: "computer",
+              nodeKind: "local",
+              agentId: "xiaomi",
+              protocolVersion: "acp-v1",
+              version: "3.0.4",
+              installationKind: "native",
+              rootRef: "1".repeat(64),
+              binaryDigest: "2".repeat(64),
+              hostDigest: "3".repeat(64),
+              policyRevision: "rev1",
+              expiresAt: "2099-01-01T00:00:00.000Z",
+            },
+          ]),
+          STAGE_A_RUNTIME_DB_URL: "postgresql://tl_runtime_binding@localhost/db",
+          STAGE_A_RUNTIME_TLS_CERT: "cert",
+          STAGE_A_RUNTIME_TLS_KEY: "key",
+          USER_DEVICES_ENABLED: "true",
+        };
+        configure(full);
+        expect(checkSnapshot("api")?.profile).toBe(profile === "production" ? profile : undefined);
+        expect(checkSnapshot("worker")).toBeUndefined();
+        process.env.STAGE_A_RUNTIME_FULL_ACCESS_HOSTS += " ";
+        expect(checkSnapshot()).toBeUndefined();
+        configure({ ...full, STAGE_A_RUNTIME_FULL_ACCESS_HOSTS: "[]" });
+        expect(checkSnapshot()).toBeUndefined();
+        configure({ ...full, STAGE_A_RUNTIME_DB_URL: resources.DATABASE_URL });
+        expect(checkSnapshot()).toBeUndefined();
         for (const value of ["", "0", "1"]) {
           configure({ ...resources, STAGE_A_RUNTIME_LOOPBACK: value });
           if (profile === "production") {

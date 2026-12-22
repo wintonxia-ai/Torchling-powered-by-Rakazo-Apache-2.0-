@@ -47,8 +47,13 @@ export class AcpDriver implements Harness {
   private model?: string;
   private turn?: string;
   private settled = false;
+  private used = new Set<string>();
   private permissions = new Map<string, { id: unknown; optionId?: string }>();
-  constructor(wire: Wire) {
+  constructor(
+    wire: Wire,
+    private cursor = false,
+    private native?: { work: string; guard(): void; native?: { model: string } },
+  ) {
     this.rpc = new AcpRpc(
       wire,
       (m) => this.receive(m),
@@ -57,20 +62,36 @@ export class AcpDriver implements Harness {
   }
   private opened?: { cwd: string; session: Json };
   async probe(model: string, cwd?: string) {
-    const info = await initialize(this.rpc, cwd, (session) => {
-      if (cwd) this.opened = { cwd, session };
-    });
+    const info = await initialize(
+      this.rpc,
+      cwd,
+      (session) => {
+        if (cwd) this.opened = { cwd, session };
+      },
+      this.cursor,
+    );
     const enabled = info.loggedIn && info.models.some((m) => m.modelId === model);
     this.model = enabled ? model : undefined;
     return { enabled };
   }
   async open(cwd: string, model: string, options?: TurnOptions) {
+    if (this.native || options?.permissionMode === "full_access") {
+      if (
+        !this.native ||
+        this.native.work !== cwd ||
+        this.native.native?.model !== model ||
+        options?.permissionMode !== "full_access"
+      )
+        throw Error("native scope required");
+      this.native.guard();
+    }
     if (this.model !== model || this.session || options?.reasoningEffort !== "default")
       throw Error("unverified ACP model");
     if (this.opened && this.opened.cwd !== cwd) throw Error("wrong workspace");
     const result =
       this.opened?.session ?? (await this.rpc.request("session/new", { cwd, mcpServers: [] }));
     this.opened = undefined;
+    if (result.loggedIn === false) throw Error("login_required");
     const sessionId = IdSchema.parse(result.sessionId);
     const models = result.models && !Array.isArray(result.models) ? record(result.models) : {};
     if (models.currentModelId !== model) {
@@ -86,6 +107,7 @@ export class AcpDriver implements Harness {
   }
   async prompt(text: string) {
     if (!this.session || this.turn) throw Error("ACP occupied");
+    this.native?.guard();
     const turnId = randomUUID();
     this.turn = turnId;
     void this.rpc
@@ -142,6 +164,18 @@ export class AcpDriver implements Harness {
       const options = Array.isArray(p.options) ? p.options.map(record) : [];
       const allow = options.find((o) => o.kind === "allow_once");
       const rpcId = IdSchema.parse(`${typeof m.id}:${String(m.id)}`);
+      if (this.native) {
+        if (
+          this.used.has(rpcId) ||
+          this.used.size >= 64 ||
+          options.length > 32 ||
+          options.filter((o) => o.kind === "allow_once").length !== 1 ||
+          new Set(options.map((o) => o.optionId)).size !== options.length ||
+          (p.turnId !== undefined && p.turnId !== turn)
+        )
+          return denied();
+        this.used.add(rpcId);
+      }
       if (!effect || !allow || this.permissions.has(rpcId) || this.permissions.size >= 32)
         return denied();
       const raw = tool.rawInput ? record(tool.rawInput) : {};
@@ -208,6 +242,7 @@ export class AcpDriver implements Harness {
   respondPermission(rpcId: string, allow: boolean) {
     const item = this.permissions.get(rpcId);
     if (!item || this.settled) throw Error("unknown approval");
+    if (allow) this.native?.guard();
     this.permissions.delete(rpcId);
     this.rpc.write({
       id: item.id,

@@ -1,10 +1,12 @@
 // @ts-check
+
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import {
   hasRuntimeLoopback,
   verifyDescriptor,
 } from "../../../packages/core/src/node/stage-a-preflight/descriptor.ts";
+import { runtimeProfileReady } from "./runtime-profile.mjs";
 import { ensure, equal, regular, sha256 } from "./web-gate.mjs";
 
 const { Client } = createRequire(new URL("../../../packages/db/package.json", import.meta.url))(
@@ -79,7 +81,8 @@ export async function companyTransaction(database, url, work, { allowRc3Ledger =
       (SELECT count(*)=377 AND bool_and(finished_at IS NOT NULL AND rolled_back_at IS NULL)
         FROM public._prisma_migrations)
       AND (SELECT
-          (count(*)=151 AND min(step)=378 AND max(step)=528 AND bool_and(plan_sha256=$1))
+          (count(*)=152 AND min(step)=378 AND max(step)=529 AND bool_and(plan_sha256=$1))
+          OR (count(*)=151 AND min(step)=378 AND max(step)=528 AND bool_and(plan_sha256='3b67ca25cd1f2ed70f7a9434ea802e9eb2f2715eae4eafc2ac2927d982352959'))
           OR (count(*)=150 AND min(step)=378 AND max(step)=527
             AND bool_and(plan_sha256='5c2eba279d26c4497af3cd1f68e62a77242e9f73e5422d254556cb588031f181')
             AND bool_or(step=527 AND path='yansheng/governance/prod-install/16-runtime-binding-grants.sql'
@@ -96,7 +99,20 @@ export async function companyTransaction(database, url, work, { allowRc3Ledger =
       AS ready`,
       [sha256(regular(manifest)), allowRc3Ledger === true],
     );
-    ensure(audit.ready);
+    ensure(
+      audit.ready &&
+        sha256(regular(manifest)) ===
+          "d58702eafd3e1ae7e06e716a7bf3af9ac428a2a24b274cdb67176f6a1fc638cd",
+    );
+    const expected = JSON.parse(regular(manifest).toString("utf8")).steps;
+    const ledger = await db.query(
+      "SELECT step,path,role_name,sha256 FROM torchling_install.migrations ORDER BY step",
+    );
+    for (const row of ledger.rows) {
+      const step = expected[row.step - 1];
+      ensure(step.path === row.path && step.role === row.role_name && step.sha256 === row.sha256);
+    }
+    ensure((await db.query(runtimeProfileReady)).rows[0].ready);
     const result = await work(db, identity);
     await db.query("COMMIT");
     return result;

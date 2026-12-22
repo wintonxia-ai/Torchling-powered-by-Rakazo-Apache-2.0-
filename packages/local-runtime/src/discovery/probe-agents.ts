@@ -186,6 +186,8 @@ export const reasons = {
   version_invalid: "无法确认安装版本",
   protocol_incompatible: "已发现入口，未能确认所需协议",
   probe_failed: "未完成探测，请重试",
+  cursor_account_ready:
+    "已确认 Cursor 登录和 ACP 握手，账号模型由 Cursor 分配。未核实只读隔离，尚不能派发",
   models_unavailable: "已完成协议握手，未能取得有效的模型列表",
   sandbox_start_failed: "引擎在隔离中启动失败，未完成握手。请核对引擎版本与沙箱兼容性",
   login_required: "请先在本机登录或授权本机凭据",
@@ -225,6 +227,7 @@ function phaseFor(code: Code, current: Phase) {
     case "no_models":
     case "sandbox_no_models":
       return "models";
+    case "cursor_account_ready":
     case "isolation_ready":
       return null;
     case "probe_failed":
@@ -273,7 +276,7 @@ export function diagnosis(
           : reasons[reasonCode];
   return { agentId, status, version: agent.binaryVersion, modelCount, phase, reasonCode, reason };
 }
-function inspect(entry: Installation, args: string[], cwd: string) {
+function inspect(entry: Installation, args: string[], cwd: string, stdoutOnly = false) {
   const { prefix, env } = launchSpec(entry);
   const result = spawnSync(entry.binary, [...prefix, ...args], {
     env: {
@@ -291,9 +294,22 @@ function inspect(entry: Installation, args: string[], cwd: string) {
   if (result.error?.message.includes("ETIMEDOUT")) throw Error("probe_timeout");
   if (result.error || result.status !== 0 || result.signal)
     throw Error(args[0] === "--version" ? "version_invalid" : "protocol_incompatible");
+  if (stdoutOnly) return result.stdout;
   return result.stdout + "\n" + result.stderr;
 }
 type Sandbox = NonNullable<Awaited<ReturnType<typeof verifyIsolation>>>;
+// Only ordinary diagnostics may consult the interactive account. Never
+// carry its login, display fields or model claims into a sandbox admission.
+function cursorStatus(entry: Installation, dir: string) {
+  try {
+    const status = JSON.parse(inspect(entry, ["status", "--format", "json"], dir, true));
+    if (status.status === "authenticated" && status.isAuthenticated === true) return true;
+    if (status.status === "unauthenticated" && status.isAuthenticated === false) return false;
+  } catch {
+    /* Missing or malformed status proves nothing. */
+  }
+  return undefined;
+}
 export async function scanLocal(root?: string, options: ProbeOptions = {}) {
   const platform = RuntimePlatformSchema.parse(process.platform);
   const enabled = selected(process.env);
@@ -399,7 +415,21 @@ export async function scanLocal(root?: string, options: ProbeOptions = {}) {
                 [...prefix, ...driver.args],
                 { ...environment(), ...env },
                 dir,
-              );
+                id === "cursor",
+              ).catch((error) => {
+                if (
+                  id !== "cursor" ||
+                  root ||
+                  !dir ||
+                  !(error instanceof Error) ||
+                  error.message !== "cursor_inventory_missing"
+                )
+                  throw error;
+                const status = cursorStatus(entry, dir);
+                if (status === false) throw Error("login_required");
+                if (status === true) throw Error("cursor_account_ready");
+                throw Error("models_unavailable");
+              });
       const proof =
         platform === "win32" && info.loggedIn
           ? await options.verifyIsolation?.(entry.binary, version, id)
@@ -409,6 +439,8 @@ export async function scanLocal(root?: string, options: ProbeOptions = {}) {
       const message = error instanceof Error ? error.message : "";
       if (message === "models_timeout") phase = "models";
       const issue = known(message);
+      if (issue === "cursor_account_ready")
+        return report({ ...agentProbe(id, version), status: "unavailable" }, issue);
       const status =
         issue === "login_required"
           ? "not_logged_in"

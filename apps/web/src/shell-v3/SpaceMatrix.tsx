@@ -23,9 +23,10 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from "reac
 import { TorchlingModal } from "../components/TorchlingModal";
 import { useEventListener } from "../lib/use-event-listener";
 import { CompanyWorkspacesPage } from "../pages/auth/CompanyWorkspacesPage";
+import { WorkspaceDisks } from "../pages/auth/WorkspaceOverview";
 import { ArtifactsPage } from "../pages/space/Artifacts";
 import { TeamFiles } from "../pages/torchling/ledger/ReadOnly";
-import { DriveSetup, SpaceUnavailable } from "../stage-a/live/Experience";
+import { DriveSetup } from "../stage-a/live/Experience";
 import { Embedded } from "./Embedded";
 import { BotDriveAccess, SpaceMembers } from "./file-spaces/BotDriveAccess";
 import type {
@@ -44,7 +45,7 @@ import {
   formatSize,
   spaceLink,
 } from "./file-spaces/client";
-import { FilePane } from "./file-spaces/FilePane";
+import { FilePane, SpaceGuide } from "./file-spaces/FilePane";
 import { useWorkspace } from "./workspace-context";
 
 const groups = [
@@ -69,11 +70,8 @@ function Workspaces() {
     setParams(next);
   }
   return (
-    <div className="mx-auto w-full max-w-5xl overflow-auto p-5">
+    <div className="mx-auto min-h-0 w-full min-w-0 max-w-5xl flex-1 overflow-auto p-4 sm:p-5">
       <nav className="mb-5 flex flex-wrap gap-2">
-        <Link to="/w/space/all" className={link}>
-          返回微盘
-        </Link>
         {(
           [
             ["workspaces", "我的空间"],
@@ -150,6 +148,12 @@ function Navigation({
     [key],
   );
   const [destination] = useSearchParams();
+  const { pathname, search: locationSearch } = useLocation();
+  const members = view === "workspaces";
+  useEffect(() => {
+    toggleMobile(false);
+    search(q);
+  }, [pathname, locationSearch, q]);
   const path = JSON.stringify(
     active ? [active.kind, active.id, ...trail.map((n) => active.id + "/" + n.id)] : [],
   );
@@ -163,7 +167,7 @@ function Navigation({
     }
   }, [key, path, active, expand, destination]);
   useEffect(() => {
-    // Rehydrate expanded sibling disks only from the current authorized catalog.
+    // Rehydrate only the disks explicitly expanded by this account.
     const persisted = readOpen(key);
     for (const disk of data.spaces) {
       if (disk.id === active?.id || !persisted.has(disk.id) || !persisted.has(disk.kind)) continue;
@@ -254,33 +258,38 @@ function Navigation({
         aria-expanded={mobile}
         onClick={() => toggleMobile(!mobile)}
       >
-        {mobile ? "收起空间列表" : "切换空间"}　{active?.name ?? "空间微盘"}
+        <span className="truncate">
+          {mobile ? "收起空间列表" : "切换空间"} ·{" "}
+          {members ? "空间与成员" : (active?.name ?? "空间微盘")}
+        </span>
       </Button>
       <nav
         aria-label="空间范围"
         className={`${mobile ? "flex" : "hidden"} shrink-0 flex-col border-e bg-sidebar max-md:h-[52dvh] md:flex md:w-64`}
       >
-        <form
-          className="flex items-center gap-1 px-3 pt-3"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (active)
-              navigate(
-                spaceLink(active, active.kind === "drive" ? parent : null, view, term.trim()),
-              );
-          }}
-        >
-          <Input
-            type="search"
-            value={term}
-            onChange={(e) => search(e.target.value)}
-            aria-label="搜索文件"
-            placeholder={active?.kind === "drive" ? "搜索当前目录" : "搜索当前空间"}
-          />
-          <Button type="submit" size="sm" variant="ghost" aria-label="搜索" disabled={!active}>
-            <Search />
-          </Button>
-        </form>
+        {active && (
+          <form
+            className="flex items-center gap-1 px-3 pt-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (active)
+                navigate(
+                  spaceLink(active, active.kind === "drive" ? parent : null, view, term.trim()),
+                );
+            }}
+          >
+            <Input
+              type="search"
+              value={term}
+              onChange={(e) => search(e.target.value)}
+              aria-label="搜索文件"
+              placeholder={active?.kind === "drive" ? "搜索当前目录" : "搜索当前空间"}
+            />
+            <Button type="submit" size="sm" variant="ghost" aria-label="搜索" disabled={!active}>
+              <Search />
+            </Button>
+          </form>
+        )}
         <div className="min-h-0 flex-1 overflow-auto p-3">
           <Link className={link} to="/w/space/board">
             <HardDrive className="size-4" />
@@ -372,7 +381,11 @@ function Navigation({
           </Link>
           {error && <p role="alert">{error}</p>}
         </div>
-        <Link className={link + " mx-3 mb-1 shrink-0"} to="/w/space/workspaces">
+        <Link
+          aria-current={members ? "page" : undefined}
+          className={link + " mx-3 mb-1 shrink-0"}
+          to="/w/space/workspaces"
+        >
           <ContactRound className="size-4" />
           空间与成员
         </Link>
@@ -396,6 +409,14 @@ function Navigation({
     </>
   );
 }
+const offlineDrive: Drive = {
+  label: "云盘",
+  configured: false,
+  bound: false,
+  version: null,
+  bots: [],
+};
+
 function Browser({ scope, uid }: { scope: string; uid: string }) {
   const { route, data: workspace } = useWorkspace();
   const [params] = useSearchParams();
@@ -403,13 +424,16 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
     native = route.split("/")[2];
   const parent = params.get("folder");
   const q = params.get("q") ?? "";
+  const members = scope === "workspaces";
   const view = scope === "recent" || scope === "trash" ? scope : "";
+  const target = JSON.stringify([scope, disk, native, parent, q]);
   const abort = useRef(new AbortController());
   const request = useCallback<RequestFiles>(
     (op, values, external) => client(abort.current.signal)(op, values, external),
     [],
   );
-  const [state, set] = useState<{ data: Directory; drive: Drive; active?: Space; page?: Page }>();
+  const [catalog, setCatalog] = useState<{ data: Directory; drive: Drive }>();
+  const [state, set] = useState<{ target: string; active?: Space; page?: Page }>();
   const [error, fail] = useState("");
   const [modal, show] = useState("");
   const [name, rename] = useState("");
@@ -427,11 +451,16 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
     const controller = new AbortController();
     abort.current = controller;
     const fetchPage = client(controller.signal);
+    let directoryReady = false;
     const load = async () => {
-      const [data, drive] = await Promise.all([
+      const [data, storage] = await Promise.all([
         fetchPage<Directory>("catalog"),
-        fetchPage<Drive>("status", {}, true),
+        fetchPage<Drive>("status", {}, true).catch((cause: unknown) => ({
+          failure: failure(cause),
+        })),
       ]);
+      controller.signal.throwIfAborted();
+      const drive = "failure" in storage ? offlineDrive : storage;
       if (data.uid !== uid) throw Error("账号已变化，请刷新");
       data.spaces = data.spaces
         .filter((s) => String(s.kind) !== "public-bot")
@@ -439,6 +468,10 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
           ...s,
           name: workspace.spaces.find((w) => w.id === s.native)?.name ?? s.name,
         }));
+      directoryReady = true;
+      setCatalog({ data, drive });
+      if (members) return;
+      if ("failure" in storage && scope === "drive") throw Error(storage.failure);
       const remote = scope === "drive" || (view && disk === drive.version && !!disk);
       let active: Space | undefined = remote
         ? drive.bound && drive.version
@@ -471,29 +504,22 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
       if (active && remote && page)
         active = { ...active, used: page.used ?? 0, quota: page.quota ?? 0 };
       controller.signal.throwIfAborted();
-      set({ data, drive, active, page });
+      set({ target, active, page });
     };
     fail("");
+    show("");
+    set(undefined);
     void load().catch((e) => {
-      if (!controller.signal.aborted) fail(failure(e));
+      if (!controller.signal.aborted) {
+        if (!directoryReady || failure(e).includes("权限")) setCatalog(undefined);
+        fail(failure(e));
+      }
     });
     return () => controller.abort();
-  }, [uid, scope, disk, parent, q, native, view, version, refresh, workspace.spaces]);
-  if (!state)
-    return (
-      <div className="m-auto space-y-3 text-center" role="status">
-        {error || "正在打开空间…"}
-        {error && (
-          <div className="flex gap-2">
-            <Button onClick={refresh}>重新加载</Button>
-            <Link to="/w/space/all" className={link}>
-              返回我的空间
-            </Link>
-          </div>
-        )}
-      </div>
-    );
-  const { data, drive, active, page } = state;
+  }, [uid, scope, disk, parent, q, native, view, version, members, target, workspace.spaces]);
+  const data = catalog?.data ?? { uid, org: "", spaces: [], createCompany: false };
+  const drive = catalog?.drive ?? offlineDrive;
+  const { active, page } = state?.target === target && !members ? state : {};
   const remote = scope === "drive" || active?.kind === "drive";
   const folders = page?.folders ?? [];
   const trail = ancestors(folders, parent);
@@ -520,7 +546,7 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
       <Navigation
-        key={route + (disk ?? "")}
+        key={JSON.stringify([uid, data.org])}
         data={data}
         active={active}
         drive={drive}
@@ -528,123 +554,213 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
         trail={trail}
         parent={parent}
         q={q}
-        view={view}
+        view={members ? "workspaces" : view}
         request={request}
         create={() => show("新建企业共享盘")}
       />
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <div className="flex flex-wrap items-center gap-1 border-b px-3 py-3">
-          <Button variant="ghost" size="sm" aria-label="后退" onClick={() => navigate(-1)}>
-            <ArrowLeft />
-          </Button>
-          <Button variant="ghost" size="sm" aria-label="前进" onClick={() => navigate(1)}>
-            <ArrowRight />
-          </Button>
-          <nav
-            className="flex min-w-0 flex-1 items-center overflow-auto whitespace-nowrap max-md:order-last max-md:basis-full [&_a]:shrink-0 [&_span]:shrink-0"
-            aria-label="文件路径"
-          >
-            {active ? (
-              <>
-                <Link className={link + " font-medium"} to={spaceLink(active)}>
-                  {active.name}
-                </Link>
-                {trail.map((f) => (
-                  <span className="flex items-center" key={f.id}>
-                    {" "}
-                    /{" "}
-                    <Link className={link} to={spaceLink(active, f.id)}>
-                      {f.name}
-                    </Link>
-                  </span>
-                ))}
-                {view && <span> / {view === "trash" ? "回收站" : "最近查看"}</span>}
-                {q && <span> / 搜索 “{q}”</span>}
-              </>
-            ) : remote ? (
-              drive.label
-            ) : (
-              groups.find((g) => g[0] === scope)?.[1]
-            )}
-          </nav>
-          {active?.permission === "access" && (
-            <span className="text-label text-muted-foreground">只读</span>
-          )}
-          {active?.authority && (
-            <Button variant="outline" size="sm" onClick={() => show("空间权限")}>
-              <UsersRound />
-              空间权限
-            </Button>
-          )}
-          {remote && drive.bound && (
-            <>
-              <Button size="sm" variant="outline" onClick={() => show("Bot 访问授权")}>
-                Bot 访问授权
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => show("解绑云盘")}>
-                解绑
-              </Button>
-            </>
-          )}
-          <Button variant="ghost" size="sm" aria-label="刷新" onClick={refresh}>
-            <RefreshCw />
-          </Button>
-        </div>
-        {error && !modal && <p role="alert">{error}</p>}
-        {active?.kind === "ai-org" && (
-          <nav className="flex gap-2 border-b px-4 py-2">
-            <Link className={link + " bg-secondary"} to={spaceLink(active)}>
-              组织微盘
-            </Link>
-            {(
-              [
-                ["board", "看板"],
-                ["knowledge", "知识库"],
-                ["usage", "预算"],
-              ] as const
-            ).map(([path, label]) => (
-              <Link
-                key={path}
-                className={link}
-                to={"/w/space/" + path + "?spaceId=" + encodeURIComponent(active.native ?? "")}
+        {members ? (
+          <WorkspaceDisks.Provider value={{ catalog: catalog?.data, error, refresh }}>
+            {!catalog && error && (
+              <div
+                className="flex flex-wrap items-center justify-center gap-2 p-2 text-body-sm"
+                role="alert"
               >
-                {label}
-              </Link>
-            ))}
-          </nav>
-        )}
-        {active && page ? (
-          <FilePane
-            space={active}
-            page={page}
-            request={request}
-            parent={parent}
-            view={view}
-            refresh={refresh}
-            denied={refresh}
-            open={(id) => navigate(spaceLink(active, id))}
-          />
-        ) : remote ? (
-          <section className="m-auto max-w-lg space-y-4 rounded-xl border bg-card p-6">
-            <Cloud />
-            <SectionHeading variant="title">{drive.label}</SectionHeading>
-            <DriveSetup {...drive} />
-            {drive.configured && (
-              <Button onClick={() => void driveAction("authorize")}>绑定云盘</Button>
+                微盘目录读取失败
+                <Button size="sm" variant="outline" onClick={refresh}>
+                  重新加载
+                </Button>
+              </div>
             )}
-          </section>
-        ) : scope === "project" &&
-          workspace.spaces.some(
-            (s) => s.kind === "project" && (!native || s.id === decodeURIComponent(native)),
-          ) ? (
-          <p className="m-auto max-w-sm p-5 text-body-sm">
-            你已加入项目，当前没有可访问的项目微盘。请联系项目负责人核实授权。
-          </p>
+            <Workspaces />
+          </WorkspaceDisks.Provider>
+        ) : !state || state.target !== target ? (
+          error && !modal ? (
+            <div className="min-h-0 flex-1 overflow-auto px-4">
+              <SpaceGuide
+                icon={HardDrive}
+                title="空间读取失败"
+                action={
+                  <>
+                    <Button onClick={refresh}>重新加载</Button>
+                    <Link to="/w/space/all" className={link}>
+                      返回我的空间
+                    </Link>
+                  </>
+                }
+              >
+                {error}
+              </SpaceGuide>
+            </div>
+          ) : (
+            <p role="status" className="m-auto">
+              正在打开空间…
+            </p>
+          )
         ) : (
-          <SpaceUnavailable selected={!!(disk || native)} />
-        )}
-        {active?.kind === "ai-org" && active.native && !view && !q && (
-          <TeamFiles key={active.id} native={active.native} focus={params.get("source")} />
+          <>
+            <div className="flex flex-wrap items-center gap-1 border-b px-3 py-3">
+              <Button variant="ghost" size="sm" aria-label="后退" onClick={() => navigate(-1)}>
+                <ArrowLeft />
+              </Button>
+              <Button variant="ghost" size="sm" aria-label="前进" onClick={() => navigate(1)}>
+                <ArrowRight />
+              </Button>
+              <nav
+                className="flex min-w-0 flex-1 items-center overflow-auto whitespace-nowrap max-md:order-last max-md:basis-full [&_a]:shrink-0 [&_span]:shrink-0"
+                aria-label="文件路径"
+              >
+                {active ? (
+                  <>
+                    <Link className={link + " font-medium"} to={spaceLink(active)}>
+                      {active.name}
+                    </Link>
+                    {trail.map((f) => (
+                      <span className="flex items-center" key={f.id}>
+                        {" "}
+                        /{" "}
+                        <Link className={link} to={spaceLink(active, f.id)}>
+                          {f.name}
+                        </Link>
+                      </span>
+                    ))}
+                    {view && <span> / {view === "trash" ? "回收站" : "最近查看"}</span>}
+                    {q && <span> / 搜索 “{q}”</span>}
+                  </>
+                ) : remote ? (
+                  drive.label
+                ) : (
+                  groups.find((g) => g[0] === scope)?.[1]
+                )}
+              </nav>
+              {active?.permission === "access" && (
+                <span className="text-label text-muted-foreground">只读</span>
+              )}
+              {active?.authority && (
+                <Button variant="outline" size="sm" onClick={() => show("空间权限")}>
+                  <UsersRound />
+                  空间权限
+                </Button>
+              )}
+              {remote && drive.bound && (
+                <>
+                  <Button size="sm" variant="outline" onClick={() => show("Bot 访问授权")}>
+                    Bot 访问授权
+                  </Button>
+                  <Button size="sm" variant="ghost" onClick={() => show("解绑云盘")}>
+                    解绑
+                  </Button>
+                </>
+              )}
+              <Button variant="ghost" size="sm" aria-label="刷新" onClick={refresh}>
+                <RefreshCw />
+              </Button>
+            </div>
+            {error && !modal && <p role="alert">{error}</p>}
+            {active?.kind === "ai-org" && (
+              <nav className="flex flex-wrap gap-2 border-b px-4 py-2">
+                <Link className={link + " bg-secondary"} to={spaceLink(active)}>
+                  组织微盘
+                </Link>
+                {(
+                  [
+                    ["board", "看板"],
+                    ["knowledge", "知识库"],
+                    ["usage", "预算"],
+                  ] as const
+                ).map(([path, label]) => (
+                  <Link
+                    key={path}
+                    className={link}
+                    to={"/w/space/" + path + "?spaceId=" + encodeURIComponent(active.native ?? "")}
+                  >
+                    {label}
+                  </Link>
+                ))}
+              </nav>
+            )}
+            {active && page ? (
+              <FilePane
+                space={active}
+                page={page}
+                request={request}
+                parent={parent}
+                view={view}
+                refresh={refresh}
+                denied={refresh}
+                open={(id) => navigate(spaceLink(active, id))}
+              />
+            ) : remote ? (
+              <section className="m-auto max-w-lg space-y-4 rounded-xl border bg-card p-6">
+                <Cloud />
+                <SectionHeading variant="title">{drive.label}</SectionHeading>
+                <DriveSetup {...drive} />
+                {drive.configured && (
+                  <Button onClick={() => void driveAction("authorize")}>绑定云盘</Button>
+                )}
+              </section>
+            ) : (
+              <div className="min-h-0 flex-1 overflow-auto px-4">
+                {scope === "company" && !disk && !native ? (
+                  <SpaceGuide
+                    icon={Building2}
+                    title="暂无可访问的企业微盘"
+                    action={
+                      data.createCompany ? (
+                        <Button onClick={() => show("新建企业共享盘")}>
+                          <Plus />
+                          新建企业共享盘
+                        </Button>
+                      ) : (
+                        <Link className={link} to="/w/space/workspaces?section=directory">
+                          查看成员通讯录
+                        </Link>
+                      )
+                    }
+                  >
+                    {data.createCompany
+                      ? "创建企业共享盘，再为协作成员分配访问权限。"
+                      : "请联系管理员创建企业共享盘或为你开通访问权限。"}
+                  </SpaceGuide>
+                ) : scope === "project" &&
+                  !disk &&
+                  !native &&
+                  !workspace.spaces.some((s) => s.kind === "project") ? (
+                  <SpaceGuide
+                    icon={Briefcase}
+                    title="暂无已获批的项目空间"
+                    action={
+                      <Link
+                        className={link + " bg-secondary"}
+                        to="/w/space/workspaces?section=project"
+                      >
+                        申请项目空间
+                      </Link>
+                    }
+                  >
+                    项目获批后即可共享资料。加入已有项目，请联系负责人。
+                  </SpaceGuide>
+                ) : (
+                  <SpaceGuide
+                    icon={HardDrive}
+                    title="当前微盘暂不可访问"
+                    action={
+                      <Link className={link} to="/w/space/workspaces?section=directory">
+                        查看成员通讯录
+                      </Link>
+                    }
+                  >
+                    {scope === "project"
+                      ? "请联系项目负责人核实项目成员身份和微盘授权。"
+                      : "请切换空间，或联系管理员核实访问权限。"}
+                  </SpaceGuide>
+                )}
+              </div>
+            )}
+            {active?.kind === "ai-org" && active.native && !view && !q && (
+              <TeamFiles key={active.id} native={active.native} focus={params.get("source")} />
+            )}
+          </>
         )}
       </main>
       {!!modal && (
@@ -699,7 +815,6 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
 }
 export function SpaceMatrix({ scope }: { scope: string }) {
   const { data } = useWorkspace();
-  const { pathname, search } = useLocation();
   const { artifactId } = useParams();
   if (artifactId && scope === "all")
     return (
@@ -707,16 +822,23 @@ export function SpaceMatrix({ scope }: { scope: string }) {
         <ArtifactsPage surface="embedded" />
       </Embedded>
     );
-  if (scope === "workspaces") return <Workspaces />;
   if (
-    !["all", "company", "private", "project", "ai-org", "recent", "drive", "trash"].includes(scope)
+    ![
+      "workspaces",
+      "all",
+      "company",
+      "private",
+      "project",
+      "ai-org",
+      "recent",
+      "drive",
+      "trash",
+    ].includes(scope)
   )
     return (
       <div role="status" className="m-auto">
         当前空间暂不可用。<Link to="/w/space/all">返回我的空间</Link>
       </div>
     );
-  return (
-    <Browser key={JSON.stringify([data.uid, pathname, search])} uid={data.uid} scope={scope} />
-  );
+  return <Browser key={data.uid} uid={data.uid} scope={scope} />;
 }

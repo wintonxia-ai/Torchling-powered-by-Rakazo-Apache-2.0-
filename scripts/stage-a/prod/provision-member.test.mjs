@@ -146,6 +146,32 @@ async function rc3Fixture(t) {
     -- Model the online grants without inserting a new migration.
     CREATE ROLE tl_runtime_binding NOLOGIN;
     GRANT USAGE ON SCHEMA torchling_governance TO tl_runtime_binding;
+    CREATE ROLE tlowner NOLOGIN;
+    CREATE ROLE rakazo_app NOLOGIN;
+    ALTER TABLE torchling_governance.a_1 RENAME TO a_bot_harness_profiles;
+    ALTER TABLE torchling_governance.a_bot_harness_profiles
+      ADD COLUMN agent_id text CHECK(agent_id IN ('codex','cursor','dsh','xiaomi')),
+      ADD COLUMN permission_mode text CHECK(permission_mode IN ('read_only','approve_writes','workspace_write_approved','full_access')),
+      ADD COLUMN full_access_ref text,
+      ADD CONSTRAINT a_bot_harness_profiles_full_access_ref_check
+       CHECK ((permission_mode='full_access' AND full_access_ref IS NOT NULL AND full_access_ref ~ '^[0-9a-f]{64}$')
+            OR (permission_mode<>'full_access' AND full_access_ref IS NULL));
+    ALTER TABLE torchling_governance.a_bot_harness_profiles OWNER TO tlowner;
+    GRANT SELECT ON torchling_governance.a_bot_harness_profiles TO rakazo_app;
+    GRANT SELECT,INSERT ON torchling_governance.a_bot_harness_profiles TO tl_runtime_binding;
+    ALTER TABLE torchling_governance.fixture_118 RENAME TO harness_requests;
+    ALTER TABLE torchling_governance.harness_requests ADD COLUMN result jsonb;
+    ALTER TABLE torchling_governance.fixture_119 RENAME TO bot_device_binding;
+    ALTER TABLE torchling_governance.bot_device_binding ADD COLUMN ends_at timestamptz;
+    ALTER TABLE torchling_governance.a_4 RENAME TO a_local_event;
+    CREATE TABLE public.user_devices("tokenHash" text);
+    CREATE TABLE public.session(token text);
+    GRANT UPDATE(result) ON torchling_governance.harness_requests TO tl_runtime_binding;
+    GRANT UPDATE(ends_at) ON torchling_governance.bot_device_binding TO tl_runtime_binding;
+    GRANT INSERT("tokenHash") ON public.user_devices TO tl_runtime_binding;
+    DO $$ BEGIN FOR i IN 1..15 LOOP
+      EXECUTE 'CREATE POLICY rb_'||i||' ON torchling_governance.a_5 TO tl_runtime_binding USING (false)';
+    END LOOP; END $$;
   `);
   return { db, ...fixture(t, (sql, values) => db.query(sql, values)) };
 }
@@ -181,6 +207,15 @@ test("a single altered RC3 plan digest stops provisioning before any inserts", a
 test("an RC3 ledger must bind step 526 to the reviewed force-RLS file", async (t) => {
   const { db, run, inserts } = await rc3Fixture(t);
   await db.exec("UPDATE torchling_install.migrations SET sha256=repeat('0',64) WHERE step=526");
+  await assert.rejects(run(secret()), /invalid release input/);
+  assert.equal(inserts.length, 0);
+});
+
+test("a valid RC3 ledger cannot hide a missing online reference check", async (t) => {
+  const { db, run, inserts } = await rc3Fixture(t);
+  await db.exec(
+    "ALTER TABLE torchling_governance.a_bot_harness_profiles DROP CONSTRAINT a_bot_harness_profiles_full_access_ref_check",
+  );
   await assert.rejects(run(secret()), /invalid release input/);
   assert.equal(inserts.length, 0);
 });

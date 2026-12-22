@@ -1,7 +1,8 @@
+import { useTimeout } from "@rakazo/chat-ui/hooks";
 import { Button, Input, SectionHeading, Skeleton } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
 import { Columns3, FolderOpen, List, MessagesSquare, Plus, Search } from "lucide-react";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Notice } from "../../../../components/Notice";
 import { TorchlingModal } from "../../../../components/TorchlingModal";
@@ -9,6 +10,7 @@ import { useQueryUserId } from "../../../../lib/query/query";
 import type { Directory } from "../../../../shell-v3/directory";
 import type { Roster } from "../../../../shell-v3/workbench/target";
 import { destination, readWorkbench } from "../../../../shell-v3/workbench/target";
+import { WorkApiError } from "../api";
 import { useWorkDecisions } from "../decisions/decisions-api";
 import { UnifiedActionInbox } from "../decisions/UnifiedActionInbox";
 import { WorkDecisionDrawer } from "../decisions/WorkDecisionDrawer";
@@ -96,6 +98,56 @@ function ConversationPicker({ directory, close }: { directory: Directory; close:
   );
 }
 
+function RetryStatus({
+  label,
+  error,
+  loading,
+  retry,
+}: {
+  label: string;
+  error?: string;
+  loading: boolean;
+  retry: () => void;
+}) {
+  const [retried, mark] = useState(false);
+  useTimeout(() => mark(false), retried && !error && !loading ? 4000 : null);
+  if (!error && !retried) return null;
+  if (!error && !loading)
+    return (
+      <p role="status" className="text-body-sm text-muted-foreground">
+        {label}已恢复
+      </p>
+    );
+  return (
+    <Notice tone="warning">
+      <span role="status">
+        {label}
+        {loading ? "重试中…" : (retried ? "再次读取失败。" : "读取失败。") + error}
+      </span>
+      <Button
+        variant="ghost"
+        disabled={loading}
+        onClick={() => {
+          if (loading) return;
+          mark(true);
+          retry();
+        }}
+      >
+        {loading ? "重试中…" : "重试"}
+      </Button>
+    </Notice>
+  );
+}
+
+function decisionError(error: unknown) {
+  if (!error) return;
+  if (error instanceof WorkApiError) {
+    if (error.status === 404) return error.message;
+    if ([401, 403].includes(error.status)) return "无法访问，请重新选择空间或任务。";
+  }
+  return "请重试或联系管理员。";
+}
+
 export function WorkScopeBar({ directory }: { directory?: Directory }) {
   const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
@@ -117,9 +169,26 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
   if (q) request.set("q", q);
   if (source) request.set("externalSource", source);
   if (mine) request.set("mine", "true");
-  const { data, error, reload } = useOverview(request.toString(), depth, anchor);
+  const hintId = useId();
+  const { data, error, reload, remaining, denied } = useOverview(request.toString(), depth, anchor);
   const inbox = useWorkDecisions({ status: "open", mine: true, spaces }, !error);
-  const count = data?.counts.myOpenDecisions ?? inbox.items.length;
+  const count = inbox.error ? undefined : (data?.counts.myOpenDecisions ?? inbox.items.length);
+  const eligible = (data?.visibleSpaces ?? remaining ?? []).filter(
+    (s) => !spaces.length || spaces.includes(s.id),
+  );
+  const createHint = eligible.length
+    ? ""
+    : remaining
+      ? "当前筛选无匹配空间"
+      : denied
+        ? "请重新选择有权限的空间"
+        : error
+          ? "服务暂不可用"
+          : !data
+            ? "读取中"
+            : !data.visibleSpaces.length
+              ? "暂无可用空间"
+              : "当前筛选无匹配空间";
   const [selected, select] = useState<string>();
   const [row, selectRow] = useState<OverviewItem>();
   const other = useWorkDecisions(
@@ -193,14 +262,22 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
           <Button
             ref={trigger}
             variant="ghost"
-            disabled={!data?.visibleSpaces.length}
-            onClick={() =>
-              spaces.length === 1 && spaces[0] ? create(spaces[0]) : choose("create")
-            }
+            disabled={!eligible.length}
+            aria-describedby={createHint ? hintId : undefined}
+            onClick={() => {
+              if (!eligible.length) return;
+              if (spaces.length === 1 && eligible[0]) create(eligible[0].id);
+              else choose("create");
+            }}
           >
             <Plus />
             快速补建
           </Button>
+          {createHint && (
+            <span id={hintId} role="status" className="text-label text-muted-foreground">
+              {createHint}
+            </span>
+          )}
           <Button onClick={() => choose("plan")}>
             <MessagesSquare />
             前往对话让 AI 规划
@@ -218,7 +295,7 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
           </div>
         </TorchlingModal>
       )}
-      {picker === "create" && data && (
+      {picker === "create" && eligible.length > 0 && (
         <TorchlingModal
           title="选择任务所属空间"
           returnFocus={trigger}
@@ -226,18 +303,16 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
           onClose={() => choose(undefined)}
         >
           <div className="grid gap-1">
-            {data.visibleSpaces
-              .filter((s) => !spaces.length || spaces.includes(s.id))
-              .map((s) => (
-                <Button
-                  variant="ghost"
-                  key={s.id}
-                  className="justify-start"
-                  onClick={() => create(s.id)}
-                >
-                  {s.name}
-                </Button>
-              ))}
+            {eligible.map((s) => (
+              <Button
+                variant="ghost"
+                key={s.id}
+                className="justify-start"
+                onClick={() => create(s.id)}
+              >
+                {s.name}
+              </Button>
+            ))}
           </div>
         </TorchlingModal>
       )}
@@ -268,7 +343,7 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
           >
             <span className="flex flex-wrap items-center justify-between gap-1 text-label text-muted-foreground">
               {label}
-              {s === "mine" && count > 0 && (
+              {s === "mine" && count !== undefined && count > 0 && (
                 <span className="whitespace-nowrap rounded-md bg-action-fill/10 px-2 py-0.5 font-medium text-action-fill">
                   需我决策 {count}
                 </span>
@@ -302,18 +377,28 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
           onOpen={(item) => select(item.decisionId)}
         />
       )}
-      {data && count > 0 && inbox.error && (
-        <Notice tone="warning">
-          决策读取失败。
-          <Button variant="ghost" onClick={() => void inbox.reload()}>
-            重试
-          </Button>
-        </Notice>
+      {data && (
+        <RetryStatus
+          key={JSON.stringify([uid, spaces])}
+          label="决策"
+          error={decisionError(inbox.error)}
+          loading={inbox.fetching}
+          retry={() => void inbox.reload({ cancelRefetch: false })}
+        />
+      )}
+      {row && !error && (
+        <RetryStatus
+          key={row.workId}
+          label="任务决策"
+          error={decisionError(other.error)}
+          loading={other.fetching}
+          retry={() => void other.reload({ cancelRefetch: false })}
+        />
       )}
       {!error && decision && (
         <WorkDecisionDrawer decision={decision} close={closeDecision} reload={reload} />
       )}
-      {row && !decision && !other.loading && !error && (
+      {row && !decision && !other.loading && !other.error && !error && (
         <Notice tone="warning">
           当前决策已变化或不可用。
           <Button
@@ -407,19 +492,14 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
           </div>
         </div>
       </div>
-      {error ? (
-        <Notice tone="warning">
-          {error}
-          <Button variant="ghost" onClick={reload}>
-            重试
-          </Button>
-          {!filtered && (
-            <Button variant="ghost" onClick={() => change("scope")}>
-              重选空间
-            </Button>
-          )}
-        </Notice>
-      ) : !data ? (
+      <RetryStatus
+        key={JSON.stringify([uid, request.toString(), depth, anchor])}
+        label="任务列表"
+        error={error}
+        loading={!data && !error}
+        retry={reload}
+      />
+      {error ? null : !data ? (
         <Skeleton className="h-32 rounded-xl" />
       ) : !data.items.length ? (
         <div role="status" className="py-12 text-center text-body-sm text-muted-foreground">

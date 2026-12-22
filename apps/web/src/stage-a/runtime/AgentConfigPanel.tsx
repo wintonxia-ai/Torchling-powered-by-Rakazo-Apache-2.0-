@@ -1,9 +1,16 @@
 import { Button, Input, SectionHeading } from "@rakazo/ui-web";
 import { Check, LockKeyhole } from "lucide-react";
 import { useState } from "react";
-import type { Agent, Computer, Target } from "./harness-schemas";
+import type { Agent, Computer } from "./harness-schemas";
 import { access, intensity, modes } from "./harness-schemas";
-import { allows, available, resolveTarget, targetSummaryLabel } from "./harness-target-resolver";
+import type { Selection } from "./harness-target-resolver";
+import {
+  allows,
+  available,
+  completeTarget,
+  resolveDraft,
+  targetSummaryLabel,
+} from "./harness-target-resolver";
 
 export { available, resolveTarget } from "./harness-target-resolver";
 
@@ -13,7 +20,7 @@ const picked = "border-primary bg-primary/10 font-semibold text-foreground";
 export const row =
   "flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-start text-body-sm enabled:hover:bg-muted disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground";
 export function reason(n: Computer, a: Agent) {
-  if (available(n, a)) return "隔离就绪，可用";
+  if (available(n, a)) return allows(n, a, "full_access") ? "完全访问可用" : "隔离就绪，可用";
   if (a.reason) return a.reason;
   if (a.status === "unavailable" && a.binaryVersion) return "已发现，尚未验证隔离";
   if (!n.online) return "已离线";
@@ -36,14 +43,15 @@ export function AgentConfigPanel({
   compact = false,
 }: {
   node: Computer;
-  target?: Target;
-  change: (target: Target) => void;
+  target?: Selection;
+  change: (target: Selection) => void;
   compact?: boolean;
 }) {
   const [search, setSearch] = useState("");
   const [all, setAll] = useState(false);
   const agent = n.agents.find((a) => a.agentId === target?.agentId);
   const model = agent?.models.find((m) => m.modelId === target?.modelId);
+  const complete = completeTarget(target);
   const list = agent?.models ?? [];
   const matches = list.filter((m) =>
     `${m.label} ${m.modelId}`.toLowerCase().includes(search.trim().toLowerCase()),
@@ -77,8 +85,7 @@ export function AgentConfigPanel({
               aria-pressed={a === agent}
               className={`${row} ${a === agent ? picked : ""}`}
               onClick={() => {
-                const next = resolveTarget(n, {
-                  ...target,
+                const next = resolveDraft(n, {
                   deviceId: n.deviceId,
                   agentId: a.agentId,
                 });
@@ -136,7 +143,7 @@ export function AgentConfigPanel({
                   aria-pressed="false"
                   className={row}
                   onClick={() => {
-                    const next = resolveTarget(n, {
+                    const next = resolveDraft(n, {
                       ...target,
                       modelId: m.modelId,
                       reasoningEffort: m.defaultReasoningEffort,
@@ -195,7 +202,11 @@ export function AgentConfigPanel({
                 >
                   {access[p]}
                   {!allows(n, agent, p) ? (
-                    p !== "read_only" && !n.isolationVerified ? (
+                    p === "full_access" ? (
+                      (agent.fullAccessReason ?? "未在本机开启完全访问")
+                    ) : p !== "read_only" &&
+                      !n.isolationVerified &&
+                      !agent.supportedPermissionModes.includes("full_access") ? (
                       "　隔离未核验"
                     ) : (
                       "　未探测到支持"
@@ -206,11 +217,15 @@ export function AgentConfigPanel({
                 </button>
               ))}
               <p className="text-caption">
-                {target.permissionMode === "workspace_write_approved"
-                  ? "仅保存偏好。每份工作单需单独授权目录，命令仍需审批。"
-                  : target.permissionMode === "approve_writes"
-                    ? "每次写入和执行命令均需批准。"
-                    : "只读分析，禁止写入或运行命令。"}
+                {!target.permissionMode
+                  ? "请手动选择执行权限。"
+                  : target.permissionMode === "full_access"
+                    ? "直接在本机修改文件和执行命令。"
+                    : target.permissionMode === "workspace_write_approved"
+                      ? "仅保存偏好。每份工作单需单独授权目录，命令仍需审批。"
+                      : target.permissionMode === "approve_writes"
+                        ? "每次写入和执行命令均需批准。"
+                        : "只读分析，禁止写入或运行命令。"}
               </p>
             </>
           ) : (
@@ -218,9 +233,9 @@ export function AgentConfigPanel({
           )}
         </div>
       </div>
-      {agent && target && model && (
+      {agent && complete && model && (
         <div className="space-y-1 border-s-2 border-primary ps-3 text-body-sm">
-          <strong>待绑定　{targetSummaryLabel(n, target, true)}</strong>
+          <strong>待绑定　{targetSummaryLabel(n, complete, true)}</strong>
           <p>
             {agent.providerLabel}　{agent.dataScopeNote}。仅用于执行，不更改 Bot 的认知模型。
           </p>

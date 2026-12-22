@@ -44,10 +44,10 @@ function GovernanceSkills({ search }: { search: string }) {
   );
   if (!matches.length) return null;
   return (
-    <section aria-label="平台内置治理技能" className="px-2.5">
-      <SectionHeading variant="label" className="mb-2">
-        平台内置治理技能 · 只读
-      </SectionHeading>
+    <details open={!!term} aria-label="平台内置治理技能" className="px-2.5">
+      <summary className="mb-2 cursor-pointer py-2 text-body-sm font-medium">
+        组织规则与审批说明（只读）
+      </summary>
       <div className="grid items-start gap-3 md:grid-cols-2 xl:grid-cols-3">
         {matches.map(({ skill, name, description, guide }) => (
           <details key={skill} className="rounded-xl border bg-card p-4">
@@ -61,7 +61,7 @@ function GovernanceSkills({ search }: { search: string }) {
           </details>
         ))}
       </div>
-    </section>
+    </details>
   );
 }
 
@@ -448,28 +448,31 @@ export function SkillsPanel({
             </nav>
           )}
           {(!center || source === "第三方") && (
-            <span
-              className="inline-flex max-w-full flex-wrap items-center gap-2"
-              title={importHint}
-            >
-              <Button
-                variant="outline"
-                size="sm"
+            <details className="min-w-0 max-w-full text-body-sm">
+              <summary className="cursor-pointer py-2 font-medium">高级导入</summary>
+              <span
+                className="inline-flex max-w-full flex-wrap items-center gap-2"
                 title={importHint}
-                className="disabled:bg-muted disabled:text-muted-foreground disabled:opacity-75"
-                aria-describedby={importHint ? hintId : undefined}
-                aria-disabled={Boolean(importHint)}
-                disabled={Boolean(importHint)}
-                onClick={() => setImporting(true)}
               >
-                从 GitHub 导入
-              </Button>
-              {importHint && (
-                <span id={hintId} className="text-label text-muted-foreground">
-                  {importHint}
-                </span>
-              )}
-            </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  title={importHint}
+                  className="disabled:bg-muted disabled:text-muted-foreground disabled:opacity-75"
+                  aria-describedby={importHint ? hintId : undefined}
+                  aria-disabled={Boolean(importHint)}
+                  disabled={Boolean(importHint)}
+                  onClick={() => setImporting(true)}
+                >
+                  从 GitHub 导入
+                </Button>
+                {importHint && (
+                  <span id={hintId} className="text-label text-muted-foreground">
+                    {importHint}
+                  </span>
+                )}
+              </span>
+            </details>
           )}
         </div>
       )}

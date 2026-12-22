@@ -13,23 +13,28 @@ import {
   requireBindingRole,
   requireHome,
   revokeRuntimeDevice,
+  runtimeDigest,
   runtimeScope,
   saveProfile,
   tenantKeys,
 } from "@rakazo/db/stage-a/runtime";
+import { getLogger } from "@rakazo/logging";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
 import { parseJson, readBoundedBody } from "../../http/http-body.js";
 import type { Mount } from "../stage-a-composition/status.js";
 import { transact } from "../stage-a-composition/status.js";
 import { botScope, catalog, ownedBots } from "./catalog.js";
+import type { ReadonlyOperations } from "./operations.js";
 
 const endpoint = "/api/v1/torchling/stage-a/runtime";
 const keys = { botId: IdSchema, requestId: z.uuid(), expectedRevision: z.int().nonnegative() };
 const preview = z.strictObject({ ...keys, target: HarnessTargetSchema.nullable() });
 const unbind = z.strictObject({ ...keys, confirmationId: z.uuid() });
-const commit = unbind.extend({ target: HarnessTargetSchema });
-type Input = z.infer<typeof preview> & { confirmationId?: string };
+const commit = unbind
+  .extend({ target: HarnessTargetSchema, confirmFullAccess: z.literal(true).optional() })
+  .refine((i) => (i.target.permissionMode === "full_access") === (i.confirmFullAccess === true));
+type Input = z.infer<typeof preview> & { confirmationId?: string; confirmFullAccess?: true };
 type Active = (deviceId: string) => { sessionId: string; connectionId: string } | undefined;
 export async function bindRuntime(
   db: PoolClient,
@@ -37,6 +42,7 @@ export async function bindRuntime(
   session: string,
   input: Input,
   active: Active,
+  fullAccess?: ReadonlyOperations["fullAccess"],
 ) {
   await requireBindingRole(db);
   const { botId, requestId, expectedRevision, target, confirmationId } = input;
@@ -54,12 +60,50 @@ export async function bindRuntime(
   )
     throw new RuntimeFailure("FORBIDDEN");
   if (!(await liveSession(db, userId, session))) throw new RuntimeFailure("UNAUTHORIZED");
+  const full = target?.permissionMode === "full_access";
+  if (confirmationId && full !== (input.confirmFullAccess === true))
+    throw new RuntimeFailure("CONFIRMATION_INVALID");
+  const resolve = () => (full ? fullAccess?.(target.deviceId, target.agentId, scope) : undefined);
+  const grant = resolve();
+  if (full && !grant) throw new RuntimeFailure("DIRECTORY_FORBIDDEN");
+  const coveredWork = async () => {
+    if (!grant) return [];
+    const { rows } = await db.query<{ id: string; state: string; lead_bot_id: string }>(
+      `SELECT id,state,lead_bot_id FROM torchling_governance.work_orders
+      WHERE org=$1 AND space_id=$2 AND (lead_bot_id=$3 OR default_bot_id=$3)
+      AND showcase_archived_at IS NULL AND state<>'approved' ORDER BY id LIMIT 101`,
+      [org, spaceId, botId],
+    );
+    if (
+      rows.length > 100 ||
+      rows.some(
+        (w) =>
+          w.lead_bot_id !== botId ||
+          !["open", "returned"].includes(w.state) ||
+          (grant.workId && grant.workId !== w.id),
+      )
+    )
+      throw new RuntimeFailure("BINDING_IN_USE");
+    return rows;
+  };
+  const work = await coveredWork();
+  const risk = grant
+    ? {
+        fullAccessRef: grant.fullAccessRef,
+        riskVersion: 1,
+        rootAlias: "授权目录 · " + runtimeDigest({ alias: grant.rootRef }).slice(0, 8),
+        workIds: work.map((w) => w.id),
+      }
+    : undefined;
   const sid = createHash("sha256").update(session).digest();
   const spec = JSON.stringify({
     spaceId,
     target,
     profileDigest: target ? profileDigest(target) : null,
     action: target ? "commit" : "unbind",
+    ...(grant
+      ? { risk, work, connectionId: grant.peer.connectionId, factsDigest: grant.factsDigest }
+      : {}),
   });
   const params = [org, userId, requestId, botId, expectedRevision, sid, spec];
   const {
@@ -138,16 +182,22 @@ export async function bindRuntime(
       modelId: null,
       reasoningEffort: null,
       permissionMode: null,
-      ...stored,
+      ...stored?.target,
     };
   }
-  // Read-only dispatch requires an open or returned order. Keep the order guard
-  // for write-capable, legacy and unverified bindings on either side of a change.
-  const readOnly =
-    (!previous || (!previous.legacy && before?.permissionMode === "read_only")) &&
-    (!target || target.permissionMode === "read_only");
+  // A known binding may always be released after all writer locks have cleared.
+  const known =
+    !previous ||
+    (!previous.legacy &&
+      (before?.permissionMode === "read_only" || before?.permissionMode === "full_access"));
+  const readOnly = known && (!target || target.permissionMode === "read_only");
   const requireIdleWork = async () => {
     if (readOnly) return;
+    if (known && grant) {
+      if (runtimeDigest(await coveredWork()) !== runtimeDigest(work))
+        throw new RuntimeFailure("REQUEST_CONFLICT");
+      return;
+    }
     const { rows } = await db.query(
       `SELECT 1 FROM torchling_governance.work_orders
  WHERE org=$1 AND space_id=$2 AND (lead_bot_id=$3 OR default_bot_id=$3)
@@ -161,6 +211,19 @@ export async function bindRuntime(
   const paired = target ? await lockRuntimeTarget(db, home, target, peer) : null;
   await runtimeScope(db, scope);
   const fresh = () => {
+    if (grant) {
+      const live = resolve();
+      if (
+        !paired ||
+        !live ||
+        grant.peer.connectionId !== peer?.connectionId ||
+        live.peer !== grant.peer ||
+        live.fullAccessRef !== grant.fullAccessRef ||
+        live.factsDigest !== grant.factsDigest ||
+        runtimeDigest(paired.facts) !== grant.factsDigest
+      )
+        throw new RuntimeFailure("DIRECTORY_FORBIDDEN");
+    }
     if (target && (!peer || active(target.deviceId)?.connectionId !== peer.connectionId))
       throw new RuntimeFailure("NODE_OFFLINE");
   };
@@ -178,11 +241,14 @@ export async function bindRuntime(
     if (!row) throw new RuntimeFailure("REQUEST_CONFLICT");
     return {
       confirmationId: row.confirmation,
-      expiresAt: row.expires,
+      expiresAt: grant
+        ? new Date(Math.min(Date.parse(grant.expiresAt), new Date(row.expires).getTime()))
+        : row.expires,
       action: target ? (previous ? "replace" : "bind") : "unbind",
       before,
       after: target ? { ...target, deviceName: paired?.deviceName } : null,
-      activeWorkCount: 0,
+      ...risk,
+      activeWorkCount: work.length,
       blockingRuns: [],
     };
   }
@@ -237,7 +303,7 @@ export async function bindRuntime(
       },
       async saveProfile(id, version, device) {
         if (!target || target.deviceId !== device) throw new RuntimeFailure("REQUEST_CONFLICT");
-        await saveProfile(db, scope, botId, id, version, target);
+        await saveProfile(db, scope, botId, id, version, target, grant?.fullAccessRef);
         result.bindingId = id;
       },
       async invalidateTicketsAndDelayed() {
@@ -263,6 +329,7 @@ export function mountRuntime(app: Hono, m: Mount) {
   async function route(c: Context) {
     c.header("Cache-Control", "no-store");
     const req = c.req.raw;
+    let audit: { requestId: string; stage: string; scopeRef: string } | undefined;
     try {
       if (!req.headers.get("cookie")) throw new RuntimeFailure("UNAUTHORIZED");
       if (
@@ -301,6 +368,7 @@ export function mountRuntime(app: Hono, m: Mount) {
           !!native,
           native?.policy,
           native?.admitted,
+          native?.operations?.fullAccess?.bind(native.operations),
         );
       if (req.method === "GET") return c.json(await view());
       if (!native || !nativeDb) throw new RuntimeFailure("RUNTIME_UNAVAILABLE");
@@ -354,6 +422,19 @@ export function mountRuntime(app: Hono, m: Mount) {
         });
       }
       if (op.startsWith("/bindings/")) {
+        const meta = z
+          .object({
+            requestId: z.uuid(),
+            botId: IdSchema,
+            target: z.object({ permissionMode: z.literal("full_access") }),
+          })
+          .safeParse(body);
+        if (meta.success)
+          audit = {
+            requestId: meta.data.requestId,
+            stage: op === "/bindings/commit" ? "commit" : "preview",
+            scopeRef: runtimeDigest({ org: m.org, userId, spaceId, botId: meta.data.botId }),
+          };
         let input: Input;
         if (op === "/bindings/preview") input = preview.parse(body);
         else if (op === "/bindings/commit") input = commit.parse(body);
@@ -363,18 +444,25 @@ export function mountRuntime(app: Hono, m: Mount) {
           input.target &&
           (!native.admitted(input.target.deviceId, input.target.agentId, input.target) ||
             !native.find(input.target.deviceId)?.gateway.readyForDispatch(true) ||
-            input.target.permissionMode !== "read_only")
+            !["read_only", "full_access"].includes(input.target.permissionMode))
         )
           throw new RuntimeFailure("AGENT_NOT_DISPATCHABLE");
         const result = await transact(nativeDb, s, (db) =>
-          bindRuntime(db, s, session.sessionId, input, (id) =>
-            input.target &&
-            native.admitted(id, input.target.agentId, input.target) &&
-            native.find(id)?.gateway.readyForDispatch(true)
-              ? active(id)
-              : undefined,
+          bindRuntime(
+            db,
+            s,
+            session.sessionId,
+            input,
+            (id) =>
+              input.target &&
+              native.admitted(id, input.target.agentId, input.target) &&
+              native.find(id)?.gateway.readyForDispatch(true)
+                ? active(id)
+                : undefined,
+            native.operations?.fullAccess?.bind(native.operations),
           ),
         );
+        if (audit) getLogger().info("runtime.binding", { ...audit, result: "allowed" });
         if (input.confirmationId) native.changed(userId);
         return c.json(result);
       }
@@ -428,6 +516,8 @@ export function mountRuntime(app: Hono, m: Mount) {
           : new RuntimeFailure(
               error instanceof z.ZodError ? "REQUEST_CONFLICT" : "RUNTIME_UNAVAILABLE",
             );
+      if (audit)
+        getLogger().warn("runtime.binding", { ...audit, result: "denied", reason: failure.code });
       return c.json(failure.body(), failure.status);
     }
   }

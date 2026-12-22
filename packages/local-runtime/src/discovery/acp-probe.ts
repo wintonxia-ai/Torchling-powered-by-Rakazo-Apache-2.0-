@@ -99,12 +99,23 @@ export class AcpRpc {
   }
 }
 
-export async function initialize(rpc: AcpRpc, cwd?: string, opened?: (session: Json) => void) {
+export async function initialize(
+  rpc: AcpRpc,
+  cwd?: string,
+  opened?: (session: Json) => void,
+  cursor = false,
+  negotiated?: (version: string) => void,
+  requireExplicitLogin = false,
+) {
   const init = await rpc.request(
     "initialize",
     {
       protocolVersion: 1,
-      clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      clientCapabilities: {
+        ...(cursor ? { _meta: { parameterizedModelPicker: true } } : {}),
+        fs: { readTextFile: false, writeTextFile: false },
+        terminal: false,
+      },
       clientInfo: { name: "torchling", version: "1.0.0" },
     },
     15000,
@@ -113,42 +124,78 @@ export async function initialize(rpc: AcpRpc, cwd?: string, opened?: (session: J
     throw Error("protocol_incompatible");
   // agentInfo is optional in ACP v1. The installed version comes from --version.
   const protocolVersion = "acp-v" + init.protocolVersion;
+  negotiated?.(protocolVersion);
   const userAgent = IdSchema.safeParse(record(init.agentInfo ?? {}).version).data ?? "";
   const models: AgentProbe["models"] = [];
   if (init.loggedIn === false) return { models, protocolVersion, userAgent, loggedIn: false };
-  // list_models is an extension. Never open a session outside the caller's disposable cwd.
-  const page = await rpc
-    .request("session/list_models", {})
-    .catch(async (error) => {
-      if (!cwd || !(error instanceof Error) || error.message !== "ACP method unavailable")
+  // Cursor's parameterized picker and its list extension use the same IDs.
+  // Do not open a session outside the caller's disposable cwd.
+  let page: Json;
+  try {
+    try {
+      page = await rpc.request(cursor ? "cursor/list_available_models" : "session/list_models", {});
+    } catch (error) {
+      if (
+        !cwd ||
+        !(error instanceof Error) ||
+        (error.message !== "ACP method unavailable" &&
+          !(cursor && error.message === "ACP rejected"))
+      )
         throw error;
-      const session = await rpc.request("session/new", { cwd, mcpServers: [] });
-      if (session.loggedIn === false) throw Error("login_required");
-      if (!IdSchema.safeParse(session.sessionId).success) throw Error("models_unavailable");
-      opened?.(session);
-      return session;
-    })
-    .catch((error) => {
-      if (error instanceof Error && error.message === "login_required") throw error;
-      throw Error(
-        error instanceof Error && error.message === "ACP deadline"
-          ? "models_timeout"
-          : "models_unavailable",
-      );
-    });
+      page = await rpc.request("session/new", { cwd, mcpServers: [] });
+      if (page.loggedIn === false) throw Error("login_required");
+      if (!IdSchema.safeParse(page.sessionId).success) throw Error("models_unavailable");
+      opened?.(page);
+    }
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (
+      message === "login_required" ||
+      message === "ACP disconnected" ||
+      message === "protocol_incompatible"
+    )
+      throw error;
+    if (cursor && message === "ACP rejected") throw Error("cursor_inventory_missing");
+    throw Error(message === "ACP deadline" ? "models_timeout" : "models_unavailable");
+  }
   const nested =
     page.models && typeof page.models === "object" && !Array.isArray(page.models)
       ? record(page.models)
       : undefined;
   if (page.loggedIn === false || nested?.loggedIn === false) throw Error("login_required");
-  const rows = nested?.availableModels ?? nested?.models ?? page.availableModels ?? page.models;
-  if (!Array.isArray(rows)) throw Error("models_unavailable");
+  let rows = nested?.availableModels ?? nested?.models ?? page.availableModels ?? page.models;
+  if ((!Array.isArray(rows) || !rows.length) && Array.isArray(page.configOptions)) {
+    // A select can contain flat choices or named groups. Exclude mode,
+    // reasoning and per-model configuration controls.
+    for (const item of page.configOptions.slice(0, 64)) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      const option = record(item);
+      if (
+        option.type !== "select" ||
+        (option.category !== "model" && option.id !== "model") ||
+        !Array.isArray(option.options)
+      )
+        continue;
+      const choices = option.options.slice(0, 64).flatMap((choice: unknown) => {
+        if (choice && typeof choice === "object" && !Array.isArray(choice)) {
+          const group = record(choice).options;
+          if (Array.isArray(group)) return group.slice(0, 64);
+        }
+        return [choice];
+      });
+      if (choices.length) rows = choices;
+      break;
+    }
+  }
+  if (!Array.isArray(rows))
+    throw Error(cursor && rows == null ? "cursor_inventory_missing" : "models_unavailable");
   for (const entry of rows.slice(0, 64)) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) continue;
     const model = record(entry);
     const value = RuntimeModelSchema.safeParse({
-      modelId: model.modelId ?? model.id,
-      label: model.name ?? model.label ?? model.modelId ?? model.id,
+      modelId: model.modelId ?? model.id ?? model.value,
+      label:
+        model.name ?? model.label ?? model.displayName ?? model.modelId ?? model.id ?? model.value,
       supportedReasoningEfforts: ["default"],
       defaultReasoningEffort: "default",
     });
@@ -164,10 +211,16 @@ export async function initialize(rpc: AcpRpc, cwd?: string, opened?: (session: J
       page.loggedIn === true ||
       nested?.loggedIn === true ||
       init.loggedIn === true ||
-      models.length > 0,
+      (!requireExplicitLogin && models.length > 0),
   };
 }
-export async function discoverAcp(wire: Wire, cwd?: string) {
+export async function discoverAcp(
+  wire: Wire,
+  cwd?: string,
+  cursor = false,
+  negotiated?: (version: string) => void,
+  requireExplicitLogin = false,
+) {
   const rpc = new AcpRpc(
     wire,
     (m) => {
@@ -176,12 +229,33 @@ export async function discoverAcp(wire: Wire, cwd?: string) {
     },
     () => {},
   );
-  const result = await initialize(rpc, cwd).catch(async (error) => {
+  const result = await initialize(
+    rpc,
+    cwd,
+    undefined,
+    cursor,
+    negotiated,
+    requireExplicitLogin,
+  ).catch(async (error) => {
     await rpc.close().catch(() => {});
     throw error;
   });
-  const exit = await rpc.close();
-  if (exit.code !== 0 || exit.signal) throw Error("unclean ACP probe");
+  try {
+    const exit = await rpc.close();
+    if (exit.code !== 0 || exit.signal) throw Error("unclean ACP probe");
+  } catch (error) {
+    // Cursor keeps services alive after EOF. Only stop a completed discovery
+    // with a valid inventory, never accept a spontaneous nonzero exit.
+    if (
+      !cursor ||
+      !result.models.length ||
+      !wire.terminate ||
+      !(error instanceof Error) ||
+      error.message !== "ACP exit unknown"
+    )
+      throw error;
+    await wire.terminate();
+  }
   return result;
 }
 export async function probeAcp(
@@ -189,6 +263,7 @@ export async function probeAcp(
   args: string[],
   env: NodeJS.ProcessEnv,
   cwd: string,
+  cursor = false,
 ) {
   if (/\.(?:cmd|ps1|bat)$/i.test(binary)) throw Error("native ACP executable required");
   const { CODEX_HOME: _codex, ...clean } = env;
@@ -205,7 +280,19 @@ export async function probeAcp(
     signal: signal as string | null,
   }));
   try {
-    return await discoverAcp({ stdin: child.stdin, stdout: child.stdout, exit }, cwd);
+    return await discoverAcp(
+      {
+        stdin: child.stdin,
+        stdout: child.stdout,
+        exit,
+        async terminate() {
+          if (!child.kill("SIGKILL")) throw Error("unclean ACP probe");
+          await exit;
+        },
+      },
+      cwd,
+      cursor,
+    );
   } finally {
     if (child.exitCode === null) child.kill("SIGKILL");
     await exit.catch(() => {});

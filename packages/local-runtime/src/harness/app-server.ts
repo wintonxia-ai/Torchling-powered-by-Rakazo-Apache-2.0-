@@ -13,13 +13,17 @@ const channels = new Map<string, Delta["channel"]>([
   ["item/commandExecution/outputDelta", "terminal"],
 ]);
 
-export type SnapshotScope = { work: string; guard(): void };
+export type SnapshotScope = {
+  work: string;
+  guard(): void;
+  native?: { mode: "full_access"; model: string };
+};
 
 // The managed adapter owns the main turn, permissions and terminal validation.
 // Only child interrupts use a separate, nonnumeric request id.
 export function appServer(wire: Wire, snapshot?: SnapshotScope): Harness {
   // Bind the host-selected snapshot once. RPC arguments can only select a relative path.
-  const read = snapshot && snapshotTools(snapshot.work);
+  const read = snapshot && !snapshot.native && snapshotTools(snapshot.work);
   const rpc = new ManagedServer(
     wire,
     snapshot && read
@@ -33,6 +37,9 @@ export function appServer(wire: Wire, snapshot?: SnapshotScope): Harness {
             return text;
           },
         }
+      : undefined,
+    snapshot?.native
+      ? { ...snapshot.native, cwd: snapshot.work, guard: snapshot.guard }
       : undefined,
   );
   const events = new EventEmitter();

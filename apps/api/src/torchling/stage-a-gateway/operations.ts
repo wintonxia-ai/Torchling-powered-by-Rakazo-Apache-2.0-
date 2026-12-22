@@ -1,5 +1,6 @@
 import type {
   AgentProbe,
+  FullAccessHost,
   HarnessTarget,
   Lease,
   LocalRuntimeProtocol,
@@ -14,6 +15,7 @@ import {
   currentLeaseFor,
   IdSchema,
   incompatibleRuntime,
+  parseFullAccessHosts,
   RuntimeAdmissionSchema,
   RuntimeClientVersionSchema,
   RuntimeEngineSchema,
@@ -46,12 +48,19 @@ const pin = RuntimeAdmissionSchema.extend({
 }).refine((h) => supportsProtocol(h.agentId ?? "codex", h.protocolVersion ?? "app-server/stdio"));
 export type Admission = z.infer<typeof pin>;
 export function executionConfig(source: NodeJS.ProcessEnv) {
-  if (source.STAGE_A_READONLY_DISPATCH !== "1") return;
-  const hosts = z
-    .array(pin)
-    .min(1)
-    .parse(JSON.parse(source.STAGE_A_READONLY_HOSTS ?? "[]"));
-  return { enabled: true as const, hosts };
+  const hosts =
+    source.STAGE_A_READONLY_DISPATCH === "1"
+      ? z
+          .array(pin)
+          .min(1)
+          .parse(JSON.parse(source.STAGE_A_READONLY_HOSTS ?? "[]"))
+      : [];
+  const fullAccessHosts =
+    source.STAGE_A_RUNTIME_FULL_ACCESS_DISPATCH === "1"
+      ? parseFullAccessHosts(source.STAGE_A_RUNTIME_FULL_ACCESS_HOSTS)
+      : [];
+  if (!hosts.length && !fullAccessHosts.length) return;
+  return { enabled: true as const, hosts, ...(fullAccessHosts.length ? { fullAccessHosts } : {}) };
 }
 type Attempt = {
   scope: Scope;
@@ -73,6 +82,7 @@ export class ReadonlyOperations implements Operations {
     private hosts: Admission[],
     private find: Lookup,
     readonly delivery: Delivery,
+    private fullAccessHosts: FullAccessHost[] = [],
   ) {
     this.replies = new RuntimeReplies(find, (f) => this.canRun(f));
     delivery.onRevoke = (id) => this.replies.finish(id, false);
@@ -86,12 +96,107 @@ export class ReadonlyOperations implements Operations {
   private canRun(f: Attempt["dispatch"]) {
     if (!f.profile || !f.grant || f.profile.deviceId !== f.deviceId) return false;
     const facts = this.find(f.deviceId)?.gateway.facts();
+    const q = f.grant;
+    if (q.mode !== f.profile.permissionMode) return false;
+    if (q.mode === "full_access") {
+      const pin = this.fullAccess(f.profile.deviceId, f.profile.agentId, q);
+      return (
+        !!pin &&
+        !!facts &&
+        supportsTarget(facts, f.profile) &&
+        pin.rootRef === q.rootRef &&
+        pin.version === q.runtimeVersion &&
+        pin.admissionDigest === q.admissionDigest &&
+        pin.fullAccessRef === q.fullAccessRef &&
+        (!pin.workId || pin.workId === q.workId) &&
+        Date.parse(q.expiresAt) > Date.now() &&
+        Date.parse(q.expiresAt) <= Date.parse(pin.expiresAt)
+      );
+    }
     return (
       !!facts &&
       facts.runtimeVersion === f.grant.runtimeVersion &&
       supportsTarget(facts, f.profile) &&
       this.admitted(f.deviceId, facts, f.grant.rootRef, f.profile.agentId)
     );
+  }
+  fullAccess(
+    id: string,
+    agentId: AgentProbe["agentId"],
+    actor?: Pick<Scope, "orgId" | "userId" | "spaceId" | "botId">,
+  ) {
+    const slot = this.find(id);
+    const peer = slot?.peer,
+      facts = slot?.gateway.facts();
+    const agent = facts?.agents.find((a) => a.agentId === agentId);
+    const p = agent?.fullAccessAdmission;
+    if (
+      !peer?.wss ||
+      !peer.policy ||
+      this.signal?.aborted ||
+      !slot?.gateway.online() ||
+      !facts ||
+      facts.isolationVerified ||
+      !agent ||
+      !p ||
+      agent.status !== "available" ||
+      !agent.models[0] ||
+      peer.deviceId !== id ||
+      peer.installationId !== id ||
+      peer.clientVersion !== facts.runtimeVersion ||
+      incompatibleRuntime(1, peer.clientVersion, peer.policy) ||
+      !supportsTarget(facts, {
+        deviceId: id,
+        agentId,
+        modelId: agent.models[0].modelId,
+        reasoningEffort: agent.models[0].defaultReasoningEffort,
+        permissionMode: "full_access",
+      })
+    )
+      return;
+    const h = this.fullAccessHosts.find(
+      (h) =>
+        h.orgId === peer.scope.orgId &&
+        h.homeSpaceId === peer.scope.spaceId &&
+        h.userId === peer.userId &&
+        h.deviceId === id &&
+        h.agentId === agentId &&
+        h.protocolVersion === agent.protocolVersion &&
+        h.version === facts.runtimeVersion &&
+        (!h.binaryVersion || h.binaryVersion === agent.binaryVersion) &&
+        h.installationKind === p.installationKind &&
+        h.rootRef === p.rootRef &&
+        h.binaryDigest === p.binaryDigest &&
+        h.hostDigest === p.hostDigest &&
+        h.bundleDigest === p.bundleDigest &&
+        h.companionDigest === p.companionDigest &&
+        Date.parse(h.expiresAt) > Date.now() &&
+        (!actor ||
+          (actor.orgId === h.orgId &&
+            actor.userId === h.userId &&
+            (!h.botId || actor.botId === h.botId) &&
+            (!h.spaceId || actor.spaceId === h.spaceId))),
+    );
+    if (!h) return;
+    const admissionDigest = runtimeDigest(p);
+    return {
+      peer,
+      agent,
+      rootRef: h.rootRef,
+      version: h.version,
+      workId: h.workId,
+      expiresAt: h.expiresAt,
+      admissionDigest,
+      factsDigest: runtimeDigest(facts),
+      fullAccessRef: runtimeDigest({
+        domain: "torchling/binding/v1",
+        rule: h,
+        botId: actor?.botId,
+        spaceId: actor?.spaceId,
+        admissionDigest,
+        binaryVersion: agent.binaryVersion,
+      }),
+    };
   }
   private matches(h: Admission, id: string, f: RuntimeFacts, agent: AgentProbe) {
     const p = agent.admission;
@@ -118,6 +223,10 @@ export class ReadonlyOperations implements Operations {
     )
       return false;
     const f = facts ?? slot.gateway.facts();
+    if (f && !f.isolationVerified && !root)
+      return f.agents.some(
+        (a) => (!agentId || agentId === a.agentId) && !!this.fullAccess(id, a.agentId),
+      );
     return (
       !!f?.isolationVerified &&
       f.os.arch === "x64" &&
@@ -237,8 +346,19 @@ export class ReadonlyOperations implements Operations {
     )
       throw Error("invalid peer");
     const start =
-      frame.kind === "dispatch" || frame.kind === "renew" || frame.kind === "cancel_subagent";
-    if (start && !(await this.replies.active(frame.runId))) throw Error("thread no longer active");
+      frame.kind === "dispatch" ||
+      frame.kind === "renew" ||
+      frame.kind === "cancel_subagent" ||
+      (frame.kind === "accepted" && q.mode === "full_access");
+    if (
+      start &&
+      !(await this.replies.active(
+        frame.runId,
+        q.mode === "full_access",
+        q.mode === "full_access" ? m.digest : undefined,
+      ))
+    )
+      throw Error("thread no longer active");
     if (start) {
       // Membership is visible to the application role. This independent read
       // cannot commit or roll back the binding transaction.
@@ -283,7 +403,8 @@ export class ReadonlyOperations implements Operations {
         !["sent", "accepted"].includes(m.phase ?? "") ||
         !frame.permitUntil ||
         Date.parse(frame.permitUntil) <= Date.now() ||
-        Date.parse(frame.permitUntil) > Date.now() + 4000)
+        Date.parse(frame.permitUntil) > Date.now() + 4000 ||
+        (q.mode === "full_access" && Date.parse(frame.permitUntil) > Date.parse(lease.expiresAt)))
     )
       throw Error("permit unavailable");
     if (
@@ -297,8 +418,16 @@ export class ReadonlyOperations implements Operations {
         ))
     )
       throw Error("unexpected receipt");
+    const full =
+      start && q.mode === "full_access"
+        ? this.fullAccess(peer.deviceId, m.profile.agentId, q)
+        : undefined;
+    if (start && q.mode === "full_access" && (!full || full.fullAccessRef !== q.fullAccessRef))
+      throw Error("full access denied");
     return {
       ...m,
+      fullAccessRef: full?.fullAccessRef,
+      factsDigest: full?.factsDigest,
       lateReceipt: frame.kind === "event",
       directory: {
         workId: m.workId,
@@ -306,7 +435,7 @@ export class ReadonlyOperations implements Operations {
         scopeDigest: lease.scopeDigest,
         fence: lease.fence,
         expiresAt: q.expiresAt,
-        writable: false,
+        writable: !!full,
         revoked: false,
         canonical: true,
       },

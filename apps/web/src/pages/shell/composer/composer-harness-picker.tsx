@@ -17,7 +17,7 @@ import { useSave } from "../../../lib/query/query";
 import { BindingAction } from "../../../stage-a/runtime/BotBindingSection";
 import type { Center } from "../../../stage-a/runtime/harness-api";
 import { useHarnessCenter, useRequestSignal } from "../../../stage-a/runtime/harness-api";
-import type { Bot, Computer, Target } from "../../../stage-a/runtime/harness-schemas";
+import type { Bot, Computer } from "../../../stage-a/runtime/harness-schemas";
 import {
   access,
   intensity,
@@ -25,10 +25,12 @@ import {
   sameTarget,
   status,
 } from "../../../stage-a/runtime/harness-schemas";
+import type { Selection } from "../../../stage-a/runtime/harness-target-resolver";
 import {
   allows,
   available,
-  resolveTarget,
+  completeTarget,
+  resolveDraft,
   targetSummaryLabel,
 } from "../../../stage-a/runtime/harness-target-resolver";
 import { usePolicy } from "../../torchling/permissions/client";
@@ -94,9 +96,10 @@ function Picker({
 }) {
   const [open, setOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const binding = bot.binding;
   const bound = nodes.find((n) => n.deviceId === binding?.deviceId);
-  const saved = resolveTarget(bound, binding);
+  const saved = completeTarget(resolveDraft(bound, binding, true));
   const problem = !center.data?.runtimeAvailable
     ? "服务不可用"
     : (bound && issue(bound)) ||
@@ -113,7 +116,7 @@ function Picker({
     <Popover
       open={open}
       onOpenChange={(next) => {
-        if (submitting) return;
+        if (submitting || confirming) return;
         setOpen(next);
         if (next && problem && !center.busy) center.refresh();
       }}
@@ -137,7 +140,7 @@ function Picker({
       >
         {open && (
           <Options
-            {...{ center, bot, nodes, bound, submitting, setSubmitting }}
+            {...{ center, bot, nodes, bound, submitting, setSubmitting, setConfirming }}
             disabled={disabled}
           />
         )}
@@ -156,6 +159,7 @@ function Options({
   bound,
   submitting,
   setSubmitting,
+  setConfirming,
   disabled,
 }: {
   center: Center;
@@ -164,12 +168,14 @@ function Options({
   bound?: Computer;
   submitting: boolean;
   setSubmitting: (busy: boolean) => void;
+  setConfirming: (open: boolean) => void;
   disabled?: boolean;
 }) {
   const [device, setDevice] = useState(bound?.deviceId ?? nodes[0]?.deviceId);
-  const [draft, setDraft] = useState<Target>();
+  const [draft, setDraft] = useState<Selection>();
   const node = nodes.find((n) => n.deviceId === device);
-  const target = resolveTarget(node, draft ?? bot.binding ?? {});
+  const target = resolveDraft(node, draft ?? bot.binding ?? {}, !!draft) ?? resolveDraft(node, {});
+  const complete = completeTarget(target);
   const agent = node?.agents.find((a) => a.agentId === target?.agentId);
   const model = agent?.models.find((m) => m.modelId === target?.modelId);
   const signal = useRequestSignal();
@@ -215,7 +221,7 @@ function Options({
               onClick={() => {
                 if (node === n) return;
                 setDevice(n.deviceId);
-                setDraft(resolveTarget(n, { deviceId: n.deviceId }));
+                setDraft(resolveDraft(n, { deviceId: n.deviceId }));
                 probe.reset();
               }}
             >
@@ -240,7 +246,7 @@ function Options({
                   aria-pressed={a === agent}
                   onClick={() =>
                     setDraft(
-                      resolveTarget(
+                      resolveDraft(
                         node,
                         a === agent ? target : { deviceId: node.deviceId, agentId: a.agentId },
                       ),
@@ -264,9 +270,7 @@ function Options({
                     data-checked={m === model}
                     disabled={busy || !center.writable || !m.supportedReasoningEfforts.length}
                     className="text-body-sm"
-                    onSelect={() =>
-                      setDraft(resolveTarget(node, { ...target, modelId: m.modelId }))
-                    }
+                    onSelect={() => setDraft(resolveDraft(node, { ...target, modelId: m.modelId }))}
                   >
                     <span className="min-w-0 wrap-anywhere">{m.label}</span>
                   </CommandItem>
@@ -303,7 +307,11 @@ function Options({
             )}
             <SectionHeading className="pt-2">执行权限</SectionHeading>
             {modes.map((mode) => {
-              const allowed = target && agent && allows(node, agent, mode);
+              const allowed =
+                target &&
+                agent &&
+                allows(node, agent, mode) &&
+                (mode !== "full_access" || agent.fullAccessBotIds?.includes(bot.botId));
               return (
                 <button
                   type="button"
@@ -316,9 +324,17 @@ function Options({
                   <span>{access[mode]}</span>
                   {!allowed ? (
                     <span className="text-caption font-normal text-muted-foreground">
-                      {!node.isolationVerified && mode !== "read_only"
-                        ? "隔离未核验（仅允许只读）"
-                        : "暂不支持"}
+                      {mode === "full_access"
+                        ? (agent?.fullAccessReason ??
+                          (agent?.supportedPermissionModes.includes("full_access")
+                            ? "服务端未授权此引擎"
+                            : (node.agents.find((a) => a.fullAccessReason)?.fullAccessReason ??
+                              "未在本机开启完全访问")))
+                        : !node.isolationVerified &&
+                            mode !== "read_only" &&
+                            !agent?.supportedPermissionModes.includes("full_access")
+                          ? "隔离未核验（仅允许只读）"
+                          : "暂不支持"}
                     </span>
                   ) : (
                     target.permissionMode === mode && <Check size={15} />
@@ -339,13 +355,14 @@ function Options({
         {bot.binding?.health === "legacy_binding" ? (
           <p>{status(bot.binding)}</p>
         ) : (
-          target && (
+          complete && (
             <fieldset className="min-w-0" disabled={disabled || probe.pending || center.busy}>
               <BindingAction
-                key={JSON.stringify([target, center.writable])}
+                key={JSON.stringify([target, node?.capabilityRevision, center.writable, disabled])}
                 center={center}
                 bot={bot}
-                target={target}
+                target={complete}
+                onConfirming={setConfirming}
                 inline
                 bindOnly
                 onSubmitting={setSubmitting}

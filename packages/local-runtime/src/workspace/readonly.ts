@@ -127,16 +127,18 @@ export function snapshotReadonly(
   engine: Buffer,
   empty = false,
   companion?: CodeModeHost,
+  privateStage?: { base: string; reserve: (job: string) => void },
 ) {
   checkRoot(root);
   const job = randomUUID(),
-    base = realpathSync.native(tmpdir()),
+    base = privateStage?.base ?? realpathSync.native(tmpdir()),
     folder = join(base, `tl-${job}`),
     work = join(folder, "work"),
     exe = join(folder, "engine.exe");
   const rel = relative(root.path, folder);
   if (!rel.startsWith(`..${sep}`) && !isAbsolute(rel)) throw Error("nested snapshot");
-  mkdirSync(folder);
+  if (privateStage) privateStage.reserve(job);
+  else mkdirSync(folder);
   const marker = safe(folder, true);
   function release() {
     const now = safe(folder, true);

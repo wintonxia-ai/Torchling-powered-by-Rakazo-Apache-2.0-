@@ -117,9 +117,9 @@ export class RuntimeReplies {
       this.listeners.delete(f.runId);
     }
   }
-  async active(runId: string) {
+  async active(runId: string, required = false, digest?: string) {
     const l = this.listeners.get(runId);
-    return !l || l.active();
+    return l ? (!digest || l.input.dispatch.digest === digest) && l.active() : !required;
   }
   finish(runId: string, ok: boolean) {
     this.listeners.get(runId)?.finish(ok);

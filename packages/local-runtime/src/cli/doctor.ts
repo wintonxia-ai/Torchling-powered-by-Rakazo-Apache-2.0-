@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 import { StageAVersionSchema } from "@rakazo/contracts/stage-a";
 import { runtimeVersion, scanLocal } from "../discovery/probe-agents.js";
+import { scanNative } from "../platform/win32/full-access.js";
 import { atomic, privateText, slot } from "./credentials.js";
 import type { Profile } from "./pair-store.js";
 import { profiles } from "./pair-store.js";
@@ -10,10 +11,15 @@ export const version = {
   protocolVersion: StageAVersionSchema.value,
   node: process.versions.node,
 };
-export async function doctor(root?: string) {
+export async function doctor(root?: string, native?: string) {
+  if (native) {
+    const { details, discovery } = await scanNative(native);
+    return { ...version, os: discovery.os, isolationVerified: false, agents: details };
+  }
   const {
     discovery: { agents, os },
     diagnostics,
+    sandboxes,
     hashes,
   } = await scanLocal(root);
   const entries = (process.env.PATH ?? "").split(delimiter).filter(Boolean);
@@ -28,7 +34,18 @@ export async function doctor(root?: string) {
     agents: agents.map(({ agentId, admission, protocolVersion }) => ({
       ...diagnostics.get(agentId),
       ...hashes.get(agentId),
-      ...(admission ? { ...admission, protocolVersion } : {}),
+      ...(diagnostics.get(agentId)?.reasonCode === "cursor_account_ready"
+        ? { status: "available", isolationLevel: "not_requested" }
+        : {}),
+      ...(sandboxes.get(agentId)?.isolationLevel === "restricted_job_low"
+        ? {
+            reason:
+              "已验证低完整性受限作业和只读副本。此模式可读取 Users 组可读文件，联网限制详见使用说明。服务端准入需另行确认",
+          }
+        : {}),
+      ...(admission
+        ? { ...admission, protocolVersion, isolationLevel: sandboxes.get(agentId)?.isolationLevel }
+        : {}),
     })),
   };
 }

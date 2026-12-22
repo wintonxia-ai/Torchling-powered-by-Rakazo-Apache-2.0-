@@ -1,6 +1,7 @@
 import { useNow } from "@rakazo/chat-ui/hooks";
 import { Button, Input, SectionHeading } from "@rakazo/ui-web";
 import { useLayoutEffect, useRef, useState } from "react";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { TorchlingModal } from "../../components/TorchlingModal";
 import { useSave } from "../../lib/query/query";
 import { controls } from "./AgentConfigPanel";
@@ -10,7 +11,7 @@ import type { Bot, Catalog, Change, Preview, Target } from "./harness-schemas";
 import { chain, sameTarget, status } from "./harness-schemas";
 
 const verbs = { bind: "绑定", replace: "换绑", unbind: "解绑" };
-type Operation = { input: Change; preview?: Preview };
+type Operation = { input: Change; preview?: Preview; confirmed?: true };
 
 export function BindingAction({
   center,
@@ -21,6 +22,7 @@ export function BindingAction({
   pinRow,
   otherActive,
   onSubmitting,
+  onConfirming,
 }: {
   center: Center;
   bot: Bot;
@@ -30,8 +32,15 @@ export function BindingAction({
   pinRow?: (id: string | undefined) => void;
   otherActive?: boolean;
   onSubmitting?: (busy: boolean) => void;
+  onConfirming?: (open: boolean) => void;
 }) {
   const [operation, setOperation] = useState<Operation>();
+  const [confirming, setConfirming] = useState(false);
+  const agent = center.data?.nodes
+    .find((n) => n.deviceId === target?.deviceId)
+    ?.agents.find((a) => a.agentId === target?.agentId);
+  const denied =
+    target?.permissionMode === "full_access" && !agent?.fullAccessBotIds?.includes(bot.botId);
   const trigger = useRef<HTMLButtonElement>(null);
   const signal = useRequestSignal();
   const preview = operation?.preview;
@@ -39,18 +48,29 @@ export function BindingAction({
   const expired = !!preview && Date.parse(preview.expiresAt) <= now;
   const changed =
     !!operation?.input.target && (!target || !sameTarget(operation.input.target, target));
-  const blocked = !!preview && (preview.activeWorkCount > 0 || preview.blockingRuns.length > 0);
+  const full = preview?.after?.permissionMode === "full_access";
+  const blocked =
+    !!preview &&
+    ((!full && preview.activeWorkCount > 0) || preview.blockingRuns.length > 0 || (full && denied));
+  useLayoutEffect(() => {
+    if (!confirming || !onConfirming) return;
+    onConfirming(true);
+    return () => onConfirming(false);
+  }, [confirming, onConfirming]);
   const save = useSave({
-    save: async ({ input, preview }: Operation) => {
+    save: async ({ input, preview, confirmed }: Operation) => {
       if (preview) {
         if (Date.parse(preview.expiresAt) <= Date.now()) throw Error("预览已过期，请重新预览");
-        await center.commit(input, preview, signal());
+        await center.commit(input, preview, signal(), confirmed === true);
         return;
       }
       return { input, preview: await center.preview(input, signal()) };
     },
     stale: (op) => (op.preview ? [center.key] : []),
-    onSaved: (result) => setOperation(result),
+    onSaved: (result) => {
+      setConfirming(false);
+      setOperation(result);
+    },
     failed: "绑定未完成",
   });
   const submitting = save.pending && !!preview;
@@ -81,8 +101,12 @@ export function BindingAction({
   }
   const label = bot.binding ? "换绑" : "绑定";
   const old = bot.binding?.health === "legacy_binding";
-  const unchanged = target && sameTarget(bot.binding, target);
+  const unchanged =
+    target &&
+    sameTarget(bot.binding, target) &&
+    (target.permissionMode !== "full_access" || bot.binding?.health === "ready");
   const dismiss = () => {
+    setConfirming(false);
     setOperation(undefined);
     if (inline) trigger.current?.focus();
   };
@@ -93,6 +117,15 @@ export function BindingAction({
       </strong>
       {preview.before && <p>原配置　{old ? "旧版绑定" : chain(preview.before)}</p>}
       <p>{preview.after ? "新配置　" + chain(preview.after) : "解绑后暂停新任务派发。"}</p>
+      {full && (
+        <>
+          <p>{preview.rootAlias}</p>
+          <p>本次覆盖 {preview.activeWorkCount} 个未结束工作单</p>
+          {preview.workIds?.map((id) => (
+            <p key={id}>工作单 {id.slice(0, 8)}</p>
+          ))}
+        </>
+      )}
       {preview.before && <p>原目录授权不会随绑定转移。</p>}
       {changed && <p role="alert">配置已变化，请重新预览。</p>}
       {blocked && <p role="alert">仍有未结束的任务，请先停止或核对。</p>}
@@ -112,9 +145,13 @@ export function BindingAction({
             changed ||
             (!!save.error && !(save.error instanceof Uncertain))
           }
-          onClick={() => save.run(operation)}
+          onClick={() => (full ? setConfirming(true) : save.run(operation))}
         >
-          {save.error instanceof Uncertain ? "重试原请求" : "确认" + verbs[preview.action]}
+          {full
+            ? "继续"
+            : save.error instanceof Uncertain
+              ? "重试原请求"
+              : "确认" + verbs[preview.action]}
         </Button>
       </div>
     </div>
@@ -126,7 +163,9 @@ export function BindingAction({
           <Button
             variant="outline"
             size="sm"
-            disabled={otherActive || !target || !center.writable || save.pending || unchanged}
+            disabled={
+              denied || otherActive || !target || !center.writable || save.pending || unchanged
+            }
             title={unchanged ? "已使用此配置" : undefined}
             onClick={(e) => target && start(e.currentTarget, target)}
           >
@@ -144,6 +183,7 @@ export function BindingAction({
           </Button>
         )}
       </div>
+      {denied && <p>服务端未授权此 Bot 使用该引擎</p>}
       {operation && !preview && save.error && (
         <div role="alert">
           {save.error.message}
@@ -159,7 +199,40 @@ export function BindingAction({
           )}
         </div>
       )}
+      {operation && preview && full && confirming && (
+        <ConfirmDialog
+          title="允许此 Bot 完全访问这台电脑？"
+          description="引擎会在授权目录直接修改文件和执行命令，可使用本机已登录的账号，也可能访问该系统用户可用的其他文件和网络。停止运行不会撤销已经写入的内容。"
+          onCancel={dismiss}
+          busy={save.pending}
+          error={
+            expired
+              ? "预览已过期，请重新预览"
+              : changed || blocked
+                ? "配置已变化，请重新预览"
+                : save.error?.message
+          }
+          confirmDisabled={
+            !center.writable ||
+            expired ||
+            changed ||
+            blocked ||
+            (!!save.error && !(save.error instanceof Uncertain))
+          }
+          confirmLabel={
+            save.error instanceof Uncertain
+              ? "重试原请求"
+              : "确认完全访问并" + verbs[preview.action]
+          }
+          onConfirm={() => save.run({ ...operation, confirmed: true })}
+        >
+          <p className="wrap-anywhere text-body-sm">
+            {bot.groupTitle} · {bot.name} · {chain(preview.after)} · {preview.rootAlias}
+          </p>
+        </ConfirmDialog>
+      )}
       {preview &&
+        !confirming &&
         confirm &&
         (inline ? (
           <div className="border-t py-3">{confirm}</div>
@@ -247,7 +320,13 @@ export function BotBindingSection({
           </div>
           <BotSummary bot={b} />
           <BindingAction
-            key={JSON.stringify([device, target, b.revision, center.writable])}
+            key={JSON.stringify([
+              device,
+              data.nodes.find((n) => n.deviceId === device)?.capabilityRevision,
+              target,
+              b.revision,
+              center.writable,
+            ])}
             pinRow={setPinnedId}
             otherActive={!!active && active !== b}
             center={center}

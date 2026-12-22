@@ -4,19 +4,24 @@ import type { HarnessTarget, ReadonlyRegistration, Scope } from "@rakazo/contrac
 import {
   HarnessTargetSchema,
   LocalRuntimeProtocolSchema,
+  runtimeScopeDigest,
   StepRequestSchema,
 } from "@rakazo/contracts/stage-a";
 import { ClientError } from "@rakazo/core";
 import type { Pool, PrismaClient, ThreadEvents } from "@rakazo/db";
 import { runAsTenant } from "@rakazo/db";
 import { liveSession, runtimeDigest } from "@rakazo/db/stage-a/runtime";
+import { getLogger } from "@rakazo/logging";
 import { workLinks } from "../../routes/torchling-workbench/work-links.js";
 import type { UserSendInput } from "../../threads/thread-send.js";
 import { transact } from "../stage-a-composition/status.js";
 import { readBots } from "./catalog.js";
+import { chatWork } from "./chat-work.js";
 import type { ReadonlyOperations } from "./operations.js";
 
-type Runtime = { orgId: string; nativeDb: Pool; operations?: ReadonlyOperations };
+type Runtime =
+  | { orgId: string; nativeDb: Pool; operations?: ReadonlyOperations }
+  | { orgId: string; profileDb: Pool };
 const services = new WeakMap<PrismaClient, Runtime>();
 export function installChat(prisma: PrismaClient, service: Runtime, signal: AbortSignal) {
   services.set(prisma, service);
@@ -38,6 +43,7 @@ type Route = {
   bindingRevision: string;
   connectionId: string;
   version: string;
+  full?: { admissionDigest: string; fullAccessRef: string; expiresAt: string };
 };
 export function registration(
   route: Route,
@@ -48,7 +54,7 @@ export function registration(
   const { scope, profile, workId, rootRef, bindingId, bindingRevision, connectionId, version } =
     route;
   const { orgId, userId, spaceId, botId } = scope;
-  const { deviceId, agentId: engine } = profile;
+  const { deviceId } = profile;
   const grant = {
     orgId,
     userId,
@@ -57,7 +63,14 @@ export function registration(
     rootRef,
     runtimeVersion: version,
     expiresAt,
-    mode: "read_only" as const,
+    ...(route.full
+      ? {
+          mode: "full_access" as const,
+          workId,
+          fullAccessRef: route.full.fullAccessRef,
+          admissionDigest: route.full.admissionDigest,
+        }
+      : { mode: "read_only" as const }),
   };
   const authority = {
     deviceId,
@@ -70,24 +83,16 @@ export function registration(
     ...authority,
     expiresAt,
     fence: String(Date.now()),
-    scopeDigest: runtimeDigest({
-      ...authority,
-      orgId,
-      userId,
-      spaceId,
-      botId,
-      engine,
-      workspace: rootRef,
-      version,
-    }),
+    scopeDigest: runtimeScopeDigest(grant, profile, authority, runId, runtimeDigest),
   };
-  if (profile.permissionMode !== grant.mode) throw Error("permission mismatch");
+  if (route.full && Date.parse(expiresAt) > Date.parse(route.full.expiresAt))
+    throw Error("grant exceeds policy");
   const step = StepRequestSchema.parse({
     layers: [
       "local-runtime",
       botId,
       null,
-      { goal: workId, constraints: [], procedure: "read_only", evidence: [] },
+      { goal: workId, constraints: [], procedure: grant.mode, evidence: [] },
       [],
       [],
       [],
@@ -144,16 +149,69 @@ export async function localChat(
   input: UserSendInput,
   sessionId?: string,
 ) {
+  try {
+    return await routeChat(deps, actor, target, input, sessionId);
+  } catch (error) {
+    // A rejection may precede a run ID. Never write the input, policy, paths or error text.
+    getLogger().warn("runtime.chat", {
+      stage: "route",
+      result: "denied",
+      reason: error instanceof ClientError ? "route_unavailable" : "validation_failed",
+      scopeRef: runtimeDigest({
+        spaceId: actor.spaceId,
+        userId: actor.userId,
+        botId: target.botId,
+        threadId: target.threadId,
+      }),
+    });
+    throw error;
+  }
+}
+async function routeChat(
+  deps: { prisma: PrismaClient; events: ThreadEvents },
+  actor: Actor,
+  target: Target,
+  input: UserSendInput,
+  sessionId?: string,
+) {
   const { prisma, events } = deps;
   const service = services.get(prisma);
   if (!service) return;
-  const { orgId, nativeDb, operations } = service;
+  const { orgId } = service;
   const { spaceId, userId } = actor,
     { botId, threadId } = target;
   const scope: Scope = { orgId, userId, spaceId, botId, threadId, channel: "native" };
+  if ("profileDb" in service) {
+    // The app role can read the last profile but cannot inspect binding history.
+    // Without the restricted pool, a prior full-access profile may still be live.
+    const unknown = await transact(service.profileDb, scope, async (db) => {
+      const {
+        rows: [last],
+      } = await db.query(
+        `SELECT permission_mode FROM torchling_governance.a_bot_harness_profiles
+ WHERE org=$1 AND space_id=$2 AND user_id=$3 AND bot_id=$4 ORDER BY binding_version DESC LIMIT 1`,
+        [orgId, spaceId, userId, botId],
+      );
+      return last?.permission_mode === "full_access";
+    }).catch(() => true);
+    if (unknown) throw unavailable("无法核实完全访问绑定，消息未发送");
+    return;
+  }
+  const { nativeDb, operations } = service;
+  let bindingRef: string | undefined;
   const binding = await transact(nativeDb, scope, async (db) => {
-    const [bot] = await readBots(db, scope, "", false, [], botId);
-    if (!bot?.binding) return null;
+    const [bot] = await readBots(db, scope, "", false, [], botId, undefined, (value) => {
+      bindingRef = value;
+    });
+    if (!bot?.binding) {
+      // Loss of directory visibility must not silently route a bound bot to the cloud.
+      const active = await db.query(
+        "SELECT id FROM torchling_governance.bot_device_binding WHERE org=$1 AND space_id=$2 AND user_id=$3 AND bot_id=$4 AND ends_at IS NULL",
+        [orgId, spaceId, userId, botId],
+      );
+      if (active.rowCount) throw unavailable();
+      return null;
+    }
     if (!sessionId || !(await liveSession(db, userId, sessionId))) throw unavailable();
     return bot.binding;
   }).catch(() => {
@@ -182,7 +240,15 @@ export async function localChat(
     reasoningEffort: binding.reasoningEffort,
   });
   if (!profile.success || !operations) throw unavailable();
-  const route = operations.chatRoute(binding.deviceId, botId, profile.data.agentId);
+  const native = profile.data.permissionMode === "full_access";
+  if (!native && profile.data.permissionMode !== "read_only")
+    throw unavailable("此设备尚未完成写入审批核验");
+  const full = native
+    ? operations.fullAccess(binding.deviceId, profile.data.agentId, scope)
+    : undefined;
+  if (native && (!full || full.fullAccessRef !== bindingRef))
+    throw unavailable("本机完全访问授权已失效，请重新确认绑定");
+  const route = native ? full : operations.chatRoute(binding.deviceId, botId, profile.data.agentId);
   if (
     !route ||
     route.peer.userId !== userId ||
@@ -196,16 +262,18 @@ export async function localChat(
     )
   )
     throw unavailable();
-  if (profile.data.permissionMode !== "read_only") throw unavailable("此设备尚未完成写入审批核验");
-  const workId = route.workId ?? (await linkedWork(prisma, scope));
-  if (!workId) throw unavailable("请先为本会话关联唯一有效的工作单，再发起本机执行");
+  const linked = full ? undefined : (route.workId ?? (await linkedWork(prisma, scope)));
+  if (!full && !linked) throw unavailable("请先为本会话关联唯一有效的工作单，再发起本机执行");
   const leaseOwner = `runtime:${randomUUID()}`,
     leaseFence = 1;
-  const expiresAt = new Date(Date.now() + 120000).toISOString();
+  const expiresAt = new Date(
+    Math.min(Date.now() + 120000, full ? Date.parse(full.expiresAt) : Infinity),
+  ).toISOString();
   const plan = {
     scope,
     profile: profile.data,
-    workId,
+    full,
+    workId: linked ?? "",
     rootRef: route.rootRef,
     bindingId: String(binding.bindingId),
     bindingRevision: String(binding.revision),
@@ -246,6 +314,12 @@ export async function localChat(
         },
       });
       if (claim.count !== 1) return false;
+      if (full) {
+        plan.workId = await chatWork(tx, prisma, scope, messageId, full.workId);
+        const live = operations.fullAccess(binding.deviceId, profile.data.agentId, scope);
+        if (!live || live.peer !== full.peer || live.fullAccessRef !== bindingRef)
+          throw unavailable();
+      }
       await tx.attempt.create({
         data: { runId, id: attemptId, status: "running", fence: leaseFence },
       });
@@ -257,20 +331,50 @@ export async function localChat(
   if (!runId || !taskId) throw unavailable("此消息已处理");
   const running = { ...address, runId };
   const finish = { ...running, taskId, attemptId, leaseOwner, leaseFence };
-  const active = () =>
-    runAsTenant(
-      { spaceId, userId },
-      async () =>
-        !!(await prisma.run.findFirst({
-          where: { ...address, id: runId, userId, status: "running", leaseOwner, leaseFence },
-          select: { id: true },
-        })),
-    );
+  const active = async () => {
+    return runAsTenant({ spaceId, userId }, async () => {
+      if (
+        full &&
+        (!sessionId ||
+          !(await prisma.session.findFirst({
+            where: { id: sessionId, userId, expiresAt: { gt: new Date() } },
+            select: { id: true },
+          })))
+      )
+        return false;
+      return !!(await prisma.run.findFirst({
+        where: {
+          ...address,
+          id: runId,
+          userId,
+          status: "running",
+          leaseOwner,
+          leaseFence,
+          ...(full
+            ? {
+                attempts: { some: { id: attemptId, status: "running", fence: leaseFence } },
+                leaseExpiresAt: { gt: new Date() },
+              }
+            : {}),
+        },
+        select: { id: true },
+      }));
+    });
+  };
   // A replay has a different owner and never dispatches twice.
   if (await active()) {
     const execute = async () => {
       try {
         const request = registration(plan, runId, text, expiresAt);
+        if (full)
+          getLogger().info("runtime.chat", {
+            stage: "dispatch",
+            result: "requested",
+            runId,
+            attemptId,
+            requestId: request.dispatch.requestId,
+            scopeRef: request.dispatch.lease.scopeDigest,
+          });
         const lease = { owner: leaseOwner, fence: leaseFence };
         await events.append({ ...running, lease, type: "run.started", payload: { taskId } });
         const blocks = await operations.replies.listen(
@@ -281,7 +385,22 @@ export async function localChat(
           active,
         );
         await events.finalizeRun({ ...finish, outcome: "completed", blocks });
+        if (full)
+          getLogger().info("runtime.chat", {
+            stage: "execution",
+            result: "completed",
+            runId,
+            attemptId,
+          });
       } catch {
+        if (full)
+          getLogger().warn("runtime.chat", {
+            stage: "execution",
+            result: "failed",
+            reason: "execution_interrupted",
+            runId,
+            attemptId,
+          });
         operations.delivery.revoke(runId);
         await events.finalizeRun({
           ...finish,

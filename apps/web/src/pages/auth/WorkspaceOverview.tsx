@@ -1,10 +1,13 @@
-import { Button, SectionHeading } from "@rakazo/ui-web";
+import { Button, buttonVariants, SectionHeading } from "@rakazo/ui-web";
 import { Bot, Building2, CircleUserRound, FolderKanban, Network, RefreshCw } from "lucide-react";
 import type { ReactNode } from "react";
-import { useEffect, useId, useState } from "react";
+import { createContext, useContext, useEffect, useId, useState } from "react";
 import { createPortal } from "react-dom";
+import { Link } from "react-router-dom";
+import { useQueryUserId } from "../../lib/query/query";
 import { useEventListener } from "../../lib/use-event-listener";
-import { client, failure } from "../../shell-v3/file-spaces/client";
+import type { Directory as DiskDirectory } from "../../shell-v3/file-spaces/client";
+import { client, failure, spaceLink } from "../../shell-v3/file-spaces/client";
 
 type Person = {
   id: string;
@@ -39,7 +42,8 @@ type Directory = { uid: string; spaces: OverviewSpace[] };
 
 export function workspaceTitle(s: Pick<OverviewSpace, "name" | "kind">) {
   const base = s.kind === "ai-organization" ? s.name.replace(/^我的\s*/u, "") || s.name : s.name;
-  return base + (s.kind === "private" ? "的私人空间" : "的工作空间");
+  const suffix = s.kind === "private" ? "私人空间" : "工作空间";
+  return base.endsWith(suffix) ? base : `${base}的${suffix}`;
 }
 
 export function useWorkspaceRoster(uid: string | undefined, scope: string) {
@@ -176,6 +180,109 @@ function MemberChip({ member }: { member: Person | Agent }) {
     </>
   );
 }
+type DiskState = { catalog?: DiskDirectory; error?: string; refresh?: () => void };
+export const WorkspaceDisks = createContext<DiskState | null>(null);
+
+function useDisks(): DiskState {
+  const parent = useContext(WorkspaceDisks);
+  const uid = useQueryUserId();
+  const [state, set] = useState<DiskState>();
+  useEffect(() => {
+    if (parent || !uid) return;
+    const controller = new AbortController();
+    set(undefined);
+    void client(controller.signal)<DiskDirectory>("catalog")
+      .then((catalog) => {
+        if (catalog.uid !== uid || !Array.isArray(catalog.spaces))
+          throw Error("账号已变化，请刷新");
+        if (!controller.signal.aborted) set({ catalog });
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) set({ error: failure(error) });
+      });
+    return () => controller.abort();
+  }, [parent, uid]);
+  return (
+    parent ?? {
+      catalog: state?.catalog?.uid === uid ? state?.catalog : undefined,
+      error: state?.error,
+    }
+  );
+}
+
+function DiskLinks({ space, catalog }: { space: OverviewSpace; catalog?: DiskDirectory }) {
+  const [open, toggle] = useState(false);
+  const id = useId();
+  const Icon = types[space.kind][1];
+  const title = workspaceTitle(space);
+  const kind = space.kind === "ai-organization" ? "ai-org" : space.kind;
+  const disks =
+    catalog?.spaces.filter((disk) =>
+      kind === "shared" ? disk.kind === "company" : disk.kind === kind && disk.native === space.id,
+    ) ?? [];
+  const single = disks.length === 1 ? disks[0] : undefined;
+  function action(label: string, className: string) {
+    if (single)
+      return (
+        <Link className={className} to={spaceLink(single)}>
+          {label}
+        </Link>
+      );
+    if (disks.length > 1)
+      return (
+        <button
+          type="button"
+          className={className}
+          aria-controls={id}
+          aria-expanded={open}
+          onClick={() => toggle(!open)}
+        >
+          {label}
+        </button>
+      );
+    return label;
+  }
+  return (
+    <>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <SectionHeading className="flex min-w-0 items-center gap-2 wrap-anywhere">
+          <Icon className="size-4 shrink-0 text-muted-foreground" />
+          {action(
+            title,
+            "min-w-0 cursor-pointer rounded text-start hover:underline focus-visible:outline-2 focus-visible:outline-ring",
+          )}
+        </SectionHeading>
+        {disks.length > 0 && action("打开微盘", buttonVariants({ variant: "outline", size: "sm" }))}
+      </div>
+      {disks.length > 1 && (
+        <div id={id} hidden={!open} className="space-y-1 text-body-sm">
+          <p className="text-muted-foreground">请选择微盘</p>
+          {disks.map((d) => (
+            <Link
+              key={d.id}
+              to={spaceLink(d)}
+              className="block rounded-lg px-3 py-2 wrap-anywhere hover:bg-muted"
+            >
+              {d.name}
+            </Link>
+          ))}
+        </div>
+      )}
+      {catalog && !disks.length && (
+        <p className="text-body-sm text-muted-foreground">
+          {kind === "shared" && catalog.createCompany ? (
+            <Link className="underline" to="/w/space/company">
+              前往企业公共空间创建微盘
+            </Link>
+          ) : (
+            "暂无可访问的微盘，请联系管理员开通。"
+          )}
+        </p>
+      )}
+    </>
+  );
+}
+
 export function WorkspaceOverview({
   spaces,
   actions,
@@ -185,30 +292,40 @@ export function WorkspaceOverview({
   actions: (id: string) => ReactNode;
   retry: () => void;
 }) {
+  const disks = useDisks();
   return (
     <section>
       <div className="flex items-center justify-between">
         <SectionHeading as="h2" variant="heading">
           我的空间
         </SectionHeading>
-        <Button size="sm" variant="ghost" aria-label="刷新空间与成员" onClick={retry}>
+        <Button
+          size="sm"
+          variant="ghost"
+          aria-label="刷新空间与成员"
+          onClick={() => {
+            disks.refresh?.();
+            retry();
+          }}
+        >
           <RefreshCw />
         </Button>
       </div>
+      {!disks.catalog && (
+        <p role="status" className="text-body-sm text-muted-foreground">
+          {disks.error ? "微盘目录读取失败，请刷新。" : "正在读取微盘目录…"}
+        </p>
+      )}
       {[...spaces]
         .sort((a, b) => types[a.kind][0] - types[b.kind][0])
         .map((s) => {
-          const Icon = types[s.kind][1];
           return (
             <article
               key={s.id}
               data-workspace={s.id}
               className="space-y-3 border-b py-5 last:border-0"
             >
-              <SectionHeading className="flex items-center gap-2">
-                <Icon className="size-4 shrink-0 text-muted-foreground" />
-                {workspaceTitle(s)}
-              </SectionHeading>
+              <DiskLinks space={s} catalog={disks.catalog} />
               <div className="flex items-center gap-3 text-label text-muted-foreground">
                 <span>全部成员</span>
                 <span>{s.humans.length} 位同事</span>

@@ -1,9 +1,9 @@
 import { Button, Input } from "@rakazo/ui-web";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Menu, Search, X } from "lucide-react";
+import { Building2, Menu, Search, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { Suspense, useEffect, useMemo, useState } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { ErrorBoundary, SectionLoadFailed } from "../../components/ErrorBoundary";
 import { createSpaceRpc } from "../../lib/query/rpc";
 import { SpaceRpcProvider } from "../../lib/query/space-rpc";
@@ -75,6 +75,14 @@ function Directory({
             <X />
           </Button>
         </div>
+        <Link
+          to="/w/space/company"
+          onClick={close}
+          className="mx-2 mb-1 flex shrink-0 items-center gap-2 rounded-lg px-3 py-2 text-body-sm font-medium hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <Building2 className="size-4 shrink-0" />
+          企业公共空间
+        </Link>
         <div
           data-workbench-scroll=""
           data-testid="workbench-scroll"
@@ -261,6 +269,20 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
                         ? "工作台暂时不可用"
                         : "当前会话不可用，请选择其他 Bot。"}
                   </p>
+                  {roster &&
+                    !assignmentId &&
+                    !assignmentUnavailable &&
+                    !query.isError &&
+                    !overview.isError && (
+                      <nav aria-label="开始协作" className="mt-3 flex flex-wrap gap-3">
+                        <Link to="/w/tasks" className="rounded-lg bg-secondary px-3 py-2">
+                          交办一项工作 · 选择空间
+                        </Link>
+                        <Link to="/w/messages" className="rounded-lg border px-3 py-2">
+                          加入团队协作
+                        </Link>
+                      </nav>
+                    )}
                 </div>
               )}
             </Suspense>

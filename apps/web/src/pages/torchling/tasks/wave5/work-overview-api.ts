@@ -150,6 +150,12 @@ export function collabAction(spaceId: string, id: string, ...[action, payload]: 
   });
 }
 
+class ChangedSelection extends WorkApiError {
+  constructor(readonly remaining: Overview["visibleSpaces"]) {
+    super("请重新选择空间。", 403);
+  }
+}
+
 export async function getWorkOverview(filters: URLSearchParams, signal: AbortSignal) {
   const result = await request<Overview>("-overview?" + filters, undefined, {
     signal,
@@ -161,7 +167,6 @@ export async function getWorkOverview(filters: URLSearchParams, signal: AbortSig
   if (
     !result.ok ||
     result.spaceRevoked ||
-    selected.some((s) => !spaces.has(s)) ||
     result.items.some(
       (item) =>
         !spaces.has(item.spaceId) ||
@@ -173,6 +178,10 @@ export async function getWorkOverview(filters: URLSearchParams, signal: AbortSig
     )
   )
     throw new WorkApiError("请重新选择空间。", 403);
+  // Never render rows or counts for a stale filter. Only the authorized intersection
+  // may still be offered as a target for a new task.
+  if (selected.some((s) => !spaces.has(s)))
+    throw new ChangedSelection(result.visibleSpaces.filter((s) => selected.includes(s.id)));
   return result;
 }
 
@@ -181,7 +190,13 @@ export function useOverview(search: string, depth = 1, anchor?: string) {
   const [version, bump] = useState(0);
   const reload = useCallback(() => bump((v) => v + 1), []);
   const key = JSON.stringify([search, depth, anchor, version]);
-  const [page, set] = useState<{ key: string; data?: Overview; error?: string }>();
+  const [page, set] = useState<{
+    key: string;
+    data?: Overview;
+    error?: string;
+    remaining?: Overview["visibleSpaces"];
+    denied?: boolean;
+  }>();
   const generation = useRef(0);
   useEventListener(window, "focus", reload);
   useEventListener(window, "online", reload);
@@ -189,7 +204,7 @@ export function useOverview(search: string, depth = 1, anchor?: string) {
     reload,
     () => {
       generation.current++;
-      set({ key, error: "访问范围已变化，请重新选择空间。" });
+      set({ key, denied: true, error: "访问范围已变化，请重新选择空间。" });
     },
     "execution",
   );
@@ -221,7 +236,15 @@ export function useOverview(search: string, depth = 1, anchor?: string) {
     }
     void run().catch((error) => {
       if (!controller.signal.aborted && current === generation.current)
-        set({ key, error: workMessage(error) });
+        set({
+          key,
+          remaining: error instanceof ChangedSelection ? error.remaining : undefined,
+          denied: error instanceof WorkApiError && [401, 403].includes(error.status),
+          error:
+            error instanceof WorkApiError && error.status === 404
+              ? "任务服务暂不可用，请重试或联系管理员"
+              : workMessage(error),
+        });
     });
     return () => controller.abort();
   }, [key, search, depth, anchor]);

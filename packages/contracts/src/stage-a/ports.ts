@@ -10,7 +10,15 @@ import {
 import type { DebugRecord } from "./debug.js";
 import type { RecallAndStopState, StatusFrame, StreamFrame } from "./events.js";
 import type { IntentReviewDecision } from "./intent.js";
-import type { BootProfile, BootSources, Lease, LocalRuntimeProtocol } from "./local-runtime.js";
+import type {
+  BootProfile,
+  BootSources,
+  FullAccessGrant,
+  HarnessTarget,
+  Lease,
+  LocalRuntimeProtocol,
+  ReadonlyGrant,
+} from "./local-runtime.js";
 import type { Effect, PermissionFourLayerCheck } from "./permission.js";
 import type { PositionPin, PositionSixFields } from "./position.js";
 import type { ApprovedSkill, StepLayers, StepRequest } from "./prompt.js";
@@ -186,10 +194,14 @@ export interface A4Ports {
   notify(scope: Scope, receipt: Ref, tx: StageATx, signal: AbortSignal): PortResult<Ref>;
 }
 // Only an authenticated server composition can open a reservation transaction.
-export type ReadonlyRegistration = Readonly<{
+type Dispatch = Extract<LocalRuntimeProtocol, { kind: "dispatch" }>;
+type Registration<G extends ReadonlyGrant | FullAccessGrant> = Readonly<{
   scope: Scope;
-  dispatch: Extract<LocalRuntimeProtocol, { kind: "dispatch" }>;
+  dispatch: Dispatch & { grant: G; profile: HarnessTarget & { permissionMode: G["mode"] } };
 }>;
+export type RuntimeRegistration = Registration<ReadonlyGrant> | Registration<FullAccessGrant>;
+// Legacy v1 callers still validate optional dispatch fields at the reservation boundary.
+export type ReadonlyRegistration = Readonly<{ scope: Scope; dispatch: Dispatch }>;
 export interface HarnessAdapter {
   dispatch(
     frame: Extract<LocalRuntimeProtocol, { kind: "dispatch" }>,

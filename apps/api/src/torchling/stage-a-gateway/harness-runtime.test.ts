@@ -225,6 +225,7 @@ function bindingApi(botId: string, real?: ReturnType<typeof createPool>) {
   };
 
   const state = {
+    full: false,
     bound: true,
     engine: choice.agentId as HarnessTarget["agentId"],
     mode: null as HarnessTarget["permissionMode"] | null,
@@ -233,6 +234,27 @@ function bindingApi(botId: string, real?: ReturnType<typeof createPool>) {
     onTargetLock: () => {},
     writes: 0,
   };
+  const fullFacts = {
+    os: inventory.os,
+    runtimeVersion: "3.0.4",
+    isolationVerified: false,
+    agents: inventory.agents.map((a) => ({
+      ...a,
+      supportedPermissionModes: ["full_access"],
+      fullAccessAdmission: {
+        rootRef: "1".repeat(64),
+        binaryDigest: "2".repeat(64),
+        hostDigest: "3".repeat(64),
+        companionDigest: "4".repeat(64),
+        jobVerified: true,
+        nativeAuthVerified: true,
+        capabilityVersion: 1,
+        installationKind: "native",
+      },
+    })),
+  };
+  const fullAccessRef = "d".repeat(64);
+  const peer = { scope, userId: "u", sessionId: "sid", connectionId, wss: true };
   const tickets = new Map<string, string>();
   const previous = {
     id: "binding",
@@ -291,6 +313,7 @@ function bindingApi(botId: string, real?: ReturnType<typeof createPool>) {
       }
       if (q.includes("FROM torchling_governance.a_bot_harness_profiles")) {
         if (!state.mode) return rows();
+        if (q.includes("SELECT full_access_ref")) return rows({ full_access_ref: fullAccessRef });
         const target = { ...choice, deviceId: previous.device_id, permissionMode: state.mode };
         return rows({ ...target, profile_digest: profileDigest(target) });
       }
@@ -304,6 +327,16 @@ function bindingApi(botId: string, real?: ReturnType<typeof createPool>) {
         });
       if (q.includes("FROM torchling_governance.a_runtime_nodes")) {
         state.onTargetLock();
+        if (state.full)
+          return rows({
+            enabled: true,
+            fresh: true,
+            os_platform: "win32",
+            node_kind: "local",
+            isolation_verified: false,
+            capabilities_digest: runtimeDigest(fullFacts),
+            capabilities_snapshot: fullFacts,
+          });
         const { os, runtimeVersion, isolationVerified } = inventory;
         const agents = inventory.agents.map((a) => ({
           ...a,
@@ -337,11 +370,23 @@ function bindingApi(botId: string, real?: ReturnType<typeof createPool>) {
 
   const pool = real ?? { connect: async () => db };
   const native = {
+    operations: {
+      fullAccess: () =>
+        state.full
+          ? {
+              peer,
+              fullAccessRef,
+              factsDigest: runtimeDigest(fullFacts),
+              expiresAt: "2099-01-01T00:00:00.000Z",
+              rootRef: "1".repeat(64),
+            }
+          : undefined,
+    },
     admitted: (_device: string, agentId: HarnessTarget["agentId"]) => agentId === state.engine,
     changed() {},
     find: () => ({
       gateway: { online: () => true, readyForDispatch: () => true },
-      peer: { scope, userId: "u", sessionId: "sid", connectionId },
+      peer,
     }),
   };
   mountRuntime(app, {
@@ -368,6 +413,48 @@ function bindingApi(botId: string, real?: ReturnType<typeof createPool>) {
 const openOrder = { state: "open", showcase_archived_at: null };
 const archivedOrder = { state: "returned", showcase_archived_at: new Date(0) };
 
+it("requires explicit full access consent on the preview ticket and rechecks authorization", async () => {
+  const { post, state } = bindingApi("bot");
+  state.bound = false;
+  state.full = true;
+  const input = {
+    botId: "bot",
+    expectedRevision: 0,
+    requestId: randomUUID(),
+    target: { ...choice, permissionMode: "full_access" },
+  };
+  const preview = await post("preview", input);
+  expect(preview.status).toBe(200);
+  const ticket = (await preview.json()) as { confirmationId: string };
+  expect(ticket).toMatchObject({
+    riskVersion: 1,
+    fullAccessRef: "d".repeat(64),
+    rootAlias: expect.stringMatching(/^授权目录 · /),
+  });
+  expect(JSON.stringify(ticket)).not.toContain("1".repeat(64));
+  const commit = { ...input, confirmationId: ticket.confirmationId };
+  const writes = state.writes;
+  expect((await post("commit", commit)).ok).toBe(false);
+  const accept = () => post("commit", { ...commit, confirmFullAccess: true });
+  state.full = false;
+  expect((await accept()).status).toBe(403);
+  expect(state.writes).toBe(writes);
+  state.full = true;
+  expect((await accept()).status).toBe(200);
+});
+it("allows a revoked full access profile to be unbound only after release", async () => {
+  const { post, state } = bindingApi("bot");
+  state.mode = "full_access";
+  state.orders = [openOrder];
+  const input = { botId: "bot", expectedRevision: 1, requestId: randomUUID() };
+  state.run = { state: "completed", lockReleased: false };
+  expect((await post("preview", { ...input, target: null })).status).toBe(409);
+  state.run.lockReleased = true;
+  const preview = await post("preview", { ...input, target: null });
+  expect(preview.status).toBe(200);
+  const { confirmationId } = (await preview.json()) as { confirmationId: string };
+  expect((await post("unbind", { ...input, confirmationId })).status).toBe(200);
+});
 it.each(["bind", "replace", "unbind"])(
   "allows read-only %s with open and archived work only when runs are terminal and released",
   async (action) => {
