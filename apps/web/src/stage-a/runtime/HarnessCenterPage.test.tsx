@@ -513,7 +513,7 @@ it("rejects stale, non-windows and M2 execution and keeps unverified writes disa
       agents: n.agents.slice(1).map((a) => ({ ...a, dispatchable: true, status: "available" })),
     }),
   ).toBeUndefined();
-  expect(resolveTarget({ ...n, isolationVerified: false })?.permissionMode).toBe("read_only");
+  expect(resolveTarget({ ...n, isolationVerified: false })).toBeUndefined();
 });
 it("keeps healthy rows on partial failure, and prevents writes to a read-only directory", async () => {
   await show({
@@ -635,4 +635,64 @@ it("discards stale execution refreshes when a later read refuses access", async 
   await settle();
   expect(host.textContent).toContain("当前账号无权");
   expect(host.textContent).not.toContain(live.name);
+});
+
+it("keeps four distinct discovery states and lets the user choose MiMo", async () => {
+  const node = data.nodes[0]!;
+  const first = node.agents[0]!;
+  const agents = [
+    first,
+    {
+      ...first,
+      agentId: "xiaomi",
+      displayName: "小米 MiMo",
+      providerLabel: "小米 MiMo 本机执行",
+      protocolVersion: "acp-v1",
+      binaryVersion: "0.1.18",
+      models: [
+        {
+          modelId: "mimo",
+          label: "MiMo",
+          supportedReasoningEfforts: ["default"],
+          defaultReasoningEffort: "default",
+        },
+      ],
+      supportedPermissionModes: ["read_only"],
+      defaultPermissionMode: "read_only",
+    },
+    {
+      ...first,
+      agentId: "cursor",
+      displayName: "Cursor Agent",
+      protocolVersion: "acp-v1",
+      binaryVersion: "2026.12.15",
+      milestone: "m2_pending",
+      status: "unavailable",
+      dispatchable: false,
+      reason: "已发现，尚未验证隔离",
+    },
+    {
+      ...first,
+      agentId: "dsh",
+      displayName: "DeepSeek Harness",
+      protocolVersion: "dsh-headless-jsonl/v1",
+      binaryVersion: "0.2.2-rc.1",
+      dispatchable: false,
+      reason: "隔离就绪，服务端未加入白名单",
+    },
+  ];
+  await show({ ...data, partialErrors: [], nodes: [{ ...node, runtimeVersion: "3.0.2", agents }] });
+  const choices = Array.from(host.querySelectorAll<HTMLButtonElement>("button[aria-pressed]"));
+  expect(host.textContent).toContain("已发现，尚未验证隔离");
+  expect(host.textContent).toContain("隔离就绪，服务端未加入白名单");
+  const pick = choices.find((b) => b.textContent?.includes("小米 MiMo"));
+  if (!pick) throw Error("missing engine");
+  await act(async () => pick.click());
+  expect(pick.getAttribute("aria-pressed")).toBe("true");
+  expect(
+    resolveTarget(catalogSchema.parse({ ...data, nodes: [{ ...node, agents }] }).nodes[0], {
+      deviceId: node.deviceId,
+      agentId: "cursor",
+    }),
+  ).toBeUndefined();
 });

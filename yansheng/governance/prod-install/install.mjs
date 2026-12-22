@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const fromDb = createRequire(join(root, "packages/db/package.json"));
-const planHash = "5c2eba279d26c4497af3cd1f68e62a77242e9f73e5422d254556cb588031f181";
+const planHash = "3b67ca25cd1f2ed70f7a9434ea802e9eb2f2715eae4eafc2ac2927d982352959";
 const count = 377;
 const cli = "apps/api/dist/cli/migrate-database.js";
 const read = (path) => readFileSync(join(root, path));

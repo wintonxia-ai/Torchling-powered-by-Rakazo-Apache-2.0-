@@ -63,7 +63,7 @@ function Single({ botId, center }: { botId: string; center: Center }) {
     data.nodes.find((n) => n.deviceId === bot.binding?.deviceId) ??
     data.nodes.find((n) => n.online) ??
     data.nodes[0];
-  const target = editing ? resolveTarget(selected, draft) : undefined;
+  const target = editing ? resolveTarget(selected, draft ?? bot.binding) : undefined;
   return (
     <>
       <BotSummary bot={bot} />

@@ -361,13 +361,18 @@ export function mountRuntime(app: Hono, m: Mount) {
         else throw new RuntimeFailure("FORBIDDEN");
         if (
           input.target &&
-          (!native.find(input.target.deviceId)?.gateway.readyForDispatch(true) ||
+          (!native.admitted(input.target.deviceId, input.target.agentId, input.target) ||
+            !native.find(input.target.deviceId)?.gateway.readyForDispatch(true) ||
             input.target.permissionMode !== "read_only")
         )
           throw new RuntimeFailure("AGENT_NOT_DISPATCHABLE");
         const result = await transact(nativeDb, s, (db) =>
           bindRuntime(db, s, session.sessionId, input, (id) =>
-            native.find(id)?.gateway.readyForDispatch(true) ? active(id) : undefined,
+            input.target &&
+            native.admitted(id, input.target.agentId, input.target) &&
+            native.find(id)?.gateway.readyForDispatch(true)
+              ? active(id)
+              : undefined,
           ),
         );
         if (input.confirmationId) native.changed(userId);

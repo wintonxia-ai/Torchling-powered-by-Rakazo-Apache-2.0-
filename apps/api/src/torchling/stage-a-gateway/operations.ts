@@ -1,4 +1,6 @@
 import type {
+  AgentProbe,
+  HarnessTarget,
   Lease,
   LocalRuntimeProtocol,
   ReadonlyRegistration,
@@ -14,6 +16,9 @@ import {
   incompatibleRuntime,
   RuntimeAdmissionSchema,
   RuntimeClientVersionSchema,
+  RuntimeEngineSchema,
+  RuntimeProtocolSchema,
+  supportsProtocol,
 } from "@rakazo/contracts/stage-a";
 import type { Pool, PoolClient } from "@rakazo/db";
 import {
@@ -24,6 +29,7 @@ import {
   releaseAfterReceipt,
   requireBindingRole,
   runtimeDigest,
+  supportsTarget,
 } from "@rakazo/db/stage-a/runtime";
 import { z } from "zod";
 import { transact } from "../stage-a-composition/status.js";
@@ -32,10 +38,12 @@ import type { Delivery, Lookup } from "./delivery.js";
 import { RuntimeReplies } from "./replies.js";
 
 const pin = RuntimeAdmissionSchema.extend({
+  agentId: RuntimeEngineSchema.optional(),
+  protocolVersion: RuntimeProtocolSchema.optional(),
   deviceId: IdSchema,
   version: RuntimeClientVersionSchema,
   chat: z.strictObject({ botId: IdSchema, workId: z.uuid() }).optional(),
-});
+}).refine((h) => supportsProtocol(h.agentId ?? "codex", h.protocolVersion ?? "app-server/stdio"));
 export type Admission = z.infer<typeof pin>;
 export function executionConfig(source: NodeJS.ProcessEnv) {
   if (source.STAGE_A_READONLY_DISPATCH !== "1") return;
@@ -47,7 +55,10 @@ export function executionConfig(source: NodeJS.ProcessEnv) {
 }
 type Attempt = {
   scope: Scope;
-  dispatch: Pick<ReadonlyRegistration["dispatch"], "runId" | "commandId" | "deviceId" | "grant">;
+  dispatch: Pick<
+    ReadonlyRegistration["dispatch"],
+    "runId" | "commandId" | "deviceId" | "grant" | "profile"
+  >;
   db: PoolClient;
 };
 export class ReadonlyOperations implements Operations {
@@ -63,7 +74,7 @@ export class ReadonlyOperations implements Operations {
     private find: Lookup,
     readonly delivery: Delivery,
   ) {
-    this.replies = new RuntimeReplies(find);
+    this.replies = new RuntimeReplies(find, (f) => this.canRun(f));
     delivery.onRevoke = (id) => this.replies.finish(id, false);
   }
   install(ports: StageAPorts, signal: AbortSignal) {
@@ -72,7 +83,32 @@ export class ReadonlyOperations implements Operations {
     this.ports = ports;
     this.signal = signal;
   }
-  admitted(id: string, facts?: RuntimeFacts, root?: string) {
+  private canRun(f: Attempt["dispatch"]) {
+    if (!f.profile || !f.grant || f.profile.deviceId !== f.deviceId) return false;
+    const facts = this.find(f.deviceId)?.gateway.facts();
+    return (
+      !!facts &&
+      facts.runtimeVersion === f.grant.runtimeVersion &&
+      supportsTarget(facts, f.profile) &&
+      this.admitted(f.deviceId, facts, f.grant.rootRef, f.profile.agentId)
+    );
+  }
+  private matches(h: Admission, id: string, f: RuntimeFacts, agent: AgentProbe) {
+    const p = agent.admission;
+    return (
+      !!p &&
+      supportsProtocol(agent.agentId, agent.protocolVersion) &&
+      (h.agentId ?? "codex") === agent.agentId &&
+      (h.protocolVersion ?? "app-server/stdio") === agent.protocolVersion &&
+      h.deviceId === id &&
+      h.version === f.runtimeVersion &&
+      h.rootRef === p.rootRef &&
+      h.bundleDigest === p.bundleDigest &&
+      h.binaryDigest === p.binaryDigest &&
+      h.hostDigest === p.hostDigest
+    );
+  }
+  admitted(id: string, facts?: RuntimeFacts, root?: string, agentId?: HarnessTarget["agentId"]) {
     const slot = this.find(id);
     if (
       !slot?.gateway.online() ||
@@ -82,48 +118,39 @@ export class ReadonlyOperations implements Operations {
     )
       return false;
     const f = facts ?? slot.gateway.facts();
-    const agent = f?.agents.find((a) => a.agentId === "codex");
-    const p = agent?.admission;
     return (
-      !!p &&
       !!f?.isolationVerified &&
       f.os.arch === "x64" &&
       f.os.platform === "win32" &&
-      agent?.status === "available" &&
-      agent.supportedPermissionModes.length === 1 &&
-      agent.supportedPermissionModes[0] === "read_only" &&
       f.runtimeVersion === slot.peer.clientVersion &&
-      (!root || p.rootRef === root) &&
-      this.hosts.some(
-        (h) =>
-          h.deviceId === id &&
-          h.version === f.runtimeVersion &&
-          h.rootRef === p.rootRef &&
-          h.binaryDigest === p.binaryDigest &&
-          h.hostDigest === p.hostDigest,
+      f.agents.some(
+        (a) =>
+          (!agentId || a.agentId === agentId) &&
+          a.status === "available" &&
+          a.models.length > 0 &&
+          a.supportedPermissionModes.length === 1 &&
+          a.supportedPermissionModes[0] === "read_only" &&
+          (!root || a.admission?.rootRef === root) &&
+          this.hosts.some((h) => this.matches(h, id, f, a)),
       )
     );
   }
-  chatRoute(deviceId: string, botId: string) {
+  chatRoute(deviceId: string, botId: string, agentId: HarnessTarget["agentId"]) {
     const slot = this.find(deviceId);
     const facts = slot?.gateway.facts();
-    const agent = facts?.agents.find((a) => a.admission && a.status === "available");
+    const agent = facts?.agents.find(
+      (a) => a.agentId === agentId && a.admission && a.status === "available",
+    );
     if (
       !slot ||
       !facts ||
       !agent?.admission ||
-      !this.admitted(deviceId, facts, agent.admission.rootRef)
+      !this.admitted(deviceId, facts, agent.admission.rootRef, agentId)
     )
       return;
     const pins = agent.admission;
     const chat = this.hosts.find(
-      (h) =>
-        h.deviceId === deviceId &&
-        h.version === facts.runtimeVersion &&
-        h.rootRef === pins.rootRef &&
-        h.hostDigest === pins.hostDigest &&
-        h.binaryDigest === pins.binaryDigest &&
-        h.chat?.botId === botId,
+      (h) => this.matches(h, deviceId, facts, agent) && h.chat?.botId === botId,
     )?.chat;
     return {
       peer: slot.peer,
@@ -145,8 +172,7 @@ export class ReadonlyOperations implements Operations {
     const { scope, dispatch: f } = input,
       signal = this.signal,
       ports = this.ports;
-    if (!ports || !signal || !this.admitted(f.deviceId, undefined, f.grant?.rootRef))
-      throw Error("execution unavailable");
+    if (!ports || !signal || !this.canRun(f)) throw Error("execution unavailable");
     await transact(this.db, scope, async (db) => {
       const tx = Object.freeze({}) as StageATx;
       this.transactions.set(tx, { ...input, db });
@@ -195,7 +221,7 @@ export class ReadonlyOperations implements Operations {
       scope.userId === peer.userId &&
       scope.orgId === peer.scope.orgId &&
       ("commandId" in frame ? frame.commandId === f.commandId : true) &&
-      this.admitted(peer.deviceId, undefined, f.grant?.rootRef)
+      this.canRun(f)
     );
   }
   async verify(db: PoolClient, peer: Peer, frame: RunFrame) {
@@ -229,8 +255,14 @@ export class ReadonlyOperations implements Operations {
       if (!member.rowCount) throw Error("inactive member");
     }
     if (
-      start &&
-      (!this.admitted(peer.deviceId, undefined, q.rootRef) ||
+      (start || frame.kind === "accepted") &&
+      (!this.canRun({
+        deviceId: peer.deviceId,
+        runId: frame.runId,
+        commandId: m.commandId,
+        grant: q,
+        profile: m.profile,
+      }) ||
         q.runtimeVersion !== peer.clientVersion ||
         Date.parse(q.expiresAt) <= Date.now())
     )
@@ -308,7 +340,11 @@ export class ReadonlyOperations implements Operations {
       const tx = Object.freeze({}) as StageATx;
       const { ports, signal } = this;
       if (!ports || !signal) throw Error("missing ports");
-      this.transactions.set(tx, { db, scope: peer.scope, dispatch: { ...frame, grant: m.grant } });
+      this.transactions.set(tx, {
+        db,
+        scope: peer.scope,
+        dispatch: { ...frame, grant: m.grant, profile: m.profile },
+      });
       try {
         const result = await ports.receiveFrame(frame, tx, signal);
         if (!("digest" in result) || result.digest !== m.digest)

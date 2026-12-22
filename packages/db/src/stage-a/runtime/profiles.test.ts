@@ -63,7 +63,7 @@ it("reproduces the locked inventory digest independently of key order or device 
     raw.capabilitiesDigest,
   );
   expect(() => inventoryFacts({ ...sample(), isolationVerified: false })).toThrow();
-  expect(supportsTarget(facts, target)).toBe(true);
+  expect(supportsTarget(facts, target)).toBe(false); // Discovery without per-engine proof.
 });
 it.each([
   { deviceId: "other" },
@@ -121,4 +121,31 @@ it("issues grouped Crockford codes and rejects tenant injection", () => {
     expect(PairExchangeSchema.safeParse(body).success).toBe(true);
     expect(PairExchangeSchema.safeParse({ ...body, userId: "other" }).success).toBe(false);
   }
+});
+
+it.each([
+  ["codex", "app-server/stdio"],
+  ["cursor", "acp-v1"],
+  ["xiaomi", "acp-v2"],
+  ["dsh", "dsh-headless-jsonl/v1"],
+  ["dsh", "acp-v1"],
+] as const)("binds only proven %s on %s", (agentId, protocolVersion) => {
+  const facts = inventoryFacts(sample());
+  const profile = HarnessTargetSchema.parse({ ...target, agentId, permissionMode: "read_only" });
+  const a = facts.agents[0];
+  if (!a) throw Error("missing fixture");
+  Object.assign(a, {
+    agentId,
+    protocolVersion,
+    supportedPermissionModes: ["read_only"],
+    admission: {
+      rootRef: "a".repeat(64),
+      binaryDigest: "b".repeat(64),
+      hostDigest: "c".repeat(64),
+    },
+  });
+  expect(supportsTarget(facts, profile)).toBe(true);
+  expect(supportsTarget(facts, { ...profile, modelId: "missing" })).toBe(false);
+  a.protocolVersion = "unknown";
+  expect(supportsTarget(facts, profile)).toBe(false);
 });

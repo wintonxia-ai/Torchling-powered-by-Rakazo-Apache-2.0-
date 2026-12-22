@@ -9,6 +9,7 @@ import {
   HarnessTargetSchema,
   PairExchangeSchema,
   RuntimeFactsSchema,
+  supportsProtocol,
 } from "@rakazo/contracts/stage-a";
 import type { Pool, PoolClient } from "pg";
 
@@ -331,7 +332,10 @@ export function supportsTarget(facts: RuntimeFacts, target: HarnessTarget) {
   const agent = facts.agents.find((a) => a.agentId === target.agentId);
   return (
     facts.os.platform === "win32" &&
-    agent?.agentId === "codex" &&
+    !!agent?.admission &&
+    supportsProtocol(agent.agentId, agent.protocolVersion) &&
+    target.permissionMode === "read_only" &&
+    agent.supportedPermissionModes.length === 1 &&
     agent.status === "available" &&
     facts.isolationVerified &&
     facts.os.arch === "x64" &&

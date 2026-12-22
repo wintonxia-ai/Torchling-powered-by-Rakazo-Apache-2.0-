@@ -1,3 +1,4 @@
+import { supportsProtocol } from "@rakazo/contracts/stage-a";
 import type { Agent, Bot, Computer, Target } from "./harness-schemas";
 import { access, intensity, modes } from "./harness-schemas";
 
@@ -8,6 +9,8 @@ export function allows(n: Computer, a: Agent, p: Target["permissionMode"]) {
 export function available(n: Computer, a: Agent) {
   return (
     n.online &&
+    n.isolationVerified &&
+    supportsProtocol(a.agentId, a.protocolVersion) &&
     n.enabled &&
     n.capabilitiesFresh &&
     !n.incompatible &&
@@ -25,9 +28,9 @@ type Draft = Partial<Pick<NonNullable<Bot["binding"]>, keyof Target>>;
 export function resolveTarget(n: Computer | undefined, draft?: Draft | null): Target | undefined {
   if (!n) return;
   const previous = draft?.deviceId === n.deviceId ? draft : undefined;
-  const a =
-    n.agents.find((a) => a.agentId === previous?.agentId && available(n, a)) ??
-    n.agents.find((a) => available(n, a));
+  const a = previous?.agentId
+    ? n.agents.find((a) => a.agentId === previous.agentId && available(n, a))
+    : n.agents.find((a) => available(n, a));
   if (!a) return;
   const config = previous?.agentId === a.agentId ? previous : undefined;
   const model =

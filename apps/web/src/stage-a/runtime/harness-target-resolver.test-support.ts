@@ -30,7 +30,7 @@ export const computer: Computer = {
       status: "available",
       dispatchable: true,
       binaryVersion: null,
-      protocolVersion: null,
+      protocolVersion: "app-server/stdio",
       providerLabel: "本地执行",
       dataScopeNote: "仅限授权目录",
       reason: null,

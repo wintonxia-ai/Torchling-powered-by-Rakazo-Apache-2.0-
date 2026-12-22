@@ -40,6 +40,7 @@ export class Sessions {
   }
 }
 export type Wire = {
+  terminate?(): Promise<void>;
   stdout: Readable;
   stdin: Writable;
   exit: Promise<{ code: number | null; signal: string | null }>;

@@ -1,14 +1,16 @@
 #!/usr/bin/env node
-import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { AgentIdSchema } from "@rakazo/contracts/stage-a";
 import { readonlyHost } from "../bootstrap/host.js";
 import type { RuntimePorts } from "../bootstrap/index.js";
 import { boot, probeLocalAgents } from "../bootstrap/index.js";
+import { scanLocal } from "../discovery/probe-agents.js";
 import { serveReadonly } from "../mcp/stdio.js";
-import { verifyIsolation } from "../platform/win32/isolation.js";
+
 import { queuePath } from "../queue/store.js";
 import { ClientError } from "./credentials.js";
 import { doctor, saveState, status, version } from "./doctor.js";
@@ -155,6 +157,51 @@ export async function readCode(stdin: boolean, input = process.stdin) {
   }
 }
 export async function main(args: string[], ports?: RuntimePorts) {
+  if (!args.length || (args.length === 1 && ["-h", "--help", "help"].includes(args[0] ?? ""))) {
+    process.stdout.write(
+      [
+        "炬灵 CLI " + version.runtimeVersion + " · Windows x64",
+        "Codex / 小米 MiMo / DeepSeek Harness / Cursor Agent",
+        "torchling-runtime.cmd inspect                              检查程序",
+        "torchling-runtime.cmd doctor --json                        查看本机引擎",
+        'torchling-runtime.cmd doctor --allow-readonly-root "目录"   检查只读隔离',
+        "torchling-runtime.cmd pair --server https://torchling.example   按提示配对",
+        'torchling-runtime.cmd start --allow-readonly-root "目录"    开启只读连接',
+        "torchling-runtime.cmd start                                仅连接并发现",
+        "torchling-runtime.cmd status / version / logout             查看状态、版本或解除配对",
+        "",
+      ].join("\n"),
+    );
+    return;
+  }
+  if (args.length === 1 && args[0] === "inspect") {
+    const host = process.env.TORCHLING_JOB_HOST ?? "";
+    const digest = process.env.TORCHLING_JOB_HOST_SHA256 ?? "";
+    if (
+      process.platform !== "win32" ||
+      process.arch !== "x64" ||
+      createHash("sha256").update(readFileSync(host)).digest("hex") !== digest
+    )
+      throw new ClientError("请核对隔离程序或重新完整解压。");
+    execFileSync(host, ["inspect"], {
+      cwd: dirname(host),
+      input: ".\n",
+      stdio: ["pipe", "ignore", "ignore"],
+      timeout: 8000,
+      windowsHide: true,
+      env: { SystemRoot: process.env.SystemRoot, WINDIR: process.env.SystemRoot },
+    });
+    process.stdout.write(
+      JSON.stringify({
+        ...version,
+        platform: process.platform,
+        arch: process.arch,
+        jobHost: "ok",
+        jobHostSha256: digest,
+      }) + "\n",
+    );
+    return;
+  }
   if (args[0] === "--readonly-fs-mcp") {
     if (args.length !== 3 || args[1] !== "--root" || !args[2]) throw Error("invalid options");
     return serveReadonly(args[2]);
@@ -169,6 +216,7 @@ export async function main(args: string[], ports?: RuntimePorts) {
     args,
     allowPositionals: true,
     options: {
+      json: { type: "boolean" },
       server: { type: "string" },
       name: { type: "string" },
       "code-stdin": { type: "boolean" },
@@ -180,15 +228,21 @@ export async function main(args: string[], ports?: RuntimePorts) {
   const command = positionals[0];
   if (
     positionals.length !== 1 ||
+    (command !== "doctor" && values.json !== undefined) ||
     (command !== "pair" &&
       Object.keys(values).some(
-        (k) => k !== "server" && !(command === "start" && k === "allow-readonly-root"),
+        (k) =>
+          k !== "server" &&
+          !((command === "start" || command === "doctor") && k === "allow-readonly-root") &&
+          !(command === "doctor" && k === "json"),
       ))
   )
     throw Error("invalid options");
   if (command === "version" || command === "doctor") {
     if (values.server) throw Error("invalid options");
-    process.stdout.write(`${JSON.stringify(command === "version" ? version : await doctor())}\n`);
+    process.stdout.write(
+      `${JSON.stringify(command === "version" ? version : await doctor(values["allow-readonly-root"]))}\n`,
+    );
     return;
   }
   if (command === "status") {
@@ -227,32 +281,19 @@ export async function main(args: string[], ports?: RuntimePorts) {
     );
   const root = values["allow-readonly-root"];
   if (root && !ports) {
-    const agentId = AgentIdSchema.parse(process.env.TORCHLING_AGENT_ID ?? "codex");
-    const sandbox = await verifyIsolation({
-      agentId,
-      authFile: agentId === "codex" ? process.env.TORCHLING_CODEX_AUTH_FILE : undefined,
-      internetClient: process.env.TORCHLING_INTERNET_CLIENT === "1",
-      root,
-      host: process.env.TORCHLING_JOB_HOST ?? "",
-      hostDigest: process.env.TORCHLING_JOB_HOST_SHA256 ?? "",
-      codeModeHostDigest:
-        agentId === "codex" ? process.env.TORCHLING_CODEX_CODE_MODE_HOST_SHA256 : undefined,
-      binary:
-        (agentId === "codex" ? process.env.TORCHLING_CODEX : process.env.TORCHLING_ACP_BINARY) ??
-        "",
-      binaryDigest:
-        (agentId === "codex"
-          ? process.env.TORCHLING_CODEX_SHA256
-          : process.env.TORCHLING_ACP_SHA256) ?? "",
-    });
-    if (sandbox) {
-      process.stdout.write("仅允许本机只读快照，回传回复正文、子任务进度和运行状态。\n");
-      // Print only public admission parameters. Never include paths or the device token.
+    const initial = await scanLocal(root);
+    for (const { agent, runtimeVersion } of initial.sandboxes.values()) {
       process.stdout.write(
-        `${JSON.stringify({ version: sandbox.runtimeVersion, ...sandbox.agent.admission })}\n`,
+        JSON.stringify({
+          agentId: agent.agentId,
+          protocolVersion: agent.protocolVersion,
+          version: runtimeVersion,
+          ...agent.admission,
+        }) + "\n",
       );
-      ports = readonlyHost(sandbox);
-    } else process.stderr.write("未核实只读隔离，仅提供发现。\n");
+    }
+    if (!initial.sandboxes.size) process.stderr.write("未核实只读隔离，仅提供发现。\n");
+    ports = readonlyHost({ initial, refresh: () => scanLocal(root) });
   }
   return start(ports, values.server, dir);
 }

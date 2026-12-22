@@ -1,19 +1,27 @@
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { lstatSync, realpathSync } from "node:fs";
-import { arch, homedir, release } from "node:os";
-import { basename, delimiter, isAbsolute, join } from "node:path";
+import { mkdtempSync, rmSync } from "node:fs";
+import { arch, homedir, release, tmpdir } from "node:os";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 import type { AgentProbe, PermissionMode, RuntimeDiscovery } from "@rakazo/contracts/stage-a";
 import {
   discoverCodexProtocol,
   RuntimeClientVersionSchema,
+  RuntimeEngineSchema,
   RuntimePlatformSchema,
 } from "@rakazo/contracts/stage-a";
+import {
+  dshInventory,
+  dshProbe,
+} from "../../../adapters/src/providers/agent-cli/dsh-headless/index.js";
 import runtime from "../../package.json" with { type: "json" };
 import { driverRegistry, drivers } from "../harness/driver.js";
+import { verifyIsolation } from "../platform/win32/isolation.js";
 import { probeAcp } from "./acp-probe.js";
+import type { Installation } from "./installation.js";
+import { launchSpec, resolveInstallation, selected } from "./installation.js";
 
 export const runtimeVersion = RuntimeClientVersionSchema.parse(runtime.version);
 
@@ -95,55 +103,6 @@ function environment() {
   }
   return env;
 }
-// Only absolute, canonical paths from the local installation are candidates.
-// Never try a generic agent, a GUI launcher, or a path supplied by the server.
-function entry(names: string[]) {
-  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
-    if (!isAbsolute(dir) || dir.startsWith("\\\\")) continue;
-    for (const name of names) {
-      const file = join(dir, name);
-      try {
-        if (!lstatSync(file).isFile()) continue;
-        const real = realpathSync.native(file);
-        if (real.toLowerCase() === file.toLowerCase() && basename(real).toLowerCase() === name)
-          return real;
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code === "ENOENT") continue;
-        throw e;
-      }
-    }
-  }
-  return null;
-}
-function inspect(binary: string, flag: "--version" | "--help") {
-  const cmd = binary.toLowerCase().endsWith(".cmd");
-  if (cmd && (!/^[A-Za-z]:[\\a-zA-Z0-9_ .-]+\.cmd$/i.test(binary) || !process.env.SystemRoot))
-    throw Error("unverified command shim");
-  const result = spawnSync(
-    cmd ? join(process.env.SystemRoot ?? "", "System32", "cmd.exe") : binary,
-    cmd ? ["/d", "/s", "/c", `""${binary}" ${flag}"`] : [flag],
-    {
-      env: environment(),
-      cwd: homedir(),
-      encoding: "utf8",
-      windowsHide: true,
-      // cmd /s removes the outer quotes. Preserve the quoted, validated shim path.
-      windowsVerbatimArguments: cmd,
-      timeout: 2000,
-      maxBuffer: 65536,
-      stdio: ["ignore", "pipe", "pipe"],
-    },
-  );
-  if (result.error || result.status !== 0 || result.signal) throw Error("agent inspection failed");
-  return result.stdout;
-}
-function version(binary: string, product?: RegExp) {
-  const output = inspect(binary, "--version");
-  if (product && !product.test(output)) throw Error("unexpected launcher");
-  const v = output.match(/\b\d+\.\d+\.\d+(?:-[\w.-]+)?/)?.[0];
-  if (!v) throw Error("unverified version");
-  return v;
-}
 export async function discoverCodex(binary: string, discover = standalone) {
   const child = spawn(binary, ["app-server", "--listen", "stdio://"], {
     cwd: homedir(),
@@ -184,7 +143,7 @@ export function agentProbe(
     return {
       ...base,
       protocolVersion: info.protocolVersion,
-      status: "experimental_blocked",
+      status: "protocol_incompatible",
       reason: "协议与已登记驱动不一致",
     };
   if (!info) return { ...base, status: "probe_failed", reason: "探测未完成，请重新探测" };
@@ -219,59 +178,206 @@ export function readonlyDiscovery(agent: AgentProbe): RuntimeDiscovery {
     agents: [agent],
   };
 }
-export async function probeLocalAgents(options: ProbeOptions = {}): Promise<RuntimeDiscovery> {
-  const platform = RuntimePlatformSchema.parse(process.platform),
-    win = platform === "win32";
-  let isolationVerified = false;
-  const agents: AgentProbe[] = [];
-  for (const driver of Object.values(drivers)) {
-    const id = driver.id;
-    try {
-      const binary =
-        entry(driver.names.map((name) => (win ? `${name}.exe` : name))) ??
-        (win && id === "dsh" ? entry(["dsh.cmd"]) : null);
-      if (!binary) {
-        agents.push(agentProbe(id, null));
-        continue;
+
+export const reasons = {
+  entry_missing: "未找到本机安装入口",
+  entry_invalid: "入口或依赖文件未通过本地路径校验",
+  shim_only: "只发现命令包装文件，请安装原生程序",
+  version_invalid: "无法确认安装版本",
+  protocol_incompatible: "已发现入口，未能确认所需协议",
+  probe_failed: "未完成探测，请重试",
+  login_required: "请先在本机登录或授权本机凭据",
+  no_models: "没有可用模型",
+  isolation_not_requested: "已发现引擎，本次未验证隔离。请加 --allow-readonly-root 指定只读目录",
+  host_digest_mismatch: "隔离程序缺失或摘要不匹配",
+  binary_digest_mismatch: "引擎或依赖文件的摘要不匹配",
+  companion_missing: "配套程序缺失或校验失败",
+  root_rejected: "只读目录未通过安全校验",
+  job_failed: "隔离进程未能安全启动或退出",
+  sandbox_login_required: "隔离环境缺少登录授权",
+  sandbox_no_models: "隔离环境中没有可用模型",
+  probe_timeout: "探测超时，请重试",
+  unsupported_platform: "目前只支持 Windows x64",
+  isolation_ready: "隔离就绪，服务端准入需在线确认",
+} as const;
+type Code = keyof typeof reasons;
+function known(message: string): Code {
+  if (Object.hasOwn(reasons, message)) return message as Code;
+  return /timeout|deadline/i.test(message) ? "probe_timeout" : "probe_failed";
+}
+export function diagnosis(agent: AgentProbe, issue?: string) {
+  const { agentId, status } = agent;
+  const reasonCode: Code = issue
+    ? known(issue)
+    : status === "not_installed"
+      ? "entry_missing"
+      : status === "not_logged_in"
+        ? "login_required"
+        : status === "no_models"
+          ? "no_models"
+          : status === "unsupported_platform"
+            ? "unsupported_platform"
+            : status === "available"
+              ? "isolation_ready"
+              : status === "unavailable"
+                ? "isolation_not_requested"
+                : "protocol_incompatible";
+  const reason =
+    reasonCode === "isolation_not_requested" && agentId === "codex"
+      ? "已发现 Codex 并确认登录与模型，本次 doctor 未执行沙箱隔离校验。请加 --allow-readonly-root 验证隔离"
+      : reasons[reasonCode];
+  return { agentId, status, reasonCode, reason };
+}
+function inspect(entry: Installation, args: string[], cwd: string) {
+  const { prefix, env } = launchSpec(entry);
+  const result = spawnSync(entry.binary, [...prefix, ...args], {
+    env: {
+      ...environment(),
+      ...env,
+      ...(entry.kind === "dsh-electron" ? { DSH_HOME: join(cwd, ".dsh") } : {}),
+    },
+    cwd,
+    encoding: "utf8",
+    windowsHide: true,
+    timeout: 8000,
+    maxBuffer: 2 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  if (result.error?.message.includes("ETIMEDOUT")) throw Error("probe_timeout");
+  if (result.error || result.status !== 0 || result.signal)
+    throw Error(args[0] === "--version" ? "version_invalid" : "protocol_incompatible");
+  return result.stdout + "\n" + result.stderr;
+}
+type Sandbox = NonNullable<Awaited<ReturnType<typeof verifyIsolation>>>;
+export async function scanLocal(root?: string, options: ProbeOptions = {}) {
+  const platform = RuntimePlatformSchema.parse(process.platform);
+  const enabled = selected(process.env);
+  const sandboxes = new Map<AgentProbe["agentId"], Sandbox>();
+  const hashes = new Map<
+    AgentProbe["agentId"],
+    Pick<Installation, "binaryDigest" | "bundleDigest">
+  >();
+  const diagnostics = new Map<AgentProbe["agentId"], ReturnType<typeof diagnosis>>();
+  const agents = await Promise.all(
+    Object.values(drivers).map(async (driver) => {
+      const id = driver.id;
+      let version: string | null = null;
+      let dir: string | undefined;
+      function report(agent: AgentProbe, issue?: string) {
+        const detail = diagnosis(agent, issue);
+        diagnostics.set(id, detail);
+        return {
+          ...agent,
+          reason: agent.status === "available" ? null : reasons[detail.reasonCode],
+        };
       }
-      const v = version(binary, id === "codex" ? /^codex(?:-cli)?\s/i : undefined);
-      if (binary.toLowerCase().endsWith(".cmd")) {
-        agents.push({
-          ...agentProbe(id, v),
-          status: "experimental_blocked",
-          reason: "只允许核验原生可执行文件",
-        });
-        continue;
+      try {
+        const entry = resolveInstallation(id);
+        hashes.set(id, { binaryDigest: entry.binaryDigest, bundleDigest: entry.bundleDigest });
+        dir = mkdtempSync(join(tmpdir(), "tl-probe-"));
+        const output = inspect(entry, ["--version"], dir);
+        version = output.match(/\b\d+\.\d+\.\d+(?:-[\w.-]+)?/)?.[0] ?? null;
+        if (
+          !version ||
+          version.length > 100 ||
+          (id === "codex" && !/^codex(?:-cli)?\s/i.test(output))
+        )
+          throw Error("version_invalid");
+        if (id === "cursor" && !/\bacp\b/i.test(inspect(entry, ["acp", "--help"], dir)))
+          throw Error("protocol_incompatible");
+        if (entry.kind === "dsh-electron") {
+          const help = inspect(entry, ["headless", "--help"], dir);
+          if (!help.includes("--json") || !help.includes("--approval-policy"))
+            throw Error("protocol_incompatible");
+        }
+        if (
+          root &&
+          platform === "win32" &&
+          enabled.has(id) &&
+          RuntimeEngineSchema.safeParse(id).success
+        ) {
+          let failure = "job_failed";
+          const sandbox = await verifyIsolation({
+            root,
+            agentId: id,
+            version,
+            installation: entry,
+            binary: entry.binary,
+            binaryDigest: entry.binaryDigest,
+            host: process.env.TORCHLING_JOB_HOST ?? "",
+            hostDigest: process.env.TORCHLING_JOB_HOST_SHA256 ?? "",
+            codeModeHostDigest:
+              id === "codex" ? process.env.TORCHLING_CODEX_CODE_MODE_HOST_SHA256 : undefined,
+            authFile:
+              id === "codex" && entry.pinned ? process.env.TORCHLING_CODEX_AUTH_FILE : undefined,
+            internetClient: process.env.TORCHLING_INTERNET_CLIENT === "1",
+            failure: (code) => {
+              failure = code;
+            },
+          });
+          if (sandbox) {
+            sandboxes.set(id, sandbox);
+            return report(sandbox.agent);
+          }
+          const status =
+            failure === "sandbox_login_required"
+              ? "not_logged_in"
+              : failure === "sandbox_no_models"
+                ? "no_models"
+                : failure === "protocol_incompatible"
+                  ? "protocol_incompatible"
+                  : "unavailable";
+          return report({ ...agentProbe(id, version), status }, failure);
+        }
+        const { prefix, env } = launchSpec(entry);
+        const info =
+          id === "codex"
+            ? await discoverCodex(entry.binary, options.discover)
+            : entry.kind === "dsh-electron"
+              ? dshInventory(
+                  inspect(entry, dshProbe, dir),
+                  version,
+                  entry.pinned && !!process.env.TORCHLING_DEEPSEEK_API_KEY,
+                )
+              : await probeAcp(
+                  entry.binary,
+                  [...prefix, ...driver.args],
+                  { ...environment(), ...env },
+                  dir,
+                );
+        const proof =
+          platform === "win32" && info.loggedIn
+            ? await options.verifyIsolation?.(entry.binary, version, id)
+            : undefined;
+        return report(agentProbe(id, version, info, proof, platform));
+      } catch (error) {
+        const issue = known(error instanceof Error ? error.message : "");
+        const status =
+          issue === "login_required"
+            ? "not_logged_in"
+            : issue === "entry_missing"
+              ? "not_installed"
+              : issue === "protocol_incompatible"
+                ? "protocol_incompatible"
+                : "probe_failed";
+        return report({ ...agentProbe(id, version), status }, issue);
+      } finally {
+        if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
       }
-      if (id === "cursor" && !/\bacp\b/i.test(inspect(binary, "--help"))) {
-        agents.push(agentProbe(id, null));
-        continue;
-      }
-      const info =
-        id === "codex"
-          ? await discoverCodex(binary, options.discover)
-          : await probeAcp(binary, driver.args, environment(), homedir());
-      const proof =
-        win && info.loggedIn ? await options.verifyIsolation?.(binary, v, id) : undefined;
-      if (proof?.readOnly && proof.job) isolationVerified = true;
-      agents.push(agentProbe(id, v, info, proof, platform));
-    } catch (error) {
-      agents.push({
-        ...agentProbe(id, null),
-        status:
-          error instanceof Error && error.message === "protocol_incompatible"
-            ? "protocol_incompatible"
-            : "probe_failed",
-        reason: "入口、版本或协议未能核验，请重新探测",
-      });
-    }
-  }
-  return {
+    }),
+  );
+  const discovery: RuntimeDiscovery = {
     os: { platform, release: release(), arch: arch() },
     runtimeVersion,
     hostname: "local-runtime",
-    nodeKind: options.nodeKind ?? "remote",
+    nodeKind: options.nodeKind ?? "local",
     agents,
-    isolationVerified,
+    isolationVerified:
+      sandboxes.size > 0 ||
+      (!!options.verifyIsolation && agents.some((a) => a.status === "available")),
   };
+  return { discovery, sandboxes, diagnostics, hashes };
+}
+export async function probeLocalAgents(options: ProbeOptions = {}): Promise<RuntimeDiscovery> {
+  return (await scanLocal(undefined, options)).discovery;
 }

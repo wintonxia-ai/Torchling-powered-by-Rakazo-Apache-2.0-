@@ -79,7 +79,11 @@ export async function companyTransaction(database, url, work, { allowRc3Ledger =
       (SELECT count(*)=377 AND bool_and(finished_at IS NOT NULL AND rolled_back_at IS NULL)
         FROM public._prisma_migrations)
       AND (SELECT
-          (count(*)=150 AND min(step)=378 AND max(step)=527 AND bool_and(plan_sha256=$1))
+          (count(*)=151 AND min(step)=378 AND max(step)=528 AND bool_and(plan_sha256=$1))
+          OR (count(*)=150 AND min(step)=378 AND max(step)=527
+            AND bool_and(plan_sha256='5c2eba279d26c4497af3cd1f68e62a77242e9f73e5422d254556cb588031f181')
+            AND bool_or(step=527 AND path='yansheng/governance/prod-install/16-runtime-binding-grants.sql'
+              AND sha256='9bb02a5366b39d656657629421d7f5d766c4ad9ea6b796d337f4c755b43a9e40'))
           OR ($2::boolean AND count(*)=149 AND min(step)=378 AND max(step)=526
             AND bool_and(plan_sha256='b8d75e4fd349997dc4115a82969f33a128abbd5934518c15418718aacebfacdd')
             AND bool_or(step=526 AND path='yansheng/governance/prod-install/15-force.sql'

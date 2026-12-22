@@ -13,10 +13,9 @@ const picked = "border-primary bg-primary/10 font-semibold text-foreground";
 export const row =
   "flex w-full items-center justify-between gap-2 rounded-lg border px-3 py-2 text-start text-body-sm enabled:hover:bg-muted disabled:cursor-not-allowed disabled:bg-muted disabled:text-muted-foreground";
 export function reason(n: Computer, a: Agent) {
-  if (a.milestone === "m2_pending")
-    return `${a.status === "not_installed" ? "未安装　" : ""}M2 适配中　暂不可派发`;
-  if (available(n, a)) return "可用";
+  if (available(n, a)) return "隔离就绪，可用";
   if (a.reason) return a.reason;
+  if (a.status === "unavailable" && a.binaryVersion) return "已发现，尚未验证隔离";
   if (!n.online) return "已离线";
   if (!n.enabled) return "已停用";
   if (!n.capabilitiesFresh) return "能力信息已过期";
@@ -61,7 +60,9 @@ export function AgentConfigPanel({
               ? "电脑已停用，开启后可配置。"
               : !n.capabilitiesFresh
                 ? "能力信息已过期，请点击重新探测。"
-                : "在线，暂无可用智能体。请检查下方原因并重新探测。"}
+                : n.agents.some((a) => available(n, a))
+                  ? "原智能体不可用，请重新选择。"
+                  : "在线，暂无可用智能体。请检查下方原因并重新探测。"}
         </p>
       )}
       <div className={compact ? "space-y-4" : "grid grid-cols-1 items-start gap-5 md:grid-cols-3"}>
@@ -87,11 +88,12 @@ export function AgentConfigPanel({
               <span>
                 <strong>{a.displayName}</strong> {a.binaryVersion}
                 <span className="block text-caption">{reason(n, a)}</span>
-                {a.reason && a.reason !== reason(n, a) && (
-                  <span className="block text-caption font-normal">{a.reason}</span>
-                )}
               </span>
-              {a === agent ? <Check size={16} /> : <LockKeyhole size={14} className="shrink-0" />}
+              {a === agent ? (
+                <Check size={16} />
+              ) : (
+                !available(n, a) && <LockKeyhole size={14} className="shrink-0" />
+              )}
             </button>
           ))}
         </div>

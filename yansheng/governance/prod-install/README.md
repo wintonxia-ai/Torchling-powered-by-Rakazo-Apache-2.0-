@@ -23,7 +23,7 @@ node yansheng/governance/prod-install/install.mjs --check
 node yansheng/governance/prod-install/install.mjs --database empty_release
 ```
 
-命令遇错退出非零。成功时末条 JSON 事件为 `complete`。首轮应显示 `prisma=377, applied=150, skipped=0, forced=117, governanceForced=311`，复验应显示 `prisma=377, applied=0, skipped=150, forced=117, governanceForced=311`。禁止重放旧诊断清单。第 527 步是唯一可在已完成 526 步的 RC3 上单独执行的增量。
+命令遇错退出非零。成功时末条 JSON 事件为 `complete`。首轮应显示 `prisma=377, applied=151, skipped=0, forced=117, governanceForced=311`，复验应显示 `prisma=377, applied=0, skipped=151, forced=117, governanceForced=311`。禁止重放旧诊断清单。已完成 526 步的 RC3 可依次单独执行第 527 和 528 步。
 
 ## 顺序和恢复
 
@@ -36,3 +36,5 @@ node yansheng/governance/prod-install/install.mjs --database empty_release
 第 519–521 步依次载入私聊、群聊、富文件 SQL，发布目录须包含清单中的三份 apps/api/src/routes 文件。第 522–526 步建立受限投影和行策略，核验全部 311 张治理表与其中 117 张 a_* 表。仅适用于新空库，旧账本不可改写。新 API、Worker 与清单应配套部署。
 
 第 527 步为独立登录 tl_runtime_binding 补充列权限和租户策略。已开通的 RC3 仅用 tlowner 直连核实过的库，以 `psql -X -v ON_ERROR_STOP=1 -f yansheng/governance/prod-install/16-runtime-binding-grants.sql` 单独执行。先备份，低峰操作，遇锁超时先查明原因。禁止在业务库运行安装器、角色脚本或首开脚本，不改原账本。配套 API 需重建并使用已签名的独立 STAGE_A_RUNTIME_DB_URL。
+
+第 528 步只扩展 a_bot_harness_profiles 的引擎约束。完成第 527 步或等效在线补权后，备份并以 tlowner 直连，在低峰期执行 `psql -X -v ON_ERROR_STOP=1 -f yansheng/governance/prod-install/17-runtime-four-harnesses.sql`。可重复执行，保留原账本。锁超时或约束异常时回滚并核查。先升级数据库和服务端，再升级网页与客户端。

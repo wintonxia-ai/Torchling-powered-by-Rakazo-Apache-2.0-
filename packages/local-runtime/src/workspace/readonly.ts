@@ -158,7 +158,7 @@ export function snapshotReadonly(
       for (const item of readdirSync(source, { withFileTypes: true })) {
         if (++entries > 2048 || item.isSymbolicLink()) throw Error("unsafe snapshot");
         if (
-          /^(?:\.git|\.env.*|\.ssh|\.aws|\.codex|\.npmrc|\.config|auth\.json|\.mcp\.json|\.claude|\.gemini|\.cursor|\.dsh|credentials?.*|.*\.(?:pem|pfx|key|p12)|id_rsa|node_modules)$/i.test(
+          /^(?:\.git|\.env.*|\.ssh|\.aws|\.codex|\.npmrc|\.config|auth\.json|\.mcp\.json|\.claude|\.gemini|\.cursor(?:-agent)?|\.mimocode|\.mimo|\.deepseek|\.dsh|DeepSeek Harness|\.netrc|\.gnupg|\.azure|\.kube|credentials?.*|.*\.(?:pem|pfx|key|p12)|id_rsa|node_modules)$/i.test(
             item.name,
           )
         )

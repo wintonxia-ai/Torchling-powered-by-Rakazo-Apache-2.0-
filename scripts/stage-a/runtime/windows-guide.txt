@@ -1,0 +1,53 @@
+炬灵 CLI 3.0.2 使用说明
+
+适用于 64 位 Windows。请先安装 64 位 Node.js 24 或更高版本。
+完整解压到本地文件夹，在这个文件夹的地址栏输入 cmd，按回车。
+本包不含第三方引擎。请在本机安装并登录想使用的工具，可以同时安装多款。
+
+一、检查电脑
+
+torchling-runtime.cmd inspect
+检查炬灵程序能否启动。
+
+torchling-runtime.cmd doctor --json
+依次查看 Codex、小米 MiMo、DeepSeek Harness、Cursor Agent 的检查结果。
+Claude Code 和 Gemini CLI 只展示发现结果。看到“未找到”时，请检查安装是否完整。
+仅看到“未验证隔离”很正常，下一步再选文件夹。检查结果不会显示个人路径、登录令牌或任务内容。
+
+二、选择只读文件夹
+
+新建一个小文件夹，只放允许机器人查看的文件。不要选盘根、个人主目录或存放密码的文件夹。
+将下面的目录换成你自己的实际路径。
+
+torchling-runtime.cmd doctor --allow-readonly-root "D:\授权资料" --json
+
+这一步只用空白副本检查隔离能力，不会派发任务。隔离里的登录状态可能和桌面工具不同。
+隔离就绪后还需要管理员核对这台电脑、引擎和文件夹，加入服务器白名单。
+如有引擎提示缺少授权，请联系管理员。不要把登录文件或密钥发到聊天中。
+
+三、配对并连接
+
+在网页的电脑管理页领取一次性配对码。将下列示例地址换成单位提供的 HTTPS 地址。
+torchling-runtime.cmd pair --server https://torchling.example --no-start
+按提示输入配对码。不要把配对码写在命令中。
+
+torchling-runtime.cmd start --allow-readonly-root "D:\授权资料"
+保持窗口开启，回到网页启用电脑，重新探测，选择引擎、模型和机器人，再预览确认绑定。
+需要联网的引擎请先由管理员授权。正式任务只读取所选目录的副本，回复会发送回炬灵。
+仅想查看安装状态时可用 torchling-runtime.cmd start。重启后请重新运行合适的连接命令。
+按 Ctrl+C 断开。查看连接记录用 torchling-runtime.cmd status，解除配对用 torchling-runtime.cmd logout。
+
+管理员设置
+
+默认查找本机原生程序。小米 MiMo 使用 mimo，Cursor Agent 使用安装目录里的 node.exe 和 index.js，
+DeepSeek Harness 使用其桌面程序与配套脚本。请保留安装目录原有结构。不要指定 .cmd 或 .ps1 文件。
+可用 TORCHLING_AGENT_ID 限定允许只读自检的引擎，用逗号分隔 codex,xiaomi,dsh,cursor。
+如需指明入口，可设置 TORCHLING_CODEX、TORCHLING_XIAOMI、TORCHLING_DSH、TORCHLING_CURSOR。
+为这些变量名加 _SHA256 固定核准过的程序摘要，多文件安装额外加 _BUNDLE_SHA256 固定依赖摘要。
+请使用独立核验过的值。程序或依赖更新后需重新核验。服务器需逐条核对 agentId、protocolVersion、
+deviceId、version、rootRef、binaryDigest、hostDigest 和出现时的 bundleDigest。
+仅对已核准的程序配置本机登录授权。Codex 可指定 TORCHLING_CODEX_AUTH_FILE 指向 auth.json，
+并用 TORCHLING_CODEX_CODE_MODE_HOST_SHA256 核对配套程序。需要外网时设置 TORCHLING_INTERNET_CLIENT=1。
+如对应版本支持，可用本机受保护的环境设置 TORCHLING_MIMO_API_KEY、TORCHLING_CURSOR_API_KEY、
+TORCHLING_DEEPSEEK_API_KEY。密钥只交给摘要已核准、获准联网的对应隔离进程。
+DeepSeek Harness 检查默认模型与授权配置。实际账号是否可用需用无敏感信息的任务验证。

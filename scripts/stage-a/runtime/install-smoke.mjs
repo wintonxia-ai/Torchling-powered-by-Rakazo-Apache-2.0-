@@ -55,7 +55,12 @@ try {
     ...version,
     os: { platform: manifest.platform, arch: manifest.arch, release: doctor.os.release },
     path: { entries: 1, absolute: 1 },
-    agents: ["codex", "cursor", "dsh"].map((agentId) => ({ agentId, status: "not_installed" })),
+    agents: ["codex", "claude_code", "gemini_cli", "cursor", "dsh", "xiaomi"].map((agentId) => ({
+      agentId,
+      status: "not_installed",
+      reasonCode: "entry_missing",
+      reason: "未找到本机安装入口",
+    })),
   });
   assert.match(doctor.os.release, /^[\d.]+$/);
   verifyPackage(installed, trust);

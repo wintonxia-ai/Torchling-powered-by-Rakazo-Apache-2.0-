@@ -3832,6 +3832,13 @@
       "phase": "runtime",
       "role": "tlowner",
       "sha256": "9bb02a5366b39d656657629421d7f5d766c4ad9ea6b796d337f4c755b43a9e40"
+    },
+    {
+      "step": 528,
+      "path": "yansheng/governance/prod-install/17-runtime-four-harnesses.sql",
+      "phase": "runtime",
+      "role": "tlowner",
+      "sha256": "4078f8141f3dddd9b6a582c0b58a66e08c776407307cbf26cf6ed5401851dde4"
     }
   ]
 }

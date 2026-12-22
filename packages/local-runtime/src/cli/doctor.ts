@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
 import { StageAVersionSchema } from "@rakazo/contracts/stage-a";
-import { probeLocalAgents, runtimeVersion } from "../discovery/probe-agents.js";
+import { runtimeVersion, scanLocal } from "../discovery/probe-agents.js";
 import { atomic, privateText, slot } from "./credentials.js";
 import type { Profile } from "./pair-store.js";
 import { profiles } from "./pair-store.js";
@@ -10,8 +10,12 @@ export const version = {
   protocolVersion: StageAVersionSchema.value,
   node: process.versions.node,
 };
-export async function doctor() {
-  const { agents, os } = await probeLocalAgents();
+export async function doctor(root?: string) {
+  const {
+    discovery: { agents, os },
+    diagnostics,
+    hashes,
+  } = await scanLocal(root);
   const entries = (process.env.PATH ?? "").split(delimiter).filter(Boolean);
   return {
     ...version,
@@ -21,7 +25,11 @@ export async function doctor() {
       release: os.release.match(/^[0-9.]+/)?.[0] ?? null,
     },
     path: { entries: entries.length, absolute: entries.filter(isAbsolute).length },
-    agents: agents.map(({ agentId, status }) => ({ agentId, status })),
+    agents: agents.map(({ agentId, admission, protocolVersion, models }) => ({
+      ...diagnostics.get(agentId),
+      ...hashes.get(agentId),
+      ...(admission ? { ...admission, protocolVersion, modelCount: models.length } : {}),
+    })),
   };
 }
 const states = [

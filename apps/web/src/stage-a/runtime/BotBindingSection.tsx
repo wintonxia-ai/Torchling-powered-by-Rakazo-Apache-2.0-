@@ -37,6 +37,8 @@ export function BindingAction({
   const preview = operation?.preview;
   const now = useNow(preview ? 1000 : null);
   const expired = !!preview && Date.parse(preview.expiresAt) <= now;
+  const changed =
+    !!operation?.input.target && (!target || !sameTarget(operation.input.target, target));
   const blocked = !!preview && (preview.activeWorkCount > 0 || preview.blockingRuns.length > 0);
   const save = useSave({
     save: async ({ input, preview }: Operation) => {
@@ -92,6 +94,7 @@ export function BindingAction({
       {preview.before && <p>原配置　{old ? "旧版绑定" : chain(preview.before)}</p>}
       <p>{preview.after ? "新配置　" + chain(preview.after) : "解绑后暂停新任务派发。"}</p>
       {preview.before && <p>原目录授权不会随绑定转移。</p>}
+      {changed && <p role="alert">配置已变化，请重新预览。</p>}
       {blocked && <p role="alert">仍有未结束的任务，请先停止或核对。</p>}
       {expired && <p role="alert">预览已过期，请重新预览。</p>}
       {save.error && <p role="alert">{save.error.message}</p>}
@@ -106,6 +109,7 @@ export function BindingAction({
             save.pending ||
             expired ||
             blocked ||
+            changed ||
             (!!save.error && !(save.error instanceof Uncertain))
           }
           onClick={() => save.run(operation)}

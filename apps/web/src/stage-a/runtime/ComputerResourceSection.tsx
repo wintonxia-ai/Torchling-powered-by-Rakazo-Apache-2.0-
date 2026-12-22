@@ -358,8 +358,7 @@ export function ComputerResourceSection({
                         title={reason(n, a)}
                         key={a.agentId}
                       >
-                        {a.displayName}　{" "}
-                        {a.milestone === "m2_pending" ? "M2 适配中" : reason(n, a)}
+                        {a.displayName}　 {reason(n, a)}
                       </span>
                     ))}
                     {!n.agents.length && "暂无发现结果"}

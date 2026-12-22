@@ -7,6 +7,7 @@ import {
   LeaseSchema,
   LocalRuntimeProtocolSchema,
   ReadonlyGrantSchema,
+  RuntimeEngineSchema,
 } from "@rakazo/contracts/stage-a";
 import type { PoolClient } from "pg";
 import { profileDigest, requireBindingRole, runtimeDigest, tenantKeys } from "./profiles.js";
@@ -19,7 +20,8 @@ function metadata(f: Dispatch) {
     !grant ||
     !profile ||
     runtimeDigest(body) !== digest ||
-    profile.agentId !== "codex" ||
+    !RuntimeEngineSchema.safeParse(profile.agentId).success ||
+    lease.deviceId !== f.deviceId ||
     profile.permissionMode !== "read_only" ||
     profile.deviceId !== f.deviceId ||
     lease.deviceId !== lease.installationId ||
@@ -88,7 +90,7 @@ export async function registerOperation(
   }
   await db.query(
     `INSERT INTO torchling_governance.a_local_run(org,space_id,user_id,bot_id,work_id,run_id,dispatch_id,command_id,binding_id,binding_revision,installation_id,account_ref,engine_ref,workspace_ref,base_sha,session_ref,checkpoint_ref,state)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'codex',$13,$14,$15,$16,'queued')`,
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'queued')`,
     [
       ...keys,
       s.botId,
@@ -100,6 +102,7 @@ export async function registerOperation(
       b.bindingRevision,
       b.installationId,
       b.accountRef,
+      m.profile.agentId,
       q.rootRef,
       f.spec.digest,
       f.operationId,
@@ -127,6 +130,9 @@ export async function readOperation(db: PoolClient, s: Scope, run: string) {
     grant.spaceId !== s.spaceId ||
     grant.userId !== s.userId ||
     grant.botId !== s.botId ||
+    !RuntimeEngineSchema.safeParse(profile.agentId).success ||
+    r.engine_ref !== profile.agentId ||
+    profile.deviceId !== lease.deviceId ||
     r.session_ref !== operationId ||
     r.command_id !== commandId ||
     r.workspace_ref !== grant.rootRef ||
@@ -144,6 +150,7 @@ export async function readOperation(db: PoolClient, s: Scope, run: string) {
     lease,
     digest,
     grant,
+    profile,
     profileDigest: profileDigest(profile),
     state: String(r.state),
     phase: r.turn_ref as string | null,

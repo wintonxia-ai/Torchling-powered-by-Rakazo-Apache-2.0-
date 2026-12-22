@@ -2,10 +2,14 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { discoverCodexProtocol, StageAVersionSchema } from "@rakazo/contracts/stage-a";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import runtime from "../../package.json" with { type: "json" };
 import { main } from "./index.js";
 
+beforeEach(() => {
+  vi.stubEnv("APPDATA", undefined);
+  vi.stubEnv("LOCALAPPDATA", undefined);
+});
 afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllEnvs();
@@ -39,9 +43,11 @@ it("does not print PATH, host, environment or credentials, or require pairing", 
     node: process.versions.node,
     os: { platform: process.platform, arch: process.arch, release: expect.any(String) },
     path: { entries: 1, absolute: 0 },
-    agents: ["codex", "claude_code", "gemini_cli", "cursor", "dsh"].map((agentId) => ({
+    agents: ["codex", "claude_code", "gemini_cli", "cursor", "dsh", "xiaomi"].map((agentId) => ({
       agentId,
       status: "not_installed",
+      reasonCode: "entry_missing",
+      reason: expect.any(String),
     })),
   });
 });
@@ -59,7 +65,9 @@ it.runIf(process.platform === "win32")(
       expect(raw).not.toContain("runtime shim");
       expect(JSON.parse(raw).agents).toContainEqual({
         agentId: "dsh",
-        status: "experimental_blocked",
+        status: "probe_failed",
+        reasonCode: "shim_only",
+        reason: expect.any(String),
       });
     } finally {
       rmSync(dir, { recursive: true, force: true });

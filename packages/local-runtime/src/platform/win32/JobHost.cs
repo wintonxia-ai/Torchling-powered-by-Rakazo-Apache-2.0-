@@ -180,7 +180,7 @@ class JobHost {
  }
  static int Main(string[] args){
    if(args.Length==1&&args[0]=="inspect"){
-     try{int budget=2048;Inspect(Console.ReadLine(),ref budget);return 0;}catch{return 125;}
+     try{Console.InputEncoding=new UTF8Encoding(false,true);int budget=2048;Inspect(Console.ReadLine(),ref budget);return 0;}catch{return 125;}
    }
    IntPtr job=CreateJobObject(IntPtr.Zero,null); Proc p=new Proc();
    try {

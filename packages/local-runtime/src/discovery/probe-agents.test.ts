@@ -41,7 +41,7 @@ it("requires an authenticated engine, a model list and verified capabilities", (
 });
 it.each(["cursor", "dsh"] as const)("never enables %s through a Codex proof", (id) => {
   expect(agentProbe(id, "1", info, proof)).toMatchObject({
-    status: "experimental_blocked",
+    status: "protocol_incompatible",
     supportedPermissionModes: [],
   });
 });

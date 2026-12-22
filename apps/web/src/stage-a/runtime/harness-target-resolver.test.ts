@@ -12,7 +12,16 @@ it("never resolves a target on a device with a withdrawn client or no supported 
 it("drops stale write authority and uses the other device's supported default effort", () => {
   for (const mode of ["approve_writes", "workspace_write_approved"] as const) {
     expect(allows(laptop, laptop.agents[0]!, mode)).toBe(false);
-    expect(resolveTarget(laptop, { ...target, permissionMode: mode })).toEqual({
+    expect(
+      resolveTarget(
+        {
+          ...laptop,
+          isolationVerified: true,
+          agents: laptop.agents.map((a) => ({ ...a, supportedPermissionModes: ["read_only"] })),
+        },
+        { ...target, permissionMode: mode },
+      ),
+    ).toEqual({
       ...target,
       deviceId: laptop.deviceId,
       modelId: "compact",
@@ -20,9 +29,7 @@ it("drops stale write authority and uses the other device's supported default ef
       permissionMode: "read_only",
     });
   }
-  expect(resolveTarget({ ...computer, isolationVerified: false }, target)?.permissionMode).toBe(
-    "read_only",
-  );
+  expect(resolveTarget({ ...computer, isolationVerified: false }, target)).toBeUndefined();
   expect(resolveTarget({ ...laptop, isolationVerified: true }, target)?.permissionMode).toBe(
     "read_only",
   );
@@ -38,6 +45,7 @@ it("keeps a supported effort on model change, then falls back to a valid default
   expect(
     resolveTarget({
       ...laptop,
+      isolationVerified: true,
       agents: [{ ...agent, models: [{ ...agent.models[0]!, defaultReasoningEffort: "medium" }] }],
     })?.reasoningEffort,
   ).toBe("low");

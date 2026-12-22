@@ -84,7 +84,37 @@ export function localRuntimeLoopback(value: string, scheme: "http" | "ws", enabl
   }
 }
 export const RuntimePlatformSchema = z.enum(["win32", "darwin", "linux"]);
-export const AgentIdSchema = z.enum(["codex", "claude_code", "gemini_cli", "cursor", "dsh"]);
+export const AgentIdSchema = z.enum([
+  "codex",
+  "claude_code",
+  "gemini_cli",
+  "cursor",
+  "dsh",
+  "xiaomi",
+]);
+export const RuntimeProtocolSchema = z.enum([
+  "app-server/stdio",
+  "acp-v1",
+  "acp-v2",
+  "dsh-headless-jsonl/v1",
+]);
+export const RuntimeEngineSchema = z.enum(["codex", "xiaomi", "cursor", "dsh"]);
+export const engineNames = {
+  codex: "Codex",
+  cursor: "Cursor Agent",
+  dsh: "DeepSeek Harness",
+  xiaomi: "小米 MiMo",
+  claude_code: "Claude Code",
+  gemini_cli: "Gemini CLI",
+} as const satisfies Record<z.infer<typeof AgentIdSchema>, string>;
+export function supportsProtocol(id: z.infer<typeof AgentIdSchema>, protocol: string | null) {
+  if (id === "codex") return protocol === "app-server/stdio";
+  if (id === "dsh" && protocol === "dsh-headless-jsonl/v1") return true;
+  return (
+    (id === "cursor" || id === "dsh" || id === "xiaomi") &&
+    (protocol === "acp-v1" || protocol === "acp-v2")
+  );
+}
 export const ReasoningEffortSchema = z.enum(["low", "medium", "high", "xhigh", "default"]);
 export const PermissionModeSchema = z.enum([
   "read_only",
@@ -117,6 +147,7 @@ export const RuntimeModelSchema = z
 export const RuntimeAdmissionSchema = z.strictObject({
   rootRef: DigestSchema,
   binaryDigest: DigestSchema,
+  bundleDigest: DigestSchema.optional(),
   hostDigest: DigestSchema,
 });
 export const ReadonlyGrantSchema = z.strictObject({

@@ -1,5 +1,11 @@
 import type { AgentProbe, HarnessTarget, Scope } from "@rakazo/contracts/stage-a";
-import { incompatibleRuntime, RuntimeFactsSchema, runtimePolicy } from "@rakazo/contracts/stage-a";
+import {
+  engineNames,
+  incompatibleRuntime,
+  RuntimeFactsSchema,
+  runtimePolicy,
+  supportsProtocol,
+} from "@rakazo/contracts/stage-a";
 import type { Pool, PoolClient } from "@rakazo/db";
 import {
   liveSession,
@@ -51,13 +57,6 @@ export async function botScope(db: PoolClient, s: Scope, botId: string) {
   }
   throw new RuntimeFailure("FORBIDDEN");
 }
-const labels = {
-  codex: ["Codex", "OpenAI Codex 本机执行"],
-  claude_code: ["Claude Code", "Claude Code ACP"],
-  gemini_cli: ["Gemini CLI", "Gemini CLI ACP"],
-  cursor: ["Cursor", "Cursor CLI ACP"],
-  dsh: ["DeepSeek Harness", "DeepSeek Harness ACP"],
-} as const;
 export function agentView(
   a: AgentProbe,
   device: {
@@ -69,23 +68,21 @@ export function agentView(
   },
 ) {
   const m1 =
-    a.protocolVersion === "app-server/stdio" ||
-    (!!a.admission && ["acp-v1", "acp-v2"].includes(a.protocolVersion ?? ""));
+    !!a.admission &&
+    supportsProtocol(a.agentId, a.protocolVersion) &&
+    a.supportedPermissionModes.length === 1;
   const modes = a.supportedPermissionModes.filter(
     (p) => m1 && p === "read_only" && device.isolationVerified,
   );
   const { admission: _pins, ...safe } = a;
-  const [displayName, providerLabel] = labels[a.agentId];
+  const displayName = engineNames[a.agentId],
+    providerLabel = displayName + " 本机执行";
   return {
     ...safe,
     displayName,
     providerLabel,
     milestone: m1 ? "m1_ready" : "m2_pending",
-    status: !m1 && a.status !== "not_installed" ? "experimental_blocked" : a.status,
-    reason: m1 ? a.reason : a.status === "not_installed" ? a.reason : "M2 适配中，暂不可派发",
-    dataScopeNote: m1
-      ? "仅发送本次授权工作区文件，不含企业规范全文与个人凭据"
-      : "M2 适配完成后开放",
+    dataScopeNote: "仅发送本次授权工作区文件，不含企业规范全文与个人凭据",
     supportedPermissionModes: modes,
     defaultPermissionMode: modes[0] ?? null,
     dispatchable:
@@ -223,7 +220,7 @@ export async function readBots(
             deviceName: row.name ?? "已撤销电脑",
             nodeKind: node?.nodeKind ?? null,
             agentId: target?.agentId ?? null,
-            agentName: target ? labels[target.agentId][0] : null,
+            agentName: target ? engineNames[target.agentId] : null,
             modelId: target?.modelId ?? null,
             reasoningEffort: target?.reasoningEffort ?? null,
             permissionMode: target?.permissionMode ?? null,
@@ -244,17 +241,18 @@ export async function catalog(
   online: (id: string, session: string) => boolean,
   runtimeAvailable: boolean,
   policy = runtimePolicy(),
-  admitted: (deviceId: string) => boolean = () => false,
+  admitted: (deviceId: string, agentId: AgentProbe["agentId"]) => boolean = () => false,
 ) {
   const { spaces, nodes } = await transact(pool, s, async (db) => {
     if (!(await liveSession(db, s.userId, session))) throw new RuntimeFailure("UNAUTHORIZED");
     return { spaces: await ownedSpaces(db, s), nodes: await runtimeNodes(db, s, online, policy) };
   });
   for (const n of nodes)
-    if (!admitted(n.deviceId))
-      for (const agent of n.agents) {
+    for (const agent of n.agents)
+      if (!admitted(n.deviceId, agent.agentId)) {
         agent.dispatchable = false;
-        if (agent.status === "available") agent.reason = "仅可发现，未启用或未准入只读执行";
+        if (agent.status === "available" && agent.milestone === "m1_ready" && n.online)
+          agent.reason = "隔离就绪，服务端未加入白名单";
       }
   const partialErrors = nodes
     .filter((n) => !n.online)

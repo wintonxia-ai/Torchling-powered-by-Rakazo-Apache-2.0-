@@ -97,6 +97,10 @@ export async function launchJob(
   }
   const processRef = JSON.stringify(record);
   return {
+    async terminate() {
+      if ((await this.stop(processRef, async () => {}, 0)) !== "exited")
+        throw Error("unknown process tree");
+    },
     processRef,
     pid: record.pid,
     stdin: child.stdin,

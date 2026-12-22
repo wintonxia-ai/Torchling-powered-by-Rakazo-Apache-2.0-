@@ -42,7 +42,10 @@ function treeBlock(l: Listener, finished = false): MessageBlock {
 }
 export class RuntimeReplies {
   private listeners = new Map<string, Listener>();
-  constructor(private find: Lookup) {}
+  constructor(
+    private find: Lookup,
+    private admitted?: (input: ReadonlyRegistration["dispatch"]) => boolean,
+  ) {}
   async listen(
     input: ReadonlyRegistration,
     execute: () => Promise<boolean>,
@@ -126,6 +129,7 @@ export class RuntimeReplies {
     if (!l) return;
     const f = l.input.dispatch;
     if (
+      (this.admitted && !this.admitted(f)) ||
       e.commandId !== f.commandId ||
       e.fence !== f.lease.fence ||
       e.connectionId !== f.connectionId ||

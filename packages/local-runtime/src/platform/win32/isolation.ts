@@ -3,12 +3,18 @@ import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import type { AgentProbe } from "@rakazo/contracts/stage-a";
+import type { Installation } from "../../discovery/installation.js";
+import { bundle, launchSpec } from "../../discovery/installation.js";
 import { agentProbe, runtimeVersion } from "../../discovery/probe-agents.js";
 import { driverRegistry, drivers } from "../../harness/driver.js";
+import { headless } from "../../harness/dsh.js";
 import { checkRoot, exactFile, readonlyRoot, snapshotReadonly } from "../../workspace/readonly.js";
 import { launchJob } from "./job.js";
 
 export type Configuration = {
+  installation?: Installation;
+  version?: string;
+  failure?: (code: string) => void;
   root: string;
   host: string;
   binary: string;
@@ -19,14 +25,33 @@ export type Configuration = {
   authFile?: string;
   internetClient?: boolean;
 };
-function environment(dir: string, config?: Configuration) {
+function environment(dir: string, config?: Configuration): NodeJS.ProcessEnv {
   if (config?.authFile) {
     readonlyRoot(dirname(config.authFile));
     if (basename(config.authFile) !== "auth.json") throw Error("invalid credential file");
   }
   const system = process.env.SystemRoot;
   if (!system || !isAbsolute(system)) throw Error("invalid system directory");
+  const extra: NodeJS.ProcessEnv = {};
+  const entry = config?.installation;
+  if (entry) {
+    Object.assign(extra, launchSpec(entry).env);
+    if (entry.kind === "dsh-electron") extra.DSH_HOME = join(dir, ".dsh");
+    if (entry.pinned && config?.internetClient) {
+      const variable =
+        config.agentId === "xiaomi"
+          ? "MIMO_API_KEY"
+          : config.agentId === "cursor"
+            ? "CURSOR_API_KEY"
+            : entry.kind === "dsh-electron"
+              ? "DEEPSEEK_API_KEY"
+              : undefined;
+      if (variable && process.env["TORCHLING_" + variable])
+        extra[variable] = process.env["TORCHLING_" + variable];
+    }
+  }
   return {
+    ...extra,
     SystemRoot: system,
     WINDIR: system,
     TL_AUTH_SOURCE: config?.authFile,
@@ -48,13 +73,19 @@ function file(path: string, hash: string) {
 }
 export async function verifyIsolation(config: Configuration) {
   if (process.platform !== "win32" || process.arch !== "x64") return;
+  let stage = "root_rejected";
   try {
     const root = readonlyRoot(config.root);
     const id = config.agentId ?? "codex";
     if (!driverRegistry.isAdmitted(id) || (config.authFile && id !== "codex")) return;
-    const driver = drivers[id];
+    const entry = config.installation;
+    const driver =
+      entry?.kind === "dsh-electron"
+        ? headless(config.version ?? "", !!environment(root.path, config).DEEPSEEK_API_KEY)
+        : drivers[id];
     const { host, binary, binaryDigest, hostDigest } = config;
     // The CLI always supplies agentId. Legacy single-file test peers omit it.
+    stage = "companion_missing";
     const install =
       id === "codex" &&
       (config.agentId !== undefined ||
@@ -74,26 +105,43 @@ export async function verifyIsolation(config: Configuration) {
     }
     function snapshotFor(empty: boolean, sha256?: string) {
       // Inspect also rejects Windows reparse tags that lstat may not classify as links.
+      stage = "companion_missing";
       if (install) inspect(install.path);
-      return snapshotReadonly(
-        root,
-        file(binary, binaryDigest),
-        empty,
-        install && { install, sha256 },
-      );
+      stage = "binary_digest_mismatch";
+      const engine = file(binary, binaryDigest);
+      stage = "companion_missing";
+      const result = snapshotReadonly(root, engine, empty, install && { install, sha256 });
+      try {
+        stage = "binary_digest_mismatch";
+        if (entry) bundle(entry, result.folder);
+        const prefix = entry ? launchSpec(entry, result.folder).prefix : [];
+        // The sealed snapshot contains no links. Avoid Node traversing inaccessible volume ancestors.
+        if (prefix.length) prefix.unshift("--preserve-symlinks", "--preserve-symlinks-main");
+        return {
+          ...result,
+          args: [...prefix, ...(empty ? (driver.probeArgs ?? driver.args) : driver.args)],
+        };
+      } catch (error) {
+        result.release();
+        throw error;
+      }
     }
     const check = () => {
       checkRoot(root);
+      stage = "host_digest_mismatch";
+      readonlyRoot(dirname(host));
       file(host, hostDigest);
+      stage = "root_rejected";
       inspect(root.path);
     };
     environment(root.path, config);
     check();
     const probe = snapshotFor(true, config.codeModeHostDigest);
+    stage = "job_failed";
     const job = await launchJob(
       host,
       probe.exe,
-      driver.args,
+      probe.args,
       probe.work,
       environment(probe.state, config),
       { job: probe.job, until: () => Date.now() + 4000 },
@@ -109,15 +157,24 @@ export async function verifyIsolation(config: Configuration) {
         clearInterval(renew);
       }
     }, 1000);
+    stage = "protocol_incompatible";
     const info = await driver.probe(job, probe.work).finally(async () => {
       clearInterval(renew);
       if ((await job.stop(job.processRef, async () => {}, 0)) === "exited") probe.release();
     });
     const exit = await job.exit;
-    if (!exit.verified || exit.code !== 0 || !info.loggedIn || !info.models.length) return;
-    const version = info.userAgent.match(/\b\d+\.\d+\.\d+\b/)?.[0];
-    if (!version) return;
-    const admission = { rootRef: root.ref, binaryDigest, hostDigest };
+    if (!exit.verified || exit.code !== 0) throw Error("job_failed");
+    if (!info.loggedIn) throw Error("sandbox_login_required");
+    if (!info.models.length) throw Error("sandbox_no_models");
+    if (!driver.protocols.includes(info.protocolVersion)) throw Error("protocol_incompatible");
+    const version = config.version ?? info.userAgent.match(/\b\d+\.\d+\.\d+(?:-[\w.-]+)?/)?.[0];
+    if (!version) throw Error("version_invalid");
+    const admission = {
+      rootRef: root.ref,
+      binaryDigest,
+      hostDigest,
+      ...(entry?.bundleDigest ? { bundleDigest: entry.bundleDigest } : {}),
+    };
     const agent = {
       ...agentProbe(id, version, info, {
         job: true,
@@ -160,7 +217,7 @@ export async function verifyIsolation(config: Configuration) {
             );
           }
           if (until() <= Date.now()) throw Error("expired permit");
-          const task = await launchJob(host, snapshot.exe, driver.args, snapshot.work, env, {
+          const task = await launchJob(host, snapshot.exe, snapshot.args, snapshot.work, env, {
             job: snapshot.job,
             until,
             treeFixture,
@@ -172,7 +229,22 @@ export async function verifyIsolation(config: Configuration) {
         }
       },
     };
-  } catch {
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    config.failure?.(
+      message === "login_required"
+        ? "sandbox_login_required"
+        : /deadline|timeout/i.test(message)
+          ? "probe_timeout"
+          : [
+                "sandbox_login_required",
+                "sandbox_no_models",
+                "job_failed",
+                "version_invalid",
+              ].includes(message)
+            ? message
+            : stage,
+    );
     return;
   }
 }

@@ -1,21 +1,19 @@
-import { AgentIdSchema, localRuntimeLoopback } from "@rakazo/contracts/stage-a";
+import {
+  AgentIdSchema,
+  engineNames as engineLabels,
+  localRuntimeLoopback,
+  ReasoningEffortSchema,
+} from "@rakazo/contracts/stage-a";
 import { z } from "zod";
 
 const id = z.string().min(1);
 const count = z.number().int().nonnegative();
 const time = z.string().datetime();
 const kind = z.enum(["local", "remote"]);
-const effort = z.enum(["default", "none", "minimal", "low", "medium", "high", "xhigh"]);
+const effort = ReasoningEffortSchema;
 export const modes = ["read_only", "approve_writes", "workspace_write_approved"] as const;
 const permission = z.enum(modes);
 const agentId = AgentIdSchema;
-const engineLabels = {
-  codex: "Codex",
-  claude_code: "Claude Code",
-  gemini_cli: "Gemini CLI",
-  cursor: "Cursor",
-  dsh: "DeepSeek Harness",
-};
 const model = z.object({
   modelId: id,
   label: id,
@@ -211,8 +209,6 @@ export type Change = {
 
 export const intensity = {
   default: "默认",
-  none: "关闭",
-  minimal: "极低",
   low: "低",
   medium: "中",
   high: "高",
@@ -248,7 +244,7 @@ export function chain(t: Preview["before"] | Bot["binding"]) {
     .filter(Boolean)
     .join(" → ");
 }
-export function sameTarget(a: Preview["before"], b: Target | null) {
+export function sameTarget(a: Preview["before"] | Target, b: Target | null) {
   return a && b
     ? a.deviceId === b.deviceId &&
         a.agentId === b.agentId &&

@@ -45,11 +45,18 @@ export class AcpRpc {
         if (typeof m.id !== "number") throw Error("missing ACP id");
         const pending = this.pending.get(m.id);
         if (!pending) return;
-        if (m.error)
+        if (m.error) {
+          const code = record(m.error).code;
           pending.fail(
-            Error(record(m.error).code === -32601 ? "ACP method unavailable" : "ACP rejected"),
+            Error(
+              code === -32601
+                ? "ACP method unavailable"
+                : code === -32000
+                  ? "login_required"
+                  : "ACP rejected",
+            ),
           );
-        else pending.ok(record(m.result));
+        } else pending.ok(record(m.result));
         this.pending.delete(m.id);
       } catch {
         stop();
@@ -159,7 +166,7 @@ export async function probeAcp(
   env: NodeJS.ProcessEnv,
   cwd: string,
 ) {
-  if (/\.cmd$/i.test(binary)) throw Error("native ACP executable required");
+  if (/\.(?:cmd|ps1|bat)$/i.test(binary)) throw Error("native ACP executable required");
   const { CODEX_HOME: _codex, ...clean } = env;
   const child = spawn(binary, args, {
     env: clean,
@@ -174,7 +181,7 @@ export async function probeAcp(
     signal: signal as string | null,
   }));
   try {
-    return await discoverAcp({ stdin: child.stdin, stdout: child.stdout, exit });
+    return await discoverAcp({ stdin: child.stdin, stdout: child.stdout, exit }, cwd);
   } finally {
     if (child.exitCode === null) child.kill("SIGKILL");
     await exit.catch(() => {});

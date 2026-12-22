@@ -136,6 +136,27 @@ it("reads ACP facts without opening a session, and requires a separate job proof
   await expect(discoverAcp(acp(99).wire)).rejects.toThrow("protocol_incompatible");
   await expect(probeAcp("unsafe & shim.cmd", [], {}, process.cwd())).rejects.toThrow("native ACP");
 });
+it("redacts the ACP authentication error when session discovery needs a login", async () => {
+  const s = stdio();
+  s.listen((method, id) => {
+    if (method === "initialize")
+      s.send({ id, result: { protocolVersion: 1, agentInfo: { version: "1.2.3" } } });
+    else
+      s.send({
+        id,
+        error: {
+          code: method === "session/list_models" ? -32601 : -32000,
+          message: "private diagnostic",
+        },
+      });
+  });
+  await expect(discoverAcp(s.wire, process.cwd())).rejects.toThrow(/^login_required$/);
+  expect(s.calls.map((m) => m.method)).toEqual([
+    "initialize",
+    "session/list_models",
+    "session/new",
+  ]);
+});
 it("preserves ordered Codex deltas and ignores repeated item/turn summaries", async () => {
   const s = stdio();
   s.listen((method, id) => {

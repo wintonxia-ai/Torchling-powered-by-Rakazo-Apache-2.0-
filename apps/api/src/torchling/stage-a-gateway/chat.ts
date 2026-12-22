@@ -182,7 +182,7 @@ export async function localChat(
     reasoningEffort: binding.reasoningEffort,
   });
   if (!profile.success || !operations) throw unavailable();
-  const route = operations.chatRoute(binding.deviceId, botId);
+  const route = operations.chatRoute(binding.deviceId, botId, profile.data.agentId);
   if (
     !route ||
     route.peer.userId !== userId ||

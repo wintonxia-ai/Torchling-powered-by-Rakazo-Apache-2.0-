@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { HarnessTarget } from "@rakazo/contracts/stage-a";
 import { createPool } from "@rakazo/db";
-import { profileDigest } from "@rakazo/db/stage-a/runtime";
+import { profileDigest, runtimeDigest } from "@rakazo/db/stage-a/runtime";
 import { Hono } from "hono";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Mount } from "../stage-a-composition/status.js";
@@ -226,6 +226,7 @@ function bindingApi(botId: string, real?: ReturnType<typeof createPool>) {
 
   const state = {
     bound: true,
+    engine: choice.agentId as HarnessTarget["agentId"],
     mode: null as HarnessTarget["permissionMode"] | null,
     orders: [] as { state: string; showcase_archived_at: Date | null }[],
     run: null as { state: string; lockReleased: boolean } | null,
@@ -303,7 +304,24 @@ function bindingApi(botId: string, real?: ReturnType<typeof createPool>) {
         });
       if (q.includes("FROM torchling_governance.a_runtime_nodes")) {
         state.onTargetLock();
-        const { os, runtimeVersion, isolationVerified, agents, capabilitiesDigest } = inventory;
+        const { os, runtimeVersion, isolationVerified } = inventory;
+        const agents = inventory.agents.map((a) => ({
+          ...a,
+          agentId: state.engine,
+          protocolVersion:
+            state.engine === "codex"
+              ? "app-server/stdio"
+              : state.engine === "dsh"
+                ? "dsh-headless-jsonl/v1"
+                : "acp-v1",
+          admission: {
+            rootRef: "a".repeat(64),
+            binaryDigest: "b".repeat(64),
+            hostDigest: "c".repeat(64),
+          },
+          supportedPermissionModes: ["read_only"],
+        }));
+        const capabilitiesDigest = runtimeDigest({ os, runtimeVersion, isolationVerified, agents });
         return rows({
           enabled: true,
           fresh: true,
@@ -319,6 +337,7 @@ function bindingApi(botId: string, real?: ReturnType<typeof createPool>) {
 
   const pool = real ?? { connect: async () => db };
   const native = {
+    admitted: (_device: string, agentId: HarnessTarget["agentId"]) => agentId === state.engine,
     changed() {},
     find: () => ({
       gateway: { online: () => true, readyForDispatch: () => true },
@@ -535,5 +554,27 @@ it.each(["commit", "unbind"])(
     } finally {
       await real?.end();
     }
+  },
+);
+
+it.each(["xiaomi", "dsh", "cursor"] as const)(
+  "previews and binds an individually admitted %s",
+  async (agentId) => {
+    const { post, state } = bindingApi("bot");
+    state.bound = false;
+    state.engine = agentId;
+    const input = {
+      botId: "bot",
+      expectedRevision: 0,
+      requestId: randomUUID(),
+      target: { ...choice, agentId },
+    };
+    const preview = await post("preview", input);
+    expect(preview.status).toBe(200);
+    const { confirmationId } = (await preview.json()) as { confirmationId: string };
+    state.engine = "codex";
+    expect((await post("commit", { ...input, confirmationId })).ok).toBe(false);
+    state.engine = agentId;
+    expect((await post("commit", { ...input, confirmationId })).status).toBe(200);
   },
 );

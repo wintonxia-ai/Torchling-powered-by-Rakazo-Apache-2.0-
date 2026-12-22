@@ -2,6 +2,7 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { TLSSocket } from "node:tls";
 import type { UserDeviceHub } from "@rakazo/adapters";
+import type { AgentProbe, HarnessTarget } from "@rakazo/contracts/stage-a";
 import {
   incompatibleRuntime,
   localRuntimeLoopback,
@@ -17,6 +18,7 @@ import {
   disableNode,
   RuntimeFailure,
   runtimeScope,
+  supportsTarget,
   tenantKeys,
 } from "@rakazo/db/stage-a/runtime";
 import { WebSocketServer } from "ws";
@@ -127,7 +129,15 @@ export function runtimeService(
       ? new ReadonlyOperations(nativeDb, pool, execution.hosts, find, delivery)
       : undefined;
   const ops = operations ?? (execution?.enabled ? injected : undefined);
-  const admitted = (id: string) => !!operations?.admitted(id);
+  const admitted = (id: string, agentId?: AgentProbe["agentId"], target?: HarnessTarget) => {
+    const facts = find(id)?.gateway.facts();
+    return (
+      !!facts &&
+      (!target ||
+        (target.deviceId === id && target.agentId === agentId && supportsTarget(facts, target))) &&
+      !!operations?.admitted(id, facts, undefined, agentId)
+    );
+  };
   const watchers = new Set<(userId: string) => void>();
   const changed = (uid: string) => {
     for (const f of watchers) f(uid);

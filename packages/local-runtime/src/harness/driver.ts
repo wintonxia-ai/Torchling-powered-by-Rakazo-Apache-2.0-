@@ -14,6 +14,7 @@ export type HarnessDriver = {
   id: Id;
   names: string[];
   args: string[];
+  probeArgs?: string[];
   protocols: readonly string[];
   probe: (wire: Wire, cwd?: string) => ReturnType<AppServer["discover"]>;
   createHarness: (wire: Wire, snapshot: SnapshotScope) => Harness;
@@ -40,7 +41,11 @@ export const drivers: Record<Id, HarnessDriver> = {
   claude_code: acp("claude_code", ["claude-agent-acp", "claude-code-acp"], []),
   gemini_cli: acp("gemini_cli", ["gemini"], ["--acp"]),
   cursor: acp("cursor", ["cursor-agent"], ["acp"]),
-  dsh: acp("dsh", ["dsh"], ["acp"]),
+  dsh: {
+    ...acp("dsh", ["dsh", "deepseekharness"], ["acp"]),
+    protocols: ["acp-v1", "acp-v2", "dsh-headless-jsonl/v1"],
+  },
+  xiaomi: acp("xiaomi", ["mimo", "mimo-code"], ["acp", "--pure"]),
 };
 export const driverRegistry = {
   isAdmitted(id: Id, protocol?: string) {

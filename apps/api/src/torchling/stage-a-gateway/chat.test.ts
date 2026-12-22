@@ -11,7 +11,7 @@ import {
   runAsSystem,
   runAsTenant,
 } from "@rakazo/db";
-import { registerOperation, runtimeDigest } from "@rakazo/db/stage-a/runtime";
+import { readOperation, registerOperation, runtimeDigest } from "@rakazo/db/stage-a/runtime";
 import { expect, it, vi } from "vitest";
 import { sendAsUser } from "../../threads/thread-send.js";
 import { resolveThreadTarget } from "../../threads/thread-target.js";
@@ -32,16 +32,20 @@ function setup(
   bound = true,
   online = true,
   real?: { prisma: PrismaClient; actor: typeof actor; target: typeof target },
+  agentId = "codex",
 ) {
+  const selected = { ...profile, agentId };
   const owner = real?.actor ?? actor;
+  let saved: unknown[] = [];
   const db = {
-    query: async (query: string) => {
+    query: async (query: string, args: unknown[] = []) => {
+      if (query.includes("INSERT INTO torchling_governance.a_local_run")) saved = args;
       const rows = query.includes("FROM public.bots")
         ? [real?.target ?? target]
         : query.includes("device_binding_events") && bound
           ? [{ id: randomUUID(), device_id: "dev", version: "1" }]
           : query.includes("a_bot_harness_profiles")
-            ? [{ ...profile, profile_digest: runtimeDigest(profile) }]
+            ? [{ ...selected, profile_digest: runtimeDigest(selected) }]
             : [];
       return {
         rows,
@@ -63,6 +67,31 @@ function setup(
   const prisma = { run: { findFirst: vi.fn(async () => ({ id: runId })) } };
   const execute = vi.fn(async (input: ReadonlyRegistration) => {
     await registerOperation(db as never, input);
+    expect(saved[12]).toBe(agentId);
+    const load = async (engine: string) =>
+      readOperation(
+        {
+          query: async () => ({
+            rows: [
+              {
+                engine_ref: engine,
+                command_id: saved[7],
+                binding_id: saved[8],
+                binding_revision: saved[9],
+                installation_id: saved[10],
+                account_ref: saved[11],
+                workspace_ref: saved[13],
+                session_ref: saved[15],
+                checkpoint_ref: saved[16],
+              },
+            ],
+          }),
+        } as never,
+        input.scope,
+        input.dispatch.runId,
+      );
+    expect((await load(agentId)).profile).toEqual(selected);
+    await expect(load("foreign")).rejects.toThrow("invalid authority");
     const f = input.dispatch,
       runId = f.runId;
     const frame = {
@@ -104,12 +133,12 @@ function setup(
     replies,
     execute,
     delivery: { revoke: vi.fn() },
-    chatRoute: () =>
-      online
+    chatRoute: (_device: string, _bot: string, id: string) =>
+      online && id === agentId
         ? {
             peer,
             agent: {
-              agentId: "codex",
+              agentId,
               supportedPermissionModes: ["read_only"],
               models: [{ modelId: "model", supportedReasoningEfforts: ["medium"] }],
             },
@@ -269,4 +298,14 @@ it.runIf(process.env.VERIFY_DATABASE === "1" && !!process.env.DATABASE_URL)(
     }
   },
   20000,
+);
+
+it.each(["cursor", "xiaomi", "dsh"])(
+  "registers and sends only the bound %s profile",
+  async (agentId) => {
+    const { send, execute } = setup(true, true, undefined, agentId);
+    await send();
+    await vi.waitFor(() => expect(execute).toHaveBeenCalledOnce());
+    expect(execute.mock.calls[0]?.[0].dispatch.profile?.agentId).toBe(agentId);
+  },
 );

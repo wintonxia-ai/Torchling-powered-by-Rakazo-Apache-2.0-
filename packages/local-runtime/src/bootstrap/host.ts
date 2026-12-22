@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { scanLocal } from "../discovery/probe-agents.js";
 import { readonlyDiscovery, runtimeVersion } from "../discovery/probe-agents.js";
 import { jobReference } from "../evidence/collect.js";
 import { Turn } from "../harness/turn.js";
@@ -24,7 +25,9 @@ function permitLatch() {
   });
   return { promise, resolve };
 }
+type Scan = Awaited<ReturnType<typeof scanLocal>>;
 type Attempt = {
+  sandbox: Verified;
   frame: Dispatch;
   identity: Identity;
   until: number;
@@ -43,12 +46,16 @@ type Observe = (
 ) => void;
 
 export function readonlyHost(
-  sandbox: Verified,
+  source: Verified | { initial: Scan; refresh(): Promise<Scan> },
   observe?: Observe,
   treeFixture = false,
 ): RuntimePorts {
   const attempts = new Map<string, Attempt>();
-  const root = sandbox.root;
+  const multi = "initial" in source ? source : undefined;
+  let current = multi?.initial;
+  let first = true;
+  let running: Promise<Scan> | undefined;
+  const single = "agent" in source ? source : undefined;
   function get(run: string) {
     const a = attempts.get(run);
     if (!a) throw Error("missing authority");
@@ -61,7 +68,14 @@ export function readonlyHost(
     observe?.(a.frame.runId, "frozen", 0);
     a.permit.resolve();
     const job = a.process?.task;
-    if (job) void job.stop(job.processRef, async () => {}, 0);
+    if (job)
+      void job.stop(
+        job.processRef,
+        async () => {
+          await a.turn?.interrupt();
+        },
+        a.turn ? 300 : 0,
+      );
   }
   function watch(a: Attempt, until: number) {
     clearTimeout(a.timer);
@@ -69,15 +83,34 @@ export function readonlyHost(
   }
   return {
     preflight() {
-      sandbox.check();
+      single?.check();
     },
     async discover() {
-      checkRoot(root);
-      return readonlyDiscovery(sandbox.agent);
+      if (single) {
+        checkRoot(single.root);
+        return readonlyDiscovery(single.agent);
+      }
+      if (!multi || !current) throw Error("missing scan");
+      if (first) {
+        first = false;
+        return current.discovery;
+      }
+      running ??= multi.refresh().finally(() => {
+        running = undefined;
+      });
+      current = await running;
+      for (const attempt of attempts.values()) {
+        const agent = current.sandboxes.get(attempt.sandbox.agent.agentId)?.agent;
+        if (!agent || digest(agent) !== digest(attempt.sandbox.agent)) freeze(attempt);
+      }
+      return current.discovery;
     },
     prepare(f) {
       const q = f.grant,
         p = f.profile;
+      const sandbox = single ?? (p && current?.sandboxes.get(p.agentId));
+      if (!sandbox || running) throw Error("unverified engine");
+      const root = sandbox.root;
       const { accountRef, deviceId, installationId, bindingId, bindingRevision } = f.lease;
       if (
         !q ||
@@ -118,7 +151,7 @@ export function readonlyHost(
         if (prior.frame.digest !== f.digest) freeze(prior);
         return;
       }
-      const a = { frame: f, identity, until: 0, permit: permitLatch(), frozen: false };
+      const a = { sandbox, frame: f, identity, until: 0, permit: permitLatch(), frozen: false };
       attempts.set(f.runId, a);
       watch(a, Date.now() + 4000);
     },
@@ -150,7 +183,7 @@ export function readonlyHost(
       }
       if (until <= a.until) return;
       try {
-        checkRoot(root);
+        checkRoot(a.sandbox.root);
         a.process?.task.permit(until);
         a.until = until;
         watch(a, until);
@@ -177,6 +210,8 @@ export function readonlyHost(
     },
     async start(frame, guard, checkpoint, event, approval, update) {
       const a = get(frame.runId);
+      const { sandbox } = a;
+      const root = sandbox.root;
       const { runId, deviceId, connectionId, lease } = frame;
       function report(code: "started" | "completed" | "stopped" | "failed") {
         const e: Frame<"event"> = {
