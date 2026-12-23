@@ -471,8 +471,8 @@ describe("Signed integration and document resources", () => {
         writeFileSync(web, rawWeb);
         if (profile === "production") {
           const stt = {
-            origin: "http://127.0.0.1:18181",
-            model: "sensevoice-small-int8",
+            origin: "http://127.0.0.1:18191",
+            model: "qwen3-asr-0.6b",
             version: "1",
             credential: "company-stt",
           };

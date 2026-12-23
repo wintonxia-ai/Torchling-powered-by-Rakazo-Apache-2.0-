@@ -12,10 +12,15 @@ import {
   pendingVoiceConsent,
 } from "../../lib/calls/voice-consent";
 import { createSpaceRpc } from "../../lib/query/rpc";
-import { EnterpriseVoice } from "./AsrGlossaryPanel";
+import { AsrGlossaryPanel, EnterpriseVoice } from "./AsrGlossaryPanel";
 
 const client = vi.hoisted(() => ({
-  voice: { glossaryList: vi.fn(), glossaryPreview: vi.fn(), status: vi.fn() },
+  voice: {
+    glossaryList: vi.fn(),
+    glossaryImport: vi.fn(),
+    glossaryPreview: vi.fn(),
+    status: vi.fn(),
+  },
   aiConsent: { status: vi.fn(), allow: vi.fn() },
 }));
 vi.mock("../../lib/query/rpc", () => ({
@@ -64,6 +69,46 @@ it("keeps the organization vocabulary read-only for members while exposing their
     expect(
       [...host.querySelectorAll("button")].filter((button) => button.textContent === "新增"),
     ).toHaveLength(1);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+  }
+});
+it("offers the spaced alias to admins even when the canonical name is already pinned", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  client.voice.glossaryList.mockResolvedValue({
+    org: [{ kind: "pin", wrong_text: "NexusOne", correct_text: "NexusOne" }],
+    personal: [],
+    canManage: true,
+    inactive: 0,
+  });
+  client.voice.glossaryImport.mockResolvedValue({ committed: true, count: 8, issues: [] });
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={new QueryClient()}>
+          <AsrGlossaryPanel />
+        </QueryClientProvider>,
+      ),
+    );
+    await act(flush);
+    await act(flush);
+    expect(host.querySelector('[aria-label="编辑 NexusOne"]')?.classList.contains("size-8")).toBe(
+      true,
+    );
+    expect(host.textContent).toContain("Nexus One → NexusOne");
+    const button = [...host.querySelectorAll("button")].find(
+      (b) => b.textContent === "一键导入推荐企业专名",
+    );
+    await act(async () => button!.click());
+    await act(flush);
+    expect(client.voice.glossaryImport.mock.calls[0]?.[0]).toEqual({
+      scope: "org",
+      content: "炬灵\n焱盛\n光储充\n并网柜\n防逆流\nPCS\nEMS\nNexus One\tNexusOne",
+      commit: true,
+    });
   } finally {
     await act(async () => root.unmount());
     host.remove();

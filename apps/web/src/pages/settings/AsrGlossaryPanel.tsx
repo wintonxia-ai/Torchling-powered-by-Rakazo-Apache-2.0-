@@ -19,7 +19,14 @@ import { useQueryUserId, useSave, useSpaceQueries } from "../../lib/query/query"
 type Entry = { wrong_text: string; correct_text: string; kind: "misheard" | "pin" };
 type Scope = "org" | "personal";
 type Check = { count: number; issues: { line: number; message: string }[]; committed: boolean };
-const names = ["炬灵", "焱盛", "光储充", "并网柜", "防逆流", "PCS", "EMS", "NexusOne"];
+const names = [
+  ...["炬灵", "焱盛", "光储充", "并网柜", "防逆流", "PCS", "EMS", "NexusOne"].map((wrongText) => ({
+    wrongText,
+    correctText: wrongText,
+    kind: "pin" as const,
+  })),
+  { wrongText: "Nexus One", correctText: "NexusOne", kind: "replace" },
+] as const;
 
 export function EnterpriseVoice({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -196,8 +203,13 @@ function Column({
   });
   const previous = draft && draft.mode !== "import" ? draft.previous : undefined;
   const remaining = names.filter(
-    (name) => !entries.some((e) => e.wrong_text.toLowerCase() === name.toLowerCase()),
+    ({ wrongText }) => !entries.some((e) => e.wrong_text.toLowerCase() === wrongText.toLowerCase()),
   );
+  // A single field imports a pin. Two fields import a misheard spelling and its replacement.
+  const recommendations = (separator: string) =>
+    remaining.map(({ wrongText, correctText, kind }) =>
+      kind === "replace" ? wrongText + separator + correctText : wrongText,
+    );
   return (
     <SettingsCard className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -352,7 +364,7 @@ function Column({
                   <Button
                     aria-label={"编辑 " + entry.wrong_text}
                     variant="ghost"
-                    size="icon-sm"
+                    size="icon"
                     onClick={() => setDraft({ mode: "save", entry, previous: entry })}
                   >
                     <Pencil />
@@ -373,12 +385,14 @@ function Column({
             size="sm"
             disabled={save.pending}
             onClick={() =>
-              save.run({ mode: "import", content: remaining.join("\n"), commit: true })
+              save.run({ mode: "import", content: recommendations("\t").join("\n"), commit: true })
             }
           >
             一键导入推荐企业专名
           </Button>
-          <p className="break-words text-label text-muted-foreground">{remaining.join("、")}</p>
+          <p className="break-words text-label text-muted-foreground">
+            {recommendations(" → ").join("、")}
+          </p>
         </>
       ) : null}
     </SettingsCard>

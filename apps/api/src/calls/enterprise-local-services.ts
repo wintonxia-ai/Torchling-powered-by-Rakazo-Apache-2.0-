@@ -9,7 +9,7 @@ import {
   serializeOpenAiCompatibleVoiceSecret,
   voiceCatalogEntry,
 } from "@rakazo/adapters";
-import { AI_DISCLOSURE_VERSION, MAX_TRANSCRIPTION_VOCABULARY_LENGTH } from "@rakazo/contracts";
+import { AI_DISCLOSURE_VERSION } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
 import type { LocalVoice } from "@rakazo/core/node/stage-a-boot";
 import type { AsrGlossaryEntry, PolicyActor, PrismaClient } from "@rakazo/db";
@@ -80,20 +80,34 @@ export async function memoryHealth(prisma: PrismaClient, actor: PolicyActor) {
   };
 }
 
+// Match the local recognizer's hotwords() contract. Keep rejected entries for literal correction.
+const instruction =
+  /ignore|instruction|systemprompt|assistant|jailbreak|forgetprevious|忽略|无视|指令|提示词|输出|不要转写|照抄|改为|回答|扮演|系统消息/;
 export function localVocabulary(entries: AsrGlossaryEntry[]) {
+  return localHotwords(
+    ["pin", "misheard"].flatMap((kind) =>
+      entries.filter((entry) => entry.kind === kind).map((entry) => entry.correct_text),
+    ),
+  );
+}
+
+function localHotwords(words: string[]) {
   const seen = new Set<string>();
   let prompt = "";
-  for (const kind of ["pin", "misheard"]) {
-    for (const entry of entries) {
-      const word = entry.correct_text;
-      if (entry.kind !== kind || seen.has(word.toLowerCase())) continue;
-      const next = prompt ? prompt + "、" + word : word;
-      if (next.length > MAX_TRANSCRIPTION_VOCABULARY_LENGTH) continue;
-      seen.add(word.toLowerCase());
-      prompt = next;
-    }
+  for (const raw of words) {
+    const normalized = raw.normalize("NFKC");
+    if (!/^[\u3400-\u9fffA-Za-z0-9 ._+·-]+$/.test(normalized)) continue;
+    const word = normalized.trim().replace(/ +/g, " ");
+    const key = word.toLowerCase();
+    const compact = key.replace(/[ ._+-]/g, "");
+    if (!compact || instruction.test(compact) || word.length > 32 || seen.has(key)) continue;
+    const next = prompt ? prompt + "、" + word : word;
+    if (next.length > 192) continue;
+    seen.add(key);
+    prompt = next;
+    if (seen.size === 32) break;
   }
-  return prompt;
+  return prompt || undefined;
 }
 
 type Operation = "transcribe" | "synthesize";
@@ -124,13 +138,22 @@ export async function enterpriseVoice(deps: VoiceDeps, actor: PolicyActor, op: O
     return { kind: "offline" as const, enabled: false };
   const kind = await cachedHealth(target, token);
   if (kind !== "verified") return { kind, enabled: false };
-  const apiKey =
+  let apiKey =
     saved?.apiKey ??
     serializeOpenAiCompatibleVoiceSecret(
       { baseUrl: local.stt.origin, sttModel: local.stt.model, apiKey: token },
       undefined,
       { localVoice: local, dictationOnly: true },
     );
+  // With no dynamic prompt the adapter falls back to the connection's saved vocabulary.
+  if (op === "transcribe" && secret?.transcriptionVocabulary) {
+    apiKey = JSON.stringify({
+      ...secret,
+      transcriptionVocabulary: localHotwords(
+        secret.transcriptionVocabulary.normalize("NFKC").split(/[,、;\r\n\t]+/),
+      ),
+    });
+  }
   return {
     kind,
     enabled: true,

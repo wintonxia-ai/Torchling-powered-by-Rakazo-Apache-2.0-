@@ -949,8 +949,8 @@ it("does not expose transport error details while verifying a keyed server", asy
 
 describe("signed company speech", () => {
   const stt = {
-    origin: "http://127.0.0.1:18181",
-    model: "sensevoice-small-int8",
+    origin: "http://127.0.0.1:18191",
+    model: "qwen3-asr-0.6b",
     version: "1",
     credential: "company-stt",
   } as const;
@@ -980,7 +980,7 @@ describe("signed company speech", () => {
     expect(() => serializeOpenAiCompatibleVoiceSecret(dictation)).toThrow(ConnectionSetupError);
     for (const url of [
       "http://192.168.1.2",
-      "http://127.1:18181",
+      "http://127.1:18191",
       tts.origin,
       `${stt.origin}/extra/../v1`,
       `${stt.origin}?query`,

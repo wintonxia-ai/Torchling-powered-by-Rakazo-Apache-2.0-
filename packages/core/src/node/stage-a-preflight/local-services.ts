@@ -2,8 +2,8 @@
 // request-supplied URL or accept secret material inside the descriptor.
 const catalog = {
   stt: {
-    origin: "http://127.0.0.1:18181",
-    model: "sensevoice-small-int8",
+    origin: "http://127.0.0.1:18191",
+    model: "qwen3-asr-0.6b",
     version: "1",
     credential: "company-stt",
   },

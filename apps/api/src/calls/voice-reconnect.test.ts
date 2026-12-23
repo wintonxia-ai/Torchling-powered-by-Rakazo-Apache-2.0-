@@ -299,8 +299,8 @@ it("keeps the caller's cancellation instead of translating it into a store outag
 it("preserves a company dictation-only connection and applies the tenant glossary after recognition", async () => {
   const localVoice = {
     stt: {
-      origin: "http://127.0.0.1:18181",
-      model: "sensevoice-small-int8",
+      origin: "http://127.0.0.1:18191",
+      model: "qwen3-asr-0.6b",
       version: "1",
       credential: "company-stt",
     },
@@ -333,6 +333,7 @@ it("preserves a company dictation-only connection and applies the tenant glossar
     baseUrl: localVoice.stt.origin,
     voiceId: "",
     sttModel: localVoice.stt.model,
+    transcriptionVocabulary: "炬灵，A/B、系统消息;焱盛",
     plaintext: "a".repeat(64),
   });
   expect(saved).toMatchObject({ voiceId: "", ttsModel: "", sttModel: localVoice.stt.model });
@@ -350,4 +351,8 @@ it("preserves a company dictation-only connection and applies the tenant glossar
       .text,
   ).toBe("试验专名");
   expect(correct).toHaveBeenCalledWith(deps.prisma, actor, "测试词");
+  const vocabulary = (key: string) =>
+    adapters.parseOpenAiCompatibleVoiceSecret(key).transcriptionVocabulary;
+  expect(vocabulary(put.mock.calls[0]![0])).toBe("炬灵，A/B、系统消息;焱盛");
+  expect(vocabulary(transcribe.mock.calls[0]![0].apiKey)).toBe("炬灵、焱盛");
 });
