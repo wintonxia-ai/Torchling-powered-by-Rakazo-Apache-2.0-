@@ -10,7 +10,7 @@ import { z } from "zod";
 import type { WorkbenchRuntime } from "../torchling-workbench/index.js";
 import type { Channel } from "./composer-context.js";
 import { composerTopic, contextStatus } from "./composer-context.js";
-import { ComposerFailure, composerAction, publicPlan } from "./composer-plans.js";
+import { ComposerFailure, composerAction, publicPlan, spokenTeaching } from "./composer-plans.js";
 import { reviewDetails } from "./terminal-review.js";
 
 type Session = { actor: { userId: string; spaceId: string }; sessionId?: string | null };
@@ -237,6 +237,7 @@ export function mountComposer(
         }
         if (action === "compact" || interactive) await authorizeThread();
         if (
+          !(action === "teach" && spokenTeaching(input)) &&
           action !== "confirm" &&
           action !== "approve" &&
           (deps.runtime.describe().capabilities.scripted || process.env.AGENT_RUNTIME !== "pi")

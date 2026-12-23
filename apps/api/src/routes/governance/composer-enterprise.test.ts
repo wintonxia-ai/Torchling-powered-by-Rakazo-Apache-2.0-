@@ -74,6 +74,45 @@ if (url)
         expect((await request("bots/bot/teach-task", "home")).status).toBe(503);
         expect((await app.request("/api/v1/torchling/desk-files/bot")).status).toBe(200);
         expect((await app.request("/api/v1/torchling/desk-files/absent")).status).toBe(403);
+        const teach = async (data: object, tail = "") => {
+          const response = await app.request("/api/v1/torchling/bots/bot/teach-task" + tail, {
+            method: "POST",
+            headers: { "content-type": "application/json", "x-rakazo-space-id": "home" },
+            body: JSON.stringify({ threadId, ...data }),
+          });
+          const payload = await response.json();
+          expect(response.status, payload.error).toBe(200);
+          return payload;
+        };
+        const captureSource = "chat_teach";
+        const labeled = await teach({
+          text: "标题：整理周报\n触发条件：每周五\n规则：列出进展和下一步",
+          captureSource,
+        });
+        expect(labeled.draft.name).toBe("整理周报");
+        expect(labeled.draft.playbook.whenToUse).toBe("每周五");
+        const draftResponse = await teach({
+          text: "每周五整理本周报告，列出风险和下一步",
+          captureSource,
+        });
+        expect(draftResponse.draft.playbook.steps[0]).toContain("每周五");
+        const simulated = await teach({
+          action: "preview",
+          captureSource,
+          ...draftResponse,
+          sample: "周报含验证码",
+        });
+        expect(simulated.result.output).toContain("[redacted input]");
+        expect(simulated.result.output).not.toContain("验证码");
+        expect(simulated.result.output).toContain("每周五");
+        const saved = await teach(
+          { digest: simulated.digest, revision: simulated.revision },
+          "/" + draftResponse.draftId + "/confirm",
+        );
+        expect(saved).toMatchObject({ scope: "personal", skillId: draftResponse.draftId });
+        expect(
+          await prisma.taughtSkill.count({ where: { id: saved.skillId, status: "saved" } }),
+        ).toBe(1);
         const card = {
           goal: "起草",
           duration: "10 分钟",

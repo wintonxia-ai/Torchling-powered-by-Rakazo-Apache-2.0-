@@ -44,8 +44,7 @@ const item = {
   payload: norm,
   reviewRuleMatched: true,
 };
-const notice =
-  "当前企业审核策略尚未登记本规范审查规则，可先保存为草案，补充规则后再发布替换现行规范。";
+const notice = "发布后，下一轮对话将使用本规范。自动审查尚未匹配专用规则。";
 const request = vi.fn<typeof fetch>();
 const response = (matched: boolean) => Response.json({ preview: { reviewRuleMatched: matched } });
 let host: HTMLDivElement;

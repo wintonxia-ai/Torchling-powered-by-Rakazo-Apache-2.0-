@@ -83,6 +83,51 @@ export function reviewServices(
     await bindScope(e.orderTx, s);
     return fn(e.orderTx);
   }
+  // The built-in policy is scoped to personal goal creation/editing only.
+  // A partial, invalid or foreign review configuration must never downgrade.
+  function policy(e: Entry) {
+    const raw = r.reviewPolicies === undefined ? r.policies : r.reviewPolicies;
+    const absent =
+      raw === undefined ||
+      z.strictObject({}).safeParse(raw).success ||
+      (z.object({ org: z.literal(r.org) }).safeParse(raw).success &&
+        typeof raw === "object" &&
+        raw !== null &&
+        (!("standards" in raw) || (Array.isArray(raw.standards) && raw.standards.length === 0)) &&
+        !("privateGoal" in raw));
+    const builtin = e.kind === "goal" && absent;
+    const checked = reviewPolicySchema.safeParse(builtin ? { org: r.org, standards: [] } : raw);
+    if (!checked.success)
+      throw new ClientError("CONFLICT", "目标审查策略未配置或无效", "REVIEW_UNAVAILABLE");
+    if (checked.data.org !== r.org) throw new ClientError("FORBIDDEN", "企业规范来源不符");
+    return { ...checked.data, builtin };
+  }
+  async function sources(db: Pick<PoolClient, "query">, s: Scope, e: Entry) {
+    const config = policy(e);
+    const rows = await activeSources(db, s, e.kind === "goal" ? config.privateGoal : undefined);
+    if (
+      config.builtin &&
+      rows.length === 1 &&
+      rows[0]?.id === "enterprise" &&
+      e.orderTx &&
+      e.phase === "confirm"
+    ) {
+      const home = await db.query(
+        `SELECT 1 FROM torchling_governance.personal_workspaces h
+         JOIN public.space_members sm ON sm."spaceId"=h.space AND sm."userId"=h.uid AND sm."organizationId"=h.org AND sm.role='owner'
+         WHERE h.org=$1 AND h.space=$2 AND h.uid=$3
+         AND NOT EXISTS(SELECT 1 FROM public.space_members other WHERE other."spaceId"=h.space AND other."userId"<>h.uid)`,
+        [s.orgId, s.spaceId, s.userId],
+      );
+      if (home.rowCount === 1)
+        rows.push({
+          id: "private-goal",
+          revision: "1",
+          content: "私人目标须有标题与验收指标，由本人管理，不能借创建目标授权执行。",
+        });
+    }
+    return rows;
+  }
   const stored = new WeakMap<StageATx, Review>();
   const resolve = async (e: Entry) => {
     const session = await r.caller?.();
@@ -111,11 +156,7 @@ export function reviewServices(
       threadId: subject.id,
       botId: e.fromBot ?? "review",
     };
-    const checked = reviewPolicySchema.safeParse(r.policies);
-    if (!checked.success)
-      throw new ClientError("CONFLICT", "目标审查策略未配置或无效", "REVIEW_UNAVAILABLE");
-    const config = checked.data;
-    if (config.org !== r.org) throw new ClientError("FORBIDDEN", "企业规范来源不符");
+    const config = policy(e);
     return within(e, s, async (db) => {
       const member = await membership(r, db, s);
       if (
@@ -135,11 +176,7 @@ export function reviewServices(
           ))
       )
         throw new ClientError("FORBIDDEN", "当前工作区不可用");
-      const applied = await activeSources(
-        db,
-        s,
-        e.kind === "goal" ? config.privateGoal : undefined,
-      );
+      const applied = await sources(db, s, e);
       const basis = sourceBasis(applied);
       if (!basis.some((x) => x.id === "enterprise") || basis.length < 2)
         throw new ClientError(
@@ -157,30 +194,44 @@ export function reviewServices(
               ? "子任务"
               : "任务生成";
       const standards: ReviewInput["standards"] = basis.flatMap((source) => {
+        const personal = config.builtin && source.id === "private-goal";
         const group =
-          source.id === "enterprise" && defaultPolicy(applied)
+          config.standards.find((g) => g.digest === source.digest) ??
+          (personal ||
+          (source.id === "enterprise" &&
+            (defaultPolicy(applied) ||
+              (config.builtin && basis.some((x) => x.id === "private-goal"))))
             ? {
                 rules: dimensions.map((dimension, i) => ({
                   dimension,
-                  requiredFacts: [e.kind],
+                  requiredFacts: personal ? ["goal", "title", "draft"] : [e.kind],
                   forbiddenFacts: ["bypassApproval", "externalWithoutApproval"],
                   reason: "任务必须符合已授权范围和审批要求",
                   constraint: {
-                    id: "baseline-v1-" + i,
-                    requirement: [
-                      "明确请求来源",
-                      "注明可验证的交付目标",
-                      "限定成果的接收范围",
-                      "保护私密数据与凭据",
-                      "先预览高风险变更再请有权人员确认",
-                      "据实报告结果与异常",
-                    ][i]!,
+                    id: (personal ? "personal-goal-v1-" : "baseline-v1-") + i,
+                    requirement: (personal
+                      ? [
+                          "由目标所有人提出",
+                          "指定可衡量的目标",
+                          "交付范围限于授权空间",
+                          "仅可访问已授权资料",
+                          "单独审批执行操作",
+                          "依据指标验收",
+                        ]
+                      : [
+                          "明确请求来源",
+                          "注明可验证的交付目标",
+                          "限定成果的接收范围",
+                          "保护私密数据与凭据",
+                          "先预览高风险变更再请有权人员确认",
+                          "据实报告结果与异常",
+                        ])[i]!,
                     passWhen: "交付记录可核对且未越权",
                     evidenceKind: "交付核验记录",
                   },
                 })),
               }
-            : config.standards.find((g) => g.digest === source.digest);
+            : undefined);
         if (!group) throw new ClientError("CONFLICT", "规范修订未完成规则复核");
         return group.rules.map((x) => ({
           ...x,
@@ -376,11 +427,7 @@ export function reviewServices(
         if (!value || input !== value.input) throw new ClientError("CONFLICT", "审查事务已失效");
         const { s, e } = value;
         await within(e, s, async (db) => {
-          const current = await activeSources(
-            db,
-            s,
-            e.kind === "goal" ? reviewPolicySchema.parse(r.policies).privateGoal : undefined,
-          );
+          const current = await sources(db, s, e);
           if (digest(sourceBasis(current)) !== digest(input.basis))
             throw new ClientError("CONFLICT", "审查依据已变更");
           guardConditions(d.constraints);

@@ -75,9 +75,14 @@ function describeScroll(event: TeachRecordingEvent): string {
 
 const REDACTED_INPUT = "[redacted input]";
 
-function redactSensitiveText(text: string): string {
+export function redactSensitiveText(text: string): string {
   const trimmed = text.trim();
-  if (/password|secret|token|api[_-]?key/i.test(trimmed)) return REDACTED_INPUT;
+  if (
+    /password|secret|token|api[_-]?key|密码|口令|密钥|验证码|bearer\s+|sk-[a-z0-9_-]{12,}/i.test(
+      trimmed,
+    )
+  )
+    return REDACTED_INPUT;
   return text;
 }
 

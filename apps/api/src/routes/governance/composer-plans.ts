@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { redactSensitiveText } from "@rakazo/core";
 import type { Prisma, PrismaClient } from "@rakazo/db";
 import { ciphertextKeyId, contentEncryptionOf, decryptText, encryptText } from "@rakazo/db";
 import { z } from "zod";
@@ -12,6 +13,15 @@ import { composerTopic } from "./composer-context.js";
 
 const value = z.string().trim().min(1).max(1400);
 const lines = z.array(value).min(1).max(30);
+const oral = z.literal("chat_teach").optional();
+export function spokenTeaching(input: unknown) {
+  return (
+    typeof input === "object" &&
+    input !== null &&
+    "captureSource" in input &&
+    input.captureSource === "chat_teach"
+  );
+}
 const common = { threadId: z.string().trim().min(1).max(200) };
 const message = z.string().trim().min(1).max(24000);
 export const playbook = z.strictObject({
@@ -24,6 +34,30 @@ export const playbook = z.strictObject({
   failureHandling: value,
 });
 export const skillDraft = z.strictObject({ name: value.max(80), playbook });
+// Pure draft generation never runs the example, uses tools or grants approval.
+export function spokenDraft(raw: string) {
+  const text = redactSensitiveText(message.parse(raw));
+  const title =
+    text.match(/(?:^|\n)标题[：:]\s*([^\n]+)/u)?.[1]?.trim() ||
+    text.split(/[。！？\n]/u, 1)[0]?.trim() ||
+    text;
+  const trigger = text.match(/(?:^|\n)触发条件[：:]\s*([^\n]+)/u)?.[1]?.trim() || title;
+  const chunks = text.match(/[\s\S]{1,700}/gu) ?? [];
+  const steps = chunks.map((s) => s.trim()).filter(Boolean);
+  if (steps.length > 30) throw new ComposerFailure(422, "描述过长，请精简示例后再提交");
+  return skillDraft.parse({
+    name: Array.from(title).slice(0, 40).join(""),
+    playbook: {
+      whenToUse: Array.from(trigger).slice(0, 700).join(""),
+      inputs: ["本次任务提供的资料与示例"],
+      steps,
+      howToCheck: "按原始资料逐项核对结果，注明未核实的内容",
+      whatToReturn: "按任务要求整理结果，列出依据和待确认事项",
+      approvalBoundaries: "仅使用已授权的资料。写入、外发或变更权限前须预览并另行审批",
+      failureHandling: "资料不足、权限不明或执行异常时停止并说明原因",
+    },
+  });
+}
 export const planCard = z.strictObject({
   goal: value,
   steps: lines,
@@ -196,11 +230,11 @@ export async function composerAction(db: PrismaClient, p: Params) {
     action === "teach" &&
     !(typeof input === "object" && input && "action" in input && input.action === "preview")
   ) {
-    const { text } = z
-      .strictObject({ ...common, text: message, captureSource: z.literal("chat_teach").optional() })
-      .parse(input);
+    const { text } = z.strictObject({ ...common, text: message, captureSource: oral }).parse(input);
     const generation = await transaction(async (_, generation) => generation);
-    const draft = parse(skillDraft, await infer(text, teachInstructions));
+    const draft = spokenTeaching(input)
+      ? spokenDraft(text)
+      : parse(skillDraft, await infer(text, teachInstructions));
     const id = randomUUID(),
       body = await protect(id, draft);
     await transaction(
@@ -219,6 +253,7 @@ export async function composerAction(db: PrismaClient, p: Params) {
           .strictObject({
             ...common,
             action: z.literal("preview"),
+            captureSource: oral,
             draftId: z.uuid(),
             revision: z.int32().positive(),
             draft: skillDraft,
@@ -240,13 +275,36 @@ export async function composerAction(db: PrismaClient, p: Params) {
       if ((await load(tx, g)).confirmed_at) stale();
       return g;
     });
-    const result = parse(
-      z.strictObject({ output: value, boundaries: value, failure: value }),
-      await infer(
-        JSON.stringify({ draft: preview.draft, sample: preview.sample }),
-        previewInstructions,
-      ),
-    );
+    if (preview.captureSource) {
+      preview.sample = redactSensitiveText(preview.sample);
+      const { name, playbook } = preview.draft;
+      preview.draft = skillDraft.parse({
+        name: redactSensitiveText(name),
+        playbook: Object.fromEntries(
+          Object.entries(playbook).map(([key, value]) => [
+            key,
+            Array.isArray(value) ? value.map(redactSensitiveText) : redactSensitiveText(value),
+          ]),
+        ),
+      });
+    }
+    const result = preview.captureSource
+      ? {
+          output: [
+            "只读样例 " + preview.sample,
+            "步骤 " + preview.draft.playbook.steps.join(" → "),
+            "交付 " + preview.draft.playbook.whatToReturn,
+          ].join("\n"),
+          boundaries: preview.draft.playbook.approvalBoundaries,
+          failure: preview.draft.playbook.failureHandling,
+        }
+      : parse(
+          z.strictObject({ output: value, boundaries: value, failure: value }),
+          await infer(
+            JSON.stringify({ draft: preview.draft, sample: preview.sample }),
+            previewInstructions,
+          ),
+        );
     const data = { draft: preview.draft, sample: preview.sample, result },
       body = await protect(id, data),
       checksum = digest(data);

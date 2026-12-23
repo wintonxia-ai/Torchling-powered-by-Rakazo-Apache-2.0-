@@ -81,7 +81,7 @@ export function configureRuntime(
     (!(boot.env.STAGE_A_RUNTIME_TLS_CERT && boot.env.STAGE_A_RUNTIME_TLS_KEY) &&
       !developmentOrigin(boot))
   ) {
-    if (nativeDb) installChat(prisma, { orgId: org, nativeDb }, signal);
+    if (nativeDb) installChat(prisma, { orgId: org, nativeDb, directory: pool }, signal);
     return { nativeDb };
   }
   const native = runtimeService(
@@ -99,7 +99,13 @@ export function configureRuntime(
   if (nativeDb)
     installChat(
       prisma,
-      { orgId: org, nativeDb, operations: native.operations, harness: { pool, env: boot.env } },
+      {
+        orgId: org,
+        nativeDb,
+        directory: pool,
+        operations: native.operations,
+        harness: { pool, env: boot.env },
+      },
       signal,
     );
   return { nativeDb, native };

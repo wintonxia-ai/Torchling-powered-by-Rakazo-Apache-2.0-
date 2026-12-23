@@ -428,7 +428,7 @@ it("TLP2-0004 saves the private instructions, card and bot memory through their 
     });
   };
   const instructions = 'textarea[id$="-instructions"]';
-  await open("角色职责指令", instructions);
+  await open("补充指令与沟通偏好（选填）", instructions);
   await change(instructions, "撰写会议纪要");
   expect(writes).toHaveBeenCalledWith("/rpc/bots/update", "home", {
     botId: "b",
@@ -436,7 +436,7 @@ it("TLP2-0004 saves the private instructions, card and bot memory through their 
     expectedInstructions: "起草",
   });
   const card = 'textarea[aria-label="介绍给其他 Bot"]';
-  await open("协作名片", card);
+  await open("对外邮箱与简介", card);
   await change(card, "可以协助排期");
   expect(writes).toHaveBeenCalledWith("/rpc/bots/update", "home", {
     botId: "b",
@@ -464,11 +464,11 @@ it("TLP2-0004 saves the private instructions, card and bot memory through their 
 
 it("keeps the organization and denied profiles read-only", async () => {
   expect(await render({ ...target, status: "ready" })).not.toMatch(
-    /角色职责指令|协作名片|长期记忆/,
+    /补充指令与沟通偏好（选填）|对外邮箱与简介|长期记忆/,
   );
   workspace.activeSpaceId = "home";
   expect(await render({ ...target, spaceId: "home", status: "denied" })).not.toMatch(
-    /角色职责指令|协作名片|长期记忆/,
+    /补充指令与沟通偏好（选填）|对外邮箱与简介|长期记忆/,
   );
 });
 

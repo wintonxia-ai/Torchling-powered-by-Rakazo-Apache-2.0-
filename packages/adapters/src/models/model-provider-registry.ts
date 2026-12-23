@@ -127,7 +127,7 @@ export const modelProviders = {
     },
   },
   "volcengine-ark": {
-    displayName: "火山方舟",
+    displayName: "火山引擎方舟",
     media: {
       images: domesticList("volcengine-ark", "image"),
       video: domesticList("volcengine-ark", "video"),

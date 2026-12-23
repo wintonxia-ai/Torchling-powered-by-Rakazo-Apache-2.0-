@@ -1,9 +1,15 @@
 // @vitest-environment jsdom
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
+import { publisherLabel } from "./ApplyTemplate";
 import { PublicTemplateDetail } from "./PublicTemplateDetail";
 import { publishedLibrary as data } from "./studio";
 
+it("shows the current publisher and ignores a stale session", () => {
+  expect(publisherLabel("uid", { id: "uid", name: "  管理员 " })).toBe("管理员");
+  expect(publisherLabel("uid", { id: "uid", name: " ", email: "mail" })).toBe("mail");
+  expect(publisherLabel("uid", { id: "other", name: "其他用户" })).toBe("uid");
+});
 it("renders every style and six-field role, distinguishing suggestions from live skills", () => {
   const f = data.families;
   for (const style of f["bot-templates"]) {
@@ -53,8 +59,7 @@ it("shows the full charter, every handoff and both draft standards", () => {
 it.each(data.families.norms)("$id 仅未命中时提醒先保存草案", (norm) => {
   const html = (matched?: boolean) =>
     renderToStaticMarkup(<PublicTemplateDetail payload={norm} reviewRuleMatched={matched} />);
-  const notice =
-    "当前企业审核策略尚未登记本规范审查规则，可先保存为草案，补充规则后再发布替换现行规范。";
+  const notice = "发布后，下一轮对话将使用本规范。自动审查尚未匹配专用规则。";
   expect(html(false)).toContain(notice);
   expect(html(true)).not.toContain(notice);
   expect(html()).not.toContain(notice);

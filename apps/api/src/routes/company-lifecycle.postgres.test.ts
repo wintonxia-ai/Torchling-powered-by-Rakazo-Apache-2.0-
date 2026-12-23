@@ -233,6 +233,12 @@ it.runIf(connection)(
           allowed: boolean;
         }[];
       const list = await status();
+      expect(list.find((p) => p.userId === "four")).toMatchObject({
+        allowed: true,
+        hasPassword: true,
+        canReset: true,
+      });
+      expect(list.find((p) => p.userId === "other")).toMatchObject({ canReset: false });
       expect(list.find((p) => p.userId === "other")?.allowed).toBe(false);
       expect(list.find((p) => p.userId === "three")?.allowed).toBe(false);
       expect(list.find((p) => p.userId === "xwt")?.allowed).toBe(false);

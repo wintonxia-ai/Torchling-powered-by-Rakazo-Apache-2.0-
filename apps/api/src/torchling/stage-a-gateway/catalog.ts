@@ -44,7 +44,7 @@ export async function ownedSpaces(db: PoolClient, s: Scope) {
   );
   return [{ id: s.spaceId, name: "我的私人 Bot" }, ...rows];
 }
-// Direct restricted projection. Never widen application grants to see the binding ledger.
+// Membership and single-owner checks belong to the app pool. Only the restricted role reads bindings.
 export async function ownedBots(db: PoolClient, s: Scope, botId?: string) {
   const { rows } = await db.query<{
     botId: string;
@@ -215,6 +215,7 @@ export function bindingHealth(
 }
 export async function readBots(
   db: PoolClient,
+  directory: Pool,
   s: Scope,
   title: string,
   personal: boolean,
@@ -225,7 +226,8 @@ export async function readBots(
 ) {
   await requireBindingRole(db);
   const bots = [];
-  for (const b of await ownedBots(db, s, onlyBot)) {
+  const eligible = await transact(directory, s, (app) => ownedBots(app, s, onlyBot));
+  for (const b of eligible) {
     const {
       rows: [row],
     } = await db.query(
@@ -318,7 +320,16 @@ export async function catalog(
       try {
         bots.push(
           ...(await transact(nativeDb, scope, (db) =>
-            readBots(db, scope, space.name, space.id === s.spaceId, nodes, undefined, fullAccess),
+            readBots(
+              db,
+              pool,
+              scope,
+              space.name,
+              space.id === s.spaceId,
+              nodes,
+              undefined,
+              fullAccess,
+            ),
           )),
         );
       } catch (error) {

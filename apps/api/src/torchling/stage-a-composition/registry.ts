@@ -56,10 +56,10 @@ export function bindRequests(
       c.header("cache-control", "no-store");
     });
   }
-  const checked = reviewPolicySchema.safeParse(stage?.policies);
   if (!pool || !org || !stage) return;
   const url = stage.boot?.env.STAGE_A_EVOLUTION_DB_URL;
   if (url) confirmation.set(app, url);
+  const checked = reviewPolicySchema.safeParse(stage.policies);
   const bind = phaseOneRuntime(
     {
       pool,
@@ -67,6 +67,8 @@ export function bindRequests(
       signal,
       key,
       policies: checked.success && checked.data.org === org ? stage.policies : undefined,
+      // Keep invalid policies distinguishable from absence for review only.
+      reviewPolicies: stage.policies,
     },
     stage.billingUrl,
   );

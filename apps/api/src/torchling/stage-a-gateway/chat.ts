@@ -10,7 +10,7 @@ import {
 import { ClientError } from "@rakazo/core";
 import type { Pool, PrismaClient, ThreadEvents } from "@rakazo/db";
 import { runAsTenant } from "@rakazo/db";
-import { liveSession, runtimeDigest } from "@rakazo/db/stage-a/runtime";
+import { liveSession, requireBindingRole, runtimeDigest } from "@rakazo/db/stage-a/runtime";
 import { getLogger } from "@rakazo/logging";
 import { workLinks } from "../../routes/torchling-workbench/work-links.js";
 import type { UserSendInput } from "../../threads/thread-send.js";
@@ -22,7 +22,13 @@ import { prepareSigning } from "./harness-envelope.js";
 import type { ReadonlyOperations } from "./operations.js";
 
 type Runtime =
-  | { orgId: string; nativeDb: Pool; operations?: ReadonlyOperations; harness?: HarnessService }
+  | {
+      orgId: string;
+      nativeDb: Pool;
+      directory: Pool;
+      operations?: ReadonlyOperations;
+      harness?: HarnessService;
+    }
   | { orgId: string; profileDb: Pool };
 const services = new WeakMap<PrismaClient, Runtime>();
 export function installChat(prisma: PrismaClient, service: Runtime, signal: AbortSignal) {
@@ -187,40 +193,50 @@ async function routeChat(
   const { spaceId, userId } = actor,
     { botId, threadId } = target;
   const scope: Scope = { orgId, userId, spaceId, botId, threadId, channel: "native" };
-  if ("profileDb" in service) {
-    // The app role can read the last profile but cannot inspect binding history.
-    // Without the restricted pool, a prior full-access profile may still be live.
-    const unknown = await transact(service.profileDb, scope, async (db) => {
-      const {
-        rows: [last],
-      } = await db.query(
-        `SELECT permission_mode FROM torchling_governance.a_bot_harness_profiles
- WHERE org=$1 AND space_id=$2 AND user_id=$3 AND bot_id=$4 ORDER BY binding_version DESC LIMIT 1`,
-        [orgId, spaceId, userId, botId],
+  // A failed gateway or a missing signing key cannot affect a cloud-only thread.
+  // If the ledger pool is down, only an explicit unbound entry in the authenticated
+  // application projection is equivalent. An invisible bot is never proof.
+  async function confirmedCloud(pool: Pool) {
+    if (!sessionId) return false;
+    return transact(pool, scope, async (db) => {
+      const { rows } = await db.query(
+        `SELECT item->'binding'='null'::jsonb AND NOT EXISTS (
+           SELECT 1 FROM torchling_governance.a_bot_harness_profiles p
+           WHERE p.org=$1 AND p.space_id=$2 AND p.user_id=$5 AND p.bot_id=$4
+           AND p.binding_version >= (item->>'version')::bigint
+         ) AS unbound FROM jsonb_array_elements(
+          torchling_governance.device_list($1,$2,$3)->'bots') item
+          WHERE item->>'botId'=$4 AND item ? 'version'`,
+        [orgId, spaceId, sessionId, botId, userId],
       );
-      return last?.permission_mode === "full_access";
-    }).catch(() => true);
-    if (unknown) throw unavailable("无法核实完全访问绑定，消息未发送");
+      return rows.length === 1 && rows[0]?.unbound === true;
+    }).catch(() => false);
+  }
+  if ("profileDb" in service) {
+    if (!(await confirmedCloud(service.profileDb)))
+      throw unavailable("无法核实本机绑定，消息未发送");
     return;
   }
-  const { nativeDb, operations } = service;
+  const { nativeDb, directory, operations } = service;
   let bindingRef: string | undefined;
+  let checked = false;
   const binding = await transact(nativeDb, scope, async (db) => {
-    const [bot] = await readBots(db, scope, "", false, [], botId, undefined, (value) => {
+    await requireBindingRole(db);
+    const active = await db.query<{ id: string }>(
+      "SELECT id FROM torchling_governance.bot_device_binding WHERE org=$1 AND space_id=$2 AND user_id=$3 AND bot_id=$4 AND ends_at IS NULL",
+      [orgId, spaceId, userId, botId],
+    );
+    checked = true;
+    if (active.rowCount === 0) return null;
+    if (active.rowCount !== 1 || !sessionId || !(await liveSession(db, userId, sessionId)))
+      throw unavailable();
+    const [bot] = await readBots(db, directory, scope, "", false, [], botId, undefined, (value) => {
       bindingRef = value;
     });
-    if (!bot?.binding) {
-      // Loss of directory visibility must not silently route a bound bot to the cloud.
-      const active = await db.query(
-        "SELECT id FROM torchling_governance.bot_device_binding WHERE org=$1 AND space_id=$2 AND user_id=$3 AND bot_id=$4 AND ends_at IS NULL",
-        [orgId, spaceId, userId, botId],
-      );
-      if (active.rowCount) throw unavailable();
-      return null;
-    }
-    if (!sessionId || !(await liveSession(db, userId, sessionId))) throw unavailable();
+    if (!bot?.binding || bot.binding.bindingId !== active.rows[0]?.id) throw unavailable();
     return bot.binding;
-  }).catch(() => {
+  }).catch(async () => {
+    if (!checked && (await confirmedCloud(directory))) return null;
     throw unavailable("无法核实本机绑定，消息未发送");
   });
   if (!binding) return;

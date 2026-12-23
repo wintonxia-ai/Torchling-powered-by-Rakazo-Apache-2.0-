@@ -188,11 +188,12 @@ export function OrganizationMembersSettings({
                                     ? "停用账号"
                                     : "恢复账号"}
                               </DropdownMenuItem>
-                              {person.canReset && (
+                              {person.active && (person.hasPassword || person.canReset) && (
                                 <DropdownMenuItem
+                                  disabled={!person.canReset}
                                   onClick={() => select({ person, action: "sendReset" })}
                                 >
-                                  发送重置密码链接
+                                  代发重置密码链接{!person.canReset && "（需先验证邮箱）"}
                                 </DropdownMenuItem>
                               )}
                             </div>
@@ -347,6 +348,7 @@ type State = {
   version: string;
   managed: boolean;
   multi: boolean;
+  hasPassword?: boolean;
   canReset: boolean;
   cleanup: boolean;
 };
@@ -386,7 +388,7 @@ export function MemberDialog({
   const title = {
     deactivate: person.cleanup ? "重试撤销访问" : "停用账号",
     reactivate: "恢复账号",
-    sendReset: "发送重置密码链接",
+    sendReset: "代发重置密码链接",
   }[action];
   const save = useSave({
     save: () =>

@@ -153,23 +153,16 @@ function query(c: HttpContext) {
   return result;
 }
 
-export function mountTorchlingWork(
-  app: Hono,
+function workHandler(
+  org: string,
   pool: Pool,
   origin: string,
   prisma: PrismaClient,
   sessionFor: (request: Request) => Promise<{ actor: Actor } | null>,
   authenticated?: (request: Request) => Promise<boolean>,
   changed?: (spaceId: string) => void,
-  engine?: OrderEngine,
-  sealPool?: Pool,
 ) {
-  const org = companyWorkspaceOrg();
-  if (!org) return;
-  if (sealPool) requireSealPool(sealPool);
-  const api = new Hono();
   const webOrigin = new URL(origin).origin;
-  api.use("*", requestBodyLimit(64 * 1024));
   const handle =
     (operation: (c: HttpContext, body: unknown) => Operation, connectionPool = pool): Handler =>
     async (c) => {
@@ -250,7 +243,38 @@ export function mountTorchlingWork(
         throw error;
       }
     };
+  return handle;
+}
 
+export function mountDefaultGoals(
+  app: Hono,
+  pool: Pool,
+  origin: string,
+  prisma: PrismaClient,
+  sessionFor: (request: Request) => Promise<{ actor: Actor } | null>,
+) {
+  const org = companyWorkspaceOrg();
+  if (!org) return;
+  mountTorchlingGoals(app, workHandler(org, pool, origin, prisma, sessionFor), "personal");
+}
+
+export function mountTorchlingWork(
+  app: Hono,
+  pool: Pool,
+  origin: string,
+  prisma: PrismaClient,
+  sessionFor: (request: Request) => Promise<{ actor: Actor } | null>,
+  authenticated?: (request: Request) => Promise<boolean>,
+  changed?: (spaceId: string) => void,
+  engine?: OrderEngine,
+  sealPool?: Pool,
+) {
+  const org = companyWorkspaceOrg();
+  if (!org) return;
+  if (sealPool) requireSealPool(sealPool);
+  const api = new Hono();
+  api.use("*", requestBodyLimit(64 * 1024));
+  const handle = workHandler(org, pool, origin, prisma, sessionFor, authenticated, changed);
   api.get(
     "/options",
     handle((c) => {

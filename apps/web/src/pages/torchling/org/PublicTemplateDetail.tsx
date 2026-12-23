@@ -89,9 +89,7 @@ export function WorkingStyle({ p }: { p: Persona }) {
 }
 export function NormReviewNotice({ matched }: { matched?: boolean }) {
   return matched === false ? (
-    <Notice tone="warning">
-      当前企业审核策略尚未登记本规范审查规则，可先保存为草案，补充规则后再发布替换现行规范。
-    </Notice>
+    <Notice tone="warning">发布后，下一轮对话将使用本规范。自动审查尚未匹配专用规则。</Notice>
   ) : null;
 }
 function seatName(p: Blueprint, i: number) {

@@ -108,8 +108,11 @@ export function authority(
     });
   };
   // Tenant keys are obtained from server-owned workspace membership, never a device-supplied run space.
-  async function lockedRun(db: PoolClient, runId: string) {
-    for (const space of await ownedSpaces(db, scope)) {
+  async function lockedRun(db: PoolClient, runId: string, restrictedRole = false) {
+    const spaces = restrictedRole
+      ? await app((directory) => ownedSpaces(directory, scope))
+      : await ownedSpaces(db, scope);
+    for (const space of spaces) {
       const s = { ...scope, spaceId: space.id };
       await runtimeScope(db, s);
       const {
@@ -148,7 +151,7 @@ export function authority(
     }
     throw Error("run not authorized");
   }
-  async function verify(db: PoolClient, frame: RunFrame) {
+  async function verify(db: PoolClient, frame: RunFrame, restrictedRole = true) {
     if (
       !ops ||
       !connected() ||
@@ -156,7 +159,7 @@ export function authority(
       frame.deviceId !== deviceId
     )
       throw Error("no operation authority");
-    const run = await lockedRun(db, frame.runId);
+    const run = await lockedRun(db, frame.runId, restrictedRole);
     const { row, s } = run;
     const start =
       frame.kind === "dispatch" ||
@@ -180,7 +183,10 @@ export function authority(
  AND instance_key IS NULL AND orca_bot_key IS NULL FOR SHARE`,
         [...tenantKeys(s), run.bindingId, run.revision, s.botId, deviceId],
       );
-      if (!binding || (await ownedBots(db, s, s.botId)).length !== 1)
+      if (
+        !binding ||
+        (await transact(pool, s, (directory) => ownedBots(directory, s, s.botId))).length !== 1
+      )
         throw new RuntimeFailure("FORBIDDEN");
       const stored = await readProfile(db, s, s.botId, run.bindingId, run.revision, deviceId);
       target = stored?.target;
@@ -316,7 +322,7 @@ export function authority(
       const result = await persistEvent(
         app,
         async (db, f) => {
-          const run = await verify(db, f);
+          const run = await verify(db, f, false);
           authorized = { ...peer, scope: run.s };
           return run;
         },

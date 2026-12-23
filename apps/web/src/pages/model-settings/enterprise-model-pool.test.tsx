@@ -77,6 +77,12 @@ it("shows the company editor with no server-admin or deployment request", async 
         baseUrl: "https://example.test/v1",
         supportsImages: true,
       },
+      {
+        name: "火山引擎方舟",
+        provider: "volcengine-ark",
+        modelId: "media-new",
+        mediaKind: "image",
+      },
     ],
     connections: [
       {
@@ -87,6 +93,15 @@ it("shows the company editor with no server-admin or deployment request", async 
         label: "Flash",
         groupSize: 2,
         media: false,
+      },
+      {
+        id: "ark",
+        provider: "volcengine-ark",
+        modelId: "old-endpoint",
+        label: "图像",
+        enabled: true,
+        groupSize: 1,
+        media: true,
       },
     ],
     roles: [{ role: "main", position: 0, id: "pool-a" }],
@@ -104,6 +119,7 @@ it("shows the company editor with no server-admin or deployment request", async 
     expect(pool).toHaveBeenCalled();
     for (const title of [
       "企业云模型管理",
+      "火山引擎方舟",
       "新增连接",
       "审批",
       "电脑",

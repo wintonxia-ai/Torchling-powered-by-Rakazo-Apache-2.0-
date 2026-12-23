@@ -128,8 +128,9 @@ const visibleRounds = ` FROM torchling_governance.goal_rounds r JOIN torchling_g
   ON (w.org,w.space_id,w.id)=(r.org,r.space_id,r.work_id)
   WHERE r.org=$1 AND r.space_id=$2 AND r.owner_id=$3 AND (w.creator_id=$3 OR w.reviewer_id=$3)`;
 
-async function readGoals(ctx: Context, id?: string) {
+async function readGoals(ctx: Context, id?: string, personal = false) {
   const options = await directory(ctx);
+  if (personal) check(options.kind === "private", 403);
   const { rows } = await ctx.tx.query<
     Row & {
       total: number;
@@ -380,19 +381,24 @@ type Authorized = (
   connectionPool?: Pool,
 ) => Handler;
 export const goalHosts = new WeakMap<Hono, Authorized>();
-export function mountTorchlingGoals(app: Hono, handle: Authorized) {
-  goalHosts.set(app, handle);
+export function mountTorchlingGoals(
+  app: Hono,
+  handle: Authorized,
+  mode: "all" | "personal" = "all",
+) {
+  const personal = mode === "personal";
+  if (!personal) goalHosts.set(app, handle);
   const api = new Hono();
   api.use("*", requestBodyLimit(64 * 1024));
   api.get(
     "/",
-    handle(() => (ctx) => readGoals(ctx)),
+    handle(() => (ctx) => readGoals(ctx, undefined, personal)),
   );
   api.get(
     "/:id",
     handle((c) => {
       const id = parse(uuid, c.req.param("id"));
-      return (ctx) => readGoals(ctx, id);
+      return (ctx) => readGoals(ctx, id, personal);
     }),
   );
   api.post(
@@ -403,10 +409,15 @@ export function mountTorchlingGoals(app: Hono, handle: Authorized) {
         403,
       );
       const command = parse(wave5GoalCommand, body);
-      return (ctx) => apply(ctx, command);
+      if (personal) check(command.action === "create" || command.action === "edit", 403);
+      return async (ctx) => {
+        if (personal) check((await directory(ctx)).kind === "private", 403);
+        return apply(ctx, command);
+      };
     }),
   );
   app.route("/api/torchling/goals", api);
+  if (personal) return;
   const budget = new Hono();
   budget.use("*", requestBodyLimit(1024));
   budget.get(

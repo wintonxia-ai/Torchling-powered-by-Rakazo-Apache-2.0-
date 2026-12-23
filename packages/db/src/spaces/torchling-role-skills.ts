@@ -513,7 +513,7 @@ export async function recordTaskRoleModel(
 export async function taskRoleStandards(db: Reader, org: string, scope: Scope) {
   const [standard] = await db.$queryRaw<{ version: string; content: string }[]>`
     SELECT version,content FROM torchling_governance.enterprise_standard_versions
-    WHERE org=${org} AND enabled AND revision = (
+    WHERE org=${org} AND enabled AND published_at<=now() AND revision = (
       SELECT max(revision) FROM torchling_governance.enterprise_standard_versions WHERE org=${org}
     )
     AND torchling_governance.bot_access_workspace(

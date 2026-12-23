@@ -82,7 +82,22 @@ if (url)
       const bound = (config: unknown) =>
         phaseOneRuntime({ key: "fixture", signal: stop.signal, pool, org, policies: config });
       const unbound = await send();
-      const missing = await bound(undefined)(() => send(), session);
+      const defaultId = randomUUID();
+      const missing = await bound(undefined)(() => send({ ...command, id: defaultId }), session);
+      expect(missing.goalNo).toMatch(/^G-\d+$/);
+      const list = await app.request("/api/torchling/goals", { headers });
+      expect((await list.json()).goals).toEqual(
+        expect.arrayContaining([expect.objectContaining({ id: defaultId })]),
+      );
+      for (const config of [{}, { org }, { org, standards: [] }]) {
+        expect(
+          (await bound(config)(() => send({ ...command, id: randomUUID() }), session)).status,
+        ).toBe(200);
+      }
+      expect((await bound({ org, standards: false })(() => send(), session)).status).toBe(503);
+      expect((await bound({ ...policies, org: "foreign" })(() => send(), session)).status).toBe(
+        403,
+      );
       const only = await bound({ org, standards })(() => send(), session);
       const bind = bound(policies);
       const rollbackId = process.env.TORCHLING_COMPOSER_ROLLBACK_ID;
@@ -90,7 +105,7 @@ if (url)
         expect((await bind(() => send({ ...command, id: rollbackId }), session)).status).toBe(409);
       const valid = await bind(() => send(), session);
       expect([unbound.status, missing.status, only.status, valid.status]).toEqual([
-        503, 503, 409, 200,
+        503, 200, 409, 200,
       ]);
       expect(valid.goalNo).toMatch(/^G-\d+$/);
       expect(valid.id).toBe(id);

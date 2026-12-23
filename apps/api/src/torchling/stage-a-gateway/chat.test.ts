@@ -36,6 +36,7 @@ function setup(
   agentId = "codex",
 ) {
   const selected = { ...profile, agentId };
+  const bindingId = randomUUID();
   const owner = real?.actor ?? actor;
   let saved: unknown[] = [];
   const db = {
@@ -43,8 +44,10 @@ function setup(
       if (query.includes("INSERT INTO torchling_governance.a_local_run")) saved = args;
       const rows = query.includes("FROM public.bots")
         ? [real?.target ?? target]
-        : query.includes("device_binding_events") && bound
-          ? [{ id: randomUUID(), device_id: "dev", version: "1" }]
+        : (query.includes("device_binding_events") ||
+              query.includes("FROM torchling_governance.bot_device_binding")) &&
+            bound
+          ? [{ id: bindingId, device_id: "dev", version: "1" }]
           : query.includes("a_bot_harness_profiles")
             ? [{ ...selected, profile_digest: runtimeDigest(selected) }]
             : [];
@@ -154,6 +157,7 @@ function setup(
     {
       orgId: "org",
       nativeDb: { connect: async () => db } as never,
+      directory: { connect: async () => db } as never,
       operations: operations as never,
       harness: { pool: {} as never, env: { STAGE_A_RUNTIME_LEGACY_READONLY: "1" } },
     },
@@ -327,8 +331,8 @@ it.each(["cursor", "xiaomi", "dsh"])(
 
 it("does not reroute the last full access profile on loss of the binding pool", async () => {
   const db = {
-    query: vi.fn(async (q: string) => ({
-      rows: q.includes("a_bot_harness_profiles") ? [{ permission_mode: "full_access" }] : [],
+    query: vi.fn(async () => ({
+      rows: [{ unbound: false }] as { unbound: boolean }[],
     })),
     release: vi.fn(),
   };
@@ -340,9 +344,12 @@ it("does not reroute the last full access profile on loss of the binding pool", 
   );
   const send = () =>
     localChat(deps, actor as Actor, target, { text: "hello", clientNonce: "test" } as never, "sid");
-  await expect(send()).rejects.toThrow("无法核实完全访问绑定");
+  await expect(send()).rejects.toThrow("无法核实本机绑定");
+  expect(db.query.mock.calls.flat().join(" ")).toContain("a_bot_harness_profiles");
   db.query.mockResolvedValue({ rows: [] });
+  await expect(send()).rejects.toThrow("无法核实本机绑定");
+  db.query.mockResolvedValue({ rows: [{ unbound: true }] });
   expect(await send()).toBeUndefined();
   db.query.mockRejectedValueOnce(Error("unavailable"));
-  await expect(send()).rejects.toThrow("无法核实完全访问绑定");
+  await expect(send()).rejects.toThrow("无法核实本机绑定");
 });

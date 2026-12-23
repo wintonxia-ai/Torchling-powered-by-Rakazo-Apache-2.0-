@@ -231,3 +231,32 @@ it("preserves a one-character edit once in the deployed default projection", asy
   expect(main.prefix.split(platformFloor)).toHaveLength(2);
   expect(estimateTokens(main.prefix)).toBeLessThanOrEqual(1600);
 });
+
+it("refreshes cloud D1 on a reused session without sending custom standards to a terminal", async () => {
+  const base = fixture();
+  let revision = 1,
+    enabled = true;
+  const db = {
+    query: async (sql: string, args: string[]) => {
+      if (sql.includes("enterprise_standard_versions")) {
+        const row = sql.includes("select 'enterprise'")
+          ? {
+              id: "enterprise",
+              revision: String(revision),
+              content: "本轮遵守第" + revision + "版内容",
+            }
+          : { revision, enabled };
+        return { rows: [row], rowCount: 1 };
+      }
+      return base.query(sql, args);
+    },
+  } as unknown as EvolutionDB;
+  expect((await resolveRuntimeDefaults(scope, { db })).prefix).toContain("第1版内容");
+  revision++;
+  expect((await resolveRuntimeDefaults(scope, { db })).prefix).toContain("第2版内容");
+  expect(
+    (await resolveRuntimeDefaults(scope, { db, permissionMode: "read_only" })).prefix,
+  ).not.toContain("第2版内容");
+  enabled = false;
+  expect((await resolveRuntimeDefaults(scope, { db })).d1).toBe("");
+});

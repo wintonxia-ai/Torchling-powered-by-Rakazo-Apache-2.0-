@@ -9,7 +9,13 @@ import { platformFloor } from "../access/position.prompt.js";
 import { digest, reference } from "../intent/digest.js";
 import { estimateTokens } from "../intent/window.js";
 import { cleanModelText, freezePersona, personaModeName } from "./persona-prompt.js";
-import { activeSources, defaultPolicy, guardSources, sourceBasis } from "./source-guard.js";
+import {
+  activeSources,
+  cloudPolicy,
+  defaultPolicy,
+  guardSources,
+  sourceBasis,
+} from "./source-guard.js";
 
 export function currentSkillId(value: unknown) {
   const canonical = Reflect.get(stageDb, "canonicalSkillId");
@@ -242,7 +248,8 @@ export async function resolveRuntimeDefaults(
         )
       : undefined;
   const result = fitDefaults({
-    d1: defaultPolicy(sources),
+    // Custom enterprise text is never forwarded to a terminal.
+    d1: permissionMode ? defaultPolicy(sources) : cloudPolicy(sources),
     six: content.six,
     style: identity.text,
     compactStyle: compact.text,

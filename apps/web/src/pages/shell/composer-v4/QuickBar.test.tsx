@@ -52,7 +52,7 @@ it.each(["owner", "admin", "member"])(
         );
       await click("快捷菜单");
       const menu = () => host.querySelector('section[aria-label="快捷操作"]')!;
-      expect(menu().textContent).toContain("添加附件");
+      expect(menu().textContent).toContain("上传文件 / 图片");
       expect(menu().textContent).not.toMatch(/指令|插件|连接器|暂无可用连接|计划|目标/);
       await click("技能与指令");
       expect(menu().textContent).toContain("压缩上下文");

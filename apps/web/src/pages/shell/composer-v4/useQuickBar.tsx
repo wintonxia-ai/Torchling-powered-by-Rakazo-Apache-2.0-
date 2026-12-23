@@ -482,7 +482,7 @@ function useActiveBar({
         {chip("sm:hidden")}
         {goal.picker}
         {mode === "teach" && (
-          <div className="flex flex-wrap items-center gap-2 px-2">
+          <div className="mt-3 flex min-w-0 flex-wrap items-center gap-2 rounded-xl bg-card px-2 py-2">
             <Button
               type="button"
               size="sm"

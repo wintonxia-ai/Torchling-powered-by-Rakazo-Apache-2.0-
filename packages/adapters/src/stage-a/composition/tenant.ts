@@ -36,6 +36,7 @@ export type Runtime = {
   caller?: Caller;
   signal: AbortSignal;
   policies?: unknown;
+  reviewPolicies?: unknown;
 };
 export function transaction<T>(
   pool: Pool,

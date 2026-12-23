@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Scope } from "@rakazo/contracts/stage-a";
 import { HarnessTargetSchema, IdSchema } from "@rakazo/contracts/stage-a";
-import type { PoolClient } from "@rakazo/db";
+import type { Pool, PoolClient } from "@rakazo/db";
 import {
   issuePair,
   liveSession,
@@ -38,6 +38,7 @@ type Input = z.infer<typeof preview> & { confirmationId?: string; confirmFullAcc
 type Active = (deviceId: string) => { sessionId: string; connectionId: string } | undefined;
 export async function bindRuntime(
   db: PoolClient,
+  directory: Pool,
   home: Scope,
   session: string,
   input: Input,
@@ -46,9 +47,10 @@ export async function bindRuntime(
 ) {
   await requireBindingRole(db);
   const { botId, requestId, expectedRevision, target, confirmationId } = input;
-  const scope = await botScope(db, home, botId),
+  const scope = await transact(directory, home, (app) => botScope(app, home, botId)),
     args = [...tenantKeys(scope), botId];
   const { orgId: org, spaceId, userId } = scope;
+  await runtimeScope(db, scope);
   if (
     (
       await db.query(
@@ -56,7 +58,7 @@ export async function bindRuntime(
         [botId, spaceId, userId],
       )
     ).rowCount !== 1 ||
-    (await ownedBots(db, scope, botId)).length !== 1
+    (await transact(directory, scope, (app) => ownedBots(app, scope, botId))).length !== 1
   )
     throw new RuntimeFailure("FORBIDDEN");
   if (!(await liveSession(db, userId, session))) throw new RuntimeFailure("UNAUTHORIZED");
@@ -450,6 +452,7 @@ export function mountRuntime(app: Hono, m: Mount) {
         const result = await transact(nativeDb, s, (db) =>
           bindRuntime(
             db,
+            m.pool,
             s,
             session.sessionId,
             input,

@@ -74,7 +74,7 @@ import { mountTorchlingOrg } from "../routes/torchling-org/index.js";
 import { mountTorchlingProject } from "../routes/torchling-project/index.js";
 import { activateWave5 } from "../routes/torchling-work/access.js";
 import { mountTorchlingWorkExecution } from "../routes/torchling-work/execution.js";
-import { mountTorchlingWork } from "../routes/torchling-work/index.js";
+import { mountDefaultGoals, mountTorchlingWork } from "../routes/torchling-work/index.js";
 import { WorkError } from "../routes/torchling-work/model.js";
 import {
   mountTorchlingWorkBinding,
@@ -1005,6 +1005,11 @@ export function mountTorchlingPlatform(
         : undefined,
     );
   if (runtime.workBinding) mountTorchlingWorkBinding(app, pool, origin, prisma, sameSession);
+  // A deployment without a policy document still has the scoped personal goal ledger.
+  if (!business && mounted && v3Modules && mounted.live.policies === undefined) {
+    registerWavePool(pool, "application", "rakazo_app");
+    mountDefaultGoals(app, pool, origin, prisma, sameSession);
+  }
   if (business && org) {
     // Intent review checks session_user. Reserve the NOINHERIT pool for unsealing and P2.
     const sealUrl = process.env.STAGE_A_RUNTIME_W5_SEAL_DB_URL;

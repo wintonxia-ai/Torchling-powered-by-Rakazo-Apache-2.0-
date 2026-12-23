@@ -567,6 +567,7 @@ export function EnterpriseModelPool({ userId }: { userId: string }) {
                   <span className="wrap-anywhere">
                     {[
                       pool.presets?.find((p) => p.modelId === (c.sku ?? c.modelId))?.name ??
+                        pool.presets?.find((p) => p.provider === c.provider && p.mediaKind)?.name ??
                         c.provider,
                       c.modelId === c.label ? "" : c.modelId,
                       c.invalid ? "连接失效" : c.enabled ? "已启用" : "已停用",

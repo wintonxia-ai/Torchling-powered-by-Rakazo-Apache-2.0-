@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Notice } from "../../../components/Notice";
 import { TorchlingModal } from "../../../components/TorchlingModal";
+import { authClient } from "../../../lib/auth/auth";
 import type { PendingPost } from "../../../stage-a/access/public-post";
 import { applyPublic, emptyPost, PublicFields } from "../../../stage-a/access/public-post";
 import { CreateFromLibrary, NormReviewNotice, PositionFields } from "./PublicTemplateDetail";
@@ -21,6 +22,12 @@ import {
   useStudio,
 } from "./studio";
 
+export function publisherLabel(
+  uid: string,
+  user?: { id: string; name?: string | null; email?: string | null },
+) {
+  return user?.id === uid ? user.name?.trim() || user.email?.trim() || uid : uid;
+}
 export function templateSource(t: Template) {
   return {
     kind: t.kind,
@@ -231,6 +238,7 @@ function LegacyOrGoverned({
   onClose: () => void;
 }) {
   const { uid, home, catalog, refreshDirectory } = useStudio();
+  const { data: session } = authClient.useSession();
   const library = useLibrary(),
     roster = useRoster();
   const client = useQueryClient(),
@@ -555,7 +563,7 @@ function LegacyOrGoverned({
                 {design.body}
               </div>
               <p>
-                发布人　{uid} · 当前版本 {latest?.version ?? "无"}
+                发布人　{publisherLabel(uid, session?.user)} · 当前版本 {latest?.version ?? "无"}
               </p>
               {latest && (
                 <details>

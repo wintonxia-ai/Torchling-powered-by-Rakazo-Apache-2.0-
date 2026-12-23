@@ -35,6 +35,7 @@ type Profile = {
   managed: boolean;
   multi: boolean;
   local: boolean;
+  verified: boolean;
   cleanup: boolean;
   version: string;
 };
@@ -69,7 +70,7 @@ async function profiles(tx: Tx, org: string, target: string | null) {
  OR EXISTS(SELECT FROM public.scim_identity_tombstones WHERE "userId"=u.id)
  OR EXISTS(SELECT FROM public.account WHERE "userId"=u.id AND "providerId"<>'credential')) AS managed,
  EXISTS(SELECT FROM public.member x WHERE x."userId"=u.id AND x."organizationId"<>m."organizationId") AS multi,
- u."emailVerified" AND EXISTS(SELECT FROM public.account WHERE "userId"=u.id AND "providerId"='credential' AND password IS NOT NULL) AS local,
+ u."emailVerified" AS verified, EXISTS(SELECT FROM public.account WHERE "userId"=u.id AND "providerId"='credential' AND nullif(password,'') IS NOT NULL) AS local,
  torchling_governance.cleanup_pending(m."organizationId",u.id) AS cleanup,
  concat(m.xmin::text,'/',u.xmin::text) AS version
  FROM public.member m JOIN public."user" u ON u.id=m."userId"
@@ -122,7 +123,8 @@ export async function memberLifecycle(
           active: p.active,
           cleanup: p.cleanup,
           version: p.version,
-          canReset: p.local && p.active,
+          hasPassword: p.local,
+          canReset: p.local && p.active && p.verified && permitted(role, actor, p),
           allowed: permitted(role, actor, p),
           managed: p.managed,
           multi: p.multi,
@@ -146,7 +148,7 @@ export async function memberLifecycle(
       if (status !== "new") return status;
       if (p.version !== cmd.expectedVersion) throw new Denied(409);
       if (cmd.action === "sendReset") {
-        if (!p.active || !p.local) throw new Denied(403);
+        if (!p.active || !p.local || !p.verified) throw new Denied(403);
         return "dispatch";
       }
       if (!active && !p.active && p.cleanup) return "cleanup";
@@ -172,6 +174,7 @@ export async function memberLifecycle(
               if (
                 !p?.active ||
                 !p.local ||
+                !p.verified ||
                 !permitted(role, actor, p) ||
                 p.version !== cmd.expectedVersion
               )

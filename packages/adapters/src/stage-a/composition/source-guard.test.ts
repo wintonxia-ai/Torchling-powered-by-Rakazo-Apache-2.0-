@@ -63,9 +63,11 @@ it("only actual zero rows establish a trusted baseline, without manufacturing a 
   for (const enabled of [false, true])
     expect(await activeSources(sourceDB([], [{ enabled }]), scope)).toEqual([]);
   const current = { id: "enterprise", revision: "3", content: "现行企业规范" };
-  expect(defaultPolicy(await activeSources(sourceDB([current], [{ enabled: true }]), scope))).toBe(
-    "",
-  );
+  expect(
+    defaultPolicy(
+      await activeSources(sourceDB([current], [{ enabled: true, revision: 3 }]), scope),
+    ),
+  ).toBe("");
   expect(await activeSources(sourceDB([current], [{ enabled: false }]), scope)).toEqual([]);
   await expect(activeSources(sourceDB([], new Error("permission denied")), scope)).rejects.toThrow(
     "permission denied",
@@ -102,4 +104,29 @@ it("allows only one trusted platform location, scanning messages, nested JSON an
     guardPlatform(sources, platform, {}, JSON.stringify({ instructions: platformFloor })),
   ).toThrow();
   expect(() => guardSources(sources, platform)).toThrow();
+});
+
+it("refreshes the single trusted policy slot and rejects copies on the same project thread", async () => {
+  const turn = async (revision: number, content: string, enabled = true) => {
+    const rows = [{ id: "enterprise", revision: String(revision), content }];
+    return activeSources(sourceDB(rows, [{ enabled, revision }]), { ...scope, spaceId: "project" });
+  };
+  const one = await turn(1, "按部门汇总每周报告");
+  const two = await turn(2, "逐项列出本周进度和风险");
+  const platform = platformSlot(two);
+  expect(platformSlot(one)).toContain("按部门汇总每周报告");
+  expect(platform).toContain("逐项列出本周进度和风险");
+  expect(platform).not.toContain("按部门汇总每周报告");
+  expect(() =>
+    guardPlatform(
+      two,
+      platform,
+      [],
+      JSON.stringify({ messages: [{ role: "system", content: platform + "\n\n身份" }] }),
+    ),
+  ).not.toThrow();
+  expect(() => guardPlatform(two, platform, ["逐项列出本周进度和风险"])).toThrow();
+  expect(() => guardPlatform(two, platformSlot(one), [])).toThrow();
+  expect(platformSlot(await turn(2, "逐项列出本周进度和风险", false))).toBe(platformFloor);
+  expect(platformSlot(two.map((x) => ({ ...x })))).toBe(platformFloor);
 });

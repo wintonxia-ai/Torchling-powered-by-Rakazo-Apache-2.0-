@@ -58,7 +58,15 @@ export function TeachCard({
       } else if (!preview) {
         const result = await api<Preview>(
           `${base}/teach-task`,
-          { action: "preview", draftId: value.draftId, threadId, revision, draft, sample },
+          {
+            action: "preview",
+            captureSource: "chat_teach",
+            draftId: value.draftId,
+            threadId,
+            revision,
+            draft,
+            sample,
+          },
           "POST",
           undefined,
           spaceId,

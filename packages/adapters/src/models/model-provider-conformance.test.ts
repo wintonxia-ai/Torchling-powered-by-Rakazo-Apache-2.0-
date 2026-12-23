@@ -43,7 +43,7 @@ const entries = Object.entries(modelProviders) as [ProviderId, ModelProviderDefi
 const catalog = listPiCatalog();
 const mediaOnly: Partial<Record<ProviderId, string>> = {
   dashscope: "阿里云百炼",
-  "volcengine-ark": "火山方舟",
+  "volcengine-ark": "火山引擎方舟",
 };
 
 function catalogIds(provider: string) {

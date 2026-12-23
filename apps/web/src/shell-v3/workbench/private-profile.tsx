@@ -275,7 +275,7 @@ export function PrivateProfile({ bot, onSaved }: { bot: Bot; onSaved: (updated: 
   const card = useSave({
     save: (description: string, rpc) => rpc.bots.update({ botId: bot.id, description }),
     stale: [queries.bots.list.key(), queries.bots.get.queryKey({ input: { botId: bot.id } })],
-    failed: "协作名片保存失败",
+    failed: "对外邮箱与简介保存失败",
     onSaved: (updated, value) => {
       setDraft((current) => (current?.trim() === value ? undefined : current));
       onSaved(updated);
@@ -285,10 +285,10 @@ export function PrivateProfile({ bot, onSaved }: { bot: Bot; onSaved: (updated: 
   const dirty = description.trim() !== bot.description;
   return (
     <div className="divide-y rounded-xl border bg-card/80">
-      <ProfileEntry title="角色职责指令（系统指令 / 人设）">
+      <ProfileEntry title="补充指令与沟通偏好（选填）">
         <InstructionSettings bot={bot} profile />
       </ProfileEntry>
-      <ProfileEntry title="协作名片">
+      <ProfileEntry title="对外邮箱与简介">
         <fieldset disabled={card.pending} className="min-w-0">
           <DescriptionGroup
             profile
@@ -304,7 +304,7 @@ export function PrivateProfile({ bot, onSaved }: { bot: Bot; onSaved: (updated: 
                 : dirty
                   ? "有未保存的修改"
                   : card.input !== undefined && !card.error
-                    ? "协作名片已保存"
+                    ? "对外邮箱与简介已保存"
                     : undefined
             }
           />
