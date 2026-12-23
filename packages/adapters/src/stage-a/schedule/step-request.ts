@@ -7,6 +7,11 @@ import {
   ToolDefinitionSchema,
 } from "@rakazo/contracts/stage-a";
 
+import { looksLikeCredential } from "@rakazo/core";
+
+// Unlike import suggestions, outbound checks cannot rely on a key containing digits.
+const credential = /(?:\bsk-|\bbearer\s+)[\w.~+/-]{8,}/iu;
+
 // Only trusted layer producers and the registered tool reader can call this at the port.
 // Reject hidden metadata even inside free JSON Schema dictionaries and serialized fragments.
 const internal =
@@ -22,6 +27,8 @@ export function checkModelData(value: unknown, position: string | null, depth = 
     const normalized = normalizeText(value);
     if (
       internal.test(normalized) ||
+      looksLikeCredential(normalized) ||
+      credential.test(normalized) ||
       dimensionLevel.test(normalized) ||
       PresetNameSchema.options.some((name) => normalized.includes(name)) ||
       (position && value.includes(position))

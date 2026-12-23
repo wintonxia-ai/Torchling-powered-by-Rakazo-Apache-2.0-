@@ -332,6 +332,9 @@ export async function* dispatch(
             {
               ...outbound,
               model,
+              // This reservation binds one model and one tool set. A secondary model
+              // makes Pi advertise a mode switch outside the approved step.
+              computerModel: undefined,
               fallbackModels: [],
               resolveFallbackModel: undefined,
               executeTool:

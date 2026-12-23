@@ -49,7 +49,13 @@ import { regression } from "./regression.js";
 import { reviewServices } from "./review.js";
 import { currentSkillId } from "./runtime-defaults.js";
 import { officeSkillIndex, skillProcedure, skillTimeTail } from "./skill-version.prompt.js";
-import { activeSources, guardConditions, guardPlatform, sourceBasis } from "./source-guard.js";
+import {
+  activeSources,
+  guardConditions,
+  guardPlatform,
+  guardSources,
+  sourceBasis,
+} from "./source-guard.js";
 import type { Runtime } from "./tenant.js";
 import {
   authority,
@@ -174,15 +180,19 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
     const authorize = async (ctx: ExecutionContext) =>
       (await verify(r, ctx, operation(ctx.trace, ctx.identity, "read", ctx.scope), get(ctx).model))
         .allowed;
-    async function guard(ctx: ExecutionContext, step: StepRequest, body?: string) {
+    async function currentSources(ctx: ExecutionContext) {
       const sources = await transaction(r.pool, ctx.scope, (db) => activeSources(db, ctx.scope));
       if (
         ctx.purpose === "work" &&
         (!sources.some((x) => x.id === "enterprise") || sources.length < 2)
       )
         throw Error("审查依据已失效");
-      guardConditions(step.layers[3].constraints);
       if (get(ctx).sourceDigest !== digest(sourceBasis(sources))) throw Error("审查依据已变更");
+      return sources;
+    }
+    async function guard(ctx: ExecutionContext, step: StepRequest, body?: string) {
+      const sources = await currentSources(ctx);
+      guardConditions(step.layers[3].constraints);
       guardPlatform(sources, step.layers[0], [step.layers.slice(1), step.tools], body);
     }
     const verifyOutbound: A1Ports["verifyOutbound"] = async (ctx, step, signal) => {
@@ -771,6 +781,8 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
           async resolve(_client, input, abort) {
             abort.throwIfAborted();
             const args = input.args ?? {};
+            checkModelData(args, null);
+            guardSources(await currentSources(ctx), args);
             return {
               policy: {
                 ref: reference("policy", ctx.authEpoch, ctx.identity),

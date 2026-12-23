@@ -195,6 +195,7 @@ it("checks a durable DM proof and the outbound gate before a single tool-free su
       runId: "r",
       threadId: "t",
       model: { provider: "test", id: "main" },
+      computerModel: { provider: "test", id: "screen" },
       history: [],
       prompt: "input",
       instructions: "",
@@ -296,6 +297,7 @@ it("checks a durable DM proof and the outbound gate before a single tool-free su
     };
     expect(await run()).toEqual([{ type: "done", text: "answer" }]);
     expect(sent).toMatchObject([{ tools: [], executeTool: undefined, fallbackModels: [] }]);
+    expect(sent[0]?.computerModel).toBeUndefined();
     expect(observed).toHaveBeenCalledOnce();
     const first = records[0]!;
     expect(first.rule).toBe("timeout");

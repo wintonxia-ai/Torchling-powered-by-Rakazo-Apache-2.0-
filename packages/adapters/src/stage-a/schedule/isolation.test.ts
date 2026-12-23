@@ -5,7 +5,21 @@ import { expect, it } from "vitest";
 import { planSteps } from "./planner.js";
 import { createSchedulePorts } from "./ports.js";
 import { ample, ctx, levels5, state, work } from "./samples.js";
-import { buildStepRequest } from "./step-request.js";
+import { buildStepRequest, checkModelData } from "./step-request.js";
+
+it("rejects credentials in nested model data while allowing ordinary compliance terms", () => {
+  expect(() => checkModelData("商业秘密、密码与密钥应保密", null)).not.toThrow();
+  for (const text of [
+    "sk-" + "x".repeat(24),
+    "AKIA" + "X".repeat(16),
+    "-----BEGIN " + "PRIVATE KEY-----",
+    "Bearer " + "x".repeat(16),
+  ]) {
+    expect(() => checkModelData({ arguments: JSON.stringify({ text }) }, null)).toThrow(
+      "Internal content in model data",
+    );
+  }
+});
 
 it.each(["主 Bot", "Worker", "工具后", "重试", "压缩后"])(
   "RT-01 %s bytes and tools invariant",
