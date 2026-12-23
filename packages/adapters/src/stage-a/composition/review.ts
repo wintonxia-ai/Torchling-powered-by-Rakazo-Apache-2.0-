@@ -39,6 +39,12 @@ export const reviewPolicySchema = z.object({
     .optional(),
   standards: z.array(z.object({ digest: z.string(), rules: z.array(rule).min(1) })),
 });
+// Empty placeholders carry no tenant identity or rules. Any other field
+// requires the existing tenant-bound check, including a private goal approval.
+const emptyReviewPolicy = z.strictObject({
+  org: z.literal("").optional(),
+  standards: z.tuple([]).optional(),
+});
 const task = z
   .object({
     id: z.string().optional(),
@@ -89,7 +95,7 @@ export function reviewServices(
     const raw = r.reviewPolicies === undefined ? r.policies : r.reviewPolicies;
     const absent =
       raw === undefined ||
-      z.strictObject({}).safeParse(raw).success ||
+      emptyReviewPolicy.safeParse(raw).success ||
       (z.object({ org: z.literal(r.org) }).safeParse(raw).success &&
         typeof raw === "object" &&
         raw !== null &&

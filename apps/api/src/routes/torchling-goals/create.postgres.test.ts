@@ -89,11 +89,12 @@ if (url)
       expect((await list.json()).goals).toEqual(
         expect.arrayContaining([expect.objectContaining({ id: defaultId })]),
       );
-      for (const config of [{}, { org }, { org, standards: [] }]) {
+      for (const config of [{}, { org: "" }, { standards: [] }, { org }, { org, standards: [] }]) {
         expect(
           (await bound(config)(() => send({ ...command, id: randomUUID() }), session)).status,
         ).toBe(200);
       }
+      expect((await bound({ org: "", standards })(() => send(), session)).status).toBe(403);
       expect((await bound({ org, standards: false })(() => send(), session)).status).toBe(503);
       expect((await bound({ ...policies, org: "foreign" })(() => send(), session)).status).toBe(
         403,

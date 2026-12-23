@@ -1,5 +1,6 @@
 import { deadlineSignal } from "@rakazo/core";
 import type { Hono } from "hono";
+import { z } from "zod";
 import type { mountLive } from "./live.js";
 import type { LiveOptions } from "./status.js";
 
@@ -38,6 +39,21 @@ export type Deployment = {
   billingUrl?: string;
   evolutionDbUrl?: string;
 };
+// A deployment can configure inference before registering review rules.
+// Keep all other capabilities behind the original review policy check.
+export function requestPolicies(org: string, policies: unknown) {
+  const checked = reviewPolicySchema.safeParse(policies);
+  if (checked.success) return checked.data.org === org ? policies : undefined;
+  return z
+    .object({
+      org: z.literal(org),
+      billing: z.looseObject({}),
+      standards: z.undefined().optional(),
+      privateGoal: z.undefined().optional(),
+    })
+    .safeParse(policies).data;
+}
+
 export function bindRequests(
   app: Hono,
   pool: Pool | undefined,
@@ -59,14 +75,13 @@ export function bindRequests(
   if (!pool || !org || !stage) return;
   const url = stage.boot?.env.STAGE_A_EVOLUTION_DB_URL;
   if (url) confirmation.set(app, url);
-  const checked = reviewPolicySchema.safeParse(stage.policies);
   const bind = phaseOneRuntime(
     {
       pool,
       org,
       signal,
       key,
-      policies: checked.success && checked.data.org === org ? stage.policies : undefined,
+      policies: requestPolicies(org, stage.policies),
       // Keep invalid policies distinguishable from absence for review only.
       reviewPolicies: stage.policies,
     },
