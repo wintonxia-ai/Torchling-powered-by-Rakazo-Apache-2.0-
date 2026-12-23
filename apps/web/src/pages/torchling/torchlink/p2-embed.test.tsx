@@ -19,7 +19,7 @@ import { EnterpriseProfile } from "../../role-workbench/enterprise-profile";
 import { tabs } from "../../role-workbench/role-workbench-panel";
 import { MailSlot } from "./slots";
 
-vi.mock("../../../lib/query/follow-stream", () => ({ followStream: vi.fn() }));
+vi.mock("../../../lib/query/follow-stream", () => ({ followStream: vi.fn(() => vi.fn()) }));
 vi.mock("../../../lib/bootstrap", async (load) => ({
   ...(await load<typeof import("../../../lib/bootstrap")>()),
   primeSpaceBootstrap: vi.fn(),
@@ -206,7 +206,7 @@ it("P2-AC-05 pins all seven mount artifacts and scopes global selectors", () => 
 it("P2-AC-05/06 starts on public card seven and resolves the host CUID", async () => {
   await show("/w/org/ai-orgs/bots/" + id + "?panel=card", "企业邮箱与电子名片 ·");
   const buttons = host.querySelectorAll('nav[aria-label="岗位工作台导航"] button');
-  expect(buttons[6]?.textContent).toBe("协作名片");
+  expect(buttons[6]?.textContent).toBe("对外邮箱与简介");
   expect(buttons[6]?.getAttribute("aria-pressed")).toBe("true");
   expect(
     request.mock.calls.some(([url]) => String(url).endsWith("/bots?externalBotId=" + id)),

@@ -18,25 +18,31 @@ import { builtinAgentSkillRecords } from "./skill-tools.js";
 const records = builtinAgentSkillRecords();
 
 describe("内置技能目录", () => {
-  it("保留原编号和顺序，在办公技能后提供参数化建模", () => {
+  it("保留常用办公技能和选装索引，未授权建模不可见", () => {
     expect(records.map(({ id, name }) => [id, name])).toEqual([
-      ["builtin:Rakazo", "炬灵使用指南"],
+      ["builtin:torchling:guide", "炬灵使用指南"],
       ["builtin:office:meeting-minutes", "会议纪要与行动项提炼"],
       ["builtin:office:email-draft", "对外邮件与公函起草"],
       ["builtin:office:status-report", "周报月报与向上汇报"],
       ["builtin:office:task-breakdown", "需求澄清与任务拆解"],
       ["builtin:office:research-verify", "多源资料调研与证据核验"],
       ["builtin:office:table-reconcile", "表格数据核对与对账分析"],
+      ["builtin:torchling:humanizer-zh", "中文表达润色"],
       ["builtin:office:copywriting-dual", "文案撰写与双版成稿改写"],
       ["builtin:office:compliance-review", "制度合同与合规风险初审"],
       ["builtin:office:qa-checklist", "问题复现与质量验收清单"],
-      ["builtin:Interrogate", "方案与变更独立审校"],
-      ["builtin:office:sculta-3d-parametric-cad", "3D 参数化建模"],
+      ["builtin:office:plan-review", "方案与变更独立审校"],
+      ["builtin:office:help-guide-writer", "操作指南写作"],
     ]);
-    const index = records.map(skillCatalogLine).join("\n");
+    expect(builtinAgentSkillRecords(["sculta"]).at(-1)?.id).toBe(
+      "builtin:office:sculta-3d-parametric-cad",
+    );
+    const index = ["task-breakdown", "meeting-minutes"]
+      .map((id) => skillCatalogLine(records.find((s) => s.id.endsWith(id))!))
+      .join("\n");
     expect(index.length).toBeLessThanOrEqual(500);
     const prompt = formatSkillsCatalogInstruction(records);
-    expect(prompt).toContain(index);
+    for (const line of index.split("\n")) expect(prompt).toContain(line);
     expect(prompt).toContain("skill_read");
     expect(prompt).toBe(formatSkillsCatalogInstruction(builtinAgentSkillRecords()));
     expect(prompt).not.toMatch(/https:|builtin:|SKILL.md|Interrogate|Rakazo/);
@@ -57,7 +63,16 @@ describe("内置技能目录", () => {
     expect(expandSkillReferencesInPrompt("你好", records)).toBe("你好");
   });
 
-  it("同一技能的中英文旧引用只读一次", () => {
+  it("旧快照的中英文旧引用只读一次", () => {
+    const records = builtinAgentSkillRecords().map((x) => ({
+      ...x,
+      id:
+        x.id === "builtin:torchling:guide"
+          ? "builtin:Rakazo"
+          : x.id === "builtin:office:plan-review"
+            ? "builtin:Interrogate"
+            : x.id,
+    }));
     const result = expandSkillReferencesInPrompt(
       "@Interrogate @~interrogate @方案与变更独立审校，核对",
       records,

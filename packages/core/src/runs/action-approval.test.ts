@@ -1351,3 +1351,38 @@ describe("unattendedApprovalExpireAfterMs", () => {
     }
   });
 });
+
+it.each(["create_calendar_event", "create_reminder", "complete_reminder"])(
+  "requires independent private evidence for %s",
+  (name) => {
+    const proof = {
+      ownerId: "me",
+      personal: true,
+      shared: false,
+      attendees: 0,
+      ics: false,
+      outbound: false,
+      tainted: false,
+    };
+    const gated = (patch: Partial<typeof proof>, tool = name, connector = false) =>
+      toolRequiresApproval(tool, connector, undefined, {
+        ownerId: "me",
+        proof: { ...proof, ...patch },
+      });
+    expect(toolRequiresApproval(name, false)).toBe(true);
+    expect(gated({})).toBe(false);
+    for (const patch of [
+      { ownerId: "them" },
+      { personal: false },
+      { shared: true },
+      { attendees: 1 },
+      { ics: true },
+      { outbound: true },
+      { tainted: true },
+    ])
+      expect(gated(patch)).toBe(true);
+    expect(gated({}, name, true)).toBe(true);
+    for (const tool of ["delete_email", "archive_bot", "user_computer_shell", "skill_delete"])
+      expect(gated({}, tool)).toBe(true);
+  },
+);

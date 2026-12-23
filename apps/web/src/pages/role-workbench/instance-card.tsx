@@ -1,6 +1,6 @@
 import type { Bot } from "@rakazo/contracts";
-import { BOT_DESCRIPTION_MAX_LENGTH, BOT_NAME_MAX_LENGTH } from "@rakazo/contracts";
-import { Button, Field, FieldGroup, FieldLabel, Input, Textarea } from "@rakazo/ui-web";
+import { BOT_DESCRIPTION_MAX_LENGTH } from "@rakazo/contracts";
+import { Button, Field, FieldGroup, FieldLabel, Textarea } from "@rakazo/ui-web";
 import { useId, useState } from "react";
 import { useQueryUserId, useSave, useSpaceQueries } from "../../lib/query/query";
 
@@ -9,15 +9,14 @@ export function InstanceCard({ bot, refresh }: { bot: Bot; refresh?: () => Promi
   const queries = useSpaceQueries();
   const [saved, setSaved] = useState(false);
   const save = useSave({
-    save: (data: { name: string; description: string }, rpc) =>
-      rpc.bots.update({ botId: bot.id, ...data }),
+    save: (data: { description: string }, rpc) => rpc.bots.update({ botId: bot.id, ...data }),
     stale: [
       queries.bots.list.key(),
       queries.bots.get.key(),
       ["torchling", "org-structure", uid],
       ["ai-organizations", uid],
     ],
-    failed: "未能保存协作名片",
+    failed: "未能保存简介",
     onSaved: async () => {
       setSaved(true);
       await refresh?.();
@@ -25,7 +24,7 @@ export function InstanceCard({ bot, refresh }: { bot: Bot; refresh?: () => Promi
   });
   return (
     <CardFields
-      key={JSON.stringify([bot.name, bot.description])}
+      key={JSON.stringify([bot.id, bot.description])}
       name={bot.name}
       description={bot.description}
       pending={save.pending}
@@ -51,37 +50,29 @@ export function CardFields({
   name: string;
   description: string;
   pending: boolean;
-  submit: (patch: { name: string; description: string }) => void;
+  submit: (patch: { description: string }) => void;
 }) {
   const id = useId();
-  const [title, setTitle] = useState(name);
+
   const [text, setText] = useState(description);
-  const changed = title.trim() !== name || text.trim() !== description;
+  const changed = text.trim() !== description;
   return (
     <form
       className="space-y-4"
       onSubmit={(event) => {
         event.preventDefault();
-        if (!pending && title.trim() && changed)
-          submit({ name: title.trim(), description: text.trim() });
+        if (!pending && changed) submit({ description: text.trim() });
       }}
     >
       <FieldGroup>
+        <p className="rounded-lg bg-muted px-3 py-2 text-body-sm">
+          <span className="sr-only">身份预览</span>
+          {name}
+        </p>
         <Field>
-          <FieldLabel htmlFor={id + "name"}>Bot 名称</FieldLabel>
-          <Input
-            id={id + "name"}
-            value={title}
-            required
-            disabled={pending}
-            maxLength={BOT_NAME_MAX_LENGTH}
-            onChange={(event) => setTitle(event.target.value)}
-          />
-        </Field>
-        <Field>
-          <FieldLabel htmlFor={id + "card"}>协作名片</FieldLabel>
+          <FieldLabel htmlFor={`${id}card`}>简介</FieldLabel>
           <Textarea
-            id={id + "card"}
+            id={`${id}card`}
             rows={6}
             className="min-h-36"
             placeholder="我擅长什么，如何与我协作"
@@ -95,17 +86,17 @@ export function CardFields({
       <div className="sticky bottom-0 flex flex-wrap items-center justify-between gap-2 border-t bg-card py-2">
         <span role="status" className="text-body-sm">
           {pending
-            ? "正在保存协作名片…"
+            ? "正在保存简介…"
             : failed
-              ? "协作名片未保存，请重试"
+              ? "简介未保存，请重试"
               : changed
                 ? "有未保存的修改"
                 : saved
-                  ? "协作名片已保存"
-                  : "编辑后点击保存名片"}
+                  ? "简介已保存"
+                  : ""}
         </span>
-        <Button type="submit" disabled={!changed || !title.trim() || pending}>
-          {pending ? "保存中…" : "保存名片"}
+        <Button type="submit" disabled={!changed || pending}>
+          {pending ? "保存中…" : "保存简介"}
         </Button>
       </div>
     </form>

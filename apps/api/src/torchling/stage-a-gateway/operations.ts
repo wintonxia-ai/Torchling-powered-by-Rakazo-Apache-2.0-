@@ -16,10 +16,12 @@ import {
   IdSchema,
   incompatibleRuntime,
   parseFullAccessHosts,
+  protectedChannel,
   RuntimeAdmissionSchema,
   RuntimeClientVersionSchema,
   RuntimeEngineSchema,
   RuntimeProtocolSchema,
+  supportsHarnessEnvelope,
   supportsProtocol,
 } from "@rakazo/contracts/stage-a";
 import type { Pool, PoolClient } from "@rakazo/db";
@@ -83,6 +85,7 @@ export class ReadonlyOperations implements Operations {
     private find: Lookup,
     readonly delivery: Delivery,
     private fullAccessHosts: FullAccessHost[] = [],
+    private legacyReadOnly = false,
   ) {
     this.replies = new RuntimeReplies(find, (f) => this.canRun(f));
     delivery.onRevoke = (id) => this.replies.finish(id, false);
@@ -269,6 +272,24 @@ export class ReadonlyOperations implements Operations {
       workId: chat?.workId,
     };
   }
+  private dispatchable(frame: ReadonlyRegistration["dispatch"]) {
+    const { profile, grant, harnessEnvelopeV1: signed } = frame;
+    if (!profile || !grant || grant.mode !== "read_only") return false;
+    if (!supportsHarnessEnvelope(grant.runtimeVersion))
+      return grant.runtimeVersion === "3.0.7" && !signed && this.legacyReadOnly;
+    const slot = this.find(frame.deviceId);
+    const agent = slot?.gateway.facts()?.agents.find((a) => a.agentId === profile.agentId);
+    return (
+      !!slot?.peer.wss &&
+      !!signed &&
+      !!agent?.admission &&
+      frame.connectionId === slot.peer.connectionId &&
+      signed.connectionId === frame.connectionId &&
+      agent.protocolVersion === signed.protocolVersion &&
+      protectedChannel(agent.agentId, agent.protocolVersion, grant.mode) &&
+      runtimeDigest(agent.admission) === signed.admissionDigest
+    );
+  }
   private context(tx: StageATx) {
     const owner = this.transactions.get(tx);
     if (!owner || !this.signal || this.signal.aborted) throw Error("foreign transaction");
@@ -281,7 +302,14 @@ export class ReadonlyOperations implements Operations {
     const { scope, dispatch: f } = input,
       signal = this.signal,
       ports = this.ports;
-    if (!ports || !signal || !this.canRun(f)) throw Error("execution unavailable");
+    if (
+      !ports ||
+      !signal ||
+      !this.canRun(f) ||
+      !this.dispatchable(f) ||
+      scope.threadId !== f.spec.id
+    )
+      throw Error("execution unavailable");
     await transact(this.db, scope, async (db) => {
       const tx = Object.freeze({}) as StageATx;
       this.transactions.set(tx, { ...input, db });
@@ -389,7 +417,9 @@ export class ReadonlyOperations implements Operations {
       throw Error("host denied");
     if (
       frame.kind === "dispatch" &&
-      (!matchesDispatch(frame, m.digest) || ![null, "reserved"].includes(m.phase))
+      (!this.dispatchable(frame) ||
+        !matchesDispatch(frame, m.digest) ||
+        ![null, "reserved"].includes(m.phase))
     )
       throw Error("wrong dispatch");
     if (

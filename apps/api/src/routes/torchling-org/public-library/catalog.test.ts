@@ -405,3 +405,136 @@ it.each(publicCatalog.filter((t) => t.family === "norms"))(
     expect(template).not.toHaveProperty("reviewRuleMatched");
   },
 );
+
+it("binds a personal position ref into the preview and rejects stale, mismatched and dual destinations", async () => {
+  const persona = exactRef(publicCatalog.find((x) => x.family === "bot-templates")!);
+  const jobs = publicCatalog.filter((x) => x.family === "role-templates");
+  const position = exactRef(jobs[0]!);
+  const target = { type: "bot", name: "新助手", mode: "日常均衡", position };
+  const preview = { action: "previewV2", ref: persona, target };
+  const c = {
+    org: "org",
+    session: { actor: { userId: "owner", spaceId: "home" } } as Session,
+    tx: {
+      $queryRaw: vi.fn().mockResolvedValue([{ ok: "org" }]),
+    } as unknown as Prisma.TransactionClient,
+    invoke: async () => ({ editable: false, items: [] }),
+  };
+  expect(v2.safeParse({ ...preview, target: { ...target, position: persona } }).success).toBe(
+    false,
+  );
+  expect(
+    v2.safeParse({
+      ...preview,
+      target: {
+        ...target,
+        team: { id: randomUUID(), revision: 1, memberRevision: 1, position: "J01" },
+      },
+    }).success,
+  ).toBe(false);
+  const first = await libraryCommand(c, v2.parse(preview));
+  expect(first).toMatchObject({
+    preview: { stage: "assigned", position, job: { id: jobs[0]!.payload.id } },
+  });
+  const next = await libraryCommand(
+    c,
+    v2.parse({ ...preview, target: { ...target, position: exactRef(jobs[1]!) } }),
+  );
+  expect(first).not.toMatchObject({ previewDigest: Reflect.get(next, "previewDigest") });
+  await expect(
+    libraryCommand(
+      c,
+      v2.parse({
+        ...preview,
+        target: { ...target, position: { ...position, revision: position.revision + 1 } },
+      }),
+    ),
+  ).rejects.toMatchObject({ code: "CONFLICT" });
+  const blank = await libraryCommand(
+    c,
+    v2.parse({ ...preview, target: { ...target, position: undefined } }),
+  );
+  expect(blank).toMatchObject({ preview: { stage: "unassigned" } });
+});
+
+it("creates, appoints and binds exact persona and job versions under one receipt, then replays once", async () => {
+  vi.stubEnv("TORCHLING_PUBLIC_LIBRARY_WRITE", "1");
+  const ref = exactRef(publicCatalog.find((x) => x.family === "bot-templates")!);
+  const position = exactRef(publicCatalog.find((x) => x.family === "role-templates")!);
+  const target = { type: "bot", name: "新助手", mode: "日常均衡", position };
+  let saved: object | undefined;
+  let fail = true;
+  const writes: unknown[] = [];
+  const created = vi.fn(async () => ({ id: "created" }));
+  const tx = {
+    $queryRaw: async (parts: TemplateStringsArray) => {
+      const q = parts.join(" ");
+      if (q.includes("set_config")) return [{ ok: "org" }];
+      if (q.includes("public_library_receipts")) return saved ? [saved] : [];
+      if (q.includes("workspace_private_bot"))
+        return [{ main: false, name: target.name, instructions: "", skill_disabled: true }];
+      if (q.includes("computerSwitching")) return [{ id: "created" }];
+      if (q.includes("current_setting")) return [{ bot: "", thread: "" }];
+      if (q.includes("personal_command")) return [{ value: { id: "job", revision: 1 } }];
+      if (q.includes("gov_save_roles")) return [{ revision: fail ? 0 : 1 }];
+      if (q.includes("ai_organizations") || q.includes("gov_private_roles")) return [];
+      throw Error("unexpected fixture call");
+    },
+    $queryRawUnsafe: async (q: string) => {
+      if (q.includes("set_config")) return [{}];
+      if (q.includes("RETURNING personality_revision")) return [{ rev: "1" }];
+      if (q.includes("current_setting")) return [{ bot: "", thread: "" }];
+      if (q.includes("six_levels") || q.includes("to_regclass")) return [];
+      throw Error("unexpected schedule call");
+    },
+    $executeRaw: async (parts: TemplateStringsArray, ...args: string[]) => {
+      const q = parts.join(" ");
+      if (q.includes("public_library_bindings")) writes.push([args[5], JSON.parse(args[8]!)]);
+      if (q.includes("public_library_receipts"))
+        saved = { request_hash: args[10], result_ref: JSON.parse(args[13]!) };
+      return 1;
+    },
+    deploymentSettings: { findUnique: async () => null },
+    computer: {
+      findUnique: async () => null,
+      upsert: async ({ create }: { create: object }) => ({ id: "computer", ...create }),
+    },
+    bot: { create: created, update: async () => ({}) },
+  } as unknown as Prisma.TransactionClient;
+  const c = {
+    org: "org",
+    session: { sessionId: "sid", actor: { userId: "owner", spaceId: "home" } } as Session,
+    tx,
+    invoke: async (op: object) =>
+      Reflect.get(op, "action") === "catalog" ? { editable: false, items: [] } : { team: null },
+  };
+  try {
+    const preview = await libraryCommand(c, v2.parse({ action: "previewV2", ref, target }));
+    const op = v2.parse({
+      action: "applyV2",
+      ref,
+      target,
+      requestId: randomUUID(),
+      previewDigest: Reflect.get(preview, "previewDigest"),
+      confirm: true,
+    });
+    await expect(libraryCommand(c, op)).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(saved).toBeUndefined();
+    fail = false;
+    writes.length = 0;
+    const result = await libraryCommand(c, op);
+    expect(result).toMatchObject({ stage: "assigned", bot: "created", revision: 1 });
+    expect(writes).toEqual([
+      ["persona", ref],
+      ["position", position],
+    ]);
+    expect(created).toHaveBeenCalledWith(
+      expect.objectContaining({ data: expect.objectContaining({ instructions: "" }) }),
+    );
+    expect(await libraryCommand(c, op)).toEqual(result);
+    expect(created).toHaveBeenCalledTimes(2);
+    expect(writes).toHaveLength(2);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

@@ -148,6 +148,8 @@ export function AppOverlays({
           )}
           {center === "role-workbench" && (
             <RoleWorkbenchPanel
+              key={specifiedBot ?? activeBotId}
+              canEditPassport={false}
               bots={bots}
               botId={specifiedBot ?? activeBotId}
               onSelectBot={(botId) => setOverlay({ kind: "role-workbench", botId })}

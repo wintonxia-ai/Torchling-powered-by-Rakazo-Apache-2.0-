@@ -44,7 +44,7 @@ export async function clockMatrix(ctx: Context) {
   const slot = () => native.find(id);
   const released = () => waitUntil(() => !slot());
   const status = async () => JSON.parse(await command(["status"]).end(0)).devices[0];
-  const current = "3.0.7",
+  const current = "3.0.8",
     legacy = "3.0.6";
   const system = process.env;
   const tool = join(dir, "engine");
@@ -180,6 +180,53 @@ export async function clockMatrix(ctx: Context) {
     isolationVerified: false,
     agents: [],
   };
+  // Exercise the 3.0.7 challenge and strict hello shape independently of
+  // the pre-challenge 3.0.6 binary used by pair-e2e.
+  {
+    const connectionId = randomUUID();
+    const runtimeVersion = "3.0.7";
+    const ws = new WebSocket(ctx.wss, {
+      ca: readFileSync(ctx.cert),
+      headers: {
+        Authorization: "Bearer " + ctx.token,
+        "x-runtime-space": "s",
+        "x-runtime-connection": connectionId,
+        "x-runtime-version": runtimeVersion,
+        "x-runtime-protocol": "1",
+      },
+    });
+    const read = async () =>
+      JSON.parse(String((await once(ws, "message", { signal: AbortSignal.timeout(5000) }))[0]));
+    const hdr = { connectionId, deviceId: id, v: 1 };
+    await once(ws, "open");
+    try {
+      ws.send(JSON.stringify({ ...hdr, kind: "hello", installationId: id, cursors: [] }));
+      const challenge = await read();
+      assert.equal(challenge.kind, "inventory_challenge");
+      const inventory = { ...facts, runtimeVersion };
+      ws.send(
+        JSON.stringify({
+          ...hdr,
+          ...inventory,
+          kind: "inventory",
+          nodeKind: "local",
+          hostname: "test",
+          capabilitiesDigest: digest(inventory),
+          probedAt: challenge.serverNow,
+          probeMs: 0,
+          sequence: challenge.sequence,
+          challenge: challenge.challenge,
+        }),
+      );
+      const ready = await read();
+      assert.equal(ready.kind, "ready");
+      assert(!("harnessEnvelopeV1" in ready));
+      rows.push({ version: runtimeVersion, mode: "legacy-v1-frames", ready: true });
+    } finally {
+      ws.close();
+    }
+    await released();
+  }
   let previous = "";
   for (const [mode, reason] of [
     ["missing", "inventory_challenge_invalid"],

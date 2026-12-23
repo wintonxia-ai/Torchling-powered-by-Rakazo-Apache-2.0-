@@ -1,6 +1,6 @@
-import { Badge, BotAvatar, Button, Card } from "@rakazo/ui-web";
+import { Button } from "@rakazo/ui-web";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useContext, useEffect, useLayoutEffect, useState } from "react";
+import { useContext, useEffect, useLayoutEffect } from "react";
 import type { Location } from "react-router-dom";
 import {
   Route,
@@ -17,12 +17,14 @@ import { TorchlingModal } from "../../../components/TorchlingModal";
 import { spaceQueries } from "../../../lib/query/query";
 import { SpaceRpcProvider } from "../../../lib/query/space-rpc";
 import { useWorkspace, workingSpaces } from "../../../shell-v3/workspace-context";
+import type { DetailFrame } from "../../role-workbench/BotDetailShell";
+import { BotDetailShell, Portrait } from "../../role-workbench/BotDetailShell";
 import { EnterpriseProfile } from "../../role-workbench/enterprise-profile";
 import { RoleWorkbenchPanel, tabs } from "../../role-workbench/role-workbench-panel";
+import { ProjectWorkflows } from "../../role-workbench/workflow-reference";
 import { BotSpecs } from "../../shell/chat/BotSpecs";
-import { PublicLedger } from "../ledger/PublicLedger";
 import { PassportSlot } from "../torchlink/slots";
-import { BotFooter } from "./BotLifecycle";
+import { CurrentNorm } from "./CurrentNorm";
 import type { Instance } from "./studio";
 import {
   botPath,
@@ -131,28 +133,6 @@ function BotDialog({ close, changePanel }: DialogProps) {
   return <BotDetails key={id} id={id} close={close} changePanel={changePanel} />;
 }
 
-function InstancePortrait({ item }: { item: Instance }) {
-  const { uid } = useStudio();
-  // Observe the same approved instance query as the editor without initiating a request.
-  const bots = useQuery({
-    ...spaceQueries(uid, item.space).bots.list.queryOptions(),
-    enabled: false,
-    gcTime: 0,
-  });
-  const bot =
-    item.edit && !bots.isError
-      ? bots.data?.find((b) => b.id === item.id && b.spaceId === item.space)
-      : undefined;
-  return (
-    <BotAvatar
-      size={44}
-      identity={item.id}
-      color={bot?.color ?? item.color}
-      avatarSet={bot?.avatarSet}
-    />
-  );
-}
-
 function BotDetails({ id, close, changePanel }: DialogProps & { id: string }) {
   const { uid, home, admin } = useStudio();
   const { data } = useWorkspace();
@@ -195,12 +175,6 @@ function BotDetails({ id, close, changePanel }: DialogProps & { id: string }) {
         </div>
       </TorchlingModal>
     );
-  const group =
-    item.kind === "private"
-      ? "我的私人 Bot"
-      : item.kind === "public"
-        ? "企业公共服务 Bot"
-        : space?.name;
   const scoped = item.kind === "project" || item.kind === "public";
   const specs = scoped && params.get("panel") === "specs";
   const next = new URLSearchParams(params);
@@ -208,62 +182,100 @@ function BotDetails({ id, close, changePanel }: DialogProps & { id: string }) {
   if (specs) next.delete("panel");
   else next.set("panel", "specs");
   const initial = tabs.find((t) => t.id === params.get("panel"))?.id ?? "persona";
-  return (
-    <TorchlingModal
-      size="lg"
-      layout="settings"
-      closeLabel="关闭 Bot 配置"
-      onClose={close}
-      icon={<InstancePortrait item={item} />}
-      title={item.name}
-      subtitle={
-        <span className="flex flex-wrap items-center gap-2">
-          {group}
-          <Badge variant="outline">{roleName(item)}</Badge>
-        </span>
-      }
-      actions={
-        scoped && (
-          <Button variant="outline" size="sm" onClick={() => changePanel(next)}>
-            {specs ? "返回八项档案" : "规范接口"}
+
+  const actions = scoped ? (
+    <Button size="sm" variant="outline" onClick={() => changePanel(next)}>
+      规范接口
+    </Button>
+  ) : undefined;
+  const frame = { initial, close, actions, instance: item };
+  const key = [uid, id, item.space, item.edit, admin, initial].join("/");
+  if (specs)
+    return (
+      <TorchlingModal
+        size="lg"
+        layout="settings"
+        closeLabel="关闭 Bot 配置"
+        title={item.name}
+        onClose={close}
+        actions={
+          <Button size="sm" variant="outline" onClick={() => changePanel(next)}>
+            返回档案
           </Button>
-        )
-      }
-      footer={<BotFooter item={item} />}
-    >
-      <div
-        key={[uid, id, item.space, item.edit, admin].join("/")}
-        className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain gap-4 bg-muted/30 p-3 md:p-5 [&>section]:rounded-2xl [&>section]:bg-card [&_label[for=capability-bot]]:hidden [&_label[for=capability-bot]+div]:hidden"
+        }
       >
-        {!specs && item.kind === "public" && <PublicLedger ctx={{ uid, home, bot: id }} profile />}
-        {specs ? (
+        <div className="min-w-0 flex-1 overflow-auto p-4">
           <BotSpecs
             key={JSON.stringify([uid, id, item.space, params.get("spec")])}
             space={item.kind === "public" ? home : item.space}
             initialSpec={params.get("spec") ?? undefined}
             url={`/api/v1/torchling/company-bots/${encodeURIComponent(id)}/private-chat/specs`}
           />
-        ) : !admin || !item.edit ? (
-          <Summary item={item} initial={initial} />
-        ) : item.kind === "public" ? (
-          <EnterpriseProfile botId={id} initial={initial} />
-        ) : (
-          <SpaceRpcProvider spaceId={item.space}>
-            <EditableProfile key={initial} item={item} initial={initial} />
-          </SpaceRpcProvider>
+        </div>
+      </TorchlingModal>
+    );
+  if (!item.edit) {
+    const summary =
+      item.kind === "public" ? data.publicBots?.find((b) => b.id === id)?.summary : undefined;
+    return (
+      <BotDetailShell
+        key={key}
+        {...frame}
+        name={item.name}
+        portrait={<Portrait item={item} />}
+        readOnly
+        pending={false}
+      >
+        {(tab) => (
+          <>
+            {tab === "persona" ? (
+              <p>{summary || item.name}</p>
+            ) : tab === "positions" ? (
+              <>
+                <p>{roleName(item)}</p>
+                <CurrentNorm inline />
+              </>
+            ) : tab === "card" ? (
+              <>
+                <p>
+                  <span className="sr-only">身份预览</span>
+                  {item.name}
+                </p>
+                {summary && <p>{summary}</p>}
+                <PassportSlot
+                  uid={uid}
+                  spaceId={item.kind === "public" ? home : item.space}
+                  botId={id}
+                  canEdit={false}
+                />
+              </>
+            ) : tab === "computer" && item.projectProfile ? (
+              <p>{item.projectProfile.bound ? "已绑定电脑" : "尚未绑定电脑"}</p>
+            ) : tab === "workflow" && item.projectProfile ? (
+              <ProjectWorkflows profile={item.projectProfile} />
+            ) : (
+              <p className="text-muted-foreground">此项配置仅对获授权的管理者可见。</p>
+            )}
+          </>
         )}
-      </div>
-    </TorchlingModal>
+      </BotDetailShell>
+    );
+  }
+  return item.kind === "public" ? (
+    <EnterpriseProfile key={key} {...frame} botId={id} canEditPassport={admin && item.edit} />
+  ) : (
+    <SpaceRpcProvider key={key} spaceId={item.space}>
+      <EditableProfile {...frame} item={item} />
+    </SpaceRpcProvider>
   );
 }
 
 function EditableProfile({
   item,
   initial,
-}: {
-  item: Instance;
-  initial: (typeof tabs)[number]["id"];
-}) {
+  close,
+  actions,
+}: DetailFrame & { item: Instance; close: () => void }) {
   const { uid, admin, refreshDirectory } = useStudio();
   const { data } = useWorkspace();
   const bots = useQuery({
@@ -272,74 +284,51 @@ function EditableProfile({
     gcTime: 0,
     refetchOnMount: "always",
   });
+  const wrap = (body: React.ReactNode) => (
+    <TorchlingModal
+      title={item.name}
+      closeLabel="关闭 Bot 配置"
+      size="lg"
+      layout="settings"
+      onClose={close}
+    >
+      <div className="p-5">{body}</div>
+    </TorchlingModal>
+  );
   const current = bots.data?.find((b) => b.id === item.id && b.spaceId === item.space);
   if (bots.isPending || (!bots.isFetchedAfterMount && bots.isFetching))
-    return (
+    return wrap(
       <p role="status" className="p-5">
         正在读取实例配置…
-      </p>
+      </p>,
     );
   if (
     bots.isError ||
     !current ||
     (item.kind === "private" && !data.bots.some((b) => b.id === item.id))
   )
-    return (
+    return wrap(
       <Notice tone="error">
         {bots.isError ? "读取 Bot 配置失败，请检查网络与访问权限。" : "指定 Bot 已不在当前空间。"}
         <Button size="sm" variant="outline" onClick={() => void bots.refetch()}>
           重试
         </Button>
-      </Notice>
+      </Notice>,
     );
   return (
     <RoleWorkbenchPanel
       bots={[current]}
-      canEditPassport={item.edit}
+      instance={item}
+      close={close}
+      actions={actions}
+      canEditPassport={admin && item.edit}
       botId={item.id}
       team={item.kind === "team"}
       positionKind={item.kind}
       projectProfile={item.projectProfile}
-      admin={admin}
       initial={initial}
       onSelectBot={() => {}}
       refresh={refreshDirectory}
     />
-  );
-}
-function Summary({ item, initial }: { item: Instance; initial: string }) {
-  const { uid, home } = useStudio();
-  const [active, choose] = useState(initial);
-  return (
-    <Card className="gap-5 rounded-2xl p-4 md:p-6">
-      <nav aria-label="岗位工作台导航" className="flex flex-wrap gap-2">
-        {tabs.map((t) => (
-          <Button
-            key={t.id}
-            aria-pressed={active === t.id}
-            variant={active === t.id ? "secondary" : "ghost"}
-            onClick={() => choose(t.id)}
-          >
-            {t.title}
-          </Button>
-        ))}
-      </nav>
-      <p>仅可查看档案摘要</p>
-      <p>
-        {active === "positions"
-          ? roleName(item)
-          : active === "persona" || active === "card"
-            ? item.name
-            : "此项配置仅对获授权的管理者可见。"}
-      </p>
-      {active === "card" && (
-        <PassportSlot
-          uid={uid}
-          spaceId={item.kind === "public" ? home : item.space}
-          botId={item.id}
-          canEdit={false}
-        />
-      )}
-    </Card>
   );
 }

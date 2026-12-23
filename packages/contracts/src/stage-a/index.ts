@@ -4,6 +4,7 @@ export * from "./debug.js";
 export * from "./events.js";
 export * from "./full-access.js";
 export * from "./governance-skills.js";
+export * from "./harness-envelope.js";
 export * from "./intent.js";
 export * from "./local-runtime.js";
 export * from "./permission.js";

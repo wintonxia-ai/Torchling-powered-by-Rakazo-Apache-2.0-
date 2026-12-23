@@ -172,14 +172,17 @@ export const reference = z
   .refine((x) => x.kind === "platform" || z.uuid().safeParse(x.id).success);
 const name = text(80).refine((x) => !/[\r\n]/.test(x));
 const destination = z.discriminatedUnion("type", [
-  z.strictObject({
-    type: z.literal("bot"),
-    name,
-    mode,
-    team: z
-      .strictObject({ id: z.uuid(), revision, memberRevision: revision, position: jobId })
-      .optional(),
-  }),
+  z
+    .strictObject({
+      type: z.literal("bot"),
+      name,
+      mode,
+      position: reference.refine((r) => r.family === "role-templates").optional(),
+      team: z
+        .strictObject({ id: z.uuid(), revision, memberRevision: revision, position: jobId })
+        .optional(),
+    })
+    .refine((t) => !(t.position && t.team)),
   z.strictObject({
     type: z.literal("team"),
     name: text(60),

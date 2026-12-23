@@ -25,6 +25,7 @@ import { useSearchParams } from "react-router-dom";
 import { Notice } from "../../../components/Notice";
 import { TorchlingModal } from "../../../components/TorchlingModal";
 import { ApplyTemplate, Seats, verbs } from "./ApplyTemplate";
+import { CurrentNorm } from "./CurrentNorm";
 import { DesignHistory, SpecIndex, StandardManager } from "./LibraryHistory";
 import { NormReviewNotice, PublicTemplateDetail } from "./PublicTemplateDetail";
 import type { Design, Family, Payload, Preview, Template } from "./studio";
@@ -179,7 +180,7 @@ export function TemplateLibraryShell({ family }: { family: Family }) {
     onSuccess: async (saved) => {
       await cache.invalidateQueries({ queryKey: ["org-studio", uid, home, "catalog"] });
       open();
-      show("已保存企业版本 v" + saved.revision);
+      show(`已保存企业版本 v${saved.revision}`);
     },
   });
   const canEdit = admin && query.data?.editable === true;
@@ -341,7 +342,7 @@ export function TemplateLibraryShell({ family }: { family: Family }) {
               </div>
               <p className="line-clamp-3 whitespace-pre-line text-body-sm leading-relaxed text-muted-foreground">
                 {t.payload && "portrait" in t.payload
-                  ? t.payload.tag + " " + t.payload.portrait
+                  ? `${t.payload.tag} ${t.payload.portrait}`
                   : t.design.body}
               </p>
               {button(t, own)}
@@ -378,6 +379,7 @@ export function TemplateLibraryShell({ family }: { family: Family }) {
           placeholder="搜索名称、正文或用途"
           aria-label="搜索模板"
         />
+        {family === "norms" && <CurrentNorm />}
         {canEdit ? (
           <Button onClick={newDesign}>
             <Plus />

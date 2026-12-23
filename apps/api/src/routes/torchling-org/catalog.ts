@@ -1,5 +1,5 @@
 import roles from "@rakazo/contracts/role-templates.v1.json" with { type: "json" };
-import { BOT_TEMPLATES } from "@rakazo/core";
+import { BOT_TEMPLATES, projectPresetCatalog } from "@rakazo/core";
 import { z } from "zod";
 
 const field = (max: number) =>
@@ -48,6 +48,8 @@ function blueprint(
   };
 }
 // Version-one keys remain immutable for old imports, system setup and historical copies.
+export const presetCatalog = projectPresetCatalog;
+/** @deprecated For exact legacy reference resolution only. */
 export const platformCatalog: Item[] = [
   standard(
     "handover",

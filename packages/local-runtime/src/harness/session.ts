@@ -4,7 +4,11 @@ import type {
   PermissionMode,
   ReasoningEffort,
 } from "@rakazo/contracts/stage-a";
-export type TurnOptions = { permissionMode: PermissionMode; reasoningEffort: ReasoningEffort };
+export type TurnOptions = {
+  developerInstructions?: string;
+  permissionMode: PermissionMode;
+  reasoningEffort: ReasoningEffort;
+};
 
 import type { Identity } from "../transport/protocol.js";
 import { digest } from "../transport/protocol.js";

@@ -173,24 +173,34 @@ it("仅为允许读取的原生会话提供紧凑办公索引，保留挂载技�
     ref: { id: s.skill, rev: s.revision, digest: s.version },
   }));
   const index = officeSkillIndex(skills);
-  expect(skills).toHaveLength(12);
+  expect(skills).toHaveLength(2);
   expect(index.length).toBeLessThanOrEqual(500);
   expect(index).toContain("skill_read");
   expect(index).not.toMatch(/builtin:|https:|---|[a-f0-9]{64}/);
-  for (const entry of officeSkillCatalog) {
+  for (const entry of officeSkillCatalog.filter((x) => defaults.some((y) => y.skill === x.id))) {
     expect(index).toContain(entry.name);
     expect(index).not.toContain(entry.content);
     expect(resolveSkill({ name: entry.name }, skills).ref.id).toBe(entry.id);
     expect(resolveSkill({ skillId: entry.id }, skills).ref.id).toBe(entry.id);
   }
+  const aliases = officeSkillCatalog
+    .filter((x) => ["builtin:torchling:guide", "builtin:office:plan-review"].includes(x.id))
+    .map((x) => ({
+      name: x.name,
+      ref: {
+        id: x.id.endsWith("guide") ? "builtin:Rakazo" : "builtin:Interrogate",
+        rev: x.revision,
+        digest: x.version,
+      },
+    }));
   for (const name of ["Interrogate", "~interrogate"])
-    expect(resolveSkill({ name }, skills).ref.id).toBe("builtin:Interrogate");
+    expect(resolveSkill({ name }, aliases).ref.id).toBe("builtin:Interrogate");
   for (const name of ["Torchling", "Rakazo"])
-    expect(resolveSkill({ name }, skills).ref.id).toBe("builtin:Rakazo");
+    expect(resolveSkill({ name }, aliases).ref.id).toBe("builtin:Rakazo");
   expect(officeSkillsFor("native", false, [{ name: "炬灵使用指南", skill: "saved" }])).toHaveLength(
-    11,
+    2,
   );
-  expect(() => resolveSkill({ name: "Torchling", version: "0".repeat(64) }, skills)).toThrow(
+  expect(() => resolveSkill({ name: "Torchling", version: "0".repeat(64) }, aliases)).toThrow(
     "版本已变更",
   );
   expect(() => resolveSkill({ name: "Interrogate", skillId: "builtin:Rakazo" }, skills)).toThrow();

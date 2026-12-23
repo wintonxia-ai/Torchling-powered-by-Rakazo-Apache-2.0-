@@ -162,3 +162,50 @@ it("expires approvals on binding, request, policy, argument or decision changes"
   f.confirmation.receipt = { ...r, validUntil: "2020-12-03T00:00:00.000Z" };
   expect(checkAction(c, op, f).allowed).toBe(false);
 });
+
+it.each(["private", "ai"] as const)(
+  "never waives enterprise Auto for personal run_all in %s",
+  (space) => {
+    const f = facts(e);
+    f.space = space;
+    Object.assign(f.confirmation, {
+      review: "ask",
+      personal: "run_all",
+      enterprise: "auto_review",
+      personalExempt: true,
+    });
+    expect(checkAction(subject, e, f).decision).toBe("confirm");
+    f.confirmation.enterprise = "run_all";
+    expect(checkAction(subject, e, f).decision).toBe("allow");
+    f.confirmation.review = "deny";
+    expect(checkAction(subject, e, f).decision).toBe("deny");
+  },
+);
+it("requires all three waivers and never lets a terminal allow override Auto", () => {
+  const f = facts(e),
+    binding = ref("device");
+  f.terminal = true;
+  const engine = grant("engine", "local", e);
+  f.dependencies = [engine];
+  f.grants = [
+    ...f.grants,
+    engine,
+    grant("device", binding.id, { ...e, action: "execute", target: binding }),
+  ];
+  f.currentBinding = binding;
+  Object.assign(f.confirmation, {
+    terminalRule: "allow",
+    review: "ask",
+    personal: "run_all",
+    enterprise: "auto_review",
+  });
+  const ctx = { ...subject, binding };
+  expect(checkAction(ctx, e, f).decision).toBe("confirm");
+  f.confirmation.enterprise = "run_all";
+  expect(checkAction(ctx, e, f).decision).toBe("allow");
+  f.confirmation.terminalRule = "review";
+  expect(checkAction(ctx, e, f).decision).toBe("confirm");
+  f.confirmation.terminalRule = "ask";
+  f.confirmation.review = "safe";
+  expect(checkAction(ctx, e, f).decision).toBe("confirm");
+});

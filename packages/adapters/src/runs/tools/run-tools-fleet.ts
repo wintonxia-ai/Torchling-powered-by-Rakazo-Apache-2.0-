@@ -37,6 +37,7 @@ import {
   updateFleetGroup,
   updateOwnBotFromTool,
 } from "../../tools/fleet-tools.js";
+import { guardCreation } from "../../tools/meta-creation-guard.js";
 import type { RunContext } from "../assembly/run-context.js";
 import {
   OWN_INSTRUCTIONS_BASELINE_UNKNOWN_ERROR,
@@ -188,6 +189,8 @@ export const fleetTools: ToolHandlers = {
     }
   },
   async spawn_bot(ctx, call) {
+    const blocked = await guardCreation("bot", ctx, call);
+    if (blocked) return call.finish(blocked);
     const { deps, run, runId, bot, thread } = ctx;
     const { name, args, effectKey } = call;
     const computerModeArg = args.computer_mode;
@@ -246,6 +249,8 @@ export const fleetTools: ToolHandlers = {
     return call.finish(await listFleet(await fleetPrepareDeps(deps, ctx.run), ctx.fleetRun, args));
   },
   async organize_bot(ctx, call) {
+    const blocked = await guardCreation("bot", ctx, call);
+    if (blocked) return call.finish(blocked);
     const { deps } = ctx;
     const { args } = call;
     return call.finish(await organizeBot({ ...deps, runSecrets: ctx.secrets }, ctx.fleetRun, args));
@@ -262,17 +267,23 @@ export const fleetTools: ToolHandlers = {
     return call.finish(await updateFleetGroup(deps, ctx.fleetRun, args));
   },
   async set_child_instructions(ctx, call) {
+    const blocked = await guardCreation("bot", ctx, call);
+    if (blocked) return call.finish(blocked);
     const { deps } = ctx;
     const { args } = call;
     return call.finish(await setChildInstructions(deps, ctx.fleetRun, args));
   },
   async set_child_bot_model(ctx, call) {
+    const blocked = await guardCreation("bot", ctx, call);
+    if (blocked) return call.finish(blocked);
     const { deps, run } = ctx;
     const { args } = call;
     const modelDeps = { ...(await fleetPrepareDeps(deps, run)), events: deps.events };
     return call.finish(await setChildBotModel(modelDeps, ctx.fleetRun, args));
   },
   async create_child_routine(ctx, call) {
+    const blocked = await guardCreation("routine", ctx, call);
+    if (blocked) return call.finish(blocked);
     const { deps } = ctx;
     const { args } = call;
     return call.finish(await createChildRoutine(deps, ctx.fleetRun, args));
@@ -281,6 +292,8 @@ export const fleetTools: ToolHandlers = {
     const { deps, run, bot, thread, context } = ctx;
     const { args } = call;
     if (argumentGiven(args.bot_id)) {
+      const blocked = await guardCreation("bot", ctx, call);
+      if (blocked) return call.finish(blocked);
       if (
         args.settings !== undefined &&
         call.nextApprovedTool !== call.name &&

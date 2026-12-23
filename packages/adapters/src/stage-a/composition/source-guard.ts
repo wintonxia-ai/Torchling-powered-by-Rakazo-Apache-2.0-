@@ -2,20 +2,43 @@ import type { Constraint, Scope } from "@rakazo/contracts/stage-a";
 import { ClientError } from "@rakazo/core";
 import type { PoolClient } from "@rakazo/db";
 
+import { inspectPersonalGovernance } from "@rakazo/db/stage-a";
+import { baselinePolicy, platformFloor } from "../access/position.prompt.js";
+import { reference } from "../intent/digest.js";
+
 type Source = { id: string; revision: string; content: string };
+
+const baseline = Object.freeze({ id: "enterprise", revision: "0", content: baselinePolicy });
+export function sourceBasis(sources: readonly Source[]) {
+  return sources.map((x) => reference(x.id, x.revision, x.content));
+}
+export function defaultPolicy(sources: readonly Source[]) {
+  return sources.includes(baseline) ? baselinePolicy : "";
+}
+export function platformSlot(sources: readonly Source[]) {
+  return [platformFloor, defaultPolicy(sources)].filter(Boolean).join("\n");
+}
 
 export async function activeSources(
   db: Pick<PoolClient, "query">,
   s: Scope,
   approved?: { revision: string; content: string; approvedBy: string },
 ) {
-  const { rows } = await db.query<Source>(
+  const result = await db.query<Source>(
     `(select 'enterprise' as id, revision::text, content from torchling_governance.enterprise_standard_versions
        where org=$1 and enabled and published_at<=now() order by published_at desc, revision desc limit 1)
      union all select id::text, revision::text, charter from torchling_governance.ai_organizations
        where org=$1 and space_id=$2 and owner_id=$3 order by id, revision desc`,
     [s.orgId, s.spaceId, s.userId],
   );
+  if (result.rowCount !== result.rows.length) throw new ClientError("CONFLICT", "规范查询不完整");
+  const latest = await inspectPersonalGovernance.latestStandard(db, s);
+  const rows = result.rows.filter((x) => x.id !== "enterprise" || latest?.enabled === true);
+  if (!latest) {
+    if (result.rows.some((x) => x.id === "enterprise"))
+      throw new ClientError("CONFLICT", "规范版本不一致");
+    rows.push(baseline);
+  }
   if (
     approved &&
     rows.length === 1 &&
@@ -91,4 +114,40 @@ export function guardConditions(conditions: readonly Constraint[]) {
       if (!field.trim() || field.length > 240 || /[\r\n]/.test(field)) reject();
     }
   }
+}
+
+/** Never grant a text-wide exemption. Only the fixed, freshly resolved platform
+ * prefix may be omitted from the source scan, once, in its authenticated slot. */
+export function guardPlatform(
+  sources: readonly Source[],
+  platform: string,
+  rest: unknown,
+  wire?: string,
+) {
+  const prefix = platformSlot(sources);
+  if (platform !== prefix && !platform.startsWith(prefix + "\n")) reject();
+  const strip = (s: string) => {
+    if (s !== prefix && !s.startsWith(prefix + "\n")) reject();
+    return platformFloor + s.slice(prefix.length);
+  };
+  guardSources(sources, [strip(platform), rest]);
+  if (!wire) return;
+  const body = JSON.parse(wire);
+  if (defaultPolicy(sources)) {
+    const message = (body.messages ?? body.input)?.[0];
+    const obj = message && ["system", "developer"].includes(message.role) ? message : body;
+    const key =
+      obj === message
+        ? "content"
+        : ["instructions", "system", "systemInstruction"].find((k) => k in obj);
+    if (!key) reject();
+    const slot = obj[key];
+    if (typeof slot === "string") obj[key] = strip(slot);
+    else {
+      const first = (slot?.parts ?? slot)?.[0];
+      if (typeof first?.text !== "string") reject();
+      first.text = strip(first.text);
+    }
+  }
+  guardSources(sources, body);
 }

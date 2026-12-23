@@ -3,7 +3,7 @@ import type { PoolClient } from "@rakazo/db";
 import { expect, it } from "vitest";
 import { scope, signal, trace } from "../access/fixture.js";
 import type { Runtime } from "./tenant.js";
-import { authority } from "./tenant.js";
+import { asksForEffect, authority } from "./tenant.js";
 
 it("allocates position revisions 11 and 12 after revisions 1 through 10", async () => {
   const sql = new DatabaseSync(":memory:");
@@ -50,4 +50,41 @@ it("allocates position revisions 11 and 12 after revisions 1 through 10", async 
   } finally {
     sql.close();
   }
+});
+
+import { action, expiry, ref } from "../access/fixture.js";
+import { classifyEffect } from "../intent/effects.js";
+
+it("matches the action and scope instead of freezing all model sends", () => {
+  const send = action("send");
+  for (const rule of ["delete", "send_email", "跨组织外发", "service:send", "elsewhere:send"])
+    expect(asksForEffect([rule], scope, send)).toBe(false);
+  for (const rule of ["send", "native:send", scope.spaceId + ":send"])
+    expect(asksForEffect([rule], scope, send)).toBe(true);
+});
+it.each([
+  ["delete", 4, 0, false],
+  ["update", 5, 0, true],
+  ["move", 6, 0, true],
+  ["export", 1, 10 * 1024 * 1024, true],
+] as const)("keeps inclusive thresholds for %s and %i objects", (name, count, bytes, ask) => {
+  const result = classifyEffect(
+    {
+      scope,
+      actor: scope.userId,
+      decider: scope.userId,
+      operationId: "op",
+      action: name,
+      objects: [ref("doc")],
+      recipients: [],
+      count,
+      bytes,
+      reversible: true,
+      impact: "records",
+      contentDigest: ref("doc").digest,
+      expiresAt: expiry,
+    },
+    { ref: ref("policy"), batch: 5, largeBytes: 65536, mandatory: [] },
+  );
+  expect(!!result.requiredApprovals.length).toBe(ask);
 });

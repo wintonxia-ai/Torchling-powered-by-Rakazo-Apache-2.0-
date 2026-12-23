@@ -99,20 +99,19 @@ export const families: Record<Family, string> = {
 };
 export function roleName(instance: Instance) {
   if (instance.pending) return "待负责人确认";
-  const label = instance.roles
-    .map((id) => catalog.roles.find((r) => r.id === id)?.name)
-    .filter(Boolean)
-    .join("、");
+  const label =
+    instance.roles
+      .map((id) => catalog.roles.find((r) => r.id === id)?.name)
+      .filter(Boolean)
+      .join("、") || (instance.roles.length ? "自定义岗位" : "");
+  if (instance.kind === "public") return label ? `公共服务 · ${label}` : "公共服务岗";
+  if (instance.kind === "project") return label ? `项目岗 · ${label}` : "项目服务岗";
+  if (instance.kind === "private") {
+    if (instance.main) return `主 Bot · ${label || "私人主助手"}`;
+    return label || (instance.edit ? "通用协助" : "岗位未公开");
+  }
   return (
-    (instance.main ? (instance.kind === "private" ? "主 Bot　" : "负责人　") : "") +
-    (label ||
-      (instance.kind === "project"
-        ? "项目服务岗"
-        : instance.kind === "public"
-          ? "公共服务岗"
-          : instance.roles.length
-            ? "自定义岗位"
-            : "待派岗"))
+    (instance.main ? "负责人 · " : "") + (label || (instance.edit ? "待配置岗位" : "岗位未公开"))
   );
 }
 export class StudioAccessDenied extends Error {}

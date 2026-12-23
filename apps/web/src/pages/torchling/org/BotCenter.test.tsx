@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { act } from "react";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { QueryUserProvider } from "../../../lib/query/query";
 import { createQueryRoot } from "../../../lib/query/query-root.test-support";
 import { Organization } from "../../../shell-v3/Organization";
 import { botPath } from "./studio";
@@ -24,11 +25,28 @@ const bot = {
   edit: false,
 };
 let admin = false;
+const personal = {
+  ...bot,
+  id: "personal",
+  kind: "private",
+  name: "会议助手",
+  space: "home",
+  spaceId: "home",
+  edit: true,
+  description: "会议记录",
+  color: "",
+  avatarSet: "organic",
+};
 const detail = vi.fn();
+vi.mock("../torchlink/slots", async (original) => ({
+  ...(await original()),
+  PassportSlot: ({ canEdit }: { canEdit: boolean }) => <span data-mail-write={String(canEdit)} />,
+}));
+
 vi.mock("../../../shell-v3/workspace-context", async (original) => ({
   ...(await original()),
   useWorkspace: () => ({
-    data: { uid: "user", admin, spaces: [{ id: "home", kind: "private" }], bots: [] },
+    data: { uid: "user", admin, spaces: [{ id: "home", kind: "private" }], bots: [personal] },
     activeSpaceId: "home",
   }),
 }));
@@ -52,12 +70,15 @@ beforeEach(() => {
   );
   detail.mockReset().mockReturnValue(bot);
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    if (typeof url !== "string" && (url as Request).url.endsWith("/bots/list"))
+      return Response.json({ json: [personal] });
     if (url.endsWith("/private-chat/specs"))
       return Response.json({ specs: [], consumers: [], grants: [] });
     const request = JSON.parse(String(init.body));
     switch (request.action) {
       case "roster":
         return Response.json({ bots: [bot], teams: [] });
+      case "catalogV2":
       case "catalog":
         return Response.json({ items: [], platform: [] });
       case "detail": {
@@ -84,11 +105,13 @@ async function mount(url: string) {
   history.replaceState(null, "", url);
   await act(async () =>
     root.render(
-      <BrowserRouter useTransitions={false}>
-        <Routes>
-          <Route path="/w/:section/*" element={<Organization tab="ai-orgs" />} />
-        </Routes>
-      </BrowserRouter>,
+      <QueryUserProvider value="user">
+        <BrowserRouter useTransitions={false}>
+          <Routes>
+            <Route path="/w/:section/*" element={<Organization tab="ai-orgs" />} />
+          </Routes>
+        </BrowserRouter>
+      </QueryUserProvider>,
     ),
   );
 }
@@ -110,7 +133,7 @@ it.each(["member", "admin", "owner"])(
     await mount(`${base}?group=public`);
     await until(() => expect(host.querySelector(`a[href="${botPath(bot.id)}"]`)).toBeTruthy());
     const buttons = Array.from(host.querySelectorAll("button"), (b) => b.textContent?.trim());
-    for (const label of ["权限", "新建 AI 组织", "编入/调配组织", "添加 Bot"])
+    for (const label of ["权限", "新建 AI 组织", "添加 Bot"])
       expect(buttons.includes(label)).toBe(admin);
   },
 );
@@ -125,7 +148,7 @@ it.each([false, true])(
     await until(() => expect(add()?.disabled).toBe(false));
     await act(async () => add()?.click());
     await until(() => expect(dialog()?.textContent).toContain("新建私人 Bot"));
-    expect(dialog()?.textContent).toContain("角色职责简介");
+    expect(dialog()?.textContent).toContain("补充指令与沟通偏好（选填）");
     expect(dialog()?.textContent).not.toContain("选择 Bot 模板");
   },
 );
@@ -140,7 +163,7 @@ it("opens a card in a portal and returns to the same collapsed directory after c
     tree?.querySelector<HTMLButtonElement>('button[aria-label="收起我的私人 Bot"]')?.click(),
   );
   await act(async () => host.querySelector<HTMLAnchorElement>(selector)?.click());
-  await until(() => expect(dialog()?.textContent).toContain("仅可查看档案摘要"));
+  await until(() => expect(dialog()?.textContent).toContain("只读"));
   expect(location.pathname).toBe(botPath(bot.id));
   expect(host.contains(dialog())).toBe(false);
   expect(tree?.isConnected).toBe(true);
@@ -194,4 +217,32 @@ it("真实拒绝才显示 403，断线保留重试入口", async () => {
   await act(async () => retry?.click());
   await until(() => expect(dialog()?.textContent).toContain("网络或请求异常"));
   expect(dialog()?.textContent).not.toMatch(/403|Failed to fetch/);
+});
+
+it.each([false, true])(
+  "opens an editable employee Bot and keeps email writes restricted to admins (%s)",
+  async (manager) => {
+    admin = manager;
+    detail.mockReturnValue(personal);
+    await mount(`${botPath(personal.id)}?panel=card`);
+    await until(() =>
+      expect(dialog()?.querySelector("textarea")?.value).toBe(personal.description),
+    );
+    expect(dialog()?.querySelector('button[aria-label="修改 Bot 名称"]')).toBeTruthy();
+    expect(dialog()?.querySelector('input[aria-label="Bot 名称"]')).toBeNull();
+    expect(dialog()?.querySelector("[data-mail-write]")?.getAttribute("data-mail-write")).toBe(
+      String(manager),
+    );
+  },
+);
+it("denies all identity and email edits on a masked public card even for admins", async () => {
+  admin = true;
+  await mount(`${botPath(bot.id)}?panel=card`);
+  await until(() =>
+    expect(dialog()?.querySelector("[data-mail-write]")?.getAttribute("data-mail-write")).toBe(
+      "false",
+    ),
+  );
+  expect(dialog()?.querySelector('button[aria-label="修改 Bot 名称"],textarea,input')).toBeNull();
+  expect(dialog()?.querySelectorAll("nav button")).toHaveLength(8);
 });

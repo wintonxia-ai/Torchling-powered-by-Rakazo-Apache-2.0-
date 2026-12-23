@@ -26,8 +26,10 @@ function acp(id: Id, names: string[], args: string[]): HarnessDriver {
     args,
     protocols: ["acp-v1", "acp-v2"],
     probe: (wire, cwd) => discoverAcp(wire, cwd, id === "cursor"),
-    createHarness: (wire, scope) =>
-      new AcpDriver(wire, id === "cursor", scope?.native ? scope : undefined),
+    createHarness: (wire, scope) => {
+      if (scope.native) throw Error("native_approval_unavailable");
+      return new AcpDriver(wire, id === "cursor");
+    },
   };
 }
 export const drivers: Record<Id, HarnessDriver> = {

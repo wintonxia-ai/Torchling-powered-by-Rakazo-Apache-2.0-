@@ -16,7 +16,6 @@ import { createRequire } from "node:module";
 import { createServer as createPipe } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { expect, it, vi } from "vitest";
 import { mountRuntime } from "../../../apps/api/src/torchling/stage-a-gateway/bind.js";
 import { installChat, localChat } from "../../../apps/api/src/torchling/stage-a-gateway/chat.js";
@@ -31,7 +30,7 @@ import { boot } from "../../../packages/local-runtime/src/bootstrap/index.js";
 import { resolveInstallation } from "../../../packages/local-runtime/src/discovery/installation.js";
 import { scanNative } from "../../../packages/local-runtime/src/platform/win32/full-access.js";
 import { launchJob } from "../../../packages/local-runtime/src/platform/win32/job.js";
-import { digest, dispatchDigest } from "../../../packages/local-runtime/src/transport/protocol.js";
+import { digest } from "../../../packages/local-runtime/src/transport/protocol.js";
 import {
   fullAccessRoot,
   lockWorkspace,
@@ -225,7 +224,7 @@ async function bind(slot, operations, agentId) {
   return { pool, botId };
 }
 
-it("binds each WSS engine twice-confirmed, writes through native JobHost and drains cancelled and expired trees", async () => {
+it("binds each WSS engine with two confirmations but blocks unapproved native work before enqueue", async () => {
   const dir = mkdtempSync(join(tmpdir(), "tl-e2e-")),
     root = join(dir, "真实 工作");
   let server: ReturnType<typeof createServer>,
@@ -358,7 +357,6 @@ it("binds each WSS engine twice-confirmed, writes through native JobHost and dra
         ),
       { timeout: 4000 },
     );
-    const gateway = slot.gateway;
     for (const id of ["codex", "xiaomi", "dsh", "cursor"]) {
       const { pool, botId } = await bind(slot, operations, id);
       const workId = randomUUID(),
@@ -378,7 +376,7 @@ it("binds each WSS engine twice-confirmed, writes through native JobHost and dra
       const execute = async (input) => {
         expect(input.dispatch.grant.mode).toBe("full_access");
         dispatch = input.dispatch;
-        await gateway.deliver(dispatch);
+        await slot.gateway.deliver(dispatch);
         return true;
       };
       installChat(
@@ -395,145 +393,29 @@ it("binds each WSS engine twice-confirmed, writes through native JobHost and dra
         },
         new AbortController().signal,
       );
-      for (const action of id === "codex"
-        ? ["write", "cancel", "expire", "revoke"]
-        : id === "cursor"
-          ? ["write", "disconnect"]
-          : ["write"]) {
+      const sendUserMessage = vi.fn(async (req) => {
         const runId = randomUUID();
-        let outcome: { blocks: unknown[] } | undefined;
-        dispatch = undefined;
-        events.length = 0;
-        transcript.length = 0;
-        const api = {
-          sendUserMessage: async (req) => {
-            expect(await req.claim(tx, { messageId: "msg", runId })).toBe(true);
-            return { runId, taskId: "task", seq: 1 };
-          },
-          append: async () => {},
-          finalizeRun: async (value) => {
-            outcome = value;
-          },
-        };
-        const request = await localChat(
-          { prisma, events: api },
-          peer.scope,
-          { botId, threadId: "thread" },
-          { clientNonce: randomUUID(), text: action === "write" ? "write" : "wait" },
-          "sid",
-        );
-        expect(request?.runId).toBe(runId);
-        await vi.waitFor(() => expect(dispatch).toBeDefined());
-        const { connectionId, deviceId, commandId, lease } = dispatch;
-        if (action === "write") {
-          const fresh = fullAccessHost(scan, async () => scan, {
-            userId: "u",
-            deviceId: "dev",
-            spaceId: "s",
-          });
-          for (const change of [
-            { workId: randomUUID() },
-            { admissionDigest: "a".repeat(64) },
-            { fullAccessRef: "c".repeat(64) },
-            { userId: "other" },
-          ]) {
-            const frame = { ...dispatch, grant: { ...dispatch.grant, ...change } };
-            frame.digest = dispatchDigest(frame);
-            expect(() => fresh.prepare?.(frame)).toThrow();
-          }
-        }
-        const until = Date.now() + (action === "expire" ? 1500 : 3900);
-        await gateway.deliver({
-          v: 1,
-          kind: "renew",
-          connectionId,
-          deviceId,
-          runId,
-          lease,
-          permitUntil: new Date(until).toISOString(),
-        });
-        let pid: number | undefined;
-        if (action !== "write") {
-          const file = join(root, id + ".pid");
-          await vi.waitFor(
-            () =>
-              expect(existsSync(file), JSON.stringify({ issues, transcript, events })).toBe(true),
-            { timeout: 2000 },
-          );
-          pid = Number(readFileSync(file, "utf8"));
-          rmSync(file);
-          if (action === "disconnect") {
-            for (const socket of ws.clients) socket.terminate();
-            await vi.waitFor(
-              () => expect(transcript.some(([code]) => code === "released")).toBe(true),
-              { timeout: 3000 },
-            );
-            await client.disconnect();
-            operations.replies.finish(runId, false);
-            const store = new DatabaseSync(join(dir, "queue.sqlite"), { readOnly: true });
-            try {
-              const row = store
-                .prepare(
-                  "SELECT state,event FROM commands JOIN outbox USING(run_id) WHERE run_id=? AND seq=2",
-                )
-                .get(runId);
-              expect(row?.state).toBe("finished");
-              expect(JSON.parse(String(row?.event)).code).toBe("stopped");
-            } finally {
-              store.close();
-            }
-            expect(() => process.kill(pid, 0)).toThrow();
-            console.log(id, "WSS disconnect: exit, child gone, stopped receipt durable");
-            continue;
-          }
-          if (action === "cancel")
-            await gateway.deliver({
-              v: 1,
-              kind: "cancel",
-              connectionId,
-              deviceId,
-              runId,
-              commandId,
-              fence: lease.fence,
-              dispositionId: randomUUID(),
-            });
-          if (action === "revoke") gateway.revoke(runId, lease.fence);
-        }
-        await vi.waitFor(
-          () => expect(outcome, JSON.stringify({ issues, transcript, events })).toBeDefined(),
-          { timeout: 6000 },
-        );
-        expect(
-          events,
-          JSON.stringify({ id, action, issues, transcript, files: readdirSync(root) }),
-        ).toEqual(["started", action === "write" ? "completed" : "stopped"]);
-        expect(
-          transcript.filter(([code]) => ["exit", "released"].includes(code)).map(([code]) => code),
-        ).toEqual(["exit", "released"]);
-        if (pid) expect(() => process.kill(pid, 0)).toThrow();
-        if (action === "write") {
-          expect(outcome.blocks).toContainEqual({ kind: "text", text: "verified" });
-          expect(readFileSync(join(root, id + ".txt"), "utf8")).toBe("local proof+child");
-        }
-        console.log(
-          id,
-          action,
-          events.join(","),
-          "verified exit before release",
-          transcript.find((x) => x[0] === "exit")?.[1],
-          "peak",
-          pid ? "child gone" : "read/write/child OK",
-        );
+        await req.claim(tx, { messageId: "msg", runId });
+        return { runId, taskId: "task", seq: 1 };
+      });
+      const api = { sendUserMessage, append: vi.fn(), finalizeRun: vi.fn() };
+      for (const text of ["write", "wait"]) {
+        await expect(
+          localChat(
+            { prisma, events: api },
+            peer.scope,
+            { botId, threadId: "thread" },
+            { clientNonce: randomUUID(), text },
+            "sid",
+          ),
+        ).rejects.toThrow("受保护任务未派发");
+        expect(sendUserMessage).not.toHaveBeenCalled();
+        expect(dispatch).toBeUndefined();
+        expect(events).toEqual([]);
+        expect(readdirSync(root)).toEqual(["marker.txt"]);
       }
     }
     expect(issues).toEqual([]);
-    expect(readdirSync(root).sort()).toEqual([
-      "codex.txt",
-      "cursor.txt",
-      "dsh.txt",
-      "marker.txt",
-      "xiaomi.txt",
-    ]);
     expect(readFileSync(join(root, "marker.txt"), "utf8")).toBe("local proof");
   } finally {
     await client?.disconnect();
@@ -606,7 +488,7 @@ it("locks a physical root across engines, denies stale permits and terminates on
   }
 });
 
-it("verifies Desktop under JobHost, rechecks sign-out, runs the approved second model and removes every patch", async () => {
+it("verifies Desktop under JobHost and blocks native launch even for a verified second model", async () => {
   const dir = mkdtempSync(join(tmpdir(), "tl-account-"));
   const root = join(dir, "work");
   try {
@@ -669,34 +551,13 @@ it("verifies Desktop under JobHost, rechecks sign-out, runs the approved second 
     if (!engine) throw Error("missing account engine");
     const launch = () => engine.launch(() => Date.now() + 3500, model);
     writeFileSync(scenario, "signed_out");
-    await expect(launch()).rejects.toThrow("login_required");
+    await expect(launch()).rejects.toThrow("native_approval_unavailable");
     clean();
     writeFileSync(scenario, "verified");
     writeFileSync(join(root, "marker.txt"), "local proof");
-    const { task, driver, realRoot } = await launch();
-    try {
-      expect(task.mode).toBe("full_access");
-      const harness = driver.createHarness(task, {
-        work: root,
-        guard: () => {},
-        native: { mode: "full_access", model },
-      });
-      await harness.open(root, model, {
-        permissionMode: "full_access",
-        reasoningEffort: "default",
-      });
-      await harness.prompt("write");
-      const events = [];
-      for await (const e of harness.events(new AbortController().signal)) events.push(e);
-      expect(events.at(-1)).toMatchObject({ kind: "terminal", status: "completed" });
-      const exit = await task.exit;
-      expect(exit).toMatchObject({ code: 0, verified: true });
-      expect(exit.total).toBeGreaterThanOrEqual(2);
-      expect(readFileSync(join(root, "dsh.txt"), "utf8")).toBe("local proof+child");
-    } finally {
-      await task.terminate();
-      realRoot.release();
-    }
+    await expect(launch()).rejects.toThrow("native_approval_unavailable");
+    expect(readdirSync(root)).toEqual(["marker.txt"]);
+    expect(readFileSync(join(root, "marker.txt"), "utf8")).toBe("local proof");
     clean();
     vi.stubEnv("TORCHLING_DSH_SHA256", undefined);
     vi.stubEnv("TORCHLING_DSH_BUNDLE_SHA256", undefined);

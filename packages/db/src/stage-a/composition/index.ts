@@ -51,15 +51,35 @@ export { append, bindScope, registerTurn } from "../live/ledger.js";
 export { listenLive } from "../live/notifications.js";
 export { type DmRelay, privateLive, verifyDm } from "../live/private.js";
 export { bindSchedule } from "../schedule/repository.js";
-export { botSkillCommand, equipped } from "./bot-skills.js";
-export { officeSkillCatalog, officeSkillsFor } from "./office-skills.prompt.js";
+export { botSkillCommand, equipped, liveSkillProjection } from "./bot-skills.js";
 export {
+  baseSkills,
+  canonicalSkillId,
+  harnessSkills,
+  legacySkillAliases,
+  officeCatalogFor,
+  officeSkillCatalog,
+  officeSkillsFor,
+} from "./office-skills.prompt.js";
+export {
+  governanceRouter,
   isGovernancePrimaryBot,
   isPlatformSkill,
   PLATFORM_DEFAULT_GOVERNANCE_SKILLS,
   platformReadonly,
 } from "./platform-default-skills.js";
 export { readable } from "./readable.js";
+export {
+  hasLocalSkillCode,
+  type ProjectedSkill,
+  projectSkills,
+  readableProjection,
+  type SkillBinding,
+  type SkillContext,
+  skillExpansionCost,
+  skillIndex,
+  skillLimits,
+} from "./skill-projection.js";
 export {
   previousReads,
   recordSkillRead,

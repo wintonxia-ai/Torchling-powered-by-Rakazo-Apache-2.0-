@@ -226,3 +226,56 @@ it("writes and verifies an explicit private template appointment before recordin
   await studio(tx, "org", session, op);
   expect(queries).toEqual(["reserve", "appoint", "read", "record"]);
 });
+
+it("accepts empty instructions and derives default roles only from the authorized roster", async () => {
+  expect(
+    command.safeParse({
+      action: "create",
+      name: "空白",
+      instructions: "",
+      template: null,
+      requestId: "60000000-0000-4000-8000-000000000007",
+    }).success,
+  ).toBe(true);
+  const team = "60000000-0000-4000-8000-000000000008";
+  const bots = [
+    { id: "main", kind: "private", main: true },
+    { id: "blank", kind: "private" },
+    { id: "lead", kind: "team", team },
+    { id: "judge", kind: "team", team },
+    { id: "unknown", kind: "team", team },
+    { id: "linked", kind: "team", team, linked: true },
+    { id: "pending", kind: "team", team, pending: true },
+    { id: "existing", kind: "private", main: true, roles: ["personal/123"] },
+  ].map((b) => ({ roles: [], space: "team", ...b }));
+  const raw = vi
+    .fn()
+    .mockResolvedValueOnce([{ value: { bots, teams: [{ id: team }] } }])
+    .mockResolvedValueOnce([{ value: [] }])
+    .mockResolvedValueOnce([{ id: team, is_default: true }]);
+  const rows = ["lead", "judge", "linked", "pending"].map((botId, i) => ({
+    botId,
+    spaceId: "team",
+    created: {
+      templateOrigin: {
+        templateId: i === 1 ? "BOT-E02" : "BOT-E01",
+        role: { id: i === 1 ? "ROLE-012" : "ROLE-011" },
+      },
+    },
+  }));
+  const tx = {
+    $queryRaw: raw,
+    agentImport: { findMany: async () => rows },
+  } as unknown as Prisma.TransactionClient;
+  const data = await studio(
+    tx,
+    "org",
+    { sessionId: "sid", actor: { userId: "owner" } } as Session,
+    { action: "roster" },
+  );
+  expect(data).toMatchObject({
+    bots: [["ROLE-001"], [], ["ROLE-011"], ["ROLE-012"], [], [], [], ["personal/123"]].map(
+      (roles) => ({ roles }),
+    ),
+  });
+});

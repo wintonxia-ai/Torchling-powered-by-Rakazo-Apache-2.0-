@@ -404,12 +404,12 @@ const definitions: Definition[] = [
   },
   {
     id: "BOT-C01",
-    name: "OpenHands 执行控制员",
+    name: "自动化执行工程师",
     summary: "核对工程任务契约，通过 Coding Gateway 派发并监督执行，回收工程证据。",
     description: "核对工程任务契约，通过 Coding Gateway 派发并监督执行，回收工程证据。",
     role: {
       id: "ROLE-015",
-      name: "OpenHands 执行控制员",
+      name: "自动化执行工程师",
       version: "V1.0",
     },
     goal: "核对工程任务契约，通过 Coding Gateway 派发并监督执行，回收工程证据。",
@@ -428,6 +428,7 @@ const bullets = (lines: string[]) => lines.map((line) => `- ${line}`).join("\n")
 
 // Only the initial working brief is written to the native Bot. References describe a
 // starting configuration. Appointment, Skill publication and access use their own flows.
+/** @deprecated Snapshot reader only. New pickers use projectPresetCatalog. */
 export const BOT_TEMPLATES: readonly BotTemplate[] = definitions.map((definition) => {
   const { id, name, summary, description, recommendedSkillIds, ...work } = definition;
   const profile: Profile = {
@@ -573,4 +574,103 @@ export function botTemplateApps(
     const entry = matchConnectedAppCatalog(catalog, app);
     return entry ? [entry] : [];
   });
+}
+
+/** Stable public keys are distinct from the technical template used for storage. */
+export const publicJobRoles: Readonly<Record<string, string>> = Object.freeze({
+  J01: "ROLE-002",
+  J02: "ROLE-004",
+  J03: "ROLE-005",
+  J04: "ROLE-007",
+  J05: "ROLE-008",
+  J06: "ROLE-003",
+  J07: "ROLE-003",
+  J08: "ROLE-002",
+  J09: "ROLE-003",
+  J10: "ROLE-007",
+});
+
+export function presetRoleName(key: string, savedName: string) {
+  return ["private/ROLE-015", "ROLE-015", "BOT-C01"].includes(key) ? "自动化执行工程师" : savedName;
+}
+
+// Never accept a display name (including the legacy alias) as an appointment or grant.
+export function lookupPreset(key: string) {
+  if (key === "OpenHands 执行控制员" || key === "自动化执行工程师")
+    return findBotTemplate("BOT-C01");
+  return BOT_TEMPLATES.find(
+    (t) => t.id === key || t.profile?.role.id === key.replace(/^private\//, ""),
+  );
+}
+
+export function projectPresetCatalog(admin = false) {
+  const role = (
+    id: string,
+    name: string,
+    visibility: "default" | "scene" | "admin" | "internal_lab" = "default",
+    aliases: string[] = [],
+  ) => {
+    const roleId = publicJobRoles[id] ?? id;
+    const templateId = lookupPreset(roleId)?.id;
+    return { id, name, visibility, roleId, templateId, aliases };
+  };
+  const scene = (id: string, name: string) => role(id, name, "scene");
+  const governance = admin
+    ? [
+        role("ROLE-010", "AI 组织架构师", "admin"),
+        ...BOT_TEMPLATES.filter((t) => /^BOT-E0[1-4]$/.test(t.id)).map((t) =>
+          role(t.profile!.role.id, t.profile!.role.name, "internal_lab"),
+        ),
+      ]
+    : [];
+  return {
+    anchor: role("ROLE-001", "私人主助手"),
+    roles: [
+      role("ROLE-009", "行政与工作协调员"),
+      role("J01", "项目交付经理"),
+      role("J05", "内容与文档专员"),
+      role("J07", "经营与市场研究员"),
+      role("J08", "客户交付与服务专员"),
+      role("J09", "财务与合规复核员", "default", ["J10"]),
+    ],
+    packs: [
+      {
+        id: "engineering",
+        name: "研发与工程",
+        roles: [
+          scene("J02", "产品经理"),
+          scene("J03", "软件开发工程师"),
+          scene("J04", "独立质量验证员"),
+          scene("ROLE-006", "UI/体验设计师"),
+          scene("ROLE-015", "自动化执行工程师"),
+        ],
+        organizations: ["O01"],
+      },
+      {
+        id: "growth",
+        name: "增长与财法",
+        roles: [
+          scene("J06", "增长运营专员"),
+          scene("J09", "财务核算专员"),
+          scene("J10", "合规复核专员"),
+        ],
+        organizations: ["O02", "O04"],
+      },
+      ...(admin
+        ? [{ id: "governance", name: "管理员治理", roles: governance, organizations: [] }]
+        : []),
+    ],
+    styles: [
+      { id: "P03", name: "务实执行", aliases: ["P01"] },
+      { id: "P04", name: "严谨审校", aliases: ["P05"] },
+      { id: "P02", name: "深度分析", aliases: [] },
+      { id: "P06", name: "创意沟通", aliases: ["P07"] },
+    ],
+    // No signed office blueprint exists in TL-PUBLIC-2. This entry is display-only.
+    organizations: [
+      { id: "office", name: "企业日常办公与运营组", displayOnly: true },
+      { id: "O03", name: "客户交付与项目服务组", displayOnly: false },
+    ],
+    norms: ["N01", "N02"],
+  };
 }

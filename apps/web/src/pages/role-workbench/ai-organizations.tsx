@@ -143,6 +143,8 @@ async function request(space: string, op?: Command, signal?: AbortSignal) {
 }
 
 type Props = {
+  blank?: boolean;
+  onDismiss?: () => void;
   readOnly?: boolean;
   privateTeams?: boolean;
   teamId?: string;
@@ -173,6 +175,8 @@ function TeamDirectory({
   openChat,
   refreshSpaces,
   surface,
+  blank = false,
+  onDismiss,
   readOnly = surface === "embedded",
   templates = false,
   privateTeams = false,
@@ -191,13 +195,18 @@ function TeamDirectory({
   const canEditCharter = (team?: Team) =>
     !readOnly && !!team && (!privateTeams || team.canManageMembers === true);
   const catalog = data?.templates.filter((item) => item.id !== "BOT-001") ?? [];
-  const [creating, create] = useState(false),
+  const [creating, create] = useState(blank),
     [editing, edit] = useState<Team | null>(null);
   const [kind, setKind] = useState<Kind>("custom"),
     [name, setName] = useState(""),
     [charter, setCharter] = useState("");
   const [members, select] = useState<MemberDraft[]>([]),
-    [requestId, setRequest] = useState("");
+    [requestId, setRequest] = useState(() => (blank ? crypto.randomUUID() : ""));
+  const [seeded, setSeeded] = useState(false);
+  if (blank && !seeded && canCreate && catalog[0]) {
+    select([memberDraft(catalog[0].id)]);
+    setSeeded(true);
+  }
   const [notice, announce] = useState("");
   const current = editing ? data?.items.find((team) => team.id === editing.id) : undefined;
   const changed =
@@ -324,12 +333,12 @@ function TeamDirectory({
         {surface !== "embedded" && (
           <SectionHeading>{templates ? "AI 组织模板" : "我的 AI 组织"}</SectionHeading>
         )}
-        {canCreate && !creating && !editing && (
+        {!teamId && canCreate && !creating && !editing && (
           <a className="text-link" href="/w/org/ai-org-templates">
             从蓝图创建 AI 组织
           </a>
         )}
-        {canCreate && !creating && !editing && (
+        {!teamId && canCreate && !creating && !editing && (
           <Button
             disabled={query.isFetching || !catalog.length}
             onClick={() => begin()}
@@ -362,7 +371,11 @@ function TeamDirectory({
       )}
       {!data && !query.isError && <p role="status">{t`正在读取组织…`}</p>}
       {canCreate && !catalog.length && <Notice tone="warning">{t`暂无可用成员模板。`}</Notice>}
-      {!readOnly && (creating || editing) ? (
+      {blank && (!canCreate || !catalog.length) ? (
+        data && !canCreate ? (
+          <Notice tone="warning">当前账号没有新建组织权限。</Notice>
+        ) : null
+      ) : !readOnly && (creating || editing) ? (
         <form
           aria-busy={busy}
           className="torch-card-elevated max-w-4xl space-y-5 p-5"
@@ -378,21 +391,16 @@ function TeamDirectory({
           <fieldset disabled={blocked || uncertain} className="min-w-0">
             <FieldGroup>
               {creating && (
-                <>
-                  <a className="text-link" href="/w/org/ai-org-templates">
-                    从完整蓝图创建组织
-                  </a>
-                  <Field>
-                    <FieldLabel htmlFor="team-name">{t`组织名称`}</FieldLabel>
-                    <Input
-                      id="team-name"
-                      required
-                      maxLength={60}
-                      value={name}
-                      onChange={(e) => setName(e.target.value)}
-                    />
-                  </Field>
-                </>
+                <Field>
+                  <FieldLabel htmlFor="team-name">{t`组织名称`}</FieldLabel>
+                  <Input
+                    id="team-name"
+                    required
+                    maxLength={60}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                  />
+                </Field>
               )}
               <Field>
                 <FieldLabel htmlFor="team-charter">{t`组织纲领`}</FieldLabel>
@@ -479,6 +487,7 @@ function TeamDirectory({
               disabled={busy}
               onClick={() => {
                 create(false);
+                onDismiss?.();
                 edit(null);
                 save.reset();
               }}

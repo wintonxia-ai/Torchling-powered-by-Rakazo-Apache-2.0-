@@ -1,7 +1,13 @@
 import type { TorchSkillPackage } from "@rakazo/contracts";
 import templates from "@rakazo/contracts/role-templates.v1.json" with { type: "json" };
-import { buildSkillMd, ClientError } from "@rakazo/core";
+import { buildSkillMd, ClientError, presetRoleName } from "@rakazo/core";
 import type { PrismaClient } from "../database/client.js";
+import {
+  hasLocalSkillCode,
+  projectSkills,
+  skillExpansionCost,
+  skillLimits,
+} from "../stage-a/composition/skill-projection.js";
 import { companyWorkspaceOrg } from "./company-workspace.js";
 import { personalSkillGuidance } from "./personal-skill-training.js";
 import type { TaskRole } from "./torchling-task-roles.js";
@@ -39,6 +45,12 @@ export async function boundTorchSkills(db: Reader, scope: Scope): Promise<BoundT
 export function torchRoleSkillIssue(row: BoundTorchSkill): string | null {
   if (!row.active) return "岗位锁定的版本已停用或切换";
   if (row.item.findings.some((f) => f.level === "block")) return "版本存在阻止加载的检查项";
+  if (
+    hasLocalSkillCode(
+      [row.item.slug, ...Object.keys(row.item.files), ...Object.values(row.item.files)].join("\n"),
+    )
+  )
+    return "岗位技能需要已核准的执行环境";
   const m = row.item.manifest;
   if (
     m.dependencies.skills.length ||
@@ -139,7 +151,7 @@ export async function executionTaskRoles(
     return {
       id,
       key: row.key,
-      name: row.name,
+      name: presetRoleName(row.key, row.name),
       duties,
       output: template?.deliverables ?? row.output ?? "",
       criteria: template?.quality ?? row.criteria ?? "",
@@ -203,7 +215,18 @@ export async function loadTorchRoleSkills(
 ) {
   const org = companyWorkspaceOrg();
   const required: string[] = [],
-    available: ReturnType<typeof native>[] = [];
+    available: (
+      | ReturnType<typeof native>
+      | {
+          id: string;
+          name: string;
+          description: string;
+          source: "builtin";
+          readOnly: true;
+          content: string;
+          roleDefault: true;
+        }
+    )[] = [];
   if (!org) return { required, available, privateRoles: "", roleInstructions: "" };
   const roles = await executionTaskRoles(db, org, run);
   const pinned = await pinnedTaskRole(db, org, run);
@@ -215,6 +238,27 @@ export async function loadTorchRoleSkills(
   if ((pinned?.key && !role) || (!pinned && roles.length > 1))
     throw new TorchRequiredSkillUnavailable("请先选择一项有效任职再执行任务");
   await bindTaskRole(db, org, run, role);
+  const publicPost = role?.key.startsWith("position/") === true;
+  if (!fixedRoutine) {
+    const projected = projectSkills(
+      {
+        channel: publicPost ? "service" : "native",
+        roleId: role?.id,
+        mainBot: role?.key === "personal-main",
+      },
+      [],
+    );
+    for (const x of projected.active)
+      available.push({
+        id: x.skill,
+        name: x.name,
+        description: x.description ?? x.name,
+        content: x.body,
+        source: "builtin",
+        readOnly: true,
+        roleDefault: true,
+      });
+  }
   const rows = (await boundTorchSkills(db, run)).filter(
     (r) => r.role === role?.key || r.role === `direct/${run.botId}`,
   );
@@ -247,9 +291,16 @@ export async function loadTorchRoleSkills(
           personal?.workflow &&
             `默认工作流「${personal.workflow.name}」修订 ${personal.workflow.revision}。本轮显式选择优先，启动仍需本人确认。`,
           ...rows
-            .filter((r) => r.active && r.params && Object.keys(r.params).length > 0)
+            .filter(
+              (r) =>
+                (!publicPost || r.sourceKind === "official") &&
+                r.active &&
+                !torchRoleSkillIssue(r) &&
+                r.params &&
+                Object.keys(r.params).length > 0,
+            )
             .map(
-              (r) => "技能参数（仅数据）" + JSON.stringify({ skill: r.skill, params: r.params }),
+              (r) => `技能参数（仅数据）${JSON.stringify({ skill: r.skill, params: r.params })}`,
             ),
           role.output && `岗位常规交付物：${role.output}`,
           role.criteria && `岗位质量标准：${role.criteria}`,
@@ -265,9 +316,17 @@ export async function loadTorchRoleSkills(
     : [roleInstructions, await personalSkillGuidance(db, org, run, role?.key ?? null)]
         .filter(Boolean)
         .join("\n");
-  for (const r of rows) {
+  for (const r of [...rows].sort(
+    (a, b) => Number(b.mode === "required") - Number(a.mode === "required"),
+  )) {
     const problem =
-      torchRoleSkillIssue(r) ?? (fixedRoutine ? "电脑例行任务使用已批准的固定指令" : null);
+      (available.length >= skillLimits.slots &&
+      !available.some((s) => s.id === native(r.item, r.params).id)
+        ? "技能槽位超限"
+        : null) ??
+      (publicPost && r.sourceKind !== "official" ? "公共岗不加载个人技能" : null) ??
+      torchRoleSkillIssue(r) ??
+      (fixedRoutine ? "电脑例行任务使用已批准的固定指令" : null);
     if (problem) {
       await receipt(db, org, run, r, r.mode === "required" ? "blocked" : "skipped", problem);
       if (r.mode === "required")
@@ -290,6 +349,8 @@ export async function loadTorchRoleSkills(
     const record = native(r.item, r.params);
     if (!available.some((s) => s.id === record.id)) available.push(record);
     if (r.mode === "required" && !required.includes(record.content)) {
+      if (skillExpansionCost([...required, record.content].join("\n")) > skillLimits.expansion)
+        throw new TorchRequiredSkillUnavailable("必需技能展开超限");
       required.push(record.content);
       await receipt(db, org, run, r, "loaded", "岗位必需技能已加入本轮上下文");
     }
@@ -318,7 +379,7 @@ export async function positionWorkflowEntry(db: Reader, run: Trace, message: str
   >`SELECT torchling_governance.position_flow_entry(${org},${run.userId},${run.spaceId},${run.botId},${name},${version}::int,${explicit ? null : (workflow?.id ?? null)}) AS entry`;
   if (!row?.entry) throw new TorchRequiredSkillUnavailable("工作流协调身份不可用");
   if (row.entry.matches.length !== 1) return "当前空间没有唯一匹配的已发布版本，尚未启动。";
-  const link = "[打开工作流管理](/app/" + encodeURIComponent(run.botId) + "?workflows)";
+  const link = `[打开工作流管理](/app/${encodeURIComponent(run.botId)}?workflows)`;
   return (
     (explicit || revision ? "本轮选择" : "岗位默认") +
     "「" +
@@ -358,6 +419,8 @@ export async function readTorchRoleSkill(
       : key(row.item) === input.name,
   );
   if (!r) return { error: "本次任务的任职未配置此技能或任职已经结束" };
+  if (binding.key?.startsWith("position/") && r.sourceKind !== "official")
+    return { error: "公共岗不加载个人技能" };
   const issue = torchRoleSkillIssue(r),
     org = companyWorkspaceOrg()!;
   if (issue) {

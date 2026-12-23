@@ -26,8 +26,14 @@ import {
   runAsSystemInTransaction,
   spaceAvailability,
 } from "@rakazo/db";
+import {
+  canonicalSkillId,
+  hasLocalSkillCode,
+  legacySkillAliases,
+  officeCatalogFor,
+} from "@rakazo/db/stage-a";
 import { z } from "zod";
-import { BUILTIN_AGENT_SKILLS } from "./builtin-skills.prompt.js";
+import { validateRecipe } from "./meta-creation-guard.js";
 import type { SkillTrace } from "./torchling-skill-read.js";
 import { readTorchlingGuide, recordTorchlingSkillRead } from "./torchling-skill-read.js";
 
@@ -76,8 +82,10 @@ function toRecord(row: AgentSkillRow): SkillRecord & { id: string } {
   };
 }
 
-export function builtinAgentSkillRecords(): Array<SkillRecord & { id: string }> {
-  return BUILTIN_AGENT_SKILLS.map((skill) => ({
+export function builtinAgentSkillRecords(
+  mcp: readonly string[] = [],
+): Array<SkillRecord & { id: string }> {
+  return officeCatalogFor(mcp).map((skill) => ({
     id: skill.id,
     name: skill.name,
     description: skill.description,
@@ -240,7 +248,15 @@ export async function inactiveSkillIds(prisma: PrismaClient, owner: SkillOwner) 
       .parse(JSON.parse(process.env.STAGE_A_RUNTIME_INACTIVE_SKILL_IDS ?? "[]")),
   );
   const orgId = companyWorkspaceOrg();
-  if (!orgId) return ids;
+  const includeAliases = () => {
+    for (const { id, target } of legacySkillAliases)
+      if (ids.has(id) || ids.has(target)) {
+        ids.add(id);
+        ids.add(target);
+      }
+    return ids;
+  };
+  if (!orgId) return includeAliases();
   const rows = await withSkillLifecycle<{ skill_id: string }[]>(
     prisma,
     owner,
@@ -250,7 +266,7 @@ export async function inactiveSkillIds(prisma: PrismaClient, owner: SkillOwner) 
     [],
   );
   for (const row of rows) ids.add(row.skill_id);
-  return ids;
+  return includeAliases();
 }
 
 async function listVisibleSkillRecords(
@@ -264,7 +280,7 @@ async function listVisibleSkillRecords(
   });
   const inactive = await inactiveSkillIds(prisma, owner);
   return mergeBuiltinSkills(
-    builtinAgentSkillRecords(),
+    builtinAgentSkillRecords().filter((x) => !inactive.has(x.id)),
     rows.filter((r) => !inactive.has(r.id)).map(toRecord),
   );
 }
@@ -274,7 +290,11 @@ export async function listAgentSkillRecords(prisma: PrismaClient, owner: SkillOw
   const seen = new Set<string>();
   return records.filter((skill) => {
     const name = skill.name.trim().toLowerCase();
-    if (seen.has(name)) return false;
+    if (
+      seen.has(name) ||
+      hasLocalSkillCode([skill.name, skill.description, skill.content].join("\n"))
+    )
+      return false;
     seen.add(name);
     return true;
   });
@@ -283,20 +303,32 @@ export async function listAgentSkillRecords(prisma: PrismaClient, owner: SkillOw
 type SkillKey = Pick<AgentSkillRow, "id" | "name">;
 type SkillLookup = { skillId?: string; name?: string };
 
+function lookupSkill<T extends SkillKey>(skills: readonly T[], name: string) {
+  const alias = name.trim().toLowerCase();
+  const key = ["torchling", "rakazo"].includes(alias)
+    ? "builtin:torchling:guide"
+    : ["interrogate", "~interrogate"].includes(alias)
+      ? "builtin:office:plan-review"
+      : canonicalSkillId(name);
+  return (
+    findSkillByName(skills, name) ?? skills.find((s) => s.id === key && s.id.startsWith("builtin:"))
+  );
+}
 function matchSkill<T extends SkillKey>(skills: readonly T[], input: SkillLookup) {
   const skillId = input.skillId?.trim() || undefined;
   const name = input.name?.trim() || undefined;
   return (
-    (skillId && (skills.find((s) => s.id === skillId) ?? findSkillByName(skills, skillId))) ||
-    (name ? findSkillByName(skills, name) : undefined)
+    (skillId &&
+      (skills.find((s) => s.id === canonicalSkillId(skillId)) ?? lookupSkill(skills, skillId))) ||
+    (name ? lookupSkill(skills, name) : undefined)
   );
 }
 
 async function findOwnedSkill(prisma: PrismaClient, owner: SkillOwner, input: SkillLookup) {
   // A failed explicit ID must never retarget an update or deletion by name.
   const rows = await listVisibleSkillRecords(prisma, owner);
-  if (input.skillId) return rows.find((row) => row.id === input.skillId);
-  return input.name ? findSkillByName(rows, input.name) : undefined;
+  if (input.skillId) return rows.find((row) => row.id === canonicalSkillId(input.skillId!));
+  return input.name ? lookupSkill(rows, input.name) : undefined;
 }
 
 async function findPersonalSkillName(prisma: PrismaClient, owner: SkillOwner, name: string) {
@@ -304,7 +336,7 @@ async function findPersonalSkillName(prisma: PrismaClient, owner: SkillOwner, na
     where: { ...availableInSpace(owner), organizationId: null },
     select: { id: true, name: true },
   });
-  return findSkillByName(mergeBuiltinSkills<SkillKey>(builtinAgentSkillRecords(), rows), name);
+  return lookupSkill(mergeBuiltinSkills<SkillKey>(builtinAgentSkillRecords(), rows), name);
 }
 
 /** The text files stored beside a skill's SKILL.md, keyed by relative path. */
@@ -353,7 +385,9 @@ export async function skillReadFromTool(
   const activeKeys = keys.filter((row) => !inactive.has(row.id));
   // Builtins already have a document. Stored entries have only a name and ID here.
   const catalog = mergeBuiltinSkills<SkillKey | (SkillRecord & { id: string })>(
-    !privateTraining || (org && trace) ? builtinAgentSkillRecords() : [],
+    !privateTraining || (org && trace)
+      ? builtinAgentSkillRecords().filter((x) => !inactive.has(x.id))
+      : [],
     activeKeys,
   );
   const key = matchSkill(catalog, input);
@@ -395,6 +429,12 @@ export async function skillReadFromTool(
   const skill = builtin ?? (row && toRecord(row));
   if (!skill) return { error: "未找到该技能。" };
   const files = skillFiles(row?.files);
+  if (
+    hasLocalSkillCode(
+      [skill.name, skill.content, ...Object.keys(files), ...Object.values(files)].join("\n"),
+    )
+  )
+    return { error: "当前对话没有所需的执行能力。" };
   const paths = Object.keys(files).sort();
   const wanted = input.file?.trim().replace(/^\.\//, "");
   if (row?.id.startsWith("torchskill-")) {
@@ -423,6 +463,10 @@ export async function skillReadFromTool(
   };
 }
 
+function skillMutationRefusal(content: string, input: Record<string, unknown>, run: unknown) {
+  if (!run && !companyWorkspaceOrg()) return;
+  return validateRecipe(content, input) ?? "缺少技能写入的持久化配额与独立确认凭据。";
+}
 export async function skillCreateFromTool(
   prisma: PrismaClient,
   owner: SkillOwner,
@@ -431,6 +475,7 @@ export async function skillCreateFromTool(
     description?: string;
     body?: string;
     content?: string;
+    redSamples?: unknown;
     practiceInput?: string;
     expectedOutput?: string;
   },
@@ -462,6 +507,8 @@ export async function skillCreateFromTool(
   const oversized = rejectOversizedContent(content);
   if (oversized) return { error: oversized };
 
+  const refusal = skillMutationRefusal(content, input, run);
+  if (refusal) return { error: refusal };
   const existing = await findPersonalSkillName(prisma, owner, name);
   if (existing) return { error: `已有名为「${existing.name}」的技能。` };
 
@@ -509,6 +556,7 @@ export async function skillUpdateFromTool(
     name?: string;
     skillId?: string;
     newName?: string;
+    redSamples?: unknown;
     practiceInput?: string;
     expectedOutput?: string;
     description?: string;
@@ -561,6 +609,8 @@ export async function skillUpdateFromTool(
   const oversized = rejectOversizedContent(nextContent);
   if (oversized) return { error: oversized };
 
+  const refusal = skillMutationRefusal(nextContent, input, run);
+  if (refusal) return { error: refusal };
   const renamed = nextName !== existing.name;
   if (nextName.toLowerCase() !== existing.name.toLowerCase()) {
     const clash = await findPersonalSkillName(prisma, owner, nextName);

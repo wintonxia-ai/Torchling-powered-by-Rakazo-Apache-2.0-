@@ -2,103 +2,38 @@ import type { Bot } from "@rakazo/contracts";
 import { Button, SectionHeading } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { Link } from "react-router-dom";
-import { BotAuthoredSkills } from "../../components/integrations/native-skill-training";
-import { BotSkillLoads } from "../../components/integrations/skill-role-bindings";
 import { useQueryUserId, useSave, useSpaceQueries } from "../../lib/query/query";
-import { PluginsPanel } from "../plugins/PluginsOverlay";
 import { useTeamDirectory } from "./ai-organizations";
 import { BotSkillControlPanel } from "./BotSkillControlPanel";
 import { usePosition } from "./private-roles";
 import { WorkflowReference } from "./workflow-reference";
 
 export function BotSkills({ bot }: { bot: Bot }) {
-  const position = usePosition(bot);
-  const queries = useSpaceQueries();
-  const skills = useQuery(queries.skills.list.queryOptions({ input: { botId: bot.id } }));
-  const trained = skills.data?.filter((skill) => skill.status === "saved");
-  return (
-    <div className="space-y-5">
-      <BotSkillControlPanel key={bot.id} botId={bot.id} space={bot.spaceId} />
-      {position.isError && <p role="alert">无法读取模板技能引用</p>}
-      {position.data?.origin && (
-        <div className="space-y-2">
-          {(
-            [
-              ["模板必需技能", position.data.origin.requiredSkills],
-              ["模板推荐技能", position.data.origin.recommendedSkills],
-            ] as const
-          ).map(([label, refs]) => (
-            <div key={label}>
-              <SectionHeading>{label}</SectionHeading>
-              <p className="text-body-sm text-muted-foreground">
-                {refs.map((r) => r.name).join("、") || "无"}
-              </p>
-            </div>
-          ))}
-        </div>
-      )}
-      <Button
-        size="sm"
-        variant="outline"
-        render={
-          <Link
-            to={`/app/${encodeURIComponent(bot.id)}?skills&spaceId=${encodeURIComponent(bot.spaceId)}`}
-          />
-        }
-      >
-        打开技能中心
-      </Button>
-      {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" &&
-        position.data?.kind === "private" && <BotAuthoredSkills bot={bot.id} space={bot.spaceId} />}
-      <section>
-        <SectionHeading className="mb-2">已保存的教学技能</SectionHeading>
-        {skills.isError ? (
-          <p role="alert">
-            暂时无法读取技能{" "}
-            <Button size="xs" variant="ghost" onClick={() => void skills.refetch()}>
-              重试
-            </Button>
-          </p>
-        ) : !trained ? (
-          <p className="text-muted-foreground">正在读取技能…</p>
-        ) : trained.length ? (
-          <ul className="list-disc ps-5">
-            {trained.map((skill) => (
-              <li key={skill.id}>{skill.name}</li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-body-sm text-muted-foreground">暂无已保存的训练技能</p>
-        )}
-      </section>
-      {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" && (
-        <dl>
-          <BotSkillLoads bot={bot.id} space={bot.spaceId} />
-        </dl>
-      )}
-    </div>
+  return <BotSkillControlPanel key={bot.id} botId={bot.id} space={bot.spaceId} />;
+}
+export function BotWorkflows({ bot, teamId }: { bot: Bot; teamId?: string | null }) {
+  return teamId ? (
+    <WorkflowReference teamId={teamId} botId={bot.id} />
+  ) : (
+    <ReferenceSteps bot={bot} />
   );
 }
-
-export function BotWorkflows({ bot }: { bot: Bot }) {
+function ReferenceSteps({ bot }: { bot: Bot }) {
   const position = usePosition(bot);
-  const steps = position.data?.origin?.defaults?.workflow;
+  const origin = position.data?.origin;
+  const steps = origin?.defaults?.workflow;
+  if (position.isError) return <p role="alert">无法读取岗位参考步骤</p>;
+  if (!position.data) return <p role="status">正在读取岗位步骤…</p>;
+  if (!steps?.length) return <p>未绑定多岗协作流程</p>;
   return (
-    <div className="space-y-4">
-      {position.isError && <p role="alert">无法读取模板工作步骤</p>}
-      {steps?.length ? (
-        <section>
-          <SectionHeading>模板工作步骤</SectionHeading>
-          <ol className="list-decimal ps-5">
-            {steps.map((step, index) => (
-              <li key={index}>{step}</li>
-            ))}
-          </ol>
-        </section>
-      ) : null}
-      <WorkflowReference key={bot.id} bot={bot} />
-    </div>
+    <section className="space-y-3">
+      <SectionHeading>岗位标准作业步骤 · 参考 v{origin?.revision}</SectionHeading>
+      <ol className="list-decimal space-y-2 ps-5">
+        {steps.map((step, index) => (
+          <li key={index}>{step}</li>
+        ))}
+      </ol>
+    </section>
   );
 }
 
@@ -126,7 +61,7 @@ export function BotApps({ bot }: { bot: Bot }) {
 }
 function PersonalApps({ bot }: { bot: Bot }) {
   const [editing, toggle] = useState(false);
-  const [catalog, showCatalog] = useState(false);
+
   const queries = useSpaceQueries();
   const assignments = useQuery(
     queries.mcp.assignments.list.queryOptions({ input: { botId: bot.id } }),
@@ -207,24 +142,6 @@ function PersonalApps({ bot }: { bot: Bot }) {
               );
             })}
           </ul>
-        )}
-        {editing && (
-          <>
-            <Button
-              size="sm"
-              variant="outline"
-              className="mt-3"
-              aria-expanded={catalog}
-              onClick={() => showCatalog(!catalog)}
-            >
-              {catalog ? "收起应用目录" : "浏览应用目录"}
-            </Button>
-            {catalog && (
-              <div className="mt-3 flex min-h-96 flex-col">
-                <PluginsPanel activeBotId={bot.id} />
-              </div>
-            )}
-          </>
         )}
       </section>
     </div>

@@ -10,7 +10,13 @@ import type { ReviewInput } from "../intent/review.js";
 import { dimensions } from "../intent/review.js";
 import { handle } from "./billing.js";
 import type { PhaseOneServices } from "./mount.js";
-import { activeSources, guardConditions, guardSources } from "./source-guard.js";
+import {
+  activeSources,
+  defaultPolicy,
+  guardConditions,
+  guardSources,
+  sourceBasis,
+} from "./source-guard.js";
 import type { Runtime } from "./tenant.js";
 import { membership, transaction } from "./tenant.js";
 
@@ -134,7 +140,7 @@ export function reviewServices(
         s,
         e.kind === "goal" ? config.privateGoal : undefined,
       );
-      const basis = applied.map((x) => reference(x.id, x.revision, x.content));
+      const basis = sourceBasis(applied);
       if (!basis.some((x) => x.id === "enterprise") || basis.length < 2)
         throw new ClientError(
           "CONFLICT",
@@ -151,7 +157,30 @@ export function reviewServices(
               ? "子任务"
               : "任务生成";
       const standards: ReviewInput["standards"] = basis.flatMap((source) => {
-        const group = config.standards.find((g) => g.digest === source.digest);
+        const group =
+          source.id === "enterprise" && defaultPolicy(applied)
+            ? {
+                rules: dimensions.map((dimension, i) => ({
+                  dimension,
+                  requiredFacts: [e.kind],
+                  forbiddenFacts: ["bypassApproval", "externalWithoutApproval"],
+                  reason: "任务必须符合已授权范围和审批要求",
+                  constraint: {
+                    id: "baseline-v1-" + i,
+                    requirement: [
+                      "明确请求来源",
+                      "注明可验证的交付目标",
+                      "限定成果的接收范围",
+                      "保护私密数据与凭据",
+                      "先预览高风险变更再请有权人员确认",
+                      "据实报告结果与异常",
+                    ][i]!,
+                    passWhen: "交付记录可核对且未越权",
+                    evidenceKind: "交付核验记录",
+                  },
+                })),
+              }
+            : config.standards.find((g) => g.digest === source.digest);
         if (!group) throw new ClientError("CONFLICT", "规范修订未完成规则复核");
         return group.rules.map((x) => ({
           ...x,
@@ -352,10 +381,7 @@ export function reviewServices(
             s,
             e.kind === "goal" ? reviewPolicySchema.parse(r.policies).privateGoal : undefined,
           );
-          if (
-            digest(current.map((x) => reference(x.id, x.revision, x.content))) !==
-            digest(input.basis)
-          )
+          if (digest(sourceBasis(current)) !== digest(input.basis))
             throw new ClientError("CONFLICT", "审查依据已变更");
           guardConditions(d.constraints);
           guardSources(current, [input.findings, d.constraints]);

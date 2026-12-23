@@ -1,7 +1,10 @@
 import { buildSkillMd, formatSkillsCatalogInstruction, parseSkillMd } from "@rakazo/core";
+import { officeCatalogFor } from "@rakazo/db/stage-a";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { builtinAgentTools } from "./builtin.tool-definition.js";
-import { BUILTIN_AGENT_SKILLS } from "./builtin-skills.prompt.js";
+
+const BUILTIN_AGENT_SKILLS = officeCatalogFor();
+
 import {
   listAgentSkillRecords,
   skillCreateFromTool,
@@ -578,12 +581,12 @@ describe("skill tools", () => {
     const records = await listAgentSkillRecords(prisma as never, owner);
     const interrogate = records.find((row) => row.name === "方案与变更独立审校");
     expect(interrogate).toMatchObject({
-      id: "builtin:Interrogate",
+      id: "builtin:office:plan-review",
       source: "builtin",
       readOnly: true,
     });
-    expect(formatSkillsCatalogInstruction(records)).toContain("- 方案与变更独立审校:");
-    expect(formatSkillsCatalogInstruction(records)).toContain("只读复核");
+    expect(formatSkillsCatalogInstruction(records)).not.toContain("- 方案与变更独立审校:");
+    expect(formatSkillsCatalogInstruction(records)).toContain("需求澄清与任务拆解");
 
     const read = await skillReadFromTool(prisma as never, owner, { name: "interrogate" });
     expect(read).toMatchObject({ name: "方案与变更独立审校", source: "builtin", readOnly: true });
@@ -666,9 +669,9 @@ describe("skill tools", () => {
     expect(records.map((s) => s.id)).toEqual(BUILTIN_AGENT_SKILLS.map((s) => s.id));
     for (const skill of records) {
       const aliases =
-        skill.id === "builtin:Interrogate"
+        skill.id === "builtin:office:plan-review"
           ? ["~interrogate", "Interrogate"]
-          : skill.id === "builtin:Rakazo"
+          : skill.id === "builtin:torchling:guide"
             ? ["Torchling", "Rakazo"]
             : [];
       for (const input of [
@@ -722,4 +725,51 @@ describe("skill tools", () => {
       }),
     ).toEqual({ error: "技能名称不能超过 80 个字符。" });
   });
+});
+
+it("拒绝旧编号的写入，同时允许解析到当前只读正文", async () => {
+  const client = makePrisma();
+  for (const [old, id] of [
+    ["builtin:Rakazo", "builtin:torchling:guide"],
+    ["builtin:Interrogate", "builtin:office:plan-review"],
+  ] as const) {
+    const current = await skillReadFromTool(client as never, owner, { skillId: id });
+    expect(current).toMatchObject({ readOnly: true, source: "builtin" });
+    expect(await skillReadFromTool(client as never, owner, { skillId: old })).toEqual(current);
+    expect(
+      await skillUpdateFromTool(client as never, owner, { skillId: old, body: "覆盖" }),
+    ).toMatchObject({ error: expect.stringContaining("只读") });
+    expect(await skillDeleteFromTool(client as never, owner, { skillId: old })).toMatchObject({
+      error: expect.stringContaining("只读"),
+    });
+  }
+});
+
+it("同一文本校验覆盖创建、更新和真实运行入口，不伪造配额", async () => {
+  const client = makePrisma();
+  const run = { id: "run", botId: "bot", taskId: "task" };
+  const input = {
+    name: "工作复核",
+    description: "交付遗漏时",
+    body: "检查交付物",
+    redSamples: ["漏了证据"],
+    practiceInput: "复核交付",
+    expectedOutput: "标出证据",
+  };
+  const saved = await skillCreateFromTool(client as never, owner, {
+    name: input.name,
+    description: input.description,
+    body: input.body,
+  });
+  expect(saved.ok).toBe(true);
+  for (const body of [input.body, "x\n".repeat(130), "node script.mjs"]) {
+    const args = { ...input, body };
+    for (const result of [
+      await skillCreateFromTool(client as never, owner, args, run),
+      await skillUpdateFromTool(client as never, owner, args, undefined, run),
+    ]) {
+      expect(result.error).toBeTruthy();
+      expect(result.ok).toBeUndefined();
+    }
+  }
 });

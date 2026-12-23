@@ -75,10 +75,44 @@ const OUTSIDE_RUN_SAFE_BUILTIN_TOOLS = new Set([
   "web_search",
 ]);
 
-const APPROVAL_REQUIRED_BUILTIN_TOOLS = new Set([
+const personalCalendarWrites = new Set([
   "create_calendar_event",
   "create_reminder",
   "complete_reminder",
+]);
+export function isPersonalCalendarWrite(name: string) {
+  return personalCalendarWrites.has(name);
+}
+export type CalendarPrivacy = {
+  ownerId: string;
+  personal: boolean;
+  shared: boolean;
+  attendees: number;
+  ics: boolean;
+  outbound: boolean;
+  tainted: boolean;
+};
+
+export function privateCalendarWrite(
+  tool: string,
+  ownerId: string,
+  proof: CalendarPrivacy | undefined,
+) {
+  return (
+    isPersonalCalendarWrite(tool) &&
+    !!ownerId &&
+    proof?.ownerId === ownerId &&
+    proof.personal === true &&
+    proof.shared === false &&
+    proof.attendees === 0 &&
+    proof.ics === false &&
+    proof.outbound === false &&
+    proof.tainted === false
+  );
+}
+
+const APPROVAL_REQUIRED_BUILTIN_TOOLS = new Set([
+  ...personalCalendarWrites,
   "generate_image",
   "generate_video",
   "service_call",
@@ -187,9 +221,12 @@ export function toolRequiresApproval(
   toolName: string,
   viaConnector: boolean,
   readOnly?: boolean,
+  calendar?: { ownerId: string; proof: CalendarPrivacy },
 ): boolean {
   if (APPROVAL_EXEMPT_TOOLS.has(toolName)) return false;
   if (toolRequiresExplicitApproval(toolName)) return true;
+  if (!viaConnector && calendar && privateCalendarWrite(toolName, calendar.ownerId, calendar.proof))
+    return false;
   if (APPROVAL_REQUIRED_BUILTIN_TOOLS.has(toolName)) return true;
   if (viaConnector) return connectorToolRequiresApproval(toolName, readOnly);
   return false;

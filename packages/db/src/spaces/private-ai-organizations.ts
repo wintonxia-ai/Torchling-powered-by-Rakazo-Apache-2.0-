@@ -10,7 +10,7 @@ import {
   newComputerKind,
   resolveDefaultComputerMode,
 } from "../computers/computers.js";
-import type { PrismaClient } from "../database/client.js";
+import type { PoolClient, PrismaClient } from "../database/client.js";
 import { Prisma } from "../database/client.js";
 import { currentDbContext } from "../database/row-security.js";
 import { storedMessageBlocks } from "../threads/message-blocks.js";
@@ -102,7 +102,7 @@ export async function createAiMemberBot(
       spaceId: space,
       userId: uid,
       name: member.name?.trim() || template.name,
-      instructions: template.instructions,
+      instructions: "",
       description: member.initialDuties?.trim() || template.description,
       color: leader ? "#805ad5" : "#0e7490",
       fleetManagement: false,
@@ -228,6 +228,19 @@ export async function createPrivateAiTeam(
 }
 
 // Initialize only newly provisioned private homes. Preserve existing profiles and team choices.
+// Same parameterized owner lookup for bootstrap and an already bound runtime transaction.
+function companyHomeQuery(org: string, uid: string) {
+  return Prisma.sql`SELECT space,main_bot FROM torchling_governance.personal_workspaces WHERE org=${org} AND uid=${uid}`;
+}
+export async function isCompanyMainBot(
+  db: Pick<PoolClient, "query">,
+  s: { orgId: string; userId: string; spaceId: string; botId: string },
+) {
+  const query = companyHomeQuery(s.orgId, s.userId);
+  const { rows } = await db.query<{ space: string; main_bot: string }>(query.text, query.values);
+  return rows.length === 1 && rows[0]?.space === s.spaceId && rows[0].main_bot === s.botId;
+}
+
 export async function ensureCompanyHome(prisma: PrismaClient, org: string, uid: string) {
   await prisma.$transaction((tx) => ensureCompanyHomeInTransaction(tx, org, uid));
 }
@@ -261,20 +274,20 @@ export async function ensureCompanyHomeInTransaction(
   await tx.$executeRaw`SELECT torchling_governance.ensure_workspaces(${org},${uid})`;
   await syncCompanyHuman(tx, org, uid, phase);
   if (before) return before.space;
-  const [home] = await tx.$queryRaw<
-    { space: string; main_bot: string }[]
-  >`SELECT space,main_bot FROM torchling_governance.personal_workspaces WHERE org=${org} AND uid=${uid}`;
+  const [home] = await tx.$queryRaw<{ space: string; main_bot: string }[]>(
+    companyHomeQuery(org, uid),
+  );
   if (!home) return;
   if (!existingBots.some((bot) => bot.id === home.main_bot)) {
     const template = findBotTemplate("BOT-001");
     const origin = template && botTemplateOrigin(template);
-    if (!template || !origin) throw new Error("缺少 BOT-001 私人主助手模板");
+    if (origin?.role.id !== "ROLE-001" || !template) throw new Error("缺少 BOT-001 私人主助手模板");
     const user = await tx.user.findUniqueOrThrow({ where: { id: uid }, select: { name: true } });
     await tx.bot.update({
       where: { id: home.main_bot },
       data: {
         name: user.name.trim() ? `Torchling · ${user.name.trim()}` : "我的 Torchling",
-        instructions: template.instructions,
+        instructions: "",
         description: template.description,
       },
     });

@@ -235,85 +235,65 @@
       "skills": "身份核验、Bot 准入、岗位配置、授权办理、审计检查",
       "lifecycle": "企业长期岗位；须经企业有权负责人任命。"
     },
-{
-  "id": "ROLE-011",
-  "name": "进化官",
-  "description": "从获准的交付、纠错和复核记录中找出可验证的改进机会。",
-  "objective": "从获准的交付、纠错和复核记录中找出可验证的改进机会。",
-  "responsibilities": [
-    "从获准的交付、纠错和复核记录中找出可验证的改进机会。"
-  ],
-  "deliverables": "改进提案、适用范围与验收假设",
-  "boundaries": [
-    "只观察已授权证据，不批准自己的提案。"
-  ],
-  "quality": "结论、适用范围、执行证据和未验证事项均可追溯。",
-  "skills": "SK-003",
-  "lifecycle": "按组织任职。"
-},
-{
-  "id": "ROLE-012",
-  "name": "进化评测官",
-  "description": "预先确定验收标准，独立比较候选方案与原有行为。",
-  "objective": "预先确定验收标准，独立比较候选方案与原有行为。",
-  "responsibilities": [
-    "预先确定验收标准，独立比较候选方案与原有行为。"
-  ],
-  "deliverables": "对照评测结果、回归记录与采用建议",
-  "boundaries": [
-    "不得承担同一候选方案的实现或代替用户决定采用。"
-  ],
-  "quality": "结论、适用范围、执行证据和未验证事项均可追溯。",
-  "skills": "SK-304",
-  "lifecycle": "按组织任职。"
-},
-{
-  "id": "ROLE-013",
-  "name": "进化工程师",
-  "description": "在隔离的测试范围内复现问题，实施可回退的候选改进。",
-  "objective": "在隔离的测试范围内复现问题，实施可回退的候选改进。",
-  "responsibilities": [
-    "在隔离的测试范围内复现问题，实施可回退的候选改进。"
-  ],
-  "deliverables": "候选变更、复现证据与回滚步骤",
-  "boundaries": [
-    "不得自行发布候选或签署独立评测结论。"
-  ],
-  "quality": "结论、适用范围、执行证据和未验证事项均可追溯。",
-  "skills": "SK-303",
-  "lifecycle": "按组织任职。"
-},
-{
-  "id": "ROLE-014",
-  "name": "进化研究员",
-  "description": "在研究院分析获准的脱敏样例，提出可迁移的方法。",
-  "objective": "在研究院分析获准的脱敏样例，提出可迁移的方法。",
-  "responsibilities": [
-    "在研究院分析获准的脱敏样例，提出可迁移的方法。"
-  ],
-  "deliverables": "研究记录、样本适用范围与实验方案",
-  "boundaries": [
-    "不得读取未授权的组织原始记忆、私聊或凭据。"
-  ],
-  "quality": "结论、适用范围、执行证据和未验证事项均可追溯。",
-  "skills": "SK-003",
-  "lifecycle": "按组织任职。"
-},
-{
-  "id": "ROLE-015",
-  "name": "OpenHands 执行控制员",
-  "description": "核对工程任务契约，通过 Coding Gateway 派发并监督执行，回收工程证据。",
-  "objective": "核对工程任务契约，通过 Coding Gateway 派发并监督执行，回收工程证据。",
-  "responsibilities": [
-    "核对工程任务契约，通过 Coding Gateway 派发并监督执行，回收工程证据。"
-  ],
-  "deliverables": "任务与仓库绑定、执行状态、测试结果及证据引用",
-  "boundaries": [
-    "每次执行须校验有效长期 Grant；不得直接操作 Harness 管理接口。"
-  ],
-  "quality": "结论、适用范围、执行证据和未验证事项均可追溯。",
-  "skills": "SK-601、SK-602、SK-603、SK-604",
-  "lifecycle": "按组织任职。"
-}
+    {
+      "id": "ROLE-011",
+      "name": "进化官",
+      "description": "从获准的交付、纠错和复核记录中找出可验证的改进机会。",
+      "objective": "从获准的交付、纠错和复核记录中找出可验证的改进机会。",
+      "responsibilities": ["从获准的交付、纠错和复核记录中找出可验证的改进机会。"],
+      "deliverables": "改进提案、适用范围与验收假设",
+      "boundaries": ["只观察已授权证据，不批准自己的提案。"],
+      "quality": "结论、适用范围、执行证据和未验证事项均可追溯。",
+      "skills": "SK-003",
+      "lifecycle": "按组织任职。"
+    },
+    {
+      "id": "ROLE-012",
+      "name": "进化评测官",
+      "description": "预先确定验收标准，独立比较候选方案与原有行为。",
+      "objective": "预先确定验收标准，独立比较候选方案与原有行为。",
+      "responsibilities": ["预先确定验收标准，独立比较候选方案与原有行为。"],
+      "deliverables": "对照评测结果、回归记录与采用建议",
+      "boundaries": ["不得承担同一候选方案的实现或代替用户决定采用。"],
+      "quality": "结论、适用范围、执行证据和未验证事项均可追溯。",
+      "skills": "SK-304",
+      "lifecycle": "按组织任职。"
+    },
+    {
+      "id": "ROLE-013",
+      "name": "进化工程师",
+      "description": "在隔离的测试范围内复现问题，实施可回退的候选改进。",
+      "objective": "在隔离的测试范围内复现问题，实施可回退的候选改进。",
+      "responsibilities": ["在隔离的测试范围内复现问题，实施可回退的候选改进。"],
+      "deliverables": "候选变更、复现证据与回滚步骤",
+      "boundaries": ["不得自行发布候选或签署独立评测结论。"],
+      "quality": "结论、适用范围、执行证据和未验证事项均可追溯。",
+      "skills": "SK-303",
+      "lifecycle": "按组织任职。"
+    },
+    {
+      "id": "ROLE-014",
+      "name": "进化研究员",
+      "description": "在研究院分析获准的脱敏样例，提出可迁移的方法。",
+      "objective": "在研究院分析获准的脱敏样例，提出可迁移的方法。",
+      "responsibilities": ["在研究院分析获准的脱敏样例，提出可迁移的方法。"],
+      "deliverables": "研究记录、样本适用范围与实验方案",
+      "boundaries": ["不得读取未授权的组织原始记忆、私聊或凭据。"],
+      "quality": "结论、适用范围、执行证据和未验证事项均可追溯。",
+      "skills": "SK-003",
+      "lifecycle": "按组织任职。"
+    },
+    {
+      "id": "ROLE-015",
+      "name": "自动化执行工程师",
+      "description": "核对工程任务契约，通过 Coding Gateway 派发并监督执行，回收工程证据。",
+      "objective": "核对工程任务契约，通过 Coding Gateway 派发并监督执行，回收工程证据。",
+      "responsibilities": ["核对工程任务契约，通过 Coding Gateway 派发并监督执行，回收工程证据。"],
+      "deliverables": "任务与仓库绑定、执行状态、测试结果及证据引用",
+      "boundaries": ["每次执行须校验有效长期 Grant；不得直接操作 Harness 管理接口。"],
+      "quality": "结论、适用范围、执行证据和未验证事项均可追溯。",
+      "skills": "SK-601、SK-602、SK-603、SK-604",
+      "lifecycle": "按组织任职。"
+    }
   ]
 }

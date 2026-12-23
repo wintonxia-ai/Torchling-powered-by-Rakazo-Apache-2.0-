@@ -44,13 +44,20 @@ export function officeSkillIndex(skills: readonly { ref: Ref }[]) {
     : "";
 }
 
+export function skillTimeTail(zone: string | null, now = new Date()) {
+  return formatCurrentTimeInstruction(now, zone);
+}
+
 export function skillProcedure(
   skills: readonly { name: string; ref: Ref }[],
   previous: ReadonlyMap<string, string>,
   history: AgentRunRequest["history"],
-  zone: string | null,
-  now = new Date(),
+  zone?: string | null,
+  now?: Date,
 ) {
+  // A clock-only request has no mounted procedure. Keep its public date helper
+  // available to callers, but never place this branch in the system slot.
+  if (!skills.length && zone !== undefined) return skillTimeTail(zone, now);
   const legacy = legacyVersions(history);
   const changed = skills.flatMap(({ name, ref }) => {
     const before = previous.get(ref.id) ?? legacy.get(ref.id);
@@ -61,7 +68,6 @@ export function skillProcedure(
       : [];
   });
   return [
-    formatCurrentTimeInstruction(now, zone),
     ...changed,
     ...(changed.length ? [skillReadUsage] : []),
     "需要核验技能时，仅以本轮 skill_read 对当前挂载版本的实际返回为准。没有返回请说明本轮未验证，禁止模仿工具回执。",

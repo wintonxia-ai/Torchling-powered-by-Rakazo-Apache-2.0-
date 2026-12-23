@@ -131,6 +131,7 @@ export async function loadEffectivePositionSix(
       instructions?: string | null;
       skill_disabled?: boolean;
     };
+    runtime?: boolean;
     confirmation?: boolean;
     changes?: PositionPatch;
     teamId?: string;
@@ -174,25 +175,78 @@ export async function loadEffectivePositionSix(
       : confirmation
         ? await confirmedSkills(db, s)
         : await equipped(db, s);
+  // Business skill versions stay on the authenticated tool refs. A short router
+  // replaces the seven governance hashes in the model-facing read projection.
   const index = skills
     .filter((x) => !isPlatformSkill(x.skill))
-    .map((x) => ({ name: x.name, purpose: indexId(x.skill) + " @ " + x.version }))
+    .map((x) => ({
+      name: x.name,
+      purpose: options.runtime ? indexId(x.skill) : indexId(x.skill) + " @ " + x.version,
+    }))
     .sort((a, b) => a.purpose.localeCompare(b.purpose, "en"));
-  for (const x of PLATFORM_DEFAULT_GOVERNANCE_SKILLS)
-    if (skills.some((v) => v.skill === x.skill))
-      index.push({
-        name: x.name,
-        purpose: x.shortPurpose + "（" + x.skill + " @ " + x.version + "）",
-      });
-  const previous = post?.profile ?? {
-    positioning: row.name,
-    responsibilities: [
-      post?.link_duties?.trim() || row.description?.trim() || "答复当前会话的请求",
-    ],
-    boundaries: ["仅在获准的数据范围内工作"],
-    acceptanceCriteria: ["区分已核实信息和未决事项"],
-    supplement: post?.membership_kind === "external_link" ? "" : (row.instructions ?? ""),
-  };
+  if (!options.runtime) {
+    // Preserve the versioned fifth field for proposal previews and confirmations.
+    for (const x of PLATFORM_DEFAULT_GOVERNANCE_SKILLS)
+      if (skills.some((v) => v.skill === x.skill))
+        index.push({
+          name: x.name,
+          purpose: x.shortPurpose + "（" + x.skill + " @ " + x.version + "）",
+        });
+  } else if (skills.some((x) => isPlatformSkill(x.skill)))
+    index.push({
+      name: "platform:gov:router",
+      purpose: "仅在明确要求治理时读取已授权的只读原件，修改须经负责人确认。",
+    });
+  const linked = post?.membership_kind === "external_link";
+  const personal = s.channel === "native" && !linked;
+  const member =
+    options.runtime && personal && installed
+      ? (
+          await memberFacts(
+            {
+              db,
+              s,
+              team: { id: post?.team ?? null },
+            },
+            post ? undefined : s.botId,
+          )
+        ).find((m) => m.bot === s.botId)
+      : undefined;
+  const roles = member?.roles ?? [];
+  const origin = member?.template;
+  const template = origin && findBotTemplate(origin.templateId);
+  const main = !!options.runtime && personal && !post && (await isCompanyMainBot(db, s));
+  const role =
+    roles.find((r) => r !== "ROLE-001") ??
+    (main
+      ? "ROLE-001"
+      : post &&
+          origin?.role?.id &&
+          template?.profile?.role.id === origin.role.id &&
+          template.version === origin.revision
+        ? origin.role.id
+        : undefined);
+  const instructions = personal
+    ? supplementalInstructions(row.instructions, (value) =>
+        createHash("sha256").update(value).digest("hex"),
+      )
+    : "";
+  const previous =
+    post?.profile ??
+    (options.runtime && personal && (!post || role)
+      ? {
+          ...defaultPosition(role),
+          ...(!role ? { positioning: row.name + " · " + defaultPosition().positioning } : {}),
+        }
+      : {
+          positioning: row.name,
+          responsibilities: [
+            post?.link_duties?.trim() || row.description?.trim() || "答复当前会话的请求",
+          ],
+          boundaries: ["仅在获准的数据范围内工作"],
+          acceptanceCriteria: ["区分已核实信息和未决事项"],
+          supplement: options.runtime ? "" : instructions,
+        });
   const before = measured(previous, index);
   const merged = { ...previous, ...changes };
   const after = changes ? measured(merged, index) : before;
@@ -205,6 +259,9 @@ export async function loadEffectivePositionSix(
     next = positionFields(after.six);
   return {
     post,
+    role,
+    main,
+    instructions,
     revision,
     profileRevision: post?.profile_revision ?? 0,
     previous,
@@ -266,8 +323,9 @@ export async function publishPosition(
   if (result.rowCount !== 1) throw drift();
 }
 
-import { findBotTemplate } from "@rakazo/core";
+import { defaultPosition, findBotTemplate, supplementalInstructions } from "@rakazo/core";
 import { z } from "zod";
+import { isCompanyMainBot } from "../../spaces/private-ai-organizations.js";
 import type { ProposalContext, ProposalInput } from "./proposal-store.js";
 
 type MemberRow = {
@@ -286,7 +344,18 @@ type MemberRow = {
   instructions: string;
   description: string | null;
 };
-export async function memberFacts({ db, s, team, confirmation }: ProposalContext, attach?: string) {
+export async function memberFacts(
+  {
+    db,
+    s,
+    team,
+    confirmation,
+  }: Pick<ProposalContext, "db" | "s" | "confirmation"> & {
+    team: { id: string | null };
+    policies?: ProposalContext["policies"];
+  },
+  attach?: string,
+) {
   return (
     await db.query<MemberRow>(
       `SELECT b.id bot,b.name,m.link_space_id,b."disabledBuiltinTools",b.instructions,b.description,

@@ -1,6 +1,7 @@
+import { publicJobRoles } from "@rakazo/core";
 import { canonicalHash, measurePosition } from "@rakazo/db";
 import type { Design } from "../catalog.js";
-import { design } from "../catalog.js";
+import { design, presetCatalog } from "../catalog.js";
 import raw from "./data.json" with { type: "json" };
 import type { Job, Payload, Ref } from "./schema.js";
 import { library, snapshot } from "./schema.js";
@@ -8,18 +9,7 @@ import { library, snapshot } from "./schema.js";
 export const digest = canonicalHash;
 export const source = library.parse(raw);
 export const jobs = source.families["role-templates"];
-const adapters: Record<string, string> = {
-  J01: "ROLE-002",
-  J02: "ROLE-004",
-  J03: "ROLE-005",
-  J04: "ROLE-007",
-  J05: "ROLE-008",
-  J06: "ROLE-003",
-  J07: "ROLE-003",
-  J08: "ROLE-002",
-  J09: "ROLE-003",
-  J10: "ROLE-007",
-};
+const adapters = publicJobRoles;
 export function technicalTemplate(j: Job) {
   if (adapters[j.id] !== j.base) throw Error("岗位适配码不匹配");
   return j.base.replace(/^ROLE-/, "BOT-");
@@ -125,3 +115,22 @@ export function exactRef({ id, kind, family, revision, edition, digest }: Item):
   return { id, kind, family, revision, edition, digest };
 }
 export const editionDigest = digest(publicCatalog.map((t) => t.digest));
+
+/** Keep signed payloads and the edition digest unchanged when grouping the picker. */
+export function publicPresetCatalog(admin: boolean) {
+  const directory = presetCatalog(admin);
+  const visible = new Set(
+    [
+      ...directory.roles,
+      ...directory.styles,
+      ...directory.organizations,
+      ...directory.packs.flatMap((p) => p.roles),
+    ]
+      .map((item) => item.id)
+      .concat(
+        directory.norms,
+        directory.packs.flatMap((p) => p.organizations),
+      ),
+  );
+  return { ...directory, references: publicCatalog.filter((t) => visible.has(t.id)).map(exactRef) };
+}

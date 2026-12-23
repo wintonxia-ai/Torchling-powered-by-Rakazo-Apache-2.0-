@@ -81,11 +81,12 @@ it("RT-20 four versioned modes, collapsed sliders and old Bot kept until explici
       expect(() => validateMode({ ...value, [name]: bad })).toThrow();
   }
 });
-it("no member menu, approved management only, no ungranted bubble", async () => {
+it("members require management access and ungranted debug has no bubble", async () => {
   expect(visibleManagement(false, false)).toEqual([]);
   expect(visibleManagement(false, true)).toEqual([["debug", "上下文调试"]]);
   expect(visibleManagement(true, true)).toEqual([
     ["permissions", "智能权限"],
+    ["members", "成员管理"],
     ["usage", "用量"],
     ["debug", "上下文调试"],
     ["collaboration", "协作审批"],

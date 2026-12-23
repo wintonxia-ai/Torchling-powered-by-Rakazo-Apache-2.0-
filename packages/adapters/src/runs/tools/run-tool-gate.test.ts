@@ -1,7 +1,7 @@
 import type * as Core from "@rakazo/core";
 import type * as Db from "@rakazo/db";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { gateToolCall } from "./run-tool-gate.js";
+import { calendarException, gateToolCall } from "./run-tool-gate.js";
 import type { ToolRequest } from "./run-tool-request.js";
 
 const plans = vi.hoisted(() => [] as string[]);
@@ -262,4 +262,50 @@ describe("MCP resume explicit approval", () => {
       expect(plans).toEqual(["ask"]);
     },
   );
+});
+
+it("keeps calendar proof out of model arguments, rejects invitations, shared threads and taint", async () => {
+  const proof = {
+    ownerId: "u",
+    personal: true,
+    shared: false,
+    attendees: 0,
+    ics: false,
+    outbound: false,
+    tainted: false,
+  };
+  const verifyCalendarTarget = vi.fn(async () => proof);
+  const ctx = {
+    run: { trigger: "user", userId: "u", spaceId: "s", botId: "b", threadId: "t" },
+    source: { ownerStartedRun: true },
+    thread: { id: "t", userId: "u", botId: "b", spaceId: "s", groupId: "" },
+    bot: { id: "b", userId: "u" },
+    state: { tainted: false, earlierAttempt: Promise.resolve(false) },
+    trust: { receivedOutsideMessage: async () => false },
+    verifyCalendarTarget,
+  };
+  const args = { list: { listId: "list", accountId: "a" }, title: "Do it" };
+  const check = (input: unknown) => calendarException(ctx as never, "create_reminder", input);
+  expect(await check(args)).toEqual({ ownerId: "u", proof });
+  for (const patch of [
+    { shared: true },
+    { private: true },
+    { attendees: ["person"] },
+    { notes: "BEGIN:VCALENDAR" },
+    { ics: true },
+  ])
+    expect(await check({ ...args, ...patch })).toBeUndefined();
+  expect(
+    await calendarException(
+      { ...ctx, verifyCalendarTarget: undefined } as never,
+      "create_reminder",
+      args,
+    ),
+  ).toBeUndefined();
+  ctx.thread.groupId = "group";
+  expect(await check(args)).toBeUndefined();
+  ctx.thread.groupId = "";
+  ctx.state.tainted = true;
+  expect(await check(args)).toBeUndefined();
+  expect(verifyCalendarTarget).toHaveBeenCalledTimes(1);
 });

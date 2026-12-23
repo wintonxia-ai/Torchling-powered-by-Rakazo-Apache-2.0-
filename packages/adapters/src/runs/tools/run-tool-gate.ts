@@ -1,4 +1,6 @@
 import type { AgentToolExecutionObserver, ConnectorCall } from "@rakazo/adapter-kit";
+import { CalendarOperation } from "@rakazo/contracts";
+import type { CalendarPrivacy } from "@rakazo/core";
 import {
   approvalModeFromPreference,
   approvalRuleLabel,
@@ -10,10 +12,12 @@ import {
   connectorToolRequiresApproval,
   decisiveActionApprovalRules,
   displayName,
+  isPersonalCalendarWrite,
   outboundSiteGate,
   outsideRunToolRequiresApproval,
   ownComputerActionNeedsReview,
   planActionGate,
+  privateCalendarWrite,
   repeatsDeniedAction,
   resolveActionApprovalForTools,
   SITE_SENDING_TOOLS,
@@ -133,6 +137,42 @@ export interface ToolCall {
 export type ToolHandler = (ctx: RunContext, call: ToolCall) => Promise<unknown>;
 export type ToolHandlers = Record<string, ToolHandler>;
 
+// Only a server adapter may attest target privacy. "device", "writable" and
+// an owner-only chat alone are not evidence against a shared calendar/list.
+type CalendarContext = RunContext & {
+  verifyCalendarTarget?: (operation: CalendarOperation) => Promise<CalendarPrivacy | undefined>;
+};
+export async function calendarException(ctx: CalendarContext, name: string, args: unknown) {
+  if (!isPersonalCalendarWrite(name) || !ctx.verifyCalendarTarget) return;
+  const { run, thread, bot } = ctx;
+  if (
+    run.trigger !== "user" ||
+    run.routineId ||
+    run.delegatedFromRunId ||
+    !ctx.source.ownerStartedRun ||
+    thread.groupId ||
+    thread.externalConversationId ||
+    thread.helperBotId ||
+    bot.userId !== run.userId ||
+    thread.userId !== run.userId ||
+    thread.id !== run.threadId ||
+    thread.botId !== bot.id ||
+    bot.id !== run.botId ||
+    thread.spaceId !== run.spaceId
+  )
+    return;
+  const operation = CalendarOperation.safeParse({ action: name, input: args });
+  if (
+    !operation.success ||
+    /BEGIN:VCALENDAR|BEGIN:VEVENT|\.ics\b|text\/calendar/iu.test(JSON.stringify(args)) ||
+    (operation.data.action === "create_calendar_event" && operation.data.input.event.recurrence) ||
+    (await isRunTainted(ctx)) ||
+    (await ctx.trust.receivedOutsideMessage())
+  )
+    return;
+  const proof = await ctx.verifyCalendarTarget(operation.data);
+  if (proof && privateCalendarWrite(name, run.userId, proof)) return { ownerId: run.userId, proof };
+}
 type GateOutcome = { result: unknown; replayed?: true } | { call: ToolCall };
 
 /**
@@ -140,7 +180,7 @@ type GateOutcome = { result: unknown; replayed?: true } | { call: ToolCall };
  * the effect it claims. Returns the result to hand back when the call stops here.
  */
 export async function gateToolCall(
-  ctx: RunContext,
+  ctx: CalendarContext,
   request: ToolRequest,
   observer: AgentToolExecutionObserver | undefined,
 ): Promise<GateOutcome> {
@@ -316,7 +356,17 @@ export async function gateToolCall(
     !access && companyOrg
       ? await organizationGate(deps.prisma, companyOrg, run, approvalToolNames, connectorKind)
       : undefined;
-  const mandatoryInAnyRun = paying || unattendedWatch || explicitApproval;
+  const calendar =
+    !viaConnector &&
+    !request.heldForApproval &&
+    !request.ignoresAllowRules &&
+    !explicitApproval &&
+    !paying &&
+    workspaceRule !== "ask"
+      ? await calendarException(ctx, name, args)
+      : undefined;
+  const unverifiedCalendar = !viaConnector && isPersonalCalendarWrite(name) && !calendar;
+  const mandatoryInAnyRun = paying || unattendedWatch || explicitApproval || unverifiedCalendar;
   const mode = authorization
     ? "never"
     : (workspaceMode(workspaceRule, mandatoryInAnyRun, Boolean(unidentifiedAction)) ??
@@ -360,7 +410,7 @@ export async function gateToolCall(
     (!catalogControlRead &&
       approvalToolNames.some(
         (toolName) =>
-          toolRequiresApproval(toolName, viaConnector, declaredReadOnlyFor(toolName)) ||
+          toolRequiresApproval(toolName, viaConnector, declaredReadOnlyFor(toolName), calendar) ||
           (!viaConnector && outsideRunToolRequiresApproval(run.trigger, toolName)),
       ));
   // A reviewed call still fails closed when its review errors, and keeps its approval key.
@@ -440,7 +490,10 @@ export async function gateToolCall(
       ? approvalResolved.decision === "deny"
         ? "deny"
         : "allow"
-      : workspaceRule === "ask" && approvalResolved.decision !== "deny"
+      : (workspaceRule === "ask" ||
+            unverifiedCalendar ||
+            (calendar && approvalResolved.decision === "ask")) &&
+          approvalResolved.decision !== "deny"
         ? "ask"
         : USER_COMPUTER_TOOLS.has(name)
           ? await userComputerGate(ctx, approvalResolved.decision === "deny", name, args, mode)

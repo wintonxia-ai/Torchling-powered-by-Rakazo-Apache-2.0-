@@ -7,7 +7,10 @@ import { key, mountManagement } from "../organization/personal-positions.js";
 
 const fields = {
   botId: key,
-  skill: key,
+  skill: key.refine(
+    (value) => !/^builtin:/i.test(value.trim()),
+    "岗位默认技能不能通过挂载接口修改。",
+  ),
   version: key,
   sourceKind: z.enum(["official", "custom", "trained", "platform_builtin"]),
   expectedRevision: z.int32().nonnegative(),

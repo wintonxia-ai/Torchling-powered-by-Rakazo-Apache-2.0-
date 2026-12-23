@@ -29,3 +29,77 @@ it("refuses a multiline condition even without a verbatim match", () =>
       { id: "one", requirement: "核对日期", passWhen: "日期清晰\n第二章", evidenceKind: "收据" },
     ]),
   ).toThrow(/提炼/));
+
+import type { PoolClient } from "@rakazo/db";
+import { scope } from "../access/fixture.js";
+import { baselinePolicy, platformFloor } from "../access/position.prompt.js";
+import {
+  activeSources,
+  defaultPolicy,
+  guardPlatform,
+  platformSlot,
+  sourceBasis,
+} from "./source-guard.js";
+
+function sourceDB(rows: object[], meta: object[] | Error) {
+  let first = true;
+  return {
+    query: async (_query: string, params: string[]) => {
+      expect(params[0]).toBe(scope.orgId);
+      const result = first ? rows : meta;
+      first = false;
+      if (result instanceof Error) throw result;
+      return { rows: result, rowCount: result.length };
+    },
+  } as unknown as PoolClient;
+}
+it("only actual zero rows establish a trusted baseline, without manufacturing a charter", async () => {
+  const sources = await activeSources(sourceDB([], []), scope);
+  expect(defaultPolicy(sources)).toBe(baselinePolicy);
+  expect(Array.from(baselinePolicy.replaceAll("\n", ""))).toHaveLength(240);
+  expect(sources).toHaveLength(1);
+  expect(sourceBasis(sources)).toEqual(sourceBasis(await activeSources(sourceDB([], []), scope)));
+  expect(defaultPolicy([{ ...sources[0]! }])).toBe("");
+  for (const enabled of [false, true])
+    expect(await activeSources(sourceDB([], [{ enabled }]), scope)).toEqual([]);
+  const current = { id: "enterprise", revision: "3", content: "现行企业规范" };
+  expect(defaultPolicy(await activeSources(sourceDB([current], [{ enabled: true }]), scope))).toBe(
+    "",
+  );
+  expect(await activeSources(sourceDB([current], [{ enabled: false }]), scope)).toEqual([]);
+  await expect(activeSources(sourceDB([], new Error("permission denied")), scope)).rejects.toThrow(
+    "permission denied",
+  );
+  await expect(activeSources(sourceDB([], [{}]), scope)).rejects.toThrow();
+});
+it("allows only one trusted platform location, scanning messages, nested JSON and raw charters", async () => {
+  const charter = {
+    id: "charter",
+    revision: "2",
+    content: "依据真实组织目标执行，禁止在任何消息中复制这段文字。",
+  };
+  const sources = await activeSources(sourceDB([charter], []), scope);
+  const platform = platformSlot(sources);
+  expect(platform.startsWith(platformFloor)).toBe(true);
+  const wire = (value: string) =>
+    JSON.stringify({
+      messages: [
+        { role: "system", content: platform },
+        { role: "user", content: value },
+      ],
+    });
+  expect(() => guardPlatform(sources, platform, {}, wire("任务"))).not.toThrow();
+  expect(() =>
+    guardPlatform(sources, platform, {}, JSON.stringify({ instructions: platform })),
+  ).not.toThrow();
+  for (const text of [baselinePolicy, charter.content, JSON.stringify({ data: baselinePolicy })]) {
+    expect(() => guardPlatform(sources, platform, {}, wire(text))).toThrow();
+    expect(() => guardPlatform(sources, platform, [text])).toThrow();
+  }
+  expect(() => guardPlatform(sources, platform + "\n" + baselinePolicy, {})).toThrow();
+  expect(() => guardPlatform(sources, platform + "改", {})).toThrow();
+  expect(() =>
+    guardPlatform(sources, platform, {}, JSON.stringify({ instructions: platformFloor })),
+  ).toThrow();
+  expect(() => guardSources(sources, platform)).toThrow();
+});

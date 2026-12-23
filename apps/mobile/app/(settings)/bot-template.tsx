@@ -74,7 +74,7 @@ export default function BotTemplateScreen() {
                 .join("、")}
             </Text>
             <Text style={styles.secondary}>
-              此处只读。请在网页版的「组织 · Bot 模板」中创建，创建后待派岗。
+              此处只读。请在网页版的「组织 · Bot 模板」中创建，未指定专岗时提供通用协助。
             </Text>
           </View>
         ))}

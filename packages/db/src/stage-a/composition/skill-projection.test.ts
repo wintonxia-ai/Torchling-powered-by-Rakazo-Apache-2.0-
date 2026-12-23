@@ -1,0 +1,181 @@
+import { createHash } from "node:crypto";
+import { expect, it } from "vitest";
+import {
+  baseSkills,
+  harnessSkills,
+  legacySkillAliases,
+  officeSkillCatalog,
+} from "./office-skills.prompt.js";
+import { PLATFORM_DEFAULT_GOVERNANCE_SKILLS as originals } from "./platform-default-skills.js";
+import type { SkillBinding, SkillContext } from "./skill-projection.js";
+import { projectSkills, readableProjection, skillIndex } from "./skill-projection.js";
+
+const cloud = {
+  channel: "native",
+  orgId: "tenant-a",
+  userId: "owner",
+  spaceId: "home",
+  governanceEligible: true,
+} as const;
+const forRole = (roleId: string, props: SkillContext = {}, bindings: SkillBinding[] = []) =>
+  projectSkills({ ...cloud, roleId, ...props }, bindings);
+const names = (rows: readonly SkillBinding[]) =>
+  rows.map((x) => x.skill.split(":").at(-1)).join(",");
+const custom = (id: string, body = "本空间方法"): SkillBinding => ({
+  skill: id,
+  name: id,
+  body,
+  revision: "1",
+  version: createHash("sha256").update(body).digest("hex"),
+  orgId: "tenant-a",
+  ownerId: "owner",
+  spaceId: "home",
+});
+it.each([
+  ["ROLE-001", "guide,task-breakdown,meeting-minutes,status-report"],
+  ["", "task-breakdown,meeting-minutes"],
+  ["J01", "task-breakdown,meeting-minutes,status-report"],
+  ["J07", "research-verify,table-reconcile,humanizer-zh"],
+  ["J02", "task-breakdown,plan-review,qa-checklist"],
+  ["J03", "task-breakdown,plan-review,qa-checklist"],
+  ["J04", "qa-checklist,plan-review,table-reconcile"],
+  ["J05", "humanizer-zh,help-guide-writer,research-verify"],
+  ["J06", "copywriting-dual,humanizer-zh,research-verify"],
+  ["ROLE-009", "meeting-minutes,email-draft,status-report,table-reconcile"],
+  ["J08", "meeting-minutes,email-draft,status-report,table-reconcile"],
+  ["J09", "compliance-review,email-draft,status-report,table-reconcile"],
+  ["J10", "compliance-review,email-draft,status-report,table-reconcile"],
+  ["ROLE-011", "research-verify,plan-review"],
+  ["ROLE-012", "qa-checklist,plan-review,table-reconcile"],
+  ["private/ROLE-015", "task-breakdown,plan-review,qa-checklist"],
+])("projects the %s profile", (roleId, expected) => {
+  const { active, governance } = forRole(roleId!);
+  expect(names(active)).toBe(expected);
+  expect(names(governance)).toBe(
+    roleId === "ROLE-011"
+      ? "design-position-six,internal-workflow"
+      : roleId === "ROLE-001"
+        ? "router"
+        : "",
+  );
+  expect(active.every((x) => x.runtime_capability === "prompt-only")).toBe(true);
+  expect(skillIndex([...active, ...governance]).length).toBeLessThanOrEqual(1600);
+});
+it("separates owner, tenant, service, project and read-disabled contexts", () => {
+  const secret = custom("secret");
+  for (const changed of [
+    { orgId: "other" },
+    { userId: "other" },
+    { spaceId: "other" },
+    { channel: "service" as const },
+    { spaceKind: "project" as const },
+  ]) {
+    const p = forRole("ROLE-001", changed, [secret, { ...secret, state: "paused" }]);
+    expect(JSON.stringify(p)).not.toContain("secret");
+  }
+  expect(names(forRole("ROLE-001", { channel: "service" }).active)).toBe(
+    "research-verify,task-breakdown",
+  );
+  expect(names(forRole("", { spaceKind: "project" }).active)).toBe(
+    "meeting-minutes,task-breakdown,status-report",
+  );
+  for (const channel of ["group", "supervision", "consult", "workflow"] as const)
+    expect(forRole("ROLE-001", { channel }, [secret]).active).toHaveLength(0);
+  expect(forRole("ROLE-001", { disabled: true }).active).toHaveLength(0);
+  expect(
+    forRole("ROLE-001", { governanceEligible: false }, [...originals]).governance,
+  ).toHaveLength(0);
+});
+it.each([
+  ["ROLE-005", "engineering-gate"],
+  ["ROLE-015", "engineering-gate"],
+  ["ROLE-007", "qa-evidence"],
+  ["ROLE-006", "ui-craft"],
+])("switches %s in memory and restores all bindings", (roleId, gate) => {
+  const bindings = [
+    custom("a"),
+    custom("b"),
+    custom("c"),
+    custom("cloud-connector"),
+    custom("torchling-bot-creator"),
+    custom("d", "node local.mjs"),
+  ];
+  const prior = structuredClone(bindings);
+  const before = forRole(roleId!, {}, bindings);
+  const terminal = forRole(roleId!, { terminal: true, permissionMode: "read_only" }, bindings);
+  expect(terminal.active[0]?.skill).toBe(`builtin:harness:${gate}`);
+  expect(terminal.active).toHaveLength(5);
+  expect(terminal.active.every((x) => x.mode === "readonly_audit")).toBe(true);
+  expect(names(terminal.active)).not.toMatch(/qa-checklist|connector|creator/);
+  expect(terminal.suspended.map((x) => x.skill)).toEqual(
+    expect.arrayContaining(["c", "cloud-connector", "torchling-bot-creator", "d"]),
+  );
+  expect(skillIndex(terminal.active).length).toBeLessThanOrEqual(1200);
+  expect(before.active.some((x) => x.skill.startsWith("builtin:harness:"))).toBe(false);
+  expect(forRole(roleId!, {}, bindings)).toEqual(before);
+  expect(bindings).toEqual(prior);
+});
+it("requires approved same-tenant exact versions to replace the terminal gate", () => {
+  const r = custom("ys-engineering", "node scripts/gate.mjs");
+  const l1 = {
+    ...r,
+    state: "enabled",
+    runtime_capability: "local-harness" as const,
+    approvedReplacement: { target: harnessSkills[0]!.skill, digest: r.version },
+  };
+  const get = (x: SkillBinding) => forRole("ROLE-015", { terminal: true }, [x]).active[0]?.skill;
+  expect(get(l1)).toBe("ys-engineering");
+  for (const x of [
+    { ...l1, body: "tampered" },
+    { ...l1, orgId: "other" },
+    { ...l1, state: "paused" },
+    { ...l1, approvedReplacement: undefined },
+  ])
+    expect(get(x)).toBe("builtin:harness:engineering-gate");
+  expect(names(forRole("ROLE-015", {}, [l1]).active)).not.toContain("ys-engineering");
+});
+it("gates MCP and old read IDs without changing revision, digest or the 8 baseline records", () => {
+  expect(baseSkills).toHaveLength(8);
+  const cad = officeSkillCatalog.find((x) => x.id.includes("sculta"))!;
+  expect(cad.requires_mcp).toEqual(["sculta"]);
+  expect(JSON.stringify(forRole("", {}, [cad]))).not.toContain("sculta");
+  expect(forRole("", { mcp: ["sculta"] }, [cad]).active.at(-1)?.skill).toBe(cad.id);
+  for (const alias of legacySkillAliases) {
+    const skill = officeSkillCatalog.find((x) => x.id === alias.target)!;
+    const p = forRole("", {}, [{ ...skill, skill: alias.id }]);
+    expect(p.active.at(-1)).toMatchObject({
+      skill: alias.target,
+      version: skill.version,
+      revision: skill.revision,
+    });
+  }
+});
+it("only expands governance under intent and keeps tool-only decision separate", () => {
+  const root = { ...cloud, roleId: "ROLE-001" };
+  const read = (c: SkillContext) => readableProjection({ ...root, ...c }, originals);
+  expect(read({})).toHaveLength(5);
+  expect(read({ governanceIntent: true })).toHaveLength(11);
+  expect(names(read({ governanceIntent: true }))).not.toContain("structured-decision");
+  expect(names(read({ workDecisionTool: true }))).toContain("structured-decision");
+  expect(names(read({ roleId: "ROLE-012", governanceIntent: true, workDecisionTool: true }))).toBe(
+    "qa-checklist,plan-review,table-reconcile",
+  );
+  expect(names(read({ terminal: true }))).not.toMatch(/guide|router/);
+  expect(skillIndex(forRole("ROLE-001").governance).length).toBeLessThanOrEqual(110);
+  expect(skillIndex(read({}))).not.toMatch(/[0-9a-f]{64}/);
+});
+it("suspends oversized, stale, paused and unsupported entries before optional ones", () => {
+  const p = forRole("", {}, [
+    { ...custom("optional"), priority: 3 },
+    custom("a"),
+    custom("b"),
+    custom("c"),
+    custom("x".repeat(1700)),
+    { ...custom("stale"), body: "changed" },
+    { ...custom("p"), state: "paused" },
+  ]);
+  expect(names(p.active)).toBe("task-breakdown,meeting-minutes,a,b,c");
+  expect(p.suspended).toHaveLength(4);
+  const t = forRole("", { terminal: true }, [custom("x".repeat(1201))]);
+  expect(t.suspended[0]?.reason).toContain("索引");
+});

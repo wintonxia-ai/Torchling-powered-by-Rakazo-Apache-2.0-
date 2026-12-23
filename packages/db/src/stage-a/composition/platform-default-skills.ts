@@ -12,7 +12,7 @@ export const platformReadonly = Object.freeze({
 export function isPlatformSkill(id: unknown, source?: unknown) {
   return (
     source === "platform_builtin" ||
-    (typeof id === "string" && id.trim().startsWith("platform:gov:"))
+    (typeof id === "string" && id.trim().toLowerCase().startsWith("platform:gov:"))
   );
 }
 export function governanceSkill(skill: string, name: string, shortPurpose: string, guide: string) {
@@ -52,3 +52,11 @@ export async function isGovernancePrimaryBot(db: EvolutionDB, s: Scope) {
 export async function platformSkills(db: EvolutionDB, s: Scope) {
   return (await isGovernancePrimaryBot(db, s)) ? PLATFORM_DEFAULT_GOVERNANCE_SKILLS : [];
 }
+
+/** Index only. It never replaces a versioned document in the read ledger. */
+export const governanceRouter = governanceSkill(
+  "platform:gov:router",
+  "治理导航",
+  "用户明确提出治理请求后按需读取对应原件，变更须本人在确认卡核准。",
+  "仅按授权读取组织创建、成员、岗位六栏、章程、内部工作流或技能编写指南。提交变更须本人确认，工作单决策只走专用工具。",
+);

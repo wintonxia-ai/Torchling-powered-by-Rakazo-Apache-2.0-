@@ -1,8 +1,15 @@
 import { readFileSync } from "node:fs";
-import { BotTemplateSchema, BotTemplateOriginSchema } from "@rakazo/contracts";
+import { BotTemplateOriginSchema, BotTemplateSchema } from "@rakazo/contracts";
 import { describe, expect, it } from "vitest";
 import { looksLikeCredential } from "../agent-import/index.js";
-import { BOT_TEMPLATES, botTemplateOrigin, findBotTemplate } from "./bot-templates.js";
+import {
+  BOT_TEMPLATES,
+  botTemplateOrigin,
+  findBotTemplate,
+  lookupPreset,
+  presetRoleName,
+  projectPresetCatalog,
+} from "./bot-templates.js";
 
 const json = (file: string) =>
   JSON.parse(readFileSync(new URL(`../../../../yansheng/${file}`, import.meta.url), "utf8"));
@@ -17,11 +24,27 @@ const skills = json("skills/catalog.v1.json") as {
 describe("Torchling platform Bot templates", () => {
   it("publishes the V2.3 appendix 14 templates in order with resolvable versioned references", () => {
     const ids = Array.from({ length: 8 }, (_, i) => `BOT-${String(i + 1).padStart(3, "0")}`);
-    expect(BOT_TEMPLATES.map((t) => t.id)).toEqual([...ids,"BOT-E01","BOT-E02","BOT-E03","BOT-E04","BOT-C01"]);
+    expect(BOT_TEMPLATES.map((t) => t.id)).toEqual([
+      ...ids,
+      "BOT-E01",
+      "BOT-E02",
+      "BOT-E03",
+      "BOT-E04",
+      "BOT-C01",
+    ]);
     for (const t of BOT_TEMPLATES) {
       expect(BotTemplateSchema.parse(t)).toEqual(t);
       const origin = botTemplateOrigin(t)!;
-      const roleId = ({ "BOT-E01":"ROLE-011","BOT-E02":"ROLE-012","BOT-E03":"ROLE-013","BOT-E04":"ROLE-014","BOT-C01":"ROLE-015" } as Record<string,string>)[t.id] ?? t.id.replace("BOT-", "ROLE-");
+      const roleId =
+        (
+          {
+            "BOT-E01": "ROLE-011",
+            "BOT-E02": "ROLE-012",
+            "BOT-E03": "ROLE-013",
+            "BOT-E04": "ROLE-014",
+            "BOT-C01": "ROLE-015",
+          } as Record<string, string>
+        )[t.id] ?? t.id.replace("BOT-", "ROLE-");
       expect(origin).toMatchObject({
         templateId: t.id,
         release: "V0.1",
@@ -33,12 +56,20 @@ describe("Torchling platform Bot templates", () => {
         origin.role.name.replaceAll(" ", ""),
       );
       expect(origin.defaults).toEqual({
-        version: 1, workflow: t.profile!.workflow, requestedApps: t.apps, memory: "empty",
+        version: 1,
+        workflow: t.profile!.workflow,
+        requestedApps: t.apps,
+        memory: "empty",
       });
       expect(BotTemplateOriginSchema.safeParse(origin).success).toBe(true);
       const { defaults, ...legacy } = origin;
       expect(BotTemplateOriginSchema.safeParse(legacy).success).toBe(true);
-      expect(BotTemplateOriginSchema.safeParse({ ...origin, defaults: { ...defaults, grants: ["write"] } }).success).toBe(false);
+      expect(
+        BotTemplateOriginSchema.safeParse({
+          ...origin,
+          defaults: { ...defaults, grants: ["write"] },
+        }).success,
+      ).toBe(false);
       expect(origin.recommendedSkills.length).toBeGreaterThan(0);
       for (const s of [...origin.requiredSkills, ...origin.recommendedSkills]) {
         expect(skills.packages.find((item) => item.id === s.id)).toMatchObject(s);
@@ -67,4 +98,39 @@ describe("Torchling platform Bot templates", () => {
     ])
       expect(findBotTemplate(id)).toBeUndefined();
   });
+});
+
+it("groups new presets without turning old display aliases into grant keys", () => {
+  const general = projectPresetCatalog();
+  expect(general.roles.map((x) => x.id)).toEqual(["ROLE-009", "J01", "J05", "J07", "J08", "J09"]);
+  expect(general.anchor.roleId).toBe("ROLE-001");
+  expect(general.styles.map((x) => x.name)).toEqual([
+    "务实执行",
+    "严谨审校",
+    "深度分析",
+    "创意沟通",
+  ]);
+  expect(general.organizations).toHaveLength(2);
+  expect(general.norms).toEqual(["N01", "N02"]);
+  expect(JSON.stringify(general)).not.toMatch(/ROLE-01[0-4]/);
+  const admin = projectPresetCatalog(true);
+  expect(admin.packs).toHaveLength(3);
+  expect(admin.packs[2]?.roles.filter((x) => x.visibility === "internal_lab")).toHaveLength(4);
+  const canonical = findBotTemplate("BOT-C01");
+  for (const old of ["OpenHands 执行控制员", "private/ROLE-015", "ROLE-015", "BOT-C01"])
+    expect(lookupPreset(old)).toBe(canonical);
+  expect(findBotTemplate("OpenHands 执行控制员")).toBeUndefined();
+  expect(presetRoleName("custom", "OpenHands 执行控制员")).toBe("OpenHands 执行控制员");
+  expect(presetRoleName("private/ROLE-015", "旧名称")).toBe("自动化执行工程师");
+  expect(canonical).toMatchObject({
+    name: "自动化执行工程师",
+    version: 1,
+    profile: { role: { id: "ROLE-015", version: "V1.0" } },
+  });
+  const view = readFileSync(
+    new URL("../../../../yansheng/governance/workflow-engineering.sql", import.meta.url),
+    "utf8",
+  );
+  for (const key of ["BOT-C01", "private/ROLE-015", "gateway:add-boundary-test"])
+    expect(view).toContain(key);
 });

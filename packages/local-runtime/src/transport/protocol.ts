@@ -4,7 +4,7 @@ import {
   currentLeaseFor,
   incompatibleRuntime,
   LocalRuntimeProtocolSchema,
-  runtimeScopeDigest,
+  supportsHarnessEnvelope,
 } from "@rakazo/contracts/stage-a";
 export type Frame<K extends LocalRuntimeProtocol["kind"]> = Extract<
   LocalRuntimeProtocol,
@@ -32,6 +32,40 @@ export type Identity = {
   bindingRevision: string;
   version: string;
 };
+// Reconstruct the local identity independently of server code. Assign the
+// workspace reference separately, as the standalone bundle rejects workspace:
+// dependency markers. Never persist the local directory here.
+export function dispatchIdentity(frame: Dispatch) {
+  const { grant: q, profile: p, lease, runId } = frame;
+  if (!q || !p || q.mode !== p.permissionMode) throw Error("runtime authority missing");
+  const { orgId, spaceId, userId, botId, runtimeVersion: version } = q;
+  const { deviceId, installationId, accountRef, bindingId, bindingRevision } = lease;
+  const identity = {
+    orgId,
+    spaceId,
+    userId,
+    botId,
+    version,
+    deviceId,
+    installationId,
+    accountRef,
+    bindingId,
+    bindingRevision,
+    engine: p.agentId,
+  } as Identity;
+  identity.workspace = q.rootRef;
+  if (q.mode === "read_only") return identity;
+  return {
+    ...identity,
+    domain: "torchling/full_access/v1",
+    mode: q.mode,
+    workId: q.workId,
+    runId,
+    profileDigest: digest(p),
+    fullAccessRef: q.fullAccessRef,
+    admissionDigest: q.admissionDigest,
+  };
+}
 export function digest(value: unknown) {
   return createHash("sha256")
     .update(
@@ -69,11 +103,11 @@ export function verify(input: unknown, live: Lease, identity: Identity, now: num
   if ("fence" in f && f.fence !== live.fence) throw Error("stale fence");
   if (
     f.kind === "dispatch" &&
-    f.grant?.mode === "full_access" &&
-    (!f.profile ||
-      runtimeScopeDigest(f.grant, f.profile, f.lease, f.runId, digest) !== live.scopeDigest)
+    (f.grant?.mode === "full_access" ||
+      (f.grant && supportsHarnessEnvelope(f.grant.runtimeVersion))) &&
+    (!f.profile || digest(dispatchIdentity(f)) !== live.scopeDigest)
   )
-    throw Error("native scope mismatch");
+    throw Error("runtime scope mismatch");
   if (f.kind === "dispatch" && dispatchDigest(f) !== f.digest) throw Error("dispatch digest");
   return f;
 }

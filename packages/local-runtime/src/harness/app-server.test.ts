@@ -20,6 +20,7 @@ async function session(
     approvalPolicy: "never",
     sandbox: { type: "readOnly", networkAccess: false },
   },
+  settings: object = { developer_instructions: "trusted", project_doc_max_bytes: 2400 },
 ) {
   const stdin = new PassThrough(),
     stdout = new PassThrough();
@@ -32,6 +33,7 @@ async function session(
     { stdin, stdout, exit },
     {
       work,
+      state: join(work, "state"),
       guard() {
         if (!authorized) throw Error("expired");
       },
@@ -48,6 +50,12 @@ async function session(
     initialize: {},
     "account/read": { account: {} },
     "model/list": { data: [{ id: "test" }] },
+    "config/batchWrite": {
+      filePath: join(work, "state", "config.toml"),
+      status: "ok",
+      overriddenMetadata: null,
+    },
+    "config/read": { config: settings },
     "thread/start": { thread: { id: "thread" }, model: "test", ...policy },
     "turn/start": { turn: { id: "turn" } },
   };
@@ -197,4 +205,40 @@ it("withholds local files when a peer omits the sandbox confirmation", async () 
   } finally {
     await api.close();
   }
+});
+
+it("pins the effective Codex configuration and sends the prefix only on the developer channel", async () => {
+  const { api, calls } = await session();
+  try {
+    await api.open(work, "test", { ...options, developerInstructions: "trusted" });
+    expect(calls.get("thread/start")).toMatchObject({
+      developerInstructions: "trusted",
+      config: { project_doc_max_bytes: 2400 },
+      sandbox: "read-only",
+      ephemeral: true,
+    });
+    expect(calls.get("config/read")).toMatchObject({ cwd: work });
+    await api.prompt("history and user", options);
+    expect(JSON.stringify(calls.get("turn/start"))).not.toContain("trusted");
+  } finally {
+    await api.close();
+  }
+});
+it.each([
+  {},
+  { developer_instructions: "wrong", project_doc_max_bytes: 2400 },
+  { developer_instructions: "trusted", project_doc_max_bytes: 4096 },
+])("stops before a turn if Codex configuration differs", async (settings) => {
+  const { api, calls } = await session(undefined, settings);
+  await expect(
+    api.open(work, "test", { ...options, developerInstructions: "trusted" }),
+  ).rejects.toThrow();
+  expect(calls.has("turn/start")).toBe(false);
+});
+it("rejects a signed turn without thread sandbox confirmation", async () => {
+  const { api, calls } = await session({});
+  await expect(
+    api.open(work, "test", { ...options, developerInstructions: "trusted" }),
+  ).rejects.toThrow("unverified thread policy");
+  expect(calls.has("turn/start")).toBe(false);
 });

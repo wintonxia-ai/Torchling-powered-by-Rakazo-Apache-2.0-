@@ -9,20 +9,21 @@ import {
   sameRef,
 } from "@rakazo/contracts/stage-a";
 import type { AccessFacts, Pool, PoolClient } from "@rakazo/db";
-import { assertLibrarySeat, privatePosition, runAsTenant } from "@rakazo/db";
-import {
-  bindSchedule,
-  bindScope,
-  loadEffectivePositionSix,
-  officeSkillsFor,
-  readable,
-} from "@rakazo/db/stage-a";
+import { privatePosition, runAsTenant } from "@rakazo/db";
+import { bindSchedule, bindScope, readable } from "@rakazo/db/stage-a";
 import { z } from "zod";
 import { checkAction } from "../access/check-action.js";
 import { digest, reference } from "../intent/digest.js";
 import { discussionPosition } from "./discussion.prompt.js";
 import { loadOrgWorkflowContext } from "./org-workflow-context.js";
 import { freezePersona, personaModeName } from "./persona-prompt.js";
+import {
+  runtimeBot,
+  runtimePosition,
+  virtualMode,
+  withoutPlaceholder,
+} from "./runtime-defaults.js";
+import { activeSources, platformSlot, sourceBasis } from "./source-guard.js";
 
 export type Caller = () => Promise<{
   actor: { userId: string; spaceId: string };
@@ -204,26 +205,22 @@ async function discussionAuthority(
     additions: [],
     locked: false,
   });
-  return { member, row, position, identity, mode: null, skills: [] };
+  return {
+    member,
+    row,
+    position,
+    identity,
+    mode: virtualMode(),
+    skills: [],
+    instructions: "",
+    projected: [],
+  };
 }
 
 export async function authority(r: Runtime, db: PoolClient, s: Scope, t: Trace) {
   const member = await membership(r, db, s);
   if (s.channel === "group") return discussionAuthority(db, s, t, member);
-  const args = [s.orgId, s.userId, s.spaceId, s.botId];
-  const row = (
-    await db.query(
-      `select 'skill_read'=ANY(b."disabledBuiltinTools") AS skill_disabled,b.name,b."userId" as owner,b.description,b.instructions,
- o.owner_id,o.revision,o.member_revision,am.link_revision,am.link_duties,
- (select coalesce(max(seq),0) from torchling_governance.a_event e where e.org=$1 and e.space_id=$3 and e.recipient_ref=$2 and e.stream_id='access:execution:'||$2 and e.kind in ('execution-granted','execution-revoked'))::text as epoch,
- (select kind from torchling_governance.a_event e where e.org=$1 and e.space_id=$3 and e.recipient_ref=$2 and e.stream_id='access:execution:'||$2 order by seq desc limit 1) as latest
- from public.bots b left join torchling_governance.ai_organizations o on o.space_id=b."spaceId" and o.org=$1
- left join torchling_governance.ai_org_members am on am.ai_org=o.id and am.bot=b.id
- where b.id=$4 and b."spaceId"=$3 and b."archivedAt" is null`,
-      args,
-    )
-  ).rows[0];
-  if (!row || row.latest === "execution-revoked") throw Error("执行授权已撤回");
+  const row = await runtimeBot(db, s);
   const service = s.channel === "service";
   if (s.channel === "supervision") {
     const actor = await r.caller?.();
@@ -280,23 +277,20 @@ export async function authority(r: Runtime, db: PoolClient, s: Scope, t: Trace) 
     row.revision,
     row.member_revision,
     row.link_revision,
+    ...(s.channel === "native" ? [row.instructions] : []),
   ]);
   const role = `bot:${s.botId}`;
-  if (row.owner_id && s.channel === "native") await assertLibrarySeat(db, s);
-  const effective = await loadEffectivePositionSix(db, s, { fallback: row });
-  const defaults = officeSkillsFor(
-    s.channel,
-    effective.post?.disabled ?? row.skill_disabled,
-    effective.skills,
-  );
-  const skills = [...effective.skills, ...defaults].map((x) => ({
+  const {
+    effective,
+    personal,
+    content,
+    skills: projected,
+    role: roleId,
+  } = await runtimePosition(db, s, row);
+  const skills = projected.map((x) => ({
     name: x.name,
     ref: { id: x.skill, rev: x.revision, digest: x.version },
   }));
-  const personal = effective.post
-    ? undefined
-    : await privatePosition(db, s, effective.before.six[4]);
-  const content = personal?.content ?? effective.before;
   const subject = [s.orgId, s.spaceId, s.botId, s.userId];
   const keys = [...subject, role];
   const appointment = reference(
@@ -355,8 +349,17 @@ export async function authority(r: Runtime, db: PoolClient, s: Scope, t: Trace) 
     length: content.length,
     limit: content.limit,
   });
-  const mode = await (await bindSchedule(db, s)).currentMode();
-  return { member, row, position, identity, mode, skills };
+  const mode = (await (await bindSchedule(db, s)).currentMode()) ?? virtualMode(roleId);
+  return {
+    member,
+    row,
+    position,
+    identity,
+    mode,
+    skills,
+    instructions: effective.instructions,
+    projected,
+  };
 }
 export function operation(t: Trace, identity: Ref, action: string, value: unknown): Effect {
   return {
@@ -368,6 +371,23 @@ export function operation(t: Trace, identity: Ref, action: string, value: unknow
     bytes: Buffer.byteLength(JSON.stringify(value)),
     reversible: action === "read",
   };
+}
+export function asksForEffect(rules: readonly string[] | undefined, s: Scope, effect: Effect) {
+  // org_action_policy is already bound to org/user/space. A model dispatch
+  // named "send" is not an external mail, publication or connector operation.
+  const action = effect.action.toLowerCase();
+  return !!rules?.some((rule) => {
+    const key = rule.trim().toLowerCase();
+    return (
+      key === action ||
+      key === s.channel + ":" + action ||
+      key === s.spaceId.toLowerCase() + ":" + action ||
+      (key === "跨组织外发" && ["external", "share", "publish", "mail"].includes(action)) ||
+      (key === "删除空间文件" && ["delete_file", "remove_file"].includes(action)) ||
+      (key === "修改线上配置" &&
+        ["deploy", "configure", "update_settings", "write_config"].includes(action))
+    );
+  });
 }
 export function facts(
   s: Scope,
@@ -434,7 +454,7 @@ export function facts(
     classification: effect,
     confirmation: {
       enterprise: member.policy?.mode,
-      ask: effect.action !== "read" && !!member.policy?.ask?.length,
+      ask: asksForEffect(member.policy?.ask, s, effect),
       exempt: false,
       required: [],
       review: permitted ? "safe" : "deny",
@@ -461,23 +481,25 @@ export async function context(
   return transaction(r.pool, s, async (db) => {
     const b = await authority(r, db, s, trace);
     if (!includeOffice) b.skills = b.skills.filter(({ ref }) => !ref.id.startsWith("builtin:"));
-    const persona = b.mode ? await privatePosition.persona(db, s) : null;
+    const sources = await activeSources(db, s);
+    const persona = s.channel === "native" ? await privatePosition.persona(db, s) : null;
     const config =
       b.mode && !persona
         ? z
             .object({ org: z.literal(s.orgId), configuration: StageAConfigSchema })
             .safeParse(r.policies).data
         : undefined;
-    const identity = b.mode
-      ? freezePersona(
-          {
-            mode: b.mode.dims,
-            modeName: personaModeName(b.mode.dims, persona, config?.configuration.presets),
-            persona,
-          },
-          b.mode.revision,
-        )
-      : undefined;
+    const identity = freezePersona(
+      {
+        mode: b.mode.dims,
+        modeName: personaModeName(b.mode.dims, persona, config?.configuration.presets),
+        persona,
+        instructions: withoutPlaceholder(b.instructions, !!persona),
+        separatePlatform: true,
+        compact: b.mode.revision === "0",
+      },
+      b.mode.revision,
+    );
     const workflow = b.row.owner_id ? await loadOrgWorkflowContext(db, s) : null;
     const choice = await resolveModel(db, s, model);
     const read = operation(trace, b.identity, "read", s);
@@ -488,7 +510,7 @@ export async function context(
       identity: b.identity,
       position: b.position,
       purpose: "chat" as const,
-      basis: b.mode ? [b.mode.source] : [],
+      basis: [b.mode.source],
       requiredEvidence: [],
       skills: b.skills.map((x) => x.ref),
       eligibleModels: [choice.model],
@@ -507,8 +529,10 @@ export async function context(
       ctx: ExecutionContextSchema.parse({ ...base, permission, selectedModel: choice.model }),
       choice: {
         ...choice,
-        personaIdentity: identity?.text,
-        persona: identity?.snapshot ?? null,
+        platform: platformSlot(sources),
+        sourceDigest: digest(sourceBasis(sources)),
+        personaIdentity: identity.text,
+        persona: identity.snapshot,
         workflow,
       },
       skills: b.skills,
@@ -594,7 +618,7 @@ export async function verify(
       (ctx.position.locked
         ? !sameRef(ctx.position.appointment, fresh.position.appointment)
         : !sameRef(ctx.position.primary, fresh.position.primary)) ||
-      digest(ctx.basis) !== digest(fresh.mode ? [fresh.mode.source] : [])
+      digest(ctx.basis) !== digest([fresh.mode.source])
     )
       throw Error("模型、模式或岗位已变化");
     const checked = await checkedFacts(db, ctx, fresh, action, choice.model);

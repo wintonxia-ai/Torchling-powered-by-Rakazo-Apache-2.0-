@@ -102,7 +102,7 @@ export class AcpRpc {
 export async function initialize(
   rpc: AcpRpc,
   cwd?: string,
-  opened?: (session: Json) => void,
+  disposableProbe = false,
   cursor = false,
   negotiated?: (version: string) => void,
   requireExplicitLogin = false,
@@ -136,6 +136,15 @@ export async function initialize(
       page = await rpc.request(cursor ? "cursor/list_available_models" : "session/list_models", {});
     } catch (error) {
       if (
+        !disposableProbe &&
+        cwd &&
+        cursor &&
+        error instanceof Error &&
+        error.message === "ACP method unavailable"
+      )
+        throw Error("cursor_model_deferred");
+      if (
+        !disposableProbe ||
         !cwd ||
         !(error instanceof Error) ||
         (error.message !== "ACP method unavailable" &&
@@ -145,11 +154,12 @@ export async function initialize(
       page = await rpc.request("session/new", { cwd, mcpServers: [] });
       if (page.loggedIn === false) throw Error("login_required");
       if (!IdSchema.safeParse(page.sessionId).success) throw Error("models_unavailable");
-      opened?.(page);
+      // The disposable discovery process exits before this inventory can be used.
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
     if (
+      message === "cursor_model_deferred" ||
       message === "login_required" ||
       message === "ACP disconnected" ||
       message === "protocol_incompatible"
@@ -229,17 +239,12 @@ export async function discoverAcp(
     },
     () => {},
   );
-  const result = await initialize(
-    rpc,
-    cwd,
-    undefined,
-    cursor,
-    negotiated,
-    requireExplicitLogin,
-  ).catch(async (error) => {
-    await rpc.close().catch(() => {});
-    throw error;
-  });
+  const result = await initialize(rpc, cwd, true, cursor, negotiated, requireExplicitLogin).catch(
+    async (error) => {
+      await rpc.close().catch(() => {});
+      throw error;
+    },
+  );
   try {
     const exit = await rpc.close();
     if (exit.code !== 0 || exit.signal) throw Error("unclean ACP probe");

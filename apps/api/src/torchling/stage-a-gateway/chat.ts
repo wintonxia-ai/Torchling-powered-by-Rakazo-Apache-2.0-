@@ -17,10 +17,12 @@ import type { UserSendInput } from "../../threads/thread-send.js";
 import { transact } from "../stage-a-composition/status.js";
 import { readBots } from "./catalog.js";
 import { chatWork } from "./chat-work.js";
+import type { HarnessService, SigningContext } from "./harness-envelope.js";
+import { prepareSigning } from "./harness-envelope.js";
 import type { ReadonlyOperations } from "./operations.js";
 
 type Runtime =
-  | { orgId: string; nativeDb: Pool; operations?: ReadonlyOperations }
+  | { orgId: string; nativeDb: Pool; operations?: ReadonlyOperations; harness?: HarnessService }
   | { orgId: string; profileDb: Pool };
 const services = new WeakMap<PrismaClient, Runtime>();
 export function installChat(prisma: PrismaClient, service: Runtime, signal: AbortSignal) {
@@ -43,6 +45,7 @@ type Route = {
   bindingRevision: string;
   connectionId: string;
   version: string;
+  signing?: SigningContext;
   full?: { admissionDigest: string; fullAccessRef: string; expiresAt: string };
 };
 export function registration(
@@ -95,12 +98,12 @@ export function registration(
       { goal: workId, constraints: [], procedure: grant.mode, evidence: [] },
       [],
       [],
-      [],
+      route.signing?.history ?? [],
       [{ source: "conversation", trust: "untrusted", body: text }],
     ],
     tools: [],
   });
-  const body = {
+  const unsigned = {
     v: 1 as const,
     kind: "dispatch" as const,
     deviceId,
@@ -116,6 +119,9 @@ export function registration(
     grant,
     spec: { id: scope.threadId, rev: "1", digest: runtimeDigest({ workId, step }) },
   };
+  const body = route.signing
+    ? { ...unsigned, harnessEnvelopeV1: route.signing.sign(unsigned, connectionId, route.signing) }
+    : unsigned;
   const dispatch = LocalRuntimeProtocolSchema.parse({
     ...body,
     connectionId,
@@ -262,6 +268,7 @@ async function routeChat(
     )
   )
     throw unavailable();
+  const signing = await prepareSigning(service.harness, prisma, scope, profile.data, route);
   const linked = full ? undefined : (route.workId ?? (await linkedWork(prisma, scope)));
   if (!full && !linked) throw unavailable("请先为本会话关联唯一有效的工作单，再发起本机执行");
   const leaseOwner = `runtime:${randomUUID()}`,
@@ -279,6 +286,7 @@ async function routeChat(
     bindingRevision: String(binding.revision),
     connectionId: route.peer.connectionId,
     version: route.version,
+    signing,
   };
   const address = { spaceId, botId, threadId };
   const attemptId = randomUUID();

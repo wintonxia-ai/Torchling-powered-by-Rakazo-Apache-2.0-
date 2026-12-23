@@ -82,7 +82,7 @@ const legacyCommand = z.discriminatedUnion("action", [
     instructions: z
       .string()
       .trim()
-      .min(1)
+      .min(0)
       .max(20000)
       .refine((s) => !s.includes("\0")),
     team: team.optional(),
@@ -108,6 +108,17 @@ export async function studio(tx: Tx, org: string, session: Session, op: z.infer<
     case "deriveV2":
     case "saveV2":
     case "applyV2":
+      // A new personal appointment can only use a preview-bound, versioned V2
+      // position. Legacy create flags still cannot enter the modern write path.
+      if (
+        op.action !== "catalogV2" &&
+        op.target.type === "bot" &&
+        op.target.position &&
+        (op.target.team ||
+          op.ref.family !== "bot-templates" ||
+          (op.action !== "previewV2" && op.action !== "applyV2"))
+      )
+        reject("INVALID_REQUEST");
       return libraryCommand(context, op);
     case "roster":
     case "archiveService": {
@@ -138,12 +149,54 @@ export async function studio(tx: Tx, org: string, session: Session, op: z.infer<
           { id: string; is_default: boolean }[]
         >`SELECT id,is_default FROM torchling_governance.ai_organizations WHERE org=${org} AND owner_id=${session.actor.userId} AND archived_at IS NULL AND service_scope = 'internal'`;
         const defaults = new Map(teams.map((t) => [t.id, t.is_default]));
+        const ids = data.data.bots
+          .filter(
+            (b) =>
+              b.kind === "team" &&
+              !b.roles.length &&
+              !b.linked &&
+              !b.pending &&
+              typeof b.team === "string" &&
+              defaults.get(b.team),
+          )
+          .map((b) => b.id);
+        const evolution = new Map<string, { id: string; space: string }>();
+        if (ids.length) {
+          const origins = await tx.agentImport.findMany({
+            where: { userId: session.actor.userId, botId: { in: ids }, source: "template" },
+            select: { botId: true, spaceId: true, created: true },
+            orderBy: { createdAt: "asc" },
+          });
+          for (const row of origins) {
+            const origin = z
+              .object({
+                templateOrigin: z.object({ templateId: key, role: z.object({ id: key }) }),
+              })
+              .safeParse(row.created).data?.templateOrigin;
+            if (!row.botId || !origin || evolution.has(row.botId)) continue;
+            if (
+              (origin.templateId === "BOT-E01" && origin.role.id === "ROLE-011") ||
+              (origin.templateId === "BOT-E02" && origin.role.id === "ROLE-012")
+            )
+              evolution.set(row.botId, { id: origin.role.id, space: row.spaceId });
+          }
+        }
         return {
           ...listing,
           teams: data.data.teams
             .filter((t) => defaults.has(t.id))
             .map((t) => ({ ...t, isDefault: defaults.get(t.id) })),
-          bots: data.data.bots.map((b) => ({ ...b, ...projectBot(b) })),
+          bots: data.data.bots.map((b) => {
+            const visible = projectBot(b);
+            if (!visible.roles.length && !visible.archived && !b.pending && !b.linked) {
+              if (b.kind === "private" && b.main) visible.roles.push("ROLE-001");
+              if (b.kind === "team" && typeof b.team === "string" && defaults.get(b.team)) {
+                const role = evolution.get(b.id);
+                if (role && b.space === role.space) visible.roles.push(role.id);
+              }
+            }
+            return { ...b, ...visible };
+          }),
           retired: row?.value,
         };
       }
@@ -198,8 +251,10 @@ export async function studio(tx: Tx, org: string, session: Session, op: z.infer<
       if (claim.team !== (op.team?.id ?? null)) reject("FORBIDDEN");
       // A matching historical receipt can be read, but never initialized a second time.
       if (claim.bot) return claim;
-      if (modern && op.templateRef?.kind === "platform") reject("CONFLICT");
-      if (modern && op.appointTemplateRole) reject("INVALID_REQUEST");
+      if (modern) {
+        if (op.templateRef?.kind === "platform") reject("CONFLICT");
+        if (op.appointTemplateRole) reject("INVALID_REQUEST");
+      }
       if (op.templateRef?.kind === "enterprise") await guardLegacy(context, op.templateRef.id);
       if (!op.template && op.team) reject("INVALID_REQUEST");
       const base = { spaceId: actor.spaceId, userId: actor.userId };

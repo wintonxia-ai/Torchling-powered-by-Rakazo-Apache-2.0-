@@ -2,14 +2,8 @@ import type { AgentRunRequest, AgentRuntimeEvent } from "@rakazo/adapter-kit";
 import { historyCompactJob } from "@rakazo/adapter-kit";
 import { modelRoleConnectionId } from "@rakazo/contracts";
 import { BACKGROUND_HELPER_TRIGGER, isAppConnectionFollowUp, redactSecrets } from "@rakazo/core";
-import {
-  companyWorkspaceOrg,
-  isDatabaseUnavailable,
-  privatePosition,
-  recordUsage,
-} from "@rakazo/db";
+import { companyWorkspaceOrg, isDatabaseUnavailable, recordUsage } from "@rakazo/db";
 import type { EvolutionDB } from "@rakazo/db/stage-a";
-import { bindSchedule } from "@rakazo/db/stage-a";
 import { getLogger } from "@rakazo/logging";
 import { noteToolLookup } from "../../credential-providers/external-login-use.js";
 import { loadBotMessageContext, messageBot } from "../../messaging/bot-messages.js";
@@ -19,10 +13,9 @@ import { isStrategicInitiativeRun } from "../../routines/strategic-initiative.js
 import { personSpeaker } from "../../runtime/context/history-speakers.js";
 import { hasThreadPressure } from "../../runtime/context/thread-pressure.js";
 import { currentAccess } from "../../stage-a/access/dispatch-guard.js";
-import {
-  personaModeName,
-  renderPersonaIdentity,
-} from "../../stage-a/composition/persona-prompt.js";
+import { platformFloor } from "../../stage-a/access/position.prompt.js";
+import { renderPersonaIdentity } from "../../stage-a/composition/persona-prompt.js";
+import { resolveRuntimeDefaults, virtualMode } from "../../stage-a/composition/runtime-defaults.js";
 import { backgroundHelpersAllowed } from "../../tasks/background-helpers.js";
 import { builtinAgentTools } from "../../tools/builtin.tool-definition.js";
 import { usesTorchlingSkillCatalog } from "../../tools/builtin-skills.prompt.js";
@@ -57,7 +50,20 @@ import { appendToolCompletionAudit, toolCompletionOutcome } from "./tool-complet
 import { toolResultFingerprint } from "./tool-loop.js";
 import { keepToolStepResult } from "./tool-step-calls.js";
 
-export async function privateTurnIdentity(
+export async function privateTurnIdentity(...args: Parameters<typeof privateTurnProfile>) {
+  return (await privateTurnProfile(...args)).text;
+}
+function genericProfile() {
+  return {
+    includesInstructions: false,
+    text: renderPersonaIdentity({
+      mode: virtualMode().dims,
+      modeName: "通用协助",
+      compact: true,
+    }).text,
+  };
+}
+async function privateTurnProfile(
   prisma: RunHold["deps"]["prisma"],
   orgId: string,
   run: Pick<RunHold["run"], "spaceId" | "userId" | "botId" | "threadId">,
@@ -71,22 +77,17 @@ export async function privateTurnIdentity(
  WHERE current_setting('app.space_id',true)=${spaceId} AND current_setting('app.user_id',true)=${userId}
  AND current_setting('app.rls_bypass',true)='off'`;
     if (!tenant) throw Error("无权在此空间执行");
-    if (!tenant.installed) return;
+    if (!tenant.installed) return genericProfile();
     const query = async (sql: string, args: unknown[] = []) => {
       const rows = await tx.$queryRawUnsafe<unknown[]>(sql, ...args);
       return { rows, rowCount: rows.length };
     };
     const db = { query: query as EvolutionDB["query"] };
     const scope = { orgId, userId, spaceId, botId, threadId, channel: "native" as const };
-    const mode = await (await bindSchedule(db, scope)).currentMode();
-    if (!mode) return;
-    const persona = await privatePosition.persona(db, scope);
-    if (!persona) return;
-    return renderPersonaIdentity({
-      mode: mode.dims,
-      modeName: personaModeName(mode.dims, persona),
-      persona,
-    }).text;
+    return {
+      text: (await resolveRuntimeDefaults(scope, { db })).prefix,
+      includesInstructions: true,
+    };
   });
 }
 // Hold the entire greeting until the runtime, outbound validation and usage
@@ -101,6 +102,7 @@ export async function* createdGreeting(
   for (let attempt = 0; attempt < 2; attempt++) {
     signal.throwIfAborted();
     const input = textOnlyGreeting(request);
+    input.instructions = [platformFloor, input.instructions].join("\n");
     const controller = new AbortController();
     let denied = false;
     let text = "";
@@ -202,8 +204,10 @@ export async function runModelTurn(
     const orgId = !access && companyWorkspaceOrg();
     const personaIdentity =
       orgId && usesTorchlingSkillCatalog
-        ? await privateTurnIdentity(deps.prisma, orgId, hold.run)
-        : undefined;
+        ? await privateTurnProfile(deps.prisma, orgId, hold.run)
+        : access
+          ? undefined
+          : genericProfile();
     const request = modelTurnRequest(services, hold, turn, personaIdentity);
     const runtimeContext = {
       ...context,
@@ -349,7 +353,7 @@ function modelTurnRequest(
   services: RunExecutorServices,
   hold: RunHold,
   turn: AssembledTurn,
-  personaIdentity?: string,
+  personaIdentity?: Awaited<ReturnType<typeof privateTurnProfile>>,
 ): AgentRunRequest {
   const { contextStrategy, resolveConnectedModel } = services;
   const { deps, run, runId, workerId, fence, secrets: runSecrets } = hold;
@@ -460,10 +464,13 @@ function modelTurnRequest(
     contextStrategy: deps.contextStrategy,
     recentRoutineHistory: turn.records.historyReach === "recent",
     instructions: userTurnInstructions({
-      personaIdentity,
+      personaIdentity: personaIdentity?.text,
       workOrderBound: tools.some((t) => t.name === "work_request_decision"),
       botInstructions: [
-        runIdentityInstruction(bot, run.trigger),
+        runIdentityInstruction(
+          personaIdentity?.includesInstructions ? { ...bot, instructions: "" } : bot,
+          run.trigger,
+        ),
         botEmail
           ? botEmailInstruction(botEmail, {
               // Only the tools this bot has: its owner may turn any of them off.

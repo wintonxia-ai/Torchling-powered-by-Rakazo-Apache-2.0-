@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { PrismaClient } from "@rakazo/db";
 import { companyWorkspaceOrg, Prisma, skillEngineeringGuide } from "@rakazo/db";
+import { hasLocalSkillCode } from "@rakazo/db/stage-a";
 import releases from "./torchling-skill-guide.json" with { type: "json" };
 
 type Scope = { spaceId: string; userId: string };
@@ -62,7 +63,9 @@ export async function readTorchlingGuide(
       AND NOT ('skill_read'=ANY(b."disabledBuiltinTools"))
       AND s."pausedAt" IS NULL AND s."deletingAt" IS NULL LIMIT 1`;
   if (!home) return;
-  return skillEngineeringGuide(home.content?.trim() ? home.content : builtinGuide());
+  const selected = home.content?.trim() ? home.content : builtinGuide();
+  if (hasLocalSkillCode(selected)) return;
+  return skillEngineeringGuide(selected);
 }
 
 // Couple the authorization decision and the load receipt in the same SQL statement.

@@ -34,9 +34,7 @@ export function headless(
     id: "dsh",
     names: ["DeepSeek Harness"],
     protocols: [dshProtocol],
-    args: native
-      ? ["headless", ...overlay, "--permission-mode", "danger-full-access", ...dshArgs.slice(1)]
-      : dshArgs,
+    args: native ? ["headless", ...overlay, "--dump-config"] : dshArgs,
     probeArgs: native ? ["headless", ...overlay, "--dump-config"] : dshProbe,
     async probe(wire) {
       wire.stdin.end();
@@ -93,11 +91,12 @@ export class Headless implements Harness {
     return { enabled: !!this.model && model === this.model };
   }
   async open(_cwd: string, model: string, options?: TurnOptions) {
+    if (options?.developerInstructions !== undefined || this.native)
+      throw Error("harness_channel_unavailable");
     if (
       this.opened ||
       model !== this.model ||
-      options?.permissionMode !== (this.native ? "full_access" : "read_only") ||
-      (this.native && (this.native.work !== _cwd || this.native.native?.model !== model)) ||
+      options?.permissionMode !== "read_only" ||
       options.reasoningEffort !== "default"
     )
       throw Error("wrong DSH profile");

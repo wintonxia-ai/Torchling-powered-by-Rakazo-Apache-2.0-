@@ -7,6 +7,7 @@ import type { AgentProbe, RuntimeDiscovery } from "@rakazo/contracts/stage-a";
 import {
   AgentProbeSchema,
   FullAccessAdmissionSchema,
+  protectedChannel,
   RuntimeEngineSchema,
 } from "@rakazo/contracts/stage-a";
 import { discoverAcp } from "../../discovery/acp-probe.js";
@@ -29,7 +30,7 @@ type Job = Awaited<ReturnType<typeof launchJob>>;
 const messages = {
   ...reasons,
   pin_required: "请独立核对本机引擎、依赖和配套程序摘要并固定后重试。尚未运行该程序",
-  native_ready: "已核验本机原生授权与模型，仍需服务端准入及绑定确认",
+  native_ready: "仅完成原生授权和模型盘点。完全访问尚不能强制逐项审批，受保护任务已停用",
   native_login_required: "未能确认引擎的本机登录，请在本机完成原生登录后重试",
   dsh_login_required: "未能核实 API Key 或桌面账号授权，请检查登录及官方模型目录",
   dsh_desktop_signed_out: "API Key 未授权，桌面账号未登录",
@@ -307,6 +308,8 @@ function engine(
     driver,
     check,
     async launch(until: () => number, requestedModel?: string) {
+      if (!protectedChannel(id, agent.protocolVersion, "full_access"))
+        throw Error("native_approval_unavailable");
       const release = lockWorkspace(root),
         job = randomUUID();
       let patch: Patch | undefined;

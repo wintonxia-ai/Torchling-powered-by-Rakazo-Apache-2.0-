@@ -21,6 +21,11 @@ vi.mock("../../shell-v3/workspace-context", () => ({
 let root: ReturnType<typeof createQueryRoot>, host: HTMLDivElement;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("matchMedia", () => ({
+    matches: true,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
   host = document.body.appendChild(document.createElement("div"));
   root = createQueryRoot(host);
 });
@@ -55,14 +60,23 @@ it("allows a manual retry of a conflicting read on the same Bot without replayin
   expect(host.textContent).toContain("并发冲突");
   expect(host.textContent).not.toContain("权限");
   request.mockResolvedValueOnce(
-    Response.json({ baseline: "fresh", instructions: "", history: [] }),
+    Response.json({
+      name: "公共助手",
+      description: "服务咨询",
+      baseline: "fresh",
+      instructions: "",
+      history: [],
+    }),
   );
   const retry = host.querySelector("button");
   expect(retry?.textContent).toBe("重新读取");
   await act(async () => retry?.click());
   await vi.waitFor(async () => {
     await act(flush);
-    expect(host.querySelectorAll('nav[aria-label="岗位工作台导航"] button')).toHaveLength(8);
+    expect(
+      host.querySelectorAll('nav[aria-label="岗位工作台导航"] button'),
+      host.textContent ?? "",
+    ).toHaveLength(8);
   });
   expect(host.querySelector('[role="alert"]')).toBeNull();
   expect(request).toHaveBeenCalledTimes(2);

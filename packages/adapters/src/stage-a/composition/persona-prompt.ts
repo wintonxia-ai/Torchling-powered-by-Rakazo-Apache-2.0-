@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { PersonalitySixDims } from "@rakazo/contracts/stage-a";
 import { PersonalitySixDimsSchema } from "@rakazo/contracts/stage-a";
 import { positionLabels } from "@rakazo/db";
+import { instructionSlot, platformFloor } from "../access/position.prompt.js";
 import { checkModelData } from "../schedule/step-request.js";
 
 export type BoundPersonaSnapshot = {
@@ -18,6 +19,9 @@ export type PersonaPromptInput = {
   mode: PersonalitySixDims;
   modeName: string;
   persona?: BoundPersonaSnapshot | null;
+  instructions?: string;
+  compact?: boolean;
+  separatePlatform?: boolean;
 };
 const axes = [
   ["exploration", "探索", "沿用可靠路径", "比较少量可行方案", "主动探索替代方案并说明取舍"],
@@ -52,8 +56,8 @@ export function personaModeName(
     "自定义模式"
   );
 }
-const priority =
-  "你是当前会话的助手。优先级规则：安全红线与企业授权规范 > 岗位职责与边界 > 以下工作模式与人格画像；风格偏好绝不可突破权限边界、岗位禁区或虚构未核实事实。";
+export const defaultExpression =
+  "结论先行，直奔主题。默认用平实中文作答（随用户语种），禁用“好的、作为AI助手、很高兴为您解答”等客套话，不用“赋能、抓手、综上所述”等模板腔。严分事实、推断与待确认项，不知即言不知，绝不编造来源或未执行结果；说完即止，不凑字数。";
 function stripMetadata(value: string) {
   let text = value
     .replace(/\p{Cf}/gu, "")
@@ -102,19 +106,29 @@ export function clipField(value: string, limit: number) {
   // A cut can expose a word boundary after an internal identifier.
   return text === value ? text : cleanModelText(text);
 }
-export function renderPersonaIdentity({ mode, modeName, persona: p }: PersonaPromptInput) {
+export function renderPersonaIdentity({
+  mode,
+  modeName,
+  persona: p,
+  instructions,
+  compact,
+  separatePlatform,
+}: PersonaPromptInput) {
   const name = truncateText(stripMetadata(modeName), 80) || "自定义模式";
   const lines = [
-    priority,
+    ...(separatePlatform ? [] : [platformFloor]),
     "【工作习惯与行为准则】",
-    ...axes.map(([key, label, low, mid, high]) => {
-      const n = mode[key];
-      return "- " + label + " " + n + "/100（" + (n >= 70 ? high : n >= 40 ? mid : low) + "）";
-    }),
-    "先交最小可用成品。已知事实能算出的数字和算式、能写的回退步骤、用例或双稿直接给出，仅将真实缺口另列为「待核」。",
-    "没有真实工具回执，只写「建议」或「待执行」，不得声称已冻结、已升级、已固定或已通知。",
-    "未经明确授权，只写客观触发条件，不自定日期、时刻或反馈时限。",
-    "沙箱验证不等于真实灰度或全量上线。生产、真实商户及外发动作须先列明并取得相应审批，不得跳过。",
+    ...(compact
+      ? [axes.map(([key, label]) => label + " " + mode[key] + "/100").join(" · ")]
+      : [
+          ...axes.map(([key, label, low, mid, high]) => {
+            const n = mode[key];
+            return (
+              "- " + label + " " + n + "/100（" + (n >= 70 ? high : n >= 40 ? mid : low) + "）"
+            );
+          }),
+        ]),
+    ...(!p ? [defaultExpression] : []),
   ];
   if (p) {
     lines.push(
@@ -133,6 +147,15 @@ export function renderPersonaIdentity({ mode, modeName, persona: p }: PersonaPro
       excess -= remove;
     }
     lines.push(...labels.map((l, i) => l + values[i]));
+  }
+  if (instructions) {
+    const unstable = /\d{4}-\d\d-\d\dT\d\d:|[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}/i;
+    const slot = instructionSlot(
+      isPublicModelText(instructions) && !unstable.test(instructions.replace(/\p{Cf}/gu, ""))
+        ? instructions
+        : cleanModelText(instructions),
+    );
+    if (slot) lines.push(slot);
   }
   const text = lines.join("\n");
   return {

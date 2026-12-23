@@ -6,17 +6,10 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createQueryRoot } from "../../lib/query/query-root.test-support";
 import { BotApps } from "./capability-details";
-import { workflowTarget } from "./workflow-reference";
+import { WorkflowSteps } from "./workflow-reference";
 
 const replace = vi.fn(),
-  list = vi.fn(),
-  catalog = vi.fn();
-vi.mock("../plugins/PluginsOverlay", () => ({
-  PluginsPanel: ({ activeBotId }: { activeBotId: string }) => {
-    catalog(activeBotId);
-    return <div>目录 {activeBotId}</div>;
-  },
-}));
+  list = vi.fn();
 vi.mock("../../lib/query/query", () => ({
   useQueryUserId: () => undefined,
   useSpaceQueries: () => ({
@@ -89,9 +82,7 @@ it("changes the application catalog, reads and writes together when switching pr
     await render(id);
     expect(host.textContent).not.toContain("完成管理");
     await click("管理应用连接");
-    await click("浏览应用目录");
-    expect(catalog).toHaveBeenLastCalledWith(id);
-    expect(host.textContent).toContain("目录 " + id);
+    expect(host.textContent).not.toContain("浏览应用目录");
     expect(list).toHaveBeenCalledWith({ botId: id });
     if (id === "secondary") await click("授权全部工具");
     else expect(host.textContent).toContain("撤销授权");
@@ -109,15 +100,24 @@ it("keeps the target when revoking a secondary grant and retains other tool limi
   await click("撤销授权");
   expect(replace).toHaveBeenCalledExactlyOnceWith({ botId: "secondary", assignments: [other] });
 });
-it("uses the workflow designer in the target Space and never a workbench overlay", () => {
-  for (const draft of [undefined, "new", "saved"]) {
-    const url = new URL(
-      workflowTarget({ spaceId: "space & team", id: "bot/2" }, draft),
-      "https://example.invalid",
-    );
-    expect(url.pathname).toBe("/w/tasks/workflows");
-    expect(url.searchParams.get("spaceId")).toBe("space & team");
-    expect(url.searchParams.get("workflow-bot")).toBe("bot/2");
-    expect(url.searchParams.get("workflow-draft")).toBe(draft ?? null);
-  }
+it("renders ordered steps and marks only the current Bot without designer controls", async () => {
+  const nodes = ["甲", "乙"].map((name, i) => ({
+    nodeId: name,
+    name,
+    duty: "复核",
+    assigneeBotId: String(i),
+    entry: "",
+    handoff: "",
+  }));
+  await act(async () =>
+    root.render(
+      <WorkflowSteps botId="1" flow={{ name: "审批", enabled: true, version: 4, nodes }} />,
+    ),
+  );
+  expect(host.textContent).toContain("v4");
+  expect(Array.from(host.querySelectorAll("ol li"), (li) => li.textContent)).toEqual([
+    "甲复核",
+    "乙本 Bot 负责环节复核",
+  ]);
+  expect(host.querySelector("a,button,textarea")).toBeNull();
 });

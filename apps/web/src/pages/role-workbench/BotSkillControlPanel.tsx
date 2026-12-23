@@ -1,4 +1,4 @@
-import { Badge, Button, Input, OptionSelect, SectionHeading } from "@rakazo/ui-web";
+import { Badge, Button, Input, OptionSelect, Progress, SectionHeading } from "@rakazo/ui-web";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -74,7 +74,7 @@ type Item = {
   skill: string;
   name: string;
   version: string;
-  sourceKind: "official" | "custom" | "trained";
+  sourceKind: "official" | "custom" | "trained" | "platform_builtin";
 };
 type Row = Item & {
   role: string;
@@ -83,14 +83,82 @@ type Row = Item & {
   active: boolean;
   canToggle: boolean;
   lockReason?: string;
+  reason?: string;
   paramOverrides?: Record<string, unknown>;
   botParams?: Record<string, unknown>;
 };
-const source = { official: "官方", trained: "训练", custom: "自建" };
+const source = { platform_builtin: "平台", official: "官方", trained: "训练", custom: "自建" };
 const version = (item: Item) => `${source[item.sourceKind]}， ${item.version.slice(0, 12)}`;
+
+type ProjectedSkill = {
+  skill: string;
+  name?: string;
+  version?: string;
+  reason?: string;
+  kind?: Row["kind"];
+};
+type Projection = {
+  active: ProjectedSkill[];
+  suspended: ProjectedSkill[];
+  governance: ProjectedSkill[];
+  limit: number;
+};
+const governance = (item: ProjectedSkill) => item.skill.trim().startsWith("platform:gov:");
+const protectedSkill = (item: Item) =>
+  /^(?:platform|builtin):/i.test(item.skill.trim()) || item.sourceKind === "platform_builtin";
+
+export function groupSkills(items: Row[], projection?: Projection) {
+  const active = projection?.active ?? items.filter((row) => row.active && row.state === "enabled");
+  const suspended = projection?.suspended ?? items.filter((row) => row.state === "suspended");
+  const activeKeys = new Set(active.filter((row) => !governance(row)).map((row) => row.skill));
+  const suspendedById = new Map(suspended.map((row) => [row.skill, row]));
+  const bySkill = new Map(items.map((row) => [row.skill, row]));
+  const governanceRows = [
+    ...new Map(
+      [
+        ...(projection?.governance ?? items.filter(governance)),
+        ...active.filter(governance),
+        ...suspended.filter(governance),
+      ].map((row) => [row.skill, row]),
+    ).values(),
+  ];
+  // The governance router is an index. Other active governance documents use slots.
+  const occupied = new Set(activeKeys);
+  for (const row of [...(projection?.governance ?? []), ...active.filter(governance)]) {
+    if (row.skill !== "platform:gov:router" && !suspendedById.has(row.skill))
+      occupied.add(row.skill);
+  }
+  // A projection grants visibility, never write access. Only management rows may carry controls.
+  const rows = items
+    .filter((row) => !governance(row))
+    .map((row) => ({
+      ...row,
+      active: row.active && activeKeys.has(row.skill) && !suspendedById.has(row.skill),
+      reason: suspendedById.get(row.skill)?.reason ?? row.reason,
+      state: row.state !== "paused" && suspendedById.has(row.skill) ? "suspended" : row.state,
+      canToggle: row.canToggle === true && !protectedSkill(row),
+    }));
+  for (const projected of [...active, ...suspended]) {
+    if (governance(projected) || bySkill.has(projected.skill)) continue;
+    rows.push({
+      skill: projected.skill,
+      name: projected.name ?? "岗位技能",
+      version: projected.version ?? "",
+      role: "岗位默认",
+      kind: projected.kind ?? "role_required",
+      sourceKind: "official",
+      state: suspendedById.has(projected.skill) ? "suspended" : "enabled",
+      active: activeKeys.has(projected.skill),
+      canToggle: false,
+      reason: projected.reason,
+    });
+  }
+  return { count: occupied.size, governanceRows, rows };
+}
 export function BotSkillControlPanel({ space, botId }: { space: string; botId: string }) {
   const { query, mutation } = useManagement<{
     items: Row[];
+    projection?: Projection;
     catalog: Item[];
     revision: number;
     affectedTasks: number;
@@ -102,16 +170,26 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
   }>();
   const [params, setParams] = useState("");
   const { data } = query;
-  if (!data)
+  if (!data || query.isError)
     return <p role="status">{query.isError ? "当前 Bot 无可管理的技能" : "读取技能中…"}</p>;
+  const { count, governanceRows, rows } = groupSkills(data.items, data.projection);
+  const catalog = data.catalog.filter((row) => !protectedSkill(row));
   const busy = mutation.isPending || query.isFetching;
+
   const apply = (
     item: Item,
     action: string,
     expectedRevision: number,
     paramOverrides?: unknown,
   ) => {
+    if (busy || protectedSkill(item) || expectedRevision !== data.revision) return;
     const { skill, version, sourceKind } = item;
+    if (
+      action === "mount"
+        ? !catalog.some((c) => c.skill === skill && c.version === version)
+        : !rows.some((r) => r.skill === skill && r.version === version && r.canToggle)
+    )
+      return;
     mutation.mutate(
       { botId, action, skill, version, sourceKind, expectedRevision, paramOverrides },
       { onSuccess: () => setDialog(undefined) },
@@ -123,87 +201,135 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
   } catch {
     parsed = null;
   }
-  const options = data.catalog.map((x) => ({ label: `${x.name}， ${version(x)}`, value: x.skill }));
+  const options = catalog.map((x) => ({ label: `${x.name}， ${version(x)}`, value: x.skill }));
   const adding = dialog?.action === "mount";
   const editing = dialog?.action === "update_params";
   return (
     <section className="space-y-3">
       <div className="flex items-center justify-between gap-2">
-        <SectionHeading>当前 Bot 的技能</SectionHeading>
+        <SectionHeading>已激活 {count} / 5 槽</SectionHeading>
         <Button
           size="sm"
-          disabled={busy || !data.catalog.length}
+          disabled={busy || !catalog.length}
           onClick={() => {
             mutation.reset();
             setParams("");
-            setDialog({ item: data.catalog[0]!, action: "mount", revision: data.revision });
+            setDialog({ item: catalog[0]!, action: "mount", revision: data.revision });
           }}
         >
           挂载技能
         </Button>
       </div>
       {!dialog && mutation.error && <Notice tone="error">{mutation.error.message}</Notice>}
-      {data.items.length === 0 && <p>当前 Bot 尚无挂载技能</p>}
-      {data.items.map((row) => (
-        <article
-          key={[row.skill, row.role, row.version].join("/")}
-          className="flex flex-wrap items-center justify-between gap-3 border-b pb-3"
-        >
-          <div>
-            <strong>{row.name}</strong>{" "}
-            <Badge variant="secondary">
-              {row.state === "paused" ? "已停用" : row.active ? "已启用" : "不可用"}
-            </Badge>
-            <p className="text-body-sm text-muted-foreground" title={row.version}>
-              {row.role}， {version(row)}
-            </p>
-            {row.lockReason && <p className="text-body-sm">{row.lockReason}</p>}
-            {row.paramOverrides && Object.keys(row.paramOverrides).length > 0 && (
-              <details>
-                <summary>生效参数</summary>
-                <code className="break-all">{JSON.stringify(row.paramOverrides)}</code>
-              </details>
-            )}
-          </div>
-          <div className="flex gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={busy || !row.canToggle}
-              onClick={() => apply(row, row.state === "paused" ? "resume" : "pause", data.revision)}
-            >
-              {row.state === "paused" ? "启用" : "停用"}
-            </Button>
-            {row.canToggle && row.state === "enabled" && row.active && (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={busy}
-                onClick={() => {
-                  mutation.reset();
-                  setParams(JSON.stringify(row.botParams ?? {}));
-                  setDialog({ item: row, action: "update_params", revision: data.revision });
-                }}
+      <Progress className="w-full" aria-label="已激活技能槽位" value={count} max={5} />
+      {count > 5 && <Notice tone="warning">技能数量超过五项，请核对生效列表。</Notice>}
+      {(["岗位技能", "平台治理", "单 Bot 技能"] as const).map((group) => {
+        if (group === "平台治理")
+          return (
+            <section key={group} className="space-y-2">
+              <SectionHeading>平台治理 · 只读</SectionHeading>
+              {governanceRows.length ? (
+                <ul>
+                  {governanceRows.map((row) => (
+                    <li key={row.skill}>
+                      {row.skill === "platform:gov:router" ? "治理路由" : row.name || "治理技能"}
+                      {row.reason && (
+                        <p className="text-body-sm text-muted-foreground">暂挂 · {row.reason}</p>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-body-sm text-muted-foreground">暂无治理技能</p>
+              )}
+            </section>
+          );
+        const entries = rows.filter((row) =>
+          group === "单 Bot 技能" ? row.kind === "direct" : row.kind !== "direct",
+        );
+        return (
+          <section key={group} className="space-y-3">
+            <SectionHeading>{group}</SectionHeading>
+            {!entries.length && <p className="text-body-sm text-muted-foreground">暂无{group}</p>}
+            {entries.map((row) => (
+              <article
+                key={[row.skill, row.role, row.version].join("/")}
+                className="flex flex-wrap items-center justify-between gap-3 border-b pb-3"
               >
-                修改参数
-              </Button>
-            )}
-            {row.kind === "direct" && (
-              <Button
-                variant="ghost"
-                size="sm"
-                disabled={busy || !row.canToggle}
-                onClick={() => {
-                  mutation.reset();
-                  setDialog({ item: row, action: "unbind", revision: data.revision });
-                }}
-              >
-                卸载
-              </Button>
-            )}
-          </div>
-        </article>
-      ))}
+                <div>
+                  <strong>{row.name}</strong>{" "}
+                  <Badge variant="secondary">
+                    {row.state === "suspended"
+                      ? "暂挂"
+                      : row.state === "paused"
+                        ? "已停用"
+                        : row.active
+                          ? "已启用"
+                          : "不可用"}
+                  </Badge>
+                  <p className="text-body-sm text-muted-foreground" title={row.version}>
+                    {row.role}
+                    {row.version && ` · ${version(row)}`}
+                  </p>
+                  {row.reason && <p className="text-body-sm text-muted-foreground">{row.reason}</p>}
+                  {row.lockReason && <p className="text-body-sm">{row.lockReason}</p>}
+                  {row.paramOverrides && Object.keys(row.paramOverrides).length > 0 && (
+                    <details>
+                      <summary>生效参数</summary>
+                      <code className="break-all">{JSON.stringify(row.paramOverrides)}</code>
+                    </details>
+                  )}
+                </div>
+                {row.canToggle && (
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={busy || !row.canToggle}
+                      onClick={() =>
+                        apply(row, row.state === "paused" ? "resume" : "pause", data.revision)
+                      }
+                    >
+                      {row.state === "paused" ? "启用" : "停用"}
+                    </Button>
+                    {row.canToggle && row.state === "enabled" && row.active && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => {
+                          mutation.reset();
+                          setParams(JSON.stringify(row.botParams ?? {}));
+                          setDialog({
+                            item: row,
+                            action: "update_params",
+                            revision: data.revision,
+                          });
+                        }}
+                      >
+                        修改参数
+                      </Button>
+                    )}
+                    {row.kind === "direct" && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        disabled={busy || !row.canToggle}
+                        onClick={() => {
+                          mutation.reset();
+                          setDialog({ item: row, action: "unbind", revision: data.revision });
+                        }}
+                      >
+                        卸载
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </article>
+            ))}
+          </section>
+        );
+      })}
       {dialog && (
         <ConfirmDialog
           title={editing ? "当前 Bot 参数" : adding ? "挂载到当前 Bot" : `卸载 ${dialog.item.name}`}
@@ -218,7 +344,9 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
           busy={busy}
           error={mutation.error?.message}
           confirmDisabled={
-            (adding || editing) && (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
+            dialog.revision !== data.revision ||
+            ((adding || editing) &&
+              (!parsed || typeof parsed !== "object" || Array.isArray(parsed)))
           }
           confirmLabel={editing ? "保存参数" : adding ? "确认挂载" : "确认卸载"}
           onCancel={() => {
@@ -234,6 +362,9 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
             )
           }
         >
+          {dialog.revision !== data.revision && (
+            <Notice tone="warning">技能列表已更新，请关闭后重新选择。</Notice>
+          )}
           {editing && (
             <div className="space-y-2">
               <label htmlFor="torch-bot-param">Bot 参数（JSON 对象）</label>
@@ -257,7 +388,7 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
                 onValueChange={(v) =>
                   setDialog({
                     ...dialog,
-                    item: data.catalog.find((x) => x.skill === v) ?? dialog.item,
+                    item: catalog.find((x) => x.skill === v) ?? dialog.item,
                   })
                 }
               />

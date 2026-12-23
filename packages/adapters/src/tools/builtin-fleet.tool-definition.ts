@@ -14,6 +14,10 @@ import {
 import { scheduleCreateBranch } from "./builtin-work.tool-definition.js";
 
 const childRoutineTargetProperties = {
+  idempotencyKey: { type: "string" },
+  deliveryTarget: { type: "string" },
+  failureLimit: { type: "integer", minimum: 1, maximum: 3 },
+  budget: { type: "integer", minimum: 1 },
   bot_id: { type: "string", description: "Id of a bot in this space." },
   bot_name: { type: "string", description: "Exact name of a bot in this space." },
 };
@@ -40,10 +44,16 @@ const fleetGroupTargetProperties = {
 };
 
 const practiceFields = {
+  redSamples: {
+    type: "array",
+    minItems: 1,
+    maxItems: 2,
+    items: { type: "string" },
+    description: "One or two actual failures before applying this recipe.",
+  },
   practiceInput: {
     type: "string",
-    description:
-      "Optional isolated example for a Torchling personal skill. Supply expectedOutput as well.",
+    description: "Isolated example for a Torchling personal skill. Supply expectedOutput as well.",
   },
   expectedOutput: { type: "string", description: "Observable expected result of this example." },
 };
@@ -53,7 +63,7 @@ export const fleetTools: ConnectorTool[] = [
   {
     name: "skill_read",
     description:
-      "Load a skill (a reusable how-to recipe) by exact name. Call this when a catalog skill matches the user's request, then follow it immediately. When the result lists files, read one by calling again with its path in file.",
+      "Load a skill (a reusable how-to recipe) by exact name. Call this when a catalog skill matches the user's request, then follow it immediately. When the result lists files, read one by calling again with its path in file. For explicit creation requests only, read torchling-bot-creator, torchling-skill-creator or torchling-routine-orchestrator for a one-turn preview.",
     inputSchema: {
       type: "object",
       properties: {
@@ -68,8 +78,9 @@ export const fleetTools: ConnectorTool[] = [
   },
   {
     name: "skill_create",
+    explicitApproval: true,
     description:
-      "Create a skill: a reusable, generic how-to recipe. Use when a multi-step task is worth repeating or the user asks to save a skill. Do not include account names, channels, or inboxes — those belong in a routine.",
+      "Preview a reusable recipe after checking for duplicates. Include redSamples, practiceInput and expectedOutput. Limit to 120 lines and 8 KiB. Saving requires separate owner confirmation and quota.",
     inputSchema: {
       type: "object",
       properties: {
@@ -93,8 +104,9 @@ export const fleetTools: ConnectorTool[] = [
   },
   {
     name: "skill_update",
+    explicitApproval: true,
     description:
-      "Update a user-created skill by name or id. Builtin and plugin skills are read-only.",
+      "Preview changes to a personal recipe. Include redSamples, practiceInput and expectedOutput. Saving requires separate owner confirmation and quota.",
     inputSchema: {
       type: "object",
       properties: {
@@ -110,6 +122,7 @@ export const fleetTools: ConnectorTool[] = [
   },
   {
     name: "skill_delete",
+    explicitApproval: true,
     description:
       "Delete a user-created skill by name or id. Builtin and plugin skills cannot be deleted.",
     inputSchema: {
@@ -167,8 +180,9 @@ export const fleetTools: ConnectorTool[] = [
   },
   {
     name: "spawn_bot",
+    explicitApproval: true,
     description:
-      "Create a full, regular bot — the same kind the user creates from the + button. It gets its own thread, screen, and memory, and appears as a peer in the bot list. Do not also call run_subagent. To give the new bot more than instructions (skills, routines, memories, apps to connect) or a task the user wants started, put it in prompt; the bot sets itself up from it. Otherwise creating the bot is the whole action.",
+      "Check list_fleet first. Preview a private assistant within the owner permissions. Creation needs separate owner confirmation and quota. Never delegate setup to the child.",
     inputSchema: {
       type: "object",
       properties: {
@@ -341,6 +355,7 @@ export const fleetTools: ConnectorTool[] = [
   },
   {
     name: "organize_bot",
+    explicitApproval: true,
     description:
       "Move a bot or group into a sidebar section, clear its section, or pin and unpin it. Works on any bot or group of this user, not only ones you created. Identify it by bot_id, bot_name, group_id or group_name (exact). section is a section name; clear_section: true takes it out of its section.",
     inputSchema: {
@@ -357,6 +372,7 @@ export const fleetTools: ConnectorTool[] = [
   },
   {
     name: "set_child_instructions",
+    explicitApproval: true,
     description:
       "Replace the instructions of a bot in this space. Identify it by bot_id or bot_name (exact). Pass expected_version from list_fleet with that bot_id. One instruction edit per bot per run. Needs the owner's approval.",
     inputSchema: {
@@ -375,6 +391,7 @@ export const fleetTools: ConnectorTool[] = [
   },
   {
     name: "set_child_bot_model",
+    explicitApproval: true,
     description:
       "Set the model of a bot in this space, or reset it to the default with clear: true. Identify it by bot_id or bot_name (exact). Needs the owner's approval.",
     inputSchema: {
@@ -394,8 +411,9 @@ export const fleetTools: ConnectorTool[] = [
   },
   {
     name: "create_child_routine",
+    explicitApproval: true,
     description:
-      "Schedule a routine that wakes a bot in this space in its own thread. Identify it by bot_id or bot_name (exact). Repeats: cron or every/unit (min 1 minute), optionally until endAt. One-shot: runAt, delayMinutes, or delaySeconds. on: events, as in schedule_create.",
+      "Preview a routine with deliveryTarget, idempotencyKey, failureLimit and budget. Execution requires independent owner confirmation. Identify it by bot_id or bot_name (exact). Repeats: cron or every/unit (min 1 minute), optionally until endAt. One-shot: runAt, delayMinutes, or delaySeconds. on: events, as in schedule_create.",
     inputSchema: createChildRoutineInputSchema,
   },
   {

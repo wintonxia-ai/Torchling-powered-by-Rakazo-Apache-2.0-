@@ -381,7 +381,7 @@ it.each([true, false])(
     await ready("企业邮箱与电子名片 ·");
     const tabs = host.querySelectorAll('nav[aria-label="岗位工作台导航"] button');
     expect(tabs).toHaveLength(8);
-    expect(tabs[6]?.textContent).toBe("协作名片");
+    expect(tabs[6]?.textContent).toBe("对外邮箱与简介");
     expect(tabs[6]?.getAttribute("aria-pressed")).toBe("true");
     expect(host.querySelector("textarea")?.value).toBe("原名片");
     expect(!!host.querySelector('[data-testid="passport-edit-card-btn"]')).toBe(canEdit);

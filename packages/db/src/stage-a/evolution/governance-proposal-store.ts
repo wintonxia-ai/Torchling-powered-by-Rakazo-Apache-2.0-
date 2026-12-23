@@ -130,6 +130,19 @@ export async function requireCharterTarget(
   if (!rows[0] || (rows[0].is_default && team.personal && !team.admin)) throw accessDenied();
   return rows[0];
 }
+async function latestStandard(db: ProposalContext["db"], s: Pick<ProposalContext["s"], "orgId">) {
+  const result = await db.query(
+    `SELECT revision,version,title,scope,enabled,published_at AS "publishedAt" FROM torchling_governance.enterprise_standard_versions WHERE org=$1 ORDER BY revision DESC LIMIT 1`,
+    [s.orgId],
+  );
+  if (
+    result.rowCount !== result.rows.length ||
+    result.rows.length > 1 ||
+    (result.rows.length === 1 && typeof result.rows[0]?.enabled !== "boolean")
+  )
+    throw accessDenied();
+  return result.rows[0];
+}
 export async function inspectPersonalGovernance(c: ProposalContext, id?: string) {
   const { team, db, s } = c;
   if (!team.personal || team.revoked) throw accessDenied();
@@ -142,12 +155,7 @@ export async function inspectPersonalGovernance(c: ProposalContext, id?: string)
  JOIN public.bots b ON b.id=a.leader AND b."spaceId"=sp.id AND b."userId"=a.owner_id AND b."archivedAt" IS NULL WHERE a.org=$1 AND a.owner_id=$2 ORDER BY a.id`,
     [s.orgId, s.userId, team.admin],
   );
-  const current = (
-    await db.query(
-      `SELECT revision,version,title,scope,enabled,published_at AS "publishedAt" FROM torchling_governance.enterprise_standard_versions WHERE org=$1 ORDER BY revision DESC LIMIT 1`,
-      [s.orgId],
-    )
-  ).rows[0];
+  const current = await latestStandard(db, s);
   const memberTemplates = BOT_TEMPLATES.flatMap((t) =>
     t.profile && t.id !== "BOT-001" && !["ROLE-009", "ROLE-010"].includes(t.profile.role.id)
       ? [
@@ -176,6 +184,8 @@ export async function inspectPersonalGovernance(c: ProposalContext, id?: string)
       : {}),
   };
 }
+inspectPersonalGovernance.latestStandard = latestStandard;
+
 export async function governancePlan(
   c: ProposalContext,
   kind: keyof typeof governanceInputs,

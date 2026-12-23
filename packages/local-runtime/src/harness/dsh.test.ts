@@ -1,5 +1,6 @@
 import { PassThrough } from "node:stream";
 import { expect, it, vi } from "vitest";
+import { desktopPatch } from "../platform/win32/dsh-patch.js";
 import { Headless, headless } from "./dsh.js";
 
 async function collect<T>(stream: AsyncIterable<T>) {
@@ -60,4 +61,14 @@ it.each([
   await driver.prompt("task");
   wire.stdout.end('{"type":"session","sessionId":"s"}\n' + tail);
   await expect(collect(driver.events(new AbortController().signal))).rejects.toThrow();
+});
+
+it("will not place signed instructions on DSH stdin or in the account overlay", async () => {
+  const { wire, driver } = fixture();
+  await expect(
+    driver.open("work", "flash", { ...profile, developerInstructions: "trusted" }),
+  ).rejects.toThrow("harness_channel_unavailable");
+  expect(() => desktopPatch("flash", "trusted")).toThrow("harness_channel_unavailable");
+  expect(headless("1", true, true).args).not.toContain("danger-full-access");
+  expect(wire.stdin.read()).toBeNull();
 });

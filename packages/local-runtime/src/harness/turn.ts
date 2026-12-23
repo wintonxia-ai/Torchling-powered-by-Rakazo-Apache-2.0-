@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import type { HarnessTarget, Ref } from "@rakazo/contracts/stage-a";
 import type { Dispatch, Frame, Identity, Proof } from "../transport/protocol.js";
 import { digest, verify } from "../transport/protocol.js";
-import { inside } from "../workspace/attempt.js";
+import { safeWriteTarget } from "../workspace/repository-policy.js";
 import { driverRegistry } from "./driver.js";
 import type { Delta, Harness, Progress } from "./session.js";
 
@@ -24,6 +24,7 @@ type Context = {
   };
   model: string;
   input: string;
+  developerInstructions?: string;
   identity: Identity;
   lock: string;
   process: string;
@@ -32,6 +33,7 @@ type Context = {
 };
 type Callbacks = {
   guard(): void;
+  repositoryCheck?(): void;
   revalidate?(frame: Dispatch): Promise<boolean>;
   refused?(rpcId: string): void;
   checkpoint(proof: Proof): void;
@@ -82,7 +84,7 @@ export class Turn {
       throw error;
     }
   }
-  private pending = new Map<string, Frame<"approval">>();
+  private pending = new Map<string, { request: Frame<"approval">; safe: () => boolean }>();
   private api: Harness;
   private guard?: () => void;
   private recheck?: () => Promise<void>;
@@ -90,7 +92,8 @@ export class Turn {
     this.api = api;
   }
   decide(answer: Frame<"approval">) {
-    const req = this.pending.get(answer.approvalId);
+    const pending = this.pending.get(answer.approvalId);
+    const req = pending?.request;
     if (
       !req ||
       !this.guard ||
@@ -113,14 +116,14 @@ export class Turn {
         () => {
           if (this.guard !== guard) throw Error("approval expired");
           guard();
-          this.api.respondPermission(answer.rpcId, true);
+          this.api.respondPermission(answer.rpcId, pending?.safe() === true);
         },
         () => {
           if (this.guard === guard) this.api.respondPermission(answer.rpcId, false);
         },
       );
     }
-    this.api.respondPermission(answer.rpcId, answer.decision === "allow");
+    this.api.respondPermission(answer.rpcId, false);
   }
   async run(frame: Dispatch, context: Context, cb: Callbacks) {
     if (this.guard) throw Error("turn occupied");
@@ -189,6 +192,12 @@ export class Turn {
       await check();
       if (!(await api.probe(context.model, context.cwd)).enabled) throw Error("engine disabled");
       await check();
+      if (frame.harnessEnvelopeV1 && (!context.developerInstructions || context.resume))
+        throw Error("signed session required");
+      const options =
+        profile && context.developerInstructions
+          ? { ...profile, developerInstructions: context.developerInstructions }
+          : profile;
       const thread = context.resume
         ? await api.resume(
             context.resume.threadId,
@@ -196,11 +205,13 @@ export class Turn {
             context.resume.verifiedInactive,
             profile,
           )
-        : await api.open(context.cwd, context.model, profile);
+        : await api.open(context.cwd, context.model, options);
       await check();
       const events = api.events(stream.signal)[Symbol.asyncIterator]();
       let next = events.next();
       void next.catch(() => {});
+      cb.repositoryCheck?.();
+      guard();
       const turn = await api.prompt(context.input, profile);
       if (turn.threadId !== thread) throw Error("thread conflict");
       cb.checkpoint({
@@ -276,47 +287,48 @@ export class Turn {
           api.respondPermission(e.rpcId, false);
           cb.refused?.(e.rpcId);
         };
+        // An ACP path cannot bound a shell command. The isolated Codex review
+        // protocol requires an independent local inspection and a one-use decision.
         if (
+          native ||
           mode === "read_only" ||
-          (mode === "workspace_write_approved" && e.effect === "command")
+          (e.effect !== "file" &&
+            !(
+              e.effect === "command" &&
+              profile?.agentId === "codex" &&
+              mode === "approve_writes"
+            )) ||
+          seen.has(e.rpcId) ||
+          seen.size >= 1024 ||
+          (e.path !== undefined && !safeWriteTarget(context.cwd, e.path))
         ) {
           denied();
           next = events.next();
           continue;
         }
-        if (native) {
-          if (
-            profile?.agentId === "codex" ||
-            seen.has(e.rpcId) ||
-            seen.size >= 64 ||
-            (e.effect !== "command" && e.effect !== "file")
-          )
-            denied();
-          else {
-            seen.add(e.rpcId);
-            await check();
-            api.respondPermission(e.rpcId, true);
-          }
-          next = events.next();
-          continue;
-        }
+        seen.add(e.rpcId);
         const details = await cb.inspect?.(e.itemId, e.requestDigest, e.effect);
         guard();
-        let safe = false;
-        if (details?.path) {
+        const safe = () => {
           try {
-            const file = inside(context.cwd, details.path);
-            safe =
-              file !== context.cwd &&
-              (e.path === undefined || inside(context.cwd, e.path) === file) &&
-              !/(?:^|[\\/])(?:\.git|\.env[^\\/]*|\.ssh|\.npmrc|\.aws|\.codex|credentials?|id_rsa|[^\\/]+\.(?:pem|pfx|key))(?:[\\/]|$)/i.test(
-                details.path,
-              );
+            cb.repositoryCheck?.();
+            return (
+              !!details?.path &&
+              (e.path === undefined || e.path === details.path) &&
+              safeWriteTarget(context.cwd, details.path)
+            );
           } catch {
-            safe = false;
+            return false;
           }
-        }
-        if (!details || !safe || !cb.request) denied();
+        };
+        if (
+          !details ||
+          !safe() ||
+          !cb.request ||
+          !context.authorization?.approvalVerified ||
+          !cb.revalidate
+        )
+          denied();
         else {
           const approvalId = randomUUID();
           const request: Frame<"approval"> = {
@@ -341,7 +353,7 @@ export class Turn {
               approvalId,
             },
           };
-          this.pending.set(approvalId, request);
+          this.pending.set(approvalId, { request, safe });
           cb.request?.(request);
         }
         next = events.next();

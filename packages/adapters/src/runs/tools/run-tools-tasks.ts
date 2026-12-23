@@ -1,5 +1,6 @@
 import { redactSecrets, textEditsGiven } from "@rakazo/core";
 import { companyWorkspaceOrg, readTorchRoleSkill } from "@rakazo/db";
+import { hasLocalSkillCode, skillExpansionCost, skillLimits } from "@rakazo/db/stage-a";
 import type { FleetCardSummary } from "../../approvals/approval-ask.js";
 import { approvalDetailLength, MAX_APPROVAL_SUMMARY_LENGTH } from "../../approvals/approval-ask.js";
 import { namedDelegatedSkills } from "../../models/torchling-router/delegated-skill.js";
@@ -25,6 +26,7 @@ import {
   updateTicket,
 } from "../../tasks/ticket-tools.js";
 import { cardName } from "../../tools/fleet-tools.js";
+import { guardCreation, isMetaIntent, metaPreview } from "../../tools/meta-creation-guard.js";
 import type { ScheduleToolDeps } from "../../tools/schedule-tools.js";
 import {
   cancelScheduleFromTool,
@@ -48,6 +50,7 @@ import {
 } from "../../tools/skill-tools.js";
 import type { RunContext } from "../assembly/run-context.js";
 import type { ToolHandlers } from "./run-tool-gate.js";
+import { workRequestDecision } from "./run-tools-work-decision.js";
 
 /** A command watch may not run what the desktop guard keeps the bot from running itself. */
 function commandWatchGuardError(ctx: RunContext, watch: unknown): string | undefined {
@@ -77,8 +80,20 @@ export async function scheduleCreateRefusal(
   return error ? { error } : undefined;
 }
 
+// A native model context is a single expansion window. This does not grant
+// write authority or implement daily quotas. Stage A also debits the durable ledger.
+const expandedBytes = new WeakMap<RunContext, number>();
+export function boundedSkillResult(ctx: RunContext, result: Record<string, unknown>) {
+  if (typeof result.content !== "string") return result;
+  const used = (expandedBytes.get(ctx) ?? 0) + skillExpansionCost(JSON.stringify(result));
+  if (used > skillLimits.expansion || hasLocalSkillCode(result.content))
+    return { error: "当前技能与执行能力不匹配或超出单轮展开上限。" };
+  expandedBytes.set(ctx, used);
+  return result;
+}
+
 /** The task catalog, scratchpad, ticket board, schedules and skills. */
-import { workRequestDecision } from "./run-tools-work-decision.js";
+
 export const taskTools: ToolHandlers = {
   work_request_decision: workRequestDecision,
   async task_catalog(ctx) {
@@ -268,6 +283,14 @@ export const taskTools: ToolHandlers = {
     return call.finish(cancelled);
   },
   async skill_read(ctx, call) {
+    const requested = String(call.args.name ?? call.args.skillId ?? "").trim();
+    const intent =
+      requested === "torchling/skill-engineering" ? "torchling-skill-creator" : requested;
+    if (isMetaIntent(intent)) {
+      if (call.args.file || (call.args.name && call.args.skillId))
+        return { error: "请只指定一项元创造技能。" };
+      return boundedSkillResult(ctx, await metaPreview(ctx, intent));
+    }
     const { deps, run } = ctx;
     const { args } = call;
     const input = {
@@ -281,20 +304,25 @@ export const taskTools: ToolHandlers = {
         return { error: "请指定本次任务的一项岗位技能正文。" };
       const [item] = await namedDelegatedSkills(deps.prisma, org, run, input);
       return item?.content && !(await inactiveSkillIds(deps.prisma, run)).has(item.id)
-        ? { name: item.name, skillId: item.id, content: item.content }
+        ? boundedSkillResult(ctx, { name: item.name, skillId: item.id, content: item.content })
         : { error: "本次委派没有这项岗位技能的读取权限。" };
     }
     const governed = await readTorchRoleSkill(deps.prisma, run, input);
-    if (governed) return governed;
-    return skillReadFromTool(
-      deps.prisma,
-      { spaceId: run.spaceId, userId: run.userId },
-      input,
-      { runId: run.id, botId: ctx.bot.id },
-      !!deps.projectDraftTool,
+    if (governed) return boundedSkillResult(ctx, governed);
+    return boundedSkillResult(
+      ctx,
+      await skillReadFromTool(
+        deps.prisma,
+        { spaceId: run.spaceId, userId: run.userId },
+        input,
+        { runId: run.id, botId: ctx.bot.id },
+        !!deps.projectDraftTool,
+      ),
     );
   },
   async skill_create(ctx, call) {
+    const blocked = await guardCreation("skill", ctx, call);
+    if (blocked) return call.finish(blocked);
     const { deps, run } = ctx;
     const { args } = call;
     return call.finish(
@@ -309,6 +337,7 @@ export const taskTools: ToolHandlers = {
           description: args.description ? String(args.description) : undefined,
           body: args.body ? String(args.body) : undefined,
           content: args.content ? String(args.content) : undefined,
+          redSamples: args.redSamples,
           practiceInput: args.practiceInput as string | undefined,
           expectedOutput: args.expectedOutput as string | undefined,
         },
@@ -317,6 +346,8 @@ export const taskTools: ToolHandlers = {
     );
   },
   async skill_update(ctx, call) {
+    const blocked = await guardCreation("skill", ctx, call);
+    if (blocked) return call.finish(blocked);
     const { deps, run } = ctx;
     const { args } = call;
     return call.finish(
@@ -333,6 +364,7 @@ export const taskTools: ToolHandlers = {
           description: args.description !== undefined ? String(args.description) : undefined,
           body: args.body !== undefined ? String(args.body) : undefined,
           content: args.content ? String(args.content) : undefined,
+          redSamples: args.redSamples,
           practiceInput: args.practiceInput as string | undefined,
           expectedOutput: args.expectedOutput as string | undefined,
         },
@@ -343,6 +375,8 @@ export const taskTools: ToolHandlers = {
     );
   },
   async skill_delete(ctx, call) {
+    const blocked = await guardCreation("skill", ctx, call);
+    if (blocked) return call.finish(blocked);
     const { deps, run } = ctx;
     const { args } = call;
     return call.finish(

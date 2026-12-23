@@ -1,9 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Scope } from "@rakazo/contracts/stage-a";
+import { findBotTemplate } from "@rakazo/core";
 import type { PoolClient } from "pg";
+import { loadEffectivePositionSix, memberFacts } from "../evolution/position-profile.js";
 import { append, bindScope } from "../live/ledger.js";
-
 import { isPlatformSkill, platformReadonly, platformSkills } from "./platform-default-skills.js";
+import { privatePosition } from "./public-position.js";
+import type { SkillContext } from "./skill-projection.js";
+import { hasLocalSkillCode, projectSkills, readableProjection } from "./skill-projection.js";
 
 type DB = Pick<PoolClient, "query">;
 type Skill = { revision: string; skill: string; version: string; name: string; body: string };
@@ -21,7 +25,7 @@ type Command = {
   paramOverrides?: Record<string, unknown>;
 };
 type Listing = { revision: number; items: Entry[]; catalog: Skill[] };
-const stream = (s: Scope) => "shared-skills:" + s.botId;
+const stream = (s: Scope) => `shared-skills:${s.botId}`;
 const args = (s: Scope) => [s.orgId, s.userId, s.spaceId, s.botId];
 // An all-spaces default is not consent to bind a private skill to an AI organization.
 async function shared(db: DB, s: Scope) {
@@ -97,6 +101,7 @@ export async function equipped(db: DB, s: Scope) {
         .filter(
           (v) =>
             !isPlatformSkill(v.skill) &&
+            !/^builtin:/i.test(v.skill) &&
             v.body?.trim() &&
             createHash("sha256").update(v.body).digest("hex") === v.version,
         )
@@ -104,6 +109,60 @@ export async function equipped(db: DB, s: Scope) {
     ).values(),
   ];
 }
+/** Re-read appointment and bindings inside the existing authorized transaction.
+ * memberFacts reads team.id only. A NULL team with attach restricts it to an
+ * unassigned, owned Bot. Never use an input name or client supplied role. */
+export async function liveSkillProjection(db: DB, s: Scope) {
+  if (s.channel !== "native")
+    return { projection: projectSkills(s, []), readable: readableProjection(s, []) };
+  const effective = await loadEffectivePositionSix(db, s, { fallback: { name: "当前助手" } });
+  const teamId = effective.post?.team;
+  const facts = await memberFacts(
+    {
+      db,
+      s,
+      team: { id: teamId ?? null } as Parameters<typeof memberFacts>[0]["team"],
+      policies: null,
+    },
+    teamId ? undefined : s.botId,
+  );
+  const actor = facts.find((x) => x.bot === s.botId && !x.link_space_id);
+  const job = actor && !teamId ? await privatePosition(db, s, []) : undefined;
+  const mounted = [...effective.skills].filter(
+    (x): x is Skill => "body" in x && typeof x.body === "string",
+  );
+  const eligible = mounted.some((x) => isPlatformSkill(x.skill));
+  const mainBot = !!actor && !teamId && eligible;
+  const roles = actor?.roles ?? [];
+  const origin = actor?.template;
+  const template =
+    origin && teamId && ["BOT-E01", "BOT-E02"].includes(origin.templateId)
+      ? findBotTemplate(origin.templateId)
+      : undefined;
+  const inherited =
+    template &&
+    origin &&
+    template.version === origin.revision &&
+    template.profile?.role.id === origin.role?.id
+      ? origin.role.id
+      : undefined;
+  const roleId = roles.includes("ROLE-012")
+    ? "ROLE-012"
+    : (job?.job.id ?? (roles.length === 1 ? roles[0] : roles.length === 0 ? inherited : undefined));
+  const context: SkillContext = {
+    ...s,
+    roleId,
+    mainBot,
+    governanceEligible: eligible,
+    disabled: actor?.disabledBuiltinTools.includes("skill_read"),
+    spaceKind: actor ? (teamId ? "organization" : "private") : "service",
+  };
+  return {
+    projection: projectSkills(context, mounted),
+    readable: readableProjection({ ...context, governanceIntent: true }, mounted),
+  };
+}
+
 export async function botSkillCommand(db: DB, s: Scope, sid: string, cmd: Command | null) {
   await bindScope(db, s);
   const run = async (action: object) =>
@@ -118,10 +177,26 @@ export async function botSkillCommand(db: DB, s: Scope, sid: string, cmd: Comman
   const base: Listing | undefined = await run({ action: "list" });
   if (!base) return null;
   if (cmd && isPlatformSkill(cmd.skill, cmd.sourceKind)) return platformReadonly;
+  if (cmd && /^builtin:/i.test(cmd.skill.trim()))
+    return { code: "SKILL_UNAVAILABLE", error: "岗位默认技能暂不支持持久化变更。" };
   const extra = await shared(db, s);
   const revision = base.revision + extra.revision;
-  if (!cmd)
+  if (!cmd) {
+    const { projection } = await liveSkillProjection(db, s);
+    const summary = ({ skill, name, version, revision }: Skill) => ({
+      skill,
+      name,
+      version,
+      revision,
+    });
     return {
+      projection: {
+        active: projection.active.map(summary),
+        suspended: projection.suspended.map((x) => ({ ...summary(x), reason: x.reason })),
+        governance: projection.governance.map(summary),
+        limit: projection.limit,
+        reason: projection.reason,
+      },
       ...base,
       revision,
       items: [...base.items, ...extra.items],
@@ -132,16 +207,24 @@ export async function botSkillCommand(db: DB, s: Scope, sid: string, cmd: Comman
           .map(({ skill, version, name }) => ({ skill, version, name, sourceKind: "custom" })),
       ],
     };
+  }
   if (cmd.expectedRevision !== revision) return { code: "VERSION_CONFLICT" };
   const current = extra.items.find((i) => i.skill === cmd.skill);
   const candidate = extra.catalog.find((c) => c.skill === cmd.skill);
+  if (
+    candidate &&
+    cmd.action !== "unbind" &&
+    cmd.action !== "pause" &&
+    hasLocalSkillCode(candidate.body)
+  )
+    return { code: "SKILL_UNAVAILABLE" };
   if (!candidate && !current) {
     const result = await run({ ...cmd, expectedRevision: base.revision });
     if (!result?.revision) return result;
     // Direct bindings use a separate ledger. Publish a scoped, post-commit status
     // notification for native reads just as shared binding changes already do.
     if (cmd.sourceKind === "custom" || cmd.sourceKind === "trained") {
-      await append(db, s, "skill-bindings:" + s.botId, randomUUID(), "skill-binding-changed", {
+      await append(db, s, `skill-bindings:${s.botId}`, randomUUID(), "skill-binding-changed", {
         id: s.botId,
         rev: String(result.revision),
         digest: createHash("sha256")
@@ -201,6 +284,7 @@ export function dedicatedProcedures(bundle: unknown, ids: string[]) {
       !["custom", "trained"].includes(item.sourceKind) ||
       typeof item.body !== "string" ||
       !item.body.trim() ||
+      hasLocalSkillCode(item.body) ||
       createHash("sha256").update(item.body).digest("hex") !== item.version
     )
       return [];

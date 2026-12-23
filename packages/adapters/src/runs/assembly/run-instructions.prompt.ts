@@ -1,7 +1,13 @@
+import { createHash } from "node:crypto";
 import { FLEET_WRITE_TOOL_NAMES } from "@rakazo/contracts";
-import { runReadsThreadHistory, toolRequiresExplicitApproval } from "@rakazo/core";
+import {
+  runReadsThreadHistory,
+  supplementalInstructions,
+  toolRequiresExplicitApproval,
+} from "@rakazo/core";
 import { MODEL_CANNOT_SEE_MESSAGE } from "../../models/model-vision.prompt.js";
 import { currentAccess } from "../../stage-a/access/dispatch-guard.js";
+import { platformFloor } from "../../stage-a/access/position.prompt.js";
 import { usesTorchlingSkillCatalog } from "../../tools/builtin-skills.prompt.js";
 import { SCHEDULE_TOOL_NAMES } from "../../tools/schedule-tools.js";
 import type { UserComputerState } from "../tools/run-tools-user-computer.js";
@@ -448,8 +454,11 @@ export function userTurnInstructions(parts: {
   const access = currentAccess();
   if (access) return [access.initial.system];
   return [
+    parts.personaIdentity?.startsWith(platformFloor) ? parts.personaIdentity : platformFloor,
     RAKAZO_PLATFORM_INSTRUCTION,
-    ...(parts.personaIdentity ? [parts.personaIdentity] : []),
+    ...(parts.personaIdentity && !parts.personaIdentity.startsWith(platformFloor)
+      ? [parts.personaIdentity]
+      : []),
     offeredBuiltinClause(
       parts.disabledBuiltinTools,
       "work_request_decision",
@@ -614,8 +623,9 @@ export function runIdentityInstruction(
   trigger: string,
 ): string {
   const description = bot.description?.trim() ?? "";
-  const rawInstructions = bot.instructions ?? "";
-  const instructions = rawInstructions.trim();
+  const instructions = supplementalInstructions(bot.instructions, (value) =>
+    createHash("sha256").update(value).digest("hex"),
+  );
   if (trigger !== "created") {
     const identity = description ? `${bot.name}\n${description}` : bot.name;
     // Older bots saved one text as both fields; do not repeat it.

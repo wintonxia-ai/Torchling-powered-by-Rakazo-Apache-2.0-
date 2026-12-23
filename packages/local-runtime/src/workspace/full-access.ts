@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { checkRoot, readonlyRoot } from "./readonly.js";
+import { preflightRepository, protectedPath } from "./repository-policy.js";
 
 const active = new Set<string>();
 function contains(base: string, target: string) {
@@ -17,6 +18,7 @@ export function fullAccessRoot(path: string, host: string) {
     process.platform !== "win32" ||
     process.arch !== "x64" ||
     !/^[A-Za-z]:\\[^\\]/.test(path) ||
+    protectedPath(path) ||
     path.includes("\0")
   )
     throw Error("root_rejected");
@@ -58,6 +60,7 @@ export function fullAccessRoot(path: string, host: string) {
 export type NativeRoot = ReturnType<typeof fullAccessRoot>;
 export function lockWorkspace(root: NativeRoot) {
   checkRoot(root);
+  preflightRepository(root, true);
   if (active.has(root.key)) throw Error("workspace busy");
   active.add(root.key);
   let held = true;

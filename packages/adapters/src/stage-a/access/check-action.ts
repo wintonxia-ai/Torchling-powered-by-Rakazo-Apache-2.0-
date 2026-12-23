@@ -61,17 +61,19 @@ function confirm(c: AccessSubject, f: AccessFacts, e: Effect, now: number): Gate
       : deny("批准已失效，重新申请");
   }
   const privateSpace = f.space === "private" || f.space === "ai";
-  const mode =
-    privateSpace && a.personal && a.personal !== "inherit"
-      ? a.personal
-      : (a.enterprise ?? "auto_review");
-  const waiver = f.terminal
-    ? a.terminalRule === "allow"
-    : privateSpace
-      ? a.personalExempt || mode === "run_all"
-      : a.exempt || mode === "run_all";
+  // A waiver only relaxes its own layer. Missing enterprise policy means Auto.
+  const enterprise = a.enterprise === "run_all" || (!privateSpace && a.exempt);
+  const personal =
+    !privateSpace ||
+    !a.personal ||
+    a.personal === "inherit" ||
+    a.personal === "run_all" ||
+    a.personalExempt;
+  const terminal = !f.terminal || a.terminalRule === "allow";
+  const waiver = enterprise && personal && terminal;
   if (
     a.required.length ||
+    a.review === "unavailable" ||
     a.ask ||
     (f.terminal && a.terminalRule === "ask") ||
     (!waiver && a.review !== "safe")

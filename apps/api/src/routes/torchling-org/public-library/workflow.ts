@@ -77,7 +77,7 @@ export function workflowInput(
     nodes,
   });
 }
-export const neutral = "仅在已获授权的范围内处理当前请求。";
+export const neutral = "";
 export async function createOrganization(c: ApplyContext, p: Blueprint, t: Creation) {
   const { tx, org, session, op } = c;
   const uid = session.actor.userId;

@@ -15,6 +15,7 @@ const channels = new Map<string, Delta["channel"]>([
 
 export type SnapshotScope = {
   work: string;
+  state?: string;
   guard(): void;
   native?: { mode: "full_access"; model: string };
 };
@@ -29,6 +30,7 @@ export function appServer(wire: Wire, snapshot?: SnapshotScope): Harness {
     snapshot && read
       ? {
           cwd: snapshot.work,
+          state: snapshot.state,
           definitions: tools,
           invoke(name, args) {
             snapshot.guard();

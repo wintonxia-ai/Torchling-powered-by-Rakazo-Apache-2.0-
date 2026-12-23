@@ -1,24 +1,31 @@
 import type { Ref, Scope } from "@rakazo/contracts/stage-a";
 import type { PoolClient } from "pg";
 import { append } from "../live/ledger.js";
-import { equipped } from "./bot-skills.js";
-import { officeSkillCatalog, officeSkillsFor } from "./office-skills.prompt.js";
+import { liveSkillProjection } from "./bot-skills.js";
+import { canonicalSkillId, officeSkillCatalog } from "./office-skills.prompt.js";
+import { skillExpansionCost, skillLimits } from "./skill-projection.js";
 
 type DB = Pick<PoolClient, "query">;
 const stream = (s: Scope) => `skill-reads:${JSON.stringify([s.userId, s.botId, s.threadId])}`;
 async function readableSkills(db: DB, s: Scope) {
-  const mounted = await equipped(db, s);
-  return [...mounted, ...officeSkillsFor(s.channel, false, mounted)];
+  return (await liveSkillProjection(db, s)).readable;
 }
 
 export async function recordSkillRead(db: DB, s: Scope, runId: string, callId: string, ref: Ref) {
-  if (s.channel !== "native" || !runId.trim() || !callId.trim() || callId.length > 1024)
+  if (
+    !["native", "service"].includes(s.channel) ||
+    !runId.trim() ||
+    !callId.trim() ||
+    callId.length > 1024
+  )
     throw Error("技能读取缺少运行或调用编号");
   const current = await readableSkills(db, s);
-  if (
-    !current.some((x) => x.skill === ref.id && x.version === ref.digest && x.revision === ref.rev)
-  )
-    throw Error("技能授权或版本已变化");
+  const exact = current.find(
+    (x) =>
+      x.skill === canonicalSkillId(ref.id) && x.version === ref.digest && x.revision === ref.rev,
+  );
+  if (!exact) throw Error("技能授权或版本已变化");
+  await reserveExpansion(db, s, runId, ref, skillExpansionCost(exact.body));
   await append(
     db,
     s,
@@ -36,7 +43,10 @@ export async function previousReads(db: DB, s: Scope) {
  and detail_ref<>'' and operation_id<>'' order by object_ref,seq desc`,
     [s.orgId, s.spaceId, s.userId, stream(s)],
   );
-  return new Map(result.rows.map((x) => [x.skillId, x.digest]));
+  const versions = new Map(result.rows.map((x) => [x.skillId, x.digest]));
+  for (const [id, digest] of versions)
+    if (!versions.has(canonicalSkillId(id))) versions.set(canonicalSkillId(id), digest);
+  return versions;
 }
 type Read = {
   runId: string;
@@ -60,7 +70,10 @@ export function verifiedReads(
       !!r.skillId &&
       /^[a-f0-9]{64}$/.test(r.digest) &&
       live.some(
-        (v) => v.skill === r.skillId && v.version === r.digest && v.revision === r.revision,
+        (v) =>
+          v.skill === canonicalSkillId(r.skillId) &&
+          v.version === r.digest &&
+          v.revision === r.revision,
       ),
   );
 }
@@ -91,7 +104,8 @@ export async function threadReadStatuses(db: DB, s: Scope, sid: string, runIds: 
     [s.orgId, s.spaceId, s.userId, stream(s), runIds, s.threadId],
   );
   const result = readStatuses(runIds, events.rows, live);
-  const label = (id: string | null) => officeSkillCatalog.find((s) => s.id === id)?.name;
+  const label = (id: string | null) =>
+    officeSkillCatalog.find((s) => s.id === canonicalSkillId(id ?? ""))?.name;
   return {
     reads: result.reads.map((row) => ({ ...row, skillLabel: label(row.skillId) })),
     statuses: result.statuses.map((status) => ({
@@ -135,7 +149,7 @@ export function readStatuses(
             (i) =>
               !(
                 ["required_unmet", "failed"].includes(i.kind) &&
-                i.skillId === e.skillId &&
+                canonicalSkillId(i.skillId ?? "") === canonicalSkillId(e.skillId) &&
                 i.expectedDigest === e.digest
               ),
           );
@@ -185,14 +199,37 @@ async function recordOnce(
   kind: string,
   ref: Ref,
 ) {
-  if (s.channel !== "native" || !runId.trim()) return;
+  if (!["native", "service"].includes(s.channel) || !runId.trim()) return;
+  const seen = await seenOperation(db, s, operation);
+  if (!seen.rowCount) await append(db, s, stream(s), operation, kind, ref, runId);
+}
+async function seenOperation(db: DB, s: Scope, operation: string) {
   const key = [s.orgId, s.spaceId, stream(s)];
   await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [JSON.stringify(key)]);
   const seen = await db.query(
     "SELECT FROM torchling_governance.a_event WHERE org=$1 AND space_id=$2 AND stream_id=$3 AND operation_id=$4",
     [...key, operation],
   );
-  if (!seen.rowCount) await append(db, s, stream(s), operation, kind, ref, runId);
+  return seen;
+}
+
+/** Serialize by the existing per-thread event lock. A compact high-water mark
+ * survives retries and concurrent calls. Failed receipts roll back with the debit. */
+export async function reserveExpansion(db: DB, s: Scope, runId: string, ref: Ref, cost: number) {
+  const op = (step: number) => JSON.stringify([runId, "expansion", step]);
+  if (!Number.isSafeInteger(cost) || cost < 1 || cost > skillLimits.expansion)
+    throw Error("技能正文超出单轮展开上限");
+  // Each occupied unit represents 500 bytes. The first free unit is the balance.
+  const units = skillLimits.expansion / 500;
+  const count = Math.ceil(cost / 500);
+  for (let i = 0; i < units; i++) {
+    if ((await seenOperation(db, s, op(i))).rowCount) continue;
+    if (i + count > units) break;
+    for (let n = i; n < i + count; n++)
+      await append(db, s, stream(s), op(n), "skill-expansion", ref, runId);
+    return;
+  }
+  throw Error("技能正文超出单轮展开上限");
 }
 export async function recordSkillReadRequired(
   db: DB,

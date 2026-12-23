@@ -285,7 +285,7 @@
     },
     {
       "id": "ROLE-015",
-      "name": "OpenHands 执行控制员",
+      "name": "自动化执行工程师",
       "description": "核对工程任务契约，通过 Coding Gateway 派发并监督执行，回收工程证据。",
       "objective": "核对工程任务契约，通过 Coding Gateway 派发并监督执行，回收工程证据。",
       "responsibilities": ["核对工程任务契约，通过 Coding Gateway 派发并监督执行，回收工程证据。"],

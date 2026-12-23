@@ -8,6 +8,7 @@ import {
   governanceSkill,
   isGovernancePrimaryBot,
 } from "./platform-default-skills.js";
+import { projectSkills, skillIndex } from "./skill-projection.js";
 import { readStatuses, recordSkillReadRequired, threadReadStatuses } from "./skill-receipts.js";
 
 const s: Scope = {
@@ -57,15 +58,13 @@ it("denies service, consultation, supervision and stale identities", async () =>
     ),
   ).toBe(false);
 });
-it("measures only the lightweight seven-entry index", async () => {
-  expect(
-    Array.from(builtin.map((x) => x.name + " · " + x.skill + " @ " + x.version).join("\n")).length,
-  ).toBe(811);
-  const { before } = await loadEffectivePositionSix(db, s, { fallback: { name: "测试" } });
-  expect(Array.from(before.six[4].map((x) => x.name + " · " + x.purpose).join("\n")).length).toBe(
-    956,
-  );
-  for (const x of builtin) expect(before.text).not.toContain(x.body);
+it("preserves seven immutable sources but renders only the authorized router", () => {
+  const primary = projectSkills({ ...s, mainBot: true }, builtin);
+  const index = skillIndex(primary.governance);
+  expect(index).toContain("platform:gov:router");
+  expect(index.length).toBeLessThanOrEqual(110);
+  expect(index).not.toMatch(/[a-f0-9]{64}|structured-decision/);
+  for (const x of builtin) expect(index).not.toContain(x.body);
 });
 it.each([false, true])(
   "counts Unicode scalars at both edges without dropping boundaries, confirmation %s",
@@ -82,7 +81,7 @@ it.each([false, true])(
     await expect(run("🌐".repeat(8193 - n))).rejects.toMatchObject({
       status: 400,
       code: "INVALID_POSITION",
-      message: expect.stringContaining("平台内置索引 956 字"),
+      message: expect.stringContaining("平台内置索引"),
     });
   },
 );
@@ -166,4 +165,64 @@ it("clears both version issues only after a valid same-turn reread", () => {
     state: "verified",
     issues: [],
   });
+});
+
+it.each([
+  ["ROLE-001", 4, 1],
+  ["ROLE-011", 2, 2],
+  ["ROLE-012", 3, 0],
+  ["ROLE-015", 3, 0],
+] as const)(
+  "uses the same authorized %s role at management and fresh read time",
+  async (role, count, governance) => {
+    const { liveSkillProjection, botSkillCommand } = await import("./bot-skills.js");
+    const query = async (sql: string) => {
+      if (sql.includes(" AS value"))
+        return { rows: [{ value: { revision: 1, items: [], catalog: [] } }] };
+      if (sql.includes(" AS ready")) return { rows: [{ ready: true }] };
+      if (sql.includes("membership_kind") && role !== "ROLE-001")
+        return { rows: [{ team: "team", name: "助手", disabled: false }] };
+      if (sql.includes(" AS eligible"))
+        return { rows: [{ eligible: role === "ROLE-001" || role === "ROLE-011" }] };
+      if (sql.includes("position_revision"))
+        return { rows: [{ bot: s.botId, roles: [role], disabledBuiltinTools: [] }] };
+      return { rows: [] };
+    };
+    const db = { query } as unknown as EvolutionDB;
+    const result = await liveSkillProjection(db, s);
+    expect(result.projection.active).toHaveLength(count);
+    expect(result.projection.governance).toHaveLength(governance);
+    const listing = await botSkillCommand(db, s, "session", null);
+    expect(listing).toMatchObject({
+      projection: { active: result.projection.active.map((x) => ({ skill: x.skill })), limit: 5 },
+    });
+    expect(JSON.stringify(listing)).not.toMatch(/"body"|"content"/);
+    if (role === "ROLE-012")
+      expect(result.readable.some((x) => x.skill.startsWith("platform:gov:"))).toBe(false);
+  },
+);
+it("rejects forged mutations of all seven originals, the router and virtual default aliases", async () => {
+  const { botSkillCommand } = await import("./bot-skills.js");
+  const db = {
+    query: async () => ({ rows: [{ value: { revision: 0, items: [], catalog: [] } }] }),
+  } as unknown as EvolutionDB;
+  for (const skill of [
+    ...builtin.map((x) => x.skill),
+    "platform:gov:router",
+    "builtin:Rakazo",
+    "builtin:Interrogate",
+  ]) {
+    for (const action of ["mount", "pause", "resume", "update_params", "unbind"])
+      expect(
+        await botSkillCommand(db, s, "session", {
+          action,
+          skill,
+          sourceKind: "custom",
+          version: "1",
+          expectedRevision: 0,
+        }),
+      ).toMatchObject({
+        code: skill.startsWith("builtin:") ? "SKILL_UNAVAILABLE" : "PLATFORM_SKILL_READONLY",
+      });
+  }
 });

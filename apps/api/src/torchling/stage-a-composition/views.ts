@@ -1,4 +1,4 @@
-import { digest, readEvidence, reference } from "@rakazo/adapters/stage-a";
+import { digest, readDefaultMode, readEvidence, reference } from "@rakazo/adapters/stage-a";
 import {
   DecimalSchema,
   IdSchema,
@@ -86,12 +86,13 @@ export function mountViews(app: Hono, m: Mount) {
           input.previous,
         );
       }
-      const current = await repo.currentMode();
+      const current = (await repo.currentMode()) ?? (await readDefaultMode(db, scope));
       return {
         mode: {
-          value: current?.dims ?? presets.find((p) => p.name === "日常均衡")?.dims,
+          value: current.dims,
+          source: current.source,
           presets,
-          revision: current?.revision ?? "0",
+          revision: current.revision,
           phase: "phase1",
         },
       };

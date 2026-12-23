@@ -21,6 +21,7 @@ import {
   botTemplateOrigin,
   buildSkillMd,
   findBotTemplate,
+  presetRoleName,
   renameRoutineSkillMentions,
   renameSkillMd,
 } from "@rakazo/core";
@@ -34,6 +35,7 @@ function importKey(templateId: string): string {
   return `${BOT_TEMPLATE_IMPORT_KEY_PREFIX}${templateId}`;
 }
 
+/** @deprecated Legacy listings remain readable for imports and retries. */
 export async function listBotTemplates(
   services: Pick<AgentImportServices, "prisma">,
   actor: Actor,
@@ -49,7 +51,10 @@ export async function listBotTemplates(
     select: { importKey: true, botId: true, createdAt: true, created: true },
   });
   const bots = new Map(made.map((row) => [row.importKey, row]));
-  return BOT_TEMPLATES.map((template) => {
+  const modern = companyWorkspaceOrg() && process.env.TORCHLING_PUBLIC_LIBRARY_READ !== "0";
+  return BOT_TEMPLATES.filter(
+    (t) => !modern || t.id === "BOT-001" || bots.has(importKey(t.id)),
+  ).map((template) => {
     const row = bots.get(importKey(template.id));
     const record = row?.created;
     const saved =
@@ -60,7 +65,17 @@ export async function listBotTemplates(
       ...template,
       botId: row?.botId ?? null,
       ...(row && saved?.success
-        ? { createdFrom: { ...saved.data, createdAt: row.createdAt.toISOString() } }
+        ? {
+            createdFrom: {
+              ...saved.data,
+              name: presetRoleName(saved.data.templateId, saved.data.name),
+              role: {
+                ...saved.data.role,
+                name: presetRoleName(saved.data.role.id, saved.data.role.name),
+              },
+              createdAt: row.createdAt.toISOString(),
+            },
+          }
         : {}),
     };
   });
@@ -145,6 +160,7 @@ export function templateAppCards(
  * Creates the template's bot like an agent import: one transaction, paused routines, a setup
  * checklist, and cards for missing apps. Nothing is connected or run for the user.
  */
+/** @deprecated Use the public library for new members. */
 export async function createBotFromTemplate<PreparedKey>(
   services: AgentImportServices<PreparedKey>,
   appCatalog: () => Promise<ConnectionCatalogItem[]>,

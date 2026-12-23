@@ -11,6 +11,7 @@ import {
   UtcSchema,
   unique,
 } from "./common.js";
+import { HarnessEnvelopeV1Schema } from "./harness-envelope.js";
 import { EffectSchema } from "./permission.js";
 import { StepRequestSchema } from "./prompt.js";
 export const MIN_RUNTIME_CLIENT_VERSION = "3.0.1-stage-a";
@@ -280,6 +281,19 @@ export const inventoryLifetimeMs = 60000;
 export function requiresInventoryChallenge(version: string) {
   return !older(version, "3.0.7");
 }
+export function supportsHarnessEnvelope(version: string | undefined) {
+  return (
+    !!version &&
+    RuntimeClientVersionSchema.safeParse(version).success &&
+    !version.includes("-") &&
+    !older(version, "3.0.8")
+  );
+}
+export function protectedChannel(id: string, protocol: string | null, mode: PermissionMode) {
+  // No native job currently enforces per-action approval. The other protocols
+  // have no verified system instruction receipt on these pinned builds.
+  return mode === "read_only" && id === "codex" && protocol === "app-server/stdio";
+}
 export const InventoryRejectionSchema = z.enum([
   "inventory_stale",
   "inventory_clock_skew",
@@ -375,6 +389,7 @@ export const LocalRuntimeProtocolSchema = z
         ...command,
         kind: z.literal("dispatch"),
         grant: RuntimeGrantSchema.optional(),
+        harnessEnvelopeV1: HarnessEnvelopeV1Schema.optional(),
         profile: HarnessTargetSchema.optional(),
         workId: IdSchema,
         dispatchId: IdSchema,
@@ -463,6 +478,37 @@ export const LocalRuntimeProtocolSchema = z
       return f.nodeKind === "local" && !f.isolationVerified && !f.agents.some((a) => a.admission);
     if (f.kind !== "dispatch") return true;
     const { profile, grant, lease } = f;
+    const signed = f.harnessEnvelopeV1;
+    if (supportsHarnessEnvelope(grant?.runtimeVersion) !== !!signed) return false;
+    if (
+      signed &&
+      (!profile ||
+        !grant ||
+        !RuntimeEngineSchema.safeParse(profile.agentId).success ||
+        profile.deviceId !== f.deviceId ||
+        lease.installationId !== f.deviceId ||
+        lease.accountRef !== grant.userId ||
+        lease.fence === "0" ||
+        signed.connectionId !== f.connectionId ||
+        signed.scopeDigest !== lease.scopeDigest ||
+        signed.expiresAt !== lease.expiresAt ||
+        lease.expiresAt !== grant.expiresAt ||
+        f.step.layers[1] !== grant.botId ||
+        f.step.layers[3].goal !== f.workId ||
+        f.step.layers[3].procedure !== grant.mode ||
+        f.step.layers[6].length > 6 ||
+        f.step.layers[6].some(
+          (item) =>
+            item.role === "tool" ||
+            "toolCallId" in item ||
+            "currentTurn" in item ||
+            item.fragments.length !== 1 ||
+            item.fragments.some((part) => part.source !== "conversation" || part.body.length > 600),
+        ) ||
+        f.step.layers[7].length !== 1 ||
+        f.step.layers[7][0]?.source !== "conversation")
+    )
+      return false;
     if (profile && grant && profile.permissionMode !== grant.mode) return false;
     if (profile?.permissionMode !== "full_access" && grant?.mode !== "full_access") return true;
     return (

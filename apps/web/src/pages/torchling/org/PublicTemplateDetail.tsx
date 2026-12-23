@@ -35,7 +35,7 @@ export function PositionFields({ job }: { job: Job }) {
         ["交付与验收标准", job.acceptanceCriteria.join("\n")],
         [
           "必备技能索引",
-          "暂无已装备技能。推荐，未装备　" + job.recommendedSkillIds.map(skillName).join("、"),
+          `暂无已装备技能。推荐，未装备　${job.recommendedSkillIds.map(skillName).join("、")}`,
         ],
         ["负责人补充口径", job.supplement || "暂无补充"],
       ].map(([label, value]) => (
@@ -184,14 +184,14 @@ export function CreateFromLibrary({
   const [job, setJob] = useState("");
   const team = teams.find((t) => t.id === destination);
   const [name, rename] = useState(
-    "charter" in p ? p.name : "新成员 " + String((roster.data?.bots.length ?? 0) + 1),
+    "charter" in p ? p.name : `新成员 ${String((roster.data?.bots.length ?? 0) + 1)}`,
   );
   const [mode, setMode] = useState(library.defaultMode);
   const [members, edit] = useState(
     "charter" in p
       ? p.seats.map((seat, i) => ({
           key: seat.key,
-          name: seatName(p, i) + " · " + seat.key,
+          name: `${seatName(p, i)} · ${seat.key}`,
           mode: library.defaultMode,
         }))
       : [],
@@ -263,7 +263,9 @@ export function CreateFromLibrary({
                 ? "组织已创建，岗位与流程尚未激活。"
                 : result.stage === "pending"
                   ? "编入提案待负责人确认，加入后请确认岗位六栏。"
-                  : "创建成功 · 待派岗"}
+                  : result.stage === "unassigned"
+                    ? "创建成功 · 通用协助"
+                    : "创建成功，请在 Bot 档案核对岗位。"}
           </p>
           <div className="flex flex-wrap items-center gap-4">
             {result.stage === "active" && result.leader && result.space && (
@@ -295,7 +297,7 @@ export function CreateFromLibrary({
           <PublicTemplateDetail payload={p} />
           {"portrait" in p && (
             <>
-              <p>仅创建，尚未任职。选择性格只设置工作习惯。</p>
+              <p>未指定专岗时提供通用协助。工作模式只设置工作习惯。</p>
               <FieldLabel>加入位置</FieldLabel>
               <OptionSelect
                 aria-label="加入位置"
@@ -343,7 +345,7 @@ export function CreateFromLibrary({
             <div key={m.key} className="space-y-2">
               <FieldLabel>席位 {m.key} · 姓名与模式</FieldLabel>
               <Input
-                aria-label={m.key + " 席姓名"}
+                aria-label={`${m.key} 席姓名`}
                 maxLength={80}
                 value={m.name}
                 onChange={(e) =>
@@ -351,7 +353,7 @@ export function CreateFromLibrary({
                 }
               />
               <OptionSelect
-                aria-label={m.key + " 席模式"}
+                aria-label={`${m.key} 席模式`}
                 value={m.mode}
                 options={modeOptions}
                 onValueChange={(v) =>

@@ -134,3 +134,62 @@ describe("archive_bot", () => {
     expect(state.selfArchived).toBeUndefined();
   });
 });
+
+it.each([
+  "spawn_bot",
+  "create_child_routine",
+  "set_child_instructions",
+  "organize_bot",
+  "set_child_bot_model",
+  "update_bot",
+])("拒绝在首次调用或重试中以模型参数代替带外确认和配额凭据 %s", async (name) => {
+  const ctx = {
+    run: { userId: "owner" },
+    bot: { parentBotId: "parent" },
+    state: { tainted: true },
+  };
+  for (const approved of [false, true]) {
+    const finish = vi.fn(async (result: unknown) => result);
+    const result = await fleetTools[name]!(
+      ctx as never,
+      {
+        name,
+        finish,
+        args: { bot_id: "child", confirmed: true, quota: 100 },
+        nextApprovedTool: approved ? name : undefined,
+        claimedEffect: approved,
+        bypassApproval: approved,
+        effectKey: "same",
+      } as never,
+    );
+    expect(result).toMatchObject({ previewOnly: true, code: "META_WRITE_BLOCKED" });
+    expect(finish).toHaveBeenCalledOnce();
+  }
+});
+
+it("limits a native context across calls and refuses local recipes", async () => {
+  const { boundedSkillResult, taskTools } = await import("./run-tools-tasks.js");
+  const ctx = {
+    run: { userId: "owner" },
+    bot: { parentBotId: "parent" },
+    state: { tainted: true },
+  };
+  const result = { content: "x".repeat(1800) };
+  expect(boundedSkillResult(ctx as never, result)).toEqual(result);
+  expect(boundedSkillResult(ctx as never, result)).toEqual(result);
+  expect(boundedSkillResult(ctx as never, result)).toHaveProperty("error");
+  expect(boundedSkillResult({} as never, { content: "node local.mjs" })).toHaveProperty("error");
+  for (const name of ["skill_create", "skill_update", "skill_delete"]) {
+    const call = {
+      name,
+      args: { confirmed: true },
+      nextApprovedTool: name,
+      bypassApproval: true,
+      claimedEffect: true,
+      finish: async (value: unknown) => value,
+    };
+    expect(await taskTools[name]!(ctx as never, call as never)).toMatchObject({
+      previewOnly: true,
+    });
+  }
+});

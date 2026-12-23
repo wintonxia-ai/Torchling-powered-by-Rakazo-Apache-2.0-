@@ -720,7 +720,9 @@ function LegacyOrGoverned({
                   />
                 </>
               )}
-              {choice !== "direct" && !team && <p>创建后待派岗。公共岗位须另行审批。</p>}
+              {choice !== "direct" && !team && (
+                <p>未指定专岗时提供通用协助。公共岗位须另行审批。</p>
+              )}
               {choice === "direct" && team && (
                 <>
                   <FieldLabel>组织初始岗位</FieldLabel>

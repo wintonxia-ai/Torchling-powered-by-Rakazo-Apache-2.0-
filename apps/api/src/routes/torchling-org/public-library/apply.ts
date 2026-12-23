@@ -19,7 +19,7 @@ import { initializeMode } from "./modes.js";
 import { assignPosition, inspectPosition, reviewRuleMatched } from "./positions.js";
 import type { ApplyContext, Context } from "./receipts.js";
 import { bind, once, scope } from "./receipts.js";
-import type { Command, Persona, Target } from "./schema.js";
+import type { Command, Job, Persona, Target } from "./schema.js";
 import { snapshot } from "./schema.js";
 import { advance, blueprintFor, createOrganization, inspectWorkflow, neutral } from "./workflow.js";
 
@@ -79,7 +79,12 @@ export async function guardLegacy(c: Context, id: string) {
   const row = listing.parse(await c.invoke({ action: "catalog" })).items.find((t) => t.id === id);
   if (!row || row.design.schemaVersion === 2) reject("CONFLICT");
 }
-async function create(c: ApplyContext, t: Extract<Target, { type: "bot" }>, p: Persona) {
+async function create(
+  c: ApplyContext,
+  t: Extract<Target, { type: "bot" }>,
+  p: Persona,
+  position?: Job,
+) {
   const { tx, session, org, op, invoke } = c;
   const { userId, spaceId } = session.actor;
   const job = t.team ? jobs.find((j) => j.id === t.team?.position) : undefined;
@@ -140,6 +145,12 @@ async function create(c: ApplyContext, t: Extract<Target, { type: "bot" }>, p: P
       state: "pending",
     });
     return { stage: "pending", bot, proposalId: proposal.id };
+  }
+  if (t.position && position) {
+    const target = { type: "position" as const, bot, revision: 0, supplement: position.supplement };
+    const info = await inspectPosition(c, target, position, true);
+    if (info.ctx || info.preview.roles?.length !== 0) reject("CONFLICT");
+    return assignPosition({ ...c, op: { ...op, ref: t.position } }, target, info);
   }
   return { stage: "unassigned", bot };
 }
@@ -227,6 +238,15 @@ async function prepare(c: Context, op: Operation) {
       apply: (a: ApplyContext) => createOrganization(a, p, t),
     };
   if (t.type === "bot" && "portrait" in p) {
+    if (t.position) {
+      if (t.team || t.position.family !== "role-templates") reject("INVALID_REQUEST");
+      const position = (await resolve(c, { ...op, ref: t.position })).payload;
+      if (!("positioning" in position)) reject("INVALID_REQUEST");
+      return {
+        preview: { stage: "assigned", job: position, position: t.position },
+        apply: (a: ApplyContext) => create(a, t, p, position),
+      };
+    }
     const job = t.team ? jobs.find((x) => x.id === t.team?.position) : undefined;
     if (t.team && !job) reject("INVALID_REQUEST");
     return {

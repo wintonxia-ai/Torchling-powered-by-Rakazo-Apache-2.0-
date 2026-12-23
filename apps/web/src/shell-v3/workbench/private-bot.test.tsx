@@ -156,6 +156,8 @@ it.each([false, true])(
       expect(add()?.tabIndex).toBe(0);
       await act(async () => add()?.click());
       const modal = document.querySelector('[data-testid="create-bot-dialog"]')!;
+      expect(modal.textContent).toContain("补充指令与沟通偏好（选填）");
+      expect(modal.querySelector("textarea")?.placeholder).toContain("会议纪要");
       await act(async () => {
         input(modal.querySelector("input")!, "  会议助手 ");
         if (!admin) input(modal.querySelector("textarea")!, "  整理纪要 ");

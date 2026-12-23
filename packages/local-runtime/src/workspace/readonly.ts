@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { digest } from "../transport/protocol.js";
 import { inside } from "./attempt.js";
+import { protectedPath } from "./repository-policy.js";
 
 function safe(path: string, folder: boolean) {
   const stat = lstatSync(path, { bigint: true });
@@ -130,6 +131,7 @@ export function snapshotReadonly(
   privateStage?: { base: string; reserve: (job: string) => void },
 ) {
   checkRoot(root);
+  if (!empty && protectedPath(root.path)) throw Error("protected root");
   const job = randomUUID(),
     base = privateStage?.base ?? realpathSync.native(tmpdir()),
     folder = join(base, `tl-${job}`),
@@ -160,6 +162,7 @@ export function snapshotReadonly(
       for (const item of readdirSync(source, { withFileTypes: true })) {
         if (++entries > 2048 || item.isSymbolicLink()) throw Error("unsafe snapshot");
         if (
+          protectedPath(join(prefix, item.name)) ||
           /^(?:\.git|\.env.*|\.ssh|\.aws|\.codex|\.npmrc|\.config|auth\.json|\.mcp\.json|\.claude|\.gemini|\.cursor(?:-agent)?|\.mimocode|\.mimo|\.deepseek|\.dsh|DeepSeek Harness|\.netrc|\.gnupg|\.azure|\.kube|credentials?.*|.*\.(?:pem|pfx|key|p12)|id_rsa|node_modules)$/i.test(
             item.name,
           )

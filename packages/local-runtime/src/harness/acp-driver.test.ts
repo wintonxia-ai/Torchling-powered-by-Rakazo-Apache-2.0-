@@ -299,12 +299,25 @@ it("blocks sensitive ACP paths and requires an exact, single-use human approval"
         options: [{ kind: "allow_once", optionId: "yes" }],
       },
     });
+  s.send({
+    id: 19,
+    method: "session/request_permission",
+    params: {
+      sessionId: "main",
+      toolCall: {
+        kind: "execute",
+        toolCallId: "review.txt",
+        rawInput: { path: "review.txt", command: "unverified" },
+      },
+      options: [{ kind: "allow_once", optionId: "yes" }],
+    },
+  });
   permission(20, ".env.local");
   permission(21, ".ssh/config");
-  permission(22, "readme.md");
+  permission(22, "review.txt");
   await vi.waitFor(() => expect(t.request).toHaveBeenCalledOnce());
   expect(s.calls.filter((x) => x.result)).toEqual(
-    [20, 21].map((id) =>
+    [19, 20, 21].map((id) =>
       expect.objectContaining({ id, result: { outcome: { outcome: "cancelled" } } }),
     ),
   );
@@ -400,7 +413,7 @@ it("interrupts only a correlated Codex child, without mixing child text into the
   );
 });
 
-it("limits session-based ACP model discovery to a supplied sandbox and reuses that session", async () => {
+it("isolates disposable ACP discovery and never opens a fallback session on the execution wire", async () => {
   function fixture() {
     const s = stdio();
     s.listen((method, id) => {
@@ -425,16 +438,16 @@ it("limits session-based ACP model discovery to a supplied sandbox and reuses th
   const plain = fixture();
   await expect(discoverAcp(plain.wire)).rejects.toThrow();
   expect(plain.calls).toHaveLength(2);
-  const isolated = fixture(),
-    api = new AcpDriver(isolated.wire);
-  expect((await api.probe("test", "sandbox")).enabled).toBe(true);
+  const isolated = fixture();
+  expect((await discoverAcp(isolated.wire, "sandbox")).models).toHaveLength(1);
+  expect(isolated.wire.stdin.writableEnded).toBe(true);
+  const execution = fixture();
+  const api = new AcpDriver(execution.wire);
+  await expect(api.probe("test", "sandbox")).rejects.toThrow("models_unavailable");
   await expect(
-    api.open("other", "test", { reasoningEffort: "default", permissionMode: "read_only" }),
+    api.open("sandbox", "test", { reasoningEffort: "default", permissionMode: "read_only" }),
   ).rejects.toThrow();
-  expect(
-    await api.open("sandbox", "test", { reasoningEffort: "default", permissionMode: "read_only" }),
-  ).toBe("scoped");
-  expect(isolated.calls.filter((call) => call.method === "session/new")).toHaveLength(1);
+  expect(execution.calls.some((c) => c.method === "session/new")).toBe(false);
   await api.close();
 });
 it("uses the Cursor list extension and preserves model values without starting a session", async () => {
@@ -509,3 +522,20 @@ it("reaps Cursor only after a valid inventory when it ignores stdin EOF", async 
   expect(terminate).toHaveBeenCalledTimes(1);
   expect(info.models.map((model) => model.modelId)).toEqual(["ok"]);
 });
+
+it.each(["xiaomi", "cursor", "dsh"] as const)(
+  "does not treat %s ACP text as an instruction channel",
+  async (id) => {
+    const s = acp();
+    const api = new AcpDriver(s.wire, id === "cursor");
+    await expect(
+      api.open("work", "test", {
+        permissionMode: "read_only",
+        reasoningEffort: "default",
+        developerInstructions: "trusted",
+      }),
+    ).rejects.toThrow("harness_channel_unavailable");
+    expect(s.calls).toEqual([]);
+    await api.close();
+  },
+);

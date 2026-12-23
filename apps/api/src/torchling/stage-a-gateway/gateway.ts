@@ -13,6 +13,8 @@ import {
   DeviceFrameSchema,
   inventoryLifetimeMs,
   LocalRuntimeProtocolSchema,
+  protectedChannel,
+  supportsHarnessEnvelope,
 } from "@rakazo/contracts/stage-a";
 import { inventoryFacts, RuntimeFailure } from "@rakazo/db/stage-a/runtime";
 
@@ -384,7 +386,20 @@ export class Gateway {
   // Renewals for an existing lease keep their normal checks during refresh.
   // No new command may use the previous snapshot while a scan is in flight.
   private blockDispatch(f: LocalRuntimeProtocol) {
-    return f.kind === "dispatch" && (this.window.waiting || this.persisting);
+    if (f.kind !== "dispatch") return false;
+    const signed = f.harnessEnvelopeV1;
+    const client = this.client.clientVersion;
+    return (
+      this.window.waiting ||
+      this.persisting ||
+      f.grant?.mode === "full_access" ||
+      (!!client && f.grant?.runtimeVersion !== client) ||
+      supportsHarnessEnvelope(client) !== !!signed ||
+      (!!signed &&
+        (!f.profile ||
+          !protectedChannel(f.profile.agentId, signed.protocolVersion, f.profile.permissionMode) ||
+          Date.parse(signed.expiresAt) <= this.clock()))
+    );
   }
   async deliver(raw: unknown) {
     const f = LocalRuntimeProtocolSchema.parse(raw);

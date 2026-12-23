@@ -79,7 +79,12 @@ export function ModeEditor({
   return (
     <section className="space-y-3" aria-label="工作模式">
       <SectionHeading>工作模式</SectionHeading>
-      <div className="grid grid-cols-2 gap-2">
+      {!selected && (
+        <p className="text-body-sm text-muted-foreground">
+          当前档位 · {axes.map((axis) => `${labels[axis]} ${value[axis]}`).join(" / ")}
+        </p>
+      )}
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
         {options.map(
           (p) =>
             p && (
@@ -87,7 +92,7 @@ export function ModeEditor({
                 type="button"
                 key={p.name}
                 aria-pressed={selected === p}
-                className="aria-pressed:border-tone-jade aria-pressed:bg-tone-jade/15 aria-pressed:text-tone-jade aria-pressed:ring-1 aria-pressed:ring-tone-jade"
+                className="aria-pressed:border-action-fill aria-pressed:bg-action-fill/10 aria-pressed:text-action-fill"
                 variant="outline"
                 onClick={() => update(p.dims, p.source)}
               >

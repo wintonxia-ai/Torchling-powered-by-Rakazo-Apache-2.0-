@@ -8,8 +8,15 @@ import {
   OptionSelect,
   SectionHeading,
 } from "@rakazo/ui-web";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@rakazo/ui-web/components/ui/dropdown-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "@rakazo/ui-web/components/ui/popover";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Plus } from "lucide-react";
+import { Ellipsis, Plus } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Notice } from "../../../components/Notice";
@@ -37,18 +44,33 @@ import {
 } from "./studio";
 import { useStructure } from "./useStructure";
 
-export function ManageTeams({ team }: { team?: string }) {
+export function ManageTeams({
+  team,
+  blank,
+  onDismiss,
+}: {
+  team?: string;
+  blank?: boolean;
+  onDismiss?: () => void;
+}) {
   const { admin, refreshDirectory } = useStudio(),
     navigate = useNavigate();
+  const client = useQueryClient();
   if (!admin) return null;
   return (
     <AiOrganizations
       surface="embedded"
+      blank={blank}
+      onDismiss={onDismiss}
       readOnly={false}
       privateTeams={!admin}
       teamId={team}
       refreshSpaces={refreshDirectory}
-      onCreated={(id) => navigate(groupPath(id))}
+      onCreated={(id) => {
+        onDismiss?.();
+        void client.invalidateQueries({ queryKey: ["org-studio"] });
+        navigate(groupPath(id));
+      }}
       openChat={(spaceId, id) =>
         navigate(`/app/${encodeURIComponent(id)}?${new URLSearchParams({ spaceId })}`)
       }
@@ -61,14 +83,12 @@ function Branch({
   items,
   selected,
   openBot,
-  add,
 }: {
   id: string;
   name: string;
   items: Instance[];
   selected: string;
   openBot: (id: string) => void;
-  add?: () => void;
 }) {
   const [expanded, set] = useState(true);
   const path = groupPath(["private", "public"].includes(id) ? null : id, id);
@@ -102,28 +122,20 @@ function Branch({
               key={b.id}
               variant="ghost"
               title={`${b.name}　${roleName(b)}`}
-              className="w-full justify-start"
+              className="w-full justify-start gap-1 px-1"
               onClick={() => openBot(b.id)}
             >
               <BotAvatar size={22} identity={b.id} color={b.color} />
               <span className="min-w-0 flex-1 truncate text-start">{b.name}</span>
               <span
-                className="max-w-24 truncate text-caption text-muted-foreground"
+                className="max-w-24 truncate rounded-full bg-muted px-2 py-0.5 text-caption text-muted-foreground"
                 title={roleName(b)}
               >
-                {roleName(b)}
+                {b.main && !b.pending ? (b.kind === "private" ? "主 Bot" : "负责人") : roleName(b)}
               </span>
             </Button>
           ))}
-          {add && (
-            <Button size="sm" variant="ghost" onClick={add}>
-              <Plus />
-              添加私人 Bot
-            </Button>
-          )}
-          {!items.length && !add && (
-            <p className="p-2 text-body-sm text-muted-foreground">暂无可见 Bot</p>
-          )}
+          {!items.length && <p className="p-2 text-body-sm text-muted-foreground">暂无可见 Bot</p>}
         </div>
       )}
     </div>
@@ -187,7 +199,7 @@ function DispatchBot({
         (b.team === target?.id && b.pending)),
   );
   const [source, choose] = useState(selected?.id);
-  const bot = sources.find((b) => b.id === source) ?? sources[0];
+  const bot = source === undefined ? sources[0] : sources.find((b) => b.id === source);
 
   const mutation = useMutation({
     mutationFn: async () => {
@@ -331,7 +343,7 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
   const [expanded, fold] = useState(true);
   const [params] = useSearchParams();
   const [action, setAction] = useState<
-    "assign" | "dispatch" | "transfer" | "manage" | "archive" | undefined
+    "assign" | "dispatch" | "transfer" | "manage" | "archive" | "create" | "tools" | undefined
   >(
     admin && params.get("panel") === "positions"
       ? "assign"
@@ -392,11 +404,11 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
   if (team?.edit && admin && action === "transfer")
     return <Transfer team={team} roster={roster} back={back} />;
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-auto md:flex-row">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto md:flex-row">
       {creation.dialog}
       <nav
         aria-label="独立 Bot 目录"
-        className="shrink-0 space-y-3 overflow-y-auto border-e bg-dialog p-4 md:w-[344px]"
+        className="min-w-0 shrink-0 space-y-2 border-b bg-dialog p-3 md:w-[260px] md:overflow-y-auto md:border-e md:border-b-0"
       >
         <Branch
           id="private"
@@ -404,7 +416,6 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
           name="我的私人 Bot"
           items={items("private")}
           openBot={openBot}
-          add={selected === "private" ? undefined : creation.open}
         />
         <Branch
           id="public"
@@ -413,14 +424,35 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
           items={items("public")}
           openBot={openBot}
         />
-        <Button
-          className="w-full justify-start"
-          variant="ghost"
-          aria-expanded={expanded}
-          onClick={() => fold(!expanded)}
-        >
-          {expanded ? "▾" : "▸"} AI 进化组织
-        </Button>
+        <div className="flex items-center justify-between gap-1">
+          <Button
+            size="sm"
+            className="min-w-0 px-1"
+            variant="ghost"
+            aria-expanded={expanded}
+            onClick={() => fold(!expanded)}
+          >
+            {expanded ? "▾" : "▸"} AI 进化组织
+          </Button>
+          {admin && (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button size="xs" variant="outline">
+                    <Plus />
+                    新建 AI 组织
+                  </Button>
+                }
+              />
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onClick={() => setAction("create")}>空白新建</DropdownMenuItem>
+                <DropdownMenuItem onClick={() => navigate("/w/org/ai-org-templates")}>
+                  从模板创建
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+        </div>
         {expanded && (
           <div className="ms-2 border-s ps-1">
             {roster.teams.map((t) => (
@@ -433,31 +465,134 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
                 openBot={openBot}
               />
             ))}
-            {admin && (
-              <Link className="block p-3 text-link" to="/w/org/ai-org-templates">
-                从蓝图创建 AI 组织
-              </Link>
-            )}
           </div>
         )}
       </nav>
       <div className="min-w-0 shrink-0 space-y-3 p-4 md:flex-1 md:overflow-y-auto xl:p-5">
-        <header className="flex flex-wrap items-center gap-3">
-          <SectionHeading variant="heading">
-            {team?.name ?? (selected === "public" ? "企业公共服务 Bot" : "我的私人 Bot")}
-          </SectionHeading>
-          <Badge variant="outline">{list.length} 台</Badge>
+        <header className="flex min-w-0 items-center gap-1 sm:gap-2">
+          <div className="me-auto min-w-0 truncate">
+            <SectionHeading className="truncate" variant="heading">
+              {team?.name ??
+                (selected === "public" ? (
+                  <>
+                    <span className="sm:hidden">公共服务</span>
+                    <span className="hidden sm:inline">企业公共服务 Bot</span>
+                  </>
+                ) : (
+                  "我的私人 Bot"
+                ))}
+            </SectionHeading>
+          </div>
           {selected === "private" && creation.open && (
-            <Button onClick={creation.open}>
-              <Plus aria-hidden="true" />
+            <Button size="sm" onClick={creation.open}>
+              <Plus />
               添加 Bot
             </Button>
+          )}
+          {selected === "public" && (
+            <Button
+              size="sm"
+              variant="outline"
+              nativeButton={false}
+              render={<Link to="/w/org/appointments?scope=public" />}
+            >
+              公共 AI 岗位申请
+            </Button>
+          )}
+          {admin && (
+            <>
+              {selected === "private"
+                ? creation.home &&
+                  botTemplates.length > 0 && (
+                    <Button variant="outline" size="sm" onClick={() => add(selected)}>
+                      从模板添加
+                    </Button>
+                  )
+                : (!team || team.edit) && (
+                    <Button
+                      size="sm"
+                      aria-label="添加 Bot"
+                      disabled={!library.data}
+                      onClick={() => add(selected)}
+                    >
+                      <Plus />
+                      <span className="hidden sm:inline">添加 Bot</span>
+                    </Button>
+                  )}
+              {team && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setAction(action === "manage" ? undefined : "manage")}
+                >
+                  {action === "manage" ? "收起管理" : "组织管理"}
+                </Button>
+              )}
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button size="icon-sm" variant="ghost" aria-label="更多分组操作">
+                      <Ellipsis />
+                    </Button>
+                  }
+                />
+                <DropdownMenuContent className="w-48" align="end">
+                  {team?.edit && (
+                    <DropdownMenuItem onClick={() => setAction("transfer")}>
+                      负责人换任
+                    </DropdownMenuItem>
+                  )}
+                  {team && (
+                    <DropdownMenuItem
+                      onClick={() =>
+                        navigate(
+                          "/app/" +
+                            encodeURIComponent(team.leader) +
+                            "?" +
+                            new URLSearchParams({ spaceId: team.space }),
+                        )
+                      }
+                    >
+                      进入负责人会话
+                    </DropdownMenuItem>
+                  )}
+                  {selected === "public" && (
+                    <DropdownMenuItem onClick={() => navigate("/w/org/appointments?scope=public")}>
+                      任命与审批记录
+                    </DropdownMenuItem>
+                  )}
+                  {(selected !== "public" || !!roster.retired?.length) && (
+                    <DropdownMenuItem
+                      onClick={() => setAction(action === "tools" ? undefined : "tools")}
+                    >
+                      {action === "tools"
+                        ? "收起"
+                        : team
+                          ? "组织流程与配置"
+                          : selected === "private"
+                            ? "归档记录"
+                            : "已卸任服务"}
+                    </DropdownMenuItem>
+                  )}
+                  {team?.edit && !team.isDefault && (
+                    <DropdownMenuItem onClick={() => setAction("archive")}>
+                      归档 AI 组织
+                    </DropdownMenuItem>
+                  )}
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </>
           )}
         </header>
         {admin && (
           <>
-            {team?.edit && library.data?.writes && (
-              <Configuration key={`config-${team.id}`} team={team} />
+            {action === "create" && (
+              <TorchlingModal size="lg" title="空白新建 AI 组织" onClose={back}>
+                <ManageTeams blank onDismiss={back} />
+              </TorchlingModal>
+            )}
+            {action === "tools" && team?.edit && library.data?.writes && (
+              <Configuration key={team.id} team={team} />
             )}
             {choosing && (
               <TorchlingModal title="选择 Bot 模板" onClose={() => setChoosing(false)}>
@@ -481,58 +616,17 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
                 </Button>
               </TorchlingModal>
             )}
-            {team && <InternalGovernance key={team.id} teamId={team.id} />}
+            {action === "tools" && team && <InternalGovernance key={team.id} teamId={team.id} />}
             {library.isError && (
               <Notice tone="error">
                 模板读取失败。<Button onClick={() => void library.refetch()}>重试</Button>
               </Notice>
             )}
-            <div className="flex flex-wrap items-center gap-2">
-              {selected === "private"
-                ? creation.home &&
-                  botTemplates.length > 0 && (
-                    <Button variant="outline" onClick={() => add(selected)}>
-                      从模板添加
-                    </Button>
-                  )
-                : (!team || team.edit) && (
-                    <Button disabled={!library.data} onClick={() => add(selected)}>
-                      <Plus />
-                      添加 Bot
-                    </Button>
-                  )}
-              {(!team || team.edit) && (
-                <Button variant="outline" onClick={() => setAction("dispatch")}>
-                  编入/调配组织
-                </Button>
-              )}
-              {bot?.edit && (
-                <Button variant="outline" onClick={() => setAction("assign")}>
-                  设置/变更岗位与职责
-                </Button>
-              )}
-              {team && admin && team.edit && (
-                <Button variant="outline" onClick={() => setAction("transfer")}>
-                  负责人换任
-                </Button>
-              )}
-              <Button
-                variant="ghost"
-                onClick={() => setAction(action === "manage" ? undefined : "manage")}
-              >
-                {action === "manage" ? "收起组织管理" : team ? "纲领与成员管理" : "新建 AI 组织"}
-              </Button>
-              {team?.edit && !team.isDefault && (
-                <Button variant="outline" onClick={() => setAction("archive")}>
-                  归档 AI 组织
-                </Button>
-              )}
-            </div>
             {action === "archive" && team?.edit && !team.isDefault && (
               <ArchiveAiOrgDialog team={team} onClose={() => setAction(undefined)} />
             )}
-            {action === "assign" && (
-              <Card className="gap-3 p-4">
+            {action === "assign" && !template && (
+              <TorchlingModal title="设置岗位与职责" onClose={back}>
                 <FieldGroup>
                   <FieldLabel>选择 Bot</FieldLabel>
                   <OptionSelect
@@ -553,40 +647,47 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
                   {bot?.pending ? (
                     <p>请先在负责人会话确认入组。</p>
                   ) : (
-                    <Button disabled={!role || !bot} onClick={() => apply(role)}>
+                    <Button
+                      disabled={!role || !bot}
+                      onClick={() => {
+                        setAction(undefined);
+                        apply(role);
+                      }}
+                    >
                       微调职责并设岗
                     </Button>
                   )}
                 </FieldGroup>
-              </Card>
+              </TorchlingModal>
             )}
             {action === "dispatch" && (
               <DispatchBot roster={roster} team={team} selected={bot} close={back} />
             )}
             {action === "manage" && <ManageTeams team={team?.id} />}
-            {team && (
-              <Link
-                className="inline-block text-body-sm text-link"
-                to={
-                  "/app/" +
-                  encodeURIComponent(team.leader) +
-                  "?" +
-                  new URLSearchParams({ spaceId: team.space })
-                }
-              >
-                进入负责人会话确认提案
-              </Link>
-            )}
           </>
         )}
-        <div className="flex flex-wrap items-stretch gap-3">
+        <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
           {list.map((b) => (
-            <Card className={`min-w-0 grow gap-2 p-4 ${team ? "basis-48" : "basis-64"}`} key={b.id}>
+            <Card className="min-w-0 gap-2 p-4" key={b.id}>
               <div className="flex items-center gap-3">
                 <BotAvatar size={40} identity={b.id} color={b.color} />
-                <strong className="truncate">{b.name}</strong>
+                <strong className="me-auto min-w-0 truncate">{b.name}</strong>
+                {admin && b.edit && (
+                  <BotActions
+                    item={b}
+                    roster={roster}
+                    act={(next) => {
+                      choose(b.id);
+                      pick(undefined);
+                      setTarget(undefined);
+                      setAction(next);
+                    }}
+                  />
+                )}
               </div>
-              <span className="text-body-sm text-muted-foreground">{roleName(b)}</span>
+              <span className="max-w-full self-start rounded-full bg-muted px-2 py-1 text-caption text-muted-foreground [overflow-wrap:anywhere]">
+                {roleName(b)}
+              </span>
               {team && b.kind === "team" && (
                 <Badge variant="outline" className="self-start">
                   组织私密 · 仅本组可见
@@ -609,13 +710,8 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
                   openBot(b.id);
                 }}
               >
-                {admin && b.edit ? "配置 Bot" : "查看公开档案"}
+                {b.edit ? "配置 Bot" : "查看公开档案"}
               </Link>
-              {admin && (
-                <div className="mt-auto border-t pt-2">
-                  <BotLifecycle item={b} roster={roster} transfer={() => setAction("transfer")} />
-                </div>
-              )}
             </Card>
           ))}
         </div>
@@ -633,14 +729,9 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
                 space={team.space}
               />
             )}
-            {selected === "private" && <ArchivedBots />}
-            {selected === "public" && !!roster.retired?.length && (
+            {action === "tools" && selected === "private" && <ArchivedBots />}
+            {action === "tools" && selected === "public" && !!roster.retired?.length && (
               <RetiredServices items={roster.retired} />
-            )}
-            {selected === "public" && (
-              <Link to="/w/org/appointments?scope=public" className="text-link">
-                公共岗位任命与审批记录
-              </Link>
             )}
             {template && (
               <ApplyTemplate
@@ -654,5 +745,66 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
         )}
       </div>
     </div>
+  );
+}
+
+function BotActions({
+  item,
+  roster,
+  act,
+}: {
+  item: Instance;
+  roster: Roster;
+  act: (action: "assign" | "dispatch" | "transfer") => void;
+}) {
+  const [open, set] = useState(false);
+  const dispatch = item.pending
+    ? roster.teams.some((t) => t.id === item.team && t.edit)
+    : item.kind === "private" &&
+      !item.main &&
+      !roster.bots.some((b) => b.linked && b.id === item.id) &&
+      roster.teams.some((t) => t.edit);
+  function choose(action: Parameters<typeof act>[0]) {
+    set(false);
+    act(action);
+  }
+  return (
+    <Popover open={open} onOpenChange={set}>
+      <PopoverTrigger
+        render={
+          <Button size="icon-sm" aria-label={`${item.name}的更多操作`} variant="ghost">
+            <Ellipsis />
+          </Button>
+        }
+      />
+      <PopoverContent className="max-w-full gap-1" align="end" aria-label={`${item.name}的操作`}>
+        {!item.pending && !(item.main && item.kind === "team") && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="justify-start"
+            onClick={() => choose("assign")}
+          >
+            设置/变更岗位与职责
+          </Button>
+        )}
+        {dispatch && (
+          <Button
+            size="sm"
+            variant="ghost"
+            className="justify-start"
+            onClick={() => choose("dispatch")}
+          >
+            编入/调配组织
+          </Button>
+        )}
+        <BotLifecycle
+          item={item}
+          roster={roster}
+          transfer={() => choose("transfer")}
+          done={() => set(false)}
+        />
+      </PopoverContent>
+    </Popover>
   );
 }

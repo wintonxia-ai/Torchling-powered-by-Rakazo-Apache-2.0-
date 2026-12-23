@@ -16,6 +16,7 @@ import { expect, it, vi } from "vitest";
 import { sendAsUser } from "../../threads/thread-send.js";
 import { resolveThreadTarget } from "../../threads/thread-target.js";
 import { installChat, localChat } from "./chat.js";
+import { authorizedHistory } from "./harness-envelope.js";
 import { RuntimeReplies } from "./replies.js";
 import { developmentOrigin, loopbackRequest } from "./runtime.js";
 
@@ -144,7 +145,7 @@ function setup(
             },
             rootRef: "a".repeat(64),
             workId: randomUUID(),
-            version: "1.2.3",
+            version: "3.0.7",
           }
         : undefined,
   };
@@ -154,6 +155,7 @@ function setup(
       orgId: "org",
       nativeDb: { connect: async () => db } as never,
       operations: operations as never,
+      harness: { pool: {} as never, env: { STAGE_A_RUNTIME_LEGACY_READONLY: "1" } },
     },
     new AbortController().signal,
   );
@@ -282,6 +284,19 @@ it.runIf(process.env.VERIFY_DATABASE === "1" && !!process.env.DATABASE_URL)(
           });
           expect(rows).toHaveLength(1);
           expect(rows[0]?.blocks).toContainEqual({ kind: "text", text: "本地回复" });
+          const scope = {
+            spaceId,
+            userId,
+            botId,
+            channel: "native" as const,
+            orgId: "org",
+            threadId: thread.threadId,
+          };
+          const recent = await authorizedHistory(prisma, scope);
+          expect(recent.map((x) => x.fragments[0]?.body)).toEqual(["hello", "本地回复"]);
+          await expect(
+            authorizedHistory(prisma, { ...scope, threadId: randomUUID() }),
+          ).rejects.toThrow("history");
           await sendAsUser(deps, user, input, undefined, undefined, undefined, "web");
           expect(execute).toHaveBeenCalledOnce();
           expect(enqueue).not.toHaveBeenCalled();

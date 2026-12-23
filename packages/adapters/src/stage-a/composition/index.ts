@@ -11,6 +11,7 @@ export { readEvidence } from "./evidence.js";
 export { mountPhaseOne, type PhaseOneServices, withStageAServices } from "./mount.js";
 export { reviewPolicySchema } from "./review.js";
 export { phaseOneRuntime } from "./runtime.js";
+export { readDefaultMode, resolveRuntimeDefaults, virtualMode } from "./runtime-defaults.js";
 export { streamChannel } from "./stream.js";
 export { membership, supervisionModel } from "./tenant.js";
 export { type BoundServices, connectTurn, observeAttempt } from "./turn.js";

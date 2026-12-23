@@ -1,14 +1,17 @@
-import { Badge, Button, Card, Field, FieldLabel, SectionHeading, Textarea } from "@rakazo/ui-web";
+import { BotAvatar, Button, Field, FieldLabel, Textarea } from "@rakazo/ui-web";
 import { useId, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { Notice } from "../../components/Notice";
+import { TorchlingModal } from "../../components/TorchlingModal";
 import { useWorkspace } from "../../shell-v3/workspace-context";
 import { CompanyWorkspacesPage } from "../auth/CompanyWorkspacesPage";
-import { BotEnterpriseStandard } from "../settings/EnterpriseStandardsSettings";
+import { PublicLedger } from "../torchling/ledger/PublicLedger";
+import { CurrentNorm } from "../torchling/org/CurrentNorm";
 import { PassportSlot } from "../torchling/torchlink/slots";
+import type { DetailFrame } from "./BotDetailShell";
+import { BotDetailShell } from "./BotDetailShell";
 import { BotSkillControlPanel, ManagementError, useManagement } from "./BotSkillControlPanel";
 import { CardFields } from "./instance-card";
-import { tabs } from "./role-workbench-panel";
 
 interface PublicProfile {
   name: string;
@@ -23,193 +26,146 @@ interface PublicProfile {
   memory: number;
   bound: boolean;
 }
-type ProfileProps = { botId: string; initial?: (typeof tabs)[number]["id"] };
-export function EnterpriseProfile({ botId, initial }: ProfileProps) {
+type ProfileProps = DetailFrame & { botId: string; canEditPassport?: boolean };
+export function EnterpriseProfile({ botId, ...frame }: ProfileProps) {
   const { data } = useWorkspace();
   const [params] = useSearchParams();
   const bot = data.publicBots.find((b) => b.id === botId);
-  const post = data.posts?.find((p) => p.id === botId && (data.admin || p.applicant === data.uid));
-  const manage = !!post && params.get("managePost") === "1";
-  const link =
-    "/w/org/ai-orgs/bots/" +
-    encodeURIComponent(botId) +
-    "?" +
-    new URLSearchParams({ publicBot: botId, ...(manage ? {} : { managePost: "1" }) });
   const catalog = data.spaces.find((s) => s.kind === "shared" && s.manager);
+  const permitted = data.posts?.some(
+    (p) => p.id === botId && (data.admin || p.applicant === data.uid),
+  );
+  if (!bot || !data.admin || !catalog || frame.instance?.edit === false)
+    return (
+      <PublicMessage {...frame}>{bot?.summary || "当前账号无权管理此企业 Bot。"}</PublicMessage>
+    );
   return (
-    <div className="min-w-0 flex-1 space-y-5 overflow-auto p-5">
-      <header className="flex flex-wrap items-center gap-3">
-        <Link className="text-link" to="/w/org">
-          返回企业组织
-        </Link>
-        <SectionHeading variant="heading">{bot?.name ?? "企业 Bot"}</SectionHeading>
-        <Badge variant="outline">公共代表岗</Badge>
-        {post && (
-          <Link className="ms-auto text-link" to={link}>
-            {manage
-              ? "返回公开档案"
-              : post.applicant === data.uid
-                ? "管理岗位与服务范围"
-                : "办理公共岗位"}
-          </Link>
-        )}
-      </header>
-      {manage ? (
-        <Card className="gap-3 p-5">
-          <SectionHeading variant="title">公共岗位办理</SectionHeading>
-          <CompanyWorkspacesPage embedded managedPost={botId} key={botId} />
-          {data.admin && (
-            <Link className="text-link" to="/w/manage/collaboration">
-              查看协作审批
-            </Link>
-          )}
-        </Card>
-      ) : bot && data.admin && catalog ? (
-        <PublicEditor
-          key={`${bot.id}:${initial ?? ""}`}
-          botId={bot.id}
-          space={catalog.id}
-          initial={initial}
-        />
-      ) : (
-        <Card className="p-5">
-          {post
-            ? "岗位负责人可管理职责、执行步骤和服务对象。任命变更需协作审批。"
-            : bot
-              ? "仅可查看公开档案。岗位任命由协作审批确认。"
-              : "当前账号无权查看此 Bot。"}
-          {bot?.summary}
-        </Card>
-      )}
-    </div>
+    <PublicEditor
+      key={botId}
+      botId={botId}
+      space={catalog.id}
+      {...frame}
+      initial={permitted && params.get("managePost") === "1" ? "positions" : frame.initial}
+      manage={!!permitted && params.get("managePost") === "1"}
+    />
   );
 }
-function PublicEditor({ botId, space, initial }: ProfileProps & { space: string }) {
-  const { data, refreshDirectory } = useWorkspace();
-  const post = data.posts?.find(
-    (row) => row.id === botId && (data.admin || row.applicant === data.uid),
+function PublicMessage({ close, children }: DetailFrame & { children: React.ReactNode }) {
+  return close ? (
+    <TorchlingModal title="企业 Bot" closeLabel="关闭 Bot 配置" onClose={close}>
+      {children}
+    </TorchlingModal>
+  ) : (
+    children
   );
+}
+function PublicEditor({
+  botId,
+  space,
+  manage,
+  canEditPassport = false,
+  ...frame
+}: ProfileProps & { space: string; manage: boolean }) {
+  const { data, refreshDirectory } = useWorkspace();
+  const home = data.spaces.find((s) => s.kind === "private")?.id;
   const { query, mutation } = useManagement<PublicProfile>(
     "positions/enterprise",
     space,
     botId,
     () => void refreshDirectory(),
   );
-  const [tab, setTab] = useState(initial ?? "persona");
+
   const item = query.data;
   if (query.isError) {
     const status = query.error instanceof ManagementError ? query.error.status : undefined;
-    if (status === 403) return <Notice tone="error">当前账号无权管理此企业 Bot。</Notice>;
+    if (status === 403)
+      return (
+        <PublicMessage {...frame}>
+          <Notice tone="error">当前账号无权管理此企业 Bot。</Notice>
+        </PublicMessage>
+      );
     return (
-      <Notice tone="error">
-        {status === 409 ? "企业档案发生并发冲突，请重新读取。" : "企业档案读取失败，请稍后重试。"}
-        <Button variant="outline" disabled={query.isFetching} onClick={() => void query.refetch()}>
-          重新读取
-        </Button>
-      </Notice>
+      <PublicMessage {...frame}>
+        <Notice tone="error">
+          {status === 409 ? "企业档案发生并发冲突，请重新读取。" : "企业档案读取失败，请稍后重试。"}
+          <Button
+            variant="outline"
+            disabled={query.isFetching}
+            onClick={() => void query.refetch()}
+          >
+            重新读取
+          </Button>
+        </Notice>
+      </PublicMessage>
     );
   }
-  if (!item) return <p>正在读取企业档案…</p>;
+  if (!item) return <PublicMessage {...frame}>正在读取企业档案…</PublicMessage>;
   const pending = query.isFetching || mutation.isPending;
   function submit(patch: object) {
     if (!pending && item) mutation.mutate({ botId, baseline: item.baseline, ...patch });
   }
   return (
-    <div className="flex min-w-0 flex-col gap-5 md:flex-row">
-      <nav aria-label="岗位工作台导航" className="flex gap-1 overflow-auto md:w-52 md:flex-col">
-        {tabs.map(({ id, title, icon: Icon }) => (
-          <Button
-            variant={tab === id ? "secondary" : "ghost"}
-            aria-pressed={tab === id}
-            className="shrink-0 justify-start"
-            key={id}
-            onClick={() => {
-              setTab(id);
-              mutation.reset();
-            }}
-          >
-            <Icon />
-            {title}
-          </Button>
-        ))}
-      </nav>
-      <Card className="min-w-0 flex-1 gap-4 p-5" key={item.baseline}>
-        <SectionHeading variant="title">{tabs.find((row) => row.id === tab)?.title}</SectionHeading>
-        {tab === "persona" && <Persona item={item} submit={submit} pending={pending} />}
-        {tab === "positions" && (
-          <>
-            <p>{item.brief || "公共代表岗"}</p>
-            <Link className="text-link" to="/w/org/appointments">
-              申请岗位变更
-            </Link>
-            <Link className="text-link" to="/w/manage/collaboration">
-              协作审批
-            </Link>
-            <BotEnterpriseStandard spaceId={space} />
-          </>
-        )}
-        {tab === "skills" && <BotSkillControlPanel space={space} botId={botId} />}
-        {tab === "card" && (
-          <CardFields
-            name={item.name}
-            description={item.description}
-            pending={pending}
-            submit={(value) => submit({ action: "card", ...value })}
-          />
-        )}
-        {tab === "card" && (
-          <PassportSlot
-            uid={data.uid}
-            botId={botId}
-            spaceId={space}
-            canEdit={data.admin && !!item}
-          />
-        )}
-        {tab === "workflow" && <p>当前启用 {item.routines} 个定时工作流。</p>}
-        {tab === "apps" && <p>单独授权的应用共 {item.apps} 个。账号凭据由连接所有人管理。</p>}
-        {tab === "memory" && <p>当前实例有 {item.memory} 份记忆文档。成员的私人记忆不共享。</p>}
-        {tab === "computer" && (
-          <p>
-            {item.bound ? "已绑定本机 Orca" : "尚未绑定电脑"}。仅实例所有人可为自己的 Bot 配对设备。
-          </p>
-        )}
-        {(tab === "workflow" || tab === "memory") && (
-          <ServiceNote key={tab} section={tab} item={item} pending={pending} submit={submit} />
-        )}
-        {["apps", "computer"].includes(tab) && (
-          <>
-            <p className="text-body-sm text-muted-foreground">
-              {tab === "apps"
-                ? "公共岗位的应用变更需核对岗位授权。"
-                : "公共岗位不开放个人电脑配对。需要调整服务范围时请由负责人办理。"}
+    <BotDetailShell
+      {...frame}
+      name={item.name}
+      group="公共服务"
+      position="公共服务岗"
+      canEditPassport={data.admin && canEditPassport}
+      bound={item.bound}
+      pending={pending}
+      onTabChange={() => {
+        if (!mutation.isPending) mutation.reset();
+      }}
+      portrait={<BotAvatar identity={botId} color={frame.instance?.color ?? ""} size={42} />}
+      rename={(name) => submit({ action: "card", name, description: item.description })}
+    >
+      {(tab) => (
+        <div className="flex min-w-0 flex-col gap-4" key={item.baseline}>
+          {tab === "persona" && <Persona item={item} submit={submit} pending={pending} />}
+          {tab === "positions" && (
+            <>
+              <p>{item.brief || "公共代表岗"}</p>
+              {manage && <CompanyWorkspacesPage embedded managedPost={botId} key={botId} />}
+              <CurrentNorm inline />
+            </>
+          )}
+          {tab === "skills" && <BotSkillControlPanel space={space} botId={botId} />}
+          {tab === "card" && (
+            <CardFields
+              name={item.name}
+              description={item.description}
+              pending={pending}
+              submit={(value) => submit({ action: "card", name: item.name, ...value })}
+            />
+          )}
+          {tab === "card" && (
+            <PassportSlot
+              uid={data.uid}
+              botId={botId}
+              spaceId={space}
+              canEdit={data.admin && canEditPassport}
+            />
+          )}
+          {tab === "workflow" && (
+            <p>{item.routines ? `已启用 ${item.routines} 个定时工作流` : "未绑定多岗协作流程"}</p>
+          )}
+          {tab === "apps" && <p>单独授权的应用共 {item.apps} 个。账号凭据由连接所有人管理。</p>}
+          {tab === "memory" && <p>当前实例有 {item.memory} 份记忆文档。成员的私人记忆不共享。</p>}
+          {tab === "computer" && (
+            <p>
+              {item.bound ? "已绑定本机 Orca" : "尚未绑定电脑"}。仅实例所有人可为自己的 Bot
+              配对设备。
             </p>
-            <div className="flex flex-wrap gap-4">
-              {post && (
-                <Link
-                  className="text-link"
-                  to={
-                    "/w/org/ai-orgs/bots/" +
-                    encodeURIComponent(botId) +
-                    "?" +
-                    new URLSearchParams({ publicBot: botId, managePost: "1" })
-                  }
-                >
-                  查看本岗负责人及办理权限
-                </Link>
-              )}
-              <Link
-                className="text-link"
-                to={`/w/org/appointments?${new URLSearchParams({ space })}`}
-              >
-                申请岗位变更
-              </Link>
-            </div>
-          </>
-        )}
-        {mutation.isError && <Notice tone="error">{mutation.error.message}</Notice>}
-        {mutation.isSuccess && <Notice tone="success">已保存</Notice>}
-      </Card>
-    </div>
+          )}
+          {tab === "memory" && <ServiceNote item={item} pending={pending} submit={submit} />}
+          {tab === "apps" && home && frame.instance && (
+            <PublicLedger ctx={{ uid: data.uid, home, bot: botId }} profile />
+          )}
+          {mutation.isError && <Notice tone="error">{mutation.error.message}</Notice>}
+          {mutation.isSuccess && <Notice tone="success">已保存</Notice>}
+        </div>
+      )}
+    </BotDetailShell>
   );
 }
 function Persona({
@@ -226,10 +182,14 @@ function Persona({
   return (
     <>
       <Field>
-        <FieldLabel htmlFor={id}>长期指令、语气和习惯</FieldLabel>
+        <FieldLabel htmlFor={id}>补充指令与沟通偏好（选填）</FieldLabel>
+        <p className="text-body-sm text-muted-foreground">
+          岗位职责在「岗位与规范」中管理。这里可以留空。
+        </p>
         <Textarea
           id={id}
           className="min-h-48"
+          placeholder="答复咨询时先列办理条件，再说明所需材料。"
           maxLength={20000}
           value={text}
           disabled={pending}
@@ -263,24 +223,20 @@ function Persona({
 }
 
 function ServiceNote({
-  section,
   item,
   pending,
   submit,
 }: {
-  section: "workflow" | "memory";
   item: PublicProfile;
   pending: boolean;
   submit: (value: object) => void;
 }) {
   const id = useId();
-  const note = item.notes?.[`service/${section}.md`];
+  const note = item.notes?.["service/memory.md"];
   const [content, set] = useState(note?.content ?? "");
   return (
     <Field>
-      <FieldLabel htmlFor={id}>
-        {section === "workflow" ? "服务工作流操作指引" : "公共协作记忆"}
-      </FieldLabel>
+      <FieldLabel htmlFor={id}>公共协作记忆</FieldLabel>
       <Textarea
         id={id}
         rows={7}
@@ -289,13 +245,17 @@ function ServiceNote({
         onChange={(e) => set(e.currentTarget.value)}
       />
       <p className="text-body-sm text-muted-foreground">
-        保存到此服务 Bot 的专属文档。
-        {section === "workflow" ? "自动执行仍需通过岗位配置审批。" : "仅记录获准公开的交接内容。"}
+        保存到此服务 Bot 的专属文档。 仅记录获准公开的交接内容。
       </p>
       <Button
         disabled={pending || !content.trim() || content === note?.content}
         onClick={() =>
-          submit({ action: "serviceNote", section, content, revision: note?.revision ?? 0 })
+          submit({
+            action: "serviceNote",
+            section: "memory",
+            content,
+            revision: note?.revision ?? 0,
+          })
         }
       >
         保存服务文档

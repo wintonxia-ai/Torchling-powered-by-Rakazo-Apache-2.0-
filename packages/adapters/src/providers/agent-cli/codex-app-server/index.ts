@@ -1,22 +1,27 @@
 import { createHash } from "node:crypto";
 import { EventEmitter, on, once } from "node:events";
+import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { Readable, Writable } from "node:stream";
 
 import type { Id, PermissionMode, ReasoningEffort } from "@rakazo/contracts/stage-a";
 import { discoverCodexProtocol, IdSchema } from "@rakazo/contracts/stage-a";
 
-type Options = { permissionMode: PermissionMode; reasoningEffort: ReasoningEffort };
+type Options = {
+  developerInstructions?: string;
+  permissionMode: PermissionMode;
+  reasoningEffort: ReasoningEffort;
+};
 export type NativeScope = { mode: "full_access"; cwd: string; model: string; guard(): void };
 function safety(options?: Options) {
-  if (options?.permissionMode === "full_access")
-    return { approvalPolicy: "never", sandbox: "danger-full-access" };
+  if (options?.permissionMode === "full_access") throw Error("native_approval_unavailable");
   if (!options) return { approvalPolicy: "on-request", sandbox: "read-only" };
   const read = options.permissionMode === "read_only";
   return {
     approvalPolicy: read ? "never" : "on-request",
     sandbox: read ? "read-only" : "workspace-write",
     config: {
+      ...(options.developerInstructions !== undefined ? { project_doc_max_bytes: 2400 } : {}),
       ...(read ? { "features.shell_tool": false, "features.unified_exec": false } : {}),
       ...(options.reasoningEffort === "default"
         ? {}
@@ -31,6 +36,7 @@ type Wire = {
 };
 type Json = Record<string, unknown>;
 type SnapshotTools = {
+  state?: string;
   cwd: string;
   definitions: readonly { name: string; description: string; inputSchema: object }[];
   invoke(name: string, args: Json): string;
@@ -253,16 +259,8 @@ export class AppServer {
     });
   }
   private checkScope(cwd: string, options?: Options) {
-    if (this.native || options?.permissionMode === "full_access") {
-      if (
-        this.native?.mode !== "full_access" ||
-        this.native.cwd !== cwd ||
-        options?.permissionMode !== "full_access" ||
-        this.native.model !== this.validatedModel
-      )
-        throw Error("native scope required");
-      this.native.guard();
-    }
+    if (this.native || options?.permissionMode === "full_access")
+      throw Error("native_approval_unavailable");
     if (this.snapshot && (options?.permissionMode !== "read_only" || this.snapshot.cwd !== cwd))
       throw Error("snapshot requires read-only scope");
   }
@@ -276,17 +274,6 @@ export class AppServer {
       this.validatedModel = undefined;
       this.fail();
       throw Error("MODEL_MISMATCH 请重新选择已授权的执行模型，线程返回的模型不一致或无法核实");
-    }
-    if (this.native) {
-      this.native.guard();
-      if (
-        response.cwd !== this.native.cwd ||
-        response.approvalPolicy !== "never" ||
-        object(response.sandbox).type !== "dangerFullAccess"
-      ) {
-        this.fail();
-        throw Error("native policy not confirmed");
-      }
     }
     if (this.snapshot) {
       const sandbox = response.sandbox === undefined ? undefined : object(response.sandbox);
@@ -344,13 +331,45 @@ export class AppServer {
     this.validatedModel = this.ready ? model : undefined;
     return capabilities(true, true, this.ready);
   }
+  // Only the job's disposable CODEX_HOME may receive these settings. A
+  // thread/start success by itself does not report effective instructions.
+  private async configureSnapshot(cwd: string, instructions: string) {
+    const state = this.snapshot?.state;
+    if (!state || !instructions.trim() || Buffer.byteLength(instructions) > 3100)
+      throw Error("unverified instruction scope");
+    const filePath = join(state, "config.toml");
+    const receipt = await this.rpc("config/batchWrite", {
+      filePath,
+      edits: [
+        { keyPath: "developer_instructions", value: instructions, mergeStrategy: "replace" },
+        { keyPath: "project_doc_max_bytes", value: 2400, mergeStrategy: "replace" },
+      ],
+    });
+    if (
+      receipt.status !== "ok" ||
+      receipt.filePath !== filePath ||
+      receipt.overriddenMetadata != null
+    )
+      throw Error("instruction settings refused");
+    await this.confirmSnapshot(cwd, instructions);
+  }
+  private async confirmSnapshot(cwd: string, instructions: string) {
+    const read = await this.rpc("config/read", { cwd, includeLayers: false });
+    const config = object(read.config);
+    if (config.developer_instructions !== instructions || config.project_doc_max_bytes !== 2400)
+      throw Error("unverified instruction settings");
+  }
   async open(cwd: string, model: string, options?: Options) {
     if (!this.ready || this.busy || this.threadId || this.validatedModel !== model)
       throw Error("unavailable");
     this.checkScope(cwd, options);
     this.busy = true;
     try {
+      const developerInstructions = options?.developerInstructions;
+      if (developerInstructions !== undefined)
+        await this.configureSnapshot(cwd, developerInstructions);
       const r = await this.rpc("thread/start", {
+        ...(developerInstructions !== undefined ? { developerInstructions } : {}),
         cwd,
         model,
         ...safety(options),
@@ -365,11 +384,24 @@ export class AppServer {
               })),
             }
           : {}),
-        ephemeral: !!this.native,
+        ephemeral: developerInstructions !== undefined,
       });
       this.checkThread(r, model);
+      if (developerInstructions !== undefined) {
+        if (
+          !this.snapshotVerified ||
+          (r.developerInstructions !== undefined &&
+            r.developerInstructions !== developerInstructions) ||
+          (r.config !== undefined && object(r.config).project_doc_max_bytes !== 2400)
+        )
+          throw Error("unverified thread policy");
+        await this.confirmSnapshot(cwd, developerInstructions);
+      }
       this.threadId = IdSchema.parse(object(r.thread).id);
       return this.threadId;
+    } catch (error) {
+      this.fail();
+      throw error;
     } finally {
       this.busy = false;
     }
@@ -434,7 +466,11 @@ export class AppServer {
     return { status, exit };
   }
   async resume(threadId: string, cwd: string, verifiedInactive: boolean, options?: Options) {
-    if (this.native || options?.permissionMode === "full_access")
+    if (
+      this.native ||
+      options?.permissionMode === "full_access" ||
+      options?.developerInstructions !== undefined
+    )
       throw Error("native history disabled");
     const model = this.validatedModel;
     this.checkScope(cwd, options);

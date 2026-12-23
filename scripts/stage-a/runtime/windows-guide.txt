@@ -1,8 +1,19 @@
-炬灵 CLI 3.0.7 使用说明
+炬灵 CLI 3.0.8 使用说明
 
 适用于 64 位 Windows。请先安装 64 位 Node.js 24 或更高版本。
 完整解压到本地文件夹，在这个文件夹的地址栏输入 cmd，按回车。
 本包不含第三方引擎。请在本机安装并登录想使用的工具，可以同时安装多款。
+
+发行候选版的执行限制
+
+3.0.7 可继续连接、盘点和对账。需要四维指令或目录保护时请升级，重新预览授权并确认绑定。
+3.0.8 执行前须核验服务端 Ed25519 签名、设备、引擎、目录和有效期。管理员应通过受保护的
+本机环境独立下发 TORCHLING_HARNESS_KID 和 TORCHLING_HARNESS_SPKI（DER 公钥的标准 Base64）。
+请勿从聊天、工作目录或派发消息里复制公钥。签名私钥只保留在服务端。
+目前仅 Codex 只读模式可尝试执行，须通过隔离、配置回读和线程策略核验。MiMo、Cursor 和
+DeepSeek Harness 暂限盘点，尚不能核验高优先级指令。所有引擎的完全访问执行均暂停。
+预检不会修改原目录。若存在链接、高危配置或冲突技能，任务将停止。请改选已核实的安全目录。
+历史消息仅带本会话最近六条授权文字摘要。暂不支持附件和提及。
 
 一、检查电脑
 
@@ -44,7 +55,7 @@ torchling-runtime.cmd start --allow-readonly-root "D:\授权资料"
 仅想查看安装状态时可用 torchling-runtime.cmd start。重启后请重新运行合适的连接命令。
 按 Ctrl+C 断开。查看连接记录用 torchling-runtime.cmd status，解除配对用 torchling-runtime.cmd logout。
 
-完全访问（本机 Windows 用户权限）
+完全访问盘点（本版不派发完全访问任务）
 
    torchling-runtime.cmd doctor --allow-full-access-root "D:\授权工作目录" --json
    torchling-runtime.cmd start --allow-full-access-root "D:\授权工作目录"
@@ -74,7 +85,7 @@ DeepSeek Harness 使用其桌面程序与配套脚本。请保留安装目录原
 可用 TORCHLING_AGENT_ID 限定允许自检的引擎，用逗号分隔 codex,xiaomi,dsh,cursor。
 如需指明入口，可设置 TORCHLING_CODEX、TORCHLING_XIAOMI、TORCHLING_DSH、TORCHLING_CURSOR。
 为这些变量名加 _SHA256 固定核准过的程序摘要，多文件安装额外加 _BUNDLE_SHA256 固定依赖摘要。
-先升级服务端再启用 3.0.7。请按 inspect 输出独立核对新 hostDigest，同步更新准入版本与摘要。
+先升级服务端再启用 3.0.8。请按 inspect 输出独立核对新 hostDigest，同步更新准入版本与摘要。
 连接后按服务端一次性挑战探测，60 秒内须完成上报。发送后单独等待对账最多 45 秒。
 若提示能力上报被拒，请用 status 查看原因码并联系管理员。上报不依赖本机挂钟，执行许可仍需系统时间准确。
 请使用独立核验过的值。程序或依赖更新后需重新核验。服务器需逐条核对 agentId、protocolVersion、

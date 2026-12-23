@@ -97,7 +97,11 @@ export function configureRuntime(
     stage?.execution,
   );
   if (nativeDb)
-    installChat(prisma, { orgId: org, nativeDb, operations: native.operations }, signal);
+    installChat(
+      prisma,
+      { orgId: org, nativeDb, operations: native.operations, harness: { pool, env: boot.env } },
+      signal,
+    );
   return { nativeDb, native };
 }
 export function runtimeService(
@@ -139,6 +143,7 @@ export function runtimeService(
           find,
           delivery,
           execution?.fullAccessHosts,
+          boot.env.STAGE_A_RUNTIME_LEGACY_READONLY === "1",
         )
       : undefined;
   const ops = operations ?? (execution?.enabled ? injected : undefined);

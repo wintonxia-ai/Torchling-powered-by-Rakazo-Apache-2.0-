@@ -1,18 +1,16 @@
 import { randomUUID } from "node:crypto";
-import {
-  FullAccessGrantSchema,
-  runtimeScopeDigest,
-  runtimeScopeInput,
-} from "@rakazo/contracts/stage-a";
+import { FullAccessGrantSchema } from "@rakazo/contracts/stage-a";
 import type { scanLocal } from "../discovery/probe-agents.js";
 import { readonlyDiscovery, runtimeVersion } from "../discovery/probe-agents.js";
 import { jobReference } from "../evidence/collect.js";
+import { EnvelopeWindow, verifyEnvelope } from "../harness/envelope.js";
 import { Turn } from "../harness/turn.js";
 import type { NativeEngine, NativeScan } from "../platform/win32/full-access.js";
 import type { verifyIsolation } from "../platform/win32/isolation.js";
 import type { Dispatch, Frame, Identity, Proof } from "../transport/protocol.js";
-import { digest, verify } from "../transport/protocol.js";
+import { digest, dispatchIdentity, verify } from "../transport/protocol.js";
 import { checkRoot } from "../workspace/readonly.js";
+import { preflightRepository } from "../workspace/repository-policy.js";
 import type { RuntimePorts } from "./index.js";
 
 // Keep the raw directory confined to the turn context. The durable identity
@@ -69,6 +67,7 @@ export function readonlyHost(
   treeFixture = false,
 ): RuntimePorts {
   const attempts = new Map<string, Attempt>();
+  const envelopes = new EnvelopeWindow();
   const multi = "initial" in source ? source : undefined;
   let current = multi?.initial;
   let running: Promise<Scan> | undefined;
@@ -166,17 +165,23 @@ export function readonlyHost(
           grant.workId !== f.workId ||
           grant.admissionDigest !== digest(proof) ||
           Date.parse(grant.expiresAt) > Date.now() + 120000 ||
-          runtimeScopeDigest(grant, p, f.lease, f.runId, digest) !== f.lease.scopeDigest
+          digest(dispatchIdentity(f)) !== f.lease.scopeDigest
         )
           throw Error("native grant rejected");
       }
-      const identity = runtimeScopeInput(q, p, f.lease, f.runId, digest);
+      const identity = dispatchIdentity(f);
       verify(f, f.lease, identity, Date.now());
+      const signed = verifyEnvelope(f, sandbox.agent, runtimeVersion);
       const prior = attempts.get(f.runId);
       if (prior) {
-        if (prior.frame.digest !== f.digest) freeze(prior);
+        if (prior.frame.digest !== f.digest || prior.frozen) {
+          freeze(prior);
+          throw Error("harness_replay");
+        }
         return;
       }
+      if (!envelopes.accept(signed, f)) throw Error("harness_replay");
+      preflightRepository(root);
       const a = { sandbox, frame: f, identity, until: 0, permit: permitLatch(), frozen: false };
       attempts.set(f.runId, a);
       watch(a, Date.now() + 4000);
@@ -238,6 +243,13 @@ export function readonlyHost(
     },
     async start(frame, guard, checkpoint, event, approval, update) {
       const a = get(frame.runId);
+      if (
+        a.done ||
+        a.frozen ||
+        a.frame.digest !== frame.digest ||
+        a.frame.connectionId !== frame.connectionId
+      )
+        throw Error("harness_replay");
       const { sandbox } = a;
       const root = sandbox.root;
       const { runId, deviceId, connectionId, lease } = frame;
@@ -267,6 +279,9 @@ export function readonlyHost(
           p = frame.profile;
         if (!q || !p || a.frozen) return false;
         authorized();
+        preflightRepository(root);
+        const signed = verifyEnvelope(frame, sandbox.agent, runtimeVersion);
+        authorized();
         const launched =
           "native" in sandbox
             ? await sandbox.launch(() => (a.frozen ? 0 : a.until), p.modelId)
@@ -284,6 +299,7 @@ export function readonlyHost(
           const turn = new Turn(
             ("driver" in launched ? launched.driver : sandbox.driver).createHarness(task, {
               work: workspace.work,
+              state: "snapshot" in launched ? launched.snapshot.state : undefined,
               guard: authorized,
               ...(native ? { native: { mode: "full_access" as const, model: p.modelId } } : {}),
             }),
@@ -304,7 +320,8 @@ export function readonlyHost(
               model: p.modelId,
               profile: p,
               identity: a.identity,
-              input: frame.step.layers[7].map((x) => x.body).join("\n"),
+              input: signed.input,
+              developerInstructions: signed.developerInstructions,
               process: digest(task.processRef),
               lock: digest(workspace.job),
               cursor: "0",
@@ -351,6 +368,7 @@ export function readonlyHost(
                 }
               },
               revalidate: async () => {
+                verifyEnvelope(frame, sandbox.agent, runtimeVersion);
                 authorized();
                 return true;
               },
@@ -358,6 +376,7 @@ export function readonlyHost(
                 a.proof = { ...proof, session: digest(proof.session), turn: digest(proof.turn) };
                 checkpoint(a.proof);
               },
+              repositoryCheck: () => preflightRepository(root),
               refused() {
                 observe?.(runId, "denied", 1);
               },
