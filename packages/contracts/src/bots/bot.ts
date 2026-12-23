@@ -144,6 +144,8 @@ export const CreateBotInput = z.object({
   color: BotAvatarValueSchema.optional(),
   /** Ignored: a new bot takes its owner's set. Older apps still send one. */
   avatarSet: BotAvatarSetSchema.optional(),
+  /** Explicit studio choice, including a deliberate selection of the current default. */
+  selectedAvatarSet: BotAvatarSetSchema.optional(),
   /** Organic body family (0-9); the server picks a matching id unless one is reserved. */
   avatarFamily: z.number().int().min(0).max(9).optional(),
   /** Unset follows the deployment's default computer. */

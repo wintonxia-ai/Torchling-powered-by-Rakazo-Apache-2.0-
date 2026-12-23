@@ -30,6 +30,7 @@ import { visibleLabel } from "../../components/doc-host/types";
 import { Notice } from "../../components/Notice";
 
 import { TorchlingModal } from "../../components/TorchlingModal";
+import { SpaceMembers } from "./BotDriveAccess";
 import type { Item, Page, RequestFiles, Space } from "./client";
 import { ancestors, client, failure, fileParams, formatSize } from "./client";
 
@@ -236,7 +237,20 @@ export function SpaceGuide({
 }
 
 export function FilePane(props: Props) {
-  return <Disk key={JSON.stringify([props.space.id, props.parent, props.view])} {...props} />;
+  const params = new URLSearchParams(window.location.search);
+  const [closed, dismiss] = useState(false);
+  const access =
+    params.get("disk") === props.space.id && params.get("grantBot") && props.space.authority;
+  return (
+    <>
+      <Disk key={JSON.stringify([props.space.id, props.parent, props.view])} {...props} />
+      {access && !closed && (
+        <TorchlingModal title="授予微盘读取权限" onClose={() => dismiss(true)}>
+          <SpaceMembers space={props.space} request={props.request} />
+        </TorchlingModal>
+      )}
+    </>
+  );
 }
 function FirstUpload({ create }: { create: () => void }) {
   const picker = useResumablePicker();

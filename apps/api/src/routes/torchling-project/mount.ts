@@ -217,6 +217,12 @@ async function answer(c: Context, run: () => Promise<Response>): Promise<Respons
   try {
     return await run();
   } catch (failure) {
+    if (
+      failure instanceof Error &&
+      "meta" in failure &&
+      (failure.meta as { code?: string })?.code === "P0409"
+    )
+      return c.json(error("项目已归档，请先恢复", "PROJECT_ARCHIVED"), 409);
     if (failure instanceof ClientError) {
       return c.json(error(failure.message, failure.code), clientErrorStatus(failure.kind));
     }

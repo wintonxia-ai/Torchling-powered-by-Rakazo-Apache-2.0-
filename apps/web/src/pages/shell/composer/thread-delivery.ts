@@ -1,5 +1,4 @@
 import type { Bot, ThreadMessage, ThreadSnapshot } from "@rakazo/contracts";
-import { skipToken, useQuery } from "@tanstack/react-query";
 import { isPendingSendMessage } from "../../../lib/composer/pending-send";
 import { queryClient } from "../../../lib/query/query";
 
@@ -36,25 +35,6 @@ export function includesReceipt(bot: Target, snapshot: ThreadSnapshot, seq: numb
   );
 }
 
-export function messageCount(messages: ThreadMessage[], state?: Delivery) {
-  const stored = messages.filter((m) => !m.id || !isPendingSendMessage(m));
-  if (
-    !state ||
-    (state.seq !== undefined && stored.some((m) => m.seq === state.seq && m.role === "user"))
-  )
-    return String(stored.length);
-  return stored.length ? `${stored.length} · ${state.phase}` : state.phase;
-}
-
-export function useMessageCount(
-  uid: string,
-  bot: Target,
-  messages: ThreadMessage[],
-  enabled: boolean,
-) {
-  const { data } = useQuery<Delivery>(
-    { queryKey: deliveryKey(uid, bot), queryFn: skipToken },
-    queryClient,
-  );
-  return messageCount(messages, enabled ? data : undefined);
+export function messageCount(messages: ThreadMessage[], _receipt?: Delivery) {
+  return String(messages.filter((m) => !m.id || !isPendingSendMessage(m)).length);
 }

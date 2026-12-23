@@ -1,6 +1,6 @@
 import { selectedSkill, skillReference } from "@rakazo/core";
 import { Button, OptionSelect } from "@rakazo/ui-web";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   AtSign,
   BookOpen,
@@ -14,14 +14,15 @@ import {
   Shrink,
   Slash,
   Target,
-  Upload,
   X,
 } from "lucide-react";
 import type { KeyboardEvent, ReactNode, RefObject } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Notice } from "../../../components/Notice";
-import { useUploadPicker } from "../../../components/rich-preview/FileDropOverlay";
+import { PersonalDemonstration } from "../../../components/teach/TeachComputerOverlay";
+import { runsOnUserMachine } from "../../../lib/computers/computer-sandbox";
 import { useQueryUserId } from "../../../lib/query/query";
+import { rpcForSpace } from "../../../lib/query/rpc";
 import { useEventListener } from "../../../lib/use-event-listener";
 import { MentionHelp } from "../../../stage-a/live/Experience";
 import type { Catalog } from "../../torchling/permissions/client";
@@ -32,6 +33,8 @@ import {
 } from "../../torchling/permissions/GrokOrgPermissionsPanel";
 import { useContextRing } from "./ContextRing";
 import { useGoalTarget } from "./GoalTarget";
+import type { Proposal } from "./PlanCard";
+import { PlanCard } from "./PlanCard";
 import type { Draft } from "./TeachCard";
 import { TeachCard } from "./TeachCard";
 
@@ -61,6 +64,7 @@ type Props = {
   channel?: "service" | "supervision";
   conversation?: string;
   field: RefObject<HTMLInputElement | HTMLTextAreaElement | null>;
+  execute?: (text: string, nonce: string) => Promise<boolean>;
   pick?: () => void;
   files?: File[];
   clearFiles?: () => void;
@@ -77,6 +81,7 @@ function useActiveBar({
   field,
   channel,
   conversation,
+  execute,
   pick,
   files,
   clearFiles,
@@ -84,7 +89,6 @@ function useActiveBar({
 }: Props) {
   const enabled = !!botId && import.meta.env.VITE_TORCHLING_V3 === "1";
 
-  const upload = useUploadPicker();
   const base = `bots/${encodeURIComponent(botId)}`;
   const { query } = usePolicy(`${base}/composer`, enabled);
   const data = query.isError ? undefined : query.data;
@@ -103,7 +107,11 @@ function useActiveBar({
   const binding = useRef("");
   const valid = (generation: number) =>
     generation === generationRef.current && active.current === sessionKey;
-  const ctx = useContextRing(botId, enabled ? effectiveSessionId || undefined : undefined);
+  const ctx = useContextRing(
+    botId,
+    enabled ? effectiveSessionId || undefined : undefined,
+    data?.spaceId,
+  );
   const [mode, setMode] = useState<Mode>();
   const [popup, setPopup] = useState<"more" | "terminal" | "mention" | "slash">();
   const [settings, setSettings] = useState(false);
@@ -116,6 +124,24 @@ function useActiveBar({
   const root = useRef<HTMLDivElement>(null);
   const file = useRef<HTMLInputElement>(null);
   const lock = useRef(false);
+  const [proposal, setProposal] = useState<Proposal>();
+  const [demo, showDemo] = useState<string>();
+  const [teachText, setTextMode] = useState(false);
+  const [goalId, setGoalId] = useState("");
+  const planRequest = useRef<{ value: string; id: string } | undefined>(undefined);
+  const cloud = useQuery({
+    queryKey: ["composer-computer", uid, data?.spaceId, botId],
+    enabled: mode === "teach" && data?.kind === "private" && !!botId && !channel,
+    queryFn: () => rpcForSpace(data?.spaceId ?? "").computer.status({ botId }),
+    retry: false,
+    gcTime: 0,
+  });
+  const graphical =
+    cloud.data &&
+    !cloud.isError &&
+    !cloud.data.controlledByOther &&
+    !runsOnUserMachine(cloud.data) &&
+    cloud.data.state !== "error";
   const [plan, setPlan] = useState("");
   const goal = useGoalTarget(data, botId, mode === "goal", busy, sessionKey);
   const resetGoal = goal.reset;
@@ -130,17 +156,18 @@ function useActiveBar({
     setDraft(undefined);
     setPopup(undefined);
     setPlan("");
+    setProposal(undefined);
+    showDemo(undefined);
+    setGoalId("");
+    setTextMode(false);
+    planRequest.current = undefined;
     return () => {
       generationRef.current++;
       active.current = "";
     };
   }, [sessionKey, resetGoal]);
 
-  const plans = (data?.skills ?? []).filter(
-    (s) =>
-      /^(计划|计划技能|任务计划|制定计划|执行计划|plan|planning)$/iu.test(s.name.trim()) ||
-      /^torchling-role-(?:plan|planning)$/i.test(s.key),
-  );
+  const plans = data?.skills ?? [];
   const previous = useRef(text);
   const terminal = data?.terminal;
   const end = Math.min(caret ?? text.length, text.length);
@@ -174,9 +201,11 @@ function useActiveBar({
     generationRef.current++;
     binding.current = sessionKey;
     goal.reset();
-    setPlan(
-      next === "plan" && plans.length === 1 && plans[0] ? skillReference(botId, plans[0]) : "",
-    );
+    setPlan("");
+    setTextMode(false);
+    setProposal(undefined);
+    setGoalId("");
+    planRequest.current = undefined;
     setMode(next);
     setDraft(undefined);
     setError("");
@@ -211,6 +240,10 @@ function useActiveBar({
 
   function attach() {
     close();
+    if (mode !== "teach" && channel === "service" && !pick) {
+      setError("当前岗位未开放附件上传");
+      return;
+    }
     if (pick && mode !== "teach") pick();
     else file.current?.click();
   }
@@ -221,17 +254,19 @@ function useActiveBar({
   });
   const items: Item[] =
     menu === "mention"
-      ? (data?.mentions ?? []).map((m) => ({
-          label: m.name,
-          hint: m.kind,
-          icon: m.kind === "文件" ? <FileText size={16} /> : <AtSign size={16} />,
-          run: () => {
-            if (m.kind !== "Bot" || !bindBot) return insert(`@${m.name} `);
-            bindBot(m.id, m.name, start, end);
-            close();
-            focus();
-          },
-        }))
+      ? (data?.mentions ?? [])
+          .filter((m) => m.kind !== "文件")
+          .map((m) => ({
+            label: m.name,
+            hint: m.kind,
+            icon: m.kind === "文件" ? <FileText size={16} /> : <AtSign size={16} />,
+            run: () => {
+              if (m.kind !== "Bot" || !bindBot) return insert(`@${m.name} `);
+              bindBot(m.id, m.name, start, end);
+              close();
+              focus();
+            },
+          }))
       : menu === "slash"
         ? [
             {
@@ -268,23 +303,11 @@ function useActiveBar({
           ]
         : [
             {
-              label: pick && upload && mode !== "teach" ? "添加附件到草稿" : "添加附件",
+              label: mode === "teach" ? "添加带教示例" : "上传文件 / 图片",
               icon: <Paperclip size={16} />,
               hint: "Ctrl+U",
               run: attach,
             },
-            ...(pick && upload
-              ? [
-                  {
-                    label: "立即上传到会话",
-                    icon: <Upload size={16} />,
-                    run: () => {
-                      close();
-                      upload();
-                    },
-                  },
-                ]
-              : []),
           ];
   const rows = items.filter(
     (item) =>
@@ -340,12 +363,26 @@ function useActiveBar({
     const current = () => valid(generation);
     if (!current()) return null;
     if (mode === "teach") {
+      if (!data?.spaceId || !effectiveSessionId || channel || data.kind !== "private")
+        throw Error("请在本人私人 Bot 会话中带教");
+      if (graphical && !teachText) {
+        if (files?.length) throw Error("演示时请先移除普通附件，或选择文字带教并将文本作为示例。");
+        showDemo(value);
+        return null;
+      }
       const refs = await Promise.all((files ?? []).map(readExample));
       if (!current()) return null;
-      const card = await api<Draft>(`${base}/teach-task`, {
-        text: [value, ...refs].join("\n"),
-        captureSource: "chat_teach",
-      });
+      const card = await api<Draft>(
+        `${base}/teach-task`,
+        {
+          text: [value, ...refs].join("\n"),
+          captureSource: "chat_teach",
+          threadId: effectiveSessionId,
+        },
+        "POST",
+        undefined,
+        data.spaceId,
+      );
       if (!current()) return null;
       setDraft(card);
       setMode(undefined);
@@ -356,18 +393,31 @@ function useActiveBar({
       if (!effectiveSessionId || binding.current !== sessionKey) throw Error("请先选择当前对话。");
       const result = await goal.save(value, current);
       if (!current()) return null;
+      setGoalId(result.id);
       setNotice(result.notice);
       setMode(undefined);
       return result.prompt;
     }
-    if (mode === "plan" && !plan)
-      throw Error(
-        plans.length ? "请选择要使用的计划技能" : "该 Bot 尚未装备计划技能，请先在档案中添加。",
+    if (mode === "plan") {
+      if (!data?.spaceId || !effectiveSessionId) throw Error("请先选择会话");
+      if (files?.length) throw Error("请先移除附件，或在对话中单独提交附件后再制定计划。");
+      const text = plan + value;
+      if (planRequest.current?.value !== text)
+        planRequest.current = { value: text, id: crypto.randomUUID() };
+      const result = await api<Proposal>(
+        `${base}/plans`,
+        { threadId: effectiveSessionId, text, requestId: planRequest.current.id },
+        "POST",
+        undefined,
+        data.spaceId,
       );
-    const message =
-      mode === "plan"
-        ? `${plan}仅生成分步计划，列明风险和验收标准。在我确认前不要执行。\n${value}`
-        : value;
+      if (current()) {
+        setProposal(result);
+        setMode(undefined);
+      }
+      return "";
+    }
+    const message = value;
     const menu = await api<Catalog>(`${base}/composer`);
     if (!current()) return null;
     if (!selectedSkill(message, botId, menu.skills))
@@ -377,7 +427,7 @@ function useActiveBar({
   }
   async function submit(send: (s: string) => void) {
     const generation = generationRef.current;
-    const prepared = await prepare(text);
+    const prepared = await prepare(!text.trim() && files?.length && !mode ? "请查看附件" : text);
     if (!valid(generation) || prepared === null) return;
     if (prepared) send(prepared);
     else change("");
@@ -413,26 +463,108 @@ function useActiveBar({
       </Button>
     ) : null;
   const info =
-    enabled && (draft || notice || error || busy || mode) ? (
+    enabled && (proposal || draft || notice || error || busy || mode) ? (
       <div
         className={
           "col-span-full w-full min-w-0 pb-2 " +
-          (draft || notice || error || busy || mode === "goal" || mode === "plan"
+          (proposal ||
+          draft ||
+          notice ||
+          error ||
+          busy ||
+          mode === "goal" ||
+          mode === "plan" ||
+          mode === "teach"
             ? ""
             : "sm:hidden")
         }
       >
         {chip("sm:hidden")}
         {goal.picker}
+        {mode === "teach" && (
+          <div className="flex flex-wrap items-center gap-2 px-2">
+            <Button
+              type="button"
+              size="sm"
+              disabled={!graphical || busy}
+              variant={graphical && !teachText ? "secondary" : "ghost"}
+              onClick={() => setTextMode(false)}
+            >
+              在云电脑演示操作（推荐）
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={busy}
+              variant={!graphical || teachText ? "secondary" : "ghost"}
+              onClick={() => setTextMode(true)}
+            >
+              口语文字描述规则
+            </Button>
+            <p className="text-caption text-muted-foreground">
+              {graphical && !teachText
+                ? "输入任务目标，发送后确认录制"
+                : cloud.isFetching
+                  ? "正在核对云电脑…"
+                  : "描述步骤和示例，生成草案后只读试跑"}
+            </p>
+          </div>
+        )}
+        {demo && data?.spaceId && (
+          <PersonalDemonstration
+            key={sessionKey}
+            spaceId={data.spaceId}
+            botId={botId}
+            goal={demo}
+            onCancel={(reason) => {
+              showDemo(undefined);
+              if (reason) {
+                setError(reason);
+                setTextMode(true);
+              }
+            }}
+            onDraft={(skill) => {
+              showDemo(undefined);
+              setMode(undefined);
+              setDraft({
+                draftId: skill.id,
+                recording: true,
+                revision: 1,
+                draft: { name: skill.name || skill.goal.slice(0, 80), playbook: skill.playbook },
+              });
+              change("");
+            }}
+          />
+        )}
+        {proposal && data?.spaceId && (
+          <PlanCard
+            value={proposal}
+            base={base}
+            spaceId={data.spaceId}
+            threadId={effectiveSessionId}
+            close={() => setProposal(undefined)}
+            edit={() => {
+              const value = proposal.card.goal;
+              select("plan");
+              change(value);
+            }}
+            execute={
+              execute
+                ? async (text, nonce) =>
+                    active.current === sessionKey && (await execute(text, nonce))
+                : undefined
+            }
+          />
+        )}
         {mode === "plan" && (
           <div className="px-2 text-body-sm text-muted-foreground">
             {plans.length ? (
               <div className="flex items-center gap-2">
-                <span className="shrink-0">计划技能</span>
+                <span className="shrink-0">可选技能</span>
                 <OptionSelect
                   aria-label="计划技能"
                   value={plans.some((s) => skillReference(botId, s) === plan) ? plan : null}
-                  placeholder="选择已装备的版本"
+                  placeholder="内置计划"
                   onValueChange={setPlan}
                   options={plans.map((s) => ({
                     value: skillReference(botId, s),
@@ -440,8 +572,10 @@ function useActiveBar({
                   }))}
                 />
               </div>
+            ) : channel === "service" ? (
+              "仅生成方案，不能执行写操作"
             ) : (
-              "尚未装备计划技能，请先在档案中添加。"
+              "使用内置计划，批准前不会执行操作"
             )}
           </div>
         )}
@@ -451,7 +585,9 @@ function useActiveBar({
               ? "正在提炼示教步骤…"
               : mode === "goal"
                 ? "正在保存目标…"
-                : "正在核对技能版本…"}
+                : mode === "plan"
+                  ? "正在生成计划…"
+                  : "正在核对技能版本…"}
           </p>
         )}
         {error && <Notice tone="error">{error}</Notice>}
@@ -459,6 +595,14 @@ function useActiveBar({
           <div role="status" className="flex items-center gap-2 px-2 text-body-sm">
             <CheckCircle2 size={16} className="text-tone-jade" />
             {notice}
+            {goalId && data?.spaceId && (
+              <a
+                className="shrink-0 text-action-fill"
+                href={`/w/tasks/goals?${new URLSearchParams({ spaceId: data.spaceId, goalId })}`}
+              >
+                查看目标
+              </a>
+            )}
             <Button
               type="button"
               size="icon-sm"
@@ -472,6 +616,9 @@ function useActiveBar({
         )}
         {draft && (
           <TeachCard
+            key={draft.draftId}
+            spaceId={data?.spaceId ?? ""}
+            threadId={effectiveSessionId}
             value={draft}
             base={base}
             close={() => setDraft(undefined)}
@@ -489,7 +636,7 @@ function useActiveBar({
     else {
       setIndex(0);
       setPopup(next);
-      focus();
+      if (next !== "mention") focus();
     }
   }
   const toolbar = enabled ? (
@@ -634,8 +781,8 @@ function useActiveBar({
     enabled,
     toolbar,
     documentMention:
-      enabled && menu === "mention" && typed?.[1] === "@" && !popup
-        ? { start, end, query: typed[2] ?? "" }
+      enabled && menu === "mention"
+        ? { start, end, query: popup ? "" : (typed?.[2] ?? ""), close, focus }
         : undefined,
     info,
     withRing: (picker: ReactNode) =>

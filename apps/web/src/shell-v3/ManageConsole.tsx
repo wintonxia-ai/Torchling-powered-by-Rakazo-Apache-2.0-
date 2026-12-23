@@ -1,4 +1,11 @@
-import { ChartNoAxesColumn, ListChecks, RadioTower, ScanSearch, ShieldCheck } from "lucide-react";
+import {
+  ChartNoAxesColumn,
+  ListChecks,
+  RadioTower,
+  ScanSearch,
+  ShieldCheck,
+  Users,
+} from "lucide-react";
 import { Link, Navigate, useLocation, useSearchParams } from "react-router-dom";
 import { lazyComponent } from "../lib/platform/preload-recovery";
 import { SpaceRpcProvider } from "../lib/query/space-rpc";
@@ -7,6 +14,7 @@ import { CompanyUsageTable } from "../pages/auth/CompanyUsageTable";
 import { CompanyWorkspacesPage } from "../pages/auth/CompanyWorkspacesPage";
 import { TorchlingRouterSettings } from "../pages/model-settings/torchling-router-settings";
 import { DebugWindow } from "../pages/settings/DebugWindow";
+import { MembersPanel } from "../pages/torchling/account/SettingsPanel";
 import { ProjectAdmin } from "../pages/torchling/ProjectAdmin";
 import { GrokOrgPermissionsPanel as OrganizationPermissions } from "../pages/torchling/permissions/GrokOrgPermissionsPanel";
 import { Embedded } from "./Embedded";
@@ -63,6 +71,7 @@ function Collaboration() {
   );
 }
 const sections = {
+  members: [Users, "邀请和管理企业成员"],
   permissions: [ShieldCheck, "配置成员可使用的模型与默认权限"],
   usage: [ChartNoAxesColumn, "查看模型用量与使用情况"],
   debug: [ScanSearch, "检查对话上下文与调试信息"],
@@ -134,6 +143,16 @@ export function ManageConsole({ tab }: { tab?: string }) {
                 bots={data.publicBots}
               />
             )}
+            {active === "members" && home && (
+              <SpaceRpcProvider spaceId={home.id}>
+                <MembersPanel
+                  key={JSON.stringify([data.uid, home.id])}
+                  lifecycleSpace={home.id}
+                  onBack={() => window.history.back()}
+                />
+              </SpaceRpcProvider>
+            )}
+            {active === "members" && !home && <Forbidden />}
             {active === "usage" && data.admin === true && (
               <CompanyUsageTable key={data.uid} enterpriseOnly />
             )}

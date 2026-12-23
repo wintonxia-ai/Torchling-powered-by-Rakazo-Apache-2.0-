@@ -17,7 +17,7 @@ import type { ReactNode } from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Notice } from "../../../components/Notice";
 import { ChatFileZone } from "../../../components/rich-preview/ChatFileZone";
-import { FileButton } from "../../../components/rich-preview/FileDropOverlay";
+
 import { useQueryUserId, useSave } from "../../../lib/query/query";
 import { withSpaceHeaders } from "../../../lib/query/rpc";
 import { useBoundSpaceId } from "../../../lib/query/space-rpc";
@@ -555,7 +555,7 @@ function ActiveChat({
     scroll,
     load: async (jump, before) => {
       const r = await history(
-        url + (before ? "?before=" + encodeURIComponent(before) : ""),
+        url + (before ? `?before=${encodeURIComponent(before)}` : ""),
         AbortSignal.any([jump, signal]),
         projectId,
       );
@@ -597,6 +597,55 @@ function ActiveChat({
       setMore(r.turns.length === 60);
     },
   });
+  const picker = useRef<HTMLInputElement>(null);
+  const [uploading, setUploading] = useState(false);
+  const [pending, setPending] = useState<{ id: string; file: File }[]>([]);
+  const uploaded = useRef(new Set<string>());
+  const uploadLock = useRef(false);
+  function append(files: FileList) {
+    if (busy || !page.canUpload || !files.length) return;
+    const added = Array.from(files);
+    if (pending.length + added.length > 8 || added.some((f) => !f.size || f.size > 50 * 1048576)) {
+      toast.error("最多 8 个附件，每个不超过 50 MB，不能是空文件。");
+      return;
+    }
+    setPending([...pending, ...added.map((file) => ({ id: crypto.randomUUID(), file }))]);
+    setNonce(crypto.randomUUID());
+  }
+  async function sendWithFiles(value: string) {
+    if (uploadLock.current || signal.aborted) return;
+    uploadLock.current = true;
+    setUploading(true);
+    try {
+      for (const { id, file } of pending) {
+        if (!page.canUpload) throw Error("当前岗位未开放附件上传");
+        if (uploaded.current.has(id)) continue;
+        const result = await fetch(`${url}/uploads`, {
+          method: "POST",
+          headers: withSpaceHeaders(
+            {
+              "Content-Type": "application/octet-stream",
+              "x-file-name": encodeURIComponent(file.name),
+              "x-request-id": id,
+            },
+            projectId,
+          ),
+          body: file,
+          signal,
+        });
+        if (!result.ok) throw Error("上传失败，附件保留在草稿中，可重新发送。");
+        uploaded.current.add(id);
+      }
+      if (pending.length)
+        void insights.invalidateQueries({ queryKey: ["torchling", "chat-files"] });
+      if (!signal.aborted) await send.run({ nonce, text: value });
+    } catch (error) {
+      if (!signal.aborted) toast.error(error instanceof Error ? error.message : "发送失败");
+    } finally {
+      uploadLock.current = false;
+      setUploading(false);
+    }
+  }
   const send = usePrivateSend({
     url,
     signal,
@@ -608,6 +657,8 @@ function ActiveChat({
       receipt(r);
       latest();
       if (!input.regenerate) {
+        setPending([]);
+        uploaded.current.clear();
         setText("");
         setReply(undefined);
         setNonce(crypto.randomUUID());
@@ -616,7 +667,7 @@ function ActiveChat({
     },
   });
   const switching = useIsMutating({ mutationKey: ["save-bot-model", bot] }) > 0;
-  const busy = earlier.pending || send.pending || switching;
+  const busy = uploading || earlier.pending || send.pending || switching;
   const quick = useQuickBar({
     botId: restriction ? undefined : bot,
     name,
@@ -624,6 +675,8 @@ function ActiveChat({
     channel: "service",
     conversation: page.conversationId,
     field: composer,
+    pick: page.canUpload ? () => picker.current?.click() : undefined,
+    files: pending.map((p) => p.file),
     change: (s) => {
       setText(s);
       setNonce(crypto.randomUUID());
@@ -778,8 +831,9 @@ function ActiveChat({
         </div>
       ) : (
         <ChatFileZone
+          draftOnly
           available={!restriction && page.canUpload === true}
-          url={url + "/uploads"}
+          url={`${url}/uploads`}
           space={projectId}
           target={name}
         >
@@ -913,10 +967,25 @@ function ActiveChat({
           {!restriction && (
             <form
               className={`${composerClass} relative @container/reply flex-wrap`}
+              onDragOver={(e) => {
+                if (e.dataTransfer.types.includes("Files")) e.preventDefault();
+              }}
+              onDrop={(e) => {
+                if (e.dataTransfer.files.length) {
+                  e.preventDefault();
+                  append(e.dataTransfer.files);
+                }
+              }}
+              onPaste={(e) => {
+                if (e.clipboardData.files.length) {
+                  e.preventDefault();
+                  append(e.clipboardData.files);
+                }
+              }}
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!signal.aborted && !busy && text.trim())
-                  void quick.submit((value) => send.run({ nonce, text: value }));
+                if (!signal.aborted && !busy && (text.trim() || pending.length))
+                  void quick.submit(sendWithFiles);
               }}
             >
               {send.notice}
@@ -933,7 +1002,40 @@ function ActiveChat({
               )}
               {quick.info}
               {quick.toolbar}
-              <FileButton />
+              <input
+                hidden
+                ref={picker}
+                type="file"
+                multiple
+                onChange={(e) => {
+                  if (e.target.files) append(e.target.files);
+                  e.target.value = "";
+                }}
+              />
+              {pending.length > 0 && (
+                <div className="order-first flex w-full min-w-0 flex-wrap gap-1">
+                  {pending.map(({ id, file }) => (
+                    <Button
+                      key={id}
+                      className="max-w-full"
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      aria-label={`移除 ${file.name}`}
+                      disabled={busy}
+                      onClick={() => {
+                        setPending(pending.filter((x) => x.id !== id));
+                        setNonce(crypto.randomUUID());
+                      }}
+                    >
+                      <span className="truncate">{file.name}</span> ×
+                    </Button>
+                  ))}
+                  <span className="text-caption text-muted-foreground">
+                    发送时上传至会话文件，未读取正文。
+                  </span>
+                </div>
+              )}
               <Dictate
                 disabled={busy || signal.aborted}
                 insert={(value) => {
@@ -955,7 +1057,7 @@ function ActiveChat({
                   )
                     return;
                   event.preventDefault();
-                  if (!event.repeat && !busy && text.trim())
+                  if (!event.repeat && !busy && (text.trim() || pending.length))
                     event.currentTarget.form?.requestSubmit();
                 }}
                 ref={composer}
@@ -982,7 +1084,7 @@ function ActiveChat({
               <Button
                 className="torch-btn-gold rounded-full px-5"
                 type="submit"
-                disabled={quick.busy || busy || !text.trim()}
+                disabled={quick.busy || busy || (!text.trim() && !pending.length)}
               >
                 发送
               </Button>

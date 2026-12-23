@@ -18,7 +18,7 @@ import { ArrowUpRight, Network, PanelRight, Plus } from "lucide-react";
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useReplyProfile } from "../../lib/models/reply-model";
-import { useMessageCount } from "../../pages/shell/composer/thread-delivery";
+import { messageCount } from "../../pages/shell/composer/thread-delivery";
 import { Slot } from "../Slot";
 import { useWorkspace } from "../workspace-context";
 import { previewText } from "./service-previews";
@@ -321,12 +321,7 @@ export function WorkbenchDetails({
     ? peers.filter((p) => p.id !== bot.id && data.bots.some((b) => b.id === p.id))
     : [];
   const messages = current?.messages.filter((m) => m.threadId === bot.threadId) ?? [];
-  const countLabel = useMessageCount(
-    data.uid,
-    bot,
-    messages,
-    !!mine && !!current && activeSpaceId === bot.spaceId,
-  );
+  const countLabel = messageCount(messages);
   const goal = messages
     .findLast((m) => m.role === "user")
     ?.blocks.find((block) => block.kind === "text");

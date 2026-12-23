@@ -2,7 +2,7 @@ import { useLingui } from "@lingui/react/macro";
 import { activeOrganizationForSpace, canManageOrganizationMembers } from "@rakazo/core";
 import { Button } from "@rakazo/ui-web";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { Notice } from "../../../components/Notice";
 import { SettingsPageHeader } from "../../../components/settings/SettingsPageHeader";
 import { SettingsGroup, SettingsListRow } from "../../../components/settings/SettingsRows";
@@ -35,7 +35,13 @@ function ReadError({ retry }: { retry: () => void }) {
   );
 }
 
-export function MembersPanel({ onBack }: { onBack: () => void }) {
+export function MembersPanel({
+  onBack,
+  lifecycleSpace,
+}: {
+  onBack: () => void;
+  lifecycleSpace?: string;
+}) {
   const { t } = useLingui();
   const list = useQuery(organizationsQuery(useQueryUserId()));
   const home = useWorkspaceHome();
@@ -60,7 +66,17 @@ export function MembersPanel({ onBack }: { onBack: () => void }) {
   }
   return (
     <div className="space-y-4">
+      {!lifecycleSpace && canManageOrganizationMembers(organization) && (
+        <Link
+          to="/w/manage/members"
+          reloadDocument
+          className="text-body-sm text-primary hover:underline"
+        >
+          前往成员管理
+        </Link>
+      )}
       <OrganizationMembersSettings
+        lifecycleSpace={lifecycleSpace}
         key={organization.id}
         organization={organization}
         onBack={onBack}

@@ -11,6 +11,7 @@ import {
   returnKey,
   sourceName,
 } from "../../pages/torchling/tasks/workbench-source";
+import { authorizedList, navigationKey, verifyAccess } from "../navigation-cache";
 import { useWorkspace } from "../workspace-context";
 
 export type Scope = "" | "open" | "pending_review" | "returned" | "mine";
@@ -60,6 +61,12 @@ function useChecked(uid: string, spaceId: string | null, epoch: number, hidden: 
     return () => checks.controller.abort();
   }, [client, checks]);
   const remember = (workId: string) => {
+    // Returning from detail may change a task's state or authority, even if the
+    // list's normal freshness window has not elapsed.
+    void client.invalidateQueries({
+      queryKey: ["torchling", "shortcuts", uid, spaceId],
+      refetchType: "none",
+    });
     const directory = directoryVersion(client, uid);
     if (directory && spaceId)
       client.setQueryData<Snapshot>(returnKey, {
@@ -200,8 +207,7 @@ async function checkSources(
 }
 
 const options = {
-  gcTime: 0,
-  retry: false,
+  ...verifyAccess,
   refetchOnReconnect: false,
   refetchOnWindowFocus: false,
 } as const;
@@ -215,17 +221,27 @@ export function useRecentWork(scope: Scope = "", verify = false) {
   const { checks, remember } = useChecked(uid, spaceId, epoch, hidden);
   const checkingDirectory =
     useIsFetching({ queryKey: ["torchling", "directory", uid], exact: true }) > 0;
-  const key = ["torchling", "shortcuts", uid, spaceId, epoch, hidden];
-  const available = client.getQueryData<Page>([...key, ""]);
+  const key = ["torchling", "shortcuts", uid, spaceId, navigationKey(uid, spaceId), epoch, hidden];
+  // Only an already observed full list may shortcut a filtered read. A previous
+  // visit's cached pages must not broaden a new server-side filter.
+  const available = client.getQueryCache().find<Page>({
+    queryKey: [...key, ""],
+    exact: true,
+    type: "active",
+  })?.state.data;
   const filter = scope === "mine" || available?.complete ? "" : scope;
   const enabled = !!uid && !!spaceId && !hidden;
   const list = useQuery({
     ...options,
+    // A foreground re-entry starts a new authorization round. Never reuse a
+    // matching local counter from an earlier mount, or cache any detail checks.
+    ...(epoch === 0 && !hidden && !verify ? authorizedList : verifyAccess),
     queryKey: [...key, filter],
     enabled,
     queryFn: ({ signal }) => readList(uid, spaceId, filter, signal),
   });
-  const page = list.isSuccess && !list.isFetching ? list.data : undefined;
+  const reusable = !verify && epoch === 0 && !hidden && !checkingDirectory;
+  const page = reusable || (list.isSuccess && !list.isFetching) ? list.data : undefined;
   const origins = useQuery({
     ...options,
     queryKey: [...key, filter, "sources", list.dataUpdatedAt],
@@ -237,7 +253,7 @@ export function useRecentWork(scope: Scope = "", verify = false) {
       return checkSources(page.items, uid, spaceId, signal, checks);
     },
   });
-  const isError = list.isError || origins.isError;
+  const isError = (list.isError && !page) || (verify && origins.isError);
   const isFetching = !enabled || checkingDirectory || !page || (verify && !origins.isSuccess);
   const rows = page?.items;
   const items =
@@ -255,5 +271,12 @@ export function useRecentWork(scope: Scope = "", verify = false) {
               return { ...row, origin: current.origin };
             return verify ? { ...row, origin: origins.data?.get(row.id) ?? "" } : row;
           });
-  return { isError, isFetching, data: { items }, refetch: refresh, remember };
+  return {
+    isError,
+    isFetching,
+    isRefreshing: !!page && list.isFetching,
+    data: { items },
+    refetch: refresh,
+    remember,
+  };
 }

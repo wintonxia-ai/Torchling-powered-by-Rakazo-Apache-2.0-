@@ -3,17 +3,24 @@ import { afterEach, expect, it, vi } from "vitest";
 import { checkDocuments, documentText, readableDocuments } from "./document-mentions";
 
 const actor = { uid: "me", spaceId: "mine", botId: "second" };
-const drive = { id: "disk", kind: "private", native: "mine", authority: true, owner_access: false };
-const row = { name: "项目文稿.md", docId: "draft", revisionId: "rev", folder: false, parent: null };
-function files(uid = "me", space = drive) {
+const row = {
+  disk: "disk",
+  kind: "private",
+  native: "mine",
+  docId: "draft",
+  revisionId: "rev",
+  name: "项目文稿.md",
+  parent: null,
+  driveName: "私人",
+  folder: null,
+};
+function files(uid = "me", kind = "private") {
   const fetch = vi.fn(async (url: string) =>
-    Response.json(
-      url.endsWith("/catalog")
-        ? { uid, spaces: [space] }
-        : url.endsWith("/members")
-          ? { targets: [{ kind: "bot", id: "second", role: "access" }] }
-          : { rows: [row, { ...row, folder: true }, { ...row, revisionId: null }] },
-    ),
+    Response.json({
+      uid,
+      hasAccess: !url.includes("ungranted"),
+      rows: url.includes("ungranted") ? [] : [{ ...row, kind }],
+    }),
   );
   vi.stubGlobal("fetch", fetch);
   return fetch;
@@ -27,7 +34,7 @@ it("links a readable revision in the selected private space and rechecks it befo
   const text = documentText(docs[0]!);
   expect(text).toContain("[@文档 项目文稿.md]");
   await checkDocuments(text, actor);
-  expect(request).toHaveBeenCalledTimes(6);
+  expect(request).toHaveBeenCalledTimes(2);
   await expect(checkDocuments(text)).rejects.toThrow("私人会话");
   await expect(
     checkDocuments(text.replace("revision=rev", "revision=forged"), actor),
@@ -44,15 +51,13 @@ it("rejects changed accounts and omits inaccessible or foreign drives", async ()
   expect(
     await readableDocuments({ ...actor, botId: "ungranted" }, new AbortController().signal),
   ).toEqual([]);
-  expect(checks).toHaveBeenCalledTimes(2);
+  expect(checks).toHaveBeenCalledTimes(1);
   files("another");
   await expect(readableDocuments(actor, new AbortController().signal)).rejects.toThrow("账号");
-  for (const space of [
-    { ...drive, native: "other" },
-    { ...drive, authority: false },
-  ]) {
-    const request = files("me", space);
-    expect(await readableDocuments(actor, new AbortController().signal)).toEqual([]);
-    expect(request).toHaveBeenCalledTimes(1);
+  for (const kind of ["project", "company"]) {
+    files("me", kind);
+    const found = await readableDocuments(actor, new AbortController().signal);
+    expect(found[0]?.link).toContain(`/w/space/${kind}`);
+    await checkDocuments(documentText(found[0]!), actor);
   }
 });

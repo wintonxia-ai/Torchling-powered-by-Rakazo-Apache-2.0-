@@ -24,8 +24,10 @@ import {
   domesticKind,
   imageSizeForRate,
   isDomestic,
-  PREMIUM_VIDEO,
+  premiumVideo,
+  publishedId,
   TARIFF_VERSION,
+  unknownSeedance,
 } from "../providers/media/domestic-media-catalog.js";
 import { OPENAI_IMAGE_MODELS } from "../providers/media/openai/openai-media.js";
 import { openRouterMediaKind } from "../providers/media/openrouter/openrouter-media.js";
@@ -208,7 +210,7 @@ export function mediaVideoProviderForSource(
       item?.record.kind === "connection" &&
       item.record.connectionId === source.connectionId &&
       item.record.model === source.model &&
-      item.record.sku === source.sku &&
+      publishedId(item.record.sku ?? "") === publishedId(source.sku ?? "") &&
       item.record.revision === source.revision &&
       item.record.tariff === source.tariff
         ? item.provider
@@ -258,12 +260,16 @@ async function enterpriseSeat(deps: MediaSourceDeps, scope: Scope, role: MediaMo
  AND m.role IN ('admin','owner','member')
  AND EXISTS(SELECT FROM torchling_governance.visible_workspaces(p.org,m."userId") v WHERE v.id=${scope.spaceId})`,
   );
-  if (!seat?.id || ((seat.modelId === PREMIUM_VIDEO || seat.premiumMapping) && !seat.premium))
+  if (
+    !seat?.id ||
+    ((premiumVideo(seat.modelId) || premiumVideo(seat.sku) || seat.premiumMapping) && !seat.premium)
+  )
     return;
   // Opaque IDs are provisional until the sealed credential has been reauthorized and read.
+  if (unknownSeedance(seat.modelId)) return;
   const known = enterpriseMediaKind(seat.provider, seat.modelId);
   if ((known && known !== role) || (!known && !isDomestic(seat.provider))) return;
-  return { ...seat, credentialId: "organization:media:" + seat.id };
+  return { ...seat, credentialId: `organization:media:${seat.id}` };
 }
 
 const sealedMedia = z.object({
@@ -319,16 +325,18 @@ async function enterpriseMedia(
       ? sealedMedia.parse(secret.enterprise)
       : mediaMetadata(plaintext);
   const model = primary.modelId;
-  const sku = metadata?.sku ?? primary.sku ?? model;
+  const sku = publishedId(metadata?.sku ?? primary.sku ?? model);
   if (
-    (primary.sku && primary.sku !== sku) ||
+    (/^ep-/i.test(model) && !metadata?.sku) ||
+    (primary.sku && publishedId(primary.sku) !== sku) ||
     (primary.purpose && primary.purpose !== role) ||
     (metadata && metadata.mediaKind !== role) ||
     (metadata?.priceCny?.validUntil && Date.parse(metadata.priceCny.validUntil) <= Date.now()) ||
     enterpriseMediaKind(primary.provider, model, { sku, purpose: role }) !== role
   )
     return;
-  const premium = sku === PREMIUM_VIDEO;
+  if (sku === "wan2.7-image") throw Error("该图片档尚未核价，暂不可用");
+  const premium = premiumVideo(sku) || premiumVideo(model);
   if (premium) {
     if (
       !primary.premium ||
@@ -374,7 +382,7 @@ async function enterpriseMedia(
         ? {
             sku,
             tariff: metadata?.priceVersion
-              ? TARIFF_VERSION + "/" + metadata.priceVersion
+              ? `${TARIFF_VERSION}/${metadata.priceVersion}`
               : TARIFF_VERSION,
           }
         : {}),

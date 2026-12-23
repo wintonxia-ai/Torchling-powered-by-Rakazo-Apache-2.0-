@@ -7,7 +7,11 @@ import {
   sameEnterpriseModel,
 } from "../enterprise-model-policy.js";
 import { enterpriseComputerChoice } from "../model-roles.js";
-import { IMAGE_RETURNING_COMPUTER_TOOLS, modelAcceptsImageInput } from "../model-vision.js";
+import {
+  IMAGE_RETURNING_COMPUTER_TOOLS,
+  modelAcceptsImageInput,
+  nativeVision,
+} from "../model-vision.js";
 import type * as catalog from "./catalog.js";
 import type { Scope as BaseScope, Deps } from "./turn-routing.js";
 import { authorizedModel } from "./turn-routing.js";
@@ -21,7 +25,13 @@ export async function orgModel(
   const { provider, modelId, id } = choice;
   const key = `organization:${id}`;
   const data = await resolveOrganizationModelKey(deps, scope, key, provider, modelId);
-  return { ...resolvedModelRunFields(data), provider, id: modelId, connectionId: key };
+  return {
+    ...resolvedModelRunFields(data),
+    ...(nativeVision(provider, modelId) ? { acceptsImages: true } : {}),
+    provider,
+    id: modelId,
+    connectionId: key,
+  };
 }
 
 export function enterpriseScreenForRun(
@@ -102,7 +112,7 @@ export async function roleRequest(
   const vision = !!(
     request.currentRunRequiresImageInput ||
     request.currentTurnImages?.length ||
-    request.history.at(-1)?.images?.length
+    request.history.some((row) => row.images?.length)
   );
   if (!scope.modelPinned && !scope.directModel && connection) {
     const selection = await taskRoleModel(deps.prisma, scope, true);
@@ -125,6 +135,8 @@ export async function roleRequest(
       resolveFallbackModel: undefined,
     };
   }
+  if (nativeVision(request.model.provider, request.model.id))
+    request = { ...request, model: { ...request.model, acceptsImages: true } };
   if (!(await authorizedModel(deps, scope, request.model)))
     throw Error("请先确认所选模型的数据使用授权");
   if (vision && !acceptsVision(request.model)) throw Error("所选模型不支持图片，请更换模型");

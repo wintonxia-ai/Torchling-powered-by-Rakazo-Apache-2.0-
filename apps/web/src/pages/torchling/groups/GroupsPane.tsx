@@ -433,6 +433,7 @@ export function GroupsPane({
               </Button>
               <SectionHeading as="h2" variant="heading">
                 {detail.group.name}
+                {detail.group.dissolved ? "（已解散，只读）" : ""}
               </SectionHeading>
               <Badge variant="jade">{detail.members.length} 成员</Badge>
               {detail.pending
@@ -709,12 +710,14 @@ export function GroupsPane({
               {permissions && detail && (
                 <ConversationPanel panel={membersPanel} title="群成员">
                   <MemberPanel
+                    key={detail.group.groupId + ":" + detail.group.version}
+                    group={detail.group}
                     members={detail.members}
                     permissions={permissions}
                     meId={detail.me.id}
                     groupId={detail.group.groupId}
                     uid={uid}
-                    spaceId={spaceId}
+                    spaceId={effectiveSpaceId}
                   />
                 </ConversationPanel>
               )}
@@ -934,7 +937,8 @@ export function CreateGroupDialog({
 }) {
   const choices = useQuery({
     queryKey: ["torchling", "group-candidates", uid, spaceId],
-    queryFn: () => candidates(),
+    enabled: !!spaceId,
+    queryFn: () => candidates(spaceId),
     retry: false,
     gcTime: 0,
   });
@@ -947,13 +951,18 @@ export function CreateGroupDialog({
   const nameRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
+  const receipt = useRef<{ key: string; requestId: string } | null>(null);
   const createSave = useSave<void, Created>({
-    save: () =>
-      createGroup({
-        requestId: rid(),
+    save: () => {
+      const key = JSON.stringify([uid, spaceId, name, selected]);
+      if (receipt.current?.key !== key) receipt.current = { key, requestId: rid() };
+      return createGroup({
+        requestId: receipt.current.requestId,
+        createSpaceId: spaceId,
         name: name.trim(),
         ...(selected.length ? { invitees: selected } : {}),
-      }),
+      });
+    },
     stale: [["torchling", "groups", uid, spaceId]],
     onSaved: onCreated,
     onFailed: (err) => setFormError(err.message),
@@ -971,7 +980,10 @@ export function CreateGroupDialog({
           <Button variant="ghost" onClick={onClose} disabled={createSave.pending}>
             取消
           </Button>
-          <Button onClick={() => createSave.run()} disabled={!name.trim() || createSave.pending}>
+          <Button
+            onClick={() => createSave.run()}
+            disabled={!spaceId || !name.trim() || createSave.pending}
+          >
             {createSave.pending ? "创建中…" : "创建"}
           </Button>
         </>

@@ -1,12 +1,17 @@
 import type { ComponentType } from "react";
 import { lazy, useLayoutEffect, useState } from "react";
 
+import { onNavigationReset } from "../../shell-v3/navigation-cache";
 import { connectPreloadSnapshot, recoverChunkError } from "./preload-guard";
 
 export { recoveringByReload, recoveryReload } from "./preload-guard";
 
 let restoredState: Record<string, unknown> = {};
 const overlayState: Record<string, unknown> = {};
+onNavigationReset(() => {
+  restoredState = {};
+  for (const key of Object.keys(overlayState)) delete overlayState[key];
+});
 
 export function restorePreloadSnapshot(holdsWork: () => boolean) {
   restoredState = connectPreloadSnapshot(() => overlayState, holdsWork);
@@ -33,6 +38,27 @@ export async function importChunk<T>(load: () => Promise<T>): Promise<T> {
     throw error;
   }
 }
+/** Share successful chunks across intent, idle work and render. Rejections are retryable. */
+export function sharedChunk<T>(load: () => Promise<T>) {
+  let pending: Promise<T> | undefined;
+  let loaded: T | undefined;
+  function request() {
+    pending ??= importChunk(load).then(
+      (value) => {
+        loaded = value;
+        return value;
+      },
+      (error: unknown) => {
+        pending = undefined;
+        throw error;
+      },
+    );
+    return pending;
+  }
+  request.ready = () => loaded;
+  return request;
+}
+
 export function lazyComponent<Props>(load: () => Promise<ComponentType<Props>>) {
   return lazy(() => importChunk(load).then((component) => ({ default: component })));
 }

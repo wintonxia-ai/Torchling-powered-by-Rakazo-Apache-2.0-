@@ -30,7 +30,7 @@ export function TeachRecordingChrome({
   onStop: () => void | Promise<void>;
   variant?: "panel" | "overlay";
 }) {
-  const remaining = formatRemaining(recording.expiresAt, useNow(1000));
+  const remaining = `录制中 · ${formatRemaining(recording.expiresAt, useNow(1000))}`;
 
   const protectedInput = (
     <ProtectedTeachInput key={recording.id} botId={botId} skillId={recording.id} />

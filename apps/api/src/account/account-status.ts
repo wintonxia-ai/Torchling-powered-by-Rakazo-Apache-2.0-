@@ -1,6 +1,6 @@
 import type { MeetingCalendarService, PushTokenStore } from "@rakazo/adapters";
 import type { DirectoryAccountChange } from "@rakazo/auth";
-import type { PrismaClient, SpaceDeparture, ThreadEvents } from "@rakazo/db";
+import type { Prisma, PrismaClient, SpaceDeparture, ThreadEvents } from "@rakazo/db";
 import {
   cancelDeactivatedAccountRuns,
   leaveInvitedSpaces,
@@ -14,7 +14,7 @@ import { revokeUserDevices } from "../auth/user-devices.js";
 export interface AccountStatusDeps {
   prisma: PrismaClient;
   pushTokens: Pick<PushTokenStore, "remove">;
-  devices: DeviceStore;
+  devices?: DeviceStore;
   events: Pick<ThreadEvents, "notify">;
   meetingCalendar?: Pick<MeetingCalendarService, "disconnectUser">;
   /** What follows leaving a Space (as after `afterSpaceDeparture`); never throws. */
@@ -70,14 +70,7 @@ export async function setAccountActive(
       await tx.$queryRaw`select id from public."user" where id=${userId} for update`;
       const members = await lockDocMembers(tx, userId);
       await tx.$queryRaw`select id from public.member where "userId"=${userId} order by "organizationId",id for update`;
-      const result = await tx.user.updateMany({
-        where: { id: userId, deactivatedAt: active ? { not: null } : null },
-        data: { deactivatedAt: active ? null : new Date() },
-      });
-      if (result.count && !active)
-        for (const m of members)
-          await fenceSource(tx, m.org, [["user_all", userId]], userId, "deactivated");
-      return result;
+      return writeAccountActive(tx, userId, active, members);
     });
     await finishStatusChange(deps, userId, active, count > 0, "operator");
     return count ? "changed" : "unchanged";
@@ -90,7 +83,7 @@ export async function setAccountActive(
  * so any session left at reactivation slipped in around the deactivation; it goes rather than
  * come back to life.
  */
-async function finishStatusChange(
+export async function finishStatusChange(
   deps: AccountStatusDeps,
   userId: string,
   active: boolean,
@@ -128,7 +121,13 @@ export async function endDeactivatedAccess(deps: AccountStatusDeps, userId: stri
   const { prisma } = deps;
   const steps: Array<() => Promise<unknown>> = [
     () => prisma.session.deleteMany({ where: { userId } }),
-    () => revokeUserDevices(deps.devices, userId),
+    () =>
+      deps.devices
+        ? revokeUserDevices(deps.devices, userId)
+        : prisma.userDevice.updateMany({
+            where: { userId, revokedAt: null },
+            data: { revokedAt: new Date(), revokedBy: "session" },
+          }),
     () => deps.pushTokens.remove(userId),
     async () => deps.meetingCalendar?.disconnectUser(userId),
     () => prisma.callPushDevice.deleteMany({ where: { userId } }),
@@ -157,4 +156,20 @@ export async function endDeactivatedAccess(deps: AccountStatusDeps, userId: stri
     await (async () => step())().catch((error: unknown) => failures.push(error));
   if (failures.length)
     throw new AggregateError(failures, "Could not finish ending a deactivated account's access");
+}
+
+export async function writeAccountActive(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  active: boolean,
+  members: { org: string }[],
+) {
+  const result = await tx.user.updateMany({
+    where: { id: userId, deactivatedAt: active ? { not: null } : null },
+    data: { deactivatedAt: active ? null : new Date() },
+  });
+  if (result.count && !active)
+    for (const m of members)
+      await fenceSource(tx, m.org, [["user_all", userId]], userId, "deactivated");
+  return result;
 }

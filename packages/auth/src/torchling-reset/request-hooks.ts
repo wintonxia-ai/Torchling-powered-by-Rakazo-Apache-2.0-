@@ -10,6 +10,7 @@ import { recordSecurityEvent, runAsSystem } from "@rakazo/db";
 import { APIError, addOAuthServerContext, createAuthMiddleware } from "better-auth/api";
 import { parseSetCookieHeader } from "better-auth/cookies";
 import { sessionForAuthHook } from "../account-security.js";
+import { emailLocale, passwordResetEmail } from "../email.js";
 import type { AuthEnv } from "../index.js";
 import type { oidcDiscovery } from "../oidc.js";
 import { isCurrentOidcAccount } from "../oidc.js";
@@ -202,6 +203,12 @@ export function requestHooks(
         requireEmailVerification = policy.allowlist.length > 0;
       }
       const { findSession, updateUser } = ctx.context.internalAdapter;
+      // This branch is only available to in-process API calls. Never trust a browser header.
+      const managedReset =
+        ctx.path === "/request-password-reset" &&
+        !ctx.request &&
+        ctx.headers?.get("x-torchling-member-reset") === "1";
+      if (managedReset && !env.email) throw new APIError("BAD_REQUEST");
       // An SSO sign-in may find an account the directory made; validateUserInfo decides.
       const directoryClaim = Boolean(env.directoryProvisioning) && isOidcCallback(ctx);
       // Google and Apple mark an email verified only for mailboxes they host, which proves
@@ -212,10 +219,50 @@ export function requestHooks(
       return {
         context: {
           context: {
-            ...(policy || directoryClaim || providerHostedClaim
+            ...(managedReset || policy || directoryClaim || providerHostedClaim
               ? {
                   options: {
-                    ...(policy ? { emailAndPassword: { requireEmailVerification } } : {}),
+                    ...(managedReset
+                      ? {
+                          emailAndPassword: {
+                            resetPasswordTokenExpiresIn: 900,
+                            sendResetPassword: async ({
+                              user,
+                              url,
+                            }: {
+                              user: { id: string; name: string; email: string };
+                              url: string;
+                            }) => {
+                              if (!env.email) throw new APIError("BAD_REQUEST");
+                              const saved = await prisma.user.findUnique({
+                                where: { id: user.id },
+                                select: {
+                                  locale: true,
+                                  deactivatedAt: true,
+                                  email: true,
+                                  emailVerified: true,
+                                },
+                              });
+                              if (
+                                !saved?.emailVerified ||
+                                saved.deactivatedAt ||
+                                saved.email !== user.email
+                              )
+                                throw new APIError("FORBIDDEN");
+                              try {
+                                await env.email.send(
+                                  await passwordResetEmail(user, url, emailLocale(saved.locale)),
+                                );
+                              } catch {
+                                await prisma.verification.deleteMany({ where: { value: user.id } });
+                                throw new APIError("BAD_GATEWAY");
+                              }
+                            },
+                          },
+                        }
+                      : policy
+                        ? { emailAndPassword: { requireEmailVerification } }
+                        : {}),
                     ...(directoryClaim
                       ? {
                           account: {

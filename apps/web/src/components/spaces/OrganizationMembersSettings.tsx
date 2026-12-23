@@ -28,6 +28,7 @@ import { useCopyInviteLink } from "../../lib/spaces/use-copy-invite-link";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { SettingsPageHeader } from "../settings/SettingsPageHeader";
 import { SettingsGroup } from "../settings/SettingsRows";
+import { TorchlingModal } from "../TorchlingModal";
 import { PersonRow } from "./PersonRow";
 
 type Change =
@@ -37,18 +38,31 @@ type Change =
 
 /** Everyone in the organization; its owner and admins also invite, change roles and remove. */
 export function OrganizationMembersSettings({
+  lifecycleSpace,
   organization,
   onBack,
 }: {
   organization: Organization;
+  lifecycleSpace?: string;
   onBack: () => void;
 }) {
   const { t } = useLingui();
   const userId = useQueryUserId();
   const organizationId = organization.id;
   const query = useQuery(organizationMembersQuery(userId, organizationId));
+  const key = ["torchling", "members", userId, organizationId, lifecycleSpace];
+  const status = useQuery({
+    queryKey: key,
+    enabled: !!lifecycleSpace,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+    queryFn: () => memberAction<{ members: State[] }>(lifecycleSpace ?? "", { action: "status" }),
+  });
+  const [choice, select] = useState<{ person: State; action: Operation }>();
+
   // The organization list holds the member count, and its key prefixes this list's.
-  const stale = [organizationsQuery(userId).queryKey];
+  const stale = [organizationsQuery(userId).queryKey, key];
   const [email, setEmail] = useState("");
   const [removing, setRemoving] = useState<OrganizationMember | null>(null);
   const { manualLink, copyLink, dismissManualLink } = useCopyInviteLink();
@@ -124,6 +138,19 @@ export function OrganizationMembersSettings({
           {errorText(invite.error, t`Could not invite`)}
         </p>
       ) : null}
+      {lifecycleSpace && status.isError && (
+        <Button variant="outline" onClick={() => void status.refetch()}>
+          重试读取成员状态
+        </Button>
+      )}
+      {choice && lifecycleSpace && (
+        <MemberDialog
+          {...choice}
+          space={lifecycleSpace}
+          stale={stale}
+          close={() => select(undefined)}
+        />
+      )}
       <SettingsGroup>
         {members ? (
           <ul className="divide-y divide-border" aria-label={t`Members`}>
@@ -131,40 +158,91 @@ export function OrganizationMembersSettings({
               <PersonRow
                 key={member.userId}
                 person={member}
-                badge={<RoleBadge role={member.role} />}
+                badge={
+                  <>
+                    <RoleBadge role={member.role} />
+                    {status.data?.members.find((p) => p.userId === member.userId)?.active ===
+                      false && <Badge variant="outline">已停用</Badge>}
+                  </>
+                }
                 trailing={
                   member.manageable ? (
                     <RowMenu label={accountDisplay(member, member.email).label}>
-                      {member.roleChangeable ? (
+                      {status.data?.members
+                        .filter((p) => p.userId === member.userId)
+                        .map((person) =>
+                          person.allowed ? (
+                            <div key={person.userId}>
+                              <DropdownMenuItem
+                                onClick={() =>
+                                  select({
+                                    person,
+                                    action:
+                                      person.active || person.cleanup ? "deactivate" : "reactivate",
+                                  })
+                                }
+                              >
+                                {person.cleanup
+                                  ? "重试撤销访问"
+                                  : person.active
+                                    ? "停用账号"
+                                    : "恢复账号"}
+                              </DropdownMenuItem>
+                              {person.canReset && (
+                                <DropdownMenuItem
+                                  onClick={() => select({ person, action: "sendReset" })}
+                                >
+                                  发送重置密码链接
+                                </DropdownMenuItem>
+                              )}
+                            </div>
+                          ) : (
+                            <DropdownMenuItem key={person.userId} disabled>
+                              {person.managed
+                                ? "请在身份目录中管理"
+                                : person.multi
+                                  ? "多企业账号，只读"
+                                  : "不可操作"}
+                            </DropdownMenuItem>
+                          ),
+                        )}
+                      {(!lifecycleSpace ||
+                        status.data?.members.some(
+                          (p) => p.userId === member.userId && p.allowed && p.active,
+                        )) && (
                         <>
+                          {member.roleChangeable ? (
+                            <>
+                              <DropdownMenuItem
+                                disabled={change.pending}
+                                onClick={() =>
+                                  change.run({
+                                    kind: "role",
+                                    member,
+                                    role: member.role === "admin" ? "member" : "admin",
+                                  })
+                                }
+                              >
+                                {member.role === "admin" ? (
+                                  <Trans>Make member</Trans>
+                                ) : (
+                                  <Trans>Make admin</Trans>
+                                )}
+                              </DropdownMenuItem>
+                              <DropdownMenuSeparator />
+                            </>
+                          ) : null}
                           <DropdownMenuItem
-                            disabled={change.pending}
-                            onClick={() =>
-                              change.run({
-                                kind: "role",
-                                member,
-                                role: member.role === "admin" ? "member" : "admin",
-                              })
-                            }
+                            variant="destructive"
+                            onClick={() => {
+                              change.reset();
+                              setRemoving(member);
+                            }}
                           >
-                            {member.role === "admin" ? (
-                              <Trans>Make member</Trans>
-                            ) : (
-                              <Trans>Make admin</Trans>
-                            )}
+                            <Trans>Remove</Trans>
                           </DropdownMenuItem>
-                          <DropdownMenuSeparator />
                         </>
-                      ) : null}
-                      <DropdownMenuItem
-                        variant="destructive"
-                        onClick={() => {
-                          change.reset();
-                          setRemoving(member);
-                        }}
-                      >
-                        <Trans>Remove</Trans>
-                      </DropdownMenuItem>
+                      )}
                     </RowMenu>
                   ) : null
                 }
@@ -257,5 +335,115 @@ function RowMenu({ label, children }: { label: string; children: React.ReactNode
         {children}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+}
+
+type Operation = "deactivate" | "reactivate" | "sendReset";
+type State = {
+  userId: string;
+  name: string;
+  active: boolean;
+  allowed: boolean;
+  version: string;
+  managed: boolean;
+  multi: boolean;
+  canReset: boolean;
+  cleanup: boolean;
+};
+async function memberAction<T>(space: string, body: object): Promise<T> {
+  const r = await fetch("/api/v1/torchling/workspaces/members/lifecycle", {
+    method: "POST",
+    credentials: "include",
+    cache: "no-store",
+    headers: { "content-type": "application/json", "x-rakazo-space-id": space },
+    body: JSON.stringify(body),
+  });
+  if (!r.ok)
+    throw Error(
+      r.status === 429
+        ? "发送过于频繁，请稍后重试。"
+        : r.status === 409
+          ? "状态已变化，请刷新。"
+          : "操作未完成，请核对权限或重试。",
+    );
+  return r.json();
+}
+export function MemberDialog({
+  person,
+  action,
+  space,
+  stale,
+  close,
+}: {
+  person: State;
+  action: Operation;
+  space: string;
+  stale: readonly (readonly unknown[])[];
+  close: () => void;
+}) {
+  const [reason, set] = useState("");
+  const [requestId] = useState(() => crypto.randomUUID());
+  const title = {
+    deactivate: person.cleanup ? "重试撤销访问" : "停用账号",
+    reactivate: "恢复账号",
+    sendReset: "发送重置密码链接",
+  }[action];
+  const save = useSave({
+    save: () =>
+      memberAction(space, {
+        action,
+        requestId,
+        expectedVersion: person.version,
+        userId: person.userId,
+        reason,
+      }),
+    stale: [...stale],
+    onSaved: () => {
+      toast.success(action === "sendReset" ? "邮件服务已接受发送请求" : "成员状态已更新");
+      close();
+    },
+    failed: "操作未完成，请刷新核对。",
+  });
+  return (
+    <TorchlingModal
+      size="sm"
+      title={title}
+      onClose={close}
+      busy={save.pending}
+      footer={
+        <>
+          <Button variant="outline" disabled={save.pending} onClick={close}>
+            取消
+          </Button>
+          <Button
+            variant={action === "deactivate" ? "destructive" : "default"}
+            disabled={save.pending || !reason.trim()}
+            onClick={() => save.run()}
+          >
+            确认{title}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3 wrap-anywhere">
+        <strong>
+          {person.name} · {person.active ? "使用中" : "已停用"}
+        </strong>
+        <p>
+          {action === "sendReset"
+            ? "仅发送到已验证邮箱。链接 15 分钟内有效，仅限使用一次。重置后需重新登录。"
+            : action === "reactivate"
+              ? "恢复后需重新登录。原配对和已撤销的权限不会恢复。"
+              : "将注销所有会话、解除设备配对并终止派生访问。"}
+        </p>
+        <Input
+          value={reason}
+          aria-label="操作原因"
+          placeholder="操作原因"
+          onChange={(event) => set(event.target.value)}
+          maxLength={240}
+        />
+      </div>
+    </TorchlingModal>
   );
 }

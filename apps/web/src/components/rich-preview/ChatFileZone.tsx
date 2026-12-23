@@ -10,6 +10,7 @@ export function ChatFileZone({
   target,
   space,
   children,
+  draftOnly = false,
   available = true,
 }: {
   url: string;
@@ -17,6 +18,7 @@ export function ChatFileZone({
   target: string;
   children: ReactNode;
   available?: boolean;
+  draftOnly?: boolean;
 }) {
   const uid = useQueryUserId();
   const list = useQuery({
@@ -38,15 +40,8 @@ export function ChatFileZone({
     },
   });
   if (!available) return <>{children}</>;
-  return (
-    <UploadZone
-      key={JSON.stringify([uid, url, space])}
-      target={target}
-      url={url}
-      space={space}
-      enabled={!list.isError}
-      onUploaded={() => void list.refetch()}
-    >
+  const content = (
+    <>
       {!list.isError && list.data?.length ? (
         <section
           className="flex shrink-0 items-center gap-2 overflow-x-auto px-4 py-1"
@@ -57,12 +52,26 @@ export function ChatFileZone({
               key={f.id}
               {...f}
               space={space}
-              url={url + (url.includes("?") ? "&" : "?") + "file=" + encodeURIComponent(f.id)}
+              url={`${url + (url.includes("?") ? "&" : "?")}file=${encodeURIComponent(f.id)}`}
             />
           ))}
         </section>
       ) : null}
       {children}
+    </>
+  );
+  if (draftOnly)
+    return <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">{content}</div>;
+  return (
+    <UploadZone
+      key={JSON.stringify([uid, url, space])}
+      target={target}
+      url={url}
+      space={space}
+      enabled={!list.isError}
+      onUploaded={() => void list.refetch()}
+    >
+      {content}
     </UploadZone>
   );
 }
@@ -83,10 +92,11 @@ export function DeskFiles({
   return (
     <div className={className}>
       <ChatFileZone
+        draftOnly={!company}
         url={
           company
-            ? "/api/v1/torchling/company-bots/" + bot + "/private-chat/uploads"
-            : "/api/v1/torchling/desk-files/" + bot
+            ? `/api/v1/torchling/company-bots/${bot}/private-chat/uploads`
+            : `/api/v1/torchling/desk-files/${bot}`
         }
         space={company ? undefined : active.spaceId}
         target={active.name}

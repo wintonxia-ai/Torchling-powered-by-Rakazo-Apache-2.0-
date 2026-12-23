@@ -24,6 +24,11 @@ import {
   recordSkillReadRequired,
 } from "@rakazo/db/stage-a";
 import { STRUCTURED_DECISION_DISCIPLINE } from "../../runs/assembly/run-instructions.prompt.js";
+import {
+  greetingAuthorization,
+  isGreetingToolDenial,
+  strictReadTools,
+} from "../../runs/tools/run-tool-selection.js";
 import { boundOrders, requestWorkDecision } from "../../runs/tools/run-tools-work-decision.js";
 import {
   operatorMaxTokens,
@@ -60,6 +65,7 @@ type RecordState = {
   persona: Awaited<ReturnType<typeof context>>["choice"]["persona"];
   model: AgentRunModel;
   vision: boolean;
+  greeting?: boolean;
   usage?: (cost: string) => void;
   denyDepth?: () => never;
   ctx: ExecutionContext;
@@ -255,6 +261,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                   : "native",
         });
         const model = request.model;
+        const greeting = scope.trigger === "created";
         const {
           ctx: original,
           choice,
@@ -335,6 +342,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
           model,
           ctx,
           vision: choice.vision,
+          greeting,
           persona: choice.persona,
           pin,
           usage: order?.delegation?.usage,
@@ -455,7 +463,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
               ));
             if (canRequest && order && !step.tools.some((t) => t.name === decisionName))
               step.tools = [...step.tools, WORK_REQUEST_DECISION_TOOL];
-            for (const def of step.tools)
+            for (const def of greeting ? [] : step.tools)
               if (
                 (def.name === "work_request_decision" && canRequest) ||
                 (def.name === "skill_read" && ctx.skills.length) ||
@@ -485,7 +493,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                 procedure: [
                   choice.workflow,
                   tools.has("skill_read") ? officeSkillIndex(skills) : "",
-                  s.channel === "native" && mounted.length > 0
+                  !greeting && s.channel === "native" && mounted.length > 0
                     ? skillProcedure(
                         mounted,
                         await transaction(r.pool, s, (db) => previousReads(db, s)),
@@ -558,6 +566,22 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
             return step;
           },
           encode(step, raw) {
+            if (greeting) {
+              if (step.tools.length) throw Error("开场白禁止工具");
+              greetingAuthorization.set(request, async () => {
+                const action = operation(ctx.trace, ctx.identity, "send", step);
+                const decision = await verify(r, ctx, action, model);
+                return decision.allowed && Date.parse(decision.validUntil) > Date.now();
+              });
+              return {
+                ...raw,
+                executeTool: undefined,
+                searchTools: undefined,
+                tools: [],
+                ...encodeConversation(step),
+                instructions: systemSlot(ctx, step),
+              };
+            }
             return {
               ...raw,
               executeTool: tools.has("work_request_decision")
@@ -709,7 +733,26 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
               )
             )
               item.denyDepth?.();
-            const projected = checkBody(body, step, attempt);
+            let projected: StepRequest;
+            try {
+              projected = checkBody(body, step, attempt);
+            } catch (error) {
+              if (item.greeting && isGreetingToolDenial(error)) {
+                await transaction(r.pool, ctx.scope, (db) =>
+                  append(
+                    db,
+                    ctx.scope,
+                    ctx.trace.runId,
+                    ctx.trace.inferenceId,
+                    "tool-denied",
+                    reference(ctx.trace.inferenceId, "1", error.message),
+                    error.message,
+                  ),
+                );
+              }
+              throw error;
+            }
+            if (item.greeting && attempt?.tail.length) throw Error("开场白禁止续答");
             await guard(ctx, projected, body);
             return { ctx, step: projected, system: systemSlot(ctx, projected) };
           },
@@ -781,7 +824,6 @@ import {
   structuredDraft,
 } from "@rakazo/contracts/external-ai-org";
 import { z } from "zod";
-import { strictReadTools } from "../../runs/tools/run-tool-selection.js";
 import { checkModelData } from "../schedule/step-request.js";
 
 export function strictRuntime(policy: TaskPolicy, registered: string[], procedures: string[]) {

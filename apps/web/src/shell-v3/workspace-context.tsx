@@ -23,12 +23,19 @@ import { SpaceRpcProvider } from "../lib/query/space-rpc";
 import { useEventListener } from "../lib/use-event-listener";
 import type { Catalog } from "../pages/torchling/permissions/client";
 import { StageWorkspace } from "../stage-a/composition/Workspace";
+import { watch } from "../stage-a/live/transport";
 import { debugSignal, useDebugAccess } from "../stage-a/schedule/debug-session";
 import { createArtifactActivity } from "./artifact-activity";
 import type { Directory } from "./directory";
 import { workingSpaces } from "./directory";
 import { EnterpriseAccess } from "./enterprise-access";
 import { botLabels } from "./file-spaces/labels";
+import {
+  navigationAccess,
+  onNavigationReset,
+  reportNavigationStatus,
+  verifyAccess,
+} from "./navigation-cache";
 import { skillsRedirect, workspaceRoute } from "./registry";
 import { deniedAssignments, useSpaceSelection } from "./space-selection";
 
@@ -46,6 +53,7 @@ type Workspace = {
   route: string;
   activeSpaceId: string | null;
   messageSpaces?: Directory["spaces"];
+  sharedGroup?: boolean;
   lastMessages: string;
   rememberedBot?: string;
   rememberedAssignment?: string;
@@ -104,6 +112,52 @@ export function useWorkspace() {
   return value;
 }
 
+function lostAccess(previous: Directory, next: Directory) {
+  const spaces = new Map(next.spaces.map((s) => [s.id, s]));
+  const people = new Set(next.people.map((person) => person.id));
+  const bots = new Set(next.bots.map((b) => b.id));
+  const services = new Map(next.publicBots.map((b) => [b.id, b]));
+  return (
+    previous.uid !== next.uid ||
+    (previous.admin && !next.admin) ||
+    (previous.canReviewBots && !next.canReviewBots) ||
+    previous.people.some((member) => !people.has(member.id)) ||
+    previous.spaces.some((s) => {
+      const fresh = spaces.get(s.id);
+      return (
+        !fresh ||
+        fresh.kind !== s.kind ||
+        (s.manager && !fresh.manager) ||
+        (s.nativeManager && !fresh.nativeManager)
+      );
+    }) ||
+    previous.bots.some((b) => !bots.has(b.id)) ||
+    previous.publicBots.some((b) => {
+      const fresh = services.get(b.id);
+      return (
+        !fresh ||
+        fresh.projectId !== b.projectId ||
+        (b.allMembers && !fresh.allMembers) ||
+        (b.audience === "all" && fresh.audience !== "all")
+      );
+    })
+  );
+}
+
+function stillVerified(
+  previous: VerifiedSpace | null,
+  data: Directory | undefined,
+  spaceId: string | null,
+) {
+  return (
+    !!previous &&
+    !!data &&
+    previous.spaceId === spaceId &&
+    (previous.directory === data ||
+      (!lostAccess(previous.directory, data) && !lostAccess(data, previous.directory)))
+  );
+}
+
 export function WorkspaceContextProvider({ uid, children }: { uid: string; children: ReactNode }) {
   const { pathname, search } = useLocation();
   const debugVersion = useDebugAccess();
@@ -119,19 +173,49 @@ export function WorkspaceContextProvider({ uid, children }: { uid: string; child
   const client = useQueryClient();
   const verified = useRef<VerifiedSpace | null>(null);
   const key = ["torchling", "directory", uid];
+  const epoch = navigationAccess().sessionEpoch;
+  useLayoutEffect(
+    () =>
+      watch((event) => {
+        if (event === "revoked" && navigationAccess().uid === uid)
+          reportNavigationStatus(403, epoch);
+      }),
+    [uid, epoch],
+  );
+  useLayoutEffect(() => {
+    // Directory writes from other screens must fence the old view just like a network response.
+    let previous: Directory | undefined;
+    return client.getQueryCache().subscribe((event) => {
+      if (
+        event.type !== "updated" ||
+        event.action.type !== "success" ||
+        event.query.queryKey[0] !== "torchling" ||
+        event.query.queryKey[1] !== "directory" ||
+        event.query.queryKey[2] !== uid
+      )
+        return;
+      const next = event.query.state.data as Directory;
+      if (previous && lostAccess(previous, next) && navigationAccess().uid === uid)
+        reportNavigationStatus(403, epoch);
+      previous = next;
+    });
+  }, [client, epoch, uid]);
   const directory = useQuery({
     queryKey: key,
-    retry: false,
-    gcTime: 0,
+    ...verifyAccess,
     refetchOnWindowFocus: false,
-    refetchOnMount: "always",
     queryFn: async ({ signal }): Promise<Directory> => {
       const original = debugSignal();
       const r = await fetch("/api/v1/torchling/workspaces", { signal, cache: "no-store" });
-      if (r.status === 401) recheckSessionOnUnauthorized(401);
+      signal.throwIfAborted();
+      if (r.status === 401 || r.status === 403) recheckSessionOnUnauthorized(r.status, epoch);
       if (!r.ok) throw Error("工作空间不可用");
       const data: Directory = await r.json();
-      if (data.uid !== uid) throw Error("账号已变化");
+      signal.throwIfAborted();
+      if (data.uid !== uid) {
+        reportNavigationStatus(401, epoch);
+        throw Error("账号已变化");
+      }
       data.spaces = data.spaces.map((s) =>
         s.kind === "private" ? { ...s, name: s.name.replace(/的工作台$/u, "的私人空间") } : s,
       );
@@ -161,7 +245,7 @@ export function WorkspaceContextProvider({ uid, children }: { uid: string; child
   useEffect(() => {
     if (!subscribe) return;
     const rpc = createSpaceRpc(null);
-    return followStream(
+    const stop = followStream(
       (signal) => rpc.notifications.subscribe(undefined, { signal }),
       (frame) => {
         if (frame.type === "roster" || frame.type === "artifacts") {
@@ -189,6 +273,11 @@ export function WorkspaceContextProvider({ uid, children }: { uid: string; child
         }
       },
     );
+    const forget = onNavigationReset(stop);
+    return () => {
+      forget();
+      stop();
+    };
   }, [client, uid, subscribe]);
   useEventListener(window, "focus", () => void directory.refetch({ cancelRefetch: false }));
   useEventListener(window, "pageshow", (event) => {
@@ -197,13 +286,23 @@ export function WorkspaceContextProvider({ uid, children }: { uid: string; child
   const { data: revoked } = useQuery(deniedAssignments(uid));
   const [section, , scope] = route.split("/");
   const messages = section === "messages" && !pathname.startsWith("/app/");
-  // A shared catalog is directory-only for non-managers. Only groups and
-  // project conversations require a collaborative space.
+  // Only the group API may bind a directory-only shared space. Never promote it to
+  // a general workspace selection or infer one from an unverified URL.
+  const sharedGroup =
+    /^\/w\/messages\/?$/.test(pathname) &&
+    params.getAll("group").length === 1 &&
+    params.getAll("spaceId").length === 1 &&
+    !!params.get("spaceId") &&
+    !["person", "bot", "review", "project", "settings"].some((key) => params.has(key)) &&
+    !!data?.spaces.some(
+      (s) => s.kind === "shared" && s.id === params.get("spaceId") && s.manager !== true,
+    );
   const messageSpaces =
     data && messages
       ? data.spaces.filter(
           (s) =>
-            (s.kind === "shared" && s.manager === true) ||
+            (s.kind === "shared" &&
+              (s.manager === true || (sharedGroup && s.id === params.get("spaceId")))) ||
             s.kind === "project" ||
             s.kind === "ai-organization",
         )
@@ -243,8 +342,7 @@ export function WorkspaceContextProvider({ uid, children }: { uid: string; child
     }
   }, [messages, search]);
   useLayoutEffect(() => {
-    if (verified.current?.directory !== data || verified.current?.spaceId !== activeSpaceId)
-      verified.current = null;
+    if (!stillVerified(verified.current, data, activeSpaceId)) verified.current = null;
   }, [data, activeSpaceId]);
   const redirect = skillsRedirect(pathname);
   if (redirect) return <Navigate replace to={{ pathname: redirect, search }} />;
@@ -295,6 +393,7 @@ export function WorkspaceContextProvider({ uid, children }: { uid: string; child
         directory,
         activeSpaceId,
         messageSpaces,
+        sharedGroup,
         route,
         lastMessages,
         rememberedBot,
@@ -326,7 +425,7 @@ export function WorkspaceContextProvider({ uid, children }: { uid: string; child
         ) : (
           <StageWorkspace
             uid={uid}
-            space={activeSpaceId}
+            space={sharedGroup ? null : activeSpaceId}
             id={live?.uid === uid ? live.id : undefined}
           >
             {children}
@@ -339,7 +438,8 @@ export function WorkspaceContextProvider({ uid, children }: { uid: string; child
 
 // A change never mounts a writer against the previous global RPC selection.
 export function ActiveSpace({ children }: { children: ReactNode }) {
-  const { activeSpaceId, data, route, debugView, messageSpaces, verified } = useWorkspace();
+  const { activeSpaceId, data, route, debugView, messageSpaces, sharedGroup, verified } =
+    useWorkspace();
   const [params] = useSearchParams();
   const narrow = route === "manage/debug" && debugView && !data.admin;
   const settings = route.startsWith("settings/");
@@ -350,13 +450,12 @@ export function ActiveSpace({ children }: { children: ReactNode }) {
   const [bound, bind] = useState<string | null>();
   const [revision, retry] = useState(0);
   useLayoutEffect(() => {
-    if (local || explicitScope || !activeSpaceId) return;
+    if (sharedGroup || local || explicitScope || !activeSpaceId) return;
     // This reference cannot outlive a directory mount or an identity change. Never
     // infer access from the persisted space selection or a cached role alone.
     if (
       !revision &&
-      verified.current?.directory === data &&
-      verified.current.spaceId === activeSpaceId &&
+      stillVerified(verified.current, data, activeSpaceId) &&
       selectedSpaceId() === activeSpaceId
     ) {
       bind(activeSpaceId);
@@ -374,6 +473,7 @@ export function ActiveSpace({ children }: { children: ReactNode }) {
           result.me.userId !== data.uid ||
           !selectSpace(activeSpaceId)
         ) {
+          if (result.me.userId !== data.uid) reportNavigationStatus(401);
           bind(null);
           return;
         }
@@ -389,7 +489,8 @@ export function ActiveSpace({ children }: { children: ReactNode }) {
       live = false;
       discardPrimedBootstrap(prime);
     };
-  }, [activeSpaceId, data, verified, revision, local, explicitScope]);
+  }, [activeSpaceId, data, verified, revision, local, explicitScope, sharedGroup]);
+  if (sharedGroup) return <SpaceRpcProvider spaceId={null}>{children}</SpaceRpcProvider>;
   if (settings || (local && (narrow || activeSpaceId || route === "workbench" || data.admin)))
     return children;
   // Private links have already been normalized. An explicit missing space

@@ -1,5 +1,11 @@
 import type { AdapterContext } from "@rakazo/adapter-kit";
 import { beforeEach, expect, it, vi } from "vitest";
+import {
+  authorizedEnterpriseMedia,
+  enterpriseOptions,
+  enterprisePresets,
+} from "../../../models/enterprise-media-slots.js";
+import { nativeVision } from "../../../models/model-vision.js";
 import { domesticApi, downloadDomestic } from "../domestic-media-http.js";
 
 vi.mock("../domestic-media-http.js", async (load) => ({
@@ -37,7 +43,7 @@ it("binds an endpoint to its trusted Seedream tier without a v1 suffix", async (
   });
   api.mockResolvedValue({ data: [{ url: "fixture" }] });
   expect(await provider.generateImage(input, ctx)).toMatchObject({
-    receipt: { microsCny: 130000, sku: "doubao-seedream-5.5" },
+    receipt: { microsCny: 130000, sku: "doubao-seedream-5-5-261028" },
   });
   expect(api.mock.calls[0]?.[2]).toBe("/api/v3/images/generations");
   expect(api.mock.calls[0]?.[4]).toMatchObject({
@@ -62,7 +68,7 @@ it("reserves a bounded clip but prices actual returned completion tokens", async
     ratio: "16:9",
     resolution: "720p",
     generate_audio: false,
-    model: "doubao-seedance-2.6-flash",
+    model: "doubao-seedance-2-6-flash-261215",
   });
   expect(await p.pollVideo("a", ctx)).toMatchObject({
     output: { receipt: { quantity: 85000, rate: 28, microsCny: 2380000, estimated: false } },
@@ -74,24 +80,61 @@ it("does not infer paid usage from a successful response lacking tokens", async 
   await expect(new VolcengineArkMediaProvider({ apiKey }).pollVideo("a", ctx)).rejects.toThrow();
   expect(download).not.toHaveBeenCalled();
 });
-it("requires explicit premium authorization, including on polls and aliases", async () => {
-  const videoModel = "doubao-seedance-2.6";
-  const denied = new VolcengineArkMediaProvider({ apiKey, videoModel });
-  await expect(denied.generateVideo(input, ctx)).rejects.toThrow();
-  await expect(denied.pollVideo("a", ctx)).rejects.toThrow();
+it.each(["doubao-seedance-2.6", "doubao-seedance-2-6-261215"])(
+  "requires explicit premium authorization for %s",
+  async (videoModel) => {
+    const denied = new VolcengineArkMediaProvider({ apiKey, videoModel });
+    await expect(denied.generateVideo(input, ctx)).rejects.toThrow();
+    await expect(denied.pollVideo("a", ctx)).rejects.toThrow();
+    expect(
+      () =>
+        new VolcengineArkMediaProvider({ apiKey, videoModel, sku: "doubao-seedance-2.6-flash" }),
+    ).toThrow();
+    expect(api).not.toHaveBeenCalled();
+    const p = new VolcengineArkMediaProvider({ apiKey, videoModel, allowPremiumVideo: true });
+    api.mockResolvedValueOnce({ id: "a" }).mockResolvedValueOnce({
+      id: "a",
+      status: "succeeded",
+      usage: { completion_tokens: 86000 },
+      content: { video_url: "fixture" },
+    });
+    await p.generateVideo(input, ctx);
+    expect(await p.pollVideo("a", ctx)).toMatchObject({
+      output: { receipt: { rate: 70, microsCny: 6020000 } },
+    });
+  },
+);
+
+it("checks the six published IDs and the exact MiMo vision pair", () => {
   expect(
-    () => new VolcengineArkMediaProvider({ apiKey, videoModel, sku: "doubao-seedance-2.6-flash" }),
-  ).toThrow();
-  expect(api).not.toHaveBeenCalled();
-  const p = new VolcengineArkMediaProvider({ apiKey, videoModel, allowPremiumVideo: true });
-  api.mockResolvedValueOnce({ id: "a" }).mockResolvedValueOnce({
-    id: "a",
-    status: "succeeded",
-    usage: { completion_tokens: 86000 },
-    content: { video_url: "fixture" },
-  });
-  await p.generateVideo(input, ctx);
-  expect(await p.pollVideo("a", ctx)).toMatchObject({
-    output: { receipt: { rate: 70, microsCny: 6020000 } },
-  });
+    enterprisePresets.filter((x) => x.modelId.startsWith("doubao-")).map((x) => x.modelId),
+  ).toEqual([
+    "doubao-seed-evolving",
+    "doubao-seed-2-2-turbo-261215",
+    "doubao-seedream-5-5-261028",
+    "doubao-seedream-5-0-flash-260915",
+    "doubao-seedance-2-6-flash-261215",
+    "doubao-seedance-2-6-261215",
+  ]);
+  expect(nativeVision("xiaomi", "mimo-v2.6-flash")).toBe(true);
+  expect(nativeVision("openrouter", "xiaomi/mimo-v2.6-flash")).toBe(true);
+  expect(nativeVision("unrelated", "xiaomi/mimo-v2.6-flash")).toBe(false);
+});
+it("requires explicit enterprise authorization on both premium IDs and rejects conflicting SKUs", () => {
+  const provider = "volcengine-ark";
+  for (const modelId of ["doubao-seedance-2.6", "doubao-seedance-2-6-261215"]) {
+    expect(() => enterpriseOptions({ provider, modelId }, "admin", "1")).toThrow();
+    const enabled = enterpriseOptions({ provider, modelId, premiumEnabled: true }, "admin", "1");
+    expect(authorizedEnterpriseMedia(provider, modelId, enabled)).toBe("video");
+    expect(
+      authorizedEnterpriseMedia(provider, modelId, { ...enabled, premiumEnabledBy: " " }),
+    ).toBeUndefined();
+    expect(
+      authorizedEnterpriseMedia(provider, modelId, {
+        ...enabled,
+        sku: "doubao-seedance-2-6-flash-261215",
+      }),
+    ).toBeUndefined();
+    expect(authorizedEnterpriseMedia(provider, `${modelId}-unknown`, enabled)).toBeUndefined();
+  }
 });

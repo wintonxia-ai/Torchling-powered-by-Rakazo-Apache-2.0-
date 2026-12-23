@@ -42,14 +42,15 @@ import { syncLogOutFailure } from "./lib/auth/sign-out";
 import { releaseSsoAutoStart } from "./lib/auth/sso-auto-start";
 import { completeSsoCallback, SSO_CALLBACK_PATH } from "./lib/auth/sso-flow";
 import { syncWebLogoAvatarIdentity } from "./lib/bots/logo-avatar-activity";
-import { syncCallIdentity } from "./lib/calls/call-session";
+import { SIGNED_IN_USER_KEY, syncCallIdentity } from "./lib/calls/call-session";
 import { analyticsSurface, desktopBridge } from "./lib/platform/desktop";
 import { identifyMonitoringUser } from "./lib/platform/monitoring";
 import { markAfterPaint, markOnce } from "./lib/platform/performance";
 import { lazyComponent } from "./lib/platform/preload-recovery";
 import { remoteImagesPreference } from "./lib/preferences/remote-images-preference";
 import { QueryUserProvider, setQueryUser } from "./lib/query/query";
-import { rpc } from "./lib/query/rpc";
+import { recheckSessionOnUnauthorized, rpc } from "./lib/query/rpc";
+import { useEventListener } from "./lib/use-event-listener";
 import { IntegrationCallbackPage } from "./pages/integrations/IntegrationCallback";
 import { IntegrationSetupPage } from "./pages/integrations/IntegrationSetup";
 import { McpOAuthCallbackPage } from "./pages/integrations/McpOAuthCallback";
@@ -58,10 +59,17 @@ import { SharedPagePage } from "./pages/SharedPage";
 import { TorchlingHomePage } from "./pages/TorchlingHomePage";
 import { isStandalone } from "./pwa/standalone";
 import { CustomerPortal } from "./shell-v3/CustomerPortal";
+import {
+  guardWorkspaceRequests,
+  navigationAccess,
+  reportNavigationStatus,
+  useNavigationAccess,
+} from "./shell-v3/navigation-cache";
 import { legacyWorkspaceTarget, retiredSpaceTarget } from "./shell-v3/registry";
 import { isCustomerPath, isWorkbenchPath } from "./shell-v3/runtime";
+import { sectionLoaders } from "./shell-v3/section-loaders";
 
-const ShellPage = lazyComponent(() => import("./pages/Shell").then((m) => m.ShellPage));
+const ShellPage = lazyComponent(sectionLoaders.workbench);
 
 import { localWorkbenchEnabled, roleWorkbenchPath } from "./pages/role-workbench/entry";
 import { ComputerSignInCallbackPage } from "./pages/settings/ComputerSignInCallback";
@@ -195,7 +203,12 @@ export function App() {
           ) : window.location.pathname === "/integrations/callback" ? (
             <IntegrationCallbackPage />
           ) : (
-            <SessionApp />
+            <>
+              <style href="navigation-reset" precedence="high">
+                {"body[data-navigation-reset] { opacity: 0; pointer-events: none }"}
+              </style>
+              <SessionApp />
+            </>
           )}
         </ErrorBoundary>
       </LinkFaviconsContext.Provider>
@@ -241,9 +254,28 @@ function SessionApp() {
       if (sessionCreatedAt) releaseSsoAutoStart(new Date(sessionCreatedAt));
     }
   }, [gate, analyticsUserId, sessionCreatedAt]);
-  useEffect(() => {
-    if (gate === "authenticated" || gate === "anonymous") setQueryUser(analyticsUserId ?? null);
-  }, [gate, analyticsUserId]);
+  const access = useNavigationAccess();
+  const org = session.data?.session?.activeOrganizationId ?? null;
+  const created = sessionCreatedAt ? new Date(sessionCreatedAt).getTime() : undefined;
+  const principal = JSON.stringify([analyticsUserId, org, created]);
+  const [bound, bind] = useState<string>();
+  useLayoutEffect(() => {
+    if (gate !== "authenticated" && gate !== "anonymous") return;
+    setQueryUser(analyticsUserId ?? null, org, created);
+    bind(principal);
+  }, [gate, analyticsUserId, org, created, principal]);
+  useLayoutEffect(() => {
+    if (access === navigationAccess()) document.body.removeAttribute("data-navigation-reset");
+    return () => document.body.removeAttribute("data-navigation-reset");
+  }, [access]);
+  useLayoutEffect(() => {
+    if (torchlingV3 && gate === "authenticated")
+      return guardWorkspaceRequests((status, epoch) => recheckSessionOnUnauthorized(status, epoch));
+  }, [gate]);
+  useEventListener(window, "storage", (event) => {
+    if (access.uid && event.key === SIGNED_IN_USER_KEY && event.newValue !== access.uid)
+      reportNavigationStatus(401, access.sessionEpoch);
+  });
   const [holdingUnreachable, setHoldingUnreachable] = useState(false);
   const nextHolding = holdUnreachableGate(gate, holdingUnreachable);
   if (nextHolding !== holdingUnreachable) setHoldingUnreachable(nextHolding);
@@ -270,8 +302,17 @@ function SessionApp() {
   }
 
   const user = session.data?.user;
+  if (user && bound !== principal) return <PageLoading screen={loadingScreen} />;
+  if (user && access.blocked) {
+    return (
+      <div className="grid h-full place-content-center gap-4 text-center" role="alert">
+        <p>{access.blocked === 401 ? "登录状态已变化" : "访问权限已变化"}</p>
+        <Button onClick={() => window.location.assign("/w/messages")}>重新进入</Button>
+      </div>
+    );
+  }
   return (
-    <QueryUserProvider value={user?.id ?? null}>
+    <QueryUserProvider key={access.sessionEpoch} value={user?.id ?? null}>
       <AiDataConsentPrompt key={user?.id ?? "anonymous"} />
       <MarkdownLinkPrompt>
         <div className="h-full" data-rakazo-app-state="ready">

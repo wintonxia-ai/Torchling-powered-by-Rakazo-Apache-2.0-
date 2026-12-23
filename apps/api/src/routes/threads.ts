@@ -378,6 +378,19 @@ export function threadsRoutes(ctx: RouterContext) {
         const target = await resolveThreadTarget(deps.prisma, context.actor, input);
         const contextBotId = target.kind === "bot" ? target.botId : target.memberBotIds[0];
         if (!contextBotId) throw new IsolationError();
+        const org = companyWorkspaceOrg();
+        if (org) {
+          const { spaceId, userId } = context.actor;
+          if (
+            target.kind !== "bot" ||
+            !(
+              await deps.prisma.$queryRaw<
+                { generation: number }[]
+              >`SELECT generation FROM torchling_governance.thread_boundary(${org},${spaceId},${userId},${target.threadId},${contextBotId})`
+            ).length
+          )
+            throw new IsolationError();
+        }
         const { cancelledRunIds, historyCompactionGeneration, removedStorageKeys } =
           await deps.events.clearThread({
             spaceId: context.actor.spaceId,

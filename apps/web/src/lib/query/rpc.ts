@@ -6,6 +6,12 @@ import { CLIENT_BUILD_HEADER, formatClientBuild } from "@rakazo/contracts";
 import { displayIdentityEvent, displayIdentityResult } from "@rakazo/core";
 import { identityLabels } from "@rakazo/i18n/identity-display";
 import { clientCorrelationHeaders, responseCorrelation } from "@rakazo/logging/monitoring";
+import {
+  navigationAccess,
+  navigationSignal,
+  onNavigationReset,
+  reportNavigationStatus,
+} from "../../shell-v3/navigation-cache";
 import { authClient } from "../auth/auth";
 import { i18n } from "../locale/i18n";
 import { CLIENT_BUILD } from "../platform/client-build";
@@ -100,6 +106,8 @@ const link = new RPCLink<RpcClientContext>({
     const headers = withSpaceHeaders(request.headers, spaceId);
     if (CLIENT_BUILD) headers.set(CLIENT_BUILD_HEADER, formatClientBuild("web", CLIENT_BUILD));
     for (const [key, value] of Object.entries(correlation)) headers.set(key, value);
+    const { sessionEpoch } = navigationAccess();
+    const signal = navigationSignal(options.signal);
     let response: Response;
     try {
       response = await fetch(request, {
@@ -107,15 +115,16 @@ const link = new RPCLink<RpcClientContext>({
         credentials: "include",
         keepalive: options.context.keepalive,
         // Keep cancellation attached directly to fetch rather than only a cloned Request.
-        signal: options.signal,
+        signal,
       });
     } catch (error) {
-      if (!options.signal?.aborted)
+      if (!signal?.aborted)
         reportClientError(error, "rpc.transport", responseCorrelation(new Headers(correlation)));
       throw error;
     }
     // Server exceptions are reported by the API; do not report every HTTP failure twice.
-    recheckSessionOnUnauthorized(response.status);
+    signal?.throwIfAborted();
+    recheckSessionOnUnauthorized(response.status, sessionEpoch);
     if (response.status === 401 && spaceId && spaceId === selectedSpaceId())
       void leaveUnavailableSpace(spaceId);
     for (const listener of responseListeners) listener(response);
@@ -128,7 +137,12 @@ const link = new RPCLink<RpcClientContext>({
  * rechecks it on focus or a timer, so a backgrounded window would keep its stale user (and every
  * screen that polls) indefinitely. Recheck now: a signed-out answer routes to sign-in.
  */
-export function recheckSessionOnUnauthorized(status: number): void {
+export function recheckSessionOnUnauthorized(
+  status: number,
+  epoch = navigationAccess().sessionEpoch,
+): void {
+  if (epoch !== navigationAccess().sessionEpoch || navigationAccess().blocked) return;
+  reportNavigationStatus(status, epoch);
   if (status === 401) authClient.$store.notify("$sessionSignal");
 }
 
@@ -171,7 +185,9 @@ export type RpcClient = ContractRouterClient<AppContract, RpcClientContext>;
 const displayLink = {
   call: async (...args: Parameters<typeof link.call>) => {
     const [path, input, options] = args;
+    const signal = navigationSignal(options.signal);
     const result = await link.call(path, input, options);
+    signal?.throwIfAborted();
     if (path.join("/") === "threads/subscribe") {
       return (async function* () {
         for await (const event of result as AsyncIterable<ProductEvent>) {
@@ -188,20 +204,27 @@ export const rpc: RpcClient = createORPCClient(displayLink);
 
 /** Keep late async follow-up requests in the shell's original auth boundary. */
 export function createSpaceRpc(spaceId: string | null): typeof rpc {
+  const session = navigationSignal();
   return createORPCClient({
-    call: (path, input, options) =>
-      displayLink.call(path, input, {
+    call: async (path, input, options) => {
+      session?.throwIfAborted();
+      return displayLink.call(path, input, {
         ...options,
         // A call that names its own space (e.g. renaming another space's section) keeps it.
         context: {
           ...options.context,
           spaceId: options.context.spaceId === undefined ? spaceId : options.context.spaceId,
         },
-      }),
+      });
+    },
   });
 }
 
 const spaceClients = new Map<string, RpcClient>();
+onNavigationReset(() => {
+  spaceClients.clear();
+  visitingSpace = null;
+});
 
 /** Reuse a client for settings without changing the selected space. */
 export function rpcForSpace(spaceId: string): RpcClient {

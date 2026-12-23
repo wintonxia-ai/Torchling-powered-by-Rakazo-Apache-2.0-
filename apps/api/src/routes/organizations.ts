@@ -131,6 +131,8 @@ export function organizationsRoutes(ctx: RouterContext) {
         ),
         setRole: authed.organizations.members.setRole.handler(({ context, input }) =>
           runAsSystem("change an organization member's role", async () => {
+            if (context.actor.userId === input.userId)
+              throw new ORPCError("FORBIDDEN", { message: "不能修改本人角色" });
             const { demotedEpoch } = await setOrganizationMemberRole(deps.prisma, {
               organizationId: input.organizationId,
               userId: context.actor.userId,

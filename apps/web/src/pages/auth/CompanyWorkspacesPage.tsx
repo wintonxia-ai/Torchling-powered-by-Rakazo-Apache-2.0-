@@ -24,6 +24,7 @@ import { ChevronRight, KeyRound } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useIdentityConfirmation } from "../../components/account/ConfirmIdentityDialog";
+import { TorchlingModal } from "../../components/TorchlingModal";
 import { designatedBot, mainBotKey } from "../../lib/query/main-bot";
 import { queryClient } from "../../lib/query/query";
 import { nativeManager } from "../../shell-v3/directory";
@@ -52,7 +53,19 @@ import type { Post } from "./WorkspacePostEditor";
 import { choices, PostEditor, Recipients } from "./WorkspacePostEditor";
 
 type Item = { id: string; name: string };
+type ProjectView = {
+  version: number;
+  state: "archived" | "active";
+  members: (Item & { period: string })[];
+  tasks: number;
+  approvals: number;
+  blocked: number;
+  bots: Item[];
+  jobs: Item[];
+  reminders: number;
+};
 type Space = Item & {
+  lifecycle?: ProjectView;
   kind: "shared" | "private" | "project";
   manager: boolean;
   nativeManager?: boolean;
@@ -539,23 +552,45 @@ export function CompanyWorkspacesPage({
                           </p>
                         </Field>
                       )}
-                      {s.kind === "project" && nativeManager(s) && (
-                        <>
-                          <Recipients
-                            people={people}
-                            ids={additions[s.id] ?? []}
-                            change={(v) => setAdditions({ ...additions, [s.id]: v })}
-                          />
-                          <Button
-                            disabled={busy || !additions[s.id]?.length}
-                            onClick={() =>
-                              void send({ action: "share", space: s.id, members: additions[s.id] })
-                            }
-                          >
-                            添加空间成员
-                          </Button>
-                        </>
+                      {s.kind === "project" && nativeManager(s) && s.lifecycle && (
+                        <ProjectActions
+                          key={s.id + s.lifecycle.version}
+                          space={s}
+                          view={s.lifecycle}
+                          busy={busy}
+                          send={send}
+                        />
                       )}
+                      {s.kind === "project" &&
+                        nativeManager(s) &&
+                        s.lifecycle?.state === "active" && (
+                          <>
+                            <Recipients
+                              people={people}
+                              ids={additions[s.id] ?? []}
+                              change={(v) => setAdditions({ ...additions, [s.id]: v })}
+                            />
+                            <Button
+                              disabled={busy || !additions[s.id]?.length}
+                              onClick={() =>
+                                void send({
+                                  action: "share",
+                                  space: s.id,
+                                  members: additions[s.id],
+                                  expectedVersion: s.lifecycle?.version,
+                                  requestId: intent([
+                                    data.uid,
+                                    s.id,
+                                    s.lifecycle?.version,
+                                    additions[s.id],
+                                  ]),
+                                })
+                              }
+                            >
+                              添加空间成员
+                            </Button>
+                          </>
+                        )}
                     </div>
                   </details>
                 );
@@ -1119,6 +1154,157 @@ export function CompanyWorkspacesPage({
             </section>
           )}
         </>
+      )}
+    </div>
+  );
+}
+
+export function ProjectActions({
+  space,
+  view,
+  busy,
+  send,
+}: {
+  space: Item;
+  view: ProjectView;
+  busy: boolean;
+  send: (body: Record<string, unknown>) => Promise<boolean | undefined>;
+}) {
+  const [form, open] = useState<{ member?: ProjectView["members"][number]; requestId: string }>();
+  const [reason, set] = useState("");
+  const [jobs, pick] = useState<string[]>([]);
+  const [bots, verify] = useState<string[]>([]);
+  const restore = view.state === "archived";
+  const member = form?.member;
+  const title = member ? "移出成员" : restore ? "恢复项目" : "归档项目";
+  function start(person?: ProjectView["members"][number]) {
+    open({ member: person, requestId: crypto.randomUUID() });
+    set("");
+    pick([]);
+    verify([]);
+  }
+  return (
+    <div className="space-y-2 wrap-anywhere">
+      {restore && <Badge variant="outline">已归档 · 只读</Badge>}
+      {!restore &&
+        view.members.map((person) => (
+          <div key={person.period} className="flex min-w-0 items-center gap-2">
+            <span className="flex-1 truncate">{person.name}</span>
+            <Button size="xs" variant="ghost" disabled={busy} onClick={() => start(person)}>
+              移出
+            </Button>
+          </div>
+        ))}
+      <Button size="sm" variant="outline" disabled={busy} onClick={() => start()}>
+        {restore ? "恢复项目" : "归档项目"}
+      </Button>
+      {form && (
+        <TorchlingModal
+          title={title}
+          busy={busy}
+          onClose={() => open(undefined)}
+          size="sm"
+          footer={
+            <>
+              <Button variant="outline" disabled={busy} onClick={() => open(undefined)}>
+                取消
+              </Button>
+              <Button
+                variant={restore ? "default" : "destructive"}
+                disabled={
+                  busy ||
+                  !reason.trim() ||
+                  (!member && (view.blocked > 0 || bots.length !== view.bots.length))
+                }
+                onClick={() =>
+                  void send({
+                    space: space.id,
+                    expectedVersion: view.version,
+                    requestId: form.requestId,
+                    confirmed: true,
+                    reason,
+                    ...(member
+                      ? { action: "removeMember", userId: member.id, period: member.period }
+                      : {
+                          action: restore ? "restore" : "archive",
+                          bots: view.bots.map((b) => b.id),
+                          ...(restore ? { jobs } : {}),
+                        }),
+                  }).then((ok) => {
+                    if (ok) open(undefined);
+                  })
+                }
+              >
+                确认{title}
+              </Button>
+            </>
+          }
+        >
+          <div className="space-y-3 wrap-anywhere">
+            <strong>{space.name}</strong>
+            <p>
+              未完成任务 {view.tasks}，其中待验收 {view.approvals}。提醒 {view.reminders}，定时任务{" "}
+              {view.jobs.length}。
+            </p>
+            {member ? (
+              <p>移出 {member.name} 后，微盘、群聊、委派和项目授权将失效。唯一负责人须先移交。</p>
+            ) : (
+              <>
+                {view.blocked > 0 && (
+                  <p role="alert">请先处理 {view.blocked} 项运行、审批或投递。</p>
+                )}
+                <p>
+                  {restore
+                    ? "请逐个确认恢复 Bot。仅勾选的有效定时任务会继续，错过的任务不会补跑。"
+                    : "归档后仅可回看。请逐个确认暂停 Bot，定时任务将暂停，待发提醒将取消。"}
+                </p>
+                {view.bots.map((b) => (
+                  <Button
+                    size="sm"
+                    key={b.id}
+                    variant="outline"
+                    aria-pressed={bots.includes(b.id)}
+                    onClick={() =>
+                      verify((all) =>
+                        all.includes(b.id) ? all.filter((x) => x !== b.id) : [...all, b.id],
+                      )
+                    }
+                  >
+                    {bots.includes(b.id) ? "✓ " : ""}
+                    {b.name}
+                  </Button>
+                ))}
+                {view.jobs.map((j) =>
+                  restore ? (
+                    <Button
+                      key={j.id}
+                      size="sm"
+                      variant="outline"
+                      aria-pressed={jobs.includes(j.id)}
+                      onClick={() =>
+                        pick((all) =>
+                          all.includes(j.id) ? all.filter((x) => x !== j.id) : [...all, j.id],
+                        )
+                      }
+                    >
+                      {jobs.includes(j.id) ? "✓ " : ""}
+                      {j.name}
+                    </Button>
+                  ) : (
+                    <p key={j.id}>{j.name}</p>
+                  ),
+                )}
+              </>
+            )}
+            <Input
+              aria-label="操作原因"
+              placeholder="操作原因"
+              value={reason}
+              onChange={(e) => set(e.target.value)}
+              maxLength={240}
+            />
+          </div>
+        </TorchlingModal>
       )}
     </div>
   );

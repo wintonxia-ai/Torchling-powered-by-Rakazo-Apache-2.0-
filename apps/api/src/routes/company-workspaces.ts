@@ -11,6 +11,7 @@ import { accountUsage } from "./company-account-usage.js";
 import { publicBotGuideFields } from "./company-bot-guide.js";
 import { chatModel } from "./company-chat-model.js";
 import { pushMainBot } from "./company-main-bot.js";
+import { projectActions, projectLifecycle } from "./company-project-lifecycle.js";
 
 const path = "/api/v1/torchling/workspaces";
 
@@ -74,7 +75,7 @@ const command = z.discriminatedUnion("action", [
     reason: reason.optional(),
   }),
   z.strictObject({ action: z.literal("withdraw"), id: z.uuid() }),
-  z.strictObject({ action: z.literal("share"), space: key, members }),
+  ...projectActions,
 ]);
 type Tx = Pick<Pool, "query">;
 class Denied extends Error {
@@ -270,7 +271,12 @@ async function apply(
     );
     return { id: c.bot, state: "updated" };
   }
-  if (c.action === "share") {
+  if (
+    c.action === "share" ||
+    c.action === "removeMember" ||
+    c.action === "archive" ||
+    c.action === "restore"
+  ) {
     const q = await tx.query(
       `SELECT * FROM torchling_governance.workspace_requests WHERE org=$1 AND result_id=$2 AND kind='project' AND state='approved' AND applicant=$3 FOR UPDATE`,
       [org, c.space, user],
@@ -278,6 +284,14 @@ async function apply(
     const w = q.rows[0];
     if (!w) throw new Denied("仅本项目负责人可添加成员");
     if (w.snapshot.origin !== "proposal") await lead(tx, org, user, w.source, w.authority_epoch);
+    const receipt = await projectLifecycle(tx, org, user, sid, c);
+    if (c.action !== "share" || receipt.replay)
+      return {
+        id: w.id,
+        space: c.space,
+        state: c.action === "archive" ? "archived" : "approved",
+        version: receipt.version,
+      };
     const additions = [...new Set(c.members)].filter((id) => id !== user);
     await lockMembers(tx, org, additions);
     for (const id of additions) await addMember(tx, org, c.space, id, "member");
@@ -291,7 +305,7 @@ async function apply(
       c.space,
       sid,
     ]);
-    return { id: w.id, space: c.space, state: "approved" };
+    return { id: w.id, space: c.space, state: "approved", version: receipt.version };
   }
   if (c.action === "decide") {
     if (!admin) throw new Denied("需要企业管理员审批", 403, "ADMIN_REQUIRED");
@@ -535,6 +549,18 @@ export function mountCompanyWorkspaces(
         await tx.query("COMMIT");
         return c.json({ spaces, publicBots, welcome: welcome.rows[0] ?? null });
       }
+      if (session.sessionId) {
+        for (const space of spaces)
+          if (space.kind === "project" && space.manager) {
+            const {
+              rows: [view],
+            } = await tx.query(
+              "SELECT torchling_governance.project_command($1,$2,$3,'inspect',NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL) AS details",
+              [org, space.id, session.sessionId],
+            );
+            space.lifecycle = view?.details;
+          }
+      }
       const projects = (
         await tx.query(
           "SELECT project_id AS id FROM torchling_governance.workspace_sources($1,$2)",
@@ -589,6 +615,13 @@ export function mountCompanyWorkspaces(
     } catch (e) {
       await tx.query("ROLLBACK");
       if (e instanceof Denied) return c.json({ error: e.message, code: e.code }, e.status);
+      const sqlCode = (e as { code?: string }).code;
+      if (sqlCode === "42501") return c.json({ error: "没有当前项目的操作权限" }, 403);
+      if (sqlCode && ["40001", "40P01", "P0409", "55P03"].includes(sqlCode))
+        return c.json(
+          { error: "项目状态已变化，请先移交负责人、处理执行中的任务或刷新后重试。" },
+          409,
+        );
       if ((e as { code?: string }).code === "23505")
         return c.json({ error: "已有待审或获批申请" }, 409);
       throw e;

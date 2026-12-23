@@ -1,4 +1,4 @@
-import { withSpaceHeaders } from "../../lib/query/rpc";
+import { recheckSessionOnUnauthorized, withSpaceHeaders } from "../../lib/query/rpc";
 
 export type Folder = { id: string; name: string; parent: string | null; folder: boolean };
 export type Item = Folder & { size: number; media: string; modified: string };
@@ -37,7 +37,7 @@ export type RequestFiles = <T>(
 ) => Promise<T>;
 export function client(signal: AbortSignal, spaceId?: string | null): RequestFiles {
   return async <T>(op: string, body: object = {}): Promise<T> => {
-    const response = await fetch("/api/v1/torchling/file-spaces/" + op, {
+    const response = await fetch(`/api/v1/torchling/file-spaces/${op}`, {
       method: "POST",
       headers: withSpaceHeaders({ "Content-Type": "application/json" }, spaceId),
       cache: "no-store",
@@ -45,6 +45,7 @@ export function client(signal: AbortSignal, spaceId?: string | null): RequestFil
       body: JSON.stringify(body),
     });
     if (!response.ok) {
+      if (response.status === 401) recheckSessionOnUnauthorized(401);
       const error = await response.json().catch(() => ({ error: "请求未完成" }));
       throw Error(error?.error ?? error?.code ?? "请求未完成");
     }
@@ -56,7 +57,7 @@ export function client(signal: AbortSignal, spaceId?: string | null): RequestFil
 }
 export const formatSize = (size: number) => {
   const unit = size < 1024 ? 0 : size < 1048576 ? 1 : size < 1073741824 ? 2 : 3;
-  return Number((size / 1024 ** unit).toFixed(1)) + " " + ["B", "KiB", "MiB", "GiB"][unit];
+  return `${Number((size / 1024 ** unit).toFixed(1))} ${["B", "KiB", "MiB", "GiB"][unit]}`;
 };
 export function ancestors(folders: Folder[], id: string | null) {
   const trail: Folder[] = [];
@@ -73,7 +74,12 @@ export function ancestors(folders: Folder[], id: string | null) {
   return trail;
 }
 export const fileParams = (space: Space) => ({ space: space.id });
-export function spaceLink(space: Space, parent?: string | null, view?: string, q?: string) {
+export function spaceLink(
+  space: Pick<Space, "id" | "kind">,
+  parent?: string | null,
+  view?: string,
+  q?: string,
+) {
   const section = view || space.kind;
   if (!["private", "project", "company", "ai-org", "recent", "trash"].includes(section))
     return "/w/space/board";
@@ -81,7 +87,7 @@ export function spaceLink(space: Space, parent?: string | null, view?: string, q
   params.set("disk", space.id);
   if (parent) params.set("folder", parent);
   if (q) params.set("q", q);
-  return "/w/space/" + section + (params.size ? "?" + params : "");
+  return `/w/space/${section}${params.size ? `?${params}` : ""}`;
 }
 export function failure(e: unknown) {
   const message = e instanceof Error ? e.message.trim() : "";

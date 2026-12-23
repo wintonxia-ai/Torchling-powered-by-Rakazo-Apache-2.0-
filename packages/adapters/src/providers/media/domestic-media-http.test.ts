@@ -22,7 +22,7 @@ const ctx: AdapterContext = {
   signal: new AbortController().signal,
 };
 const host = "dashscope-result-bj.oss-cn-beijing.aliyuncs.com";
-const url = "https://" + host + "/result.png?signature=private";
+const url = `https://${host}/result.png?signature=private`;
 const price = domesticPrice("dashscope", "image", "qwen-image-3.0-pro");
 const ip = "8.8.8.8";
 function reply(
@@ -81,10 +81,10 @@ it("blocks non-public and mapped peers and mixed DNS sets", async () => {
 });
 it("refuses foreign URLs, userinfo and redirects without leaking a signature", async () => {
   for (const other of [
-    "http://" + host,
-    "https://" + host + ".example.test",
-    "https://a@" + host,
-    "https://" + host + ":8443",
+    `http://${host}`,
+    `https://${host}.example.test`,
+    `https://a@${host}`,
+    `https://${host}:8443`,
   ])
     expect(() => outputUrl("dashscope", other)).toThrow();
   await expect(domesticApi("dashscope", "stub", "//example.test", ctx)).rejects.toThrow();
@@ -169,4 +169,12 @@ it("checks both movie and video track duration and rejects a larger frame", () =
   header.writeUInt32BE(4000, 16);
   video.writeUInt32BE(1080 * 65536, 80);
   expect(() => checkClip(clip())).toThrow();
+});
+
+it("allows DashScope accelerated outputs only on its dedicated host pattern", () => {
+  const url = "https://dashscope-bj-a12.oss-accelerate.aliyuncs.com/a";
+  expect(outputUrl("dashscope", url).href).toBe(url);
+  for (const bad of [url.replace("dashscope-", ""), url.replace(".com/", ".com.bad/")])
+    expect(() => outputUrl("dashscope", bad)).toThrow();
+  expect(() => outputUrl("volcengine-ark", url)).toThrow();
 });

@@ -3,6 +3,13 @@ import { EnterpriseModelIdSchema, OPENAI_COMPATIBLE_PROVIDER_ID } from "@rakazo/
 import { ClientError } from "@rakazo/core";
 import { enterpriseMediaKind } from "../media/media-sources.js";
 
+import {
+  domesticKind,
+  isDomestic,
+  publishedId,
+  unknownSeedance,
+} from "../providers/media/domestic-media-catalog.js";
+
 export { ENTERPRISE_MEDIA_SLOTS } from "@rakazo/contracts";
 
 const vendors = {
@@ -42,15 +49,16 @@ export const enterprisePresets: EnterprisePreset[] = [
   vision("dashscope", "qwen3.8-flash", { inputPerMillion: 0.8, outputPerMillion: 2.7 }),
   vision("dashscope", "qwen4-max"),
   media("dashscope", "image", "qwen-image-3.0-pro"),
+  media("dashscope", "image", "wan2.7-image"),
   media("dashscope", "video", "happywan"),
   media("dashscope", "video", "happywan-prime"),
   media("dashscope", "video", "wan3.0-video-prime"),
   vision("volcengine-ark", "doubao-seed-evolving"),
-  vision("volcengine-ark", "doubao-seed-2.2-turbo"),
-  media("volcengine-ark", "image", "doubao-seedream-5.5"),
-  media("volcengine-ark", "image", "doubao-seedream-5.0-flash"),
-  media("volcengine-ark", "video", "doubao-seedance-2.6-flash"),
-  media("volcengine-ark", "video", "doubao-seedance-2.6", true),
+  vision("volcengine-ark", "doubao-seed-2-2-turbo-261215"),
+  media("volcengine-ark", "image", "doubao-seedream-5-5-261028"),
+  media("volcengine-ark", "image", "doubao-seedream-5-0-flash-260915"),
+  media("volcengine-ark", "video", "doubao-seedance-2-6-flash-261215"),
+  media("volcengine-ark", "video", "doubao-seedance-2-6-261215", true),
 ];
 
 type Spec = {
@@ -61,7 +69,8 @@ type Spec = {
 function reject(message: string): never {
   throw new ClientError("BAD_REQUEST", message);
 }
-const preset = (id?: string) => enterprisePresets.find((p) => p.modelId === id?.toLowerCase());
+const preset = (id?: string) =>
+  enterprisePresets.find((p) => p.modelId === publishedId(id?.toLowerCase() ?? ""));
 
 /** Called only for an authorized pool write. Pricing and the authorizer never come from a run request. */
 export function enterpriseOptions(
@@ -92,7 +101,12 @@ export function enterpriseOptions(
       ((!Object.hasOwn(vendors, provider) && !existing) || !!baseUrl || spec.supportsImages))
   )
     reject("请核对供应商及图片或视频用途");
-  if (/^(?:[^/]+\/)*doubao-seedance-2\.6(?:$|[-.:])/i.test(modelId) && !known)
+  if (
+    unknownSeedance(modelId) ||
+    (provider === "volcengine-ark" &&
+      selected?.mediaKind &&
+      !domesticKind(provider, modelId, selected.modelId))
+  )
     reject("请使用官方视频型号或绑定接入点");
   if (mediaKind && /^ep-/i.test(modelId) && !bound) reject("媒体接入点须绑定已核实的模型");
   if (selected?.premium && !spec.premiumEnabled && !allowLock)
@@ -135,10 +149,15 @@ export function authorizedEnterpriseMedia(
   modelId: string,
   info: EnterpriseModelMetadata | undefined,
 ) {
+  if (
+    unknownSeedance(modelId) ||
+    (isDomestic(provider) && info?.sku && !domesticKind(provider, modelId, info.sku))
+  )
+    return;
   const legacy = enterpriseMediaKind(provider, modelId);
   const selected = preset(info?.sku ?? modelId);
   if (!selected) {
-    if (legacy) return legacy;
+    if (legacy && !info?.sku && !preset(modelId)?.premium) return legacy;
     if (!Object.hasOwn(vendors, provider) || !info?.mediaKind || info.sku || /^ep-/i.test(modelId))
       return undefined;
     return info.mediaKind;

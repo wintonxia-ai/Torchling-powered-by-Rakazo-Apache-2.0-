@@ -100,6 +100,7 @@ function http(respond: Respond, loggedIn = true, who = actor) {
           name: who.userId,
           member_key: who.userId === userId ? key : target.member_key,
           space_name: space.name,
+          can_create: who.spaceId !== "private",
         },
       ];
     }
@@ -140,6 +141,42 @@ function http(respond: Respond, loggedIn = true, who = actor) {
 }
 
 describe("group HTTP isolation", () => {
+  it("rejects lifecycle commands without explicit confirmation or a live period", async () => {
+    const { post, connect } = http(unexpected);
+    const cmd = {
+      action: "transfer",
+      requestId: randomUUID(),
+      expectedVersion: 1,
+      period: owner.participant_id,
+      target: peer.participant_id,
+    };
+    expect((await post(path + "/lifecycle", cmd)).status).toBe(400);
+    expect(
+      (await post(path + "/lifecycle", { ...cmd, confirmed: true, period: "fake" })).status,
+    ).toBe(400);
+    expect(connect).not.toHaveBeenCalled();
+  });
+  it("pins the creation target to the authenticated space", async () => {
+    const { post } = http(unexpected);
+    expect(
+      (await post(root, { requestId: randomUUID(), name: "test", createSpaceId: "another" }))
+        .status,
+    ).toBe(403);
+  });
+  it("does not use the personal directory for candidate discovery or creation", async () => {
+    const { app, post } = http(unexpected, true, { ...actor, spaceId: "private" });
+    expect((await app.request(root + "/candidates")).status).toBe(403);
+    expect(
+      (await post(root, { requestId: randomUUID(), name: "test", createSpaceId: "private" }))
+        .status,
+    ).toBe(403);
+  });
+  it("refuses writes after dissolution", async () => {
+    const { post } = http((sql) =>
+      sql.startsWith("WITH locked") ? [{ ...g, dissolved_at: new Date() }] : unexpected(sql),
+    );
+    expect((await post(path + "/messages", input)).status).toBe(403);
+  });
   it("rejects unauthenticated requests before opening a transaction", async () => {
     const { app, connect } = http(unexpected, false);
     expect((await app.request(path)).status).toBe(401);

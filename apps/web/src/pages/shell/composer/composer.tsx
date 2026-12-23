@@ -323,6 +323,17 @@ const ComposerBody = memo(function Composer({
     composing: imeComposing,
     botId: !standalone && draftKey.startsWith("bot:") ? draftKey.slice(4) : undefined,
     name: activeName,
+    execute: async (text, nonce) => {
+      if (
+        sending ||
+        disabled ||
+        pendingAttachments.length ||
+        replyTarget ||
+        draftKeyRef.current !== draftKey
+      )
+        return false;
+      return (await onSend(text, [], nonce)) !== false;
+    },
     bindBot(id, name, start, end) {
       markEdited();
       const query = { start, end, query: draft.slice(start + 1, end) };

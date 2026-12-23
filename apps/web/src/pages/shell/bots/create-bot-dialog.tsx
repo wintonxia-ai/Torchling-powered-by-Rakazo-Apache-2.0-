@@ -2,6 +2,7 @@ import { Trans, useLingui } from "@lingui/react/macro";
 import type { BotAvatarSet } from "@rakazo/contracts";
 import { BOT_INSTRUCTIONS_MAX_LENGTH, BOT_NAME_MAX_LENGTH } from "@rakazo/contracts";
 import {
+  botLookState,
   newBotLook,
   newBotLookInput,
   newBotPreviewIdentity,
@@ -22,7 +23,7 @@ import { TorchlingModal } from "../../../components/TorchlingModal";
 import { useSave } from "../../../lib/query/query";
 import type { RpcClient } from "../../../lib/query/rpc";
 import { errorText } from "../../../lib/query/user-error";
-import { BotLookPicker } from "./avatar-studio-popover";
+import { AvatarStudioPopover, BotLookPicker } from "./avatar-studio-popover";
 
 export interface CreateBotDialogInput {
   name: string;
@@ -32,6 +33,7 @@ export interface CreateBotDialogInput {
   id?: string;
   /** The organic family the preview drew; omitted when a studio shape is picked. */
   avatarFamily?: number;
+  selectedAvatarSet?: BotAvatarSet;
 }
 
 /** Mounted only while open; the parent unmounts it from `onCancel` or after `onCreate`. */
@@ -54,7 +56,9 @@ export function CreateBotDialog({
   const [touched, setTouched] = useState(false);
   const [instructions, setInstructions] = useState("");
   const [look, setLook] = useState(newBotLook);
-  const identity = newBotPreviewIdentity(avatarSet, look);
+  const [selectedAvatarSet, selectSet] = useState<BotAvatarSet>();
+  const currentSet = selectedAvatarSet ?? avatarSet;
+  const identity = newBotPreviewIdentity(currentSet, look);
   // Creating the bot closes this dialog, so a success keeps it held.
   const save = useSave({ save: onCreate, closesScreen: true });
   const submitting = save.pending;
@@ -67,7 +71,10 @@ export function CreateBotDialog({
     save.run({
       name: trimmed,
       ...(privateBot && instructions.trim() ? { instructions: instructions.trim() } : {}),
-      ...newBotLookInput(avatarSet, look),
+      ...(botLookState(look.color).photo
+        ? { color: look.color, id: look.id }
+        : newBotLookInput(currentSet, look)),
+      ...(selectedAvatarSet && { selectedAvatarSet }),
     });
   }
 
@@ -81,10 +88,10 @@ export function CreateBotDialog({
       footer={
         <>
           <Button type="button" variant="outline" disabled={submitting} onClick={onCancel}>
-            <Trans>Cancel</Trans>
+            {privateBot ? "取消" : <Trans>Cancel</Trans>}
           </Button>
           <Button type="button" onClick={create} disabled={!trimmed || submitting}>
-            <Trans>Create</Trans>
+            {privateBot ? "创建" : <Trans>Create</Trans>}
           </Button>
         </>
       }
@@ -98,7 +105,22 @@ export function CreateBotDialog({
         }}
       >
         <div className="flex justify-center py-2">
-          <BotAvatar color={look.color} identity={identity} size={96} avatarSet={avatarSet} />
+          {privateBot ? (
+            <AvatarStudioPopover
+              value={look.color}
+              size={96}
+              disabled={submitting}
+              identity={identity}
+              organicIdentities={ORGANIC_PREVIEW_IDENTITIES}
+              avatarSet={currentSet}
+              onChange={(color, set, picked) => {
+                selectSet(set ?? currentSet);
+                setLook((current) => ({ ...current, color, identity: picked ?? current.identity }));
+              }}
+            />
+          ) : (
+            <BotAvatar color={look.color} identity={identity} size={96} avatarSet={avatarSet} />
+          )}
         </div>
         <FieldGroup className="gap-4">
           <Field>
@@ -109,7 +131,7 @@ export function CreateBotDialog({
               required
               aria-invalid={touched && !trimmed}
               aria-describedby={touched && !trimmed ? `${id}-error` : undefined}
-              placeholder={t`Name your Bot`}
+              placeholder={privateBot ? "请输入名称" : t`Name your Bot`}
               value={name}
               disabled={submitting}
               maxLength={BOT_NAME_MAX_LENGTH}
@@ -137,15 +159,17 @@ export function CreateBotDialog({
           )}
         </FieldGroup>
         {error ? <FieldError data-testid="create-bot-error">{error}</FieldError> : null}
-        <BotLookPicker
-          value={look.color}
-          identity={identity}
-          organicIdentities={ORGANIC_PREVIEW_IDENTITIES}
-          avatarSet={avatarSet}
-          onChange={(color, picked) => {
-            setLook((current) => ({ ...current, color, identity: picked ?? current.identity }));
-          }}
-        />
+        {!privateBot && (
+          <BotLookPicker
+            value={look.color}
+            identity={identity}
+            organicIdentities={ORGANIC_PREVIEW_IDENTITIES}
+            avatarSet={avatarSet}
+            onChange={(color, picked) => {
+              setLook((current) => ({ ...current, color, identity: picked ?? current.identity }));
+            }}
+          />
+        )}
       </form>
     </TorchlingModal>
   );

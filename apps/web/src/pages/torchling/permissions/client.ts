@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useQueryUserId } from "../../../lib/query/query";
+import { recheckSessionOnUnauthorized } from "../../../lib/query/rpc";
 import { useLiveRefresh } from "../../../stage-a/live/transport";
 
 export type Policy = {
@@ -56,16 +57,21 @@ export async function api<T>(
   data?: unknown,
   method = data ? "POST" : "GET",
   signal?: AbortSignal,
+  spaceId?: string,
 ): Promise<T> {
-  const res = await fetch("/api/v1/torchling/" + path, {
+  const res = await fetch(`/api/v1/torchling/${path}`, {
     method,
-    headers: { "content-type": "application/json" },
+    headers: {
+      "content-type": "application/json",
+      ...(spaceId ? { "x-rakazo-space-id": spaceId } : {}),
+    },
     cache: "no-store",
     mode: "same-origin",
     redirect: "error",
     body: data ? JSON.stringify(data) : undefined,
     signal,
   });
+  if (res.status === 401) recheckSessionOnUnauthorized(401);
   const result = await res.json();
   if (!res.ok) throw Error(result.error || "请求失败，请刷新后重试");
   return result;

@@ -47,6 +47,7 @@ export const TaughtSkillSchema = z.object({
   botId: Id,
   name: z.string(),
   goal: z.string(),
+  scope: z.literal("personal").optional(),
   status: TaughtSkillStatusSchema,
   playbook: SkillPlaybookSchema,
   recording: TeachRecordingSchema,

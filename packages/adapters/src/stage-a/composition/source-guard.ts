@@ -4,7 +4,11 @@ import type { PoolClient } from "@rakazo/db";
 
 type Source = { id: string; revision: string; content: string };
 
-export async function activeSources(db: Pick<PoolClient, "query">, s: Scope) {
+export async function activeSources(
+  db: Pick<PoolClient, "query">,
+  s: Scope,
+  approved?: { revision: string; content: string; approvedBy: string },
+) {
   const { rows } = await db.query<Source>(
     `(select 'enterprise' as id, revision::text, content from torchling_governance.enterprise_standard_versions
        where org=$1 and enabled and published_at<=now() order by published_at desc, revision desc limit 1)
@@ -12,6 +16,19 @@ export async function activeSources(db: Pick<PoolClient, "query">, s: Scope) {
        where org=$1 and space_id=$2 and owner_id=$3 order by id, revision desc`,
     [s.orgId, s.spaceId, s.userId],
   );
+  if (
+    approved &&
+    rows.length === 1 &&
+    rows[0]?.id === "enterprise" &&
+    approved.content.trim() !== rows[0].content.trim()
+  ) {
+    const result = await db.query(
+      'SELECT 1 FROM torchling_governance.personal_workspaces w JOIN public.member m ON m."organizationId"=w.org AND m."userId"=$4 AND m.role IN (\'admin\',\'owner\') JOIN public."user" u ON u.id=m."userId" AND u."deactivatedAt" IS NULL WHERE w.org=$1 AND w.space=$2 AND w.uid=$3',
+      [s.orgId, s.spaceId, s.userId, approved.approvedBy],
+    );
+    if (result.rowCount === 1)
+      rows.push({ id: "private-goal", revision: approved.revision, content: approved.content });
+  }
   return [...new Map(rows.reverse().map((row) => [row.id, row])).values()];
 }
 

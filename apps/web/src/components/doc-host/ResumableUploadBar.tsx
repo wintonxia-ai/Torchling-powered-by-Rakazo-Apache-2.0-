@@ -2,7 +2,7 @@ import { bestEffort } from "@rakazo/logging/best-effort";
 import { Button } from "@rakazo/ui-web";
 import { Check, FileText, Pause, Play, RotateCw, Upload, X } from "lucide-react";
 import type { ReactNode } from "react";
-import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { FileDropOverlay, fileSize } from "../rich-preview/FileDropOverlay";
 import { useFileDropZone } from "../rich-preview/useFileDropZone";
 import { issue, requireActive, stream } from "./api";
@@ -72,7 +72,7 @@ async function send<T>(
     redirect: "error",
     credentials: "same-origin",
     referrerPolicy: "no-referrer",
-    method: hash ? "PUT" : body ? "POST" : "GET",
+    method: body ? "POST" : "GET",
     body: body instanceof Blob ? body : JSON.stringify(body),
   });
   if (!response.ok)
@@ -217,9 +217,9 @@ type Props = {
   children?: ReactNode;
   className?: string;
   accept?: string;
-  onUploaded: (receipt: Receipt, file: File) => void;
+  onUploaded: (receipt: Receipt, file: File, reply?: string) => void;
   onDenied?: () => void;
-  publishSmall?: (file: File, signal: AbortSignal) => Promise<boolean>;
+  publishSmall?: (file: File, signal: AbortSignal, id: string, reply?: string) => Promise<boolean>;
 };
 export function ResumableUploadBar(props: Props) {
   return <Queue key={JSON.stringify(props.target)} {...props} />;
@@ -247,7 +247,7 @@ function Queue({
       return send(target, new AbortController().signal, `${sessionPath(job)}/abort`, {});
     return Promise.resolve();
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     const queue = jobs.current;
     return () => {
       for (const job of queue) bestEffort("取消旧目标分片", abort(job));
@@ -276,7 +276,7 @@ function Queue({
     active.current = true;
     const small = publishSmall && job.file.size > 0 && job.file.size <= MiB / 2;
     const action = small
-      ? publishSmall(job.file, signal)
+      ? publishSmall(job.file, signal, job.id, job.reply)
       : transfer(job, target, signal, (phase, progress) => {
           if (!signal.aborted) {
             Object.assign(job, { phase, progress });
@@ -293,7 +293,10 @@ function Queue({
             job.phase = "失败";
             job.error = "无权发布";
           } else jobs.current.delete(job);
-        } else onUploaded(result, job.file);
+        } else {
+          if (target.ownerKind === "direct_dialogue") jobs.current.delete(job);
+          onUploaded(result, job.file, job.reply);
+        }
       })
       .catch((error: unknown) => {
         if (signal.aborted) return;
@@ -366,8 +369,10 @@ function Queue({
                     <FileText className="size-4 text-muted-foreground" />
                   )}
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="truncate font-medium">{visibleLabel(file.name)}</span>
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <span className="min-w-0 truncate font-medium">
+                        {visibleLabel(file.name)}
+                      </span>
                       <span
                         className="shrink-0 text-label tabular-nums text-muted-foreground"
                         role="status"

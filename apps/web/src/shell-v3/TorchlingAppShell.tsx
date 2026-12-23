@@ -1,16 +1,17 @@
 import { useLingui } from "@lingui/react/macro";
-import { Button } from "@rakazo/ui-web";
+import { Button, Spinner, toast } from "@rakazo/ui-web";
+import { useIsFetching, useQueryClient } from "@tanstack/react-query";
 import { Moon, Sun } from "lucide-react";
 import { Suspense, useEffect, useLayoutEffect } from "react";
 import { Link, Outlet, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ErrorBoundary, SectionLoadFailed } from "../components/ErrorBoundary";
 import { PageLoading } from "../components/PageLoading";
-import { importChunk } from "../lib/platform/preload-recovery";
 import { setUiAppearance } from "../lib/preferences/ui-appearance";
 import { AccountMenu } from "../pages/torchling/account/AccountMenu";
 import { TitleBar } from "../stage-a/runtime/TitleBar";
 import { Forbidden } from "./Forbidden";
 import { navigation } from "./registry";
+import { preloadSection, warmSections } from "./section-loaders";
 import { settingsPage } from "./settings-registry";
 import { ActiveSpace, useWorkspace, WorkspaceContextProvider } from "./workspace-context";
 
@@ -84,20 +85,46 @@ export function TorchlingAppShell({ uid }: { uid: string }) {
     </>
   );
 }
+function RefreshStatus() {
+  const client = useQueryClient();
+  const pending = useIsFetching({
+    type: "active",
+    predicate: (query) => query.meta?.navigationList === true && query.state.data !== undefined,
+  });
+  useEffect(
+    () =>
+      client.getQueryCache().subscribe((event) => {
+        if (
+          event.type === "updated" &&
+          event.action.type === "error" &&
+          event.query.meta?.navigationList &&
+          event.query.isActive() &&
+          event.query.state.data !== undefined
+        )
+          toast.error("更新失败，仍显示上次的列表", { id: "navigation-refresh" });
+      }),
+    [client],
+  );
+  return pending ? (
+    <span
+      role="status"
+      className="pointer-events-none absolute end-2 top-2 z-10 text-muted-foreground"
+    >
+      <Spinner className="size-3" aria-hidden />
+      <span className="sr-only">正在更新列表</span>
+    </span>
+  ) : null;
+}
 function Frame() {
   const { t } = useLingui();
   const { data, route, activeSpaceId, lastMessages, debugView, denied } = useWorkspace();
   const [params, set] = useSearchParams();
   const linked = settingsPage(params.get("settings"));
   const section = route.split("/")[0];
-  // Load board code alongside identity verification, without reading protected data.
+  const manage = data.admin === true || debugView;
   useEffect(() => {
-    if (!denied && activeSpaceId && route === "space/board") {
-      void importChunk(() => import("../pages/torchling/SpaceModules")).catch(() => {
-        // The route boundary handles a failed import when the verified page opens.
-      });
-    }
-  }, [denied, activeSpaceId, route]);
+    if (!denied) return warmSections(route, manage);
+  }, [denied, route, manage]);
   return (
     <>
       <nav
@@ -106,6 +133,8 @@ function Frame() {
       >
         <Link
           aria-label="炬灵消息"
+          onPointerEnter={() => void preloadSection("messages")}
+          onFocus={() => void preloadSection("messages")}
           to={lastMessages}
           className="shrink-0 rounded-lg focus-visible:ring-2 focus-visible:ring-ring"
         >
@@ -126,6 +155,8 @@ function Frame() {
           .map(([id, label, Icon]) => (
             <Link
               key={id}
+              onPointerEnter={() => void preloadSection(id)}
+              onFocus={() => void preloadSection(id)}
               aria-current={section === id ? "page" : undefined}
               to={
                 id === "manage" && !data.admin
@@ -168,6 +199,7 @@ function Frame() {
         </div>
       </nav>
       <div className="torch-main-canvas relative flex min-h-0 min-w-0 flex-1 overflow-hidden [contain:layout]">
+        <RefreshStatus />
         {denied ? (
           <Forbidden />
         ) : (

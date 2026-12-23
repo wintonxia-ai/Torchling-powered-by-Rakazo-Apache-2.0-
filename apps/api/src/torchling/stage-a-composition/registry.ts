@@ -18,7 +18,7 @@ export function takeLive(app: Hono) {
   return config;
 }
 
-import { phaseOneRuntime } from "@rakazo/adapters/stage-a";
+import { phaseOneRuntime, reviewPolicySchema } from "@rakazo/adapters/stage-a";
 import type { FullAccessHost } from "@rakazo/contracts/stage-a";
 import type { BootSnapshot } from "@rakazo/core/node/stage-a-boot";
 import type { Pool } from "@rakazo/db";
@@ -56,11 +56,18 @@ export function bindRequests(
       c.header("cache-control", "no-store");
     });
   }
+  const checked = reviewPolicySchema.safeParse(stage?.policies);
   if (!pool || !org || !stage) return;
   const url = stage.boot?.env.STAGE_A_EVOLUTION_DB_URL;
   if (url) confirmation.set(app, url);
   const bind = phaseOneRuntime(
-    { pool, org, signal, key, policies: stage.policies },
+    {
+      pool,
+      org,
+      signal,
+      key,
+      policies: checked.success && checked.data.org === org ? stage.policies : undefined,
+    },
     stage.billingUrl,
   );
   app.use("*", (c, next) => bind(next, () => session(c.req.raw, true)));

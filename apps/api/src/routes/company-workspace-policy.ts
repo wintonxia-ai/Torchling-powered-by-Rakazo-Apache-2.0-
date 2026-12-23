@@ -150,6 +150,15 @@ export async function checkCompanyRpc(
       return refuse("SKILL_LOOKUP_INVALID");
     return { catalogSkill: await readCatalogSkill(actor, { skillId, name }, org) };
   }
+  if (op === "threads.clear") {
+    const fields = input as { botId?: unknown; groupId?: unknown };
+    if (
+      (current.kind !== "private" && current.kind !== "ai-organization") ||
+      !fields?.botId ||
+      fields.groupId != null
+    )
+      return refuse("PRIVATE_THREAD_REQUIRED");
+  }
   if (current.kind === "shared" && !current.manager) return refuse("SHARED_SPACE_RESTRICTED");
   if (
     [
@@ -405,9 +414,9 @@ export async function checkCompanyRpc(
     return;
   }
   const teamAction =
+    op === "threads.clear" ||
     op === "bots.restoreInstructions" ||
     op === "bots.update" ||
-    op === "threads.clear" ||
     op === "threads.retry" ||
     op === "threads.answer" ||
     op === "threads.answerToolQuestion";

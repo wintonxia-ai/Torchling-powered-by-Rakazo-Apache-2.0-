@@ -53,6 +53,7 @@ export const batchInput = z.strictObject({ invitees: z.array(inviteInput).min(1)
 export const createInput = z.strictObject({
   requestId: uuid,
   name: text(80),
+  createSpaceId: text(200).optional(),
   invitees: z.array(inviteInput).max(64).optional(),
 });
 export const shareInput = z.strictObject({ botId: text(160) });
@@ -106,6 +107,8 @@ export type Group = {
   name: string;
   next_seq: number;
   management_frozen: boolean;
+  lifecycle_version?: string;
+  dissolved_at?: Date | null;
   bots_paused?: boolean;
   pause_version?: string;
   space_manager?: boolean;
@@ -130,6 +133,7 @@ export type Bot = Ref & {
 export type Identity = { org: string; spaceId: string; userId: string };
 export type Tx = Pick<PoolClient, "query">;
 export type Context = Identity & {
+  createScope?: boolean;
   tx: Tx;
   schedule?: (job: DiscussionJob) => void;
   ring: ContentKeyRing | undefined;

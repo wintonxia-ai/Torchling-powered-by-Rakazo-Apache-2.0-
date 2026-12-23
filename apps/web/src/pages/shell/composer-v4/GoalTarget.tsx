@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useRef, useState } from "react";
 import { useQueryUserId } from "../../../lib/query/query";
 import { displayCode, displayText } from "../../torchling/connected/wave5/schedule-work-api";
-import { requestGoal, usableCriterion } from "../../torchling/goals/client";
+import { goalDraftCommand, requestGoal, usableCriterion } from "../../torchling/goals/client";
 import type { Catalog } from "../../torchling/permissions/client";
 
 export function useGoalTarget(
@@ -116,7 +116,7 @@ export function useGoalTarget(
     if (directory.spaceId !== space) throw Error("当前空间已切换，请重试");
     const existing = directory.goals.find((x) => x.id === op.id);
     if (op.prompt && existing?.status === "active")
-      return { prompt: op.prompt, notice: "目标已记录，重新发送对话" };
+      return { prompt: op.prompt, notice: "目标已记录，重新发送对话", id: op.id };
     let prompt: string, notice: string;
     if (target) {
       if (existing?.status !== "active") throw Error("原目标已暂停、已完成或不可见，请重选");
@@ -145,19 +145,24 @@ export function useGoalTarget(
     } else {
       const follow = directory.bots.find((b) => b.id === bot);
       if (!follow) throw Error("当前空间还没有可用的目标跟进 Bot。");
-      if (!existing)
-        await requestGoal(space, null, {
-          action: "create",
-          id: op.id,
-          draft: {
-            title: text.trim().slice(0, 80),
-            vision: text.trim(),
-            metric: metric.trim(),
-            cadence: "weekly",
-            botId: follow.id,
-          },
-        });
-      else if (
+      let number = (existing as { goalNo?: string } | undefined)?.goalNo;
+      if (!existing) {
+        const created = await requestGoal<{ goalNo: string }>(
+          space,
+          null,
+          goalDraftCommand(
+            {
+              title: text.trim().slice(0, 80),
+              vision: text.trim(),
+              metric: metric.trim(),
+              cadence: "weekly",
+              botId: follow.id,
+            },
+            op.id,
+          ),
+        );
+        number = created.goalNo;
+      } else if (
         existing.metric !== metric.trim() ||
         existing.vision !== text.trim() ||
         existing.status !== "active"
@@ -169,12 +174,12 @@ export function useGoalTarget(
         "\n达成条件：" +
         metric +
         "\n请拆解里程碑、可衡量的验收指标和首次检查时间，等待我确认。";
-      notice = "已创建长期目标，每周跟进";
+      notice = [number, "已创建长期目标，每周跟进"].filter(Boolean).join(" · ");
     }
     guard();
     receipt.current = { ...op, prompt };
     void cache.invalidateQueries({ queryKey: ["torchling", "goals", uid, space] });
-    return { prompt, notice };
+    return { prompt, notice, id: op.id };
   }
   return { picker, save, choose, target, reset };
 }

@@ -15,12 +15,14 @@ import {
 import { chatDraftService } from "@rakazo/db/torchling-bot-drafts";
 import type { Handler, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import { matchedRoutes } from "hono/route";
 import { z } from "zod";
 import { decisionContinuationPrompt } from "../../../../packages/adapters/src/runs/assembly/continuation.prompt.js";
 import type { requestSessions } from "../auth/request-session.js";
 import { mountBotAccess } from "../bot-access/public-api-routes.js";
 import type { RouterDeps } from "../router.js";
+import { memberLifecycle } from "../routes/company-member-lifecycle.js";
 import {
   auditReader,
   historyOnlySql,
@@ -145,7 +147,18 @@ type Platform = {
   customerGateway?: CustomerGateway;
   sessions: Sessions;
   routerDeps: Pick<RouterDeps, "prisma" | "auth" | "events" | "secrets" | "env"> &
-    Partial<Pick<RouterDeps, "artifacts" | "jobs">>;
+    Partial<
+      Pick<
+        RouterDeps,
+        | "artifacts"
+        | "jobs"
+        | "userDevices"
+        | "sandbox"
+        | "pushTokens"
+        | "meetings"
+        | "meetingCalendar"
+      >
+    >;
   extensions?: readonly ((
     app: Hono,
     context: { org: string; pool: Pool; sessions: Sessions },
@@ -674,7 +687,12 @@ export function mountTorchlingPlatform(
     )
       return c.json({ ok: false, code: "INVALID_SPACE_HEADER", error: "缺少空间编号。" }, 400);
     let session = await resolveSession(c.req.raw);
-    if (!session && history && pool && org) {
+    if (
+      !session &&
+      (history || (v3Modules && /^\/api\/torchling\/groups(?:\/|$)/.test(c.req.path))) &&
+      pool &&
+      org
+    ) {
       const home = await requestSession(c.req.raw, true, null);
       const target = c.req.header("x-rakazo-space-id");
       if (home && target) {
@@ -715,7 +733,7 @@ export function mountTorchlingPlatform(
           matchedRoutes(c).some(
             ({ method, path }) =>
               method !== "ALL" &&
-              /^\/api\/(?:torchling\/(?:work|work-overview|work-cards|work-intents|object-grants|routines|schedule|reschedules|replans|attempts|goals|space-budget|groups|devices)|v1\/torchling\/(?:dialogues|desk-files|workbench|connected|documents|org|customer|file-spaces|storage|public-bots|ai-orgs|bot-access|project-admins|projects|work|work-decisions|bot-skills|stage-a|personal-positions))(?:\/|$)/.test(
+              /^\/api\/(?:torchling\/(?:work|work-overview|work-cards|work-intents|object-grants|routines|schedule|reschedules|replans|attempts|goals|space-budget|groups|devices)|v1\/torchling\/(?:dialogues|desk-files|bots|workspaces\/members|workbench|connected|documents|org|customer|file-spaces|storage|public-bots|ai-orgs|bot-access|project-admins|projects|work|work-decisions|bot-skills|stage-a|personal-positions))(?:\/|$)/.test(
                 path,
               ),
           ))
@@ -741,6 +759,14 @@ export function mountTorchlingPlatform(
     c.header("Cache-Control", "no-store");
     const route = c.req.path.slice(prefix.length);
     const method = c.req.method;
+    if (
+      /^(?:bots\/[^/]+\/plans(?:\/[^/]+\/approve)?|file-spaces\/mention-resolve|workbench\/threads\/[^/]+\/new-topic|workspaces\/members\/lifecycle)$/.test(
+        route,
+      ) &&
+      method !== "POST" &&
+      method !== "OPTIONS"
+    )
+      return c.json({ error: "请使用 POST" }, 405);
     if (route === "documents/wopi/callback" && method === "POST") return next();
     const from = c.req.header("origin");
     const media = c.req.header("content-type")?.split(";")[0]?.trim();
@@ -846,8 +872,9 @@ export function mountTorchlingPlatform(
     const current = await runAsTenant(initial.actor, () => resolveSession(request));
     if (
       !current &&
-      request.method === "GET" &&
-      new URL(request.url).pathname === `${prefix}governance/appointments`
+      ((request.method === "GET" &&
+        new URL(request.url).pathname === `${prefix}governance/appointments`) ||
+        /^\/api\/torchling\/groups(?:\/|$)/.test(new URL(request.url).pathname))
     ) {
       const home = await requestSession(request, true, null);
       if (
@@ -919,6 +946,10 @@ export function mountTorchlingPlatform(
     mountViews(app, mounted);
   }
   const accept = mounted ? mountLive(app, mounted) : undefined;
+  if (v3Modules && org)
+    app.post(prefix + "workspaces/members/lifecycle", bodyLimit({ maxSize: 4096 }), async (c) =>
+      memberLifecycle(c, org, routerDeps, await sameSession(c.req.raw)),
+    );
   const workspaces = new Hono();
   mountCompanyWorkspaces(workspaces, pool, origin, prisma, sameSession);
   mountCompany(workspaces);

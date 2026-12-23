@@ -19,6 +19,8 @@ export function SpaceMembers({ space, request }: { space: Space; request: Reques
     targets.filter((m) => m.kind === "bot"),
     roster.spaces,
   );
+  const params = new URLSearchParams(window.location.search);
+  const grantBot = params.get("disk") === space.id ? params.get("grantBot") : null;
   const [q, search] = useState("");
   const [tick, refresh] = useState(0);
   useEffect(() => {
@@ -54,7 +56,9 @@ export function SpaceMembers({ space, request }: { space: Space; request: Reques
           </Button>
         )}
         {targets
-          .filter((m) => m.name.includes(q))
+          .filter(
+            (m) => m.name.includes(q) && (!grantBot || (m.kind === "bot" && m.id === grantBot)),
+          )
           .map((m) => (
             <div key={m.kind + m.id} className="flex items-center gap-2 border-b py-2">
               <span className="text-label text-muted-foreground">
@@ -75,14 +79,25 @@ export function SpaceMembers({ space, request }: { space: Space; request: Reques
                   {m.officer ? "撤销负责人" : "设为负责人"}
                 </Button>
               )}
-              <OptionSelect
-                className="w-28 shrink-0"
-                aria-label={m.name + (m.kind === "bot" ? "　" + labels.get(m.id) : "") + " 权限"}
-                disabled={m.kind === "bot" && labels.get(m.id)?.startsWith("归属待核实")}
-                options={roles}
-                value={m.role ?? "revoke"}
-                onValueChange={(v) => void save(m, v)}
-              />
+              {grantBot && !m.role ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={labels.get(m.id)?.startsWith("归属待核实")}
+                  onClick={() => void save(m, "access")}
+                >
+                  确认授予只读权限
+                </Button>
+              ) : (
+                <OptionSelect
+                  className="w-28 shrink-0"
+                  aria-label={`${m.name + (m.kind === "bot" ? `　${labels.get(m.id)}` : "")} 权限`}
+                  disabled={m.kind === "bot" && labels.get(m.id)?.startsWith("归属待核实")}
+                  options={roles}
+                  value={m.role ?? "revoke"}
+                  onValueChange={(v) => void save(m, v)}
+                />
+              )}
             </div>
           ))}
       </div>

@@ -1,8 +1,9 @@
 import { Button } from "@rakazo/ui-web";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Shrink } from "lucide-react";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Notice } from "../../../components/Notice";
+import { TorchlingModal } from "../../../components/TorchlingModal";
 import { useQueryUserId } from "../../../lib/query/query";
 import { useEventListener } from "../../../lib/use-event-listener";
 import type { WindowReading } from "../../../stage-a/intent/WindowDetails";
@@ -25,19 +26,25 @@ type Status = WindowReading & {
   lastCompactedAt: string | null;
 };
 type Delta = { before: Status; after: Status; notice?: string };
-export function useContextRing(botId: string, conversationId?: string) {
+export function useContextRing(botId: string, conversationId?: string, spaceId?: string) {
   const uid = useQueryUserId();
   const cache = useQueryClient();
   const [open, setOpen] = useState(false);
-  const path = "conversations/" + encodeURIComponent(conversationId ?? "");
+  const trigger = useRef<HTMLButtonElement>(null);
+  const submitting = useRef(false);
+  useLayoutEffect(() => {
+    setOpen(false);
+  }, [uid, spaceId, botId, conversationId]);
+  const path = `conversations/${encodeURIComponent(conversationId ?? "")}`;
   const {
     data: sample,
     isError,
     refetch,
   } = useQuery({
-    queryKey: ["composer-context", uid, botId, conversationId],
-    enabled: !!conversationId,
-    queryFn: ({ signal }) => api<Status>(path + "/context-status", undefined, "GET", signal),
+    queryKey: ["composer-context", uid, spaceId, botId, conversationId],
+    enabled: !!conversationId && !!spaceId,
+    queryFn: ({ signal }) =>
+      api<Status>(`${path}/context-status`, undefined, "GET", signal, spaceId),
     gcTime: 0,
     retry: false,
   });
@@ -57,9 +64,12 @@ export function useContextRing(botId: string, conversationId?: string) {
     error,
     data: resultOfThisRun,
   } = useMutation({
-    mutationKey: ["compact", uid, botId, conversationId],
+    onSettled: () => {
+      submitting.current = false;
+    },
+    mutationKey: ["compact", uid, spaceId, botId, conversationId],
     mutationFn: async () => {
-      const result = await api<Delta>(path + "/compact", {});
+      const result = await api<Delta>(`${path}/compact`, {}, "POST", undefined, spaceId);
 
       if (
         result.notice ||
@@ -92,14 +102,23 @@ export function useContextRing(botId: string, conversationId?: string) {
     },
   });
   function compact() {
-    if (!conversationId || busy) return;
+    if (
+      !spaceId ||
+      !conversationId ||
+      busy ||
+      submitting.current ||
+      !data ||
+      data.activeTurnCount < 2
+    )
+      return;
+    submitting.current = true;
     setOpen(true);
     mutate();
   }
   const delta =
     resultOfThisRun?.after.conversationId === conversationId ? resultOfThisRun : undefined;
   const percent = data?.remainingPercent ?? 0;
-  const title = (measured ? "上下文余量 " : "估算余量 ") + percent + "%";
+  const title = `${(measured ? "上下文余量 " : "估算余量 ") + percent}%`;
   const ring = (
     <div className="relative flex shrink-0">
       {data && (
@@ -108,6 +127,7 @@ export function useContextRing(botId: string, conversationId?: string) {
           size="icon-sm"
           variant="ghost"
           className="rounded-full"
+          ref={trigger}
           aria-label={title}
           title={title}
           aria-expanded={open}
@@ -142,80 +162,95 @@ export function useContextRing(botId: string, conversationId?: string) {
               stroke="currentColor"
               strokeLinecap="round"
               pathLength="100"
-              strokeDasharray={percent + " 100"}
+              strokeDasharray={`${percent} 100`}
               transform="rotate(-90 12 12)"
             />
           </svg>
         </Button>
       )}
       {open && (
-        <section
-          aria-label="会话上下文"
-          className="absolute -right-8 bottom-full z-50 mb-4 max-h-[min(65dvh,32rem)] overflow-y-auto w-72 max-w-[min(80vw,calc(100vw-7rem))] space-y-3 rounded-2xl border bg-popover p-4 text-body-sm text-popover-foreground shadow-lg"
+        <TorchlingModal
+          open={open}
+          returnFocus={trigger}
+          closeOnBackdrop
+          size="sm"
+          title="压缩上下文"
+          onClose={() => setOpen(false)}
         >
-          <div className="flex items-center justify-between">
-            <strong>上下文余量</strong>
-            <strong className="tabular-nums">{data ? percent + "%" : "暂不可用"}</strong>
-          </div>
-          {data ? (
-            <>
-              <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-                <div
-                  className="h-full rounded-full bg-tone-jade"
-                  style={{ width: percent + "%" }}
-                />
-              </div>
-              <div className="space-y-1 text-muted-foreground">
-                <WindowDetails data={data} />
-                {measured && (
-                  <p>
-                    {data.model} <span className="ml-2">上轮总用量（含输出）</span>{" "}
-                    {data.totalTokens?.toLocaleString()} Token
-                  </p>
-                )}
-                {data.compactionSource && (
-                  <TopicStatus state="compressed" source={data.compactionSource} />
-                )}
-                <p>
-                  {data.activeTurnCount} 轮{" "}
-                  {data.compressedSummaryChars
-                    ? "滚动摘要 " + data.compressedSummaryChars + " 字"
-                    : "尚无压缩摘要"}
-                </p>
-                {data.lastCompactedAt && (
-                  <p>上次压缩 {new Date(data.lastCompactedAt).toLocaleString()}</p>
-                )}
-              </div>
-            </>
-          ) : (
+          <div className="space-y-3 text-body-sm">
             <p>
-              {isError
-                ? "无法读取会话容量"
-                : conversationId
-                  ? "正在读取…"
-                  : "发送首条消息后显示用量"}
+              保留摘要继续聊。开新话题会保留历史并从空上下文开始，一键清空会移除历史及相关记忆。
             </p>
-          )}
-          {delta && data && (
-            <p role="status">
-              {delta.notice ??
-                (measured
-                  ? "摘要已生效，显示最新一轮实测用量。"
-                  : "摘要已保存，下一轮回复后更新实测余量。")}
-            </p>
-          )}
-          {error && <Notice tone="error">{error.message}</Notice>}
-          <Button
-            type="button"
-            className="w-full"
-            size="sm"
-            disabled={!data || busy}
-            onClick={() => void compact()}
-          >
-            <Shrink size={14} />
-            {busy ? "正在生成摘要…" : "立即主动压缩上下文"}
-          </Button>
-        </section>
+            <div className="flex items-center justify-between">
+              <strong>上下文余量</strong>
+              <strong className="tabular-nums">{data ? `${percent}%` : "暂不可用"}</strong>
+            </div>
+            {data ? (
+              <>
+                <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+                  <div
+                    className="h-full rounded-full bg-tone-jade"
+                    style={{ width: `${percent}%` }}
+                  />
+                </div>
+                <div className="space-y-1 text-muted-foreground">
+                  <WindowDetails data={data} />
+                  {measured && (
+                    <p>
+                      {data.model} <span className="ml-2">上轮总用量（含输出）</span>{" "}
+                      {data.totalTokens?.toLocaleString()} Token
+                    </p>
+                  )}
+                  {data.compactionSource && (
+                    <TopicStatus state="compressed" source={data.compactionSource} />
+                  )}
+                  <p>
+                    {data.activeTurnCount} 轮{" "}
+                    {data.compressedSummaryChars
+                      ? `滚动摘要 ${data.compressedSummaryChars} 字`
+                      : "尚无压缩摘要"}
+                  </p>
+                  {data.lastCompactedAt && (
+                    <p>上次压缩 {new Date(data.lastCompactedAt).toLocaleString()}</p>
+                  )}
+                </div>
+              </>
+            ) : (
+              <p>
+                {isError
+                  ? "无法读取会话容量"
+                  : conversationId
+                    ? "正在读取…"
+                    : "发送首条消息后显示用量"}
+              </p>
+            )}
+            {delta && data && (
+              <p role="status">
+                {delta.notice ??
+                  (measured
+                    ? "摘要已生效，显示最新一轮实测用量。"
+                    : "摘要已保存，下一轮回复后更新实测余量。")}
+              </p>
+            )}
+            {error && <Notice tone="error">{error.message}</Notice>}
+            <Button
+              type="button"
+              className="w-full"
+              size="sm"
+              disabled={
+                !data || !spaceId || data.channel !== "thread" || data.activeTurnCount < 2 || busy
+              }
+              onClick={() => void compact()}
+            >
+              <Shrink size={14} />
+              {busy
+                ? "正在生成摘要…"
+                : data && data.activeTurnCount < 2
+                  ? "至少需要两轮对话"
+                  : "保留摘要并压缩"}
+            </Button>
+          </div>
+        </TorchlingModal>
       )}
     </div>
   );

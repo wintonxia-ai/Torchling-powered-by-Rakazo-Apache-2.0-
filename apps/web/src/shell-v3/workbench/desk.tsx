@@ -10,6 +10,7 @@ import { createSpaceRpc } from "../../lib/query/rpc";
 import { SpaceRpcProvider } from "../../lib/query/space-rpc";
 import { AiOrgInternalWorkflowPanel } from "../../pages/torchling/workflows/AiOrgInternalWorkflowPanel";
 import { useLiveRefresh } from "../../stage-a/live/transport";
+import { navigationAccess, pageMemory, usePageScroll, verifyAccess } from "../navigation-cache";
 import { useServiceStatus } from "../service-status";
 import { deniedAssignments } from "../space-selection";
 import { useWorkspace } from "../workspace-context";
@@ -19,7 +20,7 @@ import { usePrivateBotCreation } from "./private-bot";
 import { SpaceTasks } from "./space-tasks";
 import { Supervision } from "./supervision";
 import type { Card, Roster } from "./target";
-import { AccessLost, DeskContext, readWorkbench, selectCard, withoutRevoked } from "./target";
+import { DeskContext, readWorkbench, selectCard, withoutRevoked } from "./target";
 
 function Directory({
   roster,
@@ -38,7 +39,10 @@ function Directory({
   retry: () => void;
   createBot?: () => void;
 }) {
-  const [filter, setFilter] = useState("");
+  const { data, activeSpaceId } = useWorkspace();
+  const memory = pageMemory(data.uid, activeSpaceId, "workbench");
+  const [filter, setFilter] = useState(() => memory.read()?.filter ?? "");
+  const scroll = usePageScroll(data.uid, activeSpaceId, "workbench", !!roster);
   return (
     <>
       {open && (
@@ -66,7 +70,10 @@ function Directory({
               placeholder="搜索 Bot 或空间"
               className="ps-8"
               value={filter}
-              onChange={(e) => setFilter(e.target.value)}
+              onChange={(e) => {
+                memory.save({ filter: e.target.value });
+                setFilter(e.target.value);
+              }}
             />
           </div>
           <Button
@@ -88,6 +95,7 @@ function Directory({
           企业公共空间
         </Link>
         <div
+          ref={scroll}
           data-workbench-scroll=""
           data-testid="workbench-scroll"
           className="@container min-h-0 flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none]"
@@ -146,7 +154,9 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
   // A new mandate always has a new ID. Mask the denied ID even when a stale
   // directory response arrives after the detail endpoint reported access loss.
   const { data: revoked } = useQuery(denied);
+  const epoch = navigationAccess().sessionEpoch;
   const revoke = (id: string) => {
+    if (epoch !== navigationAccess().sessionEpoch) return;
     drafts.delete(id);
     const previous = client.getQueryData<string[]>(deniedKey) ?? [];
     if (previous.includes(id)) return;
@@ -154,7 +164,7 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
     client.setQueryData(deniedKey, removed);
     void client.cancelQueries({ queryKey: rosterKey, exact: true }, { revert: false });
     client.setQueryData<Roster>(rosterKey, (old) => old && withoutRevoked(old, removed));
-    client.removeQueries({ queryKey: ["torchling", "supervision", uid, id], exact: true });
+    client.removeQueries({ queryKey: ["torchling", "supervision", uid, id] });
     void client.invalidateQueries({ queryKey: rosterKey, exact: true });
   };
   useLiveRefresh(
@@ -169,8 +179,8 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
   );
   const query = useQuery({
     queryKey: rosterKey,
-    gcTime: 0,
-    retry: false,
+    // The roster contains private previews and live mandates, not just Bot labels.
+    ...verifyAccess,
     refetchOnWindowFocus: "always",
     queryFn: async ({ signal }) => {
       const fresh = await readWorkbench<Roster>(uid, "", signal);
@@ -182,7 +192,7 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
     query.data?.supervision.map((card) => card.botId) ?? [],
   );
   const roster = useMemo(() => {
-    if (query.error instanceof AccessLost || !query.data) return undefined;
+    if (!query.isFetchedAfterMount || query.isError || !query.data) return undefined;
     const fresh = withoutRevoked(query.data, revoked);
     const names = new Map(spaces?.map((s) => [s.id, s.name]));
     const rename = (card: Card) => ({
@@ -195,7 +205,7 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
       personal: fresh.personal.map(rename),
       organizations: fresh.organizations.map((t) => ({ ...t, bots: t.bots.map(rename) })),
     };
-  }, [query.error, query.data, revoked, spaces, states]);
+  }, [query.isFetchedAfterMount, query.isError, query.data, revoked, spaces, states]);
   const creation = usePrivateBotCreation(roster?.personal[0]?.avatarSet, () => setOpen(false));
   const card =
     roster && !assignmentUnavailable
@@ -228,6 +238,7 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
       {creation.dialog}
       <PaneLayout>
         <Directory
+          key={activeSpaceId}
           createBot={creation.open}
           roster={roster}
           selected={card}

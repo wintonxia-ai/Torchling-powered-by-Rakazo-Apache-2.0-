@@ -1,13 +1,18 @@
 import { Button, FieldError, Input } from "@rakazo/ui-web";
 import type { ReactNode } from "react";
-import { useState } from "react";
-import { TorchlingModal } from "../../../components/TorchlingModal";
+import { useLayoutEffect, useRef, useState } from "react";
 import { DocumentMentionAction } from "../../../stage-a/live/Experience";
+import type { Choice } from "./document-mentions";
 import { documentText } from "./document-mentions";
 import { useDocumentMentions } from "./use-composer-mentions";
 
-type Mention = { start: number; end: number; query: string };
-
+type Mention = {
+  start: number;
+  end: number;
+  query: string;
+  close?: () => void;
+  focus?: () => void;
+};
 export function DocumentMentionPicker({
   draft,
   toolbar,
@@ -23,91 +28,112 @@ export function DocumentMentionPicker({
   disabled?: boolean;
   mention?: Mention;
 }) {
-  const inline = disabled ? undefined : mention?.query.replace(/^文档/, "");
-  const picker = useDocumentMentions(draftKey, inline);
-  const [saved, save] = useState<Mention>();
-  if (!picker.enabled) return toolbar ?? null;
-  const typed = /@[^\s@/]*$/u.exec(draft);
-  const target = picker.open ? saved : mention;
-  const choices = (
-    <div className="grid min-w-0 gap-1 px-1 text-body-sm">
+  const picker = useDocumentMentions(draftKey, disabled ? undefined : mention?.query);
+  const [index, select] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+  const open = picker.enabled && !disabled && !!mention;
+  useLayoutEffect(() => {
+    if (open) {
+      input.current?.focus();
+      select(0);
+    }
+  }, [open, draftKey]);
+  const data = picker.list.data;
+  const choices = data?.choices ?? [];
+  function close() {
+    mention?.close?.();
+    mention?.focus?.();
+  }
+  function insert(doc: Choice) {
+    if (!mention || disabled || picker.list.isFetching) return;
+    const next = `${draft.slice(0, mention.start) + documentText(doc)} `;
+    change(next + draft.slice(mention.end), next.length);
+    close();
+  }
+  if (!open) return toolbar ?? null;
+  const action = (
+    <section aria-label="可引用文档" className="grid min-w-0 gap-1 border-b p-1.5 text-body-sm">
+      <Input
+        ref={input}
+        value={picker.query}
+        aria-label="搜索文档"
+        placeholder="搜索企业、项目和私人文档"
+        maxLength={120}
+        onChange={(event) => {
+          picker.search(event.target.value);
+          select(0);
+        }}
+        onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+          if (e.key === "Escape") close();
+          else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+            if (choices.length)
+              select((index + (e.key === "ArrowDown" ? 1 : -1) + choices.length) % choices.length);
+          } else if (e.key === "Enter") {
+            const doc = choices[index];
+            if (doc) insert(doc);
+          } else return;
+          e.preventDefault();
+          e.stopPropagation();
+        }}
+      />
       {picker.list.isError ? (
-        <FieldError>无法确认可读文档，请重试。</FieldError>
+        <FieldError>无法核对文档权限，请重试。</FieldError>
       ) : picker.list.isFetching ? (
         <p role="status">正在核对文档权限…</p>
-      ) : !picker.list.data?.length ? (
-        <p role="status">没有可引用的文档，请确认已向此 Bot 授予私盘读取权限。</p>
+      ) : !data?.hasAccess ? (
+        data?.grant ? (
+          <a className="text-action-fill" href={data.grant}>
+            去授予微盘读取权限
+          </a>
+        ) : (
+          <p role="status">暂无读取权限，请联系微盘负责人。</p>
+        )
+      ) : !choices.length ? (
+        <p role="status">没有匹配的文档</p>
       ) : (
-        picker.list.data.map((doc) => (
-          <Button
-            key={doc.documentId}
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="min-w-0 justify-start"
-            disabled={disabled}
-            onClick={() => {
-              const start = target?.start ?? draft.length;
-              const end = target?.end ?? start;
-              const inserted = `${draft.slice(0, start)}${documentText(doc)} `;
-              change(inserted + draft.slice(end), inserted.length);
-              picker.close();
-            }}
-          >
-            <span className="truncate">{doc.name}</span>
-          </Button>
+        choices.map((doc, i) => (
+          <div key={doc.documentId} className="min-w-0">
+            {doc.group !== choices[i - 1]?.group && (
+              <strong className="px-2 text-caption text-muted-foreground">{doc.group}</strong>
+            )}
+            <Button
+              size="sm"
+              variant={index === i ? "secondary" : "ghost"}
+              className="w-full min-w-0 justify-start"
+              type="button"
+              onClick={() => insert(doc)}
+            >
+              <span className="min-w-0 truncate">{doc.name}</span>
+            </Button>
+            <p className="truncate px-2 text-caption text-muted-foreground">{doc.location}</p>
+          </div>
         ))
       )}
-    </div>
+      {(picker.offset > 0 || choices.length === 40) && (
+        <div className="flex gap-2">
+          {[-40, 40].map((step) => (
+            <Button
+              key={step}
+              type="button"
+              size="sm"
+              variant="ghost"
+              disabled={step < 0 ? !picker.offset : choices.length !== 40}
+              onClick={() => {
+                picker.page(picker.offset + step);
+                select(0);
+              }}
+            >
+              {step < 0 ? "上一页" : "下一页"}
+            </Button>
+          ))}
+        </div>
+      )}
+    </section>
   );
-  const action = (
-    <>
-      <Button
-        variant="ghost"
-        className="w-full justify-start rounded-xl px-2.5"
-        type="button"
-        size="sm"
-        disabled={disabled}
-        onClick={() => {
-          const range =
-            mention ??
-            (typed
-              ? { start: typed.index, end: draft.length, query: typed[0].slice(1) }
-              : undefined);
-          save(range);
-          picker.show(range?.query.replace(/^文档/, "") ?? "");
-        }}
-      >
-        @文档
-      </Button>
-      {picker.inline && (
-        <section
-          aria-label="当前空间可读文档"
-          className="max-h-[26dvh] overflow-y-auto border-b pb-1.5"
-        >
-          {choices}
-        </section>
-      )}
-    </>
-  );
-  return (
-    <>
-      {toolbar ? (
-        <DocumentMentionAction.Provider value={action}>{toolbar}</DocumentMentionAction.Provider>
-      ) : (
-        typed && action
-      )}
-      {picker.open && (
-        <TorchlingModal title="引用当前空间的文档" onClose={picker.close}>
-          <Input
-            aria-label="搜索文档"
-            placeholder="按文件名搜索"
-            value={picker.query}
-            onChange={(e) => picker.search(e.target.value)}
-          />
-          {choices}
-        </TorchlingModal>
-      )}
-    </>
+  return toolbar ? (
+    <DocumentMentionAction.Provider value={action}>{toolbar}</DocumentMentionAction.Provider>
+  ) : (
+    action
   );
 }

@@ -2,25 +2,20 @@ import { Navigate, useLocation, useParams, useSearchParams } from "react-router-
 import { lazyComponent } from "../../lib/platform/preload-recovery";
 import { Forbidden } from "../../shell-v3/Forbidden";
 import { botConversation, retiredSpaceTarget } from "../../shell-v3/registry";
+import { sectionLoaders, spaceModules } from "../../shell-v3/section-loaders";
 import { settingsPage } from "../../shell-v3/settings-registry";
 import { useWorkspace } from "../../shell-v3/workspace-context";
 
 export type { Person } from "../../shell-v3/workspace-context";
 
-const Messages = lazyComponent(() => import("../../shell-v3/Messages").then((m) => m.Messages));
-const Workbench = lazyComponent(() => import("../Shell").then((m) => m.ShellPage));
-const Organization = lazyComponent(() =>
-  import("../../shell-v3/Organization").then((m) => m.Organization),
-);
-const ManageConsole = lazyComponent(() =>
-  import("../../shell-v3/ManageConsole").then((m) => m.ManageConsole),
-);
-const SpaceModules = lazyComponent(() => import("./SpaceModules").then((m) => m.SpaceModules));
-const SpaceMatrix = lazyComponent(() =>
-  import("../../shell-v3/SpaceMatrix").then((m) => m.SpaceMatrix),
-);
-const Services = lazyComponent(() => import("../../shell-v3/Services").then((m) => m.Services));
-const Connected = lazyComponent(() => import("../../shell-v3/Connected").then((m) => m.Connected));
+const LazyMessages = lazyComponent(sectionLoaders.messages);
+const LazyWorkbench = lazyComponent(sectionLoaders.workbench);
+const LazyOrganization = lazyComponent(sectionLoaders.org);
+const LazyManageConsole = lazyComponent(sectionLoaders.manage);
+const LazySpaceModules = lazyComponent(spaceModules);
+const LazySpaceMatrix = lazyComponent(sectionLoaders.space);
+const LazyServices = lazyComponent(sectionLoaders.tasks);
+const LazyConnected = lazyComponent(sectionLoaders.mail);
 const SettingsRoute = lazyComponent(() =>
   import("./account/SettingsDialog").then((m) => m.SettingsRoute),
 );
@@ -31,6 +26,15 @@ export function TorchlingHome() {
   const { botId, groupId, publicId, projectId, assignmentId } = useParams();
   const [params] = useSearchParams();
   const [section, tab] = route.split("/");
+  // React.lazy may commit a fallback even for an already resolved import.
+  const Messages = sectionLoaders.messages.ready() ?? LazyMessages;
+  const Workbench = sectionLoaders.workbench.ready() ?? LazyWorkbench;
+  const Organization = sectionLoaders.org.ready() ?? LazyOrganization;
+  const ManageConsole = sectionLoaders.manage.ready() ?? LazyManageConsole;
+  const SpaceModules = spaceModules.ready() ?? LazySpaceModules;
+  const SpaceMatrix = sectionLoaders.space.ready() ?? LazySpaceMatrix;
+  const Services = sectionLoaders.tasks.ready() ?? LazyServices;
+  const Connected = sectionLoaders.mail.ready() ?? LazyConnected;
   const retired = retiredSpaceTarget(pathname);
   if (retired) return <Navigate replace to={retired} />;
   if (pathname.startsWith("/torchling/") || pathname === "/w")

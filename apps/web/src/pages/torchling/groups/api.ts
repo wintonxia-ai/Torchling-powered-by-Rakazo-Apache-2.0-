@@ -43,20 +43,21 @@ export function setActiveSpaceId(id: string | null) {
   activeSpaceId = id;
 }
 
-function buildHeaders(): Record<string, string> {
+function buildHeaders(explicit?: string): Record<string, string> {
   const h: Record<string, string> = { "content-type": "application/json" };
-  const spaceId = activeSpaceId ?? new URLSearchParams(window.location.search).get("spaceId");
+  const spaceId =
+    explicit ?? activeSpaceId ?? new URLSearchParams(window.location.search).get("spaceId");
   if (spaceId) h["x-rakazo-space-id"] = spaceId;
   return h;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, scope?: string): Promise<T> {
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const r = await fetch(base + path, {
         credentials: "include",
         cache: "no-store",
-        headers: buildHeaders(),
+        headers: buildHeaders(scope),
         ...init,
         // The server parses every JSON POST, including decisions with no fields.
         body: init?.method === "POST" ? (init.body ?? "{}") : init?.body,
@@ -94,8 +95,8 @@ export function listGroups(): Promise<List> {
   return request<List>("");
 }
 
-export function candidates() {
-  return request<Pick<Options, "humans" | "bots">>("/candidates");
+export function candidates(spaceId: string) {
+  return request<Pick<Options, "humans" | "bots">>("/candidates", undefined, spaceId);
 }
 export function setBotsPaused(id: string, paused: boolean) {
   return request<{ paused: boolean }>(`/${enc(id)}/pause`, {
@@ -109,17 +110,21 @@ export function inviteBatch(id: string, invitees: InviteInput[]) {
     body: JSON.stringify({ invitees }),
   });
 }
-export function createGroup(input: CreateGroupInput): Promise<Created> {
-  return request<Created>("", {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
+export function createGroup(input: CreateGroupInput & { createSpaceId: string }): Promise<Created> {
+  return request<Created>(
+    "",
+    {
+      method: "POST",
+      body: JSON.stringify(input),
+    },
+    input.createSpaceId,
+  );
 }
 
 // ── 群详情与选项 ──────────────────────────────────────────────
 
-export function getGroup(groupId: string): Promise<Detail> {
-  return request<Detail>(`/${enc(groupId)}`);
+export function getGroup(groupId: string): Promise<LifecycleDetail> {
+  return request<LifecycleDetail>(`/${enc(groupId)}`);
 }
 
 export function getOptions(groupId: string): Promise<Options> {
@@ -259,4 +264,28 @@ export function revokeMember(groupId: string, participantId: string): Promise<Ok
 
 export function leaveGroup(groupId: string): Promise<Ok> {
   return request<Ok>(`/${enc(groupId)}/leave`, { method: "POST" });
+}
+
+export type LifecycleDetail = Detail & {
+  group: { version: number; myPeriod?: string; dissolved: boolean };
+};
+export function changeGroup(
+  id: string,
+  space: string,
+  input: {
+    action: "rename" | "transfer" | "dissolve";
+    expectedVersion: number;
+    requestId: string;
+    period: string;
+    title?: string;
+    target?: string;
+    confirmation?: string;
+    confirmed: true;
+  },
+) {
+  return request<{ version: number }>(
+    `/${enc(id)}/lifecycle`,
+    { method: "POST", body: JSON.stringify(input) },
+    space,
+  );
 }

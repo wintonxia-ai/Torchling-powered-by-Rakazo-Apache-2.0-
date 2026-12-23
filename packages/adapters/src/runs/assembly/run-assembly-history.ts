@@ -39,8 +39,30 @@ import { DELEGATED_EMPTY_NOTICE, runAllowsSilentEmpty } from "./run-replies.prom
 
 export async function readThreadHistory(hold: RunHold, parts: { records: RunRecords }) {
   const { deps, run } = hold;
-  const { bot, historyReach, messages, nonOwnerChatRun, replaysToolHistory, thread } =
-    parts.records;
+  const {
+    bot,
+    historyReach,
+    messages: raw,
+    nonOwnerChatRun,
+    replaysToolHistory,
+    thread,
+  } = parts.records;
+  const org = companyWorkspaceOrg();
+  const boundary =
+    org &&
+    thread.botId === run.botId &&
+    thread.userId === run.userId &&
+    !thread.externalConversationId &&
+    !thread.groupId &&
+    !thread.helperBotId
+      ? (
+          await deps.prisma.$queryRaw<
+            { start_seq: number }[]
+          >`SELECT start_seq FROM torchling_governance.thread_boundary(${org},${run.spaceId},${run.userId},${thread.id},${run.botId})`
+        )[0]
+      : undefined;
+  const startSeq = boundary?.start_seq ?? 0;
+  const messages = raw.filter((m) => m.seq >= startSeq);
   // Group threads and spaces several people share: who wrote each message, so the model can
   // tell the bots and the people apart. A personal space's direct chat stays plain turns.
   const people = await loadSpacePeople(
@@ -115,7 +137,10 @@ export async function readThreadHistory(hold: RunHold, parts: { records: RunReco
           ...(transcript ? { transcript } : {}),
         };
       }),
-      summary: thread.historyCompactionSummary,
+      summary:
+        startSeq && (thread.historyCompactedUpToSeq ?? -1) < startSeq
+          ? null
+          : thread.historyCompactionSummary,
       historyCompactedUpToSeq: thread.historyCompactedUpToSeq,
     },
     nonOwnerChatRun,
@@ -128,7 +153,7 @@ export async function readThreadHistory(hold: RunHold, parts: { records: RunReco
     summary: threadContext.summary,
     historyCompactedUpToSeq: threadContext.historyCompactedUpToSeq,
   });
-  return { people, speakers, threadContext, compactedHistory };
+  return { people, speakers, threadContext, compactedHistory, startSeq };
 }
 
 export type ThreadHistory = Awaited<ReturnType<typeof readThreadHistory>>;
@@ -150,7 +175,7 @@ export async function loadTurnContext(
   } = parts.records;
   // Memory, the scratchpad and tickets hold text other runs and members wrote, which a routine
   // with its owner's computer never reads.
-  const savedContextHidden = nonOwnerChatRun || ownerComputerRoutine;
+  const savedContextHidden = nonOwnerChatRun || ownerComputerRoutine || !!parts.thread.startSeq;
   const { context, discoveredPromise, memoryScope, semanticMemory } = parts.connected;
   const { compactedHistory, threadContext } = parts.thread;
   let history = compactedHistory.history.map(
@@ -172,6 +197,7 @@ export async function loadTurnContext(
   const historyMessages = messages
     .filter(
       (message) =>
+        message.seq >= (parts.thread.startSeq ?? 0) &&
         message.steeringMessages.length === 0 &&
         (replayAfter == null || message.seq > replayAfter || message.id === run.sourceMessageId),
     )
@@ -233,6 +259,7 @@ export async function loadTurnContext(
   const recallsEachRun = capabilities?.recallEachRun === true;
   const compacted = thread.historyCompactedUpToSeq != null;
   const recallPromise =
+    !savedContextHidden &&
     !parts.records.hasExclusions &&
     threadContext.includeSemanticRecall &&
     !ownerComputerRoutine &&

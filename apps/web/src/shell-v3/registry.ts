@@ -24,6 +24,7 @@ export const navigation = [
 export type Section = (typeof navigation)[number][0];
 export const management = [
   ["permissions", "智能权限"],
+  ["members", "成员管理"],
   ["usage", "用量"],
   ["debug", "上下文调试"],
   ["collaboration", "协作审批"],

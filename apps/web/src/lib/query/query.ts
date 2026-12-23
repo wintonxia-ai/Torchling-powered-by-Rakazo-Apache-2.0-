@@ -4,8 +4,17 @@ import type { AppBootstrap } from "@rakazo/contracts";
 import { isRetryableError, retryDelayMs } from "@rakazo/core";
 import { toast } from "@rakazo/ui-web";
 import type { DataTag, QueryKey } from "@tanstack/react-query";
-import { QueryClient, useQueryClient } from "@tanstack/react-query";
+import { hashKey, QueryClient, useQueryClient } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
+import {
+  authorizedList,
+  bindNavigationSession,
+  clearNavigationQueries,
+  navigationAccess,
+  navigationKey,
+  onNavigationReset,
+} from "../../shell-v3/navigation-cache";
+import { clearComposerDrafts } from "../composer/composer-draft";
 import type { RpcClient } from "./rpc";
 import { createSpaceRpc, rpcForSpace, selectedSpaceId } from "./rpc";
 import { useBoundSpaceId } from "./space-rpc";
@@ -18,11 +27,12 @@ import { errorText } from "./user-error";
 export const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      staleTime: 30_000,
-      gcTime: 30 * 60_000,
-      // Screens refresh every time they open, even over a recent read; live updates and
-      // polling keep open ones current.
-      refetchOnMount: "always",
+      staleTime: authorizedList.staleTime,
+      gcTime: authorizedList.gcTime,
+      refetchOnMount: authorizedList.refetchOnMount,
+      // Keep legacy exact keys (directory, roster and RPC paths) addressable by all writers.
+      // The cache index, including imperative lookups, belongs to exactly one login.
+      queryKeyHashFn: (key) => hashKey([navigationKey(navigationAccess().uid, null), key]),
       refetchOnWindowFocus: false,
       retry: (failures, error) => failures < 1 && isRetryableError(error),
       retryDelay: (_failures, error) => retryDelayMs(error, 1_000),
@@ -44,7 +54,7 @@ const scopes = new Map<string, SpaceQueries>();
  */
 export function spaceQueries(userId: string | null, spaceId: string | null): SpaceQueries {
   const path = scopePath(userId, spaceId);
-  const id = path.join("\n");
+  const id = JSON.stringify(navigationKey(userId, spaceId));
   let scope = scopes.get(id);
   if (!scope) {
     scope = createTanstackQueryUtils(spaceId ? rpcForSpace(spaceId) : createSpaceRpc(null), {
@@ -154,7 +164,7 @@ export function useSave<Input = void, Saved = unknown>(options: {
   const boundSpaceId = useBoundSpaceId();
   const scopeNow = () => {
     const spaceId = boundSpaceId === undefined ? selectedSpaceId() : boundSpaceId;
-    return { spaceId, key: scopePath(userId, spaceId).join("\n") };
+    return { spaceId, key: JSON.stringify(navigationKey(userId, spaceId)) };
   };
   const [saves, setSaves] = useState<
     Record<string, { input: Input; pending: boolean; error: Error | null }>
@@ -179,6 +189,7 @@ export function useSave<Input = void, Saved = unknown>(options: {
       inFlight.current.add(key);
       setSaves((now) => ({ ...now, [key]: { input, pending: true, error: null } }));
       const { save, stale = [], onSaved, failed, onFailed, closesScreen } = options;
+      const epoch = navigationAccess().sessionEpoch;
       const shown = () => mounted.current && shownScope.current().key === key;
       const finish = (error: Error | null) => {
         inFlight.current.delete(key);
@@ -188,6 +199,7 @@ export function useSave<Input = void, Saved = unknown>(options: {
       const rpc = spaceId ? rpcForSpace(spaceId) : createSpaceRpc(null);
       void (async () => save(input, rpc))().then(
         async (saved) => {
+          if (epoch !== navigationAccess().sessionEpoch) return;
           const reads = typeof stale === "function" ? stale(input) : stale;
           await Promise.allSettled(
             reads.map((queryKey) => queryClient.invalidateQueries({ queryKey })),
@@ -226,10 +238,12 @@ export function useSave<Input = void, Saved = unknown>(options: {
   };
 }
 
-let cachedUserId: string | null | undefined;
+onNavigationReset(() => {
+  scopes.clear();
+  clearNavigationQueries(queryClient);
+  clearComposerDrafts();
+});
 
-/** Forgets everything cached for another user, so sign-out or a switch never shows their data. */
-export function setQueryUser(userId: string | null): void {
-  if (cachedUserId !== undefined && cachedUserId !== userId) queryClient.clear();
-  cachedUserId = userId;
+export function setQueryUser(userId: string | null, org: string | null = null, created?: number) {
+  bindNavigationSession(userId, org, created);
 }

@@ -42,6 +42,7 @@ import type { createRepos, PrismaClient, ThreadEvents } from "@rakazo/db";
 import {
   changeMessageBlocks,
   clearEndedRunState,
+  companyWorkspaceOrg,
   expireComputerExecutionLeases,
   IsolationError,
   isUniqueViolation,
@@ -60,7 +61,8 @@ export interface TaughtSkillsDeps {
 }
 
 /**
- * Taught skills are the space's. A live recording is driven by the member who
+ * Legacy skills keep their existing access. Personal skills are restricted by taught_personal RLS.
+ * A live recording is driven by the member who
  * holds the computer takeover, so only that member feeds it (`recorder`).
  */
 async function getOwnedSkill(
@@ -281,7 +283,7 @@ export async function stopTeachingSession(
       current.botId,
       parseRecording(current.recording).controlLeaseId,
     );
-    return skillFor(actor, current);
+    return skillFor(deps, actor, current);
   }
   if (current.status !== "recording" && current.status !== "drafting") {
     throw new ORPCError("BAD_REQUEST", { message: "Teaching session is not active" });
@@ -297,7 +299,7 @@ export async function stopTeachingSession(
       : undefined;
   const finalized = await completeTeachingSession(deps, actor, skillId, "stopped", stopSnapshot);
   await deps.jobs.cancel(skillTeachingExpireJobKey(current.id));
-  return skillFor(actor, finalized);
+  return skillFor(deps, actor, finalized);
 }
 
 /*
@@ -314,8 +316,25 @@ function handedOver(skill: TaughtSkillRow, actor: Actor) {
 /** A blank or whitespace-only name counts as no name. */
 const givenName = (name: string | undefined) => name?.trim() || undefined;
 
-function skillFor(actor: Actor, row: TaughtSkillRow): TaughtSkill {
+async function personalIds(deps: TaughtSkillsDeps, actor: Actor, botId: string) {
+  if (!companyWorkspaceOrg()) return new Set<string>();
+  const result = await deps.prisma.$queryRaw<
+    { id: string }[]
+  >`SELECT id FROM public.taught_skills WHERE "spaceId"=${actor.spaceId} AND "botId"=${botId} AND "userId"=${actor.userId} AND personal_scope`;
+  return new Set(result.map((item) => item.id));
+}
+async function skillFor(
+  deps: TaughtSkillsDeps,
+  actor: Actor,
+  row: TaughtSkillRow,
+  personal?: Set<string>,
+): Promise<TaughtSkill> {
   const skill = mapTaughtSkill(row);
+  if (
+    isTeacher(row, actor) &&
+    (personal ?? (await personalIds(deps, actor, row.botId))).has(row.id)
+  )
+    skill.scope = "personal";
   return isTeacher(row, actor) ? skill : { ...skill, recording: emptyRecording() };
 }
 
@@ -323,17 +342,21 @@ export function createTaughtSkillsService(deps: TaughtSkillsDeps) {
   return {
     async list(actor: Actor, botId: string): Promise<TaughtSkill[]> {
       const rows = await deps.prisma.taughtSkill.findMany({
-        where: { spaceId: actor.spaceId, botId },
+        where: {
+          spaceId: actor.spaceId,
+          botId,
+        },
         orderBy: { updatedAt: "desc" },
       });
-      return rows.map((row) => skillFor(actor, row));
+      const personal = await personalIds(deps, actor, botId);
+      return Promise.all(rows.map((row) => skillFor(deps, actor, row, personal)));
     },
 
     async get(actor: Actor, skillId: string): Promise<TaughtSkill> {
       const row = await getOwnedSkill(deps, actor, skillId);
       await expireTeachingSessionIfNeeded(deps, row.id);
       const current = await deps.prisma.taughtSkill.findUniqueOrThrow({ where: { id: skillId } });
-      return skillFor(actor, current);
+      return skillFor(deps, actor, current);
     },
 
     async start(actor: Actor, botId: string, goal: string): Promise<TaughtSkill> {
@@ -343,6 +366,13 @@ export function createTaughtSkillsService(deps: TaughtSkillsDeps) {
       });
       // An archived bot is not found: archiving cancelled its runs and paused its routines.
       if (!bot || bot.archivedAt) throw new IsolationError();
+      const org = companyWorkspaceOrg();
+      if (org) {
+        const [allowed] = await deps.prisma.$queryRaw<
+          { ok: boolean }[]
+        >`SELECT torchling_governance.composer_private(${org},${actor.spaceId},${actor.userId},${botId}) AS ok`;
+        if (!allowed?.ok) throw new IsolationError();
+      }
       const alreadyRecording = await deps.prisma.taughtSkill.findFirst({
         where: { botId, status: "recording" },
         select: { id: true },
@@ -373,7 +403,9 @@ export function createTaughtSkillsService(deps: TaughtSkillsDeps) {
           if (existing) {
             throw new ORPCError("CONFLICT", { message: "A teaching session is already active" });
           }
-          return tx.taughtSkill.create({
+          if (org)
+            await tx.$queryRaw`SELECT set_config('app.org_id',${org},true),set_config('app.composer_personal','on',true)`;
+          const recording = await tx.taughtSkill.create({
             data: {
               spaceId: actor.spaceId,
               botId,
@@ -386,6 +418,9 @@ export function createTaughtSkillsService(deps: TaughtSkillsDeps) {
               playbook: buildPlaybookFromRecording(goal, []) as never,
             },
           });
+          if (org)
+            await tx.$executeRaw`INSERT INTO torchling_governance.personal_skill_owners(org,space_id,actor,bot,source,skill_id) VALUES(${org},${actor.spaceId},${actor.userId},${botId},'recording',${recording.id})`;
+          return recording;
         });
       } catch (error) {
         if (isUniqueViolation(error)) {
@@ -404,7 +439,7 @@ export function createTaughtSkillsService(deps: TaughtSkillsDeps) {
           payload: { skillId: row.id, goal },
         });
       }
-      return skillFor(actor, withSnapshot);
+      return skillFor(deps, actor, withSnapshot);
     },
 
     async appendEvent(
@@ -422,7 +457,7 @@ export function createTaughtSkillsService(deps: TaughtSkillsDeps) {
       if (updated.status !== "recording") {
         throw new ORPCError("BAD_REQUEST", { message: "Teaching session is not recording" });
       }
-      return skillFor(actor, updated);
+      return skillFor(deps, actor, updated);
     },
 
     async snapshot(actor: Actor, skillId: string): Promise<TaughtSkill> {
@@ -438,7 +473,7 @@ export function createTaughtSkillsService(deps: TaughtSkillsDeps) {
       });
       if (!bot) throw new IsolationError();
       const updated = await captureTeachingSnapshot(deps, actor, bot, current);
-      return skillFor(actor, updated);
+      return skillFor(deps, actor, updated);
     },
 
     stop: (actor: Actor, skillId: string) => stopTeachingSession(deps, actor, skillId),
@@ -468,7 +503,7 @@ export function createTaughtSkillsService(deps: TaughtSkillsDeps) {
         playbook: parsePlaybook(row.playbook),
         status: row.status === "saved" ? "saved" : "draft",
       });
-      return skillFor(actor, row);
+      return skillFor(deps, actor, row);
     },
 
     async save(actor: Actor, skillId: string, name?: string): Promise<TaughtSkill> {
@@ -503,7 +538,7 @@ export function createTaughtSkillsService(deps: TaughtSkillsDeps) {
           payload: { skillId: row.id, name: row.name },
         });
       }
-      return skillFor(actor, row);
+      return skillFor(deps, actor, row);
     },
 
     async testRun(actor: Actor, skillId: string, prompt?: string): Promise<{ runId: string }> {
@@ -546,7 +581,7 @@ export function createTaughtSkillsService(deps: TaughtSkillsDeps) {
 
     async remove(actor: Actor, skillId: string): Promise<{ ok: true }> {
       const skill = await getOwnedSkill(deps, actor, skillId);
-      // A saved skill is the space's; a live recording belongs to whoever is teaching it.
+      // Only the teacher may release the active control lease.
       if (skill.status === "recording" && skill.userId !== actor.userId) {
         throw new ORPCError("CONFLICT", { message: "Someone else is teaching this skill" });
       }

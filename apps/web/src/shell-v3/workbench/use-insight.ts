@@ -3,7 +3,8 @@ import { useContext, useLayoutEffect, useState } from "react";
 import { useEventListener } from "../../lib/use-event-listener";
 import { LiveSlots } from "../../stage-a/live/slots";
 import { useLiveRefresh } from "../../stage-a/live/transport";
-import { AccessLost, readWorkbench } from "./target";
+import { authorizedList, navigationKey, verifyAccess } from "../navigation-cache";
+import { AccessLost, DeskContext, readWorkbench } from "./target";
 
 export type Focus = {
   uid: string;
@@ -42,6 +43,8 @@ export function revokeInsight(focus: Focus) {
   );
 }
 export function useInsight<T>(focus: Focus, section: string, extra?: Record<string, string>) {
+  const desk = useContext(DeskContext);
+  const space = focus.project ?? desk?.spaceId ?? null;
   const path = route(focus, section, extra);
   const key = `${path}:${focus.uid}`;
   const client = useQueryClient();
@@ -61,22 +64,11 @@ export function useInsight<T>(focus: Focus, section: string, extra?: Record<stri
   );
   const query = useQuery<Envelope<T>>({
     enabled: !revoked,
-    queryKey: ["torchling", "insights", focus.uid, focus.bot, path, focus.version],
-    // An around-page changes the last visible ID. Retain the scroll position of
-    // this same thread's cards while its new message version is revalidated.
-    placeholderData: (previous, old) =>
-      section === "context" &&
-      focus.thread &&
-      !revoked &&
-      old?.queryKey[2] === focus.uid &&
-      old.queryKey[3] === focus.bot &&
-      old.queryKey[4] === path
-        ? previous
-        : undefined,
-    gcTime: 0,
-    retry: false,
+    queryKey: [...prefix, focus.version, navigationKey(focus.uid, space)],
+    ...(section === "tasks" && !focus.assignment && !focus.restricted && !focus.service
+      ? authorizedList
+      : verifyAccess),
     refetchOnWindowFocus: "always",
-    refetchOnMount: "always",
     queryFn: async ({ signal }) => {
       const response = await readWorkbench<Envelope<T>>(focus.uid, path, signal).catch(
         (e: unknown) => {
@@ -85,6 +77,7 @@ export function useInsight<T>(focus: Focus, section: string, extra?: Record<stri
           throw e;
         },
       );
+      signal.throwIfAborted();
       if (response.botId !== focus.bot || response.assignmentId !== (focus.assignment ?? null))
         throw new AccessLost();
       return response;

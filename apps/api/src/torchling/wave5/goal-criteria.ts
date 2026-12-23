@@ -105,8 +105,10 @@ export async function writeGoalDraft(ctx: Context, input: Draft) {
   const { tx, org, spaceId, userId } = ctx,
     { id, draft } = input;
   let version = 1;
+  let goalNo: string | undefined;
   if (input.action === "create") {
     const serial = await allocateLocked(ctx, "goal", { objectId: id });
+    goalNo = serial.code;
     await tx.query(
       `INSERT INTO torchling_governance.a_w5_goal_extensions(org,space_id,goal_id,owner_id,serial_no,goal_no,assigned_user_id) VALUES($1,$2,$3,$4,$5,$6,$4)`,
       [org, spaceId, id, userId, serial.n, serial.code],
@@ -142,7 +144,12 @@ export async function writeGoalDraft(ctx: Context, input: Draft) {
     ],
     input.milestones,
   );
-  return { id, criteriaVersion: version };
+  return {
+    id,
+    criteriaVersion: version,
+    goalNo,
+    revision: input.action === "create" ? 1 : input.revision + 1,
+  };
 }
 export async function supplementGoal(ctx: Context, id: string, s: Wave5GoalSupplement) {
   await goalGate(ctx, id);

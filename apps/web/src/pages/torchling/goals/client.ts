@@ -67,6 +67,12 @@ export async function requestGoal<T>(
     headers: { "content-type": "application/json", "x-rakazo-space-id": space },
   });
   if (response.status === 401) recheckSessionOnUnauthorized(401);
+  if (!response.ok && (response.status === 503 || response.status === 409)) {
+    const detail = await response.json().catch(() => null);
+    throw Error(
+      detail?.error || (response.status === 503 ? "目标审查服务未就绪" : "目标已变化，请刷新。"),
+    );
+  }
   if (!response.ok)
     throw Error(
       response.status === 422

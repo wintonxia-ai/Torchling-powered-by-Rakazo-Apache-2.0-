@@ -51,7 +51,7 @@ export function publicPeer(address: string) {
   );
 }
 function normalized(ip: string) {
-  return isIP(ip) === 6 ? new URL("https://[" + ip + "]").hostname : ip;
+  return isIP(ip) === 6 ? new URL(`https://[${ip}]`).hostname : ip;
 }
 export function outputUrl(provider: DomesticVendor, raw: string) {
   const url = URL.parse(raw);
@@ -61,7 +61,11 @@ export function outputUrl(provider: DomesticVendor, raw: string) {
     url.password ||
     url.port ||
     url.hash ||
-    !outputHosts[provider].includes(url.hostname)
+    (!outputHosts[provider].includes(url.hostname) &&
+      !(
+        provider === "dashscope" &&
+        /^dashscope-[a-z0-9-]+\.oss-accelerate\.aliyuncs\.com$/.test(url.hostname)
+      ))
   )
     reject();
   return url;
@@ -82,7 +86,7 @@ async function pinned(
     const body = api?.body === undefined ? undefined : JSON.stringify(api.body);
     const headers = api
       ? {
-          Authorization: "Bearer " + api.key,
+          Authorization: `Bearer ${api.key}`,
           "Content-Type": "application/json",
           ...(api.async ? { "X-DashScope-Async": "enable" } : {}),
         }
@@ -273,9 +277,9 @@ export async function downloadDomestic(
       const { format, width, height, pages } = await image.metadata();
       if (
         !["jpeg", "png", "webp"].includes(format) ||
-        mime !== "image/" + format ||
+        mime !== `image/${format}` ||
         (pages ?? 1) !== 1 ||
-        width + "x" + height !== receipt.specification
+        `${width}x${height}` !== receipt.specification
       )
         reject();
       await image.resize(1, 1).raw().toBuffer();

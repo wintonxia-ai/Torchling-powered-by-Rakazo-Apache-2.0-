@@ -14,12 +14,14 @@ import type { Roster } from "./target";
 export function usePrivateBotCreation(avatarSet?: BotAvatarSet, onOpened?: () => void) {
   const { data } = useWorkspace();
   const home = data.spaces.find((s) => s.kind === "private")?.id;
-  const [state, setState] = useState<{ id?: string }>();
+  const scope = JSON.stringify([data.uid, home]);
+  const [draft, setState] = useState<{ scope: string; id?: string }>();
+  const state = draft?.scope === scope ? draft : undefined;
   const close = () => setState(undefined);
-  const created = (id: string) => setState({ id });
+  const created = (id: string) => setState({ scope, id });
   return {
     home,
-    open: home ? () => setState({}) : undefined,
+    open: home ? () => setState({ scope }) : undefined,
     created,
     dialog:
       home && state ? (
@@ -34,14 +36,14 @@ export function usePrivateBotCreation(avatarSet?: BotAvatarSet, onOpened?: () =>
             }}
           />
         ) : (
-          <SpaceRpcProvider spaceId={home}>
+          <SpaceRpcProvider key={scope} spaceId={home}>
             <CreateBotDialog
               privateBot
               avatarSet={avatarSet ?? DEFAULT_NEW_BOT_AVATAR_SET}
               onCancel={close}
               onCreate={async (input, client) => {
                 const bot = await client.bots.create({ ...input, notifyOnFinish: true });
-                created(bot.id);
+                setState((current) => (current === state ? { scope, id: bot.id } : current));
               }}
             />
           </SpaceRpcProvider>
@@ -68,6 +70,7 @@ function OpenPrivateBot({
   const navigate = useNavigate();
   const sync = useQuery({
     queryKey: ["torchling", "open-private-bot", uid, home, botId],
+    // This write receipt must always be checked against the live directory.
     gcTime: 0,
     retry: false,
     queryFn: async () => {

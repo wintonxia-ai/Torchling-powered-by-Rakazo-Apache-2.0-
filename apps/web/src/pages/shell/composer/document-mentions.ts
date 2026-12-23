@@ -1,64 +1,123 @@
-import type { Directory, Member, Page } from "../../../shell-v3/file-spaces/client";
+import { recheckSessionOnUnauthorized } from "../../../lib/query/rpc";
 import { client, spaceLink } from "../../../shell-v3/file-spaces/client";
 
 type Target = { uid: string; spaceId: string; botId: string };
-export type DocumentReference = { spaceId: string; documentId: string; revision: string };
-export type Choice = DocumentReference & { name: string; link: string };
-
-export async function readableDocuments(target: Target, signal: AbortSignal, q = "") {
-  const request = client(signal, target.spaceId);
-  const directory = await request<Directory>("catalog");
-  if (directory.uid !== target.uid) throw Error("账号已切换");
-  const drive = directory.spaces.find(
-    (d) => d.native === target.spaceId && d.kind === "private" && d.authority,
-  );
-  if (!drive) return [];
-  // The members endpoint also excludes grants predating private access controls.
-  const { targets } = await request<{ targets: Member[] }>("members", { space: drive.id });
-  if (
-    !targets.some(
-      (m) =>
-        m.kind === "bot" && m.id === target.botId && (m.role === "access" || m.role === "manage"),
-    )
-  )
-    return [];
-  const page = await request<Page>("list", { space: drive.id, parent: null, q, view: "normal" });
-  return page.rows.flatMap((row): Choice[] => {
-    if (
-      row.folder ||
-      !("docId" in row) ||
-      typeof row.docId !== "string" ||
-      !row.docId ||
-      !("revisionId" in row) ||
-      typeof row.revisionId !== "string" ||
-      !row.revisionId
-    )
-      return [];
-    const ref = { spaceId: target.spaceId, documentId: row.docId, revision: row.revisionId };
-    const link = spaceLink(drive, row.parent, undefined, row.name) + "&" + new URLSearchParams(ref);
-    return [{ ...ref, name: row.name, link }];
+export type DocumentReference = {
+  spaceId: string;
+  documentId: string;
+  revision: string;
+  disk: string;
+  nativeSpaceId: string | null;
+};
+export type Choice = DocumentReference & {
+  name: string;
+  link: string;
+  group: string;
+  location: string;
+};
+type Row = {
+  disk: string;
+  kind: string;
+  driveName: string;
+  native: string | null;
+  docId: string;
+  revisionId: string;
+  name: string;
+  parent: string | null;
+  folder: string | null;
+};
+type Search = {
+  uid: string;
+  rows: Row[];
+  hasAccess: boolean;
+  grant?: { id: string; kind: string };
+};
+const groups: Record<string, string> = { company: "企业公共", project: "项目", private: "私人" };
+function choice(target: Target, row: Row): Choice {
+  const ref = {
+    spaceId: target.spaceId,
+    documentId: row.docId,
+    revision: row.revisionId,
+    disk: row.disk,
+    nativeSpaceId: row.native,
+  };
+  const link =
+    spaceLink({ id: row.disk, kind: row.kind }, row.parent, undefined, row.name) +
+    "&" +
+    new URLSearchParams({
+      spaceId: ref.spaceId,
+      documentId: row.docId,
+      revision: row.revisionId,
+      nativeSpaceId: row.native ?? "",
+    });
+  return {
+    ...ref,
+    link,
+    name: row.name,
+    group: groups[row.kind] ?? "微盘",
+    location: `${row.driveName} / ${row.folder || "根目录"}`,
+  };
+}
+export async function searchDocuments(target: Target, signal: AbortSignal, q = "", offset = 0) {
+  const params = new URLSearchParams({ botId: target.botId, q, offset: String(offset) });
+  const response = await fetch(`/api/v1/torchling/file-spaces/mention-search?${params}`, {
+    headers: { "x-rakazo-space-id": target.spaceId },
+    signal,
+    cache: "no-store",
+    mode: "same-origin",
+    redirect: "error",
   });
+  if (response.status === 401) recheckSessionOnUnauthorized(401);
+  if (!response.ok) throw Error("文档搜索暂不可用");
+  const page: Search = await response.json();
+  signal.throwIfAborted();
+  if (page.uid !== target.uid) throw Error("账号已切换");
+  const grant =
+    page.grant &&
+    `${spaceLink(page.grant)}&${new URLSearchParams({ grantBot: target.botId, role: "access" })}`;
+  return { choices: page.rows.map((row) => choice(target, row)), grant, hasAccess: page.hasAccess };
+}
+export async function readableDocuments(target: Target, signal: AbortSignal, q = "") {
+  return (await searchDocuments(target, signal, q)).choices;
 }
 export function documentText(doc: Choice) {
   return `[@文档 ${doc.name.replace(/[[\]\\\r\n]/g, " ")}](${doc.link})`;
 }
-// Only references are sent. Never turn a pasted ID into a read ticket or fetch content.
 export async function checkDocuments(text: string, target?: Target) {
-  const tokens = text.match(/\[@文档 [^\]\n]*\]\(\/w\/space\/private\?[^)\s]+\)/gu) ?? [];
-  if (!tokens.length && !text.includes("/w/space/private?") && !text.includes("[@文档 ")) return;
+  const tokens =
+    text.match(/\[@文档 [^\]\n]*\]\(\/w\/space\/(?:private|company|project)\?[^)\s]+\)/gu) ?? [];
+  if (!text.includes("[@文档 ")) return;
   if (
     !target ||
-    tokens.length !== text.split("/w/space/private?").length - 1 ||
     !tokens.length ||
-    tokens.length > 10
+    tokens.length > 10 ||
+    tokens.length !== text.split("[@文档 ").length - 1
   )
     throw Error("文档只可在原私人会话中引用。");
   const signal = AbortSignal.timeout(10000);
   for (const token of tokens) {
-    const ref = new URL(token.slice(token.indexOf("](") + 2, -1), window.location.origin);
-    if (ref.searchParams.get("spaceId") !== target.spaceId) throw Error("文档不属于当前空间。");
-    const docs = await readableDocuments(target, signal, ref.searchParams.get("q") ?? "");
-    if (!docs.some((d) => documentText(d) === token))
+    const ref = new URL(token.slice(token.indexOf("](") + 2, -1), window.location.origin)
+      .searchParams;
+    if (ref.get("spaceId") !== target.spaceId) throw Error("文档不属于当前空间。");
+    const body = {
+      botId: target.botId,
+      disk: ref.get("disk"),
+      documentId: ref.get("documentId"),
+      revision: ref.get("revision"),
+      nativeSpaceId: ref.has("nativeSpaceId") ? ref.get("nativeSpaceId") || null : target.spaceId,
+    };
+    const page = await client(signal, target.spaceId)<Search>("mention-resolve", body);
+    const row = page.rows[0];
+    if (page.uid !== target.uid || !row) throw Error("文档权限或版本已变化，请重新选择。");
+    const expected = documentText(choice(target, row));
+    if (
+      expected !== token &&
+      !(
+        row.kind === "private" &&
+        !ref.has("nativeSpaceId") &&
+        expected.replace(/&nativeSpaceId=[^)]*/, "") === token
+      )
+    )
       throw Error("文档权限或版本已变化，请重新选择。");
   }
 }

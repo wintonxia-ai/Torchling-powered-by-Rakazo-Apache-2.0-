@@ -36,7 +36,7 @@ export async function setPause(ctx: Context, g: Group, paused: boolean) {
 
 export async function enqueue(ctx: Context, g: Group, message: string, participants: string[]) {
   if (!participants.length) return;
-  check(!g.bots_paused, 403);
+  check(!g.dissolved_at && !g.bots_paused, 403);
   check(participants.length <= 3, 400);
   const { org, spaceId, userId } = ctx;
   const version = g.pause_version ?? "0";

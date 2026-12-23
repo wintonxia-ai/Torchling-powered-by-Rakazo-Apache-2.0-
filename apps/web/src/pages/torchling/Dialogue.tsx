@@ -4,10 +4,11 @@ import { CornerDownLeft, Send } from "lucide-react";
 import type { ReactNode } from "react";
 import { Component, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { FileButton, ResumableUploadBar } from "../../components/doc-host/ResumableUploadBar";
 import { Notice } from "../../components/Notice";
-import { FileButton, UploadZone } from "../../components/rich-preview/FileDropOverlay";
 import { RichEmojiPicker } from "../../components/rich-preview/RichEmojiPicker";
 import { useSave } from "../../lib/query/query";
+import { useBoundSpaceId } from "../../lib/query/space-rpc";
 import type { Person } from "../../shell-v3/workspace-context";
 import { MemberAvatar } from "../settings/MemberAvatar";
 import type { ReplyTarget } from "../shell/chat/MessageTools";
@@ -101,6 +102,7 @@ export function Dialogue({
   self?: Person;
 }) {
   const client = useQueryClient();
+  const space = useBoundSpaceId();
   const url = dialogueUrl(peer);
   const [body, setBody] = useState("");
   const [reply, setReply] = useState<ReplyTarget>();
@@ -219,19 +221,41 @@ export function Dialogue({
     failed: "发送失败，请重试",
   });
   const busy = send.pending;
+  // Both endpoints publish the message. Never send the receipt as a second message.
+  function published(replyTo?: string) {
+    setReply((current) => (current?.id === replyTo ? undefined : current));
+    latest();
+    void refetch();
+    void client.invalidateQueries({ queryKey: ["torchling", "recent", uid] });
+    void client.invalidateQueries({ queryKey: ["torchling", "search", uid] });
+  }
   return (
-    <UploadZone
-      target={other?.name ?? "同事"}
-      url={url + "?upload=1"}
+    <ResumableUploadBar
+      label={other?.name ?? "同事"}
+      target={{ ownerKind: "direct_dialogue", ownerObjectId: peer, space, actor: uid }}
       reply={reply?.id}
       enabled={!isError && !isPending}
-      onUploaded={() => {
-        setReply(undefined);
-        latest();
-        void refetch();
-        void client.invalidateQueries({ queryKey: ["torchling", "recent", uid] });
-        void client.invalidateQueries({ queryKey: ["torchling", "search", uid] });
+      publishSmall={async (file, signal, id, replyTo) => {
+        const response = await fetch(`${url}?upload=1`, {
+          method: "POST",
+          signal,
+          credentials: "same-origin",
+          redirect: "error",
+          headers: {
+            "content-type": "application/octet-stream",
+            "x-file-name": encodeURIComponent(file.name),
+            "x-request-id": id,
+            ...(replyTo ? { "x-reply-to": replyTo } : {}),
+          },
+          body: file,
+        });
+        signal.throwIfAborted();
+        if ([401, 403].includes(response.status)) return false;
+        if (!response.ok) throw Error("文件未发送");
+        published(replyTo);
+        return true;
       }}
+      onUploaded={(_receipt, _file, replyTo) => published(replyTo)}
     >
       <div
         ref={viewport}
@@ -311,7 +335,7 @@ export function Dialogue({
             <Empty className="torch-card-elevated mx-auto my-6 max-w-md border-solid bg-card/80 sm:my-12">
               <MemberAvatar name={other?.name ?? "同事"} image={other?.image ?? null} />
               <EmptyTitle className="wrap-anywhere">和{other?.name ?? "同事"}开始对话</EmptyTitle>
-              <EmptyDescription>还没有消息。可以先打个招呼，或分享一份空间制品。</EmptyDescription>
+              <EmptyDescription>还没有消息。可以先打个招呼，或分享一份空间文件。</EmptyDescription>
               <Button
                 type="button"
                 size="sm"
@@ -392,6 +416,6 @@ export function Dialogue({
           </Button>
         </div>
       </form>
-    </UploadZone>
+    </ResumableUploadBar>
   );
 }

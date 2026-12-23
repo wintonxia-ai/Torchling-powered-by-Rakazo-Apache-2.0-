@@ -194,6 +194,19 @@ export function savesHistory(previous: string, earlier: Turn[], next: string) {
   );
 }
 
+export async function composerTopic(
+  db: Pick<PrismaClient, "$queryRaw">,
+  org: string,
+  spaceId: string,
+  userId: string,
+  threadId: string,
+) {
+  const [topic] = await db.$queryRaw<
+    { generation: string; start_seq: number }[]
+  >`SELECT generation::text,start_seq FROM torchling_governance.composer_topic(${org},${spaceId},${userId},${threadId})`;
+  if (!topic) throw Error("会话归属无效");
+  return topic;
+}
 export async function contextStatus(
   pool: Pool,
   db: PrismaClient,
@@ -219,8 +232,9 @@ export async function contextStatus(
             },
           })
         : null;
+    const topic = thread ? await composerTopic(db, org, spaceId, userId, conversation) : null;
     let turns: Turn[] = mark.turns ?? [];
-    let summary = thread?.historyCompactionSummary ?? mark.summary ?? "";
+    let summary = thread ? (thread.historyCompactionSummary ?? "") : (mark.summary ?? "");
     const store = (id: string) =>
       content({ org, spaceId, ring: contentEncryptionOf(db)?.ring }, "workbench_turns", id);
     if (thread) {
@@ -228,9 +242,12 @@ export async function contextStatus(
         where: {
           threadId: conversation,
           role: { in: ["user", "bot"] },
-          ...(summary && thread.historyCompactedUpToSeq != null
-            ? { seq: { gt: thread.historyCompactedUpToSeq } }
-            : {}),
+          seq: {
+            gte: topic?.start_seq ?? 0,
+            ...(summary && thread.historyCompactedUpToSeq != null
+              ? { gt: thread.historyCompactedUpToSeq }
+              : {}),
+          },
         },
         orderBy: { seq: "desc" },
         select: {
@@ -286,7 +303,11 @@ export async function contextStatus(
       mark.at,
     );
     const status = {
-      ...measuredUsage(estimate, mark.excluded.length ? null : mark.usage, model),
+      ...measuredUsage(
+        estimate,
+        mark.excluded.length || (topic && topic.generation !== "0") ? null : mark.usage,
+        model,
+      ),
       outputReserve: reserve,
       totalWindow: window,
       compressedSummaryChars: summary.length,
@@ -294,6 +315,7 @@ export async function contextStatus(
       conversationId: conversation,
       botId,
       channel,
+      topicGeneration: topic?.generation,
       compactionGeneration: thread?.historyCompactionGeneration ?? mark.through ?? null,
       compactionSource: summary ? (mark.source ?? "auto") : null,
       topicSources: mark.topicSources ?? {},
@@ -335,6 +357,8 @@ export async function contextStatus(
   if (!next || !savesHistory(summary, earlier, next)) return unchanged();
   const { mark: fresh, status: now, thread: latestThread, turns: currentTurns } = await load();
   if (
+    before.topicGeneration !== now.topicGeneration ||
+    before.compactionGeneration !== now.compactionGeneration ||
     fresh.epoch !== mark.epoch ||
     fresh.authEpoch !== mark.authEpoch ||
     fresh.revision !== mark.revision ||
@@ -353,6 +377,12 @@ export async function contextStatus(
     return { conflict: true };
   if (thread) {
     const saved = await db.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM public.threads WHERE id=${conversation} FOR UPDATE`;
+      if (
+        (await composerTopic(tx, org, spaceId, userId, conversation)).generation !==
+        before.topicGeneration
+      )
+        return { count: 0 };
       await tx.$queryRaw`SELECT set_config('app.composer_manual',${conversation},true)`;
       return tx.thread.updateMany({
         where: {

@@ -1,6 +1,6 @@
 import { useTimeout } from "@rakazo/chat-ui/hooks";
 import { Badge, Button, Input, SectionHeading } from "@rakazo/ui-web";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Bell,
   BellOff,
@@ -33,6 +33,7 @@ import { ThreadMeetingCard } from "../pages/torchling/meetings/MeetingPreFlightC
 import { ReviewConversations, useReviewBots } from "../pages/torchling/ReviewConversations";
 import { useLiveRefresh } from "../stage-a/live/transport";
 import { ConversationRow } from "./ConversationRow";
+import type { Space } from "./directory";
 import { SpaceSwitcher } from "./Embedded";
 import { historyReason, useAccountHistory, useServiceStatus } from "./service-status";
 import { Divider, directoryStyle, PaneLayout } from "./workbench/columns";
@@ -123,9 +124,24 @@ function useAccountSearch(uid: string, query: string, contacts: Contact[]) {
   };
 }
 
+// Directory membership is scoped to the signed-in enterprise. Never use a URL,
+// a remembered space or the private address book as a group directory.
+export function groupSpace(spaces: readonly Space[], active: string | null) {
+  const current = spaces.find((s) => s.id === active);
+  if (active && !current) return null;
+  if (current && ["project", "ai-organization", "shared"].includes(current.kind)) return current.id;
+  if (current && current.kind !== "private") return null;
+  const shared = spaces.filter((s) => s.kind === "shared" && s.id);
+  return shared.length === 1 ? shared[0]!.id : null;
+}
+
 export function Messages() {
-  const { data, activeSpaceId, messageSpaces } = useWorkspace();
+  const { data, activeSpaceId: workspaceId, messageSpaces } = useWorkspace();
+  // A member's shared group route does not authorize unrelated space RPCs.
+  const boundSpace = data.spaces.find((s) => s.id === workspaceId);
+  const activeSpaceId = boundSpace?.kind === "shared" && !boundSpace.manager ? null : workspaceId;
   const { uid } = data;
+  const client = useQueryClient();
   const [params, set] = useSearchParams();
   const [filter, choose] = useState<MessageFilter>(params.has("project") ? "bot" : "all");
   const [query, search] = useState("");
@@ -154,18 +170,40 @@ export function Messages() {
     failed: "会话设置未保存",
   });
   const [start, compose] = useState(false);
-  const [draft, setDraft] = useState<"group" | "private" | null>(null);
+  const [draft, setDraft] = useState<"private" | "project" | { createSpaceId: string } | null>(
+    null,
+  );
+  const scope = JSON.stringify([uid, workspaceId, params.get("spaceId")]);
+  const liveDraft = useRef(draft);
+  const availableProjects = data.spaces.filter((s) => s.kind === "project" && s.id);
+  const creationTarget = groupSpace(data.spaces, workspaceId);
+  const groupSpaceId =
+    activeSpaceId || params.has("group") || filter === "group" ? creationTarget : null;
+  const createSpaceId =
+    draft &&
+    typeof draft === "object" &&
+    (creationTarget === draft.createSpaceId ||
+      availableProjects.some((s) => s.id === draft.createSpaceId))
+      ? draft.createSpaceId
+      : null;
   useLayoutEffect(() => {
     setDraft(null);
-  }, [uid, activeSpaceId]);
+  }, [scope]);
+  useLayoutEffect(() => {
+    if (draft && typeof draft === "object" && !createSpaceId) setDraft(null);
+    liveDraft.current = draft;
+    return () => {
+      liveDraft.current = null;
+    };
+  }, [draft, createSpaceId]);
   const space = data.spaces.find((s) => s.id === activeSpaceId);
   const project = space?.kind === "project";
   useLayoutEffect(() => {
-    setActiveSpaceId(activeSpaceId);
+    setActiveSpaceId(createSpaceId ?? groupSpaceId);
     return () => setActiveSpaceId(null);
-  }, [activeSpaceId]);
+  }, [createSpaceId, groupSpaceId]);
   const recent = useQuery({
-    queryKey: ["torchling", "recent", uid],
+    queryKey: ["torchling", "recent", uid, activeSpaceId],
     gcTime: 0,
     retry: false,
     queryFn: async ({ signal }): Promise<{ items: Person[]; prefs?: Preference[] }> => {
@@ -182,26 +220,29 @@ export function Messages() {
   });
   useLiveRefresh(() => groups.isEnabled && groups.refetch({ cancelRefetch: false }));
   const groups = useQuery({
-    queryKey: ["torchling", "groups", uid, activeSpaceId],
-    enabled: Boolean(activeSpaceId),
+    queryKey: ["torchling", "groups", uid, groupSpaceId],
+    enabled: !!groupSpaceId && (!createSpaceId || createSpaceId === groupSpaceId),
     queryFn: listGroups,
     refetchOnWindowFocus: "always",
     retry: false,
     gcTime: 0,
   });
-  const invitations =
-    activeSpaceId &&
+  const groupList =
+    groupSpaceId &&
     !groups.isError &&
     groups.data?.me?.id === uid &&
-    groups.data.space?.id === activeSpaceId
-      ? [
-          ...new Map(
-            (groups.data.invitations ?? [])
-              .filter((i) => i.state === "pending" && i.target.id === uid)
-              .map((i) => [i.inviteId, i]),
-          ).values(),
-        ]
-      : [];
+    groups.data.space?.id === groupSpaceId
+      ? groups.data
+      : undefined;
+  const invitations = groupList
+    ? [
+        ...new Map(
+          (groupList.invitations ?? [])
+            .filter((i) => i.state === "pending" && i.target.id === uid)
+            .map((i) => [i.inviteId, i]),
+        ).values(),
+      ]
+    : [];
   const projects = useQuery({
     queryKey: ["torchling", "project-bots", uid, activeSpaceId],
     enabled: project,
@@ -298,7 +339,7 @@ export function Messages() {
           createdAt: preview?.createdAt,
         };
       }),
-    ...(!activeSpaceId || groups.isError ? [] : (groups.data?.items ?? [])).map((g) => ({
+    ...(groupList?.items ?? []).map((g) => ({
       name: g.name,
       id: g.groupId,
       groupId: g.groupId,
@@ -377,16 +418,18 @@ export function Messages() {
           ? visible.find((c) => !c.retired && (c.createdAt || c.summary))
           : undefined));
   const target = (c: Contact) => {
-    const spaceId = c.projectId ?? activeSpaceId;
+    const spaceId = c.kind === "group" ? groupSpaceId : (c.projectId ?? activeSpaceId);
     return { [keyOf[c.kind]]: c.id, ...(spaceId ? { spaceId } : {}) };
   };
   const group = !reviewing && params.has("group");
   const startGroup = () => {
-    if (activeSpaceId) setDraft("group");
+    if (creationTarget) setDraft({ createSpaceId: creationTarget });
+    else if (availableProjects.length && data.spaces.some((s) => s.kind === "private"))
+      setDraft("project");
     else set({ group: "" });
     compose(false);
   };
-  const groupUnavailable = !activeSpaceId && (group || filter === "group");
+  const groupUnavailable = !groupSpaceId && (group || filter === "group");
   const open = (c: Contact) => {
     if (panel.compact) panel.setOpen(false);
     if (c.retired) expand(true);
@@ -395,12 +438,12 @@ export function Messages() {
     search("");
     compose(false);
   };
-  if (group && activeSpaceId && !params.has("spaceId"))
+  if (group && groupSpaceId && params.get("spaceId") !== groupSpaceId)
     return (
       <Navigate
         replace
         to={{
-          search: new URLSearchParams([...params, ["spaceId", activeSpaceId]]).toString(),
+          search: new URLSearchParams([...params, ["spaceId", groupSpaceId]]).toString(),
         }}
       />
     );
@@ -426,7 +469,7 @@ export function Messages() {
       <aside
         aria-label="会话"
         className={
-          (chosen || (group && activeSpaceId) || reviewing ? "hidden md:flex" : "flex") +
+          (chosen || (group && groupSpaceId) || reviewing ? "hidden md:flex" : "flex") +
           ` ${directoryStyle} bg-dialog bg-linear-to-b from-tone-gold/3 to-transparent p-3`
         }
       >
@@ -504,9 +547,9 @@ export function Messages() {
           )}
         <div className="min-h-0 flex-1 space-y-1 overflow-y-auto">
           {(filter === "all" || filter === "group") &&
-            activeSpaceId &&
+            groupSpaceId &&
             invitations.map((inv) => (
-              <InvitationRow key={inv.inviteId} uid={uid} spaceId={activeSpaceId} inv={inv} />
+              <InvitationRow key={inv.inviteId} uid={uid} spaceId={groupSpaceId} inv={inv} />
             ))}
           {groupUnavailable && !split && (
             <p role="status" className="p-4 text-body-sm text-muted-foreground">
@@ -622,8 +665,8 @@ export function Messages() {
             )}
           </section>
         )}
-        {filter === "group" && activeSpaceId && (!group || params.get("group")) && (
-          <Button variant="outline" onClick={() => set({ group: "", spaceId: activeSpaceId })}>
+        {filter === "group" && groupSpaceId && (!group || params.get("group")) && (
+          <Button variant="outline" onClick={() => set({ group: "", spaceId: groupSpaceId })}>
             群邀请与创建
           </Button>
         )}
@@ -647,7 +690,7 @@ export function Messages() {
         )
       ) : group ? (
         <GroupsPane
-          key={JSON.stringify([uid, activeSpaceId, params.get("group")])}
+          key={JSON.stringify([uid, groupSpaceId, params.get("group")])}
           uid={uid}
           embedded
           actions={actions}
@@ -837,16 +880,39 @@ export function Messages() {
           )}
         </>
       )}
-      {draft === "group" && activeSpaceId && (
+      {draft === "project" && (
+        <TorchlingModal title="选择群聊项目" size="sm" onClose={() => setDraft(null)}>
+          <p role="status" className="text-body-sm text-muted-foreground">
+            {availableProjects.length ? "没有可用的企业共享空间，请选择项目发起群聊。" : groupHint}
+          </p>
+          {availableProjects.map((s) => (
+            <Button
+              key={s.id}
+              variant="ghost"
+              className="min-w-0 justify-start"
+              onClick={() => setDraft({ createSpaceId: s.id })}
+            >
+              <span className="truncate">{s.name}</span>
+            </Button>
+          ))}
+        </TorchlingModal>
+      )}
+      {createSpaceId && (
         <CreateGroupDialog
+          key={JSON.stringify([uid, createSpaceId])}
           uid={uid}
-          spaceId={activeSpaceId}
+          spaceId={createSpaceId}
           onClose={() => setDraft(null)}
           onCreated={({ groupId }) => {
+            if (liveDraft.current !== draft) return;
             setDraft(null);
             search("");
             choose("group");
-            set({ group: groupId, spaceId: activeSpaceId });
+            void client.invalidateQueries({
+              queryKey: ["torchling", "groups", uid, createSpaceId],
+              refetchType: "none",
+            });
+            set({ group: groupId, spaceId: createSpaceId });
           }}
         />
       )}

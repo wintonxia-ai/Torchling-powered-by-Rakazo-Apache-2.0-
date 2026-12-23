@@ -10,14 +10,15 @@ export async function authorize(
 ): Promise<Context> {
   const {
     rows: [actor],
-  } = await tx.query<Person>(
-    `SELECT * FROM torchling_governance.group_people($1,$2,$3)
+  } = await tx.query<Person & { can_create: boolean }>(
+    `SELECT p.*, EXISTS(SELECT FROM torchling_governance.visible_workspaces($1,$3) v WHERE v.id=$2 AND v.kind IN ('shared','project')) AS can_create FROM torchling_governance.group_people($1,$2,$3) p
      WHERE id=NULLIF(current_setting('app.user_id',true),'')`,
     [who.org, who.spaceId, who.userId],
   );
   check(actor?.id === who.userId && actor.member_key, 403);
   return {
     ...who,
+    createScope: actor.can_create,
     tx,
     me: ref(actor),
     space: { id: who.spaceId, name: actor.space_name },
@@ -43,9 +44,9 @@ export async function lockGroup(ctx: Context, id: string, write: boolean) {
     rows: [g],
   } = await ctx.tx.query<Group>(
     `WITH locked AS MATERIALIZED (
-       SELECT org,space_id,group_id,thread_id,name,next_seq FROM torchling_governance.group_conversations
+       SELECT org,space_id,group_id,thread_id,name,next_seq,lifecycle_version,dissolved_at FROM torchling_governance.group_conversations
        WHERE org=$1 AND space_id=$2 AND group_id=$3 FOR ${write ? "UPDATE" : "SHARE"})
-     SELECT group_id,thread_id,name,next_seq,
+     SELECT group_id,thread_id,name,next_seq,lifecycle_version,dissolved_at,
        coalesce((SELECT pause_version FROM torchling_discussion.switches t WHERE t.group_id=locked.group_id),0)::text AS pause_version,
        EXISTS(SELECT FROM torchling_discussion.switches t WHERE t.group_id=locked.group_id AND t.paused_at IS NOT NULL) AS bots_paused,
        EXISTS(SELECT FROM torchling_governance.visible_workspaces($1,$4) v WHERE v.id=$2 AND v.manager) AS space_manager,
@@ -92,6 +93,7 @@ export async function bump(ctx: Context, g: Group) {
 
 export async function createGroup(ctx: Context, data: Create) {
   const { tx, org, spaceId, userId } = ctx;
+  check(ctx.createScope && (!data.createSpaceId || data.createSpaceId === spaceId), 403);
   const groupId = `tlg_${randomUUID()}`,
     threadId = `tlt_${randomUUID()}`;
   const created = await tx.query(

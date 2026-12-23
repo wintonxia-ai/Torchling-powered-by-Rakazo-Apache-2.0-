@@ -24,6 +24,12 @@ import { useMessageScroll } from "../../pages/shell/chat/private-chat/use-messag
 import { useQuickBar } from "../../pages/shell/composer-v4/useQuickBar";
 import { useTurnJump } from "../../pages/torchling/use-turn-jump";
 import { useLiveRefresh } from "../../stage-a/live/transport";
+import {
+  navigationAccess,
+  navigationKey,
+  navigationSignal,
+  verifyAccess,
+} from "../navigation-cache";
 import { useWorkspace } from "../workspace-context";
 import { Divider, detailStyle } from "./columns";
 import { ContextPanel, PeerPanel } from "./insight-panels";
@@ -66,6 +72,7 @@ export function Supervision({
   refresh: () => void;
 }) {
   const { data: directory } = useWorkspace();
+  const epoch = navigationAccess().sessionEpoch;
   const path = `/supervision/${encodeURIComponent(assignment)}`;
   const [lost, setLost] = useState(false);
   const [text, setText] = useState(drafts.get(assignment) ?? "");
@@ -91,9 +98,10 @@ export function Supervision({
     const data = await readWorkbench<Conversation>(
       uid,
       path + (before ? `?before=${encodeURIComponent(before)}` : ""),
-      signal,
+      navigationSignal(signal),
       body,
     );
+    if (navigationAccess().sessionEpoch !== epoch) throw new DOMException("Expired", "AbortError");
     if (
       data.assignmentId !== assignment ||
       data.spaceId !== card.spaceId ||
@@ -104,9 +112,15 @@ export function Supervision({
   };
   useLiveRefresh(() => history.isEnabled && history.refetch({ cancelRefetch: false }));
   const history = useQuery({
-    queryKey: ["torchling", "supervision", uid, assignment],
-    retry: false,
-    gcTime: 0,
+    queryKey: [
+      "torchling",
+      "supervision",
+      uid,
+      assignment,
+      card.botId,
+      navigationKey(uid, card.spaceId),
+    ],
+    ...verifyAccess,
     refetchOnWindowFocus: "always",
     queryFn: ({ signal }) => fetchChat(signal),
   });
@@ -129,9 +143,11 @@ export function Supervision({
   const previous = useMutation({
     mutationFn: (before: string) => fetchChat(undefined, before),
     onError: (error) => {
+      if (navigationAccess().sessionEpoch !== epoch) return;
       if (error instanceof AccessLost) revoke(assignment);
     },
     onSuccess: (data) => {
+      if (navigationAccess().sessionEpoch !== epoch) return;
       setOlder((old) => [...data.turns, ...old]);
       setHasOlder(data.more);
     },
@@ -141,6 +157,7 @@ export function Supervision({
     mutationFn: (value: string) =>
       fetchChat(undefined, undefined, { text: value, nonce: crypto.randomUUID() }),
     onSuccess: (_, value) => {
+      if (navigationAccess().sessionEpoch !== epoch) return;
       toLatest();
       if (drafts.get(assignment) === value) drafts.delete(assignment);
       setText("");
@@ -148,6 +165,7 @@ export function Supervision({
       refresh();
     },
     onError: (error) => {
+      if (navigationAccess().sessionEpoch !== epoch) return;
       if (error instanceof AccessLost) revoke(assignment);
       else void history.refetch();
     },
@@ -202,7 +220,7 @@ export function Supervision({
     },
   });
   if (denied) return null;
-  const data = history.data;
+  const data = history.isSuccess && history.isFetchedAfterMount ? history.data : undefined;
   if (!data)
     return (
       <p role="status" className="m-auto">

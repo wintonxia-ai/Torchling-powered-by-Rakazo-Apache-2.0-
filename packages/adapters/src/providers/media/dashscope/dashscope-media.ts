@@ -57,7 +57,6 @@ const syncImage = z.object({
       .length(1),
   }),
 });
-const compatible = z.object({ data: z.array(z.object({ url: z.string() })).length(1) });
 
 export class DashScopeMediaProvider implements MediaGenerationProvider {
   readonly id = "dashscope";
@@ -73,7 +72,7 @@ export class DashScopeMediaProvider implements MediaGenerationProvider {
     return domesticApi(this.id, this.options.apiKey, path, ctx, body, asyncJob);
   }
   private async poll(id: string, ctx: AdapterContext) {
-    return parseTask(await this.api("/api/v1/tasks/" + safeJobId(id), ctx), id);
+    return parseTask(await this.api(`/api/v1/tasks/${safeJobId(id)}`, ctx), id);
   }
   async generateImage(input: MediaGenerationInput, ctx: AdapterContext) {
     const prompt = checkedPrompt(input);
@@ -81,23 +80,15 @@ export class DashScopeMediaProvider implements MediaGenerationProvider {
     const size = quote.specification;
     ctx = { ...ctx, signal: AbortSignal.any([ctx.signal, AbortSignal.timeout(180000)]) };
     let url: string | undefined;
-    if (sku === "qwen-image-3.0-pro") {
-      const result = compatible.safeParse(
-        await this.api("/compatible-mode/v1/images/generations", ctx, {
-          model,
-          prompt,
-          n: 1,
-          size,
-          response_format: "url",
-        }),
-      );
-      if (result.success) url = result.data.data[0]?.url;
-    } else if (sku === "wan2.6-t2i") {
+    if (sku === "qwen-image-3.0-pro" || sku === "wan2.7-image" || sku === "wan2.6-t2i") {
       const result = syncImage.safeParse(
         await this.api("/api/v1/services/aigc/multimodal-generation/generation", ctx, {
           model,
           input: { messages: [{ role: "user", content: [{ text: prompt }] }] },
-          parameters: { n: 1, size: size.replace("x", "*"), prompt_extend: false },
+          parameters: {
+            ...(sku === "wan2.6-t2i" ? { n: 1, prompt_extend: false } : {}),
+            size: size.replace("x", "*"),
+          },
         }),
       );
       if (result.success) url = result.data.output.choices[0]?.message.content[0]?.image;

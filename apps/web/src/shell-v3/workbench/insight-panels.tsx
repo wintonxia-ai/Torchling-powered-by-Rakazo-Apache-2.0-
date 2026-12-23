@@ -1,12 +1,14 @@
 import { ChatMarkdown } from "@rakazo/chat-ui/web";
 import type { BotAvatarSet } from "@rakazo/contracts";
-import { BotAvatar, Button, SectionHeading } from "@rakazo/ui-web";
+import { BotAvatar, Button, Input, SectionHeading } from "@rakazo/ui-web";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, ChevronDown, Clock3, History, RotateCcw, SquareMinus } from "lucide-react";
 import type { ReactNode } from "react";
 import { useLayoutEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { TorchlingModal } from "../../components/TorchlingModal";
+import { replaceComposerDraft, writeComposerRetryNonce } from "../../lib/composer/composer-draft";
 import { useSave } from "../../lib/query/query";
 import { Timestamp } from "../../pages/torchling/ConversationPanel";
 import type { HistoryAction } from "../../pages/torchling/history-jump";
@@ -103,7 +105,14 @@ type Slice = {
   tools: number | null;
   history: number;
 };
+type Boundary = {
+  generation: number;
+  startSeq: number;
+  nextMessageSeq: number;
+  previous?: { id: string; prompt: string; answer: string }[];
+};
 type Runtime = {
+  boundary?: Boundary;
   conversationId?: string;
   archivedMessageIds?: string[];
   name: string;
@@ -633,6 +642,28 @@ export function ContextPanel({
   return (
     <div className="space-y-3 wrap-anywhere text-body-sm">
       <CognitiveSummary data={data} space={spaceId} focus={focus} />
+      {data.boundary &&
+        focus.thread &&
+        focus.thread === data.conversationId &&
+        !focus.assignment &&
+        !focus.project &&
+        !focus.service &&
+        !focus.restricted && (
+          <PrivateTopics
+            key={JSON.stringify([
+              focus.uid,
+              spaceId,
+              focus.bot,
+              focus.thread,
+              data.boundary.generation,
+            ])}
+            focus={focus}
+            thread={focus.thread}
+            name={data.name}
+            space={spaceId}
+            boundary={data.boundary}
+          />
+        )}
       <div className="flex items-center gap-1.5">
         <History className="size-4 text-tone-gold" />
         <SectionHeading variant="title">主题与上下文管理</SectionHeading>
@@ -768,6 +799,137 @@ export function PeerPanel({ focus }: { focus: Focus }) {
             </div>
           </article>
         ))}
+    </div>
+  );
+}
+
+export function PrivateTopics({
+  focus,
+  thread,
+  name,
+  space,
+  boundary,
+}: {
+  focus: Focus;
+  thread: string;
+  name: string;
+  space: string;
+  boundary: Boundary;
+}) {
+  const client = useQueryClient();
+  const [dialog, show] = useState<{ clear: boolean; requestId: string }>();
+  const [typed, type] = useState("");
+  const [review, setReview] = useState(false);
+  const clear = !!dialog?.clear;
+  const save = useSave({
+    save: async (_, rpc) => {
+      if (!dialog) throw Error("请选择操作");
+      if (clear) {
+        if (typed !== "清空") throw Error("请输入清空");
+        await rpc.threads.clear({ botId: focus.bot });
+      } else {
+        const res = await fetch(
+          `/api/v1/torchling/workbench/threads/${encodeURIComponent(thread)}/new-topic`,
+          {
+            method: "POST",
+            credentials: "include",
+            headers: { "content-type": "application/json", "x-rakazo-space-id": space },
+            body: JSON.stringify({
+              botId: focus.bot,
+              expectedVersion: boundary.generation,
+              nextMessageSeq: boundary.nextMessageSeq,
+              requestId: dialog.requestId,
+            }),
+          },
+        );
+        if (!res.ok) throw Error(res.status === 409 ? "请先停止运行或刷新会话" : "当前会话不可用");
+      }
+    },
+    stale: [["torchling", "insights", focus.uid, focus.bot]],
+    failed: clear ? "清空未完成，请刷新核实后重试。" : "请先停止运行或刷新会话。",
+    onSaved: () => {
+      replaceComposerDraft("bot:" + focus.bot, "", []);
+      writeComposerRetryNonce("bot:" + focus.bot, null);
+      client.removeQueries({
+        queryKey: ["torchling", "thread-delivery", focus.uid, space, focus.bot, thread],
+      });
+      show(undefined);
+      window.location.reload();
+    },
+  });
+  return (
+    <div className="flex flex-wrap gap-2">
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={boundary.nextMessageSeq <= boundary.startSeq}
+        onClick={() => show({ clear: false, requestId: crypto.randomUUID() })}
+      >
+        开新话题
+      </Button>
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={() => {
+          type("");
+          show({ clear: true, requestId: crypto.randomUUID() });
+        }}
+      >
+        一键清空
+      </Button>
+      {!!boundary.previous?.length && (
+        <Button variant="ghost" size="sm" onClick={() => setReview(true)}>
+          回看旧话题
+        </Button>
+      )}
+      {review && (
+        <TorchlingModal size="lg" title="旧话题 · 只读" onClose={() => setReview(false)}>
+          <div className="space-y-3 wrap-anywhere text-body-sm">
+            <p className="text-muted-foreground">最近 200 条消息的摘录，按时间倒序显示。</p>
+            {boundary.previous?.map((item) => (
+              <div className="space-y-1 border-t pt-3" key={item.id}>
+                <p className="font-medium whitespace-pre-wrap">{item.prompt}</p>
+                <p className="whitespace-pre-wrap">{item.answer}</p>
+              </div>
+            ))}
+          </div>
+        </TorchlingModal>
+      )}
+      {dialog && (
+        <TorchlingModal
+          size="sm"
+          title={clear ? "清空与 " + name + " 的对话？" : "和 " + name + " 开新话题？"}
+          busy={save.pending}
+          onClose={() => show(undefined)}
+          footer={
+            <>
+              <Button variant="outline" disabled={save.pending} onClick={() => show(undefined)}>
+                取消
+              </Button>
+              <Button
+                variant={clear ? "destructive" : "default"}
+                disabled={save.pending || (clear && typed !== "清空")}
+                onClick={() => save.run()}
+              >
+                {clear ? "确认清空" : "开新话题"}
+              </Button>
+            </>
+          }
+        >
+          {clear ? (
+            <div className="space-y-3">
+              <p>将停止运行，清除全部历史、草稿、摘要和相关会话记忆，无法撤销。请输入“清空”。</p>
+              <Input
+                aria-label="输入清空"
+                value={typed}
+                onChange={(event) => type(event.target.value)}
+              />
+            </div>
+          ) : (
+            <p>从空上下文开始。之前的消息仅供回看，当前草稿会清除。</p>
+          )}
+        </TorchlingModal>
+      )}
     </div>
   );
 }

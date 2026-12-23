@@ -1,20 +1,30 @@
 import { t } from "@lingui/core/macro";
 import { OptionSelect } from "@rakazo/ui-web";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { ReadOnlyCatalog } from "../components/capability-center/catalog-access";
 import { useTorchlingConfirm } from "../components/TorchlingModal";
 import { spaceQueries, useSpaceQueries } from "../lib/query/query";
+import { authorizedList } from "./navigation-cache";
 import { revealActive } from "./reveal-active";
 import { isAccountCapability } from "./space-selection";
 import { useWorkspace, workingSpaces } from "./workspace-context";
 
-export function Embedded({ surface, children }: { surface: "embedded"; children: ReactNode }) {
+export function Embedded({
+  surface,
+  children,
+  scroll,
+}: {
+  surface: "embedded";
+  children: ReactNode;
+  scroll?: Ref<HTMLDivElement>;
+}) {
   const { data } = useWorkspace();
   return (
     <ReadOnlyCatalog.Provider value={data.admin !== true}>
       <div
+        ref={scroll}
         data-surface={surface}
         className="torch-embedded flex min-h-0 min-w-0 flex-1 flex-col overflow-auto"
       >
@@ -120,24 +130,20 @@ export function useWorkspaceBots(enabled: boolean) {
             .filter((s) => s.kind === "private" || s.kind === "ai-organization")
             .map((s) => ({
               ...spaceQueries(data.uid, s.id).bots.list.queryOptions(),
-              retry: false,
-              gcTime: 0,
+              ...authorizedList,
             }))
         : [],
   });
   const bots = useQuery({
     ...useSpaceQueries().bots.list.queryOptions(),
     enabled: enabled && !account,
-    retry: false,
-    gcTime: 0,
+    ...authorizedList,
   });
-  if (account) return groups.flatMap((g) => (g.isError ? [] : (g.data ?? [])));
-  return bots.isError
-    ? []
-    : (bots.data ?? []).filter(
-        (b) =>
-          b.spaceId === activeSpaceId &&
-          (data.bots.some((item) => item.id === b.id) ||
-            data.spaces.some((s) => s.id === activeSpaceId && s.kind !== "private")),
-      );
+  if (account) return groups.flatMap((g) => g.data ?? []);
+  return (bots.data ?? []).filter(
+    (b) =>
+      b.spaceId === activeSpaceId &&
+      (data.bots.some((item) => item.id === b.id) ||
+        data.spaces.some((s) => s.id === activeSpaceId && s.kind !== "private")),
+  );
 }

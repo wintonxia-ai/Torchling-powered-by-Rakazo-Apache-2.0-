@@ -615,7 +615,7 @@ export function useComposerActions({
           ? trackDelivery(bootstrapMe.userId, original, clientNonce)
           : undefined;
       try {
-        if (trimmed.includes("/w/space/private?") || trimmed.includes("[@文档 ")) {
+        if (trimmed.includes("[@文档 ")) {
           await checkDocuments(
             trimmed,
             groupTarget || plan.shouldRunRoutines ? undefined : explicit,
@@ -954,7 +954,7 @@ export function useComposerActions({
           ? new Map(
               pendingSends
                 .filter((p) => p.threadKey === sendScope)
-                .map((p) => ["pending:" + p.clientNonce, p.acceptedSeq !== undefined]),
+                .map((p) => [`pending:${p.clientNonce}`, p.acceptedSeq !== undefined]),
             )
           : undefined,
       retryReceipt:

@@ -2,6 +2,7 @@ import type { AgentRunRequest } from "@rakazo/adapter-kit";
 import type { MessageBlock } from "@rakazo/contracts";
 import { APP_USAGE_TODAY, disabledBuiltinToolSet } from "@rakazo/contracts";
 import * as core from "@rakazo/core";
+import { attachmentComputerPath } from "@rakazo/core";
 import * as db from "@rakazo/db";
 import { bestEffort, getLogger } from "@rakazo/logging";
 import { createApprovedEffectReplayQueue } from "../../approvals/approval-effect.js";
@@ -18,6 +19,7 @@ import {
 import { computerForTurn } from "../../computers/computer-model-settings.js";
 import { checkpointRunComputerWorkspace } from "../../computers/computer-workspace.js";
 import { sandboxKindCapabilities } from "../../computers/sandbox/sandbox-kind-capabilities.js";
+import { resolveBotWorkspacePath } from "../../computers/screens/computer-support.js";
 import { teamWorkspaceInstruction } from "../../computers/screens/computer-support.prompt.js";
 import { grantedPhones } from "../../devices/registry/paired-phones.js";
 import { PHONE_APP_USAGE_TOOL } from "../../devices/tools/phone-app-usage.tool-definition.js";
@@ -33,7 +35,7 @@ import {
   PINNED_PROVIDER_NOT_CONNECTED,
   pinnedModelCredentialError,
 } from "../../models/model-selection.js";
-import { modelAcceptsImageInput } from "../../models/model-vision.js";
+import { modelAcceptsImageInput, nativeVision } from "../../models/model-vision.js";
 import { namedDelegatedSkills } from "../../models/torchling-router/delegated-skill.js";
 import { enterpriseScreenForRun } from "../../models/torchling-router/role-model.js";
 import { roleTurnMain } from "../../models/torchling-router/route.js";
@@ -42,6 +44,7 @@ import { backOffRoutineAfterAccountError } from "../../routines/routine-backoff.
 import { pauseRoutineAfterRepeatedFailures } from "../../routines/routine-failure-pause.js";
 import { ROUTINE_MCP_EVENT_NOTE_START } from "../../routines/routine-watch.prompt.js";
 import { filterStrategicInitiativeTools } from "../../routines/strategic-initiative.js";
+import { attachmentText, pdfPages } from "../../storage/attachment-text.js";
 import * as threadFiles from "../../storage/thread-artifacts.js";
 import {
   currentTurnFilesInstruction,
@@ -211,6 +214,7 @@ export async function startTurnModel(
     thinkingLevel,
     resolved,
   } = started.start;
+  if (nativeVision(runModelProvider, runModelId)) resolved.acceptsImages = true;
   runSecrets.push(...resolved.redact);
   // An unpinned run records its model for billing without pinning the next turn.
   if (!run.modelPinned) {
@@ -371,7 +375,28 @@ export async function prepareRunComputer(
       .catch(() => getLogger().warn("computer.checkpoint_flush_failed"));
     throw error;
   }
+  const fileText = await attachmentText(
+    deps,
+    { ...context, threadId: run.threadId, messageId: currentTurnMessage?.id },
+    turnBlocks,
+    async (id) => {
+      if (sandboxKindCapabilities(computerKind).runsOnUserMachine || !storedComputer.providerRef)
+        throw Error("缺少隔离电脑");
+      const computer = await getRunComputer("tool", "pdftotext");
+      return pdfPages(
+        deps.sandbox,
+        computer,
+        context,
+        resolveBotWorkspacePath(
+          computerMode,
+          context.botId,
+          attachmentComputerPath(id, "application/pdf"),
+        ),
+      );
+    },
+  );
   const attachedFilesPrompt = [
+    fileText,
     currentTurnFilesInstruction(currentTurnFiles),
     recentThreadFilesInstruction(recentThreadFiles),
   ]

@@ -18,6 +18,7 @@ import {
 import type { DiscussionJob, DiscussionRuntime } from "./discussion.js";
 import { dispatcher, regenerate, setPause } from "./discussion.js";
 import { decide, invite } from "./invites.js";
+import { lifecycle, lifecycleInput } from "./lifecycle.js";
 import { leave, manage, share, unshare } from "./members.js";
 import { cursor, messages, revokeMessage, send } from "./messages.js";
 import type { Context, Group, Identity } from "./model.js";
@@ -77,7 +78,7 @@ async function transact<T>(
     if (
       error instanceof Error &&
       "code" in error &&
-      ["55P03", "40001", "40P01", "23505"].includes(String(error.code))
+      ["55P03", "40001", "40P01", "23505", "P0409"].includes(String(error.code))
     )
       throw new GroupError(409);
     throw error;
@@ -251,7 +252,11 @@ export function mountTorchlingGroups(
       const id = parse(groupId, c.req.param("groupId"));
       const write = c.req.method === "POST";
       const op = prepare(c, body);
-      return async (ctx) => op(ctx, await lockGroup(ctx, id, write));
+      return async (ctx) => {
+        const g = await lockGroup(ctx, id, write);
+        if (write && !c.req.path.endsWith("/lifecycle")) check(!g.dissolved_at, 403);
+        return op(ctx, g);
+      };
     });
   const noInput = (op: GroupOperation) =>
     group((_, body) => {
@@ -292,6 +297,7 @@ export function mountTorchlingGroups(
     handle((_, query) => {
       parse(empty, query);
       return async (ctx) => {
+        check(ctx.createScope, 403);
         const humans = (
           await ctx.tx.query(
             "SELECT id,name FROM torchling_governance.group_people($1,$2,NULL) WHERE id<>$3 ORDER BY name,id",
@@ -313,6 +319,13 @@ export function mountTorchlingGroups(
     group((_, body) => {
       const data = parse(pauseInput, body);
       return (ctx, g) => setPause(ctx, g, data.paused);
+    }),
+  );
+  api.post(
+    "/:groupId/lifecycle",
+    group((_, body) => {
+      const data = parse(lifecycleInput, body);
+      return (ctx, g) => lifecycle(ctx, g, data);
     }),
   );
   api.get("/:groupId", noInput(detail));

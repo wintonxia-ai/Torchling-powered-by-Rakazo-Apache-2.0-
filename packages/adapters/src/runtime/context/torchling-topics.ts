@@ -85,7 +85,9 @@ export async function omittedMessages(
   const rows = await db.$queryRaw<
     { id: string }[]
   >`SELECT unnest(entries) AS id FROM torchling_governance.own_workbench_exclusions
- WHERE org=${org} AND uid=${userId} AND bot=${botId} AND channel='thread' AND conversation=${threadId} AND excluded`;
+ WHERE org=${org} AND uid=${userId} AND bot=${botId} AND channel='thread' AND conversation=${threadId} AND excluded
+ UNION ALL SELECT m.id FROM torchling_governance.thread_boundary(${org},current_setting('app.space_id',true),${userId},${threadId},${botId}) d
+ JOIN public.messages m ON m."threadId"=${threadId} AND m.seq<d.start_seq`;
   return new Set(rows.map((r) => r.id));
 }
 /** Project the same descending rows for the ring, the summarizer and isolated Pi replay. */

@@ -207,12 +207,27 @@ async function reviewGoal(ctx: Context, input: Parameters<typeof goalReviewData>
       org: ctx.org,
       actor: ctx.userId,
       space: ctx.spaceId,
-      tx: ctx.tx,
+      orderTx: ctx.tx,
       data: goalReviewData(input),
       version: input.action === "create" ? "1" : String(input.revision + 1),
     });
   } catch (error) {
-    if (error instanceof ClientError && error.kind === "CONFLICT") throw new WorkError(409);
+    if (error instanceof Error) {
+      if (["企业或会话已失效", "登录身份与操作不一致"].includes(error.message))
+        throw new WorkError(403);
+      if (
+        [
+          "数据库角色或时区未通过核验",
+          "缺少经服务端核验的授权和计费上下文",
+          "审查服务尚未接通，当前操作已暂停",
+        ].includes(error.message)
+      )
+        throw new ClientError(
+          "CONFLICT",
+          "目标审查服务未就绪，请联系企业管理员",
+          "REVIEW_UNAVAILABLE",
+        );
+    }
     if (error instanceof ClientError && error.kind === "FORBIDDEN") throw new WorkError(403);
     throw error;
   }

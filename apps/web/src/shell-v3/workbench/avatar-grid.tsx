@@ -107,7 +107,11 @@ export function AvatarGrid({
       variant="secondary"
       className="shrink-0 text-tone-gold hover:bg-tone-gold/10"
       title="新建私人 Bot"
-      onClick={createBot}
+      aria-label="新建私人 Bot"
+      onClick={() => {
+        dismiss();
+        createBot();
+      }}
     >
       <Plus aria-hidden="true" />
       新建 Bot

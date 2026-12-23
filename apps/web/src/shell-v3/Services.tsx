@@ -9,6 +9,7 @@ import { TasksPage } from "../pages/torchling/tasks";
 import { CrossOrganizationWorkflows } from "../pages/torchling/workflows";
 import { WorkflowManager } from "../pages/workflows/workflow-manager";
 import { Embedded, ModuleTabs, SpaceSwitcher, useWorkspaceBots } from "./Embedded";
+import { navigationKey, usePageScroll } from "./navigation-cache";
 import { capabilities, tasks } from "./registry";
 import { Slot } from "./Slot";
 import { useWorkspace } from "./workspace-context";
@@ -30,6 +31,8 @@ export function Services({ section, tab }: { section: "capability" | "tasks"; ta
   const bot = data.bots.find((b) => b.isMain)?.id;
   const root = `/w/${section}`;
   const list = task && active === "list";
+  const scroll = usePageScroll(data.uid, activeSpaceId, section + "/" + active);
+  const identity = JSON.stringify(navigationKey(data.uid, activeSpaceId));
   if (enterprise && (params.has("spaceId") || params.has("space")))
     return <Navigate replace to="/w/tasks/workflows" />;
   if (task && !enterprise && ((!list && !params.has("spaceId")) || (tab && active !== tab))) {
@@ -47,7 +50,7 @@ export function Services({ section, tab }: { section: "capability" | "tasks"; ta
     );
   }
   return (
-    <Embedded surface="embedded">
+    <Embedded key={identity} surface="embedded" scroll={scroll}>
       <ModuleTabs label={task ? "任务分类" : "能力分类"} items={items} active={active} root={root}>
         {!enterprise && !list && (task || workflows) && (
           <SpaceSwitcher

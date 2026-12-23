@@ -462,6 +462,7 @@ export function createRepos(
         fleetManagement?: boolean;
         replyMode?: string;
         color?: string;
+        selectedAvatarSet?: BotAvatarSet;
         avatarSet?: BotAvatarSet;
         /** Copy a pin as is (duplicates); otherwise a set other than the default pins the bot. */
         avatarSetPinned?: boolean;
@@ -536,7 +537,10 @@ export function createRepos(
           const defaultSet = owner
             ? resolveBotAvatarSet(owner.botAvatarSet)
             : DEFAULT_NEW_BOT_AVATAR_SET;
-          const avatarSet = input.avatarSet ?? defaultSet;
+          const avatarSet = input.selectedAvatarSet ?? input.avatarSet ?? defaultSet;
+          const avatarSetPinned =
+            input.selectedAvatarSet !== undefined ||
+            (input.avatarSetPinned ?? avatarSet !== defaultSet);
           // Only Original balances existing looks; seeded logo colours need no roster read.
           const avatar = chooseBotAvatar(
             avatarSet === "organic"
@@ -579,7 +583,7 @@ export function createRepos(
               replyMode: input.replyMode,
               color: avatar.color,
               avatarSet,
-              avatarSetPinned: input.avatarSetPinned ?? avatarSet !== defaultSet,
+              avatarSetPinned,
               position: (positions._max.position ?? -1) + 1,
               parentBotId: input.parentBotId ?? null,
               computerId: computer.id,

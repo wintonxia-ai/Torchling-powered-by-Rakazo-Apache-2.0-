@@ -1,4 +1,4 @@
-import type { AgentRunRequest } from "@rakazo/adapter-kit";
+import type { AgentRunRequest, AgentRuntimeEvent } from "@rakazo/adapter-kit";
 import { historyCompactJob } from "@rakazo/adapter-kit";
 import { modelRoleConnectionId } from "@rakazo/contracts";
 import { BACKGROUND_HELPER_TRIGGER, isAppConnectionFollowUp, redactSecrets } from "@rakazo/core";
@@ -38,11 +38,18 @@ import {
   GROUP_UNADDRESSED_REPLY_GUIDANCE,
   runReplyGuidance,
 } from "../assembly/run-replies.prompt.js";
+import { isNoResponseReply, isPlaceholderText } from "../assembly/silent-reply.js";
 import type { RunExecutorServices, RunHold } from "../lifecycle/run-attempt.js";
 import { completeRun } from "../lifecycle/run-complete.js";
 import { failRun, handoffEndedTurn, requeueRunAfterDatabaseOutage } from "../lifecycle/run-fail.js";
 import { searchRunTools } from "../tools/run-tool-search.js";
-import { followUpsOffered, offeredFleetTools } from "../tools/run-tool-selection.js";
+import {
+  followUpsOffered,
+  greetingAuthorization,
+  isGreetingToolDenial,
+  offeredFleetTools,
+  textOnlyGreeting,
+} from "../tools/run-tool-selection.js";
 import { applyTool } from "../tools/run-tools.js";
 import { consumeRunEvents } from "./run-turn.js";
 import { claimRunSteering } from "./run-turn-images.js";
@@ -82,6 +89,82 @@ export async function privateTurnIdentity(
     }).text;
   });
 }
+// Hold the entire greeting until the runtime, outbound validation and usage
+// recording have finished. Only completeRun may publish, under the run's fence.
+export async function* createdGreeting(
+  request: AgentRunRequest,
+  signal: AbortSignal,
+  invoke: (input: AgentRunRequest, signal: AbortSignal) => AsyncIterable<AgentRuntimeEvent>,
+  authorize: (input: AgentRunRequest) => Promise<void>,
+  guarded: boolean,
+): AsyncGenerator<AgentRuntimeEvent> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    signal.throwIfAborted();
+    const input = textOnlyGreeting(request);
+    const controller = new AbortController();
+    let denied = false;
+    let text = "";
+    let complete = false;
+    if (!guarded) {
+      const observe = input.onProviderDispatch;
+      input.onProviderDispatch = async (event) => {
+        await observe?.(event);
+        if (
+          event.phase === "sdk_result" &&
+          (event.toolNames?.length || event.finishReason === "toolUse")
+        ) {
+          denied = true;
+          controller.abort();
+        }
+      };
+    }
+    try {
+      for await (const event of invoke(input, AbortSignal.any([signal, controller.signal]))) {
+        signal.throwIfAborted();
+        if (event.type === "usage" || event.type === "thinking") yield event;
+        else if (event.type === "text") text += event.text;
+        else if (event.type === "done") {
+          text = event.text ?? text;
+          complete = true;
+        } else if (event.type === "yielded") {
+          event.answer(false);
+          throw Error("开场已中断");
+        } else if (event.type !== "progress") {
+          denied = true;
+          controller.abort();
+          break;
+        }
+      }
+    } catch (error) {
+      signal.throwIfAborted();
+      if (
+        isDatabaseUnavailable(error) ||
+        (!denied && error instanceof Error && error.name === "AbortError")
+      )
+        throw error;
+      const rejected = isGreetingToolDenial(error);
+      if (!rejected && !denied && !attempt) throw error;
+      denied ||= rejected;
+      complete = false;
+    }
+    signal.throwIfAborted();
+    if (denied)
+      getLogger().warn("created.tool-denied", { runId: request.runId, attempt: attempt + 1 });
+    const usable =
+      !denied &&
+      complete &&
+      text.trim() &&
+      !isPlaceholderText(text) &&
+      !isNoResponseReply(text, []);
+    await authorize(input);
+    signal.throwIfAborted();
+    if (usable || attempt) {
+      yield { type: "done", text: usable ? text.trim() : "你好，我能帮你做什么？" };
+      return;
+    }
+  }
+}
+
 export async function runModelTurn(
   services: RunExecutorServices,
   hold: RunHold,
@@ -132,34 +215,93 @@ export async function runModelTurn(
       orgId && run.trigger === "bot_message"
         ? await loadBotMessageContext(deps.prisma, run.sourceMessageId)
         : undefined;
-    const runtimeEvents = orgId
-      ? runTorchlingTurn(
-          deps,
-          {
-            ...run,
-            peerMessage,
-            forwardLetter: (letter) => forwardOwnerLetter(deps, orgId, run, letter),
-            consult: (target, question) =>
-              messageBot(deps, run, turn.records.bot, {
-                bot_id: target,
-                message: question,
-                intent: "question",
-                deliveryKey: `router-consult/${run.id}`,
-              }),
-            dispatchTool: (name, args, id) => applyTool(ctx, name, args, id),
-            directModel: turn.records.main?.manualChatSelection,
-            allowHandoff:
-              run.trigger === "user" &&
-              !!run.sourceMessageId &&
-              !turn.records.conversationThread.groupId &&
-              !turn.records.conversationThread.externalConversationId,
-            messageRef: run.sourceMessageId ?? run.taskId,
-          },
-          request,
-          turn.records.task.prompt,
-          runtimeContext,
-        )
-      : deps.runtime.run(request, runtimeContext);
+    const invoke = (input: AgentRunRequest, signal: AbortSignal) =>
+      orgId
+        ? runTorchlingTurn(
+            deps,
+            {
+              ...run,
+              peerMessage,
+              forwardLetter: (letter) => forwardOwnerLetter(deps, orgId, run, letter),
+              consult: (target, question) =>
+                messageBot(deps, run, turn.records.bot, {
+                  bot_id: target,
+                  message: question,
+                  intent: "question",
+                  deliveryKey: `router-consult/${run.id}`,
+                }),
+              dispatchTool:
+                run.trigger === "created"
+                  ? undefined
+                  : (name, args, id) => applyTool(ctx, name, args, id),
+              directModel: turn.records.main?.manualChatSelection,
+              allowHandoff:
+                run.trigger === "user" &&
+                !!run.sourceMessageId &&
+                !turn.records.conversationThread.groupId &&
+                !turn.records.conversationThread.externalConversationId,
+              messageRef: run.sourceMessageId ?? run.taskId,
+            },
+            input,
+            run.trigger === "created" ? input.prompt : turn.records.task.prompt,
+            { ...runtimeContext, signal },
+          )
+        : deps.runtime.run(input, { ...runtimeContext, signal });
+    const runtimeEvents =
+      run.trigger === "created"
+        ? createdGreeting(
+            request,
+            runtimeContext.signal,
+            invoke,
+            async (input) => {
+              if (
+                !ctx.state.lease.valid ||
+                ctx.state.approval.pausePending ||
+                deps.shutdownSignal?.aborted
+              )
+                throw Error("开场已停止");
+              if (orgId && !(await greetingAuthorization.get(input)?.()))
+                throw Error("开场授权已失效");
+              if (access) {
+                const decision = await access.ports.verifyOutbound(
+                  access.initial.ctx,
+                  access.initial.step,
+                  runtimeContext.signal,
+                );
+                if (
+                  !("allowed" in decision) ||
+                  !decision.allowed ||
+                  !(Date.parse(decision.validUntil) > Date.now())
+                )
+                  throw Error("开场授权已失效");
+              }
+              const { spaceId, botId, userId, threadId } = run;
+              const live = await deps.prisma.run.findFirst({
+                where: {
+                  id: runId,
+                  spaceId,
+                  botId,
+                  userId,
+                  threadId,
+                  trigger: "created",
+                  status: "running",
+                  leaseOwner: workerId,
+                  leaseFence: fence,
+                  bot: { userId, spaceId, archivedAt: null },
+                  space: {
+                    pausedAt: null,
+                    deletingAt: null,
+                    memberships: { some: { userId, member: { user: { deactivatedAt: null } } } },
+                  },
+                  thread: { botId, spaceId, userId, messages: { none: { runId, role: "bot" } } },
+                },
+                select: { id: true },
+              });
+              if (!live) throw Error("开场已结束或授权已变更");
+            },
+            !!orgId || !!access,
+          )
+        : invoke(request, runtimeContext.signal);
     if (await consumeRunEvents(ctx, runtimeEvents, request.model.billing === "organization"))
       return;
     if (await interruptedByShutdown()) return;

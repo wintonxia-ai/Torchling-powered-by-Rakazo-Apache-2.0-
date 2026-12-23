@@ -177,8 +177,11 @@ async function start(
           { kind: "project", bots: [{ id: "approved", status: "在岗" }] },
         ],
       });
+    if (url === "/api/torchling/groups/candidates") return Response.json({ humans: [], bots: [] });
     if (url === "/api/torchling/groups")
       return Response.json({
+        me: member,
+        space: { id: "company" },
         items: [{ groupId: "g", name: "联络群", active: true }],
         invitations: [],
       });
@@ -349,6 +352,7 @@ it("embeds permissions, approvals and the external service console only inside m
   ]);
   expect(labels('nav[aria-label="管理分类"]')).toEqual([
     "智能权限",
+    "成员管理",
     "用量",
     "上下文调试",
     "协作审批",
@@ -503,12 +507,22 @@ const newcomer = {
 };
 const groupHint = "暂无可用的协作空间，加入项目或 AI 组织后可使用群聊";
 
-function expectAccountScope() {
+function expectAccountScope(sharedGroup = false) {
   expect(prime).not.toHaveBeenCalled();
-  expect(host.querySelector(picker)).toBeNull();
-  expect(host.textContent).not.toMatch(/所在空间|私人空间|我的主助手|私人助手/);
-  expect(router.state.location.search).not.toContain("spaceId");
+  expect(host.textContent).not.toMatch(/私人空间|我的主助手|私人助手/);
+  if (sharedGroup) {
+    expect(host.querySelector(picker)?.textContent).toBe(enterprise.name);
+    expect(router.state.location.search).toBe("?group=&spaceId=company");
+  } else {
+    expect(host.querySelector(picker)).toBeNull();
+    expect(host.textContent).not.toContain("所在空间");
+    expect(router.state.location.search).not.toContain("spaceId");
+  }
   for (const [url, init] of request.mock.calls) {
+    if (url === "/api/torchling/groups" || url === "/api/torchling/groups/candidates") {
+      expect(new Headers(init?.headers).get("x-rakazo-space-id")).toBe("company");
+      continue;
+    }
     expect(url).not.toMatch(/\/torchling\/groups|\/bot-access\/projects/);
     expect(new Headers(init?.headers).has("x-rakazo-space-id"), url).toBe(false);
   }
@@ -528,6 +542,7 @@ it.each(["/w/messages", "/w/messages?spaceId=home"])(
     await ready(list, "协作小助手");
     expect(host.querySelector(list)?.textContent).toContain("林同事");
     expect(host.textContent).not.toContain(groupHint);
+    expect(request.mock.calls.some(([url]) => url.startsWith("/api/torchling/groups"))).toBe(false);
     expectAccountScope();
     await click("同事");
     await click("林同事");
@@ -546,15 +561,24 @@ it.each(["/w/messages", "/w/messages?spaceId=home"])(
     expect(router.state.location.search).toBe("?bot=public");
     expectAccountScope();
     await click("群");
-    await ready('[role="status"]', groupHint);
-    expect(host.textContent).not.toContain("群邀请与创建");
+    await ready(list, "联络群");
+    expect(host.textContent).toContain("群邀请与创建");
+    expectAccountScope();
     await click("全部");
     expect(host.textContent).not.toContain(groupHint);
     await act(async () => host.querySelector<HTMLElement>('[aria-label="发起会话"]')!.click());
     await click("创建群");
-    await ready('[role="status"]', groupHint);
-    expect(router.state.location.search).toBe("?group=");
-    expect(host.querySelector('[aria-label="群列表"]')).toBeNull();
+    await vi.waitFor(() =>
+      expect(document.querySelector('[role="dialog"] [aria-label="群名称"]')).toBeTruthy(),
+    );
+    expect(request.mock.calls.some(([url]) => url === "/api/torchling/groups/candidates")).toBe(
+      true,
+    );
+    await act(async () =>
+      [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+        .find((button) => button.textContent === "取消")!
+        .click(),
+    );
     expect(host.querySelector(list)?.textContent).toContain("协作小助手");
     expectAccountScope();
     await click("全部");
@@ -565,8 +589,8 @@ it.each(["/w/messages", "/w/messages?spaceId=home"])(
 it("keeps account content search unscoped after a private workbench group link", async () => {
   localStorage.setItem("rakazo:space-id", "home");
   await start("/w/messages?spaceId=home&group=", false, false, newcomer);
-  await ready(list, groupHint);
-  expectAccountScope();
+  await ready('[aria-label="群列表"]', "联络群");
+  expectAccountScope(true);
   await click("全部");
   const input = host.querySelector<HTMLInputElement>('[aria-label="搜索会话"]')!;
   await act(async () => {

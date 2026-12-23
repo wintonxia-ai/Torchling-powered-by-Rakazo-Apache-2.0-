@@ -421,6 +421,17 @@ function subscribeToReducedMotion(onChange: () => void): () => void {
   return () => media.removeEventListener("change", onChange);
 }
 
+const shapeNames = {
+  hex: "六边形",
+  wedge: "楔形",
+  squircle: "圆角方形",
+  tablet: "圆角长方形",
+  pebble: "卵石形",
+  blob: "软团形",
+  teardrop: "水滴形",
+  cloud: "云朵形",
+} satisfies Record<(typeof SHIPPED_SHAPE_KEYS)[number], string>;
+
 export function BotShapePreview({
   shapeIndex,
   identity,
@@ -447,7 +458,7 @@ export function BotShapePreview({
     <button
       type="button"
       onClick={onClick}
-      aria-label={label ?? key}
+      aria-label={label ?? (key ? shapeNames[key] : "自然形象")}
       aria-pressed={selected ?? false}
       className={cn(
         "relative flex size-11 items-center justify-center rounded-xl transition-transform hover:scale-105 active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-popover",

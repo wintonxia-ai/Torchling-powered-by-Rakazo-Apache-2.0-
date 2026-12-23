@@ -18,6 +18,12 @@ import {
 import { resolveRuntimeModel } from "../runtime/pi/pi-runtime-models.js";
 import { DEFAULT_OPENROUTER_MODEL_ID } from "./deployment-model.js";
 
+export function nativeVision(provider: string, modelId: string) {
+  return (
+    (provider === "xiaomi" && modelId === "mimo-v2.6-flash") ||
+    (provider === "openrouter" && modelId === "xiaomi/mimo-v2.6-flash")
+  );
+}
 /** Computer tools whose results include screenshots for the model. */
 export const IMAGE_RETURNING_COMPUTER_TOOLS = new Set([
   "computer_observe",
@@ -125,7 +131,10 @@ export function catalogKnowsModel(provider: string, modelId: string): boolean {
   const resolved = resolveModelRefForVisionCheck(provider, modelId);
   if (!resolved.provider || !resolved.id || resolved.provider === OPENAI_COMPATIBLE_PROVIDER_ID)
     return false;
-  return Boolean(visionModel(resolved.provider, resolved.id));
+  return (
+    nativeVision(resolved.provider, resolved.id) ||
+    Boolean(visionModel(resolved.provider, resolved.id))
+  );
 }
 
 /**
@@ -140,6 +149,7 @@ export function modelAcceptsImageInput(
 ): boolean {
   const resolved = resolveModelRefForVisionCheck(provider, modelId);
   if (!resolved.provider || !resolved.id) return false;
+  if (nativeVision(resolved.provider, resolved.id)) return true;
   const models = catalogModels();
   // A model's own setting wins; operator-declared vision models are registered in the catalog.
   if (resolved.provider === OPENAI_COMPATIBLE_PROVIDER_ID)
@@ -173,10 +183,14 @@ export function filterImageReturningComputerTools<T extends { name: string }>(
 export function knownModelImageInput(provider: string, modelId: string): boolean | undefined {
   const resolved = resolveModelRefForVisionCheck(provider, modelId);
   if (resolved.provider === OPENAI_COMPATIBLE_PROVIDER_ID) return undefined;
+  if (nativeVision(resolved.provider, resolved.id)) return true;
   const model = visionModel(resolved.provider, resolved.id);
   return model ? model.input.includes("image") : undefined;
 }
 
 export function runtimeModelAcceptsImages(provider: string, modelId: string): boolean {
-  return Boolean(resolveRuntimeModel({ provider, id: modelId }).model?.input.includes("image"));
+  return (
+    nativeVision(provider, modelId) ||
+    Boolean(resolveRuntimeModel({ provider, id: modelId }).model?.input.includes("image"))
+  );
 }

@@ -148,7 +148,7 @@ it("requires trusted matching SKU and purpose for endpoint IDs and hides premium
   expect(enterpriseMediaKind("dashscope", "happywan-prime")).toBe("video");
   expect(enterpriseMediaKind("dashscope", "qwen-image-3.0-pro")).toBe("image");
   expect((await connectionMedia("volcengine-ark")?.video?.models())?.map((m) => m.id)).toEqual([
-    "doubao-seedance-2.6-flash",
+    "doubao-seedance-2-6-flash-261215",
   ]);
 });
 

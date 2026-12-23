@@ -28,15 +28,17 @@ beforeEach(() => {
 
 import { DashScopeMediaProvider } from "./dashscope-media.js";
 
-it("sends one compatible Qwen image at the contracted size", async () => {
+it("sends one native Qwen image at the contracted size", async () => {
   const p = new DashScopeMediaProvider({ apiKey: "stub", imageSize: "2048x2048" });
-  api.mockResolvedValue({ data: [{ url: "fixture" }] });
+  api.mockResolvedValue({
+    output: { choices: [{ message: { content: [{ image: "fixture" }] } }] },
+  });
   expect(await p.generateImage(input, ctx)).toMatchObject({ receipt: { microsCny: 500000 } });
-  expect(api.mock.calls[0]?.[2]).toBe("/compatible-mode/v1/images/generations");
-  expect(api.mock.calls[0]?.[4]).toMatchObject({
+  expect(api.mock.calls[0]?.[2]).toBe("/api/v1/services/aigc/multimodal-generation/generation");
+  expect(api.mock.calls[0]?.[4]).toEqual({
     model: "qwen-image-3.0-pro",
-    n: 1,
-    size: "2048x2048",
+    input: { messages: [{ role: "user", content: [{ text: "lake" }] }] },
+    parameters: { size: "2048*2048" },
   });
   expect(api.mock.calls[0]?.[5]).toBe(false);
 });
@@ -92,4 +94,19 @@ it("rejects task mismatches and unexpected durations before download", async () 
     });
   for (let i = 0; i < 2; i++) await expect(p.pollVideo("a", ctx)).rejects.toThrow();
   expect(download).not.toHaveBeenCalled();
+});
+
+it("fails closed before submitting an unpriced image", () => {
+  expect(
+    () => new DashScopeMediaProvider({ apiKey: "stub", imageModel: "wan2.7-image" }),
+  ).toThrow();
+  expect(api).not.toHaveBeenCalled();
+});
+it("rejects a missing native image without resubmitting", async () => {
+  api.mockResolvedValue({ data: [{ url: "no" }] });
+  await expect(
+    new DashScopeMediaProvider({ apiKey: "stub" }).generateImage(input, ctx),
+  ).rejects.toThrow();
+  expect(api).toHaveBeenCalledTimes(1);
+  expect(api.mock.calls[0]?.[4]).toMatchObject({ parameters: { size: "1024*1024" } });
 });

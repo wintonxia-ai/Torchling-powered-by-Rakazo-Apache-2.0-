@@ -1,5 +1,5 @@
 import { Button, Empty, SectionHeading } from "@rakazo/ui-web";
-import { Suspense } from "react";
+import { Suspense, useMemo } from "react";
 import {
   Link,
   Navigate,
@@ -24,6 +24,7 @@ import { EvolutionProposalInbox } from "../stage-a/evolution/EvolutionProposalIn
 import { Embedded, ModuleTabs } from "./Embedded";
 import { useEvolutionAccess } from "./enterprise-access";
 import { Forbidden } from "./Forbidden";
+import { pageMemory, usePageScroll } from "./navigation-cache";
 import { auxiliary, orgTabs, templateTabs } from "./registry";
 import { useWorkspace } from "./workspace-context";
 
@@ -80,6 +81,11 @@ export function Organization({ tab }: { tab?: string }) {
     navigate = useNavigate();
   const [params] = useSearchParams();
   const match = useMatch("/w/org/ai-orgs/bots/:botId");
+  const memory = useMemo(
+    () => pageMemory(data.uid, activeSpaceId, "org"),
+    [data.uid, activeSpaceId],
+  );
+  const scroll = usePageScroll(data.uid, activeSpaceId, "org", !tab || tab === "structure");
   const evolution = useEvolutionAccess(data.uid, activeSpaceId ?? undefined);
   if (tab === "ai-workflow") {
     const teamId = params.get("orgId"),
@@ -188,6 +194,7 @@ export function Organization({ tab }: { tab?: string }) {
   const detail = match?.params.botId;
   const selectNode = (id?: string) => {
     const search = new URLSearchParams(params);
+    memory.save({ selection: id });
     if (id) search.set("node", id);
     else search.delete("node");
     navigate({ pathname: "/w/org", search: search.toString() });
@@ -228,6 +235,7 @@ export function Organization({ tab }: { tab?: string }) {
         </nav>
       )}
       <div
+        ref={scroll}
         data-org-page={active || "structure"}
         key={[data.uid, admin, activeSpaceId, active, detail].join("/")}
         className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto"
@@ -260,7 +268,7 @@ export function Organization({ tab }: { tab?: string }) {
               <OrgNavigation.Provider
                 value={{
                   tab: "enterprise",
-                  node: params.get("node") ?? undefined,
+                  node: params.get("node") ?? memory.read()?.selection,
                   selectNode,
                   openBot: (id) => navigate(botPath(id)),
                 }}

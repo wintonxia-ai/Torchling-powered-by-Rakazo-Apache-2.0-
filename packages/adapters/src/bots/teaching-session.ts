@@ -16,6 +16,7 @@ import {
 import type { Prisma, PrismaClient, ThreadEvents } from "@rakazo/db";
 import {
   appendEventInTransaction,
+  companyWorkspaceOrg,
   createThreadMessageInTransaction,
   draftTeachingRecordingInTransaction,
   IsolationError,
@@ -179,21 +180,15 @@ export async function observeStopSnapshot(
   bot: { id: string; computer: { providerRef: string | null } | null },
 ): Promise<TeachSnapshot | undefined> {
   if (!bot.computer?.providerRef) return undefined;
+  if (companyWorkspaceOrg())
+    return { at: new Date().toISOString(), summary: "操作节点，未采集画面" };
   try {
     const observation = await deps.sandbox.observe(
       toComputerRef(bot.computer as never),
       computerContext(actor, bot.id, "skills.snapshot"),
     );
-    const summary =
-      typeof observation === "object" &&
-      observation &&
-      "activeWindow" in observation &&
-      observation.activeWindow &&
-      typeof observation.activeWindow === "object" &&
-      "title" in observation.activeWindow
-        ? String((observation.activeWindow as { title?: string }).title ?? "screen captured")
-        : "screen captured";
-    return { at: new Date().toISOString(), summary };
+    if (!observation) return undefined;
+    return { at: new Date().toISOString(), summary: "已记录操作节点，未保存屏幕内容" };
   } catch {
     return undefined;
   }
@@ -223,6 +218,30 @@ async function finalizeTeachingRecording(
   });
 }
 
+function redactEvent(event: TeachRecordingEvent): TeachRecordingEvent {
+  if (
+    event.kind === "key" &&
+    !event.sensitive &&
+    event.key &&
+    /^(Enter|Tab|Escape|ArrowUp|ArrowLeft|ArrowDown|ArrowRight|Backspace|Delete)$/.test(event.key)
+  )
+    return { at: event.at, kind: "key", key: event.key };
+  if (event.kind === "clipboard" || event.kind === "key")
+    return sanitizeTeachRecordingEvent({ at: event.at, kind: event.kind, sensitive: true });
+  if (event.kind === "snapshot")
+    return { at: event.at, kind: "snapshot", summary: "已记录操作节点" };
+  return sanitizeTeachRecordingEvent({
+    at: event.at,
+    kind: event.kind,
+    x: event.x,
+    y: event.y,
+    button: event.button,
+    type: event.type,
+    ...(event.kind === "scroll" && event.text && /^\d{1,3}$/.test(event.text)
+      ? { text: event.text }
+      : {}),
+  });
+}
 export async function appendRecordingEvent(
   deps: TeachingSessionDeps,
   skillId: string,
@@ -233,7 +252,7 @@ export async function appendRecordingEvent(
     deps,
     skillId,
     (recording) => {
-      const stored = sanitizeTeachRecordingEvent(event);
+      const stored = redactEvent(event);
       const key = recordingEventKey(stored);
       if (recording.events.some((existing) => recordingEventKey(existing) === key)) {
         return { recording, changed: false };
@@ -526,7 +545,7 @@ export async function recordTeachingInputEvent(
     await expireTaughtSkillTeaching(deps, skill.id);
     return "stale";
   }
-  const event = sanitizeTeachRecordingEvent({
+  const event = redactEvent({
     at: new Date().toISOString(),
     kind: mapped.kind === "scroll" ? "scroll" : mapped.kind,
     ...(mapped.sensitive ? { sensitive: true as const } : {}),
@@ -560,6 +579,18 @@ export async function recordTeachingInputEvent(
       where: { id: botId },
       include: { computer: true },
     });
+    const lease = parseRecording(current.recording).controlLeaseId;
+    if (
+      lease &&
+      (!bot?.computer?.providerRef ||
+        bot.computer.controlLeaseId !== lease ||
+        bot.computer.controlUserId !== actor.userId ||
+        bot.computer.controlBotId !== botId ||
+        bot.computer.controlHolder !== "user" ||
+        !bot.computer.controlLeaseExpiresAt ||
+        bot.computer.controlLeaseExpiresAt.getTime() <= Date.now())
+    )
+      return { kind: "expired" as const };
     return { kind: "ready" as const, computer: bot?.computer ?? null };
   });
   if (prepared.kind === "expired") {

@@ -73,7 +73,10 @@ export function mountFileSpaces(
     const session = await sessionFor(req);
     if (!session) return c.json({ error: "请先登录" }, 401);
     const op = c.req.param("op") ?? "";
-    if (!write && !["read", "thumbnail", "catalog", "list", "members"].includes(op))
+    if (
+      !write &&
+      !["read", "thumbnail", "catalog", "list", "members", "mention-search"].includes(op)
+    )
       return c.notFound();
     const raw = write ? await readBoundedBody(req, 23_000_000) : "";
     if (raw === null) return c.json({ error: "文件超过 16 MiB" }, 413);
@@ -92,6 +95,62 @@ export function mountFileSpaces(
             return row.result;
           });
         const query = c.req.query();
+        if (op === "mention-search" || op === "mention-resolve") {
+          if (
+            !sess ||
+            write !== (op === "mention-resolve") ||
+            req.headers.get("x-rakazo-space-id") !== session.actor.spaceId
+          )
+            return c.json({ error: "会话或空间已变化" }, 403);
+          const botId = z.string().trim().min(1).max(200);
+          const parsed = write
+            ? z
+                .strictObject({
+                  botId,
+                  disk: z.uuid(),
+                  documentId: z.uuid(),
+                  revision: z.uuid(),
+                  nativeSpaceId: z.string().nullable(),
+                })
+                .safeParse(JSON.parse(raw))
+            : z
+                .strictObject({
+                  botId,
+                  q: z.string().max(120).default(""),
+                  offset: z.coerce.number().int().min(0).max(10000).default(0),
+                })
+                .safeParse(query);
+          if (!parsed.success) return c.json({ error: "文档参数有误" }, 400);
+          const x = parsed.data;
+          const ref = "disk" in x ? x : null;
+          const result = await prisma.$transaction(async (tx) => {
+            await tx.$queryRaw`SELECT set_config('app.org_id',${org},true)`;
+            const disks = await tx.$queryRaw<
+              {
+                disk: string;
+                kind: string;
+                native: string | null;
+                readable: boolean;
+                authority: boolean;
+              }[]
+            >`SELECT disk,kind,native,readable,authority FROM torchling_governance.composer_disks(${org},${sess},${x.botId})`;
+            const rows = await tx.$queryRaw<
+              { native: string | null }[]
+            >`SELECT * FROM torchling_governance.composer_mentions(${org},${sess},${x.botId},${"q" in x ? x.q : ""},${ref?.disk ?? null}::uuid,${ref?.documentId ?? null}::uuid,${ref?.revision ?? null}::uuid,${"offset" in x ? x.offset : 0}::integer)`;
+            const grant =
+              disks.find((d) => !d.readable && d.authority && d.kind === "private") ??
+              disks.find((d) => !d.readable && d.authority);
+            return {
+              uid: user,
+              rows,
+              hasAccess: disks.some((d) => d.readable),
+              grant: grant ? { id: grant.disk, kind: grant.kind } : undefined,
+            };
+          });
+          if (ref && (result.rows.length !== 1 || result.rows[0]?.native !== ref.nativeSpaceId))
+            return c.json({ error: "文档权限或版本已变化，请重新选择" }, 409);
+          return c.json(result);
+        }
         if (op === "read" && !write && query.preview === "1") delete query.preview;
         const parsed = inputSchema.safeParse(write ? JSON.parse(raw) : query);
         if (!parsed.success) return c.json({ error: "请检查名称和参数" }, 400);
@@ -233,8 +292,8 @@ export function mountFileSpaces(
     c.header("Referrer-Policy", "no-referrer");
     return c.redirect("/w/space/board", 303);
   });
-  app.on(["GET", "POST"], route + "file-spaces/:op", respond);
-  app.on(["GET", "POST"], route + "storage/:op", (c) => {
+  app.on(["GET", "POST"], `${route}file-spaces/:op`, respond);
+  app.on(["GET", "POST"], `${route}storage/:op`, (c) => {
     c.header("Cache-Control", "no-store");
     return c.json({ error: "此接口已停用" }, 410);
   });

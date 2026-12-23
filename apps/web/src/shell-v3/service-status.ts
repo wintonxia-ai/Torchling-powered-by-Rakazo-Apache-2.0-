@@ -3,6 +3,7 @@ import { useMemo } from "react";
 import type { OverviewSpace } from "../pages/auth/WorkspaceOverview";
 import type { Directory } from "./directory";
 import { client } from "./file-spaces/client";
+import { navigationKey, verifyAccess } from "./navigation-cache";
 
 type State = "active" | "retired" | "suspended" | "revoked";
 export function historyReason(bot: {
@@ -33,10 +34,9 @@ export function useServiceStatus(data: Directory, ids: string[]) {
     return states;
   }, [data.posts, data.publicBots]);
   const overview = useQuery({
-    queryKey: ["torchling", "service-status", data.uid],
+    queryKey: ["torchling", "service-status", data.uid, navigationKey(data.uid, null)],
     enabled: ids.some((id) => !posts.has(id)),
-    retry: false,
-    gcTime: 0,
+    ...verifyAccess,
     refetchOnWindowFocus: "always",
     queryFn: async ({ signal }) => {
       const result = await client(
@@ -61,8 +61,12 @@ export function useServiceStatus(data: Directory, ids: string[]) {
     },
   });
   const states = useMemo(
-    () => new Map([...(overview.data ?? []), ...posts]),
-    [overview.data, posts],
+    () =>
+      new Map([
+        ...(overview.isSuccess && overview.isFetchedAfterMount ? overview.data : []),
+        ...posts,
+      ]),
+    [overview.data, overview.isSuccess, overview.isFetchedAfterMount, posts],
   );
   return { states, overview };
 }
@@ -71,10 +75,9 @@ export function useServiceStatus(data: Directory, ids: string[]) {
 // only presence for inactive bots, never a transcript or a workbench header.
 export function useAccountHistory(uid: string, bots: string[]) {
   return useQuery({
-    queryKey: ["torchling", "retired-history", uid, bots],
+    queryKey: ["torchling", "retired-history", uid, bots, navigationKey(uid, null)],
     enabled: bots.length > 0,
-    gcTime: 0,
-    retry: false,
+    ...verifyAccess,
     refetchOnWindowFocus: "always",
     queryFn: async ({ signal }) => {
       const history = new Set<string>();

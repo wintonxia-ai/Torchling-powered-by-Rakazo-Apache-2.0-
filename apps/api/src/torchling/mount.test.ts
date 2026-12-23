@@ -600,6 +600,22 @@ describe("company routes through mountTorchlingPlatform", () => {
     expect((await missing.app.request(chat)).status).toBe(403);
     expect(missing.touched).toHaveLength(0);
   });
+  it("keeps lifecycle and composer mutations behind the POST JSON and origin guard", async () => {
+    const f = fixture();
+    for (const path of [
+      "bots/b/plans",
+      "bots/b/plans/p/approve",
+      "file-spaces/mention-resolve",
+      "workbench/threads/t/new-topic",
+      "workspaces/members/lifecycle",
+    ]) {
+      const url = "/api/v1/torchling/" + path;
+      expect((await f.app.request(url, { method: "PATCH" })).status).toBe(405);
+      expect((await f.post(url, {}, "https://elsewhere.example.test")).status).toBe(403);
+      expect((await f.post(url, {}, origin, "text/plain")).status).toBe(415);
+    }
+    expect(f.writes).toHaveLength(0);
+  });
   it("preserves body limits, origin and media checks before any write", async () => {
     const f = fixture();
     expect((await f.post(chat, { text: "a".repeat(36001) })).status).toBe(413);
@@ -831,12 +847,14 @@ it.each([
             "POST /api/v1/torchling/conversations/:conversationId/compact",
             "POST /api/v1/torchling/conversations/:conversationId/compact",
             `GET ${path}`,
+            ...posts("threads/:threadId/new-topic"),
             ...posts("skill-reads"),
             `GET ${path}/service-previews`,
             `GET ${path}/insights/:section`,
             ...posts("insights/:section"),
             `GET ${path}/supervision/:assignmentId`,
             ...posts("supervision/:assignmentId"),
+            ...Array<string>(2).fill("POST /api/v1/torchling/workspaces/members/lifecycle"),
           );
           const after = legacy.indexOf(
             "POST /api/torchling/devices/bindings/:bindingId/directories/revoke",
@@ -862,6 +880,33 @@ it.each([
             ...limited("POST /api/torchling/work/:workId/collab/board/:slotKey/claim"),
             ...limited("POST /api/torchling/work/:workId/collab/retry"),
           );
+        }
+        // Composer registers both plans under its existing guard. File mentions use the same :op handler.
+        if (pool && isolatedDrafts && org) {
+          const routes = manifest(application({ ...deps }));
+          const planPaths = [
+            "POST /api/v1/torchling/bots/:botId/plans",
+            "POST /api/v1/torchling/bots/:botId/plans/:planId/approve",
+          ];
+          const plans = routes.filter((r) => planPaths.includes(r));
+          if (plans.length) {
+            expect([...new Set(plans)]).toEqual(planPaths);
+            const start = routes.indexOf("GET /api/v1/torchling/bots/:botId/composer");
+            const end = routes.indexOf("GET /api/v1/torchling/workbench");
+            expect(start).toBeGreaterThanOrEqual(0);
+            for (const path of planPaths) {
+              const i = routes.indexOf(path);
+              const count = plans.filter((p) => p === path).length;
+              expect(i).toBeGreaterThan(start);
+              expect(i + count).toBeLessThanOrEqual(end);
+              expect([1, 2]).toContain(count);
+              const anchor = legacy.lastIndexOf(routes[i - 1] ?? "");
+              expect(anchor).toBeGreaterThanOrEqual(0);
+              legacy.splice(anchor + 1, 0, ...Array<string>(count).fill(path));
+            }
+          }
+          expect(routes).toContain("POST /api/v1/torchling/file-spaces/:op");
+          expect(routes).toContain("POST /api/torchling/groups/:groupId/lifecycle");
         }
         const first = pool && (isolatedDrafts || org) ? [guard] : [];
         const service = pool && isolatedDrafts ? draftRoutes : [];

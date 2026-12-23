@@ -295,8 +295,7 @@ function botSecretMetadataDto(
 
 /**
  * Creating a bot asks only for a name and a look, so one hidden-prompt turn greets the user and
- * asks what the bot is for. The executor limits the "created" trigger to that question and the
- * bot's own profile, and answering resumes the run as the user's turn.
+ * asks what the bot is for. The greeting is plain text. Answers start ordinary user turns.
  */
 export async function enqueueBotIntroRun(deps: RouterDeps, actor: Actor, bot: Bot): Promise<void> {
   const threadId = bot.threadId;
@@ -362,9 +361,10 @@ export function botsRoutes(ctx: RouterContext) {
       }),
       create: authed.bots.create.handler(async ({ context, input }) => {
         // Older apps always send Original, which would pin every new bot to it.
-        const { avatarSet: _ignored, ...request } = input;
+        const { avatarSet: _ignored, selectedAvatarSet, ...request } = input;
         const bot = await repos.createBot(context.actor, {
           ...request,
+          ...(selectedAvatarSet && { selectedAvatarSet }),
           seed: (tx, botId) =>
             enqueueBotTorchLinkLifecycle(tx, { ...context.actor, botId, action: "create" }),
         });

@@ -8,29 +8,14 @@ import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import type { WorkbenchRuntime } from "../torchling-workbench/index.js";
-import { reply } from "../torchling-workbench/index.js";
-import { skillDocument, teachInstructions } from "./composer.prompt.js";
 import type { Channel } from "./composer-context.js";
-import { contextStatus } from "./composer-context.js";
+import { composerTopic, contextStatus } from "./composer-context.js";
+import { ComposerFailure, composerAction, publicPlan } from "./composer-plans.js";
 import { reviewDetails } from "./terminal-review.js";
 
 type Session = { actor: { userId: string; spaceId: string }; sessionId?: string | null };
-type Access = { storage: string; spaceId: string; canEdit: boolean };
+type Access = { kind: string; storage: string; spaceId: string; canEdit: boolean };
 const label = z.string().trim().min(1).max(100);
-const lines = z.array(z.string().trim().min(1).max(800)).min(1).max(40);
-const draft = z.object({
-  name: label,
-  slug: label.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/),
-  triggerWhen: z.string().trim().min(1).max(800),
-  steps: lines,
-  tools: z.array(label).max(32),
-  acceptanceCriteria: lines,
-});
-const teach = z.strictObject({
-  text: z.string().trim().min(1).max(24000),
-  captureSource: z.enum(["chat_teach", "local_runtime_trace"]).default("chat_teach"),
-  runtimeTrace: z.record(z.string(), z.unknown()).optional(),
-});
 const rules = z
   .array(label)
   .max(40)
@@ -75,7 +60,18 @@ export function mountComposer(
 ) {
   const limit = bodyLimit({ maxSize: 128 * 1024 });
   const handle =
-    (action: "org" | "terminal" | "menu" | "teach" | "confirm" | "context" | "compact") =>
+    (
+      action:
+        | "org"
+        | "terminal"
+        | "menu"
+        | "teach"
+        | "confirm"
+        | "context"
+        | "compact"
+        | "plan"
+        | "approve",
+    ) =>
     async (c: Context) => {
       c.header("Cache-Control", "private, no-store");
       try {
@@ -153,7 +149,7 @@ export function mountComposer(
                       id: row.skill,
                       version: row.version,
                       name: row.item.name,
-                      key: "torchling-role-" + row.item.slug,
+                      key: `torchling-role-${row.item.slug}`,
                     },
                   ]),
               ).values(),
@@ -163,13 +159,19 @@ export function mountComposer(
           }
           return c.json(safe);
         }
-        const conversation = c.req.param("conversationId") ?? "";
+        const interactive =
+          action === "teach" || action === "confirm" || action === "plan" || action === "approve";
+        const expectedBot = botId;
+        const conversation = interactive
+          ? z.object({ threadId: z.string().min(1).max(200) }).parse(input).threadId
+          : (c.req.param("conversationId") ?? "");
         let channel: Channel = "thread";
         if (conversation) {
           const target = (await command({ action: "resolve", conversation })) as {
             botId: string;
             channel: Channel;
           };
+          if (interactive && target.botId !== expectedBot) throw new Denied();
           botId = target.botId;
           channel = target.channel;
         }
@@ -225,129 +227,116 @@ export function mountComposer(
           );
           if (!owner) throw new Denied();
         };
-        if (action === "compact") await authorizeThread();
-        if (action === "confirm") {
-          if (!meta.canEdit) throw new Denied();
-          const id = z.uuid().parse(c.req.param("draftId"));
-          const edited = draft.pick({ name: true, steps: true }).strict().parse(input);
-          const original = draft.parse(await command({ action: "load", id }));
-          return c.json(
-            await command({
-              action: "confirm",
-              id,
-              ...edited,
-              content: skillDocument({ ...original, ...edited }),
-            }),
-          );
+        if (interactive) {
+          if (c.req.header("x-rakazo-space-id") !== meta.spaceId) throw new Denied();
+          if (channel === "service" && action === "plan") {
+            await recheck();
+            return c.json(publicPlan(input));
+          }
+          if (channel !== "thread" || meta.kind !== "private" || !meta.canEdit) throw new Denied();
         }
-        if (deps.runtime.describe().capabilities.scripted || process.env.AGENT_RUNTIME !== "pi")
+        if (action === "compact" || interactive) await authorizeThread();
+        if (
+          action !== "confirm" &&
+          action !== "approve" &&
+          (deps.runtime.describe().capabilities.scripted || process.env.AGENT_RUNTIME !== "pi")
+        )
           return c.json({ error: "需要启用 pi 推理服务" }, 503);
         const infer = async (text: string, instructions: string) => {
-          if (action === "compact") {
-            await authorizeThread();
-            const secretStore = deps.secretStore;
-            if (!secretStore) throw new Denied();
-            const source = await prisma.message.findFirst({
-              where: { threadId: conversation, role: "user" },
-              orderBy: { seq: "desc" },
-              select: { id: true },
+          await authorizeThread();
+          const secretStore = deps.secretStore;
+          if (!secretStore) throw new ComposerFailure(503, "企业模型服务未配置");
+          const topic = await composerTopic(prisma, org, scope.spaceId, userId, conversation);
+          const source = await prisma.message.findFirst({
+            where: {
+              threadId: conversation,
+              role: "user",
+              seq: { gte: topic.start_seq },
+              OR: [{ authorUserId: userId }, { authorUserId: null }],
+            },
+            orderBy: { seq: "desc" },
+            select: { id: true },
+          });
+          if (!source) throw new ComposerFailure(409, "请先在当前话题发送一条消息，再使用此功能");
+          const runId = `${action}:${randomUUID()}`;
+          const signal = deadlineSignal(60_000, c.req.raw.signal);
+          const model = await deps.resolveModel(scope);
+          const prompt = JSON.stringify({ instructions, untrustedHistory: text });
+          let result = "",
+            done = false;
+          const record: NonNullable<AgentRunRequest["onUsage"]> = async (event) => {
+            await recordUsage(prisma, event, {
+              ...scope,
+              runId,
+              operationId: runId,
+              operationKind: action === "compact" ? "compaction" : "answer",
             });
-            if (!source) throw new Denied();
-            const runId = "compact:" + randomUUID();
-            const signal = deadlineSignal(60_000, c.req.raw.signal);
-            const model = await deps.resolveModel(scope);
-            const prompt = JSON.stringify({ instructions, untrustedHistory: text });
-            let result = "",
-              done = false;
-            const record: NonNullable<AgentRunRequest["onUsage"]> = async (event) => {
-              await recordUsage(prisma, event, {
-                ...scope,
-                runId,
-                operationId: runId,
-                operationKind: "compaction",
-              });
-            };
-            // Reuse the router's no-tools restriction. The native channel binds
-            // the actual thread, member, effective appointment and model.
-            const runtime: AgentRuntime = {
-              ...deps.runtime,
-              describe: () => deps.runtime.describe(),
-              async *run(request, ctx) {
-                if (request.tools.length || request.executeTool || request.searchTools)
-                  throw new Denied();
-                await authorizeThread();
-                yield* deps.runtime.run(request, ctx);
-              },
-            };
-            for await (const event of runTorchlingTurn(
-              { runtime, prisma, secretStore },
-              {
-                ...scope,
-                taskId: runId,
-                messageRef: source.id,
-                directModel: true,
-                skillCase: true,
-              },
-              {
-                runId,
-                threadId: conversation,
-                botId,
-                model,
-                instructions,
-                prompt,
-                history: [],
-                tools: [],
-                onUsage: record,
-                allowSilentEmpty: true,
-              },
-              prompt,
-              { signal },
-            )) {
-              signal.throwIfAborted();
-              if (event.type === "usage" && !event.accounted) await record(event);
-              if (event.type === "text") result += event.text;
-              if (event.type === "done") {
-                done = true;
-                result = event.text || result;
-              }
-              if (event.type === "tool" || event.type === "takeover" || event.type === "ask")
+          };
+          // Reuse the router's no-tools restriction. The native channel binds
+          // the actual thread, member, effective appointment and model.
+          const runtime: AgentRuntime = {
+            ...deps.runtime,
+            describe: () => deps.runtime.describe(),
+            async *run(request, ctx) {
+              if (request.tools.length || request.executeTool || request.searchTools)
                 throw new Denied();
+              await authorizeThread();
+              yield* deps.runtime.run(request, ctx);
+            },
+          };
+          for await (const event of runTorchlingTurn(
+            { runtime, prisma, secretStore },
+            {
+              ...scope,
+              taskId: runId,
+              messageRef: source.id,
+              directModel: true,
+              skillCase: true,
+            },
+            {
+              runId,
+              threadId: conversation,
+              botId,
+              model,
+              instructions,
+              prompt,
+              history: [],
+              tools: [],
+              onUsage: record,
+              allowSilentEmpty: true,
+            },
+            prompt,
+            { signal },
+          )) {
+            signal.throwIfAborted();
+            if (event.type === "usage" && !event.accounted) await record(event);
+            if (event.type === "text") result += event.text;
+            if (event.type === "done") {
+              done = true;
+              result = event.text || result;
             }
-            await authorizeThread();
-            if (!done || !result.trim()) throw Error("未获得压缩摘要");
-            return result;
+            if (event.type === "tool" || event.type === "takeover" || event.type === "ask")
+              throw new Denied();
           }
-          const result = await reply(
-            deps,
-            prisma,
-            scope,
-            randomUUID(),
-            text,
-            instructions,
-            [],
-            c.req.raw.signal,
-          );
-          await recheck();
+          await authorizeThread();
+          if (!done || !result.trim()) throw new ComposerFailure(422, "模型未返回有效内容，请重试");
           return result;
         };
-        if (action === "teach") {
-          const source = teach.parse(input);
-          const text =
-            source.text + (source.runtimeTrace ? "\n" + JSON.stringify(source.runtimeTrace) : "");
-          const raw = await runAsTenant(scope, () => infer(text, teachInstructions));
-          const parsed = draft.safeParse(
-            JSON.parse(raw.slice(raw.indexOf("{"), raw.lastIndexOf("}") + 1)),
+        if (interactive) {
+          const args = {
+            ...scope,
+            org,
+            threadId: conversation,
+            id: c.req.param("planId") ?? c.req.param("draftId"),
+            input,
+            authorize: authorizeThread,
+            infer,
+          };
+          const response = await runAsTenant(scope, () =>
+            composerAction(prisma, { ...args, action }),
           );
-          if (!parsed.success) return c.json({ error: "技能步骤不完整，请补充示例再试" }, 502);
-          const id = randomUUID();
-          const saved = (await command({
-            action: "teach",
-            id,
-            captureSource: source.captureSource,
-            runtimeTrace: source.runtimeTrace,
-            draft: parsed.data,
-          })) as { canEdit: boolean };
-          return c.json({ draftId: id, draft: parsed.data, canEdit: saved.canEdit });
+          await authorizeThread();
+          return c.json(response);
         }
         // A tenant without a reply model has no context window to measure.
         if (channel === "thread") {
@@ -376,13 +365,21 @@ export function mountComposer(
         return c.json(result);
       } catch (error) {
         if (
-          action === "compact" &&
           error instanceof Error &&
           /执行授权已撤回|工作区无权访问|会话归属无效|授权已失效|企业或会话已失效|登录身份与操作不一致|执行权限已撤回/.test(
             error.message,
           )
         )
           return c.json({ error: "会话授权已失效" }, 403);
+        if (error instanceof ComposerFailure) return c.json({ error: error.message }, error.status);
+        if (
+          error instanceof Error &&
+          "code" in error &&
+          error.code === "P2010" &&
+          "meta" in error &&
+          (error.meta as { code?: string })?.code === "42501"
+        )
+          return c.json({ error: "当前授权已失效" }, 403);
         if (error instanceof Denied && action === "org")
           return c.json({ error: "无权访问或修改该企业的授权策略" }, 403);
         if (error instanceof Denied)
@@ -393,16 +390,18 @@ export function mountComposer(
         return c.json({ error: "暂时无法完成操作，请检查模型连接后重试" }, 502);
       }
     };
-  const bot = base + "/bots/:botId";
-  const policy = base + "/spaces/:spaceId/permissions";
-  const conversation = base + "/conversations/:conversationId";
+  const bot = `${base}/bots/:botId`;
+  const policy = `${base}/spaces/:spaceId/permissions`;
+  const conversation = `${base}/conversations/:conversationId`;
   app.get(policy, handle("org"));
   app.put(policy, limit, handle("org"));
-  app.get(bot + "/composer", handle("menu"));
-  app.get(bot + "/harness-auth", handle("terminal"));
-  app.put(bot + "/harness-auth", limit, handle("terminal"));
-  app.post(bot + "/teach-task", limit, handle("teach"));
-  app.post(bot + "/teach-task/:draftId/confirm", limit, handle("confirm"));
-  app.get(conversation + "/context-status", handle("context"));
-  app.post(conversation + "/compact", limit, handle("compact"));
+  app.get(`${bot}/composer`, handle("menu"));
+  app.get(`${bot}/harness-auth`, handle("terminal"));
+  app.put(`${bot}/harness-auth`, limit, handle("terminal"));
+  app.post(`${bot}/plans`, limit, handle("plan"));
+  app.post(`${bot}/plans/:planId/approve`, limit, handle("approve"));
+  app.post(`${bot}/teach-task`, limit, handle("teach"));
+  app.post(`${bot}/teach-task/:draftId/confirm`, limit, handle("confirm"));
+  app.get(`${conversation}/context-status`, handle("context"));
+  app.post(`${conversation}/compact`, limit, handle("compact"));
 }

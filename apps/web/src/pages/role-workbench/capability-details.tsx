@@ -1,5 +1,4 @@
 import type { Bot } from "@rakazo/contracts";
-import { EngineeringCapabilitiesSchema } from "@rakazo/contracts";
 import { Button, SectionHeading } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -110,19 +109,16 @@ export function TeamApps({ bot }: { bot: Bot }) {
     .find((t) => t.space === bot.spaceId)
     ?.members.find((row) => row.id === bot.id)?.applications;
   return (
-    <>
-      <section>
-        <SectionHeading>单独授权给此 Bot 的应用</SectionHeading>
-        {roster.isPending ? (
-          <p>正在读取…</p>
-        ) : roster.isError || !apps ? (
-          <p role="alert">无法核实应用权限</p>
-        ) : (
-          <p>{apps.join("、") || "暂无单独授权的应用"}</p>
-        )}
-      </section>
-      <EngineeringGrants bot={bot} />
-    </>
+    <section>
+      <SectionHeading>单独授权给此 Bot 的应用</SectionHeading>
+      {roster.isPending ? (
+        <p>正在读取…</p>
+      ) : roster.isError || !apps ? (
+        <p role="alert">无法核实应用权限</p>
+      ) : (
+        <p>{apps.join("、") || "暂无单独授权的应用"}</p>
+      )}
+    </section>
   );
 }
 export function BotApps({ bot }: { bot: Bot }) {
@@ -231,87 +227,6 @@ function PersonalApps({ bot }: { bot: Bot }) {
           </>
         )}
       </section>
-      <EngineeringGrants bot={bot} />
     </div>
-  );
-}
-
-function EngineeringGrants({ bot }: { bot: Bot }) {
-  const user = useQueryUserId();
-  const grants = useQuery({
-    queryKey: ["torchling", "engineering-capabilities", user, bot.spaceId, bot.id],
-    enabled: Boolean(user),
-    staleTime: 0,
-    gcTime: 0,
-    refetchOnMount: "always",
-    retry: false,
-    queryFn: async ({ signal }) => {
-      const r = await fetch(
-        `/api/v1/torchling/engineering-capabilities?bot=${encodeURIComponent(bot.id)}`,
-        {
-          headers: { "x-rakazo-space-id": bot.spaceId },
-          credentials: "same-origin",
-          cache: "no-store",
-          signal,
-        },
-      );
-      if (!r.ok) throw Error("YSEES 授权查询暂不可用");
-      const body = await r.json();
-      if (body?.status === "unconfigured") return null;
-      const data = EngineeringCapabilitiesSchema.parse(body.capabilities);
-      if (body.status !== "connected" || data.bot_id !== bot.id) throw Error("无法核对 Bot 身份");
-      return data;
-    },
-  });
-  const data = grants.data;
-  return (
-    <section>
-      <div className="flex items-center justify-between">
-        <SectionHeading>YSEES 工程授权</SectionHeading>
-        <Button
-          variant="ghost"
-          size="xs"
-          disabled={grants.isFetching}
-          onClick={() => void grants.refetch()}
-        >
-          刷新
-        </Button>
-      </div>
-      {grants.isError ? (
-        <p role="alert">无法核对 YSEES 当前授权</p>
-      ) : grants.isFetching || data === undefined ? (
-        <p>正在核对授权…</p>
-      ) : data === null ? (
-        <p>尚未连接授权查询服务</p>
-      ) : data.mapping === "disabled" ? (
-        <p>Bot 身份已停用</p>
-      ) : data.mapping === "unmapped" ? (
-        <p>尚未映射到 YSEES 身份</p>
-      ) : !data.grants.length ? (
-        <p>尚无工程授权</p>
-      ) : (
-        <ul className="divide-y divide-border">
-          {data.grants.map((g) => (
-            <li key={g.id} className="py-2">
-              <p className="font-medium">
-                {g.project}
-                <span className="mx-2 text-muted-foreground">{g.harness}</span>
-                {{ active: "有效", suspended: "已暂停", revoked: "已撤销" }[g.state]}
-              </p>
-              <p>
-                {g.repository}
-                <span className="ms-2 text-muted-foreground">{g.branch}</span>
-              </p>
-              <p className="text-body-sm text-muted-foreground">
-                <span>操作 {g.operations.join("、") || "无"}</span>
-                <span className="ms-2 text-muted-foreground">
-                  工具 {g.tools.join("、") || "无"}
-                </span>
-              </p>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
   );
 }

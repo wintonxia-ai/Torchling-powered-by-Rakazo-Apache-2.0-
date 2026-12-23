@@ -1,3 +1,4 @@
+import type { AgentRunRequest } from "@rakazo/adapter-kit";
 import {
   disabledBuiltinToolSet,
   FLEET_TOOL_NAMES,
@@ -105,13 +106,41 @@ const FLEET_TOOL_NAMES_SET: ReadonlySet<string> = new Set(FLEET_TOOL_NAMES);
 
 export const FLEET_WRITE_TOOL_NAMES_SET: ReadonlySet<string> = new Set(FLEET_WRITE_TOOL_NAMES);
 
-/**
- * The creation intro asks what the bot is for and records the answer on its own profile.
- * It must not act (shell, computer, scheduling, spawning another bot, ...) before the user
- * has said what it is for. Answering its question resumes it as the user's turn, with
- * every tool (see commitAnswerRunInput).
- */
+// Keep the old profile candidates for stored intro tasks. The final policy below
+// also removes discovered, skill and connector tools after all sources are combined.
 const CREATED_RUN_TOOL_NAMES = new Set(["ask_user", "update_bot"]);
+
+export function textOnlyGreeting(request: AgentRunRequest): AgentRunRequest {
+  return {
+    botId: request.botId,
+    runId: request.runId,
+    threadId: request.threadId,
+    sourceMessageId: null,
+    model: request.model,
+    usageOperationKind: request.usageOperationKind,
+    onUsage: request.onUsage,
+    onProviderDispatch: request.onProviderDispatch,
+    secrets: request.secrets,
+    // A queued legacy intro can explicitly ask for a tool. Never replay it or a
+    // previous attempt's transcript, tool result, steering or checkpoint.
+    prompt: "请用一句简短的纯文本向创建你的用户问好，并询问需要什么帮助。不要调用工具。",
+    instructions: "仅以纯文本回复。",
+    history: [],
+    tools: [],
+    fallbackModels: [],
+    allowSilentEmpty: true,
+  };
+}
+
+export function isGreetingToolDenial(error: unknown): error is Error {
+  return (
+    error instanceof Error && /^出站历史与本轮输入不一致 \[tool-denied@\d+\]$/u.test(error.message)
+  );
+}
+
+// The composed router owns the original verified execution context. The consumer
+// must still be able to re-check it after Pi and its accounting scope have exited.
+export const greetingAuthorization = new WeakMap<AgentRunRequest, () => Promise<boolean>>();
 
 /** Messaging and media tools a background run is not offered (see selectBuiltinToolsForRun). */
 const BACKGROUND_DROPPED_TOOL_NAMES: ReadonlySet<string> = new Set([

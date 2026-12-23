@@ -1,3 +1,4 @@
+import type { TaughtSkill } from "@rakazo/contracts";
 import { fetchFresh } from "@rakazo/core/query";
 import type { RefObject } from "react";
 import { useCallback, useState } from "react";
@@ -5,6 +6,7 @@ import { settleTeachComputerInput } from "../../../components/teach/teach-comput
 import type { spaceQueries } from "../../../lib/query/query";
 import { queryClient } from "../../../lib/query/query";
 import type { createSpaceRpc } from "../../../lib/query/rpc";
+import { rpcForSpace } from "../../../lib/query/rpc";
 import type { useThreadState } from "../chat/use-thread-state";
 
 /**
@@ -60,4 +62,18 @@ export function useTeaching({
     thread.setTaughtSkillsBotId(id);
   }, []);
   return { teachBusy, stopTeaching, refreshActiveTeaching };
+}
+
+export async function finishPersonalTeaching(
+  space: string,
+  recording: TaughtSkill,
+  cancel = false,
+) {
+  await settleTeachComputerInput(recording.botId);
+  const client = rpcForSpace(space);
+  if (cancel) {
+    await client.skills.remove({ skillId: recording.id });
+    return;
+  }
+  return client.skills.stop({ skillId: recording.id });
 }

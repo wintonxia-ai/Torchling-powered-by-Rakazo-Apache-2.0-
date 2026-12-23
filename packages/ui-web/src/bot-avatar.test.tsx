@@ -162,16 +162,23 @@ describe("BotAvatar", () => {
     const html = renderToString(
       <BotShapePreview shapeIndex={0} color="#8B5CF6" selected onClick={() => undefined} />,
     );
-    expect(html).toContain('aria-label="hex"');
+    expect(html).toContain('aria-label="六边形"');
+    ["楔形", "圆角方形", "圆角长方形", "卵石形", "软团形", "水滴形", "云朵形"].forEach(
+      (label, index) => {
+        expect(
+          renderToString(<BotShapePreview shapeIndex={index + 1} color="#8B5CF6" />),
+        ).toContain(`aria-label="${label}"`);
+      },
+    );
     expect(html).toContain('aria-pressed="true"');
     expect(html).toContain("focus-visible:ring-2");
   });
 
   it("previews an organic body when no studio shape is given", () => {
     const html = renderToString(
-      <BotShapePreview identity="maya" label="Shape 1" color="#8B5CF6" selected={false} />,
+      <BotShapePreview identity="maya" label="自然形象 1" color="#8B5CF6" selected={false} />,
     );
-    expect(html).toContain('aria-label="Shape 1"');
+    expect(html).toContain('aria-label="自然形象 1"');
     expect(html).toContain("rakazo-organic-avatar");
   });
 

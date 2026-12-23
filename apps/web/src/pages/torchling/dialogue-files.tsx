@@ -4,7 +4,6 @@ import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { FileText, Paperclip } from "lucide-react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { ResumableUploadBar } from "../../components/doc-host/ResumableUploadBar";
 import { FileCard } from "../../components/rich-preview/RichFilePreviewModal";
 import { useSpaceQueries } from "../../lib/query/query";
 import { useBoundSpaceId } from "../../lib/query/space-rpc";
@@ -109,7 +108,7 @@ function FileCards({ links }: { links: Map<string, string> }) {
     >
       <FileText className="size-9 shrink-0 rounded-lg bg-primary/10 p-2 text-primary" />
       <span className="min-w-0 text-body-sm">
-        <span className="block truncate">制品链接 {index + 1}</span>
+        <span className="block truncate">文件链接 {index + 1}</span>
         <span className="text-label text-muted-foreground">打开时核验空间权限</span>
       </span>
     </Link>
@@ -227,7 +226,7 @@ export function DialogueDetails({
   onJump?: () => void;
 }) {
   const space = useBoundSpaceId();
-  const { data, isError, refetch } = useDialogueMessages(uid, peer);
+  const { data, isError } = useDialogueMessages(uid, peer);
   if (isError || !data) return null;
   const links = new Map(
     data
@@ -238,15 +237,7 @@ export function DialogueDetails({
     <>
       <DialogueSearch uid={uid} peer={peer} onJump={onJump} />
       <section aria-label="会话文件" className="space-y-2 border-t pt-4">
-        <div className="flex items-center justify-between">
-          <SectionHeading variant="label">文件</SectionHeading>
-          <ResumableUploadBar
-            label="会话文件"
-            target={{ ownerKind: "direct_dialogue", ownerObjectId: peer, space, actor: uid }}
-            onUploaded={() => void refetch()}
-            className="relative min-w-0"
-          />
-        </div>
+        <SectionHeading variant="label">文件</SectionHeading>
         {data
           .filter((m) => m.mime)
           .map((m) => (
@@ -256,7 +247,9 @@ export function DialogueDetails({
           <FileCards links={links} />
         ) : (
           !data.some((m) => m.mime) && (
-            <p className="text-body-sm text-muted-foreground">近期消息中暂无文件</p>
+            <p className="text-body-sm text-muted-foreground">
+              聊过的文件会汇总在这里，方便查找和下载
+            </p>
           )
         )}
       </section>
@@ -290,7 +283,7 @@ export function InsertArtifactLink({
         type="button"
         variant="ghost"
         size="icon-sm"
-        aria-label="插入制品链接"
+        aria-label="关联空间文件"
         aria-expanded={open}
         disabled={disabled}
         onClick={() => setOpen(!open)}
@@ -299,13 +292,11 @@ export function InsertArtifactLink({
       </Button>
       {open && !disabled && (
         <div className="max-h-48 w-full overflow-auto rounded-xl border p-2">
-          <p className="text-label text-muted-foreground">
-            当前空间最近的制品，接收者仍需空间访问权限
-          </p>
+          <p className="text-label text-muted-foreground">最近的空间文件，接收者仍需空间访问权限</p>
           {list.isError ? (
-            <p role="alert">制品暂不可用</p>
+            <p role="alert">空间文件暂不可用</p>
           ) : list.isFetching ? (
-            <p>正在读取制品…</p>
+            <p>正在读取空间文件…</p>
           ) : list.data?.items.length ? (
             list.data.items.map((file) => (
               <Button
@@ -323,7 +314,7 @@ export function InsertArtifactLink({
               </Button>
             ))
           ) : (
-            <p>暂无可用制品</p>
+            <p>暂无可用的空间文件</p>
           )}
         </div>
       )}

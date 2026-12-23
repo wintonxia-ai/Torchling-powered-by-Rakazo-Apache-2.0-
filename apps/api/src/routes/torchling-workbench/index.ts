@@ -24,6 +24,7 @@ import { content } from "../torchling-work/storage.js";
 import { inspect, lensInput } from "./insights.js";
 import { recordSlices, traceRequest } from "./runtime.js";
 import { servicePreviews } from "./service-previews.js";
+import { newTopic } from "./topic-boundaries.js";
 import { exclusions, management, mutation } from "./topics.js";
 
 type Scope = { userId: string; spaceId: string; botId: string };
@@ -550,6 +551,9 @@ export function mountWorkbench(
   }
   const path = `${base}/supervision/:assignmentId`;
   app.get(base, handle);
+  app.post(`${base}/threads/:threadId/new-topic`, bodyLimit({ maxSize: 2048 }), async (c) =>
+    newTopic(c, pool, org, await sessionOf(c.req.raw)),
+  );
   app.post(`${base}/skill-reads`, bodyLimit({ maxSize: 32768 }), async (c) => {
     c.header("Cache-Control", "private, no-store");
     const session = await sessionOf(c.req.raw);

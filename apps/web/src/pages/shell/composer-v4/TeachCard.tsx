@@ -1,101 +1,175 @@
+import type { SkillPlaybook } from "@rakazo/contracts";
 import { Button, Input, Textarea } from "@rakazo/ui-web";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { BookOpenCheck, X } from "lucide-react";
 import { useState } from "react";
 import { Notice } from "../../../components/Notice";
+import { rpcForSpace } from "../../../lib/query/rpc";
 import { api } from "../../torchling/permissions/client";
 export type Draft = {
   draftId: string;
-  canEdit: boolean;
-  draft: {
-    name: string;
-    slug: string;
-    steps: string[];
-    tools: string[];
-    triggerWhen: string;
-    acceptanceCriteria: string[];
-  };
+  revision: number;
+  recording?: boolean;
+  draft: { name: string; playbook: SkillPlaybook };
+};
+type Preview = {
+  digest: string;
+  revision: number;
+  result: { output: string; boundaries: string; failure: string };
+};
+const labels = {
+  whenToUse: "何时使用",
+  inputs: "所需输入",
+  steps: "操作步骤，每行一步",
+  howToCheck: "如何检查",
+  whatToReturn: "交付内容",
+  approvalBoundaries: "审批边界",
+  failureHandling: "失败处理",
 };
 export function TeachCard({
   base,
   value,
+  spaceId,
+  threadId,
   close,
   saved,
 }: {
   base: string;
   value: Draft;
+  spaceId: string;
+  threadId: string;
   close: () => void;
-  saved: (s: string) => void;
+  saved: (msg: string) => void;
 }) {
-  const { draft, canEdit } = value;
-  const [name, setName] = useState(draft.name);
-  const [body, setBody] = useState(draft.steps.join("\n"));
+  const [draft, set] = useState(value.draft);
+  const [sample, example] = useState("");
+  const [revision, update] = useState(value.revision);
+  const [preview, show] = useState<Preview>();
   const cache = useQueryClient();
-  const steps = body
-    .split("\n")
-    .map((x) => x.trim())
-    .filter(Boolean);
   const {
-    mutate: confirm,
+    mutate,
     isPending: busy,
     error,
   } = useMutation({
     mutationFn: async () => {
-      await api(base + "/teach-task/" + value.draftId + "/confirm", { name, steps });
+      if (value.recording) {
+        const rpc = rpcForSpace(spaceId);
+        await rpc.skills.updateDraft({ skillId: value.draftId, ...draft });
+        await rpc.skills.save({ skillId: value.draftId, name: draft.name });
+      } else if (!preview) {
+        const result = await api<Preview>(
+          `${base}/teach-task`,
+          { action: "preview", draftId: value.draftId, threadId, revision, draft, sample },
+          "POST",
+          undefined,
+          spaceId,
+        );
+        update(result.revision);
+        show(result);
+        return;
+      } else
+        await api(
+          `${base}/teach-task/${value.draftId}/confirm`,
+          { threadId, digest: preview.digest, revision },
+          "POST",
+          undefined,
+          spaceId,
+        );
       await Promise.all([
         cache.invalidateQueries({ queryKey: ["composer-v4"] }),
         cache.invalidateQueries({ queryKey: ["torchling", "bot-skills"] }),
+        cache.invalidateQueries({ predicate: (q) => q.queryKey.includes("skills") }),
       ]);
-      saved("已学会「" + name + "」，输入 / 即可调用");
+      saved(`已保存到个人技能库 · ${draft.name}`);
     },
   });
   return (
     <section
-      className="max-h-[57dvh] space-y-3 overflow-y-auto rounded-2xl border bg-card p-4 text-body-sm shadow-md"
+      className="max-h-[55dvh] space-y-3 overflow-y-auto rounded-2xl border bg-card p-4 text-body-sm"
       aria-label="技能提炼确认卡"
     >
-      <div className="flex items-center gap-2">
-        <BookOpenCheck size={18} className="text-tone-jade" />
-        <strong className="flex-1">任务示教 → 技能提炼确认卡</strong>
-        <Button type="button" variant="ghost" size="icon-sm" aria-label="关闭草案" onClick={close}>
-          <X size={15} />
-        </Button>
-      </div>
-      <Input
-        aria-label="技能名"
-        value={name}
-        disabled={!canEdit || busy}
-        maxLength={100}
-        onChange={(e) => setName(e.target.value)}
-      />
-      <p>触发条件为{draft.triggerWhen}</p>
-      <Textarea
-        rows={6}
-        aria-label="技能步骤，每行一步"
-        disabled={!canEdit || busy}
-        value={body}
-        onChange={(e) => setBody(e.target.value)}
-      />
-      <p className="text-muted-foreground">每行一步，依赖工具 {draft.tools.join("、") || "无"}</p>
-      <strong>验收检查点</strong>
-      <ul className="list-inside list-disc">
-        {draft.acceptanceCriteria.map((v) => (
-          <li key={v}>{v}</li>
-        ))}
-      </ul>
+      <strong>个人技能草案</strong>
+      <label htmlFor={`${value.draftId}-name`} className="grid gap-1">
+        技能名
+        <Input
+          id={`${value.draftId}-name`}
+          disabled={busy}
+          maxLength={80}
+          value={draft.name}
+          onChange={(e) => {
+            set({ ...draft, name: e.target.value });
+            show(undefined);
+          }}
+        />
+      </label>
+      {(Object.keys(labels) as (keyof SkillPlaybook)[]).map((key) => {
+        const field = draft.playbook[key];
+        return (
+          <label htmlFor={value.draftId + key} key={key} className="grid gap-1">
+            {labels[key]}
+            <Textarea
+              id={value.draftId + key}
+              rows={key === "steps" ? 4 : 2}
+              disabled={busy}
+              value={Array.isArray(field) ? field.join("\n") : field}
+              onChange={(e) => {
+                show(undefined);
+                set({
+                  ...draft,
+                  playbook: {
+                    ...draft.playbook,
+                    [key]: Array.isArray(field) ? e.target.value.split("\n") : e.target.value,
+                  },
+                });
+              }}
+            />
+          </label>
+        );
+      })}
+      {!value.recording && (
+        <label htmlFor={`${value.draftId}-sample`} className="grid gap-1">
+          只读试跑样例
+          <Textarea
+            id={`${value.draftId}-sample`}
+            rows={2}
+            maxLength={4000}
+            value={sample}
+            disabled={busy}
+            onChange={(e) => {
+              example(e.target.value);
+              show(undefined);
+            }}
+          />
+        </label>
+      )}
+      {preview && (
+        <div role="status" className="space-y-1 break-words rounded-xl bg-muted p-3">
+          <strong>模拟预览，未执行操作</strong>
+          <p>输入　{sample}</p>
+          <p>预期输出　{preview.result.output}</p>
+          <p>审批边界　{preview.result.boundaries}</p>
+          <p>失败处理　{preview.result.failure}</p>
+        </div>
+      )}
       {error && <Notice tone="error">{error.message}</Notice>}
-      {canEdit ? (
+      <div className="flex flex-wrap gap-2">
+        <Button type="button" variant="ghost" disabled={busy} onClick={close}>
+          取消
+        </Button>
         <Button
           type="button"
-          className="w-full"
-          disabled={busy || !name.trim() || !steps.length}
-          onClick={() => void confirm()}
+          disabled={
+            busy ||
+            !draft.name.trim() ||
+            !Object.values(draft.playbook).every((x) =>
+              Array.isArray(x) ? x.length && x.every((v) => v.trim()) : x.trim(),
+            ) ||
+            (!value.recording && !sample.trim())
+          }
+          onClick={() => mutate()}
         >
-          {busy ? "正在保存…" : "确认学会并保存为技能"}
+          {busy ? "处理中…" : preview || value.recording ? "确认保存为个人技能" : "只读试跑"}
         </Button>
-      ) : (
-        <p>只有该 Bot 的管理者能保存技能。</p>
-      )}
+      </div>
     </section>
   );
 }

@@ -27,6 +27,7 @@ async function cancelIssued(ctx: Context, g: Group, period: string) {
 }
 
 async function close(ctx: Context, g: Group, target: Participant, reason: "leave" | "remove") {
+  check(!g.dissolved_at, 403);
   const period = target.participant_id;
   const result = await ctx.tx.query(
     `UPDATE torchling_governance.group_participants t

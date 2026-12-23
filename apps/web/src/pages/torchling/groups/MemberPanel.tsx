@@ -1,8 +1,11 @@
-import { Button, SectionHeading } from "@rakazo/ui-web";
+import { Button, Input, SectionHeading } from "@rakazo/ui-web";
 import { Badge } from "@rakazo/ui-web/components/ui/badge";
+import { useState } from "react";
+import { TorchlingModal } from "../../../components/TorchlingModal";
 import { useSave } from "../../../lib/query/query";
 import { Identity } from "../ConversationPanel";
-import { leaveGroup, removeMember, revokeMember, setRole } from "./api";
+import type { LifecycleDetail } from "./api";
+import { changeGroup, leaveGroup, removeMember, revokeMember, setRole } from "./api";
 import type { GroupPermissions, Member, Role } from "./types";
 
 function roleBadge(role: Role) {
@@ -11,6 +14,7 @@ function roleBadge(role: Role) {
   );
 }
 export function MemberPanel({
+  group,
   members,
   permissions,
   meId,
@@ -18,6 +22,7 @@ export function MemberPanel({
   uid,
   spaceId,
 }: {
+  group?: LifecycleDetail["group"];
   members: Member[];
   permissions: GroupPermissions;
   meId: string;
@@ -40,7 +45,19 @@ export function MemberPanel({
   });
 
   return (
-    <aside aria-label="群成员" className="w-72 shrink-0 overflow-y-auto border-s bg-dialog p-4">
+    <aside
+      aria-label="群成员"
+      className="w-72 max-w-full shrink-0 overflow-y-auto border-s bg-dialog p-4"
+    >
+      {permissions.canSetRole && group?.myPeriod && (
+        <GroupControls
+          group={group}
+          space={spaceId}
+          period={group.myPeriod}
+          candidates={members.filter((m) => m.kind === "human" && m.id !== meId)}
+          stale={stale}
+        />
+      )}
       <SectionHeading variant="label">群成员</SectionHeading>
       {members.map((m) => (
         <MemberRow
@@ -146,6 +163,133 @@ function MemberRow({
             </Button>
           )}
         </div>
+      )}
+    </div>
+  );
+}
+
+function GroupControls({
+  group,
+  space,
+  period,
+  candidates,
+  stale,
+}: {
+  group: LifecycleDetail["group"];
+  space: string;
+  period: string;
+  candidates: Member[];
+  stale: readonly (readonly string[])[];
+}) {
+  const [form, open] = useState<{
+    action: "rename" | "transfer" | "dissolve";
+    requestId: string;
+  }>();
+  const [text, set] = useState("");
+  const [target, choose] = useState<Member>();
+  const labels = { rename: "修改群名", transfer: "转让群主", dissolve: "解散群" };
+  const change = useSave({
+    save: async () => {
+      if (!form) throw Error("请重新选择操作");
+      return changeGroup(group.groupId, space, {
+        ...form,
+        period,
+        expectedVersion: group.version,
+        confirmed: true,
+        ...(form.action === "rename"
+          ? { title: text.trim() }
+          : form.action === "transfer"
+            ? { target: target?.participantId }
+            : { confirmation: text }),
+      });
+    },
+    stale: [...stale],
+    onSaved: () => open(undefined),
+    failed: "群信息已变化，请刷新后重试。",
+  });
+  const action = form?.action;
+  return (
+    <div className="mb-3 border-b pb-2">
+      <div className="flex flex-wrap gap-1">
+        {(["rename", "transfer", "dissolve"] as const).map((a) => (
+          <Button
+            key={a}
+            size="xs"
+            variant="ghost"
+            disabled={a === "transfer" && !candidates.length}
+            onClick={() => {
+              set(a === "rename" ? group.name : "");
+              choose(undefined);
+              open({ action: a, requestId: crypto.randomUUID() });
+            }}
+          >
+            {labels[a]}
+          </Button>
+        ))}
+      </div>
+      {form && action && (
+        <TorchlingModal
+          title={labels[action]}
+          busy={change.pending}
+          onClose={() => open(undefined)}
+          size="sm"
+          footer={
+            <>
+              <Button variant="outline" disabled={change.pending} onClick={() => open(undefined)}>
+                取消
+              </Button>
+              <Button
+                variant={action === "rename" ? "default" : "destructive"}
+                disabled={
+                  change.pending ||
+                  (action === "transfer"
+                    ? !target
+                    : action === "rename"
+                      ? !text.trim() || text.trim() === group.name
+                      : text !== group.name)
+                }
+                onClick={() => change.run()}
+              >
+                确认{labels[action]}
+              </Button>
+            </>
+          }
+        >
+          <div className="space-y-3 wrap-anywhere">
+            <strong>{group.name}</strong>
+            {action === "transfer" ? (
+              <>
+                <p>转让后你将成为普通成员。</p>
+                {candidates.map((m) => (
+                  <Button
+                    key={m.participantId}
+                    variant="outline"
+                    aria-pressed={target === m}
+                    onClick={() => choose(m)}
+                  >
+                    {m.name}
+                    {target === m ? " ✓" : ""}
+                  </Button>
+                ))}
+                {target && <p>确认将群主转给 {target.name}？</p>}
+              </>
+            ) : (
+              <>
+                <p>
+                  {action === "rename"
+                    ? "请输入新群名"
+                    : "群聊将永久停止发言、邀请和 Bot 回复。仍有权限的成员可以回看记录。请输入群名确认。"}
+                </p>
+                <Input
+                  aria-label={action === "rename" ? "新群名" : "输入群名确认"}
+                  value={text}
+                  maxLength={80}
+                  onChange={(event) => set(event.target.value)}
+                />
+              </>
+            )}
+          </div>
+        </TorchlingModal>
       )}
     </div>
   );

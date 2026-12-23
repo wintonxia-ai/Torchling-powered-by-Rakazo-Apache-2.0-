@@ -1,0 +1,169 @@
+import { randomUUID } from "node:crypto";
+import { createDb, runAsTenant } from "@rakazo/db";
+import { Hono } from "hono";
+import { expect, it, vi } from "vitest";
+import { mountDeskFiles } from "./chat-files.js";
+import { mountComposer } from "./composer-and-grok-permissions.js";
+import { composerAction, publicPlan } from "./composer-plans.js";
+
+it("produces a public proposal without an approval handle", () => {
+  const plan = publicPlan({ requestId: randomUUID(), threadId: "t", text: "整理进展" });
+  expect(plan.readOnly).toBe(true);
+  expect(plan).not.toHaveProperty("planId");
+});
+it("binds desk-file access before and after a read", async () => {
+  const session = {
+    actor: { userId: "owner", spaceId: "home", email: "a@example.test", isDeploymentOwner: false },
+    sessionId: "s1",
+  };
+  const request = async (values: string[]) => {
+    const app = new Hono();
+    const pool = {
+      query: async (sql: string) =>
+        sql.includes("workbench_targets") ? { rows: [{ space: values.shift() }] } : { rows: [] },
+    };
+    mountDeskFiles(app, pool as never, "http://localhost", "org", async () => session);
+    return (await app.request("/api/v1/torchling/desk-files/bot")).status;
+  };
+  expect(await request(["other"])).toBe(403);
+  expect(await request(["home", "other"])).toBe(403);
+  expect(await request(["home", "home"])).toBe(200);
+});
+const url = process.env.TORCHLING_COMPOSER_TEST_DATABASE;
+if (url)
+  it("checks a private plan and preview, fences stale versions and serializes duplicate approval", async () => {
+    const endpoint = new URL(url);
+    expect(endpoint.hostname).toBe("127.0.0.1");
+    expect(endpoint.username).toBe("rakazo_app");
+    expect(endpoint.pathname).toMatch(/^\/b(526|530)$/);
+    expect(Number(endpoint.port)).toBeGreaterThan(55000);
+    vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+    vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org");
+    vi.stubEnv("ENCRYPTION_KEY", "synthetic-isolated-composer-test-key-material-2026");
+    const { pool, prisma } = createDb(url, { encryptContent: true, poolMax: 6 });
+    try {
+      const actor = { userId: "owner", spaceId: "home" };
+      await runAsTenant(actor, async () => {
+        const { id: threadId } = await prisma.thread.findFirstOrThrow({
+          where: { botId: "bot" },
+          select: { id: true },
+        });
+        const app = new Hono();
+        const session = async () => ({
+          actor: { ...actor, email: "owner@example.test", isDeploymentOwner: false },
+          sessionId: "s1",
+        });
+        mountDeskFiles(app, pool, "http://localhost", "org", session);
+        mountComposer(app, pool, "org", prisma, session, {
+          runtime: { describe: () => ({ capabilities: { scripted: true } }) },
+        } as never);
+        const request = (path: string, space?: string) =>
+          app.request(`/api/v1/torchling/${path}`, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              ...(space ? { "x-rakazo-space-id": space } : {}),
+            },
+            body: JSON.stringify({ threadId, text: "示例", requestId: randomUUID() }),
+          });
+        const compact = `conversations/${threadId}/compact`;
+        expect((await request(compact)).status).toBe(403);
+        expect((await request(compact, "home")).status).toBe(503);
+        expect((await request("bots/bot/plans", "other")).status).toBe(403);
+        expect((await request("bots/bot/plans", "home")).status).toBe(503);
+        expect((await request("bots/bot/teach-task", "home")).status).toBe(503);
+        expect((await app.request("/api/v1/torchling/desk-files/bot")).status).toBe(200);
+        expect((await app.request("/api/v1/torchling/desk-files/absent")).status).toBe(403);
+        const card = {
+          goal: "起草",
+          duration: "10 分钟",
+          steps: ["检查"],
+          tools: ["无"],
+          resources: ["样本"],
+          risks: ["缺列表"],
+          acceptance: ["可核对"],
+          editable: ["范围"],
+        };
+        const draft = {
+          name: "私人草稿",
+          playbook: {
+            whenToUse: "整理清单",
+            inputs: ["项目"],
+            steps: ["汇总"],
+            howToCheck: "对照",
+            whatToReturn: "清单",
+            approvalBoundaries: "不得外发",
+            failureHandling: "请用户补充",
+          },
+        };
+        const infer = vi.fn(async () => JSON.stringify(card));
+        const common = {
+          ...actor,
+          org: "org",
+          threadId,
+          botId: "bot",
+          authorize: async () => {},
+          infer,
+        };
+        const input = { text: "整理", threadId, requestId: randomUUID() };
+        const proposal = await composerAction(prisma, { ...common, action: "plan", input });
+        if (!("planId" in proposal)) throw Error();
+        const approve = (digest = proposal.digest) =>
+          composerAction(prisma, {
+            ...common,
+            action: "approve",
+            id: proposal.planId,
+            input: { threadId, revision: proposal.revision, digest },
+          });
+        await expect(approve("a".repeat(64))).rejects.toMatchObject({ status: 409 });
+        const [a, b] = await Promise.all([approve(), approve()]);
+        expect(a).toHaveProperty("executionId");
+        expect(a).toEqual(b);
+        expect(infer).toHaveBeenCalledTimes(1);
+        infer.mockResolvedValueOnce(JSON.stringify(draft));
+        const skill = await composerAction(prisma, {
+          ...common,
+          action: "teach",
+          input: { threadId, text: "测试" },
+        });
+        if (!("draftId" in skill)) throw Error();
+        const save = (revision: number, digest: string) =>
+          composerAction(prisma, {
+            ...common,
+            action: "confirm",
+            id: skill.draftId,
+            input: { threadId, revision, digest },
+          });
+        await expect(save(1, "0".repeat(64))).rejects.toMatchObject({ status: 409 });
+        infer.mockResolvedValueOnce(
+          JSON.stringify({ output: "清单", boundaries: "只读", failure: "停止" }),
+        );
+        const preview = await composerAction(prisma, {
+          ...common,
+          action: "teach",
+          input: {
+            action: "preview",
+            threadId,
+            revision: 1,
+            draftId: skill.draftId,
+            draft,
+            sample: "清单",
+          },
+        });
+        if (!("result" in preview) || !preview.digest) throw Error();
+        await expect(save(preview.revision, preview.digest)).resolves.toMatchObject({
+          scope: "personal",
+        });
+        await expect(save(preview.revision, preview.digest)).resolves.toMatchObject({
+          skillId: skill.draftId,
+        });
+        await runAsTenant({ ...actor, userId: "staff" }, async () =>
+          expect(await prisma.taughtSkill.findUnique({ where: { id: skill.draftId } })).toBeNull(),
+        );
+      });
+    } finally {
+      await prisma.$disconnect();
+      await pool.end();
+      vi.unstubAllEnvs();
+    }
+  }, 45000);

@@ -17,9 +17,10 @@ import {
   UsersRound,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { TorchlingModal } from "../components/TorchlingModal";
+import { queryClient } from "../lib/query/query";
 import { useEventListener } from "../lib/use-event-listener";
 import { CompanyWorkspacesPage } from "../pages/auth/CompanyWorkspacesPage";
 import { WorkspaceDisks } from "../pages/auth/WorkspaceOverview";
@@ -43,6 +44,14 @@ import {
   spaceLink,
 } from "./file-spaces/client";
 import { FilePane, SpaceGuide } from "./file-spaces/FilePane";
+import {
+  authorizedList,
+  navigationAccess,
+  navigationKey,
+  pageMemory,
+  reportNavigationStatus,
+  usePageScroll,
+} from "./navigation-cache";
 import { useWorkspace } from "./workspace-context";
 
 const groups = [
@@ -90,14 +99,8 @@ function Workspaces() {
     </div>
   );
 }
-function readOpen(key: string) {
-  try {
-    const list: unknown = JSON.parse(localStorage.getItem(key) ?? "null");
-    if (Array.isArray(list)) return new Set<string>(list.filter((v) => typeof v === "string"));
-  } catch {
-    return new Set<string>();
-  }
-  return new Set<string>(groups.map((g) => g[0]));
+function readOpen(memory: ReturnType<typeof pageMemory>) {
+  return new Set<string>(memory.read()?.expanded ?? groups.map((g) => g[0]));
 }
 function Navigation({
   data,
@@ -120,14 +123,19 @@ function Navigation({
   create: () => void;
   request: RequestFiles;
 }) {
-  const { data: workspace } = useWorkspace();
+  const { data: workspace, activeSpaceId } = useWorkspace();
   const unavailable = !data.org
     ? []
     : workspace.spaces.filter(
         (s) => s.kind === "project" && !data.spaces.some((d) => d.native === s.id),
       );
   const [mobile, toggleMobile] = useState(false);
-  const key = "file-spaces/" + JSON.stringify([data.uid, data.org]);
+  const page = JSON.stringify(["space", data.org]);
+  const key = useMemo(
+    () => pageMemory(data.uid, activeSpaceId, page),
+    [data.uid, activeSpaceId, page],
+  );
+  const scroll = usePageScroll(data.uid, activeSpaceId, page, !!data.org);
   const [expanded, setOpen] = useState(() => readOpen(key));
   const [extra, setExtra] = useState<Record<string, DirectoryNode[]>>({});
   const [term, search] = useState(q);
@@ -136,11 +144,7 @@ function Navigation({
   const expand = useCallback(
     (value: Set<string>) => {
       setOpen(value);
-      try {
-        localStorage.setItem(key, JSON.stringify([...value]));
-      } catch {
-        fail("浏览器未允许保存展开状态");
-      }
+      key.save({ expanded: [...value] });
     },
     [key],
   );
@@ -268,7 +272,7 @@ function Navigation({
             </Button>
           </form>
         )}
-        <div className="min-h-0 flex-1 overflow-auto p-3">
+        <div ref={scroll} className="min-h-0 flex-1 overflow-auto p-3">
           <Link className={link} to="/w/space/board">
             <HardDrive className="size-4" />
             空间看板
@@ -362,7 +366,7 @@ function Navigation({
   );
 }
 function Browser({ scope, uid }: { scope: string; uid: string }) {
-  const { route, data: workspace } = useWorkspace();
+  const { route, data: workspace, activeSpaceId } = useWorkspace();
   const [params] = useSearchParams();
   const disk = params.get("disk"),
     native = route.split("/")[2];
@@ -370,7 +374,14 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
   const q = params.get("q") ?? "";
   const members = scope === "workspaces";
   const view = scope === "recent" || scope === "trash" ? scope : "";
-  const target = JSON.stringify([scope, disk, native, parent, q]);
+  const target = JSON.stringify([
+    navigationKey(uid, activeSpaceId),
+    scope,
+    disk,
+    native,
+    parent,
+    q,
+  ]);
   const abort = useRef(new AbortController());
   const request = useCallback<RequestFiles>(
     (op, values) => client(abort.current.signal)(op, values),
@@ -382,11 +393,13 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
   const [modal, show] = useState("");
   const [name, rename] = useState("");
   const [version, bump] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
   const refresh = useCallback(() => {
     show("");
+    queryClient.removeQueries({ queryKey: ["torchling", "disk-list", uid] });
     set(undefined);
     bump((i) => i + 1);
-  }, []);
+  }, [uid]);
   const navigate = useNavigate();
   useEventListener(document, "visibilitychange", () => {
     if (!modal && document.visibilityState === "visible") refresh();
@@ -394,11 +407,18 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
   useEffect(() => {
     const controller = new AbortController();
     abort.current = controller;
+    const epoch = navigationAccess().sessionEpoch;
     const fetchPage = client(controller.signal);
     let directoryReady = false;
     const load = async () => {
       const data = await fetchPage<Directory>("catalog");
-      if (data.uid !== uid) throw Error("账号已变化，请刷新");
+      controller.signal.throwIfAborted();
+      const access = navigationAccess();
+      if (access.sessionEpoch !== epoch || access.blocked) return;
+      if (data.uid !== uid || !data.org || (access.org && access.org !== data.org)) {
+        reportNavigationStatus(403, access.sessionEpoch);
+        throw Error("账号已变化，请刷新");
+      }
       data.spaces = data.spaces
         .filter((s) => groups.some(([kind]) => kind === s.kind))
         .map((s) => ({
@@ -422,23 +442,60 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
         return;
       }
       setCatalog(data);
-      const page = active
-        ? await fetchPage<Page>("list", {
-            ...fileParams(active),
-            parent,
-            q,
-            view: view || "normal",
+      if (!active) {
+        set({ target });
+        return;
+      }
+      // Only an independently verified catalog can unlock cached rows. Include disk
+      // rights in the key so a downgrade cannot reuse a manager's view.
+      const queryKey = [
+        "torchling",
+        "disk-list",
+        uid,
+        navigationKey(uid, active.id),
+        data.org,
+        active.permission,
+        active.authority,
+        active.owner_access,
+        target,
+      ];
+      const cacheable = access.uid === uid && !access.blocked;
+      const cached = cacheable ? queryClient.getQueryData<Page>(queryKey) : undefined;
+      if (cached) {
+        set({ target, active, page: cached });
+        setRefreshing(true);
+      }
+      const read = (signal: AbortSignal) =>
+        client(signal)<Page>("list", {
+          ...fileParams(active),
+          parent,
+          q,
+          view: view || "normal",
+        });
+      const page = cacheable
+        ? await queryClient.fetchQuery({
+            ...authorizedList,
+            queryKey,
+            queryFn: ({ signal }) => read(signal),
           })
-        : undefined;
+        : await read(controller.signal);
       controller.signal.throwIfAborted();
+      if (epoch !== navigationAccess().sessionEpoch) return;
+      setRefreshing(false);
       set({ target, active, page });
     };
     fail("");
     show("");
     set(undefined);
+    setRefreshing(false);
     void load().catch((e) => {
       if (!controller.signal.aborted) {
-        if (!directoryReady || failure(e).includes("权限")) setCatalog(undefined);
+        setRefreshing(false);
+        if (!directoryReady || !(e instanceof TypeError)) {
+          setCatalog(undefined);
+          set(undefined);
+          queryClient.removeQueries({ queryKey: ["torchling", "disk-list", uid] });
+        }
         fail(failure(e));
       }
     });
@@ -569,6 +626,11 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
                   <UsersRound />
                   空间权限
                 </Button>
+              )}
+              {refreshing && (
+                <span role="status" className="text-label text-muted-foreground">
+                  正在更新…
+                </span>
               )}
               <Button variant="ghost" size="sm" aria-label="刷新" onClick={refresh}>
                 <RefreshCw />

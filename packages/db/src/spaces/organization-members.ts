@@ -211,7 +211,7 @@ export async function listOrganizationMembers(
     prisma.member.findMany({
       where: {
         organizationId: input.organizationId,
-        ...(company ? { user: { deactivatedAt: null } } : {}),
+        ...(company && !canManage ? { user: { deactivatedAt: null } } : {}),
         // A guest never owns a Space, so one who does is a removal that stopped part way: they
         // stay listed until removing them again finishes it.
         OR: [
@@ -242,14 +242,18 @@ export async function listOrganizationMembers(
   const members = rows
     .map((row) => {
       const memberRole = organizationRole(row.role);
-      const manageable = canManage && memberRole !== "owner" && row.userId !== input.userId;
+      const manageable =
+        canManage &&
+        memberRole !== "owner" &&
+        row.userId !== input.userId &&
+        (!company || role === "owner" || memberRole === "member");
       return {
         userId: row.userId,
         ...row.user,
         role: memberRole,
         manageable,
         // A guest listed here is a removal that stopped part way: removing again finishes it.
-        roleChangeable: manageable && row.role !== GUEST_ROLE,
+        roleChangeable: manageable && row.role !== GUEST_ROLE && (!company || role === "owner"),
       };
     })
     .sort((a, b) => rank[a.role] - rank[b.role]);
@@ -619,6 +623,18 @@ async function existingAdminEpoch(
   >`SELECT epoch FROM torchling_governance.a_enterprise_admin_epochs WHERE org=${input.organizationId} AND user_id=${input.memberUserId} AND epoch>1`;
   return row?.epoch;
 }
+async function requireLocalCompanyMember(tx: Prisma.TransactionClient, org: string, uid: string) {
+  if (companyWorkspaceOrg() !== org) return;
+  const [member] = await tx.$queryRaw<
+    { id: string }[]
+  >`SELECT id FROM public."user" u WHERE u.id=${uid} AND u."deactivatedAt" IS NULL
+ AND NOT EXISTS(SELECT FROM public.scim_users WHERE "userId"=u.id)
+ AND NOT EXISTS(SELECT FROM public.scim_subjects WHERE "userId"=u.id)
+ AND NOT EXISTS(SELECT FROM public.scim_identity_tombstones WHERE "userId"=u.id)
+ AND NOT EXISTS(SELECT FROM public.account WHERE "userId"=u.id AND "providerId"<>'credential')
+ AND NOT EXISTS(SELECT FROM public.member WHERE "userId"=u.id AND "organizationId"<>${org}) FOR UPDATE`;
+  if (!member) throw new OrganizationAdminRequiredError();
+}
 export async function setOrganizationMemberRole(
   prisma: PrismaClient,
   input: {
@@ -632,6 +648,7 @@ export async function setOrganizationMemberRole(
     await lockOrganizationMembers(tx, input.organizationId);
     await requireMembershipManager(tx, input.organizationId, input.userId);
     const company = companyWorkspaceOrg() === input.organizationId;
+    await requireLocalCompanyMember(tx, input.organizationId, input.memberUserId);
     // The company manager check has locked the mapped shared Space. A
     // private-first company need not have a legacy default Space.
     const target = company
@@ -649,6 +666,13 @@ export async function setOrganizationMemberRole(
       : await memberRole(tx, input.organizationId, input.memberUserId);
     if (!target) throw new OrganizationMemberNotFoundError();
     if (target === "owner") throw new OrganizationOwnerUnchangeableError();
+    if (
+      input.userId === input.memberUserId ||
+      (company &&
+        (target === "admin" || input.role === "admin") &&
+        (await memberRole(tx, input.organizationId, input.userId)) !== "owner")
+    )
+      throw new OrganizationAdminRequiredError();
     await tx.member.update({
       where: {
         organizationId_userId: { organizationId: input.organizationId, userId: input.memberUserId },
@@ -701,6 +725,13 @@ export async function revokeOrganizationMember(
     });
     if (!target) throw new OrganizationMemberNotFoundError();
     if (isOwnerRole(target.role)) throw new OrganizationOwnerUnchangeableError();
+    await requireLocalCompanyMember(tx, input.organizationId, input.memberUserId);
+    if (
+      companyWorkspaceOrg() === input.organizationId &&
+      target.role === "admin" &&
+      (await memberRole(tx, input.organizationId, input.userId)) !== "owner"
+    )
+      throw new OrganizationAdminRequiredError();
     // The member trigger revokes governance identity and seats in this same transaction.
     if (target.role !== GUEST_ROLE)
       await tx.member.update({

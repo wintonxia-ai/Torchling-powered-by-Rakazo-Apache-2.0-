@@ -171,7 +171,7 @@ it("does not count a pending item, then immediately retries a stale same-thread 
     accepted = latest.sendMessage("hello", [], "receipt");
     expect(state()).toBe("待确认");
     expect(messageCount([{ ...message, id: "pending:x" }], { nonce: "n", phase: "待确认" })).toBe(
-      "待确认",
+      "0",
     );
   });
   expect(rpc.threads.send).not.toHaveBeenCalled();

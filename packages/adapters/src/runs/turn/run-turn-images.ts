@@ -7,6 +7,7 @@ import {
 } from "@rakazo/contracts";
 import { blocksToAgentHistoryText, textWithoutQuoteComments } from "@rakazo/core";
 import { MODEL_IMAGE_MAX_RAW_BYTES, prepareImageForModel } from "../../media/tool-result-image.js";
+import { attachmentText } from "../../storage/attachment-text.js";
 import { listCurrentTurnFiles } from "../../storage/thread-artifacts.js";
 import { currentTurnFilesInstruction } from "../../storage/thread-artifacts.prompt.js";
 import { loadReplyContext } from "../assembly/reply-context.js";
@@ -388,7 +389,16 @@ export async function claimRunSteering(
         context.signal,
       );
       if (files.length) pendingTurnFiles.push(item.blocks);
-      const filesInstruction = currentTurnFilesInstruction(files);
+      const filesInstruction = [
+        currentTurnFilesInstruction(files),
+        await attachmentText(
+          deps,
+          { ...context, threadId: lease.threadId, messageId: item.messageId },
+          item.blocks,
+        ),
+      ]
+        .filter(Boolean)
+        .join("\n");
       const answerReplyContext = currentTurn.resumeAnswerReplyContexts?.get(item.messageId);
       const reply =
         answerReplyContext === undefined

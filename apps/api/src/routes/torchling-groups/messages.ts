@@ -12,6 +12,7 @@ import { roster } from "./reads.js";
 import { bump, member } from "./store.js";
 
 export async function send(ctx: Context, g: Group, data: Send) {
+  check(!g.dissolved_at, 403);
   const sender = await member(ctx, g);
   const { tx, org, spaceId, userId } = ctx;
   const digest = createHash("sha256")

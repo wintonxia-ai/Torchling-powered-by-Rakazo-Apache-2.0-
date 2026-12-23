@@ -86,6 +86,14 @@ export async function topics(
         })
       : null;
   if (channel === "thread" && !thread) return null;
+  const boundary = thread
+    ? (
+        await pool.query<{ generation: number; startSeq: number; nextMessageSeq: number }>(
+          `SELECT generation,start_seq AS "startSeq",next_seq AS "nextMessageSeq" FROM torchling_governance.thread_boundary($1,$2,$3,$4,$5)`,
+          [org, spaceId, userId, conversation, botId],
+        )
+      ).rows[0]
+    : undefined;
   const seq = new Map<string, number>();
   let overflow = false;
   const marks = await exclusions(pool, scope, channel, conversation);
@@ -96,6 +104,7 @@ export async function topics(
       const messages = await db.message.findMany({
         where: {
           threadId: conversation ?? "",
+          ...(boundary ? { seq: { gte: boundary.startSeq } } : {}),
           thread: {
             userId,
             spaceId,
@@ -175,6 +184,7 @@ export async function topics(
   const hidden = new Set<string>();
   const archivedMessageIds: string[] = [...purged];
   const references = new Map<string, string>();
+  const previous: { id: string; prompt: string; answer: string }[] = [];
   if (thread) {
     const { rows } = await pool.query<{
       topic: string;
@@ -185,6 +195,36 @@ export async function topics(
  WHERE org=$1 AND uid=$2 AND space_id=$3 AND bot=$4 AND conversation=$5`,
       [org, userId, spaceId, botId, conversation],
     );
+    if (boundary?.generation && !change) {
+      const protectedIds = new Set([...purged, ...rows.flatMap((row) => row.entries)]);
+      const older = await db.message.findMany({
+        where: {
+          threadId: conversation,
+          seq: { lt: boundary.startSeq },
+          thread: {
+            userId,
+            spaceId,
+            botId,
+            groupId: null,
+            helperBotId: null,
+            externalConversationId: null,
+          },
+        },
+        orderBy: { seq: "desc" },
+        take: 200,
+        select: { id: true, seq: true, role: true, createdAt: true, blocks: true },
+      });
+      for (const card of threadTopics(
+        older.reverse().filter((m) => !protectedIds.has(m.id)),
+        denied,
+      ).reverse()) {
+        previous.push({
+          id: card.id,
+          prompt: card.prompt.slice(0, 1500),
+          answer: card.answer.slice(0, 1800),
+        });
+      }
+    }
     for (const { topic, entries, reference } of rows) {
       // The 200-message window may cut off just the beginning of the oldest frame.
       const card = cards.find((c) => c.id === topic || (overflow && entries.includes(c.id)));
@@ -331,7 +371,7 @@ export async function topics(
   });
   return {
     conversationId: conversation,
-    ...(thread ? { archivedMessageIds } : {}),
+    ...(thread ? { archivedMessageIds, boundary: boundary && { ...boundary, previous } } : {}),
     rolling: digest
       ? {
           digest,

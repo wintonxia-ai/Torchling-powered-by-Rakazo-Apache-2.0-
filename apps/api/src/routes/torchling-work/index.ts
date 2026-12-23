@@ -245,7 +245,7 @@ export function mountTorchlingWork(
         if (error instanceof ClientError)
           return c.json(
             { error: error.message, code: error.code },
-            error.kind === "FORBIDDEN" ? 403 : 409,
+            error.kind === "FORBIDDEN" ? 403 : error.code === "REVIEW_UNAVAILABLE" ? 503 : 409,
           );
         throw error;
       }

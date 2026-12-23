@@ -162,6 +162,8 @@ it("opens settings in place and routes Edit from General to the account without 
     "通用",
     "账户",
     "保管库",
+    "记忆",
+    "语音",
   ]);
   await open("Edit");
   expect(dialog.querySelector("nav [aria-current=page]")?.textContent).toBe("账户");
@@ -279,7 +281,8 @@ it("blocks invitation and vault for an ordinary member with a personal home", as
   await open("设置");
   const nav = document.querySelector("[role=dialog] nav")!;
   expect(nav.textContent).not.toContain("保管库");
-  expect(nav.textContent).not.toMatch(/模型|记忆|语音/);
+  expect(nav.textContent).not.toContain("模型");
+  expect(nav.textContent).toBe("通用账户记忆语音");
   await open("账户");
   expect(document.body.textContent).not.toContain("邀请成员");
 });

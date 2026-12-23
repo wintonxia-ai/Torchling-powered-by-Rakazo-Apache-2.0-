@@ -1,7 +1,8 @@
+import { i18n } from "@lingui/core";
 import { t } from "@lingui/core/macro";
 import { Trans } from "@lingui/react/macro";
 import type { BotAvatarSet } from "@rakazo/contracts";
-import { resolveBotAvatarSet } from "@rakazo/contracts";
+import { BOT_COLOR_LIST, BotAvatarValueSchema, resolveBotAvatarSet } from "@rakazo/contracts";
 import {
   botLookState,
   botLookWithColor,
@@ -11,7 +12,6 @@ import {
   torchlingAvatarRole,
 } from "@rakazo/core";
 import {
-  BOT_COLORS,
   BotAvatar,
   BotShapePreview,
   Dialog,
@@ -21,6 +21,7 @@ import {
   DialogHeader,
   DialogTitle,
   defaultBotAvatarValue,
+  FieldError,
   Tabs,
   TabsContent,
   TabsList,
@@ -29,7 +30,21 @@ import {
 import { Button } from "@rakazo/ui-web/components/ui/button";
 import { Check, Pencil, Sparkles, Upload, X } from "lucide-react";
 import type { ClipboardEvent, DragEvent } from "react";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+
+const colorNames: Record<string, string> = {
+  white: "白色",
+  violet: "紫色",
+  green: "翠绿色",
+  orange: "橙色",
+  cyan: "青色",
+  blue: "蓝色",
+  yellow: "金黄色",
+  brown: "棕色",
+  red: "红色",
+  magenta: "粉色",
+  gray: "灰色",
+};
 
 /**
  * The shape grid and color row for a bot's look. With `organicIdentities`, the grid also offers
@@ -42,15 +57,18 @@ export function BotLookPicker({
   organicIdentities,
   avatarSet = "organic",
   onAvatarSetChange,
+  privateStudio,
   onChange,
 }: {
   value: string;
   identity?: string;
   organicIdentities?: readonly string[];
   avatarSet?: BotAvatarSet;
+  privateStudio?: boolean;
   onAvatarSetChange?: (set: BotAvatarSet, value: string) => void;
   onChange: (value: string, identity?: string) => void;
 }) {
+  const chinese = privateStudio || i18n.locale?.startsWith("zh");
   const {
     photo,
     shapeIndex,
@@ -60,7 +78,6 @@ export function BotLookPicker({
 
   return (
     <div className="space-y-4">
-      {/* Only one bot's own editor overrides the account's set; a new bot takes the default. */}
       {onAvatarSetChange ? (
         <Tabs
           value={avatarSet}
@@ -68,9 +85,9 @@ export function BotLookPicker({
             onAvatarSetChange(resolveBotAvatarSet(next), defaultBotAvatarValue(value))
           }
         >
-          <TabsList className="w-full" aria-label={t`Icon set`}>
+          <TabsList className="w-full" aria-label={chinese ? "头像类型" : t`Icon set`}>
             <TabsTrigger value="organic" className="flex-1">
-              <Trans>Original</Trans>
+              {chinese ? "形象与颜色" : <Trans>Original</Trans>}
             </TabsTrigger>
             <TabsTrigger value="rakazo" className="flex-1">
               炬灵
@@ -131,7 +148,7 @@ export function BotLookPicker({
                 <BotShapePreview
                   key={organicIdentity}
                   identity={organicIdentity}
-                  label={t`Shape ${index + 1}`}
+                  label={chinese ? `自然形象 ${index + 1}` : t`Shape ${index + 1}`}
                   color={currentColor}
                   selected={isDefaultLook && identity === organicIdentity}
                   onClick={() => onChange(currentColor, organicIdentity)}
@@ -141,6 +158,7 @@ export function BotLookPicker({
                 <BotShapePreview
                   key={key}
                   shapeIndex={index}
+                  label={chinese ? undefined : key}
                   color={currentColor}
                   selected={shapeIndex === index}
                   onClick={() => onChange(botLookWithShape(currentColor, index))}
@@ -156,14 +174,14 @@ export function BotLookPicker({
               </div>
             )}
             <div className="grid grid-cols-6 place-items-center gap-2">
-              {BOT_COLORS.map((color) => {
+              {BOT_COLOR_LIST.map(({ hex: color, id, name }) => {
                 const selected = currentColor.toLowerCase() === color.toLowerCase() && !photo;
                 return (
                   <button
                     key={color}
                     type="button"
                     onClick={() => onChange(botLookWithColor(value, color))}
-                    aria-label={t`Color ${color}`}
+                    aria-label={chinese ? (colorNames[id] ?? name) : t`Color ${color}`}
                     aria-pressed={selected}
                     className={`size-6 rounded-full border transition-transform hover:scale-110 active:scale-95 focus-visible:ring-2 focus-visible:ring-ring ${
                       selected
@@ -188,7 +206,8 @@ export interface AvatarStudioPopoverProps {
   status?: string;
   avatarSet?: BotAvatarSet;
   size?: number;
-  onChange: (value: string, avatarSet?: BotAvatarSet) => void;
+  organicIdentities?: readonly string[];
+  onChange: (value: string, avatarSet?: BotAvatarSet, identity?: string) => void;
   disabled?: boolean;
   /** Asks the bot for pictures of itself in its chat; offered when its bots can make images. */
   onGenerate?: () => void;
@@ -199,58 +218,78 @@ export function AvatarStudioPopover({
   identity,
   status,
   avatarSet = "organic",
+  organicIdentities,
   size = 72,
   onChange,
   disabled = false,
   onGenerate,
 }: AvatarStudioPopoverProps) {
+  const privateStudio = !!organicIdentities;
   const [open, setOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<"bot" | "upload">("bot");
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const [imageError, fail] = useState("");
+  const preview = useRef<string | null>(null);
+  function release() {
+    if (preview.current) URL.revokeObjectURL(preview.current);
+    preview.current = null;
+  }
+  useEffect(() => release, []);
+  function changeOpen(next: boolean) {
+    release();
+    fail("");
+    setDragOver(false);
+    setOpen(next);
+  }
 
   function restoreDefaultAvatar() {
     const next = defaultBotAvatarValue(value);
     if (next !== value) onChange(next);
   }
 
-  function processImageFile(file: File) {
-    if (!file.type.startsWith("image/")) return;
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const src = event.target?.result as string;
-      if (!src) return;
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement("canvas");
-        const ctx = canvas.getContext("2d");
-        const targetSize = 256;
-        canvas.width = targetSize;
-        canvas.height = targetSize;
-        if (!ctx) return;
-
-        ctx.beginPath();
-        ctx.arc(targetSize / 2, targetSize / 2, targetSize / 2, 0, Math.PI * 2);
-        ctx.clip();
-
-        const minDim = Math.min(img.width, img.height);
-        const sx = (img.width - minDim) / 2;
-        const sy = (img.height - minDim) / 2;
-        ctx.drawImage(img, sx, sy, minDim, minDim, 0, 0, targetSize, targetSize);
-
-        onChange(canvas.toDataURL("image/webp", 0.9));
-        setOpen(false);
-      };
+  async function processImageFile(file: File) {
+    release();
+    fail("");
+    if (!["image/jpeg", "image/png", "image/webp", "image/gif"].includes(file.type))
+      return fail("请选择 JPG、PNG、WebP 或 GIF 图片");
+    if (!file.size || file.size > 5 * 1024 * 1024) return fail("请选择不超过 5 MB 的非空图片");
+    const src = URL.createObjectURL(file);
+    preview.current = src;
+    const img = new Image();
+    try {
       img.src = src;
-    };
-    reader.readAsDataURL(file);
+      await img.decode();
+      if (preview.current !== src) return;
+      const { naturalWidth: width, naturalHeight: height } = img;
+      if (!width || !height || width * height > 32000000)
+        return fail("图片尺寸无效或过大，请缩小后再试");
+      const canvas = document.createElement("canvas");
+      const size = 256;
+      canvas.width = canvas.height = size;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) return fail("无法处理图片，请重试");
+      const side = Math.min(width, height);
+      ctx.beginPath();
+      ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.drawImage(img, (width - side) / 2, (height - side) / 2, side, side, 0, 0, size, size);
+      const photo = BotAvatarValueSchema.safeParse(canvas.toDataURL("image/webp", 0.9));
+      if (!photo.success) return fail("图片转换失败，请选择其他图片");
+      onChange(photo.data);
+      changeOpen(false);
+    } catch {
+      if (preview.current === src) fail("图片无法读取，请选择其他图片");
+    } finally {
+      if (preview.current === src) release();
+    }
   }
 
   function handleDrop(event: DragEvent<HTMLButtonElement>) {
     event.preventDefault();
     setDragOver(false);
     const file = event.dataTransfer.files?.[0];
-    if (file) processImageFile(file);
+    if (file) void processImageFile(file);
   }
 
   function handlePaste(event: ClipboardEvent<HTMLButtonElement>) {
@@ -261,7 +300,7 @@ export function AvatarStudioPopover({
       if (!item?.type.startsWith("image/")) continue;
       const file = item.getAsFile();
       if (file) {
-        processImageFile(file);
+        void processImageFile(file);
         break;
       }
     }
@@ -272,9 +311,9 @@ export function AvatarStudioPopover({
       <button
         type="button"
         disabled={disabled}
-        onClick={() => setOpen(true)}
+        onClick={() => changeOpen(true)}
         className="group relative cursor-pointer rounded-2xl outline-none transition-transform hover:scale-[1.03] focus-visible:ring-2 focus-visible:ring-ring"
-        aria-label={t`Customize bot avatar`}
+        aria-label={privateStudio ? "自定义 Bot 头像" : t`Customize bot avatar`}
         data-testid="avatar-studio-trigger"
       >
         <BotAvatar
@@ -284,31 +323,37 @@ export function AvatarStudioPopover({
           status={status}
           avatarSet={avatarSet}
         />
-        <div className="absolute -right-1 -bottom-1 flex size-6 items-center justify-center rounded-full border-2 border-background bg-secondary text-foreground shadow-md opacity-0 transition group-hover:scale-110 group-hover:opacity-100 group-focus-visible:opacity-100 [@media(hover:none)]:opacity-100">
+        <div
+          className={`absolute -right-1 -bottom-1 flex size-6 items-center justify-center rounded-full border-2 border-background bg-secondary text-foreground shadow-md transition group-hover:scale-110 ${privateStudio ? "" : "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 [@media(hover:none)]:opacity-100"}`}
+        >
           <Pencil size={12} strokeWidth={2.2} />
         </div>
       </button>
 
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog open={open} onOpenChange={changeOpen}>
         <DialogContent
           showCloseButton={false}
-          className="w-[360px] max-w-full gap-4 rounded-3xl p-6 sm:max-w-[360px]"
+          className="w-[360px] max-h-[90dvh] max-w-[calc(100vw-2rem)] gap-4 overflow-y-auto rounded-3xl p-6 sm:max-w-[360px]"
           data-testid="avatar-studio"
         >
           <DialogHeader className="flex-row items-center justify-between space-y-0">
             <DialogTitle className="text-body font-semibold tracking-tight">
-              <Trans>Avatar Studio</Trans>
+              {privateStudio ? "头像工作室" : <Trans>Avatar Studio</Trans>}
             </DialogTitle>
             <DialogDescription className="sr-only">
-              <Trans>Choose a bot shape, color, or upload an image</Trans>
+              {privateStudio ? (
+                "选择炬灵头像、形象与颜色，或上传图片"
+              ) : (
+                <Trans>Choose a bot shape, color, or upload an image</Trans>
+              )}
             </DialogDescription>
             <Button
               variant="ghost"
               size="icon-sm"
               type="button"
-              onClick={() => setOpen(false)}
+              onClick={() => changeOpen(false)}
               className="rounded-full text-muted-foreground"
-              aria-label={t`Close`}
+              aria-label={privateStudio ? "关闭" : t`Close`}
             >
               <X size={16} />
             </Button>
@@ -326,16 +371,20 @@ export function AvatarStudioPopover({
 
           <Tabs
             value={activeTab}
-            onValueChange={(next) => setActiveTab(next as "bot" | "upload")}
+            onValueChange={(next) => {
+              release();
+              fail("");
+              setActiveTab(next as "bot" | "upload");
+            }}
             className="gap-4"
           >
             <div className="flex items-center justify-between border-b border-border pb-1">
               <TabsList className="rounded-full">
                 <TabsTrigger value="bot" className="rounded-full px-3 text-label">
-                  <Trans>Bot</Trans>
+                  {privateStudio ? "内置头像" : <Trans>Bot</Trans>}
                 </TabsTrigger>
                 <TabsTrigger value="upload" className="rounded-full px-3 text-label">
-                  <Trans>Upload</Trans>
+                  {privateStudio ? "上传图片" : <Trans>Upload</Trans>}
                 </TabsTrigger>
               </TabsList>
 
@@ -343,10 +392,14 @@ export function AvatarStudioPopover({
                 variant="ghost"
                 size="sm"
                 type="button"
-                onClick={restoreDefaultAvatar}
+                onClick={() => {
+                  release();
+                  fail("");
+                  restoreDefaultAvatar();
+                }}
                 className="text-label text-muted-foreground"
               >
-                <Trans>Reset</Trans>
+                {privateStudio ? "重置" : <Trans>Reset</Trans>}
               </Button>
             </div>
 
@@ -355,14 +408,18 @@ export function AvatarStudioPopover({
                 value={value}
                 identity={identity}
                 avatarSet={avatarSet}
-                onChange={(next) => onChange(next)}
+                privateStudio={privateStudio}
+                organicIdentities={organicIdentities}
+                onChange={(next, picked) =>
+                  picked ? onChange(next, "organic", picked) : onChange(next)
+                }
                 onAvatarSetChange={(set, next) => onChange(next, set)}
               />
             </TabsContent>
             <TabsContent value="upload">
               <button
                 type="button"
-                aria-label={t`Image upload area`}
+                aria-label={privateStudio ? "选择头像图片" : t`Image upload area`}
                 onDragOver={(event) => {
                   event.preventDefault();
                   setDragOver(true);
@@ -380,23 +437,29 @@ export function AvatarStudioPopover({
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="image/*"
+                  accept="image/png,image/jpeg,image/webp,image/gif"
                   className="hidden"
                   onChange={(event) => {
                     const file = event.target.files?.[0];
-                    if (file) processImageFile(file);
+                    event.target.value = "";
+                    if (file) void processImageFile(file);
                   }}
                 />
                 <div className="mb-2 grid size-10 place-items-center rounded-full bg-secondary text-muted-foreground">
                   <Upload size={18} strokeWidth={1.8} />
                 </div>
                 <p className="text-body-sm font-medium text-muted-foreground">
-                  <Trans>Drag, drop, or paste an image</Trans>
+                  {privateStudio ? (
+                    "拖入或粘贴图片，最大 5 MB"
+                  ) : (
+                    <Trans>Drag, drop, or paste an image</Trans>
+                  )}
                 </p>
                 <span className="mt-3 rounded-lg bg-secondary px-3 py-1.5 text-label font-medium text-foreground">
-                  <Trans>Choose file</Trans>
+                  {privateStudio ? "选择图片" : <Trans>Choose file</Trans>}
                 </span>
               </button>
+              {imageError && <FieldError role="alert">{imageError}</FieldError>}
             </TabsContent>
           </Tabs>
 
@@ -407,7 +470,7 @@ export function AvatarStudioPopover({
                 size="sm"
                 type="button"
                 onClick={() => {
-                  setOpen(false);
+                  changeOpen(false);
                   onGenerate();
                 }}
               >
@@ -415,9 +478,9 @@ export function AvatarStudioPopover({
                 <Trans>Generate</Trans>
               </Button>
             ) : null}
-            <Button variant="secondary" size="sm" type="button" onClick={() => setOpen(false)}>
+            <Button variant="secondary" size="sm" type="button" onClick={() => changeOpen(false)}>
               <Check size={14} />
-              <Trans>Done</Trans>
+              {privateStudio ? "完成" : <Trans>Done</Trans>}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -119,6 +119,7 @@ export async function decide(ctx: Context, id: string, action: Decision) {
   );
   check(link, 404);
   const g = await lockGroup(ctx, link.group_id, true);
+  check(!g.dissolved_at, 403);
   const {
     rows: [row],
   } = await tx.query<InviteRow>(

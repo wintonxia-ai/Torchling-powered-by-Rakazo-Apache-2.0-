@@ -23,6 +23,14 @@ const rule = z.object({
 });
 export const reviewPolicySchema = z.object({
   org: z.string(),
+  privateGoal: z
+    .object({
+      revision: z.string().trim().min(1).max(64),
+      content: z.string().trim().min(1).max(16000),
+      approvedBy: z.string().trim().min(1),
+      approved: z.literal(true),
+    })
+    .optional(),
   standards: z.array(z.object({ digest: z.string(), rules: z.array(rule).min(1) })),
 });
 const task = z
@@ -43,8 +51,29 @@ export function reviewServices(
 ): Pick<PhaseOneServices, "resolveEntry" | "review"> {
   async function within<T>(e: Entry, s: Scope, fn: (db: Pick<PoolClient, "query">) => Promise<T>) {
     if (!e.orderTx) return transaction(r.pool, s, fn);
-    if ((e.kind !== "task" && e.kind !== "delegation" && e.kind !== "workflow") || !r.caller)
+    if (
+      (e.kind !== "task" &&
+        e.kind !== "delegation" &&
+        e.kind !== "workflow" &&
+        e.kind !== "goal") ||
+      !r.caller
+    )
       throw new ClientError("FORBIDDEN", "工作单身份未核实");
+    if (e.kind === "goal") {
+      const caller = await r.caller();
+      if (
+        !caller?.sessionId ||
+        caller.actor.spaceId !== s.spaceId ||
+        caller.actor.userId !== s.userId ||
+        e.phase !== "confirm"
+      )
+        throw new ClientError("FORBIDDEN", "目标身份未核实");
+      const role = await e.orderTx.query(
+        "select current_user as role,current_setting('TimeZone') as zone",
+      );
+      if (role.rows[0]?.role !== "rakazo_app" || role.rows[0]?.zone !== "UTC")
+        throw Error("数据库角色或时区未通过核验");
+    }
     await bindScope(e.orderTx, s);
     return fn(e.orderTx);
   }
@@ -76,7 +105,10 @@ export function reviewServices(
       threadId: subject.id,
       botId: e.fromBot ?? "review",
     };
-    const config = reviewPolicySchema.parse(r.policies);
+    const checked = reviewPolicySchema.safeParse(r.policies);
+    if (!checked.success)
+      throw new ClientError("CONFLICT", "目标审查策略未配置或无效", "REVIEW_UNAVAILABLE");
+    const config = checked.data;
     if (config.org !== r.org) throw new ClientError("FORBIDDEN", "企业规范来源不符");
     return within(e, s, async (db) => {
       const member = await membership(r, db, s);
@@ -97,10 +129,19 @@ export function reviewServices(
           ))
       )
         throw new ClientError("FORBIDDEN", "当前工作区不可用");
-      const applied = await activeSources(db, s);
+      const applied = await activeSources(
+        db,
+        s,
+        e.kind === "goal" ? config.privateGoal : undefined,
+      );
       const basis = applied.map((x) => reference(x.id, x.revision, x.content));
       if (!basis.some((x) => x.id === "enterprise") || basis.length < 2)
-        throw new ClientError("CONFLICT", "企业规范或组织纲领未生效");
+        throw new ClientError(
+          "CONFLICT",
+          e.kind === "goal"
+            ? "企业规范、组织纲领或已批准的私人目标规则尚未生效"
+            : "企业规范或组织纲领未生效",
+        );
       const scenario =
         e.kind === "workflow"
           ? "工作流"
@@ -119,6 +160,12 @@ export function reviewServices(
           affects: ["goal", "scope", "logic", "rules", "risk"],
         }));
       });
+      if (
+        e.kind === "goal" &&
+        (!dimensions.every((d) => standards.some((rule) => rule.dimension === d)) ||
+          new Set(standards.map((rule) => rule.constraint.id)).size !== standards.length)
+      )
+        throw new ClientError("CONFLICT", "目标规则维度不完整或约束编号重复", "REVIEW_UNAVAILABLE");
       guardConditions(standards.map((x) => x.constraint));
       guardSources(applied, standards);
       const values = [
@@ -239,7 +286,7 @@ export function reviewServices(
         },
         project: async (decision, version) => {
           if (decision.status !== "pass" || version !== subject.rev || !(await current()))
-            throw Error("确认条件发生变化");
+            throw new ClientError("CONFLICT", "确认条件发生变化");
           await within(e, s, async (db) => {
             const kind = e.phase === "confirm" ? "review-confirmed" : "review-projected";
             const prior = await db.query(
@@ -292,15 +339,19 @@ export function reviewServices(
     review: [
       async (_draft, _changes, _basis, tx) => {
         const value = stored.get(tx);
-        if (!value) throw Error("审查事务已失效");
+        if (!value) throw new ClientError("CONFLICT", "审查事务已失效");
         return value.input;
       },
       async (input, d, tx) => {
         const value = stored.get(tx);
-        if (!value || input !== value.input) throw Error("审查事务已失效");
+        if (!value || input !== value.input) throw new ClientError("CONFLICT", "审查事务已失效");
         const { s, e } = value;
         await within(e, s, async (db) => {
-          const current = await activeSources(db, s);
+          const current = await activeSources(
+            db,
+            s,
+            e.kind === "goal" ? reviewPolicySchema.parse(r.policies).privateGoal : undefined,
+          );
           if (
             digest(current.map((x) => reference(x.id, x.revision, x.content))) !==
             digest(input.basis)

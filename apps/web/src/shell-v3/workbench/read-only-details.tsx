@@ -17,7 +17,7 @@ import { PanelRight } from "lucide-react";
 import { useContext, useState } from "react";
 import { Link } from "react-router-dom";
 import { useReplyProfile } from "../../lib/models/reply-model";
-import { useMessageCount } from "../../pages/shell/composer/thread-delivery";
+import { messageCount } from "../../pages/shell/composer/thread-delivery";
 import { WorkflowFocusSummary } from "../../pages/torchling/workflows/AiOrgInternalWorkflowPanel";
 import { Slot } from "../Slot";
 import { useWorkspace } from "../workspace-context";
@@ -123,7 +123,7 @@ export function WorkbenchDetails({
       ? roster.filter((p) => p.id !== bot.id && (team || data.bots.some((b) => b.id === p.id)))
       : [];
   const messages = current?.messages.filter((m) => m.threadId === bot.threadId) ?? [];
-  const countLabel = useMessageCount(data.uid, bot, messages, !!mine && !!current && !supervised);
+  const countLabel = messageCount(messages);
   function renderFiles(archived: ReadonlySet<string>) {
     const files = sessionFiles(messages, archived);
     return (

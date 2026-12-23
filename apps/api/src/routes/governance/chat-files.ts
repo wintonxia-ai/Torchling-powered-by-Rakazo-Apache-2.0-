@@ -29,6 +29,7 @@ export async function chatFiles(
   channel: "bot" | "desk" | `assignment:${string}`,
   sessionId: string,
   conversationId?: string,
+  validate?: () => Promise<void>,
 ) {
   const scope = "org=$1 AND space_id=$2 AND owner_id=$3 AND bot=$4 AND channel=$5";
   const params = [org, space, uid, bot, channel];
@@ -77,8 +78,9 @@ export async function chatFiles(
           name: file.name,
           bytes: file.bytes,
         },
-        (p) =>
-          registerAsset(
+        async (p) => {
+          await validate?.();
+          return registerAsset(
             docs.pool,
             actor,
             {
@@ -96,7 +98,8 @@ export async function chatFiles(
               layer: channel === "bot" ? "public_bot_conv_owner" : "workbench_owner",
               perm: "edit",
             }),
-          ),
+          );
+        },
         (k) => referenced(docs, k),
       );
     } catch (e) {
@@ -181,7 +184,17 @@ export function mountDeskFiles(
         )
       ).rows[0]?.space;
     try {
-      const target = await current();
+      const target = await runAsTenant(session.actor, current);
+      const validate = async () => {
+        const fresh = await sessionFor(c.req.raw);
+        if (
+          fresh?.sessionId !== session.sessionId ||
+          fresh?.actor.userId !== userId ||
+          fresh.actor.spaceId !== spaceId ||
+          (await runAsTenant(session.actor, current)) !== target
+        )
+          throw Object.assign(Error("会话授权已撤回"), { code: "42501" });
+      };
       if (!target || (!assignment && target !== spaceId)) return denied();
       const response = await runAsTenant({ userId, spaceId: target }, () =>
         chatFiles(
@@ -193,9 +206,12 @@ export function mountDeskFiles(
           bot,
           assignment ? `assignment:${assignment}` : "desk",
           session.sessionId ?? "",
+          undefined,
+          validate,
         ),
       );
-      return (await current()) === target ? response : denied();
+      await validate();
+      return response;
     } catch (error) {
       if (error instanceof Error && "code" in error && error.code === "42501") return denied();
       throw error;

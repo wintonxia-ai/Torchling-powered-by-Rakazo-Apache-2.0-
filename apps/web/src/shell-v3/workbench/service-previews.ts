@@ -4,6 +4,7 @@ import { useState } from "react";
 import { withSpaceHeaders } from "../../lib/query/rpc";
 import { useEventListener } from "../../lib/use-event-listener";
 import { useLiveRefresh } from "../../stage-a/live/transport";
+import { navigationKey, verifyAccess } from "../navigation-cache";
 import type { PublicBot } from "../workspace-context";
 
 export function previewText(text: string) {
@@ -46,14 +47,20 @@ export function useServicePreviews(
 ) {
   const client = useQueryClient();
   const [hidden, hide] = useState(document.hidden);
-  const queryKey = ["torchling", "service-previews", uid, spaceId];
+  const queryKey = [
+    "torchling",
+    "service-previews",
+    uid,
+    spaceId,
+    navigationKey(uid, spaceId),
+    [...bots.keys()].sort(),
+  ];
   useLiveRefresh(() => result.isEnabled && result.refetch({ cancelRefetch: false }));
   const result = useQuery({
     queryKey,
     enabled: Boolean(spaceId && bots.size && !hidden),
-    gcTime: 0,
-    retry: false,
-    refetchOnMount: "always",
+    // These are chat excerpts, including non-public project messages.
+    ...verifyAccess,
     refetchOnWindowFocus: false,
     queryFn: async ({ signal }) => {
       const r = await fetch("/api/v1/torchling/workbench/service-previews", {
@@ -63,6 +70,7 @@ export function useServicePreviews(
       });
       if (!r.ok) throw Error("无法读取会话预览");
       const data: Snapshot = await r.json();
+      signal.throwIfAborted();
       if (data.uid !== uid || data.spaceId !== spaceId || !Array.isArray(data.items))
         throw Error("会话范围已变更");
       return data;

@@ -13,7 +13,7 @@ import type { SpaceQueries } from "../../../lib/query/query";
 import { queryClient } from "../../../lib/query/query";
 import type { createSpaceRpc } from "../../../lib/query/rpc";
 import { DeskContext } from "../../../shell-v3/workbench/target";
-import { readableDocuments } from "./document-mentions";
+import { searchDocuments } from "./document-mentions";
 
 export function useDocumentMentions(draftKey: string, inline?: string) {
   const desk = useContext(DeskContext);
@@ -24,37 +24,48 @@ export function useDocumentMentions(draftKey: string, inline?: string) {
     !card.assignmentId &&
     card.spaceId === desk.spaceId &&
     draftKey === `bot:${card.botId}`;
-  const [open, toggle] = useState(false);
-  const [filter, search] = useState("");
-  const query = open ? filter : (inline ?? "");
+  const [input, search] = useState("");
+  const [offset, page] = useState(0);
+  const query = inline ?? "";
+  useEffect(() => {
+    search(query);
+    page(0);
+  }, [query, draftKey, inline, desk?.uid, desk?.spaceId]);
   const list = useQuery({
-    queryKey: ["torchling", "readable-documents", desk?.uid, desk?.spaceId, card?.botId, query],
-    enabled: enabled && (open || inline !== undefined),
+    queryKey: [
+      "torchling",
+      "readable-documents",
+      desk?.uid,
+      desk?.spaceId,
+      card?.botId,
+      input,
+      offset,
+    ],
+    enabled: enabled && inline !== undefined,
     staleTime: 0,
     gcTime: 0,
     retry: false,
     refetchOnWindowFocus: "always",
     queryFn: ({ signal }) => {
-      if (!enabled) return [];
-      return readableDocuments(
+      if (!desk || !card || !enabled) throw Error("会话已失效");
+      return searchDocuments(
         { uid: desk.uid, spaceId: desk.spaceId, botId: card.botId },
         signal,
-        query,
+        input,
+        offset,
       );
     },
   });
   return {
     enabled,
-    open,
-    inline: inline !== undefined && !open,
-    query,
     list,
-    search,
-    show: (value: string) => {
+    query: input,
+    offset,
+    page,
+    search: (value: string) => {
       search(value);
-      toggle(true);
+      page(0);
     },
-    close: () => toggle(false),
   };
 }
 

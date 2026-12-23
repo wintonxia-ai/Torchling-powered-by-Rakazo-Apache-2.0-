@@ -5,6 +5,7 @@ import { bots, member } from "./store.js";
 
 type Summary = Group & {
   role: Role | null;
+  participant_id?: string;
   read_seq: number | null;
   pinned: boolean | null;
   muted: boolean | null;
@@ -12,11 +13,18 @@ type Summary = Group & {
 };
 
 function summary(row: Summary) {
-  const active = row.role !== null;
+  const active = row.role !== null && !row.dissolved_at;
   return {
     groupId: row.group_id,
     threadId: row.thread_id,
     name: row.name,
+    ...(row.role === null
+      ? {}
+      : {
+          version: Number(row.lifecycle_version ?? 1),
+          myPeriod: row.participant_id,
+          dissolved: !!row.dissolved_at,
+        }),
     active,
     role: row.role,
     cursor: active ? { readSeq: row.read_seq, pinned: row.pinned, muted: row.muted } : null,
@@ -27,7 +35,7 @@ function summary(row: Summary) {
 // Ordering never uses unfiltered activity, including messages sent after departure.
 async function summaries(ctx: Context, locked: string[]) {
   const { rows } = await ctx.tx.query<Summary>(
-    `SELECT c.group_id,c.thread_id,c.name,
+    `SELECT c.group_id,c.thread_id,c.name,c.lifecycle_version,c.dissolved_at,p.participant_id,
        CASE WHEN p.role='admin' AND NOT torchling_governance.group_management_open(c.org,c.space_id,c.group_id)
          THEN 'member' ELSE p.role END AS role,p.read_seq,p.pinned,p.muted,
        CASE WHEN p.participant_id IS NULL THEN 0 ELSE
