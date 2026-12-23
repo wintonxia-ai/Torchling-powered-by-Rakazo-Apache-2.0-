@@ -29,6 +29,7 @@ import { runtimePolicy } from "../../../packages/contracts/src/stage-a/local-run
 import { PrismaClient } from "../../../packages/db/src/database/client.js";
 import { acquire } from "../../../packages/local-runtime/src/cli/lock.js";
 import { enroll } from "../../../packages/local-runtime/src/cli/pair-store.js";
+import { clockMatrix } from "./clock-matrix.mjs";
 
 const api = createRequire(resolve("apps/api/package.json")),
   db = createRequire(resolve("packages/db/package.json"));
@@ -38,7 +39,7 @@ const { Hono } = api("hono"),
 const { Pool } = db("pg"),
   { PrismaPg } = db("@prisma/adapter-pg");
 const system = process.env;
-const cli = resolve("packages/local-runtime/dist/main.mjs");
+const cli = resolve(system.A5B_CLI ?? "packages/local-runtime/dist/main.mjs");
 assert(
   process.platform === "win32" && existsSync(cli) && system.NODE_TLS_REJECT_UNAUTHORIZED !== "0",
 );
@@ -113,17 +114,31 @@ function assertClean(value: string | Buffer) {
   for (const secret of secrets) assert(!value.includes(secret), "secret disclosure");
 }
 async function waitUntil(callback: () => boolean) {
-  const end = Date.now() + 30000;
+  const end = Date.now() + 75000;
   while (!callback()) {
     assert(Date.now() < end, "timeout");
     await delay(50);
   }
 }
-function command(args: string[], input = "", trusted = true) {
-  const p = spawn(process.execPath, [cli, ...args], {
+function command(
+  args: string[],
+  input = "",
+  trusted = true,
+  probe?: { version: string; skew: number; mode: string; engine?: string },
+) {
+  const binary = probe?.version === "3.0.6" ? resolve(system.A5B_CLOCK_LEGACY!) : cli;
+  const init = probe ? ["--require", join(import.meta.dirname, "clock-client.cjs")] : [];
+  const p = spawn(process.execPath, [...init, binary, ...args], {
     cwd: dir,
     windowsHide: true,
-    env: { ...env, PATH: dir, NODE_EXTRA_CA_CERTS: trusted ? cert : undefined },
+    env: {
+      ...env,
+      PATH: dir,
+      NODE_EXTRA_CA_CERTS: trusted ? cert : undefined,
+      ...(probe
+        ? { CLOCK_SKEW: String(probe.skew), CLOCK_CASE: probe.mode, TORCHLING_CODEX: probe.engine }
+        : {}),
+    },
   });
   children.add(p);
   observed.push(...p.spawnargs);
@@ -162,6 +177,11 @@ function command(args: string[], input = "", trusted = true) {
       return log;
     },
     log: () => log,
+    stop: async () => {
+      p.kill();
+      await done;
+      assertClean(log);
+    },
   };
 }
 const base = "/api/v1/torchling/stage-a/runtime/nodes/";
@@ -464,6 +484,39 @@ try {
   ] as Record<string, string>[])
     assert.equal((await reject("3.0.1-stage-a", "1", h))[0], 401);
   assert.equal((await reject("3.0.1-stage-a", "1", {}, "?q=test"))[0], 401);
+  if (system.A5B_CLOCK_LEGACY) {
+    step = "inventory clock matrix";
+    limitNext = false;
+    const token = Array.from(secrets)
+      .filter((v) => /^[0-9a-f]{64}$/.test(v))
+      .at(-1);
+    assert(token);
+    const matrix = await clockMatrix({
+      native,
+      command,
+      dir,
+      id,
+      token,
+      wss,
+      cert,
+      waitUntil,
+      pgVersion: (await admin.query("SHOW server_version")).rows[0].server_version,
+      snapshot: async () =>
+        (
+          await admin.query(
+            "SELECT last_capabilities_at, capabilities_digest, runtime_version FROM torchling_governance.a_runtime_nodes WHERE device_id=$1",
+            [id],
+          )
+        ).rows[0],
+      drop: () => live?.destroy(),
+      connections: () => upgrades,
+    });
+    console.log(JSON.stringify({ matrix }));
+    limitNext = true;
+    waitedMs = 0;
+    upgrades = 0;
+    ids.clear();
+  }
   step = "101 inventory";
   const client = command(["start"]);
   await waitUntil(() => client.log().includes("已连接并完成对账"));
@@ -542,7 +595,9 @@ try {
 } catch (error) {
   const code = error instanceof Error && "code" in error ? String(error.code) : "unspecified";
   const source =
-    error instanceof Error ? error.stack?.match(/pair-e2e\.mts:(\d+)/)?.[1] : undefined;
+    error instanceof Error
+      ? error.stack?.match(/(?:pair-e2e|clock-matrix)\.m[jt]s:(\d+)/)?.[1]
+      : undefined;
   console.error("Integration failed at " + step + " (" + code + ") line " + (source ?? "unknown"));
   process.exitCode = 1;
 } finally {

@@ -19,6 +19,8 @@ import {
   sealArtifact,
 } from "@rakazo/db";
 
+export { registerSpaceReader } from "./space-document-reader.js";
+
 const O_NOFOLLOW = constants.O_NOFOLLOW ?? 0;
 const CREATE_FLAGS = constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | O_NOFOLLOW;
 const HEAD_BYTES = 512;

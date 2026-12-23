@@ -5,7 +5,8 @@ import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import { mountCompanyPrivateChat } from "../../routes/company-private-chat.js";
 
-vi.mock("@rakazo/db", () => ({
+vi.mock("@rakazo/db", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@rakazo/db")>()),
   companyWorkspaceOrg: () => "org",
   projectChatAccessSql: "/* project-member */",
 }));
@@ -32,7 +33,7 @@ function fixture() {
   const state = {
     live: true,
     archived: false,
-    reason: null as null | "suspended" | "retired",
+    reason: null as null | "suspended" | "retired" | "revoked",
     project: false,
     removed: false,
     recipients: ["member"] as string[] | null,
@@ -50,6 +51,10 @@ function fixture() {
   const audience = () => ({
     representative: true,
     reason: state.reason,
+    // This snapshot authorizes the original audience. The next lookup may return
+    // no visible turns, which the presence and archived-history cases exercise.
+    history_reason:
+      state.recipients === null || state.recipients.includes(actor.userId) ? state.reason : null,
     can_send:
       state.recipients === null || state.recipients.includes(actor.userId) || state.applicant,
     applicant: state.applicant,
@@ -197,7 +202,7 @@ describe("current audience on the member route", () => {
     f.state.recipients = [];
     expect((await read()).status).toBe(403);
   });
-  it.each(["suspended", "retired"] as const)(
+  it.each(["suspended", "retired", "revoked"] as const)(
     "keeps %s history read-only even for an open audience",
     async (reason) => {
       const f = fixture();
@@ -212,8 +217,8 @@ describe("current audience on the member route", () => {
       });
       for (const path of ["", "/consent"]) {
         const res = await f.post(note, path);
-        expect(res.status).toBe(409);
-        expect(await res.json()).toMatchObject({ readOnlyReason: reason });
+        expect(res.status).toBe(403);
+        expect(await res.json()).toMatchObject({ error: "无法访问此私聊" });
       }
       f.state.recipients = [];
       expect((await f.get()).status).toBe(403);

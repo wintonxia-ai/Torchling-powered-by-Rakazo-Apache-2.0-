@@ -1,7 +1,6 @@
 import {
   Badge,
   Button,
-  buttonVariants,
   Checkbox,
   FieldLabel,
   Input,
@@ -17,7 +16,6 @@ import { skipToken, useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import type { ReactNode } from "react";
 import { useId, useState } from "react";
-import { Link } from "react-router-dom";
 import { Notice } from "../../../components/Notice";
 import { TorchlingModal } from "../../../components/TorchlingModal";
 import { useExternalLayer } from "../torchlink/external-layer";
@@ -36,6 +34,7 @@ import {
   timeRange,
   weekdays,
 } from "./model";
+import { NativeForm, RemoveEvent, useNativeEvents } from "./NativeEvents";
 import { ReadUnavailable } from "./ReadUnavailable";
 import { useWorkLayer, WorkScheduleLayer } from "./wave5/WorkScheduleLayer";
 
@@ -179,7 +178,7 @@ function Agenda({
     return (
       <button
         key={item.id}
-        data-event-id={item.id}
+        data-event-id={item.id.replace(/^external:/, "")}
         type="button"
         title={`${label} ${item.title}`}
         aria-label={`${label} ${item.title}`}
@@ -385,7 +384,16 @@ export function CalendarSection({
     : readable && !events.isFetching && !events.isError && events.data?.kind === "ready"
       ? events.data.value
       : null;
-  const rows = response?.items ?? [];
+  const scope = { uid, spaceId };
+  // The workspace route supplies the work layer even with no connected account.
+  // A standalone external account reader remains read-only.
+  const workspaceCalendar = !tutorial && workSpaces !== undefined;
+  const native = useNativeEvents(scope, from, to, workspaceCalendar);
+  const rows = [
+    ...native.rows,
+    ...(response?.items ?? []).map((e) => ({ ...e, id: "external:" + e.id })),
+  ];
+  const local = native.rows.find((e) => e.id === inspected);
   const calendars = new Map((response?.calendars ?? []).map((c) => [c.id, c.name]));
   for (const event of rows) {
     const source = event.calendarId ?? account.id;
@@ -414,7 +422,7 @@ export function CalendarSection({
           "event",
           selectedEvent?.id,
         ],
-    enabled: !!selectedEvent && readable && preview,
+    enabled: !!selectedEvent && !local && readable && preview,
     queryFn: tutorial
       ? skipToken
       : ({ signal }) =>
@@ -423,7 +431,7 @@ export function CalendarSection({
             spaceId,
             onUnauthorized,
             accountId: account.id,
-            eventId: inspected,
+            eventId: inspected.slice("external:".length),
             signal,
           }),
     retry: false,
@@ -431,14 +439,15 @@ export function CalendarSection({
     staleTime: 0,
     refetchOnWindowFocus: "always",
   });
-  const focused = !preview
-    ? selectedEvent
-    : !detail.isFetching &&
-        !detail.isError &&
-        detail.data?.kind === "ready" &&
-        detail.data.value.id === selectedEvent?.id
-      ? detail.data.value
-      : null;
+  const focused =
+    local || !preview
+      ? selectedEvent
+      : !detail.isFetching &&
+          !detail.isError &&
+          detail.data?.kind === "ready" &&
+          "external:" + detail.data.value.id === selectedEvent?.id
+        ? detail.data.value
+        : null;
   const tone = (event: CalendarEvent) =>
     sourceStyle([...calendars.keys()].indexOf(event.calendarId ?? account.id))[1];
   const move = (delta: number) =>
@@ -453,7 +462,12 @@ export function CalendarSection({
   const unit = period === "month" ? "个月" : period === "week" ? "周" : "一天";
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto">
-      {!external.connected && connectionBanner}
+      {!external.connected && connectionBanner && (
+        <details className="px-3 py-1 text-body-sm">
+          <summary>同步外部日历（选填）</summary>
+          {connectionBanner}
+        </details>
+      )}
       <header className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
         {heading}
         {layerOnly && <Badge variant="secondary">外部日程只读</Badge>}
@@ -470,7 +484,7 @@ export function CalendarSection({
           className="w-44"
           placeholder="搜索日程"
           aria-label="搜索日程"
-          disabled={!response && !work.available && !external.active}
+          disabled={!spaceId && !response && !work.available && !external.active}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
         />
@@ -483,7 +497,7 @@ export function CalendarSection({
             ))}
           </TabsList>
         </Tabs>
-        {!tutorial && (
+        {workspaceCalendar && (
           <Button size="sm" onClick={() => setCreating(true)}>
             <Plus aria-hidden className="size-4" />
             新建日程
@@ -491,26 +505,23 @@ export function CalendarSection({
         )}
       </header>
       {creating && !tutorial && (
-        <TorchlingModal title="新建日程" onClose={() => setCreating(false)}>
-          <p className="text-body-sm text-muted-foreground">
-            {external.connected || readable || account.state === "connected"
-              ? "当前日历仅支持查看。请在原日历中添加日程，或新建工作任务后安排日期。"
-              : "还没有连接日历。请前往应用中心配置日历，或新建工作任务后安排日期。"}
-          </p>
-          <div className="flex flex-wrap justify-end gap-2">
-            <Link
-              className={buttonVariants({ variant: "outline", size: "sm" })}
-              to="/w/capability/apps"
-            >
-              配置日历
-            </Link>
-            {!!workSpaces?.length && (
-              <Link className={buttonVariants({ size: "sm" })} to="/w/tasks?mode=create">
-                新建工作任务
-              </Link>
-            )}
-          </div>
-        </TorchlingModal>
+        <NativeForm
+          key={JSON.stringify([uid, spaceId])}
+          scope={scope}
+          date={selected}
+          close={() => setCreating(false)}
+          saved={(d) => {
+            pick(d);
+            setSearch("");
+            setHidden(new Set());
+            setCreating(false);
+          }}
+        />
+      )}
+      {native.query.isError && !tutorial && (
+        <Button variant="text" onClick={() => void native.query.refetch()}>
+          个人日程读取失败，重试
+        </Button>
       )}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
         <aside className="flex shrink-0 flex-wrap gap-4 overflow-auto border-e bg-dialog px-4 py-3 max-md:max-h-56 md:block md:w-[248px] md:space-y-5">
@@ -519,7 +530,7 @@ export function CalendarSection({
           </div>
           <WorkScheduleLayer layer={work} />
           {external.controls}
-          <div hidden={layerOnly || !calendars.size} className="space-y-2">
+          <div hidden={!calendars.size} className="space-y-2">
             <SectionHeading variant="label">{tutorial ? "示例日历" : "我的日历"}</SectionHeading>
             {account.id && !calendars.size && (
               <p className="text-label text-muted-foreground">等待连接日历</p>
@@ -543,36 +554,37 @@ export function CalendarSection({
               </FieldLabel>
             ))}
           </div>
-          {(response || !!selectedExternal?.length) && period === "month" && (
-            <section
-              aria-label="已选日期"
-              aria-live="polite"
-              className="min-w-0 w-full space-y-2 border-t pt-3 max-md:order-first"
-            >
-              <SectionHeading variant="label">{dayLabel(selected)}</SectionHeading>
-              {selectedExternal}
-              {!selectedExternal?.length && dayEvents(visible, selected).length === 0 ? (
-                <p className="text-label text-muted-foreground">这天没有外部会议。</p>
-              ) : (
-                dayEvents(visible, selected).map((event) => (
-                  <button
-                    type="button"
-                    onClick={() => inspect(event.id)}
-                    key={event.id}
-                    className={
-                      "block w-full wrap-anywhere rounded-lg border-s-[3px] p-2 text-start text-body-sm " +
-                      tone(event)
-                    }
-                  >
-                    <span className="block text-label text-muted-foreground">
-                      {timeRange(event)}
-                    </span>
-                    {event.title}
-                  </button>
-                ))
-              )}
-            </section>
-          )}
+          {(native.rows.length > 0 || response || !!selectedExternal?.length) &&
+            period === "month" && (
+              <section
+                aria-label="已选日期"
+                aria-live="polite"
+                className="min-w-0 w-full space-y-2 border-t pt-3 max-md:order-first"
+              >
+                <SectionHeading variant="label">{dayLabel(selected)}</SectionHeading>
+                {selectedExternal}
+                {!selectedExternal?.length && dayEvents(visible, selected).length === 0 ? (
+                  <p className="text-label text-muted-foreground">这天没有日程。</p>
+                ) : (
+                  dayEvents(visible, selected).map((event) => (
+                    <button
+                      type="button"
+                      onClick={() => inspect(event.id)}
+                      key={event.id}
+                      className={
+                        "block w-full wrap-anywhere rounded-lg border-s-[3px] p-2 text-start text-body-sm " +
+                        tone(event)
+                      }
+                    >
+                      <span className="block text-label text-muted-foreground">
+                        {timeRange(event)}
+                      </span>
+                      {event.title}
+                    </button>
+                  ))
+                )}
+              </section>
+            )}
         </aside>
         <div className="flex min-w-0 flex-1 flex-col overflow-auto">
           <div className="flex flex-wrap items-center gap-1 border-b px-3 py-2">
@@ -699,6 +711,12 @@ export function CalendarSection({
                 !sameDay(new Date(focused.startsAt), new Date(focused.endsAt)) && (
                   <p>结束日期 {dayLabel(new Date(focused.endsAt))}</p>
                 )}
+              {local && (
+                <>
+                  <span>{local.timeZone}</span>
+                  <RemoveEvent scope={scope} id={local.id} close={() => inspect("")} />
+                </>
+              )}
               {focused.description && (
                 <p className="whitespace-pre-wrap text-muted-foreground">{focused.description}</p>
               )}

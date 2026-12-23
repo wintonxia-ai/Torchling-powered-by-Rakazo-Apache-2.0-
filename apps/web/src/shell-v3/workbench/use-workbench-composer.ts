@@ -1,3 +1,4 @@
+import { useContext } from "react";
 import { useMessageJump } from "../../pages/shell/chat/use-message-jump";
 import { useTranscriptView } from "../../pages/shell/chat/use-transcript-view";
 import { useComposerActions } from "../../pages/shell/composer/use-composer-actions";
@@ -8,6 +9,7 @@ import { useRightPanelRestore } from "../../pages/shell/use-right-panel";
 import { useRoutineList } from "../../pages/shell/use-routine-list";
 import { useShellReadyMarks } from "../../pages/shell/use-shell-ready-marks";
 import { useArtifactActivity } from "../workspace-context";
+import { DeskContext } from "./target";
 import type { WorkbenchConversation } from "./use-workbench-conversation";
 import type { WorkbenchSession } from "./use-workbench-session";
 
@@ -135,7 +137,11 @@ export function useWorkbenchComposer(
   });
   const { computerBot, openComputer } = computerControls;
   const activity = useArtifactActivity();
+  const desk = useContext(DeskContext);
   const composer = useComposerActions({
+    explicit: desk?.card
+      ? { uid: desk.uid, spaceId: desk.spaceId, botId: desk.card.botId }
+      : undefined,
     onCreatedArtifact: activity?.uploaded,
     rpc,
     pageSession: pages.session,

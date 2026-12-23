@@ -551,10 +551,20 @@ export function OverviewRow({
       </span>
       <span className="grid gap-1">
         <span>{item.spaceName}</span>
-        <span className="text-muted-foreground">{item.leadBot.name}</span>
+        <span className="text-muted-foreground">{item.assignee?.name ?? item.leadBot?.name}</span>
       </span>
       <span className="grid gap-2">
-        <WorkDualStatusPill state={item.businessState} exec={item.executionState} />
+        {item.quick ? (
+          <span>
+            {
+              { open: "进行中", pending_review: "待验收", returned: "已退回", approved: "已验收" }[
+                item.businessState
+              ]
+            }
+          </span>
+        ) : (
+          <WorkDualStatusPill state={item.businessState} exec={item.executionState} />
+        )}
         {steps && steps.total > 0 && (
           <span className="text-label text-muted-foreground">
             {steps.done} / {steps.total} 步
@@ -565,7 +575,9 @@ export function OverviewRow({
         )}
       </span>
       <span className="text-muted-foreground tabular-nums">
-        {item.dueLocalDate ?? "未设截止日期"}
+        {item.dueAt
+          ? new Date(item.dueAt).toLocaleString("zh-CN", { dateStyle: "short", timeStyle: "short" })
+          : (item.dueLocalDate ?? "未设截止日期")}
       </span>
     </div>
   );

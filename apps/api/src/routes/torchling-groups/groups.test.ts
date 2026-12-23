@@ -194,7 +194,7 @@ describe("group HTTP isolation", () => {
   it("binds the group lock to the verified company and space and rolls back when missing", async () => {
     const { app, query, release } = http((sql, v) => {
       expect(sql).toContain("org=$1 AND space_id=$2 AND group_id=$3 FOR SHARE");
-      expect(v).toEqual([org, spaceId, g.group_id]);
+      expect(v).toEqual([org, spaceId, g.group_id, userId]);
       return [];
     });
     expect((await app.request(path)).status).toBe(404);
@@ -266,6 +266,10 @@ describe("serialization and stored messages", () => {
       if (sql.startsWith("INSERT INTO torchling_governance.group_messages ")) {
         expect(v.slice(4, 8)).toEqual([31, owner.participant_id, userId, input.requestId]);
         return 1;
+      }
+      if (sql.startsWith("INSERT INTO torchling_discussion.replies ")) {
+        expect(v.slice(4)).toEqual(["0", userId, [participantId]]);
+        return [{ pid: participantId }];
       }
       if (sql.startsWith("INSERT INTO torchling_governance.group_mentions ")) {
         expect(v.slice(4)).toEqual([[participantId], ["consult"]]);

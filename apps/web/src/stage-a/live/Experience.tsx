@@ -1,12 +1,16 @@
 import { Button } from "@rakazo/ui-web";
-import { useState } from "react";
+import type { ReactNode } from "react";
+import { createContext, useContext, useState } from "react";
+export const DocumentMentionAction = createContext<ReactNode>(null);
 export function MentionHelp({ loading, empty }: { loading: boolean; empty: boolean }) {
+  const documentAction = useContext(DocumentMentionAction);
   return (
     <>
       <p className="px-2 py-1.5 text-caption font-medium text-muted-foreground">
         仅可提及当前空间的成员和文件
       </p>
-      {empty && (
+      {documentAction}
+      {empty && !documentAction && (
         <p role="status" className="p-2 text-body-sm">
           {loading
             ? "正在查找…"

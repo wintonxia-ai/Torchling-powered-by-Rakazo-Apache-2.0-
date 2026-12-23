@@ -13613,8 +13613,8 @@ msgid "Update progress"
 msgstr "Tiến độ cập nhật"
 
 #: apps/web/src/lib/integrations/meeting-calendar-connect.ts
-msgid "Update Rakazo to connect your calendar from the desktop app."
-msgstr "Hãy cập nhật Rakazo để kết nối lịch từ ứng dụng máy tính."
+msgid "Update Torchling to connect your calendar from the desktop app."
+msgstr "Hãy cập nhật Torchling để kết nối lịch từ ứng dụng máy tính."
 
 #: apps/mobile/lib/api/client-update.ts
 #: apps/web/src/lib/platform/client-update.ts

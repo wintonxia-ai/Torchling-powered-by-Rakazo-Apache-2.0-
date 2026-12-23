@@ -12,7 +12,7 @@ const root = resolve(import.meta.dirname, "../../..");
 const runtime = join(root, "packages/local-runtime");
 const target = resolve(process.argv[2] ?? "release");
 const version = JSON.parse(readFileSync(join(runtime, "package.json"), "utf8")).version;
-assert.equal(version, "3.0.6");
+assert.equal(version, "3.0.7");
 assert.equal(process.platform, "win32");
 assert.equal(process.arch, "x64");
 assert.equal(process.versions.node, "24.24.0");
@@ -25,7 +25,7 @@ function host() {
       .replace('||args[1]=="tree"', "")
       .replace(
         "class JobHost {",
-        '[assembly:System.Reflection.AssemblyVersion("3.0.6.0")]\nclass JobHost {',
+        '[assembly:System.Reflection.AssemblyVersion("3.0.7.0")]\nclass JobHost {',
       );
     assert(!source.includes('"tree"'));
     writeFileSync(join(temp, "JobHost.cs"), source);
@@ -99,7 +99,7 @@ const result = await build({
             replace(/"--test", format/g, '"--test", format()');
           }
           if (file.endsWith("/stage-a/local-runtime.ts")) {
-            replace('"3.0.1-stage-a"', '"3.0.6"');
+            replace('"3.0.1-stage-a"', '"3.0.7"');
             replace('z.enum(["development", "demo", "production"])', 'z.literal("production")');
           }
           if (file.endsWith("/cli/credentials.ts")) {
@@ -160,6 +160,8 @@ for (const [name, info] of Object.entries(output.inputs)) {
 const code = result.outputFiles[0].text;
 for (const text of [
   digest,
+  "inventory_challenge",
+  "inventory_rejected",
   "dynamicTools",
   "stdio://",
   "codex-code-mode-host.exe",

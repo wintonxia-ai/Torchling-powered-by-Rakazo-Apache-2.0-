@@ -1,4 +1,4 @@
-炬灵 CLI 3.0.6 使用说明
+炬灵 CLI 3.0.7 使用说明
 
 适用于 64 位 Windows。请先安装 64 位 Node.js 24 或更高版本。
 完整解压到本地文件夹，在这个文件夹的地址栏输入 cmd，按回车。
@@ -74,7 +74,9 @@ DeepSeek Harness 使用其桌面程序与配套脚本。请保留安装目录原
 可用 TORCHLING_AGENT_ID 限定允许自检的引擎，用逗号分隔 codex,xiaomi,dsh,cursor。
 如需指明入口，可设置 TORCHLING_CODEX、TORCHLING_XIAOMI、TORCHLING_DSH、TORCHLING_CURSOR。
 为这些变量名加 _SHA256 固定核准过的程序摘要，多文件安装额外加 _BUNDLE_SHA256 固定依赖摘要。
-升级后请重新核对主机和引擎依赖摘要。
+先升级服务端再启用 3.0.7。请按 inspect 输出独立核对新 hostDigest，同步更新准入版本与摘要。
+连接后按服务端一次性挑战探测，60 秒内须完成上报。发送后单独等待对账最多 45 秒。
+若提示能力上报被拒，请用 status 查看原因码并联系管理员。上报不依赖本机挂钟，执行许可仍需系统时间准确。
 请使用独立核验过的值。程序或依赖更新后需重新核验。服务器需逐条核对 agentId、protocolVersion、
 deviceId、version、rootRef、binaryDigest、hostDigest 和出现时的 bundleDigest。
 下列为只读隔离配置。仅对已核准的程序配置本机登录授权。Codex 可指定 TORCHLING_CODEX_AUTH_FILE 指向 auth.json，

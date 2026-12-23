@@ -264,7 +264,9 @@ export async function probeAcp(
   env: NodeJS.ProcessEnv,
   cwd: string,
   cursor = false,
+  signal?: AbortSignal,
 ) {
+  signal?.throwIfAborted();
   if (/\.(?:cmd|ps1|bat)$/i.test(binary)) throw Error("native ACP executable required");
   const { CODEX_HOME: _codex, ...clean } = env;
   const child = spawn(binary, args, {
@@ -275,6 +277,8 @@ export async function probeAcp(
     timeout: 35000,
     killSignal: "SIGKILL",
   });
+  const cancel = () => child.kill("SIGKILL");
+  signal?.addEventListener("abort", cancel, { once: true });
   const exit = once(child, "close").then(([code, signal]) => ({
     code: code as number | null,
     signal: signal as string | null,
@@ -294,6 +298,7 @@ export async function probeAcp(
       cursor,
     );
   } finally {
+    signal?.removeEventListener("abort", cancel);
     if (child.exitCode === null) child.kill("SIGKILL");
     await exit.catch(() => {});
   }

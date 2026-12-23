@@ -46,9 +46,12 @@ export async function lockGroup(ctx: Context, id: string, write: boolean) {
        SELECT org,space_id,group_id,thread_id,name,next_seq FROM torchling_governance.group_conversations
        WHERE org=$1 AND space_id=$2 AND group_id=$3 FOR ${write ? "UPDATE" : "SHARE"})
      SELECT group_id,thread_id,name,next_seq,
+       coalesce((SELECT pause_version FROM torchling_discussion.switches t WHERE t.group_id=locked.group_id),0)::text AS pause_version,
+       EXISTS(SELECT FROM torchling_discussion.switches t WHERE t.group_id=locked.group_id AND t.paused_at IS NOT NULL) AS bots_paused,
+       EXISTS(SELECT FROM torchling_governance.visible_workspaces($1,$4) v WHERE v.id=$2 AND v.manager) AS space_manager,
        NOT torchling_governance.group_management_open(org,space_id,group_id) AS management_frozen
      FROM locked`,
-    [ctx.org, ctx.spaceId, id],
+    [ctx.org, ctx.spaceId, id, ctx.userId],
   );
   check(g, 404);
   return g;
@@ -72,11 +75,10 @@ export async function member(ctx: Context, g: Pick<Group, "group_id">) {
 
 export async function bots(ctx: Context, g: Group) {
   return (
-    await ctx.tx.query<Bot>("SELECT * FROM torchling_governance.group_bots($1,$2,$3)", [
-      ctx.org,
-      ctx.spaceId,
-      g.group_id,
-    ])
+    await ctx.tx.query<Bot>(
+      "SELECT * FROM torchling_governance.group_bots($1,$2,$3) b WHERE b.bot_kind<>'public' OR b.participant_id IS NOT NULL OR EXISTS(SELECT FROM torchling_discussion.candidates($1,$2) c WHERE c.kind='public' AND c.id=b.id)",
+      [ctx.org, ctx.spaceId, g.group_id],
+    )
   ).rows;
 }
 

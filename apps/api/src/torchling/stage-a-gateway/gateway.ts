@@ -1,6 +1,6 @@
-import { randomUUID } from "node:crypto";
 import type {
   HarnessAdapter,
+  InventoryRejection,
   Lease,
   LocalRuntimeProtocol,
   Ref,
@@ -11,10 +11,13 @@ import type {
 import {
   currentLeaseFor,
   DeviceFrameSchema,
+  inventoryLifetimeMs,
   LocalRuntimeProtocolSchema,
 } from "@rakazo/contracts/stage-a";
-import { RuntimeFailure } from "@rakazo/db/stage-a/runtime";
+import { inventoryFacts, RuntimeFailure } from "@rakazo/db/stage-a/runtime";
 
+import type { Snapshot, Trace } from "./inventory.js";
+import { InventoryWindow } from "./inventory.js";
 import type { Update } from "./replies.js";
 
 type Frame<K extends LocalRuntimeProtocol["kind"]> = Extract<LocalRuntimeProtocol, { kind: K }>;
@@ -47,7 +50,9 @@ export interface Authority {
 }
 export const connectPath = "/v1/runtime/connect";
 export class Gateway {
-  private lastProbedAt = -Infinity;
+  private window: InventoryWindow;
+  private trace: Trace;
+  private persisting = false;
   private reported?: string;
   private inventory?: RuntimeFacts;
   facts() {
@@ -81,7 +86,10 @@ export class Gateway {
     send: (f: LocalRuntimeProtocol) => void,
     clock = Date.now,
     admit?: () => boolean,
+    trace: Trace = () => {},
   ) {
+    this.window = new InventoryWindow(client, clock);
+    this.trace = trace;
     this.client = client;
     this.authority = authority;
     this.send = send;
@@ -103,7 +111,7 @@ export class Gateway {
   }
   private acknowledgeInventory() {
     const { deviceId, connectionId, policy } = this.client;
-    if (!policy || !this.reported || !this.online()) return;
+    if (!policy || !this.reported || !this.online() || this.window.waiting) return;
     this.send({
       kind: "ready",
       v: 1,
@@ -112,26 +120,39 @@ export class Gateway {
       policy,
       capabilitiesDigest: this.reported,
     });
+    this.trace({ event: "ready" });
   }
   requestProbe(probeRequestId: string) {
-    if (!this.online() || this.pending.has(probeRequestId))
+    if (
+      !this.online() ||
+      this.window.waiting ||
+      this.persisting ||
+      this.pending.has(probeRequestId)
+    )
       throw new RuntimeFailure("NODE_OFFLINE");
     const { connectionId, deviceId } = this.client;
     return new Promise<boolean>((resolve, reject) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(probeRequestId);
-        reject(new RuntimeFailure("PROBE_TIMEOUT"));
-      }, 15000);
+      const timer = setTimeout(
+        () => {
+          this.pending.delete(probeRequestId);
+          reject(new RuntimeFailure("PROBE_TIMEOUT"));
+        },
+        this.window.modern ? inventoryLifetimeMs : 15000,
+      );
       this.pending.set(probeRequestId, { resolve, reject, timer });
       try {
         this.send(
-          LocalRuntimeProtocolSchema.parse({
-            v: 1,
-            kind: "probe_request",
-            connectionId,
-            deviceId,
-            probeRequestId,
-          }),
+          LocalRuntimeProtocolSchema.parse(
+            this.window.modern
+              ? this.window.issue(probeRequestId)
+              : {
+                  v: 1,
+                  kind: "probe_request",
+                  connectionId,
+                  deviceId,
+                  probeRequestId,
+                },
+          ),
         );
       } catch (e) {
         clearTimeout(timer);
@@ -147,6 +168,8 @@ export class Gateway {
     }
     this.pending.clear();
     this.opened = false;
+    this.reported = undefined;
+    this.inventory = undefined;
     this.closed = true;
   }
   private check(f: LocalRuntimeProtocol) {
@@ -157,15 +180,85 @@ export class Gateway {
     )
       throw Error("wrong connection");
   }
+  private logObservation(rows: 0 | 1, f?: Snapshot, reason?: InventoryRejection) {
+    this.trace({
+      event: "inventory",
+      rows,
+      reason,
+      probeMs: f?.probeMs,
+      clockSkewMs: this.window.modern
+        ? f?.clockSkewMs
+        : f
+          ? Date.parse(f.probedAt) - this.clock()
+          : undefined,
+    });
+  }
+  rejectInventory(reason: InventoryRejection, f?: Snapshot, rows: 0 | 1 = 0): never {
+    const { deviceId, connectionId } = this.client;
+    this.logObservation(rows, f, reason);
+    this.disconnect();
+    this.send({ v: 1, kind: "inventory_rejected", deviceId, connectionId, reason });
+    throw Error(reason);
+  }
+  private async persist(f: Snapshot) {
+    const c = this.client;
+    if (!this.connected() || f.connectionId !== c.connectionId || f.deviceId !== c.deviceId)
+      return this.rejectInventory("inventory_challenge_invalid", f);
+    if (f.kind === "inventory" && c.clientVersion && f.runtimeVersion !== c.clientVersion)
+      return this.rejectInventory("inventory_version_mismatch", f);
+    const reason = this.window.consume(f);
+    if (reason) return this.rejectInventory(reason, f);
+    let facts: RuntimeFacts | undefined;
+    if (f.kind === "inventory") {
+      try {
+        facts = inventoryFacts(f);
+      } catch {
+        return this.rejectInventory("inventory_digest_invalid", f);
+      }
+    } else if (!this.reported || f.capabilitiesDigest !== this.reported)
+      return this.rejectInventory("inventory_digest_invalid", f);
+    let saved: boolean | undefined;
+    try {
+      saved = await this.authority.observe?.(f);
+    } catch {
+      return this.rejectInventory("inventory_unavailable", f);
+    }
+    if (!saved) return this.rejectInventory("inventory_unavailable", f);
+    if (!this.connected()) return this.rejectInventory("inventory_unavailable", f, 1);
+    this.logObservation(1, f);
+    if (facts) this.inventory = facts;
+    this.reported = f.capabilitiesDigest;
+    this.acknowledgeInventory();
+    const task = f.probeRequestId && this.pending.get(f.probeRequestId);
+    if (task && f.probeRequestId) {
+      clearTimeout(task.timer);
+      this.pending.delete(f.probeRequestId);
+      task.resolve(f.kind === "inventory_ack");
+    }
+  }
   async receive(raw: unknown) {
-    const f = DeviceFrameSchema.parse(raw);
-    if (
-      (f.kind === "inventory" || f.kind === "inventory_ack") &&
-      (this.closed ||
-        f.connectionId !== this.client.connectionId ||
-        f.deviceId !== this.client.deviceId)
-    )
+    const parsed = DeviceFrameSchema.safeParse(raw);
+    if (!parsed.success) {
+      if (
+        raw &&
+        typeof raw === "object" &&
+        "kind" in raw &&
+        (raw.kind === "inventory" || raw.kind === "inventory_ack")
+      )
+        return this.rejectInventory("inventory_invalid");
+      throw Error("invalid frame");
+    }
+    const f = parsed.data;
+    if (f.kind === "inventory" || f.kind === "inventory_ack") {
+      if (this.persisting) return this.rejectInventory("inventory_out_of_order", f);
+      this.persisting = true;
+      try {
+        await this.persist(f);
+      } finally {
+        this.persisting = false;
+      }
       return;
+    }
     this.check(f);
     const c = this.client;
     if (f.kind === "hello" || f.kind === "resume") {
@@ -222,6 +315,7 @@ export class Gateway {
           if (!this.connected()) throw Error("offline");
           this.send(LocalRuntimeProtocolSchema.parse(frame));
         }
+        if (this.window.modern) this.send(this.window.issue());
       } catch (error) {
         this.opened = false;
         throw error;
@@ -231,53 +325,13 @@ export class Gateway {
       return;
     }
     if (!this.connected()) throw Error("offline");
-    if (f.kind === "inventory" || f.kind === "inventory_ack") {
-      if (f.kind === "inventory" && c.clientVersion && f.runtimeVersion !== c.clientVersion)
-        throw Error("client version mismatch");
-      const at = Date.parse(f.probedAt);
-      if (at < this.lastProbedAt || at > this.clock() + 60000) return;
-      if (!this.authority.observe) throw Error("observation unavailable");
-      if (
-        (f.kind === "inventory_ack" && f.capabilitiesDigest !== this.reported) ||
-        !(await this.authority.observe(f))
-      ) {
-        if (f.kind === "inventory_ack" && this.connected()) {
-          this.reported = undefined;
-          this.send({
-            v: 1,
-            kind: "probe_request",
-            deviceId: c.deviceId,
-            connectionId: c.connectionId,
-            probeRequestId: f.probeRequestId ?? randomUUID(),
-          });
-          return;
-        }
-        throw Error("inventory refused");
-      }
-      if (!this.connected()) return;
-      if (f.kind === "inventory")
-        this.inventory = {
-          agents: f.agents,
-          os: f.os,
-          runtimeVersion: f.runtimeVersion,
-          isolationVerified: f.isolationVerified,
-        };
-      this.reported = f.capabilitiesDigest;
-      this.lastProbedAt = at;
-      this.acknowledgeInventory();
-      const task = f.probeRequestId && this.pending.get(f.probeRequestId);
-      if (task && f.probeRequestId) {
-        clearTimeout(task.timer);
-        this.pending.delete(f.probeRequestId);
-        task.resolve(f.kind === "inventory_ack");
-      }
-      return;
-    }
     if (f.kind === "heartbeat") {
+      if (this.window.expired()) return this.rejectInventory("inventory_stale");
       if ((await this.authority.observe?.(f)) === false || this.closed)
         throw Error("heartbeat refused");
       this.last = this.clock();
-      this.acknowledgeInventory();
+      if (this.reported && this.window.due()) this.send(this.window.issue());
+      else this.acknowledgeInventory();
       return;
     }
     if (
@@ -327,11 +381,17 @@ export class Gateway {
     }
     throw Error("wrong direction");
   }
+  // Renewals for an existing lease keep their normal checks during refresh.
+  // No new command may use the previous snapshot while a scan is in flight.
+  private blockDispatch(f: LocalRuntimeProtocol) {
+    return f.kind === "dispatch" && (this.window.waiting || this.persisting);
+  }
   async deliver(raw: unknown) {
     const f = LocalRuntimeProtocolSchema.parse(raw);
     this.check(f);
     if (
       !this.online() ||
+      this.blockDispatch(f) ||
       !(
         f.kind === "dispatch" ||
         f.kind === "renew" ||
@@ -344,7 +404,7 @@ export class Gateway {
       throw Error("not dispatchable");
     if ((f.kind === "dispatch" || f.kind === "renew") && this.authority.transmit) {
       return this.authority.transmit(f, () => {
-        if (!this.readyForDispatch(true)) throw Error("offline");
+        if (!this.readyForDispatch(true) || this.blockDispatch(f)) throw Error("offline");
         this.send(f);
       });
     }
@@ -359,7 +419,7 @@ export class Gateway {
     } else if (f.kind === "cancel") {
       if (lease.fence !== f.fence) throw Error("stale stop");
     } else currentLeaseFor(lease, new Date(this.clock()).toISOString()).parse(f.lease);
-    if (!this.online()) throw Error("offline");
+    if (!this.online() || this.blockDispatch(f)) throw Error("offline");
     this.send(f);
   }
   ports(): HarnessAdapter {
@@ -367,7 +427,7 @@ export class Gateway {
     return {
       dispatch: async (f, tx, signal) => {
         this.check(f);
-        if (!this.readyForDispatch(true)) throw Error("not reconciled");
+        if (!this.readyForDispatch(true) || this.blockDispatch(f)) throw Error("not reconciled");
         return this.authority.reserve(tx, f, signal);
       },
       cancel: (f, tx, signal) => this.authority.reserve(tx, f, signal),

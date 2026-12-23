@@ -1,39 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
-import { ciphertextKeyId, decryptText, encryptText } from "@rakazo/db";
 import type { DocActor } from "@rakazo/db/doc-engine";
 import { groupCards } from "../../torchling/wave5/group-intake-bridge.js";
 import { groupLinks } from "../torchling-documents/resumable-uploads.js";
 import { waveOrg } from "../torchling-work/access.js";
+import { bodyCodec } from "./codec.js";
+import { enqueue } from "./discussion.js";
 import { fenceGroup } from "./members.js";
 import type { Context, Cursor, Group, Page, Send } from "./model.js";
 import { check, ok } from "./model.js";
 import { roster } from "./reads.js";
 import { bump, member } from "./store.js";
-
-function bodyCodec(ctx: Context, g: Group, id: string) {
-  const where = {
-    table: "group_messages",
-    column: "body",
-    rowId: id,
-    owner: JSON.stringify([ctx.org, ctx.spaceId, g.group_id, g.thread_id]),
-  };
-  const ring = ctx.ring;
-  return {
-    async seal(text: string) {
-      if (!ring?.encryptWrites) return `\\${text}`;
-      const key = await ring.current(ctx.spaceId);
-      if (key.spaceId !== ctx.spaceId) throw new Error("Invalid group content key");
-      return encryptText(key, where, text);
-    },
-    async open(value: string) {
-      if (value.startsWith("\\")) return value.slice(1);
-      const kid = ciphertextKeyId(value);
-      const key = kid && (await ring?.byId(kid));
-      if (!key || key.spaceId !== ctx.spaceId) throw new Error("Invalid group content key");
-      return decryptText(key, where, value);
-    },
-  };
-}
 
 export async function send(ctx: Context, g: Group, data: Send) {
   const sender = await member(ctx, g);
@@ -61,8 +37,17 @@ export async function send(ctx: Context, g: Group, data: Send) {
       replayed: true,
     };
   }
+  let botIds: string[] = [];
   if (data.mentions.length) {
-    const targets = new Set((await roster(ctx, g)).map((m) => m.participantId));
+    const people = await roster(ctx, g);
+    const targets = new Set(people.map((m) => m.participantId));
+    botIds = people
+      .filter(
+        (p) => p.kind === "bot" && data.mentions.some((m) => m.participantId === p.participantId),
+      )
+      .map((p) => p.participantId);
+    check(botIds.length <= 3, 400);
+    if (botIds.length) check(!g.bots_paused && !g.management_frozen, 403);
     check(
       data.mentions.every((m) => targets.has(m.participantId)),
       404,
@@ -118,6 +103,7 @@ export async function send(ctx: Context, g: Group, data: Send) {
       ],
     );
   }
+  await enqueue(ctx, g, messageId, botIds);
   return { threadId: g.thread_id, messageId, seq: slot.seq, replayed: false };
 }
 
@@ -127,6 +113,7 @@ function fileMeta(v?: { mime: string; size: number; docId: string; revisionId: s
   return { mime, size, docId, revisionId };
 }
 type MessageRow = {
+  replies?: { id: string; name: string; body: string | null; state: string; participant: string }[];
   file_mime: string | null;
   file_size: number;
   message_id: string;
@@ -152,6 +139,9 @@ export async function messages(
   const { tx } = ctx;
   const { rows } = await tx.query<MessageRow>(
     `SELECT m.message_id,m.seq,f.mime AS file_mime,octet_length(f.bytes) AS file_size,m.created_at,m.body,m.author_id,p.display_name,p.kind,m.reply_to,q.body AS quoted,
+      (SELECT json_agg(json_build_object('id',bot.subject_id,'name',bot.display_name,'participant',bot.participant_id,'body',r.body,'state',CASE WHEN r.state IN ('queued','running') AND r.created_at<now()-interval '1 minute' THEN 'failed' ELSE r.state END) ORDER BY bot.participant_id)
+       FROM torchling_discussion.replies r JOIN torchling_governance.group_participants bot ON bot.participant_id=r.bot_participant_id AND bot.group_id=r.group_id
+       WHERE r.group_id=m.group_id AND r.source_message_id=m.message_id AND r.state<>'discarded') AS replies,
        EXISTS(SELECT 1 FROM torchling_governance.group_participants mine
           WHERE mine.group_id=m.group_id AND mine.kind='human' AND mine.subject_id=$7 AND mine.member_key=$8
             AND mine.left_at IS NULL AND mine.revoked_at IS NULL
@@ -226,6 +216,20 @@ export async function messages(
         fileMeta(links?.get(m.message_id)) ??
         (m.file_mime ? { mime: m.file_mime, size: m.file_size } : undefined),
       canRevoke: m.can_revoke,
+      ...(m.replies
+        ? {
+            replies: await Promise.all(
+              m.replies.map(async (r) => ({
+                id: r.id,
+                name: r.name,
+                state: r.state,
+                body: r.body
+                  ? await bodyCodec(ctx, g, m.message_id + "/" + r.participant).open(r.body)
+                  : null,
+              })),
+            ),
+          }
+        : {}),
       ...(m.reply_to
         ? {
             replyTo: m.reply_to,

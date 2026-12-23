@@ -208,6 +208,18 @@ export function CompanyPrivateChat(props: ChatProps) {
   return <ChatSession key={JSON.stringify([uid, space, props.bot])} {...props} uid={uid} />;
 }
 
+type Receipt = { uid: string; bot: string; conversationId: string; turn: Turn };
+function reconcile(previous: HistoryPage, next: HistoryPage) {
+  if (!next.canSend || previous.conversationId !== next.conversationId) return next;
+  const old = new Map(previous.turns.map((t) => [t.id, t]));
+  return {
+    ...next,
+    turns: next.turns.map((t) => {
+      const prior = old.get(t.id);
+      return t.state === "pending" && prior && prior.state !== "pending" ? prior : t;
+    }),
+  };
+}
 type AuthorizedChat = { data: HistoryPage; signal: AbortSignal };
 type ChatFailure = AccessDenied | ChatUnavailable;
 
@@ -251,7 +263,7 @@ function ChatSession({ uid, onAccess, ...props }: ChatProps & { uid: string | nu
       setPage((previous) => {
         if (previous === "loading" || previous instanceof Error || previous.signal !== grant.signal)
           return previous;
-        const data = replaceEqualDeep(previous.data, next);
+        const data = replaceEqualDeep(previous.data, reconcile(previous.data, next));
         return previous.data === data ? previous : { ...previous, data };
       });
     } catch (error) {
@@ -307,6 +319,7 @@ function ChatSession({ uid, onAccess, ...props }: ChatProps & { uid: string | nu
       refresh();
     hadPreview.current = props.hasPreview;
   }, [props.hasPreview, refresh]);
+  useEventListener(window, "online", refresh);
   useEventListener(window, "focus", refresh);
   useEventListener(document, "visibilitychange", () => {
     if (!document.hidden) refresh();
@@ -361,6 +374,30 @@ function ChatSession({ uid, onAccess, ...props }: ChatProps & { uid: string | nu
           </>
         ) : (
           <ActiveChat
+            key={page.data.readOnlyReason ?? "active"}
+            receipt={(r) => {
+              if (!r?.turn || r.bot !== props.bot || r.uid !== uid || page.signal.aborted) return;
+              background.current?.abort();
+              setPage((prev) => {
+                if (
+                  prev === "loading" ||
+                  prev instanceof Error ||
+                  prev.signal !== page.signal ||
+                  !prev.data.canSend ||
+                  (prev.data.conversationId && prev.data.conversationId !== r.conversationId) ||
+                  prev.data.turns.some((t) => t.id === r.turn.id)
+                )
+                  return prev;
+                return {
+                  ...prev,
+                  data: {
+                    ...prev.data,
+                    conversationId: r.conversationId,
+                    turns: [...prev.data.turns, r.turn],
+                  },
+                };
+              });
+            }}
             {...props}
             url={url}
             page={page.data}
@@ -438,6 +475,7 @@ function SharedLedger({ uid, bot }: { uid: string; bot: string }) {
   return home ? <PublicLedger ctx={{ uid, home, bot }} /> : null;
 }
 function ActiveChat({
+  receipt,
   retired,
   projectId,
   goalContext,
@@ -456,6 +494,7 @@ function ActiveChat({
   page: HistoryPage;
   refresh: () => void;
   sync: () => Promise<void>;
+  receipt: (value: Receipt) => void;
   signal: AbortSignal;
   stop: (error: ChatFailure) => void;
 }) {
@@ -474,11 +513,13 @@ function ActiveChat({
     if (!signal.aborted) refresh();
   };
   const restriction =
-    retired || page.readOnlyReason === "retired"
-      ? "当前岗位已卸任，仅可查阅历史对话。"
-      : page.readOnlyReason === "suspended"
-        ? "当前岗位已暂停，仅可查阅历史对话。"
-        : undefined;
+    page.readOnlyReason === "revoked"
+      ? "当前岗位已撤权，仅可查阅历史对话。"
+      : (retired && !page.readOnlyReason) || page.readOnlyReason === "retired"
+        ? "当前岗位已卸任，仅可查阅历史对话。"
+        : page.readOnlyReason === "suspended"
+          ? "当前岗位已暂停，仅可查阅历史对话。"
+          : undefined;
   const [guide, setGuide] = useState(page.guide);
   useEffect(() => setGuide(page.guide), [page.guide]);
   const [showGuide, setShowGuide] = useState(!headerActions);
@@ -560,7 +601,7 @@ function ActiveChat({
       setMore(r.turns.length === 60);
     },
   });
-  const send = useSave<{ nonce: string; text: string }>({
+  const send = useSave<{ nonce: string; text: string; regenerate?: string }, Receipt>({
     save: async (input) => {
       await ensureAiDataConsent({
         uses: ["model"],
@@ -575,21 +616,30 @@ function ActiveChat({
         allow: (value) => request(`${url}/consent`, value, signal, "auxiliary", projectId),
       });
       signal.throwIfAborted();
-      return request(
+      return request<Receipt>(
         url,
-        { ...input, reply: reply ? { id: reply.id, answer: Boolean(reply.answer) } : undefined },
+        {
+          ...input,
+          reply:
+            reply && !input.regenerate
+              ? { id: reply.id, answer: Boolean(reply.answer) }
+              : undefined,
+        },
         signal,
         "chat",
         projectId,
       );
     },
     onFailed: (error) => handleFailure(error, "发送未确认，可重试"),
-    onSaved: () => {
+    onSaved: (r, input) => {
       if (signal.aborted) return;
+      receipt(r);
       latest();
-      setText("");
-      setReply(undefined);
-      setNonce(crypto.randomUUID());
+      if (!input.regenerate) {
+        setText("");
+        setReply(undefined);
+        setNonce(crypto.randomUUID());
+      }
       void sync();
     },
   });
@@ -611,6 +661,27 @@ function ActiveChat({
   const streaming =
     !restriction && panel === "chat" ? turns.find((t) => t.state === "pending")?.id : undefined;
   const partial = useTurnText(page.conversationId, streaming, sync);
+  useEffect(() => {
+    if (!streaming || signal.aborted) return;
+    let count = 0,
+      closed = false,
+      timer: ReturnType<typeof setTimeout>;
+    const schedule = () => {
+      if (closed || signal.aborted || count >= 16) return;
+      timer = setTimeout(
+        async () => {
+          await sync();
+          schedule();
+        },
+        Math.min(1000 * 2 ** count++, 10000),
+      );
+    };
+    schedule();
+    return () => {
+      closed = true;
+      clearTimeout(timer);
+    };
+  }, [streaming, signal, sync]);
   const syncing = useRef(false);
   useLiveRefresh(
     async () => {
@@ -792,6 +863,18 @@ function ActiveChat({
               )}
               <Messages
                 turns={all}
+                regenerate={
+                  restriction || busy || !page.canSend
+                    ? undefined
+                    : (turn) => {
+                        if (!signal.aborted)
+                          void send.run({
+                            nonce: crypto.randomUUID(),
+                            text: turn.text,
+                            regenerate: turn.id,
+                          });
+                      }
+                }
                 live={
                   !restriction && page.conversationId
                     ? {

@@ -6,9 +6,11 @@ import { ConfirmIdentityDialog } from "../../../components/account/ConfirmIdenti
 import { listWorkDecisions } from "../tasks/decisions/decisions-api";
 import type { WorkDecisionRecord } from "../tasks/decisions/types";
 import { WorkDecisionDrawer } from "../tasks/decisions/WorkDecisionDrawer";
+import { QuickForm } from "../tasks/QuickForm";
 import { AiMeetingRoom } from "./AiMeetingRoom";
 import type { Decision, Detail, Listing, Meeting, Scope } from "./client";
 import { center, status, titles, useMeetings } from "./client";
+import { MeetingPreFlightCard } from "./MeetingPreFlightCard";
 
 function Ledger({
   compact = false,
@@ -23,6 +25,7 @@ function Ledger({
   scope: Scope;
   refresh: () => void;
 }) {
+  const [convert, setConvert] = useState<Decision>();
   const [selected, select] = useState<WorkDecisionRecord>();
   const [verify, confirm] = useState<string>();
   async function show(id: string) {
@@ -58,6 +61,14 @@ function Ledger({
             <p className="line-clamp-3">{d.summary}</p>
           )}
           {!meeting.version_stale &&
+            meeting.status === "closed" &&
+            ["approved", "advisory_delivered"].includes(d.status) &&
+            [meeting.host_user_id, meeting.decision_owner_user_id].includes(scope.uid) && (
+              <Button variant="outline" onClick={() => setConvert(d)}>
+                决议转任务
+              </Button>
+            )}
+          {!meeting.version_stale &&
             d.status === "pending_approval" &&
             d.work_decision_id &&
             scope.uid === meeting.decision_owner_user_id && (
@@ -65,6 +76,17 @@ function Ledger({
             )}
         </article>
       ))}
+      {convert && (
+        <QuickForm
+          spaceId={scope.space}
+          decision={convert}
+          close={() => setConvert(undefined)}
+          onCreated={() => {
+            setConvert(undefined);
+            toast.success("任务已创建");
+          }}
+        />
+      )}
       {verify && (
         <ConfirmIdentityDialog
           open
@@ -153,9 +175,15 @@ export function AiMeetingCenter(scope: Scope) {
       <div className="mx-auto max-w-5xl space-y-6 p-4 sm:p-6">
         <header className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="text-heading2 font-semibold">会议与决议</h1>
-          <Button variant="outline" onClick={() => void q.refetch()}>
-            刷新
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" onClick={() => void q.refetch()}>
+              刷新
+            </Button>
+            <MeetingPreFlightCard
+              scope={scope}
+              anchor={{ kind: "workbench", thread: "meeting-center", message: "agenda" }}
+            />
+          </div>
         </header>
         {counts && !q.isError && (
           <div className="grid grid-cols-3 divide-x rounded-xl border bg-card py-4">

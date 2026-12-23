@@ -54,22 +54,23 @@ type Observe = (
 
 type Paired = { deviceId: string; userId: string; spaceId: string };
 export function fullAccessHost(
-  initial: NativeScan,
-  refresh: () => Promise<NativeScan>,
+  initial: NativeScan | undefined,
+  refresh: (signal: AbortSignal) => Promise<NativeScan>,
   paired: Paired,
   observe?: Observe,
 ) {
   return readonlyHost({ initial, refresh, paired }, observe);
 }
 export function readonlyHost(
-  source: Verified | { initial: Scan; refresh(): Promise<Scan>; paired?: Paired },
+  source:
+    | Verified
+    | { initial: Scan | undefined; refresh(signal: AbortSignal): Promise<Scan>; paired?: Paired },
   observe?: Observe,
   treeFixture = false,
 ): RuntimePorts {
   const attempts = new Map<string, Attempt>();
   const multi = "initial" in source ? source : undefined;
   let current = multi?.initial;
-  let first = true;
   let running: Promise<Scan> | undefined;
   const single = "agent" in source ? source : undefined;
   function get(run: string) {
@@ -101,20 +102,19 @@ export function readonlyHost(
     preflight() {
       single?.check();
     },
-    async discover() {
+    async discover(signal) {
+      signal.throwIfAborted();
       if (single) {
         checkRoot(single.root);
         return readonlyDiscovery(single.agent);
       }
-      if (!multi || !current) throw Error("missing scan");
-      if (first) {
-        first = false;
-        return current.discovery;
-      }
-      running ??= multi.refresh().finally(() => {
+      if (!multi || running) throw Error("missing scan");
+      running = multi.refresh(signal).finally(() => {
         running = undefined;
       });
-      current = await running;
+      const fresh = await running;
+      signal.throwIfAborted();
+      current = fresh;
       for (const attempt of attempts.values()) {
         const agent = ("engines" in current ? current.engines : current.sandboxes).get(
           attempt.sandbox.agent.agentId,

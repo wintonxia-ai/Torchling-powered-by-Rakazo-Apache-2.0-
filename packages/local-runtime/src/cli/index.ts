@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
+import { InventoryRejectionSchema } from "@rakazo/contracts/stage-a";
 import { fullAccessHost, readonlyHost } from "../bootstrap/host.js";
 import type { RuntimePorts } from "../bootstrap/index.js";
 import { boot, probeLocalAgents } from "../bootstrap/index.js";
@@ -47,7 +48,8 @@ export function start(ports: RuntimePorts = enrollment, server?: string, dir = r
     origin.replace(/^http/, "ws"),
     { connectionId: randomUUID(), deviceId, installationId: deviceId },
     Object.assign(Object.create(ports) as RuntimePorts, {
-      discover: ports.discover?.bind(ports) ?? (() => probeLocalAgents()),
+      discover:
+        ports.discover?.bind(ports) ?? ((signal: AbortSignal) => probeLocalAgents({ signal })),
     }),
     (url, id, previous) => {
       if (!existsSync(profile) || process.env.NODE_TLS_REJECT_UNAUTHORIZED === "0")
@@ -66,6 +68,7 @@ export function start(ports: RuntimePorts = enrollment, server?: string, dir = r
     },
     (phase, error, delay) => {
       const reason = error?.reason;
+      const rejected = InventoryRejectionSchema.safeParse(reason).data;
       const revoked = reason === "device_revoked" || reason === "unauthorized";
       const upgrade =
         reason === "protocol_incompatible" ||
@@ -80,19 +83,25 @@ export function start(ports: RuntimePorts = enrollment, server?: string, dir = r
           process.exitCode = 1;
           process.stderr.write(
             `${
-              revoked
-                ? "设备已撤权或登录失效，请核对后重新配对。"
-                : upgrade
-                  ? "客户端版本不兼容或已撤回，请升级炬灵终端。"
-                  : tls
-                    ? "TLS 证书验证失败，已停止连接。"
-                    : "设备已有连接，请先停止其他实例。"
+              rejected
+                ? "能力上报被拒（" + rejected + "），请核对服务端记录。"
+                : revoked
+                  ? "设备已撤权或登录失效，请核对后重新配对。"
+                  : upgrade
+                    ? "客户端版本不兼容或已撤回，请升级炬灵终端。"
+                    : tls
+                      ? "TLS 证书验证失败，已停止连接。"
+                      : "设备已有连接，请先停止其他实例。"
             }\n`,
           );
         }
       } else if (phase === "retrying")
         process.stderr.write(
-          (reason === "limited" ? "服务限流" : "连接中断") +
+          (reason === "limited"
+            ? "服务限流"
+            : error?.phase
+              ? "连接超时（" + error.phase + "）"
+              : "连接中断") +
             "，将在 " +
             Math.ceil((delay ?? 0) / 1000) +
             " 秒后重连。\n",
@@ -107,13 +116,16 @@ export function start(ports: RuntimePorts = enrollment, server?: string, dir = r
               ? "已对账"
               : phase === "retrying"
                 ? "等待重连"
-                : revoked
-                  ? "已撤权"
-                  : upgrade
-                    ? "版本不兼容"
-                    : tls
-                      ? "证书错误"
-                      : "已停止",
+                : rejected
+                  ? "能力上报被拒"
+                  : revoked
+                    ? "已撤权"
+                    : upgrade
+                      ? "版本不兼容"
+                      : tls
+                        ? "证书错误"
+                        : "已停止",
+            rejected,
           );
       } catch {
         process.stderr.write("本地状态记录失败。\n");
@@ -299,34 +311,48 @@ export async function main(args: string[], ports?: RuntimePorts) {
       "请使用 pair --server 指定 HTTPS 服务地址，或运行 start、status、logout、version、doctor。",
     );
   const root = values["allow-readonly-root"];
+  let announced = false;
   if (native) {
     const paired = select(dir, values.server);
-    const initial = await scanNative(native);
     process.stdout.write(
-      "完全访问已开启。工作目录 " +
-        native +
-        "。引擎可使用当前 Windows 用户权限读写文件和执行命令，影响可能超出该目录。按 Ctrl+C 停止。\n",
+      "完全访问已开启。引擎可使用当前 Windows 用户权限读写文件和执行命令，影响可能超出授权目录。按 Ctrl+C 停止。\n",
     );
-    for (const entry of initial.details) process.stdout.write(JSON.stringify(entry) + "\n");
-    if (!initial.engines.size)
-      process.stderr.write("本机尚无通过完全访问核验的引擎，暂不接受派发。\n");
-    ports = fullAccessHost(initial, () => scanNative(native), paired);
+    ports = fullAccessHost(
+      undefined,
+      async (signal) => {
+        const initial = await scanNative(native, signal);
+        if (announced) return initial;
+        announced = true;
+        for (const entry of initial.details) process.stdout.write(JSON.stringify(entry) + "\n");
+        if (!initial.engines.size)
+          process.stderr.write("本机尚无通过完全访问核验的引擎，暂不接受派发。\n");
+        return initial;
+      },
+      paired,
+    );
   }
   if (root && !ports) {
-    const initial = await scanLocal(root);
-    for (const { agent, runtimeVersion, isolationLevel } of initial.sandboxes.values()) {
-      process.stdout.write(
-        JSON.stringify({
-          agentId: agent.agentId,
-          protocolVersion: agent.protocolVersion,
-          version: runtimeVersion,
-          isolationLevel,
-          ...agent.admission,
-        }) + "\n",
-      );
-    }
-    if (!initial.sandboxes.size) process.stderr.write("未核实只读隔离，仅提供发现。\n");
-    ports = readonlyHost({ initial, refresh: () => scanLocal(root) });
+    ports = readonlyHost({
+      initial: undefined,
+      async refresh(signal) {
+        const initial = await scanLocal(root, { signal });
+        if (announced) return initial;
+        announced = true;
+        for (const { agent, runtimeVersion, isolationLevel } of initial.sandboxes.values()) {
+          process.stdout.write(
+            JSON.stringify({
+              agentId: agent.agentId,
+              protocolVersion: agent.protocolVersion,
+              version: runtimeVersion,
+              isolationLevel,
+              ...agent.admission,
+            }) + "\n",
+          );
+        }
+        if (!initial.sandboxes.size) process.stderr.write("未核实只读隔离，仅提供发现。\n");
+        return initial;
+      },
+    });
   }
   return start(ports, values.server, dir);
 }

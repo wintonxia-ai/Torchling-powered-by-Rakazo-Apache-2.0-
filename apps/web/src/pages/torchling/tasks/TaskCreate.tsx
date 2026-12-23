@@ -26,8 +26,22 @@ import { checkCriteria, useWorkIntent, WorkIntentCard } from "./wave5/WorkIntent
 
 const PREVIEW_TTL_MS = 15 * 60 * 1000;
 
-export function TaskCreate({
+import { QuickForm } from "./QuickForm";
+export function TaskCreate(props: Parameters<typeof ExecutionForm>[0] & { quick?: boolean }) {
+  if (props.quick && props.spaceId && !props.source && !props.sourceIncomplete)
+    return (
+      <QuickForm
+        spaceId={props.spaceId}
+        candidate={props.candidate}
+        close={props.onCancel}
+        onCreated={props.onCreated}
+      />
+    );
+  return <ExecutionForm {...props} />;
+}
+export function ExecutionForm({
   source,
+  conversion,
   spaceId,
   useIntents = false,
   onSelectSpace,
@@ -37,6 +51,7 @@ export function TaskCreate({
   onCreated,
 }: {
   source: Source | null;
+  conversion?: { id: string; draft: Draft };
   spaceId?: string | null;
   useIntents?: boolean;
   onSelectSpace?: (id: string) => void;
@@ -52,13 +67,13 @@ export function TaskCreate({
   const [formError, setFormError] = useState("");
   const [loading, setLoading] = useState(!sourceIncomplete);
 
-  const [title, setTitle] = useState("");
+  const [title, setTitle] = useState(conversion?.draft.title ?? "");
   const [titleTouched, touchTitle] = useState(false);
   const missingTitle = !title.trim();
-  const [objective, setObjective] = useState("");
-  const [scope, setScope] = useState("");
-  const [deliverable, setDeliverable] = useState("");
-  const [criteria, setCriteria] = useState("");
+  const [objective, setObjective] = useState(conversion?.draft.objective ?? "");
+  const [scope, setScope] = useState(conversion?.draft.scope ?? "");
+  const [deliverable, setDeliverable] = useState(conversion?.draft.deliverable ?? "");
+  const [criteria, setCriteria] = useState(conversion?.draft.criteria ?? "");
   const [leadBotId, setLeadBotId] = useState("");
   const [reviewerId, setReviewerId] = useState("");
   const [reassignmentConfirmed, setReassignmentConfirmed] = useState(false);
@@ -93,13 +108,13 @@ export function TaskCreate({
         setLeadBotId("");
         setFormError("该 Bot 已不可选，请重新选择主责 Bot。");
       } else setLeadBotId(candidate ?? opts.defaultBotId ?? "");
-      setReviewerId("");
+      setReviewerId(conversion?.draft.reviewerId ?? "");
     } catch (e) {
       setFormError(e instanceof Error ? e.message : "读取候选列表失败。");
     } finally {
       setLoading(false);
     }
-  }, [sourceIncomplete, candidate, spaceId]);
+  }, [sourceIncomplete, candidate, spaceId, conversion]);
 
   useEffect(() => {
     void loadOptions();
@@ -179,15 +194,18 @@ export function TaskCreate({
         throw Error("预览已过期，请重新预览。");
       if (preview.requiresReassignment && !reassignmentConfirmed)
         throw Error("请确认主 Bot 改派后再创建。");
-      return createWork({
-        ...intent.binding(intent.current),
-        confirmId: preview.confirmId,
-        previewRevision: preview.previewRevision,
-        previewDigest: preview.previewDigest,
-        draft: preview.draft,
-        reassignmentDigest:
-          preview.requiresReassignment && reassignmentConfirmed ? preview.previewDigest : null,
-      });
+      return createWork(
+        {
+          ...intent.binding(intent.current),
+          confirmId: preview.confirmId,
+          previewRevision: preview.previewRevision,
+          previewDigest: preview.previewDigest,
+          draft: preview.draft,
+          reassignmentDigest:
+            preview.requiresReassignment && reassignmentConfirmed ? preview.previewDigest : null,
+        },
+        conversion?.id,
+      );
     },
     onSaved: (result) => {
       leave.allow();
@@ -401,7 +419,7 @@ export function TaskCreate({
                 key={b.id}
                 type="button"
                 className="justify-start"
-                disabled={locked}
+                disabled={locked || !!conversion}
                 onClick={() => setLeadBotId(b.id)}
               >
                 {b.name}{" "}
@@ -416,7 +434,9 @@ export function TaskCreate({
           <div className="mt-1">
             <OptionSelect
               disabled={
-                busy || (!!intent.current && !intent.current.missingFields.includes("reviewerId"))
+                busy ||
+                !!conversion ||
+                (!!intent.current && !intent.current.missingFields.includes("reviewerId"))
               }
               id="create-reviewer"
               value={reviewerId}
@@ -543,7 +563,7 @@ export function TaskCreate({
                   : intent.current?.outcome === "incomplete"
                     ? "保存补录"
                     : useIntents && (!reviewerId || !criteria)
-                      ? "保留并补齐"
+                      ? "创建任务"
                       : "预览"}
             </Button>
           ) : (

@@ -106,7 +106,7 @@ export function WorkIntentCard({
       className="space-y-2 rounded-xl bg-muted/50 p-4 text-body-sm leading-relaxed sm:col-span-2"
     >
       {result.outcome === "advisory_only" ? (
-        <p role="status">当前仅可咨询，尚未预留编号。请核对空间及主 Bot 权限。</p>
+        <p role="status">该来源暂无执行权限。可在任务中心创建同事任务。</p>
       ) : result.outcome === "selection_required" ? (
         <>
           <p>请选择对应的工作空间，尚未建单。</p>

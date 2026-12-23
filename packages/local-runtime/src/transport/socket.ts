@@ -1,8 +1,13 @@
 import { channel } from "node:diagnostics_channel";
 import type { LocalRuntimeProtocol, RuntimeDiscovery } from "@rakazo/contracts/stage-a";
-import { LocalRuntimeProtocolSchema, localRuntimeLoopback } from "@rakazo/contracts/stage-a";
+import {
+  inventoryLifetimeMs,
+  LocalRuntimeProtocolSchema,
+  localRuntimeLoopback,
+} from "@rakazo/contracts/stage-a";
 import { runtimeVersion } from "../discovery/probe-agents.js";
 import type { Queue } from "../queue/store.js";
+import type { Frame } from "./protocol.js";
 import { digest, negotiated } from "./protocol.js";
 import type { Disconnect } from "./reconnect.js";
 import { closed, rejection, tlsFailure } from "./reconnect.js";
@@ -49,7 +54,7 @@ export function connect(
   queue: Queue,
   receive: (frame: LocalRuntimeProtocol) => Promise<void>,
   dial: (url: string) => WebSocket = (url) => new WebSocket(url),
-  discover?: () => Promise<RuntimeDiscovery>,
+  discover?: (signal: AbortSignal) => Promise<RuntimeDiscovery>,
   lost?: (failure: Disconnect) => void,
   ready?: () => void,
 ) {
@@ -82,11 +87,15 @@ export function connect(
   let disposed = false,
     online = false;
   let deadline: NodeJS.Timeout;
-  function watchdog() {
+  const controller = new AbortController();
+  function watchdog(phase: "dial" | "challenge" | "probe" | "ready" | "heartbeat") {
     clearTimeout(deadline);
-    deadline = setTimeout(() => finish({ reason: "network" }, true), 45000);
+    deadline = setTimeout(
+      () => finish({ reason: "network", phase }, true),
+      phase === "probe" ? inventoryLifetimeMs : 45000,
+    );
   }
-  watchdog();
+  watchdog("dial");
   const { installationId, ...ids } = peer;
   const header = { ...ids, v: 1 as const };
   const send = (frame: LocalRuntimeProtocol) => {
@@ -95,40 +104,43 @@ export function connect(
     socket.send(JSON.stringify(LocalRuntimeProtocolSchema.parse(frame)));
   };
   let lastDigest: string | undefined;
-  let cycle: NodeJS.Timeout | undefined;
-  const answered = new Set<string>();
-  let probes = Promise.resolve();
-  function probe(probeRequestId?: string) {
-    if (!discover) throw Error("no discovery port");
-    const read = discover;
-    probes = probes
-      .then(async () => {
-        if (disposed || socket.readyState !== 1) return;
-        const facts = await read();
-        if (disposed) return;
-        const { os, runtimeVersion, isolationVerified, agents } = facts;
-        const capabilitiesDigest = digest({ os, runtimeVersion, isolationVerified, agents });
-        const observation = {
-          ...header,
-          capabilitiesDigest,
-          probedAt: new Date().toISOString(),
-          probeRequestId,
-        };
-        if (
-          capabilitiesDigest === lastDigest &&
-          (!probeRequestId || !answered.has(probeRequestId))
-        ) {
-          send({ ...observation, kind: "inventory_ack" });
-          if (probeRequestId) {
-            if (answered.size > 64) answered.clear();
-            answered.add(probeRequestId);
-          }
-        } else {
-          send({ ...facts, ...observation, kind: "inventory" });
-          lastDigest = capabilitiesDigest;
-        }
-      })
-      .catch(() => fail());
+  let sequence = 0;
+  let probing = false;
+  let awaitingReady = false;
+  async function probe(frame: Frame<"inventory_challenge">) {
+    if (!discover || probing || awaitingReady || frame.sequence !== sequence + 1)
+      throw Error("unexpected challenge");
+    const { challenge, serverNow, probeRequestId } = frame;
+    sequence = frame.sequence;
+    probing = true;
+    watchdog("probe");
+    const start = performance.now();
+    const base = Date.parse(serverNow);
+    const facts = await discover(controller.signal);
+    if (disposed) return;
+    const { os, runtimeVersion, isolationVerified, agents } = facts;
+    const capabilitiesDigest = digest({ os, runtimeVersion, isolationVerified, agents });
+    const probeMs = Math.floor(performance.now() - start);
+    if (probeMs > inventoryLifetimeMs) return finish({ reason: "network", phase: "probe" }, true);
+    const observation = {
+      ...header,
+      challenge,
+      sequence,
+      probeMs,
+      probeRequestId,
+      capabilitiesDigest,
+      probedAt: new Date(base + probeMs).toISOString(),
+      // Diagnostic only. Local wall time is never used to date or expire an observation.
+      clockSkewMs: Date.now() - (base + probeMs),
+    };
+    probing = false;
+    awaitingReady = true;
+    if (capabilitiesDigest === lastDigest) send({ ...observation, kind: "inventory_ack" });
+    else {
+      send({ ...facts, ...observation, kind: "inventory" });
+      lastDigest = capabilitiesDigest;
+    }
+    watchdog("ready");
   }
   let timer: NodeJS.Timeout | undefined;
   let chain = Promise.resolve();
@@ -139,8 +151,8 @@ export function connect(
     unwatch();
     clearTimeout(deadline);
     clearInterval(timer);
-    clearInterval(cycle);
-    if (close && socket.readyState < 2) socket.close();
+    controller.abort();
+    if (close && socket.readyState < 2) socket.close(info.phase ? 4408 : undefined);
     socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null;
     lost?.(info);
   }
@@ -161,8 +173,7 @@ export function connect(
       const cursors = queue.cursors();
       send({ ...header, kind: cursors.length ? "resume" : "hello", installationId, cursors });
       if (discover) {
-        probe();
-        cycle = setInterval(() => probe(), 300000);
+        watchdog("challenge");
       } else {
         clearTimeout(deadline);
         online = true;
@@ -179,20 +190,26 @@ export function connect(
   socket.onmessage = (event) => {
     chain = chain
       .then(async () => {
-        if (
-          disposed ||
-          socket.readyState !== 1 ||
-          typeof event.data !== "string" ||
-          Buffer.byteLength(event.data) > 1048576
-        )
+        if (disposed || typeof event.data !== "string" || Buffer.byteLength(event.data) > 1048576)
           throw Error("invalid frame");
         const frame = LocalRuntimeProtocolSchema.parse(JSON.parse(event.data));
         if (frame.connectionId !== ids.connectionId || frame.deviceId !== ids.deviceId)
           throw Error("wrong connection");
+        if (frame.kind === "inventory_rejected") {
+          finish({ reason: frame.reason }, true);
+          return;
+        }
+        if (socket.readyState !== 1) return;
+        if (frame.kind === "inventory_challenge") {
+          void probe(frame).catch(() => fail());
+          return;
+        }
         if (frame.kind === "ready") {
           if (!discover || !negotiated(frame, runtimeVersion, lastDigest))
             throw Error("incompatible");
-          watchdog();
+          if (probing) throw Error("premature ready");
+          awaitingReady = false;
+          watchdog("heartbeat");
           if (!online) {
             online = true;
             ready?.();
@@ -201,8 +218,7 @@ export function connect(
         }
         if (!online && frame.kind !== "gap" && frame.kind !== "ack") throw Error("not ready");
         if (frame.kind === "probe_request") {
-          probe(frame.probeRequestId);
-          return;
+          throw Error("challenge required");
         }
         await receive(frame);
       })

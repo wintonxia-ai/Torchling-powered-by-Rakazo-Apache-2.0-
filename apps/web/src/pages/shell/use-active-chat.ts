@@ -26,10 +26,12 @@ export function useActiveChat({
   const active =
     inGroup || routeChat?.groupId
       ? undefined
-      : (bots.find((b) => b.id === (botId ?? routeChat?.botId)) ??
-        // With no chat named, open one that's in the list, not a snoozed one.
-        bots.find((b) => !chatSnoozed(b, now)) ??
-        bots[0]);
+      : botId
+        ? bots.find((b) => b.id === botId)
+        : (bots.find((b) => b.id === routeChat?.botId) ??
+          // With no chat named, open one that's in the list, not a snoozed one.
+          bots.find((b) => !chatSnoozed(b, now)) ??
+          bots[0]);
   const userBubble = useMemo(
     () => (active ? chatUserBubbleColors(active.color, active.id) : undefined),
     [active?.color, active?.id],

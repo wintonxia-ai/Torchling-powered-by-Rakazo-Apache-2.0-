@@ -4,6 +4,7 @@ import { useQueryUserId } from "../../../lib/query/query";
 import { useBoundSpaceId } from "../../../lib/query/space-rpc";
 import type { Directory } from "../../../shell-v3/directory";
 import { bindTaskPageSpace } from "./api";
+import { QuickDetail } from "./QuickForm";
 import { TaskCreate } from "./TaskCreate";
 import { TaskDetail } from "./TaskDetail";
 import type { TaskFilter, TaskPosition } from "./TaskList";
@@ -46,6 +47,9 @@ export function TasksPage({
   const [params] = useSearchParams();
   const shell = useLocation().pathname.startsWith("/w/tasks");
   const spaceId = useBoundSpaceId() ?? params.get("spaceId") ?? params.get("space");
+  const quick = params.get("quick");
+  if (shell && quick && spaceId)
+    return <QuickDetail key={JSON.stringify([uid, spaceId, quick])} id={quick} spaceId={spaceId} />;
   if (shell && resolveView(params) === "list")
     return (
       <div className="min-h-0 flex-1 overflow-y-auto">
@@ -70,7 +74,8 @@ function ScopedTasks({ spaceId, projectId }: { spaceId: string | null; projectId
   const workId = params.get("workId") ?? "";
   const sourceResult = resolveSource(params);
 
-  const { state } = useLocation();
+  const { state, pathname } = useLocation();
+  const quickCreate = pathname.startsWith("/w/tasks") && sourceResult.kind === "none";
   const origin = state?.fromWorkbench;
   const uid = useQueryUserId();
   const navigate = useNavigate();
@@ -143,6 +148,7 @@ function ScopedTasks({ spaceId, projectId }: { spaceId: string | null; projectId
       )}
       {view === "create" && (
         <TaskCreate
+          quick={quickCreate}
           useIntents
           spaceId={spaceId}
           onSelectSpace={(id) => {
@@ -158,6 +164,10 @@ function ScopedTasks({ spaceId, projectId }: { spaceId: string | null; projectId
           sourceIncomplete={sourceResult.kind === "incomplete"}
           onCancel={goList}
           onCreated={(id, targetSpace) => {
+            if (quickCreate && spaceId) {
+              setParams({ spaceId, focus: id }, { replace: true });
+              return;
+            }
             remember(undefined);
             refresh();
             goDetail(id, targetSpace);

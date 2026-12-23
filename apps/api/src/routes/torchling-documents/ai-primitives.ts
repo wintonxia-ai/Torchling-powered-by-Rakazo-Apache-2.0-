@@ -1,3 +1,4 @@
+import { registerSpaceReader } from "@rakazo/adapters";
 import { registerDocRunService, runSandbox } from "@rakazo/adapters/doc-engine";
 import type { DocToolName } from "@rakazo/contracts/doc-engine";
 import { docInputs, documentAnchor } from "@rakazo/contracts/doc-engine";
@@ -26,6 +27,7 @@ import { z } from "zod";
 import type { Docs } from "./acl-and-tickets.js";
 import { docId, docs, jsonBody, session } from "./acl-and-tickets.js";
 import { immutable, readBytes, textFile } from "./revisions-and-stream.js";
+import { checkBotDocument } from "./space-documents.js";
 
 const paths: Record<DocToolName, string> = {
   doc_outline: "outline",
@@ -40,10 +42,26 @@ export async function executePrimitive(
   id: string,
   name: DocToolName,
   input: unknown,
+  runSpace?: string,
 ) {
   requireDoc(d.org === a.org);
-  const lock = <T>(work: (doc: Locked) => Promise<T>) =>
-    engineTx(d.pool, a.org, async (tx) => work(await lockDocument(tx, a, id)));
+  const lock = async <T>(work: (doc: Locked) => Promise<T>) => {
+    // Standalone native uploads keep their source policy. Release the DOC
+    // transaction before acquiring the disk lock for the two-subject path.
+    const result = await engineTx(d.pool, a.org, async (tx) => {
+      const doc = await lockDocument(tx, a, id);
+      if (doc.asset.owner_kind === "private_disk") requireDoc(!a.conversationId);
+      if (
+        a.actorType === "bot" &&
+        (doc.asset.source_file_space_id || doc.asset.source_kind === "file_space_entry")
+      )
+        return { disk: true as const };
+      return { disk: false as const, value: await work(doc) };
+    });
+    if (!result.disk) return result.value;
+    requireDoc(runSpace);
+    return checkBotDocument(d, a, runSpace, id, work);
+  };
   try {
     if (
       name === "doc_apply_patch" &&
@@ -274,30 +292,67 @@ export function mountAi(app: Hono, d: Docs) {
       ),
     );
   });
-  return registerDocRunService(async (ctx, name, id, input) => {
+  const runActor = async (
+    ctx: Parameters<NonNullable<Docs["resolveRun"]>>[0],
+  ): Promise<DocActor> => {
+    requireDoc(d.resolveRun, "RUN_BINDING_REQUIRED");
+    const binding = await d.resolveRun(ctx);
+    requireDoc(
+      binding.org === d.org &&
+        binding.userId === ctx.run.userId &&
+        binding.botId === ctx.bot.id &&
+        binding.runId === ctx.runId &&
+        binding.attemptId === ctx.attempt.id,
+      "RUN_BINDING_REQUIRED",
+    );
+    return {
+      ...binding,
+      actorType: "bot",
+      recalled: () =>
+        !!binding.recalled?.() ||
+        ctx.abortController.signal.aborted ||
+        ctx.runtimeAbortController.signal.aborted,
+    };
+  };
+  const release = registerDocRunService(async (ctx, name, id, input) => {
     try {
-      requireDoc(d.resolveRun, "RUN_BINDING_REQUIRED");
-      const binding = await d.resolveRun(ctx);
-      requireDoc(
-        binding.org === d.org &&
-          binding.userId === ctx.run.userId &&
-          binding.botId === ctx.bot.id &&
-          binding.runId === ctx.runId &&
-          binding.attemptId === ctx.attempt.id,
-        "RUN_BINDING_REQUIRED",
-      );
-      const a: DocActor = {
-        ...binding,
-        actorType: "bot",
-        recalled: () =>
-          !!binding.recalled?.() ||
-          ctx.abortController.signal.aborted ||
-          ctx.runtimeAbortController.signal.aborted,
-      };
-      return await executePrimitive(d, a, id, name, input);
+      return await executePrimitive(d, await runActor(ctx), id, name, input, ctx.run.spaceId);
     } catch (e) {
       if (e instanceof DocError) return { ok: false, code: e.code, status: e.status };
       throw e;
     }
   });
+  const unbind = registerSpaceReader(async (ctx, ref) => {
+    const a = await runActor(ctx);
+    const check = (deliver: boolean) =>
+      checkBotDocument(d, a, ctx.run.spaceId, ref.documentId, async (doc) => {
+        const asset = doc.asset;
+        requireDoc(
+          !a.recalled?.() &&
+            asset.source_file_space_id === ref.space &&
+            "legacy_ref" in asset &&
+            asset.legacy_ref === ref.entry &&
+            asset.current_revision_id === ref.revisionId &&
+            textFile.test(asset.ext),
+        );
+        const rev = await revisionForAi(doc, ref.revisionId);
+        if (deliver) await audit(doc.tx, a, ref.documentId, "ai_read_range", rev.id);
+        return rev;
+      });
+    const rev = await check(false);
+    const size = Number(rev.size_bytes);
+    requireDoc(ref.offset < size);
+    const bytes = await readBytes(d, rev, ref.offset, Math.min(12000, size - ref.offset));
+    const latest = await check(true);
+    requireDoc(latest.content_sha256 === rev.content_sha256 && !a.recalled?.());
+    const excerpt = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes, {
+      stream: ref.offset + bytes.length < size,
+    });
+    const end = ref.offset + Buffer.byteLength(excerpt);
+    return { excerpt, size, media: "text/plain", ...(end < size ? { nextOffset: end } : {}) };
+  });
+  return () => {
+    unbind();
+    release();
+  };
 }

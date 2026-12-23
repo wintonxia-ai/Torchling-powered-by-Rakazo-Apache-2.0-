@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { delimiter, isAbsolute, join } from "node:path";
-import { StageAVersionSchema } from "@rakazo/contracts/stage-a";
+import type { InventoryRejection } from "@rakazo/contracts/stage-a";
+import { InventoryRejectionSchema, StageAVersionSchema } from "@rakazo/contracts/stage-a";
 import { runtimeVersion, scanLocal } from "../discovery/probe-agents.js";
 import { scanNative } from "../platform/win32/full-access.js";
 import { atomic, privateText, slot } from "./credentials.js";
@@ -61,6 +62,7 @@ export async function doctor(root?: string, native?: string) {
 }
 const states = [
   "已对账",
+  "能力上报被拒",
   "等待重连",
   "已停止",
   "已撤权",
@@ -68,8 +70,20 @@ const states = [
   "证书错误",
   "待对账",
 ] as const;
-export function saveState(dir: string, p: Profile, state: (typeof states)[number]) {
-  atomic(join(dir, slot(p) + ".state"), JSON.stringify({ state, at: new Date().toISOString() }));
+export function saveState(
+  dir: string,
+  p: Profile,
+  state: (typeof states)[number],
+  reason?: InventoryRejection,
+) {
+  atomic(
+    join(dir, slot(p) + ".state"),
+    JSON.stringify({
+      state,
+      reason: InventoryRejectionSchema.safeParse(reason).data,
+      at: new Date().toISOString(),
+    }),
+  );
 }
 export function status(dir: string, server?: string) {
   return {
@@ -84,6 +98,7 @@ export function status(dir: string, server?: string) {
       return {
         service: new URL(p.origin).host,
         deviceId: p.deviceId,
+        lastReason: InventoryRejectionSchema.safeParse(last?.reason).data,
         lastState: states.includes(last?.state) ? last.state : "待对账",
         at,
       };

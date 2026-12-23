@@ -31,7 +31,13 @@ export type Space = {
   used: number;
   quota: number;
 };
-export type Directory = { spaces: Space[]; org: string; uid: string; createCompany: boolean };
+export type Directory = {
+  configuredProjects?: string[];
+  spaces: Space[];
+  org: string;
+  uid: string;
+  createCompany: boolean;
+};
 export type RequestFiles = <T>(op: string, body?: object, external?: boolean) => Promise<T>;
 export function client(signal: AbortSignal, spaceId?: string | null): RequestFiles {
   return async <T>(op: string, body: object = {}, external = false): Promise<T> => {

@@ -23,7 +23,12 @@ export type Source = {
   linkedDocRef?: Doc;
   linkedWorkId?: string;
 };
-export type PreflightInput = Source & { topic: string; spaceId: string; templateKind?: Template };
+export type PreflightInput = Source & {
+  sourceMessageId?: string;
+  topic: string;
+  spaceId: string;
+  templateKind?: Template;
+};
 export type Creation = Source & {
   sourceMessageId: string;
   title: string;
@@ -126,6 +131,7 @@ export type Decision = {
   supersedes_decision_id: string | null;
 };
 export type Detail = {
+  rate: import("./currency.js").MeetingRate;
   meeting: Meeting;
   participants: Seat[];
   entries: Statement[];
@@ -139,10 +145,11 @@ export type Listing = {
   counts: { runningMeetings: number; pendingMeMeetings: number; pendingMyDecisions: number };
 };
 export type Preflight = {
+  rate: import("./currency.js").MeetingRate;
   similarDecisions: Decision[];
   suggestedTemplate: Meeting["template_kind"];
   eligibleOwners: { id: string; name: string }[];
-  suggestedParticipants: { id: string; name: string }[];
+  suggestedParticipants: { id: string; name: string; kind: string }[];
   estimatedCostMicros: number | null;
   warnings: string[];
 };

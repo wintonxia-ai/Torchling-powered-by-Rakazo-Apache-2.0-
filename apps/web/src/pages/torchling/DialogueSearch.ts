@@ -6,7 +6,7 @@ import { useEventListener } from "../../lib/use-event-listener";
 import { searchGroup } from "./groups/api";
 
 type Hit = { id: string; summary: string; messageId: string; createdAt: string };
-type Contact = { kind: string; id: string };
+type Contact = { kind: string; id: string; hasHistory?: boolean; readOnlyReason?: string };
 export function useContentSearch(
   uid: string,
   space: string | null,
@@ -17,9 +17,16 @@ export function useContentSearch(
   const [hidden, hide] = useState(document.hidden);
   useEventListener(document, "visibilitychange", () => hide(document.hidden));
   useTimeout(() => update(query), query === term ? null : 300, query);
-  const scopes = contacts.filter((c) => c.kind !== "human");
+  const scopes = contacts.filter((c) => c.kind !== "human" && (!c.readOnlyReason || c.hasHistory));
   const result = useQuery({
-    queryKey: ["torchling", "search", uid, space, term, scopes.map((c) => [c.kind, c.id])],
+    queryKey: [
+      "torchling",
+      "search",
+      uid,
+      space,
+      term,
+      scopes.map((c) => [c.kind, c.id, c.readOnlyReason]),
+    ],
     retry: false,
     staleTime: 0,
     gcTime: 0,
@@ -30,7 +37,7 @@ export function useContentSearch(
       let partial = false;
       async function find(path: string) {
         const r = await fetch("/api/v1/torchling/" + path + "?q=" + encodeURIComponent(term), {
-          headers: withSpaceHeaders(),
+          headers: withSpaceHeaders(undefined, space),
           cache: "no-store",
           signal,
         });

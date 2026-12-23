@@ -73,7 +73,11 @@ export function Services({ section, tab }: { section: "capability" | "tasks"; ta
         />
       )}
       {active === "meetings" && activeSpaceId && (
-        <AiMeetingCenter key={activeSpaceId} uid={data.uid} space={activeSpaceId} />
+        <AiMeetingCenter
+          key={JSON.stringify([data.uid, activeSpaceId])}
+          uid={data.uid}
+          space={activeSpaceId}
+        />
       )}
       {active === "goals" && <Goals key={activeSpaceId} />}
 

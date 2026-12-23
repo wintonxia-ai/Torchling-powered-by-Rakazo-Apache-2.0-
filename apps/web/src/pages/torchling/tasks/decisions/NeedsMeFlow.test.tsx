@@ -757,7 +757,7 @@ it("keeps the filters and reports every overview retry without allowing duplicat
   });
   await mount(<TasksPage />, "/w/tasks?scope=project&q=plan");
   expect(host.textContent).toContain("任务服务暂不可用，请重试或联系管理员");
-  expect(button("快速补建").disabled).toBe(true);
+  expect(button("创建任务").disabled).toBe(true);
   expect(host.textContent).toContain("服务暂不可用");
   await click(button("重试"));
   expect(host.textContent).toContain("读取中");
@@ -769,8 +769,8 @@ it("keeps the filters and reports every overview retry without allowing duplicat
   await click(button("重试"));
   expect(host.textContent).toContain("任务列表已恢复");
   expect(location.search).toBe("?scope=project&q=plan");
-  expect(button("快速补建").disabled).toBe(false);
-  await click(button("快速补建"));
+  expect(button("创建任务").disabled).toBe(false);
+  await click(button("创建任务"));
   expect(location.search).toContain("mode=create&spaceId=project");
 });
 
@@ -811,7 +811,7 @@ it.each([
       : list([]),
   );
   await mount(<TasksPage />, "/w/tasks" + filter);
-  const create = button("快速补建");
+  const create = button("创建任务");
   expect(create.disabled).toBe(true);
   expect(document.getElementById(create.getAttribute("aria-describedby")!)?.textContent).toBe(hint);
   await click(create);
@@ -824,8 +824,8 @@ it("limits quick creation to the still visible part of a stale multi-selection",
   );
   await mount(<TasksPage />, "/w/tasks?scope=gone&scope=project");
   expect(host.textContent).not.toContain(decision.workTitle);
-  expect(button("快速补建").disabled).toBe(false);
-  await click(button("快速补建"));
+  expect(button("创建任务").disabled).toBe(false);
+  await click(button("创建任务"));
   const picker = document.querySelector('[role="dialog"]')!;
   expect(picker.textContent).toContain("投标组");
   expect(picker.textContent).not.toContain("gone");

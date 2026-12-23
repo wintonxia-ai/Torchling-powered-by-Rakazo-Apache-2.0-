@@ -2,6 +2,11 @@ import type { Pool } from "@rakazo/db";
 import type { Hono, Context as Http } from "hono";
 import { z } from "zod";
 import {
+  createEvent,
+  deleteEvent,
+  eventWindow,
+} from "../../../../../packages/contracts/src/stage-a/torchling-wave5-schedule.js";
+import {
   wave5GoalComplete,
   wave5GoalEvidence,
   wave5GoalSupplement,
@@ -48,6 +53,7 @@ import {
   verifyEvidenceDecision,
   withdrawEvidence,
 } from "./goal-evidence-complete.js";
+import { listEvents, removeEvent, saveEvent } from "./native-events.js";
 import { requireSealPool } from "./pool-role.js";
 import type { ReminderChannel } from "./reminder-scheduler.js";
 import { dispatchReminder } from "./reminder-scheduler.js";
@@ -105,6 +111,29 @@ export function mountWave5P2(app: Hono, opt: Wave5P2Options) {
         routePool(path),
       ),
     );
+  const events = prefix + "/schedule/events";
+  app.get(
+    events,
+    handle((c) => (ctx) => {
+      const q = new URL(c.req.url).searchParams;
+      check(q.size === new Set(q.keys()).size, 400);
+      return listEvents(ctx, parse(eventWindow, Object.fromEntries(q)));
+    }),
+  );
+  app.post(
+    events,
+    requestBodyLimit(64 * 1024),
+    handle((c, b) => async (ctx) => {
+      const saved = await saveEvent(ctx, parse(createEvent, b));
+      if (!saved.replayed) c.status(201);
+      return saved;
+    }),
+  );
+  app.delete(
+    events,
+    requestBodyLimit(1024),
+    handle((_, b) => (ctx) => removeEvent(ctx, parse(deleteEvent, b).id)),
+  );
   post("/schedule/backfill", (ctx) => backfillWorkSchedules(ctx));
   get("/schedule/work-items", async (ctx, c) => {
     const q = new URL(c.req.url).searchParams;

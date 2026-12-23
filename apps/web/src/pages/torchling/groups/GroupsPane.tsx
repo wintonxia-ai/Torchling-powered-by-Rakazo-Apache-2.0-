@@ -24,6 +24,7 @@ import type { GroupLink, WorkCardRef } from "../tasks/types";
 import { DynamicWorkCard, taskUrl } from "../tasks/wave5/DynamicWorkCard";
 import {
   acceptInvite,
+  candidates,
   createGroup,
   declineInvite,
   getGroup,
@@ -32,12 +33,13 @@ import {
   listGroups,
   revokeMessage,
   sendMessage,
+  setBotsPaused,
   setCursor,
 } from "./api";
-import { InviteDialog } from "./InviteDialog";
+import { CandidateList, InviteDialog } from "./InviteDialog";
 import { useLiveGroup, useLogPosition } from "./live";
 import { MemberPanel } from "./MemberPanel";
-import type { Created, Invitation, Mention, Message } from "./types";
+import type { Created, Invitation, InviteInput, Mention, Message } from "./types";
 
 function memberBadge(kind: "human" | "bot") {
   return (
@@ -121,6 +123,12 @@ export function GroupsPane({
       pageParam === null
         ? getMessages(activeGroupId, undefined, signal)
         : getMessages(activeGroupId, { beforeSeq: pageParam }, signal),
+    refetchInterval: (q) =>
+      q.state.data?.pages.some((p) =>
+        p.items.some((m) => m.replies?.some((r) => r.state === "queued" || r.state === "running")),
+      )
+        ? 2000
+        : false,
     getNextPageParam: (page, _pages, before) =>
       page.nextBeforeSeq !== null && (before === null || page.nextBeforeSeq < before)
         ? page.nextBeforeSeq
@@ -240,10 +248,19 @@ export function GroupsPane({
     failed: "撤回失败，请检查群权限或刷新重试",
   });
 
-  const [mentionedGroup, setMentionedGroup] = useState("");
-  const hasBotMention = mentions.some((m) =>
+  const pause = useSave<boolean, unknown>({
+    save: (paused) => setBotsPaused(activeGroupId, paused),
+    stale: [
+      ["torchling", "group", uid, spaceId, activeGroupId],
+      ["torchling", "group-messages", uid, spaceId, activeGroupId],
+    ],
+    failed: "无法更改 Bot 状态，请刷新后重试。",
+  });
+  const botCount = mentions.filter((m) =>
     memberCandidates.some((c) => c.participantId === m.participantId && c.kind === "bot"),
-  );
+  ).length;
+  const hasBotMention = botCount > 0;
+  const blocked = hasBotMention && !!detail?.botsPaused;
   const sendSave = useSave<{ body: string; mentions: Mention[] }, unknown>({
     save: ({ body, mentions: m }) =>
       sendMessage(activeGroupId, {
@@ -258,7 +275,6 @@ export function GroupsPane({
       ["torchling", "groups", uid, spaceId],
     ],
     onSaved: () => {
-      setMentionedGroup(hasBotMention ? activeGroupId : "");
       setDraft("");
       reply(null);
       setMentions([]);
@@ -268,22 +284,32 @@ export function GroupsPane({
   });
 
   const handleSend = useCallback(() => {
-    if (!draft.trim()) return;
+    if (!draft.trim() || blocked || sendSave.pending) return;
     sendSave.run({ body: draft.trim(), mentions });
-  }, [draft, mentions, sendSave]);
+  }, [draft, mentions, sendSave, blocked]);
 
-  const handleInput = useCallback((value: string) => {
-    setDraft(value);
-    const atIndex = value.lastIndexOf("@");
-    if (atIndex >= 0) {
-      const after = value.slice(atIndex + 1);
-      if (!after.includes(" ") && after.length <= 20) {
-        setMentionQuery(after);
-        return;
+  const handleInput = useCallback(
+    (value: string) => {
+      setDraft(value);
+      setMentions((items) =>
+        items.filter((m) =>
+          memberCandidates.some(
+            (c) => c.participantId === m.participantId && value.includes("@" + c.name),
+          ),
+        ),
+      );
+      const atIndex = value.lastIndexOf("@");
+      if (atIndex >= 0) {
+        const after = value.slice(atIndex + 1);
+        if (!after.includes(" ") && after.length <= 20) {
+          setMentionQuery(after);
+          return;
+        }
       }
-    }
-    setMentionQuery(null);
-  }, []);
+      setMentionQuery(null);
+    },
+    [memberCandidates],
+  );
 
   const insertMention = useCallback(
     (c: { participantId: string; name: string }) => {
@@ -415,6 +441,17 @@ export function GroupsPane({
                     {inv.target.name} 待接受
                   </Badge>
                 ))}
+              {permissions?.canPause && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={pause.pending}
+                  onClick={() => pause.run(!detail.botsPaused)}
+                >
+                  {detail.botsPaused ? "恢复 Bot" : "暂停 Bot"}
+                </Button>
+              )}
+              {detail.botsPaused && <Badge variant="secondary">Bot 已暂停</Badge>}
               {actions}
               {detail.group.cursor && (
                 <>
@@ -581,7 +618,9 @@ export function GroupsPane({
                             type="button"
                             key={c.participantId}
                             role="option"
-                            className="flex w-full items-center gap-2 px-3 py-2 text-body-sm hover:bg-muted"
+                            className="flex w-full items-center gap-2 px-3 py-2 text-body-sm hover:bg-muted disabled:opacity-50"
+                            disabled={c.kind === "bot" && (detail.botsPaused || botCount >= 3)}
+                            aria-disabled={c.kind === "bot" && (detail.botsPaused || botCount >= 3)}
                             onClick={() => insertMention(c)}
                           >
                             <span>{c.name}</span>
@@ -590,16 +629,16 @@ export function GroupsPane({
                         ))}
                       </div>
                     )}
-                    {mentionedGroup === activeGroupId && !draft && (
+                    {blocked && (
                       <p role="status" className="mb-2 text-caption text-muted-foreground">
-                        已记录提及，Bot 不会自动回复。需要执行时，请将消息转为任务。
+                        Bot 已暂停，请移除 Bot 提及后再发送。
                       </p>
                     )}
                     {mentions.length > 0 && (
                       <div className="mb-2 flex flex-wrap gap-1">
                         {hasBotMention && (
                           <span className="text-caption text-muted-foreground">
-                            提及 Bot 不会自动执行，发送后可将消息转为任务。
+                            每条消息最多提及 3 个 Bot，各回复一次。正式立项请转任务。
                           </span>
                         )}
                         {mentions.map((m) => (
@@ -652,7 +691,7 @@ export function GroupsPane({
                       />
                       <Button
                         aria-label="发送"
-                        disabled={!draft.trim() || sendSave.pending}
+                        disabled={!draft.trim() || sendSave.pending || blocked}
                         onClick={handleSend}
                       >
                         <Send className="size-4" />
@@ -783,6 +822,14 @@ function MessageRow({
         ) : (
           <p className={bubble(msg.mine)}>{msg.body}</p>
         )}
+        {msg.replies?.map((r) => (
+          <div key={r.id} className="space-y-1 rounded-xl bg-muted p-3 text-body-sm">
+            <p className="font-medium">{r.name} · Bot</p>
+            <p className="whitespace-pre-wrap break-words">
+              {r.body ?? (r.state === "failed" ? "回复未完成" : "生成中…")}
+            </p>
+          </div>
+        ))}
         {msg.workCard?.threadId === threadId &&
           msg.workCard.groupId === groupId &&
           msg.workCard.spaceId === spaceId &&
@@ -827,7 +874,15 @@ function MessageRow({
   );
 }
 
-function InvitationRow({ inv, uid, spaceId }: { inv: Invitation; uid: string; spaceId: string }) {
+export function InvitationRow({
+  inv,
+  uid,
+  spaceId,
+}: {
+  inv: Invitation;
+  uid: string;
+  spaceId: string;
+}) {
   const [, navigate] = useSearchParams();
   const acceptSave = useSave<void, unknown>({
     save: () => acceptInvite(inv.inviteId),
@@ -868,11 +923,28 @@ export function CreateGroupDialog({
   onClose: () => void;
   onCreated: (group: Created) => void;
 }) {
+  const choices = useQuery({
+    queryKey: ["torchling", "group-candidates", uid, spaceId],
+    queryFn: () => candidates(),
+    retry: false,
+    gcTime: 0,
+  });
+  const [selected, select] = useState<InviteInput[]>([]);
+  const toggle = (kind: InviteInput["kind"], targetId: string) =>
+    select((prev) => {
+      const next = prev.filter((x) => x.kind !== kind || x.targetId !== targetId);
+      return next.length === prev.length ? [...prev, { kind, targetId }] : next;
+    });
   const nameRef = useRef<HTMLInputElement>(null);
   const [name, setName] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const createSave = useSave<void, Created>({
-    save: () => createGroup({ requestId: rid(), name: name.trim() }),
+    save: () =>
+      createGroup({
+        requestId: rid(),
+        name: name.trim(),
+        ...(selected.length ? { invitees: selected } : {}),
+      }),
     stale: [["torchling", "groups", uid, spaceId]],
     onSaved: onCreated,
     onFailed: (err) => setFormError(err.message),
@@ -881,7 +953,7 @@ export function CreateGroupDialog({
   return (
     <TorchlingModal
       title="创建群"
-      size="sm"
+      size="lg"
       initialFocus={nameRef}
       busy={createSave.pending}
       onClose={onClose}
@@ -906,6 +978,35 @@ export function CreateGroupDialog({
           ref={nameRef}
         />
       </div>
+      {choices.isError ? (
+        <FieldError>成员列表加载失败，可先建群后邀请。</FieldError>
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-3">
+          {(["同事", "已批准公共岗", "我的私人 Bot"] as const).map((label, i) => {
+            const kind = i === 0 ? "human" : "bot";
+            return (
+              <CandidateList
+                key={label}
+                label={label}
+                memberIds={new Set()}
+                candidates={
+                  (i === 0
+                    ? choices.data?.humans
+                    : choices.data?.bots.filter(
+                        (b) => b.botKind === (i === 1 ? "public" : "private"),
+                      )) ?? []
+                }
+                selectedId={selected.filter((x) => x.kind === kind).map((x) => x.targetId)}
+                onSelect={(id) => toggle(kind, id)}
+                emptyText={choices.isLoading ? "加载中…" : "暂无可选成员"}
+              />
+            );
+          })}
+        </div>
+      )}
+      <p className="mt-3 text-caption text-muted-foreground">
+        同事接受邀请后加入。选中的私人 Bot 将分享给本群，可随时收回。
+      </p>
       {formError && <FieldError>{formError}</FieldError>}
     </TorchlingModal>
   );

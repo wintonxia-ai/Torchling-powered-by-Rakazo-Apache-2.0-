@@ -161,10 +161,12 @@ export async function detail(ctx: Context, g: Group) {
     me: ctx.me,
     space: ctx.space,
     group,
+    botsPaused: !!g.bots_paused,
     members: group.active ? await roster(ctx, g) : [],
     pending: canManage ? await pending(ctx, [g.group_id], false) : [],
     permissions: {
       canSend: group.active,
+      canPause: group.active && !g.management_frozen && (canManage || !!g.space_manager),
       canInviteHuman: canManage,
       canManage,
       canSetRole: canManage && group.role === "owner",

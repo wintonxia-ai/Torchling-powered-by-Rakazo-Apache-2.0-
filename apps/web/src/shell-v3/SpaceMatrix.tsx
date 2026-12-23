@@ -126,9 +126,11 @@ function Navigation({
   request: RequestFiles;
 }) {
   const { data: workspace } = useWorkspace();
-  const unavailable = workspace.spaces.filter(
-    (s) => s.kind === "project" && !data.spaces.some((d) => d.native === s.id),
-  );
+  const unavailable = !data.org
+    ? []
+    : workspace.spaces.filter(
+        (s) => s.kind === "project" && !data.spaces.some((d) => d.native === s.id),
+      );
   const [mobile, toggleMobile] = useState(false);
   const key = "file-spaces/" + JSON.stringify([data.uid, data.org]);
   const [expanded, setOpen] = useState(() => readOpen(key));
@@ -330,11 +332,12 @@ function Navigation({
                   expanded.has(kind) &&
                   unavailable.map((s) => (
                     <Link
-                      className={link + " ms-5"}
+                      className={link + " ms-5 text-body font-medium text-foreground"}
                       key={s.id}
                       to={"/w/space/project/" + encodeURIComponent(s.id)}
                     >
-                      {s.name}　微盘待授权
+                      {s.name}　
+                      {data.configuredProjects?.includes(s.id) ? "微盘待授权" : "微盘未配置"}
                     </Link>
                   ))}
                 {expanded.has(kind) &&
@@ -518,6 +521,11 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
     return () => controller.abort();
   }, [uid, scope, disk, parent, q, native, view, version, members, target, workspace.spaces]);
   const data = catalog?.data ?? { uid, org: "", spaces: [], createCompany: false };
+  const unconfigured =
+    scope === "project" &&
+    native &&
+    data.configuredProjects &&
+    !data.configuredProjects.includes(decodeURIComponent(native));
   const drive = catalog?.drive ?? offlineDrive;
   const { active, page } = state?.target === target && !members ? state : {};
   const remote = scope === "drive" || active?.kind === "drive";
@@ -579,7 +587,7 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
             <div className="min-h-0 flex-1 overflow-auto px-4">
               <SpaceGuide
                 icon={HardDrive}
-                title="空间读取失败"
+                title={scope === "project" ? "项目微盘加载失败" : "空间读取失败"}
                 action={
                   <>
                     <Button onClick={refresh}>重新加载</Button>
@@ -744,16 +752,28 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
                 ) : (
                   <SpaceGuide
                     icon={HardDrive}
-                    title="当前微盘暂不可访问"
+                    title={
+                      scope === "project"
+                        ? unconfigured
+                          ? "项目微盘未配置"
+                          : "项目微盘待授权"
+                        : "当前微盘暂不可访问"
+                    }
                     action={
                       <Link className={link} to="/w/space/workspaces?section=directory">
                         查看成员通讯录
                       </Link>
                     }
                   >
-                    {scope === "project"
-                      ? "请联系项目负责人核实项目成员身份和微盘授权。"
-                      : "请切换空间，或联系管理员核实访问权限。"}
+                    {scope === "project" ? (
+                      <span className="text-body font-medium text-foreground">
+                        {unconfigured
+                          ? "请联系企业管理员完成项目微盘初始化，然后刷新。"
+                          : "请联系项目负责人核实项目成员身份并开通微盘权限，然后刷新。"}
+                      </span>
+                    ) : (
+                      "请切换空间，或联系管理员核实访问权限。"
+                    )}
                   </SpaceGuide>
                 )}
               </div>

@@ -217,6 +217,8 @@ export function useThreadSync({
   }
 
   async function refreshGroupThread(id: string, signal?: AbortSignal) {
+    if (id !== activeGroupId.current || signal?.aborted)
+      throw new DOMException("已切换会话", "AbortError");
     const readerEpoch = readerScrollEpoch.current;
     const preRequestElement = messageScroll.current;
     const stickToEnd = !preRequestElement || transcriptIsNearEnd(preRequestElement);
@@ -259,6 +261,8 @@ export function useThreadSync({
     signal?: AbortSignal,
     { readScreen = true }: { readScreen?: boolean } = {},
   ) {
+    if (id !== activeBotId.current || active?.id !== id || signal?.aborted)
+      throw new DOMException("已切换会话", "AbortError");
     const readerEpoch = readerScrollEpoch.current;
     const preRequestElement = messageScroll.current;
     const stickToEnd = !preRequestElement || transcriptIsNearEnd(preRequestElement);
@@ -291,6 +295,10 @@ export function useThreadSync({
     markOnce("rk:renderer:thread-response");
     if (
       activeBotId.current !== id ||
+      snap.groupId ||
+      (snap.botId !== undefined && snap.botId !== id) ||
+      (active.threadId && snap.threadId !== active.threadId) ||
+      signal?.aborted ||
       epoch !== historyEpoch.current ||
       request !== threadRefreshEpoch.current
     ) {
@@ -427,7 +435,10 @@ export function useThreadSync({
         (seed?.thread?.botId === active.id ? seed.thread : undefined));
     if (
       cachedThread &&
-      snapshotRef.current?.botId !== active.id &&
+      cachedThread.botId === active.id &&
+      cachedThread.threadId === active.threadId &&
+      (snapshotRef.current?.botId !== active.id ||
+        snapshotRef.current?.threadId !== active.threadId) &&
       (active.threadStatus === undefined ||
         activeThreadRuns(cachedThread).some((run) => isRunWorking(run.status)) ===
           isRunWorking(active.threadStatus))
@@ -532,9 +543,22 @@ export function useThreadSync({
       abort.abort();
       webLogoAvatarActivity.resetSource(avatarSource);
       const left = snapshotRef.current;
-      if (left?.botId === active.id && !left.groupId) queryClient.setQueryData(threadKey, left);
+      if (
+        left?.botId === active.id &&
+        left.threadId === active.threadId &&
+        !left.groupId &&
+        !queryClient.getQueryState(threadKey)?.isInvalidated
+      )
+        queryClient.setQueryData(threadKey, left);
     };
-  }, [active?.id, markBotReadIfVisible, notifyBrowserForEvent, meId]);
+  }, [
+    active?.id,
+    active?.spaceId,
+    active?.threadId,
+    markBotReadIfVisible,
+    notifyBrowserForEvent,
+    meId,
+  ]);
 
   useEffect(() => {
     if (!groupId || !activeGroup) return;

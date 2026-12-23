@@ -38,7 +38,8 @@ export function useTranscriptView({
     ? snapshot?.groupId === groupId
       ? snapshot
       : null
-    : snapshot?.botId === active?.id
+    : snapshot?.botId === active?.id &&
+        (!active?.threadId || snapshot?.threadId === active.threadId)
       ? snapshot
       : null;
   const currentRuns = activeThreadRuns(activeSnapshot);

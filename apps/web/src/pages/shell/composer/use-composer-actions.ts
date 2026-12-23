@@ -26,9 +26,9 @@ import {
   inferAttachmentMimeType,
   isImageInputConfirmation,
   newClientId,
+  parseMessagingCommand,
   replyTextWithComments,
   resolveComposerSendPlan,
-  parseMessagingCommand,
 } from "@rakazo/core";
 import type { RefObject } from "react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -50,12 +50,13 @@ import {
 import { canPrepareImage, prepareImage } from "../../../lib/composer/prepare-image";
 import type { PageSession } from "../../../lib/pages/pages";
 import { requestBrowserNotificationPermission } from "../../../lib/platform/browser-notifications";
-import { useSave, useSpaceQueries } from "../../../lib/query/query";
+import { queryClient, spaceQueries, useSave, useSpaceQueries } from "../../../lib/query/query";
 import type { createSpaceRpc } from "../../../lib/query/rpc";
 import { clearActiveThreadRuns, threadRunError } from "../../../lib/query/thread-events";
 import { errorText } from "../../../lib/query/user-error";
 import type { PendingAttachment } from "../chat/chat-shared";
 import type { useShellNavigation } from "../use-shell-navigation";
+import { checkDocuments } from "./document-mentions";
 
 type ThreadRefresh = RefObject<(id: string) => Promise<ThreadSnapshot>>;
 
@@ -72,6 +73,7 @@ type RetryTarget = ({ botId: string; groupId?: never } | { groupId: string; botI
  * answers, reactions, and the errors they leave.
  */
 export function useComposerActions({
+  explicit,
   rpc,
   onCreatedArtifact,
   pageSession,
@@ -94,6 +96,7 @@ export function useComposerActions({
   clearReadBoundary,
   flushPendingBrowserNotifications,
 }: {
+  explicit?: { uid: string; spaceId: string; botId: string };
   rpc: ReturnType<typeof createSpaceRpc>;
   onCreatedArtifact?: (actor: string, space: string, id: string) => void;
   /** The chat's open page, whose card a message sent from it replies to. */
@@ -132,6 +135,13 @@ export function useComposerActions({
     chatSelection.current.inGroup !== inGroup
   )
     chatSelection.current = { threadKey: activeThreadKey, inGroup };
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
   const activeMessages = activeSnapshot?.messages;
   // A send stays shown until the chat holds its stored message, whichever update brings it;
   // a seq that lands after its message arrived is checked against the messages already here.
@@ -465,9 +475,30 @@ export function useComposerActions({
     ) => {
       const initialBotTarget = activeBotId.current;
       const initialGroupTarget = activeGroupId.current;
-      if ((!initialBotTarget && !initialGroupTarget) || sending) return false;
+      if ((!initialBotTarget && !initialGroupTarget) || sending || sendingRef.current) return false;
+      const original = botsRef.current.find((b) => b.id === initialBotTarget);
+      if (
+        explicit &&
+        (!initialBotTarget ||
+          initialGroupTarget ||
+          explicit.botId !== initialBotTarget ||
+          explicit.uid !== bootstrapMe?.userId ||
+          explicit.spaceId !== original?.spaceId ||
+          !original ||
+          initialBotTarget !== activeId ||
+          !activeSnapshot ||
+          activeSnapshot.botId !== initialBotTarget ||
+          original.threadId !== activeSnapshot.threadId ||
+          !bootstrapMe?.userId ||
+          original.spaceId !== bootstrapMe.spaceId)
+      ) {
+        setSendError("指定 Bot 尚未就绪，请稍后重试。");
+        return false;
+      }
+      const originalQueries =
+        original && bootstrapMe ? spaceQueries(bootstrapMe.userId, original.spaceId) : undefined;
       const selectionAtSend = chatSelection.current;
-      const originStillOpen = () => chatSelection.current === selectionAtSend;
+      const originStillOpen = () => mounted.current && chatSelection.current === selectionAtSend;
       const editsAtSend = draftEdits.current;
       // The reply this send carries, read from the ref so a callback that outlived
       // a re-pick of the same message still carries the armed one; a reply picked
@@ -559,10 +590,17 @@ export function useComposerActions({
       // Keep the draft cleared once the submission is confirmed accepted.
       let accepted = false;
       try {
+        if (trimmed.includes("/w/space/private?") || trimmed.includes("[@文档 ")) {
+          await checkDocuments(
+            trimmed,
+            groupTarget || plan.shouldRunRoutines ? undefined : explicit,
+          );
+          if (!originStillOpen()) return false;
+        }
         const stopOnly = !attachments.length && parseMessagingCommand(trimmed) === "stop";
         if (plan.shouldRunRoutines || (plan.shouldSend && !stopOnly)) {
           await ensureChatModelConsent(rpc, {
-            ...(groupTarget ? {groupId: groupTarget} : {botId: botTarget!}),
+            ...(groupTarget ? { groupId: groupTarget } : { botId: botTarget! }),
             routineIds: plan.routineIds,
           });
         }
@@ -636,7 +674,8 @@ export function useComposerActions({
                   clientNonce: uploadNonce,
                 },
           );
-          if (bootstrapMe) onCreatedArtifact?.(bootstrapMe.userId, bootstrapMe.spaceId, artifact.id);
+          if (bootstrapMe)
+            onCreatedArtifact?.(bootstrapMe.userId, bootstrapMe.spaceId, artifact.id);
           uploaded.set(pending.file, artifact.id);
           artifactIds.push(artifact.id);
         }
@@ -660,17 +699,28 @@ export function useComposerActions({
           : await rpc.threads.send(payload);
         accepted = true;
         settlePendingSend(sent?.seq);
-        if (sent && botTarget && activeBotId.current === botTarget) {
+        if (botTarget && originalQueries) {
+          void queryClient.invalidateQueries({
+            queryKey: originalQueries.threads.get.queryKey({ input: { botId: botTarget } }),
+          });
+          void queryClient.invalidateQueries({ queryKey: originalQueries.bots.list.key() });
+          void queryClient.invalidateQueries({
+            queryKey: ["torchling", "workbench", bootstrapMe?.userId],
+          });
+        }
+        if (sent && botTarget && originStillOpen() && activeBotId.current === botTarget) {
           updateSnapshot((current) =>
-            applyThreadSendReceipt(
-              current,
-              {
-                botId: botTarget,
-                runId: sent.runId,
-                taskId: sent.taskId,
-              },
-              terminalRunReceipts.current,
-            ),
+            current?.threadId !== original?.threadId
+              ? current
+              : applyThreadSendReceipt(
+                  current,
+                  {
+                    botId: botTarget,
+                    runId: sent.runId,
+                    taskId: sent.taskId,
+                  },
+                  terminalRunReceipts.current,
+                ),
           );
         }
         uploadedSendArtifacts.current.delete(clientNonce);
@@ -681,16 +731,24 @@ export function useComposerActions({
         setPendingAttachments((current) =>
           current.filter((attachment) => !attachments.includes(attachment)),
         );
-        // Refresh sidebar status even when a bot→group reroute navigates away below.
-        void refreshBots().catch(() => undefined);
+        // Invalidate the original scope above. Only the current selection may refresh local state.
+        if (originStillOpen()) void refreshBots().catch(() => undefined);
         if (reroutedToGroup && groupTarget) {
           if (originStillOpen()) navigate(`/app/g/${groupTarget}`);
           return true;
         }
         if (groupTarget && activeGroupId.current === groupTarget) setAttachmentNotice(null);
         if (botTarget && activeBotId.current === botTarget) setAttachmentNotice(null);
-        if (groupTarget) void refreshGroupThreadRef.current(groupTarget).catch(() => undefined);
-        else if (botTarget) void refreshThreadRef.current(botTarget).catch(() => undefined);
+        if (originStillOpen()) {
+          const refresh = groupTarget
+            ? refreshGroupThreadRef.current(groupTarget)
+            : botTarget
+              ? refreshThreadRef.current(botTarget)
+              : null;
+          void refresh?.catch(() => {
+            if (originStillOpen()) setSendError("消息已发送，历史同步暂时失败，请刷新会话。");
+          });
+        }
         return true;
       } catch (error) {
         settlePendingSend();
@@ -715,7 +773,11 @@ export function useComposerActions({
       }
     },
     [
-      activeSnapshot?.messages,
+      activeSnapshot,
+      activeId,
+      bootstrapMe,
+      rpc,
+      explicit,
       pageSession,
       clearSentReply,
       flushPendingBrowserNotifications,

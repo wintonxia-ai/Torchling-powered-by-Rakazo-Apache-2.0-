@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
+import type { InventoryRejection } from "@rakazo/contracts/stage-a";
 import { RuntimeIncompatibilitySchema } from "@rakazo/contracts/stage-a";
 export type Disconnect = {
   reason:
+    | InventoryRejection
     | "network"
     | "limited"
     | "unauthorized"
@@ -12,6 +14,7 @@ export type Disconnect = {
     | "tls_error"
     | "duplicate"
     | "stopped";
+  phase?: "dial" | "challenge" | "probe" | "ready" | "heartbeat";
   status?: number;
   retryAfterMs?: number;
   closeCode?: number;

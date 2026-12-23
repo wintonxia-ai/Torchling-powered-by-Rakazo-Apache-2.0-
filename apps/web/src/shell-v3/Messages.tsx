@@ -28,13 +28,13 @@ import { Dialogue } from "../pages/torchling/Dialogue";
 import { useContentSearch } from "../pages/torchling/DialogueSearch";
 import { DialogueDetails } from "../pages/torchling/dialogue-files";
 import { listGroups, setActiveSpaceId } from "../pages/torchling/groups/api";
-import { CreateGroupDialog, GroupsPane } from "../pages/torchling/groups/GroupsPane";
+import { CreateGroupDialog, GroupsPane, InvitationRow } from "../pages/torchling/groups/GroupsPane";
 import { ThreadMeetingCard } from "../pages/torchling/meetings/MeetingPreFlightCard";
 import { ReviewConversations, useReviewBots } from "../pages/torchling/ReviewConversations";
 import { useLiveRefresh } from "../stage-a/live/transport";
 import { ConversationRow } from "./ConversationRow";
 import { SpaceSwitcher } from "./Embedded";
-import { useAccountHistory, useServiceStatus } from "./service-status";
+import { historyReason, useAccountHistory, useServiceStatus } from "./service-status";
 import { Divider, directoryStyle, PaneLayout } from "./workbench/columns";
 import { ServiceContext } from "./workbench/insight-panels";
 import { useServicePreviews } from "./workbench/service-previews";
@@ -59,6 +59,7 @@ const filters = [
 type Preference = { kind: string; target: string; pinned: boolean; muted: boolean };
 export type Contact = Person & {
   retired?: boolean;
+  readOnlyReason?: "retired" | "suspended" | "revoked";
   hasHistory?: boolean;
   muted?: boolean;
   kind: ConversationEntry["audience"];
@@ -188,6 +189,19 @@ export function Messages() {
     retry: false,
     gcTime: 0,
   });
+  const invitations =
+    activeSpaceId &&
+    !groups.isError &&
+    groups.data?.me?.id === uid &&
+    groups.data.space?.id === activeSpaceId
+      ? [
+          ...new Map(
+            (groups.data.invitations ?? [])
+              .filter((i) => i.state === "pending" && i.target.id === uid)
+              .map((i) => [i.inviteId, i]),
+          ).values(),
+        ]
+      : [];
   const projects = useQuery({
     queryKey: ["torchling", "project-bots", uid, activeSpaceId],
     enabled: project,
@@ -228,11 +242,13 @@ export function Messages() {
     [uid, activeSpaceId],
   );
   const isRetired = (id: string) => states.get(id) === "retired" || retirements.has(accessKey(id));
+  const inactive = (id: string) =>
+    isRetired(id) || states.get(id) === "suspended" || states.get(id) === "revoked";
   const reviewBots = catalog.bots.filter(
     (bot) => !isRetired(bot.id) && bot.name.toLowerCase().includes(query.trim().toLowerCase()),
   );
   const previews = useServicePreviews(uid, activeSpaceId, bots);
-  const history = useAccountHistory(uid, activeSpaceId ? [] : [...bots.keys()].filter(isRetired));
+  const history = useAccountHistory(uid, activeSpaceId ? [] : [...bots.keys()].filter(inactive));
   // A revoked chat wins over a late preview until history explicitly reauthorizes it.
   const [blocked, setBlocked] = useState<ReadonlySet<string>>(() => new Set());
   const onAccess = useCallback(
@@ -260,15 +276,21 @@ export function Messages() {
       .filter((p) => p.id !== uid)
       .map((p) => ({ ...p, ...peers.get(p.id), kind: "human" as const })),
     ...[...bots.values()]
-      .filter((b) => states.has(b.id) || (!b.projectId && params.get("bot") === b.id))
+      .filter(
+        (b) => historyReason(b) || states.has(b.id) || (!b.projectId && params.get("bot") === b.id),
+      )
       .map((b) => {
         const preview = blocked.has(accessKey(b.id)) ? undefined : previews.get(b.id);
         return {
           ...b,
           kind: "bot" as const,
-          retired: isRetired(b.id),
+          retired: isRetired(b.id) && !["revoked", "suspended"].includes(states.get(b.id) ?? ""),
+          readOnlyReason:
+            historyReason(b) ??
+            (states.get(b.id) === "suspended" ? ("suspended" as const) : undefined),
           hasHistory: Boolean(
-            preview ||
+            historyReason(b) ||
+              preview ||
               retirements.get(accessKey(b.id)) ||
               (!history.isError && history.data?.has(b.id)),
           ),
@@ -299,7 +321,7 @@ export function Messages() {
   const searchable = contacts.filter(
     (c) =>
       (filter === "all" || c.kind === filter) &&
-      !(c.kind === "bot" && (blocked.has(accessKey(c.id)) || states.get(c.id) === "suspended")),
+      !(c.kind === "bot" && (blocked.has(accessKey(c.id)) || (inactive(c.id) && !c.hasHistory))),
   );
   const scoped = useContentSearch(
     uid,
@@ -332,6 +354,8 @@ export function Messages() {
   const visible = filtered.filter((c) => {
     const hit = matches.hits?.has(contactKey(c));
     const named = c.name.toLowerCase().includes(term);
+    if (c.readOnlyReason && c.readOnlyReason !== "retired")
+      return !!c.hasHistory && !start && !blocked.has(accessKey(c.id)) && !!(named || hit);
     if (c.retired)
       return !!term && !start && !blocked.has(accessKey(c.id)) && (hit || (c.hasHistory && named));
     if (c.kind === "bot" && states.get(c.id) !== "active") return false;
@@ -384,7 +408,7 @@ export function Messages() {
     return <Navigate replace to={{ search: new URLSearchParams(target(active)).toString() }} />;
   const actions = (
     <>
-      {active && active.kind !== "group" && !active.retired && (
+      {active && active.kind !== "group" && !active.retired && !active.readOnlyReason && (
         <Button
           aria-label="会话详情"
           variant="ghost"
@@ -458,6 +482,9 @@ export function Messages() {
               }}
             >
               {label}
+              {(id === "all" || id === "group") && invitations.length > 0 && (
+                <Badge variant="sky">{invitations.length}</Badge>
+              )}
             </Button>
           ))}
         </div>
@@ -476,6 +503,11 @@ export function Messages() {
             </div>
           )}
         <div className="min-h-0 flex-1 space-y-1 overflow-y-auto">
+          {(filter === "all" || filter === "group") &&
+            activeSpaceId &&
+            invitations.map((inv) => (
+              <InvitationRow key={inv.inviteId} uid={uid} spaceId={activeSpaceId} inv={inv} />
+            ))}
           {groupUnavailable && !split && (
             <p role="status" className="p-4 text-body-sm text-muted-foreground">
               {groupHint}
@@ -528,7 +560,8 @@ export function Messages() {
               部分聊天记录暂时无法检索
             </p>
           )}
-          {!groupUnavailable &&
+          {!invitations.length &&
+            !groupUnavailable &&
             !matches.loading &&
             !(filter === "group" && !query) &&
             !visible.length &&
@@ -629,7 +662,7 @@ export function Messages() {
           >
             {active?.kind === "bot" ? (
               <>
-                {activeSpaceId && !active.retired && (
+                {activeSpaceId && !active.retired && !active.readOnlyReason && (
                   <ThreadMeetingCard
                     key={active.id}
                     scope={{ uid, space: activeSpaceId }}
@@ -698,7 +731,7 @@ export function Messages() {
               </>
             )}
           </section>
-          {active && !active.retired && (
+          {active && !active.retired && !active.readOnlyReason && (
             <ConversationPanel title="会话资料" panel={panel}>
               <Divider side="right" />
               <aside

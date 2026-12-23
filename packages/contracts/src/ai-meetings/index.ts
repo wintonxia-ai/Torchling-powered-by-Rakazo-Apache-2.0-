@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { capMicros, meetingRate } from "./currency.js";
 import { uniqueEvidence } from "./logic.js";
 export const trigger = "ai_meeting" as const;
 export const templates = {
@@ -46,6 +47,7 @@ const source = {
 };
 export const preflight = z.strictObject({
   ...source,
+  sourceMessageId: id.optional(),
   spaceId: id,
   topic: text(140),
   templateKind: template.optional(),
@@ -60,7 +62,9 @@ export const creation = z
     participants: z.array(participant).min(2).max(30),
     decisionOwnerUserId: id,
     maxRounds: rounds.default(2),
-    maxCostMicros: positive,
+    maxCostMicros: positive.optional(),
+    maxCostFen: positive.max(1_000_000_000).optional(),
+    rateVersion: z.literal(meetingRate.version).optional(),
     forbiddenActions: z.array(id).max(12).default([]),
     allowNestedMeeting: z.literal(false).default(false),
     voteThreshold: positive.max(5).optional(),
@@ -68,6 +72,12 @@ export const creation = z
     producerBotId: id.optional(),
   })
   .superRefine((v, c) => {
+    if (
+      v.maxCostFen === undefined
+        ? !v.maxCostMicros || v.rateVersion !== undefined
+        : !v.rateVersion || v.maxCostMicros !== undefined
+    )
+      c.addIssue({ code: "custom", message: "INVALID_COST" });
     const bots = v.participants.filter((p) => p.participantKind === "bot" && p.role !== "observer");
     const bad = () => c.addIssue({ code: "custom", message: "INVALID_PANEL" });
     if (
@@ -94,7 +104,12 @@ export const creation = z
     )
       bad();
     if (bots.some((p) => p.participantId === v.producerBotId && p.role !== "proposer")) bad();
-  });
+  })
+  .transform(({ maxCostFen, rateVersion: _version, maxCostMicros, ...rest }) => ({
+    ...rest,
+    maxCostMicros:
+      maxCostFen === undefined ? (maxCostMicros ?? 0) : capMicros(maxCostFen, meetingRate),
+  }));
 export type Creation = z.infer<typeof creation>;
 export const list = z.strictObject({
   view: z.enum(["all", "mine", "running", "pending_me", "closed"]).default("all"),

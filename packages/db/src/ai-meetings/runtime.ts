@@ -24,6 +24,7 @@ export type Execute = <T>(body: (c: Context) => Promise<T>) => Promise<T>;
 export type Panel = {
   meeting: Meeting;
   panel: Seat[];
+  resources: Map<string, string>;
   published: string[];
   evidence: EvidenceSourceRef[];
 };
@@ -84,6 +85,7 @@ export async function prepare(
   return {
     meeting: await find(c, m.meeting_id),
     panel,
+    resources: new Map(available.map((b) => [b.id, b.resource])),
     evidence: evidenceSummary.slice(0, 24),
     published: submitted
       .filter((s) => s.visibility === "unsealed")
@@ -140,7 +142,9 @@ async function invoke(
     called = false;
   try {
     if (!r || signal.aborted) return { text: "", cost, reserved, limit };
-    const model = await r.resolveModel({ userId: m.host_user_id, spaceId: m.space_id, botId });
+    const spaceId = plan.resources.get(botId);
+    ensure(spaceId);
+    const model = await r.resolveModel({ userId: m.host_user_id, spaceId, botId });
     const previous = model.callObserver;
     const runId = `${meetingTrigger}:${randomUUID()}`;
     const request = {
@@ -250,6 +254,8 @@ export async function dispatch(
     x.run_epoch === m.run_epoch &&
     x.current_round === m.current_round &&
     x.unsealed_round < m.current_round;
+  const eligible = async (c: Context, bot: string) =>
+    (await bots(c)).some((b) => b.id === bot && b.resource === plan.resources.get(bot));
   const perform = async (p: Seat) => {
     const bot = p.participant_id;
     const result = await invoke(
@@ -265,7 +271,7 @@ export async function dispatch(
             `SELECT FROM ${seats} WHERE meeting_id=$1 AND participant_kind='bot' AND participant_id=$2 AND status='pending'`,
             [id, bot],
           );
-          ensure(a.rowCount && (await bots(c)).some((b) => b.id === bot));
+          ensure(a.rowCount && (await eligible(c, bot)));
           if (m.current_round === 1) {
             ensure(
               !(
@@ -291,6 +297,7 @@ export async function dispatch(
         [id, bot],
       );
       if (!pending.rowCount) return;
+      if (result.text && !(await eligible(c, bot))) result.text = "";
       if (result.text) {
         const blind = m.current_round === 1;
         const kind =

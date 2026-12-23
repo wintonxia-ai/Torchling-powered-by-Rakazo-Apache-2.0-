@@ -230,6 +230,13 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
     );
   }
   function open(item: OverviewItem) {
+    if (item.quick) {
+      navigate(
+        { search: new URLSearchParams({ spaceId: item.spaceId, quick: item.workId }).toString() },
+        { state: { returnTo: params.toString(), uid } },
+      );
+      return;
+    }
     const back = new URLSearchParams(params);
     back.set("focus", item.workId);
     navigate(
@@ -261,7 +268,6 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
         <div className="flex flex-wrap items-center gap-2">
           <Button
             ref={trigger}
-            variant="ghost"
             disabled={!eligible.length}
             aria-describedby={createHint ? hintId : undefined}
             onClick={() => {
@@ -271,14 +277,14 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
             }}
           >
             <Plus />
-            快速补建
+            创建任务
           </Button>
           {createHint && (
             <span id={hintId} role="status" className="text-label text-muted-foreground">
               {createHint}
             </span>
           )}
-          <Button onClick={() => choose("plan")}>
+          <Button variant="outline" onClick={() => choose("plan")}>
             <MessagesSquare />
             前往对话让 AI 规划
           </Button>
@@ -365,17 +371,35 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
         ))}
       </section>
       {data && !error && !data.spaceRevoked && (
-        <UnifiedActionInbox
-          spaces={data.visibleSpaces.filter(
-            (space) =>
-              (!spaces.length || spaces.includes(space.id)) &&
-              (space.kind === "private" ||
-                space.kind === "ai-organization" ||
-                directory?.spaces.some((s) => s.id === space.id && s.manager)),
+        <>
+          {!!data.needsMe?.length && (
+            <section className="grid gap-2 rounded-xl bg-card p-4" aria-label="需要我">
+              <h3 className="font-semibold">需要我 · {data.needsMe.length}</h3>
+              {data.needsMe.map((item) => (
+                <button
+                  type="button"
+                  className="flex min-w-0 items-center gap-3 rounded-lg py-2 text-start hover:bg-muted"
+                  key={item.workId}
+                  onClick={() => open(item)}
+                >
+                  <span className="shrink-0 text-action-fill">{item.nextAction}</span>
+                  <span className="truncate">{item.title}</span>
+                </button>
+              ))}
+            </section>
           )}
-          decisions={inbox.items}
-          onOpen={(item) => select(item.decisionId)}
-        />
+          <UnifiedActionInbox
+            spaces={data.visibleSpaces.filter(
+              (space) =>
+                (!spaces.length || spaces.includes(space.id)) &&
+                (space.kind === "private" ||
+                  space.kind === "ai-organization" ||
+                  directory?.spaces.some((s) => s.id === space.id && s.manager)),
+            )}
+            decisions={inbox.items}
+            onOpen={(item) => select(item.decisionId)}
+          />
+        </>
       )}
       {data && (
         <RetryStatus

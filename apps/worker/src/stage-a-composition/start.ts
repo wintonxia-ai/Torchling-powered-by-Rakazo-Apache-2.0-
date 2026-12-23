@@ -589,13 +589,21 @@ export async function start(
         readable,
       });
       privateChatWorker = run(() =>
-        runPrivateChats(
-          pool,
-          runtime,
-          { ...companyModels, live },
-          AbortSignal.any([admission.signal, shutdown.signal]),
-          () => logger.warn("Private chat worker retry"),
-        ),
+        Promise.all(
+          Array.from({ length: 4 }, () =>
+            runPrivateChats(
+              pool,
+              runtime,
+              {
+                ...companyModels,
+                live,
+                diagnostic: (fields) => logger.warn("Private chat turn failed", fields),
+              },
+              AbortSignal.any([admission.signal, shutdown.signal]),
+              () => logger.warn("Private chat worker retry"),
+            ),
+          ),
+        ).then(() => undefined),
       ).finally(listener.close);
     }
     reconciler.start();

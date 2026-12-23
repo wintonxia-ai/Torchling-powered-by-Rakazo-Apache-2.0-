@@ -271,7 +271,12 @@ export function mountAiMeetings(app: Hono, d: Services) {
     else app.get(base + suffix, handler);
   }
   route("post", "/preflight", ({ c, raw }) => preview(c, input.preflight.parse(raw)));
-  route("post", "", ({ c, raw, key }) => create(c, input.creation.parse(raw), key));
+  route("post", "", ({ c, raw, key }) => {
+    const data = input.creation.parse(raw);
+    if (data.sourceThreadId === "meeting-center")
+      ensure(raw && typeof raw === "object" && "maxCostFen" in raw, 400, "INVALID_COST");
+    return create(c, data, key);
+  });
   route("get", "", ({ c, raw }) => catalog(c, input.list.parse(raw)));
   route("get", "/:id", async ({ c, h }) => inspect(c, await find(c, id.parse(h.req.param("id")))));
   route("post", "/:id/start", async ({ c, raw, h, launch }) => {

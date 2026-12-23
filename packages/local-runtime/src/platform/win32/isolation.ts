@@ -12,6 +12,7 @@ import { checkRoot, exactFile, readonlyRoot, snapshotReadonly } from "../../work
 import { launchJob } from "./job.js";
 
 export type Configuration = {
+  signal?: AbortSignal;
   installation?: Installation;
   version?: string;
   failure?: (code: string, modelCount?: number, phase?: "models" | "protocol") => void;
@@ -199,7 +200,7 @@ export async function verifyIsolation(config: Configuration) {
       probe.args,
       probe.work,
       environment(probe.state, config),
-      { job: probe.job, restricted, until: () => Date.now() + 4000 },
+      { job: probe.job, restricted, signal: config.signal, until: () => Date.now() + 4000 },
     ).catch(() => {
       probe.release();
       throw Error("isolation failed");

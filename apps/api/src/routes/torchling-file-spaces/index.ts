@@ -226,12 +226,24 @@ export function mountFileSpaces(
               async (offset, length) => bytes.subarray(offset, offset + length),
             );
           }
+          // catalog lazily materializes legacy disks. Capture what was
+          // configured before this request so missing and ungranted differ.
+          const projects =
+            op === "catalog"
+              ? await prisma.$queryRaw<
+                  { native: string }[]
+                >`SELECT torchling_governance.configured_project_disks(${org},${sess}) AS native`
+              : [];
           const [row] = await prisma.$queryRaw<
             { result: object }[]
           >`SELECT torchling_governance.files(${org},${sess},${op},${JSON.stringify(x)}::jsonb) AS result`;
           if (!row) return c.notFound();
-          if (d && op === "catalog")
-            return c.json(await diskCatalog(d, await identify(d, user, sess), row.result, x.space));
+          if (op === "catalog") {
+            const result = d
+              ? await diskCatalog(d, await identify(d, user, sess), row.result, x.space)
+              : row.result;
+            return c.json({ ...result, configuredProjects: projects.map((item) => item.native) });
+          }
           if (op === "read" && !write) {
             const entry = binary.parse(row.result);
             const bytes = Buffer.from(entry.content, "base64");

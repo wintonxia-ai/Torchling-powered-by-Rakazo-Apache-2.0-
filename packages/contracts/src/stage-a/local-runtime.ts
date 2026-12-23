@@ -276,7 +276,27 @@ export const LeaseSchema = z
   .readonly();
 export type Lease = z.infer<typeof LeaseSchema>;
 const header = { v: StageAVersionSchema, connectionId: IdSchema, deviceId: IdSchema };
+export const inventoryLifetimeMs = 60000;
+export function requiresInventoryChallenge(version: string) {
+  return !older(version, "3.0.7");
+}
+export const InventoryRejectionSchema = z.enum([
+  "inventory_stale",
+  "inventory_clock_skew",
+  "inventory_out_of_order",
+  "inventory_challenge_invalid",
+  "inventory_digest_invalid",
+  "inventory_version_mismatch",
+  "inventory_invalid",
+  "inventory_unavailable",
+]);
+export type InventoryRejection = z.infer<typeof InventoryRejectionSchema>;
+const sequence = z.int().positive();
 const observation = {
+  challenge: z.uuid().optional(),
+  sequence: sequence.optional(),
+  probeMs: z.int().nonnegative().optional(),
+  clockSkewMs: z.int().optional(),
   ...header,
   probeRequestId: z.uuid().optional(),
   probedAt: UtcSchema,
@@ -320,6 +340,19 @@ export const LocalRuntimeProtocolSchema = z
           .readonly(),
       })
       .strict(),
+    z.strictObject({
+      ...header,
+      kind: z.literal("inventory_challenge"),
+      challenge: z.uuid(),
+      sequence,
+      serverNow: UtcSchema,
+      probeRequestId: z.uuid().optional(),
+    }),
+    z.strictObject({
+      ...header,
+      kind: z.literal("inventory_rejected"),
+      reason: InventoryRejectionSchema,
+    }),
     z.strictObject({
       ...header,
       kind: z.literal("ready"),
@@ -461,6 +494,8 @@ export type LocalRuntimeProtocol = z.infer<typeof LocalRuntimeProtocolSchema>;
 // The dispatch variant is exclusively server-to-device. Reject privileged client frames.
 export const DeviceFrameSchema = LocalRuntimeProtocolSchema.refine(
   (f) =>
+    f.kind !== "inventory_challenge" &&
+    f.kind !== "inventory_rejected" &&
     f.kind !== "ready" &&
     f.kind !== "probe_request" &&
     f.kind !== "dispatch" &&

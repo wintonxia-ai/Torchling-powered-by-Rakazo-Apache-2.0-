@@ -2,6 +2,15 @@ import { withSpaceHeaders } from "../../../../lib/query/rpc";
 import type { PublicGuide } from "../PublicBotGuide";
 
 export type Turn = {
+  failureCode?:
+    | "busy"
+    | "timeout"
+    | "denied"
+    | "quota"
+    | "policy"
+    | "unavailable"
+    | "failed"
+    | null;
   createdAt?: string;
   replyTo?: string | null;
   quote?: string | null;
@@ -29,7 +38,7 @@ export type HistoryPage = {
   canSend?: boolean;
   canUpload?: boolean;
   readOnly?: boolean;
-  readOnlyReason?: "retired" | "suspended";
+  readOnlyReason?: "retired" | "suspended" | "revoked";
 };
 export async function history(url: string, signal: AbortSignal, projectId?: string) {
   const page = await request<HistoryPage>(url, undefined, signal, "chat", projectId);
@@ -37,7 +46,9 @@ export async function history(url: string, signal: AbortSignal, projectId?: stri
   if (
     page.canSend === false &&
     page.readOnly === true &&
-    (page.readOnlyReason === "retired" || page.readOnlyReason === "suspended")
+    (page.readOnlyReason === "retired" ||
+      page.readOnlyReason === "suspended" ||
+      page.readOnlyReason === "revoked")
   )
     return page;
   if (page.canSend !== true) throw new ChatUnavailable("暂时无法确认会话权限，已暂停读取和发送。");

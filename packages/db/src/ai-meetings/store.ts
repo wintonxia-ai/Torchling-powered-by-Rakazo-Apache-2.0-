@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { PoolClient } from "pg";
+import { meetingRate } from "../../../contracts/src/ai-meetings/currency.js";
 import { topicKey, uniqueEvidence } from "../../../contracts/src/ai-meetings/logic.js";
 import type {
   Creation,
@@ -76,33 +77,73 @@ async function similar(c: Context, topic: string) {
     )
   ).rows;
 }
+// Resolve the resource space only on the server. The meeting stays in c.spaceId.
 export async function bots(c: Context) {
   return (
-    await c.tx.query<{ id: string; name: string }>(
-      `SELECT b.id,b.name FROM public.bots b WHERE b."spaceId"=$2 AND b."archivedAt" IS NULL
- AND torchling_governance.bot_access_workspace($1,$3,b.id,$2)=$2 ORDER BY b.name,b.id`,
-      [c.org, c.spaceId, c.userId],
+    await c.tx.query<{ id: string; name: string; kind: string; resource: string }>(
+      `SELECT * FROM torchling_planner.eligible_bots()`,
     )
   ).rows;
+}
+async function originFor(c: Context, q: PreflightInput | Creation) {
+  // A new user-authored agenda has no chat history, message or AI producer.
+  if (
+    q.sourceHostKind === "workbench" &&
+    q.sourceThreadId === "meeting-center" &&
+    q.sourceMessageId === "agenda"
+  ) {
+    ensure(!q.linkedWorkId && !q.linkedDocRef && (!("advisoryOnly" in q) || q.advisoryOnly), 400);
+    return { producer: null, bot: null };
+  }
+  const origin = await source(c, q.sourceHostKind, q.sourceThreadId, q.sourceMessageId);
+  ensure(origin);
+  return origin;
+}
+async function linked(c: Context, q: PreflightInput | Creation) {
+  const doc = q.linkedDocRef
+    ? (
+        await c.tx.query<{ bot_id: string | null }>(
+          `SELECT bot_id FROM torchling_governance.a_doc_assets WHERE org=$1 AND space_id=$2 AND id=$3`,
+          [c.org, c.spaceId, q.linkedDocRef.docId],
+        )
+      ).rows[0]
+    : null;
+  ensure(!q.linkedDocRef || doc);
+  const work = q.linkedWorkId
+    ? (
+        await c.tx.query<{ lead_bot_id: string }>(
+          `SELECT lead_bot_id FROM torchling_governance.work_orders WHERE org=$1 AND space_id=$2 AND id=$3 AND $4 IN (creator_id,reviewer_id) AND state IN ('open','returned') AND showcase_archived_at IS NULL`,
+          [c.org, c.spaceId, q.linkedWorkId, c.userId],
+        )
+      ).rows[0]
+    : null;
+  ensure(!q.linkedWorkId || work);
+  return { docProducer: doc?.bot_id, workProducer: work?.lead_bot_id };
 }
 export async function preview(c: Context, q: PreflightInput) {
   ensure(q.spaceId === c.spaceId);
   const similarDecisions = await similar(c, q.topic);
-  const origin = await source(c, q.sourceHostKind, q.sourceThreadId);
+  const origin = await originFor(c, q);
+  const { workProducer, docProducer } = await linked(c, q);
+  const available = await bots(c);
   const exposed = new Set(
     (
       await c.tx.query<{ id: string }>(
-        `SELECT b.id FROM public.bots b WHERE b."spaceId"=$1 AND torchling_governance.meeting_exposed($2,b.id)`,
-        [c.spaceId, topicKey(q.topic)],
+        `SELECT id FROM unnest($1::text[]) id WHERE torchling_governance.meeting_exposed($2,id)`,
+        [available.map((b) => b.id), topicKey(q.topic)],
       )
     ).rows.map((b) => b.id),
   );
+  const suggestedParticipants = available
+    .filter(
+      (b) => ![origin.producer, workProducer, docProducer].includes(b.id) && !exposed.has(b.id),
+    )
+    .map(({ id, name, kind }) => ({ id, name, kind }));
   return {
+    rate: meetingRate,
     similarDecisions,
+    suggestedParticipants,
     suggestedTemplate: q.templateKind ?? "expert_panel",
-    suggestedParticipants: (await bots(c)).filter(
-      (b) => b.id !== origin?.producer && !exposed.has(b.id),
-    ),
     eligibleOwners: (
       await c.tx.query<{ id: string; name: string }>(
         `SELECT DISTINCT u.id,u.name FROM public.space_members sm JOIN public.member mm USING("userId","organizationId") JOIN public."user" u ON u.id=sm."userId"
@@ -111,7 +152,14 @@ export async function preview(c: Context, q: PreflightInput) {
       )
     ).rows,
     estimatedCostMicros: null,
-    warnings: similarDecisions.length ? ["已有同题决议，请查看结果或发起复议"] : [],
+    warnings: [
+      ...(similarDecisions.length ? ["已有同题决议，请查看结果或发起复议"] : []),
+      ...(suggestedParticipants.length < 2
+        ? [
+            "可独立评审的成员不足两位。仅列出有权使用的成员，已排除来源作者及看过同题讨论的成员。请切换空间或选择其他来源。",
+          ]
+        : []),
+    ],
   };
 }
 export async function source(
@@ -175,28 +223,10 @@ export async function create(c: Context, q: Creation, key: string) {
     409,
     "RECONSIDERATION_REQUIRED",
   );
-  const anchor = await source(c, q.sourceHostKind, q.sourceThreadId, q.sourceMessageId);
-  ensure(anchor);
-  let producer = anchor.producer;
-  const docProducer = q.linkedDocRef
-    ? (
-        await tx.query<{ bot_id: string | null }>(
-          `SELECT bot_id FROM torchling_governance.a_doc_assets WHERE org=$1 AND space_id=$2 AND id=$3`,
-          [org, spaceId, q.linkedDocRef.docId],
-        )
-      ).rows[0]?.bot_id
-    : null;
-  if (q.linkedWorkId) {
-    const {
-      rows: [work],
-    } = await tx.query<{ lead_bot_id: string }>(
-      `SELECT lead_bot_id FROM torchling_governance.work_orders WHERE org=$1 AND space_id=$2 AND id=$3 AND $4 IN (creator_id,reviewer_id) AND state IN ('open','returned') AND showcase_archived_at IS NULL`,
-      [org, spaceId, q.linkedWorkId, userId],
-    );
-    ensure(work);
-    producer = work.lead_bot_id;
-    if (!q.advisoryOnly) ensure(anchor.bot === work.lead_bot_id);
-  }
+  const anchor = await originFor(c, q);
+  const { workProducer, docProducer } = await linked(c, q);
+  const producer = workProducer ?? anchor.producer;
+  if (!q.advisoryOnly) ensure(anchor.bot === workProducer);
   const available = await bots(c);
   const users = new Map<string, string>([[userId, "host"]]);
   for (const p of q.participants) {
@@ -277,7 +307,7 @@ export async function inspect(c: Context, meeting: Meeting): Promise<Detail> {
   const a = [meeting.meeting_id];
   const participants = (
     await c.tx.query<Seat>(
-      `SELECT p.*,coalesce(u.name,b.name,'已离开') name FROM ${seats} p LEFT JOIN public."user" u ON p.participant_kind='user' AND p.participant_id=u.id LEFT JOIN public.bots b ON p.participant_kind='bot' AND p.participant_id=b.id WHERE p.meeting_id=$1 ORDER BY role,participant_id`,
+      `SELECT p.*,coalesce(u.name,b.name,'已离开') name FROM ${seats} p LEFT JOIN public."user" u ON p.participant_kind='user' AND p.participant_id=u.id LEFT JOIN torchling_planner.eligible_bots() b ON p.participant_kind='bot' AND p.participant_id=b.id WHERE p.meeting_id=$1 ORDER BY role,participant_id`,
       a,
     )
   ).rows;
@@ -289,6 +319,7 @@ export async function inspect(c: Context, meeting: Meeting): Promise<Detail> {
   ).rows;
   return {
     meeting,
+    rate: meetingRate,
     participants,
     entries: statements,
     decisions: (

@@ -237,7 +237,10 @@ export function useTurnText(
       signal = AbortSignal.any([ac.signal, currentGrant()]);
     void readStream(conversation + ":" + message, message, signal, show, () => ref.current()).catch(
       () => {
-        if (!signal.aborted) show("连接中断，正在恢复。可重新打开会话核对进度。");
+        if (!signal.aborted) {
+          show("连接中断，正在核对回复…");
+          ref.current();
+        }
       },
     );
     return () => ac.abort();

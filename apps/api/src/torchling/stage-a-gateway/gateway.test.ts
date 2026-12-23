@@ -1,4 +1,5 @@
 import { DeviceFrameSchema, incompatibleRuntime, runtimePolicy } from "@rakazo/contracts/stage-a";
+import { runtimeDigest } from "@rakazo/db/stage-a/runtime";
 import { expect, it, vi } from "vitest";
 import type { Authority } from "./gateway.js";
 import { Gateway } from "./gateway.js";
@@ -151,9 +152,13 @@ it("admits version one only after the declared full inventory has been persisted
     isolationVerified: false,
     agents: [],
     probedAt: new Date().toISOString(),
-    capabilitiesDigest: "a".repeat(64),
+    capabilitiesDigest: runtimeDigest({
+      os: { platform: "win32", release: "10", arch: "x64" },
+      runtimeVersion: client.clientVersion,
+      isolationVerified: false,
+      agents: [],
+    }),
   };
-  await expect(g.receive({ ...facts, runtimeVersion: "3.1.0" })).rejects.toThrow();
   expect(observe).not.toHaveBeenCalled();
   expect(send).not.toHaveBeenCalled();
   await g.receive(facts);
@@ -165,6 +170,9 @@ it("admits version one only after the declared full inventory has been persisted
     capabilitiesDigest: facts.capabilitiesDigest,
   });
   expect(DeviceFrameSchema.safeParse(send.mock.calls[0]?.[0]).success).toBe(false);
-  g.disconnect();
+  await expect(g.receive({ ...facts, runtimeVersion: "3.1.0" })).rejects.toThrow(
+    "inventory_version_mismatch",
+  );
+  expect(observe).toHaveBeenCalledTimes(1);
   expect(g.online()).toBe(false);
 });

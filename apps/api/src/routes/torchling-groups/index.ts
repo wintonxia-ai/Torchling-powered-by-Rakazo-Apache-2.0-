@@ -15,11 +15,14 @@ import {
   serveDocument,
   sourceActor,
 } from "../torchling-documents/resumable-uploads.js";
+import type { DiscussionJob, DiscussionRuntime } from "./discussion.js";
+import { dispatcher, setPause } from "./discussion.js";
 import { decide, invite } from "./invites.js";
 import { leave, manage, share, unshare } from "./members.js";
 import { cursor, messages, revokeMessage, send } from "./messages.js";
 import type { Context, Group, Identity } from "./model.js";
 import {
+  batchInput,
   check,
   createInput,
   cursorInput,
@@ -30,26 +33,36 @@ import {
   messageId,
   pageInput,
   parse,
+  pauseInput,
   roleInput,
   sendInput,
   shareInput,
   uuid,
 } from "./model.js";
 import { detail, list, options } from "./reads.js";
-import { authorize, createGroup, lockGroup, member } from "./store.js";
+import { authorize, bots, createGroup, lockGroup, member } from "./store.js";
 
 type Operation = (ctx: Context) => Promise<unknown>;
 type GroupOperation = (ctx: Context, g: Group) => Promise<unknown>;
 
-async function transact(pool: Pool, prisma: PrismaClient, identity: Identity, op: Operation) {
+async function transact<T>(
+  pool: Pool,
+  prisma: PrismaClient,
+  identity: Identity,
+  op: (ctx: Context) => Promise<T>,
+  dispatch?: (jobs: DiscussionJob[]) => void,
+) {
   const tx = await pool.connect();
   let discard = false;
   try {
     await tx.query("BEGIN ISOLATION LEVEL READ COMMITTED");
     await tx.query("SET LOCAL lock_timeout='2s'");
     const ctx = await authorize(tx, identity, contentEncryptionOf(prisma)?.ring);
+    const jobs: DiscussionJob[] = [];
+    ctx.schedule = (job) => jobs.push(job);
     const result = await op(ctx);
     await tx.query("COMMIT");
+    if (jobs.length && dispatch) setImmediate(() => dispatch(jobs));
     return result;
   } catch (error) {
     try {
@@ -100,10 +113,14 @@ export function mountTorchlingGroups(
   prisma: PrismaClient,
   requestSession: (request: Request) => Promise<{ actor: Actor } | null>,
   _events: RouterDeps["events"],
+  runtime?: DiscussionRuntime,
 ) {
   const org = companyWorkspaceOrg();
   if (!org) return;
   const api = new Hono();
+  const dispatch = dispatcher(jobPool, prisma, runtime, (who, op) =>
+    transact(jobPool, prisma, who, op),
+  );
   const webOrigin = new URL(origin).origin;
   api.use("*", async (c, next) => {
     c.header("Cache-Control", "no-store");
@@ -219,7 +236,7 @@ export function mountTorchlingGroups(
         check(userId && spaceId && (space === undefined || space === spaceId), 403);
         const op = prepare(c, await input(c, webOrigin));
         const result = await runAsTenant(session.actor, () =>
-          transact(jobPool, prisma, { org, spaceId, userId }, op),
+          transact(jobPool, prisma, { org, spaceId, userId }, op, dispatch),
         );
         return c.json(result);
       } catch (error) {
@@ -252,7 +269,49 @@ export function mountTorchlingGroups(
     "/",
     handle((_, body) => {
       const data = parse(createInput, body);
-      return (ctx) => createGroup(ctx, data);
+      return async (ctx) => {
+        const created = await createGroup(ctx, data);
+        if (!created.replayed && data.invitees?.length) {
+          const g = await lockGroup(ctx, created.groupId, true);
+          for (const item of data.invitees) {
+            if (item.kind === "bot") {
+              const b = (await bots(ctx, g)).find((b) => b.id === item.targetId);
+              check(b && (b.bot_kind === "public" || b.own_private), 403);
+              if (b.own_private && !b.share_id) await share(ctx, g, b.id);
+            }
+            await invite(ctx, g, item);
+          }
+        }
+        return created;
+      };
+    }),
+  );
+  api.get(
+    "/candidates",
+    handle((_, query) => {
+      parse(empty, query);
+      return async (ctx) => {
+        const humans = (
+          await ctx.tx.query(
+            "SELECT id,name FROM torchling_governance.group_people($1,$2,NULL) WHERE id<>$3 ORDER BY name,id",
+            [ctx.org, ctx.spaceId, ctx.userId],
+          )
+        ).rows;
+        const bots = (
+          await ctx.tx.query(
+            'SELECT id,name,kind AS "botKind" FROM torchling_discussion.candidates($1,$2)',
+            [ctx.org, ctx.spaceId],
+          )
+        ).rows;
+        return { humans, bots };
+      };
+    }),
+  );
+  api.post(
+    "/:groupId/pause",
+    group((_, body) => {
+      const data = parse(pauseInput, body);
+      return (ctx, g) => setPause(ctx, g, data.paused);
     }),
   );
   api.get("/:groupId", noInput(detail));
@@ -306,6 +365,16 @@ export function mountTorchlingGroups(
     group((_, body) => {
       const data = parse(cursorInput, body);
       return (ctx, g) => cursor(ctx, g, data);
+    }),
+  );
+  api.post(
+    "/:groupId/invite-batch",
+    group((_, body) => {
+      const { invitees } = parse(batchInput, body);
+      return async (ctx, g) => {
+        for (const item of invitees) await invite(ctx, g, item);
+        return { ok: true };
+      };
     }),
   );
   api.post(

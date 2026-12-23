@@ -16,19 +16,8 @@ import { botFileReaders } from "./torchling-dialogues/bot-file-readers.js";
 
 export { auditReader };
 
-// History is scoped to the current viewer, the approved post and the current
-// audience. Do not re-enable bot_access_workspace or any mutation for it.
-export const retiredHistorySql = `EXISTS (
- SELECT FROM torchling_governance.public_chat_state history
- JOIN torchling_governance.representative_posts post ON post.bot=history.bot
- JOIN torchling_governance.workspace_requests req ON req.id=post.request AND req.org=history.org
-   AND req.kind='bot' AND req.state='approved' AND req.result_id=history.bot
- JOIN torchling_governance.bot_dm own ON own.org=history.org AND own.bot=history.bot
- WHERE history.org=c.org AND history.bot=c.bot AND history.space=c.space AND history.reason='retired'
-   AND own.member_id=current_setting('app.user_id',true)
-   AND (post.recipients IS NULL OR own.member_id=ANY(post.recipients) OR req.applicant=own.member_id)
-   AND EXISTS (SELECT FROM torchling_governance.bot_dm_turn ht WHERE ht.conversation=own.id
-     AND NOT torchling_governance.workbench_hidden('service',own.id::text,ht.seq::text)))`;
+// Only callers listing services or reading their own chat may use this predicate.
+export const historyOnlySql = "EXISTS (SELECT FROM torchling_discussion.history(c.org,c.bot))";
 
 const route = "/api/v1/torchling/company-bots/:bot/private-chat";
 // The verified mailbox alone never exposes a Bot, even on an empty directory.
@@ -37,10 +26,19 @@ export const reviewBotScope = `EXISTS (SELECT FROM torchling_governance.bot_dm d
 const auditFlags = { reviewer: true, canSend: false, readOnly: true } as const;
 const send = z.strictObject({
   nonce: z.uuid(),
+  regenerate: z
+    .string()
+    .regex(/^[1-9][0-9]{0,17}$/)
+    .optional(),
   reply: z
     .strictObject({ id: z.string().regex(/^[1-9][0-9]{0,17}$/), answer: z.boolean() })
     .optional(),
-  text: z.string().trim().min(1).max(8000),
+  text: z
+    .string()
+    .trim()
+    .min(1)
+    .max(8000)
+    .refine((v) => !v.includes("/w/space/private?")),
 });
 const guideInput = publicBotGuideFields.extend({
   revision: z.number().int().nonnegative(),
@@ -54,18 +52,24 @@ const inspect = z.strictObject({
     .optional(),
 });
 type Tx = Pick<Pool, "query">;
-async function messages(tx: Tx, conversation: string | undefined, before?: string) {
+async function messages(
+  tx: Tx,
+  conversation: string | undefined,
+  before?: string,
+  cutoff?: string | null,
+  joined?: string | null,
+) {
   if (!conversation) return [];
   return (
     await tx.query(
       `SELECT seq::text AS id, prompt AS text, answer, state, created_at AS "createdAt",
-       reply_to::text AS "replyTo",
+       reply_to::text AS "replyTo", (SELECT code FROM torchling_discussion.turn_failures f WHERE f.seq=t.seq) AS "failureCode",
        (SELECT left(CASE WHEN t.reply_answer THEN q.answer ELSE q.prompt END,120)
-          FROM torchling_governance.bot_dm_turn q WHERE q.conversation=t.conversation AND q.seq=t.reply_to AND NOT torchling_governance.workbench_hidden('service',q.conversation::text,q.seq::text)) AS quote
+          FROM torchling_governance.bot_dm_turn q WHERE q.conversation=t.conversation AND q.seq=t.reply_to AND ($3::timestamptz IS NULL OR (q.created_at<$3 AND q.created_at>=$4)) AND NOT torchling_governance.workbench_hidden('service',q.conversation::text,q.seq::text)) AS quote
        FROM torchling_governance.bot_dm_turn t
-       WHERE conversation=$1 AND NOT torchling_governance.workbench_hidden('service',conversation::text,seq::text) AND ($2::bigint IS NULL OR seq<$2)
+       WHERE conversation=$1 AND ($3::timestamptz IS NULL OR (created_at<$3 AND created_at>=$4)) AND NOT torchling_governance.workbench_hidden('service',conversation::text,seq::text) AND ($2::bigint IS NULL OR seq<$2)
        ORDER BY seq DESC LIMIT 60`,
-      [conversation, before ?? null],
+      [conversation, before ?? null, cutoff ?? null, joined ?? null],
     )
   ).rows.reverse();
 }
@@ -212,39 +216,26 @@ export function mountCompanyPrivateChat(
                 ).rows[0]
               : (
                   await tx.query(
-                    `SELECT p.bot IS NOT NULL AS representative, (w.applicant=$3) IS TRUE AS applicant, c.reason,
+                    `SELECT p.bot IS NOT NULL AS representative, (w.applicant=$3) IS TRUE AS applicant, c.reason,h.reason AS history_reason,h.cutoff::text AS cutoff,h.joined_at::text AS joined,
              (p.recipients IS NULL OR $3=ANY(p.recipients) OR w.applicant=$3) IS TRUE AS can_send
              FROM torchling_governance.public_chat_state c
+             LEFT JOIN LATERAL torchling_discussion.history(c.org,c.bot) h ON true
              LEFT JOIN torchling_governance.representative_posts p ON p.bot=c.bot
              LEFT JOIN torchling_governance.workspace_requests w ON w.id=p.request AND w.org=c.org
                AND w.result_id=c.bot AND w.state='approved'
-             WHERE c.org=$1 AND c.bot=$2 AND c.space=$4`,
+             WHERE c.org=$1 AND c.bot=$2 AND c.space=$4 AND EXISTS(SELECT FROM torchling_governance.public_bot_catalog pc JOIN torchling_governance.visible_workspaces($1,$3) v ON v.id=pc.catalog AND v.kind='shared' WHERE pc.org=c.org AND pc.bot=c.bot AND pc.space=c.space)`,
                     [org, bot, uid, granted.space],
                   )
                 ).rows[0];
-          if (!audit && audience?.can_send !== true)
+          const historyOnly = !audit && (audience?.can_send !== true || !!audience.reason);
+          const reason = historyOnly ? (audience?.history_reason ?? audience?.reason) : null;
+          if (historyOnly && (post || action !== "mine" || !audience?.history_reason))
             return await refuse(action === "mine" && !post && granted.reviewer === true);
-          const reason = audience?.reason;
           if (granted.archived && (reason !== "retired" || !audience?.representative))
             return await refuse();
-          if (
-            reason &&
-            post &&
-            (action === "mine" || action === "uploads" || action === "consent")
-          ) {
-            await tx.query("ROLLBACK");
-            return c.json(
-              {
-                error:
-                  reason === "retired"
-                    ? "当前岗位已卸任，仅可查阅历史对话。"
-                    : "当前岗位已暂停，仅可查阅历史对话。",
-                readOnlyReason: reason,
-              },
-              409,
-            );
-          }
-          const canEdit = !audit && (granted.admin || audience?.applicant === true);
+          const cutoff = historyOnly ? audience.cutoff : null;
+          const joined = historyOnly ? audience.joined : null;
+          const canEdit = !audit && !historyOnly && (granted.admin || audience?.applicant === true);
           let conversation: string | undefined;
           if (reviewFile || action === "directory/:conversation") {
             const selected = z
@@ -386,6 +377,7 @@ export function mountCompanyPrivateChat(
             return c.json({ ...auditFlags, bot, conversation: v.data.conversation, turns });
           }
           if (post) {
+            if (historyOnly || !audience?.can_send || reason) return await refuse();
             const data = send.safeParse(body);
             if (!data.success) {
               await tx.query("ROLLBACK");
@@ -402,6 +394,15 @@ export function mountCompanyPrivateChat(
               )
             ).rows[0].id;
             const reply = data.data.reply;
+            if (data.data.regenerate) {
+              const original = await tx.query(
+                `SELECT 1 FROM torchling_governance.bot_dm_turn
+               WHERE conversation=$1 AND seq=$2 AND prompt=$3 AND state='failed'
+               AND NOT torchling_governance.workbench_hidden('service',conversation::text,seq::text)`,
+                [convo, data.data.regenerate, data.data.text],
+              );
+              if (!original.rowCount || reply) return await refuse();
+            }
             if (
               reply &&
               !(
@@ -429,7 +430,7 @@ export function mountCompanyPrivateChat(
             );
             const t = (
               await tx.query(
-                "SELECT seq::text AS id,prompt FROM torchling_governance.bot_dm_turn WHERE conversation=$1 AND nonce=$2 AND reply_to IS NOT DISTINCT FROM $3::bigint AND reply_answer=$4",
+                "SELECT seq::text AS id,prompt,answer,state,created_at AS \"createdAt\" FROM torchling_governance.bot_dm_turn WHERE conversation=$1 AND nonce=$2 AND reply_to IS NOT DISTINCT FROM $3::bigint AND reply_answer=$4 AND NOT torchling_governance.workbench_hidden('service',conversation::text,seq::text)",
                 [convo, data.data.nonce, reply?.id ?? null, reply?.answer ?? false],
               )
             ).rows[0];
@@ -450,7 +451,22 @@ export function mountCompanyPrivateChat(
               await tx.query("SELECT pg_notify('a_live',$1)", [convo]);
             }
             await tx.query("COMMIT");
-            return c.json({ id: t.id }, 202);
+            return c.json(
+              {
+                id: t.id,
+                uid,
+                bot,
+                conversationId: convo,
+                turn: {
+                  id: t.id,
+                  text: t.prompt,
+                  createdAt: t.createdAt,
+                  answer: t.answer,
+                  state: t.state,
+                },
+              },
+              202,
+            );
           }
           const d = await tx.query(
             "SELECT id FROM torchling_governance.bot_dm WHERE org=$1 AND bot=$2 AND member_id=$3",
@@ -468,14 +484,14 @@ export function mountCompanyPrivateChat(
              substring(body from greatest(1,strpos(lower(body),lower($2))-18) for 180) AS summary
              FROM (SELECT seq,created_at,CASE WHEN strpos(lower(prompt),lower($2))>0 THEN prompt
                WHEN state='done' THEN answer END AS body
-               FROM torchling_governance.bot_dm_turn WHERE conversation=$1 AND NOT torchling_governance.workbench_hidden('service',conversation::text,seq::text)) t
+               FROM torchling_governance.bot_dm_turn WHERE conversation=$1 AND ($3::timestamptz IS NULL OR (created_at<$3 AND created_at>=$4)) AND NOT torchling_governance.workbench_hidden('service',conversation::text,seq::text)) t
              WHERE strpos(lower(body),lower($2))>0 ORDER BY seq DESC LIMIT 1`,
-              [d.rows[0]?.id ?? null, term],
+              [d.rows[0]?.id ?? null, term, cutoff, joined],
             );
             await tx.query("COMMIT");
             return c.json({ uid, items: found.rows });
           }
-          const turns = await messages(tx, d.rows[0]?.id, before);
+          const turns = await messages(tx, d.rows[0]?.id, before, cutoff, joined);
           if (granted.archived && !before && !turns.length) return await refuse();
           const presence = c.req.query("view") === "presence" && !before;
           if (!presence && live?.register && turns.length && !reason) {
@@ -513,29 +529,35 @@ export function mountCompanyPrivateChat(
           }
           return c.json({
             turns,
+            uid,
+            bot,
+            hasHistory: historyOnly || turns.length > 0,
             conversationId: d.rows[0]?.id,
-            reviewer: granted.reviewer,
+            reviewer: !historyOnly && granted.reviewer,
             representative: audience.representative,
             canSend: !reason,
             canUpload: !reason,
             readOnly: Boolean(reason),
             ...(reason ? { readOnlyReason: reason } : {}),
-            guide: granted.project
-              ? null
-              : {
-                  description: granted.description,
-                  color: granted.color,
-                  avatarSet: granted.avatarSet,
-                  responsibilities: granted.responsibilities ?? "",
-                  collaboration: granted.collaboration ?? "",
-                  example: granted.example ?? "",
-                  revision: granted.revision,
-                  canManageReaders: Boolean(granted.admin),
-                  canEdit,
-                },
+            guide:
+              historyOnly || granted.project
+                ? null
+                : {
+                    description: granted.description,
+                    color: granted.color,
+                    avatarSet: granted.avatarSet,
+                    responsibilities: granted.responsibilities ?? "",
+                    collaboration: granted.collaboration ?? "",
+                    example: granted.example ?? "",
+                    revision: granted.revision,
+                    canManageReaders: Boolean(granted.admin),
+                    canEdit,
+                  },
           });
         } catch (e) {
           await tx.query("ROLLBACK");
+          if (e instanceof Error && "code" in e && e.code === "42501")
+            return c.json({ error: "无法访问此私聊" }, 403);
           throw e;
         } finally {
           tx.release();

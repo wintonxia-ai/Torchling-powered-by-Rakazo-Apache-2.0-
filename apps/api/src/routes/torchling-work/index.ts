@@ -9,6 +9,10 @@ import {
 } from "@rakazo/db";
 import type { Handler, Context as HttpContext } from "hono";
 import { Hono } from "hono";
+import {
+  quickAction,
+  quickInput,
+} from "../../../../../packages/contracts/src/stage-a/quick-work.js";
 import { requestBodyLimit } from "../../http/request-body-limit.js";
 import { WaveError } from "../../torchling/wave5/group-intake-bridge.js";
 import type { WorkTransactionMode } from "../../torchling/wave5/pool-role.js";
@@ -39,6 +43,7 @@ import {
   uuid,
   WorkError,
 } from "./model.js";
+import { changeQuick, convertQuick, quickCreate, quickOptions, quickRows } from "./quick-work.js";
 import { detail, list } from "./reads.js";
 
 type Operation = (ctx: Context) => Promise<unknown>;
@@ -178,7 +183,8 @@ export function mountTorchlingWork(
         const space = c.req.header("x-rakazo-space-id");
         check(space === undefined || space === spaceId, 403);
         let body: unknown;
-        const write = c.req.method === "POST" || c.req.method === "PATCH";
+        const write =
+          c.req.method === "POST" || c.req.method === "PATCH" || c.req.method === "DELETE";
         if (write) {
           if (
             c.req.header("origin") !== webOrigin ||
@@ -252,6 +258,39 @@ export function mountTorchlingWork(
       const pair = Object.keys(params).length === 0 ? null : parse(source, params);
       return (ctx) => options(ctx, pair);
     }),
+  );
+  api.get(
+    "/quick/options",
+    handle(() => quickOptions),
+  );
+  api.post(
+    "/quick",
+    handle((c, b) => async (ctx) => {
+      const result = await quickCreate(ctx, parse(quickInput, b));
+      if (!result.replayed) c.status(201);
+      return result;
+    }),
+  );
+  api.get(
+    "/quick/:id",
+    handle((c) => async (ctx) => {
+      const [item] = await quickRows(ctx, parse(uuid, c.req.param("id")));
+      check(item, 404);
+      return { ok: true, item };
+    }),
+  );
+  api.post(
+    "/quick/:id/state",
+    handle(
+      (c, b) => (ctx) =>
+        changeQuick(ctx, parse(uuid, c.req.param("id")), parse(quickAction, b).action),
+    ),
+  );
+  api.post(
+    "/quick/:id/convert",
+    handle(
+      (c, b) => (ctx) => convertQuick(ctx, parse(uuid, c.req.param("id")), parse(orderCreate, b)),
+    ),
   );
   api.post(
     "/contract-review",

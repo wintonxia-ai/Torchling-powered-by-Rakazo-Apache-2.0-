@@ -62,7 +62,7 @@ const inventory = {
   runtimeVersion: "3.0.1-stage-a",
   hostname: "WORKSTATION-WIN11",
   isolationVerified: true,
-  probedAt: "2026-12-18T04:01:00.000Z",
+  probedAt: "2026-12-18T04:05:59.000Z",
   capabilitiesDigest: "9285965afedf0e1fb22242d2b16a5db8db10dc601173e038920c66d174834d10",
   agents: [
     {
@@ -155,22 +155,28 @@ it("does not count inventory as a heartbeat", async () => {
   advance(15000);
   expect(gateway.online()).toBe(false);
 });
-it("ignores the previous connection, stale and out of order observations", async () => {
-  const { gateway, observe } = await fixture();
+it.each([
+  ["inventory_out_of_order", inventory],
+  ["inventory_challenge_invalid", { ...ack, connectionId: randomUUID() }],
+  ["inventory_clock_skew", { ...ack, probedAt: "2026-12-18T04:04:59.999Z" }],
+  ["inventory_clock_skew", { ...ack, probedAt: "2026-12-18T04:07:00.001Z" }],
+] as const)("rejects %s explicitly and disables dispatch", async (reason, frame) => {
+  const { gateway, observe, send } = await fixture();
   await gateway.receive(inventory);
   await gateway.receive(ack);
-  await gateway.receive(inventory);
-  await gateway.receive({ ...ack, connectionId: randomUUID() });
-  gateway.disconnect();
-  await gateway.receive(ack);
+  await expect(gateway.receive(frame)).rejects.toThrow(reason);
+  expect(send).toHaveBeenLastCalledWith(
+    expect.objectContaining({ kind: "inventory_rejected", reason }),
+  );
+  expect(gateway.readyForDispatch()).toBe(false);
   expect(observe).toHaveBeenCalledTimes(2);
 });
-it("requires a full inventory on an unrecognized digest", async () => {
+it("refuses a digest-only first report", async () => {
   const { gateway, send, observe } = await fixture();
-  await gateway.receive(ack);
+  await expect(gateway.receive(ack)).rejects.toThrow("inventory_digest_invalid");
   expect(observe).not.toHaveBeenCalled();
   expect(send).toHaveBeenCalledWith(
-    expect.objectContaining({ kind: "probe_request", probeRequestId: ack.probeRequestId }),
+    expect.objectContaining({ kind: "inventory_rejected", reason: "inventory_digest_invalid" }),
   );
   expect(gateway.readyForDispatch()).toBe(false);
 });
@@ -178,7 +184,11 @@ it("resolves only the requested probe after persisting the matching digest", asy
   const { gateway, send } = await fixture();
   await gateway.receive(inventory);
   const p = gateway.requestProbe(ack.probeRequestId);
-  await gateway.receive({ ...ack, probeRequestId: randomUUID() });
+  await gateway.receive({
+    ...ack,
+    probedAt: "2026-12-18T04:05:59.999Z",
+    probeRequestId: randomUUID(),
+  });
   expect(() => gateway.requestProbe(ack.probeRequestId)).toThrow();
   await gateway.receive(ack);
   await expect(p).resolves.toBe(true);

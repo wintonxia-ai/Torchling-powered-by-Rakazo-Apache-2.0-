@@ -14,7 +14,7 @@ type Run = { live: Lease; identity: Identity; authorized: boolean };
 export interface RuntimePorts {
   prepare?(frame: Dispatch): void;
   permit?(frame: Frame<"renew">): void;
-  discover?(): Promise<RuntimeDiscovery>;
+  discover?(signal: AbortSignal): Promise<RuntimeDiscovery>;
   preflight(): void;
   resolve(run: string): Promise<Run>;
   proof(run: string): Promise<Proof>;
@@ -287,6 +287,22 @@ export function boot(
       queue.finish(run, false);
     } else watch(run, queue.savedLease(run));
   }
+  let scans = Promise.resolve();
+  const discover = ports.discover?.bind(ports);
+  function serializedScan(signal: AbortSignal) {
+    const task = scans.then(() => {
+      signal.throwIfAborted();
+      if (!discover) throw Error("no discovery port");
+      return discover(signal);
+    });
+    // The caller handles errors. Reconnects wait for cancellation and cleanup,
+    // never for a cached inventory from an earlier connection.
+    scans = task.then(
+      () => {},
+      () => {},
+    );
+    return task;
+  }
   const controller = reconnect(
     peer.connectionId,
     (connectionId, previous, lost, online) => {
@@ -297,7 +313,7 @@ export function boot(
         queue,
         receive,
         (url) => dial(url, connectionId, previous),
-        ports.discover?.bind(ports),
+        discover ? serializedScan : undefined,
         lost,
         online,
       );

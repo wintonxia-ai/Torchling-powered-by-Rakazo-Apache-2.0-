@@ -66,6 +66,7 @@ export interface Created {
 }
 
 export interface GroupPermissions {
+  canPause?: boolean;
   canSend: boolean;
   canInviteHuman: boolean;
   canManage: boolean;
@@ -74,6 +75,7 @@ export interface GroupPermissions {
 }
 
 export interface Detail {
+  botsPaused?: boolean;
   me: Ref;
   space: Ref;
   group: Group;
@@ -108,6 +110,7 @@ export interface Sent {
 }
 
 export interface Message {
+  replies?: { id: string; name: string; body: string | null; state: string }[];
   file?: { size: number; mime: string };
   replyTo?: string;
   quote?: string | null;
@@ -132,6 +135,7 @@ export interface Ok {
 }
 
 export interface CreateGroupInput {
+  invitees?: InviteInput[];
   requestId: UUID;
   name: string;
 }

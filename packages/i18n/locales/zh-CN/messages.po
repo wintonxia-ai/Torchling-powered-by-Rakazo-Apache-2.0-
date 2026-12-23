@@ -13612,8 +13612,8 @@ msgid "Update progress"
 msgstr "更新进度"
 
 #: apps/web/src/lib/integrations/meeting-calendar-connect.ts
-msgid "Update Rakazo to connect your calendar from the desktop app."
-msgstr "请更新 Rakazo，以便从桌面应用连接日历。"
+msgid "Update Torchling to connect your calendar from the desktop app."
+msgstr "请更新炬灵桌面应用以连接日历。"
 
 #: apps/mobile/lib/api/client-update.ts
 #: apps/web/src/lib/platform/client-update.ts

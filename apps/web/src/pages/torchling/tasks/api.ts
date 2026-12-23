@@ -202,9 +202,9 @@ export function previewWork(input: PreviewInput): Promise<Preview> {
   );
 }
 
-export function createWork(input: CreateInput): Promise<Result> {
+export function createWork(input: CreateInput, quickId?: string): Promise<Result> {
   return request<Result>(
-    "",
+    quickId ? "/quick/" + encodeURIComponent(quickId) + "/convert" : "",
     {
       method: "POST",
       body: JSON.stringify(input),

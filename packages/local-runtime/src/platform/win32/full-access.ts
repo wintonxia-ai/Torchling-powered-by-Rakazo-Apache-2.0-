@@ -10,6 +10,7 @@ import {
   RuntimeEngineSchema,
 } from "@rakazo/contracts/stage-a";
 import { discoverAcp } from "../../discovery/acp-probe.js";
+import { probeEngines } from "../../discovery/bounded.js";
 import type { Installation } from "../../discovery/installation.js";
 import { launchSpec, resolveInstallation, selected } from "../../discovery/installation.js";
 import { agentProbe, reasons, runtimeVersion } from "../../discovery/probe-agents.js";
@@ -157,7 +158,9 @@ async function probeJob<T>(
   args: string[],
   read: (job: Job) => Promise<T>,
   lease?: () => number,
+  signal?: AbortSignal,
 ) {
+  signal?.throwIfAborted();
   const end = Date.now() + 16000;
   const until = () => Math.min(Date.now() + 4000, end, lease?.() ?? end);
   if (until() <= Date.now()) throw Error("expired permit");
@@ -170,7 +173,7 @@ async function probeJob<T>(
       : [...prefix, ...args],
     root.path,
     env,
-    { job: randomUUID(), fullAccessKey: root.key, until },
+    { job: randomUUID(), fullAccessKey: root.key, until, signal },
   );
   const timer = setInterval(() => {
     try {
@@ -211,6 +214,7 @@ async function verifyDesktop(
   version: string,
   patch?: Patch,
   lease?: () => number,
+  signal?: AbortSignal,
 ) {
   const driver = headless(version, false, true, patch);
   patch?.check();
@@ -222,6 +226,7 @@ async function verifyDesktop(
     driver.probeArgs ?? driver.args,
     driver.probe,
     lease,
+    signal,
   );
   const selected = info.models[0];
   if (!selected) throw Error("no_models");
@@ -235,6 +240,7 @@ async function verifyDesktop(
     patch ? ["acp", "--patch", patch.path] : ["acp"],
     (job) => dshAccount(job, probe.path, selected.modelId, route),
     lease,
+    signal,
   );
   return {
     driver,
@@ -354,7 +360,8 @@ function engine(
 }
 export type NativeEngine = ReturnType<typeof engine>;
 export type NativeScan = Awaited<ReturnType<typeof scanNative>>;
-export async function scanNative(path: string) {
+export async function scanNative(path: string, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const host = process.env.TORCHLING_JOB_HOST ?? "";
   const hostDigest = process.env.TORCHLING_JOB_HOST_SHA256 ?? "";
   if (hash(host) !== hostDigest) throw Error("host_digest_mismatch");
@@ -436,7 +443,8 @@ export async function scanNative(path: string) {
       const anchor = readonlyRoot(dir);
       try {
         const probe = fullAccessRoot(dir, host);
-        const output = (args: string[]) => probeJob(host, install, env, probe, args, text);
+        const output = (args: string[]) =>
+          probeJob(host, install, env, probe, args, text, undefined, signal);
         phase = "version";
         const raw = await output(["--version"]);
         version = raw.match(/\b\d+\.\d+\.\d+(?:-[\w.-]+)?/)?.[0] ?? null;
@@ -458,7 +466,16 @@ export async function scanNative(path: string) {
             )
           )
             return report("protocol_incompatible");
-          let candidate = await verifyDesktop(host, install, env, probe, version);
+          let candidate = await verifyDesktop(
+            host,
+            install,
+            env,
+            probe,
+            version,
+            undefined,
+            undefined,
+            signal,
+          );
           configModelCount = candidate.configModelCount;
           protocolVersion = candidate.info.protocolVersion;
           apiKeyProbe = candidate.account.detail;
@@ -468,7 +485,16 @@ export async function scanNative(path: string) {
             delete env.DEEPSEEK_API_KEY;
             const patch = desktopPatch(accountModels[0]);
             try {
-              candidate = await verifyDesktop(host, install, env, probe, version, patch);
+              candidate = await verifyDesktop(
+                host,
+                install,
+                env,
+                probe,
+                version,
+                patch,
+                undefined,
+                signal,
+              );
               desktopProbe = candidate.account.detail;
               configModelCount = candidate.configModelCount;
             } finally {
@@ -485,18 +511,26 @@ export async function scanNative(path: string) {
           info = candidate.info;
         } else {
           const args = driver.probeArgs ?? driver.args;
-          info = await probeJob(host, install, env, probe, args, (task) =>
-            driver.protocols.includes("acp-v1")
-              ? discoverAcp(
-                  task,
-                  probe.path,
-                  id === "cursor",
-                  (value) => {
-                    protocolVersion = value;
-                  },
-                  id === "dsh",
-                )
-              : driver.probe(task, probe.path),
+          info = await probeJob(
+            host,
+            install,
+            env,
+            probe,
+            args,
+            (task) =>
+              driver.protocols.includes("acp-v1")
+                ? discoverAcp(
+                    task,
+                    probe.path,
+                    id === "cursor",
+                    (value) => {
+                      protocolVersion = value;
+                    },
+                    id === "dsh",
+                  )
+                : driver.probe(task, probe.path),
+            undefined,
+            signal,
           ).catch(async (error) => {
             if (
               id === "cursor" &&
@@ -576,7 +610,7 @@ export async function scanNative(path: string) {
       return report(Object.hasOwn(messages, code) ? (code as Code) : "probe_failed");
     }
   }
-  const rows = await Promise.all(enabled.map(inspect));
+  const rows = await probeEngines(enabled, inspect, signal);
   const discovery: RuntimeDiscovery = {
     agents: rows.map((x) => x.agent),
     os: { platform: "win32", arch: arch(), release: release() },

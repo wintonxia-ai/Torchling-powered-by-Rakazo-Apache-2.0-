@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { meetingRate, yuan } from "./currency.js";
 import { control, creation, entry, escalate, template, trigger } from "./index.js";
 import { topicKey, uniqueEvidence } from "./logic.js";
 
@@ -100,4 +101,18 @@ it("A09 retries minutes against a versioned meeting", () => {
 it("A10 isolates meeting turns and forbids recursive launches", () => {
   expect(trigger).toBe("ai_meeting");
   expect(creation.safeParse({ ...base, allowNestedMeeting: true }).success).toBe(false);
+});
+
+it("floors a versioned yuan cap and refuses mixed or stale units", () => {
+  const cash = {
+    ...base,
+    maxCostMicros: undefined,
+    maxCostFen: 500,
+    rateVersion: meetingRate.version,
+  };
+  const { maxCostMicros } = creation.parse(cash);
+  expect(maxCostMicros).toBe(694444);
+  expect(yuan(maxCostMicros, meetingRate)).toBe("¥4.9999968");
+  expect(creation.safeParse({ ...cash, rateVersion: "expired" }).success).toBe(false);
+  expect(creation.safeParse({ ...cash, maxCostMicros: 5000000 }).success).toBe(false);
 });

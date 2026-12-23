@@ -5,6 +5,8 @@ import type { ConfirmedOrder, Context, Ref, Result } from "./model.js";
 import { check, WorkError } from "./model.js";
 
 type Table =
+  | "quick_work"
+  | "native_events"
   | "a_w5_collab_sealed_bodies"
   | "a_w5_work_supplements"
   | "workbench_turns"

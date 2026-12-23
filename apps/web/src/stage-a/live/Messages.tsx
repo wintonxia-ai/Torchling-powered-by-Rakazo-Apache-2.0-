@@ -1,4 +1,5 @@
 import { ChatMarkdown } from "@rakazo/chat-ui/web";
+import { Button } from "@rakazo/ui-web";
 import { useQueryUserId } from "../../lib/query/query";
 import type { ReplyTarget } from "../../pages/shell/chat/MessageTools";
 import { MessageTools, ReplyPreview } from "../../pages/shell/chat/MessageTools";
@@ -20,12 +21,23 @@ export function delayed(turn: Turn) {
   );
 }
 
+const reasons = {
+  timeout: "回复超时",
+  busy: "服务繁忙",
+  unavailable: "服务暂不可用",
+  quota: "可用额度不足",
+  policy: "请求未通过策略检查",
+  denied: "本轮授权已失效",
+  failed: "本次回复未完成",
+};
 export function Messages({
+  regenerate,
   turns,
   reply,
   inactive,
   live,
 }: {
+  regenerate?: (t: Turn) => void;
   turns: (Turn & { disposition?: PersistedRecall; workCard?: WorkCardRef })[];
   reply?: (target: ReplyTarget) => void;
   inactive?: boolean;
@@ -87,15 +99,26 @@ export function Messages({
                 <MessageTools target={{ id: t.id, body: t.answer, answer: true }} reply={reply} />
               )}
             </div>
+          ) : t.state === "failed" ? (
+            <div className="flex items-center gap-2 text-body-sm text-muted-foreground">
+              <span role="status">
+                生成失败 · {reasons[t.failureCode ?? "failed"] ?? reasons.failed}
+              </span>
+              {!inactive && regenerate && !t.disposition && (
+                <Button size="sm" variant="outline" onClick={() => regenerate(t)}>
+                  重新生成
+                </Button>
+              )}
+            </div>
           ) : (
             <p role="status" className="text-body-sm text-muted-foreground">
               {live?.stream === t.id && live.partial
                 ? live.partial
-                : inactive || t.state === "failed"
+                : inactive
                   ? "本次回复未完成"
                   : delayed(t)
                     ? "已提交，超过一分钟仍未收到回复。可刷新查看进度，无需重复发送。"
-                    : "已提交，等待回复…"}
+                    : "生成中…"}
             </p>
           )}
         </li>

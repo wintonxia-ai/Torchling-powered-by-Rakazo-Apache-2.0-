@@ -1,6 +1,9 @@
 {
   "extends": "../../../tsconfig.base.json",
   "compilerOptions": {
+    "jsx": "react-jsx",
+    "declaration": false,
+    "declarationMap": false,
     "paths": {
       "#a5b-gateway": ["../../../apps/api/src/torchling/stage-a-gateway/gateway.ts"],
       "#a5b-fixtures": ["../../../packages/local-runtime/src/queue/fixtures.ts"],
@@ -9,6 +12,7 @@
     "noEmit": true
   },
   "include": [
+    "pair-e2e.mts",
     "a5b-native.mts",
     "a5b-reconnect.test.mts",
     "../../../packages/adapters/src/providers/agent-cli/codex-app-server/probe.mts",

@@ -263,6 +263,18 @@ it("serializes 30 flaps, renegotiates a full inventory and drops superseded call
         send(s) {
           const f = JSON.parse(s);
           frames.push(f.kind);
+          if (f.kind === "hello")
+            this.onmessage({
+              data: JSON.stringify({
+                kind: "inventory_challenge",
+                v: 1,
+                connectionId: id,
+                deviceId: "dev",
+                sequence: 1,
+                challenge: "9182056a-c1f4-4295-b481-d40b3de660ad",
+                serverNow: new Date().toISOString(),
+              }),
+            });
           if (f.kind === "inventory") {
             expect(frames).toEqual(["hello", "inventory"]);
             expect(rt.online()).toBe(false);

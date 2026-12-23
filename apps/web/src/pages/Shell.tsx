@@ -40,10 +40,15 @@ export function ShellPage({ embedded = false }: { embedded?: boolean } = {}) {
 function LocalChat({ embedded }: { embedded: boolean }) {
   // Reset the Space's shell while keeping the scroll position of the shared roster.
   const spaceEpoch = useSpaceEpoch();
+  const desk = useContext(DeskContext);
   const sidebarScrollRef = useSidebarScroll();
   return (
     <ReadOnlyWorkbench.Provider value={embedded}>
-      <SpaceShell embedded={embedded} key={spaceEpoch} sidebarScrollRef={sidebarScrollRef} />
+      <SpaceShell
+        embedded={embedded}
+        key={JSON.stringify([spaceEpoch, desk?.uid, desk?.spaceId, desk?.card?.botId])}
+        sidebarScrollRef={sidebarScrollRef}
+      />
     </ReadOnlyWorkbench.Provider>
   );
 }
@@ -162,7 +167,12 @@ function SpaceShell({
   );
   if (
     desk &&
-    (initialLoadFailed || (initialBotsLoaded && desk.card && desk.card.botId !== active?.id))
+    (initialLoadFailed ||
+      (initialBotsLoaded &&
+        desk.card &&
+        (desk.card.botId !== active?.id ||
+          desk.spaceId !== active?.spaceId ||
+          desk.uid !== userId)))
   )
     return (
       <p role="alert" className="m-auto">

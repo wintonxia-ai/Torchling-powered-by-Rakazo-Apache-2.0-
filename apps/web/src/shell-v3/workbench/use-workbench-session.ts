@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import type { Dispatch, SetStateAction } from "react";
-import { useContext, useState } from "react";
+import { useContext, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import { authClient } from "../../lib/auth/auth";
 import { toolActivityPreference } from "../../lib/chat/tool-activity-preference";
@@ -100,8 +100,8 @@ export function useWorkbenchSession(): WorkbenchSession {
   const { botId: routeBot, groupId } = useParams();
   const desk = useContext(DeskContext);
   const botId = desk?.card?.botId ?? routeBot;
-  const [shellSpaceId] = useState(() => desk?.spaceId ?? selectedSpaceId());
-  const [rpc] = useState(() => createSpaceRpc(shellSpaceId));
+  const shellSpaceId = desk?.spaceId ?? selectedSpaceId();
+  const rpc = useMemo(() => desk?.rpc ?? createSpaceRpc(shellSpaceId), [desk?.rpc, shellSpaceId]);
   const session = authClient.useSession();
   const userId = session.data?.user.id;
   // Held from the first render, so Cmd/Ctrl+N works before the sidebar has data.

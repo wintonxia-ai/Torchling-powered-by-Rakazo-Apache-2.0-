@@ -28,6 +28,7 @@ import {
   getOptions,
   getWork,
   mayReview,
+  request,
   reviewWork,
   setReviewer,
   submitDelivery,
@@ -37,6 +38,7 @@ import {
 import { DelegationReceipts } from "./DelegationReceipts";
 import { DecisionInlineReceipt } from "./decisions/DecisionInlineReceipt";
 import { useWorkDecisions } from "./decisions/decisions-api";
+import { QuickDetail } from "./QuickForm";
 import { ExecutionPath } from "./review/ExecutionPath";
 import { ProjectLeads } from "./review/ProjectLeads";
 import { DecisionButtons, ReviewIdentityRows } from "./review/ReviewPanel";
@@ -163,6 +165,7 @@ export function TaskDetail({
 
   const [conflict, setConflict] = useState(false);
   const [accessDenied, setAccessDenied] = useState(false);
+  const [quick, setQuick] = useState(false);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [reason, setReason] = useState("");
@@ -216,6 +219,27 @@ export function TaskDetail({
         requestIds.current.clear();
       }
     } catch (e) {
+      // The calendar shares a stable workId link across both kinds of task.
+      if (
+        gen === generation.current &&
+        spaceId &&
+        e instanceof WorkApiError &&
+        [403, 404].includes(e.status)
+      ) {
+        const row = await request<{ item: { workId: string; spaceId: string } }>(
+          "/quick/" + encodeURIComponent(workId),
+          undefined,
+          { spaceId, signal: reader.current?.signal },
+        ).catch(() => null);
+        if (
+          row?.item?.workId === workId &&
+          row.item.spaceId === spaceId &&
+          gen === generation.current
+        ) {
+          setQuick(true);
+          return;
+        }
+      }
       if (gen === generation.current) {
         setData(null);
         if (e instanceof WorkApiError && [401, 403, 404].includes(e.status)) {
@@ -393,6 +417,7 @@ export function TaskDetail({
     submitSave.pending ||
     reviewerSave.pending;
 
+  if (quick && spaceId) return <QuickDetail spaceId={spaceId} id={workId} />;
   if (loading && !data) {
     return <p className="px-6 py-8 text-body-sm text-muted-foreground">{t`加载中…`}</p>;
   }

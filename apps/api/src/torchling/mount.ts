@@ -23,8 +23,8 @@ import { mountBotAccess } from "../bot-access/public-api-routes.js";
 import type { RouterDeps } from "../router.js";
 import {
   auditReader,
+  historyOnlySql,
   mountCompanyPrivateChat,
-  retiredHistorySql,
   reviewBotScope,
 } from "../routes/company-private-chat.js";
 import {
@@ -261,6 +261,7 @@ const draftEndpoints = new Set([
 type Resource = {
   bot: string;
   space: string;
+  readOnlyReason?: string;
   allMembers: boolean;
   canOpenProfile: boolean;
   applicant: string | null;
@@ -276,7 +277,7 @@ async function resources(
   org: string,
   session: Session,
   bot: string | null,
-  purpose: "audience" | "chat" | "posts" | "review",
+  purpose: "history" | "audience" | "chat" | "posts" | "review",
   names?: ReadonlyMap<string, string>,
 ) {
   const { userId, spaceId } = session.actor;
@@ -290,25 +291,27 @@ async function resources(
     tenant.userId !== userId
   )
     return null;
-  const reviewer = purpose === "chat" || purpose === "review" ? auditReader() : null;
+  const reviewer =
+    purpose === "chat" || purpose === "history" || purpose === "review" ? auditReader() : null;
   const reviewScope = reviewer ? reviewBotScope : "false";
-  // Only a catalogue listing can include retired conversations. A targeted
+  const allowHistory = purpose === "history" || (purpose === "audience" && bot === null);
+  // Only a catalogue listing or an own-history request can include inactive conversations. A targeted
   // configuration request still has to pass the active principal check.
   const audienceFilter =
     purpose !== "audience"
       ? ""
       : bot === null
-        ? `AND (torchling_governance.bot_principal_active(c.org,c.bot) OR ${retiredHistorySql})`
+        ? `AND (torchling_governance.bot_principal_active(c.org,c.bot) OR ${historyOnlySql})`
         : "AND torchling_governance.bot_principal_active(c.org,c.bot)";
   const { rows } = await pool.query<Resource | { bot: null; space: null }>(
-    `SELECT allowed.bot,allowed.space,allowed."allMembers",allowed."canOpenProfile",allowed.applicant,allowed.revision,allowed.selected
+    `SELECT allowed.bot,allowed.space,allowed."allMembers",allowed."canOpenProfile",allowed.applicant,allowed.revision,allowed.selected,allowed."readOnlyReason"
      FROM public.session ss
      JOIN public."user" u ON u.id=ss."userId" AND u."deactivatedAt" IS NULL
      JOIN public.member m ON m."userId"=u.id AND m."organizationId"=$1
      JOIN public.spaces home ON home.id=$3 AND home."organizationId"=m."organizationId"
      JOIN torchling_governance.visible_workspaces($1,$2) v ON v.id=home.id
      LEFT JOIN LATERAL (
-       SELECT c.bot,c.space,${publicBotAudienceSql},${publicBotProfileSql},w.applicant,p.revision,
+       SELECT c.bot,c.space,${allowHistory ? "(SELECT reason FROM torchling_discussion.history(c.org,c.bot))" : "NULL::text"} AS "readOnlyReason",${publicBotAudienceSql},${publicBotProfileSql},w.applicant,p.revision,
          (p.selected_at IS NOT NULL AND EXISTS (SELECT FROM torchling_governance.public_chat_state cs
            WHERE cs.org=c.org AND cs.bot=c.bot AND cs.reason IS NULL)) AS selected
        FROM torchling_governance.public_bot_catalog c
@@ -325,6 +328,7 @@ async function resources(
              WHEN $8::boolean THEN
                w.kind='bot' AND (w.applicant=$2 OR m.role IN ('owner','admin'))
              ELSE p.recipients IS NULL OR $2=ANY(p.recipients) OR w.applicant=$2
+               OR ${allowHistory ? historyOnlySql : "false"}
                OR (u."emailVerified" AND lower(u.email)=$6 AND ${reviewScope}) END
      ) allowed ON true
      WHERE ss.id=$4 AND ss."userId"=$2 AND ss."expiresAt">now()
@@ -432,7 +436,7 @@ async function publicBots(pool: Pool, org: string, session: Session, catalog: Re
            AND ${publicBotThreadSql}
            AND current_setting('app.user_id',true)=$2 AND current_setting('app.space_id',true)=$4
            AND current_setting('app.rls_bypass',true)='off'
-           AND ((b."archivedAt" IS NULL AND torchling_governance.bot_access_workspace($1,$2,b.id,c.space)=c.catalog) OR ${retiredHistorySql})
+           AND ((b."archivedAt" IS NULL AND torchling_governance.bot_access_workspace($1,$2,b.id,c.space)=c.catalog) OR ${historyOnlySql})
          FOR SHARE OF b`,
         [org, userId, bot, space],
       ),
@@ -447,14 +451,15 @@ async function publicBots(pool: Pool, org: string, session: Session, catalog: Re
   // a new statement snapshot for the final audience and database collation.
   const fresh = await resources(pool, org, session, null, "audience", names);
   if (!fresh) return null;
-  return fresh.flatMap(({ bot, space, allMembers, canOpenProfile }) =>
+  return fresh.flatMap(({ bot, space, allMembers, canOpenProfile, readOnlyReason }) =>
     spaces.get(bot) === space
       ? [
           {
             id: bot,
             name: names.get(bot)!,
-            allMembers: allMembers === true,
-            canOpenProfile,
+            allMembers: !readOnlyReason && allMembers === true,
+            canOpenProfile: !readOnlyReason && canOpenProfile,
+            ...(readOnlyReason ? { readOnlyReason, hasHistory: true } : {}),
           },
         ]
       : [],
@@ -500,7 +505,13 @@ function companyEndpoint(
     if (chat) {
       const bot = c.req.param("bot");
       if (!bot) return deny();
-      const matches = await resources(pool, org, session, bot, "chat");
+      const matches = await resources(
+        pool,
+        org,
+        session,
+        bot,
+        c.req.method === "GET" && path.endsWith("/private-chat") ? "history" : "chat",
+      );
       if (
         matches?.length === 0 &&
         c.req.header("x-rakazo-space-id") === session.actor.spaceId &&
@@ -922,7 +933,22 @@ export function mountTorchlingPlatform(
     mountBotSkillBindings(app, pool, origin, sameSession);
     mountPersonalPositions(app, pool, origin, sameSession);
   }
-  if (business) mountTorchlingGroups(app, pool, origin, prisma, sameSession, events);
+  if (business)
+    mountTorchlingGroups(
+      app,
+      pool,
+      origin,
+      prisma,
+      sameSession,
+      events,
+      workbench
+        ? {
+            runtime: workbench.runtime,
+            secretStore: secrets,
+            mcpAllowPrivateEndpoint: routerDeps.env.mcpAllowPrivateEndpoint,
+          }
+        : undefined,
+    );
   if (runtime.workBinding) mountTorchlingWorkBinding(app, pool, origin, prisma, sameSession);
   if (business && org) {
     // Intent review checks session_user. Reserve the NOINHERIT pool for unsealing and P2.

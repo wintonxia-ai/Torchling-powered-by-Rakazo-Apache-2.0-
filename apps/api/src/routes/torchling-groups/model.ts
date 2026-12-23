@@ -1,6 +1,7 @@
 import { ClientError } from "@rakazo/core";
 import type { ContentKeyRing, PoolClient } from "@rakazo/db";
 import { z } from "zod";
+import type { DiscussionJob } from "./discussion.js";
 
 const errors = {
   400: ["BAD_REQUEST", "INVALID_INPUT", "请求内容无效"],
@@ -43,8 +44,14 @@ const managed = (prefix: string) =>
 export const groupId = managed("tlg_");
 export const messageId = managed("tlm_");
 export const empty = z.strictObject({});
-export const createInput = z.strictObject({ requestId: uuid, name: text(80) });
+export const pauseInput = z.strictObject({ paused: z.boolean() });
 export const inviteInput = z.strictObject({ kind: z.enum(["human", "bot"]), targetId: text(160) });
+export const batchInput = z.strictObject({ invitees: z.array(inviteInput).min(1).max(64) });
+export const createInput = z.strictObject({
+  requestId: uuid,
+  name: text(80),
+  invitees: z.array(inviteInput).max(64).optional(),
+});
 export const shareInput = z.strictObject({ botId: text(160) });
 export const roleInput = z.strictObject({ role: z.enum(["admin", "member"]) });
 export const cursorInput = z
@@ -72,7 +79,7 @@ export const pageInput = z.strictObject({
 });
 export const sendInput = z.strictObject({
   requestId: uuid,
-  body: text(8000),
+  body: text(8000).refine((v) => !v.includes("/w/space/private?")),
   replyTo: messageId.optional(),
   mentions: z
     .array(z.strictObject({ participantId: uuid, intent: z.enum(["mention", "consult"]) }))
@@ -96,6 +103,9 @@ export type Group = {
   name: string;
   next_seq: number;
   management_frozen: boolean;
+  bots_paused?: boolean;
+  pause_version?: string;
+  space_manager?: boolean;
 };
 export function requireManagementOpen(group: Group) {
   check(group.management_frozen === false, 403);
@@ -118,6 +128,7 @@ export type Identity = { org: string; spaceId: string; userId: string };
 export type Tx = Pick<PoolClient, "query">;
 export type Context = Identity & {
   tx: Tx;
+  schedule?: (job: DiscussionJob) => void;
   ring: ContentKeyRing | undefined;
   me: Ref;
   space: Ref;

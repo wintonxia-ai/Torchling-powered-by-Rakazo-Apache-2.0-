@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
 import { arch, homedir, release, tmpdir } from "node:os";
@@ -20,6 +20,7 @@ import runtime from "../../package.json" with { type: "json" };
 import { driverRegistry, drivers } from "../harness/driver.js";
 import { verifyIsolation } from "../platform/win32/isolation.js";
 import { probeAcp } from "./acp-probe.js";
+import { probeEngines } from "./bounded.js";
 import type { Installation } from "./installation.js";
 import { launchSpec, resolveInstallation, selected } from "./installation.js";
 
@@ -76,6 +77,7 @@ type Verified = {
   commandApproval: boolean;
 };
 export type ProbeOptions = {
+  signal?: AbortSignal;
   nodeKind?: "local" | "remote";
   discover?: typeof standalone;
   verifyIsolation?: (
@@ -103,7 +105,8 @@ function environment() {
   }
   return env;
 }
-export async function discoverCodex(binary: string, discover = standalone) {
+export async function discoverCodex(binary: string, discover = standalone, signal?: AbortSignal) {
+  signal?.throwIfAborted();
   const child = spawn(binary, ["app-server", "--listen", "stdio://"], {
     cwd: homedir(),
     env: environment(),
@@ -111,6 +114,8 @@ export async function discoverCodex(binary: string, discover = standalone) {
     windowsHide: true,
     timeout: 8500,
   });
+  const cancel = () => child.kill("SIGKILL");
+  signal?.addEventListener("abort", cancel, { once: true });
   const exit = once(child, "exit").then(([code, signal]) => ({
     code: code as number | null,
     signal: signal as string | null,
@@ -119,6 +124,7 @@ export async function discoverCodex(binary: string, discover = standalone) {
     child.stdin.on("error", () => child.kill());
     return await discover({ stdin: child.stdin, stdout: child.stdout, exit });
   } finally {
+    signal?.removeEventListener("abort", cancel);
     if (child.exitCode === null && child.signalCode === null) child.kill();
     await exit;
   }
@@ -276,33 +282,60 @@ export function diagnosis(
           : reasons[reasonCode];
   return { agentId, status, version: agent.binaryVersion, modelCount, phase, reasonCode, reason };
 }
-function inspect(entry: Installation, args: string[], cwd: string, stdoutOnly = false) {
+function inspect(
+  entry: Installation,
+  args: string[],
+  cwd: string,
+  signal?: AbortSignal,
+  stdoutOnly = false,
+) {
+  signal?.throwIfAborted();
   const { prefix, env } = launchSpec(entry);
-  const result = spawnSync(entry.binary, [...prefix, ...args], {
-    env: {
-      ...environment(),
-      ...env,
-      ...(entry.kind === "dsh-electron" ? { DSH_HOME: join(cwd, ".dsh") } : {}),
-    },
-    cwd,
-    encoding: "utf8",
-    windowsHide: true,
-    timeout: entry.kind === "cursor-node" ? 15000 : 8000,
-    maxBuffer: 2 * 1024 * 1024,
-    stdio: ["ignore", "pipe", "pipe"],
+  return new Promise<string>((resolve, reject) => {
+    const child = execFile(
+      entry.binary,
+      [...prefix, ...args],
+      {
+        env: {
+          ...environment(),
+          ...env,
+          ...(entry.kind === "dsh-electron" ? { DSH_HOME: join(cwd, ".dsh") } : {}),
+        },
+        cwd,
+        encoding: "utf8",
+        windowsHide: true,
+        timeout: entry.kind === "cursor-node" ? 15000 : 8000,
+        maxBuffer: 2 * 1024 * 1024,
+        killSignal: "SIGKILL",
+      },
+      (error, stdout, stderr) => {
+        signal?.removeEventListener("abort", cancel);
+        if (error)
+          reject(
+            Error(
+              error.killed
+                ? "probe_timeout"
+                : args[0] === "--version"
+                  ? "version_invalid"
+                  : "protocol_incompatible",
+            ),
+          );
+        else resolve(stdoutOnly ? stdout : stdout + "\n" + stderr);
+      },
+    );
+    const cancel = () => child.kill("SIGKILL");
+    signal?.addEventListener("abort", cancel, { once: true });
+    child.stdin?.end();
   });
-  if (result.error?.message.includes("ETIMEDOUT")) throw Error("probe_timeout");
-  if (result.error || result.status !== 0 || result.signal)
-    throw Error(args[0] === "--version" ? "version_invalid" : "protocol_incompatible");
-  if (stdoutOnly) return result.stdout;
-  return result.stdout + "\n" + result.stderr;
 }
 type Sandbox = NonNullable<Awaited<ReturnType<typeof verifyIsolation>>>;
 // Only ordinary diagnostics may consult the interactive account. Never
 // carry its login, display fields or model claims into a sandbox admission.
-function cursorStatus(entry: Installation, dir: string) {
+async function cursorStatus(entry: Installation, dir: string, signal?: AbortSignal) {
   try {
-    const status = JSON.parse(inspect(entry, ["status", "--format", "json"], dir, true));
+    const status = JSON.parse(
+      await inspect(entry, ["status", "--format", "json"], dir, signal, true),
+    );
     if (status.status === "authenticated" && status.isAuthenticated === true) return true;
     if (status.status === "unauthenticated" && status.isAuthenticated === false) return false;
   } catch {
@@ -319,8 +352,7 @@ export async function scanLocal(root?: string, options: ProbeOptions = {}) {
     Pick<Installation, "binaryDigest" | "bundleDigest">
   >();
   const diagnostics = new Map<AgentProbe["agentId"], ReturnType<typeof diagnosis>>();
-  // Version checks and hashing are synchronous. Finish each probe before the
-  // next installation can consume its timeout or block a job permit renewal.
+  const { signal } = options;
   async function scan(driver: (typeof drivers)[AgentProbe["agentId"]]) {
     let phase: Phase = "entry";
     let count: number | undefined;
@@ -340,7 +372,7 @@ export async function scanLocal(root?: string, options: ProbeOptions = {}) {
       hashes.set(id, { binaryDigest: entry.binaryDigest, bundleDigest: entry.bundleDigest });
       dir = mkdtempSync(join(tmpdir(), "tl-probe-"));
       phase = "version";
-      const output = inspect(entry, ["--version"], dir);
+      const output = await inspect(entry, ["--version"], dir, signal);
       version = output.match(/\b\d+\.\d+\.\d+(?:-[\w.-]+)?/)?.[0] ?? null;
       if (
         !version ||
@@ -351,10 +383,10 @@ export async function scanLocal(root?: string, options: ProbeOptions = {}) {
         throw Error("version_invalid");
       }
       phase = "protocol";
-      if (id === "cursor" && !/\bacp\b/i.test(inspect(entry, ["acp", "--help"], dir)))
+      if (id === "cursor" && !/\bacp\b/i.test(await inspect(entry, ["acp", "--help"], dir, signal)))
         throw Error("protocol_incompatible");
       if (entry.kind === "dsh-electron") {
-        const help = inspect(entry, ["headless", "--help"], dir);
+        const help = await inspect(entry, ["headless", "--help"], dir, signal);
         if (!help.includes("--json") || !help.includes("--approval-policy"))
           throw Error("protocol_incompatible");
       }
@@ -367,6 +399,7 @@ export async function scanLocal(root?: string, options: ProbeOptions = {}) {
         phase = "isolation";
         let failure = "job_failed";
         const sandbox = await verifyIsolation({
+          signal,
           root,
           agentId: id,
           version,
@@ -403,10 +436,10 @@ export async function scanLocal(root?: string, options: ProbeOptions = {}) {
       const { prefix, env } = launchSpec(entry);
       const info =
         id === "codex"
-          ? await discoverCodex(entry.binary, options.discover)
+          ? await discoverCodex(entry.binary, options.discover, signal)
           : entry.kind === "dsh-electron"
             ? dshInventory(
-                inspect(entry, dshProbe, dir),
+                await inspect(entry, dshProbe, dir, signal),
                 version,
                 entry.pinned && !!process.env.TORCHLING_DEEPSEEK_API_KEY,
               )
@@ -416,7 +449,8 @@ export async function scanLocal(root?: string, options: ProbeOptions = {}) {
                 { ...environment(), ...env },
                 dir,
                 id === "cursor",
-              ).catch((error) => {
+                signal,
+              ).catch(async (error) => {
                 if (
                   id !== "cursor" ||
                   root ||
@@ -425,7 +459,7 @@ export async function scanLocal(root?: string, options: ProbeOptions = {}) {
                   error.message !== "cursor_inventory_missing"
                 )
                   throw error;
-                const status = cursorStatus(entry, dir);
+                const status = await cursorStatus(entry, dir, signal);
                 if (status === false) throw Error("login_required");
                 if (status === true) throw Error("cursor_account_ready");
                 throw Error("models_unavailable");
@@ -454,8 +488,7 @@ export async function scanLocal(root?: string, options: ProbeOptions = {}) {
       if (dir) rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
     }
   }
-  const agents: AgentProbe[] = [];
-  for (const driver of Object.values(drivers)) agents.push(await scan(driver));
+  const agents = await probeEngines(Object.values(drivers), scan, signal);
   const discovery: RuntimeDiscovery = {
     os: { platform, release: release(), arch: arch() },
     runtimeVersion,

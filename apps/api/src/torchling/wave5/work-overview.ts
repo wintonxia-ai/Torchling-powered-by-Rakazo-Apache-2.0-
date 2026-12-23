@@ -6,6 +6,8 @@ import type {
 import { authorizeReadOnly, bindSpace, workReader } from "../../routes/torchling-work/access.js";
 import type { Context, State } from "../../routes/torchling-work/model.js";
 import { check } from "../../routes/torchling-work/model.js";
+import type { QuickItem } from "../../routes/torchling-work/quick-work.js";
+import { quickRows } from "../../routes/torchling-work/quick-work.js";
 import { content } from "../../routes/torchling-work/storage.js";
 
 const key = z.string().trim().min(1).max(160);
@@ -221,14 +223,17 @@ export async function detailProjection(
 export async function workOverview(
   ctx: Context,
   q: z.infer<typeof overviewQuery>,
-): Promise<Wave5WorkOverview> {
+): Promise<
+  Omit<Wave5WorkOverview, "items"> & { items: (Wave5WorkItem | QuickItem)[]; needsMe: QuickItem[] }
+> {
   const spaces = await visibleSpaces(ctx),
     locked = q.lockedSpaceId ?? (q.spaceId?.length === 1 ? q.spaceId[0] : undefined);
   const selected = locked ? [locked] : (q.spaceId ?? q.spaceIds?.split(","));
   check(!locked || !q.spaceId || q.spaceId.includes(locked), 400);
   const byHost = !!(q.threadId || q.messageId || q.assignmentId);
   const active = spaces.filter((s) => !selected || selected.includes(s.id));
-  const hits = new Map<string, { key: string; item: Wave5WorkItem }>();
+  const hits = new Map<string, { key: string; item: Wave5WorkItem | QuickItem }>();
+  const needsMe: QuickItem[] = [];
   const counts = {
     total: 0,
     open: 0,
@@ -253,6 +258,29 @@ export async function workOverview(
         [ctx.org, space.id, ctx.userId],
       );
       counts.incompleteIntents += intents.rows[0]?.n ?? 0;
+    }
+    if (!byHost && !q.externalSource) {
+      for (const item of await quickRows(scoped, undefined, q.botId)) {
+        if (q.workId && !q.workId.includes(item.workId)) continue;
+        if (item.needsMe) needsMe.push(item);
+        if (
+          (q.state && item.businessState !== q.state) ||
+          (q.q &&
+            ![item.title, item.assignee.name, item.reviewer.name, item.leadBot?.name ?? ""].some(
+              (s) =>
+                s
+                  .normalize("NFKC")
+                  .toLowerCase()
+                  .includes(q.q?.normalize("NFKC").toLowerCase() ?? ""),
+            ))
+        )
+          continue;
+        const key = Buffer.from(JSON.stringify([item.updated, item.workId])).toString("base64url");
+        hits.set(item.workId, { key, item });
+        counts.total++;
+        counts.mineDeduplicated++;
+        counts[item.businessState]++;
+      }
     }
     for (const row of await scan(scoped, null, q.botId)) {
       if (
@@ -302,6 +330,7 @@ export async function workOverview(
     lockedSpaceId: locked ?? null,
     spaceRevoked: !!locked && !active.length,
     visibleSpaces: spaces,
+    needsMe: needsMe.sort((a, b) => a.dueAt.localeCompare(b.dueAt)),
     counts,
     groups: active
       .map((s) => ({

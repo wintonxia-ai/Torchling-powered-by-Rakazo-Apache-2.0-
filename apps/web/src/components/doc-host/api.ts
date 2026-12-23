@@ -497,6 +497,14 @@ export function downloadBlob(blob: Blob, name: string) {
   const link = document.createElement("a");
   link.href = URL.createObjectURL(blob);
   link.download = name;
-  link.click();
-  URL.revokeObjectURL(link.href);
+  link.hidden = true;
+  const url = link.href;
+  try {
+    document.body.append(link);
+    link.click();
+  } finally {
+    link.remove();
+    // The browser may acquire the download after this click handler returns.
+    window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }
 }

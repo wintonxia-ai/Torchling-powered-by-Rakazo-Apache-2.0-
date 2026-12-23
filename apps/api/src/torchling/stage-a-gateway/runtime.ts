@@ -31,6 +31,7 @@ import { authority, deviceState, runtimePorts } from "./authority.js";
 import { installChat } from "./chat.js";
 import { Delivery } from "./delivery.js";
 import { connectPath, Gateway } from "./gateway.js";
+import { inventoryLog } from "./inventory.js";
 import { ReadonlyOperations } from "./operations.js";
 
 export function developmentOrigin(boot: BootSnapshot) {
@@ -307,6 +308,16 @@ export function runtimeService(
     }
     socket.off("error", fail);
     wss.handleUpgrade(req, socket, head, (ws) => {
+      const trace = inventoryLog(deviceId);
+      let localCode: number | undefined;
+      const close = (code: number, reason?: string) => {
+        localCode ??= code;
+        ws.close(code, reason);
+      };
+      const terminate = () => {
+        localCode ??= 1006;
+        ws.terminate();
+      };
       const gateway = new Gateway(
         peer,
         auth,
@@ -316,6 +327,7 @@ export function runtimeService(
         },
         Date.now,
         () => admitted(deviceId),
+        trace,
       );
       if (predecessor) disconnectDevice(deviceId, "duplicate");
       clients.set(deviceId, {
@@ -323,16 +335,27 @@ export function runtimeService(
         gateway,
         terminate: (reason) => {
           clearInterval(timer);
-          ws.close(reason === "duplicate" ? 4409 : 4403, reason);
+          close(reason === "duplicate" ? 4409 : 4403, reason);
         },
       });
       const timer = setInterval(() => {
-        if (!gateway.connected()) ws.terminate();
-        else void check(peer).catch(() => ws.terminate());
+        if (!gateway.connected()) terminate();
+        else void check(peer).catch(terminate);
       }, 15000);
       timer.unref();
-      ws.on("error", () => ws.terminate());
-      ws.once("close", () => {
+      ws.on("error", terminate);
+      ws.once("close", (code) => {
+        trace({
+          event: "close",
+          direction:
+            localCode !== undefined || signal.aborted
+              ? "server"
+              : code === 1006
+                ? "transport"
+                : "peer",
+          code: localCode ?? code,
+          peerCode: localCode !== undefined && code !== localCode ? code : undefined,
+        });
         clearInterval(timer);
         gateway.disconnect();
         if (clients.get(deviceId)?.peer === peer) {
@@ -353,25 +376,30 @@ export function runtimeService(
             ws.on("message", (bytes, binary) => {
               if (binary) {
                 gateway.disconnect();
-                ws.close(1008);
+                close(1008);
                 return;
               }
               const raw = bytes.toString();
               if (Buffer.byteLength(raw) > 262144) {
                 try {
-                  if (JSON.parse(raw)?.kind === "inventory") {
-                    ws.close(1009);
+                  const kind = JSON.parse(raw)?.kind;
+                  if (kind === "inventory" || kind === "inventory_ack") {
+                    try {
+                      gateway.rejectInventory("inventory_invalid");
+                    } catch {
+                      close(1009);
+                    }
                     return;
                   }
                 } catch {
-                  ws.close(1008);
+                  close(1008);
                   return;
                 }
               }
               fn(raw);
             });
           },
-          close: (code) => ws.close(code),
+          close,
         },
         gateway,
         () => changed(userId),

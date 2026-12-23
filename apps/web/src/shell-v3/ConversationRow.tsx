@@ -62,13 +62,19 @@ export function ConversationRow({
             name: item.name,
             audience: "bot",
             botScope: item.projectId ? "project" : "public",
-            hasHistory: Boolean(item.summary),
+            hasHistory: item.hasHistory || Boolean(item.summary),
             pinned: !item.retired && Boolean(item.pinned),
             preview,
             time: clock(hit?.createdAt ?? item.createdAt),
             origin: "messages",
           }}
-          preview={preview}
+          preview={
+            item.readOnlyReason === "suspended" || item.readOnlyReason === "revoked"
+              ? (item.readOnlyReason === "suspended" ? "已暂停" : "已撤权") +
+                " · 仅可查看历史" +
+                (hit ? " · " + preview : "")
+              : preview
+          }
           trailing={item.retired ? null : unread}
           onOpen={open}
         />

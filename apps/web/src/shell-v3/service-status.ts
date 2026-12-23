@@ -4,7 +4,18 @@ import type { OverviewSpace } from "../pages/auth/WorkspaceOverview";
 import type { Directory } from "./directory";
 import { client } from "./file-spaces/client";
 
-type State = "active" | "retired" | "suspended";
+type State = "active" | "retired" | "suspended" | "revoked";
+export function historyReason(bot: {
+  id: string;
+  hasHistory?: boolean;
+  readOnlyReason?: string;
+}): Exclude<State, "active"> | undefined {
+  const reason = bot.readOnlyReason;
+  return bot.hasHistory === true &&
+    (reason === "suspended" || reason === "revoked" || reason === "retired")
+    ? reason
+    : undefined;
+}
 
 // Posts are restricted to the applicant and eligible admins. For other members
 // intersect the existing workspace overview with the caller's service directory.
@@ -15,8 +26,12 @@ export function useServiceStatus(data: Directory, ids: string[]) {
     for (const post of data.posts ?? []) {
       if (post.inactive !== undefined) states.set(post.id, post.inactive ?? "active");
     }
+    for (const b of data.publicBots ?? []) {
+      const reason = historyReason(b);
+      if (reason) states.set(b.id, reason);
+    }
     return states;
-  }, [data.posts]);
+  }, [data.posts, data.publicBots]);
   const overview = useQuery({
     queryKey: ["torchling", "service-status", data.uid],
     enabled: ids.some((id) => !posts.has(id)),
@@ -53,7 +68,7 @@ export function useServiceStatus(data: Directory, ids: string[]) {
 }
 
 // Without a collaboration space there is no service-preview endpoint. Fetch
-// only presence for retired bots, never a transcript or a workbench header.
+// only presence for inactive bots, never a transcript or a workbench header.
 export function useAccountHistory(uid: string, bots: string[]) {
   return useQuery({
     queryKey: ["torchling", "retired-history", uid, bots],
@@ -72,7 +87,7 @@ export function useAccountHistory(uid: string, bots: string[]) {
         if (!response.ok) throw Error("历史会话暂不可用");
         const result = await response.json();
         if (result.uid !== uid || result.bot !== bot) throw Error("会话范围已变更");
-        if (result.hasHistory === true && result.readOnlyReason === "retired") history.add(bot);
+        if (historyReason(result)) history.add(bot);
       };
       for (let index = 0; index < bots.length; index += 4) {
         signal.throwIfAborted();

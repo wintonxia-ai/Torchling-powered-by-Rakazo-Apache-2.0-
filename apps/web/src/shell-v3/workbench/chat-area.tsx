@@ -128,6 +128,16 @@ export function WorkbenchChatArea({
   const desk = useContext(DeskContext);
   const space = spaces?.find((s) => s.id === active?.spaceId);
 
+  const waitingForTarget =
+    !!desk?.card &&
+    !inGroup &&
+    (!active ||
+      desk.uid !== userId ||
+      desk.card.botId !== active.id ||
+      desk.spaceId !== active.spaceId ||
+      !activeSnapshot ||
+      activeSnapshot.botId !== active.id ||
+      activeSnapshot.threadId !== active.threadId);
   const personal =
     userId &&
     active &&
@@ -301,80 +311,86 @@ export function WorkbenchChatArea({
               />
             }
             composer={
-              <>
-                {inGroup && activeGroup?.pauseState && (
-                  <GroupPauseBar key={activeGroup.id} group={activeGroup} />
-                )}
-                {userId &&
-                  !inGroup &&
-                  !groupId &&
-                  active &&
-                  activeSnapshot?.threadId === active.threadId &&
-                  !activeSnapshot.groupId &&
-                  (!activeSnapshot.botId || activeSnapshot.botId === active.id) &&
-                  space &&
-                  (personal ? (
-                    <EvolutionProposalInbox
-                      view="composer"
-                      scopeKind="personal_home"
-                      user={userId}
-                      space={active.spaceId}
-                      leader={active.id}
-                      threadId={active.threadId}
-                      refresh={refreshBots}
-                    />
-                  ) : (
-                    space.aiLeaderBotId === active.id && (
-                      <MemberInbox
-                        key={JSON.stringify([userId, active.spaceId, active.id, active.threadId])}
+              waitingForTarget ? (
+                <p role="status" className="p-4 text-body-sm text-muted-foreground">
+                  正在核对指定 Bot 的会话，暂时无法发送。
+                </p>
+              ) : (
+                <>
+                  {inGroup && activeGroup?.pauseState && (
+                    <GroupPauseBar key={activeGroup.id} group={activeGroup} />
+                  )}
+                  {userId &&
+                    !inGroup &&
+                    !groupId &&
+                    active &&
+                    activeSnapshot?.threadId === active.threadId &&
+                    !activeSnapshot.groupId &&
+                    (!activeSnapshot.botId || activeSnapshot.botId === active.id) &&
+                    space &&
+                    (personal ? (
+                      <EvolutionProposalInbox
+                        view="composer"
+                        scopeKind="personal_home"
                         user={userId}
                         space={active.spaceId}
                         leader={active.id}
                         threadId={active.threadId}
                         refresh={refreshBots}
                       />
-                    )
-                  ))}
-                {reading && reading === activeSnapshot?.threadId && (
-                  <div className="absolute end-5 top-4 z-20">
-                    <Button size="sm" variant="outline" onClick={resume}>
-                      回到最新
-                    </Button>
-                  </div>
-                )}
-                <ChatComposerArea
-                  composer={composer}
-                  inGroup={inGroup}
-                  groupId={groupId}
-                  active={active}
-                  activeGroup={activeGroup}
-                  activeSnapshot={activeSnapshot}
-                  meId={userId}
-                  memberName={view.resolveMemberName}
-                  recordingSkill={Boolean(recordingSkill)}
-                  running={composerRunning}
-                  enterToSend={enterToSend}
-                  sendColors={userBubble}
-                  modelPicker={
-                    chatPreferences.composerModelPicker ? modelShortcuts.pickerProps : null
-                  }
-                  onBotSaved={(updated) =>
-                    setBots((current) =>
-                      current.map((bot) => (bot.id === updated.id ? updated : bot)),
-                    )
-                  }
-                  phoneCallsEnabled={bootstrapMe?.phoneCallsEnabled === true}
-                  dictationTranscribe={voiceStatus ? Boolean(voiceStatus.transcribe) : undefined}
-                  artifactTarget={view.artifactTarget}
-                  mentionTargets={composerMentionTargets}
-                  agentSkills={agentSkills}
-                  onSlashOpen={refreshAgentSkills}
-                  openSettings={openSettings}
-                  openChatSettings={openChatSettings}
-                  setPanel={setPanel}
-                  setModelFocusRequest={setModelFocusRequest}
-                />
-              </>
+                    ) : (
+                      space.aiLeaderBotId === active.id && (
+                        <MemberInbox
+                          key={JSON.stringify([userId, active.spaceId, active.id, active.threadId])}
+                          user={userId}
+                          space={active.spaceId}
+                          leader={active.id}
+                          threadId={active.threadId}
+                          refresh={refreshBots}
+                        />
+                      )
+                    ))}
+                  {reading && reading === activeSnapshot?.threadId && (
+                    <div className="absolute end-5 top-4 z-20">
+                      <Button size="sm" variant="outline" onClick={resume}>
+                        回到最新
+                      </Button>
+                    </div>
+                  )}
+                  <ChatComposerArea
+                    composer={composer}
+                    inGroup={inGroup}
+                    groupId={groupId}
+                    active={active}
+                    activeGroup={activeGroup}
+                    activeSnapshot={activeSnapshot}
+                    meId={userId}
+                    memberName={view.resolveMemberName}
+                    recordingSkill={Boolean(recordingSkill)}
+                    running={composerRunning}
+                    enterToSend={enterToSend}
+                    sendColors={userBubble}
+                    modelPicker={
+                      chatPreferences.composerModelPicker ? modelShortcuts.pickerProps : null
+                    }
+                    onBotSaved={(updated) =>
+                      setBots((current) =>
+                        current.map((bot) => (bot.id === updated.id ? updated : bot)),
+                      )
+                    }
+                    phoneCallsEnabled={bootstrapMe?.phoneCallsEnabled === true}
+                    dictationTranscribe={voiceStatus ? Boolean(voiceStatus.transcribe) : undefined}
+                    artifactTarget={view.artifactTarget}
+                    mentionTargets={composerMentionTargets}
+                    agentSkills={agentSkills}
+                    onSlashOpen={refreshAgentSkills}
+                    openSettings={openSettings}
+                    openChatSettings={openChatSettings}
+                    setPanel={setPanel}
+                    setModelFocusRequest={setModelFocusRequest}
+                  />
+                </>
+              )
             }
           >
             {embedded &&
@@ -442,7 +458,12 @@ export function WorkbenchChatArea({
                 messages={activeSnapshot?.messages ?? []}
               >
                 <Transcript
-                  key={activeSnapshot?.threadId}
+                  key={JSON.stringify([
+                    userId,
+                    active?.spaceId,
+                    active?.id,
+                    activeSnapshot?.threadId,
+                  ])}
                   meId={userId}
                   scrollRef={thread.messageScroll}
                   scrollRequest={scrollRequest}

@@ -58,7 +58,8 @@ const style = `
 [data-testid=doc-host] button{min-height:36px}
 [data-testid=doc-host] :focus-visible{outline:2px solid var(--ring);outline-offset:-2px}
 [data-testid=doc-host] button[aria-pressed=true]{color:var(--sidebar-accent-foreground);background:var(--sidebar-accent)}
-.doc-scroll{min-height:0;flex:1;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
+[data-doc-reader][data-line-width=wide]{--doc-line-width:100%}
+.doc-scroll{min-height:0;min-width:0;flex:1;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
 .doc-tools{display:flex;align-items:center;gap:4px;justify-content:center;flex-wrap:wrap;background:var(--muted);padding:6px 12px;border-bottom:1px solid var(--border)}
 .doc-prose{font-size:16px;line-height:1.9;padding:48px clamp(20px,6vw,84px) 96px;min-height:540px;overflow-wrap:anywhere}
 [data-testid=doc-host] .doc-prose:focus-within{outline:2px solid var(--ring);outline-offset:-2px}
@@ -113,6 +114,9 @@ export function DocumentHostModal({ file, close }: Props) {
 }
 function DocumentHost({ file, close }: Props) {
   const [attempt, retry] = useState<Attempt>({ n: 0, revisionId: file.revisionId });
+  const [wide, setWide] = useState(false);
+  const [transfer, setTransfer] = useState<{ text: string; done?: boolean; failed?: boolean }>();
+  useTimeout(() => setTransfer(undefined), transfer?.done ? 4000 : null, transfer);
   const [full, toggle] = useState(false);
   const compact = useMedia("(max-width: 700px)");
   const [api, connect] = useState<Client>();
@@ -163,6 +167,7 @@ function DocumentHost({ file, close }: Props) {
     setNotes([]);
     change(false);
     readOnly(false);
+    setTransfer(undefined);
     notify("");
     wait(false);
     ask(false);
@@ -460,18 +465,67 @@ function DocumentHost({ file, close }: Props) {
     onSave.current = save;
   });
   function download() {
-    if (!t?.canDownload || !api) return;
+    if (!t?.canDownload || !api || pending || lock.current) return;
     void run(async () => {
-      const next = await issue(
-        { ...file, docId: t.docId, revisionId: t.revisionId },
-        api.signal,
-        "read",
-      );
-      if (!next.canDownload) throw new DocumentError(403, "DOWNLOAD_DENIED");
-      const data = await (await stream(next, api.signal, next.contentUrl)).blob();
-      requireActive(next, api.signal);
-      requireActive(t, api.signal);
-      downloadBlob(data, t.fileName);
+      let phase = "授权";
+      try {
+        const picker = (
+          window as Window & {
+            showSaveFilePicker?: (options: {
+              suggestedName: string;
+            }) => Promise<FileSystemFileHandle>;
+          }
+        ).showSaveFilePicker;
+        setTransfer({ text: picker ? "请选择保存位置…" : "正在核验下载权限…" });
+        phase = "选择保存位置";
+        const handle = picker
+          ? await picker.call(window, { suggestedName: t.fileName })
+          : undefined;
+        requireActive(t, api.signal);
+        phase = "授权";
+        setTransfer({ text: "正在核验下载权限…" });
+        const next = await issue(
+          { ...file, docId: t.docId, revisionId: t.revisionId },
+          api.signal,
+          "read",
+        );
+        if (!next.canDownload || next.docId !== t.docId || next.revisionId !== t.revisionId)
+          throw new DocumentError(403, "DOWNLOAD_DENIED");
+        phase = "下载";
+        setTransfer({ text: "正在下载…" });
+        const data = await (await stream(next, api.signal, next.contentUrl)).blob();
+        requireActive(next, api.signal);
+        requireActive(t, api.signal);
+        if (data.size !== next.sizeBytes) throw new Error("Incomplete download");
+        if (handle) {
+          phase = "保存";
+          setTransfer({ text: "正在保存文件…" });
+          const writer = await handle.createWritable();
+          try {
+            await writer.write(data);
+            requireActive(next, api.signal);
+            requireActive(t, api.signal);
+            await writer.close();
+          } catch (err) {
+            if (!writer.locked) await writer.abort();
+            throw err;
+          }
+        } else downloadBlob(data, t.fileName);
+        if (!api.signal.aborted)
+          setTransfer({ text: handle ? "已保存文件" : "已开始下载", done: true });
+      } catch (err) {
+        if (api.signal.aborted) return;
+        if (err instanceof DocumentError && [401, 403, 422].includes(err.status)) throw err;
+        const text =
+          err instanceof DOMException && err.name === "AbortError"
+            ? "已取消保存"
+            : phase === "下载"
+              ? "下载未完成，请检查网络连接。"
+              : phase === "授权"
+                ? "无法获取下载权限，请重试。"
+                : "无法保存文件，请检查保存位置和写入权限。";
+        setTransfer({ text, failed: true });
+      }
     });
   }
   const nav = (key: Panel, Icon: typeof History, wide = false) => (
@@ -481,7 +535,7 @@ function DocumentHost({ file, close }: Props) {
       aria-label={labels[key]}
       title={labels[key]}
       aria-pressed={panel === key}
-      size={key === "ai" ? "default" : "icon"}
+      size={key === "ai" || key === "history" ? "default" : "icon"}
       onClick={(e) => {
         if (panel === key) {
           hide();
@@ -492,7 +546,7 @@ function DocumentHost({ file, close }: Props) {
       }}
     >
       <Icon />
-      {key === "ai" && labels.ai}
+      {(key === "ai" || key === "history") && labels[key]}
     </Button>
   );
   const status = t?.isPinnedHistoricalRevision
@@ -505,6 +559,21 @@ function DocumentHost({ file, close }: Props) {
         (t.ext === "pdf" && t.derivedPerm === "edit"
           ? "可批注"
           : ({ edit: "可编辑", read: "只读", comment: "可批注" } as const)[t.derivedPerm]);
+  const lineWidth = t && editors.resolve(t)?.id === "tiptap-doc-adapter" && (
+    <fieldset aria-label="行宽" className="inline-flex rounded-lg bg-muted p-0.5">
+      {(["标准", "宽屏"] as const).map((label, i) => (
+        <Button
+          key={label}
+          size="sm"
+          variant="ghost"
+          aria-pressed={wide === (i === 1)}
+          onClick={() => setWide(i === 1)}
+        >
+          {label}
+        </Button>
+      ))}
+    </fieldset>
+  );
   const actions = t && (
     <>
       {source !== undefined && api && t.canDownload && !dirty && (
@@ -526,12 +595,12 @@ function DocumentHost({ file, close }: Props) {
         </Button>
       )}
       {nav("ai", Sparkles, true)}
-      {nav("history", History, true)}
+      {!compact && lineWidth}
+      {!compact && nav("history", History)}
       {t.canDownload && (
         <Button
           title="下载原件"
           aria-label="下载原件"
-          className="doc-wide"
           variant="ghost"
           size="icon"
           disabled={pending}
@@ -556,7 +625,7 @@ function DocumentHost({ file, close }: Props) {
     <TorchlingModal
       testId="doc-host"
       layout="reader"
-      size="xl"
+      size={wide ? "wide" : "xl"}
       fullScreen={compact || full}
       returnFocus={returnFocus}
       title={t ? visibleLabel(t.fileName) : "文档预览"}
@@ -611,7 +680,7 @@ function DocumentHost({ file, close }: Props) {
                   void save();
                 }}
               >
-                {pending ? "保存中…" : "保存新版本"}
+                {pending && !transfer ? "保存中…" : "保存新版本"}
               </Button>
             )}
           </>
@@ -619,6 +688,25 @@ function DocumentHost({ file, close }: Props) {
       }
     >
       <style>{style}</style>
+      {compact && t && !merge && (
+        <div className="flex flex-wrap items-center justify-between gap-1 border-b px-3 py-1">
+          {lineWidth}
+          {nav("history", History)}
+        </div>
+      )}
+      {transfer && (
+        <div
+          role={transfer.failed ? "alert" : "status"}
+          className="flex shrink-0 flex-wrap items-center justify-center gap-2 bg-muted px-4 py-2 text-body-sm font-medium"
+        >
+          {transfer.text}
+          {transfer.failed && (
+            <Button size="sm" variant="outline" onClick={download} disabled={pending}>
+              重试下载
+            </Button>
+          )}
+        </div>
+      )}
       {copyFailed && source !== undefined && t?.canDownload && !dirty && (
         <Textarea
           aria-label="手动复制原文"
@@ -672,6 +760,7 @@ function DocumentHost({ file, close }: Props) {
           ref={slot}
           tabIndex={-1}
           data-doc-reader=""
+          data-line-width={wide ? "wide" : "standard"}
           inert={pending || !!merge || confirm}
           className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
         />
@@ -714,10 +803,7 @@ function DocumentHost({ file, close }: Props) {
                 <div className="space-y-4">
                   <p>{sourceLabel}</p>
                   <p>{status}</p>
-                  <div className="flex flex-wrap gap-2">
-                    {nav("ai", Sparkles)}
-                    {nav("history", History)}
-                  </div>
+                  <div className="flex flex-wrap gap-2">{nav("ai", Sparkles)}</div>
                   <Button variant="ghost" onClick={() => show("refs")}>
                     <Link2 />
                     文档引用

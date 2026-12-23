@@ -8,10 +8,51 @@ import {
 } from "@rakazo/core";
 import { cronLabels } from "@rakazo/i18n/cron";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { SpaceQueries } from "../../../lib/query/query";
 import { queryClient } from "../../../lib/query/query";
 import type { createSpaceRpc } from "../../../lib/query/rpc";
+import { DeskContext } from "../../../shell-v3/workbench/target";
+import { readableDocuments } from "./document-mentions";
+
+export function useDocumentMentions(draftKey: string) {
+  const desk = useContext(DeskContext);
+  const card = desk?.card;
+  const enabled =
+    !!desk &&
+    card?.mode === "private" &&
+    card.spaceId === desk.spaceId &&
+    draftKey === "bot:" + card.botId;
+  const [open, toggle] = useState(false);
+  const [query, search] = useState("");
+  const list = useQuery({
+    queryKey: ["torchling", "readable-documents", desk?.uid, desk?.spaceId, card?.botId, query],
+    enabled: enabled && open,
+    gcTime: 0,
+    retry: false,
+    refetchOnWindowFocus: "always",
+    queryFn: ({ signal }) => {
+      if (!enabled) return [];
+      return readableDocuments(
+        { uid: desk.uid, spaceId: desk.spaceId, botId: card.botId },
+        signal,
+        query,
+      );
+    },
+  });
+  return {
+    enabled,
+    open,
+    query,
+    list,
+    search,
+    show: (value: string) => {
+      search(value);
+      toggle(true);
+    },
+    close: () => toggle(false),
+  };
+}
 
 function routineListData(results: Array<{ data?: Routine[] }>) {
   return results.map((result) => result.data);

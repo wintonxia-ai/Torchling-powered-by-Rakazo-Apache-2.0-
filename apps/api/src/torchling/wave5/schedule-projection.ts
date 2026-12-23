@@ -171,11 +171,32 @@ export async function workItems(
     ).rows.map((row) => row.id),
   );
   const active = await activeWork(ctx, ids);
+  const quick = await tx.query<{ id: string; title: string; due: Date; zone: string }>(
+    `SELECT id,title,due_at due,time_zone zone FROM torchling_planner.quick_work WHERE org=$1 AND space_id=$2 AND $3 IN (creator_id,assignee_id,reviewer_id) AND state<>'approved' ORDER BY due_at,id`,
+    [org, spaceId, userId],
+  );
   const taskDue = [],
     execBlocks = [],
     unscheduled = [],
     goalDue = [],
     milestones = [];
+  for (const row of quick.rows) {
+    const date = assertZone(viewerTz).format(row.due).slice(0, 10);
+    if (included(date))
+      taskDue.push({
+        quick: true,
+        workId: row.id,
+        title: await content(ctx, "quick_work", row.id).open("title", row.title),
+        taskNo: "同事任务",
+        spaceId,
+        dateVersion: 1,
+        canReschedule: false,
+        dueAt: row.due.toISOString(),
+        dueLocalDate: date,
+        dueSpaceTz: row.zone,
+        riskFlags: [],
+      });
+  }
   for (const w of missing)
     unscheduled.push({
       workId: w.id,

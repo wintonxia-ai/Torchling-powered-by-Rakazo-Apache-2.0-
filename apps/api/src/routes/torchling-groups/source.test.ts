@@ -117,7 +117,10 @@ describe("managed source SQL boundary", () => {
       ...code.matchAll(/\b(?:INSERT\s+INTO|DELETE\s+FROM|UPDATE)\s+([a-z_][\w.]+)\s+(?:SET|\()/gi),
     ];
     expect(writes.length).toBeGreaterThan(12);
-    for (const match of writes) expect(match[1]).toMatch(/^torchling_governance\.group_/);
+    for (const match of writes)
+      expect(match[1]).toMatch(
+        /^(?:torchling_governance\.group_|torchling_discussion\.(?:replies|switches)$)/,
+      );
     expect(routes).not.toMatch(/FROM\s+torchling_governance\.group_messages\b/);
   });
 });

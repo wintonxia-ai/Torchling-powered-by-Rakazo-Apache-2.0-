@@ -9,6 +9,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 type Bounds = {
   job: string;
+  signal?: AbortSignal;
   until: () => number;
   treeFixture?: boolean;
   restricted?: boolean;
@@ -25,6 +26,8 @@ export async function launchJob(
 ) {
   if (process.platform !== "win32" || process.arch !== "x64" || ![host, exe, cwd].every(isAbsolute))
     throw Error("unverified launcher");
+  const signal = bounds?.signal;
+  signal?.throwIfAborted();
   const job = bounds?.job ?? randomUUID(),
     mode = bounds?.fullAccessKey
       ? "full_access"
@@ -47,6 +50,10 @@ export async function launchJob(
   });
   pipe.listen("\\\\.\\pipe\\tl-" + job);
   await once(pipe, "listening");
+  if (signal?.aborted) {
+    pipe.close();
+    signal.throwIfAborted();
+  }
   const rootArgs = bounds?.fullAccessKey ? [cwd, bounds.fullAccessKey] : [];
   const child = spawn(host, [job, mode, exe, ...rootArgs, ...args], {
     cwd: bounds?.fullAccessKey ? dirname(host) : cwd,
@@ -54,6 +61,11 @@ export async function launchJob(
     windowsHide: true,
     stdio: "pipe",
   });
+  const cancel = () => {
+    if (control?.writable) control.write("stop\n");
+    else child.kill();
+  };
+  signal?.addEventListener("abort", cancel, { once: true });
   child.stdin.on("error", () => child.stdin.destroy());
   const lines = createInterface({ input: child.stderr });
   let peak = 0,
@@ -101,6 +113,7 @@ export async function launchJob(
       () => ({ code: null, signal: null, total: 0, peak: 0, verified: false }),
     )
     .finally(() => {
+      signal?.removeEventListener("abort", cancel);
       control?.destroy();
       pipe.close();
       lines.close();
@@ -126,6 +139,7 @@ export async function launchJob(
     permit(until: number) {
       if (
         !bounds ||
+        signal?.aborted ||
         !Number.isSafeInteger(until) ||
         !control?.writable ||
         until <= Date.now() ||

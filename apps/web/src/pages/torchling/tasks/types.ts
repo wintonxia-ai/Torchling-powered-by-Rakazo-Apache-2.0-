@@ -336,12 +336,16 @@ export interface WorkProjection {
   dynamicCard?: WorkCardRef | null;
 }
 export interface OverviewItem extends WorkProjection {
+  quick?: boolean;
+  needsMe?: boolean;
+  assignee?: Ref;
+  dueAt?: string;
   workId: string;
   taskNo: string;
   title: string;
   spaceId: string;
   spaceName: string;
-  leadBot: Ref;
+  leadBot: Ref | null;
   executionState: Execution;
   businessState: WorkState;
   allowedActions: AllowedAction[];
@@ -364,6 +368,7 @@ export interface Overview {
   };
   groups: { spaceId: string; spaceName: string; count: number }[];
   items: OverviewItem[];
+  needsMe?: OverviewItem[];
   nextCursor: string | null;
 }
 export interface IntentBinding {

@@ -3,6 +3,7 @@ import { ChevronLeft, LockKeyhole, Pause, Play } from "lucide-react";
 import type { ReactNode } from "react";
 import { useState } from "react";
 import { Link } from "react-router-dom";
+import { meetingRate, yuan } from "../../../../../../packages/contracts/src/ai-meetings/currency";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import type { Detail, Scope, Seat } from "./client";
 import { roles, status, titles, useMeetingSave } from "./client";
@@ -144,8 +145,8 @@ export function AiMeetingRoom({ data, scope, back, ledger, refresh }: Props) {
             第 {round} / {m.max_rounds} 轮
           </span>
           <span>
-            已耗 {(Number(m.spent_cost_micros) / 1e6).toFixed(6)} /{" "}
-            {(Number(m.max_cost_micros) / 1e6).toFixed(6)} 美元
+            已耗 {yuan(m.spent_cost_micros, data.rate ?? meetingRate)} /{" "}
+            {yuan(m.max_cost_micros, data.rate ?? meetingRate)}（人民币估算）
           </span>
           <span>{m.advisory_only ? "只给建议，不立项" : "需人工拍板"}</span>
         </div>

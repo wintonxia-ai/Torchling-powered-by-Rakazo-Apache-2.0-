@@ -1,13 +1,21 @@
 import { Button, FieldError, SectionHeading } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
+import { Check } from "lucide-react";
 import { useMemo, useState } from "react";
 import { TorchlingModal } from "../../../components/TorchlingModal";
 import { useSave } from "../../../lib/query/query";
-import { getOptions, inviteToGroup, revokeShare, shareBot, withdrawInvite } from "./api";
+import {
+  getOptions,
+  inviteBatch,
+  inviteToGroup,
+  revokeShare,
+  shareBot,
+  withdrawInvite,
+} from "./api";
 import type { Bot, Invitation, Member, Ref, Share } from "./types";
 
 function botKindLabel(kind: string) {
-  const map: Record<string, string> = { private: "私人", public: "公共", project: "项目" };
+  const map: Record<string, string> = { private: "私人", public: "已批准公共岗", project: "项目" };
   return map[kind] ?? kind;
 }
 
@@ -33,7 +41,9 @@ export function InviteDialog({
   onInvited: () => void;
 }) {
   const [tab, setTab] = useState<"human" | "bot" | "share">(canInviteHuman ? "human" : "bot");
-  const [selectedId, setSelectedId] = useState("");
+  const [selected, setSelected] = useState<string[]>([]);
+  const toggle = (id: string) =>
+    setSelected((items) => (items.includes(id) ? items.filter((i) => i !== id) : [...items, id]));
   const [formError, setFormError] = useState<string | null>(null);
 
   const optionsQuery = useQuery({
@@ -50,9 +60,8 @@ export function InviteDialog({
   const candidates =
     tab === "bot" ? options?.bots : tab === "human" && canInviteHuman ? options?.humans : undefined;
   const allowed =
-    !!selectedId &&
-    !memberIds.has(selectedId) &&
-    candidates?.some((candidate) => candidate.id === selectedId) === true;
+    selected.length > 0 &&
+    selected.every((id) => !memberIds.has(id) && candidates?.some((c) => c.id === id));
 
   const stale = [
     ["torchling", "group", uid, spaceId, groupId],
@@ -68,7 +77,12 @@ export function InviteDialog({
   const inviteSave = useSave<void, unknown>({
     save: async () => {
       if (!allowed || tab === "share") throw Error("请重新选择可邀请的成员。");
-      return inviteToGroup(groupId, { kind: tab, targetId: selectedId });
+      return selected.length === 1
+        ? inviteToGroup(groupId, { kind: tab, targetId: selected[0]! })
+        : inviteBatch(
+            groupId,
+            selected.map((targetId) => ({ kind: tab, targetId })),
+          );
     },
     stale: [...stale],
     onSaved: () => onInvited(),
@@ -109,7 +123,7 @@ export function InviteDialog({
               aria-pressed={tab === t}
               onClick={() => {
                 setTab(t);
-                setSelectedId("");
+                setSelected([]);
                 setFormError(null);
               }}
             >
@@ -141,8 +155,8 @@ export function InviteDialog({
         <CandidateList
           candidates={options?.humans ?? []}
           memberIds={memberIds}
-          selectedId={selectedId}
-          onSelect={setSelectedId}
+          selectedId={selected}
+          onSelect={toggle}
           label="可邀请的同事"
           emptyText={optionsQuery.isLoading ? "加载中…" : "暂无可邀请的同事"}
         />
@@ -156,8 +170,8 @@ export function InviteDialog({
             sub: botKindLabel(b.botKind),
           }))}
           memberIds={memberIds}
-          selectedId={selectedId}
-          onSelect={setSelectedId}
+          selectedId={selected}
+          onSelect={toggle}
           label="可邀 Bot"
           emptyText={optionsQuery.isLoading ? "加载中…" : "无可邀 Bot"}
         />
@@ -177,7 +191,7 @@ export function InviteDialog({
   );
 }
 
-function CandidateList({
+export function CandidateList({
   candidates,
   memberIds,
   selectedId,
@@ -187,7 +201,7 @@ function CandidateList({
 }: {
   candidates: (Ref & { sub?: string })[];
   memberIds: Set<string>;
-  selectedId: string;
+  selectedId: string[];
   onSelect: (id: string) => void;
   label: string;
   emptyText: string;
@@ -204,11 +218,14 @@ function CandidateList({
           <button
             type="button"
             key={c.id}
-            className={`flex w-full items-center gap-2 px-3 py-2 text-body-sm hover:bg-muted${selectedId === c.id ? " bg-accent" : ""}`}
-            aria-pressed={selectedId === c.id}
+            className={`flex w-full items-center gap-2 px-3 py-2 text-body-sm hover:bg-muted${selectedId.includes(c.id) ? " bg-accent" : ""}`}
+            aria-pressed={selectedId.includes(c.id)}
             onClick={() => onSelect(c.id)}
           >
-            <span>{c.name}</span>
+            <span className="truncate">{c.name}</span>
+            {selectedId.includes(c.id) && (
+              <Check aria-hidden="true" className="ml-auto size-4 shrink-0" />
+            )}
             {c.sub && <span className="ml-auto text-caption text-muted-foreground">{c.sub}</span>}
           </button>
         ))}

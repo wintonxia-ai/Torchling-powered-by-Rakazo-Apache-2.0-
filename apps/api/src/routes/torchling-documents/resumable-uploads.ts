@@ -1005,6 +1005,18 @@ async function attachUpload(
     return { legacyRef: sent.messageId };
   }
   if (row.owner_kind === "direct_dialogue") {
+    // Direct messages have no native space. pi_member still needs one
+    // active tenant scope when completing an upload without a selected space.
+    if (!("sourceSpaceId" in a && a.sourceSpaceId)) {
+      const scope = await tx.query(
+        `select set_config('app.space_id',s.id,true)
+        from public.space_members sm join public.spaces s on s.id=sm."spaceId" and s."organizationId"=sm."organizationId"
+        where sm."organizationId"=$1 and sm."userId"=$2 and sm.role in ('owner','admin','member')
+        and s."pausedAt" is null and s."deletingAt" is null order by s.id limit 1 for share of sm,s`,
+        [a.org, a.userId],
+      );
+      requireDoc(scope.rowCount);
+    }
     const peer = (
       await tx.query('select id from public.member where "organizationId"=$1 and "userId"=$2', [
         a.org,

@@ -28,6 +28,13 @@ export async function resolveAnchor(ctx: Context, a: Anchor) {
  AND torchling_governance.bot_access_workspace($1,$3,b.id,b."spaceId")=cat.catalog)))) AS bot`,
     [org, spaceId, userId, a.bot],
   );
+  if (scope?.action && !scope.bot && a.kind === "manual" && !a.source) {
+    const allowed = await tx.query(
+      "SELECT FROM torchling_planner.eligible_bots() WHERE id=$1 AND kind='公共岗'",
+      [a.bot],
+    );
+    scope.bot = !!allowed.rowCount;
+  }
   let thread = !a.source && (a.kind === "manual" || a.kind === "routine");
   if (a.source) {
     const args = [org, spaceId, userId, a.bot, a.source.threadId, a.source.messageId];

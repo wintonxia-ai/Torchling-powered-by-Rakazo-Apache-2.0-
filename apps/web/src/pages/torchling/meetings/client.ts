@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef } from "react";
+import { meetingRate, yuan } from "../../../../../../packages/contracts/src/ai-meetings/currency";
 import type { Meeting, Template } from "../../../../../../packages/contracts/src/ai-meetings/types";
 import { useSave } from "../../../lib/query/query";
 import { useLiveRefresh } from "../../../stage-a/live/transport";
@@ -50,10 +51,8 @@ export const center = "/w/tasks/meetings";
 export function room(m: Meeting) {
   return `${center}/${m.meeting_id}?${new URLSearchParams({ spaceId: m.space_id })}`;
 }
-export function estimate(cost: number | null) {
-  return cost && cost > 0
-    ? `${(cost / 1e6).toLocaleString("zh-CN", { maximumFractionDigits: 6 })} 美元`
-    : "暂无估算";
+export function estimate(cost: number | null, rate = meetingRate) {
+  return cost && cost > 0 ? yuan(cost, rate) : "暂无估算";
 }
 const prefix = "/api/v1/torchling/ai-meetings";
 const errors: Record<string, string> = {

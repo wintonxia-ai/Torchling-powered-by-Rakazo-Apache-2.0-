@@ -1,4 +1,6 @@
+import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useQueryUserId } from "../../../../lib/query/query";
 import { useEventListener } from "../../../../lib/use-event-listener";
 import { useLiveRefresh } from "../../../../stage-a/live/transport";
 import { request, WorkApiError } from "../api";
@@ -167,7 +169,7 @@ export async function getWorkOverview(filters: URLSearchParams, signal: AbortSig
   if (
     !result.ok ||
     result.spaceRevoked ||
-    result.items.some(
+    [...result.items, ...(result.needsMe ?? [])].some(
       (item) =>
         !spaces.has(item.spaceId) ||
         !item.allowedActions.includes("view") ||
@@ -185,11 +187,29 @@ export async function getWorkOverview(filters: URLSearchParams, signal: AbortSig
   return result;
 }
 
+// The shell refreshes the account directory after a committed roster notification.
+// Re-read through the authenticated work API. The notification contains no task data.
+export function useWorkChanges(reload: () => void) {
+  const client = useQueryClient(),
+    uid = useQueryUserId();
+  useEffect(
+    () =>
+      client.getQueryCache().subscribe((event) => {
+        if (event.type !== "updated" || event.action.type !== "success") return;
+        const [root, name, who] = event.query.queryKey;
+        if (root === "torchling" && name === "directory" && who === uid) reload();
+      }),
+    [client, uid, reload],
+  );
+}
+
 // Re-read the authorized range as a unit. Never append fresh counts to a cached first page.
 export function useOverview(search: string, depth = 1, anchor?: string) {
   const [version, bump] = useState(0);
   const reload = useCallback(() => bump((v) => v + 1), []);
-  const key = JSON.stringify([search, depth, anchor, version]);
+  const uid = useQueryUserId();
+  useWorkChanges(reload);
+  const key = JSON.stringify([uid, search, depth, anchor, version]);
   const [page, set] = useState<{
     key: string;
     data?: Overview;

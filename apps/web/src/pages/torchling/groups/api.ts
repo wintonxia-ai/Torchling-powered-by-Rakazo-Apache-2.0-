@@ -94,6 +94,21 @@ export function listGroups(): Promise<List> {
   return request<List>("");
 }
 
+export function candidates() {
+  return request<Pick<Options, "humans" | "bots">>("/candidates");
+}
+export function setBotsPaused(id: string, paused: boolean) {
+  return request<{ paused: boolean }>(`/${enc(id)}/pause`, {
+    method: "POST",
+    body: JSON.stringify({ paused }),
+  });
+}
+export function inviteBatch(id: string, invitees: InviteInput[]) {
+  return request<Ok>(`/${enc(id)}/invite-batch`, {
+    method: "POST",
+    body: JSON.stringify({ invitees }),
+  });
+}
 export function createGroup(input: CreateGroupInput): Promise<Created> {
   return request<Created>("", {
     method: "POST",

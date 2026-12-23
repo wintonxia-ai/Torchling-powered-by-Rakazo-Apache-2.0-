@@ -11,6 +11,7 @@ import type { P2Docs } from "./resumable-uploads.js";
 import { mountResumableUploads } from "./resumable-uploads.js";
 import { mountMedia, mountStream } from "./revisions-and-stream.js";
 import { maintenance } from "./revocation-sync.js";
+import { mountSpaceDocuments } from "./space-documents.js";
 
 export type { Docs } from "./acl-and-tickets.js";
 export { canSubscribe } from "./acl-and-tickets.js";
@@ -41,6 +42,7 @@ export function mountTorchlingDocuments(root: Hono, d: P2Docs, mediaApp: Hono = 
   mountOfficeAndWopi(app, d);
   mountReferencesAndPromotion(app, d);
   const stopUploads = mountResumableUploads(app, d);
+  mountSpaceDocuments(app, d);
   mountAcl(app, d);
   mountStream(app, d);
   mountMedia(mediaApp, d);

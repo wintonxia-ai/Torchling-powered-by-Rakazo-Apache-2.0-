@@ -787,3 +787,49 @@ it("refuses text over the message limit before any request and keeps the draft",
   expect(accepted).toBe(true);
   expect(rpc.threads.send).toHaveBeenCalledTimes(1);
 });
+
+it("requires the selected private Bot, account, space and thread before sending", async () => {
+  const explicit = { uid: "user-1", spaceId: "space-1", botId: activeChat };
+  me = { userId: explicit.uid, spaceId: explicit.spaceId } as Me;
+  botsRef.current = [{ id: activeChat, threadId: "correct", spaceId: "space-1" } as Bot];
+  for (const scope of [
+    { botId: "main", threadId: "correct" },
+    { botId: activeChat, threadId: "old" },
+  ]) {
+    activeSnapshot = { ...scope, messages: [] } as unknown as ThreadSnapshot;
+    act(() => root.render(<Harness extras={{ explicit }} />));
+    await act(async () => {
+      expect(await latest.sendMessage("draft", [], "nonce")).toBe(false);
+    });
+  }
+  expect(rpc.threads.send).not.toHaveBeenCalled();
+});
+it("shows the explicit Bot nonce immediately without refreshing the next conversation", async () => {
+  const explicit = { uid: "user-1", spaceId: "space-1", botId: activeChat };
+  me = { userId: explicit.uid, spaceId: explicit.spaceId } as Me;
+  botsRef.current = [{ id: activeChat, threadId: "correct", spaceId: "space-1" } as Bot];
+  activeSnapshot = {
+    botId: activeChat,
+    threadId: "correct",
+    messages: [],
+  } as unknown as ThreadSnapshot;
+  const saved = deferred<{ runId: string; taskId: string; seq: number }>();
+  rpc.threads.send.mockReturnValue(saved.promise);
+  refreshThread = vi.fn(async () => ({}) as ThreadSnapshot);
+  act(() => root.render(<Harness extras={{ explicit }} />));
+  let pending!: Promise<boolean>;
+  act(() => {
+    pending = latest.sendMessage("draft", [], "private-nonce");
+  });
+  expect(latest.transcriptProps.transcript?.messages.at(-1)?.id).toBe("pending:private-nonce");
+  await flush();
+  switchChat("bot-2");
+  saved.resolve({ runId: "run", taskId: "task", seq: 3 });
+  await act(async () => {
+    expect(await pending).toBe(true);
+  });
+  expect(refreshThread).not.toHaveBeenCalled();
+  expect(
+    latest.transcriptProps.transcript?.messages.some((m) => m.id === "pending:private-nonce"),
+  ).toBeFalsy();
+});

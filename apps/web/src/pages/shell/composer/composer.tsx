@@ -65,6 +65,7 @@ import {
   SlashPicker,
 } from "./composer-parts";
 import { ComposerQuotes } from "./composer-quotes";
+import { DocumentMentionPicker } from "./DocumentMentionPicker";
 import { HoldToTalkStrip, useHoldToTalk } from "./hold-to-talk";
 import { useComposerFileDrop } from "./use-composer-file-drop";
 import { useComposerLayout } from "./use-composer-layout";
@@ -750,7 +751,16 @@ const ComposerBody = memo(function Composer({
           className="hidden"
           onChange={(event) => pickAttachments(event.target.files)}
         />
-        {quick.toolbar ?? (
+        {!standalone && (
+          <DocumentMentionPicker
+            toolbar={quick.toolbar}
+            draftKey={draftKey}
+            draft={draft}
+            change={updateDraft}
+            disabled={disabled || quick.busy}
+          />
+        )}
+        {!quick.toolbar && (
           <Button
             ref={attachButtonRef}
             variant="ghost"

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Actor } from "@rakazo/contracts";
 import { policyFields } from "@rakazo/contracts/public-ledger";
 import type { Pool, PrismaClient } from "@rakazo/db";
-import { companyWorkspaceOrg, runAsSystem } from "@rakazo/db";
+import { approveProject, companyWorkspaceOrg, runAsSystem } from "@rakazo/db";
 import type { Hono } from "hono";
 import { z } from "zod";
 import { parseJson } from "../http/http-body.js";
@@ -285,6 +285,12 @@ async function apply(
       w.id,
       [...new Set([...w.audience, ...additions])],
     ]);
+    await tx.query("SELECT torchling_governance.provision_project($1,$2,$3,$4,NULL)", [
+      org,
+      w.id,
+      c.space,
+      sid,
+    ]);
     return { id: w.id, space: c.space, state: "approved" };
   }
   if (c.action === "decide") {
@@ -300,6 +306,9 @@ async function apply(
       throw new Denied("请由另一位管理员审批本人申请", 403, "PERSON_CONFLICT");
     if (!applicant.rows[0].visible)
       throw new Denied("申请不可处理或无审批权限", 403, "ADMIN_REQUIRED");
+    // Only approveProject can commit a project approval with its resources.
+    if (applicant.rows[0].kind === "project" && c.approve)
+      throw new Denied("请刷新后重新审批项目", 409);
     if (applicant.rows[0].kind === "bot") {
       const {
         rows: [access],
@@ -411,6 +420,18 @@ export function mountCompanyWorkspaces(
       return ok
         ? c.json({ ok: true })
         : c.json({ error: "岗位信息已变更或当前不可向该成员推送" }, 403);
+    }
+    if (mutation?.action === "decide" && mutation.approve && session.sessionId) {
+      const key = c.req.header("Idempotency-Key");
+      if (key !== undefined && !z.uuid().safeParse(key).success)
+        return c.json({ error: "申请回执键无效" }, 400);
+      const decision = await approveProject(prisma, org, session.sessionId, mutation.id, uid);
+      if (decision === "self")
+        return c.json({ error: "请由另一位管理员审批本人申请", code: "PERSON_CONFLICT" }, 403);
+      if (decision === null)
+        return c.json({ error: "申请不可处理或无审批权限", code: "ADMIN_REQUIRED" }, 403);
+      if (decision?.conflict) return c.json({ error: "申请已处理" }, 409);
+      if (decision) return c.json(decision);
     }
     const view = !mutation ? c.req.query("view") : undefined;
     const reporting = view === "enterpriseUsage" || view === "usage" || view === "usageReport";

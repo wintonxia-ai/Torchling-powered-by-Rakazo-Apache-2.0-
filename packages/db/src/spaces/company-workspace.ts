@@ -1,5 +1,112 @@
 import { previewOrganization } from "@rakazo/core/node/stage-a-boot";
-import type { PrismaClient } from "../database/client.js";
+import { createRepos } from "../bots/bot-repository.js";
+import type { Prisma, PrismaClient } from "../database/client.js";
+import { runAsTenant } from "../database/row-security.js";
+
+type ProjectTarget = {
+  org: string;
+  request?: string;
+  space?: string;
+  session?: string;
+  preview?: boolean;
+};
+type ProjectReceipt = {
+  owner: string;
+  space: string;
+  disk: string;
+  bot: string | null;
+  membersAdded: number;
+  disksAdded: number;
+  botsAdded: number;
+  conflicts: number;
+};
+
+export async function provisionProject(tx: Prisma.TransactionClient, target: ProjectTarget) {
+  const phase = async (bot: string | null) => {
+    const [row] = await tx.$queryRaw<{ receipt: ProjectReceipt }[]>`
+   SELECT torchling_governance.provision_project(${target.org},${target.request ?? null}::uuid,
+    ${target.space ?? null},${target.session ?? null},${bot}) AS receipt`;
+    if (!row) throw new Error("Project provisioning refused");
+    return row.receipt;
+  };
+  const receipt = await phase(null);
+  if (receipt.bot) return receipt;
+  // The dry run rolls back disk changes and never opens a key store for
+  // a prospective Bot whose native resources will not be committed.
+  if (target.preview) return { ...receipt, botsAdded: 1 };
+  const [prior] = await tx.$queryRaw<{ uid: string; space: string }[]>`
+   SELECT current_setting('app.user_id',true) AS uid,current_setting('app.space_id',true) AS space`;
+  const userId = receipt.owner;
+  const spaceId = receipt.space;
+  await tx.$queryRaw`SELECT set_config('app.user_id',${userId},true),set_config('app.space_id',${spaceId},true)`;
+  const [owner] = await tx.$queryRaw<
+    { email: string }[]
+  >`SELECT email FROM public."user" WHERE id=${userId} AND "deactivatedAt" IS NULL`;
+  if (!owner) throw new Error("Project owner unavailable");
+  // createBot opens its own interactive transaction. Bind that callback to
+  // the approval transaction, retaining encryption and the normal repository.
+  // Define an own property. Assignment would hit Prisma's proxy setter and
+  // replace $transaction on the shared client after the approval commits.
+  const scoped: PrismaClient = Object.create(tx, {
+    $transaction: {
+      value: <T>(work: (inner: Prisma.TransactionClient) => Promise<T>) => work(tx),
+    },
+  });
+  const bot = await runAsTenant({ spaceId, userId }, () =>
+    createRepos(scoped).createBot(
+      { spaceId, userId, email: owner.email, isDeploymentOwner: false },
+      {
+        name: "项目助手",
+        description: "协助本项目成员推进任务",
+        instructions: "仅在本项目内协助成员处理已授权的工作。",
+        notifyOnFinish: false,
+        dailyCheckIns: false,
+        fleetManagement: false,
+        computerMode: "dedicated",
+        seed: async (inner, botId) => {
+          await inner.bot.update({
+            where: { id: botId },
+            data: { crossSpaceCommunication: false },
+          });
+        },
+      },
+    ),
+  );
+  await tx.$queryRaw`SELECT set_config('app.user_id',${prior?.uid ?? ""},true),set_config('app.space_id',${prior?.space ?? ""},true)`;
+  const bound = await phase(bot.id);
+  if (bound.bot !== bot.id) throw new Error("Default Bot binding failed");
+  return { ...receipt, bot: bound.bot, botsAdded: bound.botsAdded };
+}
+
+// Identifies the request inside the same tenant transaction as workspace_decide.
+// Other decision types keep their existing checks and response codes.
+export async function approveProject(
+  prisma: PrismaClient,
+  org: string,
+  session: string,
+  request: string,
+  userId: string,
+) {
+  return prisma.$transaction(
+    async (tx) => {
+      const [project] = await tx.$queryRaw<{ applicant: string }[]>`
+    SELECT applicant FROM torchling_governance.workspace_requests
+    WHERE org=${org} AND id=${request}::uuid AND kind='project'`;
+      if (!project) return;
+      if (project.applicant === userId) return "self" as const;
+      const [row] = await tx.$queryRaw<
+        { result: { id: string; state: string; result: string; conflict?: boolean } | null }[]
+      >`
+    SELECT torchling_governance.workspace_decide(${session},${request}::uuid,'approved',NULL) AS result`;
+      if (!row?.result || row.result.conflict) return row?.result ?? null;
+      if (row.result.state !== "approved" || !row.result.result)
+        throw new Error("Invalid project decision");
+      await provisionProject(tx, { org, session, request, space: row.result.result });
+      return row.result;
+    },
+    { timeout: 30000 },
+  );
+}
 
 /** Only the explicitly enrolled, isolated Torchling instance activates this policy. */
 export function companyWorkspaceOrg() {

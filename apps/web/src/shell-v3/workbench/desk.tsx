@@ -247,7 +247,10 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
           {card?.teamId && (
             <AiOrgInternalWorkflowPanel teamId={card.teamId} spaceId={card.spaceId} compact />
           )}
-          <ErrorBoundary key={target} fallback={<SectionLoadFailed />}>
+          <ErrorBoundary
+            key={JSON.stringify([uid, spaceId, target])}
+            fallback={<SectionLoadFailed />}
+          >
             <Suspense fallback={loading}>
               {spaceId &&
               roster &&
@@ -290,7 +293,9 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
                       ? "当前会话不可用，已无权访问该岗位。"
                       : query.isError
                         ? "工作台暂时不可用"
-                        : "当前会话不可用，请选择其他 Bot。"}
+                        : botId || params.get("privateBot")
+                          ? "指定 Bot 尚未就绪，暂时无法发送。"
+                          : "当前会话不可用，请选择其他 Bot。"}
                   </p>
                   {roster &&
                     !assignmentId &&
