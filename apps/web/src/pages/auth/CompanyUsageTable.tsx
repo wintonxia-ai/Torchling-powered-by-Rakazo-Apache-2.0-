@@ -3,10 +3,16 @@ import type { RefObject } from "react";
 import { Fragment, useEffect, useState } from "react";
 import { UsageSettingsPanel } from "../settings/UsageSettingsPanel";
 import type { UsageRow } from "./AccountUsage";
-import { currency, usageTotals } from "./AccountUsage";
+import { callLabels, currency, DEFAULT_CNY_PER_USD, usageTotals } from "./AccountUsage";
 
 type Member = { id: string; name: string; email: string };
-type Report = { people: Member[]; rows: UsageRow[]; enterprise: boolean; self: string };
+type Report = {
+  people: Member[];
+  rows: UsageRow[];
+  enterprise: boolean;
+  self: string;
+  referencePeriod?: { start: string; end: string };
+};
 const ranges = [
   { value: "today", label: "今天" },
   { value: "7d", label: "近 7 天" },
@@ -19,13 +25,15 @@ function Figures({ rows, rate }: { rows: UsageRow[]; rate: number }) {
   return (
     <>
       <td>{t.calls.toLocaleString("zh-CN")}</td>
+      <td>{t.tokens.toLocaleString("zh-CN")}</td>
       <td>
-        {t.tokens.toLocaleString("zh-CN")}
-        {t.missing > 0 && <small className="block">另有 {t.missing} 笔缺用量</small>}
-      </td>
-      <td>
-        {t.pending > 0 && t.calls === t.pending ? "待计价" : currency.format(t.cny)}
-        {t.pending > 0 && t.pending < t.calls && (
+        {t.calls > 0 && t.calls === t.pending ? "—" : currency.format(t.cny)}
+        {t.missingUsage > 0 && <small className="block">{t.missingUsage} 笔用量未回传</small>}
+        {t.missingRate > 0 && <small className="block">{t.missingRate} 笔待补单价</small>}
+        {t.inconsistentUsage > 0 && (
+          <small className="block">{t.inconsistentUsage} 笔用量不一致</small>
+        )}
+        {t.pending > t.missingUsage + t.missingRate + t.inconsistentUsage && (
           <small className="block">{t.pending} 笔待计价</small>
         )}
       </td>
@@ -48,8 +56,8 @@ export function CompanyUsageTable({
   const [expanded, setExpanded] = useState("");
   const [member, setMember] = useState("");
   const [range, setRange] = useState("all");
-  const [rate, setRate] = useState(7);
-  const [draft, setDraft] = useState("7");
+  const [rate, setRate] = useState(DEFAULT_CNY_PER_USD);
+  const [draft, setDraft] = useState(String(DEFAULT_CNY_PER_USD));
   useEffect(() => {
     const ac = new AbortController();
     setError("");
@@ -94,6 +102,8 @@ export function CompanyUsageTable({
   for (const id of groups.keys())
     if (!members.has(id)) members.set(id, { id, name: "历史账户", email: "" });
   const people = [...members.values()];
+  const totals = usageTotals(report?.rows ?? [], rate);
+  const hasUsd = totals.usdCalls > 0;
   const figures = (rows: UsageRow[]) => <Figures rows={rows} rate={rate} />;
   return (
     <div ref={panelRef} tabIndex={-1} className="space-y-5 outline-none">
@@ -130,7 +140,10 @@ export function CompanyUsageTable({
                     { value: "all", label: "全部用户" },
                     ...people.map((p) => ({
                       value: p.id,
-                      label: p.name ? `${p.name}（${p.email || p.id}）` : p.email || p.id,
+                      label:
+                        p.name && p.email
+                          ? `${p.name}（${p.email}）`
+                          : p.name || p.email || "历史账户",
                     })),
                   ]}
                 />
@@ -185,10 +198,10 @@ export function CompanyUsageTable({
                               className="text-left hover:underline"
                               onClick={() => setExpanded(open ? "-" : p.id)}
                             >
-                              {open ? "▾" : "▸"} {p.name || p.email}
-                              {report.enterprise && (
+                              {open ? "▾" : "▸"} {p.name || p.email || "历史账户"}
+                              {report.enterprise && p.name && p.email && (
                                 <span className="block text-caption text-muted-foreground">
-                                  {p.email || p.id}
+                                  {p.email}
                                 </span>
                               )}
                             </button>
@@ -205,6 +218,12 @@ export function CompanyUsageTable({
                                 <td className="pl-3">
                                   {r.family}
                                   <span className="ms-2 text-muted-foreground">{r.model}</span>
+                                  <small className="block">
+                                    {(Object.keys(callLabels) as (keyof typeof callLabels)[])
+                                      .filter((key) => r[key] > 0)
+                                      .map((key) => `${callLabels[key]} ${r[key]} 笔`)
+                                      .join(" · ")}
+                                  </small>
                                 </td>
                                 {figures([r])}
                               </tr>
@@ -221,29 +240,47 @@ export function CompanyUsageTable({
             </table>
           </div>
           <div className="space-y-1 text-body-sm text-muted-foreground">
-            {report.enterprise && (
-              <p>企业总量包含所选日期内的全部用户。选择用户可查看其模型明细。</p>
+            {report.enterprise && <p>企业总量包含全部用户。展开账户可查看模型及单价来源。</p>}
+            {hasUsd ? (
+              <>
+                <p>
+                  国产模型按各模型官方人民币单价直算；仅海外美元模型按 1 USD = {rate} CNY
+                  折算（仅影响本页显示）
+                </p>
+                <label>
+                  美元折算汇率（可调整）{" "}
+                  <input
+                    className="w-20 rounded border bg-background px-2 py-1 text-foreground"
+                    aria-label="美元折算汇率"
+                    type="number"
+                    min="0.0001"
+                    max="100"
+                    step="any"
+                    value={draft}
+                    onChange={(e) => {
+                      setDraft(e.target.value);
+                      if (e.target.validity.valid && e.target.valueAsNumber > 0)
+                        setRate(e.target.valueAsNumber);
+                    }}
+                    onBlur={() => setDraft(String(rate))}
+                  />{" "}
+                </label>
+              </>
+            ) : (
+              <p>国产模型按各模型官方人民币单价直算（当前周期无海外美元模型调用）</p>
             )}
-            <p>优先采用人民币计价。缺少价格的调用标为待计价。</p>
-            <label>
-              美元费用按 1 USD ≈{" "}
-              <input
-                className="w-20 rounded border bg-background px-2 py-1 text-foreground"
-                aria-label="美元折算汇率"
-                type="number"
-                min="0.0001"
-                max="100"
-                step="any"
-                value={draft}
-                onChange={(e) => {
-                  setDraft(e.target.value);
-                  if (e.target.validity.valid && e.target.valueAsNumber > 0)
-                    setRate(e.target.valueAsNumber);
-                }}
-                onBlur={() => setDraft(String(rate))}
-              />{" "}
-              CNY 估算（可调整，非实时汇率，仅影响本页显示）。
-            </label>
+            {totals.calls > 0 && (
+              <p>
+                人民币直算 {totals.cnyCalls} 笔{hasUsd && ` · 美元折算 ${totals.usdCalls} 笔`}
+                。优先采用账单快照和企业自定义单价。{totals.pending > 0 && "未计价记录不计入费用。"}
+              </p>
+            )}
+            {report.referencePeriod && (
+              <p>
+                内置参考价适用期为北京时间 {report.referencePeriod.start} 至{" "}
+                {report.referencePeriod.end}（不含结束日），期外未配置单价的国产模型标为待补单价。
+              </p>
+            )}
           </div>
           {!enterpriseOnly && !report.enterprise && (!member || member === report.self) && (
             <details className="border-t pt-4">

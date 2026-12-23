@@ -10,6 +10,7 @@ import {
 } from "@rakazo/ui-web";
 import type { ComponentType, ReactNode } from "react";
 import { Component } from "react";
+import { recoverChunkError } from "../lib/platform/preload-guard";
 import { lazyComponent } from "../lib/platform/preload-recovery";
 
 type ErrorBoundaryProps = {
@@ -23,6 +24,10 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, { failed: boole
 
   static getDerivedStateFromError() {
     return { failed: true };
+  }
+
+  override componentDidCatch(error: Error) {
+    recoverChunkError(error);
   }
 
   override render() {

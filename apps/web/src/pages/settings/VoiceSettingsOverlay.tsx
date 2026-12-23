@@ -45,13 +45,24 @@ import {
 import { callAutoLanguage } from "../../lib/calls/call-language-preference";
 import { useCallSession } from "../../lib/calls/call-session";
 import { speaker } from "../../lib/calls/tts";
+import { cancelVoiceConsent } from "../../lib/calls/voice-consent";
 import { useModelOAuthSignIn } from "../../lib/models/use-model-oauth-signin";
 import { useSpaceQueries } from "../../lib/query/query";
 import { useBoundSpaceId, useSpaceRpc } from "../../lib/query/space-rpc";
 import { errorText } from "../../lib/query/user-error";
-import { VoiceModelConnectionActions } from "./voice-model-connection-actions";
 
-export function VoiceSettingsOverlay({
+import { EnterpriseVoice } from "./AsrGlossaryPanel";
+import { VoiceModelConnectionActions } from "./voice-model-connection-actions";
+export function VoiceSettingsOverlay(props: Parameters<typeof VoiceConnections>[0]) {
+  if (props.enterprise || props.scope === "org")
+    return (
+      <EnterpriseVoice>
+        <VoiceConnections {...props} enterprise embedded scope="org" />
+      </EnterpriseVoice>
+    );
+  return <VoiceConnections {...props} />;
+}
+function VoiceConnections({
   onClose,
   embedded = false,
   enterprise = false,
@@ -64,7 +75,7 @@ export function VoiceSettingsOverlay({
   enterprise?: boolean;
   onBusyChange?: (busy: boolean) => void;
   /** Connections are account-wide. Spaces can override the selected voice. */
-  scope: SettingsScope;
+  scope: SettingsScope | "org";
 }) {
   const rpc = useSpaceRpc();
   const spaceId = useBoundSpaceId() ?? null;
@@ -267,6 +278,7 @@ export function VoiceSettingsOverlay({
           voiceId: cred.voiceId,
           provider: nextProvider,
         });
+        if (enterprise) cancelVoiceConsent();
         setStatus(saved);
         queryClient.setQueryData(queries.voice.status.queryKey(scoped), saved);
       } catch (err) {
@@ -325,7 +337,7 @@ export function VoiceSettingsOverlay({
       current = false;
     };
   }, [listsSpeechModels, selectedId, scope, queryClient, queries]);
-  const managesConnection = scope === "account" || !credential;
+  const managesConnection = scope !== "space" || !credential;
   const keyless = Boolean(selected?.keyless);
   const {
     linked,
@@ -381,6 +393,10 @@ export function VoiceSettingsOverlay({
         setError(errorText(err, t`Could not connect this voice provider`));
         return false;
       }
+      if (enterprise) {
+        cancelVoiceConsent();
+        void queryClient.invalidateQueries({ queryKey: queries.voice.status.key() });
+      }
       // A key typed while the connect ran was not saved; keep it for the next try.
       setApiKey((current) => (current === sentApiKey ? "" : current));
       setSttApiKey((current) => (current === sentSttApiKey ? "" : current));
@@ -411,7 +427,11 @@ export function VoiceSettingsOverlay({
     markPending("disconnect");
     try {
       try {
-        await rpc.voice.disconnect({ provider: providerId });
+        await rpc.voice.disconnect({ provider: providerId, ...(enterprise ? { scope } : {}) });
+        if (enterprise) {
+          cancelVoiceConsent();
+          void queryClient.invalidateQueries({ queryKey: queries.voice.status.key() });
+        }
       } catch (err) {
         setError(errorText(err, t`Could not disconnect this voice provider`));
         return;
@@ -442,6 +462,7 @@ export function VoiceSettingsOverlay({
     try {
       try {
         await rpc.voice.setVoice({ scope, voiceId: nextVoiceId, provider: selected?.id });
+        if (enterprise) cancelVoiceConsent();
       } catch (err) {
         setError(errorText(err, t`Could not save that voice`));
         return;
@@ -518,7 +539,7 @@ export function VoiceSettingsOverlay({
     try {
       await speaker.speak(t`Hi, this is how I'll sound when I read replies out loud.`, {
         spaceId,
-        scope,
+        scope: scope === "org" ? undefined : scope,
       });
       if (speaker.state.error) {
         setError(speaker.state.error);
@@ -548,7 +569,7 @@ export function VoiceSettingsOverlay({
         </div>
       ) : null}
       {error ? <Notice tone="error">{error}</Notice> : null}
-      {catalog.length || scope === "account" ? (
+      {catalog.length || scope !== "space" ? (
         <SettingsGroup>
           {catalog.length ? (
             <SettingsRow
@@ -594,7 +615,7 @@ export function VoiceSettingsOverlay({
               }
             >
               <div className="mt-3 empty:hidden">
-                {hiddenSelfHosted && scope === "account" ? (
+                {hiddenSelfHosted && scope !== "space" ? (
                   <Button
                     variant="ghost"
                     disabled={busy}
@@ -933,7 +954,7 @@ export function VoiceSettingsOverlay({
               }
             />
           ) : null}
-          {scope === "account" ? (
+          {scope !== "space" ? (
             <SettingsSwitchRow
               label={t`Detect call language automatically`}
               checked={autoLanguage}

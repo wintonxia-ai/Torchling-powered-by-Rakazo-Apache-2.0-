@@ -1,10 +1,11 @@
 import { useLingui } from "@lingui/react/macro";
 import { Button } from "@rakazo/ui-web";
 import { Moon, Sun } from "lucide-react";
-import { Suspense, useLayoutEffect } from "react";
+import { Suspense, useEffect, useLayoutEffect } from "react";
 import { Link, Outlet, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ErrorBoundary, SectionLoadFailed } from "../components/ErrorBoundary";
 import { PageLoading } from "../components/PageLoading";
+import { importChunk } from "../lib/platform/preload-recovery";
 import { setUiAppearance } from "../lib/preferences/ui-appearance";
 import { AccountMenu } from "../pages/torchling/account/AccountMenu";
 import { TitleBar } from "../stage-a/runtime/TitleBar";
@@ -89,6 +90,14 @@ function Frame() {
   const [params, set] = useSearchParams();
   const linked = settingsPage(params.get("settings"));
   const section = route.split("/")[0];
+  // Load board code alongside identity verification, without reading protected data.
+  useEffect(() => {
+    if (!denied && activeSpaceId && route === "space/board") {
+      void importChunk(() => import("../pages/torchling/SpaceModules")).catch(() => {
+        // The route boundary handles a failed import when the verified page opens.
+      });
+    }
+  }, [denied, activeSpaceId, route]);
   return (
     <>
       <nav
@@ -162,7 +171,9 @@ function Frame() {
         {denied ? (
           <Forbidden />
         ) : (
-          <ActiveSpace key={section === "workbench" ? "workbench" : activeSpaceId}>
+          <ActiveSpace
+            key={JSON.stringify([data.uid, section === "workbench" ? "workbench" : activeSpaceId])}
+          >
             <ErrorBoundary key={route} fallback={<SectionLoadFailed />}>
               <Suspense
                 fallback={

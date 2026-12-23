@@ -15,7 +15,7 @@ import { PHONE_APP_USAGE_TOOL } from "../../devices/tools/phone-app-usage.tool-d
 import { READ_MEETING_TRANSCRIPT } from "../../meetings/meeting-chat.tool-definition.js";
 import { selectMemoryTools } from "../../memory/memory-tools.js";
 import { filterImageReturningComputerTools } from "../../models/model-vision.js";
-import { spaceTools, storageNames, storageTools } from "../../storage/storage.tool-definition.js";
+import { spaceTools, storageNames } from "../../storage/storage.tool-definition.js";
 import { agentConnectionTools, builtinAgentTools } from "../../tools/builtin.tool-definition.js";
 import { shellDescription } from "../../tools/builtin-computer.tool-definition.js";
 import { searchHistoryThisChat } from "../../tools/builtin-memory.tool-definition.js";
@@ -42,7 +42,7 @@ import { boundOrders } from "./run-tools-work-decision.js";
 export { selectStorageTools } from "../../storage/run-storage.js";
 export { storageNames };
 export const READ_ONLY_AGENT_TOOLS = new Set([
-  ...[...storageTools, ...spaceTools].filter((t) => t.readOnly).map((t) => t.name),
+  ...spaceTools.filter((t) => t.readOnly).map((t) => t.name),
   "computer_observe",
   "list_files",
   "list_fleet",

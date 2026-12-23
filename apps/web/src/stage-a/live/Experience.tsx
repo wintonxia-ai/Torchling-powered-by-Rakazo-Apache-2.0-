@@ -1,6 +1,6 @@
 import { Button } from "@rakazo/ui-web";
 import type { ReactNode } from "react";
-import { createContext, useContext, useState } from "react";
+import { createContext, useContext } from "react";
 export const DocumentMentionAction = createContext<ReactNode>(null);
 export function MentionHelp({ loading, empty }: { loading: boolean; empty: boolean }) {
   const documentAction = useContext(DocumentMentionAction);
@@ -76,43 +76,6 @@ export function SkillGuide({
       </p>
       <p>示例输入　{example?.input || "请参阅包文件中的说明"}</p>
       <p>预期输出　{example?.expected[0] || "请参阅包文件中的说明"}</p>
-    </>
-  );
-}
-export function DriveSetup({
-  callback,
-  setup,
-  configured,
-}: {
-  callback?: string | null;
-  setup?: string | null;
-  configured: boolean;
-}) {
-  const [copy, set] = useState("");
-  return (
-    <>
-      <p>{configured ? "已启用，绑定后可浏览和上传文件。" : "尚未启用，请联系管理员。"}</p>
-      {callback && (
-        <details>
-          <summary>管理员部署步骤</summary>
-          <p>{setup}</p>
-          <code className="block break-all py-2">{callback}</code>
-          <Button
-            size="sm"
-            onClick={async () => {
-              try {
-                await navigator.clipboard.writeText(callback);
-                set("已复制");
-              } catch {
-                set("未能复制，请选中上方地址手动复制。");
-              }
-            }}
-          >
-            复制当前环境回调地址
-          </Button>
-          <span role="status">{copy}</span>
-        </details>
-      )}
     </>
   );
 }

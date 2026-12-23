@@ -4,6 +4,7 @@ import { RPCHandler } from "@orpc/server/fetch";
 import type { Actor } from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
 import {
+  appendEventInTransaction,
   asSystem,
   createDb,
   createGroupRepos,
@@ -164,6 +165,50 @@ describe.skipIf(!enabled)("threads.retry (PostgreSQL)", () => {
     threadId = (await system.thread.findFirstOrThrow({ where: { groupId: group.id } })).id;
     return group.id;
   };
+
+  it.each(["agent.tool.called", "agent.tool.completed", "effect"] as const)(
+    "restores the receipt and refuses replay after %s despite a retry flag",
+    async (type) => {
+      const { run, message } = await failedReply();
+      const scope = { spaceId: actor.spaceId, runId: run.id };
+      if (type === "effect")
+        await system.externalEffect.create({
+          data: {
+            ...scope,
+            kind: "fixture",
+            idempotencyKey: randomUUID(),
+            status: "running",
+            request: {},
+          },
+        });
+      else
+        await system.$transaction((tx) =>
+          appendEventInTransaction(tx, {
+            ...scope,
+            threadId,
+            botId,
+            type,
+            payload: { name: "fixture" },
+          }),
+        );
+      for (let i = 0; i < 2; i++) {
+        const response = await call("get", { botId });
+        const body = await response.json();
+        expect(body).toMatchObject({
+          json: {
+            messages: expect.arrayContaining([
+              expect.objectContaining({ id: message.id, runId: run.id }),
+            ]),
+            run: { id: run.id, error: "本次回复未完成，工具结果未能继续处理。" },
+          },
+        });
+        expect(body.json.run.retryable).toBeUndefined();
+      }
+      expect((await retry(run.id)).status).toBe(409);
+      expect(enqueue).not.toHaveBeenCalled();
+      expect(await system.run.count({ where: { retryOfRunId: run.id } })).toBe(0);
+    },
+  );
 
   it("includes retry eligibility when the chat is opened after the failure", async () => {
     const { run } = await failedReply();

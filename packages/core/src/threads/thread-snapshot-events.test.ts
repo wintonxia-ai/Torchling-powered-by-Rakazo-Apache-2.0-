@@ -2537,3 +2537,51 @@ function liveMessage(
 ): LiveThreadMessage {
   return { id, threadId: "thread-1", seq, role: "bot", blocks };
 }
+
+it("retains an anchored private failure without error text and ignores stale success", () => {
+  const source = { ...liveMessage("source", [], 1), role: "user" as const };
+  const queued = applyThreadSendReceipt(liveSnapshot([source]), {
+    seq: 1,
+    userId: "user",
+    botId: "bot-1",
+    runId: "run",
+    taskId: "task",
+  });
+  expect(queued?.messages[0]?.runId).toBe("run");
+  expect(queued?.run?.userId).toBe("user");
+  const failed = reduceThreadSnapshot(queued, {
+    type: "run.failed",
+    seq: 5,
+    runId: "run",
+    payload: {},
+  });
+  expect(failed?.run).toMatchObject({
+    id: "run",
+    status: "failed",
+    error: "本次回复未完成，请检查状态。",
+  });
+  expect(reduceThreadSnapshot(failed, { type: "run.completed", seq: 4, runId: "run" })).toBe(
+    failed,
+  );
+  expect(
+    reduceThreadSnapshot(failed, { type: "run.completed", seq: 6, runId: "other" })?.run,
+  ).toEqual(failed?.run);
+});
+
+it("does not trust a retry flag after a hidden tool event", () => {
+  const run = { id: "run", trigger: "user" as const, status: "running" };
+  const active = { ...liveSnapshot(), run, activeRuns: [run] };
+  const called = reduceThreadSnapshot(active, {
+    type: "agent.tool.completed",
+    runId: "run",
+    seq: 4,
+  });
+  const failed = reduceThreadSnapshot<LiveThreadSnapshot>(called, {
+    type: "run.failed",
+    runId: "run",
+    seq: 5,
+    payload: { error: "private", retryable: true },
+  });
+  expect(failed?.run?.retryable).not.toBe(true);
+  expect(failed?.run?.error).toBe("本次回复未完成，工具结果未能继续处理。");
+});

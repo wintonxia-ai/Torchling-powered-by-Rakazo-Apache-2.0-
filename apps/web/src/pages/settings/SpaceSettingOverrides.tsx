@@ -27,7 +27,7 @@ export function SpaceSettingOverrides({
   personalVault = false,
   hideUntilCustomized = false,
   onUpgrade,
-  ownsSpace = false,
+  ownsSpace: owner = false,
 }: {
   onClose: () => void;
   onBusyChange?: (busy: boolean) => void;
@@ -42,6 +42,10 @@ export function SpaceSettingOverrides({
   const { t } = useLingui();
   const queries = useSpaceQueries();
   const queryClient = useQueryClient();
+  const governed =
+    import.meta.env.VITE_TORCHLING_V3 === "1" ||
+    import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1";
+  const ownsSpace = owner && !governed;
   const overrides = useQuery(queries.spaceSettings.overrides.queryOptions());
   const computerSize = useCloudComputers("space");
   const memory = useQuery({
@@ -75,7 +79,7 @@ export function SpaceSettingOverrides({
   // A credential still saving would land in the vault a reset is deleting.
   const [vaultBusy, setVaultBusy] = useState(false);
 
-  const settings: {
+  const available: {
     id: SpaceSetting;
     label: string;
     panel: () => ReactNode;
@@ -109,6 +113,7 @@ export function SpaceSettingOverrides({
     },
   ];
 
+  const settings = available.filter(({ id }) => !governed || id !== "voice");
   if (overrides.data === undefined) {
     return overrides.isError ? (
       <Notice tone="error">

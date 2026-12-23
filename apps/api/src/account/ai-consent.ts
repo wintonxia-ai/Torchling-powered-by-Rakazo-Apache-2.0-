@@ -24,7 +24,6 @@ import {
   appliedModelRole,
   companyChatModel,
   companySpaces,
-  companyVoiceInfo,
   companyWorkspaceOrg,
   findDefaultVoiceCredential,
   findModelCredential,
@@ -34,6 +33,7 @@ import {
   modelRoleTarget,
   voicePreferenceTarget,
 } from "@rakazo/db";
+import { enterpriseVoice } from "../calls/enterprise-local-services.js";
 import { includedVoice, voiceCredentialServer } from "../calls/voice.js";
 import { getPageRevisionRecipient } from "../content/page-revisions.js";
 import type { RouterDeps } from "../router.js";
@@ -350,8 +350,10 @@ async function resolveConsent(
       : [],
     uses.includes("voice")
       ? companyWorkspaceOrg()
-        ? companyVoiceInfo(deps.prisma, actor).then((v) =>
-            v ? [{ credential: { provider: v.provider, secretId: "" }, isDefault: true }] : [],
+        ? enterpriseVoice(deps, actor, "transcribe").then((route) =>
+            route.kind === "external"
+              ? [{ credential: { provider: route.row.provider, secretId: "" }, isDefault: true }]
+              : [],
           )
         : query.uses
           ? findDefaultVoiceCredential(deps.prisma, actor, query.settingsScope).then(
@@ -536,7 +538,7 @@ async function resolveConsent(
       }
     }
   }
-  if (uses.includes("voice") && !voices.some((voice) => voice.isDefault)) {
+  if (!org && uses.includes("voice") && !voices.some((voice) => voice.isDefault)) {
     const included = await includedVoice(deps, actor, query.settingsScope);
     if (included)
       for (const recipient of deploymentVoiceRecipients(included.deployment, included))

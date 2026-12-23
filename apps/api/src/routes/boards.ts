@@ -1,4 +1,4 @@
-import { ORPCError } from "@orpc/server";
+import { ORPCError, withEventMeta } from "@orpc/server";
 import { commentTicket, createTicket, updateTicket } from "@rakazo/adapters";
 import { parseTicketRef } from "@rakazo/contracts";
 import { escapeSearchWildcards } from "@rakazo/core";
@@ -92,13 +92,15 @@ export function boardsRoutes(ctx: RouterContext) {
       }),
       subscribe: authed.boards.subscribe.handler(async function* ({ context }) {
         const spaceId = context.actor.spaceId;
-        // Board signals are transient, so a heartbeat stands in for liveness and
-        // gives the client a periodic catch-up reload if a push was missed.
+        // The shared event schema strips extra fields. SSE metadata survives validation
+        // and distinguishes a real space-wide invalidation from an idle heartbeat.
         const events = withHeartbeats(context, (signal) =>
           deps.boardEvents.follow(spaceId, signal),
         );
         for await (const next of events) {
-          yield next === HEARTBEAT ? { spaceId, createdAt: new Date().toISOString() } : next;
+          yield next === HEARTBEAT
+            ? withEventMeta({ spaceId, createdAt: new Date().toISOString() }, { id: "heartbeat" })
+            : withEventMeta(next, { id: next.ticketId ? "change" : "invalidate" });
         }
       }),
     },

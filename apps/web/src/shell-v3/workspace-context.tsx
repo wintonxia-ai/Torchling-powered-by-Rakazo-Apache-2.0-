@@ -1,8 +1,8 @@
 import { Button } from "@rakazo/ui-web";
 import type { UseQueryResult } from "@tanstack/react-query";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ReactNode } from "react";
-import { createContext, useContext, useEffect, useLayoutEffect, useState } from "react";
+import type { ReactNode, RefObject } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link, Navigate, useLocation, useMatch, useSearchParams } from "react-router-dom";
 import { Notice } from "../components/Notice";
 import { PageLoading } from "../components/PageLoading";
@@ -13,7 +13,12 @@ import {
 } from "../lib/bootstrap";
 import { followStream } from "../lib/query/follow-stream";
 import { refreshActive } from "../lib/query/refresh-active";
-import { createSpaceRpc, recheckSessionOnUnauthorized, selectSpace } from "../lib/query/rpc";
+import {
+  createSpaceRpc,
+  recheckSessionOnUnauthorized,
+  selectedSpaceId,
+  selectSpace,
+} from "../lib/query/rpc";
 import { SpaceRpcProvider } from "../lib/query/space-rpc";
 import { useEventListener } from "../lib/use-event-listener";
 import type { Catalog } from "../pages/torchling/permissions/client";
@@ -30,7 +35,9 @@ import { deniedAssignments, useSpaceSelection } from "./space-selection";
 export type { Person, PublicBot } from "./directory";
 export { allMemberBots, workingSpaces } from "./directory";
 
+type VerifiedSpace = { directory: Directory; spaceId: string };
 type Workspace = {
+  verified: RefObject<VerifiedSpace | null>;
   debugView: boolean;
   denied: boolean;
   activity: ReturnType<typeof createArtifactActivity>;
@@ -110,6 +117,7 @@ export function WorkspaceContextProvider({ uid, children }: { uid: string; child
   const [activity] = useState(() => createArtifactActivity(uid));
   const [lastMessages, remember] = useState("/w/messages");
   const client = useQueryClient();
+  const verified = useRef<VerifiedSpace | null>(null);
   const key = ["torchling", "directory", uid];
   const directory = useQuery({
     queryKey: key,
@@ -234,6 +242,10 @@ export function WorkspaceContextProvider({ uid, children }: { uid: string; child
       remember(`/w/messages${target.size ? `?${target}` : ""}`);
     }
   }, [messages, search]);
+  useLayoutEffect(() => {
+    if (verified.current?.directory !== data || verified.current?.spaceId !== activeSpaceId)
+      verified.current = null;
+  }, [data, activeSpaceId]);
   const redirect = skillsRedirect(pathname);
   if (redirect) return <Navigate replace to={{ pathname: redirect, search }} />;
   if (directory.isError || (fresh && !data))
@@ -275,6 +287,7 @@ export function WorkspaceContextProvider({ uid, children }: { uid: string; child
   return (
     <WorkspaceContext.Provider
       value={{
+        verified,
         debugView,
         denied,
         activity,
@@ -326,7 +339,7 @@ export function WorkspaceContextProvider({ uid, children }: { uid: string; child
 
 // A change never mounts a writer against the previous global RPC selection.
 export function ActiveSpace({ children }: { children: ReactNode }) {
-  const { activeSpaceId, data, route, debugView, messageSpaces } = useWorkspace();
+  const { activeSpaceId, data, route, debugView, messageSpaces, verified } = useWorkspace();
   const [params] = useSearchParams();
   const narrow = route === "manage/debug" && debugView && !data.admin;
   const settings = route.startsWith("settings/");
@@ -338,6 +351,19 @@ export function ActiveSpace({ children }: { children: ReactNode }) {
   const [revision, retry] = useState(0);
   useLayoutEffect(() => {
     if (local || explicitScope || !activeSpaceId) return;
+    // This reference cannot outlive a directory mount or an identity change. Never
+    // infer access from the persisted space selection or a cached role alone.
+    if (
+      !revision &&
+      verified.current?.directory === data &&
+      verified.current.spaceId === activeSpaceId &&
+      selectedSpaceId() === activeSpaceId
+    ) {
+      bind(activeSpaceId);
+      return;
+    }
+    verified.current = null;
+    bind(undefined);
     let live = true;
     const prime = primeSpaceBootstrap(activeSpaceId);
     void prime.then(
@@ -352,6 +378,7 @@ export function ActiveSpace({ children }: { children: ReactNode }) {
           return;
         }
         applyAccountCapabilities(result.me);
+        verified.current = { directory: data, spaceId: activeSpaceId };
         bind(activeSpaceId);
       },
       () => {
@@ -362,7 +389,7 @@ export function ActiveSpace({ children }: { children: ReactNode }) {
       live = false;
       discardPrimedBootstrap(prime);
     };
-  }, [activeSpaceId, data.uid, revision, local, explicitScope]);
+  }, [activeSpaceId, data, verified, revision, local, explicitScope]);
   if (settings || (local && (narrow || activeSpaceId || route === "workbench" || data.admin)))
     return children;
   // Private links have already been normalized. An explicit missing space

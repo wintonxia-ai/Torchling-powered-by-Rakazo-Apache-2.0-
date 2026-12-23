@@ -143,6 +143,10 @@ export function UsageSettingsPanel({
       data-testid="usage-settings"
       className="@container min-w-0 space-y-5 outline-none"
     >
+      <p className="text-body-sm text-muted-foreground">
+        个人美元估算
+        {cnyRate !== undefined && <>（按 1 USD = {cnyRate} CNY 折算，仅影响本页显示）</>}
+      </p>
       <SettingsCard className="flex flex-wrap items-end gap-3">
         {!fixedSpaceId && spaces.length > 1 ? (
           <Field className="min-w-[180px] flex-1">

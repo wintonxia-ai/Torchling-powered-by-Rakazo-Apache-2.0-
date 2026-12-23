@@ -151,9 +151,11 @@ function Assignments({
             description={
               role === "main"
                 ? "首位为默认答复，其余作为备用/切换候选。"
-                : role === "media"
-                  ? "支持 OpenAI 的 gpt-image-2、gpt-image-1、gpt-image-1-mini，以及 OpenRouter 的 openai/gpt-image-2、google/veo-3.1-lite。"
-                  : "仅使用此角色已授权的连接。"
+                : role === "computer"
+                  ? "用于看懂电脑屏幕并操作点击与输入（选填：未启用云电脑或桌面视觉操控时可留空，不影响日常对话与审批）。"
+                  : role === "media"
+                    ? "用于生成图片或视频（选填：未启用 AI 生图/生视频时可留空，具体能力取决于所选模型）。支持 OpenAI 的 gpt-image-2、gpt-image-1、gpt-image-1-mini，以及 OpenRouter 的 openai/gpt-image-2、google/veo-3.1-lite。"
+                    : "仅使用此角色已授权的连接。"
             }
           >
             <div className="grid gap-2">

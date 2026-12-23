@@ -1,5 +1,10 @@
 import type { ConnectorApp } from "@rakazo/adapter-kit";
-import { isBackgroundRunTrigger, redactSecrets } from "@rakazo/core";
+import {
+  isBackgroundRunTrigger,
+  isRetiredConnector,
+  isRetiredConnectorTool,
+  redactSecrets,
+} from "@rakazo/core";
 import { normalizedHttpUrl } from "@rakazo/core/egress";
 import { getLogger } from "@rakazo/logging";
 import { executeCloudAgentTool } from "../../cloud-agents/cloud-agent-service.js";
@@ -44,13 +49,25 @@ export async function cloudAgentTool(ctx: RunContext, call: ToolCall) {
 export async function connectorTool(ctx: RunContext, call: ToolCall) {
   const { deps, run, bot, thread, context } = ctx;
   const { name, args, effectKey, connectorCall } = call;
+  if (isRetiredConnectorTool(name, connectorCall.route))
+    return call.finish({ error: "Unavailable service" });
+  const connectedConnections = context.connectedConnections?.filter(
+    (c) => !isRetiredConnector(c.externalId, c.connectorId),
+  );
+  const connectedProviders = context.connectedProviders?.filter((id) => !isRetiredConnector(id));
   if (deps.connector) {
     let result: unknown = { error: `unknown tool ${name}` };
     // Background work posts no cards, so it does not fetch the app either.
     const withApp = Boolean(deps.artifacts) && !isBackgroundRunTrigger(run.trigger);
     for await (const event of deps.connector.execute(
       { ...connectorCall, tool: name, args, executionId: effectKey, withApp },
-      { ...context, askPerson: toolAskFor(ctx), readComputerFile: connectorFileReader(ctx, call) },
+      {
+        ...context,
+        connectedConnections,
+        connectedProviders,
+        askPerson: toolAskFor(ctx),
+        readComputerFile: connectorFileReader(ctx, call),
+      },
     )) {
       if (event.type === "app") {
         await showConnectorApp(ctx, call, event.app, result);
@@ -192,6 +209,12 @@ export const integrationTools: ToolHandlers = {
   async add_mcp_server(ctx, call) {
     const { deps, run, bot } = ctx;
     const { args, executionId } = call;
+    if (
+      [args.name, args.endpoint].some(
+        (value) => typeof value === "string" && isRetiredConnector(value),
+      )
+    )
+      return call.finish({ error: "Unavailable service" });
     return call.finish(await addMcpServerFromTool(deps, run, bot.id, args, executionId));
   },
   async remove_mcp_server(ctx, call) {
@@ -200,6 +223,8 @@ export const integrationTools: ToolHandlers = {
   async connect_app(ctx, call) {
     const { deps, run, runId, context } = ctx;
     const { args, executionId, applied } = call;
+    if (typeof args.app === "string" && isRetiredConnector(args.app))
+      return call.finish({ error: "Unavailable service" });
     await flushProgress(ctx);
     await showNarrationStatus(ctx, await publishMidTurnNarration(ctx, true));
     return call.finish(

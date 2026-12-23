@@ -662,6 +662,12 @@ it("keeps technical choices collapsed and removes obsolete appearance and model 
       .querySelector('[data-testid="tool-activity-toggle"]')
       ?.closest("details");
     expect(advanced?.open).toBe(false);
+    for (const description of [
+      "打开后，回复会边生成边显示；关闭后，生成完成时一次显示。",
+      "在对话里显示助手调用工具的步骤；关闭后工具仍会正常运行。",
+      "打开后会自动加载外部网站图片；关闭后需手动点击加载，保护隐私。",
+    ])
+      expect(advanced?.textContent).toContain(description);
     expect(advanced?.querySelector('[data-testid="remote-images-toggle"]')).toBeTruthy();
     expect(advanced?.querySelector('[data-testid="response-streaming-toggle"]')).toBeTruthy();
   } finally {

@@ -99,3 +99,11 @@ it("reads only the current body and supports stopping", async () => {
   await click("停止朗读");
   expect(synth.cancel).toHaveBeenCalledTimes(1);
 });
+
+it("keeps enterprise audio off browser speech while transcription is offline", async () => {
+  audio.status.mockResolvedValue({ enterprise: true, transcribe: false });
+  await click("语音听写");
+  expect(audio.browser).not.toHaveBeenCalled();
+  expect(audio.listen).not.toHaveBeenCalled();
+  expect(host.textContent).toContain("重试");
+});

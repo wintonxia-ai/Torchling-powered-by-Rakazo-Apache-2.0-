@@ -47,6 +47,20 @@ function catalogClient(
 }
 
 describe("connections.catalog", () => {
+  it("omits retired services and refuses direct connections without contacting a provider", async () => {
+    const slug = "GOOGLE.DRIVE";
+    const client = catalogClient(undefined, async () => [
+      ...(await twoApps()),
+      { ...(await twoApps())[0], slug, connected: true },
+    ]);
+    expect(
+      (await client.connections.catalog({ connectorId: "apps" })).map((item) => item.slug),
+    ).toEqual(["slack", "notion"]);
+    expect(await client.connections.tools({ connectorId: "apps", provider: slug })).toEqual([]);
+    await expect(
+      client.connections.begin({ connectorId: "apps", provider: slug, displayName: "Account" }),
+    ).rejects.toThrow();
+  });
   it("marks an app that is also a chat app this deployment offers", async () => {
     const client = catalogClient({
       enabled: true,

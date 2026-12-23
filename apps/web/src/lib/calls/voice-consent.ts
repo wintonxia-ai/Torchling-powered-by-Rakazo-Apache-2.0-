@@ -72,8 +72,8 @@ export async function ensureChatModelConsent(
     return;
   for (const scope of aiConsentTargets(target)) {
     await ensureAiDataConsent({
-      uses: ["model"],
-      status: () => client.aiConsent.status({ ...scope, uses: ["model"] }),
+      uses: ["model", "memory"],
+      status: () => client.aiConsent.status({ ...scope, uses: ["model", "memory"] }),
       prompt: (recipient, privacyUrl) => promptDataConsent(recipient, privacyUrl, undefined, true),
       allow: (input) => client.aiConsent.allow(input),
       decline: (input) => client.aiConsent.decline({ ...input, ...scope }),
@@ -89,7 +89,10 @@ export async function ensureVoiceConsent(
 ) {
   signal?.throwIfAborted();
   const key = JSON.stringify([spaceId, scope]);
-  if ((allowedUntil.get(key) ?? 0) > Date.now()) return;
+  const enterprise =
+    import.meta.env.VITE_TORCHLING_V3 === "1" ||
+    import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1";
+  if (!enterprise && (allowedUntil.get(key) ?? 0) > Date.now()) return;
   const generation = consentGeneration;
   const client = createSpaceRpc(spaceId);
   await ensureAiDataConsent({
@@ -108,8 +111,9 @@ export async function ensureVoiceConsent(
       signal?.throwIfAborted();
       return client.aiConsent.allow({ ...input, ...(scope ? { settingsScope: scope } : {}) });
     },
-    coalesceKey: JSON.stringify([spaceId, scope, signal ? ++requestSerial : null]),
+    coalesceKey: JSON.stringify([spaceId, scope, generation, signal ? ++requestSerial : null]),
   });
   signal?.throwIfAborted();
-  if (generation === consentGeneration) allowedUntil.set(key, Date.now() + CONSENT_CACHE_MS);
+  if (!enterprise && generation === consentGeneration)
+    allowedUntil.set(key, Date.now() + CONSENT_CACHE_MS);
 }

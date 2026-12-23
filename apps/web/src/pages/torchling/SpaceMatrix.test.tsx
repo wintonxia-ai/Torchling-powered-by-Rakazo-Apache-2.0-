@@ -70,15 +70,13 @@ function fixture(permission = "access", kind = "private") {
           createCompany: false,
           spaces: [{ kind, name: "私人空间", id: "private", permission, quota: 1024, used: 2 }],
         }
-      : url.endsWith("/status")
-        ? { configured: false, bound: false, label: "谷歌云盘", bots: [], setup: "请联系管理员" }
-        : {
-            rows:
-              body.view === "trash"
-                ? [{ id: "doc", name: "已回收.txt", media: "text/plain", size: 1, folder: false }]
-                : [],
-            folders: [],
-          };
+      : {
+          rows:
+            body.view === "trash"
+              ? [{ id: "doc", name: "已回收.txt", media: "text/plain", size: 1, folder: false }]
+              : [],
+          folders: [],
+        };
     return { ok: true, json: async () => data };
   });
 }
@@ -88,9 +86,10 @@ it("uses only the file catalog, never private chats or unsupported customer scop
   await render("all");
   expect(phaseZero.customerPortal).toBe(false);
   expect(container.textContent).not.toMatch(/受限部门|受限客户|公共助手|共享给我的/);
-  expect(request.mock.calls.map((c) => c[0])).not.toContainEqual(
-    expect.stringMatching(/company-bots/),
-  );
+  expect(request.mock.calls.map((c) => c[0])).toEqual([
+    "/api/v1/torchling/file-spaces/catalog",
+    "/api/v1/torchling/file-spaces/list",
+  ]);
   expect(container.textContent).toContain("私人空间");
   expect(container.querySelectorAll("button[aria-expanded]").length).toBeGreaterThan(3);
   expect(container.textContent).not.toMatch(/新建|上传|空间权限/);
@@ -148,11 +147,20 @@ it.each(["access", "manage"])(
     expect(container.textContent).not.toMatch(/永久删除|上传/);
   },
 );
-it("shows the server setup hint without exposing credentials", async () => {
+it.each(["recent", "trash"])("drops unknown disks from legacy %s links", async (scope) => {
   fixture();
-  await render("drive");
-  expect(container.textContent).toContain("请联系管理员");
-  expect(container.textContent).not.toContain("CLIENT_SECRET");
+  await act(async () =>
+    root.render(
+      <MemoryRouter initialEntries={["/w/space/" + scope + "?disk=stale&folder=old#x"]}>
+        <Routes>
+          <Route path="/w/space/board" element={<div>看板</div>} />
+          <Route path="/w/space/:tab" element={<SpaceMatrix scope={scope} />} />
+        </Routes>
+      </MemoryRouter>,
+    ),
+  );
+  expect(container.textContent).toBe("看板");
+  expect(request.mock.calls.map((c) => c[0])).toEqual(["/api/v1/torchling/file-spaces/catalog"]);
 });
 it.each(["department", "customer"])(
   "does not fall back to private files at the unsupported %s URL",

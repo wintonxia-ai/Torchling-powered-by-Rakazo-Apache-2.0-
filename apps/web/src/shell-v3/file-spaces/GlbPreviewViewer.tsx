@@ -189,7 +189,7 @@ export default function GlbPreviewViewer({ id, name, size, space, close, downloa
       const blob = await client(signal, space.native ?? undefined)<Blob>(
         "read",
         { ...fileParams(space), id },
-        space.kind === "drive",
+        false,
       );
       if (blob.size > MAX_GLB_BYTES) throw Error(tooLarge);
       const buffer = await blob.arrayBuffer();

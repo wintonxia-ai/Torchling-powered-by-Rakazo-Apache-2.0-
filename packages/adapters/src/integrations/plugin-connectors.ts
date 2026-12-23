@@ -7,6 +7,7 @@ import {
   deadlineSignal,
   findSkillByName,
   isRecord,
+  isRetiredConnector,
   parseSkillMd,
 } from "@rakazo/core";
 import { z } from "zod";
@@ -727,6 +728,10 @@ function collectMcpServers(
       skipped.push({ kind: "mcp_invalid", name, reason: "Works only in the catalog's own app" });
       continue;
     }
+    if (isRetiredConnector(name, config.data.endpoint)) {
+      skipped.push({ kind: "mcp_invalid", name, reason: "Unavailable service" });
+      continue;
+    }
     out.push({ name, transport, endpoint: config.data.endpoint, headers: config.data.headers });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
@@ -801,6 +806,8 @@ export function parsePluginDirectory(input: {
     format = "agent-skills";
     manifest = { name };
   }
+  if (!agentSkillBundle && isRetiredConnector(manifest.name))
+    throw new Error("Unavailable service");
   const skipped: PluginSkippedEntry[] = [];
   if (schema && rawManifest) {
     for (const key of Object.keys(rawManifest)) {

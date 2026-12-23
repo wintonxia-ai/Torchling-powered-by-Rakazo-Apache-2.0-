@@ -183,6 +183,7 @@ it("does not count a pending item, then immediately retries a stale same-thread 
     keys: ["company"],
   });
   expect(state()).toBe("发送中");
+  expect(latest.transcriptProps.pendingReceipts?.get("pending:receipt")).toBe(false);
   await act(async () => {
     receipt.resolve({ seq: 0, runId: "r", taskId: "t" });
     await accepted;
@@ -190,6 +191,7 @@ it("does not count a pending item, then immediately retries a stale same-thread 
   expect(latest.sendError).toBeNull();
   expect(refresh.mock.calls).toEqual([[bot.id], [bot.id]]);
   expect(state()).toBe("同步中");
+  expect(latest.transcriptProps.pendingReceipts?.get("pending:receipt")).toBe(true);
   expect(includesReceipt(bot, { ...updated, threadId: "other" }, 0)).toBe(false);
   expect(includesReceipt(bot, { ...updated, botId: "other" }, 0)).toBe(false);
   await act(async () => history.resolve(updated));
@@ -912,4 +914,36 @@ it("shows the explicit Bot nonce immediately without refreshing the next convers
   expect(
     latest.transcriptProps.transcript?.messages.some((m) => m.id === "pending:private-nonce"),
   ).toBeFalsy();
+});
+
+it("keeps a seen direct failure retryable through consent and coalesces receipt double clicks", async () => {
+  me = { userId: "user-1", spaceId: "space-1" } as Me;
+  vi.stubEnv("VITE_TORCHLING_V3", "1");
+  const snapshot = failedReply("receipt");
+  activeSnapshot = {
+    ...snapshot,
+    threadId: "thread",
+    botId: activeChat,
+    run: { ...snapshot.run!, threadId: "thread", botId: activeChat },
+    messages: [
+      { role: "user", id: "source", runId: "receipt", threadId: "thread" } as ThreadMessage,
+    ],
+  };
+  act(() => root.render(<Harness />));
+  act(() => latest.handleRunErrorPresented("receipt"));
+  const pending = deferred<{ runId: string }>();
+  rpc.threads.retry.mockReturnValue(pending.promise);
+  const retry = latest.transcriptProps.retryReceipt!;
+  act(() => {
+    retry("wrong");
+    retry("receipt");
+    retry("receipt");
+  });
+  await flush();
+  expect(rpc.aiConsent.status).toHaveBeenCalledOnce();
+  expect(rpc.threads.retry).toHaveBeenCalledExactlyOnceWith({ botId: "bot-1", runId: "receipt" });
+  expect(latest.transcriptProps.retryReceipt).toBeUndefined();
+  pending.resolve({ runId: "next" });
+  await flush();
+  expect(latest.transcriptProps.retryReceipt).toBeUndefined();
 });

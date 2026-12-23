@@ -16,6 +16,7 @@ vi.mock("@rakazo/core", async (original) => ({
 }));
 vi.mock("../../../lib/query/query", () => ({
   queryClient: {
+    getQueryState: vi.fn(() => undefined),
     getQueryData: vi.fn(() => undefined),
     setQueryData: vi.fn(),
     invalidateQueries: vi.fn(async () => {}),
@@ -832,3 +833,56 @@ it.each([false, true])(
     act(() => root.unmount());
   },
 );
+
+it("coalesces focus, connectivity and unknown terminal recovery and rechecks a quiet direct run without resending", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const snap = {
+    threadId: "thread",
+    botId: "bot-1",
+    messages: [],
+    cursor: 1,
+    run: { id: "r", status: "running", trigger: "user" },
+  } as unknown as ThreadSnapshot;
+  const get = vi.fn(async () => snap),
+    subscribe = vi.fn(async () => ({
+      async *[Symbol.asyncIterator]() {
+        yield { type: "thread.meta" } as ProductEvent;
+      },
+    }));
+  const input = syncInput({ inGroup: false, get, commitSnapshot: vi.fn() });
+  Object.assign(input.active!, { threadId: "thread", spaceId: "space" });
+  Object.assign(input.thread, { snapshot: snap, snapshotRef: ref(snap) });
+  Object.assign(input.rpc.threads, { subscribe });
+  function Probe() {
+    useThreadSync(input);
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  try {
+    await act(async () => root.render(<Probe />));
+    const sub = vi.mocked(runThreadSubscription).mock.calls[0]![0];
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      window.dispatchEvent(new Event("online"));
+      sub.onEvent({ type: "run.failed", runId: "unknown", payload: {} } as ProductEvent, snap);
+    });
+    expect(get).toHaveBeenCalledOnce();
+    await act(async () => {
+      await sub.subscribe(1, sub.signal);
+      await sub.subscribe(1, sub.signal);
+    });
+    expect(get).toHaveBeenCalledTimes(2);
+    await act(async () => vi.advanceTimersByTimeAsync(20_000));
+    expect(get).toHaveBeenCalledTimes(3);
+    input.activeBotId.current = "other";
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      await vi.advanceTimersByTimeAsync(20_000);
+    });
+    expect(get).toHaveBeenCalledTimes(3);
+  } finally {
+    act(() => root.unmount());
+    vi.useRealTimers();
+  }
+});

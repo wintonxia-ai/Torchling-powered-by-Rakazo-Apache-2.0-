@@ -1146,3 +1146,54 @@ describe("resolveVoiceTarget", () => {
     expect(findFirst).not.toHaveBeenCalled();
   });
 });
+
+it("uses one personal vocabulary snapshot for both the local prompt and the returned corrections", async () => {
+  const stt = {
+    origin: "http://127.0.0.1:18181",
+    model: "sensevoice-small-int8",
+    version: "1",
+    credential: "company-stt",
+  } as const;
+  const deps = {
+    env: { localVoice: { stt }, localSttToken: "c".repeat(64) },
+    prisma: {},
+    secrets: {},
+  } as unknown as VoiceDeps;
+  const read = vi
+    .spyOn(db, "readAsrGlossary")
+    .mockImplementation(async (_, who) => [
+      { kind: "misheard", wrong_text: "误写", correct_text: who.userId },
+    ]);
+  vi.spyOn(db, "companyVoiceInfo").mockResolvedValue(null);
+  vi.spyOn(db, "companyWorkspaceOrg").mockReturnValue("org");
+  vi.spyOn(adapters, "probeLocalService").mockResolvedValue("verified");
+  const transcribe = vi.fn(async ({ localPrompt }: { localPrompt: string }) => ({
+    text: "误写",
+    prompt: localPrompt,
+  }));
+  vi.spyOn(adapters, "createVoiceProvider").mockReturnValue({ transcribe } as never);
+  const app = new Hono();
+  mountVoiceHttpRoutes(
+    app,
+    deps,
+    async (c) => ({ userId: c.req.header("test-user"), spaceId: "same" }) as Actor,
+    voiceOriginEnv,
+  );
+  try {
+    for (const userId of ["甲", "乙"]) {
+      const response = await app.request("/api/voice/transcribe", {
+        method: "POST",
+        headers: { "test-user": encodeURIComponent(userId), "content-type": "application/json" },
+        body: JSON.stringify({ audioBase64: "YXVkaW8=", mimeType: "audio/webm" }),
+      });
+      expect(response.status).toBe(200);
+      expect(((await response.json()) as { text: string }).text).toBe(encodeURIComponent(userId));
+    }
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(transcribe.mock.calls.map(([input]) => input.localPrompt)).toEqual(
+      ["甲", "乙"].map(encodeURIComponent),
+    );
+  } finally {
+    vi.restoreAllMocks();
+  }
+});

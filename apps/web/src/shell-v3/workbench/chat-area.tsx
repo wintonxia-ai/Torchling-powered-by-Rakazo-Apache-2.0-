@@ -6,6 +6,7 @@ import { useContext, useLayoutEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { SkillReadScope } from "../../components/messages/SkillReadReceipt";
 import { DeskFiles } from "../../components/rich-preview/ChatFileZone";
+import { enterpriseDictation } from "../../lib/calls/dictation";
 import { composerDraftKey, offerComposerText } from "../../lib/composer/composer-draft";
 import { queryClient } from "../../lib/query/query";
 import { MemberInbox } from "../../pages/role-workbench/member-confirmation";
@@ -357,6 +358,18 @@ export function WorkbenchChatArea({
                       </Button>
                     </div>
                   )}
+                  {(voiceStatus?.enterprise || (!voiceStatus && enterpriseDictation())) &&
+                  !voiceStatus?.transcribe ? (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        void queryClient.invalidateQueries({ queryKey: queries.voice.status.key() })
+                      }
+                    >
+                      听写暂不可用，点击重试
+                    </Button>
+                  ) : null}
                   <ChatComposerArea
                     composer={composer}
                     inGroup={inGroup}
@@ -378,8 +391,12 @@ export function WorkbenchChatArea({
                         current.map((bot) => (bot.id === updated.id ? updated : bot)),
                       )
                     }
-                    phoneCallsEnabled={bootstrapMe?.phoneCallsEnabled === true}
-                    dictationTranscribe={voiceStatus ? Boolean(voiceStatus.transcribe) : undefined}
+                    phoneCallsEnabled={
+                      voiceStatus?.enterprise
+                        ? voiceStatus.transcribe === true
+                        : bootstrapMe?.phoneCallsEnabled === true
+                    }
+                    dictationTranscribe={voiceStatus?.transcribe}
                     artifactTarget={view.artifactTarget}
                     mentionTargets={composerMentionTargets}
                     agentSkills={agentSkills}

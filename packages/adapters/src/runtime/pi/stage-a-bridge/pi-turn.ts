@@ -168,6 +168,39 @@ export function preparePiTurn(setup: PiTurnSetup) {
         policyDenied = true;
         throw error;
       }
+    // Stage A authorizes tool calls and results, never the model's private reasoning.
+    // Project only the send copy: Pi then generates its declared empty placeholder.
+    // Leave signed/opaque blocks alone so an unsupported wire format still fails closed.
+    if (
+      stageA?.beforeOutbound &&
+      m.api === "openai-completions" &&
+      m.reasoning &&
+      m.compat &&
+      "requiresReasoningContentOnAssistantMessages" in m.compat &&
+      m.compat.requiresReasoningContentOnAssistantMessages === true
+    ) {
+      const from = outbound.messages.findLastIndex((message) => message.role === "user");
+      return {
+        ...outbound,
+        messages: outbound.messages.map((message, index) => {
+          if (
+            from < 0 ||
+            index <= from ||
+            message.role !== "assistant" ||
+            message.provider !== m.provider ||
+            message.model !== m.id ||
+            message.api !== m.api ||
+            !message.content.some((p) => p.type === "toolCall")
+          )
+            return message;
+          const content = message.content.filter(
+            (p) =>
+              p.type !== "thinking" || p.redacted || p.thinkingSignature !== "reasoning_content",
+          );
+          return content.length === message.content.length ? message : { ...message, content };
+        }),
+      };
+    }
     return outbound;
   };
   const usageHooks = {

@@ -612,6 +612,10 @@ async function listen() {
 /** Starts dictation unless it is already running, muted, or waiting on a typed secret. */
 async function openMic() {
   if (!state || micOpen || state.muted || pendingCallSecretAsk(thread)) return;
+  if (dictation.enterprise && transcribe !== true) {
+    set({ caption: "企业听写暂不可用，请重试" });
+    return;
+  }
   if (autoLanguage) {
     if (state.phase === "speaking" || replyStillWritten()) return;
   } else if (state.phase === "speaking" && usesServerDictation(transcribe)) return;

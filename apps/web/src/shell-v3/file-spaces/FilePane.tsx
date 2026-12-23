@@ -22,7 +22,6 @@ import {
 } from "../../components/doc-host/DocumentReferencesDrawer";
 import { DownloadStatus } from "../../components/doc-host/DownloadStatus";
 import {
-  ExternalFileButton,
   FileButton,
   ResumableUploadBar,
   useResumablePicker,
@@ -32,7 +31,7 @@ import { Notice } from "../../components/Notice";
 
 import { TorchlingModal } from "../../components/TorchlingModal";
 import type { Item, Page, RequestFiles, Space } from "./client";
-import { ancestors, client, failure, fileParams, formatSize, payload } from "./client";
+import { ancestors, client, failure, fileParams, formatSize } from "./client";
 
 const GlbPreviewViewer = lazy(() => import("./GlbPreviewViewer"));
 
@@ -64,11 +63,7 @@ function Thumbnail({ item, space }: { item: Item; space: Space }) {
   useEffect(() => {
     const controller = new AbortController();
     let src = "";
-    void client(controller.signal)<Blob>(
-      "thumbnail",
-      { ...fileParams(space), id: item.id },
-      space.kind === "drive",
-    )
+    void client(controller.signal)<Blob>("thumbnail", { ...fileParams(space), id: item.id })
       .then((blob) => {
         if (!controller.signal.aborted) {
           src = URL.createObjectURL(blob);
@@ -120,13 +115,7 @@ function FileOperation({
           name.endsWith(`.${type}`) ? name : `${name}.${type}`,
           { type: type === "md" ? "text/markdown" : "text/plain" },
         );
-        if (space.kind === "drive")
-          await perform("upload", {
-            name: file.name,
-            media: file.type,
-            content: await payload(file),
-          });
-        else picker?.add([file]);
+        picker?.add([file]);
       } else
         await perform(mode, {
           id: item?.id,
@@ -289,8 +278,7 @@ function Disk({ space, page, view, parent, request, open, refresh, denied, searc
   useTimeout(() => setTransfer(undefined), transfer?.done ? 4000 : null, transfer);
 
   const manage = space.permission === "manage" && view !== "trash";
-  const send = <T,>(op: string, data: object) =>
-    request<T>(op, { ...fileParams(space), ...data }, space.kind === "drive");
+  const send = <T,>(op: string, data: object) => request<T>(op, { ...fileParams(space), ...data });
   const change = async (op: string, data: object) => {
     await send(op, { parent, ...data });
     refresh();
@@ -322,9 +310,7 @@ function Disk({ space, page, view, parent, request, open, refresh, denied, searc
       }
     });
   };
-  const local = space.kind !== "drive";
-  const firstUpload =
-    manage && !view && !searching && !page.rows.length && local && space.kind !== "ai-org";
+  const firstUpload = manage && !view && !searching && !page.rows.length && space.kind !== "ai-org";
   const contents = (
     <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
       {refs?.docId && (
@@ -353,11 +339,9 @@ function Disk({ space, page, view, parent, request, open, refresh, denied, searc
           <DocumentHostModal
             file={{
               url:
-                (local
-                  ? "/api/v1/torchling/file-spaces/read?"
-                  : "/api/v1/torchling/storage/read?") +
+                "/api/v1/torchling/file-spaces/read?" +
                 new URLSearchParams({
-                  [local ? "space" : "version"]: space.id,
+                  space: space.id,
                   id: preview.id ?? "",
                 }),
               space: space.native ?? undefined,
@@ -376,22 +360,7 @@ function Disk({ space, page, view, parent, request, open, refresh, denied, searc
       <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
         {manage && (
           <>
-            {firstUpload ? null : local ? (
-              <FileButton text label="上传" />
-            ) : (
-              <ExternalFileButton
-                disabled={busy}
-                upload={(file) =>
-                  void run(async () =>
-                    change("upload", {
-                      name: file.name,
-                      media: file.type,
-                      content: await payload(file),
-                    }),
-                  )
-                }
-              />
-            )}
+            {!firstUpload && <FileButton text label="上传" />}
             <Button size="sm" variant="outline" onClick={() => show({ mode: "mkdir" })}>
               <FolderPlus />
               新建文件夹
@@ -586,17 +555,18 @@ function Disk({ space, page, view, parent, request, open, refresh, denied, searc
       )}
     </div>
   );
-  if (space.kind === "drive") return contents;
-  const kinds = {
+  const kinds: Record<string, "private_disk" | "project_disk" | "company_disk" | "ai_org_disk"> = {
     private: "private_disk",
     project: "project_disk",
     company: "company_disk",
     "ai-org": "ai_org_disk",
-  } as const;
+  };
+  const ownerKind = kinds[space.kind];
+  if (!ownerKind || !Object.hasOwn(kinds, space.kind)) return null;
   return (
     <ResumableUploadBar
       label={space.name}
-      target={{ ownerKind: kinds[space.kind], ownerObjectId: space.id, parent }}
+      target={{ ownerKind, ownerObjectId: space.id, parent }}
       enabled={manage}
       onUploaded={({ docId }, file) => {
         // Refresh unmounts this pane. For text files the modal refreshes on close.

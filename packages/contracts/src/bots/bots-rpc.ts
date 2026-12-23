@@ -63,6 +63,7 @@ import {
   ScratchpadItemTitle,
 } from "./scratchpad.js";
 
+const memoryInput = z.object({ scope: z.enum(["org", "space", "account"]).optional() });
 export const botsRpc = {
   bots: {
     list: oc.output(z.array(ListedBotSchema)),
@@ -170,14 +171,19 @@ export const botsRpc = {
     create: oc.input(CreateMemoryDocumentInput).output(MemoryDocumentSchema),
     search: oc.input(SearchMemoryInput).output(MemorySearchOutputSchema),
     exportMarkdown: oc.input(z.object({ botId: Id.optional() })).output(z.string()),
-    providerConfig: oc
-      .input(settingsScopeInput.optional())
-      .output(SpaceMemoryConfigSchema.nullable()),
+    enterpriseStatus: oc.output(
+      z.object({
+        canManage: z.boolean(),
+        external: z.boolean(),
+        rerank: z.enum(["offline", "verified", "reachable"]),
+      }),
+    ),
+    providerConfig: oc.input(memoryInput.optional()).output(SpaceMemoryConfigSchema.nullable()),
     /** The providers a Space can connect, with the settings form each one asks for. */
     providers: oc.output(z.array(MemoryProviderDescriptorSchema)),
     connectProvider: oc
       .input(
-        settingsScopeInput.extend({
+        memoryInput.extend({
           provider: z.string().min(1),
           settings: z.record(z.string(), z.string()),
           credentials: z.record(z.string(), z.string()),
@@ -186,20 +192,18 @@ export const botsRpc = {
       )
       .output(SpaceMemoryConfigSchema),
     setDefaultScope: oc
-      .input(settingsScopeInput.extend({ defaultMemoryScope: MemoryScopeSchema }))
+      .input(memoryInput.extend({ defaultMemoryScope: MemoryScopeSchema }))
       .output(SpaceMemoryConfigSchema),
     /** Change a connected provider's settings; credentials left out keep the stored ones. */
     updateProvider: oc
       .input(
-        settingsScopeInput.extend({
+        memoryInput.extend({
           settings: z.record(z.string(), z.string()),
           credentials: z.record(z.string(), z.string()).default({}),
         }),
       )
       .output(SpaceMemoryConfigSchema),
-    disconnectProvider: oc
-      .input(settingsScopeInput.optional())
-      .output(z.object({ ok: z.literal(true) })),
+    disconnectProvider: oc.input(memoryInput.optional()).output(z.object({ ok: z.literal(true) })),
   },
   scratchpad: {
     list: oc

@@ -25,7 +25,7 @@ import { Divider, detailStyle } from "./columns";
 import { ContextPanel, PeerPanel } from "./insight-panels";
 import type { ReadStatus } from "./loaded-messages";
 import { readNotice, sessionFiles } from "./loaded-messages";
-import { PrivateProfile } from "./private-profile";
+import { ArchivePrivateBot, PrivateProfile, ProfileIdentity } from "./private-profile";
 import { DeskContext } from "./target";
 
 type Target = { botId: string; spaceId: string; threadId: string };
@@ -77,6 +77,27 @@ export function WorkbenchDetails({
         ? read.status
         : "loading"
       : "ready";
+  const card = desk?.card;
+  const bound =
+    !desk ||
+    (desk.uid === data.uid &&
+      desk.spaceId === bot.spaceId &&
+      card?.spaceId === bot.spaceId &&
+      card.botId === bot.id &&
+      !card.assignmentId);
+  const personal =
+    mine &&
+    (!desk || card?.mode === "private") &&
+    !data.publicBots?.some((item) => item.id === bot.id) &&
+    !data.posts?.some((item) => item.id === bot.id);
+  const edit =
+    bound &&
+    !supervision &&
+    !bot.archivedAt &&
+    status === "ready" &&
+    (personal || (team && data.admin && card?.mode === "organization"))
+      ? onProfileSaved
+      : undefined;
   const model = useReplyProfile(
     bot.id,
     supervision?.kind === "public" ? null : bot.spaceId,
@@ -152,8 +173,19 @@ export function WorkbenchDetails({
                 <WorkflowFocusSummary teamId={desk.card.teamId} spaceId={desk.spaceId} />
               )}
             <div className="torch-card-elevated flex flex-col items-center gap-2 rounded-2xl px-4 py-6 text-center">
-              <BotAvatar size={56} identity={bot.id} color={bot.color} avatarSet={bot.avatarSet} />
-              <p className="max-w-full truncate text-heading3 font-semibold">{bot.name}</p>
+              {edit ? (
+                <ProfileIdentity key={bot.id} bot={bot} onSaved={edit} />
+              ) : (
+                <>
+                  <BotAvatar
+                    size={56}
+                    identity={bot.id}
+                    color={bot.color}
+                    avatarSet={bot.avatarSet}
+                  />
+                  <p className="max-w-full truncate text-heading3 font-semibold">{bot.name}</p>
+                </>
+              )}
               <Badge variant="violet">
                 {supervised
                   ? supervision.kind === "project"
@@ -169,9 +201,7 @@ export function WorkbenchDetails({
                 <p className="line-clamp-4 text-body-sm text-muted-foreground">{bot.description}</p>
               )}
             </div>
-            {mine && !supervision && status === "ready" && onProfileSaved && (
-              <PrivateProfile key={bot.id} bot={bot} onSaved={onProfileSaved} />
-            )}
+            {personal && edit && <PrivateProfile key={bot.id} bot={bot} onSaved={edit} />}
             <dl className="divide-y rounded-xl border bg-card/80 px-4 text-body-sm">
               {[
                 ["所在空间", space?.name],
@@ -203,6 +233,11 @@ export function WorkbenchDetails({
                 </div>
               ))}
             </div>
+            {personal &&
+              edit &&
+              mine?.isMain === false &&
+              card?.leader === false &&
+              !bot.parentBotId && <ArchivePrivateBot key={`archive-${bot.id}`} bot={bot} />}
           </>
         )}
       </TabsContent>

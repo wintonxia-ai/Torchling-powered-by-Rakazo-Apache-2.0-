@@ -17,7 +17,8 @@ import {
   MEMORY_SEARCH_SNIPPET_MAX,
 } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
-import { IsolationError, Prisma } from "@rakazo/db";
+import { companyPolicyOrg, IsolationError, Prisma } from "@rakazo/db";
+import { memoryHealth } from "../calls/enterprise-local-services.js";
 import {
   disconnectMemoryProvider,
   persistMemoryProviderConfig,
@@ -461,10 +462,16 @@ export function memoryRoutes(ctx: RouterContext) {
         });
         return docs.map((d) => `# ${d.path}\n\n${d.content}`).join("\n\n");
       }),
+      enterpriseStatus: authed.memory.enterpriseStatus.handler(({ context }) =>
+        memoryHealth(deps.prisma, context.actor),
+      ),
       providerConfig: authed.memory.providerConfig.handler(({ context, input }) =>
         readMemoryProviderConfig(deps, context.actor, input?.scope),
       ),
-      providers: authed.memory.providers.handler(() => memoryProviderDescriptors()),
+      providers: authed.memory.providers.handler(async ({ context }) => {
+        await companyPolicyOrg(deps.prisma, context.actor, true);
+        return memoryProviderDescriptors();
+      }),
       connectProvider: authed.memory.connectProvider.handler(async ({ context, input }) =>
         persistMemoryProviderConfig(deps, context.actor, input),
       ),

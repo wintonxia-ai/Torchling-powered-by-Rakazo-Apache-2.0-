@@ -10,6 +10,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const memory = vi.hoisted(() => ({
+  enterpriseStatus: vi.fn(),
   providers: vi.fn(),
   providerConfig: vi.fn(),
   list: vi.fn(),
@@ -37,7 +38,7 @@ vi.mock("@lingui/react/macro", () => ({
 vi.mock("../space/KnowledgeSection", () => ({ SharedNotesSettings: () => null }));
 
 import type { SettingsScope } from "@rakazo/contracts";
-import { MemoryProviderSettings } from "./MemorySettingsOverlay";
+import { MemoryProviderSettings, MemorySettingsOverlay } from "./MemorySettingsOverlay";
 
 const providers: MemoryProviderDescriptor[] = [
   {
@@ -289,4 +290,28 @@ it("leaves disconnecting a Space's own provider to its row", async () => {
   await render(connected, "space");
   expect(button("Edit")).toBeDefined();
   expect(() => button("Disconnect")).toThrow();
+});
+
+it("shows verified reranking without loading external settings until an administrator expands", async () => {
+  memory.enterpriseStatus.mockResolvedValue({
+    canManage: true,
+    external: false,
+    rerank: "verified",
+  });
+  memory.providerConfig.mockResolvedValue(null);
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemorySettingsOverlay enterprise />
+      </QueryClientProvider>,
+    ),
+  );
+  await settle();
+  expect(host.textContent).toContain("语义重排已验证就绪");
+  expect(memory.providers).not.toHaveBeenCalled();
+  expect(memory.providerConfig).not.toHaveBeenCalled();
+  await act(async () => button("高级：外接第三方记忆服务（可选）").click());
+  await settle();
+  expect(memory.providers).toHaveBeenCalledOnce();
+  expect(memory.providerConfig.mock.calls[0]?.[0]).toEqual({ scope: "org" });
 });

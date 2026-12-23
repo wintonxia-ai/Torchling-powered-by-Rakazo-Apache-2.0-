@@ -16,7 +16,8 @@ import { ConfirmDialog } from "../../components/ConfirmDialog";
 import type { ProviderSettingsDraft } from "../../components/models/ProviderSettingsForm";
 import { ProviderSettingsForm } from "../../components/models/ProviderSettingsForm";
 import { Notice } from "../../components/Notice";
-import { SETTINGS_CONTENT_WIDTH } from "../../components/settings/SettingsRows";
+import { SETTINGS_CONTENT_WIDTH, SettingsCard } from "../../components/settings/SettingsRows";
+import { cancelVoiceConsent } from "../../lib/calls/voice-consent";
 import { useSave, useSpaceQueries } from "../../lib/query/query";
 import { errorCode, errorText } from "../../lib/query/user-error";
 import { SharedNotesSettings } from "../space/KnowledgeSection";
@@ -63,15 +64,21 @@ function ScopePicker({
 
 /** Settings › Memory: the provider every Space follows, then each Space's shared notes. */
 export function MemorySettingsOverlay({
+  enterprise = false,
   onBusyChange,
 }: {
+  enterprise?: boolean;
   onBusyChange?: (busy: boolean) => void;
 }) {
   return (
     <div data-testid="memory-settings" className="flex min-h-0 flex-1 flex-col overflow-hidden">
       <div className="rk-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-6 pt-6 sm:px-8 sm:pb-8">
         <div className={`space-y-8 ${SETTINGS_CONTENT_WIDTH}`}>
-          <MemoryProviderSettings scope="account" onBusyChange={onBusyChange} />
+          {enterprise ? (
+            <EnterpriseMemory onBusyChange={onBusyChange} />
+          ) : (
+            <MemoryProviderSettings scope="account" onBusyChange={onBusyChange} />
+          )}
           <SharedNotesSettings />
         </div>
       </div>
@@ -87,7 +94,7 @@ export function MemoryProviderSettings({
   scope,
   onBusyChange,
 }: {
-  scope: SettingsScope;
+  scope: SettingsScope | "org";
   onBusyChange?: (busy: boolean) => void;
 }) {
   const { t } = useLingui();
@@ -129,11 +136,13 @@ export function MemoryProviderSettings({
     // What is remembered and how much room it has are read through the connected provider, and
     // a read without a scope follows whichever copy applies.
     stale: [
+      ...(scope === "org" ? [queries.memory.enterpriseStatus.key()] : []),
       queries.memory.providerConfig.key(),
       queries.memory.list.key(),
       queries.memory.budget.key(),
     ],
     onSaved: (_, input) => {
+      if (scope === "org") cancelVoiceConsent();
       setConfirmingDisconnect(false);
       if (input.kind === "disconnect") setAddingProvider(false);
       if (input.kind === "disconnect" || input.kind === "update") setEditingProvider(false);
@@ -333,13 +342,62 @@ export function MemoryProviderSettings({
       {confirmingDisconnect ? (
         <ConfirmDialog
           onCancel={() => setConfirmingDisconnect(false)}
-          title={t`Disconnect your memory provider?`}
-          description={t`Bots in every Space without their own provider stop using it.`}
+          title={scope === "org" ? "断开企业外接记忆服务？" : t`Disconnect your memory provider?`}
+          description={
+            scope === "org"
+              ? "所有成员将停止使用此服务。本机检索和共享笔记不受影响。"
+              : t`Bots in every Space without their own provider stop using it.`
+          }
           busy={busy}
           onConfirm={() => change.run({ kind: "disconnect" })}
           confirmLabel={t`Disconnect`}
         />
       ) : null}
     </>
+  );
+}
+
+function EnterpriseMemory({ onBusyChange }: { onBusyChange?: (busy: boolean) => void }) {
+  const [open, setOpen] = useState(false);
+  const status = useQuery({
+    ...useSpaceQueries().memory.enterpriseStatus.queryOptions(),
+    staleTime: 0,
+  });
+  const health = status.isError ? undefined : status.data;
+  return (
+    <SettingsCard className="space-y-3">
+      <SectionHeading variant="heading">企业内置记忆引擎：已自动启用</SectionHeading>
+      <p className="text-body-sm">BM25 防毒检索 + 本机 BGE 中文语义重排，零外部出站 / 免配置</p>
+      <p className="text-body-sm text-muted-foreground" role="status">
+        {status.isError
+          ? "状态获取失败"
+          : !health
+            ? "正在检查本机服务…"
+            : health.rerank === "verified"
+              ? "语义重排已验证就绪"
+              : health.rerank === "reachable"
+                ? "服务可达，待验证调用。暂用 BM25 本地排序"
+                : "语义重排不可用，已回落至 BM25 本地排序"}
+        {health?.external ? " · 已另外连接第三方记忆服务，外发需授权" : null}
+      </p>
+      {status.isError || health?.rerank !== "verified" ? (
+        <Button variant="ghost" size="sm" onClick={() => void status.refetch()}>
+          重新检查
+        </Button>
+      ) : null}
+      {health?.canManage ? (
+        <>
+          <Button
+            aria-expanded={open}
+            variant="secondary"
+            className="max-w-full whitespace-normal"
+            onClick={() => setOpen(!open)}
+          >
+            高级：外接第三方记忆服务（可选）
+          </Button>
+          {open ? <MemoryProviderSettings scope="org" onBusyChange={onBusyChange} /> : null}
+        </>
+      ) : null}
+    </SettingsCard>
   );
 }

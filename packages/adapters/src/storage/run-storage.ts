@@ -2,27 +2,12 @@ import { createHash } from "node:crypto";
 import type { PrismaClient, Run } from "@rakazo/db";
 import { companyWorkspaceOrg } from "@rakazo/db";
 import { z } from "zod";
-import { externalStorage } from "../providers/storage/google-drive/index.js";
 import type { ToolHandler } from "../runs/tools/run-tool-gate.js";
-import { storageInput, storageVault } from "./contracts.js";
+import { storageInput } from "./contracts.js";
 import { readSpaceDocument } from "./space-document-reader.js";
-import { spaceTools, storageTools } from "./storage.tool-definition.js";
+import { spaceTools, storageNames } from "./storage.tool-definition.js";
 
 type Caller = Pick<Run, "id" | "userId" | "botId" | "spaceId" | "trigger">;
-const ticket = z.object({
-  revision: z.uuid(),
-  role: z.enum(["access", "manage"]),
-  version: z.uuid(),
-  root: z.string().nullable(),
-  sealed: z.string().nullable(),
-});
-async function delegation(db: PrismaClient, org: string, run: Caller, op: string) {
-  const param = JSON.stringify({ run: run.id, bot: run.botId });
-  const [row] = await db.$queryRaw<
-    { data: unknown }[]
-  >`SELECT torchling_governance.storage(${org},NULL,${op},${param}::jsonb) AS data`;
-  return ticket.safeParse(row?.data).data;
-}
 async function shared(
   db: Pick<PrismaClient, "$queryRaw">,
   org: string,
@@ -106,16 +91,10 @@ export async function selectStorageTools(db: PrismaClient, run: Caller) {
   const org = companyWorkspaceOrg();
   if (!org || run.trigger !== "user" || process.env.AGENT_RUNTIME !== "pi") return [];
   try {
-    const drive = externalStorage().configured
-      ? await delegation(db, org, run, "offer")
-      : undefined;
     const { spaces } = catalog.parse(await shared(db, org, run, "catalog", {}));
-    return [
-      ...(drive ? storageTools.filter((t) => t.readOnly || drive.role === "manage") : []),
-      ...spaceTools.filter((t) =>
-        t.readOnly ? spaces.length > 0 : spaces.some((s) => s.permission === "manage"),
-      ),
-    ];
+    return spaceTools.filter((t) =>
+      t.readOnly ? spaces.length > 0 : spaces.some((s) => s.permission === "manage"),
+    );
   } catch {
     // Older schemas and unverified message authors expose no storage tools.
     return [];
@@ -152,6 +131,7 @@ export const executeStorageTool: ToolHandler = async (ctx, call) => {
       !org ||
       run.botId !== bot.id ||
       run.trigger !== "user" ||
+      !storageNames.has(call.name) ||
       !ctx.tools.offered.some((t) => !t.route && t.name === call.name)
     )
       return denied;
@@ -162,82 +142,45 @@ export const executeStorageTool: ToolHandler = async (ctx, call) => {
         ? { content: Buffer.from(text).toString("base64"), media: "text/plain" }
         : {}),
     };
-    if (call.name.startsWith("space_")) {
-      if (call.name === "space_list" && !space)
-        return catalog.parse(await shared(deps.prisma, org, run, "catalog", {}));
-      const op = call.name === "space_list" ? "list" : call.name === "space_read" ? "read" : action;
-      if (!space || !op) return denied;
-      if (op !== "read" && op !== "list")
-        return shared(deps.prisma, org, run, op, { ...args, space });
-      // Only the caller's live catalog can select a disk policy. files()
-      // rechecks the run and both grants, including the HybridOrg root filter.
-      const { spaces } = catalog.parse(await shared(deps.prisma, org, run, "catalog", {}));
-      const kind = spaces.find((s) => s.id === space)?.kind;
-      if (kind === "public-bot" || kind === "company") {
-        const file = await shared(deps.prisma, org, run, op, { ...args, space });
-        return op === "read" ? excerpt(file, offset) : file;
-      }
-      if (kind !== "project" && kind !== "private" && kind !== "ai-org") return denied;
-      const data = await checkedEntry(deps.prisma, org, run, space, op, args);
-      if (op === "read" && args.id) {
-        const ref = z
-          .object({
-            marker: z.object({ name: z.string(), documentId: z.uuid(), revisionId: z.uuid() }),
-          })
-          .safeParse(data);
-        if (ref.success) {
-          const { marker } = ref.data;
-          const result = await readSpaceDocument(ctx, {
-            ...marker,
-            space,
-            entry: args.id,
-            offset: offset ?? 0,
-          });
-          return {
-            ...marker,
-            ...result,
-            truncated: result.nextOffset !== undefined,
-            untrustedContent: true,
-          };
-        }
-      }
-      return op === "read" ? excerpt(data, offset) : data;
+    if (call.name === "space_list" && !space)
+      return catalog.parse(await shared(deps.prisma, org, run, "catalog", {}));
+    const op = call.name === "space_list" ? "list" : call.name === "space_read" ? "read" : action;
+    if (!space || !op) return denied;
+    if (op !== "read" && op !== "list")
+      return shared(deps.prisma, org, run, op, { ...args, space });
+    // Only the caller's live catalog can select a disk policy. files()
+    // rechecks the run and both grants, including the HybridOrg root filter.
+    const { spaces } = catalog.parse(await shared(deps.prisma, org, run, "catalog", {}));
+    const kind = spaces.find((s) => s.id === space)?.kind;
+    if (kind === "public-bot" || kind === "company") {
+      const file = await shared(deps.prisma, org, run, op, { ...args, space });
+      return op === "read" ? excerpt(file, offset) : file;
     }
-    const provider = externalStorage();
-    const grant = await delegation(deps.prisma, org, run, "execute");
-    const tool = storageTools.find((t) => t.name === call.name);
-    if (
-      !provider.configured ||
-      !grant?.sealed ||
-      !tool ||
-      (!tool.readOnly && grant.role !== "manage")
-    )
-      return denied;
-    const op = call.name === "gdrive_move_or_delete" ? action : call.name.slice(7);
-    if (!op || (call.name === "gdrive_move_or_delete" && !["trash", "move", "rename"].includes(op)))
-      return denied;
-    const check = async () => {
-      const current = await delegation(deps.prisma, org, run, "execute");
-      if (
-        !current ||
-        current.revision !== grant.revision ||
-        current.version !== grant.version ||
-        current.role !== grant.role ||
-        current.root !== grant.root
-      )
-        throw Error("Grant expired");
-    };
-    const vault = storageVault(deps.secretStore, { org, userId: run.userId, spaceId: run.spaceId });
-    const data = await provider.perform(
-      await vault.credentials(grant.sealed),
-      op,
-      args,
-      check,
-      grant.root,
-    );
-    await check();
-    if (op === "read") return excerpt(data);
-    return op === "list" ? { rows: data.rows } : data;
+    if (kind !== "project" && kind !== "private" && kind !== "ai-org") return denied;
+    const data = await checkedEntry(deps.prisma, org, run, space, op, args);
+    if (op === "read" && args.id) {
+      const ref = z
+        .object({
+          marker: z.object({ name: z.string(), documentId: z.uuid(), revisionId: z.uuid() }),
+        })
+        .safeParse(data);
+      if (ref.success) {
+        const { marker } = ref.data;
+        const result = await readSpaceDocument(ctx, {
+          ...marker,
+          space,
+          entry: args.id,
+          offset: offset ?? 0,
+        });
+        return {
+          ...marker,
+          ...result,
+          truncated: result.nextOffset !== undefined,
+          untrustedContent: true,
+        };
+      }
+    }
+    return op === "read" ? excerpt(data, offset) : data;
   };
   let result: unknown;
   try {

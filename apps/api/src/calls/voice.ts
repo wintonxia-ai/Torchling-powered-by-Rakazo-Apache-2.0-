@@ -14,6 +14,7 @@ import {
   NoVoiceConfigured,
   OPENAI_COMPATIBLE_VOICE_PROVIDER_ID,
   openAiCompatibleVoiceServer,
+  parseOpenAiCompatibleVoiceSecret,
   resolveVoiceKey,
   VoiceProviderUnavailableError,
   voiceCatalogEntry,
@@ -23,10 +24,11 @@ import { SettingsScopeSchema } from "@rakazo/contracts";
 import { ClientError, deadlineSignal, speakable, toUtterances } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
 import {
+  applyAsrGlossary,
   companyPolicyOrg,
-  companyVoiceInfo,
   companyWorkspaceOrg,
   correctVoiceTranscript,
+  defaultAsrGlossary,
   deleteUnreferencedCredentialSecret,
   findDefaultVoiceCredential,
   findVoiceCredential,
@@ -36,6 +38,7 @@ import {
   lockSpaceSettings,
   newestVoiceCredentialOrder,
   Prisma,
+  readAsrGlossary,
   remainingSpeechAllowance,
   runAsSystemInTransaction,
   runAsTenant,
@@ -55,6 +58,13 @@ import { hasDeploymentVoiceConsent } from "../voice/deployment-consent.js";
 import { voiceHttpError } from "../voice/http-errors.js";
 import { TRANSCRIBE, withSpeechCost } from "../voice/operator-cost.js";
 import * as company from "./company-voice.js";
+import {
+  cacheVerifiedStt,
+  canManage,
+  enterpriseVoice,
+  localVocabulary,
+  resolveEnterpriseCredential,
+} from "./enterprise-local-services.js";
 import type { SpeechSummarizer } from "./speech-summary.js";
 import {
   speechModelValue,
@@ -68,7 +78,9 @@ export { speechModelValue, voiceChoicesChanged, voiceCredentialPlaintext };
 export interface VoiceDeps {
   prisma: PrismaClient;
   secrets: SecretStore;
-  env?: Partial<Pick<AppEnv, "mcpAllowPrivateEndpoint" | "deploymentVoice" | "localVoice">>;
+  env?: Partial<
+    Pick<AppEnv, "mcpAllowPrivateEndpoint" | "deploymentVoice" | "localVoice" | "localSttToken">
+  >;
   /** Set only when `VOICE_SUMMARY_MIN_CHARS` turns spoken summaries on. */
   speechSummary?: { summarize: SpeechSummarizer; minChars: number };
 }
@@ -190,9 +202,24 @@ export async function includedVoice(
 
 /** Status must not decrypt a user's saved connection just to advertise capabilities. */
 export async function effectiveVoiceStatus(deps: VoiceDeps, actor: Actor, scope?: SettingsScope) {
-  const cred = companyWorkspaceOrg()
-    ? await companyVoiceInfo(deps.prisma, actor)
-    : await findDefaultVoiceCredential(deps.prisma, actor, scope);
+  if (companyWorkspaceOrg()) {
+    const [dictation, speech, manage] = await Promise.all([
+      enterpriseVoice(deps, actor, "transcribe"),
+      enterpriseVoice(deps, actor, "synthesize"),
+      canManage(deps.prisma, actor),
+    ]);
+    const row = dictation.kind === "external" ? dictation.row : null;
+    return {
+      ...toVoiceStatus(row),
+      configured: !!row || dictation.enabled || speech.enabled,
+      ready: speech.enabled,
+      transcribe: dictation.enabled,
+      enterprise: true,
+      local: dictation.kind,
+      canManage: manage,
+    };
+  }
+  const cred = await findDefaultVoiceCredential(deps.prisma, actor, scope);
   if (cred) return toVoiceStatus(cred);
   const included = await includedVoice(deps, actor, scope);
   if (!included || (!included.synthesize && !included.transcribe)) return toVoiceStatus(null);
@@ -274,15 +301,13 @@ export async function loadVoiceCredential(
   signal?: AbortSignal,
   operation: "synthesize" | "transcribe" = "synthesize",
 ) {
-  if (companyWorkspaceOrg()) {
-    const enterprise = await company.loadCompanyVoice(deps, actor, provider);
-    if (enterprise) return enterprise;
-  }
-  const cred = companyWorkspaceOrg()
-    ? null
-    : provider
-      ? await findVoiceCredential(deps.prisma, actor, provider, scope)
-      : await findDefaultVoiceCredential(deps.prisma, actor, scope);
+  if (companyWorkspaceOrg())
+    return provider
+      ? company.loadCompanyVoice(deps, actor, provider)
+      : resolveEnterpriseCredential(deps, actor, operation);
+  const cred = provider
+    ? await findVoiceCredential(deps.prisma, actor, provider, scope)
+    : await findDefaultVoiceCredential(deps.prisma, actor, scope);
   if (!cred) {
     // Named connections never fall back to operator funding.
     if (provider) return null;
@@ -509,7 +534,15 @@ export async function persistVoiceCredential(
       plaintext,
       input.signal,
     );
-    return toVoiceCredential({ ...row, server });
+    // A manually connected signed service just passed authenticated model verification.
+    if (options.localVoice && input.provider === OPENAI_COMPATIBLE_VOICE_PROVIDER_ID) {
+      const local = parseOpenAiCompatibleVoiceSecret(apiKey);
+      cacheVerifiedStt(options.localVoice.stt, local.sttBaseUrl ? local.sttApiKey : local.apiKey);
+    }
+    return toVoiceCredential({
+      ...row,
+      server: options.localVoice && server ? { ...server, endpoint: "", sttEndpoint: "" } : server,
+    });
   }
   const stored = await putVoiceSecret(deps.secrets, plaintext, voiceContext(actor, input.signal));
   const cred = await withTransactionRetry(() =>
@@ -796,6 +829,8 @@ export async function transcribeVoice(
   input: {
     audio: Uint8Array;
     mimeType: string;
+    /** Interactive uploads may include private vocabulary before recognition. */
+    useVocabulary?: boolean;
     language?: string;
     callId?: string;
     signal?: AbortSignal;
@@ -819,6 +854,11 @@ export async function transcribeVoice(
   if (input.audio.byteLength === 0 || input.audio.byteLength > MAX_TRANSCRIBE_BYTES) {
     throw new ORPCError("BAD_REQUEST", { message: "That recording is empty or too large." });
   }
+  const entries =
+    "local" in loaded && loaded.local && (input.useVocabulary || deps.env?.localSttToken)
+      ? ((await bestEffort("read speech glossary", readAsrGlossary(deps.prisma, actor))) ?? [])
+      : undefined;
+  const prompt = entries ? localVocabulary(entries) : undefined;
   const result = await withSpeechCost(
     deps,
     { ...actor, callId: input.callId },
@@ -828,6 +868,7 @@ export async function transcribeVoice(
       withVoiceConnection(loaded.cred.provider, loaded.linked, () =>
         provider.transcribe!(
           {
+            ...(prompt && { localPrompt: prompt }),
             audio: input.audio,
             model: loaded.deployment
               ? deps.env?.deploymentVoice?.pricing.transcribe.model
@@ -841,7 +882,9 @@ export async function transcribeVoice(
         ),
       ),
   );
-  const corrected = await correctVoiceTranscript(deps.prisma, actor, result.text);
+  const corrected = entries
+    ? applyAsrGlossary(result.text, [...entries, ...defaultAsrGlossary()])
+    : await correctVoiceTranscript(deps.prisma, actor, result.text);
   return { ...result, ...(corrected.replacements.length ? corrected : {}) };
 }
 
@@ -955,6 +998,7 @@ export function mountVoiceHttpRoutes(
       const result = await runAsTenant(actor, () =>
         transcribeVoice(deps, actor, {
           audio,
+          useVocabulary: true,
           mimeType: String((body as { mimeType?: unknown }).mimeType ?? "audio/webm"),
           language,
           callId: optionalString(body.callId)?.slice(0, 200),

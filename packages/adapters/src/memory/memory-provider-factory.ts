@@ -1,10 +1,17 @@
 import { createHash } from "node:crypto";
-import type { DurableMemoryScope, SecretStore, SemanticMemoryProvider } from "@rakazo/adapter-kit";
+import type {
+  AdapterContext,
+  DurableMemoryScope,
+  SecretStore,
+  SemanticMemoryProvider,
+} from "@rakazo/adapter-kit";
 import type { MemoryProviderDescriptor } from "@rakazo/contracts";
-import { settingsFieldProblem, visibleSettingsFields } from "@rakazo/core";
+import { AI_DISCLOSURE_VERSION } from "@rakazo/contracts";
+import { ClientError, settingsFieldProblem, visibleSettingsFields } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
-import { isOwnerRole, runAsSystem } from "@rakazo/db";
+import { companyWorkspaceOrg, isOwnerRole, policySql, runAsSystem } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
+import { aiRecipient } from "../models/ai-consent.js";
 import {
   isUnreadableAccountMemoryProvider,
   loadAccountMemoryProvider,
@@ -217,6 +224,7 @@ export async function findEffectiveMemoryProvider(
   secrets: Pick<SecretStore, "load">,
   spaceId: string,
 ): Promise<EffectiveMemoryProvider | null> {
+  if (companyWorkspaceOrg()) return readOrgMemory(prisma, secrets, spaceId);
   const own = await prisma.spaceMemoryConfig.findUnique({
     where: { spaceId },
     include: { secret: true },
@@ -285,14 +293,104 @@ export class SpaceMemoryProviderResolver implements MemoryProviderResolver {
       getLogger().warn("Semantic memory disabled: endpoint revalidation failed");
       return null;
     }
-    return {
-      provider: createMemoryProvider(
-        config.provider,
-        settings,
-        await config.loadCredentials(),
-        config.connectionVersion,
-      ),
-      defaultScope: config.defaultMemoryScope,
+    const provider = createMemoryProvider(
+      config.provider,
+      settings,
+      await config.loadCredentials(),
+      config.connectionVersion,
+    );
+    const org = companyWorkspaceOrg();
+    if (!org) return { provider, defaultScope: config.defaultMemoryScope };
+    const recipient = aiRecipient({
+      use: "memory",
+      provider: config.provider,
+      baseUrl: settings.baseUrl,
+    });
+    if (!recipient) return null;
+    // Jobs run outside an HTTP request. Bind each outbound payload to the current
+    // actor's grant and to the exact connection that was resolved before dispatch.
+    const requireConsent = async (context: AdapterContext) => {
+      const [row] =
+        context.spaceId !== spaceId
+          ? []
+          : await runAsSystem(
+              "Verify the active org memory recipient and this member's grant",
+              () => policySql(this.prisma).$queryRaw<{ secret_id: string }[]>`
+ SELECT p.secret_id FROM torchling_governance.org_memory_provider p
+ JOIN public.spaces s ON s."organizationId"=p.org
+ JOIN public.ai_data_consents c ON c."spaceId"=s.id
+ JOIN public.member m ON m."organizationId"=p.org AND m."userId"=c."userId"
+ JOIN public."user" u ON u.id=m."userId"
+ WHERE p.org=${org} AND s.id=${spaceId} AND c."userId"=${context.userId}
+ AND u."deactivatedAt" IS NULL AND s."pausedAt" IS NULL AND s."deletingAt" IS NULL
+ AND c."recipientKey"=${recipient.key} AND c.version=${AI_DISCLOSURE_VERSION}`,
+            );
+      if (!row || config.connectionVersion !== JSON.stringify(["org", org, row.secret_id]))
+        throw new ClientError("FORBIDDEN", "请先确认记忆服务的外部接收方", "AI_CONSENT_REQUIRED");
     };
+    const guarded: SemanticMemoryProvider = {
+      connectionIdentity: provider.connectionIdentity,
+      describe: () => provider.describe(),
+      recall: async (input, context) => {
+        await requireConsent(context);
+        return provider.recall(input, context);
+      },
+      save: async (input, context) => {
+        await requireConsent(context);
+        return provider.save(input, context);
+      },
+      reflect:
+        provider.reflect &&
+        (async (input, context) => {
+          await requireConsent(context);
+          return provider.reflect!(input, context);
+        }),
+      retainConversation:
+        provider.retainConversation &&
+        (async (input, context) => {
+          await requireConsent(context);
+          return provider.retainConversation!(input, context);
+        }),
+      // Revocation must not prevent cleanup of previously submitted data.
+      purgeHistory: provider.purgeHistory.bind(provider),
+      forget: provider.forget?.bind(provider),
+      retainedConversationSettled: provider.retainedConversationSettled?.bind(provider),
+    };
+    return { provider: guarded, defaultScope: config.defaultMemoryScope };
   }
+}
+
+export async function readOrgMemory(
+  prisma: object,
+  secrets: Pick<SecretStore, "load">,
+  spaceId: string,
+) {
+  const org = companyWorkspaceOrg();
+  if (!org) return null;
+  const [row] = await runAsSystem(
+    "Resolve only a configured company space's organization memory",
+    () => policySql(prisma).$queryRaw<
+      {
+        provider: string;
+        settings: unknown;
+        defaultMemoryScope: string;
+        secretId: string;
+        sealed: string;
+        savedAt: Date;
+      }[]
+    >`
+ SELECT p.provider,p.settings,p.default_scope AS "defaultMemoryScope",p.secret_id AS "secretId",p.sealed,p.updated_at AS "savedAt"
+ FROM torchling_governance.org_memory_provider p JOIN public.spaces s ON s."organizationId"=p.org
+ WHERE p.org=${org} AND s.id=${spaceId} AND s."deletingAt" IS NULL AND s."pausedAt" IS NULL`,
+  );
+  if (!row) return null;
+  return {
+    ...spaceMemoryConnection(
+      { ...row, secret: { id: row.secretId, ciphertext: row.sealed } },
+      secrets,
+    ),
+    connectionVersion: JSON.stringify(["org", org, row.secretId]),
+    secretId: row.secretId,
+    savedAt: row.savedAt,
+  };
 }

@@ -23,7 +23,7 @@ type DeleteResponse = Awaited<ReturnType<ComposioClient["connectedAccounts"]["de
 const DEFAULT_DIRECTORY: readonly ToolkitDirectoryEntry[] = [
   { slug: "GMAIL", name: "Gmail", logo: null, noAuth: false },
   { slug: "GOOGLECALENDAR", name: "Google Calendar", logo: null, noAuth: false },
-  { slug: "GOOGLEDRIVE", name: "Google Drive", logo: null, noAuth: false },
+  { slug: "ONEDRIVE", name: "OneDrive", logo: null, noAuth: false },
   { slug: "SLACK", name: "Slack", logo: null, noAuth: false },
   { slug: "GITHUB", name: "GitHub", logo: null, noAuth: false },
   { slug: "NOTION", name: "Notion", logo: null, noAuth: false },

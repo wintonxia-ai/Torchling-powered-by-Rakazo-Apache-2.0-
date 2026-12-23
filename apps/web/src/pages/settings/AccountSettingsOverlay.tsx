@@ -387,6 +387,7 @@ export function GeneralSettingsPanels({
         <SettingsGroup>
           <SettingsSwitchRow
             label={<Trans>Stream replies</Trans>}
+            description={<Trans>打开后，回复会边生成边显示；关闭后，生成完成时一次显示。</Trans>}
             data-testid="response-streaming-toggle"
             checked={chat.streamReplies}
             disabled={chatSaveDisabled}
@@ -394,12 +395,16 @@ export function GeneralSettingsPanels({
           />
           <SettingsSwitchRow
             label={<Trans>Show tool activity</Trans>}
+            description={<Trans>在对话里显示助手调用工具的步骤；关闭后工具仍会正常运行。</Trans>}
             data-testid="tool-activity-toggle"
             checked={showToolActivity}
             onCheckedChange={(checked) => toolActivityPreference.set(checked)}
           />
           <SettingsSwitchRow
             label={<Trans>Load web images automatically</Trans>}
+            description={
+              <Trans>打开后会自动加载外部网站图片；关闭后需手动点击加载，保护隐私。</Trans>
+            }
             data-testid="remote-images-toggle"
             checked={loadRemoteImages}
             onCheckedChange={(checked) => remoteImagesPreference.set(checked)}

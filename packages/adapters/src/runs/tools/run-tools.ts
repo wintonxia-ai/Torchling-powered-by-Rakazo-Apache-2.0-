@@ -1,5 +1,10 @@
 import type { AgentToolExecutionObserver } from "@rakazo/adapter-kit";
-import { BACKGROUND_HELPER_TRIGGER, toolResultTaintsRun } from "@rakazo/core";
+import {
+  BACKGROUND_HELPER_TRIGGER,
+  isRetiredConnector,
+  isRetiredConnectorTool,
+  toolResultTaintsRun,
+} from "@rakazo/core";
 import { isTrainingTool } from "@rakazo/db";
 import {
   isInternalTermination,
@@ -266,6 +271,8 @@ async function dispatchTool(
     !args.files;
   const privateTraining =
     isTrainingTool(name) && ctx.tools.offered.some((t) => t.name === name && !t.route);
+  if (isRetiredConnectorTool(name, ctx.tools.connector.get(name)?.route))
+    return refuse(refusal("tool_not_offered", "Tool unavailable."));
   if (
     storageNames.has(name) &&
     !ctx.tools.offered.some((tool) => tool.name === name && !tool.route)
@@ -341,6 +348,17 @@ async function dispatchTool(
   }
   const request = await resolveToolRequest(ctx, name, args, executionId);
   if ("error" in request) return refuse(request);
+  const route = request.connectorCall.route;
+  if (
+    isRetiredConnectorTool(request.name, route) ||
+    (route?.connectionId &&
+      ctx.context.connectedConnections?.some(
+        (account) =>
+          account.id === route.connectionId &&
+          isRetiredConnector(account.externalId, account.connectorId),
+      ))
+  )
+    return refuse(refusal("tool_not_offered", "Tool unavailable."));
   // A catalog call resolves to a connector tool after the checks above; one named like a local
   // tool (message_agent, cloud_agent_*, ...) would otherwise run that local handler instead.
   if (request.catalogRemapped && toolHandler(request.name) !== connectorTool) {

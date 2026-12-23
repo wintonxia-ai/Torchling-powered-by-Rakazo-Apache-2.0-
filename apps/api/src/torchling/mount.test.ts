@@ -30,6 +30,7 @@ import { mountSkillRoles } from "../routes/skills/skill-role-configuration.js";
 import { mountTorchlingConnected } from "../routes/torchling-connected/index.js";
 import { mountTorchlingDevices } from "../routes/torchling-devices/index.js";
 import { mountDialogues } from "../routes/torchling-dialogues/index.js";
+import { mountFileSpaces } from "../routes/torchling-file-spaces/index.js";
 import { mountTorchlingGroups } from "../routes/torchling-groups/index.js";
 import { mountTorchlingProject } from "../routes/torchling-project/index.js";
 import { mountTorchlingWork } from "../routes/torchling-work/index.js";
@@ -384,6 +385,43 @@ describe("document chunks through the platform guard", () => {
       expect(auth.api.getSession).not.toHaveBeenCalled();
     },
   );
+});
+
+it("retires the callback and storage endpoints without reading a session or handling credentials", async () => {
+  const app = new Hono();
+  const session = vi.fn();
+  mountFileSpaces(
+    app,
+    "org",
+    origin,
+    {} as PrismaClient,
+    {} as Platform["routerDeps"]["secrets"],
+    session,
+  );
+  const base = "/api/v1/torchling/storage/";
+  const res = await app.request(
+    base + "oauth/callback?code=ignored&state=ignored&next=https://example.test/",
+  );
+  expect(res.status).toBe(303);
+  expect(res.headers.get("location")).toBe("/w/space/board");
+  expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+  for (const method of ["GET", "POST"]) {
+    const retired = await app.request(base + "status", { method });
+    expect(retired.status).toBe(410);
+    expect(await retired.json()).toMatchObject({ error: "此接口已停用" });
+  }
+  expect(session).not.toHaveBeenCalled();
+});
+
+it("keeps the fixed redirect and retirement response through the authenticated platform", async () => {
+  const { app, post, writes } = fixture();
+  const base = "/api/v1/torchling/storage/";
+  const result = await app.request(base + "oauth/callback?code=old&state=ignored");
+  expect(result.status).toBe(303);
+  expect(result.headers.get("location")).toBe("/w/space/board");
+  expect((await app.request(base + "status")).status).toBe(410);
+  expect((await post(base + "list", {})).status).toBe(410);
+  expect(writes).toHaveLength(0);
 });
 
 describe("company routes through mountTorchlingPlatform", () => {

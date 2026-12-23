@@ -25,6 +25,7 @@ import { TorchlingHome } from "../pages/torchling/Home";
 import { CustomerPortal } from "./CustomerPortal";
 import { connectedResponse } from "./connected.test-support";
 import type { Directory } from "./directory";
+import { retiredSpaceTarget } from "./registry";
 import { TorchlingAppShell } from "./TorchlingAppShell";
 
 const { prime } = vi.hoisted(() => ({
@@ -52,7 +53,7 @@ vi.mock("../pages/shell/chat/CompanyPrivateChat", () => ({
 }));
 vi.mock("../components/integrations/skills-dialog", () => ({ SkillsPanel: () => null }));
 vi.mock("../pages/plugins/PluginsOverlay", () => ({ PluginsPanel: () => null }));
-vi.mock("../pages/space/Board", () => ({ BoardPage: () => null }));
+vi.mock("../pages/space/Board", () => ({ BoardPage: () => <p data-board="">看板</p> }));
 vi.mock("../pages/torchling/devices/DevicesPage", () => ({ DevicesPage: () => <p>设备绑定</p> }));
 vi.mock("../pages/torchling/tasks", () => ({ TasksPage: () => null }));
 vi.mock("../pages/Shell", async () => {
@@ -251,6 +252,42 @@ async function ready(selector: string, content?: string) {
     { timeout: 5000 },
   );
 }
+it("recognizes only retired space leaves and always targets the clean board path", () => {
+  for (const base of ["w", "torchling"]) {
+    for (const name of ["drive", "google-drive", "googleDrive", "gdrive"]) {
+      expect(retiredSpaceTarget("/" + base + "/space/" + name + "/")).toBe("/w/space/board");
+    }
+  }
+  expect(retiredSpaceTarget("/w/space/board")).toBeUndefined();
+  expect(retiredSpaceTarget("/w/space/drive/other")).toBeUndefined();
+});
+
+it("retains the verified space through local switches and clears it on directory revocation", async () => {
+  const spaces = [...directory.spaces, { id: "project", kind: "project" as const, name: "项目" }];
+  const board = "/w/space/board?spaceId=project";
+  await start(board, false, false, { spaces });
+  await ready("[data-board]");
+  await act(async () => {
+    await router.navigate("/w/space/usage?spaceId=project");
+  });
+  await act(async () => {
+    await router.navigate(board);
+  });
+  await ready("[data-board]");
+  expect(prime).toHaveBeenCalledTimes(1);
+  expect(request.mock.calls.filter(([url]) => url === "/api/v1/torchling/workspaces")).toHaveLength(
+    1,
+  );
+  await act(async () =>
+    root.queryClient.setQueryData(["torchling", "directory", "member"], {
+      ...directory,
+      admin: false,
+    }),
+  );
+  await ready('[role="alert"]', "当前空间不可用");
+  expect(host.querySelector("[data-board]")).toBeNull();
+});
+
 const rail = 'nav[aria-label="主导航"]';
 function labels(selector: string) {
   return [...host.querySelectorAll(`${selector} a`)].map((a) => a.textContent).filter(Boolean);

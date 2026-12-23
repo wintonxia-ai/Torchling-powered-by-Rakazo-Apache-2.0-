@@ -5,7 +5,13 @@ import type {
   ThreadMessagePage,
   ThreadSnapshot,
 } from "@rakazo/contracts";
-import { activeThreadRuns, isActive, prependThreadHistoryPage } from "@rakazo/core";
+import {
+  activeThreadRuns,
+  canRetryRun,
+  isActive,
+  prependThreadHistoryPage,
+  TOOL_REPLY_FAILURE,
+} from "@rakazo/core";
 
 const computerStates: ReadonlySet<unknown> = new Set<ComputerStatus["state"]>([
   "stopped",
@@ -14,6 +20,49 @@ const computerStates: ReadonlySet<unknown> = new Set<ComputerStatus["state"]>([
   "suspended",
   "error",
 ]);
+
+/** Resolve against the durable source link. Never infer a match from text or row order. */
+export function directRunReceipt(
+  snapshot: ThreadSnapshot | null,
+  userId: string | undefined,
+  spaceId: string | undefined,
+) {
+  const run = snapshot?.run;
+  if (
+    !snapshot ||
+    snapshot.groupId ||
+    !spaceId ||
+    !userId ||
+    !run ||
+    run.trigger !== "user" ||
+    run.userId !== userId ||
+    !snapshot.botId ||
+    snapshot.botId !== run.botId ||
+    run.threadId !== snapshot.threadId ||
+    (run.status !== "running" && run.status !== "queued" && run.status !== "failed")
+  )
+    return null;
+  const source = snapshot.messages.find(
+    (message) =>
+      message.role === "user" &&
+      message.threadId === snapshot.threadId &&
+      message.runId === run.id &&
+      (!message.author || message.author.id === userId),
+  );
+  if (!source) return null;
+  const tool =
+    run.error === TOOL_REPLY_FAILURE || run.error?.startsWith("出站历史与本轮输入不一致") === true;
+  return {
+    key: JSON.stringify([userId, spaceId, snapshot.threadId, source.id, run.id]),
+    sourceMessageId: source.id,
+    runId: run.id,
+    status: run.status,
+    progress: snapshot.cursor,
+    tool,
+    retryable: !tool && canRetryRun(run, userId),
+  };
+}
+export type DirectRunReceipt = NonNullable<ReturnType<typeof directRunReceipt>>;
 
 /** Reason the newest run stopped, until the reader dismisses that run's failure. */
 export function threadRunError(

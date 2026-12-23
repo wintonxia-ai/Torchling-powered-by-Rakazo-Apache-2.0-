@@ -52,17 +52,28 @@ export function checkLocalServices(
   service: "api" | "worker",
   env: NodeJS.ProcessEnv,
   resources: Record<string, string>,
-): { voice?: LocalVoice; embedding?: LocalEmbedding } {
+): { voice?: LocalVoice; sttToken?: string; embedding?: LocalEmbedding } {
   if (
     Object.keys(env).some(
       (k) =>
-        /^MODEL_LOCAL_/i.test(k) && k !== "MODEL_LOCAL_SERVICES" && k !== "MODEL_LOCAL_EMBED_TOKEN",
+        /^MODEL_LOCAL_/i.test(k) &&
+        k !== "MODEL_LOCAL_SERVICES" &&
+        k !== "MODEL_LOCAL_EMBED_TOKEN" &&
+        k !== "MODEL_LOCAL_STT_TOKEN",
     )
+  )
+    throw Error();
+  const sttToken = env.MODEL_LOCAL_STT_TOKEN;
+  if (
+    sttToken !== undefined &&
+    (service !== "api" ||
+      !Object.hasOwn(resources, "MODEL_LOCAL_STT_TOKEN") ||
+      !/^[a-f0-9]{64}$/.test(sttToken))
   )
     throw Error();
   const raw = env.MODEL_LOCAL_SERVICES;
   const token = env.MODEL_LOCAL_EMBED_TOKEN;
-  if (raw === undefined && token === undefined) return {};
+  if (raw === undefined && token === undefined && sttToken === undefined) return {};
   if (
     !raw ||
     raw.length > 1024 ||
@@ -109,7 +120,10 @@ export function checkLocalServices(
     sameService(input.stt, catalog.stt) &&
     (!Object.hasOwn(input, "tts") || sameService(input.tts, catalog.tts))
   ) {
-    return { voice: { stt: catalog.stt, ...(input.tts && { tts: catalog.tts }) } };
+    return {
+      ...(sttToken && { sttToken }),
+      voice: { stt: catalog.stt, ...(input.tts && { tts: catalog.tts }) },
+    };
   }
   if (
     service === "worker" &&

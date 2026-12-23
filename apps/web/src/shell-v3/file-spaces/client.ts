@@ -11,19 +11,11 @@ export type Member = {
   kind: "user" | "bot" | "department";
   officer: boolean;
 };
-export type Drive = {
-  configured: boolean;
-  label: string;
-  bound: boolean;
-  version: string | null;
-  setup?: string;
-  callback?: string | null;
-  bots: Array<{ id: string; name: string; role: Role | null; root: string | null }>;
-};
 export type Space = {
   id: string;
   name: string;
-  kind: "private" | "project" | "company" | "ai-org" | "drive";
+  // Links may come from an older catalog. Only validated local kinds can open a disk.
+  kind: string;
   permission: Role;
   authority: boolean;
   owner_access: boolean;
@@ -38,19 +30,20 @@ export type Directory = {
   uid: string;
   createCompany: boolean;
 };
-export type RequestFiles = <T>(op: string, body?: object, external?: boolean) => Promise<T>;
+export type RequestFiles = <T>(
+  op: string,
+  body?: object,
+  localCompatibilityFlag?: false,
+) => Promise<T>;
 export function client(signal: AbortSignal, spaceId?: string | null): RequestFiles {
-  return async <T>(op: string, body: object = {}, external = false): Promise<T> => {
-    const response = await fetch(
-      "/api/v1/torchling/" + (external ? "storage/" : "file-spaces/") + op,
-      {
-        method: "POST",
-        headers: withSpaceHeaders({ "Content-Type": "application/json" }, spaceId),
-        cache: "no-store",
-        signal,
-        body: JSON.stringify(body),
-      },
-    );
+  return async <T>(op: string, body: object = {}): Promise<T> => {
+    const response = await fetch("/api/v1/torchling/file-spaces/" + op, {
+      method: "POST",
+      headers: withSpaceHeaders({ "Content-Type": "application/json" }, spaceId),
+      cache: "no-store",
+      signal,
+      body: JSON.stringify(body),
+    });
     if (!response.ok) {
       const error = await response.json().catch(() => ({ error: "请求未完成" }));
       throw Error(error?.error ?? error?.code ?? "请求未完成");
@@ -79,23 +72,16 @@ export function ancestors(folders: Folder[], id: string | null) {
   }
   return trail;
 }
-export function payload(blob: Blob): Promise<string> {
-  if (blob.size > 16777216) throw Error("单个文件最大 16 MiB");
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result).split(",")[1] ?? "");
-    reader.onerror = () => reject(Error("文件读取失败"));
-    reader.readAsDataURL(blob);
-  });
-}
-export const fileParams = (space: Space) =>
-  space.kind === "drive" ? { version: space.id } : { space: space.id };
+export const fileParams = (space: Space) => ({ space: space.id });
 export function spaceLink(space: Space, parent?: string | null, view?: string, q?: string) {
+  const section = view || space.kind;
+  if (!["private", "project", "company", "ai-org", "recent", "trash"].includes(section))
+    return "/w/space/board";
   const params = new URLSearchParams();
-  if (space.kind !== "drive" || view) params.set("disk", space.id);
+  params.set("disk", space.id);
   if (parent) params.set("folder", parent);
   if (q) params.set("q", q);
-  return "/w/space/" + (view || space.kind) + (params.size ? "?" + params : "");
+  return "/w/space/" + section + (params.size ? "?" + params : "");
 }
 export function failure(e: unknown) {
   const message = e instanceof Error ? e.message.trim() : "";

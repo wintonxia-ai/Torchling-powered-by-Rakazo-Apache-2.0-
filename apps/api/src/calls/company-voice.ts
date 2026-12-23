@@ -3,6 +3,7 @@ import { OPENAI_COMPATIBLE_VOICE_PROVIDER_ID } from "@rakazo/adapters";
 import { ClientError } from "@rakazo/core";
 import type { EnterpriseVoiceInfo, PolicyActor } from "@rakazo/db";
 import { companyPolicyOrg, companyWorkspaceOrg, runAsSystem } from "@rakazo/db";
+import { resetVoiceHealth } from "./enterprise-local-services.js";
 import type { VoiceDeps } from "./voice.js";
 import { putVoiceSecret, voiceContext } from "./voice.js";
 
@@ -60,6 +61,7 @@ export async function saveCompanyVoice(
     >`SELECT torchling_governance.company_voice_change(
       ${org},${actor.userId},${actor.spaceId},'connect',${provider},${voiceId},${speechModel},${sealed.id},${sealed.ciphertext}) AS ok`;
     if (!result?.ok) throw new ClientError("FORBIDDEN", "无权设置企业语音");
+    resetVoiceHealth();
     return { id: org!, provider, voiceId, speechModel, isDefault: true };
   });
 }
@@ -85,6 +87,7 @@ export async function changeCompanyVoice(
       >`SELECT torchling_governance.company_voice_change(
       ${org},${actor.userId},${actor.spaceId},${change.remove ? "disconnect" : "update"},${provider ?? null},${change.voiceId ?? null},${change.speechModel ?? null},NULL,NULL) AS ok`;
       if (!result?.ok) throw new ClientError("CONFLICT", "企业语音设置已变更，请刷新");
+      resetVoiceHealth();
       if (change.remove) return null;
       const rows = await tx.$queryRaw<
         EnterpriseVoiceInfo[]

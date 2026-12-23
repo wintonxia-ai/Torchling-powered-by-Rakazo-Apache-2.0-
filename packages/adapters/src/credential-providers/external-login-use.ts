@@ -184,12 +184,7 @@ export const NOT_CODE_CAPABLE_TOOLS: ReadonlySet<string> = new Set([
   "message_agent",
   "read_company_spec",
   "request_company_spec",
-  // Delegated storage and document edits cannot choose a local executable path.
-  "gdrive_list",
-  "gdrive_read",
-  "gdrive_upload",
-  "gdrive_mkdir",
-  "gdrive_move_or_delete",
+  // Document edits cannot choose a local executable path.
   "space_list",
   "space_read",
   "space_write",

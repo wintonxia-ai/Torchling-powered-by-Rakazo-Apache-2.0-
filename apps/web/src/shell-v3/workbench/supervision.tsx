@@ -24,9 +24,11 @@ import { useMessageScroll } from "../../pages/shell/chat/private-chat/use-messag
 import { useQuickBar } from "../../pages/shell/composer-v4/useQuickBar";
 import { useTurnJump } from "../../pages/torchling/use-turn-jump";
 import { useLiveRefresh } from "../../stage-a/live/transport";
+import { useWorkspace } from "../workspace-context";
 import { Divider, detailStyle } from "./columns";
 import { ContextPanel, PeerPanel } from "./insight-panels";
 import { supervisionMessageCount } from "./loaded-messages";
+import { ProfileIdentity } from "./private-profile";
 import type { Card } from "./target";
 import { AccessLost, readWorkbench } from "./target";
 
@@ -63,6 +65,7 @@ export function Supervision({
   revoke: (id: string) => void;
   refresh: () => void;
 }) {
+  const { data: directory } = useWorkspace();
   const path = `/supervision/${encodeURIComponent(assignment)}`;
   const [lost, setLost] = useState(false);
   const [text, setText] = useState(drafts.get(assignment) ?? "");
@@ -239,8 +242,29 @@ export function Supervision({
         value="profile"
         className="torch-card-elevated mt-4 flex flex-col items-center gap-3 rounded-2xl p-5 text-center text-body-sm"
       >
-        {avatar(56)}
-        <strong className="wrap-anywhere text-heading3">{card.name}</strong>
+        {directory.uid === uid &&
+        directory.admin &&
+        card.mode === "supervision" &&
+        card.assignmentId === assignment &&
+        canInspect &&
+        !history.isError ? (
+          <ProfileIdentity
+            key={assignment}
+            bot={{
+              id: card.botId,
+              spaceId: card.spaceId,
+              name: card.name,
+              color: card.color,
+              avatarSet: card.avatarSet,
+            }}
+            assignment={assignment}
+          />
+        ) : (
+          <>
+            {avatar(56)}
+            <strong className="wrap-anywhere text-heading3">{card.name}</strong>
+          </>
+        )}
         <span>
           {card.label}
           <span className="ms-2">{title}</span>

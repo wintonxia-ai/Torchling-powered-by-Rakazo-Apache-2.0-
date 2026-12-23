@@ -175,6 +175,12 @@ export function Dictate({
       const status = await rpc.voice.status();
       if (current.current !== session) return;
       const cloud = Boolean(status.transcribe);
+      if (!cloud && (status.enterprise || dictation.enterprise)) {
+        setHint("企业听写暂不可用，请重试");
+        session.cancel();
+        setState(null);
+        return;
+      }
       if (!cloud && !webSpeechAvailable()) {
         setHint("请在企业语音设置中连接支持听写的服务，或使用支持语音识别的浏览器");
         session.cancel();
@@ -203,11 +209,12 @@ export function Dictate({
         } else setState(next);
       });
       listening = true;
-      // Automatic language selection forces the existing consent-aware recorder even on desktop.
+      // Enterprise routing is independent of language detection.
       await dictation.listen({
         mode: "hold",
         transcribe: cloud,
-        autoLanguage: cloud,
+        enterprise: status.enterprise,
+        autoLanguage: cloud && !status.enterprise,
         onFinal: (text) => {
           if (current.current === session) {
             put.current(text);

@@ -88,7 +88,17 @@ it("shows the company editor with no server-admin or deployment request", async 
       );
     });
     expect(pool).toHaveBeenCalled();
-    for (const title of ["企业云模型管理", "新增连接", "审批", "电脑", "媒体", "本机 Harness"])
+    for (const title of [
+      "企业云模型管理",
+      "新增连接",
+      "审批",
+      "电脑",
+      "媒体",
+      "用于看懂电脑屏幕并操作点击与输入（选填：未启用云电脑或桌面视觉操控时可留空，不影响日常对话与审批）。",
+      "用于生成图片或视频（选填：未启用 AI 生图/生视频时可留空，具体能力取决于所选模型）。",
+      "google/veo-3.1-lite",
+      "本机 Harness",
+    ])
       expect(host.textContent).toContain(title);
     await act(async () => {
       [...host.querySelectorAll("button")].find((b) => b.textContent === "轮换密钥")!.click();

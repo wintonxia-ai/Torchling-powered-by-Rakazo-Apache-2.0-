@@ -78,6 +78,10 @@ export function useHoldToTalk({
 
   const start = useCallback(
     (locked: boolean) => {
+      if (dictation.enterprise && transcribe !== true) {
+        showNotice("企业听写暂不可用，请重新检查后重试");
+        return;
+      }
       started.current = false;
       setNotice(null);
       setTranscript("");
@@ -90,7 +94,7 @@ export function useHoldToTalk({
         onFinal: (text) => onTextRef.current(text),
       });
     },
-    [transcribe],
+    [transcribe, showNotice],
   );
 
   const submit = useCallback(() => {

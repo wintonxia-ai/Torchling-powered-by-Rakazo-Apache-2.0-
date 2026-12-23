@@ -14,6 +14,11 @@ import { bindScope, threadReadStatuses } from "@rakazo/db/stage-a";
 import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
+import {
+  profileInput,
+  profileLimit,
+  updateSupervisedProfile,
+} from "../../bots/workbench-profile.js";
 import { activeAfter } from "../governance/composer-context.js";
 import { content } from "../torchling-work/storage.js";
 import { inspect, lensInput } from "./insights.js";
@@ -263,6 +268,37 @@ export function mountWorkbench(
         }
         return c.json({ uid });
       }
+      const assignment = c.req.param("assignmentId");
+      if (assignment && c.req.method === "POST" && c.req.query("profile") === "1") {
+        c.header("Cache-Control", "private, no-store");
+        if (c.req.header("content-type")?.split(";")[0]?.trim() !== "application/json")
+          return denied(c);
+        let payload: unknown;
+        try {
+          payload = await c.req.json();
+        } catch (error) {
+          if (error instanceof SyntaxError) return c.json({ error: "请求无效" }, 400);
+          throw error;
+        }
+        const parsed = profileInput.safeParse(payload);
+        if (!parsed.success) return c.json({ error: "名称或头像无效" }, 400);
+        const saved = await updateSupervisedProfile(
+          prisma,
+          org,
+          session.actor,
+          session.sessionId,
+          assignment,
+          parsed.data,
+        );
+        return saved
+          ? c.json({
+              uid,
+              assignmentId: assignment,
+              botId: parsed.data.botId,
+              spaceId: parsed.data.spaceId,
+            })
+          : denied(c);
+      }
       const rows = await targets();
       if (section) {
         c.header("Cache-Control", "private, no-store");
@@ -305,7 +341,7 @@ export function mountWorkbench(
         content({ org, spaceId: row.space, ring }, "workbench_turns", id);
       const inScope = <T>(row: Target, fn: () => Promise<T>) =>
         runAsTenant({ userId: uid, spaceId: row.space }, fn);
-      const aid = c.req.param("assignmentId");
+      const aid = assignment;
       if (!aid) {
         const summaries = new Map<string, string>();
         const groups = new Map<string, Target[]>();
@@ -565,5 +601,10 @@ export function mountWorkbench(
   app.get(`${base}/insights/:section`, handle);
   app.post(`${base}/insights/:section`, bodyLimit({ maxSize: 2048 }), handle);
   app.get(path, handle);
-  app.post(path, bodyLimit({ maxSize: 65536 }), handle);
+  app.post(
+    path,
+    (c, next) =>
+      bodyLimit({ maxSize: c.req.query("profile") === "1" ? profileLimit : 65536 })(c, next),
+    handle,
+  );
 }

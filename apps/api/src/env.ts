@@ -65,6 +65,7 @@ export interface AppEnv extends MessagingEnvironmentValues {
   firstAccountSetup?: boolean;
   firstAdminEmail?: string;
   localVoice?: LocalVoice;
+  localSttToken?: string;
   deploymentVoice?: DeploymentVoice;
   passwordAuth?: boolean;
   /** Opt-in Have I Been Pwned check for new passwords. Default off: it calls an outside service. */
@@ -365,6 +366,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     workspaceSaveLimits: workspaceSaveLimits(source),
     maxAttachmentsPerMessage: attachmentCountFromEnv(source),
     localVoice: signedLocalServices(source)?.voice,
+    localSttToken: signedLocalServices(source)?.sttToken,
     deploymentVoice: deploymentVoiceFromEnv(
       source.DEPLOYMENT_VOICE,
       source.MCP_ALLOW_PRIVATE_ENDPOINT === "true",

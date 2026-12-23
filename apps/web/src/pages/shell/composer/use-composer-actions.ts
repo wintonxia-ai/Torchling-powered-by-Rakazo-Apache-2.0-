@@ -54,7 +54,11 @@ import type { PageSession } from "../../../lib/pages/pages";
 import { requestBrowserNotificationPermission } from "../../../lib/platform/browser-notifications";
 import { queryClient, spaceQueries, useSave, useSpaceQueries } from "../../../lib/query/query";
 import type { createSpaceRpc } from "../../../lib/query/rpc";
-import { clearActiveThreadRuns, threadRunError } from "../../../lib/query/thread-events";
+import {
+  clearActiveThreadRuns,
+  directRunReceipt,
+  threadRunError,
+} from "../../../lib/query/thread-events";
 import { errorText } from "../../../lib/query/user-error";
 import type { PendingAttachment } from "../chat/chat-shared";
 import type { useShellNavigation } from "../use-shell-navigation";
@@ -131,13 +135,19 @@ export function useComposerActions({
   const [sending, setSending] = useState(false);
   const [pendingSends, setPendingSends] = useState<PendingSend[]>([]);
   const activeThreadKey = inGroup ? groupId : activeId;
+  const sendScope =
+    !inGroup && bootstrapMe?.userId && bootstrapMe.spaceId && activeSnapshot?.threadId
+      ? JSON.stringify([
+          bootstrapMe.userId,
+          bootstrapMe.spaceId,
+          activeThreadKey,
+          activeSnapshot.threadId,
+        ])
+      : activeThreadKey;
   // Reselecting the same chat starts a new selection.
-  const chatSelection = useRef({ threadKey: activeThreadKey, inGroup });
-  if (
-    chatSelection.current.threadKey !== activeThreadKey ||
-    chatSelection.current.inGroup !== inGroup
-  )
-    chatSelection.current = { threadKey: activeThreadKey, inGroup };
+  const chatSelection = useRef({ threadKey: sendScope, inGroup });
+  if (chatSelection.current.threadKey !== sendScope || chatSelection.current.inGroup !== inGroup)
+    chatSelection.current = { threadKey: sendScope, inGroup };
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -150,16 +160,16 @@ export function useComposerActions({
   // a seq that lands after its message arrived is checked against the messages already here.
   useEffect(() => {
     if (activeMessages)
-      setPendingSends((current) => withoutDeliveredSends(current, activeMessages, activeThreadKey));
-  }, [activeMessages, activeThreadKey, pendingSends]);
+      setPendingSends((current) => withoutDeliveredSends(current, activeMessages, sendScope));
+  }, [activeMessages, sendScope, pendingSends]);
   // The open chat's transcript with its unconfirmed text sends shown last, or null with none.
   const meId = bootstrapMe?.userId;
   const pendingTranscript = useMemo(() => {
     if (!pendingSends.length || !activeSnapshot) return null;
     const { messages, threadId } = activeSnapshot;
-    const shown = withPendingSends(messages, pendingSends, activeThreadKey, threadId, meId);
+    const shown = withPendingSends(messages, pendingSends, sendScope, threadId, meId);
     return shown === messages ? null : foldPeerReplies(shown, { includePeerReceipts: true });
-  }, [activeSnapshot, activeThreadKey, meId, pendingSends]);
+  }, [activeSnapshot, sendScope, meId, pendingSends]);
   const [sentCount, setSentCount] = useState(0);
   useEffect(() => {
     setComposerUnsavedWork({ sending, attachments: pendingAttachments.length > 0 });
@@ -255,13 +265,15 @@ export function useComposerActions({
     },
     [armQuotes, clearReply],
   );
+  const receipt = directRunReceipt(activeSnapshot, meId, bootstrapMe?.spaceId);
+  const [retried, setRetried] = useState<string>();
   const runError = threadRunError(activeSnapshot, dismissedRunErrorIds);
   const displayedRunError = !sendError ? runError : null;
   const displayedRunErrorId = displayedRunError ? (activeSnapshot?.run?.id ?? null) : null;
   const runRetryable =
     Boolean(displayedRunErrorId) && canRetryRun(activeSnapshot?.run, bootstrapMe?.userId);
   const displayedRunErrorIdRef = useRef(displayedRunErrorId);
-  displayedRunErrorIdRef.current = displayedRunErrorId;
+  displayedRunErrorIdRef.current = receipt?.runId ?? displayedRunErrorId;
   const isActiveTarget = (target: RetryTarget) =>
     target.groupId !== undefined
       ? activeGroupId.current === target.groupId
@@ -278,7 +290,13 @@ export function useComposerActions({
       }),
     ],
     onSaved: (_, target) => {
-      // Hide the old failure while the live retry signal refreshes the thread.
+      // Acknowledging an error in the composer never resolves a transcript receipt.
+      setRetried(target.runId);
+      if (target.botId && isActiveTarget(target))
+        void refreshThreadRef.current(target.botId).catch(() => {
+          if (isActiveTarget(target) && displayedRunErrorIdRef.current === target.runId)
+            setSendError("已请求重新生成，请检查状态。");
+        });
       setDismissedRunErrorIds((current) => new Set(current).add(target.runId));
     },
     onFailed: (error, target) => {
@@ -560,7 +578,7 @@ export function useComposerActions({
         messageTextFits(pendingText)
       ) {
         const send = {
-          threadKey: originThreadKey!,
+          threadKey: sendScope ?? originThreadKey!,
           clientNonce,
           text: pendingText,
           afterSeq: newestMessageSeq(activeSnapshot?.messages ?? []),
@@ -731,6 +749,8 @@ export function useComposerActions({
                     botId: botTarget,
                     runId: sent.runId,
                     taskId: sent.taskId,
+                    seq: sent.seq,
+                    userId: bootstrapMe?.userId,
                   },
                   terminalRunReceipts.current,
                 ),
@@ -819,6 +839,7 @@ export function useComposerActions({
     },
     [
       activeSnapshot,
+      sendScope,
       activeId,
       bootstrapMe,
       rpc,
@@ -928,6 +949,28 @@ export function useComposerActions({
     /** Laid over the transcript's own props: scroll on send, and the sends not stored yet. */
     transcriptProps: {
       followRequest: sentCount,
+      pendingReceipts:
+        !inGroup && pendingSends.length > 0
+          ? new Map(
+              pendingSends
+                .filter((p) => p.threadKey === sendScope)
+                .map((p) => ["pending:" + p.clientNonce, p.acceptedSeq !== undefined]),
+            )
+          : undefined,
+      retryReceipt:
+        receipt?.retryable && retried !== receipt.runId && !retrySave.pending && !sending
+          ? (id: string) => {
+              if (
+                !activeId ||
+                id !== receipt.runId ||
+                activeBotId.current !== activeId ||
+                sendingRef.current ||
+                activeGroupId.current
+              )
+                return;
+              retrySave.run({ botId: activeId, runId: id });
+            }
+          : undefined,
       ...(pendingTranscript ? { transcript: pendingTranscript } : {}),
     },
     sendMessage,
@@ -939,11 +982,11 @@ export function useComposerActions({
     imageConfirmation,
     clearImageConfirmation,
     dismissedRunErrorIds,
-    displayedRunError,
-    displayedRunErrorId,
+    displayedRunError: receipt?.tool || receipt?.retryable ? null : displayedRunError,
+    displayedRunErrorId: receipt?.tool || receipt?.retryable ? null : displayedRunErrorId,
     handleRunErrorPresented,
     dismissComposerError,
-    retryRun: runRetryable && !retrySave.pending && !sending ? retryRun : undefined,
+    retryRun: !receipt && runRetryable && !retrySave.pending && !sending ? retryRun : undefined,
     startFocusPrompt,
   };
 }

@@ -25,6 +25,18 @@ class StaleRetryError extends ClientError {
 
 const failurePayload = z.object({ retryable: z.boolean().optional() });
 
+// The failure event is necessary but never sufficient. A new run has new
+// idempotency keys, so even an uncertain tool dispatch forbids replay.
+async function hasRunToolWork(tx: Prisma.TransactionClient, threadId: string, runId: string) {
+  const called = await tx.event.findFirst({
+    where: { threadId, runId, type: { in: ["agent.tool.called", "agent.tool.completed"] } },
+    select: { id: true },
+  });
+  return Boolean(
+    called || (await tx.externalEffect.findFirst({ where: { runId }, select: { id: true } })),
+  );
+}
+
 async function hasRetryableFailure(
   tx: Prisma.TransactionClient,
   threadId: string,
@@ -46,7 +58,7 @@ async function hasRetryableFailure(
 }
 
 /** The source can be retried only while this is still the sender's latest request and the bot is free. */
-export async function findRetryableReplySource(
+export async function inspectReplyRetry(
   tx: Prisma.TransactionClient,
   run: {
     id: string;
@@ -61,13 +73,18 @@ export async function findRetryableReplySource(
 ) {
   const { sourceMessageId, threadId, botId } = run;
   if (
+    !viewerId ||
     !sourceMessageId ||
     run.userId !== viewerId ||
     run.status !== "failed" ||
-    !canRetryRun({ ...run, retryable: await hasRetryableFailure(tx, threadId, run.id) }, viewerId)
-  ) {
+    run.trigger !== "user"
+  )
     return null;
-  }
+  if (await hasRunToolWork(tx, threadId, run.id)) return { kind: "tool" as const };
+  if (
+    !canRetryRun({ ...run, retryable: await hasRetryableFailure(tx, threadId, run.id) }, viewerId)
+  )
+    return null;
   const source = await tx.message.findFirst({
     where: { id: sourceMessageId, threadId, role: "user", authorUserId: viewerId },
     select: { id: true, seq: true, runId: true },
@@ -83,7 +100,7 @@ export async function findRetryableReplySource(
       select: { id: true },
     }),
   ]);
-  return newerMessage || busyRun ? null : source;
+  return newerMessage || busyRun ? null : { kind: "safe" as const, source };
 }
 
 /**
@@ -131,8 +148,9 @@ export async function retryThreadRun(
       if (members && !members.some((member) => member.botId === botId)) {
         throw new StaleRetryError();
       }
-      const source = await findRetryableReplySource(tx, failed, actor.userId);
-      if (!source) throw new StaleRetryError();
+      const decision = await inspectReplyRetry(tx, failed, actor.userId);
+      if (decision?.kind !== "safe") throw new StaleRetryError();
+      const { source } = decision;
       if (target.kind === "bot") {
         await assertTeachingSendAllowed(tx, actor.spaceId, botId);
       }

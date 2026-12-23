@@ -14,15 +14,24 @@ import {
   memoryProviderCredentialTarget,
   memoryProviderRequiresPrivateEndpoint,
   prepareMemoryProviderConnection,
+  readOrgMemory,
   spaceMemoryConnection,
   toStringRecord,
 } from "@rakazo/adapters";
 import type { Actor, SettingsScope } from "@rakazo/contracts";
 import { ClientError } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
-import { findSpaceMemoryConfig, Prisma, requireSpaceOwner, withTransactionRetry } from "@rakazo/db";
+import {
+  companyPolicyOrg,
+  companyWorkspaceOrg,
+  findSpaceMemoryConfig,
+  Prisma,
+  requireSpaceOwner,
+  withTransactionRetry,
+} from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 
+type ProviderScope = SettingsScope | "org";
 export interface MemoryProviderConfigDeps {
   prisma: PrismaClient;
   env?: { mcpAllowPrivateEndpoint?: boolean };
@@ -46,9 +55,15 @@ export interface MemoryProviderConfigDeps {
 async function memoryConfigCopy(
   deps: MemoryProviderConfigDeps,
   actor: Actor,
-  requested: SettingsScope | undefined,
+  requested: ProviderScope | undefined,
   write: boolean,
-): Promise<SettingsScope> {
+): Promise<ProviderScope> {
+  if (companyWorkspaceOrg()) {
+    if (requested !== "org") throw new ClientError("FORBIDDEN", "请使用企业记忆设置");
+    await companyPolicyOrg(deps.prisma, actor, true);
+    return "org";
+  }
+  if (requested === "org") throw new ClientError("FORBIDDEN", "没有企业访问权限");
   const scope =
     requested ??
     ((await deps.prisma.spaceMemoryConfig.findUnique({
@@ -83,8 +98,9 @@ interface SavedConnection {
 async function findSaved(
   deps: Pick<MemoryProviderConfigDeps, "prisma" | "secrets">,
   actor: Actor,
-  scope: SettingsScope,
+  scope: ProviderScope,
 ): Promise<SavedConnection | null> {
+  if (scope === "org") return readOrgMemory(deps.prisma, deps.secrets, actor.spaceId);
   if (scope === "account") {
     const account = await loadAccountMemoryProvider(deps.prisma, deps.secrets, actor.userId);
     return account
@@ -114,7 +130,7 @@ async function findSaved(
 export async function readMemoryProviderConfig(
   deps: MemoryProviderConfigDeps,
   actor: Actor,
-  requested: SettingsScope | undefined,
+  requested: ProviderScope | undefined,
 ) {
   const scope = await memoryConfigCopy(deps, actor, requested, false);
   const saved = await findSaved(deps, actor, scope).catch((error: unknown) => {
@@ -135,7 +151,7 @@ export async function persistMemoryProviderConfig(
   deps: MemoryProviderConfigDeps,
   actor: Actor,
   input: {
-    scope?: SettingsScope;
+    scope?: ProviderScope;
     provider: string;
     settings: Record<string, string>;
     credentials: Record<string, string>;
@@ -153,7 +169,7 @@ export async function updateMemoryProviderConfig(
   deps: MemoryProviderConfigDeps,
   actor: Actor,
   input: {
-    scope?: SettingsScope;
+    scope?: ProviderScope;
     settings: Record<string, string>;
     credentials: Record<string, string>;
   },
@@ -238,7 +254,7 @@ function sameCredentials(a: Record<string, string>, b: Record<string, string>) {
 async function saveMemoryProviderConnection(
   deps: MemoryProviderConfigDeps,
   actor: Actor,
-  scope: SettingsScope,
+  scope: ProviderScope,
   input: {
     provider: string;
     settings: Record<string, string>;
@@ -290,6 +306,13 @@ async function saveMemoryProviderConnection(
       message: error instanceof Error ? error.message : "Memory provider connection failed",
     });
   }
+  if (scope === "org")
+    return saveOrgConnection(
+      deps,
+      actor,
+      { ...prepared, defaultMemoryScope: target.defaultMemoryScope },
+      "replacesSecretId" in target ? target.replacesSecretId : undefined,
+    );
   if (scope === "account") {
     return saveAccountConnection(
       deps,
@@ -403,9 +426,23 @@ async function deleteStoredSecret(
 export async function updateMemoryProviderDefaultScope(
   deps: MemoryProviderConfigDeps,
   actor: Actor,
-  input: { scope?: SettingsScope; defaultMemoryScope: MemoryScope },
+  input: { scope?: ProviderScope; defaultMemoryScope: MemoryScope },
 ) {
   const scope = await memoryConfigCopy(deps, actor, input.scope, true);
+  if (scope === "org") {
+    const current = await findSaved(deps, actor, scope);
+    if (!current) throw new MemoryProviderNotConnectedError();
+    return saveOrgConnection(
+      deps,
+      actor,
+      {
+        ...current,
+        credentials: await current.loadCredentials(),
+        defaultMemoryScope: input.defaultMemoryScope,
+      },
+      current.secretId,
+    );
+  }
   if (scope === "account") {
     const account = await loadAccountMemoryProvider(deps.prisma, deps.secrets, actor.userId);
     if (!account) throw new MemoryProviderNotConnectedError();
@@ -503,9 +540,16 @@ export function serializeSpaceMemoryConfig(config: {
 export async function disconnectMemoryProvider(
   deps: MemoryProviderConfigDeps,
   actor: Actor,
-  requested?: SettingsScope,
+  requested?: ProviderScope,
 ) {
   const scope = await memoryConfigCopy(deps, actor, requested, true);
+  if (scope === "org") {
+    await deps.prisma.$transaction(async (tx) => {
+      const org = await companyPolicyOrg(tx, actor, true);
+      await tx.$executeRaw`DELETE FROM torchling_governance.org_memory_provider WHERE org=${org}`;
+    });
+    return { ok: true as const };
+  }
   if (scope === "account") {
     const removed = await withTransactionRetry(() =>
       deps.prisma.$transaction(
@@ -535,4 +579,38 @@ export async function disconnectMemoryProvider(
     ),
   );
   return { ok: true as const };
+}
+
+async function saveOrgConnection(
+  deps: MemoryProviderConfigDeps,
+  actor: Actor,
+  value: AccountMemoryProviderValue,
+  previous?: string,
+) {
+  // Local encryption, as for company voice. No remote secret reference outlives the row.
+  const stored = await deps.secrets.put(
+    JSON.stringify(value.credentials),
+    {
+      operationId: "org-memory",
+      traceId: "org-memory",
+      spaceId: actor.spaceId,
+      userId: actor.userId,
+      signal: new AbortController().signal,
+    },
+    { ephemeral: true },
+  );
+  return deps.prisma.$transaction(async (tx) => {
+    const org = await companyPolicyOrg(tx, actor, true);
+    const rows = previous
+      ? await tx.$queryRaw<
+          { updatedAt: Date }[]
+        >`UPDATE torchling_governance.org_memory_provider SET provider=${value.provider},settings=${JSON.stringify(value.settings)}::jsonb,default_scope=${value.defaultMemoryScope},secret_id=${stored.id},sealed=${stored.ciphertext},updated_at=clock_timestamp() WHERE org=${org} AND secret_id=${previous} RETURNING updated_at AS "updatedAt"`
+      : await tx.$queryRaw<
+          { updatedAt: Date }[]
+        >`INSERT INTO torchling_governance.org_memory_provider(org,provider,settings,default_scope,secret_id,sealed)
+ VALUES (${org},${value.provider},${JSON.stringify(value.settings)}::jsonb,${value.defaultMemoryScope},${stored.id},${stored.ciphertext})
+ ON CONFLICT(org) DO UPDATE SET provider=excluded.provider,settings=excluded.settings,default_scope=excluded.default_scope,secret_id=excluded.secret_id,sealed=excluded.sealed,updated_at=clock_timestamp() RETURNING updated_at AS "updatedAt"`;
+    if (!rows[0]) throw new ClientError("CONFLICT", "配置已变更，请刷新重试");
+    return serializeSpaceMemoryConfig({ ...value, updatedAt: rows[0].updatedAt });
+  });
 }

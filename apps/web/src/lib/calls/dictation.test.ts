@@ -2346,3 +2346,41 @@ describe("transcriptionLanguage", () => {
     expect(transcriptionLanguage()).toBe("es");
   });
 });
+
+describe("enterprise dictation", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  it.each(["desktop", "Electron", "Android"])(
+    "only uploads to enterprise transcription on %s",
+    async (agent) => {
+      vi.stubEnv("VITE_TORCHLING_V3", "1");
+      const fetchMock = vi.fn(async () => Response.json({ text: "炬灵" }));
+      stubRecorderFallback(fetchMock);
+      const speech = vi.fn();
+      vi.stubGlobal("window", {
+        SpeechRecognition: speech,
+        webkitSpeechRecognition: speech,
+        ...(agent === "Electron" ? { rakazoDesktop: { speech: { start: speech } } } : {}),
+      });
+      Object.defineProperty(navigator, "userAgent", { value: agent, configurable: true });
+      const instance = new Dictation();
+      const onFinal = vi.fn();
+      await instance.listen({ mode: "hold", transcribe: true, onFinal });
+      instance.submitHold();
+      await vi.waitFor(() => expect(onFinal).toHaveBeenCalledWith("炬灵"));
+      expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+        "/api/voice/transcribe",
+        expect.objectContaining({ method: "POST" }),
+      );
+      expect(speech).not.toHaveBeenCalled();
+    },
+  );
+  it.each([false, undefined])("refuses inactive or unknown capability (%s)", async (transcribe) => {
+    vi.stubEnv("VITE_TORCHLING_V3", "1");
+    const speech = vi.fn();
+    vi.stubGlobal("window", { SpeechRecognition: speech });
+    const instance = new Dictation();
+    await instance.listen({ mode: "endpoint", transcribe, onFinal: vi.fn() });
+    expect(instance.state.error).toContain("重试");
+    expect(speech).not.toHaveBeenCalled();
+  });
+});

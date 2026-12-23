@@ -3,15 +3,17 @@ import {
   ACTIVE_RUN_STATUSES,
   BACKGROUND_HELPER_TRIGGER,
   BACKGROUND_RUN_TRIGGERS,
+  INCOMPLETE_REPLY,
   projectMessages,
   runFailureError,
+  TOOL_REPLY_FAILURE,
 } from "@rakazo/core";
 import type { Prisma, PrismaClient } from "@rakazo/db";
 import { botRunStatuses, spaceIsShared } from "@rakazo/db";
 import { resolveComputerWork, toComputerStatus } from "../computers/computer-status.js";
 import { THREAD_MESSAGE_PAGE_SIZE } from "../routes/shared.js";
 import { loadMessagePage } from "./thread-message-pages.js";
-import { findRetryableReplySource } from "./thread-retry.js";
+import { inspectReplyRetry } from "./thread-retry.js";
 import type { ThreadTarget } from "./thread-target.js";
 
 export async function threadSnapshot(
@@ -123,6 +125,10 @@ export async function threadSnapshot(
             : [];
         return {
           messagePage,
+          sourceMessageId:
+            currentRun?.trigger === "user" && currentRun.userId === viewerId
+              ? currentRun.sourceMessageId
+              : null,
           last,
           run: currentRun ? await mapRunWithRetryEligibility(tx, currentRun, viewerId) : null,
           activeRuns,
@@ -138,7 +144,15 @@ export async function threadSnapshot(
       botId: target.botId,
       threadId: target.threadId,
       cursor: core.last?.seq ?? -1,
-      messages: messagesWithLiveEvents(core.messagePage.messages, core.liveEvents, core.activeRuns),
+      messages: messagesWithLiveEvents(
+        core.messagePage.messages.map((m) =>
+          core.run && m.role === "user" && m.id === core.sourceMessageId
+            ? { ...m, runId: core.run.id }
+            : m,
+        ),
+        core.liveEvents,
+        core.activeRuns,
+      ),
       olderCursor: core.messagePage.olderCursor,
       run: core.run,
       activeRuns: core.activeRuns.map(mapRun),
@@ -313,7 +327,9 @@ async function mapRunWithRetryEligibility(
   viewerId: string | undefined,
 ) {
   const mapped = mapRun(run);
-  if (await findRetryableReplySource(tx, run, viewerId)) {
+  const decision = await inspectReplyRetry(tx, run, viewerId);
+  if (decision?.kind === "tool") return { ...mapped, error: TOOL_REPLY_FAILURE };
+  if (decision?.kind === "safe") {
     return { ...mapped, retryable: true };
   }
   return mapped;
@@ -351,7 +367,8 @@ function mapRun(run: {
     // Same display clamp as live run.failed events so a huge stored error cannot bypass it.
     error:
       run.status === "failed"
-        ? runFailureError({ type: "run.failed", payload: { error: run.error } })
+        ? (runFailureError({ type: "run.failed", payload: { error: run.error } }) ??
+          INCOMPLETE_REPLY)
         : run.error,
     startedAt: run.startedAt?.toISOString() ?? null,
     completedAt: run.completedAt?.toISOString() ?? null,

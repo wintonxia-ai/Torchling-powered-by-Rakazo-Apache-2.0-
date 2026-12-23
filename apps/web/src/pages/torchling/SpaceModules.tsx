@@ -30,7 +30,7 @@ export function SpaceModules({ tab }: { tab: string }) {
         </Link>
         <SpaceSwitcher to={(id) => `/w/space/${tab}?spaceId=${encodeURIComponent(id)}`} />
       </ModuleTabs>
-      {tab === "board" && <BoardPage key={space.id} embedded />}
+      {tab === "board" && <BoardPage key={JSON.stringify([data.uid, space.id])} embedded />}
       {tab === "artifacts" && <ArtifactsPage key={space.id} surface="embedded" />}
       {tab === "knowledge" && (
         <section key={space.id} className="mx-auto w-full max-w-4xl space-y-5 overflow-auto p-6">

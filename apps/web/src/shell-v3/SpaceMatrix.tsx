@@ -1,11 +1,10 @@
-import { Button, Input, SectionHeading } from "@rakazo/ui-web";
+import { Button, Input } from "@rakazo/ui-web";
 import {
   ArrowLeft,
   ArrowRight,
   Briefcase,
   Building2,
   Clock,
-  Cloud,
   ContactRound,
   Folder,
   HardDrive,
@@ -26,13 +25,11 @@ import { CompanyWorkspacesPage } from "../pages/auth/CompanyWorkspacesPage";
 import { WorkspaceDisks } from "../pages/auth/WorkspaceOverview";
 import { ArtifactsPage } from "../pages/space/Artifacts";
 import { TeamFiles } from "../pages/torchling/ledger/ReadOnly";
-import { DriveSetup } from "../stage-a/live/Experience";
 import { Embedded } from "./Embedded";
-import { BotDriveAccess, SpaceMembers } from "./file-spaces/BotDriveAccess";
+import { SpaceMembers } from "./file-spaces/BotDriveAccess";
 import type {
   Directory,
   Folder as DirectoryNode,
-  Drive,
   Page,
   RequestFiles,
   Space,
@@ -105,7 +102,6 @@ function readOpen(key: string) {
 function Navigation({
   data,
   active,
-  drive,
   folders,
   trail,
   parent,
@@ -116,7 +112,6 @@ function Navigation({
 }: {
   data: Directory;
   active?: Space;
-  drive: Drive;
   folders: DirectoryNode[];
   trail: DirectoryNode[];
   parent: string | null;
@@ -163,7 +158,7 @@ function Navigation({
     if (!active) return;
     const ancestors: string[] = JSON.parse(path);
     const value = readOpen(key);
-    if (ancestors.length > 2 || destination.has("disk") || active.kind === "drive") {
+    if (ancestors.length > 2 || destination.has("disk")) {
       for (const id of ancestors) value.add(id);
       expand(value);
     }
@@ -173,7 +168,7 @@ function Navigation({
     const persisted = readOpen(key);
     for (const disk of data.spaces) {
       if (disk.id === active?.id || !persisted.has(disk.id) || !persisted.has(disk.kind)) continue;
-      void request<Page>("list", fileParams(disk), false)
+      void request<Page>("list", fileParams(disk))
         .then(({ folders }) => setExtra((old) => ({ ...old, [disk.id]: folders })))
         .catch((e) => {
           if (e instanceof Error && e.name !== "AbortError") fail(failure(e));
@@ -185,12 +180,8 @@ function Navigation({
     if (next.has(id)) next.delete(id);
     else {
       next.add(id);
-      if (space && (space.id !== active?.id || space.kind === "drive")) {
-        void request<Page>(
-          "list",
-          { ...fileParams(space), parent: node?.id },
-          space.kind === "drive",
-        )
+      if (space && !node && space.id !== active?.id) {
+        void request<Page>("list", fileParams(space))
           .then((p) => setExtra((old) => ({ ...old, [id]: p.folders })))
           .catch((e) => fail(failure(e)));
       }
@@ -216,13 +207,12 @@ function Navigation({
     const id = parentNode ? space.id + "/" + parentNode.id : space.id;
     const title = parentNode?.name ?? space.name;
     const Icon = parentNode ? Folder : HardDrive;
-    const available = space.kind === "drive" ? (extra[id] ?? nodes) : nodes;
-    const children = available.filter((n) => n.parent === (parentNode?.id ?? null));
+    const children = nodes.filter((n) => n.parent === (parentNode?.id ?? null));
     const current = active?.id === space.id && (parentNode?.id ?? null) === parent && !view;
     return (
       <div key={id} className="ms-3">
         <div className="flex items-center">
-          {children.length || !parentNode || space.kind === "drive" ? (
+          {children.length || !parentNode ? (
             arrow(id, title, space, parentNode ?? undefined)
           ) : (
             <span className="w-6 shrink-0" />
@@ -237,20 +227,9 @@ function Navigation({
             <span className="truncate">{title}</span>
           </Link>
         </div>
-        {expanded.has(id) && children.map((n) => branch(space, n, available))}
+        {expanded.has(id) && children.map((n) => branch(space, n, nodes))}
       </div>
     );
-  };
-  const driveSpace: Space = {
-    id: drive.version ?? "",
-    kind: "drive",
-    name: drive.label,
-    native: null,
-    authority: false,
-    owner_access: false,
-    permission: "manage",
-    used: 0,
-    quota: 0,
   };
   return (
     <>
@@ -274,10 +253,7 @@ function Navigation({
             className="flex items-center gap-1 px-3 pt-3"
             onSubmit={(e) => {
               e.preventDefault();
-              if (active)
-                navigate(
-                  spaceLink(active, active.kind === "drive" ? parent : null, view, term.trim()),
-                );
+              if (active) navigate(spaceLink(active, null, view, term.trim()));
             }}
           >
             <Input
@@ -285,7 +261,7 @@ function Navigation({
               value={term}
               onChange={(e) => search(e.target.value)}
               aria-label="搜索文件"
-              placeholder={active?.kind === "drive" ? "搜索当前目录" : "搜索当前空间"}
+              placeholder="搜索当前空间"
             />
             <Button type="submit" size="sm" variant="ghost" aria-label="搜索" disabled={!active}>
               <Search />
@@ -299,11 +275,7 @@ function Navigation({
           </Link>
           <Link
             className={link}
-            to={
-              active && active.kind !== "drive"
-                ? spaceLink(active, null, "recent")
-                : "/w/space/recent"
-            }
+            to={active ? spaceLink(active, null, "recent") : "/w/space/recent"}
             aria-current={view === "recent" ? "page" : undefined}
           >
             <Clock className="size-4" />
@@ -351,33 +323,10 @@ function Navigation({
               </div>
             );
           })}
-          <div className="flex items-center">
-            {drive.bound && arrow(driveSpace.id, drive.label, driveSpace)}
-            <Link
-              to="/w/space/drive"
-              aria-current={active?.kind === "drive" ? "page" : undefined}
-              className={link + " flex-1"}
-            >
-              <Cloud className="size-4" />
-              {drive.label}
-              <span className="ms-auto rounded-md bg-muted px-1.5 text-label text-muted-foreground">
-                {drive.bound ? "已绑定" : "未绑定"}
-              </span>
-            </Link>
-          </div>
-          {drive.bound &&
-            expanded.has(driveSpace.id) &&
-            (extra[driveSpace.id] ?? (active?.kind === "drive" ? folders : []))
-              .filter((n) => !n.parent)
-              .map((n) => branch(driveSpace, n, extra[driveSpace.id] ?? folders))}
           <Link
             className={link}
             aria-current={view === "trash" ? "page" : undefined}
-            to={
-              active
-                ? spaceLink(active, active.kind === "drive" ? parent : null, "trash")
-                : "/w/space/trash"
-            }
+            to={active ? spaceLink(active, null, "trash") : "/w/space/trash"}
           >
             <Trash2 className="size-4" />
             回收站
@@ -412,14 +361,6 @@ function Navigation({
     </>
   );
 }
-const offlineDrive: Drive = {
-  label: "云盘",
-  configured: false,
-  bound: false,
-  version: null,
-  bots: [],
-};
-
 function Browser({ scope, uid }: { scope: string; uid: string }) {
   const { route, data: workspace } = useWorkspace();
   const [params] = useSearchParams();
@@ -432,10 +373,10 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
   const target = JSON.stringify([scope, disk, native, parent, q]);
   const abort = useRef(new AbortController());
   const request = useCallback<RequestFiles>(
-    (op, values, external) => client(abort.current.signal)(op, values, external),
+    (op, values) => client(abort.current.signal)(op, values),
     [],
   );
-  const [catalog, setCatalog] = useState<{ data: Directory; drive: Drive }>();
+  const [catalog, setCatalog] = useState<Directory>();
   const [state, set] = useState<{ target: string; active?: Space; page?: Page }>();
   const [error, fail] = useState("");
   const [modal, show] = useState("");
@@ -456,56 +397,39 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
     const fetchPage = client(controller.signal);
     let directoryReady = false;
     const load = async () => {
-      const [data, storage] = await Promise.all([
-        fetchPage<Directory>("catalog"),
-        fetchPage<Drive>("status", {}, true).catch((cause: unknown) => ({
-          failure: failure(cause),
-        })),
-      ]);
-      controller.signal.throwIfAborted();
-      const drive = "failure" in storage ? offlineDrive : storage;
+      const data = await fetchPage<Directory>("catalog");
       if (data.uid !== uid) throw Error("账号已变化，请刷新");
       data.spaces = data.spaces
-        .filter((s) => String(s.kind) !== "public-bot")
+        .filter((s) => groups.some(([kind]) => kind === s.kind))
         .map((s) => ({
           ...s,
           name: workspace.spaces.find((w) => w.id === s.native)?.name ?? s.name,
         }));
       directoryReady = true;
-      setCatalog({ data, drive });
-      if (members) return;
-      if ("failure" in storage && scope === "drive") throw Error(storage.failure);
-      const remote = scope === "drive" || (view && disk === drive.version && !!disk);
-      let active: Space | undefined = remote
-        ? drive.bound && drive.version
-          ? {
-              id: drive.version,
-              kind: "drive",
-              name: drive.label,
-              permission: "manage",
-              authority: false,
-              owner_access: false,
-              native: null,
-              used: 0,
-              quota: 0,
-            }
-          : undefined
-        : data.spaces.find((s) =>
-            disk
-              ? s.id === disk
-              : native
-                ? s.native === decodeURIComponent(native)
-                : s.kind === (scope === "all" || view ? "private" : scope),
-          );
+      if (members) {
+        setCatalog(data);
+        return;
+      }
+      const active = data.spaces.find((s) =>
+        disk
+          ? s.id === disk
+          : native
+            ? s.native === decodeURIComponent(native)
+            : s.kind === (scope === "all" || view ? "private" : scope),
+      );
+      if (view && disk !== null && (!disk || !active)) {
+        navigate("/w/space/board", { replace: true });
+        return;
+      }
+      setCatalog(data);
       const page = active
-        ? await fetchPage<Page>(
-            "list",
-            { ...fileParams(active), parent, q, view: view || "normal" },
-            !!remote,
-          )
+        ? await fetchPage<Page>("list", {
+            ...fileParams(active),
+            parent,
+            q,
+            view: view || "normal",
+          })
         : undefined;
-      if (active && remote && page)
-        active = { ...active, used: page.used ?? 0, quota: page.quota ?? 0 };
       controller.signal.throwIfAborted();
       set({ target, active, page });
     };
@@ -519,30 +443,29 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
       }
     });
     return () => controller.abort();
-  }, [uid, scope, disk, parent, q, native, view, version, members, target, workspace.spaces]);
-  const data = catalog?.data ?? { uid, org: "", spaces: [], createCompany: false };
+  }, [
+    uid,
+    scope,
+    disk,
+    parent,
+    q,
+    native,
+    view,
+    version,
+    members,
+    target,
+    workspace.spaces,
+    navigate,
+  ]);
+  const data = catalog ?? { uid, org: "", spaces: [], createCompany: false };
   const unconfigured =
     scope === "project" &&
     native &&
     data.configuredProjects &&
     !data.configuredProjects.includes(decodeURIComponent(native));
-  const drive = catalog?.drive ?? offlineDrive;
   const { active, page } = state?.target === target && !members ? state : {};
-  const remote = scope === "drive" || active?.kind === "drive";
   const folders = page?.folders ?? [];
   const trail = ancestors(folders, parent);
-  const driveAction = async (op: "authorize" | "unbind") => {
-    try {
-      const r = await request<{ url: string }>(op, {}, true);
-      if (op === "authorize") window.location.assign(r.url);
-      else {
-        refresh();
-        navigate("/w/space/drive", { replace: true });
-      }
-    } catch (e) {
-      fail(failure(e));
-    }
-  };
   const create = async () => {
     try {
       const created = await request<{ id: string }>("create", { name });
@@ -557,7 +480,6 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
         key={JSON.stringify([uid, data.org])}
         data={data}
         active={active}
-        drive={drive}
         folders={folders}
         trail={trail}
         parent={parent}
@@ -568,7 +490,7 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
       />
       <main className="flex min-h-0 min-w-0 flex-1 flex-col">
         {members ? (
-          <WorkspaceDisks.Provider value={{ catalog: catalog?.data, error, refresh }}>
+          <WorkspaceDisks.Provider value={{ catalog, error, refresh }}>
             {!catalog && error && (
               <div
                 className="flex flex-wrap items-center justify-center gap-2 p-2 text-body-sm"
@@ -635,8 +557,6 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
                     {view && <span> / {view === "trash" ? "回收站" : "最近查看"}</span>}
                     {q && <span> / 搜索 “{q}”</span>}
                   </>
-                ) : remote ? (
-                  drive.label
                 ) : (
                   groups.find((g) => g[0] === scope)?.[1]
                 )}
@@ -649,16 +569,6 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
                   <UsersRound />
                   空间权限
                 </Button>
-              )}
-              {remote && drive.bound && (
-                <>
-                  <Button size="sm" variant="outline" onClick={() => show("Bot 访问授权")}>
-                    Bot 访问授权
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => show("解绑云盘")}>
-                    解绑
-                  </Button>
-                </>
               )}
               <Button variant="ghost" size="sm" aria-label="刷新" onClick={refresh}>
                 <RefreshCw />
@@ -699,15 +609,6 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
                 denied={refresh}
                 open={(id) => navigate(spaceLink(active, id))}
               />
-            ) : remote ? (
-              <section className="m-auto max-w-lg space-y-4 rounded-xl border bg-card p-6">
-                <Cloud />
-                <SectionHeading variant="title">{drive.label}</SectionHeading>
-                <DriveSetup {...drive} />
-                {drive.configured && (
-                  <Button onClick={() => void driveAction("authorize")}>绑定云盘</Button>
-                )}
-              </section>
             ) : (
               <div className="min-h-0 flex-1 overflow-auto px-4">
                 {scope === "company" && !disk && !native ? (
@@ -787,36 +688,14 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
       {!!modal && (
         <TorchlingModal
           title={modal}
-          size={modal === "解绑云盘" ? "sm" : "md"}
+          size="md"
           onClose={() => {
             show("");
             fail("");
           }}
-          footer={
-            modal === "解绑云盘" ? (
-              <>
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    show("");
-                    fail("");
-                  }}
-                >
-                  取消
-                </Button>
-                <Button onClick={() => void driveAction("unbind")}>确认解绑</Button>
-              </>
-            ) : null
-          }
         >
           {modal === "空间权限" && active ? (
             <SpaceMembers space={active} request={request} />
-          ) : modal === "Bot 访问授权" ? (
-            <BotDriveAccess />
-          ) : modal === "解绑云盘" ? (
-            <>
-              <p>解绑后，所有 Bot 的访问授权将立即撤销。</p>
-            </>
           ) : (
             <>
               <Input
@@ -844,17 +723,9 @@ export function SpaceMatrix({ scope }: { scope: string }) {
       </Embedded>
     );
   if (
-    ![
-      "workspaces",
-      "all",
-      "company",
-      "private",
-      "project",
-      "ai-org",
-      "recent",
-      "drive",
-      "trash",
-    ].includes(scope)
+    !["workspaces", "all", "company", "private", "project", "ai-org", "recent", "trash"].includes(
+      scope,
+    )
   )
     return (
       <div role="status" className="m-auto">

@@ -43,10 +43,8 @@ describe("featured connectors", () => {
     expect(featuredConnectorProvidersMatch("gmail", "Google Mail")).toBe(true);
   });
 
-  it("maps calendar and drive catalog slugs", () => {
+  it("maps calendar aliases", () => {
     expect(matchFeaturedConnectorId("googlecalendar")).toBe("google-calendar");
-    expect(matchFeaturedConnectorId("google_drive")).toBe("google-drive");
-    expect(matchFeaturedConnectorId("googledrive")).toBe("google-drive");
   });
 
   it("maps slack and notion catalog aliases", () => {
@@ -75,18 +73,18 @@ describe("featured connectors", () => {
 
   it("marks all featured tiles missing when the catalog is empty", () => {
     const tiles = buildFeaturedConnectorTiles([]);
-    expect(tiles).toHaveLength(5);
+    expect(tiles).toHaveLength(4);
     expect(tiles.every((tile) => !tile.item && !tile.missing)).toBe(true);
   });
 
   it("marks unknown featured apps missing when the catalog has other apps", () => {
     const tiles = buildFeaturedConnectorTiles([item("gmail", "Gmail", true)]);
     const gmail = tiles.find((tile) => tile.id === "gmail");
-    const drive = tiles.find((tile) => tile.id === "google-drive");
+    const slack = tiles.find((tile) => tile.id === "slack");
     expect(gmail?.item?.connected).toBe(true);
     expect(gmail?.missing).toBe(false);
-    expect(drive?.missing).toBe(true);
-    expect(drive?.item).toBeUndefined();
+    expect(slack?.missing).toBe(true);
+    expect(slack?.item).toBeUndefined();
   });
 
   it("keeps featured apps in search while removing their duplicate browse rows", () => {

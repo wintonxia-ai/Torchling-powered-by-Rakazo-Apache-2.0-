@@ -1,6 +1,6 @@
 import { useLingui } from "@lingui/react/macro";
 import { activeOrganizationForSpace, canManageOrganizationMembers } from "@rakazo/core";
-import { Button, SectionHeading } from "@rakazo/ui-web";
+import { Button } from "@rakazo/ui-web";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { Notice } from "../../../components/Notice";
@@ -98,7 +98,12 @@ export function SettingsPanel({ page, user, onEditAccount, onBusyChange, onClose
   if (spaces.isError) return <ReadError retry={() => void spaces.refetch()} />;
   if (!spaces.data) return <Loading />;
   const access = workspaceControls(spaces.data.spaces);
-  if (page !== "general" && (!admin || (page !== "vault" && !access.showsSection(page)))) {
+  if (
+    page !== "general" &&
+    page !== "voice" &&
+    page !== "memory" &&
+    (!admin || (page !== "vault" && !access.showsSection(page)))
+  ) {
     return (
       <p
         role="status"
@@ -115,24 +120,24 @@ export function SettingsPanel({ page, user, onEditAccount, onBusyChange, onClose
         </SpaceRpcProvider>
       );
     case "memory":
-      return <MemorySettingsOverlay onBusyChange={onBusyChange} />;
     case "voice":
       return (
-        <div className="space-y-5">
-          {access.governed ? (
-            <div>
-              <SectionHeading variant="heading">{t`企业语音`}</SectionHeading>
-              <p className="mt-1 text-body-sm text-muted-foreground">{t`全体成员使用此处选定的语音。连接时请填写企业专用凭据。`}</p>
-            </div>
-          ) : null}
-          <VoiceSettingsOverlay
-            enterprise={access.governed}
-            embedded
-            scope="account"
-            onClose={onClose}
-            onBusyChange={onBusyChange}
-          />
-        </div>
+        <SpaceRpcProvider
+          key={user.uid}
+          spaceId={access.governed ? (access.home?.id ?? null) : null}
+        >
+          {page === "memory" ? (
+            <MemorySettingsOverlay enterprise={access.governed} onBusyChange={onBusyChange} />
+          ) : (
+            <VoiceSettingsOverlay
+              enterprise={access.governed}
+              embedded
+              scope={access.governed ? "org" : "account"}
+              onClose={onClose}
+              onBusyChange={onBusyChange}
+            />
+          )}
+        </SpaceRpcProvider>
       );
   }
   if (me.isError || (me.data && me.data.userId !== user.uid))

@@ -6,7 +6,7 @@ import {
   ModelSignInCancelReason,
 } from "../account/analytics.js";
 import { Id, ThinkingLevelSchema } from "../ids.js";
-import { SettingsScopeSchema, settingsScopeInput } from "../settings-scope.js";
+import { SettingsScopeSchema } from "../settings-scope.js";
 import { DeploymentModelSettingsSchema, DeploymentModelUpdateSchema } from "./deployment-model.js";
 import {
   MediaModelChoiceSchema,
@@ -50,6 +50,15 @@ const OrganizationModelConnectionSchema = z.object({
   label: z.string(),
 });
 
+const glossaryScope = z.enum(["org", "personal"]);
+const glossaryEntry = z.strictObject({
+  kind: z.enum(["misheard", "pin"]),
+  wrong_text: z.string().max(160),
+  correct_text: z.string().max(160),
+});
+const glossaryChange = z.object({ count: z.number() });
+const glossaryIssues = z.array(z.object({ line: z.number(), message: z.string() }));
+const voiceScope = z.object({ scope: SettingsScopeSchema.or(z.literal("org")).optional() });
 export const modelsRpc = {
   models: {
     organizationConnections: {
@@ -251,9 +260,45 @@ export const modelsRpc = {
     },
   },
   voice: {
+    glossaryList: oc.output(
+      z.object({
+        org: z.array(glossaryEntry),
+        personal: z.array(glossaryEntry),
+        canManage: z.boolean(),
+        inactive: z.number(),
+      }),
+    ),
+    glossaryUpsert: oc
+      .input(
+        z.strictObject({
+          scope: glossaryScope,
+          entry: glossaryEntry,
+          previous: glossaryEntry.optional(),
+        }),
+      )
+      .output(glossaryChange),
+    glossaryDelete: oc
+      .input(z.strictObject({ scope: glossaryScope, previous: glossaryEntry }))
+      .output(glossaryChange),
+    glossaryImport: oc
+      .input(
+        z.strictObject({
+          scope: glossaryScope,
+          content: z.string().max(340000),
+          commit: z.boolean(),
+        }),
+      )
+      .output(glossaryChange.extend({ issues: glossaryIssues, committed: z.boolean() })),
+    glossaryPreview: oc.input(z.strictObject({ text: z.string().max(4000) })).output(
+      z.object({
+        before: z.string(),
+        text: z.string(),
+        replacements: z.array(z.object({ from: z.string(), to: z.string() })),
+      }),
+    ),
     catalog: oc.output(z.array(VoiceCatalogEntrySchema)),
-    status: oc.input(settingsScopeInput.optional()).output(VoiceStatusSchema),
-    credentials: oc.input(settingsScopeInput.optional()).output(z.array(VoiceCredentialSchema)),
+    status: oc.input(voiceScope.optional()).output(VoiceStatusSchema),
+    credentials: oc.input(voiceScope.optional()).output(z.array(VoiceCredentialSchema)),
     connect: oc
       .input(
         z
@@ -283,7 +328,7 @@ export const modelsRpc = {
               .max(MAX_TRANSCRIPTION_VOCABULARY_LENGTH)
               .optional(),
             /** Where the connection becomes the default voice. */
-            scope: SettingsScopeSchema.optional(),
+            scope: voiceScope.shape.scope,
           })
           .superRefine((input, ctx) => {
             // Hosted keys are checked by the server, which knows which providers are keyless.
@@ -294,11 +339,11 @@ export const modelsRpc = {
       )
       .output(VoiceCredentialSchema),
     disconnect: oc
-      .input(z.object({ provider: z.string().min(1) }))
+      .input(voiceScope.extend({ provider: z.string().min(1) }))
       .output(z.object({ ok: z.literal(true) })),
     setVoice: oc
       .input(
-        settingsScopeInput.extend({
+        voiceScope.extend({
           voiceId: z.string().min(1).max(120),
           provider: z.string().optional(),
         }),
@@ -306,7 +351,7 @@ export const modelsRpc = {
       .output(VoiceStatusSchema),
     setSpeechModel: oc
       .input(
-        settingsScopeInput.extend({
+        voiceScope.extend({
           provider: z.string().min(1),
           speechModel: z.string().max(64),
         }),
@@ -314,7 +359,7 @@ export const modelsRpc = {
       .output(VoiceCredentialSchema),
     voices: oc
       .input(
-        settingsScopeInput.extend({
+        voiceScope.extend({
           provider: z.string().optional(),
           /** BCP-47 tag or ISO 639-1 code; providers narrow it to what they support. */
           language: z.string().max(35).optional(),
@@ -322,7 +367,7 @@ export const modelsRpc = {
       )
       .output(z.array(VoiceInfoSchema)),
     models: oc
-      .input(settingsScopeInput.extend({ provider: z.string().min(1) }))
+      .input(voiceScope.extend({ provider: z.string().min(1) }))
       .output(z.array(VoiceModelInfoSchema)),
     prepare: oc
       .input(

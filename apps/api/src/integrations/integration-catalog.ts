@@ -1,5 +1,5 @@
 import type { IntegrationCatalogResult, IntegrationCatalogSurface } from "@rakazo/contracts";
-import { ClientError, cancelResponseBody, isRecord } from "@rakazo/core";
+import { ClientError, cancelResponseBody, isRecord, isRetiredConnector } from "@rakazo/core";
 
 const RESPONSE_LIMIT = 1_000_000;
 const SEARCH_LIMIT = 8;
@@ -110,7 +110,7 @@ async function readBoundedResponse(response: Response): Promise<string> {
 function normalizeResult(value: unknown): IntegrationCatalogResult[] {
   if (!isRecord(value)) return [];
   const domain = shortString(value.domain, 253);
-  if (!domain) return [];
+  if (!domain || isRetiredConnector(domain, shortString(value.name, 120))) return [];
   const surfaces = Array.isArray(value.surfaces)
     ? value.surfaces.slice(0, SURFACE_LIMIT).flatMap(normalizeSurface)
     : [];
@@ -130,7 +130,7 @@ function normalizeSurface(value: unknown): IntegrationCatalogSurface[] {
   const kind = value.kind;
   if (kind !== "mcp" && kind !== "openapi" && kind !== "graphql" && kind !== "cli") return [];
   const slug = shortString(value.slug, 120);
-  if (!slug) return [];
+  if (!slug || isRetiredConnector(slug, httpUrl(value.url))) return [];
   const source = httpUrl(value.url);
   return [
     {

@@ -1,19 +1,12 @@
 import type { ConnectionCatalogItem } from "@rakazo/contracts";
 
-export const FEATURED_CONNECTOR_IDS = [
-  "gmail",
-  "google-calendar",
-  "google-drive",
-  "slack",
-  "notion",
-] as const;
+export const FEATURED_CONNECTOR_IDS = ["gmail", "google-calendar", "slack", "notion"] as const;
 
 export type FeaturedConnectorId = (typeof FEATURED_CONNECTOR_IDS)[number];
 
 export const FEATURED_CONNECTOR_LABELS: Record<FeaturedConnectorId, string> = {
   gmail: "Gmail",
   "google-calendar": "Google Calendar",
-  "google-drive": "Google Drive",
   slack: "Slack",
   notion: "Notion",
 };
@@ -21,7 +14,6 @@ export const FEATURED_CONNECTOR_LABELS: Record<FeaturedConnectorId, string> = {
 const FEATURED_ALIASES: Record<FeaturedConnectorId, readonly string[]> = {
   gmail: ["gmail", "googlemail", "google mail"],
   "google-calendar": ["googlecalendar", "google calendar", "google_calendar", "gcal"],
-  "google-drive": ["googledrive", "google drive", "google_drive", "gdrive"],
   slack: ["slack", "slackbot"],
   notion: ["notion", "notion.so"],
 };
@@ -39,6 +31,33 @@ export const CONNECTION_CATALOG_PAGE_SIZE = 60;
 
 function normalizeConnectorKey(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]+/g, "");
+}
+
+// Match service identities, never arbitrary descriptions or user-supplied account labels.
+export function isRetiredConnector(...ids: (string | null | undefined)[]) {
+  return ids.some((id) => {
+    if (!id) return false;
+    const key = id.trim().normalize("NFKC").toLowerCase();
+    return (
+      /^(?:google|g)drive(?:mcp|api|v[23])?$/.test(normalizeConnectorKey(key)) ||
+      /^(?:谷歌|google)(?:云盘|网盘|云端硬盘)$/.test(key.replace(/\s/g, "")) ||
+      /^(?:https?:\/\/)?drive\.google\.com(?:[/:]|$)/.test(key) ||
+      /^(?:https?:\/\/)?(?:www\.)?googleapis\.com\/drive\//.test(key) ||
+      /(?:^|[/:#])(?:google|g)[_. -]*drive(?:[/:#]|$)/.test(key)
+    );
+  });
+}
+
+export function isRetiredConnectorTool(
+  name: string,
+  route?: { connectorId: string; toolName: string; catalogGroup?: string },
+) {
+  return (
+    isRetiredConnector(route?.connectorId, route?.catalogGroup) ||
+    [name, route?.toolName].some(
+      (tool) => tool && /(?:^|[._:/-])(?:google|g)[_. -]*drive(?:[._:/-]|$)/i.test(tool),
+    )
+  );
 }
 
 export function matchFeaturedConnectorId(value: string): FeaturedConnectorId | null {
@@ -64,6 +83,7 @@ export function resolveFeaturedCatalogItem(
   catalog: readonly ConnectionCatalogItem[],
 ): ConnectionCatalogItem | undefined {
   for (const item of catalog) {
+    if (isRetiredConnector(item.slug, item.name, item.connectorId)) continue;
     if (matchFeaturedConnectorId(item.slug) === id) return item;
     if (matchFeaturedConnectorId(item.name) === id) return item;
   }
@@ -89,12 +109,15 @@ export function filterConnectionCatalogItems(
   catalog: readonly ConnectionCatalogItem[],
   query: string,
 ): ConnectionCatalogItem[] {
+  const available = catalog.filter(
+    (item) => !isRetiredConnector(item.slug, item.name, item.connectorId),
+  );
   const needle = query.trim().toLowerCase();
   if (!needle) {
-    const featuredItems = new Set(buildFeaturedConnectorTiles(catalog).map(({ item }) => item));
-    return catalog.filter((item) => !featuredItems.has(item));
+    const featuredItems = new Set(buildFeaturedConnectorTiles(available).map(({ item }) => item));
+    return available.filter((item) => !featuredItems.has(item));
   }
-  return catalog.filter(
+  return available.filter(
     (item) =>
       item.name.toLowerCase().includes(needle) ||
       item.slug.toLowerCase().includes(needle) ||

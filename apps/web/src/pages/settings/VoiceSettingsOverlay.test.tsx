@@ -8,6 +8,8 @@ import { createRoot } from "react-dom/client";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const voice = vi.hoisted(() => ({
+  glossaryList: vi.fn(),
+  glossaryPreview: vi.fn(),
   catalog: vi.fn(),
   credentials: vi.fn(),
   status: vi.fn(),
@@ -53,11 +55,13 @@ vi.mock("@lingui/react/macro", () => {
 });
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
 vi.mock("@rakazo/ui-web", async (importOriginal) => {
-  const { Disclosure, Label, OptionSelect, Switch, useCopyText } =
+  const { cn, Disclosure, Label, OptionSelect, Switch, useCopyText } =
     await importOriginal<typeof UiWeb>();
   const Container = ({ children }: { children?: ReactNode }) => <div>{children}</div>;
   return {
     toast,
+    cn,
+    SectionHeading: Container,
     Spinner: (props: ComponentProps<"svg">) => <svg role="status" {...props} />,
     Button: ({
       variant: _variant,
@@ -1441,9 +1445,13 @@ it("keeps an explicit company dictation-only choice across refresh without reque
     ttsModel: "",
     sttEndpoint: "",
   };
-  voice.catalog.mockResolvedValue([entry]);
+  voice.glossaryList.mockResolvedValue({ org: [], personal: [], canManage: true, inactive: 0 });
+  voice.catalog.mockClear().mockResolvedValue([entry]);
   voice.credentials.mockResolvedValueOnce([]).mockResolvedValue([saved]);
   voice.status.mockResolvedValue({
+    enterprise: true,
+    local: "verified",
+    canManage: true,
     configured: true,
     ready: false,
     transcribe: true,
@@ -1461,10 +1469,17 @@ it("keeps an explicit company dictation-only choice across refresh without reque
     await act(async () =>
       root.render(
         withQueries(
-          <VoiceSettingsOverlay enterprise embedded scope="account" onClose={() => undefined} />,
+          <VoiceSettingsOverlay enterprise embedded scope="org" onClose={() => undefined} />,
         ),
       ),
     );
+    await act(async () => {
+      await vi.waitFor(() => expect(voice.glossaryList).toHaveBeenCalled());
+    });
+    await vi.waitFor(() => expect(container.textContent).toContain("已自动启用"));
+    expect(voice.catalog).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain("Server URL");
+    await act(async () => button("高级：切换外部第三方语音提供商")!.click());
     const mode = () => container.querySelector<HTMLElement>('[role="switch"]')!;
     expect(container.textContent).toContain("仅语音转文字（不启用朗读）");
     await act(async () => mode().click());

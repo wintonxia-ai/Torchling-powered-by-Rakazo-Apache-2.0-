@@ -9,16 +9,21 @@ type SpaceAccess = {
 
 // The roster derives management rights from organization membership or project ownership.
 export function workspaceControls(spaces: readonly SpaceAccess[], spaceId?: string | null) {
-  const shared = spaces.find(space => space.privateBotChats);
-  const governed = Boolean(shared) || import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1";
-  const home = spaces.find(space => space.personalVault);
-  const canManage = !governed || spaces.some(space => space.id === spaceId && space.canRename);
+  const shared = spaces.find((space) => space.privateBotChats);
+  const governed =
+    Boolean(shared) ||
+    import.meta.env.VITE_TORCHLING_V3 === "1" ||
+    import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1";
+  const home = spaces.find((space) => space.personalVault);
+  const canManage = !governed || spaces.some((space) => space.id === spaceId && space.canRename);
   const accountAdmin = !governed || shared?.canRename === true;
   function showsSection(id: SettingsSection) {
-    if (id === "usage") return true;
+    if (id === "usage" || id === "voice" || id === "memory") return true;
     if (id === "bot-debug") return import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1";
     if (id === "enterprise-standards") {
-      return import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" && shared?.canRename === true;
+      return (
+        import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" && shared?.canRename === true
+      );
     }
     if (!governed) return true;
     if (id === "space" || id === "spaces") return false;

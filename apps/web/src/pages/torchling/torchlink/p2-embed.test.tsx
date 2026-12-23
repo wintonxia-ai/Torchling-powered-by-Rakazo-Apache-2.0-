@@ -192,7 +192,7 @@ async function show(path: string, text: string) {
 it("P2-AC-05 pins all seven mount artifacts and scopes global selectors", () => {
   const dir = join(import.meta.dirname, "../../../vendor/torchlink-mount");
   const info = JSON.parse(readFileSync(join(dir, "provenance.json"), "utf8"));
-  expect(info.commit).toBe("4200b10d1a23cb15df561e2cb70f41f323df26f2");
+  expect(info.commit).toBe("d89382b2bed0868ae801229b4a1231f8f45642dc");
   expect(Object.keys(info.sha256)).toHaveLength(7);
   for (const [name, expected] of Object.entries(info.sha256))
     expect(

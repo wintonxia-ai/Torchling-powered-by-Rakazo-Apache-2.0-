@@ -56,6 +56,7 @@ import {
 import type { ArtifactTarget } from "../../../lib/pages/artifact-open";
 import { projectPageCards } from "../../../lib/pages/page-cards";
 import type { createSpaceRpc } from "../../../lib/query/rpc";
+import type { DirectRunReceipt } from "../../../lib/query/thread-events";
 import { useEventListener } from "../../../lib/use-event-listener";
 import { highlightMessage } from "../../torchling/history-jump";
 import type { ImportSetupTarget } from "../bots/import-setup-card";
@@ -65,6 +66,7 @@ import type { GalleryImage } from "./image-gallery";
 import { galleryImageKey, ImageGalleryProvider } from "./image-gallery";
 import { MessageView } from "./message-view";
 import { QuoteSelectionButton } from "./quote-selection-button";
+import { RunReceipt } from "./RunReceipt";
 import { useReplyAnnouncement } from "./use-reply-announcement";
 
 /** Bubbles stop at a readable line length instead of stretching with wide windows. */
@@ -83,6 +85,9 @@ export const Transcript = memo(function Transcript({
   scrollRequest,
   onScrollRequestHandled,
   followRequest,
+  pendingReceipts,
+  receipt,
+  retryReceipt,
   artifactTarget,
   transcript,
   meId,
@@ -127,6 +132,9 @@ export const Transcript = memo(function Transcript({
   onScrollRequestHandled: () => void;
   /** Changes when you send: the view moves to the end and follows the reply. */
   followRequest: number;
+  pendingReceipts?: ReadonlyMap<string, boolean>;
+  receipt?: DirectRunReceipt | null;
+  retryReceipt?: (runId: string) => void;
   artifactTarget: ArtifactTarget;
   transcript: FoldedTranscript<ThreadMessage>;
   meId?: string;
@@ -831,6 +839,17 @@ export const Transcript = memo(function Transcript({
                       />
                     </div>
                   </div>
+                  {message.role === "user" &&
+                    (receipt?.sourceMessageId === message.id ||
+                      pendingReceipts?.has(message.id)) && (
+                      <RunReceipt
+                        key={receipt?.sourceMessageId === message.id ? receipt.key : message.id}
+                        receipt={receipt?.sourceMessageId === message.id ? receipt : undefined}
+                        pendingAccepted={pendingReceipts?.get(message.id)}
+                        onRefresh={onRefresh}
+                        onRetry={retryReceipt}
+                      />
+                    )}
                   {!peerReceipt && messageReactions ? (
                     <div
                       data-testid="message-reactions"
@@ -855,6 +874,7 @@ export const Transcript = memo(function Transcript({
             );
           })}
           {running &&
+          !receipt &&
           !messages.some(
             (message) => message.id.startsWith("progress:") && liveMessageComposing(message.blocks),
           ) ? (

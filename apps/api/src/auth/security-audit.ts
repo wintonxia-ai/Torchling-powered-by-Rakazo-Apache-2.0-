@@ -175,6 +175,23 @@ export function procedureSecurityEvent(
   output?: unknown,
 ): SecurityEventInput | undefined {
   const procedure = path.join(".");
+
+  if (
+    ["voice.glossaryUpsert", "voice.glossaryDelete", "voice.glossaryImport"].includes(procedure)
+  ) {
+    if (
+      !isRecord(output) ||
+      typeof output.count !== "number" ||
+      (procedure === "voice.glossaryImport" && output.committed !== true)
+    )
+      return undefined;
+    return {
+      type: "approval.policy.changed",
+      userId: actor.userId,
+      spaceId: actor.spaceId,
+      metadata: { procedure, count: String(output.count) },
+    };
+  }
   const audited = AUDITED_PROCEDURES[procedure];
   if (!audited) return undefined;
   if (isRecord(output) && output.removed === false) return undefined;

@@ -209,9 +209,9 @@ const batchedAppAction: Scenario = {
       {
         kind: "ask",
         approvalEffectId: "batch-effect",
-        text: "Allow Googledrive create file, Gmail send email?",
+        text: "Allow Notion create page, Gmail send email?",
         detail:
-          "Googledrive create file\nFile name: Workshop notes.txt\n\nGmail send email\nTo email: sam@example.test\n\nGoogledrive create file\nText content: The workshop starts at ten on Friday. We will review the sample designs and choose two to prototype. Please bring a sketch and one question for the group. After the session, we will collect feedback and share the next steps.",
+          "Notion create page\nTitle: Workshop notes\n\nGmail send email\nTo email: sam@example.test\n\nNotion create page\nText content: The workshop starts at ten on Friday. We will review the sample designs and choose two to prototype. Please bring a sketch and one question for the group. After the session, we will collect feedback and share the next steps.",
         status: "pending",
         actions: approvalActions,
       },

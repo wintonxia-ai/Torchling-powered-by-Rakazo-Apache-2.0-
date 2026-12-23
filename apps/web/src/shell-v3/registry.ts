@@ -69,6 +69,12 @@ const legacyPanels = [
   ["collaboration", "manage/collaboration"],
 ] as const;
 
+export function retiredSpaceTarget(pathname: string) {
+  return /^\/(?:w|torchling)\/space\/(?:drive|google-?drive|gdrive)\/*$/i.test(pathname)
+    ? "/w/space/board"
+    : undefined;
+}
+
 export function legacyWorkspaceTarget(pathname: string, params: URLSearchParams) {
   switch (pathname.replace(/\/$/, "")) {
     case "/admin":
@@ -95,6 +101,7 @@ export function skillsRedirect(pathname: string) {
 }
 
 export function workspaceRoute(pathname: string, params: URLSearchParams) {
+  if (retiredSpaceTarget(pathname)) return "space/board";
   const [, base, leaf, part, id] = pathname.replace(/\/+$/, "").split("/");
   if (base === "w" && leaf === "settings") return `settings/${part ?? "general"}`;
   if (skillsRedirect(pathname)) return "capability/skills";

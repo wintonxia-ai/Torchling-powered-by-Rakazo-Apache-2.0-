@@ -11,6 +11,7 @@ import {
 import type { GroupAvatarMember } from "@rakazo/ui-web";
 import { useCallback, useMemo } from "react";
 import type { ArtifactTarget } from "../../../lib/pages/artifact-open";
+import { directRunReceipt } from "../../../lib/query/thread-events";
 import { FALLBACK_BOT_COLOR } from "./chat-shared";
 import { resolveTranscriptMemberName as groupTranscriptMemberName } from "./transcript-member-name";
 
@@ -98,6 +99,7 @@ export function useTranscriptView({
     resolveMemberName,
     /** What the transcript draws from the open chat's snapshot. */
     transcriptProps: {
+      receipt: directRunReceipt(activeSnapshot, meId, active?.spaceId),
       transcript,
       artifactTarget,
       olderCursor: activeSnapshot?.olderCursor ?? null,

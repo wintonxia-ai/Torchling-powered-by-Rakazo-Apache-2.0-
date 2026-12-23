@@ -54,7 +54,14 @@ const WEB_SPEECH_SERVICE_ERRORS = new Set([
   "language-not-supported",
 ]);
 
+export function enterpriseDictation() {
+  return (
+    import.meta.env.VITE_TORCHLING_V3 === "1" ||
+    import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1"
+  );
+}
 export function webSpeechAvailable(): boolean {
+  if (enterpriseDictation()) return false;
   return Boolean(speechRecognitionCtor());
 }
 
@@ -88,6 +95,7 @@ export function prefersServerDictation(): boolean {
 }
 
 export function usesServerDictation(transcribe: boolean | undefined): boolean {
+  if (enterpriseDictation()) return transcribe === true;
   return (
     (prefersServerDictation() && transcribe !== false) ||
     Boolean(desktopBridge()?.speech && transcribe) ||
@@ -214,6 +222,9 @@ function audioContextCtor(): (new () => AudioContext) | undefined {
 }
 
 export class Dictation {
+  get enterprise() {
+    return enterpriseDictation();
+  }
   private snapshot: DictationSnapshot = IDLE;
   private watchers = new Set<(s: DictationSnapshot) => void>();
   private recognition: SpeechRecognitionLike | null = null;
@@ -306,6 +317,7 @@ export class Dictation {
     mode: DictationMode;
     callId?: string;
     transcribe?: boolean;
+    enterprise?: boolean;
     autoLanguage?: boolean;
     endpointMs?: number;
     onFinal: (text: string) => void;
@@ -314,6 +326,10 @@ export class Dictation {
     this.requestCallId = opts.callId;
     const mine = this.token;
     const spaceId = selectedSpaceId();
+    if ((opts.enterprise || enterpriseDictation()) && opts.transcribe !== true) {
+      this.set({ ...IDLE, error: "企业听写服务暂不可用，请重试" });
+      return;
+    }
     if (opts.autoLanguage && opts.transcribe === false) {
       this.set({
         ...IDLE,
@@ -328,7 +344,7 @@ export class Dictation {
     // Desktop system speech is a fallback for an unconfigured transcription provider.
     // An unknown capability is not a refusal: a device whose browser cannot hold the
     // microphone open goes to the server even before the voice status has loaded.
-    if (opts.autoLanguage || usesServerDictation(opts.transcribe)) {
+    if (opts.enterprise || opts.autoLanguage || usesServerDictation(opts.transcribe)) {
       await this.listenRecorder(
         mine,
         opts.mode,
@@ -692,6 +708,10 @@ export class Dictation {
       timer = setTimeout(() => abort.abort(new Error(timedOutMessage)), VOICE_RESPONSE_TIMEOUT_MS);
       const audioBase64 = await blobToBase64(blob);
       if (this.token !== mine) return;
+      if (enterpriseDictation() && spaceId !== selectedSpaceId()) {
+        this.failListening(mine, "空间已切换，请重新录音");
+        return;
+      }
       const res = await withAbort(
         fetch("/api/voice/transcribe", {
           method: "POST",

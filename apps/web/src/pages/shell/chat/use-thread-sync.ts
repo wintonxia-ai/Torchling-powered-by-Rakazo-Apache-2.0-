@@ -1,3 +1,4 @@
+import { useTimeout } from "@rakazo/chat-ui/hooks";
 import type {
   AppBootstrap,
   Bot,
@@ -143,6 +144,41 @@ export function useThreadSync({
     return own;
   }
 
+  // All recovery hints share the open thread's event refresh queue. Timers only
+  // read the committed snapshot, even when the feed has stopped completely.
+  const recovery = useRef<{ id: string; read: () => Promise<void> } | null>(null);
+  const recover = () => {
+    const target = recovery.current;
+    if (target && target.id === activeBotId.current && !inGroup && !pinnedAroundRef.current)
+      void bestEffort("check reply status", target.read());
+  };
+  useEventListener(window, "focus", recover);
+  useEventListener(window, "online", recover);
+  useEventListener(document, "visibilitychange", () => {
+    if (document.visibilityState === "visible") recover();
+  });
+  const [tick, setTick] = useState(0);
+  const watching =
+    active &&
+    active.id === snapshot?.botId &&
+    active.threadId === snapshot?.threadId &&
+    snapshot?.run?.trigger === "user" &&
+    (snapshot.run.status === "queued" || snapshot.run.status === "running");
+  useTimeout(
+    () => {
+      recover();
+      setTick((t) => t + 1);
+    },
+    watching ? 20_000 : null,
+    JSON.stringify([
+      meId,
+      active?.spaceId,
+      active?.threadId,
+      snapshot?.run?.id,
+      snapshot?.cursor,
+      tick,
+    ]),
+  );
   const threadRefreshEpoch = useRef(0);
   const [threadRead, setThreadRead] = useState<{
     botId: string;
@@ -445,8 +481,10 @@ export function useThreadSync({
     )
       commitSnapshot(cachedThread);
     const sidebarRefresh = createRefreshCoalescer(() => refreshBots());
-    const snapshotRefresh = createRefreshCoalescer(() => refreshThread(active.id));
     const abort = new AbortController();
+    const snapshotRefresh = createRefreshCoalescer(() => refreshThread(active.id, abort.signal));
+    recovery.current = { id: active.id, read: snapshotRefresh.invalidate };
+    let subscribed = false;
     const avatarSource = newLogoAvatarActivitySource();
     void runThreadSubscription({
       signal: abort.signal,
@@ -473,12 +511,16 @@ export function useThreadSync({
         }
       },
       loadHead: () => rpc.threads.head({ botId: active.id }, { signal: abort.signal }),
-      refresh: () => refreshThread(active.id, abort.signal),
+      refresh: snapshotRefresh.invalidate,
       currentSnapshot: () => snapshotRef.current,
-      subscribe: (cursor, signal) =>
-        openLogoAvatarActivityFeed(avatarSource, snapshotRef.current, cursor, signal, () =>
+      subscribe: (cursor, signal) => {
+        if (subscribed && !pinnedAroundRef.current)
+          void bestEffort("refresh reconnected thread", snapshotRefresh.invalidate());
+        subscribed = true;
+        return openLogoAvatarActivityFeed(avatarSource, snapshotRef.current, cursor, signal, () =>
           rpc.threads.subscribe({ botId: active.id, cursor }, { signal }),
-        ),
+        );
+      },
       beforeEvent: (event) => {
         webLogoAvatarActivity.apply(avatarSource, event);
         rememberTerminalRun(terminalRunReceipts.current, event);
@@ -538,6 +580,7 @@ export function useThreadSync({
       },
     });
     return () => {
+      recovery.current = null;
       sidebarRefresh.dispose();
       snapshotRefresh.dispose();
       abort.abort();
@@ -667,7 +710,8 @@ export function useThreadSync({
     }
     const id = activeBotId.current;
     if (!id) return;
-    await refreshThreadRef.current(id);
+    if (recovery.current?.id === id) await recovery.current.read();
+    else await refreshThreadRef.current(id);
   }, []);
 
   return {

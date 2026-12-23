@@ -6,6 +6,7 @@ import type {
 } from "@rakazo/contracts";
 import { PluginPartSchema } from "@rakazo/contracts";
 import { catalogItemKey } from "./connection-catalog.js";
+import { isRetiredConnector } from "./featured-connectors.js";
 
 export const PLUGIN_CATEGORIES = [
   "productivity",
@@ -43,7 +44,6 @@ const REGISTRY_CATEGORIES: Record<string, PluginCategory> = {
 
 const NAMED_CATEGORIES: Record<PluginCategory, readonly string[]> = {
   productivity: [
-    "google-drive",
     "google-calendar",
     "google-docs",
     "google-sheets",
@@ -273,6 +273,7 @@ export function managedAppFor<T extends { name: string; slug: string }>(
   entry: Pick<PluginMarketplaceEntry, "name" | "displayName">,
   apps: readonly T[],
 ): T | undefined {
+  if (isRetiredConnector(entry.name, entry.displayName)) return undefined;
   const keys = new Set([brandKey(entry.displayName), brandKey(entry.name)].filter(Boolean));
   return apps.find((app) => keys.has(brandKey(app.name)) || keys.has(brandKey(app.slug)));
 }
@@ -289,10 +290,12 @@ export function browsablePlugins(
   const plugins: PluginMarketplaceEntry[] = [];
   const appIndex = new Map<string, number>();
   managed.forEach((app, index) => {
+    if (isRetiredConnector(app.slug, app.name, app.connectorId)) return;
     for (const key of [brandKey(app.name), brandKey(app.slug)])
       if (key && !appIndex.has(key)) appIndex.set(key, index);
   });
   for (const entry of entries) {
+    if (isRetiredConnector(entry.name, entry.displayName, entry.source)) continue;
     const found = [brandKey(entry.displayName), brandKey(entry.name)]
       .map((key) => (key ? appIndex.get(key) : undefined))
       .filter((index) => index !== undefined);

@@ -13,6 +13,8 @@ import {
   availableChatApps,
   deadlineSignal,
   isAvailableChatApp,
+  isRetiredConnector,
+  isRetiredConnectorTool,
   withAbort,
 } from "@rakazo/core";
 import type { Prisma } from "@rakazo/db";
@@ -190,6 +192,15 @@ export function connectionsRoutes(ctx: RouterContext) {
     return result;
   }
 
+  function requireAvailable(input: { provider: string; connectorId?: string }) {
+    if (isRetiredConnector(input.provider, input.connectorId)) throw new IsolationError();
+  }
+  async function checkExisting(actor: Actor, id: string) {
+    const existing = await findManagedConnection(deps.prisma, actor, id);
+    if (!existing) throw new IsolationError();
+    requireAvailable(existing);
+  }
+
   return {
     connections: {
       catalog: authed.connections.catalog.handler(async ({ context, input }) => {
@@ -205,11 +216,15 @@ export function connectionsRoutes(ctx: RouterContext) {
           : deps.connectors.managedProviders();
         const catalogs = await Promise.all(
           providers.map(async (provider): Promise<ConnectorCatalogItem[]> => {
+            if (isRetiredConnector(provider.describe().id)) return [];
             try {
-              const [items, reconnectRefs] = await Promise.all([
+              const [catalog, reconnectRefs] = await Promise.all([
                 provider.catalog(adapterContext, input.query),
                 provider.listReconnectRefs?.(adapterContext).catch(() => []) ?? [],
               ]);
+              const items = catalog.filter(
+                (item) => !isRetiredConnector(item.slug, item.name, item.connectorId),
+              );
               const nowConnected = items.filter((item) => item.connected).map((item) => item.slug);
               if (nowConnected.length > 0 || reconnectRefs.length > 0) {
                 await reconcileConnections(
@@ -243,9 +258,11 @@ export function connectionsRoutes(ctx: RouterContext) {
           .map((item) => (isAvailableChatApp(item, chatApps) ? { ...item, chatApp: true } : item));
       }),
       list: authed.connections.list.handler(async ({ context }) => {
-        const rows = await deps.prisma.connection.findMany({
-          where: await connectionListIn(deps.prisma, context.actor),
-        });
+        const rows = (
+          await deps.prisma.connection.findMany({
+            where: await connectionListIn(deps.prisma, context.actor),
+          })
+        ).filter((row) => !isRetiredConnector(row.provider, row.connectorId));
         const managed = rows.some((row) => row.organizationId)
           ? await managedOrganizationId(deps.prisma, context.actor)
           : null;
@@ -284,27 +301,34 @@ export function connectionsRoutes(ctx: RouterContext) {
           return connectionDto(row, managed);
         });
       }),
-      begin: authed.connections.begin.handler(({ context, input }) =>
-        beginConnection(deps, context, input),
-      ),
+      begin: authed.connections.begin.handler(async ({ context, input }) => {
+        requireAvailable(input);
+        return beginConnection(deps, context, input);
+      }),
       beginForOrganization: authed.connections.beginForOrganization.handler(
         async ({ context, input }) => {
+          requireAvailable(input);
           const organizationId = await requireConnectionOrganization(deps.prisma, context.actor);
           return beginConnection(deps, context, input, organizationId);
         },
       ),
       reconnectOrganization: authed.connections.reconnectOrganization.handler(
-        ({ context, input }) => reconnectOrganizationConnection(deps, context, input.connectionId),
+        async ({ context, input }) => {
+          await checkExisting(context.actor, input.connectionId);
+          return reconnectOrganizationConnection(deps, context, input.connectionId);
+        },
       ),
-      complete: authed.connections.complete.handler(({ context, input }) =>
-        completeConnection(deps, context, input),
-      ),
+      complete: authed.connections.complete.handler(async ({ context, input }) => {
+        await checkExisting(context.actor, input.connectionId);
+        return completeConnection(deps, context, input);
+      }),
       rename: authed.connections.rename.handler(async ({ context, input }) => {
         const { actor } = context;
         const row = await deps.prisma
           .$transaction(async (tx) => {
             const existing = await findManagedConnection(tx, actor, input.connectionId);
             if (!existing) throw new IsolationError();
+            requireAvailable(existing);
             return tx.connection.update({
               where: { id: existing.id },
               data: { displayName: input.displayName },
@@ -318,6 +342,7 @@ export function connectionsRoutes(ctx: RouterContext) {
         revokeConnection(deps, context, input),
       ),
       tools: authed.connections.tools.handler(async ({ context, input }) => {
+        if (isRetiredConnector(input.provider, input.connectorId)) return [];
         const connector = deps.connectors.managed(input.connectorId);
         if (!connector) return [];
         const rows = await deps.prisma.connection.findMany({
@@ -343,6 +368,7 @@ export function connectionsRoutes(ctx: RouterContext) {
           adapterContext.signal.throwIfAborted();
           const appTools = new Map<string, AppPermissionTool>();
           for (const tool of tools) {
+            if (isRetiredConnectorTool(tool.name, tool.route)) continue;
             if (tool.batch || isLazyCatalogControlRoute(tool.route)) continue;
             const approvalKey = appToolApprovalKey(tool.route) ?? tool.name;
             const key = approvalKey.toLowerCase();

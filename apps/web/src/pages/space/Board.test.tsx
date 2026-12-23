@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-
+import { withEventMeta } from "@orpc/client";
 import type { Deferred } from "@rakazo/core/test-async";
 import { deferred, flush } from "@rakazo/core/test-async";
 import type * as UiWeb from "@rakazo/ui-web";
@@ -10,6 +10,8 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, expect, it, vi } from "vitest";
+import { QueryUserProvider, spaceQueries } from "../../lib/query/query";
+import { SpaceRpcProvider } from "../../lib/query/space-rpc";
 
 const api = vi.hoisted(() => ({
   boards: { subscribe: vi.fn() },
@@ -378,6 +380,14 @@ function liveStream() {
         },
       }),
     },
+    frame: (id: string, spaceId = "home") =>
+      pending?.resolve({
+        done: false,
+        value: withEventMeta(
+          { spaceId, createdAt: new Date().toISOString(), ticketId: undefined },
+          { id },
+        ),
+      }),
     event: (ticketId: string) => pending?.resolve({ done: false, value: { ticketId } }),
     end: () => pending?.resolve({ done: true, value: undefined }),
     error: () => pending?.reject(new Error("Disconnected")),
@@ -424,6 +434,7 @@ it("saves only edits and refreshes comments for the open ticket", async () => {
       tickets: [ticket("Ship", "ticket-1", "doing", "RAK-1", "bot-2", "Bot updated the details")],
     });
     await act(async () => live.event("ticket-1"));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 80)));
     await settle();
     expect(page.container.querySelector('[data-testid="ticket-comments"]')?.textContent).toContain(
       "Bot progress",
@@ -451,37 +462,159 @@ it("saves only edits and refreshes comments for the open ticket", async () => {
   }
 });
 
-it("closes the subscription before retrying a failed ticket refresh", async () => {
+it("aborts the old subscription on a space or identity change and ignores late frames", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers();
-  api.bots.list.mockResolvedValue([bot("bot-1", "Helper")]);
+  const first = liveStream();
+  const second = liveStream();
+  const third = liveStream();
+  api.boards.subscribe
+    .mockReset()
+    .mockResolvedValueOnce(first.stream)
+    .mockResolvedValueOnce(second.stream)
+    .mockResolvedValueOnce(third.stream);
+  api.bots.list.mockReset().mockResolvedValue([]);
+  api.tickets.list.mockReset();
+  const rootNode = document.createElement("div");
+  const root = createRoot(rootNode);
+  async function switchTo(user: string, space: string, title: string) {
+    api.tickets.list.mockResolvedValueOnce({
+      tickets: [{ ...ticket(title, "same-id"), spaceId: space }],
+    });
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={client}>
+          <QueryUserProvider value={user}>
+            <SpaceRpcProvider spaceId={space}>
+              <MemoryRouter>
+                <BoardPage embedded />
+              </MemoryRouter>
+            </SpaceRpcProvider>
+          </QueryUserProvider>
+        </QueryClientProvider>,
+      ),
+    );
+    await settle();
+    expect(rootNode.textContent).toContain(title);
+  }
+  try {
+    await switchTo("alice", "one", "First project");
+    await switchTo("alice", "two", "Second project");
+    expect(api.boards.subscribe.mock.calls[0]?.[1].signal.aborted).toBe(true);
+    expect(rootNode.textContent).not.toContain("First project");
+    await switchTo("bob", "two", "Another account");
+    expect(api.boards.subscribe.mock.calls[1]?.[1].signal.aborted).toBe(true);
+    expect(api.boards.subscribe.mock.calls[2]?.[1].signal.aborted).toBe(false);
+    expect(rootNode.textContent).not.toContain("Second project");
+    await act(async () => {
+      first.frame("invalidate", "one");
+      second.frame("invalidate", "two");
+      third.frame("invalidate", "one");
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(api.tickets.list).toHaveBeenCalledTimes(3);
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("quietly receives three 20-second heartbeats over 65 seconds without reading again", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers();
+  api.bots.list.mockReset().mockResolvedValue([]);
+  api.tickets.list.mockReset().mockResolvedValue({ tickets: [] });
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  const live = liveStream();
+  const page = await renderBoard(live.stream);
+  try {
+    for (let i = 0; i < 3; i++) {
+      await act(async () => vi.advanceTimersByTimeAsync(20_000));
+      await act(async () => live.frame("heartbeat"));
+    }
+    await act(async () => vi.advanceTimersByTimeAsync(5000));
+    expect(api.boards.subscribe).toHaveBeenCalledTimes(1);
+    expect(api.boards.subscribe.mock.calls[0]?.[1].signal.aborted).toBe(false);
+    expect(api.tickets.list).toHaveBeenCalledTimes(1);
+    expect(api.bots.list).toHaveBeenCalledTimes(1);
+    expect(invalidate).not.toHaveBeenCalled();
+    await act(async () => live.frame("invalidate"));
+    await act(async () => vi.advanceTimersByTimeAsync(80));
+    expect(api.tickets.list).toHaveBeenCalledTimes(2);
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: spaceQueries(null, null).tickets.comments.key(),
+    });
+  } finally {
+    await page.cleanup();
+    vi.useRealTimers();
+  }
+});
+
+it("joins the opening read and merges a burst into one trailing read per flight", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers();
+  api.bots.list.mockResolvedValue([]);
+  const first = deferred<{ tickets: never[] }>();
+  const second = deferred<{ tickets: never[] }>();
   api.tickets.list
     .mockReset()
-    .mockResolvedValueOnce({ tickets: [] })
-    .mockRejectedValueOnce(new Error("Refresh failed"))
-    .mockResolvedValue({ tickets: [ticket("After retry", "ticket-1")] });
-  const next = vi.fn(() => new Promise<IteratorResult<{ ticketId?: string }>>(() => {}));
-  const page = await renderBoard({ [Symbol.asyncIterator]: () => ({ next }) });
+    .mockReturnValueOnce(first.promise)
+    .mockReturnValueOnce(second.promise)
+    .mockResolvedValue({ tickets: [] });
+  const invalidate = vi.spyOn(client, "invalidateQueries");
+  const live = liveStream();
+  const page = await renderBoard(live.stream);
+  const burst = async () => {
+    for (let n = 0; n < 4; n++) await act(async () => live.event("ticket-1"));
+    await act(async () => vi.advanceTimersByTimeAsync(80));
+  };
   try {
-    const firstSignal = api.boards.subscribe.mock.calls[0]![1].signal as AbortSignal;
-    expect(firstSignal.aborted).toBe(true);
-    expect(next).not.toHaveBeenCalled();
-    expect(api.boards.subscribe).toHaveBeenCalledTimes(1);
-
-    await act(async () => vi.advanceTimersByTimeAsync(1_000));
-    expect(api.boards.subscribe).toHaveBeenCalledTimes(2);
-    const retrySignal = api.boards.subscribe.mock.calls[1]![1].signal as AbortSignal;
-    expect(retrySignal).not.toBe(firstSignal);
-    expect(retrySignal.aborted).toBe(false);
-    expect(page.container.textContent).toContain("After retry");
-
+    await burst();
+    expect(api.tickets.list).toHaveBeenCalledTimes(1);
+    await act(async () => first.resolve({ tickets: [] }));
+    expect(api.tickets.list).toHaveBeenCalledTimes(2);
+    expect(invalidate).toHaveBeenCalledOnce();
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: spaceQueries(null, null).tickets.comments.queryKey({
+        input: { ticketId: "ticket-1" },
+      }),
+    });
+    await burst();
+    await burst();
+    expect(api.tickets.list).toHaveBeenCalledTimes(2);
+    await act(async () => second.resolve({ tickets: [] }));
+    expect(api.tickets.list).toHaveBeenCalledTimes(3);
+    await act(async () => live.event("ticket-2"));
     await page.cleanup();
-    expect(retrySignal.aborted).toBe(true);
-    await act(async () => vi.advanceTimersByTimeAsync(5_000));
-    expect(api.boards.subscribe).toHaveBeenCalledTimes(2);
+    await act(async () => vi.advanceTimersByTimeAsync(200));
+    expect(api.tickets.list).toHaveBeenCalledTimes(3);
+    expect(api.boards.subscribe.mock.calls[0]?.[1].signal.aborted).toBe(true);
   } finally {
     if (page.container.isConnected) await page.cleanup();
     vi.useRealTimers();
+  }
+});
+
+it("reuses the fresh board on a same-space return and hides tickets on stream refusal", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  api.bots.list.mockReset().mockResolvedValue([]);
+  api.tickets.list.mockReset().mockResolvedValue({ tickets: [ticket("Cached", "t")] });
+  const first = await renderBoard();
+  await first.cleanup();
+  const second = await renderBoard();
+  expect(second.container.textContent).toContain("Cached");
+  expect(api.tickets.list).toHaveBeenCalledTimes(1);
+  expect(api.bots.list).toHaveBeenCalledTimes(1);
+  await second.cleanup();
+  const denied = await renderBoard(undefined, Object.assign(Error("Rejected"), { status: 403 }));
+  try {
+    expect(denied.container.textContent).not.toContain("Cached");
+    expect(
+      client.getQueryData(spaceQueries(null, null).tickets.list.queryKey({ input: {} })),
+    ).toBeUndefined();
+  } finally {
+    await denied.cleanup();
   }
 });
 

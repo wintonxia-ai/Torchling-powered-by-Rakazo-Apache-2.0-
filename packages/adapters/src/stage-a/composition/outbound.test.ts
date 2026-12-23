@@ -56,7 +56,7 @@ const tool = {
   inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
 };
 
-async function loopback(useTool = false) {
+async function loopback(useTool = false, mimo?: "plain" | "thinking") {
   const requests: string[] = [];
   const server = createServer(async (req, res) => {
     if (req.url !== "/v1/chat/completions" || req.method !== "POST")
@@ -68,6 +68,7 @@ async function loopback(useTool = false) {
     const delta = call
       ? {
           role: "assistant",
+          ...(mimo === "thinking" ? { reasoning_content: "fixture thought" } : {}),
           tool_calls: [
             {
               index: 0,
@@ -109,7 +110,7 @@ async function loopback(useTool = false) {
       limit,
       async (r) => body(r.id),
     );
-    const model = ref("deepseek-chat");
+    const model = ref(mimo ? "mimo-v2.6-flash" : "deepseek-chat");
     const { actorMode, ...base } = subject;
     const actor = { ...base, actorMode, position, eligibleModels: [model] };
     const read = action("read");
@@ -152,14 +153,16 @@ async function loopback(useTool = false) {
       ...encodeConversation(step),
       tools,
       executeTool,
-      model: {
-        provider: "openai-compatible",
-        id: model.id,
-        allowPrivateEndpoint: true,
-        baseUrl: "http://127.0.0.1:" + port + "/v1",
-        contextWindow: 128000,
-        maxTokens: 4096,
-      },
+      model: mimo
+        ? { provider: "xiaomi", id: model.id, apiKey: "local-fixture" }
+        : {
+            provider: "openai-compatible",
+            id: model.id,
+            allowPrivateEndpoint: true,
+            baseUrl: "http://127.0.0.1:" + port + "/v1",
+            contextWindow: 128000,
+            maxTokens: 4096,
+          },
     };
     await withAuthorizedTurn(
       {
@@ -181,7 +184,16 @@ async function loopback(useTool = false) {
       },
       async () => {
         const events = [];
-        for await (const event of new PiAgentRuntime({ stageA: stageAHooks }).run(input, {
+        for await (const event of new PiAgentRuntime({
+          stageA: stageAHooks,
+          modelFetch: mimo
+            ? async (_url, init) =>
+                fetch("http://127.0.0.1:" + port + "/v1/chat/completions", {
+                  method: "POST",
+                  body: String(init?.body),
+                })
+            : undefined,
+        }).run(input, {
           signal: AbortSignal.timeout(12000),
         }))
           events.push(event);
@@ -470,3 +482,99 @@ it("accepts only the declared empty assistant reasoning placeholder on a subsequ
   ])
     expect(() => checkBody(body(extra), step, attempt)).toThrow("出站历史");
 });
+
+it.each(["plain", "thinking"] as const)(
+  "MiMo 2.6 Flash validates both requests after a %s tool call",
+  async (mode) => {
+    const l = await loopback(true, mode);
+    try {
+      await l.run([...prior]);
+      expect(l.requests).toHaveLength(2);
+      expect(l.executeTool).toHaveBeenCalledOnce();
+      expect(JSON.parse(l.requests[1]!)).toMatchObject({ model: "mimo-v2.6-flash" });
+      expect(received(l.requests[1]!).slice(-2)).toEqual([
+        {
+          role: "assistant",
+          content: null,
+          reasoning_content: "",
+          tool_calls: [
+            {
+              id: "call_A",
+              type: "function",
+              function: { name: "skill_read", arguments: JSON.stringify({ name: "a" }) },
+            },
+          ],
+        },
+        { role: "tool", tool_call_id: "call_A", content: JSON.stringify({ content: "技能资料" }) },
+      ]);
+    } finally {
+      l.close();
+    }
+  },
+  30000,
+);
+
+it.each([
+  "reasoning",
+  "metadata",
+  "arguments",
+  "tool-name",
+  "result-id",
+  "tool-content",
+  "null",
+  "tools",
+])(
+  "blocks a changed %s before the second MiMo POST",
+  async (change) => {
+    const l = await loopback(true, "thinking");
+    try {
+      await expect(
+        l.run([], false, (data) => {
+          const assistant = data.messages.find((m) => m.tool_calls);
+          if (!assistant) return;
+          const call = assistant.tool_calls![0] as {
+            function: { arguments: string; name: string };
+          };
+          const result = data.messages.at(-1)!;
+          switch (change) {
+            case "reasoning":
+              Object.assign(assistant, { reasoning_content: "private" });
+              break;
+            case "metadata":
+              Object.assign(assistant, { metadata: {} });
+              break;
+            case "arguments":
+              call.function.arguments = "{}";
+              break;
+            case "tool-name":
+              call.function.name = "other";
+              break;
+            case "result-id":
+              result.tool_call_id = "other";
+              break;
+            case "tool-content":
+              result.content = "tampered";
+              break;
+            case "null":
+              assistant.content = "";
+              break;
+            case "tools":
+              Object.assign(data, { tools: [{ function: { name: "other" } }] });
+              break;
+          }
+        }),
+      ).rejects.toThrow(
+        change === "tools"
+          ? /未获准的工具/
+          : change === "reasoning"
+            ? /出站历史与本轮输入不一致 \[reasoning@1\]/
+            : /出站历史/,
+      );
+      expect(l.requests).toHaveLength(1);
+      expect(l.executeTool).toHaveBeenCalledOnce();
+    } finally {
+      l.close();
+    }
+  },
+  30000,
+);

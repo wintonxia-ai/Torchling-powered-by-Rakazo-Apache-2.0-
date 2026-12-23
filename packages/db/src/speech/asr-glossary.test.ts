@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import type { PrismaClient } from "../database/client.js";
 import { applyAsrGlossary, defaultAsrGlossary } from "./apply-asr-glossary.js";
-import { correctVoiceTranscript } from "./asr-glossary.js";
+import { correctVoiceTranscript, effectiveEntries, preflightGlossary } from "./asr-glossary.js";
 
 const pair = (wrong_text: string, correct_text: string) => ({
   kind: "misheard" as const,
@@ -56,4 +56,22 @@ it("falls back when the optional capability is not installed and skips silence",
   expect((await correctVoiceTranscript(prisma, actor, "聚灵")).text).toBe("炬灵");
   expect((await correctVoiceTranscript(prisma, actor, "  ")).text).toBe("  ");
   expect($transaction).toHaveBeenCalledOnce();
+});
+
+it("keeps a personal case-insensitive pin over the organization correction after the last free slot is used", () => {
+  const org = [
+    pair("NexusOne", "旧称"),
+    ...Array.from({ length: 998 }, (_, i) => pair("组织" + i, "正写" + i)),
+  ];
+  const data = { org, personal: [] };
+  const { entries, issues } = preflightGlossary(data, "personal", "个人补充\nNEXUSONE\n超限");
+  expect(issues.map((item) => item.line)).toEqual([3]);
+  const merged = effectiveEntries(org, entries);
+  expect(merged).toHaveLength(1000);
+  expect(applyAsrGlossary("NexusOne 组织997", merged).text).toBe("NEXUSONE 正写997");
+  expect(effectiveEntries([...org, pair("新增", "企业新词")], entries)).toEqual([
+    entries[1],
+    ...org.slice(1),
+    pair("新增", "企业新词"),
+  ]);
 });

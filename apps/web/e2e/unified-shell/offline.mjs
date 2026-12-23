@@ -249,14 +249,7 @@ await runOffline(
       await other.close();
       await p.bringToFront();
     }
-    for (const name of [
-      "回收站",
-      "谷歌云盘",
-      "企业公共空间",
-      "私人工作空间",
-      "产品设计组",
-      "产品开发",
-    ]) {
+    for (const name of ["回收站", "企业公共空间", "私人工作空间", "产品设计组", "产品开发"]) {
       await run(name, async () => {
         await link("空间范围", name).click();
         await nav("空间范围").locator("[aria-current=page]").filter({ hasText: name }).waitFor();

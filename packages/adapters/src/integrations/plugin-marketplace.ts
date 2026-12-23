@@ -1,5 +1,10 @@
 import type { PluginMarketplaceCatalog, PluginMarketplaceEntry } from "@rakazo/contracts";
-import { comparePlugins, matchesPluginQuery, pluginCategory } from "@rakazo/core";
+import {
+  comparePlugins,
+  isRetiredConnector,
+  matchesPluginQuery,
+  pluginCategory,
+} from "@rakazo/core";
 import { z } from "zod";
 import type { PluginCompleteness, PluginTextReader } from "./plugin-connectors.js";
 import {
@@ -88,6 +93,10 @@ export function parsePluginMarketplace(
               ? `${source.url}#${source.path.replace(/^\.?\//, "")}`
               : source.url;
       const ref = parsePluginSource(from);
+      if (isRetiredConnector(entry.name, from)) {
+        skipped++;
+        continue;
+      }
       if (new URL(ref.gitUrl).hostname !== "github.com") throw new Error("Unsupported plugin host");
       if (typeof source !== "string" && "sha" in source && ref.ref && ref.ref !== source.sha)
         throw new Error("Conflicting plugin pin");
@@ -299,6 +308,7 @@ export function createPluginMarketplace(read: PluginTextReader = readPublicPlugi
       if (!detail?.parts) return [];
       const dir = entry.installedSource.slice(prefix.length);
       const manifest = detail.manifest;
+      if (isRetiredConnector(manifest?.displayName)) return [];
       return [
         {
           ...entry,

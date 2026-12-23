@@ -1013,6 +1013,28 @@ describe("signed company speech", () => {
     ).toThrow();
     expect(fetch).not.toHaveBeenCalled();
   });
+  it("sends each local prompt only with its own audio and never changes the connection", async () => {
+    const apiKey = serializeOpenAiCompatibleVoiceSecret(dictation, undefined, {
+      localVoice,
+      dictationOnly: true,
+    });
+    const fetch = vi.fn(async () => answer(stt, { text: "听写" }));
+    const adapter = new OpenAiCompatibleVoiceProvider({ localVoice, fetch });
+    await Promise.all(
+      ["个人甲", "个人乙", undefined].map((localPrompt) =>
+        adapter.transcribe(
+          { apiKey, localPrompt, audio: new Uint8Array([1]), mimeType: "audio/webm" },
+          ctx,
+        ),
+      ),
+    );
+    expect([0, 1, 2].map((i) => (calledInit(fetch, i).body as FormData).get("prompt"))).toEqual([
+      "个人甲",
+      "个人乙",
+      null,
+    ]);
+    expect(JSON.parse(apiKey)).not.toHaveProperty("transcriptionVocabulary");
+  });
   it("reconnects as dictation only without listing or synthesizing voices", async () => {
     const previous = serializeOpenAiCompatibleVoiceSecret(dual, undefined, { localVoice });
     const apiKey = serializeOpenAiCompatibleVoiceSecret(

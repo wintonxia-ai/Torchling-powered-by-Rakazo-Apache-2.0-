@@ -11,20 +11,21 @@ import { DesktopUpdatesProvider } from "./components/DesktopUpdates";
 import { I18nBootstrap } from "./components/I18nBootstrap";
 import { captureReferral } from "./lib/billing/referral";
 import { webLogoAvatarActivity } from "./lib/bots/logo-avatar-activity";
+import { getSnapshot as activeCall } from "./lib/calls/call-session";
+import { composerHoldsUnsavedWork } from "./lib/composer/composer-draft";
 import { applyUiDirection } from "./lib/locale/apply-ui-direction";
 import { resolveUiLocale } from "./lib/locale/ui-locale";
 import { clientUpdates } from "./lib/platform/client-update";
 import { reportCaughtReactError } from "./lib/platform/monitoring";
 import { markAfterPaint, markOnce } from "./lib/platform/performance";
-import { installPreloadRecovery } from "./lib/platform/preload-recovery";
+import { restorePreloadSnapshot } from "./lib/platform/preload-recovery";
 import { applyUiAppearance, watchSystemAppearance } from "./lib/preferences/ui-appearance";
 import { queryClient } from "./lib/query/query";
 import { registerServiceWorker } from "./pwa/register";
 import { lockStandaloneZoom } from "./pwa/standalone";
 
-
 markOnce("rk:renderer:module-evaluated");
-installPreloadRecovery();
+restorePreloadSnapshot(() => activeCall() !== null || composerHoldsUnsavedWork());
 clientUpdates().install();
 registerServiceWorker();
 lockStandaloneZoom();

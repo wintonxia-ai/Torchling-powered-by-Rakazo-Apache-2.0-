@@ -21,6 +21,10 @@ import {
 } from "../runs/run-state.js";
 import { takeLiveMessage, updateCloudAgentMessages } from "./thread-message-updates.js";
 
+/** Public receipt text shared by the worker, live feed and durable snapshot. */
+export const TOOL_REPLY_FAILURE = "本次回复未完成，工具结果未能继续处理。";
+export const INCOMPLETE_REPLY = "本次回复未完成，请检查状态。";
+
 /** A thread event as a client receives it from the live stream. */
 export type ThreadSnapshotEvent = {
   type: string;
@@ -35,7 +39,7 @@ export type ThreadSnapshotEvent = {
 
 /** A run as live events report it; a refresh brings the full record. */
 export type LiveThreadRun = Pick<Run, "id"> &
-  Partial<Omit<Run, "id" | "status">> & { status: string };
+  Partial<Omit<Run, "id" | "status">> & { status: string; toolStarted?: boolean };
 
 /**
  * A message as a thread holds it between refreshes. Rows built from live events (progress, tool
@@ -271,10 +275,31 @@ function reduce(prev: LiveThreadSnapshot, event: ThreadSnapshotEvent): LiveThrea
       activeRuns: activeChanged ? prev.activeRuns?.map(settle) : prev.activeRuns,
     };
   }
+  // Keep the guard independent of whether the UI chooses to render a tool step.
+  if (
+    !prev.groupId &&
+    event.runId &&
+    prev.run?.id === event.runId &&
+    (event.type === "agent.tool.called" || event.type === "agent.tool.completed")
+  ) {
+    const run = { ...prev.run, toolStarted: true };
+    prev = {
+      ...prev,
+      run,
+      activeRuns: prev.activeRuns?.map((r) => (r.id === event.runId ? run : r)),
+    };
+  }
   if (isRunTerminalEvent(event)) {
     const activeRuns = prev.activeRuns?.filter((candidate) => candidate.id !== event.runId);
     const nextMemberRun = activeRuns?.find((candidate) => candidate.botId === event.botId);
-    const failure = runFailureError(event);
+    const failure =
+      runFailureError(event) ??
+      (event.type === "run.failed" &&
+      !prev.groupId &&
+      event.runId &&
+      prev.messages.some((m) => m.role === "user" && m.runId === event.runId)
+        ? INCOMPLETE_REPLY
+        : null);
     const primaryEnded = prev.run?.id === event.runId ? prev.run : null;
     // In a group the failing run may be a member run rather than the displayed one, so look
     // it up in activeRuns as well or its error would be dropped with it.
@@ -292,8 +317,12 @@ function reduce(prev: LiveThreadSnapshot, event: ThreadSnapshotEvent): LiveThrea
           ? {
               ...endedRun,
               status: "failed",
-              error: failure,
-              ...(payload.retryable === true ? { retryable: true } : {}),
+              error: endedRun.toolStarted ? TOOL_REPLY_FAILURE : failure,
+              ...(payload.retryable === true &&
+              !endedRun.toolStarted &&
+              failure !== TOOL_REPLY_FAILURE
+                ? { retryable: true }
+                : {}),
             }
           : primaryEnded
             ? (activeRuns?.[0] ?? null)
@@ -351,7 +380,7 @@ function reduce(prev: LiveThreadSnapshot, event: ThreadSnapshotEvent): LiveThrea
       role: (payload.role as ThreadMessage["role"] | undefined) ?? "bot",
       blocks,
       botId: event.botId ?? (typeof payload.botId === "string" ? payload.botId : undefined),
-      runId: event.runId,
+      runId: event.runId ?? known?.runId,
       // An update can leave the call id out — the `end_call` marker does — so keep the one
       // the message already carries instead of dropping it out of its call.
       callId: typeof payload.callId === "string" ? payload.callId : known?.callId,
@@ -469,7 +498,14 @@ function replacedSubagent(message: LiveThreadMessage, agentIds: ReadonlySet<stri
  */
 export function applyThreadSendReceipt<S extends LiveThreadSnapshot>(
   snapshot: S | null,
-  receipt: { botId: string; runId: string; taskId: string; createdAt?: string },
+  receipt: {
+    botId: string;
+    runId: string;
+    taskId: string;
+    createdAt?: string;
+    userId?: string;
+    seq?: number;
+  },
   terminalRunIds: ReadonlySet<string> = new Set(),
 ): S | null {
   if (
@@ -487,6 +523,7 @@ export function applyThreadSendReceipt<S extends LiveThreadSnapshot>(
   const createdAt = receipt.createdAt ?? new Date().toISOString();
   const run: Run = {
     id: receipt.runId,
+    ...(receipt.userId ? { userId: receipt.userId } : {}),
     botId: receipt.botId,
     threadId: snapshot.threadId,
     taskId: receipt.taskId,
@@ -502,6 +539,16 @@ export function applyThreadSendReceipt<S extends LiveThreadSnapshot>(
   };
   return {
     ...snapshot,
+    // The live user message can arrive before threads.send returns its run id.
+    ...(receipt.seq === undefined
+      ? {}
+      : {
+          messages: snapshot.messages.map((m) =>
+            m.role === "user" && m.seq === receipt.seq && !m.runId
+              ? { ...m, runId: receipt.runId }
+              : m,
+          ),
+        }),
     run,
     activeRuns: [...currentRuns.filter((r) => isActive(r.status as RunStatus)), run],
   };

@@ -187,7 +187,7 @@ export function SettingsOverlay({
   // Settings are the account's, so they name no Space and the server reads the default one. Only
   // a Space's own page names its Space; billing and the organization follow the one open.
   const spaceId =
-    section === "models" && access.governed
+    (section === "voice" || section === "memory" || section === "models") && access.governed
       ? (access.home?.id ?? null)
       : section === "vault" && vaultSpace
         ? vaultSpace.id
@@ -612,27 +612,19 @@ export function SettingsOverlay({
                   <ModelSettingsOverlay embedded scope="account" onClose={requestClose} />
                 ) : null}
                 {section === "memory" ? (
-                  <MemorySettingsOverlay onBusyChange={setMemoryBusy} />
+                  <MemorySettingsOverlay
+                    enterprise={access.governed}
+                    onBusyChange={setMemoryBusy}
+                  />
                 ) : null}
                 {section === "voice" ? (
-                  <>
-                    {import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1" && (
-                      <div className="mb-5">
-                        <SectionHeading as="h2" variant="heading">
-                          企业语音
-                        </SectionHeading>
-                        <p className="mt-1 text-body-sm text-muted-foreground">
-                          全体成员使用此处选定的语音。连接时请填写企业专用凭据。
-                        </p>
-                      </div>
-                    )}
-                    <VoiceSettingsOverlay
-                      embedded
-                      scope="account"
-                      onClose={requestClose}
-                      onBusyChange={setVoiceBusy}
-                    />
-                  </>
+                  <VoiceSettingsOverlay
+                    embedded
+                    enterprise={access.governed}
+                    scope={access.governed ? "org" : "account"}
+                    onClose={requestClose}
+                    onBusyChange={setVoiceBusy}
+                  />
                 ) : null}
               </div>
             </div>

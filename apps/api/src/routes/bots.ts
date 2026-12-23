@@ -56,6 +56,8 @@ import {
   botModelCredentialAfter,
   botProfileLabelsChanged,
   commitBotUpdate,
+  companySpaces,
+  companyWorkspaceOrg,
   enqueueBotTorchLinkLifecycle,
   IsolationError,
   isRecordNotFound,
@@ -450,6 +452,33 @@ export function botsRoutes(ctx: RouterContext) {
         return { ok: true as const };
       }),
       update: authed.bots.update.handler(async ({ context, input }) => {
+        // Project and AI team ownership alone do not grant company identity edits.
+        if (
+          input.name !== undefined ||
+          input.color !== undefined ||
+          input.avatarSet !== undefined
+        ) {
+          const org = companyWorkspaceOrg();
+          if (org) {
+            const actor = context.actor;
+            const spaces = await companySpaces(deps.prisma, actor.userId);
+            const space = spaces?.find((item) => item.id === actor.spaceId);
+            if (
+              !space ||
+              (space.kind !== "private" &&
+                !(await deps.prisma.member.findFirst({
+                  where: {
+                    organizationId: org,
+                    userId: actor.userId,
+                    role: { in: ["owner", "admin"] },
+                    user: { deactivatedAt: null },
+                  },
+                  select: { id: true },
+                })))
+            )
+              throw new ORPCError("FORBIDDEN");
+          }
+        }
         const existing = await repos.getBot(context.actor, input.botId);
         if (input.sectionId) {
           const section = await deps.prisma.botSection.findFirst({

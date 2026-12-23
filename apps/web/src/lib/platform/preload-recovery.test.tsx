@@ -11,163 +11,141 @@ vi.mock("@lingui/react/macro", () => ({
 
 import { ErrorBoundary } from "../../components/ErrorBoundary";
 import {
-  importChunk,
-  installPreloadRecovery,
-  lazyComponent,
-  readPreloadRecoveryState,
+  connectPreloadSnapshot,
+  installPreloadGuard,
+  recoverChunkError,
   recoveringByReload,
   recoveryReload,
-} from "./preload-recovery";
+} from "./preload-guard";
+import { importChunk, lazyComponent } from "./preload-recovery";
 
-const uninstalls: Array<() => void> = [];
-
-afterEach(() => {
-  for (const uninstall of uninstalls.splice(0)) uninstall();
-  vi.unstubAllGlobals();
-});
-
-function createTarget(store = new Map<string, string>(), onLine = true, state = {}) {
-  let listener: EventListener | undefined;
+const key = "rk:preload-recovery";
+const state = "rk:preload-recovery-state";
+const failure = new TypeError("Failed to fetch dynamically imported module: /entry.js");
+const card = () => document.querySelector("[data-preload-recovery]");
+let uninstall: () => void;
+function setup(online = true, storage: Partial<Storage> = sessionStorage) {
   const reload = vi.fn();
-  const target = {
-    addEventListener: (_type: string, next: EventListener) => {
-      listener = next;
-    },
-    clearTimeout: vi.fn(),
-    removeEventListener: vi.fn(),
+  const target = Object.assign(new EventTarget(), {
+    document,
+    navigator: { onLine: online },
     location: { reload },
-    navigator: { onLine },
-    sessionStorage: {
-      getItem: (key: string) => store.get(key) ?? null,
-      setItem: (key: string, value: string) => store.set(key, value),
-      removeItem: (key: string) => store.delete(key),
-    },
-    setTimeout: vi.fn(() => 1),
-  };
-  uninstalls.push(installPreloadRecovery(target as unknown as Window, () => state));
-  /** What Vite's preload helper does when a chunk is missing: announce it, then reject unless cancelled. */
-  const failChunk = async <T,>(): Promise<T> => {
-    const event = new Event("vite:preloadError", { cancelable: true });
-    listener?.(event);
-    if (event.defaultPrevented) return undefined as T;
-    throw new Error("Failed to fetch dynamically imported module");
-  };
-  return { failChunk, reload };
+    sessionStorage: storage,
+    setTimeout: window.setTimeout.bind(window),
+    clearTimeout: window.clearTimeout.bind(window),
+  }) as unknown as Window;
+  uninstall = installPreloadGuard(target);
+  const emit = () => target.dispatchEvent(new Event("vite:preloadError", { cancelable: true }));
+  return { target, reload, emit };
 }
-
-async function settled(promise: Promise<unknown>) {
-  const pending = Symbol("pending");
-  const result = await Promise.race([
-    promise.then(
-      () => "resolved",
-      () => "rejected",
-    ),
-    new Promise((resolve) => setTimeout(() => resolve(pending), 10)),
-  ]);
-  return result === pending ? "pending" : result;
-}
-
+afterEach(() => {
+  uninstall?.();
+  sessionStorage.clear();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 describe("preload recovery", () => {
-  it("arms overlay restoration only for an automatic reload and consumes it once", async () => {
-    const store = new Map<string, string>();
-    const storage = {
-      getItem: (key: string) => store.get(key) ?? null,
-      removeItem: (key: string) => {
-        store.delete(key);
-      },
-    };
-    const state = { settings: true, integrations: false };
-    const { failChunk } = createTarget(store, true, state);
-    expect(readPreloadRecoveryState(storage)).toEqual({});
-    void importChunk(failChunk);
-    expect(readPreloadRecoveryState(storage)).toEqual(state);
-    expect(readPreloadRecoveryState(storage)).toEqual({});
-    expect(store.get("rk:preload-recovery")).toBe("1");
-  });
-
-  it("does not block startup when session storage access is restricted", () => {
-    const target = {
-      get sessionStorage(): Storage {
-        throw new Error("Storage is restricted");
-      },
-    };
-    expect(() => installPreloadRecovery(target as Window)()).not.toThrow();
-  });
-
-  it("ignores malformed recovery state", () => {
-    const store = new Map([["rk:preload-recovery-state", "invalid"]]);
-    expect(
-      readPreloadRecoveryState({
-        getItem: (key: string) => store.get(key) ?? null,
-        removeItem: (key: string) => {
-          store.delete(key);
-        },
-      }),
-    ).toEqual({});
-    expect(store.size).toBe(0);
-  });
-
-  it("reloads once and holds every failed import pending instead of resolving undefined", async () => {
-    const { failChunk, reload } = createTarget();
-
-    const first = importChunk(failChunk);
-    const second = importChunk(failChunk);
-
-    expect(await settled(first)).toBe("pending");
-    expect(await settled(second)).toBe("pending");
+  it("shares one guard across Vite, uncaught errors and imports and falls back if navigation stalls", async () => {
+    vi.useFakeTimers();
+    const { target, emit, reload } = setup();
+    installPreloadGuard(target);
+    emit();
+    emit();
+    target.dispatchEvent(new ErrorEvent("error", { error: failure }));
+    await expect(importChunk(() => Promise.reject(failure))).rejects.toBe(failure);
     expect(reload).toHaveBeenCalledOnce();
     expect(recoveringByReload()).toBe(true);
-  });
-
-  it("lets a failure after the recovery reload reach the error boundary", async () => {
-    const { failChunk, reload } = createTarget(new Map([["rk:preload-recovery", "1"]]));
-
-    await expect(importChunk(failChunk)).rejects.toThrow("dynamically imported module");
-    expect(reload).not.toHaveBeenCalled();
+    expect(Number(sessionStorage.getItem(key))).toBe(Date.now());
+    await vi.advanceTimersByTimeAsync(2600);
+    expect(card()?.textContent).toContain("系统已更新，请点击刷新");
     expect(recoveringByReload()).toBe(false);
   });
-
-  it("leaves an offline failure to the error boundary instead of reloading", async () => {
-    const { failChunk, reload } = createTarget(new Map(), false);
-
-    await expect(importChunk(failChunk)).rejects.toThrow("dynamically imported module");
-    expect(reload).not.toHaveBeenCalled();
+  it("requires strictly more than 30 seconds and never clears the timestamp on startup", () => {
+    vi.useFakeTimers();
+    const first = setup();
+    first.emit();
+    uninstall();
+    vi.advanceTimersByTime(30000);
+    const second = setup();
+    second.emit();
+    expect(second.reload).not.toHaveBeenCalled();
+    expect(card()).not.toBeNull();
+    uninstall();
+    vi.advanceTimersByTime(1);
+    const third = setup();
+    third.emit();
+    expect(third.reload).toHaveBeenCalledOnce();
   });
-
-  it("leaves the error to the app when storage cannot save the reload guard", async () => {
-    const store = new Map<string, string>();
-    vi.spyOn(store, "set").mockImplementation(() => {
-      throw new DOMException("Storage is full", "QuotaExceededError");
-    });
-    const { failChunk, reload } = createTarget(store);
-
-    expect(recoveryReload()).toBe(false);
-    await expect(importChunk(failChunk)).rejects.toThrow("dynamically imported module");
+  it("uses a manual retry once offline, stamping the next page against loops", () => {
+    const { reload, emit } = setup(false);
+    emit();
+    emit();
     expect(reload).not.toHaveBeenCalled();
-    expect(recoveringByReload()).toBe(false);
-  });
-
-  it("still reloads if only the optional overlay snapshot exceeds the storage quota", () => {
-    const store = new Map<string, string>();
-    const set = store.set.bind(store);
-    vi.spyOn(store, "set").mockImplementation((key, value) => {
-      if (key === "rk:preload-recovery-state") {
-        throw new DOMException("Storage is full", "QuotaExceededError");
-      }
-      return set(key, value);
-    });
-    const { reload } = createTarget(store);
-
-    expect(recoveryReload()).toBe(true);
+    const button = card()?.querySelector("button");
+    button?.click();
+    button?.click();
     expect(reload).toHaveBeenCalledOnce();
-    expect(store.get("rk:preload-recovery")).toBe("1");
+    expect(sessionStorage.getItem(key)).toBeTruthy();
   });
-
-  it("passes through imports that load", async () => {
-    createTarget();
-    await expect(importChunk(async () => ({ value: 1 }))).resolves.toEqual({ value: 1 });
+  it.each(["access", "read", "write", "lost"] as const)("survives storage %s failure", (mode) => {
+    const denied = () => {
+      throw Error("unavailable");
+    };
+    const { target, reload, emit } = setup(true, {
+      getItem: mode === "read" ? denied : () => null,
+      setItem: mode === "write" ? denied : vi.fn(),
+    });
+    if (mode === "access") Object.defineProperty(target, "sessionStorage", { get: denied });
+    expect(connectPreloadSnapshot(() => ({}))).toEqual({});
+    emit();
+    expect(reload).not.toHaveBeenCalled();
+    expect(card()).not.toBeNull();
   });
-
+  it("restores only read-only peer fields and consumes them once", () => {
+    setup();
+    const peerConversation = { peerBotId: "one", peerBotName: "Helper" };
+    connectPreloadSnapshot(() => ({
+      peerConversation: { ...peerConversation, draft: "private" },
+      form: "private",
+    }));
+    expect(recoveryReload()).toBe(true);
+    expect(sessionStorage.getItem(state)).not.toContain("private");
+    expect(connectPreloadSnapshot(() => ({}))).toEqual({ peerConversation });
+    expect(connectPreloadSnapshot(() => ({}))).toEqual({});
+  });
+  it("discards corrupt snapshots without interfering with startup", () => {
+    setup();
+    sessionStorage.setItem(state, "invalid");
+    expect(connectPreloadSnapshot(() => ({}))).toEqual({});
+    expect(sessionStorage.getItem(state)).toBeNull();
+  });
+  it("retains unsaved form values in place without persisting them", () => {
+    const field = document.body.appendChild(document.createElement("textarea"));
+    field.value = "unsent";
+    try {
+      const { reload, emit } = setup();
+      emit();
+      expect(reload).not.toHaveBeenCalled();
+      expect(field.value).toBe("unsent");
+      expect(sessionStorage.length).toBe(0);
+      expect(card()).not.toBeNull();
+    } finally {
+      field.remove();
+    }
+  });
+  it("leaves application failures alone", async () => {
+    const { reload } = setup();
+    expect(recoverChunkError(new Error("Save failed"))).toBe(false);
+    await expect(
+      importChunk(async () => {
+        throw Error("Business failure");
+      }),
+    ).rejects.toThrow("Business failure");
+    await expect(importChunk(async () => 42)).resolves.toBe(42);
+    expect(reload).not.toHaveBeenCalled();
+    expect(card()).toBeNull();
+  });
   async function renderLazy(failChunk: () => Promise<() => ReactNode>) {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const Section = lazyComponent(failChunk);
@@ -188,17 +166,14 @@ describe("preload recovery", () => {
     return text;
   }
 
-  it("keeps a stale lazy component on its loading state while the page reloads", async () => {
-    const { failChunk, reload } = createTarget();
-
-    expect(await renderLazy(failChunk)).toBe("loading");
-    expect(reload).toHaveBeenCalledOnce();
-  });
-
-  it("shows the error fallback when the loop guard stops another reload", async () => {
-    const { failChunk, reload } = createTarget(new Map([["rk:preload-recovery", "1"]]));
-
-    expect(await renderLazy(failChunk)).toBe("failed");
+  it("settles a failed lazy import and leaves a visible recovery action above the boundary", async () => {
+    const { reload } = setup(false);
+    expect(
+      await renderLazy(async () => {
+        throw failure;
+      }),
+    ).toBe("failed");
     expect(reload).not.toHaveBeenCalled();
+    expect(card()?.querySelector("button")?.textContent).toBe("刷新");
   });
 });

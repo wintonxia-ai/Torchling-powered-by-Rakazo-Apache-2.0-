@@ -1,4 +1,5 @@
 import { Trans, useLingui } from "@lingui/react/macro";
+import { getEventMeta } from "@orpc/client";
 import { ChatMarkdown } from "@rakazo/chat-ui/web";
 import type { Bot, Ticket, TicketPriority, TicketStatus } from "@rakazo/contracts";
 import {
@@ -8,8 +9,8 @@ import {
   TICKET_STATUSES,
   TICKET_TITLE_MAX_LENGTH,
 } from "@rakazo/contracts";
-import { abortableDelay, isRetryableError, reconnectDelayMs } from "@rakazo/core";
-import { fetchFresh, writeSaved } from "@rakazo/core/query";
+import { abortableDelay, errorStatus, isRetryableError, reconnectDelayMs } from "@rakazo/core";
+import { writeSaved } from "@rakazo/core/query";
 import {
   Badge,
   Button,
@@ -33,7 +34,7 @@ import {
 } from "@rakazo/ui-web";
 import { isCancelledError, skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronLeft, Columns3, MessageCircle } from "lucide-react";
-import { useEffect, useId, useState } from "react";
+import { useCallback, useEffectEvent, useId, useLayoutEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { IconTooltip } from "../../components/IconTooltip";
 import { Notice } from "../../components/Notice";
@@ -42,7 +43,7 @@ import { formatRelativeTime } from "../../lib/locale/relative-time";
 import { desktopBridge } from "../../lib/platform/desktop";
 import { streamOpenRetryMs } from "../../lib/query/follow-stream";
 import { useSave, useSpaceQueries } from "../../lib/query/query";
-import { rpc } from "../../lib/query/rpc";
+import { useBoundSpaceId, useSpaceRpc } from "../../lib/query/space-rpc";
 import { errorText } from "../../lib/query/user-error";
 import { useAppRail } from "../shell/app-rail";
 import { BoardColumns, TicketTable } from "./board-views";
@@ -52,7 +53,32 @@ import { useTicketStatusLabels } from "./ticket-status";
 type TicketChange = Pick<Ticket, "id"> &
   Partial<Pick<Ticket, "priority" | "status">> & { assigneeBotId?: string };
 
+const boardPolicy = {
+  staleTime: 15_000,
+  refetchOnMount: true,
+  refetchOnWindowFocus: true,
+} as const;
+function accessLost(error: unknown) {
+  const status = errorStatus(error);
+  return status === 401 || status === 403 || status === 404;
+}
+
 export function BoardPage({ embedded = false }: { embedded?: boolean } = {}) {
+  const queries = useSpaceQueries();
+  const client = useQueryClient();
+  const [rejected, reject] = useState<typeof queries>();
+  const onDenied = useCallback(() => reject(queries), [queries]);
+  useLayoutEffect(() => {
+    if (rejected !== queries) return;
+    // Detach every observer before evicting the now-inaccessible snapshot.
+    client.removeQueries({ queryKey: queries.tickets.key() });
+    client.removeQueries({ queryKey: queries.bots.list.key() });
+  }, [queries, rejected, client]);
+  if (rejected === queries) return <Notice tone="error">当前空间不可用</Notice>;
+  return <Board embedded={embedded} onDenied={onDenied} />;
+}
+
+function Board({ embedded, onDenied }: { embedded: boolean; onDenied: () => void }) {
   const { t } = useLingui();
   // From md up the rail holds the window controls and the way back to chats.
   const rail = useAppRail();
@@ -61,9 +87,13 @@ export function BoardPage({ embedded = false }: { embedded?: boolean } = {}) {
     params.get("view") === "table" || (embedded && !params.has("view")) ? "table" : "kanban";
   const queries = useSpaceQueries();
   const queryClient = useQueryClient();
-  const ticketsOptions = queries.tickets.list.queryOptions({ input: {} });
-  const ticketsQuery = useQuery(ticketsOptions);
-  const botsQuery = useQuery(queries.bots.list.queryOptions());
+  const rpc = useSpaceRpc();
+  const boundSpace = useBoundSpaceId();
+  const ticketsQuery = useQuery({
+    ...queries.tickets.list.queryOptions({ input: {} }),
+    ...boardPolicy,
+  });
+  const botsQuery = useQuery({ ...queries.bots.list.queryOptions(), ...boardPolicy });
   const tickets = ticketsQuery.data?.tickets ?? [];
   const bots = botsQuery.data ?? [];
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -78,66 +108,122 @@ export function BoardPage({ embedded = false }: { embedded?: boolean } = {}) {
   const loadFailed = ticketsQuery.error ?? botsQuery.error;
   const error = streamError || (loadFailed ? errorText(loadFailed) : "");
 
-  useEffect(() => {
-    let currentController: AbortController | undefined;
-    let active = true;
-    // Live events refresh the board and any open ticket's comments.
-    const refreshComments = (ticketId?: string) =>
-      void queryClient.invalidateQueries({
-        queryKey: ticketId
-          ? queries.tickets.comments.queryKey({ input: { ticketId } })
-          : queries.tickets.comments.key(),
-      });
-    async function refreshTickets() {
-      try {
-        await fetchFresh(queryClient, ticketsOptions);
-      } catch (error) {
-        // A save can replace this read with its own. Keep listening for the next change.
-        if (!isCancelledError(error)) throw error;
-      }
+  const saving = useEffectEvent((ticketId: string) => pending?.id === ticketId);
+  const denied = accessLost(ticketsQuery.error) || accessLost(botsQuery.error);
+  useLayoutEffect(() => {
+    const options = queries.tickets.list.queryOptions({ input: {} });
+    if (denied) {
+      onDenied();
+      return;
     }
     const stopped = new AbortController();
+    let currentController: AbortController | undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let reading = false;
+    let pending = false;
+    let all = false;
+    const ids = new Set<string>();
+
+    // Changes before the current read completes need a trailing read. Share the
+    // original promise, including an initial mount or a save, without cancelling it.
+    async function drain() {
+      timer = undefined;
+      if (reading || stopped.signal.aborted) return;
+      reading = true;
+      try {
+        const first = queryClient.getQueryCache().find({ queryKey: options.queryKey, exact: true });
+        if (first?.state.fetchStatus === "fetching") await first.promise?.catch(() => null);
+        while (pending && !stopped.signal.aborted) {
+          pending = false;
+          const keys = all
+            ? [queries.tickets.comments.key()]
+            : [...ids].map((ticketId) =>
+                queries.tickets.comments.queryKey({ input: { ticketId } }),
+              );
+          all = false;
+          ids.clear();
+          for (const queryKey of keys) void queryClient.invalidateQueries({ queryKey });
+          try {
+            await queryClient.fetchQuery({ ...options, staleTime: 0 });
+          } catch (error) {
+            if (stopped.signal.aborted || accessLost(error)) return;
+            if (isCancelledError(error)) pending = true;
+            // Other failures are visible through ticketsQuery; the stream stays live.
+          }
+        }
+      } finally {
+        reading = false;
+      }
+    }
+    function schedule(ticketId?: string) {
+      pending = true;
+      if (ticketId) ids.add(ticketId);
+      else all = true;
+      if (reading) return;
+      // Resolve a concurrent change before a late save can overwrite it.
+      if (ticketId && saving(ticketId)) {
+        clearTimeout(timer);
+        void drain();
+      } else if (timer === undefined) timer = setTimeout(() => void drain(), 60);
+    }
+
     let openFailures = 0;
+    let catchUp = false;
     void (async () => {
-      while (active) {
+      while (!stopped.signal.aborted) {
         const controller = new AbortController();
         currentController = controller;
         let failure: unknown;
         let opened = false;
+        let idle: ReturnType<typeof setTimeout> | undefined;
+        const alive = () => {
+          clearTimeout(idle);
+          idle = setTimeout(() => controller.abort(), 55_000);
+        };
         try {
-          const stream = await rpc.boards.subscribe(undefined, {
-            signal: controller.signal,
-          });
-          if (!active) return;
-          await refreshTickets();
-          if (!active) return;
-          refreshComments();
+          const stream = await rpc.boards.subscribe(undefined, { signal: controller.signal });
+          if (stopped.signal.aborted) return;
+          // useQuery owns the first read. Only a gap in an existing stream
+          // (or a previously failed open) needs an unconditional catch-up.
+          if (catchUp) schedule();
           setError("");
           opened = true;
+          alive();
           for await (const event of stream) {
-            if (!active) return;
-            refreshComments(event.ticketId);
-            await refreshTickets();
+            if (stopped.signal.aborted) return;
+            if (boundSpace && event.spaceId !== boundSpace) continue;
+            alive();
+            const kind = getEventMeta(event)?.id;
+            if (kind === "heartbeat") continue;
+            // Before the rollout, untagged idle frames had only space and time.
+            if (!kind && !event.ticketId && !event.boardId && event.createdAt) continue;
+            schedule(event.ticketId);
           }
         } catch (cause) {
           failure = cause;
-          if (active) setError(errorText(cause));
+          if (!stopped.signal.aborted) {
+            if (accessLost(cause)) onDenied();
+            setError(errorText(cause));
+          }
         } finally {
+          clearTimeout(idle);
           controller.abort();
         }
-        if (!active || !isRetryableError(failure)) return;
-        // Opens back off while they keep failing; an open stream starts the count over.
+        if (stopped.signal.aborted || !isRetryableError(failure)) return;
+        catchUp = true;
         const wait = opened ? reconnectDelayMs(failure) : streamOpenRetryMs(failure, openFailures);
         openFailures = opened ? 0 : openFailures + 1;
         await abortableDelay(wait, stopped.signal);
       }
     })();
     return () => {
-      active = false;
-      currentController?.abort();
       stopped.abort();
+      currentController?.abort();
+      clearTimeout(timer);
     };
-  }, [queries]);
+  }, [boundSpace, denied, queries, queryClient, rpc, onDenied]);
+
+  if (denied) return <Notice tone="error">当前空间不可用</Notice>;
 
   return (
     <div className="flex h-full min-w-0 flex-col overflow-hidden bg-background text-foreground">

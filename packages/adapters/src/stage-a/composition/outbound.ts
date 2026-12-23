@@ -47,14 +47,38 @@ export function encodeConversation(step: StepRequest) {
     promptSpeaker: undefined,
   };
 }
-function invalid(): never {
-  throw Error("出站历史与本轮输入不一致");
+type Mismatch =
+  | "content-shape"
+  | "part"
+  | "pending"
+  | "call-missing"
+  | "tool-denied"
+  | "call-duplicate"
+  | "result-id"
+  | "result-part"
+  | "tail-role"
+  | "system-position"
+  | "count"
+  | "role"
+  | "content"
+  | "reasoning"
+  | "fields";
+function invalid(code: Mismatch, index: number, count?: number): never {
+  // Only fixed codes and numeric positions may reach diagnostics.
+  throw Error(
+    "出站历史与本轮输入不一致 [" +
+      code +
+      "@" +
+      index +
+      (count === undefined ? "" : "/" + count) +
+      "]",
+  );
 }
 
 type Row = Record<string, unknown>;
-function text(value: unknown) {
+function text(value: unknown, index: number) {
   if (typeof value === "string") return value;
-  if (!Array.isArray(value) || !value.length) return invalid();
+  if (!Array.isArray(value) || !value.length) return invalid("content-shape", index);
   return value
     .map((part) => {
       if (
@@ -63,7 +87,7 @@ function text(value: unknown) {
         typeof part.text !== "string" ||
         Object.keys(part).length !== 2
       )
-        return invalid();
+        return invalid("part", index);
       return part.text;
     })
     .join("");
@@ -77,17 +101,20 @@ function afterTools(step: StepRequest, tail: Context["messages"], expected: Row[
   const next: HistoryItem[] = [...history, { role: "user", currentTurn: true, fragments: latest }];
   const pending = new Map<string, string>();
   const result = (body: string) => [{ source: "tool", trust: "untrusted", body }] as const;
-  for (const message of tail) {
+  const seen = new Set<string>();
+  for (const [index, message] of tail.entries()) {
     if (message.role === "assistant") {
-      if (pending.size) invalid();
+      if (pending.size) invalid("pending", index, pending.size);
       const calls = message.content.filter((p) => p.type === "toolCall");
       const content = message.content
         .filter((p) => p.type === "text")
         .map((p) => p.text)
         .join("");
-      if (!calls.length) invalid();
+      if (!calls.length) invalid("call-missing", index);
       const tool_calls = calls.map((call) => {
-        if (!step.tools.some((t) => t.name === call.name)) invalid();
+        if (!step.tools.some((t) => t.name === call.name)) invalid("tool-denied", index);
+        if (seen.has(call.id)) invalid("call-duplicate", index);
+        seen.add(call.id);
         pending.set(call.id, call.name);
         const fn = { name: call.name, arguments: JSON.stringify(call.arguments) };
         next.push({
@@ -103,14 +130,15 @@ function afterTools(step: StepRequest, tail: Context["messages"], expected: Row[
         pending.get(message.toolCallId) !== message.toolName ||
         !pending.delete(message.toolCallId)
       )
-        invalid();
+        invalid("result-id", index);
       const content = message.content
-        .map((part) => (part.type === "text" ? part.text : invalid()))
+        .map((part) => (part.type === "text" ? part.text : invalid("result-part", index)))
         .join("\n");
       next.push({ role: "tool", toolCallId: message.toolCallId, fragments: result(content) });
       expected.push({ role: "tool", content, tool_call_id: message.toolCallId });
-    } else invalid();
+    } else invalid("tail-role", index);
   }
+  if (pending.size) invalid("pending", tail.length, pending.size);
   return buildStepRequest([a, b, c, d, e, f, next, []], step.tools);
 }
 
@@ -126,7 +154,7 @@ export function checkBody(
   const chat = attempt?.api === "openai-completions";
   const visible = messages.filter((m: Row, i: number) => {
     if (m.role !== "system" && m.role !== "developer") return true;
-    if (i !== 0) invalid();
+    if (i !== 0) invalid("system-position", i);
     return false;
   });
   const { history, prompt } = encodeConversation(step);
@@ -134,18 +162,23 @@ export function checkBody(
   if (history[0]?.role === "assistant") rows.unshift({ role: "user", content: CONVERSATION_START });
   const projected = afterTools(step, attempt?.tail ?? [], rows);
   const expected = chat ? (normalizeMessages(rows, {}) ?? rows) : rows;
-  if (visible.length !== expected.length) invalid();
+  if (visible.length !== expected.length) invalid("count", visible.length, expected.length);
   for (const [i, item] of expected.entries()) {
     const message = visible[i];
-    const content = message.content === null ? null : text(message.content);
-    if (item.role !== message.role || item.content !== content) invalid();
+    const content = message.content === null ? null : text(message.content, i);
+    if (item.role !== message.role) invalid("role", i);
+    if (item.content !== content) invalid("content", i);
     // Some reasoning-capable Chat Completions models require Pi to serialize
     // an empty assistant field. Derive it from the trusted model, never the body.
     const serialized =
       chat && attempt?.emptyReasoning && item.role === "assistant"
         ? { ...item, reasoning_content: "" }
         : item;
-    if (chat && !isDeepStrictEqual({ ...message, content }, serialized)) invalid();
+    if (chat && !isDeepStrictEqual({ ...message, content }, serialized))
+      invalid(
+        message.reasoning_content !== serialized.reasoning_content ? "reasoning" : "fields",
+        i,
+      );
   }
   const names = (data.tools ?? []).map(
     (item: { function?: { name: string }; name: string }) => item.function?.name ?? item.name,

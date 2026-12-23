@@ -482,6 +482,7 @@ export function mountCompanyWorkspaces(
             ).rows
           : [];
         await tx.query("COMMIT");
+        c.header("Cache-Control", "private, no-store");
         return c.json({ ...result, enterprise, people, self: uid });
       }
       if (mutation) {

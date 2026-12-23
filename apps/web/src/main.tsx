@@ -1,5 +1,8 @@
+import { installPreloadGuard, recoverChunkError } from "./lib/platform/preload-guard";
 import { isCustomerPath, isWorkbenchPath } from "./shell-v3/runtime";
 import "./styles.css";
+
+installPreloadGuard();
 
 // Never include URL, stack, message or rejection reason in the fallback log.
 window.addEventListener("unhandledrejection", () =>
@@ -27,7 +30,8 @@ async function start() {
   }
 }
 
-void start().catch(() => {
+void start().catch((cause: unknown) => {
+  if (recoverChunkError(cause)) return;
   console.error("Application startup failed");
   const retry = document.createElement("button");
   retry.type = "button";

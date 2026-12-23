@@ -36,6 +36,7 @@ import {
   openAiCompatAllowPublicHosts,
   PiAgentRuntime,
   PostgresRealtimeFanout,
+  probeLocalService,
   RUN_DRAIN_MS,
   RunJobPublisher,
   RunStarter,
@@ -174,6 +175,20 @@ export async function start(
     void home.removeStaleStaging().catch((error) => logger.error("home staging cleanup", error));
     const artifacts = createArtifactStore(env.dataDir, prisma);
     const shutdown = new AbortController();
+    const localEmbedding = signedLocalServices(source)?.embedding;
+    const localOrg = companyWorkspaceOrg();
+    if (localEmbedding && localOrg) {
+      const check = async () => {
+        const state = await probeLocalService(localEmbedding, localEmbedding.token);
+        if (!shutdown.signal.aborted)
+          await prisma.$executeRaw`INSERT INTO torchling_governance.org_rerank_health(org,state) VALUES (${localOrg},${state}) ON CONFLICT(org) DO UPDATE SET state=excluded.state,checked_at=clock_timestamp()`;
+      };
+      const report = () => void bestEffort("verify local memory reranking", check());
+      report();
+      const timer = setInterval(report, 30000);
+      timer.unref();
+      shutdown.signal.addEventListener("abort", () => clearInterval(timer), { once: true });
+    }
     const inMemoryJobs = source.WAKEUP_DRIVER === "memory" ? new InMemoryJobQueue() : undefined;
     // A stop lets the runs this worker is executing end their turn before they are handed back.
     // Only where the deployment says a stopping worker is left alone that long: one killed
@@ -280,7 +295,7 @@ export async function start(
         codexCatalog: new CodexCatalogCache(),
         sandbox,
         memory: new MarkdownMemoryStore(prisma),
-        localEmbedding: signedLocalServices(source)?.embedding,
+        localEmbedding,
         memoryProviders,
         home,
         artifacts,

@@ -34,6 +34,7 @@ import {
   auditLogAccess,
   auditLogScope,
   commitBotUpdate,
+  companyPolicyOrg,
   companyVoiceInfo,
   companyWorkspaceOrg,
   deploymentModelChangesScope,
@@ -93,6 +94,8 @@ import {
   startModelConnect,
 } from "../models/model-connect-analytics.js";
 import type { RouterDeps } from "../router.js";
+import { glossaryRoutes } from "./asr-glossary.js";
+
 import type { RouterContext } from "./context.js";
 import { HEARTBEAT, meDto, mergeStreams, withHeartbeats } from "./shared.js";
 import { dialogueScope } from "./torchling-dialogues/index.js";
@@ -103,6 +106,15 @@ const ORGANIZATIONS_CHANGED = Symbol("organizations changed");
 const SIGNAL_FAILURE_HOLD_MS = 30_000;
 const defaultAutoReviewPreference = { enabled: true, skipApprovals: false };
 
+function voiceScope(scope?: "account" | "space" | "org", manage = false) {
+  if (companyWorkspaceOrg()) {
+    if (scope === "space" || (manage && scope !== "org"))
+      throw new ClientError("FORBIDDEN", "请在企业语音设置中管理");
+    return undefined;
+  }
+  if (scope === "org") throw new ClientError("FORBIDDEN", "没有企业访问权限");
+  return scope;
+}
 export function accountRoutes(ctx: RouterContext) {
   const { deps, os, authed } = ctx;
   const releaseFreshness = createReleaseFreshness({ revision: deps.env?.gitSha });
@@ -680,29 +692,39 @@ export function accountRoutes(ctx: RouterContext) {
       ),
     },
     voice: {
-      catalog: authed.voice.catalog.handler(async ({ context }) =>
-        accountVoiceCatalog(deps, context.actor),
-      ),
+      ...glossaryRoutes(ctx),
+      catalog: authed.voice.catalog.handler(async ({ context }) => {
+        if (companyWorkspaceOrg()) await companyPolicyOrg(deps.prisma, context.actor, true);
+        return accountVoiceCatalog(deps, context.actor);
+      }),
       status: authed.voice.status.handler(async ({ context, input }) => {
-        return effectiveVoiceStatus(deps, context.actor, input?.scope);
+        return effectiveVoiceStatus(deps, context.actor, voiceScope(input?.scope));
       }),
       credentials: authed.voice.credentials.handler(async ({ context, input }) => {
         if (companyWorkspaceOrg()) {
+          voiceScope(input?.scope, true);
+          await companyPolicyOrg(deps.prisma, context.actor, true);
           const row = await companyVoiceInfo(deps.prisma, context.actor);
           return row
             ? [
                 toVoiceCredential({
                   ...row,
                   isDefault: true,
-                  server: await voiceCredentialServer(deps, context.actor, {
-                    provider: row.provider,
-                    secretId: "",
-                  }),
+                  server: deps.env.localVoice
+                    ? undefined
+                    : await voiceCredentialServer(deps, context.actor, {
+                        provider: row.provider,
+                        secretId: "",
+                      }),
                 }),
               ]
             : [];
         }
-        const target = await voicePreferenceTarget(deps.prisma, context.actor, input?.scope);
+        const target = await voicePreferenceTarget(
+          deps.prisma,
+          context.actor,
+          voiceScope(input?.scope),
+        );
         const [rows, preferences] = await Promise.all([
           deps.prisma.userVoiceCredential.findMany({
             where: { userId: context.actor.userId },
@@ -737,11 +759,12 @@ export function accountRoutes(ctx: RouterContext) {
           ttsModel: input.ttsModel,
           sttModel: input.sttModel,
           transcriptionVocabulary: input.transcriptionVocabulary,
-          scope: input.scope,
+          scope: voiceScope(input.scope, true),
           signal: context.signal,
         }),
       ),
       disconnect: authed.voice.disconnect.handler(async ({ context, input }) => {
+        voiceScope(input.scope, true);
         if (companyWorkspaceOrg()) {
           await changeCompanyVoice(deps, context.actor, input.provider, { remove: true });
           return { ok: true as const };
@@ -749,17 +772,23 @@ export function accountRoutes(ctx: RouterContext) {
         return disconnectVoiceCredential(deps, context.actor, { provider: input.provider });
       }),
       setVoice: authed.voice.setVoice.handler(async ({ context, input }) => {
-        if (companyWorkspaceOrg())
+        if (companyWorkspaceOrg()) {
+          voiceScope(input.scope, true);
           return toVoiceStatus(
             await changeCompanyVoice(deps, context.actor, input.provider, {
               voiceId: input.voiceId,
             }),
           );
+        }
         const cred = await withTransactionRetry(() =>
           deps.prisma.$transaction(
             async (tx) => {
               await lockSpaceSettings(tx, context.actor);
-              const target = await voicePreferenceTarget(tx, context.actor, input.scope);
+              const target = await voicePreferenceTarget(
+                tx,
+                context.actor,
+                voiceScope(input.scope),
+              );
               const found = input.provider
                 ? await tx.userVoiceCredential.findFirst({
                     where: { userId: context.actor.userId, provider: input.provider },
@@ -779,19 +808,29 @@ export function accountRoutes(ctx: RouterContext) {
         return toVoiceStatus(cred);
       }),
       setSpeechModel: authed.voice.setSpeechModel.handler(async ({ context, input }) =>
-        updateVoiceSpeechModel(deps, context.actor, { ...input, signal: context.signal }),
+        updateVoiceSpeechModel(deps, context.actor, {
+          ...input,
+          scope: voiceScope(input.scope, true),
+          signal: context.signal,
+        }),
       ),
       voices: authed.voice.voices.handler(async ({ context, input }) => {
+        if (companyWorkspaceOrg()) await companyPolicyOrg(deps.prisma, context.actor, true);
         // A named provider lists its voices even before the copy has a default voice.
         const row = input.provider
           ? await loadVoiceCredential(
               deps,
               context.actor,
               input.provider,
-              input.scope,
+              voiceScope(input.scope),
               context.signal,
             )
-          : await loadDefaultVoiceCredential(deps, context.actor, input.scope, context.signal);
+          : await loadDefaultVoiceCredential(
+              deps,
+              context.actor,
+              voiceScope(input.scope),
+              context.signal,
+            );
         if (!row) return [];
         const provider = await voiceProviderFor(deps, row.cred.provider);
         return withVoiceConnection(row.cred.provider, row.linked, () =>
@@ -802,11 +841,12 @@ export function accountRoutes(ctx: RouterContext) {
         );
       }),
       models: authed.voice.models.handler(async ({ context, input }) => {
+        if (companyWorkspaceOrg()) await companyPolicyOrg(deps.prisma, context.actor, true);
         const row = await loadVoiceCredential(
           deps,
           context.actor,
           input.provider,
-          input.scope,
+          voiceScope(input.scope),
           context.signal,
         );
         if (!row) return [];

@@ -23,6 +23,9 @@ import {
   normalizeOpenAiCompatibleBaseUrl,
   openAiCompatAllowPublicHosts,
 } from "../../../models/endpoints/openai-compatible-url.js";
+
+export { probeLocalService } from "../../../network/local-inference.js";
+
 import { localInference } from "../../../network/local-inference.js";
 import { createOpenAiCompatibleFetch } from "../../../runtime/pi/models/pi-openai-compatible-provider.js";
 import {
@@ -86,6 +89,14 @@ function localServer(local: LocalVoice, url: string, speech: boolean) {
   return new URL(`${target.origin}/v1`);
 }
 
+export function matchesLocalVoice(plaintext: string, local: LocalVoice) {
+  try {
+    validateLocal(parseOpenAiCompatibleVoiceSecret(plaintext), local, true);
+    return true;
+  } catch {
+    return false;
+  }
+}
 function validateLocal(
   secret: OpenAiCompatibleVoiceSecret,
   local: LocalVoice,
@@ -657,7 +668,7 @@ export class OpenAiCompatibleVoiceProvider implements VoiceProvider {
   }
 
   async transcribe(
-    request: VoiceTranscribeRequest,
+    request: VoiceTranscribeRequest & { localPrompt?: string },
     context: AdapterContext,
   ): Promise<{ text: string }> {
     const secret = parseOpenAiCompatibleVoiceSecret(request.apiKey);
@@ -668,7 +679,8 @@ export class OpenAiCompatibleVoiceProvider implements VoiceProvider {
     form.set("response_format", "json");
     const language = voiceLanguageHint(request.language);
     if (language) form.set("language", language);
-    if (secret.transcriptionVocabulary) form.set("prompt", secret.transcriptionVocabulary);
+    const prompt = (this.local && request.localPrompt) || secret.transcriptionVocabulary;
+    if (prompt) form.set("prompt", prompt);
     form.set(
       "file",
       new Blob([new Uint8Array(request.audio)], { type: request.mimeType || "audio/webm" }),
@@ -694,13 +706,7 @@ export class OpenAiCompatibleVoiceProvider implements VoiceProvider {
     const raw = await readVoiceText(res);
     const type = mediaType(res);
     if (!res.ok) {
-      throw serverError(
-        res.status,
-        "transcribing",
-        parseJson(raw),
-        apiKey,
-        secret.transcriptionVocabulary,
-      );
+      throw serverError(res.status, "transcribing", parseJson(raw), apiKey, prompt);
     }
     if (type && type !== "text/plain" && type !== "application/json") {
       throw new Error(`${PROVIDER_NAME} did not return a transcript.`);

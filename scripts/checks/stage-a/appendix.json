@@ -88,7 +88,6 @@
   "A4 yansheng/governance/stage-a/40-live/**",
   "A4 packages/db/src/stage-a/live/**",
   "A4 packages/adapters/src/stage-a/live/**",
-  "A4 packages/adapters/src/providers/storage/google-drive/index.ts",
   "A4 apps/api/src/threads/thread-send.ts",
   "A4 apps/api/src/routes/stage-a/live/**",
   "A4 apps/api/src/routes/torchling-file-spaces/index.ts",

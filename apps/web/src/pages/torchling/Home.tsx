@@ -1,7 +1,7 @@
 import { Navigate, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { lazyComponent } from "../../lib/platform/preload-recovery";
 import { Forbidden } from "../../shell-v3/Forbidden";
-import { botConversation } from "../../shell-v3/registry";
+import { botConversation, retiredSpaceTarget } from "../../shell-v3/registry";
 import { settingsPage } from "../../shell-v3/settings-registry";
 import { useWorkspace } from "../../shell-v3/workspace-context";
 
@@ -31,6 +31,8 @@ export function TorchlingHome() {
   const { botId, groupId, publicId, projectId, assignmentId } = useParams();
   const [params] = useSearchParams();
   const [section, tab] = route.split("/");
+  const retired = retiredSpaceTarget(pathname);
+  if (retired) return <Navigate replace to={retired} />;
   if (pathname.startsWith("/torchling/") || pathname === "/w")
     return <Navigate replace to={`/w/${route}${search}`} />;
   switch (section) {

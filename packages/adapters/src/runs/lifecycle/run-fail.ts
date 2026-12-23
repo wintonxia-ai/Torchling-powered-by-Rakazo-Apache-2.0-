@@ -13,6 +13,7 @@ import {
   MISSING_TOOL_FINAL_RESPONSE_ERROR,
   normalizeRunError,
   redactSecrets,
+  TOOL_REPLY_FAILURE,
   userRunError,
 } from "@rakazo/core";
 import { isDatabaseUnavailable, retryWhileDatabaseUnavailable } from "@rakazo/db";
@@ -165,7 +166,10 @@ export async function failRun(
     leaseOwner: ctx.workerId,
     leaseFence: ctx.fence,
     outcome: "failed",
-    error: message,
+    error:
+      ctx.state.toolStarted && message.startsWith("出站历史与本轮输入不一致")
+        ? TOOL_REPLY_FAILURE
+        : message,
     // A fresh run has fresh tool effect keys. Only offer it when this was the first
     // attempt and its model failed before any tool could have done work.
     retryable:

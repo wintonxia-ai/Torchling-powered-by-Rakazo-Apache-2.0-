@@ -58,7 +58,7 @@ import { SharedPagePage } from "./pages/SharedPage";
 import { TorchlingHomePage } from "./pages/TorchlingHomePage";
 import { isStandalone } from "./pwa/standalone";
 import { CustomerPortal } from "./shell-v3/CustomerPortal";
-import { legacyWorkspaceTarget } from "./shell-v3/registry";
+import { legacyWorkspaceTarget, retiredSpaceTarget } from "./shell-v3/registry";
 import { isCustomerPath, isWorkbenchPath } from "./shell-v3/runtime";
 
 const ShellPage = lazyComponent(() => import("./pages/Shell").then((m) => m.ShellPage));
@@ -179,6 +179,8 @@ function pageAppSignIn(pathname: string, search: string): string {
 export function App() {
   const { pathname, search, hash } = useLocation();
   const loadRemoteImages = remoteImagesPreference.use();
+  const retired = retiredSpaceTarget(pathname);
+  if (retired) return <Navigate replace to={retired} />;
   const target = torchlingV3 && legacyWorkspaceTarget(pathname, new URLSearchParams(search));
   if (target) return <Navigate replace to={{ pathname: target, search, hash }} />;
   if (isCustomerPath(pathname)) return <CustomerPortal />;
