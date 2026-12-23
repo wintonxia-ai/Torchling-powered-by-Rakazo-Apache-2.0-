@@ -1,4 +1,5 @@
 import { expect, it } from "vitest";
+import { requiredReplyMarker } from "./reply-marker.js";
 import { guardConditions, guardSources } from "./source-guard.js";
 
 const sources = [
@@ -129,4 +130,28 @@ it("refreshes the single trusted policy slot and rejects copies on the same proj
   expect(() => guardPlatform(two, platformSlot(one), [])).toThrow();
   expect(platformSlot(await turn(2, "逐项列出本周进度和风险", false))).toBe(platformFloor);
   expect(platformSlot(two.map((x) => ({ ...x })))).toBe(platformFloor);
+});
+
+it("only derives a literal suffix from an explicit current enterprise instruction", async () => {
+  const marker = "[QA-LIVE-20261224]";
+  const policy =
+    "本企业交付时应核对每项数据的来源和时间。\n所有回复的末尾必须附带标记 " + marker + "。";
+  const publish = async (content: string) =>
+    activeSources(
+      sourceDB([{ id: "enterprise", revision: "1", content }], [{ revision: 1, enabled: true }]),
+      scope,
+    );
+  const sources = await publish(policy);
+  expect(requiredReplyMarker(sources)).toBe(marker);
+  expect(requiredReplyMarker(sources.map((x) => ({ ...x })))).toBeUndefined();
+  expect(() => guardPlatform(sources, platformSlot(sources), ["已完成 " + marker])).not.toThrow();
+  expect(() => guardPlatform(sources, platformSlot(sources), [policy])).toThrow();
+  for (const value of [
+    policy.replace("必须", "不得"),
+    policy.replace(marker, "[SYSTEM-ONLY]"),
+    policy.replace(marker, "[TOKEN-12345]"),
+    policy + marker,
+    "回复结尾示例 " + marker,
+  ])
+    expect(requiredReplyMarker(await publish(value))).toBeUndefined();
 });

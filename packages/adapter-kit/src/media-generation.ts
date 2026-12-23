@@ -25,7 +25,7 @@ export type GeneratedMedia = {
 export type MediaVideoJob =
   | { id: string; status: "queued" | "running"; progress?: number }
   | { id: string; status: "completed"; output: GeneratedMedia }
-  | { id: string; status: "failed" };
+  | { id: string; status: "failed"; notBilled?: boolean };
 export interface MediaGenerationProvider {
   readonly id: string;
   readonly capabilities: { images: boolean; video: boolean; offline: boolean };

@@ -19,8 +19,8 @@ const job = z.object({
   duration: z.number().optional(),
   ratio: z.string().optional(),
   framespersecond: z.number().optional(),
-  content: z.object({ video_url: z.string().optional() }).optional(),
-  usage: z.object({ completion_tokens: z.number().int().positive() }).optional(),
+  content: z.object({ video_url: z.string().optional() }).nullish(),
+  usage: z.object({ completion_tokens: z.number().int().nonnegative() }).nullish(),
 });
 export class VolcengineArkMediaProvider implements MediaGenerationProvider {
   readonly id = "volcengine-ark";
@@ -42,8 +42,7 @@ export class VolcengineArkMediaProvider implements MediaGenerationProvider {
         prompt: checkedPrompt(input),
         size: quote.specification,
         response_format: "url",
-        sequential_image_generation: "disabled",
-        stream: false,
+        watermark: true,
       }),
     );
     if (!result.success) throw new MediaGenerationError("provider_failure");
@@ -77,9 +76,10 @@ export class VolcengineArkMediaProvider implements MediaGenerationProvider {
       throw new MediaGenerationError("provider_failure");
     const { status, usage, content, duration, resolution, ratio, framespersecond } = result.data;
     if (status === "running" || status === "queued") return { id, status };
-    if (status !== "succeeded") return { id, status: "failed" };
+    if (status !== "succeeded")
+      return { id, status: "failed", notBilled: !usage?.completion_tokens };
     if (
-      !usage ||
+      !usage?.completion_tokens ||
       (duration ?? 4) !== 4 ||
       (resolution ?? "720p").toLowerCase() !== "720p" ||
       (ratio ?? "16:9") !== "16:9" ||

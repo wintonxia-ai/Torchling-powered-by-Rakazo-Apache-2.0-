@@ -27,6 +27,7 @@ type Router = Parameters<typeof mountRouter>[0];
 type Entry = Parameters<typeof db.mountIntent>[0];
 type Binding = Awaited<ReturnType<Router["resolve"]>>;
 type Attempt = Omit<BoundServices, "initial" | "signal"> & {
+  replyMarker?: string;
   // Read the provider usage and the execution exit/lock evidence, even on abort.
   finish: (
     hold: Ref,
@@ -95,7 +96,18 @@ async function* authorized(
         complete = true;
         break;
       }
-      yield event.value;
+      const marker = bound.replyMarker;
+      const value = event.value;
+      if (
+        marker &&
+        value.type === "done" &&
+        value.text?.trim() &&
+        !value.text.trimEnd().endsWith(marker)
+      ) {
+        const suffix = "\n" + marker;
+        yield { type: "text" as const, text: suffix };
+        yield { ...value, text: value.text + suffix };
+      } else yield value;
     }
   } finally {
     try {

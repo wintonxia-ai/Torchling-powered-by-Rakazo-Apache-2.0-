@@ -21,7 +21,10 @@ import {
   recordSkillReadFailure,
   recordSkillReadRequired,
 } from "@rakazo/db/stage-a";
-import { STRUCTURED_DECISION_DISCIPLINE } from "../../runs/assembly/run-instructions.prompt.js";
+import {
+  managedDesktopTurnInstruction,
+  STRUCTURED_DECISION_DISCIPLINE,
+} from "../../runs/assembly/run-instructions.prompt.js";
 import {
   greetingAuthorization,
   isGreetingToolDenial,
@@ -71,6 +74,7 @@ import {
 
 type RecordState = {
   paid?: PaidTools;
+  replyMarker?: string;
   sourceDigest: string;
   persona: Awaited<ReturnType<typeof context>>["choice"]["persona"];
   model: AgentRunModel;
@@ -368,6 +372,10 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
           model,
           ctx,
           vision: choice.vision,
+          replyMarker:
+            s.channel === "native" && scope.trigger === "user" && !order && !scope.skillCase
+              ? choice.replyMarker
+              : undefined,
           greeting,
           persona: choice.persona,
           sourceDigest: choice.sourceDigest ?? digest([]),
@@ -518,6 +526,12 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                     inputSchema: def.inputSchema,
                   }),
                 );
+            if (paid?.computer && tools.has(paid.enter.name))
+              latest.push({
+                body: managedDesktopTurnInstruction(paid.desktopRunning),
+                source: "conversation",
+                trust: "untrusted",
+              });
             const layers = StepLayersSchema.parse([
               (choice.platform ?? platformFloor) +
                 (tools.has("work_request_decision") ? `\n${STRUCTURED_DECISION_DISCIPLINE}` : ""),
@@ -773,6 +787,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
           tx: handle(),
           ports,
           computerTarget: paid?.target,
+          replyMarker: item.replyMarker,
           async sent(body) {
             if (paid) sentTools.push(currentStep().tools);
             if (paid?.computer) {

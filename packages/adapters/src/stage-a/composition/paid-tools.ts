@@ -103,6 +103,7 @@ export function paidTurn(ctx: RunContext, request: AgentRunRequest) {
       enter,
       leave,
       computer,
+      desktopRunning: computer !== undefined && ctx.computer.stored.state === "running",
       current,
       spent,
       withdrawn: (name: string) =>

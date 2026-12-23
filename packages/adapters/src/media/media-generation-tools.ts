@@ -364,9 +364,15 @@ export async function generateMediaFromTool(options: {
             result: { provider: provider.id, jobId: output.id },
           },
         });
-        if (updated.count && output.status === "failed") await options.onSettled?.(tx, "failed");
+        if (updated.count && output.status === "failed") {
+          await options.onSettled?.(tx, "failed");
+          // Only a confirmed unbilled terminal response releases a hold. A timeout,
+          // lost connection or failed download says nothing about provider charges.
+          if (held && output.notBilled) await updateEnterpriseSpend(held, "released");
+        }
       };
-      if (output.status === "failed" && options.onSettled) await prisma.$transaction(settle);
+      if (output.status === "failed" && (options.onSettled || held))
+        await prisma.$transaction(settle);
       else await settle(prisma);
     }
     if (output.status !== "completed")

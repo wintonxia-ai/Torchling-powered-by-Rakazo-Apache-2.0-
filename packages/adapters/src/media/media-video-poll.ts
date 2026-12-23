@@ -1,7 +1,7 @@
 import type { AdapterContext, ArtifactStore, JobPublisher } from "@rakazo/adapter-kit";
 import { mediaPollJob } from "@rakazo/adapter-kit";
 import type { Prisma, PrismaClient, ThreadEvents } from "@rakazo/db";
-import { chargeMedia } from "@rakazo/db";
+import { chargeMedia, companyWorkspaceOrg } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import { persistMessageInTransaction } from "../runs/assembly/run-messages.js";
 import { wakeRun } from "../runs/wakeups/wake-run.js";
@@ -188,7 +188,7 @@ async function recipientRemains(
 
 /**
  * Check one submitted video for the chat that asked for it. A finished video is posted and a
- * failed or expired one is marked failed; either way the bot gets one turn to follow up.
+ * failed or expired one is marked failed. Enterprise failures post directly without a paid turn.
  */
 export async function pollMediaVideo(deps: MediaVideoDeps, payload: { jobId: string }) {
   const artifacts = deps.artifacts;
@@ -241,10 +241,27 @@ export async function pollMediaVideo(deps: MediaVideoDeps, payload: { jobId: str
     return;
   }
   let wakeRunId: string | null = null;
+  let notice: Awaited<ReturnType<typeof persistMessageInTransaction>> | undefined;
+  const announce = async () => {
+    if (notice) await deps.events.notify(run.threadId, notice.eventSeq, notice.firstResponseRunId);
+    if (wakeRunId) await wakeRun(deps.jobs, wakeRunId);
+  };
   const onSettled = async (tx: Prisma.TransactionClient, status: Settled) => {
     if (!(await recipientRemains(tx, run, threadGeneration))) {
       // Undo the post; the next check finds the recipient gone and closes the job.
       if (status === "completed") throw new MediaRecipientGone();
+      return;
+    }
+    if (status === "failed" && companyWorkspaceOrg()) {
+      notice = await persistMessageInTransaction(
+        tx,
+        run,
+        "bot",
+        [{ kind: "text", text: "视频生成失败或未能交付，请查看任务状态和用量后再试。" }],
+        true,
+        undefined,
+        true,
+      );
       return;
     }
     wakeRunId = await queueWake(tx, job.id, run, status === "completed");
@@ -270,7 +287,7 @@ export async function pollMediaVideo(deps: MediaVideoDeps, payload: { jobId: str
     });
   if (!source || !provider || lost) {
     if (!(await fail())) await scheduleMediaPoll(deps.jobs, job.id, job.createdAt);
-    if (wakeRunId) await wakeRun(deps.jobs, wakeRunId);
+    await announce();
     return;
   }
   const operationId = `media.poll:${job.id}`;
@@ -319,7 +336,7 @@ export async function pollMediaVideo(deps: MediaVideoDeps, payload: { jobId: str
     settled = await fail();
   // Still running, briefly locked by another check, or a provider error: try again later.
   if (!settled) await scheduleMediaPoll(deps.jobs, job.id, job.createdAt);
-  if (wakeRunId) await wakeRun(deps.jobs, wakeRunId);
+  if (settled) await announce();
 }
 
 /** Queue one turn for the bot on the outcome, so it can follow up and the user is notified. */

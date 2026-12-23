@@ -149,7 +149,8 @@ export function domesticPrice(
   }
   const prices = imageTiers[sku];
   if (!prices) throw new MediaGenerationError("unsupported");
-  const specification = size ?? Object.keys(prices)[0]!;
+  const specification =
+    size ?? (sku === "doubao-seedream-5-0-pro-260628" ? "2048x2048" : Object.keys(prices)[0]!);
   const micros = prices[specification];
   if (typeof micros !== "number") throw new MediaGenerationError("unsupported");
   return {

@@ -17,6 +17,7 @@ import { digest, reference } from "../intent/digest.js";
 import { discussionPosition } from "./discussion.prompt.js";
 import { loadOrgWorkflowContext } from "./org-workflow-context.js";
 import { freezePersona, personaModeName } from "./persona-prompt.js";
+import { requiredReplyMarker } from "./reply-marker.js";
 import {
   runtimeBot,
   runtimePosition,
@@ -535,6 +536,7 @@ export async function context(
       choice: {
         ...choice,
         platform: platformSlot(sources),
+        replyMarker: requiredReplyMarker(sources),
         sourceDigest: digest(sourceBasis(sources)),
         personaIdentity: identity.text,
         persona: identity.snapshot,

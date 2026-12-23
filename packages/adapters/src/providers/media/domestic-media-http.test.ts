@@ -178,3 +178,17 @@ it("allows DashScope accelerated outputs only on its dedicated host pattern", ()
     expect(() => outputUrl("dashscope", bad)).toThrow();
   expect(() => outputUrl("volcengine-ark", url)).toThrow();
 });
+
+it("accepts the shared Beijing output bucket only at its exact HTTPS origin", () => {
+  const host = "ark-acg-cn-beijing.tos-cn-beijing.volces.com";
+  const url = "https://" + host + "/generated.mp4";
+  expect(outputUrl("volcengine-ark", url).hostname).toBe(host);
+  for (const bad of [
+    "http://" + host,
+    "https://" + host + ".invalid",
+    "https://other." + host,
+    "https://" + host + ":8443",
+  ])
+    expect(() => outputUrl("volcengine-ark", bad)).toThrow();
+  expect(() => outputUrl("dashscope", url)).toThrow();
+});

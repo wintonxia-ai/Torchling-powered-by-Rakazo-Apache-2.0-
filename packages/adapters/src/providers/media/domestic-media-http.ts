@@ -25,6 +25,7 @@ const outputHosts = {
     "dashscope-result-bj.oss-accelerate.aliyuncs.com",
   ],
   "volcengine-ark": [
+    "ark-acg-cn-beijing.tos-cn-beijing.volces.com",
     "ark-content-generation-v2-cn-beijing.tos-cn-beijing.volces.com",
     "ark-content-generation-cn-beijing.tos-cn-beijing.volces.com",
     "ark-content-generation-v2-cn-beijing.tos-cn-beijing.ivolces.com",

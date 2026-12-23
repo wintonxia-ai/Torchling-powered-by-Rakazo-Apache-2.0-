@@ -7,7 +7,7 @@ import {
   redactSecrets,
   renderBotDirectory,
 } from "@rakazo/core";
-import { loadTorchRoleSkills } from "@rakazo/db";
+import { loadTorchRoleSkills, managedDesktop } from "@rakazo/db";
 import { bestEffort } from "@rakazo/logging";
 import { loadBotGroupDirectory } from "../../bots/group-handoff.js";
 import { parsePlaybook } from "../../bots/teaching-session.js";
@@ -474,7 +474,10 @@ export async function buildTurnPrompt(
       .filter(Boolean)
       .join(" ")}\n</current_time>`,
     // Per-turn for the same reason: a desktop connecting must not change the cacheable prefix.
-    userComputerConnected === undefined
+    userComputerConnected === undefined ||
+    (routed &&
+      parts.capabilities.computerModel &&
+      (await managedDesktop(deps.prisma, run, run.botId))?.enabled)
       ? undefined
       : `<user_computer>\n${userComputerTurnInstruction(userComputerConnected)}\n</user_computer>`,
     lateRoutineNote,

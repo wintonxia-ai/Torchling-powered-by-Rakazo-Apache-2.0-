@@ -48,7 +48,8 @@ it("binds an endpoint to its trusted Seedream tier without a v1 suffix", async (
   expect(api.mock.calls[0]?.[2]).toBe("/api/v3/images/generations");
   expect(api.mock.calls[0]?.[4]).toMatchObject({
     model: "ep-fixture",
-    sequential_image_generation: "disabled",
+    response_format: "url",
+    watermark: true,
   });
   expect(() => new VolcengineArkMediaProvider({ apiKey, imageModel: "ep-unbound" })).toThrow();
 });
@@ -153,6 +154,48 @@ it.each([
   expect(api.mock.calls[0]?.[4]).toMatchObject({
     model: imageModel,
     size: imageSize,
-    sequential_image_generation: "disabled",
+    response_format: "url",
+    watermark: true,
+  });
+});
+
+it("reserves and requests exactly one 2K Pro image with only supported fields", async () => {
+  const imageModel = "doubao-seedream-5-0-pro-260628";
+  const provider = new VolcengineArkMediaProvider({ apiKey, imageModel });
+  api.mockResolvedValue({ data: [{ url: "fixture" }] });
+  const { receipt } = await provider.generateImage(input, ctx);
+  expect(api).toHaveBeenCalledExactlyOnceWith(
+    "volcengine-ark",
+    apiKey,
+    "/api/v3/images/generations",
+    ctx,
+    {
+      model: imageModel,
+      prompt: input.prompt,
+      size: "2048x2048",
+      response_format: "url",
+      watermark: true,
+    },
+  );
+  expect(receipt).toEqual(provider.priceCny.image);
+  expect(receipt?.microsCny).toBe(600000);
+});
+
+it.each(["failed", "expired", "cancelled"])(
+  "recognizes the terminal %s status without a payable receipt",
+  async (status) => {
+    api.mockResolvedValue({ id: "job", status, content: null, usage: { completion_tokens: 0 } });
+    expect(await new VolcengineArkMediaProvider({ apiKey }).pollVideo("job", ctx)).toEqual({
+      id: "job",
+      status: "failed",
+      notBilled: true,
+    });
+    expect(download).not.toHaveBeenCalled();
+  },
+);
+it("keeps a failed task with billable usage for reconciliation", async () => {
+  api.mockResolvedValue({ id: "job", status: "failed", usage: { completion_tokens: 10 } });
+  expect(await new VolcengineArkMediaProvider({ apiKey }).pollVideo("job", ctx)).toMatchObject({
+    notBilled: false,
   });
 });
