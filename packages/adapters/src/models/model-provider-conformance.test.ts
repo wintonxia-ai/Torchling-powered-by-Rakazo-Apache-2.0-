@@ -41,6 +41,10 @@ const rejections = {
 
 const entries = Object.entries(modelProviders) as [ProviderId, ModelProviderDefinition][];
 const catalog = listPiCatalog();
+const mediaOnly: Partial<Record<ProviderId, string>> = {
+  dashscope: "阿里云百炼",
+  "volcengine-ark": "火山方舟",
+};
 
 function catalogIds(provider: string) {
   return catalog.filter((entry) => entry.provider === provider).map((entry) => entry.id);
@@ -58,6 +62,19 @@ function catalogHosts(provider: string) {
 }
 
 describe.each(entries)("%s model provider", (id, definition) => {
+  if (mediaOnly[id]) {
+    it("lists image and video defaults outside the Pi text catalog", async () => {
+      expect(catalogIds(id)).toEqual([]);
+      for (const list of [definition.media?.images, definition.media?.video]) {
+        expect(list).toBeDefined();
+        expect(await list!.models()).toContainEqual(list!.defaultModel);
+      }
+    });
+    it("keeps its media provider display name", () => {
+      expect(definition.displayName).toBe(mediaOnly[id]);
+    });
+    return;
+  }
   it("is a provider the model registry lists, or one Rakazo runs itself", () => {
     expect(catalogIds(id).length > 0 || outsideCatalog.includes(id)).toBe(true);
   });

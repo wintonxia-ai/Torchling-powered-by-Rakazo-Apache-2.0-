@@ -406,9 +406,65 @@ export type ModelConnectInput = z.infer<typeof ModelConnectInputSchema>;
 
 export const ORGANIZATION_MODEL_API_KEY_MIN_LENGTH = 8;
 
+/** Opaque names (including namespace/model:tag), never a URL or filesystem path. */
+export const EnterpriseModelIdSchema = z
+  .string()
+  .min(1)
+  .max(512)
+  .refine(
+    (id) =>
+      !/[\p{Cc}\p{Cf}]/u.test(id) &&
+      !/^(?:https?|file|ftp|data|javascript|wss?|mailto):/i.test(id) &&
+      id.split("/").every((part) => /^[\p{L}\p{N}_@+-][\p{L}\p{M}\p{N}_.@+:-]*$/u.test(part)) &&
+      !/^[a-z][\w+.-]*:\//i.test(id),
+    "请输入模型或接入点 ID，不可包含网址、控制字符或相对路径",
+  );
+export const ENTERPRISE_MEDIA_SLOTS = Object.freeze({ image: 0, video: 1 } as const);
+export const EnterpriseMediaKindSchema = z.enum(["image", "video"]);
+export const EnterpriseCnySchema = z
+  .number()
+  .finite()
+  .min(0)
+  .max(999999999.999999)
+  .multipleOf(0.000001);
+export const EnterprisePriceCnySchema = z
+  .strictObject({
+    inputPerMillion: EnterpriseCnySchema.optional(),
+    outputPerMillion: EnterpriseCnySchema.optional(),
+    perImage: EnterpriseCnySchema.optional(),
+    perSecond: EnterpriseCnySchema.optional(),
+    perMillionVideoTokens: EnterpriseCnySchema.optional(),
+    validUntil: z.iso.datetime().optional(),
+  })
+  .refine((price) => Object.values(price).some((v) => typeof v === "number"));
+export const EnterpriseModelOptionsSchema = z.strictObject({
+  supportsImages: z.boolean().optional(),
+  mediaKind: EnterpriseMediaKindSchema.optional(),
+  sku: EnterpriseModelIdSchema.optional(),
+  priceCny: EnterprisePriceCnySchema.optional(),
+  premiumEnabled: z.boolean().optional(),
+});
+export const EnterpriseModelMetadataSchema = EnterpriseModelOptionsSchema.extend({
+  supportsImages: z.boolean(),
+  premiumEnabledBy: Id.optional(),
+  priceVersion: z.string().max(100).optional(),
+});
+export type EnterpriseModelMetadata = z.infer<typeof EnterpriseModelMetadataSchema>;
+export const EnterprisePresetSchema = z.object({
+  name: z.string(),
+  provider: z.string(),
+  modelId: EnterpriseModelIdSchema,
+  baseUrl: z.string().optional(),
+  mediaKind: EnterpriseMediaKindSchema.optional(),
+  supportsImages: z.boolean(),
+  premium: z.boolean().optional(),
+  priceCny: EnterprisePriceCnySchema.optional(),
+});
+export type EnterprisePreset = z.infer<typeof EnterprisePresetSchema>;
+
 export const OrganizationModelConnectInputSchema = ModelConnectInputSchema.safeExtend({
   apiKey: z.string().trim().min(ORGANIZATION_MODEL_API_KEY_MIN_LENGTH),
-  modelId: z.string().trim().min(1).max(512),
+  modelId: EnterpriseModelIdSchema,
   label: ModelConnectionLabelSchema,
   credentialId: z.never().optional(),
 });

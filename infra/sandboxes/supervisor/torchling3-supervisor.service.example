@@ -1,0 +1,51 @@
+[Unit]
+Description=Torchling 3 native computer supervisor
+Requires=docker.service rakazo-computer-egress.service torchling3computers.slice
+After=docker.service rakazo-computer-egress.service torchling3computers.slice
+StartLimitIntervalSec=120
+StartLimitBurst=3
+
+[Service]
+Type=exec
+User=tl3sandbox
+Group=tl3homes
+SupplementaryGroups=docker
+WorkingDirectory=/opt/torchling3/current/infra/sandboxes/supervisor
+# Root-only file with SANDBOX_SUPERVISOR_TOKEN and the approved RAKAZO_COMPUTER_IMAGE digest.
+EnvironmentFile=/etc/torchling3/computer-supervisor.env
+Environment=RAKAZO_ENV_FILE=none
+Environment=NODE_ENV=production SUPERVISOR_HOST=127.0.0.1 SUPERVISOR_PORT=7091
+Environment=DATA_DIR=/var/lib/torchling3/computer RAKAZO_SUPERVISOR_NAMESPACE=torchling3-native
+Environment=SANDBOX_COMPUTER_EGRESS=restricted SANDBOX_SCREEN_NETWORK=published
+Environment=SANDBOX_SCREEN_HOST=127.0.0.1 SANDBOX_CONTROL_VIA_LOOPBACK=true
+Environment=RAKAZO_HOST_MAX_COMPUTERS=4 RAKAZO_HOST_MIN_AVAILABLE_MIB=20480
+Environment=DOCKER_SOCKET=/var/run/docker.sock
+UnsetEnvironment=DOCKER_HOST HOSTNAME SANDBOX_COMPUTER_MOUNTS SCREEN_PROXY_SECRET BETTER_AUTH_SECRET
+Slice=torchling3computers.slice
+MemoryAccounting=yes
+MemoryMax=1G
+MemorySwapMax=0
+TasksMax=256
+# Check the common slice, including Docker scopes, before starting the listener.
+ExecStartPre=/usr/bin/node --input-type=module --eval 'import {readFileSync} from "node:fs"; \
+  const read = key => Number(readFileSync("/sys/fs/cgroup/torchling3computers.slice/memory."+key,"utf8")); \
+  const e = process.env; \
+  if (!(read("max") > 0 && read("max") <= 11811160064 && read("swap.max") === 0) || e.NODE_ENV !== "production" || \
+    e.SUPERVISOR_HOST !== "127.0.0.1" || e.SUPERVISOR_PORT !== "7091" || !e.SANDBOX_SUPERVISOR_TOKEN || \
+    !/@sha256:[0-9a-f]{64}$/.test(e.RAKAZO_COMPUTER_IMAGE)) process.exit(1);'
+ExecStart=/usr/bin/node --import tsx src/index.ts
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=60
+UMask=0007
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ReadWritePaths=/var/lib/torchling3/computer/homes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

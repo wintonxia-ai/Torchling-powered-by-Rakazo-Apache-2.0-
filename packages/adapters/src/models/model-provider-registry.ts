@@ -19,12 +19,15 @@ import {
   CLAUDE_CODE_CREDENTIAL_SOURCE,
   CLAUDE_CODE_PROVIDER_ID,
 } from "../providers/cli-model/claude-code/provider-id.js";
+import { DashScopeMediaProvider } from "../providers/media/dashscope/dashscope-media.js";
+import { domesticList } from "../providers/media/domestic-media-catalog.js";
 import {
   OPENAI_IMAGE_MODELS,
   OpenAIMediaGenerationProvider,
 } from "../providers/media/openai/openai-media.js";
 import { OpenRouterMediaGenerationProvider } from "../providers/media/openrouter/openrouter-media.js";
 import { openRouterMediaModels } from "../providers/media/openrouter/openrouter-media-models.js";
+import { VolcengineArkMediaProvider } from "../providers/media/volcengine-ark/volcengine-ark-media.js";
 import { OpenRouterUsageLookup } from "./endpoints/openrouter-usage.js";
 
 /**
@@ -85,6 +88,9 @@ export interface ModelProviderDefinition {
       zeroDataRetention?: boolean;
       imageModel?: string;
       videoModel?: string;
+      sku?: string;
+      imageSize?: string;
+      allowPremiumVideo?: boolean;
     }): MediaGenerationProvider;
   };
 }
@@ -112,6 +118,22 @@ const subscriptionNames = {
 };
 
 export const modelProviders = {
+  dashscope: {
+    displayName: "阿里云百炼",
+    media: {
+      images: domesticList("dashscope", "image"),
+      video: domesticList("dashscope", "video"),
+      create: (options) => new DashScopeMediaProvider(options),
+    },
+  },
+  "volcengine-ark": {
+    displayName: "火山方舟",
+    media: {
+      images: domesticList("volcengine-ark", "image"),
+      video: domesticList("volcengine-ark", "video"),
+      create: (options) => new VolcengineArkMediaProvider(options),
+    },
+  },
   local: { requiresHostConfiguration: true },
   "openai-compatible": { preserveModelOrder: true },
   "openai-codex": {

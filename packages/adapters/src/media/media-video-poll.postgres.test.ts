@@ -318,6 +318,44 @@ describePostgres("background video delivery (PostgreSQL)", () => {
     ]);
   });
 
+  it("records one native receipt even if delivery fails twice and stops polling on timeout", async () => {
+    const h = await setup();
+    const source = { kind: "connection", connectionId: "connection", model: "happywan" } as const;
+    const jobId = await h.submit("completed", source);
+    const receipt = {
+      provider: h.media.id,
+      sku: "happywan",
+      quantity: 4,
+      unit: "second" as const,
+      rate: 0.6,
+      source: "official-list",
+      estimated: false,
+      version: "v1",
+      microsCny: 2400000,
+      specification: "720P/4s",
+    };
+    Object.assign(h.media, { priceCny: { video: receipt } });
+    const polls = vi.spyOn(h.media, "pollVideo").mockImplementation(async (_id, context) => {
+      await context.onMediaReceipt?.(receipt);
+      throw Error("download unavailable");
+    });
+    await h.check(jobId, source);
+    await h.check(jobId, source);
+    await h.age(jobId, MEDIA_POLL_DEADLINE_MS + 1);
+    await h.check(jobId, source);
+    expect(polls).toHaveBeenCalledTimes(2);
+    expect(
+      await asSystem(prisma).usageRecord.findMany({ where: { userId: h.user.id } }),
+    ).toMatchObject([
+      {
+        currency: "cny",
+        costUsd: null,
+        callId: "media:" + jobId,
+        pricingSnapshot: { costCny: 2.4, quantity: 4 },
+      },
+    ]);
+  });
+
   it("reports a failed video to the bot instead of leaving the chat empty", async () => {
     const h = await setup();
     const jobId = await h.submit();

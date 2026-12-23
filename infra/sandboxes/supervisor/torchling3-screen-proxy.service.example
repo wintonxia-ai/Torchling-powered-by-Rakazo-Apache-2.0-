@@ -1,0 +1,48 @@
+[Unit]
+Description=Torchling 3 loopback screen sessions
+After=network.target
+
+[Service]
+Type=exec
+User=tl3screen
+WorkingDirectory=/opt/torchling3/current/apps/web
+Environment=NODE_ENV=production API_PROXY_TARGET=http://127.0.0.1:3100
+# Only SCREEN_PROXY_SECRET, shared with the API. No supervisor credentials.
+EnvironmentFile=/etc/torchling3/computer-screen.env
+UnsetEnvironment=SANDBOX_SUPERVISOR_TOKEN BETTER_AUTH_SECRET DOCKER_HOST DOCKER_SOCKET
+# Reuse authorization, revocation and safe response handling. No generic API or SPA proxy.
+ExecStart=/usr/bin/node --import tsx --input-type=module --eval 'import {createServer} from "node:http"; \
+  import {attachNovncProxy,webServerSettings} from "./server/preview-middleware.ts"; \
+  const settings = webServerSettings(k=>process.env[k],{info(){},warn(){}}); \
+  const target = new URL(settings.api); \
+  if (process.env.NODE_ENV !== "production" || !process.env.SCREEN_PROXY_SECRET || target.protocol !== "http:" || target.hostname !== "127.0.0.1") process.exit(1); \
+  const allowed = req => req.method === "GET" && req.url?.startsWith("/novnc/session/"); \
+  const server = createServer(); \
+  const middlewares = {use(fn){server.on("request",(req,res)=>{ \
+    const refuse = ()=>res.writeHead(404).end(); \
+    if (!allowed(req)) return refuse(); \
+    Promise.resolve(fn(req,res,refuse)).catch(()=>res.destroy()); \
+  });}}; \
+  const httpServer = {on(event,fn){server.on(event,(req,socket,head)=>{ \
+    if (!allowed(req)) return socket.destroy(); \
+    Promise.resolve(fn(req,socket,head)).catch(()=>socket.destroy()); \
+  });}}; \
+  attachNovncProxy({middlewares,httpServer},settings); \
+  server.listen(7092,"127.0.0.1");'
+StandardOutput=null
+StandardError=null
+LimitCORE=0
+Restart=on-failure
+RestartSec=5s
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+InaccessiblePaths=-/run/docker.sock
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target

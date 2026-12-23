@@ -149,3 +149,42 @@ it("checkpoint resolution permits only saved identities, even after settings wer
   });
   await expect(resolver?.("openai", "gpt-4o-mini", "other")).rejects.toThrow(/pinned/);
 });
+
+it("rejects a paused enterprise pair before probing a personal or approval account", async () => {
+  vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org");
+  vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+  try {
+    const resolve = vi.fn(async () => main);
+    const blob = JSON.stringify({
+      version: 1,
+      provider: main.provider,
+      model: main.id,
+      systemPrompt: "",
+      pendingToolCallId: "call",
+      messages: [],
+      computerMode: {
+        version: 1,
+        mode: "computer",
+        main: {
+          provider: main.provider,
+          id: main.id,
+          connectionId: "organization:reply_a",
+          auth: "api-key",
+        },
+        computer: {
+          provider: "openai",
+          id: "gpt-4o-mini",
+          connectionId: "organization:approval:a",
+          auth: "api-key",
+        },
+      },
+    });
+    const resolver = computerCheckpointResolver(blob, main, resolve);
+    await expect(resolver?.("openai", "gpt-4o-mini", "organization:approval:a")).rejects.toThrow(
+      /unavailable/,
+    );
+    expect(resolve).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

@@ -25,7 +25,90 @@ import {
   supervisorInfo,
 } from "./context.js";
 import { computerEgressMode } from "./egress.js";
+import { EGRESS_PROBE_BRIDGE, EGRESS_PROBE_NETWORK } from "./egress-probe.js";
+import { COMPUTER_LOG, NATIVE_SLICE, supervisorNamespace } from "./host-capacity.js";
 import { withBotLifecycleLock } from "./locks.js";
+
+// The shared probe uses fixed logical names. Translate only its three Docker calls
+// on this client, including the startup probe. Always inspect and remove by the
+// freshly created ID. Never adopt an existing network, even after a crash.
+export function namespaceProbe(client: Docker, namespace: string) {
+  const bridgeKey = "com.docker.network.bridge.name";
+  const bridge = `rakazo-cp${namespace.slice(0, 6)}`;
+  const name = `torchling3-probe-${namespace}`;
+  const createNetwork = client.createNetwork.bind(client);
+  const getNetwork = client.getNetwork.bind(client);
+  const createContainer = client.createContainer.bind(client);
+  let probe: Docker.Network | undefined;
+
+  client.createNetwork = (async (options: Docker.NetworkCreateOptions) => {
+    if (options.Name !== EGRESS_PROBE_NETWORK) return createNetwork(options);
+    probe = undefined;
+    const network = await createNetwork({
+      ...options,
+      Name: name,
+      Options: { [bridgeKey]: bridge },
+      Labels: { ...options.Labels, "rakazo.supervisorNamespace": namespace },
+    }).catch((cause) => {
+      throw new Error("Cannot create private egress probe", { cause });
+    });
+    if (!network.id) throw new Error("No egress network ID");
+    const inspect = network.inspect.bind(network);
+    network.inspect = (async () => {
+      const info = await inspect();
+      if (
+        info.Id !== network.id ||
+        info.Name !== name ||
+        info.Labels?.["rakazo.supervisorNamespace"] !== namespace ||
+        info.Options?.[bridgeKey] !== bridge ||
+        info.EnableIPv6
+      )
+        throw new Error("Egress probe identity mismatch");
+      // The shared verifier compares its logical name after the physical check.
+      return { ...info, Options: { ...info.Options, [bridgeKey]: EGRESS_PROBE_BRIDGE } };
+    }) as Docker.Network["inspect"];
+    probe = network;
+    return network;
+  }) as Docker["createNetwork"];
+  client.getNetwork = (id) => {
+    if (id !== EGRESS_PROBE_NETWORK) return getNetwork(id);
+    if (!probe) throw new Error("No private egress probe");
+    return probe;
+  };
+  client.createContainer = (async (options: Docker.ContainerCreateOptions) => {
+    if (options.HostConfig?.NetworkMode !== EGRESS_PROBE_NETWORK) return createContainer(options);
+    if (!probe || options.Labels?.["rakazo.egressProbe"] !== "true")
+      throw new Error("No private egress probe");
+    return createContainer({
+      ...options,
+      Labels: { ...options.Labels, "rakazo.supervisorNamespace": namespace },
+      HostConfig: {
+        ...options.HostConfig,
+        NetworkMode: probe.id,
+        CgroupParent: NATIVE_SLICE,
+        LogConfig: COMPUTER_LOG,
+        MemorySwap: options.HostConfig.Memory,
+      },
+    });
+  }) as Docker["createContainer"];
+}
+
+const namespace = supervisorNamespace();
+if (namespace) namespaceProbe(docker, namespace);
+
+export function assertNativeNetwork(info: Docker.NetworkInspectInfo, botId: string) {
+  if (!supervisorNamespace()) return;
+  if (
+    !info.Id ||
+    info.Name !== computerNetworkNameFor(botId) ||
+    info.Labels?.["rakazo.botId"] !== botId ||
+    info.Labels?.["rakazo.computerOwner"] !== computerNetworkOwnerFor(dataDir, undefined) ||
+    info.Driver !== "bridge" ||
+    info.EnableIPv6 !== false ||
+    info.Options?.["com.docker.network.bridge.name"] !== computerBridgeNameFor(botId)
+  )
+    throw new Error("Refusing foreign or unsafe computer network");
+}
 
 let dockerApiVersion: string | undefined;
 // Control and observe address the computer on its own network. A recreated
@@ -125,7 +208,7 @@ export async function reconnectBotComputer(
   staleEndpoint: boolean,
 ) {
   await ensureBotNetwork(botId, owner);
-  const network = docker.getNetwork(computerNetworkNameFor(botId));
+  const network = await ownedNetwork(computerNetworkNameFor(botId), botId);
   if (staleEndpoint) {
     await network.disconnect({ Container: container.id, Force: true }).catch((error) => {
       // Already gone is fine. Anything else fails the provision: a stale endpoint
@@ -184,11 +267,20 @@ async function screenPeerIds() {
 // users are listed by network: a stopped container left referencing a removed
 // network cannot start again. Each user is disconnected first, and a failed
 // disconnect keeps the network for the same reason.
+async function ownedNetwork(name: string, botId?: string) {
+  const network = docker.getNetwork(name);
+  if (!supervisorNamespace()) return network;
+  const info = await network.inspect();
+  assertNativeNetwork(info, botId ?? info.Labels?.["rakazo.botId"] ?? "");
+  if (info.Name !== name) throw new Error("Computer network name mismatch");
+  return docker.getNetwork(info.Id);
+}
+
 export async function removeUnusedComputerNetwork(name: string, computerId?: string) {
   const users = await docker.listContainers({ all: true, filters: { network: [name] } });
   const peerIds = await screenPeerIds();
   if (users.some((user) => user.Id !== computerId && !peerIds.has(user.Id))) return;
-  const network = docker.getNetwork(name);
+  const network = await ownedNetwork(name);
   // The computer goes first: it must be able to rejoin when it resumes.
   users.sort((a, b) => Number(b.Id === computerId) - Number(a.Id === computerId));
   for (const user of users) {
@@ -220,6 +312,10 @@ export async function ensureBotNetwork(botId: string, owner: string) {
     ).catch(async (error) => {
       // Existing networks and concurrent provision requests are both safe.
       if (!/already exists/i.test(String(error))) throw error;
+      if (supervisorNamespace()) {
+        await ownedNetwork(computerNetworkNameFor(botId), botId);
+        return;
+      }
       if (computerEgressMode === "restricted") {
         await rekeyRestrictedBotNetwork(computerNetworkNameFor(botId), botId, owner);
       }

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type {
   AdapterContext,
   GeneratedMedia,
@@ -8,13 +9,23 @@ import { MediaGenerationError } from "@rakazo/adapter-kit";
 import type { MessageBlock } from "@rakazo/contracts";
 import { messageBlockForArtifact } from "@rakazo/core";
 import type { ExternalEffect, Prisma, PrismaClient } from "@rakazo/db";
-import { isUniqueViolation, readJsonColumn } from "@rakazo/db";
+import {
+  beginEnterpriseCall,
+  companyWorkspaceOrg,
+  existingEnterpriseHold,
+  isUniqueViolation,
+  readJsonColumn,
+  updateEnterpriseSpend,
+  usdMicrosToCny,
+} from "@rakazo/db";
 import { z } from "zod";
 import { mediaPromptSchema, validateGeneratedMedia } from "./media-generation-provider.js";
 import type { HeldImage } from "./media-queued.js";
 import type { MediaSourceRecord } from "./media-sources.js";
 import type { OwnKeyMediaSpend } from "./media-spend.js";
+import { recordOwnKeyMediaSpend } from "./media-spend.js";
 import type { MediaCharge } from "./media-usage.js";
+import { maximumMediaMicros } from "./media-usage.js";
 
 export const MEDIA_JOB_KIND = "media_generation_job";
 export const MEDIA_UNAVAILABLE = "Media generation is unavailable.";
@@ -92,6 +103,19 @@ export async function generateMediaFromTool(options: {
 }) {
   const { provider, prisma, context, run, args } = options;
   const video = options.name === "generate_video";
+  const kind = video ? "video" : "image";
+  const org = companyWorkspaceOrg();
+  if (Object.keys(args).some((key) => key !== "prompt" && key !== "jobId"))
+    return { error: MEDIA_UNAVAILABLE };
+  if (video && provider.supportsFourSecond720p === false) return { error: MEDIA_UNAVAILABLE };
+  if (
+    provider.premiumVideo &&
+    video &&
+    (!org ||
+      options.source.kind !== "connection" ||
+      !options.source.connectionId.startsWith("organization:media:"))
+  )
+    return { error: MEDIA_UNAVAILABLE };
   if (!(video ? provider.capabilities.video : provider.capabilities.images))
     return { error: MEDIA_UNAVAILABLE };
   try {
@@ -169,6 +193,14 @@ export async function generateMediaFromTool(options: {
           try {
             reservation = await prisma.externalEffect.create({
               data: {
+                // Concurrent executions of one tool call must collide even when there is a second free slot.
+                ...(org
+                  ? {
+                      id: createHash("sha256")
+                        .update(JSON.stringify([org, run.id, kind, options.executionId]))
+                        .digest("hex"),
+                    }
+                  : {}),
                 spaceId: run.spaceId,
                 runId: run.id,
                 kind: MEDIA_JOB_KIND,
@@ -220,6 +252,11 @@ export async function generateMediaFromTool(options: {
     // Read before the provider is asked, so a request that cannot be read discards no output.
     const charge = savedMediaCharge(reservation);
     if (video && typeof args.jobId === "string") {
+      if (
+        options.source.kind === "connection" &&
+        Date.now() - reservation.createdAt.getTime() >= 3600000
+      )
+        return { error: VIDEO_JOB_UNAVAILABLE };
       const claim = await prisma.externalEffect.updateMany({
         where: {
           id: reservation.id,
@@ -239,24 +276,74 @@ export async function generateMediaFromTool(options: {
             };
       polling = true;
     }
+    const job = reservation;
+    const source = options.source;
+    const callId = "media:" + job.id;
+    const maxMicrosCny = maximumMediaMicros(provider, kind);
+    let held: Awaited<ReturnType<typeof beginEnterpriseCall>>;
     let output: MediaVideoJob | { status: "completed"; output: GeneratedMedia };
     try {
+      context.signal.throwIfAborted();
+      const hold = org
+        ? polling
+          ? await existingEnterpriseHold(callId)
+          : await beginEnterpriseCall({
+              callId,
+              kind,
+              maxMicrosCny,
+              ...(provider.premiumVideo && video ? { premiumActor: run.userId } : {}),
+            })
+        : undefined;
+      held = hold;
+      const io: AdapterContext = !provider.priceCny?.[kind]
+        ? context
+        : {
+            ...context,
+            onMediaReceipt: async (receipt) => {
+              if (
+                source.kind !== "connection" ||
+                provider.id !== receipt.provider ||
+                !provider.priceCny?.[kind] ||
+                receipt.estimated
+              )
+                throw new MediaGenerationError("provider_failure");
+              await prisma.$transaction((tx) =>
+                recordOwnKeyMediaSpend(tx, { ...run, id: job.runId }, job.id, {
+                  role: kind,
+                  provider: provider.id,
+                  model: source.model,
+                  receipt: source.tariff ? { ...receipt, version: source.tariff } : receipt,
+                  estimated: false,
+                }),
+              );
+              if (hold) await updateEnterpriseSpend(hold, "settled", receipt.microsCny);
+            },
+          };
       output = video
         ? saved.jobId
-          ? await provider.pollVideo(saved.jobId, context)
-          : await provider.generateVideo(mediaPromptSchema.parse(args), context)
+          ? await provider.pollVideo(saved.jobId, io)
+          : await provider.generateVideo(mediaPromptSchema.parse(args), io)
         : {
             status: "completed" as const,
-            output: await provider.generateImage(mediaPromptSchema.parse(args), context),
+            output: await provider.generateImage(mediaPromptSchema.parse(args), io),
           };
+      if (hold && output.status === "completed" && !provider.priceCny?.[kind]) {
+        const amount =
+          output.output.costMicros !== undefined
+            ? usdMicrosToCny(output.output.costMicros)
+            : maxMicrosCny;
+        if (amount !== undefined) await updateEnterpriseSpend(hold, "settled", amount);
+      }
     } catch (error) {
+      if (held && !polling && error instanceof MediaGenerationError && error.notBilled)
+        await updateEnterpriseSpend(held, "released");
       // Release only this check's claim; a finished or failed job stays settled.
       if (polling)
         await prisma.externalEffect.updateMany({
           where: { id: reservation.id, status: "media_polling" },
           data: { status: "media_pending" },
         });
-      if (!video) await failImage(prisma, reservation.id);
+      if (!video || (org && !polling)) await failImage(prisma, reservation.id);
       throw error;
     }
     if (video && "id" in output) {
@@ -312,7 +399,7 @@ export async function generateMediaFromTool(options: {
                 },
               }
             : {}),
-          ...(options.source.kind === "connection"
+          ...(options.source.kind === "connection" && !provider.priceCny?.[kind]
             ? {
                 spend: {
                   role: video ? "video" : "image",

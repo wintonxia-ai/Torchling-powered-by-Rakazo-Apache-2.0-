@@ -61,6 +61,7 @@ import {
   writeContainerFile,
 } from "./exec.js";
 import { assertComputerHomeWritable } from "./home-ownership.js";
+import { HostCapacity, HostCapacityError, supervisorNamespace } from "./host-capacity.js";
 import {
   assertBotHomePath,
   ComputerIdentityError,
@@ -68,9 +69,12 @@ import {
   findBotContainer,
   isRakazoContainer,
   managedContainer,
+  safeNativeComputer,
+  verifyNativeHome,
 } from "./identity.js";
 import { withBotLifecycleLock, withSpaceComputerLock } from "./locks.js";
 import {
+  assertNativeNetwork,
   computerNetworkName,
   ensureBotNetwork,
   inspectNetworkIfPresent,
@@ -119,6 +123,7 @@ import {
 } from "./supervisor-logic.js";
 
 const app = new Hono();
+const hostCapacity = new HostCapacity(() => docker.listContainers({ all: true }));
 
 export { app as supervisorApp };
 
@@ -174,6 +179,8 @@ app.post("/computers", async (c) => {
       // Docker resolves the render node anew on every start, so check it again now.
       const gpu = computerGpu && resolveComputerGpu();
       const runtimeInfo = await inspectSupervisorContainer();
+      if (supervisorNamespace() && runtimeInfo)
+        throw new Error("Native supervisor must run on the host");
       // A containerized supervisor's host paths (data directory, Docker socket) are known only now.
       assertComputerMountSources(
         computerMounts,
@@ -188,7 +195,8 @@ app.post("/computers", async (c) => {
       // The API normally creates the home. A non-root standalone supervisor may
       // do so as the same user, but a root supervisor must never create or chown
       // user-controlled paths at runtime; Compose data-init handles legacy data.
-      if (hostUid !== 0) await mkdir(serviceHomePath, { recursive: true });
+      if (supervisorNamespace()) await verifyNativeHome(serviceHomePath);
+      else if (hostUid !== 0) await mkdir(serviceHomePath, { recursive: true });
       const storage = await computerHomeStorage(
         serviceHomePath,
         dataDir,
@@ -211,6 +219,13 @@ app.post("/computers", async (c) => {
           botNetwork && (computerEgressMode === "restricted" || !info.State.Running)
             ? await inspectNetworkIfPresent(botNetwork)
             : undefined;
+        if (botNetworkInfo) assertNativeNetwork(botNetworkInfo, body.botId);
+        if (
+          supervisorNamespace() &&
+          info.State.Running &&
+          botNetworkInfo?.Id !== endpoint?.NetworkID
+        )
+          throw new ComputerIdentityError("Computer network ID mismatch");
         // An IPv4-only network left by the daemon fallback outlives a crash (no
         // /stop to hand it back). Give it back here — the same safe removal the
         // stop path uses — so the reconnect below recreates it IPv6-first. On a
@@ -254,6 +269,7 @@ app.post("/computers", async (c) => {
           botNetworkInfo?.Options?.["com.docker.network.bridge.name"] ===
             computerBridgeNameFor(body.botId);
         if (
+          safeNativeComputer(info, body.botId) &&
           info.Image === desired.Id &&
           // A named-network container must also still be attached: a network
           // deleted mid-recreate leaves HostConfig.NetworkMode set while
@@ -276,19 +292,28 @@ app.post("/computers", async (c) => {
           // And the bot browser's proxy auto-config.
           computerBrowserProxyPacMatches(info.Config.Env, computerBrowserProxyPacUrl) &&
           controlPublishOk &&
-          (!storage.homeVolume || homeVolumeMatches(info.HostConfig.Mounts, storage.homeVolume)) &&
-          // A computer that cannot rejoin its network is replaced below instead.
-          (!reconnect ||
-            (await reconnectBotComputer(existing, body.botId, networkOwner, Boolean(endpoint))))
+          (!storage.homeVolume || homeVolumeMatches(info.HostConfig.Mounts, storage.homeVolume))
         ) {
           const started = !info.State.Running;
-          if (started) await existing.start();
-          return c.json({
-            id: existing.id,
-            image: COMPUTER_IMAGE,
-            resumed: true,
-            started,
-          });
+          const resumed =
+            !started ||
+            (await hostCapacity.start(existing.id, async () => {
+              // Reconnecting mutates Docker too. Hold the ticket from here until start settles.
+              if (
+                reconnect &&
+                !(await reconnectBotComputer(existing, body.botId, networkOwner, Boolean(endpoint)))
+              )
+                return false;
+              await existing.start();
+              return true;
+            }));
+          if (resumed)
+            return c.json({
+              id: existing.id,
+              image: COMPUTER_IMAGE,
+              resumed: true,
+              started,
+            });
         }
       }
 
@@ -321,67 +346,70 @@ app.post("/computers", async (c) => {
             ? COMPUTER_GID
             : hostGid;
         await assertComputerHomeWritable(serviceHomePath, effectiveUid, effectiveGid);
-        const name = containerNameFor(body.botId);
-        const createdNetwork =
-          screenNetworkMode === "internal"
-            ? undefined
-            : await ensureBotNetwork(body.botId, networkOwner);
-        const options = containerCreateOptions({
-          name,
-          image: COMPUTER_IMAGE,
-          botId: body.botId,
-          spaceId: body.spaceId,
-          ...storage,
-          user: computerUser,
-          networkMode,
-          controlToken: randomUUID(),
-          publishControlPort: controlViaLoopback,
-          dns: computerDns,
-          mounts: computerMounts,
-          gpu,
-          computeGpus: computerComputeGpus,
-          browserProxyPacUrl: computerBrowserProxyPacUrl,
-          locale,
-        });
-        let container: Docker.Container | undefined;
-        const removeNamedComputer = () =>
-          removeOwnedComputer(
-            docker.getContainer(name),
-            (id) => docker.getContainer(id).remove({ force: true }),
-            (info) => isRakazoContainer(info, body.botId, body.spaceId),
-            (id) => clearComputerScreenRegistry(computerScreens, computerScreenBoots, id),
-          );
-        try {
-          if (existing) {
-            await withComputerScreenLock(existing.id, async () => {
-              try {
-                await existing.remove({ force: true });
-              } catch (error) {
-                if (!(await removeNamedComputer())) {
-                  throw new Error("Failed to remove existing computer; name fallback failed", {
-                    cause: error,
-                  });
+        return hostCapacity.start(existing?.id, async (created) => {
+          const name = containerNameFor(body.botId);
+          const createdNetwork =
+            screenNetworkMode === "internal"
+              ? undefined
+              : await ensureBotNetwork(body.botId, networkOwner);
+          const options = containerCreateOptions({
+            name,
+            image: COMPUTER_IMAGE,
+            botId: body.botId,
+            spaceId: body.spaceId,
+            ...storage,
+            user: computerUser,
+            networkMode,
+            controlToken: randomUUID(),
+            publishControlPort: controlViaLoopback,
+            dns: computerDns,
+            mounts: computerMounts,
+            gpu,
+            computeGpus: computerComputeGpus,
+            browserProxyPacUrl: computerBrowserProxyPacUrl,
+            locale,
+          });
+          let container: Docker.Container | undefined;
+          const removeNamedComputer = () =>
+            removeOwnedComputer(
+              docker.getContainer(name),
+              (id) => docker.getContainer(id).remove({ force: true }),
+              (info) => isRakazoContainer(info, body.botId, body.spaceId),
+              (id) => clearComputerScreenRegistry(computerScreens, computerScreenBoots, id),
+            );
+          try {
+            if (existing) {
+              await withComputerScreenLock(existing.id, async () => {
+                try {
+                  await existing.remove({ force: true });
+                } catch (error) {
+                  if (!(await removeNamedComputer())) {
+                    throw new Error("Failed to remove existing computer; name fallback failed", {
+                      cause: error,
+                    });
+                  }
                 }
-              }
-              clearComputerScreenRegistry(computerScreens, computerScreenBoots, existing.id);
-            });
+                clearComputerScreenRegistry(computerScreens, computerScreenBoots, existing.id);
+              });
+            }
+            container = await createComputerWithNameRetry(
+              () => docker.createContainer(options),
+              removeNamedComputer,
+            );
+            created(container.id);
+            await container.start();
+          } catch (error) {
+            // Never force removal: a lost start response may hide a running computer.
+            // Docker also refuses network removal while any endpoint is attached.
+            await container?.remove().catch(() => undefined);
+            await createdNetwork?.remove().catch(() => undefined);
+            throw error;
           }
-          container = await createComputerWithNameRetry(
-            () => docker.createContainer(options),
-            removeNamedComputer,
-          );
-          await container.start();
-        } catch (error) {
-          // Never force removal: a lost start response may hide a running computer.
-          // Docker also refuses network removal while any endpoint is attached.
-          await container?.remove().catch(() => undefined);
-          await createdNetwork?.remove().catch(() => undefined);
-          throw error;
-        }
-        return c.json({
-          id: container.id,
-          image: COMPUTER_IMAGE,
-          resumed: false,
+          return c.json({
+            id: container.id,
+            image: COMPUTER_IMAGE,
+            resumed: false,
+          });
         });
       };
 
@@ -391,6 +419,11 @@ app.post("/computers", async (c) => {
       return await createComputer();
     });
   } catch (error) {
+    if (error instanceof HostCapacityError)
+      return c.json(
+        { error: error.message, code: error.code },
+        error.code === "HOST_COMPUTER_LIMIT" ? 429 : 503,
+      );
     const message = error instanceof Error ? error.message : String(error);
     logRequestFailure(error);
     return c.json({ error: message }, 500);

@@ -1,7 +1,7 @@
 import type { MediaGenerationProvider } from "@rakazo/adapter-kit";
 import { MEDIA_ALLOWANCE_CENTS } from "@rakazo/contracts";
 import type { PrismaClient } from "@rakazo/db";
-import { mediaAllowancePlan, mediaChargedMicros } from "@rakazo/db";
+import { mediaAllowancePlan, mediaChargedMicros, usdMicrosToCny } from "@rakazo/db";
 import type { HeldImage } from "./media-queued.js";
 import { queuedMediaMicros } from "./media-queued.js";
 import type { MediaSourceDeps, ResolvedMediaSource } from "./media-sources.js";
@@ -125,4 +125,12 @@ export async function imageGenerationAvailable(
   const mediaGeneration = await hostedMediaWithinAllowance(deps.prisma, deps.mediaGeneration);
   const image = (await resolveRunMediaSources({ ...deps, mediaGeneration }, scope)).image;
   return Boolean(await image?.());
+}
+
+export function maximumMediaMicros(provider: MediaGenerationProvider, kind: "image" | "video") {
+  const native = provider.priceCny?.[kind];
+  if (native) return native.microsCny;
+  if (provider.capabilities.offline) return 0;
+  if (!provider.pricesListed?.[kind]) return;
+  return usdMicrosToCny(provider.prices[kind === "image" ? "imageMicros" : "videoMicros"]);
 }

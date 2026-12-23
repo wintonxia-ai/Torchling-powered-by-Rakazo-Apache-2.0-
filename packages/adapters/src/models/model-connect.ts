@@ -1,5 +1,6 @@
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type {
+  EnterpriseModelMetadata,
   ModelConnectInput,
   ModelCredential,
   ModelSettings,
@@ -44,6 +45,7 @@ import {
 } from "./model-vision.js";
 
 export type BuildModelConnectOptions = {
+  enterprise?: EnterpriseModelMetadata;
   /** Skip writing visionModelIds when prior plaintext was unavailable during key replacement. */
   omitVisionModelIds?: boolean;
   /** Private and loopback endpoints require explicit operator configuration. */
@@ -153,6 +155,7 @@ export function buildModelConnectPlaintext(
     const secret: StoredModelSecret = {
       kind: "openai_compatible",
       baseUrl: prepared.baseUrl,
+      ...(options?.enterprise ? { enterprise: options.enterprise } : {}),
       ...(input.apiProtocol !== undefined || compatiblePrevious?.apiProtocol !== undefined
         ? { apiProtocol: input.apiProtocol ?? compatiblePrevious?.apiProtocol }
         : {}),
@@ -207,6 +210,7 @@ export function buildModelConnectPlaintext(
     return serializeModelSecret({
       kind: "api_key",
       key: apiKey,
+      ...(options?.enterprise ? { enterprise: options.enterprise } : {}),
       ...(maxTokens !== undefined ? { maxTokens } : {}),
       ...limits,
       ...routing,

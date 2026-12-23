@@ -29,6 +29,7 @@ import {
 } from "@rakazo/adapters";
 import type {
   Actor,
+  EnterpriseModelMetadata,
   ModelConnectInput,
   ModelSettingsSave,
   SettingsScope,
@@ -43,6 +44,7 @@ import {
   usableModelId,
 } from "@rakazo/contracts";
 import {
+  ClientError,
   catalogEntryFor,
   clampCatalogThinkingLevel,
   modelSettingsDefaults,
@@ -477,12 +479,15 @@ export function createModelConnector(deps: RouterDeps, codexCatalog: CodexLiveCa
     actor: Actor,
     input: ModelConnectInput,
     signal: AbortSignal | undefined,
+    enterprise?: EnterpriseModelMetadata,
   ) => {
     // Before the submitted endpoint is contacted, not after: a blocked provider is not
     // probed, and its refusal is not replaced by whatever the probe would have said.
     assertModelProviderAllowed(input.provider);
     // Refused before the checks below, whose catch would turn it into a code-less error.
     dataRetentionForConnect(input);
+    if (enterprise && input.credentialId !== null)
+      throw new ClientError("BAD_REQUEST", "企业连接必须使用独立密钥");
     const credential = await modelConnectionTarget(deps, actor, input.provider, input.credentialId);
     let plaintext: string;
     let expectedSecret: ModelCredentialInput["expectedSecret"];
@@ -512,7 +517,11 @@ export function createModelConnector(deps: RouterDeps, codexCatalog: CodexLiveCa
           }
         }
       }
-      const options = { omitVisionModelIds, allowPrivateEndpoint: mayUsePrivateEndpoint(deps) };
+      const options = {
+        enterprise,
+        omitVisionModelIds,
+        allowPrivateEndpoint: mayUsePrivateEndpoint(deps),
+      };
       plaintext = buildModelConnectPlaintext(input, previousPlaintext, options);
       if (input.provider === OPENAI_COMPATIBLE_PROVIDER_ID) {
         const saved = parseModelSecret(plaintext);
@@ -524,7 +533,7 @@ export function createModelConnector(deps: RouterDeps, codexCatalog: CodexLiveCa
             "read the model list's details",
             probeOpenAiCompatibleModelDetails(
               saved,
-              preset ? deps.modelConnectionFetch : undefined,
+              preset || enterprise ? deps.modelConnectionFetch : undefined,
               signal,
               { allowPrivate: options.allowPrivateEndpoint, catalogProbe: preset !== undefined },
             ),
@@ -556,7 +565,12 @@ export function createModelConnector(deps: RouterDeps, codexCatalog: CodexLiveCa
         );
         const modelId =
           usableModelId(input.modelId) ?? defaultCatalogModelId(input.provider, plaintext);
-        if (saved.kind === "api_key" && modelId && deps.modelConnectionCheck) {
+        if (
+          !enterprise?.mediaKind &&
+          saved.kind === "api_key" &&
+          modelId &&
+          deps.modelConnectionCheck
+        ) {
           await deps.modelConnectionCheck(
             {
               provider: input.provider,

@@ -45,11 +45,18 @@ const VIDEO_MICROS = new Map([
   ["google/veo-3.1-fast", 480_000],
   ["google/veo-3.1", 1_600_000],
 ]);
+export function openRouterMediaKind(model: string) {
+  if (VIDEO_MICROS.has(model)) return "video" as const;
+  if (IMAGE_MICROS.has(model)) return "image" as const;
+  return;
+}
 const usageCost = z.object({ usage: z.object({ cost: z.number().nonnegative() }) });
 const costMicros = (cost: number) => Math.round(cost * 1_000_000);
 const JOB_ID_PATTERN = /^[\w-]{1,200}$/;
 const videoJob = z.object({
   id: z.string().regex(JOB_ID_PATTERN),
+  duration: z.literal(VIDEO_SECONDS).optional(),
+  resolution: z.literal("720p").optional(),
   status: z.enum(["pending", "in_progress", "completed", "failed", "cancelled", "expired"]),
   progress: z.number().min(0).max(100).optional(),
 });
@@ -63,6 +70,7 @@ type PendingJob = Exclude<MediaVideoJob, { status: "completed" }>;
 export class OpenRouterMediaGenerationProvider implements MediaGenerationProvider {
   readonly id = "openrouter";
   readonly capabilities;
+  readonly supportsFourSecond720p;
   readonly prices;
   readonly pricesListed;
   private readonly baseUrl: string;
@@ -81,6 +89,7 @@ export class OpenRouterMediaGenerationProvider implements MediaGenerationProvide
     this.baseUrl = mediaBaseUrl(options.baseUrl ?? API);
     for (const model of [options.imageModel, options.videoModel])
       if (model) checkMediaModelId(model);
+    this.supportsFourSecond720p = VIDEO_MICROS.has(options.videoModel ?? "");
     this.capabilities = {
       images: Boolean(options.imageModel),
       video: Boolean(options.videoModel),
@@ -115,8 +124,8 @@ export class OpenRouterMediaGenerationProvider implements MediaGenerationProvide
     context: AdapterContext,
   ): Promise<MediaVideoJob> {
     const model = this.options.videoModel;
-    if (!model) throw new MediaGenerationError("unsupported");
-    const parsed = mediaPromptSchema.safeParse(input);
+    if (!model || !this.supportsFourSecond720p) throw new MediaGenerationError("unsupported");
+    const parsed = mediaPromptSchema.strict().safeParse(input);
     if (!parsed.success) throw new MediaGenerationError("invalid_input");
     const job = this.job(
       await this.request("/videos", context, {
@@ -124,6 +133,8 @@ export class OpenRouterMediaGenerationProvider implements MediaGenerationProvide
         model,
         prompt: parsed.data.prompt,
         duration: VIDEO_SECONDS,
+        resolution: "720p",
+        aspect_ratio: "16:9",
       }),
     );
     // A job finished at submit is downloaded by the first poll.

@@ -15,7 +15,7 @@ import {
   screenLeaseIdForRun,
   waitForRunComputerLease,
 } from "../../computers/computer-lifecycle.js";
-import { resolveComputerRunModel } from "../../computers/computer-model-settings.js";
+import { computerForTurn } from "../../computers/computer-model-settings.js";
 import { checkpointRunComputerWorkspace } from "../../computers/computer-workspace.js";
 import { sandboxKindCapabilities } from "../../computers/sandbox/sandbox-kind-capabilities.js";
 import { teamWorkspaceInstruction } from "../../computers/screens/computer-support.prompt.js";
@@ -30,12 +30,12 @@ import {
   selectConfiguredModel,
 } from "../../models/model-roles.js";
 import {
-  findConnectedModelCredential,
   PINNED_PROVIDER_NOT_CONNECTED,
   pinnedModelCredentialError,
 } from "../../models/model-selection.js";
 import { modelAcceptsImageInput } from "../../models/model-vision.js";
 import { namedDelegatedSkills } from "../../models/torchling-router/delegated-skill.js";
+import { enterpriseScreenForRun } from "../../models/torchling-router/role-model.js";
 import { roleTurnMain } from "../../models/torchling-router/route.js";
 import { paymentWalletConnected } from "../../payments/payment-wallets.js";
 import { backOffRoutineAfterAccountError } from "../../routines/routine-backoff.js";
@@ -377,19 +377,23 @@ export async function prepareRunComputer(
   ]
     .filter(Boolean)
     .join("\n\n");
-  // With no enterprise computer grant do not expose screen tools or let
-  // the main chat model take over the screen. Text turns remain usable.
-  const graphical =
+  const eligible =
     !sandboxKindCapabilities(computerKind).runsOnUserMachine &&
-    deps.sandbox.describe().capabilities.graphical &&
-    (!db.companyWorkspaceOrg() ||
-      Boolean((await db.appliedModelRole(deps.prisma, run, "computer")).primary));
-  // Use the recorded pair to preserve deployment fallback and vision capabilities.
-  const modelSeesImages = modelAcceptsImageInput(
-    runModelProvider,
-    runModelId,
-    resolved.acceptsImages,
-  );
+    deps.sandbox.describe().capabilities.graphical;
+  const enterprise = db.companyWorkspaceOrg();
+  const screen =
+    enterprise && eligible && !parts.model.scripted
+      ? await enterpriseScreenForRun(
+          deps,
+          run,
+          { provider: runModelProvider, id: runModelId, ...resolvedModelRunFields(resolved) },
+          (values) => hold.secrets.push(...values),
+        )
+      : undefined;
+  const graphical = eligible && (!enterprise || screen?.graphical === true);
+  const modelSeesImages =
+    (!enterprise || resolved.acceptsImages !== false) &&
+    modelAcceptsImageInput(runModelProvider, runModelId, resolved.acceptsImages);
   return {
     storedComputer,
     computerMode,
@@ -401,6 +405,7 @@ export async function prepareRunComputer(
     getRunComputer,
     currentTurnFiles,
     attachedFilesPrompt,
+    screen,
     graphical,
     modelSeesImages,
   };
@@ -422,19 +427,15 @@ export async function resolveRunCapabilities(
 ) {
   const { browser } = services;
   const { deps, run, runId } = hold;
-  const {
-    checkpointModelResolver,
-    pinnedComputerModels,
-    resolveCheckpointModel,
-    storedTurnCheckpoint,
-  } = parts.saved;
+  const { checkpointModelResolver, pinnedComputerModels, storedTurnCheckpoint } = parts.saved;
   const { bot, messagingChannelRun, nonOwnerChatRun, conversationRun, conversationThread, origin } =
     parts.records;
   const { cloudAgentPromise } = parts.connected;
   const { people } = parts.thread;
-  const { credential, resolved, runModelId, runModelProvider, scripted, thinkingLevel } =
-    parts.model;
-  const { graphical, modelSeesImages } = parts.computer;
+  const { credential, resolved, runModelId, runModelProvider, thinkingLevel } = parts.model;
+  const { screen, modelSeesImages } = parts.computer;
+  const graphical =
+    parts.computer.graphical && (!screen || !storedTurnCheckpoint || !!pinnedComputerModels);
   const groupContext = conversationThread.groupId
     ? await loadGroupContext(
         deps.prisma,
@@ -493,30 +494,7 @@ export async function resolveRunCapabilities(
     ...(credential ? { connectionId: credential.id } : {}),
     ...resolvedModelRunFields(resolved, thinkingLevel),
   };
-  // Saved identities win on resume, including when the setting was cleared meanwhile.
-  const computerModel =
-    pinnedComputerModels?.computer ??
-    // A paused turn resumes with the models it started with, even one saved before this setting.
-    (scripted || storedTurnCheckpoint || !graphical
-      ? undefined
-      : await resolveComputerRunModel(
-          {
-            prisma: deps.prisma,
-            resolve: resolveCheckpointModel,
-            connectionFor: async (provider, modelId) =>
-              (
-                await findConnectedModelCredential(
-                  deps.prisma,
-                  deps.secretStore,
-                  run,
-                  provider,
-                  modelId,
-                )
-              )?.id,
-          },
-          { userId: run.userId, spaceId: run.spaceId },
-          mainRunModel,
-        ));
+  const computerModel = await computerForTurn(hold, parts.saved, mainRunModel, graphical, screen);
   const sourceMessage =
     (run.trigger === "user" || run.trigger === "follow_up") && run.sourceMessageId
       ? await deps.prisma.message.findUnique({

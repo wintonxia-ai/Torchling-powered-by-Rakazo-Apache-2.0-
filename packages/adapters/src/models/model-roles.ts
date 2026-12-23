@@ -130,6 +130,50 @@ export type MemberMainModel = ModelRoleChoice & {
   manualChatSelection?: boolean;
 };
 
+/** A missing *visible* role is ambiguous. Select the role from the unfiltered
+ * assignment and join only that role to the enabled projection in one snapshot. */
+export async function enterpriseComputerChoice(
+  prisma: PrismaClient,
+  scope: { userId: string; spaceId: string; botId?: string },
+) {
+  const org = companyWorkspaceOrg();
+  const actor = currentDbContext();
+  if (
+    !org ||
+    !scope.botId ||
+    !actor ||
+    (actor.kind === "tenant" && (actor.userId !== scope.userId || actor.spaceId !== scope.spaceId))
+  )
+    return null;
+  return runAsSystem(
+    "choose the enterprise screen recipient for an active member and bot",
+    async () => {
+      const [choice] = await prisma.$queryRaw<
+        {
+          role: "main" | "computer";
+          provider: string;
+          modelId: string;
+          credentialId: string;
+          supportsImages: boolean;
+          thinkingLevel: string | null;
+        }[]
+      >`
+ SELECT r.role,r.provider,r."modelId",r."supportsImages",r."thinkingLevel",
+   'organization:'||CASE WHEN r.role='main' THEN r.alias ELSE 'computer:'||r.id END AS "credentialId"
+ FROM torchling_governance.enterprise_role_models r
+ JOIN public.member m ON m."organizationId"=r."organizationId" AND m."userId"=${scope.userId}
+ JOIN public."user" u ON u.id=m."userId" AND u."deactivatedAt" IS NULL
+ JOIN public.bots b ON b.id=${scope.botId} AND b."spaceId"=${scope.spaceId} AND b."archivedAt" IS NULL
+ WHERE public.app_rls_bypass() AND r."organizationId"=${org} AND r.position=0 AND m.role IN ('owner','admin','member')
+   AND r.role=CASE WHEN EXISTS(SELECT FROM torchling_governance.enterprise_model_roles p
+       WHERE p.org=r."organizationId" AND p.role='computer') THEN 'computer' ELSE 'main' END
+   AND EXISTS (SELECT FROM torchling_governance.visible_workspaces(${org},${scope.userId}) w
+     WHERE w.id=torchling_governance.bot_access_workspace(${org},${scope.userId},b.id,b."spaceId"))`;
+      return choice ?? null;
+    },
+  );
+}
+
 export async function selectedOrganizationModelConnection(
   prisma: PrismaClient,
   scope: { userId: string; spaceId: string; botId?: string },
@@ -204,12 +248,14 @@ export async function selectedOrganizationModelConnection(
       const [row] = await prisma.$queryRaw<
         { ciphertext: string; secretId: string; supportsImages: boolean }[]
       >`
-        SELECT c.ciphertext,c."secretId",c."supportsImages" FROM torchling_governance.enterprise_role_models r
+        SELECT c.ciphertext,c."secretId",c."supportsImages" FROM torchling_governance.enterprise_role_models_with_access r
         JOIN public.organization_model_connections c ON c.id=r.id AND c."organizationId"=r."organizationId"
         JOIN public."user" u ON u.id=${scope.userId} AND u."deactivatedAt" IS NULL
         JOIN public.spaces s ON s.id=${scope.spaceId} AND s."organizationId"=r."organizationId"
            AND s."pausedAt" IS NULL AND s."deletingAt" IS NULL
         WHERE r."organizationId"=${org} AND r.provider=${provider} AND r."modelId"=${modelId}
+          AND (NOT r.admin_only OR EXISTS (SELECT FROM public.member m
+            WHERE m."organizationId"=r."organizationId" AND m."userId"=u.id AND m.role IN ('owner','admin')))
           AND CASE WHEN r.role='main' THEN r.alias=${id} OR r.id=${id} ELSE r.role||':'||r.id=${id} END`;
       return row ?? null;
     }

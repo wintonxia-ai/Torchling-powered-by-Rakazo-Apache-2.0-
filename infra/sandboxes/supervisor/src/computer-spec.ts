@@ -11,6 +11,13 @@ import type { ComputerGpu } from "./computer-gpu.js";
 import { BROWSER_GPU_ENV, computerGpuHostConfig } from "./computer-gpu.js";
 import type { ComputerLocale } from "./computer-locale.js";
 import { computerLocaleEnv } from "./computer-locale.js";
+import {
+  COMPUTER_LOG,
+  NATIVE_LIMITS,
+  NATIVE_SLICE,
+  scopedName,
+  supervisorNamespace,
+} from "./host-capacity.js";
 
 /**
  * The computer image. RAKAZO_COMPUTER_IMAGE_TAG is appended the way Compose does, so a
@@ -102,11 +109,7 @@ export function resolveSpaceComputerLimit(
   return limit;
 }
 
-/**
- * Resource ceilings for a bot computer, which runs untrusted page content: one
- * runaway page must not starve the host or sibling bots. Set any of these to
- * "0", "none" or "unlimited" to opt out.
- */
+// Only non-production, unscoped computers accept resource overrides.
 const DEFAULT_COMPUTER_MEMORY = "2g";
 const DEFAULT_COMPUTER_CPUS = "2";
 const DEFAULT_COMPUTER_PIDS_LIMIT = "2048";
@@ -186,6 +189,7 @@ function envOrDefault(name: string, fallback: string): string {
 }
 
 export function computerResourceLimits() {
+  if (supervisorNamespace()) return { ...NATIVE_LIMITS };
   const memoryBytes = parseMemoryBytes(
     "RAKAZO_COMPUTER_MEMORY",
     envOrDefault("RAKAZO_COMPUTER_MEMORY", DEFAULT_COMPUTER_MEMORY),
@@ -215,30 +219,24 @@ export function computerResourceLimits() {
 
 export function resolveScreenNetworkMode(value: string | undefined): ScreenNetworkMode {
   if (!value || value === "published") return "published";
+  if (supervisorNamespace()) throw new Error("Native computers require published screens");
   if (value === "internal" || value === "isolated") return value;
   throw new Error(`Unsupported SANDBOX_SCREEN_NETWORK value: ${value}`);
 }
 
-/**
- * Egress policy for per-bot computer networks. `open` gives full outbound access,
- * including the host's bridge addresses, the LAN, and link-local cloud metadata
- * endpoints. `restricted` keeps public internet egress but lets the operator drop
- * everything else with one host-side iptables rule set — the supervisor gives each
- * computer network a deterministic bridge interface name so the rules match by
- * interface (`-i rakazo-c+`) instead of ephemeral subnets. Enforcement lives on the
- * Docker host (infra/compose/restrict-computer-egress.sh) and is verified before
- * computers start (egress-probe.ts). The Compose stacks default to `auto`: restricted
- * when that check passes, open otherwise, so a stack installed before the rules
- * existed keeps working on upgrade. Unset here means a host-run supervisor, usually
- * on Docker Desktop, whose VM-hosted bridges the host rules cannot reach, so it stays
- * open.
- */
+// Native computers require the IPv4 host firewall and a successful egress probe.
+// Only unscoped development installs may fall back to open egress.
 export type ComputerEgressMode = "open" | "restricted";
 export type ComputerEgressSetting = ComputerEgressMode | "auto";
 
 export function resolveComputerEgressMode(
   value = process.env.SANDBOX_COMPUTER_EGRESS,
 ): ComputerEgressSetting {
+  if (supervisorNamespace()) {
+    if (value?.trim() && value !== "restricted")
+      throw new Error("Native computers require restricted egress");
+    return "restricted";
+  }
   if (value === undefined || value.trim() === "" || value === "open") return "open";
   if (value === "restricted" || value === "auto") return value;
   throw new Error(`Unsupported SANDBOX_COMPUTER_EGRESS value: ${value}`);
@@ -397,6 +395,8 @@ export function assertComputerMountSources(
   mounts: ComputerMount[],
   protectedPaths: readonly (string | undefined)[] = [],
 ) {
+  if (supervisorNamespace() && mounts.length)
+    throw new Error("Native computers forbid extra mounts");
   const denied = [
     ...DENIED_MOUNT_SOURCES,
     ...protectedPaths
@@ -516,14 +516,10 @@ export function computerMountsMatch(
   );
 }
 
-/**
- * Host bridge interface name for a computer network. Linux caps interface names
- * at 15 bytes (IFNAMSIZ), so "rakazo-c" gets a 7-hex-char suffix derived from the
- * same digest as the network name — deterministic across recreate, unique per bot.
- */
+// Within Linux’s 15-byte limit. The t suffix distinguishes native bridges from legacy hex IDs.
 export function computerBridgeNameFor(botId: string) {
-  const hash = createHash("sha256").update(botId).digest("hex").slice(0, 7);
-  return `rakazo-c${hash}`;
+  const hash = createHash("sha256").update(scopedName(botId)).digest("hex").slice(0, 7);
+  return supervisorNamespace() ? `rakazo-ct${hash.slice(0, 6)}` : `rakazo-c${hash}`;
 }
 
 /**
@@ -538,20 +534,10 @@ export function computerNetworkOwnerFor(
   const mount = info?.Mounts.find((entry) => entry.Destination === dataDir);
   const root =
     mount?.Type === "volume" ? `volume:${mount.Name}` : `path:${mount?.Source ?? dataDir}`;
-  return createHash("sha256").update(root).digest("hex").slice(0, 32);
+  return createHash("sha256").update(scopedName(root)).digest("hex").slice(0, 32);
 }
 
-/**
- * Whether a network-create failure means this daemon may be unable to create
- * dual-stack networks: every capability error the daemon emits names IPv6 or
- * ip6tables ("could not find an available, non-overlapping IPv6 address pool…",
- * "Unable to enable IPv6 addresses on bridge…", "ip6tables is missing", "IPv6
- * global forwarding is disabled"), and the exact wording changes between
- * releases, so match broadly. A transient error that happens to name ip6tables
- * falls back too, but the fallback is bounded: a stop gives the network back
- * (reclaimComputerNetwork) and the next start creates it again, retrying IPv6.
- * Every other error surfaces, so a transient failure fails loudly and retries.
- */
+// Legacy dual-stack creation retries IPv4 on IPv6 capability errors. Stop reclaims the network.
 export function isIpv6NetworkUnavailable(error: unknown): boolean {
   return /ipv6|ip6tables/i.test(String(error));
 }
@@ -564,17 +550,7 @@ export function isAddressPoolExhausted(error: unknown): boolean {
 export const ADDRESS_POOL_EXHAUSTED_MESSAGE =
   "No address space left for another computer network: every subnet in SANDBOX_COMPUTER_SUBNETS is taken. Set a larger range (see docs/self-host-docker-computers.md)";
 
-/**
- * IPv6 for computer networks, open egress only: Docker 27+ allocates each network
- * its own ULA /64 when no subnet is given and, with ip6tables on by default,
- * masquerades outbound traffic through the host's IPv6 address. A ULA source keeps
- * IPv4 preferred for dual-stack names (RFC 6724), so only IPv6-only destinations
- * move to IPv6. Restricted egress stays IPv4-only: the host ruleset and the
- * startup probe (egress-probe.ts) enforce and verify IPv4 only. Daemons that
- * cannot create the dual-stack network (Docker 26, Docker-in-Docker without
- * ip6_tables, IPv6 off in the kernel) get the same network without IPv6 from
- * the caller's fallback, so a computer start never fails on this.
- */
+// Restricted networks stay IPv4-only to match the scope of the startup probe.
 export function computerNetworkCreateOptions(
   botId: string,
   owner: string,
@@ -723,6 +699,17 @@ export type SandboxInput =
   | { kind: "clipboard"; text: string };
 
 export function containerCreateOptions(input: ComputerCreateInput) {
+  const ns = supervisorNamespace();
+  if (input.networkMode === "host" || /(?:^|\/)docker\.sock(?:\/|$)/.test(input.homePath))
+    throw new Error("Unsafe computer network or socket mount");
+  if (
+    ns &&
+    (input.mounts?.length ||
+      input.homeVolume ||
+      input.homePath.includes(":") ||
+      input.networkMode !== computerNetworkNameFor(input.botId))
+  )
+    throw new Error("Unsafe native computer layout");
   const ports = computerPortBindings(input.publishControlPort);
   const extraMounts = (input.mounts ?? []).map(computerMountSettings);
   return {
@@ -745,6 +732,7 @@ export function containerCreateOptions(input: ComputerCreateInput) {
     ],
     Labels: {
       "rakazo.managed": "true",
+      ...(ns ? { "rakazo.supervisorNamespace": ns } : {}),
       "rakazo.botId": input.botId,
       "rakazo.spaceId": input.spaceId,
       ...(input.mounts?.length ? { [MOUNT_SOURCES_LABEL]: mountSourcesLabel(input.mounts) } : {}),
@@ -772,6 +760,8 @@ export function containerCreateOptions(input: ComputerCreateInput) {
             Binds: [`${input.homePath}:/home/rakazo`],
             Mounts: extraMounts.length ? extraMounts : undefined,
           }),
+      LogConfig: COMPUTER_LOG,
+      ...(ns ? { Privileged: false, CgroupParent: NATIVE_SLICE } : {}),
       PortBindings: ports.PortBindings,
       ShmSize: 256 * 1024 * 1024,
       CapDrop: ["ALL"],
@@ -797,6 +787,9 @@ export function sanitizeIdentifier(botId: string) {
 }
 
 export function containerNameFor(botId: string) {
+  const ns = supervisorNamespace();
+  if (ns)
+    return `torchling3-${ns}-${createHash("sha256").update(botId).digest("hex").slice(0, 32)}`;
   return `rakazo-bot-${sanitizeIdentifier(botId)}`;
 }
 
@@ -804,7 +797,7 @@ export function computerNetworkNameFor(botId: string) {
   // Keep distinct botIds on distinct networks even when sanitization collapses
   // characters (e.g. "a/b" and "ab"). Do not change containerNameFor — that
   // name must stay stable so an existing computer can resume.
-  const hash = createHash("sha256").update(botId).digest("hex").slice(0, 32);
+  const hash = createHash("sha256").update(scopedName(botId)).digest("hex").slice(0, 32);
   return `rakazo-computer-${sanitizeIdentifier(botId).slice(0, 32)}-${hash}`;
 }
 
@@ -825,6 +818,7 @@ export function containerNetworkName(info: {
 
 /** Current and prior network names, for delete cleanup. */
 export function computerNetworkNamesForCleanup(botId: string) {
+  if (supervisorNamespace()) return [computerNetworkNameFor(botId)];
   const safe = sanitizeIdentifier(botId);
   const digest = createHash("sha256").update(botId).digest("hex");
   return [

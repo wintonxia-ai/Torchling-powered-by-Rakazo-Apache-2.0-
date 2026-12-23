@@ -12,6 +12,7 @@ import type {
 import { AssistantMessageEventStream } from "@earendil-works/pi-ai/utils/event-stream";
 import type { AgentRunRequest } from "@rakazo/adapter-kit";
 import { requestDeadline, withAbort } from "@rakazo/core";
+import { beginEnterpriseCall, companyWorkspaceOrg } from "@rakazo/db";
 import { bestEffort } from "@rakazo/logging";
 import type { Dispatcher } from "undici";
 import { createNodeFetchDispatcher } from "../../../network/proxy-dispatcher.js";
@@ -25,6 +26,7 @@ import {
   operatorMaxTokens,
   resolveCompletionMaxTokens,
 } from "../pi-runtime-limits.js";
+import { enterpriseCallQuote } from "../usage/pi-usage.js";
 
 /** Stable OpenCode affinity id for a bot conversation (and optional nested agent). */
 export function conversationSessionId(threadId: string, botId: string, agentId?: string): string {
@@ -65,6 +67,7 @@ export interface StreamIdleWatchdog {
 export function modelStreamIdleWatchdog(
   upstream: AbortSignal | undefined,
   idleTimeoutMs: number = modelStreamIdleTimeoutMs(),
+  dispatchFailure?: () => Error | undefined,
 ): StreamIdleWatchdog {
   const controller = new AbortController();
   let timedOut = false;
@@ -132,6 +135,10 @@ export function modelStreamIdleWatchdog(
       let completion: Promise<void> | undefined;
       const waitForObservation = async () => {
         clearIdle();
+        // The SDK can turn a local refusal into a generic transport failure.
+        // Surface the original decision before Connect treats it as inconclusive.
+        const blocked = dispatchFailure?.();
+        if (blocked) throw blocked;
         if (!recorded) return;
         // The model has finished. Bound only the remaining write, independently of
         // model idle time, and keep the caller's abort reason for both consumers.
@@ -246,7 +253,9 @@ function modelRequestFetch(
   streamSignal: AbortSignal,
   wire?: WireObserver,
   verify?: ReturnType<typeof wireGuard>,
+  beforeProbe?: (body: unknown) => Promise<void>,
 ): NonNullable<ModelsSimpleStreamOptions["fetch"]> {
+  let sent = false;
   return async (input, init) => {
     // Compatible providers attach a package undici Agent after this wrapper is installed.
     // A request bound for Node's own fetch gets one too: Node's global dispatcher gives each
@@ -277,10 +286,19 @@ function modelRequestFetch(
         });
     };
     const observed = await verify?.(init?.body, streamSignal);
+    if (companyWorkspaceOrg()) {
+      if (sent) throw Error("企业模型每笔预留仅允许一次外发");
+      sent = true;
+      await beforeProbe?.(init?.body);
+      streamSignal.throwIfAborted();
+    }
     await trace("dispatch");
     let response: Response;
     try {
-      response = await transport(input, request);
+      response = await transport(
+        input,
+        companyWorkspaceOrg() ? { ...request, redirect: "error" } : request,
+      );
     } catch (error) {
       const requestSignal = init?.signal ?? (input instanceof Request ? input.signal : undefined);
       // A per-request timeout aborts the SDK fetch while the caller's stream stays live.
@@ -329,6 +347,9 @@ export function reliableModelStream(
   wire?: WireObserver,
   denied?: (failure: Error) => void,
 ): AssistantMessageEventStream {
+  const enterprise = companyWorkspaceOrg();
+  if (enterprise && APIS_WITHOUT_CUSTOM_FETCH.has(model.api))
+    throw Error("企业模型无法验证外发次数");
   const verify = wireGuard(
     { modelId: model.id, provider: model.provider },
     APIS_WITHOUT_CUSTOM_FETCH.has(model.api),
@@ -340,7 +361,8 @@ export function reliableModelStream(
       "requiresReasoningContentOnAssistantMessages" in model.compat &&
       model.compat.requiresReasoningContentOnAssistantMessages === true,
   );
-  const watchdog = modelStreamIdleWatchdog(options?.signal);
+  let probeFailure: Error | undefined;
+  const watchdog = modelStreamIdleWatchdog(options?.signal, undefined, () => probeFailure);
   let lastAttempt: string | undefined;
   const observer: WireObserver | undefined = wire && {
     ...wire,
@@ -359,7 +381,7 @@ export function reliableModelStream(
       {
         ...options,
         signal: watchdog.signal,
-        ...(verify ? { maxRetries: 0 } : {}),
+        ...(verify || enterprise ? { maxRetries: 0 } : {}),
         fetch: APIS_WITHOUT_CUSTOM_FETCH.has(model.api)
           ? options?.fetch
           : modelRequestFetch(
@@ -375,6 +397,35 @@ export function reliableModelStream(
                       if (!signal.aborted)
                         denied?.(error instanceof Error ? error : Error("出站检查未通过"));
                       throw error;
+                    }
+                  }
+                : undefined,
+              !runStream && enterprise
+                ? async (body: unknown) => {
+                    try {
+                      // The Connect caller supplies MODEL_CONNECT_CHECK_MAX_TOKENS.
+                      // reliableStreamOptions already applies the model and user ceilings.
+                      const output = preparedOptions.maxTokens ?? model.maxTokens;
+                      const { bound } = await enterpriseCallQuote(
+                        model,
+                        context,
+                        output,
+                        "1h",
+                        undefined,
+                        body,
+                      );
+                      // Verification cancels at the first accepted frame. Until the bill
+                      // is known, a capped probe remains reconciling, never free.
+                      await beginEnterpriseCall({
+                        kind: "chat",
+                        callId: randomUUID(),
+                        maxMicrosCny: bound,
+                        probe: true,
+                      });
+                    } catch (error) {
+                      probeFailure =
+                        error instanceof Error ? error : Error("企业模型连接预算检查失败");
+                      throw probeFailure;
                     }
                   }
                 : undefined,

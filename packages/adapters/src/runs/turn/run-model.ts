@@ -297,7 +297,9 @@ export async function resolveOrganizationModelKey(
   );
   if (!row)
     throw new UnavailableModelForAuthError(
-      "The selected organization model is unavailable. Contact your administrator.",
+      companyWorkspaceOrg()
+        ? "The selected organization model is unavailable. Contact your administrator."
+        : "Choose an available organization model or switch to your saved model.",
     );
   const plaintext = await deps.secretStore.load(row.ciphertext, row.secretId);
   const secret = parseModelSecret(plaintext);
@@ -305,6 +307,12 @@ export async function resolveOrganizationModelKey(
   registerSecrets?.(redact);
   if (secret.kind === "oauth")
     throw new UnavailableModelForAuthError("The organization model requires an API key.");
+  if (
+    companyWorkspaceOrg() &&
+    (secret.enterprise?.mediaKind ||
+      (provider === "openai-compatible") !== (secret.kind === "openai_compatible"))
+  )
+    throw new UnavailableModelForAuthError("企业模型连接用途或认证方式不符");
   const authError = validateModelAuthAvailability(provider, modelId, plaintext);
   if (authError) throw new UnavailableModelForAuthError(authError);
   const apiKey = secret.kind === "api_key" ? secret.key : secret.apiKey;
@@ -313,6 +321,7 @@ export async function resolveOrganizationModelKey(
     ...storedModelRunFields(deps, secret, provider, modelId, {
       defaultModel: modelId,
       supportsImages: row.supportsImages,
+      enterprise: Boolean(companyWorkspaceOrg()),
     }),
     apiKey,
     billing: "organization",

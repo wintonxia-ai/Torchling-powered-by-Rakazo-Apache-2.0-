@@ -12,6 +12,8 @@ export * from "./artifacts/board.js";
 export * from "./artifacts/board-live.js";
 export * from "./artifacts/page-shares.js";
 export * from "./billing/billing.js";
+export * from "./billing/enterprise-reservations.js";
+export * from "./billing/enterprise-spend.js";
 export * from "./billing/media-charges.js";
 export * from "./billing/model-credit-cap.js";
 export * from "./billing/model-credit-grant.js";

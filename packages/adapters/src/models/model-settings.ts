@@ -5,7 +5,11 @@ import { isPrivateOpenAiCompatibleHostname } from "./endpoints/openai-compatible
 import type { StoredModelSecret } from "./model-secret.js";
 import { catalogKnowsModel, compatibleModelSeesImages } from "./model-vision.js";
 
-type LegacyCredential = { supportsImages?: boolean | null; defaultModel?: string | null };
+type LegacyCredential = {
+  enterprise?: boolean;
+  supportsImages?: boolean | null;
+  defaultModel?: string | null;
+};
 
 /**
  * The settings a model on this connection runs with. A model's own saved settings replace
@@ -19,6 +23,22 @@ export function connectionModelSettings(
   modelId: string,
   credential?: LegacyCredential,
 ): ModelSettings {
+  if (credential?.enterprise) {
+    const settings = connectionModelSettings(secret, provider, modelId, {
+      ...credential,
+      enterprise: false,
+    });
+    const listed =
+      secret.kind === "openai_compatible" ? secret.listedModels?.[modelId]?.images : undefined;
+    return {
+      ...settings,
+      images:
+        credential.supportsImages === true &&
+        listed !== false &&
+        settings.images !== false &&
+        (secret.kind === "oauth" || secret.enterprise?.supportsImages !== false),
+    };
+  }
   const settings = savedModelSettings(secret, modelId, credential);
   if (!catalogKnowsModel(provider, modelId)) {
     if (secret.kind !== "openai_compatible") return settings;

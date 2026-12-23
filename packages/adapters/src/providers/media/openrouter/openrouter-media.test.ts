@@ -18,7 +18,7 @@ const mp4 = (body: BodyInit = MP4, type = "video/mp4") =>
 function setup(
   models: { imageModel?: string; videoModel?: string } = {
     imageModel: "image/model",
-    videoModel: "video/model",
+    videoModel: "google/veo-3.1-lite",
   },
   ...responses: Response[]
 ) {
@@ -29,7 +29,7 @@ function setup(
     provider: new OpenRouterMediaGenerationProvider({ apiKey: "fake-key", ...models, fetch }),
   };
 }
-const both = { imageModel: "image/model", videoModel: "video/model" };
+const both = { imageModel: "image/model", videoModel: "google/veo-3.1-lite" };
 
 describe("OpenRouter media generation", () => {
   it("generates one image through the images endpoint", async () => {
@@ -65,9 +65,11 @@ describe("OpenRouter media generation", () => {
     const [url, init] = fetch.mock.calls[0]!;
     expect(url).toBe("https://openrouter.ai/api/v1/videos");
     expect(JSON.parse(init?.body as string)).toEqual({
-      model: "video/model",
+      model: "google/veo-3.1-lite",
       prompt: "move",
       duration: 4,
+      resolution: "720p",
+      aspect_ratio: "16:9",
     });
   });
   it("asks for no-retention endpoints on images and videos when the connection does", async () => {
@@ -185,7 +187,7 @@ describe("OpenRouter media generation", () => {
     );
   });
   it("refuses unconfigured kinds and bad input before HTTP", async () => {
-    const { fetch, provider } = setup({ videoModel: "video/model" });
+    const { fetch, provider } = setup({ videoModel: "google/veo-3.1-lite" });
     expect(provider.capabilities).toEqual({ images: false, video: true, offline: false });
     await expect(provider.generateImage({ prompt: "draw" }, context)).rejects.toMatchObject({
       code: "unsupported",
@@ -198,4 +200,12 @@ describe("OpenRouter media generation", () => {
     });
     expect(fetch).not.toHaveBeenCalled();
   });
+});
+
+it("refuses video SKUs without a verified four-second 720p mode before submission", async () => {
+  const { fetch, provider } = setup({ videoModel: "unverified/model" });
+  await expect(provider.generateVideo({ prompt: "clip" }, context)).rejects.toMatchObject({
+    code: "unsupported",
+  });
+  expect(fetch).not.toHaveBeenCalled();
 });

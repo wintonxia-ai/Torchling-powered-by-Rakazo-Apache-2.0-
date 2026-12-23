@@ -41,7 +41,8 @@ export async function recordUsage(
     cacheWrite1hTokens: event.cacheWrite1hTokens ?? null,
     reasoningTokens: event.reasoningTokens ?? null,
     totalTokens: event.totalTokens ?? null,
-    costUsd: event.costUsd ?? null,
+    currency: event.currency ?? "usd",
+    costUsd: event.currency === "cny" ? null : (event.costUsd ?? null),
     costSource: event.costSource ?? null,
     pricingVersion: event.pricingVersion ?? null,
     pricingSnapshot: event.pricingSnapshot

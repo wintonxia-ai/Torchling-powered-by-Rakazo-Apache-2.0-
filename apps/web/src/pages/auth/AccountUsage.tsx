@@ -8,7 +8,10 @@ export const callLabels = {
 } as const;
 export type UsageRow = {
   uid: string;
+  /** The usage table renders this server-grouped provider and purpose together. */
   family: string;
+  provider?: string;
+  purpose?: "对话" | "视觉" | "生图" | "生视频";
   model: string;
   calls: number;
   tokens: string;
@@ -32,7 +35,7 @@ export function usageTotals(rows: UsageRow[], rate = DEFAULT_CNY_PER_USD) {
     (a, r) => ({
       tokens: a.tokens + BigInt(r.tokens),
       calls: a.calls + r.calls,
-      cny: a.cny + Number(r.cny) + Number(r.usd) * rate,
+      cny: a.cny + Number(r.cny) + (r.usdCalls ? Number(r.usd) * rate : 0),
       pending: a.pending + r.unpriced,
       missing: a.missing + r.missingTokens,
       usdCalls: a.usdCalls + (r.usdCalls ?? 0),

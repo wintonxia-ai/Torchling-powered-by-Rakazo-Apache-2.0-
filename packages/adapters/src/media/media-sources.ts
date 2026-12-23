@@ -8,6 +8,7 @@ import {
   newestModelCredentialOrder,
   readJsonColumn,
   reportJsonColumnOnce,
+  runAsSystem,
 } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import { z } from "zod";
@@ -19,7 +20,15 @@ import type { ModelProviderDefinition } from "../models/model-provider-registry.
 import { modelProviderDefinition, modelProviders } from "../models/model-provider-registry.js";
 import { selectedOrganizationModelConnection } from "../models/model-roles.js";
 import { parseModelSecret } from "../models/model-secret.js";
+import {
+  domesticKind,
+  imageSizeForRate,
+  isDomestic,
+  PREMIUM_VIDEO,
+  TARIFF_VERSION,
+} from "../providers/media/domestic-media-catalog.js";
 import { OPENAI_IMAGE_MODELS } from "../providers/media/openai/openai-media.js";
+import { openRouterMediaKind } from "../providers/media/openrouter/openrouter-media.js";
 import type { MediaKind } from "./media-models.js";
 
 /**
@@ -31,6 +40,9 @@ export const mediaSourceSchema = z.discriminatedUnion("kind", [
     kind: z.literal("connection"),
     connectionId: z.string().min(1),
     model: z.string().min(1),
+    sku: z.string().optional(),
+    revision: z.number().int().optional(),
+    tariff: z.string().optional(),
   }),
   z.object({ kind: z.literal("hosted") }),
 ]);
@@ -91,9 +103,18 @@ export function connectionMedia(provider: string): ConnectionMedia | undefined {
 }
 
 /** The pool advertises only media identifiers known locally, without remote catalog I/O under a lock. */
-export function enterpriseMediaKind(provider: string, modelId: string): MediaModelRole | undefined {
+export function enterpriseMediaKind(
+  provider: string,
+  modelId: string,
+  policy?: { sku?: string; purpose?: string },
+): MediaModelRole | undefined {
   const media = connectionMedia(provider);
   if (!media) return undefined;
+  if (isDomestic(provider)) {
+    const kind = domesticKind(provider, modelId, policy?.sku);
+    return policy?.purpose && policy.purpose !== kind ? undefined : kind;
+  }
+  if (provider === "openrouter") return openRouterMediaKind(modelId);
   if (
     media.images?.defaultModel.id === modelId ||
     (provider === "openai" && OPENAI_IMAGE_MODELS.some((model) => model.id === modelId))
@@ -179,13 +200,17 @@ export function mediaVideoProviderForSource(
   userId: string,
   source: MediaSourceRecord,
   spaceId?: string,
+  botId?: string,
 ): Promise<MediaGenerationProvider | undefined> {
   if (companyWorkspaceOrg()) {
     if (!spaceId || source.kind !== "connection") return Promise.resolve(undefined);
-    return enterpriseMedia(deps, { userId, spaceId }, "video").then((item) =>
+    return enterpriseMedia(deps, { userId, spaceId, botId }, "video").then((item) =>
       item?.record.kind === "connection" &&
       item.record.connectionId === source.connectionId &&
-      item.record.model === source.model
+      item.record.model === source.model &&
+      item.record.sku === source.sku &&
+      item.record.revision === source.revision &&
+      item.record.tariff === source.tariff
         ? item.provider
         : undefined,
     );
@@ -195,17 +220,89 @@ export function mediaVideoProviderForSource(
     : connectionProvider(deps, userId, source.connectionId, { videoModel: source.model });
 }
 
+type Scope = { userId: string; spaceId: string; botId?: string };
+type Seat = {
+  id: string;
+  provider: string;
+  modelId: string;
+  revision: number;
+  sku: string | null;
+  purpose: string | null;
+  imageSize: string | null;
+  premium: boolean;
+  premiumMapping?: boolean;
+  authorizedBy?: string | null;
+};
+async function enterpriseSeat(deps: MediaSourceDeps, scope: Scope, role: MediaModelRole) {
+  const org = companyWorkspaceOrg();
+  if (!org) return;
+  const db = deps.prisma as PrismaClient;
+  const position = role === "image" ? 0 : 1;
+  // Fixed seats, never a fallback list. Only the server-managed map and live grants are trusted.
+  const [seat] = await runAsSystem(
+    "verify enterprise media seat and SKU",
+    () => db.$queryRaw<Seat[]>`
+ SELECT r.id,r.provider,r."modelId",p.revision,
+ coalesce(to_jsonb(p)->>'sku',to_jsonb(r)->>'sku',to_jsonb(p)->>'media_sku') AS sku,
+ coalesce(to_jsonb(p)->>'purpose',to_jsonb(r)->>'purpose') AS purpose,
+ coalesce(to_jsonb(p)->>'image_size',to_jsonb(r)->>'imageSize') AS "imageSize",
+ (to_jsonb(p)->>'premium_video')::boolean AS "premiumMapping",
+ to_jsonb(p)->>'premium_authorized_by' AS "authorizedBy",
+ coalesce(b.allow_premium_video AND m.role IN ('admin','owner') AND b.updated_by IS NOT NULL,false) AS premium
+ FROM torchling_governance.enterprise_role_models r
+ JOIN torchling_governance.enterprise_model_map p ON p.org=r."organizationId" AND p.connection=r.id AND p.enabled
+ JOIN public.member m ON m."organizationId"=p.org AND m."userId"=${scope.userId}
+ JOIN public."user" u ON u.id=m."userId" AND u."deactivatedAt" IS NULL
+ LEFT JOIN torchling_governance.org_monthly_budgets b ON b.org_id=p.org
+ WHERE p.org=${org} AND r.role='media' AND r.position=${position}
+ AND m.role IN ('admin','owner','member')
+ AND EXISTS(SELECT FROM torchling_governance.visible_workspaces(p.org,m."userId") v WHERE v.id=${scope.spaceId})`,
+  );
+  if (!seat?.id || ((seat.modelId === PREMIUM_VIDEO || seat.premiumMapping) && !seat.premium))
+    return;
+  // Opaque IDs are provisional until the sealed credential has been reauthorized and read.
+  const known = enterpriseMediaKind(seat.provider, seat.modelId);
+  if ((known && known !== role) || (!known && !isDomestic(seat.provider))) return;
+  return { ...seat, credentialId: "organization:media:" + seat.id };
+}
+
+const sealedMedia = z.object({
+  mediaKind: z.enum(["image", "video"]),
+  supportsImages: z.literal(false).optional(),
+  sku: z.string().min(1).optional(),
+  premiumEnabled: z.boolean().optional(),
+  premiumEnabledBy: z.string().trim().min(1).optional(),
+  priceVersion: z.string().min(1).max(100).optional(),
+  priceCny: z
+    .strictObject({
+      perImage: z.number().nonnegative().optional(),
+      perSecond: z.number().nonnegative().optional(),
+      perMillionVideoTokens: z.number().nonnegative().optional(),
+      validUntil: z.iso.datetime().optional(),
+    })
+    .optional(),
+});
+// Also works during a rolling update where parseModelSecret still strips this field.
+function mediaMetadata(plaintext: string) {
+  if (!plaintext.trimStart().startsWith("{")) return;
+  try {
+    const parsed = z.object({ enterprise: sealedMedia.optional() }).parse(JSON.parse(plaintext));
+    return parsed.enterprise;
+  } catch {
+    throw Error("企业媒体授权信息无效");
+  }
+}
+
 /** Resolve the active media grant again for each call, including polling. */
 async function enterpriseMedia(
   deps: MediaSourceDeps,
-  scope: { userId: string; spaceId: string },
+  scope: Scope,
   role: MediaModelRole,
 ): Promise<ResolvedMediaSource | undefined> {
-  const { primary } = await appliedModelRole(deps.prisma, scope, role);
-  if (!primary?.credentialId?.startsWith("organization:media:")) return undefined;
+  const primary = await enterpriseSeat(deps, scope, role);
+  if (!primary) return;
   const media = connectionMedia(primary.provider);
-  if (!media?.[ROLE_KIND[role]] || enterpriseMediaKind(primary.provider, primary.modelId) !== role)
-    return undefined;
+  if (!media?.[ROLE_KIND[role]]) return;
   const row = await selectedOrganizationModelConnection(
     deps.prisma as PrismaClient,
     scope,
@@ -214,28 +311,89 @@ async function enterpriseMedia(
     primary.modelId,
   );
   if (!row) return undefined;
-  const secret = parseModelSecret(await deps.secretStore.load(row.ciphertext, row.secretId));
-  if (secret.kind !== "api_key") return undefined;
+  const plaintext = await deps.secretStore.load(row.ciphertext, row.secretId);
+  const secret = parseModelSecret(plaintext);
+  if (secret.kind !== "api_key" || !secret.key.trim()) return undefined;
+  const metadata =
+    "enterprise" in secret && secret.enterprise
+      ? sealedMedia.parse(secret.enterprise)
+      : mediaMetadata(plaintext);
   const model = primary.modelId;
+  const sku = metadata?.sku ?? primary.sku ?? model;
+  if (
+    (primary.sku && primary.sku !== sku) ||
+    (primary.purpose && primary.purpose !== role) ||
+    (metadata && metadata.mediaKind !== role) ||
+    (metadata?.priceCny?.validUntil && Date.parse(metadata.priceCny.validUntil) <= Date.now()) ||
+    enterpriseMediaKind(primary.provider, model, { sku, purpose: role }) !== role
+  )
+    return;
+  const premium = sku === PREMIUM_VIDEO;
+  if (premium) {
+    if (
+      !primary.premium ||
+      !primary.premiumMapping ||
+      !primary.authorizedBy ||
+      !metadata?.premiumEnabled ||
+      metadata.premiumEnabledBy !== primary.authorizedBy
+    )
+      return;
+  } else if (primary.premiumMapping || metadata?.premiumEnabled) return;
+  const price = metadata?.priceCny;
+  const provider = media.create({
+    apiKey: secret.key,
+    zeroDataRetention: secret.zeroDataRetention,
+    sku,
+    imageSize:
+      primary.imageSize ??
+      (price?.perImage === undefined ? undefined : imageSizeForRate(sku, price.perImage)),
+    allowPremiumVideo: premium,
+    ...(role === "image" ? { imageModel: model } : { videoModel: model }),
+  });
+  // A sealed price can select a published image tier. Never silently substitute
+  // a different rate/unit or use an arbitrary low price as a spending bound.
+  if (price && isDomestic(primary.provider)) {
+    const expected = provider.priceCny?.[role];
+    const quoted = [price.perImage, price.perSecond, price.perMillionVideoTokens];
+    const index = expected?.unit === "image" ? 0 : expected?.unit === "second" ? 1 : 2;
+    if (
+      !expected ||
+      !metadata?.priceVersion ||
+      quoted[index] !== expected.rate ||
+      quoted.some((value, i) => value !== undefined && i !== index)
+    )
+      return;
+  }
   return {
-    record: { kind: "connection", connectionId: primary.credentialId, model },
-    provider: media.create({
-      apiKey: secret.key,
-      zeroDataRetention: secret.zeroDataRetention,
-      ...(role === "image" ? { imageModel: model } : { videoModel: model }),
-    }),
+    record: {
+      kind: "connection",
+      connectionId: primary.credentialId,
+      model,
+      revision: primary.revision,
+      ...(isDomestic(primary.provider)
+        ? {
+            sku,
+            tariff: metadata?.priceVersion
+              ? TARIFF_VERSION + "/" + metadata.priceVersion
+              : TARIFF_VERSION,
+          }
+        : {}),
+    },
+    provider,
   };
 }
 
 export async function resolveRunMediaSources(
   deps: MediaSourceDeps,
-  scope: { userId: string; spaceId: string },
+  scope: Scope,
 ): Promise<RunMediaSources> {
   if (companyWorkspaceOrg()) {
-    const { primary } = await appliedModelRole(deps.prisma, scope, "image");
-    const kind = primary && enterpriseMediaKind(primary.provider, primary.modelId);
+    const [image, video] = await Promise.all([
+      enterpriseSeat(deps, scope, "image"),
+      enterpriseSeat(deps, scope, "video"),
+    ]);
     const source = (role: MediaModelRole) =>
-      kind === role
+      (role === "image" ? image : video)
         ? async () => {
             const value = await enterpriseMedia(deps, scope, role);
             if (!value) throw Error("企业媒体模型未授权或已停用");

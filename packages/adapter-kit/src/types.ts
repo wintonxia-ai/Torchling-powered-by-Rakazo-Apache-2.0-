@@ -14,8 +14,11 @@ import type {
   ToolQuestionAnswer,
   VoiceAccountErrorCode,
 } from "@rakazo/contracts";
+import type { MediaCnyReceipt } from "./media-generation.js";
 
 export interface AdapterContext {
+  /** Commit verified usage before downloading a separately hosted output. */
+  onMediaReceipt?: (receipt: MediaCnyReceipt) => Promise<void>;
   operationId: string;
   traceId: string;
   spaceId: string;
@@ -917,6 +920,7 @@ export interface ScriptedTurn {
  * Input excludes cache buckets. Reasoning is already included in output.
  */
 export interface AgentUsage {
+  currency?: "usd" | "cny";
   providerRequestId?: string | null;
   operationKind?: UsageOperationKind;
   inputTokens: number | null;

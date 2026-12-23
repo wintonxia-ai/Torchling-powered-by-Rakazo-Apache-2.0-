@@ -8,6 +8,7 @@ import type {
 import {
   backupChoiceKey,
   canonicalPiProviderId,
+  ENTERPRISE_MEDIA_SLOTS,
   modelRoleChoiceKey,
   ThinkingLevelSchema,
 } from "@rakazo/contracts";
@@ -108,16 +109,18 @@ export async function enterpriseRole(
   const rows = await policySql(prisma).$queryRaw<StoredChoice[]>`
   SELECT r.provider,r."modelId",r.position,r."thinkingLevel",r.role,
     'organization:'||CASE WHEN r.role='main' THEN r.alias ELSE r.role||':'||r.id END AS "credentialId"
-  FROM torchling_governance.enterprise_role_models r
+  FROM torchling_governance.enterprise_role_models_with_access r
   JOIN public.member m ON m."organizationId"=r."organizationId" AND m."userId"=${scope.userId}
   JOIN public."user" u ON u.id=m."userId" AND u."deactivatedAt" IS NULL
   WHERE r."organizationId"=${org} AND r.role=${purpose} AND m.role IN ('owner','admin','member')
+    AND (NOT r.admin_only OR m.role IN ('owner','admin'))
     AND EXISTS(SELECT FROM torchling_governance.visible_workspaces(${org},${scope.userId}) v WHERE v.id=${scope.spaceId})
   ORDER BY r.position`;
-  const primary = rows.find((r) => r.position === 0);
+  const position = role === "image" || role === "video" ? ENTERPRISE_MEDIA_SLOTS[role] : 0;
+  const primary = rows.find((r) => r.position === position);
   return {
     primary: primary ? roleChoice(primary) : null,
-    backups: rows.filter((r) => r.position > 0).map(roleChoice),
+    backups: role === "main" ? rows.filter((r) => r.position > 0).map(roleChoice) : [],
   };
 }
 

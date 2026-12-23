@@ -18,7 +18,7 @@ const usageSchema = `CREATE SCHEMA torchling_governance;
  CREATE TABLE torchling_governance.model_cny_rate(org text,provider text,model text,input numeric,output numeric,cache_read numeric,cache_write numeric,starts_at timestamptz,ends_at timestamptz);
  CREATE TABLE torchling_governance.usage_record_org(org text,usage_id text);
  CREATE TABLE usage_records(id text,"userId" text,model text,provider text,"createdAt" timestamp,currency text,"costUsd" float8,
- "totalTokens" int,"inputTokens" int,"outputTokens" int,"cacheReadTokens" int,"cacheWriteTokens" int,"pricingSnapshot" jsonb,billing text,"cacheWrite1hTokens" int,"reasoningTokens" int);`;
+ "totalTokens" int,"inputTokens" int,"outputTokens" int,"cacheReadTokens" int,"cacheWriteTokens" int,"pricingSnapshot" jsonb,billing text,"cacheWrite1hTokens" int,"reasoningTokens" int,"operationKind" text DEFAULT 'answer');`;
 
 it("prices direct private chat calls with organization or deployment billing and leaves unknown history unpriced", async () => {
   const pg = new PGlite();
@@ -144,6 +144,40 @@ it("uses Beijing half-open rate periods, direct model names, weekday peaks and s
       end: null,
       glm: 3.83,
     });
+  } finally {
+    await pg.close();
+  }
+}, 30000);
+
+it("uses yuan receipts and direct OpenRouter media costs before looking for chat tokens", async () => {
+  const pg = new PGlite();
+  try {
+    await pg.exec(`${usageSchema}
+ INSERT INTO usage_records(id,"userId",provider,model,currency,"costUsd","pricingSnapshot",billing,"operationKind","totalTokens")
+ VALUES ('a','u','dashscope','happywan','cny',null,'{"costCny":2.4}','organization','video',0),
+ ('b','u','volcengine-ark','ep-example','cny',null,'{"costCny":0.13}','organization','image',null),
+ ('c','u','openrouter','veo','usd',0.32,null,'organization','video',0),
+ ('d','u','openai-compatible','qwen','cny',null,'{"provider":"dashscope","kind":"vision","costCny":0.05}','organization','answer',1),
+ ('e','u','openai-compatible','proxy','usd',0.4,null,'organization','video',0);
+ INSERT INTO torchling_governance.usage_record_org SELECT 'org',id FROM usage_records;`);
+    const { rows } = await accountUsage(pg, "org", null);
+    const row = (model: string) => rows.find((r) => r.model === model);
+    expect(row("happywan")).toMatchObject({
+      family: "阿里云百炼 · 生视频",
+      cny: "2.4",
+      usdCalls: 0,
+      missingUsage: 0,
+      missingTokens: 0,
+    });
+    expect(row("ep-example")).toMatchObject({
+      family: "火山方舟 · 生图",
+      cny: "0.13",
+      missingUsage: 0,
+      missingTokens: 0,
+    });
+    expect(row("veo")).toMatchObject({ usd: "0.32", usdCalls: 1, cnyCalls: 0, missingUsage: 0 });
+    expect(row("qwen").family).toBe("阿里云百炼 · 视觉");
+    expect(row("proxy").unpriced).toBe(1);
   } finally {
     await pg.close();
   }

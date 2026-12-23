@@ -426,3 +426,23 @@ describe("bot media tools", () => {
     expect(attach).not.toHaveBeenCalled();
   });
 });
+
+it("refuses duration, resolution and escalation arguments before creating an effect", async () => {
+  const { options, provider, externalEffect } = setup();
+  const send = vi.spyOn(provider, "generateVideo");
+  for (const extra of [
+    { duration: 8 },
+    { resolution: "1080p" },
+    { allowPremiumVideo: true },
+    { model: "premium" },
+  ])
+    expect(
+      await generateMediaFromTool({
+        ...options,
+        name: "generate_video",
+        args: { prompt: "clip", ...extra },
+      }),
+    ).toHaveProperty("error");
+  expect(externalEffect.create).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+});

@@ -8,6 +8,7 @@ import { ClientError } from "@rakazo/core";
 import type { ModelRoleTarget, PrismaClient } from "@rakazo/db";
 import { getModelRole, updateModelRole } from "@rakazo/db";
 import { bestEffort } from "@rakazo/logging";
+import { openRouterMediaKind } from "../providers/media/openrouter/openrouter-media.js";
 import { isMediaModelId } from "./images-api.js";
 import type { MediaModelOption } from "./media-models.js";
 import type { MediaConnection } from "./media-sources.js";
@@ -43,7 +44,12 @@ async function offeredModels(
   const list = connection.media[ROLE_KIND[role]];
   if (!list) return { models: [], listed: true };
   const read = await bestEffort(`read the ${role} model catalog`, list.models());
-  const models = read ?? [];
+  const models = (read ?? []).filter(
+    (m) =>
+      connection.provider !== "openrouter" ||
+      role !== "video" ||
+      openRouterMediaKind(m.id) === "video",
+  );
   return {
     models: models.some((model) => model.id === list.defaultModel.id)
       ? models
@@ -121,6 +127,12 @@ export async function setMediaModel(
   );
   if (!connection?.media[ROLE_KIND[role]]) throw new MediaModelUnavailableError();
   const { models, listed } = await offeredModels(role, connection);
+  if (
+    connection.provider === "openrouter" &&
+    role === "video" &&
+    openRouterMediaKind(choice.modelId) !== "video"
+  )
+    throw new MediaModelUnavailableError();
   // While the catalog is unreadable, a pick from an earlier list is kept rather than refused.
   if (
     listed ? !models.some((model) => model.id === choice.modelId) : !isMediaModelId(choice.modelId)

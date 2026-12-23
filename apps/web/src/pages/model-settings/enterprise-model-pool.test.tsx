@@ -11,6 +11,10 @@ vi.mock("../../lib/query/space-rpc", () => ({
   useSpaceRpc: () => ({ models: { organizationConnections: { pool, managePool } } }),
 }));
 vi.mock("../../lib/query/query", () => ({
+  useSave: ({ save }: { save: (v: undefined, rpc: unknown) => Promise<void> }) => ({
+    pending: false,
+    run: () => save(undefined, { models: { organizationConnections: { managePool } } }),
+  }),
   useSpaceQueries: () => {
     throw Error("deployment access is forbidden");
   },
@@ -64,6 +68,16 @@ it("shows the company editor with no server-admin or deployment request", async 
   const client = new QueryClient();
   const state = {
     revision: 1,
+    monthlyBudgetCny: 120,
+    presets: [
+      {
+        name: "视觉预设",
+        modelId: "Vision-X",
+        provider: "openai-compatible",
+        baseUrl: "https://example.test/v1",
+        supportsImages: true,
+      },
+    ],
     connections: [
       {
         id: "pool-a",
@@ -93,10 +107,12 @@ it("shows the company editor with no server-admin or deployment request", async 
       "新增连接",
       "审批",
       "电脑",
-      "媒体",
-      "用于看懂电脑屏幕并操作点击与输入（选填：未启用云电脑或桌面视觉操控时可留空，不影响日常对话与审批）。",
-      "用于生成图片或视频（选填：未启用 AI 生图/生视频时可留空，具体能力取决于所选模型）。",
-      "google/veo-3.1-lite",
+      "留空时若默认主模型支持视觉将自动继承",
+      "生图模型（选填）",
+      "生视频模型（选填）",
+      "默认锁 4 秒 720P 极速档",
+      "高端影视视频档需管理员显式解锁",
+      "企业月预算",
       "本机 Harness",
     ])
       expect(host.textContent).toContain(title);
@@ -104,6 +120,26 @@ it("shows the company editor with no server-admin or deployment request", async 
       [...host.querySelectorAll("button")].find((b) => b.textContent === "轮换密钥")!.click();
     });
     expect(host.textContent).toContain("2 个模型将一起更新");
+    await act(async () => {
+      [...host.querySelectorAll("button")].find((b) => b.textContent === "取消")!.click();
+    });
+    await act(async () => {
+      [...host.querySelectorAll("button")].find((b) => b.textContent === "新增连接")!.click();
+    });
+    expect(host.querySelector<HTMLInputElement>('input[name="modelId"]')?.maxLength).toBe(512);
+    expect(host.querySelector<HTMLInputElement>('input[maxlength="80"]')?.value).toBe("Vision-X");
+    expect(host.querySelector('[role="checkbox"]')?.getAttribute("aria-checked")).toBe("true");
+    const budget = host.querySelector<HTMLInputElement>('input[name="budget"]')!;
+    expect(budget.value).toBe("120");
+    budget.value = "200.25";
+    await act(async () => {
+      budget.form!.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+    expect(managePool).toHaveBeenCalledWith({
+      action: "budget",
+      revision: 1,
+      monthlyBudgetCny: 200.25,
+    });
     expect(host.querySelector<HTMLInputElement>('input[type="password"]')?.value).toBe("");
   } finally {
     await act(async () => root.unmount());

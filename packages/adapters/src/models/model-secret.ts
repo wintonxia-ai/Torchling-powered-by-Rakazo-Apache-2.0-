@@ -1,12 +1,14 @@
 import type { OAuthCredential } from "@earendil-works/pi-ai";
 import type { ModelBilling } from "@rakazo/adapter-kit";
 import type {
+  EnterpriseModelMetadata,
   ModelApiProtocol,
   ModelContextLimits,
   ModelSettings,
   ThinkingLevel,
 } from "@rakazo/contracts";
 import {
+  EnterpriseModelMetadataSchema,
   MAX_MODEL_CONTEXT_WINDOW,
   MAX_MODEL_MAX_TOKENS,
   ModelApiProtocolSchema,
@@ -70,9 +72,13 @@ function modelLimits(value: Record<string, unknown>): StoredModelLimits {
   };
 }
 
+function enterpriseSettings(value: unknown) {
+  return value === undefined ? {} : { enterprise: EnterpriseModelMetadataSchema.parse(value) };
+}
 export type StoredModelSecret =
   | ({
       kind: "api_key";
+      enterprise?: EnterpriseModelMetadata;
       key: string;
       maxTokens?: number;
       accountId?: string;
@@ -91,6 +97,7 @@ export type StoredModelSecret =
     } & StoredModelSettings)
   | ({
       kind: "openai_compatible";
+      enterprise?: EnterpriseModelMetadata;
       baseUrl: string;
       apiProtocol?: ModelApiProtocol;
       headers?: Record<string, string>;
@@ -198,6 +205,7 @@ export function parseModelSecret(plaintext: string): StoredModelSecret {
       ...(enabledModelIds ? { enabledModelIds } : {}),
       ...(maxImagesPerPrompt !== undefined ? { maxImagesPerPrompt } : {}),
       ...(listedModels ? { listedModels } : {}),
+      ...enterpriseSettings(parsed.enterprise),
       ...modelLimits(parsed),
       ...parsedModelSettings(parsed.models),
     };
@@ -220,6 +228,7 @@ export function parseModelSecret(plaintext: string): StoredModelSecret {
       ...(gatewayId ? { gatewayId } : {}),
       ...(projectId ? { projectId } : {}),
       ...(region ? { region } : {}),
+      ...enterpriseSettings(parsed.enterprise),
       ...modelLimits(parsed),
       ...parsedModelSettings(parsed.models),
     };
@@ -274,6 +283,7 @@ export function serializeModelSecret(secret: StoredModelSecret): string {
   if (secret.kind === "openai_compatible") {
     return JSON.stringify({
       kind: "openai_compatible",
+      ...enterpriseSettings(secret.enterprise),
       ...modelLimits(secret as unknown as Record<string, unknown>),
       baseUrl: secret.baseUrl,
       ...(secret.apiProtocol !== undefined
@@ -297,6 +307,7 @@ export function serializeModelSecret(secret: StoredModelSecret): string {
   const models = serializedModelSettings(secret);
   if (
     secret.maxTokens === undefined &&
+    secret.enterprise === undefined &&
     secret.accountId === undefined &&
     secret.gatewayId === undefined &&
     secret.projectId === undefined &&
@@ -317,6 +328,7 @@ export function serializeModelSecret(secret: StoredModelSecret): string {
     ...(secret.projectId ? { projectId: secret.projectId } : {}),
     ...(secret.region ? { region: secret.region } : {}),
     ...(secret.zeroDataRetention === true ? { zeroDataRetention: true } : {}),
+    ...enterpriseSettings(secret.enterprise),
     ...modelLimits(secret as unknown as Record<string, unknown>),
     ...models,
   });

@@ -16,6 +16,17 @@ import type {
   ModelCallObserver,
   UsageOperationKind,
 } from "@rakazo/adapter-kit";
+import type { EnterpriseHold, TokenRate } from "@rakazo/db";
+import {
+  beginEnterpriseCall,
+  companyWorkspaceOrg,
+  enterpriseTokenRate,
+  nativeTokenUsage,
+  tokenMicrosCny,
+  updateEnterpriseSpend,
+  usdMicrosToCny,
+  verifiedUsdProviders,
+} from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import { withDataRetentionPayload } from "../../../models/endpoints/data-retention.js";
 import { withGoogleToolHistory } from "../../../models/endpoints/google-tool-history.js";
@@ -339,6 +350,75 @@ function usageOperationKind(
   return base;
 }
 
+/** Reserve for this turn's actual UTF-8 content, not a tokenizer's average.
+ * Double the serialized bytes for escaping/tool conversion, then allow fixed
+ * envelope and per-item framing. Binary image blocks have a separate allowance.
+ */
+export function enterpriseInputTokenBound(
+  contextWindow: number,
+  context: Context,
+  imageTokens?: ContextBudget["imageTokens"],
+  wireBody?: unknown,
+) {
+  if (!Number.isSafeInteger(contextWindow) || contextWindow < 1) return;
+  const images = new Set<object>();
+  let vision = 0;
+  for (const message of context.messages) {
+    if (!Array.isArray(message.content)) continue;
+    for (const block of message.content) {
+      if (block.type !== "image") continue;
+      images.add(block);
+      const planning = typeof imageTokens === "function" ? imageTokens(block) : imageTokens;
+      // Includes tile boundaries and image wrappers. An unbounded attachment
+      // must not be priced as a short string, even for highly compressed inputs.
+      vision += Math.max(65536, Math.ceil((planning ?? 0) * 2));
+    }
+  }
+  const json = JSON.stringify(context, (_name, value) => (images.has(value) ? "[image]" : value));
+  const bytes = Math.max(
+    Buffer.byteLength(json),
+    typeof wireBody === "string" ? Buffer.byteLength(wireBody) : 0,
+  );
+  return Math.min(
+    contextWindow,
+    2 * bytes + 1024 + 128 * (context.messages.length + (context.tools?.length ?? 0)) + vision,
+  );
+}
+
+export async function enterpriseCallQuote(
+  model: Model<Api>,
+  context: Context,
+  output: number,
+  cacheWriteRetention?: "1h",
+  imageTokens?: ContextBudget["imageTokens"],
+  wireBody?: unknown,
+) {
+  const rate = await enterpriseTokenRate(
+    model.provider,
+    model.id,
+    URL.parse(model.baseUrl)?.origin ?? "",
+  );
+  const input = enterpriseInputTokenBound(model.contextWindow, context, imageTokens, wireBody);
+  let bound: number | undefined;
+  if (input && Number.isSafeInteger(input) && Number.isSafeInteger(output) && output > 0) {
+    if (rate) {
+      const peak = Math.max(
+        rate.input,
+        rate.cacheRead,
+        rate.cacheWrite * (cacheWriteRetention === "1h" ? 2 : 1),
+      );
+      bound = tokenMicrosCny(
+        { ...rate, input: peak },
+        { inputTokens: input, outputTokens: output },
+      );
+    } else if (verifiedUsdProviders.includes(model.provider)) {
+      const dollars = maximumModelCallCost(model.cost, input, output, cacheWriteRetention);
+      if (dollars !== undefined) bound = usdMicrosToCny(Math.ceil(dollars * 1e6));
+    }
+  }
+  return { rate, bound };
+}
+
 /** Guard and account every actual model invocation, including tools, failures and subagents. */
 export function observedPiStream(
   models: Models,
@@ -372,7 +452,21 @@ export function observedPiStream(
   if (model.api === "google-generative-ai" || model.api === "google-vertex")
     cacheInclusivePrompts.add(reported);
   const callId = randomUUID();
+  let rate: TokenRate | undefined;
+  let hold: EnterpriseHold | undefined;
+  let kind: "vision" | "chat" = "chat";
+  let dispatched = false;
+  let complete = false;
   const emitUsage = async (usage: AgentUsage, operationKind = attribution.operationKind) => {
+    if (rate) usage = nativeTokenUsage(rate, usage, kind);
+    else if (companyWorkspaceOrg()) {
+      const usd = verifiedUsdProviders.includes(model.provider);
+      usage = {
+        ...usage,
+        ...(usd ? {} : { currency: "cny" as const, costUsd: null, costSource: null }),
+        pricingSnapshot: { ...usage.pricingSnapshot, kind },
+      };
+    }
     const event = {
       type: "usage" as const,
       ...usage,
@@ -388,6 +482,15 @@ export function observedPiStream(
     } catch (error) {
       push(event);
       throw error;
+    }
+    if (hold && rejectedRequests.has(reported)) await updateEnterpriseSpend(hold, "released");
+    else if (hold && complete) {
+      const amount = rate
+        ? tokenMicrosCny(rate, usage)
+        : usage.costUsd != null && usage.costUsd > 0
+          ? usdMicrosToCny(Math.ceil(usage.costUsd * 1e6))
+          : undefined;
+      if (amount !== undefined) await updateEnterpriseSpend(hold, "settled", amount);
     }
     push({ ...event, ...(hooks?.recordUsage ? { accounted: true } : {}) });
   };
@@ -467,6 +570,24 @@ export function observedPiStream(
             })
           : undefined;
         options?.signal?.throwIfAborted();
+        const enterprise = companyWorkspaceOrg();
+        if (enterprise) {
+          kind = preparedContext.messages.some(
+            (m) => Array.isArray(m.content) && m.content.some((b) => b.type === "image"),
+          )
+            ? "vision"
+            : "chat";
+          const quote = await enterpriseCallQuote(
+            model,
+            preparedContext,
+            options?.maxTokens ?? model.maxTokens,
+            cacheWriteRetention,
+            hooks?.imageTokens,
+          );
+          rate = quote.rate;
+          hold = await beginEnterpriseCall({ callId, kind, maxMicrosCny: quote.bound });
+          options?.signal?.throwIfAborted();
+        }
         started = true;
         // Some Pi adapters reject custom fetch outright. Only audited SSE families opt in.
         collectRawUsage =
@@ -479,7 +600,7 @@ export function observedPiStream(
             withChatCompletionsCompatibility(model, {
               ...options,
               ...(cacheRetention ? { cacheRetention } : {}),
-              ...(observer ? { maxRetries: 0 } : {}),
+              ...(observer || enterprise ? { maxRetries: 0 } : {}),
             }),
           ),
         );
@@ -497,6 +618,7 @@ export function observedPiStream(
           const reportRequestId = (id: string) =>
             reservation !== undefined ? observer?.onRequestId?.(reservation, id) : undefined;
           const callerOnProviderStreamEvent = streamOptions?.onProviderStreamEvent;
+          dispatched = true;
           upstream = models.streamSimple(
             model,
             preparedContext,
@@ -580,6 +702,7 @@ export function observedPiStream(
               if (priced) normalized = priced;
               settled = true;
             }
+            complete = event.type === "done";
             await emitUsage(normalized, operationKind);
             try {
               hooks?.onUsage?.(normalized);
@@ -594,6 +717,13 @@ export function observedPiStream(
       } catch (error) {
         span?.setStatus({ status: "error" });
         let terminalError = error;
+        if (hold && !dispatched) {
+          try {
+            await updateEnterpriseSpend(hold, "released");
+          } catch (failure) {
+            terminalError = failure;
+          }
+        }
         let emitFailureUsage = started && normalized === null;
         if (emitFailureUsage) normalized = normalizePiUsage(undefined, model, reported);
         if (observer && reservation !== undefined && !settled) {

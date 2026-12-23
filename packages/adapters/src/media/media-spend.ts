@@ -1,3 +1,4 @@
+import type { MediaCnyReceipt } from "@rakazo/adapter-kit";
 import type { MediaModelRole } from "@rakazo/contracts";
 import type { Prisma } from "@rakazo/db";
 import { companyWorkspaceOrg } from "@rakazo/db";
@@ -13,6 +14,7 @@ export interface OwnKeyMediaSpend {
    */
   costMicros?: number;
   estimated: boolean;
+  receipt?: MediaCnyReceipt;
 }
 
 /**
@@ -35,13 +37,30 @@ export async function recordOwnKeyMediaSpend(
         parentRunId: run.id,
         provider: spend.provider,
         model: spend.model,
-        costUsd: spend.costMicros === undefined ? null : spend.costMicros / 1_000_000,
+        currency: spend.receipt ? "cny" : "usd",
+        costUsd:
+          spend.receipt || spend.costMicros === undefined ? null : spend.costMicros / 1_000_000,
         costSource:
-          spend.costMicros === undefined
+          spend.receipt?.source ??
+          (spend.costMicros === undefined
             ? null
             : spend.estimated
               ? "catalog-estimate"
-              : "provider-reported",
+              : "provider-reported"),
+        ...(spend.receipt
+          ? {
+              pricingVersion: spend.receipt.version,
+              pricingSnapshot: {
+                ...spend.receipt,
+                kind: spend.role,
+                costCny: spend.receipt.microsCny / 1e6,
+              },
+              usageSource: "media-receipt",
+              inputTokens: 0,
+              outputTokens: 0,
+              totalTokens: 0,
+            }
+          : {}),
         billing: companyWorkspaceOrg() ? "organization" : "api_key",
         operationKind: spend.role,
         callId: `media:${jobId}`,

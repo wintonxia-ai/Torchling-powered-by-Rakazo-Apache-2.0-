@@ -69,9 +69,12 @@ import type { RunContext } from "../assembly/run-context.js";
 import { addRunSecrets, recordVaultUse } from "../assembly/run-context.js";
 import { builtinOffered } from "../assembly/run-instructions.prompt.js";
 import { computerScreenToolResult } from "../lifecycle/run-lifecycle.js";
+import { isDelegatedRun } from "../lifecycle/run-origin.js";
 import { awaitScreenTurn } from "../turn/screen-turn.js";
 import { DESKTOP_HELD_FOR_TAKEOVER_MESSAGE } from "../turn/takeover-resume.prompt.js";
 import { settleMsArg } from "../turn/tool-text.js";
+import type { GuiCost } from "./cloud-gui-budget.js";
+import { guiRootTask, postgresGuiBudget } from "./cloud-gui-budget.js";
 import { auditToolCall } from "./run-tool-audit.js";
 import type { ToolCall, ToolHandlers } from "./run-tool-gate.js";
 import { screenOpeningTool } from "./run-tool-selection.js";
@@ -227,11 +230,73 @@ function releaseUnpressedPayment(ctx: RunContext, call: ToolCall): Promise<void>
     : Promise.resolve();
 }
 
+class GuiLimitReached extends Error {}
+
+async function reserveGui(ctx: RunContext, call: ToolCall, cost: GuiCost) {
+  const kind = ctx.computer.kind ?? ctx.computer.stored.kind;
+  if (sandboxKindCapabilities(kind).runsOnUserMachine) return;
+  // Lightweight offline providers can omit both kinds. Persisted computers always have one.
+  if (kind === undefined && process.env.NODE_ENV !== "production") return;
+  const { prisma } = ctx.deps;
+  const { run } = ctx;
+  const { spaceId, userId } = run;
+  try {
+    if (!kind || (isDelegatedRun(run.trigger) && !run.delegatedFromRunId))
+      throw new Error("Unverified GUI context");
+    const { organizationId: orgId } = await prisma.space.findUniqueOrThrow({
+      where: { id: spaceId },
+      select: { organizationId: true },
+    });
+    const rootTaskId = await guiRootTask(run, (id) =>
+      prisma.run.findFirst({
+        where: { id, spaceId, userId },
+        select: { id: true, taskId: true, delegatedFromRunId: true, retryOfRunId: true },
+      }),
+    );
+    const result = await prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SET LOCAL ROLE rakazo_app`;
+      await tx.$queryRaw`SELECT set_config('app.org_id',${orgId},true),set_config('app.user_id',${userId},true),
+        set_config('app.space_id',${spaceId},true),set_config('app.rls_bypass','off',true),set_config('app.exec_bot_id','',true)`;
+      const store = postgresGuiBudget((sql, values) => tx.$queryRawUnsafe(sql, ...values));
+      const decision = await store.reserve({
+        ...cost,
+        orgId,
+        rootTaskId,
+        executionId: call.executionId,
+      });
+      // Roll back the provisional receipt too. A refused batch consumes nothing.
+      if (decision === "limit") throw new GuiLimitReached();
+      return decision;
+    });
+    if (result === "duplicate") return "本次云电脑操作已受理，已阻止重复执行。请查看当前状态。";
+  } catch (error) {
+    ctx.context.signal.throwIfAborted();
+    if (error instanceof GuiLimitReached)
+      return "本任务的云电脑截图或操作次数不足，本批未执行。请停止自动操作，交还用户手动接管。";
+    getLogger().warn("cloud GUI budget unavailable");
+    return "无法核验本任务的云电脑额度，本批未执行。请交还用户手动接管。";
+  }
+}
+
 export async function pageBrowserTool(ctx: RunContext, call: ToolCall) {
   const { deps, run, bot, context } = ctx;
   const { name, args } = call;
   const blocked = await screenBlocked(ctx, name === "browser_snapshot");
   if (blocked) return call.finish({ error: blocked });
+  // Both navigation and actions may return the new page tree automatically.
+  // The browser parser maps each input to exactly one step.
+  const budget = await reserveGui(ctx, call, {
+    screenshots: 1,
+    actions:
+      name === "browser_snapshot"
+        ? 0
+        : name === "browser_navigate"
+          ? 1
+          : Array.isArray(args.actions)
+            ? args.actions.length
+            : 0,
+  });
+  if (budget) return call.finish({ error: budget });
   if (name !== "browser_snapshot") ctx.computer.checkpoint.markDirty();
   // Pages can echo a filled login (e.g. a username field), so scrub every page result.
   const redactions = () => [...ctx.secrets];
@@ -504,6 +569,8 @@ export const computerTools: ToolHandlers = {
     const { name } = call;
     const blocked = await screenBlocked(ctx, true);
     if (blocked) return { error: blocked };
+    const budget = await reserveGui(ctx, call, { screenshots: 1, actions: 0 });
+    if (budget) return { error: budget };
     return computerScreenToolResult(async () =>
       formatObservation(
         ctx,
@@ -521,6 +588,11 @@ export const computerTools: ToolHandlers = {
     if (unchangedVisualActionBlocked(ctx.state.screen.unchangedVisualStreak, actions)) {
       return call.finish(unchangedVisualLoopToolResult(ctx.state.screen.unchangedVisualStreak));
     }
+    const budget = await reserveGui(ctx, call, {
+      screenshots: args.observe === false ? 0 : 1,
+      actions: actions.length,
+    });
+    if (budget) return call.finish({ error: budget });
     ctx.computer.checkpoint.markDirty();
     return computerScreenToolResult(async () => {
       const computer = await ctx.computer.get("tool", name);
@@ -728,6 +800,8 @@ export const computerTools: ToolHandlers = {
     const { name, args } = call;
     const blocked = await screenBlocked(ctx);
     if (blocked) return call.finish({ error: blocked });
+    const budget = await reserveGui(ctx, call, { screenshots: 1, actions: 1 });
+    if (budget) return call.finish({ error: budget });
     const requestedPath = String(args.path ?? "");
     ctx.computer.checkpoint.markDirty();
     return computerScreenToolResult(async () => {
@@ -765,6 +839,8 @@ export const computerTools: ToolHandlers = {
     const { name, args } = call;
     const blocked = await screenBlocked(ctx);
     if (blocked) return call.finish({ error: blocked });
+    const budget = await reserveGui(ctx, call, { screenshots: 1, actions: 1 });
+    if (budget) return call.finish({ error: budget });
     const application = String(args.application ?? "");
     ctx.computer.checkpoint.markDirty();
     return computerScreenToolResult(async () => {

@@ -14,6 +14,10 @@ import {
   MediaModelsViewSchema,
 } from "./media-models.js";
 import {
+  EnterpriseCnySchema,
+  EnterpriseMediaKindSchema,
+  EnterpriseModelOptionsSchema,
+  EnterprisePresetSchema,
   ModelApiProtocolSchema,
   ModelCatalogEntrySchema,
   ModelConnectInputSchema,
@@ -65,11 +69,15 @@ export const modelsRpc = {
       pool: oc.output(
         z.object({
           revision: z.number().int(),
+          monthlyBudgetCny: EnterpriseCnySchema,
+          presets: z.array(EnterprisePresetSchema),
           connections: z.array(
             OrganizationModelConnectionSchema.extend({
               enabled: z.boolean(),
               groupSize: z.number().int(),
               media: z.boolean(),
+              ...EnterpriseModelOptionsSchema.shape,
+              invalid: z.boolean().optional(),
             }),
           ),
           roles: z.array(
@@ -87,7 +95,21 @@ export const modelsRpc = {
             z.strictObject({
               action: z.literal("create"),
               revision: z.number().int().nonnegative(),
-              connection: OrganizationModelConnectInputSchema,
+              connection: OrganizationModelConnectInputSchema.safeExtend(
+                EnterpriseModelOptionsSchema.shape,
+              ),
+            }),
+            z.strictObject({
+              action: z.literal("budget"),
+              revision: z.number().int().nonnegative(),
+              monthlyBudgetCny: EnterpriseCnySchema,
+            }),
+            z.strictObject({
+              action: z.literal("configure"),
+              revision: z.number().int().nonnegative(),
+              id: Id,
+              label: ModelConnectionLabelSchema,
+              options: EnterpriseModelOptionsSchema,
             }),
             z.strictObject({
               action: z.literal("rotate"),
@@ -112,6 +134,7 @@ export const modelsRpc = {
               revision: z.number().int().nonnegative(),
               role: z.enum(["main", "approval", "computer", "media"]),
               ids: z.array(Id).max(100),
+              mediaKind: EnterpriseMediaKindSchema.optional(),
             }),
           ]),
         )

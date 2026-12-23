@@ -102,7 +102,13 @@ async function savedJobSource(
   if (!record) return null;
   const deps = { ...ctx.deps, mediaGeneration: ctx.providers.mediaGeneration };
   return async () => {
-    const provider = await mediaVideoProviderForSource(deps, run.userId, record, run.spaceId);
+    const provider = await mediaVideoProviderForSource(
+      deps,
+      run.userId,
+      record,
+      run.spaceId,
+      run.botId,
+    );
     return provider && { record, provider };
   };
 }
@@ -121,6 +127,8 @@ export async function callMediaTool(ctx: RunContext, call: ToolCall, recoverOnly
     isBackgroundRunTrigger(run.trigger) ||
     !deps.artifacts
   )
+    return { error: MEDIA_UNAVAILABLE };
+  if (Object.keys(args).some((key) => key !== "prompt" && key !== "jobId"))
     return { error: MEDIA_UNAVAILABLE };
   // Only a well-formed video check reads its saved job; anything else gets the tool's own refusal.
   const saved =

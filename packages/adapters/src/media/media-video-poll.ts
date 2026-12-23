@@ -214,8 +214,12 @@ export async function pollMediaVideo(deps: MediaVideoDeps, payload: { jobId: str
   if (!job) return;
   const { thread, ...run } = job.run;
   const source = readMediaJobSource(job);
-  const provider =
-    source && (await mediaVideoProviderForSource(deps, run.userId, source, run.spaceId));
+  const timedOut =
+    source?.kind === "connection" && Date.now() - job.createdAt.getTime() >= MEDIA_POLL_DEADLINE_MS;
+  const provider = timedOut
+    ? undefined
+    : source &&
+      (await mediaVideoProviderForSource(deps, run.userId, source, run.spaceId, run.botId));
   // A hosted job waits for the deployment to offer video again; one whose connection is gone
   // or whose source is unreadable can never finish, so it is reported failed below.
   const lost = !provider?.capabilities.video;
@@ -276,7 +280,14 @@ export async function pollMediaVideo(deps: MediaVideoDeps, payload: { jobId: str
     spaceId: run.spaceId,
     userId: run.userId,
     botId: run.botId,
-    signal: AbortSignal.timeout(5 * 60_000),
+    signal: AbortSignal.timeout(
+      source.kind === "connection"
+        ? Math.max(
+            1,
+            Math.min(5 * 60000, MEDIA_POLL_DEADLINE_MS - (Date.now() - job.createdAt.getTime())),
+          )
+        : 5 * 60_000,
+    ),
   };
   const result = await generateMediaFromTool({
     name: "generate_video",
