@@ -9,6 +9,7 @@ import type {
   ThreadSnapshot,
 } from "@rakazo/contracts";
 import {
+  AI_CONSENT_REQUIRED,
   attachmentMaxBytes,
   attachmentMaxCount,
   attachmentSizeLabel,
@@ -19,6 +20,7 @@ import {
 } from "@rakazo/contracts";
 import type { ComposerMention } from "@rakazo/core";
 import {
+  AiConsentBlocked,
   applyThreadSendReceipt,
   attachmentsForThread,
   canRetryRun,
@@ -57,6 +59,7 @@ import { errorText } from "../../../lib/query/user-error";
 import type { PendingAttachment } from "../chat/chat-shared";
 import type { useShellNavigation } from "../use-shell-navigation";
 import { checkDocuments } from "./document-mentions";
+import { includesReceipt, trackDelivery } from "./thread-delivery";
 
 type ThreadRefresh = RefObject<(id: string) => Promise<ThreadSnapshot>>;
 
@@ -589,13 +592,21 @@ export function useComposerActions({
       };
       // Keep the draft cleared once the submission is confirmed accepted.
       let accepted = false;
+      const delivery =
+        plan.shouldSend && botTarget && original && bootstrapMe && !groupTarget
+          ? trackDelivery(bootstrapMe.userId, original, clientNonce)
+          : undefined;
       try {
         if (trimmed.includes("/w/space/private?") || trimmed.includes("[@文档 ")) {
           await checkDocuments(
             trimmed,
             groupTarget || plan.shouldRunRoutines ? undefined : explicit,
           );
-          if (!originStillOpen()) return false;
+          if (!originStillOpen()) {
+            settlePendingSend();
+            delivery?.("已取消");
+            return false;
+          }
         }
         const stopOnly = !attachments.length && parseMessagingCommand(trimmed) === "stop";
         if (plan.shouldRunRoutines || (plan.shouldSend && !stopOnly)) {
@@ -604,6 +615,7 @@ export function useComposerActions({
             routineIds: plan.routineIds,
           });
         }
+        delivery?.("发送中");
         if (!plan.shouldSend) {
           if (plan.shouldRunRoutines) {
             await rpc.threads.sendWithRoutines({
@@ -699,6 +711,7 @@ export function useComposerActions({
           : await rpc.threads.send(payload);
         accepted = true;
         settlePendingSend(sent?.seq);
+        delivery?.("同步中", sent?.seq);
         if (botTarget && originalQueries) {
           void queryClient.invalidateQueries({
             queryKey: originalQueries.threads.get.queryKey({ input: { botId: botTarget } }),
@@ -745,13 +758,45 @@ export function useComposerActions({
             : botTarget
               ? refreshThreadRef.current(botTarget)
               : null;
-          void refresh?.catch(() => {
+          const syncFailed = () => {
+            delivery?.("同步失败", sent?.seq);
             if (originStillOpen()) setSendError("消息已发送，历史同步暂时失败，请刷新会话。");
-          });
+          };
+          void refresh
+            ?.then(async (snapshot) => {
+              if (!delivery || !original || !botTarget || !originStillOpen()) return;
+              if (sent?.seq === undefined) {
+                delivery(null);
+                return;
+              }
+              if (includesReceipt(original, snapshot, sent.seq)) {
+                delivery(null);
+                return;
+              }
+              // One stale read can race the commit. Use the existing selection-guarded reader.
+              if (
+                activeBotId.current !== botTarget ||
+                snapshot.threadId !== original.threadId ||
+                snapshot.groupId ||
+                (snapshot.botId && snapshot.botId !== botTarget)
+              )
+                return;
+              const next = await refreshThreadRef.current(botTarget);
+              if (includesReceipt(original, next, sent.seq)) delivery(null);
+              else if (originStillOpen()) syncFailed();
+            })
+            .catch(syncFailed);
         }
         return true;
       } catch (error) {
         settlePendingSend();
+        delivery?.(
+          accepted
+            ? "同步失败"
+            : error instanceof AiConsentBlocked && error.message === AI_CONSENT_REQUIRED
+              ? "已取消"
+              : "发送失败",
+        );
         const isConfirmation = isImageInputConfirmation(error);
         // Offer the file resend only for the unchanged draft this send carried.
         const confirmation = isConfirmation && draftEdits.current === editsAtSend;

@@ -72,7 +72,10 @@ export function sixFields(body: PositionBody): PositionSixFields {
 }
 export type AccessTx = Pick<Prisma.TransactionClient, "$queryRaw" | "$executeRaw">;
 export async function lockScope(tx: AccessTx, s: Scope, key: string) {
-  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify([s.orgId, s.spaceId, s.botId, key])},0))`;
+  // Keep dispatch/step pins serialized across the bot. Only position revisions are per subject.
+  const scope = [s.orgId, s.spaceId, s.botId];
+  if (key === "positions") scope.push(s.userId);
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify([...scope, key])},0))`;
 }
 export async function publishVersion(
   tx: AccessTx,
@@ -107,7 +110,7 @@ export async function publishVersion(
     }[]
   >`
  SELECT revision,digest,source_map_ref,appointment_ref,is_default,source_rev FROM torchling_governance.a_position_version
- WHERE org=${s.orgId} AND space_id=${s.spaceId} AND bot_id=${s.botId} AND role_key=${p.id}
+ WHERE org=${s.orgId} AND space_id=${s.spaceId} AND bot_id=${s.botId} AND subject_id=${s.userId} AND role_key=${p.id}
  ORDER BY revision DESC LIMIT 1`;
   const map = JSON.stringify(RefSchema.parse(sourceMap)),
     appointment = JSON.stringify(RefSchema.parse(a));

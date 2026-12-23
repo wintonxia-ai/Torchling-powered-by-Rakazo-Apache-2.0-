@@ -3,8 +3,9 @@ import { modelAiRecipient, routerConnection, routerSettings } from "@rakazo/adap
 import type { AiRecipient } from "@rakazo/contracts";
 import { AI_DISCLOSURE_VERSION, AI_PRIVACY_URL } from "@rakazo/contracts";
 import type { Pool } from "@rakazo/db";
-import { companyChatModel } from "@rakazo/db";
+import { companyChatModel, projectChatAccessSql } from "@rakazo/db";
 import { z } from "zod";
+import { companyModelDisclosure } from "../account/ai-consent.js";
 import type { RouterDeps } from "../router.js";
 
 const grant = z.strictObject({
@@ -69,6 +70,31 @@ export async function companyChatConsent(
       if (!recipients.some((r) => r.key === recipient.key))
         recipients.push({ ...recipient, allowed: !!found.rowCount });
     }
+  }
+  // Only project members use the account grant. Public posts keep their
+  // separate conversation and membership checks.
+  if (
+    recipients.length &&
+    (await tx.query(projectChatAccessSql, [org, actor.botId, actor.userId])).rows.some(
+      (row) => row.space === actor.spaceId,
+    )
+  ) {
+    const saved = post ? grant.safeParse(input) : undefined;
+    const status =
+      saved && !saved.success
+        ? null
+        : await companyModelDisclosure(deps.prisma, org, actor, recipients, saved?.data);
+    if (!status)
+      return { status: 409 as const, body: { error: "模型或授权范围已变更，请重新确认" } };
+    return {
+      status: 200 as const,
+      body: {
+        scope: status.scope,
+        version,
+        recipients: status.recipients,
+        privacyUrl: deps.env.privacyPolicyUrl ?? AI_PRIVACY_URL,
+      },
+    };
   }
   const scope = createHash("sha256")
     .update(

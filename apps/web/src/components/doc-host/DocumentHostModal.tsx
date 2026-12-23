@@ -58,7 +58,7 @@ const style = `
 [data-testid=doc-host] button{min-height:36px}
 [data-testid=doc-host] :focus-visible{outline:2px solid var(--ring);outline-offset:-2px}
 [data-testid=doc-host] button[aria-pressed=true]{color:var(--sidebar-accent-foreground);background:var(--sidebar-accent)}
-[data-doc-reader][data-line-width=wide]{--doc-line-width:100%}
+.doc-prose{width:100%;min-width:0;max-width:none;box-sizing:border-box}
 .doc-scroll{min-height:0;min-width:0;flex:1;overflow:auto;overscroll-behavior:contain;overflow-wrap:anywhere}
 .doc-tools{display:flex;align-items:center;gap:4px;justify-content:center;flex-wrap:wrap;background:var(--muted);padding:6px 12px;border-bottom:1px solid var(--border)}
 .doc-prose{font-size:16px;line-height:1.9;padding:48px clamp(20px,6vw,84px) 96px;min-height:540px;overflow-wrap:anywhere}
@@ -476,14 +476,13 @@ function DocumentHost({ file, close }: Props) {
             }) => Promise<FileSystemFileHandle>;
           }
         ).showSaveFilePicker;
-        setTransfer({ text: picker ? "请选择保存位置…" : "正在核验下载权限…" });
+        flushSync(() => setTransfer({ text: "正在准备下载…" }));
         phase = "选择保存位置";
         const handle = picker
           ? await picker.call(window, { suggestedName: t.fileName })
           : undefined;
         requireActive(t, api.signal);
         phase = "授权";
-        setTransfer({ text: "正在核验下载权限…" });
         const next = await issue(
           { ...file, docId: t.docId, revisionId: t.revisionId },
           api.signal,
@@ -492,7 +491,6 @@ function DocumentHost({ file, close }: Props) {
         if (!next.canDownload || next.docId !== t.docId || next.revisionId !== t.revisionId)
           throw new DocumentError(403, "DOWNLOAD_DENIED");
         phase = "下载";
-        setTransfer({ text: "正在下载…" });
         const data = await (await stream(next, api.signal, next.contentUrl)).blob();
         requireActive(next, api.signal);
         requireActive(t, api.signal);
@@ -516,14 +514,16 @@ function DocumentHost({ file, close }: Props) {
       } catch (err) {
         if (api.signal.aborted) return;
         if (err instanceof DocumentError && [401, 403, 422].includes(err.status)) throw err;
+        if (err instanceof DOMException && err.name === "AbortError") {
+          setTransfer({ text: "已取消保存", done: true });
+          return;
+        }
         const text =
-          err instanceof DOMException && err.name === "AbortError"
-            ? "已取消保存"
-            : phase === "下载"
-              ? "下载未完成，请检查网络连接。"
-              : phase === "授权"
-                ? "无法获取下载权限，请重试。"
-                : "无法保存文件，请检查保存位置和写入权限。";
+          phase === "下载"
+            ? "下载未完成，请检查网络连接。"
+            : phase === "授权"
+              ? "无法获取下载权限，请重试。"
+              : "无法保存文件，请检查保存位置和写入权限。";
         setTransfer({ text, failed: true });
       }
     });
@@ -639,7 +639,11 @@ function DocumentHost({ file, close }: Props) {
       }
       subtitle={
         t &&
-        [sourceLabel, status, merge ? "版本冲突" : pending ? "处理中…" : dirty ? "未保存" : null]
+        [
+          sourceLabel,
+          status,
+          merge ? "版本冲突" : pending && !transfer ? "处理中…" : dirty ? "未保存" : null,
+        ]
           .filter(Boolean)
           .join("　·　")
       }
@@ -694,19 +698,24 @@ function DocumentHost({ file, close }: Props) {
           {nav("history", History)}
         </div>
       )}
-      {transfer && (
-        <div
-          role={transfer.failed ? "alert" : "status"}
-          className="flex shrink-0 flex-wrap items-center justify-center gap-2 bg-muted px-4 py-2 text-body-sm font-medium"
-        >
-          {transfer.text}
-          {transfer.failed && (
-            <Button size="sm" variant="outline" onClick={download} disabled={pending}>
-              重试下载
-            </Button>
-          )}
-        </div>
-      )}
+      <div
+        role="status"
+        aria-live="polite"
+        aria-atomic="true"
+        className="pointer-events-none absolute inset-x-3 top-3 z-20 flex justify-end"
+      >
+        {transfer && (
+          <div className="pointer-events-auto flex max-w-full flex-wrap items-center gap-2 rounded-xl bg-foreground px-4 py-3 text-body font-medium text-background shadow-lg">
+            <Download className="size-4 shrink-0" aria-hidden />
+            <span>{transfer.text}</span>
+            {transfer.failed && (
+              <Button size="sm" variant="secondary" onClick={download} disabled={pending}>
+                重试下载
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
       {copyFailed && source !== undefined && t?.canDownload && !dirty && (
         <Textarea
           aria-label="手动复制原文"
@@ -761,6 +770,7 @@ function DocumentHost({ file, close }: Props) {
           tabIndex={-1}
           data-doc-reader=""
           data-line-width={wide ? "wide" : "standard"}
+          style={{ "--doc-line-width": wide ? "none" : "920px" } as React.CSSProperties}
           inert={pending || !!merge || confirm}
           className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
         />

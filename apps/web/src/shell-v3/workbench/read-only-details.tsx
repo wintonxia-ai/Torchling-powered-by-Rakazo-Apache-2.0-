@@ -17,6 +17,7 @@ import { PanelRight } from "lucide-react";
 import { useContext, useState } from "react";
 import { Link } from "react-router-dom";
 import { useReplyProfile } from "../../lib/models/reply-model";
+import { useMessageCount } from "../../pages/shell/composer/thread-delivery";
 import { WorkflowFocusSummary } from "../../pages/torchling/workflows/AiOrgInternalWorkflowPanel";
 import { Slot } from "../Slot";
 import { useWorkspace } from "../workspace-context";
@@ -101,6 +102,7 @@ export function WorkbenchDetails({
       ? roster.filter((p) => p.id !== bot.id && (team || data.bots.some((b) => b.id === p.id)))
       : [];
   const messages = current?.messages.filter((m) => m.threadId === bot.threadId) ?? [];
+  const countLabel = useMessageCount(data.uid, bot, messages, !!mine && !!current && !supervised);
   function renderFiles(archived: ReadonlySet<string>) {
     const files = sessionFiles(messages, archived);
     return (
@@ -190,7 +192,7 @@ export function WorkbenchDetails({
             </dl>
             <div className="grid grid-cols-2 gap-2 text-center text-label text-muted-foreground">
               {[
-                ["已载消息", current ? String(messages.length) : notice],
+                ["已载消息", current ? countLabel : notice],
                 ["可见空间", String(data.spaces.length)],
               ].map(([label, count]) => (
                 <div className="rounded-xl border bg-card p-2" key={label}>

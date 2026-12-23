@@ -42,6 +42,7 @@ export type Scope = {
     pin: (ctx: ExecutionContext, personality: Ref) => Promise<void>;
   };
   supervision?: true;
+  discussion?: true;
   trigger?: string;
   userId: string;
   spaceId: string;

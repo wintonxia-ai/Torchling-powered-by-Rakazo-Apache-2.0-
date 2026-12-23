@@ -941,3 +941,36 @@ it.each([true, false])(
     expect(host.textContent?.includes("重新编辑")).toBe(matches);
   },
 );
+
+it.each([200, 403])(
+  "rechecks only project history after an SSE 403 (history %i)",
+  async (status) => {
+    const pending = {
+      ...allowed,
+      conversationId: "dm",
+      turns: [{ ...turn, answer: null, state: "pending" }],
+    };
+    let first = true;
+    request.mockImplementation(async (url) => {
+      if (String(url).startsWith("/api/torchling/work-overview")) return Response.json({});
+      if (String(url).endsWith("/stream")) return denied();
+      if (first) {
+        first = false;
+        return Response.json(pending);
+      }
+      return Response.json({ ...allowed, conversationId: "dm" }, { status });
+    });
+    await show("bot", "member", true, "project", "project");
+    await act(flush);
+    const calls = request.mock.calls.filter(([url]) =>
+      String(url).startsWith("/api/v1/torchling/"),
+    );
+    expect(calls).toHaveLength(3);
+    expect(String(calls[1]?.[0])).toContain("/turns/dm%3A5/stream");
+    expect(calls[2]?.[0]).toBe(calls[0]?.[0]);
+    for (const [, options] of calls)
+      expect(new Headers(options?.headers).get("x-rakazo-space-id")).toBe("project");
+    if (status === 403) expectDenied();
+    else expect(host.textContent).toContain(turn.answer);
+  },
+);

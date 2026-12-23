@@ -244,13 +244,15 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
           spaceId: scope.spaceId,
           botId: scope.botId,
           threadId,
-          channel: scope.supervision
-            ? "supervision"
-            : scope.publicConversation
-              ? "service"
-              : scope.peerMessage
-                ? "consult"
-                : "native",
+          channel: scope.discussion
+            ? "group"
+            : scope.supervision
+              ? "supervision"
+              : scope.publicConversation
+                ? "service"
+                : scope.peerMessage
+                  ? "consult"
+                  : "native",
         });
         const model = request.model;
         const {

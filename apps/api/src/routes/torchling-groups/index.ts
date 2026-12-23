@@ -16,7 +16,7 @@ import {
   sourceActor,
 } from "../torchling-documents/resumable-uploads.js";
 import type { DiscussionJob, DiscussionRuntime } from "./discussion.js";
-import { dispatcher, setPause } from "./discussion.js";
+import { dispatcher, regenerate, setPause } from "./discussion.js";
 import { decide, invite } from "./invites.js";
 import { leave, manage, share, unshare } from "./members.js";
 import { cursor, messages, revokeMessage, send } from "./messages.js";
@@ -34,6 +34,7 @@ import {
   pageInput,
   parse,
   pauseInput,
+  regenerateInput,
   roleInput,
   sendInput,
   shareInput,
@@ -350,6 +351,16 @@ export function mountTorchlingGroups(
     group((_, body) => {
       const data = parse(sendInput, body);
       return (ctx, g) => send(ctx, g, data);
+    }),
+  );
+  api.post(
+    "/:groupId/messages/:messageId/replies/:participantId/regenerate",
+    handle((c, body) => {
+      const group = parse(groupId, c.req.param("groupId"));
+      const message = parse(messageId, c.req.param("messageId"));
+      const participant = parse(uuid, c.req.param("participantId"));
+      const { generation } = parse(regenerateInput, body);
+      return (ctx) => regenerate(ctx, group, message, participant, generation);
     }),
   );
   api.post(

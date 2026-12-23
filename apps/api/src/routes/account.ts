@@ -61,7 +61,12 @@ import {
   withTransactionRetry,
 } from "@rakazo/db";
 import { bestEffort, getLogger } from "@rakazo/logging";
-import { aiConsentStatus, allowAiConsent, declineAiConsent } from "../account/ai-consent.js";
+import {
+  aiConsentStatus,
+  allowAiConsent,
+  declineAiConsent,
+  revokeAiConsent,
+} from "../account/ai-consent.js";
 import { createAccessGrant, listAccessGrants, revokeAccessGrant } from "../auth/access-grants.js";
 import { requireAdmin } from "../auth/admins.js";
 import type { BillingService } from "../billing/billing.js";
@@ -111,7 +116,12 @@ export function accountRoutes(ctx: RouterContext) {
     }),
     aiConsent: {
       status: authed.aiConsent.status.handler(({ context, input }) =>
-        aiConsentStatus(deps, context.actor, input),
+        aiConsentStatus(
+          deps,
+          context.actor,
+          input,
+          context.sessionId ?? context.nativeSessionId ?? undefined,
+        ),
       ),
       allow: authed.aiConsent.allow.handler(({ context, input }) =>
         allowAiConsent(deps, context.actor, input),
@@ -120,16 +130,7 @@ export function accountRoutes(ctx: RouterContext) {
         declineAiConsent(deps, context.actor, input),
       ),
       revoke: authed.aiConsent.revoke.handler(async ({ context, input }) => {
-        const where = {
-          userId: context.actor.userId,
-          spaceId: context.actor.spaceId,
-          recipientKey: input.key ?? undefined,
-        };
-        // Withdrawing starts over: every recipient is asked about again.
-        await deps.prisma.$transaction(async (tx) => {
-          await tx.aiDataConsent.deleteMany({ where });
-          await tx.aiDataDecline.deleteMany({ where });
-        });
+        await revokeAiConsent(deps.prisma, context.actor, input.key);
         return aiConsentStatus(deps, context.actor);
       }),
     },

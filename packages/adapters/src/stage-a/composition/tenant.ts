@@ -20,6 +20,7 @@ import {
 import { z } from "zod";
 import { checkAction } from "../access/check-action.js";
 import { digest, reference } from "../intent/digest.js";
+import { discussionPosition } from "./discussion.prompt.js";
 import { loadOrgWorkflowContext } from "./org-workflow-context.js";
 import { freezePersona, personaModeName } from "./persona-prompt.js";
 
@@ -71,6 +72,8 @@ export async function membership(r: Runtime, db: Pick<PoolClient, "query">, s: S
   const actor = await r.caller?.();
   if (s.orgId !== r.org || (r.caller && (!actor || actor.actor.userId !== s.userId)))
     throw Error("登录身份与操作不一致");
+  if (s.channel === "group" && (!actor?.sessionId || actor.actor.spaceId !== s.spaceId))
+    throw Error("群讨论会话已失效");
   const values = [s.orgId, s.userId, s.spaceId, actor?.sessionId ?? null];
   const row = (
     await db.query(
@@ -133,6 +136,14 @@ export async function resolveModel(
     )
       throw Error("督导答复模型已变化");
   }
+  if (s.channel === "group") {
+    const main = await db.query(
+      'select 1 from torchling_governance.platform_reply_models where "organizationId"=$1 and position=0 and id=$2 and provider=$3 and "modelId"=$4',
+      [s.orgId, id, model.provider, model.id],
+    );
+    if (model.connectionId !== "organization:" + id || main.rowCount !== 1)
+      throw Error("群讨论模型已变化");
+  }
   const selected = (
     await db.query(
       `select c.id,c.provider,c."modelId" from (select id,provider,"modelId","organizationId" from torchling_governance.available_router_models union select id,provider,"modelId","organizationId" from torchling_governance.platform_reply_models) c where c."organizationId"=$1 and c.id=$2 and c.provider=$3 and c."modelId"=$4
@@ -145,8 +156,60 @@ export async function resolveModel(
   if (!selected) throw Error("模型未在本企业和工作区获准");
   return { model: reference(model.id, "1", selected), vision: model.acceptsImages === true };
 }
+// Group authorization never joins the bot's home workspace. Resolve the running
+// mention again for every outbound check, including the serialized wire guard.
+async function discussionAuthority(
+  db: PoolClient,
+  s: Scope,
+  t: Trace,
+  member: Awaited<ReturnType<typeof membership>>,
+) {
+  if (s.threadId !== t.runId || t.turnId !== t.runId) throw Error("群讨论回合无效");
+  const {
+    rows: [row],
+  } = await db.query(
+    `SELECT b.name,r.group_id,r.bot_participant_id,r.pause_version,p.participant_id,
+      coalesce(ev.seq,0)::text AS epoch,ev.kind AS latest
+    FROM torchling_discussion.replies r
+    JOIN torchling_governance.group_readable_messages m ON m.group_id=r.group_id AND m.message_id=r.source_message_id AND m.author_id=$2
+    JOIN torchling_governance.group_mentions x ON x.message_id=m.message_id AND x.participant_id=r.bot_participant_id
+    JOIN torchling_governance.group_participants p ON p.group_id=r.group_id AND p.participant_id=m.author_period AND p.kind='human'
+    JOIN torchling_governance.group_people($1,$3,$2) a ON a.id=p.subject_id AND a.id=$2 AND a.member_key=p.member_key
+    JOIN LATERAL torchling_governance.group_bots(r.org,r.space_id,r.group_id) b ON b.participant_id=r.bot_participant_id AND b.id=$4
+    LEFT JOIN torchling_discussion.switches sw ON sw.org=r.org AND sw.space_id=r.space_id AND sw.group_id=r.group_id
+    LEFT JOIN LATERAL (SELECT seq,kind FROM torchling_governance.a_event
+      WHERE org=$1 AND space_id=$3 AND recipient_ref=$2 AND stream_id='access:execution:'||$2
+      AND kind IN ('execution-granted','execution-revoked') ORDER BY seq DESC LIMIT 1) ev ON true
+    WHERE r.org=$1 AND r.space_id=$3 AND r.source_message_id=$5 AND r.state='running'
+      AND 'discussion:'||r.source_message_id||':'||r.bot_participant_id::text||':'||extract(epoch from r.created_at)::text=$6
+      AND r.created_at>clock_timestamp()-interval '1 minute'
+      AND p.left_at IS NULL AND p.revoked_at IS NULL
+      AND torchling_governance.project_group_period_valid(p.org,p.space_id,p.subject_id,p.joined_at)
+      AND torchling_governance.group_management_open(r.org,r.space_id,r.group_id)
+      AND sw.paused_at IS NULL AND coalesce(sw.pause_version,0)=r.pause_version`,
+    [s.orgId, s.userId, s.spaceId, s.botId, t.messageId, t.runId],
+  );
+  if (!row || row.latest === "execution-revoked") throw Error("群讨论授权已失效");
+  const identity = reference(s.userId, row.epoch, [s, member, row]);
+  const { text: _text, ...content } = discussionPosition(row.name);
+  const position = PositionPinSchema.parse({
+    ...content,
+    primary: { id: s.botId, rev: "1", digest: content.contentDigest },
+    appointment: reference(row.bot_participant_id, String(row.pause_version), [
+      row.group_id,
+      s.botId,
+      row.participant_id,
+    ]),
+    reason: "single",
+    additions: [],
+    locked: false,
+  });
+  return { member, row, position, identity, mode: null, skills: [] };
+}
+
 export async function authority(r: Runtime, db: PoolClient, s: Scope, t: Trace) {
   const member = await membership(r, db, s);
+  if (s.channel === "group") return discussionAuthority(db, s, t, member);
   const args = [s.orgId, s.userId, s.spaceId, s.botId];
   const row = (
     await db.query(
@@ -234,7 +297,8 @@ export async function authority(r: Runtime, db: PoolClient, s: Scope, t: Trace) 
     ? undefined
     : await privatePosition(db, s, effective.before.six[4]);
   const content = personal?.content ?? effective.before;
-  const keys = [s.orgId, s.spaceId, s.botId, s.userId, role];
+  const subject = [s.orgId, s.spaceId, s.botId, s.userId];
+  const keys = [...subject, role];
   const appointment = reference(
     role,
     String(personal?.revision ?? row.link_revision ?? row.revision ?? 1),
@@ -246,7 +310,9 @@ export async function authority(r: Runtime, db: PoolClient, s: Scope, t: Trace) 
       ...(personal ? [personal.key] : []),
     ],
   );
-  await db.query("select pg_advisory_xact_lock(hashtextextended($1,0))", [JSON.stringify(keys)]);
+  await db.query("select pg_advisory_xact_lock(hashtextextended($1,0))", [
+    JSON.stringify([...subject, "positions"]),
+  ]);
   const prior = (
     await db.query(
       "select revision::text,digest,appointment_ref from torchling_governance.a_position_version as v where org=$1 and space_id=$2 and bot_id=$3 and subject_id=$4 and role_key=$5 order by v.revision desc limit 1",
@@ -326,7 +392,7 @@ export function facts(
     membership: member.role,
     governance: "ordinary",
     space:
-      s.channel === "service" || s.channel === "supervision"
+      s.channel === "service" || s.channel === "supervision" || s.channel === "group"
         ? "public"
         : row.owner_id
           ? "ai"

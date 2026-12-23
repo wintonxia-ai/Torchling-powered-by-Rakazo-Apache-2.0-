@@ -24,10 +24,18 @@ function mailOptions(spaceId: string, signal: AbortSignal, settle: Startup) {
       const response = await options.fetchImpl(input, init);
       if (response.ok) return response;
       // The embedded client prints upstream messages verbatim, even after startup.
-      if (response.status === 401 || response.status === 403)
+      const path = new URL(input instanceof Request ? input.url : String(input), location.origin)
+        .pathname;
+      const admission = path === apiBaseUrl + "/session/me" || path === apiBaseUrl + "/bootstrap";
+      if (admission && (response.status === 401 || response.status === 403))
         settle(response.status === 401 ? "authorization" : "forbidden");
       return Response.json(
-        { message: "企业邮箱暂时不可用，请稍后重试。" },
+        {
+          message:
+            path === apiBaseUrl + "/mail/drafts"
+              ? "草稿未保存，请重试。"
+              : "企业邮箱暂时不可用，请稍后重试。",
+        },
         { status: response.status },
       );
     },
@@ -53,7 +61,8 @@ class MailAdapter extends HttpDataAdapter {
       return result;
     } catch (error) {
       const code = error && typeof error === "object" && "code" in error ? error.code : undefined;
-      const denied = code === "401_UNAUTHENTICATED" || code === "403_FORBIDDEN";
+      const denied =
+        step === "session" && (code === "401_UNAUTHENTICATED" || code === "403_FORBIDDEN");
       if (denied || this.pending.size) {
         this.pending.clear();
         this.settle(denied ? (code === "403_FORBIDDEN" ? "forbidden" : "authorization") : "failed");

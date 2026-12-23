@@ -462,7 +462,7 @@ it("redacts raw revision identifiers and fingerprints", () => {
     "33333333",
   );
 });
-async function host(perm: Ticket["derivedPerm"]) {
+async function host(perm: Ticket["derivedPerm"], canDownload = false) {
   fetcher.mockImplementation(async (input, init) => {
     const path = String(input);
     if (path.endsWith("resolve-legacy")) return Response.json({ docId: "doc" });
@@ -472,6 +472,8 @@ async function host(perm: Ticket["derivedPerm"]) {
         ok: true,
         ticket: {
           ...ticket(mode),
+          canDownload,
+          sizeBytes: new Blob(["# 机密正文"]).size,
           ticketId: `ticket-${fetcher.mock.calls.length}`,
           userAclEpoch: mode === "read" ? 5 : 4,
         },
@@ -491,6 +493,44 @@ async function host(perm: Ticket["derivedPerm"]) {
   });
   return close;
 }
+it("removes the actual editor width cap and preserves its content on a round trip", async () => {
+  await host("edit");
+  const reader = document.querySelector<HTMLElement>("[data-doc-reader]")!;
+  const editor = reader.querySelector<HTMLElement>("[data-doc-editor]")!;
+  expect(editor.style.maxWidth).toContain("--doc-line-width");
+  for (const [label, limit] of [
+    ["宽屏", "none"],
+    ["标准", "920px"],
+  ]) {
+    await act(async () =>
+      [...document.querySelectorAll("button")].find((b) => b.textContent === label)!.click(),
+    );
+    expect(reader.style.getPropertyValue("--doc-line-width")).toBe(limit);
+    expect(reader.querySelector("[data-doc-editor]")).toBe(editor);
+    expect(editor.textContent).toContain("机密正文");
+  }
+});
+it("announces preparation, safe retry and completed save without disclosing an error path", async () => {
+  await host("read", true);
+  const write = vi.fn(),
+    close = vi.fn();
+  const choose = vi
+    .fn()
+    .mockRejectedValueOnce(new Error("private-path"))
+    .mockResolvedValue({ createWritable: async () => ({ write, close }) });
+  vi.stubGlobal("showSaveFilePicker", choose);
+  const status = document.querySelector("[role=status][aria-live=polite]")!;
+  await act(async () => {
+    document.querySelector<HTMLButtonElement>('[aria-label="下载原件"]')!.click();
+    expect(status.textContent).toContain("正在准备下载");
+  });
+  expect(status.textContent).toContain("无法保存");
+  expect(status.textContent).not.toContain("private-path");
+  await act(async () => status.querySelector("button")!.click());
+  expect(status.textContent).toContain("已保存文件");
+  expect(write).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledOnce();
+});
 it("keeps the comment editor read-only and restores drawer focus before closing the host", async () => {
   const close = await host("comment");
   expect(document.querySelector(".ProseMirror")?.getAttribute("contenteditable")).toBe("false");

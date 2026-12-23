@@ -23,6 +23,7 @@ import { ClientError } from "@rakazo/core";
 import {
   appliedModelRole,
   companyChatModel,
+  companySpaces,
   companyVoiceInfo,
   companyWorkspaceOrg,
   findDefaultVoiceCredential,
@@ -41,10 +42,208 @@ import { deploymentVoiceRecipients } from "../voice/deployment-consent.js";
 
 type SelectedModel = ReturnType<typeof selectConfiguredModel>;
 
+type Subject = Pick<Actor, "userId" | "spaceId">;
+type Database = RouterDeps["prisma"];
+type ModelRecipient = Omit<AiRecipient, "allowed">;
+
+function companyKey(org: string, userId: string) {
+  return createHash("sha256")
+    .update(JSON.stringify(["company-cloud", org, userId]))
+    .digest("hex");
+}
+
+// modelAiRecipient discloses an endpoint as a parenthesized URL origin only.
+// Never infer locality from the provider name or a private-looking remote hostname.
+function loopback(recipient: ModelRecipient) {
+  return / \(https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?\)$/iu.test(recipient.name);
+}
+
+async function localHarness(
+  prisma: Database,
+  org: string,
+  actor: Subject,
+  botId: string,
+  sessionId: string,
+) {
+  return prisma.$transaction(async (tx) => {
+    // Runtime policies require the configured org in addition to the request's user and space.
+    await tx.$queryRaw`SELECT set_config('app.org_id', ${org}, true)`;
+    const rows = await tx.$queryRaw<{ ok: number }[]>`
+    SELECT 1 AS ok FROM torchling_governance.a_bot_harness_profiles h
+    JOIN torchling_governance.a_runtime_nodes n ON n.org=h.org AND n.space_id=h.space_id
+      AND n.user_id=h.user_id AND n.device_id=h.device_id
+    WHERE h.org=${org} AND h.space_id=${actor.spaceId} AND h.user_id=${actor.userId} AND h.bot_id=${botId}
+      AND n.enabled AND n.node_kind='local' AND n.isolation_verified
+      AND EXISTS (SELECT FROM torchling_governance.device_current_binding(
+        h.org,h.space_id,${sessionId},h.bot_id,h.device_id,h.binding_id,h.binding_version))
+    LIMIT 1`;
+    return rows.length > 0;
+  });
+}
+
+type AccountGrant = { home: string; key: string; recipients: string[] };
+
+// A real space membership is required by the existing FK. Anchor the account
+// grant to the employee's private home, never to a short-lived project.
+async function companyGrant(
+  prisma: Database,
+  org: string,
+  actor: Subject,
+  models: ModelRecipient[],
+) {
+  if (org !== companyWorkspaceOrg()) throw new ClientError("FORBIDDEN", "Workspace unavailable.");
+  const spaces = await companySpaces(prisma, actor.userId);
+  const home = spaces?.find((s) => s.kind === "private")?.id;
+  if (!home || !spaces?.some((s) => s.id === actor.spaceId))
+    throw new ClientError("FORBIDDEN", "Workspace unavailable.");
+  return {
+    home,
+    key: companyKey(org, actor.userId),
+    recipients: [...new Set(models.map((m) => m.key))].sort(),
+  };
+}
+
+type ConsentTx = Pick<Database, "aiDataConsent" | "aiDataDecline" | "$queryRaw">;
+async function recordGrant(tx: ConsentTx, actor: Subject, recipientKey: string) {
+  const id = { userId: actor.userId, spaceId: actor.spaceId, recipientKey };
+  await tx.aiDataConsent.upsert({
+    where: { userId_spaceId_recipientKey: id },
+    create: { ...id, version: AI_DISCLOSURE_VERSION },
+    update: { version: AI_DISCLOSURE_VERSION, grantedAt: new Date() },
+  });
+}
+
+async function syncCompanyGrant(
+  tx: ConsentTx,
+  actor: Subject,
+  grant: AccountGrant,
+  allow: boolean,
+) {
+  const { userId, spaceId } = actor;
+  if (allow) await recordGrant(tx, { userId, spaceId: grant.home }, grant.key);
+  else {
+    // Serialize projection against revocation. Ordinary per-provider grants
+    // (including legacy ones) never authorize a new organization or version.
+    const saved = await tx.$queryRaw<{ ok: number }[]>`
+      SELECT 1 AS ok FROM public.ai_data_consents
+      WHERE "userId"=${userId} AND "spaceId"=${grant.home} AND "recipientKey"=${grant.key}
+        AND version=${AI_DISCLOSURE_VERSION} FOR SHARE`;
+    if (!saved.length) return false;
+  }
+  // Worker admission still verifies the exact recipient in this space. Mark
+  // derived grants so withdrawing the account grant removes only those rows.
+  const existing = await tx.aiDataConsent.findMany({
+    where: {
+      userId,
+      spaceId,
+      version: AI_DISCLOSURE_VERSION,
+      recipientKey: { in: grant.recipients },
+    },
+    select: { recipientKey: true },
+  });
+  const keys = grant.recipients.filter((key) => !existing.some((row) => row.recipientKey === key));
+  if (keys.length) {
+    await tx.aiDataDecline.deleteMany({ where: { userId, spaceId, recipientKey: { in: keys } } });
+    for (const key of keys) {
+      await recordGrant(tx, actor, key);
+      await recordGrant(tx, actor, `company:${grant.key}:${key}`);
+    }
+  }
+  return true;
+}
+
+export async function revokeAiConsent(prisma: Database, actor: Subject, requested: string | null) {
+  const org = companyWorkspaceOrg();
+  const { userId, spaceId } = actor;
+  const key = org && companyKey(org, userId);
+  await prisma.$transaction(async (tx) => {
+    if (key && (requested === null || requested === key)) {
+      await tx.aiDataConsent.deleteMany({ where: { userId, recipientKey: key } });
+      const prefix = `company:${key}:`;
+      const derived = await tx.aiDataConsent.findMany({
+        where: { userId, recipientKey: { startsWith: prefix } },
+      });
+      for (const row of derived)
+        await tx.aiDataConsent.deleteMany({
+          where: {
+            userId,
+            spaceId: row.spaceId,
+            version: row.version,
+            recipientKey: { in: [row.recipientKey, row.recipientKey.slice(prefix.length)] },
+          },
+        });
+      if (requested) return;
+    }
+    const where = { userId, spaceId, recipientKey: requested ?? undefined };
+    await tx.aiDataConsent.deleteMany({ where });
+    await tx.aiDataDecline.deleteMany({ where });
+  });
+}
+
+export async function companyModelDisclosure(
+  prisma: Database,
+  org: string,
+  actor: Subject,
+  models: ModelRecipient[],
+  approval?: { scope: string; version: string; keys: string[] },
+) {
+  const grant = await companyGrant(prisma, org, actor, models);
+  const scope = consentScope(actor, undefined, org);
+  const external = models.filter((m) => !loopback(m));
+  if (
+    approval &&
+    (!external.length ||
+      approval.scope !== scope ||
+      approval.version !== AI_DISCLOSURE_VERSION ||
+      approval.keys.length !== 1 ||
+      approval.keys[0] !== grant.key)
+  )
+    return null;
+  const allowed = await prisma.$transaction(async (tx) => {
+    const local = models.filter(loopback);
+    if (local.length) {
+      const existing = await tx.aiDataConsent.findMany({
+        where: {
+          userId: actor.userId,
+          spaceId: actor.spaceId,
+          version: AI_DISCLOSURE_VERSION,
+          recipientKey: { in: local.map((m) => m.key) },
+        },
+      });
+      for (const m of local)
+        if (!existing.some((r) => r.recipientKey === m.key)) await recordGrant(tx, actor, m.key);
+    }
+    return external.length ? syncCompanyGrant(tx, actor, grant, !!approval) : false;
+  });
+  const recipients: AiRecipient[] = external.length
+    ? [
+        {
+          key: grant.key,
+          use: "model",
+          name: "本企业统一云模型服务",
+          allowed,
+          detail: `同意后，本企业账号在各空间和 Bot 使用企业统一云模型时均有效，包括企业后续更换的服务商。可在账号设置中撤销。当前服务商为${[...new Set(external.map((m) => m.name))].join("、")}。`,
+        },
+      ]
+    : [];
+  return { scope, recipients, grant };
+}
+
 export async function aiConsentStatus(
   deps: RouterDeps,
   actor: Actor,
   query: AiConsentQuery = {},
+  sessionId?: string,
+): Promise<AiConsentStatus> {
+  return resolveConsent(deps, actor, query, sessionId);
+}
+
+async function resolveConsent(
+  deps: RouterDeps,
+  actor: Actor,
+  query: AiConsentQuery = {},
+  sessionId?: string,
+  onCompany?: (grant: AccountGrant) => void,
 ): Promise<AiConsentStatus> {
   if (query.pageId) {
     const recipient = await getPageRevisionRecipient(deps, actor, query.pageId);
@@ -67,11 +266,19 @@ export async function aiConsentStatus(
     };
   }
   const uses = query.uses ?? ["model", "memory", "voice"];
-  const modelsEnabled = uses.includes("model") && deps.env.agentRuntime !== "scripted";
+  const requestedModels = uses.includes("model") && deps.env.agentRuntime !== "scripted";
   const org = companyWorkspaceOrg();
-  const personalModels = modelsEnabled && !org;
+  const personalModels = requestedModels && !org;
   const target =
     query.botId || query.groupId ? await resolveThreadTarget(deps.prisma, actor, query) : null;
+  const local =
+    requestedModels &&
+    org &&
+    sessionId &&
+    target?.kind === "bot" &&
+    !query.routineId &&
+    (await localHarness(deps.prisma, org, actor, target.botId, sessionId));
+  const modelsEnabled = requestedModels && !local;
   const botIds = target
     ? target.kind === "bot"
       ? [target.botId]
@@ -165,7 +372,7 @@ export async function aiConsentStatus(
   const declined = new Set(declines.map((row) => row.recipientKey));
   const recipients = new Map<string, AiRecipient>();
   const add = (recipient: ReturnType<typeof aiRecipient>, optional = false) => {
-    if (!recipient) return;
+    if (!recipient || (recipient.use === "model" && loopback(recipient))) return;
     // A recipient the request needs anywhere is needed, whatever else can also use it.
     const existing = recipients.get(recipient.key);
     const required = !optional || (existing !== undefined && !existing.optional);
@@ -188,10 +395,14 @@ export async function aiConsentStatus(
         const connection = base ? await routerConnection(deps.prisma, org, base) : undefined;
         if (connection) requiredConnections.set(connection.id, { ...connection, manual: false });
       }
+      const managed = new Map<string, ModelRecipient>();
+      const collect = (m: ModelRecipient | null) => {
+        if (m) managed.set(m.key, m);
+      };
       for (const role of ["approval", "computer", "image"] as const) {
         const { primary } = await appliedModelRole(deps.prisma, actor, role);
         if (primary?.credentialId)
-          add(
+          collect(
             await modelAiRecipient({ prisma: deps.prisma, secretStore: deps.secrets }, actor, {
               provider: primary.provider,
               id: primary.modelId,
@@ -200,13 +411,22 @@ export async function aiConsentStatus(
           );
       }
       for (const c of requiredConnections.values())
-        add(
+        collect(
           await modelAiRecipient({ prisma: deps.prisma, secretStore: deps.secrets }, actor, {
             provider: c.provider,
             id: c.modelId,
             connectionId: `organization:${c.id}`,
           }),
         );
+      if (managed.size) {
+        const disclosure = await companyModelDisclosure(deps.prisma, org, actor, [
+          ...managed.values(),
+        ]);
+        if (disclosure) {
+          onCompany?.(disclosure.grant);
+          for (const recipient of disclosure.recipients) recipients.set(recipient.key, recipient);
+        }
+      }
     } else {
       const deployment = deps.env.deploymentModelConfigured
         ? { provider: deps.env.defaultProvider, model: deps.env.defaultModel }
@@ -350,16 +570,17 @@ export async function aiConsentStatus(
   // stops answering; without a target, every one any agent may use, so allowing what a
   // targeted check showed always finds it.
   const owner = { spaceId: actor.spaceId, userId: actor.userId };
-  const cloudAgents = !uses.includes("model")
-    ? []
-    : botIds
-      ? [
-          ...(await Promise.all(
-            botIds.map((botId) => cloudAgentForActor(deps, { ...owner, botIds: [botId] })),
-          )),
-          cloudAgentsEnabled(deps.cloudAgent, actor.spaceId) ? deps.cloudAgent : null,
-        ]
-      : await cloudAgentsForActor(deps, owner);
+  const cloudAgents =
+    local || !uses.includes("model")
+      ? []
+      : botIds
+        ? [
+            ...(await Promise.all(
+              botIds.map((botId) => cloudAgentForActor(deps, { ...owner, botIds: [botId] })),
+            )),
+            cloudAgentsEnabled(deps.cloudAgent, actor.spaceId) ? deps.cloudAgent : null,
+          ]
+        : await cloudAgentsForActor(deps, owner);
   for (const cloudAgent of cloudAgents) {
     if (!cloudAgent || cloudAgent.provider.describe().capabilities.offline) continue;
     add(
@@ -371,16 +592,23 @@ export async function aiConsentStatus(
     );
   }
   return {
-    scope: consentScope(actor),
+    scope: consentScope(actor, undefined, org),
     version: AI_DISCLOSURE_VERSION,
     privacyUrl: deps.env.privacyPolicyUrl ?? AI_PRIVACY_URL,
     recipients: [...recipients.values()],
   };
 }
 
-function consentScope(actor: Actor, pageId?: string) {
+function consentScope(actor: Subject, pageId?: string, org?: string) {
   return createHash("sha256")
-    .update(JSON.stringify([actor.userId, actor.spaceId, ...(pageId ? [pageId] : [])]))
+    .update(
+      JSON.stringify([
+        actor.userId,
+        actor.spaceId,
+        ...(pageId ? [pageId] : []),
+        ...(org ? ["company", org] : []),
+      ]),
+    )
     .digest("hex");
 }
 
@@ -396,10 +624,19 @@ export async function allowAiConsent(
   },
 ) {
   // Checked against the same settings copy the member reviewed.
-  const current = await aiConsentStatus(deps, actor, {
-    settingsScope: input.settingsScope,
-    pageId: input.pageId,
-  });
+  let company: AccountGrant | undefined;
+  const current = await resolveConsent(
+    deps,
+    actor,
+    {
+      settingsScope: input.settingsScope,
+      pageId: input.pageId,
+    },
+    undefined,
+    (grant) => {
+      company = grant;
+    },
+  );
   const known = new Set(current.recipients.map((recipient) => recipient.key));
   if (
     input.scope !== current.scope ||
@@ -413,23 +650,10 @@ export async function allowAiConsent(
     await tx.aiDataDecline.deleteMany({
       where: { userId: actor.userId, spaceId: actor.spaceId, recipientKey: { in: input.keys } },
     });
-    for (const recipientKey of input.keys)
-      await tx.aiDataConsent.upsert({
-        where: {
-          userId_spaceId_recipientKey: {
-            userId: actor.userId,
-            spaceId: actor.spaceId,
-            recipientKey,
-          },
-        },
-        create: {
-          userId: actor.userId,
-          spaceId: actor.spaceId,
-          recipientKey,
-          version: current.version,
-        },
-        update: { version: current.version, grantedAt: new Date() },
-      });
+    for (const recipientKey of input.keys) {
+      if (company && recipientKey === company.key) await syncCompanyGrant(tx, actor, company, true);
+      else await recordGrant(tx, actor, recipientKey);
+    }
   });
   return {
     ...current,

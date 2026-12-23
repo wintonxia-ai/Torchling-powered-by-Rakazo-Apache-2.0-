@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from "vitest";
-import { connectStatus, watch } from "./transport";
+import { connectStatus, readStream, watch } from "./transport";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -50,5 +50,28 @@ it("stays closed until a matching snapshot after handshake timeout or disconnect
   } finally {
     stop();
     close();
+  }
+});
+
+it.each([403, 200])("reconciles the project turn locally on stream denial (%s)", async (status) => {
+  const global = vi.fn(),
+    clear = vi.fn(),
+    history = vi.fn();
+  const off = watch(global);
+  const fetchStream = vi.fn(async () => new Response("event: revoked\n\n", { status }));
+  vi.stubGlobal("fetch", fetchStream);
+  try {
+    await readStream("dm:1", "1", new AbortController().signal, clear, history, "project");
+    expect(fetchStream).toHaveBeenCalledWith(
+      expect.stringContaining("/dm%3A1/stream"),
+      expect.objectContaining({
+        headers: { Accept: "text/event-stream", "x-rakazo-space-id": "project" },
+      }),
+    );
+    expect(clear).toHaveBeenCalledWith("");
+    expect(history).toHaveBeenCalledOnce();
+    expect(global).not.toHaveBeenCalled();
+  } finally {
+    off();
   }
 });

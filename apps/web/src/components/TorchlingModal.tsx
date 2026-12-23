@@ -147,7 +147,7 @@ export function TorchlingModal({
               ? "rk-scroll flex min-h-0 flex-col gap-4 overflow-y-auto overscroll-contain p-5"
               : layout === "settings"
                 ? "flex min-h-0 flex-1 flex-col overflow-y-auto md:flex-row"
-                : "flex min-h-0 flex-1 flex-col overflow-y-auto"
+                : "relative flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-y-auto"
           }
         >
           {children}

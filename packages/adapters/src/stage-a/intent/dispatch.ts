@@ -85,6 +85,7 @@ export async function* dispatch(
 ): AsyncIterable<AgentRuntimeEvent> {
   const org = companyWorkspaceOrg();
   if (!org) {
+    if (scope.discussion) throw Error("群讨论缺少企业授权");
     yield* deps.runtime.run(request, context);
     return;
   }
@@ -160,8 +161,17 @@ export async function* dispatch(
         );
     const evolution =
       directEvolution(scope, ctx.scope.channel) && !manual ? binding.evolution : undefined;
-    const supervision =
-      ctx.scope.channel === "supervision" || !!scope.skillCase || ctx.scope.channel === "consult";
+    const discussion = ctx.scope.channel === "group";
+    if (
+      scope.discussion &&
+      (!discussion || !binding.inference || scope.order || scope.publicConversation)
+    )
+      throw Error("群讨论授权通道不符");
+    const noTools =
+      discussion ||
+      ctx.scope.channel === "supervision" ||
+      !!scope.skillCase ||
+      ctx.scope.channel === "consult";
     const skills = await loadStepSkills(
       selected,
       binding.required,
@@ -225,17 +235,17 @@ export async function* dispatch(
     const secured: AgentRunRequest = {
       ...request,
       model,
-      tools: supervision
+      tools: noTools
         ? []
         : selected.skills.length && selected.scope.channel === "native"
           ? [...allowedTools.filter((t) => t.name !== "skill_read"), skillReadTool]
           : allowedTools,
       prompt: scope.peerMessage?.text ?? request.prompt,
-      history: isWorkOrder || scope.peerMessage ? [] : request.history,
+      history: discussion || isWorkOrder || scope.peerMessage ? [] : request.history,
       fallbackModels: [],
       resolveFallbackModel: undefined,
       searchTools: undefined,
-      executeTool: supervision ? undefined : execute,
+      executeTool: noTools ? undefined : execute,
     };
     const runtime: Deps["runtime"] = {
       ...deps.runtime,
@@ -248,16 +258,18 @@ export async function* dispatch(
           signal,
           binding.named ? [...binding.required, binding.named] : binding.required,
         );
-        if (supervision && toolNames.length) throw Error("该场景禁止工具");
+        if (noTools && toolNames.length) throw Error("该场景禁止工具");
         if (toolNames.some((name) => !step.tools.some((t) => t.name === name)))
           throw Error("工具未获授权");
         const [platform, identity, position, task, , memory, history, latest] = layers;
-        const crossBot = isWorkOrder || scope.peerMessage || ctx.scope.channel === "consult";
+        const crossBot =
+          discussion || isWorkOrder || scope.peerMessage || ctx.scope.channel === "consult";
         if (
           selected.position &&
           JSON.stringify(position?.[4]) !== JSON.stringify(selected.position.six[4])
         )
           throw Error("岗位技能索引已变化");
+        if (discussion && skills.length) throw Error("群讨论禁用技能");
         if (crossBot && (memory.length || history.length))
           throw Error("跨 Bot 不得转交记忆或私聊历史");
         const allowed = StepLayersSchema.parse([
@@ -308,7 +320,7 @@ export async function* dispatch(
           outbound.model.connectionId !== model.connectionId ||
           outbound.tools.length !== payload.tools.length ||
           outbound.tools.some((t) => !toolNames.includes(t.name)) ||
-          (supervision && outbound.tools.length)
+          (noTools && outbound.tools.length)
         )
           throw Error("发送模型或工具发生变化");
         const hold = RefSchema.parse(await binding.reserve(selected, signal));
@@ -323,7 +335,7 @@ export async function* dispatch(
               fallbackModels: [],
               resolveFallbackModel: undefined,
               executeTool:
-                supervision || !outbound.executeTool
+                noTools || !outbound.executeTool
                   ? undefined
                   : async (name, ...args) => {
                       if (isWorkOrder && name === "delegate_member" && !delegate)
@@ -349,7 +361,7 @@ export async function* dispatch(
           : invoke();
       },
     };
-    if (supervision || isWorkOrder) {
+    if (noTools || isWorkOrder) {
       yield* runtime.run(secured, context);
       return;
     }

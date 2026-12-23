@@ -15,19 +15,22 @@ import type { createSpaceRpc } from "../../../lib/query/rpc";
 import { DeskContext } from "../../../shell-v3/workbench/target";
 import { readableDocuments } from "./document-mentions";
 
-export function useDocumentMentions(draftKey: string) {
+export function useDocumentMentions(draftKey: string, inline?: string) {
   const desk = useContext(DeskContext);
   const card = desk?.card;
   const enabled =
     !!desk &&
     card?.mode === "private" &&
+    !card.assignmentId &&
     card.spaceId === desk.spaceId &&
-    draftKey === "bot:" + card.botId;
+    draftKey === `bot:${card.botId}`;
   const [open, toggle] = useState(false);
-  const [query, search] = useState("");
+  const [filter, search] = useState("");
+  const query = open ? filter : (inline ?? "");
   const list = useQuery({
     queryKey: ["torchling", "readable-documents", desk?.uid, desk?.spaceId, card?.botId, query],
-    enabled: enabled && open,
+    enabled: enabled && (open || inline !== undefined),
+    staleTime: 0,
     gcTime: 0,
     retry: false,
     refetchOnWindowFocus: "always",
@@ -43,6 +46,7 @@ export function useDocumentMentions(draftKey: string) {
   return {
     enabled,
     open,
+    inline: inline !== undefined && !open,
     query,
     list,
     search,

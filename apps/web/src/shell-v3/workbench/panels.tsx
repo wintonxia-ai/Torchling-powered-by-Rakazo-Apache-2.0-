@@ -18,6 +18,7 @@ import { ArrowUpRight, Network, PanelRight, Plus } from "lucide-react";
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useReplyProfile } from "../../lib/models/reply-model";
+import { useMessageCount } from "../../pages/shell/composer/thread-delivery";
 import { Slot } from "../Slot";
 import { useWorkspace } from "../workspace-context";
 import { previewText } from "./service-previews";
@@ -320,6 +321,12 @@ export function WorkbenchDetails({
     ? peers.filter((p) => p.id !== bot.id && data.bots.some((b) => b.id === p.id))
     : [];
   const messages = current?.messages.filter((m) => m.threadId === bot.threadId) ?? [];
+  const countLabel = useMessageCount(
+    data.uid,
+    bot,
+    messages,
+    !!mine && !!current && activeSpaceId === bot.spaceId,
+  );
   const goal = messages
     .findLast((m) => m.role === "user")
     ?.blocks.find((block) => block.kind === "text");
@@ -369,7 +376,7 @@ export function WorkbenchDetails({
         </dl>
         <div className="grid grid-cols-2 gap-2 text-center text-label text-muted-foreground">
           {[
-            ["已载消息", current ? String(messages.length) : "未知"],
+            ["已载消息", current ? countLabel : "未知"],
             ["可见空间", String(data.spaces.length)],
           ].map(([label, count]) => (
             <div className="rounded-xl border bg-card p-2" key={label}>

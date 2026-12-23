@@ -588,7 +588,7 @@ it("also stops when the first availability request is refused", async () => {
   expect(host.querySelector("[data-torchlink-readonly]")).toBeNull();
 });
 it.each([true, false])(
-  "opens actionable calendar guidance without writes, connected=%s",
+  "opens the native event editor without writes, connected=%s",
   async (connected) => {
     configured = connected;
     await show(calendar);
@@ -597,9 +597,78 @@ it.each([true, false])(
       [...host.querySelectorAll("button")].find((b) => b.textContent === "新建日程")!.click(),
     );
     const dialog = document.querySelector('[role="dialog"]')!;
-    expect(dialog.textContent).toContain(connected ? "当前日历仅支持查看" : "还没有连接日历");
-    expect(dialog.querySelector('a[href="/w/capability/apps"]')).toBeTruthy();
-    expect(dialog.querySelector('a[href="/w/tasks?mode=create"]')).toBeTruthy();
+    expect(dialog.textContent).toContain("新建日程");
+    expect(dialog.querySelector("input")).toBeTruthy();
+    expect(dialog.textContent).toContain("创建日程");
+    expect(request.mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(
+      true,
+    );
     expect(proxyCalls().every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
   },
 );
+
+it("keeps the same editor and subject after auto-save and manual draft refusals", async () => {
+  const serve = request.getMockImplementation()!;
+  let saves = 0;
+  request.mockImplementation(async (input, init) => {
+    if (String(input).endsWith("/mail/drafts") && init?.method === "POST") {
+      saves++;
+      return Response.json({ message: "private backend diagnostic" }, { status: 403 });
+    }
+    return serve(input, init);
+  });
+  await show(mail);
+  await ready("收件箱");
+  const mount = host.querySelector(".torchlink-mount-root");
+  const click = async (label: string) =>
+    act(async () => {
+      const button = [...document.querySelectorAll("button")].find(
+        (b) => b.textContent?.trim() === label,
+      );
+      expect(button).toBeDefined();
+      button!.click();
+    });
+  await click("写邮件");
+  const subject = document.querySelector<HTMLInputElement>('input[placeholder="请输入邮件主题"]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+      subject,
+      "未发出的主题",
+    );
+    subject.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => {
+    await vi.waitFor(() => expect(saves).toBe(1), { timeout: 3500 });
+  });
+  await click("存草稿");
+  await act(flush);
+  expect(saves).toBe(2);
+  expect(host.querySelector(".torchlink-mount-root")).toBe(mount);
+  expect(subject.isConnected).toBe(true);
+  expect(subject.value).toBe("未发出的主题");
+  expect(document.body.textContent).not.toMatch(/暂无访问权限|private backend diagnostic/);
+});
+
+it("keeps the mailbox on a later health refusal and closes on session revocation", async () => {
+  const { HttpDataAdapter } = await import("../../../vendor/torchlink-mount");
+  const me = vi.spyOn(HttpDataAdapter.prototype, "getSessionMe");
+  try {
+    await show(mail);
+    await ready("收件箱");
+    const adapter = me.mock.contexts[0];
+    if (!(adapter instanceof HttpDataAdapter)) throw Error("未挂载邮箱");
+    const mount = host.querySelector(".torchlink-mount-root");
+    request.mockImplementation(async () => Response.json({}, { status: 403 }));
+    await act(async () => {
+      await expect(adapter.getControlPlaneHealth()).rejects.toThrow();
+    });
+    expect(host.querySelector(".torchlink-mount-root")).toBe(mount);
+    await act(async () => {
+      await expect(adapter.getSessionMe()).rejects.toThrow();
+    });
+    await ready("暂无访问权限");
+    expect(host.querySelector(".torchlink-mount-root")).toBeNull();
+  } finally {
+    me.mockRestore();
+  }
+});

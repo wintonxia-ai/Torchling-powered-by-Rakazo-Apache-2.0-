@@ -52,7 +52,9 @@ type Mode = keyof typeof modes;
 type Item = { label: string; icon: ReactNode; run: () => void; hint?: string; group?: string };
 type Props = {
   botId?: string;
-  bindBot?: (id: string, name: string, start: number) => void;
+  bindBot?: (id: string, name: string, start: number, end: number) => void;
+  caret?: number | null;
+  composing?: boolean;
   name?: string;
   text: string;
   change: (s: string) => void;
@@ -66,6 +68,8 @@ type Props = {
 };
 function useActiveBar({
   bindBot,
+  composing,
+  caret,
   botId = "",
   text,
   name,
@@ -139,9 +143,19 @@ function useActiveBar({
   );
   const previous = useRef(text);
   const terminal = data?.terminal;
-  const typed = /(?:^|\s|[\p{Script=Han}])([@/])([^\s/@]*)$/u.exec(text);
-  const menu =
-    popup ?? (typed && dismissed !== text ? (typed[1] === "@" ? "mention" : "slash") : undefined);
+  const end = Math.min(caret ?? text.length, text.length);
+  const prefix = text.slice(0, end).replace(/＠([^\s/@＠]*)$/u, "@$1");
+  const typed =
+    composing || disabled || caret === null
+      ? null
+      : ((bindBot && prefix.endsWith("@") ? /(@)$/u.exec(prefix) : null) ??
+        /(?:^|[\s\p{Script=Han}\p{P}])(@)([^\s/@]*)$/u.exec(prefix) ??
+        (end === text.length ? /(?:^|\s|[\p{Script=Han}])([/])([^\s/@]*)$/u.exec(text) : null));
+  const start = typed && !popup ? end - (typed[2]?.length ?? 0) - 1 : end;
+  const menu = composing
+    ? undefined
+    : (popup ??
+      (typed && dismissed !== text ? (typed[1] === "@" ? "mention" : "slash") : undefined));
   const needle = popup ? "" : (typed?.[2]?.toLowerCase() ?? "");
   function focus() {
     requestAnimationFrame(() => field.current?.focus());
@@ -152,9 +166,7 @@ function useActiveBar({
     setIndex(0);
   }
   function insert(value: string) {
-    const prefix =
-      typed && !popup ? text.slice(0, text.length - (typed[2]?.length ?? 0) - 1) : text;
-    change(prefix + value);
+    change(text.slice(0, start) + value + text.slice(end));
     close();
     focus();
   }
@@ -215,11 +227,7 @@ function useActiveBar({
           icon: m.kind === "文件" ? <FileText size={16} /> : <AtSign size={16} />,
           run: () => {
             if (m.kind !== "Bot" || !bindBot) return insert(`@${m.name} `);
-            bindBot(
-              m.id,
-              m.name,
-              typed && !popup ? text.length - (typed[2]?.length ?? 0) - 1 : text.length,
-            );
+            bindBot(m.id, m.name, start, end);
             close();
             focus();
           },
@@ -284,7 +292,7 @@ function useActiveBar({
       (item.label === "压缩上下文" && "compact".startsWith(needle)),
   );
   function keyDown(e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) {
-    if (!enabled || e.nativeEvent.isComposing || e.keyCode === 229) return false;
+    if (!enabled || composing || e.nativeEvent.isComposing || e.keyCode === 229) return false;
     if (e.key === "Escape") {
       close();
       ctx.close();
@@ -485,7 +493,10 @@ function useActiveBar({
     }
   }
   const toolbar = enabled ? (
-    <div ref={root} className="relative col-start-1 row-start-2 flex min-w-0 items-center gap-1">
+    <div
+      ref={root}
+      className={`${bindBot ? "" : "relative "}col-start-1 row-start-2 flex min-w-0 items-center gap-1`}
+    >
       <input
         ref={file}
         type="file"
@@ -622,6 +633,10 @@ function useActiveBar({
   return {
     enabled,
     toolbar,
+    documentMention:
+      enabled && menu === "mention" && typed?.[1] === "@" && !popup
+        ? { start, end, query: typed[2] ?? "" }
+        : undefined,
     info,
     withRing: (picker: ReactNode) =>
       enabled ? (
@@ -645,6 +660,7 @@ function useStandaloneBar({ text }: Props): ReturnType<typeof useActiveBar> {
   return {
     enabled: false,
     toolbar: null,
+    documentMention: undefined,
     info: null,
     ring: null,
     placeholder: undefined,

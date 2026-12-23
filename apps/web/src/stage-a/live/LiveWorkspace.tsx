@@ -34,11 +34,15 @@ export function LiveWorkspace({
         set("open");
         return;
       }
+      // Only the workspace status channel can revoke the workspace. Turn streams
+      // clear their own partials and recheck the scoped chat history instead.
       if (state === "revoked" && domain === "conversation") {
         revoked = true;
         close();
+        set("denied");
+        return;
       }
-      if (domain === "conversation") set(state === "revoked" ? "denied" : "lost");
+      if (domain === "conversation") set("lost");
       else deny((before) => new Set([...before, domain]));
     });
     const close = connectStatus(subscriptionId, spaceId);

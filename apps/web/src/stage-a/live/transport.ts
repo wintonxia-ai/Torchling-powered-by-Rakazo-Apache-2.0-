@@ -156,7 +156,13 @@ export async function readStream(
   signal: AbortSignal,
   delta: (text: string) => void,
   refresh: () => void,
+  projectId?: string,
 ) {
+  const reconcile = () => {
+    signal.throwIfAborted();
+    delta("");
+    refresh();
+  };
   let text = "",
     done = false,
     missing = false;
@@ -179,12 +185,14 @@ export async function readStream(
     credentials: "same-origin",
     cache: "no-store",
     redirect: "error",
-    headers: { Accept: "text/event-stream" },
+    headers: {
+      Accept: "text/event-stream",
+      ...(projectId ? { "x-rakazo-space-id": projectId } : {}),
+    },
   });
   signal.throwIfAborted();
   if (response.status === 403 || response.status === 401) {
-    announce("revoked");
-    return;
+    return reconcile();
   }
   if (!response.ok || !response.body) throw Error("连接中断");
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -199,8 +207,7 @@ export async function readStream(
       buffer = records.pop() ?? "";
       if (buffer.length > 524288) throw Error("片段过长");
       if (records.some((record) => /^event: *revoked/m.test(record))) {
-        announce("revoked");
-        return;
+        return reconcile();
       }
       for (const record of records) {
         if (done || missing) break;
@@ -217,15 +224,15 @@ export async function readStream(
   }
   signal.throwIfAborted();
   if (!done && !missing) throw Error("连接中断");
-  delta("");
-  refresh();
+  reconcile();
 }
 export function useTurnText(
   conversation: string | undefined,
   message: string | undefined,
   refresh: () => void,
+  projectId?: string,
 ) {
-  const key = JSON.stringify([conversation, message]);
+  const key = JSON.stringify([conversation, message, projectId]);
   const [value, set] = useState({ key, text: "" });
   const ref = useRef(refresh);
   ref.current = refresh;
@@ -235,15 +242,20 @@ export function useTurnText(
     if (!conversation || !message) return;
     const ac = new AbortController(),
       signal = AbortSignal.any([ac.signal, currentGrant()]);
-    void readStream(conversation + ":" + message, message, signal, show, () => ref.current()).catch(
-      () => {
-        if (!signal.aborted) {
-          show("连接中断，正在核对回复…");
-          ref.current();
-        }
-      },
-    );
+    void readStream(
+      conversation + ":" + message,
+      message,
+      signal,
+      show,
+      () => ref.current(),
+      projectId,
+    ).catch(() => {
+      if (!signal.aborted) {
+        show("");
+        ref.current();
+      }
+    });
     return () => ac.abort();
-  }, [conversation, message, key]);
+  }, [conversation, message, projectId, key]);
   return value.key === key ? value.text : "";
 }

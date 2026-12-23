@@ -317,12 +317,15 @@ const ComposerBody = memo(function Composer({
     composerFieldRef,
     expanded: measured,
   } = useComposerLayout(draft, selectedSkill !== null);
+  const [caret, setCaret] = useState<number | null>();
   const quick = useQuickBar({
+    caret,
+    composing: imeComposing,
     botId: !standalone && draftKey.startsWith("bot:") ? draftKey.slice(4) : undefined,
     name: activeName,
-    bindBot(id, name, start) {
+    bindBot(id, name, start, end) {
       markEdited();
-      const query = { start, end: draft.length, query: draft.slice(start + 1) };
+      const query = { start, end, query: draft.slice(start + 1, end) };
       const result = bindComposerMention(draft, query, { id, name, kind: "bot" }, mentionBindings);
       commitComposition({ text: result.text, bindings: result.bindings });
     },
@@ -453,6 +456,7 @@ const ComposerBody = memo(function Composer({
     const value = edit.text;
     const caret = edit.caret ?? nativeCaret;
     const end = edit.caret ?? nativeEnd;
+    setCaret(caret === end ? caret : null);
     if (edit.caret !== null) pendingCaret.current = { start: caret, end };
     commitComposition({ text: value, bindings: edit.bindings });
     updatePickers(value, caret, end, edit.bindings);
@@ -733,7 +737,7 @@ const ComposerBody = memo(function Composer({
           event.preventDefault();
           textareaRef.current?.focus({ preventScroll: true });
         }}
-        className={`grid grid-cols-[auto_minmax(0,1fr)_auto] content-end items-center rounded-[26px] border border-border pe-2.5 ps-3 transition-colors focus-within:border-input [&_button:disabled]:pointer-events-auto ${
+        className={`relative grid grid-cols-[auto_minmax(0,1fr)_auto] content-end items-center rounded-[26px] border border-border pe-2.5 ps-3 transition-colors focus-within:border-input [&_button:disabled]:pointer-events-auto ${
           docked ? "bg-card" : "bg-background dark:bg-card"
         } ${
           expanded
@@ -754,9 +758,13 @@ const ComposerBody = memo(function Composer({
         {!standalone && (
           <DocumentMentionPicker
             toolbar={quick.toolbar}
+            mention={quick.documentMention}
             draftKey={draftKey}
             draft={draft}
-            change={updateDraft}
+            change={(text, at) => {
+              pendingCaret.current = { start: at, end: at };
+              updateDraft(text, at);
+            }}
             disabled={disabled || quick.busy}
           />
         )}
@@ -800,7 +808,10 @@ const ComposerBody = memo(function Composer({
               onScroll={onTextareaScroll}
               value={draft}
               onCompositionStart={() => setImeComposing(true)}
-              onCompositionEnd={() => setImeComposing(false)}
+              onCompositionEnd={(e) => {
+                setCaret(e.currentTarget.selectionStart);
+                setImeComposing(false);
+              }}
               onBlur={() => setImeComposing(false)}
               onChange={(event) => {
                 completedSelection.current = null;
@@ -815,6 +826,7 @@ const ComposerBody = memo(function Composer({
               onSelect={(event) => {
                 const field = event.currentTarget;
                 if (pendingCaret.current !== null) return;
+                setCaret(field.selectionStart === field.selectionEnd ? field.selectionStart : null);
                 rememberSelection(field);
                 if (
                   completedSelection.current === field.selectionStart &&

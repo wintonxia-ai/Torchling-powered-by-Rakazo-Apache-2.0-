@@ -289,6 +289,10 @@ export function mountCompanyPrivateChat(
                 [org, bot, uid],
               )
             ).rows[0]?.id;
+            if (!conversationId && c.req.method === "GET" && c.req.query("file") === undefined) {
+              await tx.query("COMMIT");
+              return c.json({ files: [] });
+            }
             if (!conversationId) return await refuse();
             const response = await chatFiles(
               c,

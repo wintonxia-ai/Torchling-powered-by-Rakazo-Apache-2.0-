@@ -2,7 +2,7 @@ import { useTimeout } from "@rakazo/chat-ui/hooks";
 import { Button } from "@rakazo/ui-web";
 import { Mail } from "lucide-react";
 import type { ReactNode } from "react";
-import { Component, lazy, Suspense, useState } from "react";
+import { Component, lazy, Suspense, useCallback, useState } from "react";
 import { lazyComponent } from "../../../lib/platform/preload-recovery";
 import { useConnection } from "./connection";
 import type { MailState } from "./runtime";
@@ -74,6 +74,11 @@ function MailAttempt({
   const [Embedded] = useState(() => lazyComponent(() => import("./runtime").then((m) => m.Mail)));
   const status = useConnection(uid, spaceId, !!spaceId);
   const [startup, settle] = useState<"pending" | MailState>("pending");
+  const onStartup = useCallback((result: MailState) => {
+    settle((previous) =>
+      previous === "forbidden" || previous === "authorization" ? previous : result,
+    );
+  }, []);
   if (startup !== "pending" && (status.data !== true || status.isError)) settle("pending");
   const waiting = status.isPending || (status.data === true && startup === "pending");
   useTimeout(onTimeout, waiting && !status.isError ? 8_000 : null);
@@ -103,7 +108,7 @@ function MailAttempt({
     );
   return (
     <Suspense fallback={loading}>
-      <Embedded spaceId={spaceId} onStartup={settle} />
+      <Embedded spaceId={spaceId} onStartup={onStartup} />
     </Suspense>
   );
 }

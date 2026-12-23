@@ -742,3 +742,46 @@ it("retrieves an older source by message id without paging through unrelated his
   });
   expect(String(request.mock.calls.at(-1)?.[0])).toMatch(/messages\/tlm_m1$/);
 });
+
+it("only offers the sender a retry for the exact failed mention and hides untrusted reasons", async () => {
+  const item = (await okMessages().json()).items[0];
+  const failed = {
+    id: "b1",
+    name: "讨论助手",
+    state: "failed",
+    body: null,
+    failureCode: "generate",
+    retry: { participantId: "p3", generation: "100.123456" },
+  };
+  request
+    .mockResolvedValueOnce(okList([okGroup()]))
+    .mockResolvedValueOnce(okDetail())
+    .mockResolvedValueOnce(
+      okMessages([
+        { ...item, mine: true, replies: [failed] },
+        {
+          ...item,
+          messageId: "tlm_other",
+          seq: 6,
+          replies: [{ ...failed, failureCode: "private backend diagnostic" }],
+        },
+      ]),
+    )
+    .mockResolvedValueOnce(Response.json({ ok: true }));
+  await renderAtGroup();
+  await flush();
+  expect(container.textContent).toContain("回复生成失败");
+  expect(container.textContent).toContain("回复未完成");
+  expect(container.textContent).not.toContain("private backend diagnostic");
+  const retry = [...container.querySelectorAll("button")].filter(
+    (b) => b.textContent === "重新生成",
+  );
+  expect(retry).toHaveLength(1);
+  await act(async () => {
+    retry[0]!.click();
+  });
+  expect(request).toHaveBeenLastCalledWith(
+    "/api/torchling/groups/tlg_abc/messages/tlm_m1/replies/p3/regenerate",
+    expect.objectContaining({ method: "POST", body: JSON.stringify({ generation: "100.123456" }) }),
+  );
+});

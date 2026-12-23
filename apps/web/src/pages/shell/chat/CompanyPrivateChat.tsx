@@ -660,7 +660,7 @@ function ActiveChat({
   });
   const streaming =
     !restriction && panel === "chat" ? turns.find((t) => t.state === "pending")?.id : undefined;
-  const partial = useTurnText(page.conversationId, streaming, sync);
+  const partial = useTurnText(page.conversationId, streaming, sync, projectId);
   useEffect(() => {
     if (!streaming || signal.aborted) return;
     let count = 0,

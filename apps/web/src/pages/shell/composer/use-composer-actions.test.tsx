@@ -5,11 +5,14 @@ import { THREAD_MESSAGE_TEXT_MAX_LENGTH } from "@rakazo/contracts";
 import { deferred, flush as flushTimer } from "@rakazo/core/test-async";
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { pendingVoiceConsent } from "../../../lib/calls/voice-consent";
 import { composerHoldsUnsavedWork } from "../../../lib/composer/composer-draft";
 import type { PageSession } from "../../../lib/pages/pages";
 import { createPageSession } from "../../../lib/pages/pages";
+import { queryClient } from "../../../lib/query/query";
 import { createQueryRoot } from "../../../lib/query/query-root.test-support";
 import type { createSpaceRpc } from "../../../lib/query/rpc";
+import { includesReceipt, messageCount } from "./thread-delivery";
 import { useComposerActions } from "./use-composer-actions";
 
 vi.mock("@lingui/react/macro", () => {
@@ -30,7 +33,8 @@ vi.mock("../../../lib/composer/prepare-image", () => ({
 }));
 
 type Rpc = {
-  aiConsent: { status: ReturnType<typeof vi.fn> };
+  bots: { list: ReturnType<typeof vi.fn> };
+  aiConsent: { status: ReturnType<typeof vi.fn>; allow: ReturnType<typeof vi.fn> };
   routines: { testRun: ReturnType<typeof vi.fn> };
   artifacts: { create: ReturnType<typeof vi.fn> };
   threads: {
@@ -122,7 +126,11 @@ beforeEach(() => {
   computerRef.current = null;
   pageSession = createPageSession();
   rpc = {
-    aiConsent: { status: vi.fn(async () => ({ scope: "space-1", version: "1", recipients: [] })) },
+    bots: { list: vi.fn() },
+    aiConsent: {
+      allow: vi.fn(),
+      status: vi.fn(async () => ({ scope: "space-1", version: "1", recipients: [] })),
+    },
     routines: { testRun: vi.fn() },
     artifacts: { create: vi.fn() },
     threads: { get: vi.fn(), send: vi.fn(), sendWithRoutines: vi.fn(), retry: vi.fn() },
@@ -131,6 +139,77 @@ beforeEach(() => {
   act(() => root.render(<Harness />));
 });
 
+it("does not count a pending item, then immediately retries a stale same-thread refresh after consent", async () => {
+  const bot = { id: "bot-1", threadId: "thread", spaceId: "mine" } as Bot;
+  const key = ["torchling", "thread-delivery", "user", "mine", "bot-1", "thread"];
+  const state = () => queryClient.getQueryData<{ phase: string }>(key)?.phase;
+  me = { userId: "user", spaceId: "mine" } as Me;
+  botsRef.current = [bot];
+  const empty = {
+    botId: bot.id,
+    threadId: bot.threadId,
+    messages: [],
+  } as unknown as ThreadSnapshot;
+  const message = { id: "stored", threadId: "thread", role: "user", seq: 0 } as ThreadMessage;
+  const updated = { ...empty, messages: [message] };
+  activeSnapshot = empty;
+  switchChat(bot.id);
+  const receipt = deferred<{ seq: number; runId: string; taskId: string }>();
+  const history = deferred<ThreadSnapshot>();
+  const refresh = vi.fn().mockResolvedValueOnce(empty).mockReturnValueOnce(history.promise);
+  refreshThread = refresh;
+  rpc.threads.send.mockReturnValue(receipt.promise);
+  vi.stubEnv("VITE_TORCHLING_V3", "1");
+  const disclosure = {
+    scope: "account",
+    version: "1",
+    recipients: [{ key: "company", use: "model", allowed: false, name: "企业模型", detail: "" }],
+  };
+  rpc.aiConsent.status.mockResolvedValueOnce(disclosure);
+  let accepted: Promise<boolean> | undefined;
+  await act(async () => {
+    accepted = latest.sendMessage("hello", [], "receipt");
+    expect(state()).toBe("待确认");
+    expect(messageCount([{ ...message, id: "pending:x" }], { nonce: "n", phase: "待确认" })).toBe(
+      "待确认",
+    );
+  });
+  expect(rpc.threads.send).not.toHaveBeenCalled();
+  expect(pendingVoiceConsent()?.recipient.key).toBe("company");
+  await act(async () => pendingVoiceConsent()?.finish(true));
+  expect(rpc.aiConsent.allow).toHaveBeenCalledWith({
+    scope: "account",
+    version: "1",
+    keys: ["company"],
+  });
+  expect(state()).toBe("发送中");
+  await act(async () => {
+    receipt.resolve({ seq: 0, runId: "r", taskId: "t" });
+    await accepted;
+  });
+  expect(latest.sendError).toBeNull();
+  expect(refresh.mock.calls).toEqual([[bot.id], [bot.id]]);
+  expect(state()).toBe("同步中");
+  expect(includesReceipt(bot, { ...updated, threadId: "other" }, 0)).toBe(false);
+  expect(includesReceipt(bot, { ...updated, botId: "other" }, 0)).toBe(false);
+  await act(async () => history.resolve(updated));
+  expect(state()).toBeUndefined();
+  expect(messageCount(updated.messages)).toBe("1");
+  rpc.threads.send.mockRejectedValueOnce(Error("offline"));
+  await act(async () => void (await latest.sendMessage("again", [], "error")));
+  expect(state()).toBe("发送失败");
+  rpc.aiConsent.status.mockResolvedValueOnce(disclosure);
+  await act(async () => {
+    accepted = latest.sendMessage("cancel", [], "cancel");
+  });
+  await act(async () => {
+    pendingVoiceConsent()?.finish(false);
+    expect(await accepted).toBe(false);
+  });
+  expect(state()).toBe("已取消");
+  expect(rpc.threads.send).toHaveBeenCalledTimes(2);
+  queryClient.removeQueries({ queryKey: key });
+});
 it("reports an artifact for the bound actor only after the server accepts the upload", async () => {
   me = { userId: "user-1", spaceId: "space-1" } as Me;
   const onCreatedArtifact = vi.fn();
@@ -149,6 +228,7 @@ it("reports an artifact for the bound actor only after the server accepts the up
 
 afterEach(() => {
   act(() => root.unmount());
+  vi.unstubAllEnvs();
   localStorage.clear();
 });
 

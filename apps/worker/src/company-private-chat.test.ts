@@ -132,3 +132,38 @@ it.each([
     expect(dispatch.mock.calls[0]?.[2].model.billing).toBe(billing);
   },
 );
+
+it("records only allowed diagnostic fields when the database refuses a turn", async () => {
+  const stop = new AbortController();
+  const diagnostic = vi.fn();
+  const pool = {
+    connect: async () => {
+      throw Object.assign(Error("private prompt"), { code: "23505", detail: "private parameter" });
+    },
+  };
+  await runPrivateChats(
+    pool as unknown as Pool,
+    {} as AgentRuntime,
+    {
+      live: {} as PrivateLive,
+      prisma: {} as PrismaClient,
+      secretStore: {} as SecretStore,
+      mcpAllowPrivateEndpoint: false,
+      diagnostic,
+    },
+    stop.signal,
+    () => stop.abort(),
+  );
+  expect(diagnostic.mock.calls).toEqual([
+    [
+      {
+        turnId: "unclaimed",
+        stage: "claim",
+        code: "failed",
+        sqlstate: "23505",
+        attempt: 1,
+        elapsedMs: expect.any(Number),
+      },
+    ],
+  ]);
+});

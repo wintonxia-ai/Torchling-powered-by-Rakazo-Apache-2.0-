@@ -36,6 +36,7 @@ import {
   setBotsPaused,
   setCursor,
 } from "./api";
+import { DiscussionReply } from "./DiscussionReply";
 import { CandidateList, InviteDialog } from "./InviteDialog";
 import { useLiveGroup, useLogPosition } from "./live";
 import { MemberPanel } from "./MemberPanel";
@@ -579,6 +580,11 @@ export function GroupsPane({
                       key={msg.messageId}
                       groupId={activeGroupId}
                       msg={msg}
+                      retryScope={
+                        permissions?.canSend && !detail.botsPaused && msg.mine
+                          ? [uid, spaceId]
+                          : undefined
+                      }
                       reply={() => {
                         reply(msg.messageId);
                         inputRef.current?.focus();
@@ -760,6 +766,7 @@ export function GroupsPane({
 }
 
 function MessageRow({
+  retryScope,
   groupId,
   reply,
   revoke,
@@ -769,6 +776,7 @@ function MessageRow({
   canConvert,
   highlighted,
 }: {
+  retryScope?: readonly [string, string];
   msg: Message & {
     docId?: string;
     revisionId?: string;
@@ -823,12 +831,13 @@ function MessageRow({
           <p className={bubble(msg.mine)}>{msg.body}</p>
         )}
         {msg.replies?.map((r) => (
-          <div key={r.id} className="space-y-1 rounded-xl bg-muted p-3 text-body-sm">
-            <p className="font-medium">{r.name} · Bot</p>
-            <p className="whitespace-pre-wrap break-words">
-              {r.body ?? (r.state === "failed" ? "回复未完成" : "生成中…")}
-            </p>
-          </div>
+          <DiscussionReply
+            key={r.id}
+            reply={r}
+            groupId={groupId}
+            messageId={msg.messageId}
+            retryScope={retryScope}
+          />
         ))}
         {msg.workCard?.threadId === threadId &&
           msg.workCard.groupId === groupId &&

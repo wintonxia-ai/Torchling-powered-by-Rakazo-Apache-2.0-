@@ -43,6 +43,9 @@ const managed = (prefix: string) =>
   z.string().refine((v) => v.startsWith(prefix) && uuid.safeParse(v.slice(4)).success);
 export const groupId = managed("tlg_");
 export const messageId = managed("tlm_");
+export const regenerateInput = z.strictObject({
+  generation: z.string().regex(/^\d{1,12}\.\d{6}$/),
+});
 export const empty = z.strictObject({});
 export const pauseInput = z.strictObject({ paused: z.boolean() });
 export const inviteInput = z.strictObject({ kind: z.enum(["human", "bot"]), targetId: text(160) });

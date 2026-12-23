@@ -165,6 +165,21 @@ export function sendMessage(groupId: string, input: SendMessageInput): Promise<S
   });
 }
 
+export function regenerateReply(
+  groupId: string,
+  messageId: string,
+  participantId: string,
+  generation: string,
+): Promise<Ok> {
+  return request<Ok>(
+    `/${enc(groupId)}/messages/${enc(messageId)}/replies/${enc(participantId)}/regenerate`,
+    {
+      method: "POST",
+      body: JSON.stringify({ generation }),
+    },
+  );
+}
+
 export function revokeMessage(groupId: string, messageId: string): Promise<Ok> {
   return request<Ok>(`/${enc(groupId)}/messages/${enc(messageId)}/revoke`, {
     method: "POST",

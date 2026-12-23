@@ -182,6 +182,7 @@ export async function toolDecision(
   phase: "tool" | "commit",
   claimTx?: StageATx,
 ) {
+  if (a.initial.ctx.scope.channel === "group") throw Error("群讨论禁用工具");
   if (a.initial.ctx.scope.channel === "supervision") throw Error("督导通道禁用工具");
   const { ctx, effect, tx } = await a.classify(phase, name, args, id, claimTx);
   if (claimTx && claimTx !== tx) return undefined;

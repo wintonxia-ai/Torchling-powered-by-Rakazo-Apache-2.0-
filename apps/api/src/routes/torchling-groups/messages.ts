@@ -113,7 +113,16 @@ function fileMeta(v?: { mime: string; size: number; docId: string; revisionId: s
   return { mime, size, docId, revisionId };
 }
 type MessageRow = {
-  replies?: { id: string; name: string; body: string | null; state: string; participant: string }[];
+  replies?: {
+    id: string;
+    name: string;
+    body: string | null;
+    state: string;
+    participant: string;
+    generation: string;
+    failureCode: string | null;
+    pauseVersion: string;
+  }[];
   file_mime: string | null;
   file_size: number;
   message_id: string;
@@ -139,7 +148,12 @@ export async function messages(
   const { tx } = ctx;
   const { rows } = await tx.query<MessageRow>(
     `SELECT m.message_id,m.seq,f.mime AS file_mime,octet_length(f.bytes) AS file_size,m.created_at,m.body,m.author_id,p.display_name,p.kind,m.reply_to,q.body AS quoted,
-      (SELECT json_agg(json_build_object('id',bot.subject_id,'name',bot.display_name,'participant',bot.participant_id,'body',r.body,'state',CASE WHEN r.state IN ('queued','running') AND r.created_at<now()-interval '1 minute' THEN 'failed' ELSE r.state END) ORDER BY bot.participant_id)
+      (SELECT json_agg(json_build_object(
+          'id',bot.subject_id,'name',bot.display_name,'participant',bot.participant_id,
+          'generation',extract(epoch from r.created_at)::text,'failureCode',r.failure_code,
+          'pauseVersion',r.pause_version::text,'body',r.body,
+          'state',CASE WHEN r.state IN ('queued','running') AND r.created_at<now()-interval '1 minute'
+            THEN 'failed' ELSE r.state END) ORDER BY bot.participant_id)
        FROM torchling_discussion.replies r JOIN torchling_governance.group_participants bot ON bot.participant_id=r.bot_participant_id AND bot.group_id=r.group_id
        WHERE r.group_id=m.group_id AND r.source_message_id=m.message_id AND r.state<>'discarded') AS replies,
        EXISTS(SELECT 1 FROM torchling_governance.group_participants mine
@@ -223,6 +237,17 @@ export async function messages(
                 id: r.id,
                 name: r.name,
                 state: r.state,
+                ...(r.state === "failed"
+                  ? {
+                      failureCode: r.failureCode,
+                      ...(m.author_id === ctx.userId &&
+                      r.pauseVersion === (g.pause_version ?? "0") &&
+                      !g.bots_paused &&
+                      !g.management_frozen
+                        ? { retry: { participantId: r.participant, generation: r.generation } }
+                        : {}),
+                    }
+                  : {}),
                 body: r.body
                   ? await bodyCodec(ctx, g, m.message_id + "/" + r.participant).open(r.body)
                   : null,

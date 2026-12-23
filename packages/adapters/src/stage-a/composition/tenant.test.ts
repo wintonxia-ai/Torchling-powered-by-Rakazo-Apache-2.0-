@@ -10,14 +10,16 @@ it("allocates position revisions 11 and 12 after revisions 1 through 10", async 
   try {
     sql.exec(`ATTACH ':memory:' AS torchling_governance;
     CREATE TABLE torchling_governance.a_position_version(
-      org,space_id,bot_id,subject_id,role_key,revision INTEGER PRIMARY KEY,
-      appointment_ref,source_rev,six_ref,digest,is_default,source_map_ref
+      org,space_id,bot_id,subject_id,role_key,revision INTEGER,
+      appointment_ref,source_rev,six_ref,digest,is_default,source_map_ref,
+      PRIMARY KEY(org,space_id,bot_id,subject_id,role_key,revision)
     );`);
     const seed = sql.prepare(
       "INSERT INTO torchling_governance.a_position_version(org,space_id,bot_id,subject_id,role_key,revision) VALUES(?,?,?,?,?,?)",
     );
     for (let i = 1; i <= 10; i++)
       seed.run(scope.orgId, scope.spaceId, scope.botId, scope.userId, "bot:" + scope.botId, i);
+    seed.run(scope.orgId, scope.spaceId, scope.botId, "another", "bot:" + scope.botId, 11);
     let name = "初始";
     const db = {
       async query(text: string, args: string[] = []) {
@@ -44,7 +46,7 @@ it("allocates position revisions 11 and 12 after revisions 1 through 10", async 
     }
     expect(
       sql.prepare("SELECT count(*) AS n FROM torchling_governance.a_position_version").get()?.n,
-    ).toBe(12);
+    ).toBe(13);
   } finally {
     sql.close();
   }

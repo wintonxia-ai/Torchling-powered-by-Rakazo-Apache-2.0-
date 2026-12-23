@@ -109,8 +109,16 @@ export interface Sent {
   replayed: boolean;
 }
 
+export interface BotReply {
+  id: string;
+  name: string;
+  body: string | null;
+  state: string;
+  failureCode?: string | null;
+  retry?: { participantId: string; generation: string };
+}
 export interface Message {
-  replies?: { id: string; name: string; body: string | null; state: string }[];
+  replies?: BotReply[];
   file?: { size: number; mime: string };
   replyTo?: string;
   quote?: string | null;

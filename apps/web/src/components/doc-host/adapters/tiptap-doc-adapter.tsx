@@ -474,8 +474,9 @@ export default function TipTapDoc({
       <div className="doc-scroll bg-background">
         <EditorContent
           editor={editor}
-          className="mx-auto min-h-full w-full bg-card"
-          style={{ maxWidth: "var(--doc-line-width, 920px)" }}
+          data-doc-editor=""
+          className="mx-auto min-h-full w-full min-w-0 bg-card"
+          style={{ width: "100%", maxWidth: "var(--doc-line-width, 920px)" }}
         />
       </div>
     </>

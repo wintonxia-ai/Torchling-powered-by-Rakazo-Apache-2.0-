@@ -59,6 +59,7 @@ type Diagnostic = {
   turnId: string;
   stage: Stage;
   code: Failure;
+  sqlstate?: string;
   elapsedMs: number;
   attempt: number;
 };
@@ -152,9 +153,24 @@ export async function runPrivateChats(
     let stage: Stage = "claim",
       failure: Failure = "failed",
       attempt = 1;
-    const report = (code: Failure) => {
+    const report = (code: Failure, error?: unknown) => {
       failure = code;
-      deps.diagnostic?.({ turnId, stage, code, elapsedMs: Date.now() - started, attempt });
+      const state = error && typeof error === "object" && "code" in error ? error.code : undefined;
+      const sqlstate =
+        typeof state === "string" &&
+        ["23505", "23503", "42501", "55P03", "40001", "40P01", "57014", "53300", "08006"].includes(
+          state,
+        )
+          ? state
+          : undefined;
+      deps.diagnostic?.({
+        turnId,
+        stage,
+        code,
+        ...(sqlstate ? { sqlstate } : {}),
+        elapsedMs: Date.now() - started,
+        attempt,
+      });
     };
     try {
       let tx: PoolClient | undefined = await pool.connect();
@@ -452,7 +468,7 @@ export async function runPrivateChats(
                       ? stop.reason
                       : error,
                   );
-                  report(code);
+                  report(code, error);
                   if (
                     attempt !== 1 ||
                     irreversible ||
@@ -473,7 +489,7 @@ export async function runPrivateChats(
             } else if (!bot) report("denied");
           } catch (error) {
             answer = null;
-            report(classifyPrivateFailure(error));
+            report(classifyPrivateFailure(error), error);
           } finally {
             await holder.release();
           }
@@ -524,7 +540,7 @@ export async function runPrivateChats(
       }
     } catch (error) {
       if (!signal.aborted) {
-        report(classifyPrivateFailure(error));
+        report(classifyPrivateFailure(error), error);
         onError();
       }
     }

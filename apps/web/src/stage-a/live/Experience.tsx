@@ -6,10 +6,11 @@ export function MentionHelp({ loading, empty }: { loading: boolean; empty: boole
   const documentAction = useContext(DocumentMentionAction);
   return (
     <>
-      <p className="px-2 py-1.5 text-caption font-medium text-muted-foreground">
-        仅可提及当前空间的成员和文件
-      </p>
-      {documentAction}
+      {documentAction ?? (
+        <p className="px-2 py-1.5 text-caption font-medium text-muted-foreground">
+          仅可提及当前空间的成员和文件
+        </p>
+      )}
       {empty && !documentAction && (
         <p role="status" className="p-2 text-body-sm">
           {loading
