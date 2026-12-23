@@ -124,12 +124,12 @@ export function useContextRing(botId: string, conversationId?: string, spaceId?:
       {data && (
         <Button
           type="button"
-          size="icon-sm"
+          size="sm"
           variant="ghost"
           className="rounded-full"
           ref={trigger}
-          aria-label={title}
-          title={title}
+          aria-label={title + "，压缩上下文"}
+          title={title + " · /压缩上下文"}
           aria-expanded={open}
           onClick={() => {
             if (!open && conversationId) void refetch();
@@ -166,6 +166,7 @@ export function useContextRing(botId: string, conversationId?: string, spaceId?:
               transform="rotate(-90 12 12)"
             />
           </svg>
+          <span className="hidden md:inline">压缩上下文</span>
         </Button>
       )}
       {open && (

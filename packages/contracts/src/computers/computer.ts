@@ -41,6 +41,7 @@ export const ComputerHomeVersionSchema = z.object({ id: Id, savedAt: IsoDate });
 export type ComputerHomeVersion = z.infer<typeof ComputerHomeVersionSchema>;
 
 export const ComputerStatusSchema = z.object({
+  managedDesktop: z.object({ enabled: z.boolean() }).optional(),
   botId: Id,
   mode: ComputerModeSchema,
   kind: SandboxKind,

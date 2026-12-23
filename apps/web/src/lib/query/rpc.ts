@@ -124,6 +124,13 @@ const link = new RPCLink<RpcClientContext>({
     }
     // Server exceptions are reported by the API; do not report every HTTP failure twice.
     signal?.throwIfAborted();
+    // Historical link decoration can be unavailable even while the workspace is valid.
+    // Only these exact RPCs have a safe empty result. Keep all other denials synchronous.
+    if (request.method === "POST" && [401, 403, 404].includes(response.status)) {
+      const path = new URL(request.url).pathname;
+      if (path === "/rpc/links/favicon") return Response.json({ json: { icon: null } });
+      if (path === "/rpc/links/preview") return Response.json({ json: null });
+    }
     recheckSessionOnUnauthorized(response.status, sessionEpoch);
     if (response.status === 401 && spaceId && spaceId === selectedSpaceId())
       void leaveUnavailableSpace(spaceId);

@@ -60,3 +60,6 @@ export function checkOutboundSystem(
     throw new Error("System prompt not authorized");
   signal.throwIfAborted();
 }
+
+// Dispatch may withdraw a paid capability after an untrusted tool result.
+export const withdrawTool = Symbol("stage-a:withdraw-tool");

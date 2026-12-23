@@ -42,6 +42,7 @@ export type AuthorizedTurn = {
   sent?: (body: string) => Promise<void>;
   onWire?: StageAPiHooks["onWire"];
   initial: Wire;
+  computerTarget?: () => { id: string; provider: string } | undefined;
   // A3 decodes the provider-specific attempt and validates tools, history and latest.
   decode: (
     body: string,
@@ -76,9 +77,12 @@ export function withAuthorizedTurn<T>(turn: AuthorizedTurn, work: () => T) {
 }
 function checkTarget(a: AuthorizedTurn, wire: Wire, target: Target) {
   const c = wire.ctx;
+  const secondary = a.computerTarget?.();
   if (
     !target.provider ||
-    c.selectedModel?.id !== target.modelId ||
+    (secondary
+      ? secondary.id !== target.modelId || secondary.provider !== target.provider
+      : c.selectedModel?.id !== target.modelId) ||
     !isDeepStrictEqual(c.scope, a.initial.ctx.scope) ||
     c.trace.runId !== a.initial.ctx.trace.runId ||
     c.trace.turnId !== a.initial.ctx.trace.turnId

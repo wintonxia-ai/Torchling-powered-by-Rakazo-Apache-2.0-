@@ -193,3 +193,15 @@ it("shares a single track for each of 24 hours across the axis and seven days, e
     request.mock.calls.some(([url]) => decodeURIComponent(String(url)).includes("安排5")),
   ).toBe(true);
 });
+
+it("keeps the selected day scrollable through the last appointment on small screens", async () => {
+  await show(
+    Array.from({ length: 6 }, (_, i) => event("预约" + i, local(14, 10 + i), local(14, 11 + i))),
+  );
+  await tab("月");
+  const list = host.querySelector('section[aria-label="已选日期"]')!;
+  expect(list.querySelectorAll("button")).toHaveLength(6);
+  expect(list.textContent).toContain("预约2");
+  expect(list.textContent).toContain("预约5");
+  expect(list.closest("aside")?.classList.contains("overflow-y-auto")).toBe(true);
+});

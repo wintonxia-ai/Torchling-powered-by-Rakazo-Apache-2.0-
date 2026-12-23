@@ -216,7 +216,10 @@ function Column({
         <SectionHeading variant="heading">
           {org ? "企业词表" : "个人补充词表"} · {entries.length}
         </SectionHeading>
-        <span className="text-label text-muted-foreground">{org ? "全员生效" : "仅自己生效"}</span>
+        <span className="text-label text-muted-foreground">
+          {org ? "全员生效" : "仅自己生效"}
+          {org && !editable && <span className="ms-2 rounded-md bg-muted px-2 py-1">只读</span>}
+        </span>
       </div>
       {editable && !draft ? (
         <div className="flex flex-wrap gap-2">

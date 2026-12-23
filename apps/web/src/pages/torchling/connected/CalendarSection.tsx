@@ -524,7 +524,7 @@ export function CalendarSection({
         </Button>
       )}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
-        <aside className="flex shrink-0 flex-wrap gap-4 overflow-auto border-e bg-dialog px-4 py-3 max-md:max-h-56 md:block md:w-[248px] md:space-y-5">
+        <aside className="flex min-w-0 shrink-0 flex-wrap gap-4 overflow-y-auto overscroll-contain border-e bg-dialog px-4 py-3 max-md:max-h-[min(20rem,42dvh)] max-md:pb-[max(1rem,env(safe-area-inset-bottom))] md:block md:w-[248px] md:space-y-5">
           <div className="max-md:hidden">
             <MiniMonth day={selected} pick={pick} />
           </div>
@@ -559,7 +559,7 @@ export function CalendarSection({
               <section
                 aria-label="已选日期"
                 aria-live="polite"
-                className="min-w-0 w-full space-y-2 border-t pt-3 max-md:order-first"
+                className="min-w-0 w-full space-y-2 border-t pt-3 max-md:order-first max-md:shrink-0 max-md:pb-2"
               >
                 <SectionHeading variant="label">{dayLabel(selected)}</SectionHeading>
                 {selectedExternal}

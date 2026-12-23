@@ -520,11 +520,13 @@ export function GroupsPane({
               <Button
                 size="sm"
                 variant="ghost"
-                aria-label="群成员"
+                aria-label="群聊设置"
+                title="群成员与群聊设置"
                 aria-expanded={membersPanel.open}
                 onClick={() => membersPanel.setOpen(!membersPanel.open)}
               >
                 <Users className="size-4" />
+                群聊设置
               </Button>
             </header>
             <div className="flex min-h-0 flex-1">

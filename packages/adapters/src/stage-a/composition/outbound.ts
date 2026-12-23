@@ -95,7 +95,13 @@ function text(value: unknown, index: number) {
 
 // Only Pi's in-memory turn (captured before provider serialization) can extend the
 // authorized step. Never infer the expected tool transcript from the HTTP body.
-function afterTools(step: StepRequest, tail: Context["messages"], expected: Row[]) {
+function afterTools(
+  step: StepRequest,
+  tail: Context["messages"],
+  expected: Row[],
+  sentTools?: readonly StepRequest["tools"][],
+) {
+  let round = 0;
   if (!tail.length) return step;
   const [a, b, c, d, e, f, history, latest] = step.layers;
   const next: HistoryItem[] = [...history, { role: "user", currentTurn: true, fragments: latest }];
@@ -103,6 +109,35 @@ function afterTools(step: StepRequest, tail: Context["messages"], expected: Row[
   const result = (body: string) => [{ source: "tool", trust: "untrusted", body }] as const;
   const seen = new Set<string>();
   for (const [index, message] of tail.entries()) {
+    if (
+      message.role === "system" &&
+      sentTools &&
+      message.content === "" &&
+      !pending.size &&
+      round > 0 &&
+      Object.keys(message).every((k) =>
+        ["role", "content", "timestamp", "toolsAdded", "toolsRemoved"].includes(k),
+      )
+    ) {
+      // Pi records a local tool-set delta on a blank system message. It never
+      // becomes text. Validate both sides against the two authorized sends.
+      const before = sentTools[round - 1]!;
+      const after = sentTools[round] ?? step.tools;
+      const delta = (a: typeof before, b: typeof before) =>
+        a
+          .filter((x) => !b.some((y) => x.name === y.name))
+          .map((t) => t.name)
+          .sort();
+      const added = delta(after, before),
+        removed = delta(before, after);
+      if (
+        !(added.length + removed.length) ||
+        !isDeepStrictEqual(added, (message.toolsAdded ?? []).map((t) => t.name).sort()) ||
+        !isDeepStrictEqual(removed, (message.toolsRemoved ?? []).map((t) => t.name).sort())
+      )
+        invalid("tool-denied", index);
+      continue;
+    }
     if (message.role === "assistant") {
       if (pending.size) invalid("pending", index, pending.size);
       const calls = message.content.filter((p) => p.type === "toolCall");
@@ -111,8 +146,11 @@ function afterTools(step: StepRequest, tail: Context["messages"], expected: Row[
         .map((p) => p.text)
         .join("");
       if (!calls.length) invalid("call-missing", index);
+      // A transition is authorized on the preceding request only. Recheck the
+      // transcript against that exact dispatch, never a union of mode tools.
+      const advertised = sentTools ? sentTools[round++] : step.tools;
       const tool_calls = calls.map((call) => {
-        if (!step.tools.some((t) => t.name === call.name)) invalid("tool-denied", index);
+        if (!advertised?.some((t) => t.name === call.name)) invalid("tool-denied", index);
         if (seen.has(call.id)) invalid("call-duplicate", index);
         seen.add(call.id);
         pending.set(call.id, call.name);
@@ -146,6 +184,7 @@ export function checkBody(
   body: string,
   step: StepRequest,
   attempt?: { api: string; tail: Context["messages"]; emptyReasoning?: boolean },
+  sentTools?: readonly StepRequest["tools"][],
 ) {
   const data = JSON.parse(body);
   checkModelData(data, null);
@@ -160,7 +199,7 @@ export function checkBody(
   const { history, prompt } = encodeConversation(step);
   const rows: Row[] = [...history, { role: "user", content: prompt }];
   if (history[0]?.role === "assistant") rows.unshift({ role: "user", content: CONVERSATION_START });
-  const projected = afterTools(step, attempt?.tail ?? [], rows);
+  const projected = afterTools(step, attempt?.tail ?? [], rows, sentTools);
   const expected = chat ? (normalizeMessages(rows, {}) ?? rows) : rows;
   if (visible.length !== expected.length) invalid("count", visible.length, expected.length);
   for (const [i, item] of expected.entries()) {

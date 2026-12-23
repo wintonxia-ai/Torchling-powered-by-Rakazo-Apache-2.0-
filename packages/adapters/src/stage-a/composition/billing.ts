@@ -42,6 +42,7 @@ const rates = z.object({
 export type State = {
   ctx: ExecutionContext;
   provider: string;
+  targets?: { provider: string; model: string }[];
   verify: () => Promise<boolean>;
   start: number;
   usage?: UsageReceipt;
@@ -73,7 +74,7 @@ export function account(r: Runtime, pool: Pool | undefined) {
           await db.query(
             `select id,provider,model,("usageSource"='pi-normalized' and num_nonnulls("inputTokens","outputTokens","cacheReadTokens","cacheWriteTokens","cacheWrite1hTokens","reasoningTokens","totalTokens","costUsd")=0) as placeholder,"cacheReadTokens" as cache,"costUsd" as cost,
  coalesce("totalTokens","inputTokens"+"outputTokens"+coalesce("cacheReadTokens",0)+coalesce("cacheWriteTokens",0)) as tokens
- from public.usage_records where "spaceId"=$1 and "userId"=$2 and "botId"=$3 and "runId"=$4 and model=$5 and provider=$6
+ from public.usage_records where "spaceId"=$1 and "userId"=$2 and "botId"=$3 and "runId"=$4 and ((model=$5 and provider=$6) OR $9::boolean)
  and "createdAt">=to_timestamp($7::double precision/1000) order by "createdAt",id limit $8`,
             [
               s.spaceId,
@@ -84,6 +85,7 @@ export function account(r: Runtime, pool: Pool | undefined) {
               state.provider,
               state.start,
               (state.sent ?? 0) + 1,
+              Boolean(state.targets),
             ],
           )
         ).rows,
@@ -96,7 +98,27 @@ export function account(r: Runtime, pool: Pool | undefined) {
     );
     // A tool round trip emits a usage row per HTTP dispatch. Match the entire
     // ordered set on both finish and settlement, never accept a partial receipt.
-    const aggregate = combineUsage(row, state.sent ?? 0, rate?.microsPerToken);
+    const targets = state.targets;
+    if (
+      targets &&
+      (row.length !== targets.length ||
+        row.some(
+          (usage, i) =>
+            usage.model !== targets[i]?.model || usage.provider !== targets[i]?.provider,
+        ))
+    )
+      return null;
+    const aggregate = combineUsage(
+      row,
+      state.sent ?? 0,
+      targets
+        ? targets.map(
+            (t) =>
+              config().models.find((x) => x.provider === t.provider && x.model === t.model)
+                ?.microsPerToken,
+          )
+        : rate?.microsPerToken,
+    );
     if (!aggregate) return null;
     const actual = {
       tokens: aggregate.tokens,
@@ -272,15 +294,20 @@ export function account(r: Runtime, pool: Pool | undefined) {
 }
 
 type Measured = { id: string; placeholder: boolean; tokens: number | null; cost: number | null };
-export function combineUsage(rows: Measured[], sent: number, rate?: number) {
+export function combineUsage(
+  rows: Measured[],
+  sent: number,
+  rate?: number | (number | undefined)[],
+) {
   if (!sent || rows.length !== sent || new Set(rows.map((x) => x.id)).size !== sent) return null;
   let tokens = 0,
     micros = 0;
-  for (const r of rows) {
+  for (const [i, r] of rows.entries()) {
+    const price = Array.isArray(rate) ? rate[i] : rate;
     if (r.placeholder || r.tokens === null || !Number.isSafeInteger(r.tokens) || r.tokens < 0)
       return null;
     const charge =
-      r.cost !== null ? Math.ceil(r.cost * 1e6) : rate === undefined ? null : r.tokens * rate;
+      r.cost !== null ? Math.ceil(r.cost * 1e6) : price === undefined ? null : r.tokens * price;
     if (charge === null || !Number.isSafeInteger(charge) || charge < 0) return null;
     tokens += r.tokens;
     micros += charge;

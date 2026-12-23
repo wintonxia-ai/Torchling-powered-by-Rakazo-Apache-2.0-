@@ -56,6 +56,7 @@ export const enterprisePresets: EnterprisePreset[] = [
   vision("volcengine-ark", "doubao-seed-evolving"),
   vision("volcengine-ark", "doubao-seed-2-2-turbo-261215"),
   media("volcengine-ark", "image", "doubao-seedream-5-5-261028"),
+  media("volcengine-ark", "image", "doubao-seedream-5-0-pro-260628"),
   media("volcengine-ark", "image", "doubao-seedream-5-0-flash-260915"),
   media("volcengine-ark", "video", "doubao-seedance-2-6-flash-261215"),
   media("volcengine-ark", "video", "doubao-seedance-2-6-261215", true),

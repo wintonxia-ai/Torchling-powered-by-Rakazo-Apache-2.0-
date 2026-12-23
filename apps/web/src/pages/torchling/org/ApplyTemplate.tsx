@@ -237,7 +237,7 @@ function LegacyOrGoverned({
   initialBot?: string;
   onClose: () => void;
 }) {
-  const { uid, home, catalog, refreshDirectory } = useStudio();
+  const { uid, home, catalog, admin, refreshDirectory } = useStudio();
   const { data: session } = authClient.useSession();
   const library = useLibrary(),
     roster = useRoster();
@@ -251,7 +251,10 @@ function LegacyOrGoverned({
   const [choice, setChoice] = useState(item.id);
   const [ref, setRef] = useState<Source | undefined>(templateSource(item));
   const family = item.family;
-  const job = item.payload && "positioning" in item.payload ? item.payload : undefined;
+  const job =
+    family === "role-templates" && item.payload && "positioning" in item.payload
+      ? item.payload
+      : undefined;
   const [supplement, changeSupplement] = useState(job?.supplement ?? "");
   const storageKey = JSON.stringify(["public-post", uid, home, item.id]);
   const [post, setPost] = useState(emptyPost);
@@ -348,12 +351,12 @@ function LegacyOrGoverned({
       if (intent.current?.key !== key) intent.current = { key, id: crypto.randomUUID() };
       const requestId = intent.current.id;
       if (family === "norms") {
-        if (!current.data) throw Error("未能核实现行版本。");
+        if (!admin || !library.data?.editable || !current.data) throw Error("未能核实现行版本。");
         const baseRevision = current.data.publication?.revision ?? 0;
         await orgRequest("enterprise-standards", home, {
           baseRevision,
           templateRef: ref,
-          version: version.trim() || `V${baseRevision + 1}`,
+          version: version.trim(),
           title: design.name,
           scope: design.notes,
           content: design.body,
@@ -513,8 +516,14 @@ function LegacyOrGoverned({
                 save.isPending ||
                 !design.name.trim() ||
                 !design.body.trim() ||
-                (family === "norms" && !current.data) ||
-                (!!item.payload && !library.data?.writes) ||
+                // Publishing a standard reads a template; it never writes to the library.
+                (family === "norms"
+                  ? !admin ||
+                    !library.data?.editable ||
+                    !current.data ||
+                    !design.notes.trim() ||
+                    !version.trim()
+                  : !!item.payload && !library.data?.writes) ||
                 (needsPosition && !positionCheck.data)
               }
               onClick={() => save.mutate()}
@@ -577,6 +586,7 @@ function LegacyOrGoverned({
                 aria-label="发布版本号"
                 placeholder={`V${(latest?.revision ?? 0) + 1}`}
                 value={version}
+                required
                 maxLength={64}
                 onChange={(e) => setVersion(e.target.value)}
               />

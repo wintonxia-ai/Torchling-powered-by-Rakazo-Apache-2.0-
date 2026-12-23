@@ -220,3 +220,29 @@ it("hides referrals even when the account has rewards", () => {
   expect(gift()).toBeNull();
   expect(container.querySelector('[role="dialog"]')).toBeNull();
 });
+
+it("exposes group settings directly in the embedded workbench", () => {
+  const toggle = vi.fn();
+  act(() =>
+    root.render(
+      <ChatHeader
+        embeddedActions
+        inGroup
+        active={undefined}
+        activeGroup={undefined}
+        activeSnapshot={null}
+        phoneCallsEnabled={false}
+        voiceReady={false}
+        inCall={false}
+        panelOpen={false}
+        onOpenNavigation={() => undefined}
+        onTogglePanel={toggle}
+        onCall={() => undefined}
+      />,
+    ),
+  );
+  const open = container.querySelector<HTMLButtonElement>('[data-testid="bot-settings-trigger"]')!;
+  expect(open.textContent).toContain("群聊设置");
+  act(() => open.click());
+  expect(toggle).toHaveBeenCalledOnce();
+});

@@ -14,7 +14,11 @@ export const domesticCatalog = {
     video: ["happywan", "happywan-prime", "wan3.0-video-prime"],
   },
   "volcengine-ark": {
-    image: ["doubao-seedream-5-5-261028", "doubao-seedream-5-0-flash-260915"],
+    image: [
+      "doubao-seedream-5-5-261028",
+      "doubao-seedream-5-0-pro-260628",
+      "doubao-seedream-5-0-flash-260915",
+    ],
     video: ["doubao-seedance-2-6-flash-261215", "doubao-seedance-2-6-261215"],
   },
 } as const;
@@ -23,6 +27,7 @@ export const PREMIUM_VIDEO = "doubao-seedance-2-6-261215";
 const aliases = new Map(
   Object.entries({
     "doubao-seed-2.2-turbo": "doubao-seed-2-2-turbo-261215",
+    "doubao-seedream-5.0-pro": "doubao-seedream-5-0-pro-260628",
     "doubao-seedream-5.5": "doubao-seedream-5-5-261028",
     "doubao-seedream-5.0-flash": "doubao-seedream-5-0-flash-260915",
     "doubao-seedance-2.6-flash": "doubao-seedance-2-6-flash-261215",
@@ -93,6 +98,7 @@ const imageTiers: Record<string, Record<string, number>> = {
   "wan2.2-t2i-flash": { "1024x1024": 140000 },
   "wan2.2-t2i-plus": { "1024x1024": 200000 },
   "doubao-seedream-5-5-261028": { "1536x1536": 130000, "2048x2048": 230000, "2880x2880": 520000 },
+  "doubao-seedream-5-0-pro-260628": { "1536x1536": 300000, "2048x2048": 600000 },
   "doubao-seedream-5-0-flash-260915": { "2048x2048": 120000 },
 };
 

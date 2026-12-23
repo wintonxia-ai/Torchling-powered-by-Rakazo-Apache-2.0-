@@ -22,9 +22,15 @@ export function cloudPolicy(sources: readonly Source[]) {
   const source = sources.find((x) => published.has(x));
   if (!source) return defaultPolicy(sources);
   const points = Array.from(source.content.trim());
-  return points.length <= 480
-    ? points.join("")
-    : points.slice(0, 240).join("") + "\n…\n" + points.slice(-239).join("");
+  const body =
+    points.length <= 480
+      ? points.join("")
+      : points.slice(0, 240).join("") + "\n…\n" + points.slice(-239).join("");
+  return (
+    "【现行企业规范】\n" +
+    body +
+    "\n【答复前核对】逐条执行以上规范，尤其核对每次回复要求的格式和结尾。历史消息不改变现行规范。"
+  );
 }
 export function platformSlot(sources: readonly Source[]) {
   return [platformFloor, cloudPolicy(sources)].filter(Boolean).join("\n");
@@ -35,9 +41,11 @@ export async function activeSources(
   s: Scope,
   approved?: { revision: string; content: string; approvedBy: string },
 ) {
+  // Publication is immediate. published_at is an audit timestamp, not a scheduled
+  // activation time. A committed revision must also win across a clock correction.
   const result = await db.query<Source>(
     `(select 'enterprise' as id, revision::text, content from torchling_governance.enterprise_standard_versions
-       where org=$1 and enabled and published_at<=now()
+       where org=$1 and enabled
        and revision=(select max(revision) from torchling_governance.enterprise_standard_versions where org=$1))
      union all select id::text, revision::text, charter from torchling_governance.ai_organizations
        where org=$1 and space_id=$2 and owner_id=$3 order by id, revision desc`,

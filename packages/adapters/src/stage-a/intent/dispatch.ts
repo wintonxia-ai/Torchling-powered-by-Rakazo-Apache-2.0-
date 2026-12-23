@@ -21,6 +21,8 @@ import { companyWorkspaceOrg, startPrivateWorkflow } from "@rakazo/db";
 import type { DmVerifier } from "../../models/torchling-router/route-plan.js";
 import { verifyDmTurn } from "../../models/torchling-router/route-plan.js";
 import type { Deps, Scope } from "../../models/torchling-router/turn-routing.js";
+import { withdrawTool } from "../../runtime/pi/stage-a-bridge/hooks.js";
+import type { PaidTools } from "../composition/paid-tools.js";
 import type { EvolutionGate } from "../evolution/evolution-tools.js";
 import { directEvolution } from "../evolution/evolution-tools.js";
 import { isEvolution } from "../evolution/tool-definitions.js";
@@ -30,6 +32,7 @@ import { loadStepSkills } from "./skill-read.js";
 import { skillReadTool } from "./skill-read.tool-definition.js";
 
 type Binding = {
+  paid?: PaidTools;
   evolution?: EvolutionGate;
   inference?: (
     ctx: ExecutionContext,
@@ -232,6 +235,8 @@ export async function* dispatch(
       }
       return initial?.(name, args, ...rest);
     };
+    const paid = noTools || isWorkOrder ? undefined : binding.paid;
+    if (paid?.computer) allowedTools.push(paid.enter);
     const secured: AgentRunRequest = {
       ...request,
       model,
@@ -331,10 +336,21 @@ export async function* dispatch(
           deps.runtime.run(
             {
               ...outbound,
+              ...(paid && { [withdrawTool]: paid.withdrawn }),
               model,
-              // This reservation binds one model and one tool set. A secondary model
-              // makes Pi advertise a mode switch outside the approved step.
-              computerModel: undefined,
+              // Pi owns the transition implementation. The authorized step already
+              // contains its exact definition, so supply only its backing GUI tools.
+              computerModel: paid?.computer,
+              tools: paid?.computer
+                ? [...outbound.tools.filter((t) => t !== paid.enter), ...paid.gui]
+                : outbound.tools,
+              onModelChange: paid?.computer
+                ? async (provider, id, active) => {
+                    await live();
+                    await paid.switchModel(provider, id, active);
+                    await outbound.onModelChange?.(provider, id, active);
+                  }
+                : outbound.onModelChange,
               fallbackModels: [],
               resolveFallbackModel: undefined,
               executeTool:
@@ -343,7 +359,10 @@ export async function* dispatch(
                   : async (name, ...args) => {
                       if (isWorkOrder && name === "delegate_member" && !delegate)
                         hop?.denyDepth?.();
-                      if (!toolNames.includes(name) || (isEvolution(name) && !evolution))
+                      if (
+                        (!toolNames.includes(name) && !paid?.permits(name)) ||
+                        (isEvolution(name) && !evolution)
+                      )
                         return {
                           error: "未授权工具",
                           code:
@@ -352,6 +371,8 @@ export async function* dispatch(
                               : "FORBIDDEN",
                         };
                       await live();
+                      if (paid?.permits(name) && !(await paid.current()))
+                        throw Error("付费工具授权已失效");
                       if (expires <= Date.now()) throw Error("工具授权已过期");
                       return outbound.executeTool!(name, ...args);
                     },

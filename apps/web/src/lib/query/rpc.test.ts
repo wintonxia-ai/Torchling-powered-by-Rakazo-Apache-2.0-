@@ -1,5 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  bindNavigationSession,
+  navigationAccess,
+  navigationSignal,
+} from "../../shell-v3/navigation-cache.js";
+import {
   clearSpaceSelection,
   createSpaceRpc,
   leaveUnavailableSpace,
@@ -310,3 +315,54 @@ describe("space-bound clients", () => {
     expect(rpcForSpace("space-a")).not.toBe(rpcForSpace("space-b"));
   });
 });
+
+it.each([401, 403, 404])(
+  "isolates favicon HTTP %i without resetting the active space",
+  async (status) => {
+    bindNavigationSession("member", "org");
+    try {
+      const before = navigationAccess();
+      const signal = navigationSignal();
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => Response.json({ json: {} }, { status })),
+      );
+      await expect(rpc.links.favicon({ origin: "https://example.org" })).resolves.toEqual({
+        icon: null,
+      });
+      // The client is a dynamic oRPC proxy. This baseline only types favicon.
+      const links = rpc.links as typeof rpc.links & {
+        preview: (input: { url: string }) => Promise<unknown>;
+      };
+      await expect(links.preview({ url: "https://example.org" })).resolves.toBeNull();
+      expect(navigationAccess()).toBe(before);
+      expect(signal?.aborted).toBe(false);
+      expect(notify).not.toHaveBeenCalled();
+    } finally {
+      bindNavigationSession(null, null);
+    }
+  },
+);
+for (const [label, call] of [
+  ["session", () => rpc.me()],
+  ["workspace", () => rpc.spaces.list()],
+  ["bot", () => rpc.bots.get({ botId: "bot" })],
+  ["thread", () => rpc.threads.get({ botId: "bot" })],
+  ["members", () => rpc.organizations.members.list({ organizationId: "org" })],
+] as const) {
+  it.each([401, 403])("still clears authorized data for " + label + " HTTP %i", async (status) => {
+    bindNavigationSession("member", "org");
+    try {
+      const signal = navigationSignal();
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => Response.json({ json: {} }, { status })),
+      );
+      await expect(call()).rejects.toMatchObject({ status });
+      expect(navigationAccess().blocked).toBe(status);
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      bindNavigationSession(null, null);
+    }
+  });
+}

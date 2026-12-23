@@ -62,6 +62,7 @@ it("keeps the organization vocabulary read-only for members while exposing their
     );
     await act(flush);
     await act(flush);
+    expect(host.textContent).toContain("只读");
     expect(host.textContent).toContain("保护词");
     expect(host.textContent).toContain("已自动启用");
     expect(host.textContent).not.toMatch(/高级|外部服务表单|推荐企业专名/);
@@ -98,6 +99,7 @@ it("offers the spaced alias to admins even when the canonical name is already pi
     expect(host.querySelector('[aria-label="编辑 NexusOne"]')?.classList.contains("size-8")).toBe(
       true,
     );
+    expect(host.textContent).not.toContain("只读");
     expect(host.textContent).toContain("Nexus One → NexusOne");
     const button = [...host.querySelectorAll("button")].find(
       (b) => b.textContent === "一键导入推荐企业专名",

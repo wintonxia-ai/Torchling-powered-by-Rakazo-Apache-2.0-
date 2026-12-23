@@ -4,6 +4,8 @@ import { act } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createQueryRoot } from "../../../lib/query/query-root.test-support";
+import { ApplyTemplate } from "./ApplyTemplate";
+import type { Template } from "./studio";
 import { publishedLibrary } from "./studio";
 import { TemplateLibraryShell } from "./TemplateLibraryShell";
 
@@ -12,14 +14,16 @@ vi.mock("./LibraryHistory", () => ({
   SpecIndex: () => null,
   DesignHistory: () => null,
 }));
+let writes = true;
 let admin = true;
+vi.mock("../../../lib/auth/auth", () => ({ authClient: { useSession: () => ({ data: null }) } }));
 vi.mock("./studio", async (original) => ({
   ...(await original<typeof import("./studio")>()),
   useStudio: () => ({ home: "home", uid: "owner", admin }),
   useLibrary: () => ({
     data: {
       editable: true,
-      writes: true,
+      writes,
       platform: ["norms", "bot-templates", "role-templates", "ai-org-templates"].map((family) => ({
         ...item,
         family,
@@ -29,6 +33,7 @@ vi.mock("./studio", async (original) => ({
       items: [item],
     },
   }),
+  useRoster: () => ({}),
   useLegacyCatalog: () => ({}),
 }));
 
@@ -52,6 +57,7 @@ let root: ReturnType<typeof createQueryRoot>;
 
 beforeEach(async () => {
   admin = true;
+  writes = true;
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("fetch", request.mockReset().mockRejectedValue(Error("意外请求")));
@@ -217,3 +223,32 @@ it("keeps public preview, copy and cancel in their own dialog footer", async () 
   expect(dialog.querySelector("[data-modal-body]")?.textContent).not.toContain("引用到本企业");
   expect(request).not.toHaveBeenCalled();
 });
+
+it.each(["platform", "enterprise"] as const)(
+  "publishes %s norms independently of template writes",
+  async (kind) => {
+    writes = false;
+    request.mockResolvedValueOnce(Response.json({ publication: null }));
+    await act(async () =>
+      root.render(
+        <MemoryRouter key="publish">
+          <ApplyTemplate item={{ ...item, kind } as Template} onClose={vi.fn()} />
+        </MemoryRouter>,
+      ),
+    );
+    await advance(20);
+    const confirm = [...document.querySelectorAll("button")].find(
+      (b) => b.textContent === "确认发布",
+    )!;
+    expect(confirm.disabled).toBe(true);
+    const field = document.querySelector<HTMLInputElement>('[aria-label="发布版本号"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        field,
+        "v1.34",
+      );
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(confirm.disabled).toBe(false);
+  },
+);

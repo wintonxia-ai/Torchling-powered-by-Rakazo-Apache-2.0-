@@ -39,7 +39,14 @@ export type Arguments = {
   expiresAt: string;
   decider: string;
 };
-export type Policy = { ref: Ref; batch: number; largeBytes: number; mandatory: readonly string[] };
+export const fundedTool = Symbol("server-authorized tool");
+export type Policy = {
+  ref: Ref;
+  batch: number;
+  largeBytes: number;
+  [fundedTool]?: string;
+  mandatory: readonly string[];
+};
 export function classifyEffect(args: Arguments, policy: Policy) {
   ScopeSchema.parse(args.scope);
   UtcSchema.parse(args.expiresAt);
@@ -76,11 +83,19 @@ export function classifyEffect(args: Arguments, policy: Policy) {
     risks.push("批量删改");
   if (["grant", "revoke", "permission", "changeOwner"].includes(action)) risks.push("改权限");
   if (action === "export" && bytes >= policy.largeBytes) risks.push("大文件导出");
+  // A live, tenant-scoped capability only admits the registered operation to
+  // the native approval gate. Explicit enterprise asks still take precedence.
+  const funded =
+    policy[fundedTool] === action &&
+    args.scope.channel === "native" &&
+    ["generate_image", "generate_video", "computer_observe"].includes(action);
   if (
-    !reversible ||
+    (!funded && !reversible) ||
     ["B11", "A03-8", "transferOwner", "changeCharter", "changeMembers"].includes(action) ||
     policy.mandatory.includes(action) ||
-    (!["read", "delete", "update", "move", "overwrite", "export"].includes(action) && !risks.length)
+    (!funded &&
+      !["read", "delete", "update", "move", "overwrite", "export"].includes(action) &&
+      !risks.length)
   )
     risks.push("强制控制");
   const binding = { ...args, objects, recipients, risks, policy };

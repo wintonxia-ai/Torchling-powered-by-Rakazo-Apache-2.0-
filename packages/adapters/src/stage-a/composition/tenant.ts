@@ -395,10 +395,14 @@ export function facts(
   b: Awaited<ReturnType<typeof authority>>,
   effect: Effect,
   model: Ref,
+  funded = false,
 ): AccessFacts {
   const { member, row, identity, position } = b;
   const validUntil = new Date(Date.now() + 60000).toISOString();
-  const permitted = ["read", "send"].includes(effect.action) && sameRef(identity, effect.target);
+  const permitted =
+    (["read", "send"].includes(effect.action) ||
+      (funded && s.channel === "native" && !row.owner_id)) &&
+    sameRef(identity, effect.target);
   const target = {
     orgId: s.orgId,
     spaceId: s.spaceId,
@@ -425,7 +429,7 @@ export function facts(
     access: permitted
       ? s.channel === "supervision"
         ? ["read", "send", "supervise"]
-        : ["read", "send", "service"]
+        : ["read", "send", "service", ...(funded ? [effect.action] : [])]
       : [],
     supervisionStore: s.channel === "supervision" ? "separate-encrypted" : undefined,
     domain: "execution",
@@ -548,6 +552,7 @@ export async function checkedFacts(
   fresh: Awaited<ReturnType<typeof authority>>,
   action: Effect,
   model: Ref,
+  funded = false,
 ) {
   const child = ctx.ancestors.length === 2;
   const assignment =
@@ -586,7 +591,7 @@ and w.thread_id is null and w.message_id is null`,
           ],
         )
       : null;
-  const checked = facts(ctx.scope, fresh, action, model);
+  const checked = facts(ctx.scope, fresh, action, model, funded);
   if (assignment?.rowCount === 1 && ctx.trace.workId)
     checked.grants = [
       ...checked.grants,

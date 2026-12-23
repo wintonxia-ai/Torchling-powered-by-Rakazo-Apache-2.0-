@@ -37,6 +37,7 @@ import { WORK_REQUEST_DECISION_TOOL } from "../../tools/builtin-work.tool-defini
 import { platformFloor, renderPosition, systemSlot } from "../access/position.prompt.js";
 import { evolutionGate } from "../evolution/evolution-tools.js";
 import { digest, reference } from "../intent/digest.js";
+import { fundedTool } from "../intent/effects.js";
 import { windowParts, windowPort } from "../intent/window.js";
 import { buildStepRequest } from "../schedule/step-request.js";
 import type { State } from "./billing.js";
@@ -44,6 +45,7 @@ import { account, handle } from "./billing.js";
 import { observer } from "./evidence.js";
 import type { PhaseOneServices } from "./mount.js";
 import { withStageAServices } from "./mount.js";
+import type { PaidTools } from "./paid-tools.js";
 import { defaultExpression } from "./persona-prompt.js";
 import { regression } from "./regression.js";
 import { reviewServices } from "./review.js";
@@ -68,6 +70,7 @@ import {
 } from "./tenant.js";
 
 type RecordState = {
+  paid?: PaidTools;
   sourceDigest: string;
   persona: Awaited<ReturnType<typeof context>>["choice"]["persona"];
   model: AgentRunModel;
@@ -194,6 +197,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
       const sources = await currentSources(ctx);
       guardConditions(step.layers[3].constraints);
       guardPlatform(sources, step.layers[0], [step.layers.slice(1), step.tools], body);
+      return sources.find((source) => source.id === "enterprise")?.revision;
     }
     const verifyOutbound: A1Ports["verifyOutbound"] = async (ctx, step, signal) => {
       signal.throwIfAborted();
@@ -351,7 +355,16 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                 mode ? reference(s.botId, mode.revision, mode) : reference(s.botId, "0", null),
               )
           : undefined;
+        const paid =
+          !order &&
+          !scope.skillCase &&
+          !greeting &&
+          s.channel === "native" &&
+          !("ownPromptOnly" in scope && scope.ownPromptOnly)
+            ? await scope.paidTurn?.(s, r.pool)
+            : undefined;
         active.set(ctx.trace.inferenceId, {
+          paid,
           model,
           ctx,
           vision: choice.vision,
@@ -403,6 +416,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
         const named = hits.length === 1 ? hits[0]?.ref : undefined;
         return {
           ctx,
+          paid,
           evolution,
           tx: handle(),
           required: [],
@@ -485,6 +499,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
               step.tools = [...step.tools, WORK_REQUEST_DECISION_TOOL];
             for (const def of greeting ? [] : step.tools)
               if (
+                paid?.accepts(def) ||
                 (def.name === "work_request_decision" && canRequest) ||
                 (def.name === "skill_read" && ctx.skills.length) ||
                 isServicePostTool(def.name) ||
@@ -580,8 +595,8 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                 return t;
               }),
             );
-            await guard(ctx, step);
-            await regression(r, ctx, step, mode, budget.config().bounds);
+            const revision = await guard(ctx, step);
+            await regression(r, ctx, step, mode, budget.config().bounds, revision);
             return step;
           },
           encode(step, raw) {
@@ -623,7 +638,8 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
               tools: raw.tools.filter(
                 (t) =>
                   tools.has(t.name) &&
-                  (t.name === "skill_read" ||
+                  (paid?.accepts(t) ||
+                    t.name === "skill_read" ||
                     t.name === "delegate_member" ||
                     t.name === "work_request_decision" ||
                     isServicePostTool(t.name) ||
@@ -732,16 +748,46 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
         }
         await item.pin?.();
         const trace = observer(r, ctx, item.persona, step.layers[1]);
+        const paid = item.paid;
+        const sentTools: StepRequest["tools"][] = [];
+        const currentStep = () => {
+          if (paid?.spent())
+            return buildStepRequest(step.layers, [
+              ...step.tools.filter((t) => !paid.withdrawn(t.name)),
+              ...(paid.target() ? [ToolDefinitionSchema.parse(paid.leave)] : []),
+            ]);
+          return paid?.target()
+            ? buildStepRequest(step.layers, [
+                ...step.tools.filter((t) => t.name !== paid.enter.name),
+                ...[...paid.gui, paid.leave].map((t) =>
+                  ToolDefinitionSchema.parse({
+                    name: t.name,
+                    description: t.description,
+                    inputSchema: t.inputSchema,
+                  }),
+                ),
+              ])
+            : step;
+        };
         return {
           tx: handle(),
           ports,
+          computerTarget: paid?.target,
           async sent(body) {
+            if (paid) sentTools.push(currentStep().tools);
+            if (paid?.computer) {
+              const target = paid.target() ?? item.model;
+              state.targets ??= [];
+              state.targets.push({ model: target.id, provider: target.provider });
+            }
             state.sent = (state.sent ?? 0) + 1;
             await trace.sent(body);
           },
           async decode(body, target, abort, attempt) {
             abort.throwIfAborted();
-            if (target.provider !== item.model.provider || target.modelId !== item.model.id)
+            const expected = paid?.target() ?? item.model;
+            if (paid && !paid.spent() && !(await paid.current())) throw Error("付费工具授权已变化");
+            if (target.provider !== expected.provider || target.modelId !== expected.id)
               throw Error("模型目标变化");
             // Pi can reject an unadvertised tool before invoking executeTool. Classify
             // that attempt from its in-memory transcript before the next network send.
@@ -757,7 +803,9 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
               item.denyDepth?.();
             let projected: StepRequest;
             try {
-              projected = checkBody(body, step, attempt);
+              projected = paid
+                ? checkBody(body, currentStep(), attempt, sentTools)
+                : checkBody(body, step, attempt);
             } catch (error) {
               if (item.greeting && isGreetingToolDenial(error)) {
                 await transaction(r.pool, ctx.scope, (db) =>
@@ -783,12 +831,16 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
             const args = input.args ?? {};
             checkModelData(args, null);
             guardSources(await currentSources(ctx), args);
+            const bounded = paid?.permits(input.name) && (await paid.current());
+            if (bounded && !currentStep().tools.some((t) => t.name === input.name))
+              throw Error("工具不属于当前模型");
             return {
               policy: {
                 ref: reference("policy", ctx.authEpoch, ctx.identity),
                 batch: 5,
                 largeBytes: 65536,
                 mandatory: ["tool", "commit"],
+                ...(bounded ? { [fundedTool]: input.name } : {}),
               },
               args: {
                 scope: ctx.scope,
@@ -808,6 +860,10 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
             };
           },
           async facts(_ctx, effect) {
+            const funded =
+              paid?.permits(effect.action) &&
+              currentStep().tools.some((t) => t.name === effect.action) &&
+              (await paid.current());
             return transaction(r.pool, ctx.scope, async (db) =>
               checkedFacts(
                 db,
@@ -815,6 +871,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                 await authority(r, db, ctx.scope, ctx.trace),
                 effect,
                 ctx.selectedModel!,
+                funded,
               ),
             );
           },

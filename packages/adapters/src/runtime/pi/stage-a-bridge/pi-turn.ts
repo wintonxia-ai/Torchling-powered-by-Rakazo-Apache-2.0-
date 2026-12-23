@@ -59,9 +59,8 @@ import {
 import type { agentToolDefinitions, ToolHost, toAgentTools } from "../tools/pi-runtime-tools.js";
 import { describeToolActivity, redactAskUserDetailInMessage } from "../tools/pi-runtime-tools.js";
 import { observedPiStream } from "../usage/pi-usage.js";
-
 import type { StageAPiHooks } from "./hooks.js";
-import { checkOutboundSystem } from "./hooks.js";
+import { checkOutboundSystem, withdrawTool } from "./hooks.js";
 
 const MAX_REJECTED_REQUESTS = 5;
 // Some OpenAI-compatible models return EOS immediately after a tool result
@@ -489,23 +488,31 @@ export function preparePiTurn(setup: PiTurnSetup) {
           agent.steer({ role: "user", content: finishedShells, timestamp: Date.now() });
       },
       prepareNextTurnWithContext: async (turn, turnSignal) => {
-        const update = computer
-          ? {
-              context: {
-                ...turn.context,
-                tools,
-                messages:
-                  modeState.mode === "main" && computerSpan
-                    ? withoutThinkingFrom(turn.context.messages, ...computerSpan)
-                    : turn.context.messages,
-              },
-              model: activeStreamTarget.model,
-              thinkingLevel: thinkingLevelFor(
-                activeStreamTarget.model,
-                activeStreamTarget.config.thinkingLevel,
-              ),
-            }
-          : undefined;
+        const withdraw = (
+          request as typeof request & { [withdrawTool]?: (name: string) => boolean }
+        )[withdrawTool];
+        if (stageA?.beforeOutbound && withdraw) {
+          tools = tools.filter((t) => !withdraw(t.name));
+          agent.state.tools = tools;
+        }
+        const update =
+          computer || withdraw
+            ? {
+                context: {
+                  ...turn.context,
+                  tools,
+                  messages:
+                    modeState.mode === "main" && computerSpan
+                      ? withoutThinkingFrom(turn.context.messages, ...computerSpan)
+                      : turn.context.messages,
+                },
+                model: activeStreamTarget.model,
+                thinkingLevel: thinkingLevelFor(
+                  activeStreamTarget.model,
+                  activeStreamTarget.config.thinkingLevel,
+                ),
+              }
+            : undefined;
         if (!request.claimSteering) return update;
         if (
           turnSignal?.aborted ||

@@ -14,6 +14,7 @@ import { personSpeaker } from "../../runtime/context/history-speakers.js";
 import { hasThreadPressure } from "../../runtime/context/thread-pressure.js";
 import { currentAccess } from "../../stage-a/access/dispatch-guard.js";
 import { platformFloor } from "../../stage-a/access/position.prompt.js";
+import { paidTurn } from "../../stage-a/composition/paid-tools.js";
 import { renderPersonaIdentity } from "../../stage-a/composition/persona-prompt.js";
 import { resolveRuntimeDefaults, virtualMode } from "../../stage-a/composition/runtime-defaults.js";
 import { backgroundHelpersAllowed } from "../../tasks/background-helpers.js";
@@ -225,6 +226,7 @@ export async function runModelTurn(
             deps,
             {
               ...run,
+              paidTurn: paidTurn(ctx, input),
               peerMessage,
               forwardLetter: (letter) => forwardOwnerLetter(deps, orgId, run, letter),
               consult: (target, question) =>

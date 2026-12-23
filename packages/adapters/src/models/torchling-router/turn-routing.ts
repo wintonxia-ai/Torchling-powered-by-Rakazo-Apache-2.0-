@@ -24,6 +24,7 @@ import { delegationGuidance } from "./routing-guide.js";
 import { designWorkflow, workflowRunEntry } from "./workflow-designer.js";
 
 export type Scope = {
+  paidTurn?: import("../../stage-a/composition/paid-tools.js").PaidTurn;
   order?: {
     delegation?: Readonly<{
       ancestors: readonly string[];

@@ -342,7 +342,7 @@ function useActiveBar({
     const generation = generationRef.current;
     setError("");
     setNotice("");
-    if (!mode && value.trim().toLowerCase() === "/compact") {
+    if (!mode && ["/compact", "/压缩上下文"].includes(value.trim().toLowerCase())) {
       close();
       ctx.preview();
       return "";

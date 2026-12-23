@@ -446,7 +446,7 @@ it("shows member panel with management actions", async () => {
     .mockResolvedValueOnce(okMessages());
   await renderAtGroup();
   await flush();
-  const memberBtn = container.querySelector('button[aria-label="群成员"]') as HTMLElement;
+  const memberBtn = container.querySelector('button[aria-label="群聊设置"]') as HTMLElement;
   await act(async () => {
     memberBtn.click();
   });
@@ -477,7 +477,7 @@ it("shows leave button when canLeave is true", async () => {
     .mockResolvedValueOnce(okMessages());
   await renderAtGroup();
   await flush();
-  const memberBtn = container.querySelector('button[aria-label="群成员"]') as HTMLElement;
+  const memberBtn = container.querySelector('button[aria-label="群聊设置"]') as HTMLElement;
   await act(async () => {
     memberBtn.click();
   });

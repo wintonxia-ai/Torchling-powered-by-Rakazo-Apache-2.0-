@@ -75,8 +75,12 @@ export function maxToolCallsPerTurn(env: NodeJS.ProcessEnv = process.env): numbe
   return Number(raw);
 }
 
-export function toAgentTools(toolDefs: readonly ConnectorTool[], host: ToolHost): AgentTool[] {
-  const { listed, deferred } = partitionTools(toolDefs);
+export function toAgentTools(
+  toolDefs: readonly ConnectorTool[],
+  host: ToolHost,
+  exact = false,
+): AgentTool[] {
+  const { listed, deferred } = partitionTools(toolDefs, exact);
   const named = namedAgentTools(listed);
   const listedByExposedName = named.map(({ tool, name }) => ({ ...tool, name }));
   const tools = named.map(({ tool, name }) =>
@@ -111,8 +115,8 @@ const PAGE_CHANGING_TOOL_NAMES = new Set([
 ]);
 
 /** Each tool's definition under the name the model calls it, as toAgentTools exposes it. */
-export function agentToolDefinitions(toolDefs: readonly ConnectorTool[]) {
-  const { listed, deferred } = partitionTools(toolDefs);
+export function agentToolDefinitions(toolDefs: readonly ConnectorTool[], exact = false) {
+  const { listed, deferred } = partitionTools(toolDefs, exact);
   return new Map([
     ...deferred.map((tool) => [tool.name, tool] as const),
     ...namedAgentTools(listed).map(({ tool, name }) => [name, tool] as const),

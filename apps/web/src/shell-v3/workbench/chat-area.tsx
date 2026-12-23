@@ -20,6 +20,7 @@ import { GoalPrompt } from "../../pages/torchling/goals/GoalPrompt";
 import { cancelHighlight, useHistoryAction } from "../../pages/torchling/history-jump";
 import { ThreadMeetingCard } from "../../pages/torchling/meetings/MeetingPreFlightCard";
 import { EvolutionProposalInbox } from "../../stage-a/evolution/EvolutionProposalInbox";
+import { ManagedDesktop } from "../../stage-a/runtime/ManagedDesktop";
 import type { Card } from "./target";
 import { DeskContext } from "./target";
 import { useInsight } from "./use-insight";
@@ -279,6 +280,28 @@ export function WorkbenchChatArea({
             header={
               <ChatHeader
                 // ChatHeader also uses the truthiness of this node to identify the embedded layout.
+                desktopAction={
+                  embedded &&
+                  active &&
+                  userId &&
+                  !inGroup &&
+                  !groupId &&
+                  space &&
+                  "personalMainBotId" in space &&
+                  space.personalMainBotId &&
+                  space.id === active.spaceId &&
+                  activeSnapshot?.threadId === active.threadId &&
+                  !activeSnapshot.groupId &&
+                  (!activeSnapshot.botId || activeSnapshot.botId === active.id) ? (
+                    <ManagedDesktop
+                      key={active.id}
+                      uid={userId}
+                      botId={active.id}
+                      spaceId={active.spaceId}
+                      chat
+                    />
+                  ) : null
+                }
                 embeddedActions={
                   embedded && personal && active ? (
                     <Link

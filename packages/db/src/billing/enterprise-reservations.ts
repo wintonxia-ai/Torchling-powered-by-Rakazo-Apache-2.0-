@@ -198,6 +198,48 @@ async function fitsBudget(
   return true;
 }
 
+async function monthlyLimit(db: PoolClient, org: string) {
+  const {
+    rows: [policy],
+  } = await db.query(
+    `SELECT month_cap_cny,allow_premium_video,updated_by
+ FROM torchling_governance.org_monthly_budgets WHERE org_id=$1 FOR SHARE`,
+    [org],
+  );
+  let cap: string | null | undefined = policy?.month_cap_cny;
+  // Online 30 stores the administrator's UI limit separately. Never make a
+  // configured limit ineffective by preferring a higher limit in the other table.
+  const hasPoolBudget = await db.query(
+    "SELECT to_regclass('torchling_governance.enterprise_model_budgets') IS NOT NULL AS present",
+  );
+  if (hasPoolBudget.rows[0]?.present) {
+    const poolLimit = await db.query(
+      "SELECT monthly_budget_cny::text AS cap FROM torchling_governance.enterprise_model_budgets WHERE org=$1 FOR SHARE",
+      [org],
+    );
+    const configured: string | undefined = poolLimit.rows[0]?.cap;
+    if (configured !== undefined && (cap == null || Number(configured) < Number(cap)))
+      cap = configured;
+  }
+  return { cap, policy };
+}
+
+// Capability discovery never spends money. Each real call still takes the
+// advisory lock, prices the actual request and reserves the full upper bound.
+export async function enterpriseFundsAvailable(org: string, pool?: Pool) {
+  if (!org || org !== companyWorkspaceOrg()) return false;
+  return withEnterpriseLedger(async (db) => {
+    const { cap } = await monthlyLimit(db, org);
+    if (cap == null || !(Number(cap) > 0)) return false;
+    const month = (
+      await db.query(
+        "SELECT to_char(clock_timestamp() AT TIME ZONE 'Asia/Shanghai','YYYY-MM') AS month",
+      )
+    ).rows[0].month;
+    return fitsBudget(db, org, month, "0.000001", cap);
+  }, pool);
+}
+
 export async function reserveEnterpriseSpend(
   call: EnterpriseCall,
   pool?: Pool,
@@ -211,28 +253,8 @@ export async function reserveEnterpriseSpend(
   return withEnterpriseLedger(async (db) => {
     // Separate statements: the sum must see the preceding lock holder's commit.
     await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,31))", [org]);
-    const {
-      rows: [policy],
-    } = await db.query(
-      `SELECT month_cap_cny,allow_premium_video,updated_by
- FROM torchling_governance.org_monthly_budgets WHERE org_id=$1 FOR SHARE`,
-      [org],
-    );
-    let cap: string | null | undefined = policy?.month_cap_cny;
-    // Online 30 stores the administrator's UI limit separately. Never make a
-    // configured limit ineffective by preferring a higher limit in the other table.
-    const hasPoolBudget = await db.query(
-      "SELECT to_regclass('torchling_governance.enterprise_model_budgets') IS NOT NULL AS present",
-    );
-    if (hasPoolBudget.rows[0]?.present) {
-      const poolLimit = await db.query(
-        "SELECT monthly_budget_cny::text AS cap FROM torchling_governance.enterprise_model_budgets WHERE org=$1 FOR SHARE",
-        [org],
-      );
-      const configured: string | undefined = poolLimit.rows[0]?.cap;
-      if (configured !== undefined && (cap == null || Number(configured) < Number(cap)))
-        cap = configured;
-    }
+    const { cap: limit, policy } = await monthlyLimit(db, org);
+    let cap = limit;
     // An absent cap keeps existing chat and vision online. Paid media needs
     // explicit funding. A configured zero freezes every kind, including probes.
     if (cap == null && (call.kind === "image" || call.kind === "video")) cap = "0";

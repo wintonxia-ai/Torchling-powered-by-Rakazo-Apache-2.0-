@@ -21,6 +21,7 @@ type Loaded = { args: Arguments; policy: Policy; approvalId?: string };
 export type BoundServices = {
   ports: A1Ports;
   initial: AuthorizedTurn["initial"];
+  computerTarget?: AuthorizedTurn["computerTarget"];
   sent?: AuthorizedTurn["sent"];
   decode: AuthorizedTurn["decode"];
   signal: AbortSignal;
@@ -49,6 +50,7 @@ export function connectTurn(service: BoundServices): AuthorizedTurn {
     initial,
     signal,
     decode: service.decode,
+    computerTarget: service.computerTarget,
     sent: service.sent,
     bindClaimTransaction(client) {
       signal.throwIfAborted();

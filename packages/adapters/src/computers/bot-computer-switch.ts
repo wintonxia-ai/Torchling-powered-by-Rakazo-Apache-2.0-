@@ -8,6 +8,7 @@ import {
   hasActiveComputerControl,
   IsolationError,
   isRecordNotFound,
+  managedDesktop,
   recordComputerRunEnd,
 } from "@rakazo/db";
 import { toComputerRef } from "./computer-lifecycle.js";
@@ -32,12 +33,26 @@ export async function switchBotComputer(
   actor: Actor,
   botId: string,
   mode: ComputerMode,
+  managed?: boolean,
 ): Promise<{ bot: Bot; switched: boolean }> {
   const bot = await deps.repos.getBot(actor, botId);
   if (!bot.computer) throw new IsolationError();
+  if (
+    managed !== undefined &&
+    (managed !== (mode === "dedicated") || !(await managedDesktop(deps.prisma, actor, botId)))
+  )
+    throw new IsolationError();
   const currentMode = bot.computer.scope === "dedicated" ? "dedicated" : "team";
   if (currentMode === mode) {
-    return { bot: await deps.repos.setBotComputer(actor, bot.id, mode), switched: false };
+    return {
+      bot: await deps.repos.setBotComputer(
+        actor,
+        bot.id,
+        mode,
+        ...(managed === undefined ? [] : ([managed] as const)),
+      ),
+      switched: false,
+    };
   }
   const claimed = await deps.prisma.$transaction(async (tx) => {
     await tx.$queryRaw`SELECT id FROM computers WHERE id = ${bot.computerId} FOR UPDATE`;
@@ -81,7 +96,15 @@ export async function switchBotComputer(
       await recordComputerRunEnd(deps.prisma, bot.computer, "stopped");
       await endTeachingWithLease(deps, actor.spaceId, bot.computer.controlLeaseId);
     }
-    return { bot: await deps.repos.setBotComputer(actor, bot.id, mode), switched: true };
+    return {
+      bot: await deps.repos.setBotComputer(
+        actor,
+        bot.id,
+        mode,
+        ...(managed === undefined ? [] : ([managed] as const)),
+      ),
+      switched: true,
+    };
   } catch (error) {
     // Removing the bot mid-switch also deletes its dedicated computer.
     if (isRecordNotFound(error)) throw new ClientError("NOT_FOUND", "Not Found");

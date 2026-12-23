@@ -37,7 +37,9 @@ export function ChatHeader({
   onTogglePanel,
   onCall,
   embeddedActions,
+  desktopAction,
 }: {
+  desktopAction?: ReactNode;
   embeddedActions?: ReactNode;
   inGroup: boolean;
   active: Bot | undefined;
@@ -165,7 +167,7 @@ export function ChatHeader({
           onClick={onTogglePanel}
           aria-label={
             embedded
-              ? `${inGroup ? (activeGroup?.name ?? t`Group`) : active?.name}，资料与设置`
+              ? `${inGroup ? (activeGroup?.name ?? t`Group`) : active?.name}，${inGroup ? "群聊设置" : "资料与设置"}`
               : undefined
           }
           title={panelOpen ? "收起资料与设置" : "打开资料与设置"}
@@ -193,6 +195,9 @@ export function ChatHeader({
                 : active?.name}
             </span>
           </span>
+          {embedded && inGroup && (
+            <span className="shrink-0 text-label text-muted-foreground">群聊设置</span>
+          )}
           {embedded && (
             <ChevronRight
               aria-hidden="true"
@@ -233,6 +238,7 @@ export function ChatHeader({
             {t`Routines`}
           </Button>
         ) : null}
+        {embeddedBot && desktopAction}
         {isValidElement<{ to?: string; children: ReactNode }>(embeddedActions) &&
         embeddedActions.type === Link &&
         typeof embeddedActions.props.to === "string" &&

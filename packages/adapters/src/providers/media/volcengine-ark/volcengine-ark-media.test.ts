@@ -105,13 +105,14 @@ it.each(["doubao-seedance-2.6", "doubao-seedance-2-6-261215"])(
   },
 );
 
-it("checks the six published IDs and the exact MiMo vision pair", () => {
+it("checks the seven published IDs and the exact MiMo vision pair", () => {
   expect(
     enterprisePresets.filter((x) => x.modelId.startsWith("doubao-")).map((x) => x.modelId),
   ).toEqual([
     "doubao-seed-evolving",
     "doubao-seed-2-2-turbo-261215",
     "doubao-seedream-5-5-261028",
+    "doubao-seedream-5-0-pro-260628",
     "doubao-seedream-5-0-flash-260915",
     "doubao-seedance-2-6-flash-261215",
     "doubao-seedance-2-6-261215",
@@ -137,4 +138,21 @@ it("requires explicit enterprise authorization on both premium IDs and rejects c
     ).toBeUndefined();
     expect(authorizedEnterpriseMedia(provider, `${modelId}-unknown`, enabled)).toBeUndefined();
   }
+});
+
+it.each([
+  ["1536x1536", 300000],
+  ["2048x2048", 600000],
+] as const)("prices one Seedream Pro image at %s", async (imageSize, microsCny) => {
+  const imageModel = "doubao-seedream-5-0-pro-260628";
+  const provider = new VolcengineArkMediaProvider({ apiKey, imageModel, imageSize });
+  api.mockResolvedValue({ data: [{ url: "fixture" }] });
+  expect(await provider.generateImage(input, ctx)).toMatchObject({
+    receipt: { microsCny, sku: imageModel },
+  });
+  expect(api.mock.calls[0]?.[4]).toMatchObject({
+    model: imageModel,
+    size: imageSize,
+    sequential_image_generation: "disabled",
+  });
 });

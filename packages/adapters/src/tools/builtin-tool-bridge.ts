@@ -99,10 +99,15 @@ export function isDeferredTool(name: string): boolean {
 }
 
 /** Splits a run's offered tools into the ones listed to the model and the deferred built-ins. */
-export function partitionTools(tools: readonly ConnectorTool[]): {
+export function partitionTools(
+  tools: readonly ConnectorTool[],
+  exact = false,
+): {
   listed: ConnectorTool[];
   deferred: ConnectorTool[];
 } {
+  // An independently verified Stage-A list must survive serialization unchanged.
+  if (exact) return { listed: [...tools], deferred: [] };
   // A narrowly routed skill task already selected its tools. Show their real schemas
   // directly so the Bot can supply the body or sample without a discovery round.
   if (

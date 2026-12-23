@@ -18,6 +18,7 @@ export async function regression(
   step: StepRequest,
   mode: Mode,
   bounds: Resources,
+  standardRevision?: string,
 ) {
   if (!mode) return;
   const bytes = JSON.stringify(step);
@@ -82,6 +83,8 @@ export async function regression(
   }
   const detail = {
     revision: mode.revision,
+    standardRevision: standardRevision ?? null,
+    platformBytes: Buffer.byteLength(step.layers[0]),
     caution: mode.dims.caution,
     passed,
     groups: passed.length,

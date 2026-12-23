@@ -14,6 +14,7 @@ const refetch = vi.fn();
 vi.mock("../../torchling/permissions/client", () => ({
   usePolicy: () => ({ query: { data: { skills: [], connectors: [] }, refetch } }),
 }));
+let prepare: ReturnType<typeof useQuickBar>["prepare"];
 function QuickBar() {
   const bar = useQuickBar({
     botId: "bot",
@@ -22,6 +23,7 @@ function QuickBar() {
     field: { current: null },
     pick: vi.fn(),
   });
+  prepare = bar.prepare;
   return (
     <>
       {bar.toolbar}
@@ -57,6 +59,12 @@ it.each(["owner", "admin", "member"])(
       await click("技能与指令");
       expect(menu().textContent).toContain("压缩上下文");
       expect(menu().textContent).not.toMatch(/连接器|暂无可用连接/);
+      await act(async () =>
+        [...menu().querySelectorAll("button")]
+          .find((b) => b.textContent?.includes("压缩上下文"))!
+          .click(),
+      );
+      expect(document.body.textContent).toContain("保留摘要继续聊");
     } finally {
       await act(async () => root.unmount());
       root.queryClient.clear();
@@ -65,3 +73,28 @@ it.each(["owner", "admin", "member"])(
     }
   },
 );
+
+it("opens a preview for the literal Chinese command without sending it as chat", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubEnv("VITE_TORCHLING_V3", "1");
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createQueryRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <EnterpriseAccess.Provider value={{ uid: "self", admin: false }}>
+          <QuickBar />
+        </EnterpriseAccess.Provider>,
+      ),
+    );
+    await act(async () => {
+      expect(await prepare("/压缩上下文")).toBe("");
+    });
+    expect(document.body.textContent).toContain("保留摘要继续聊");
+  } finally {
+    await act(async () => root.unmount());
+    root.queryClient.clear();
+    host.remove();
+    vi.unstubAllEnvs();
+  }
+});

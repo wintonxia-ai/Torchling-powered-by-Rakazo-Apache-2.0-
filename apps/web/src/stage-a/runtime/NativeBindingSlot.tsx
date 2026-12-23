@@ -5,6 +5,7 @@ import { BindingAction, BotSummary } from "./BotBindingSection";
 import type { Center } from "./harness-api";
 import type { Selection } from "./harness-target-resolver";
 import { completeTarget, resolveDraft } from "./harness-target-resolver";
+import { ManagedDesktops } from "./ManagedDesktop";
 
 export type NativeRecord = {
   botId: string;
@@ -69,6 +70,8 @@ function Single({ botId, center }: { botId: string; center: Center }) {
   return (
     <>
       <BotSummary bot={bot} />
+      <ManagedDesktops uid={data.uid} bots={[bot]} />
+      <p className="text-body-sm font-medium">本机配对电脑</p>
       {bot.binding?.health !== "legacy_binding" &&
         (data.nodes.length ? (
           <Button

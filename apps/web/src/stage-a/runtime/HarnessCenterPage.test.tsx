@@ -15,12 +15,22 @@ vi.mock("@lingui/react/macro", async (original) => ({
   ...(await original<Record<string, unknown>>()),
   Trans: ({ children }: { children: ReactNode }) => children,
 }));
+const managed = vi.hoisted(() => ({ status: vi.fn(), setComputer: vi.fn() }));
+vi.mock("../../lib/query/rpc", async (original) => ({
+  ...(await original<typeof import("../../lib/query/rpc")>()),
+  rpcForSpace: () => ({
+    computer: { status: managed.status },
+    bots: { setComputer: managed.setComputer },
+  }),
+}));
 const request = vi.fn<typeof fetch>();
 const endpoint = "/api/v1/torchling/stage-a/runtime";
 const directory = { uid: "member", spaces: [{ id: "home", kind: "private" }] };
 let root: ReturnType<typeof createQueryRoot>;
 let host: HTMLDivElement;
 beforeEach(() => {
+  managed.status.mockReset().mockResolvedValue({ botId: "test", state: "stopped" });
+  managed.setComputer.mockReset().mockResolvedValue({});
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("matchMedia", () => ({
     matches: true,
@@ -786,5 +796,37 @@ it.each([false, true])(
     await click("重试原请求");
     expect(calls()).toHaveLength(2);
     expect(calls()[0]?.[1]?.body).toBe(calls()[1]?.[1]?.body);
+  },
+);
+
+it.each([true, false])(
+  "toggles only an owned managed desktop from directory or binding (single %s)",
+  async (single) => {
+    let enabled = false;
+    managed.status.mockImplementation(async () => ({
+      botId: "test",
+      state: enabled ? "running" : "stopped",
+      managedDesktop: { enabled },
+    }));
+    managed.setComputer.mockImplementation(async (input) => {
+      enabled = input.managedDesktop;
+      return {};
+    });
+    await show(data, directory, single);
+    await settle();
+    expect(document.body.textContent).toContain("托管云电脑（企业隔离桌面）");
+    await click("开启托管云电脑");
+    expect(managed.setComputer).toHaveBeenCalledWith({
+      botId: "test",
+      mode: "dedicated",
+      managedDesktop: true,
+    });
+    expect(button("查看实时桌面")).toBeTruthy();
+    await click("关闭托管云电脑");
+    expect(managed.setComputer).toHaveBeenLastCalledWith({
+      botId: "test",
+      mode: "team",
+      managedDesktop: false,
+    });
   },
 );

@@ -610,6 +610,7 @@ export function botsRoutes(ctx: RouterContext) {
           context.actor,
           input.botId,
           input.mode,
+          input.managedDesktop,
         );
         if (switched)
           deps.analytics?.capture(context.actor.userId, {

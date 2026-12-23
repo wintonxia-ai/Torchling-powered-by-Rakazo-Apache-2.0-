@@ -10,6 +10,7 @@ import { useHarnessCenter } from "./harness-api";
 import type { Catalog, Computer } from "./harness-schemas";
 import type { Selection } from "./harness-target-resolver";
 import { completeTarget, resolveDraft } from "./harness-target-resolver";
+import { ManagedDesktops } from "./ManagedDesktop";
 
 export function DirectoryStatus({ center }: { center: Center }) {
   return (
@@ -116,6 +117,7 @@ function Workspace({
       >
         <div className="mx-auto w-full max-w-5xl space-y-6 px-3 pt-4 pb-10 md:px-5">
           <DirectoryNotice center={center} data={data} />
+          <ManagedDesktops uid={data.uid} bots={data.bots} />
           <ComputerResourceSection {...{ center, data, selected, select, local, open, setOpen }} />
           <section
             ref={panel}

@@ -24,10 +24,12 @@ import {
   resolveDefaultComputerMode,
   teamComputerUserId,
 } from "../computers/computers.js";
+import { desktopSetting } from "../computers/managed-desktop.js";
 import type { Prisma, PrismaClient } from "../database/client.js";
 import { isUniqueViolation } from "../database/prisma-errors.js";
 import { BotSectionNameConflictError, IsolationError } from "../database/scope.js";
 import { withTransactionRetry } from "../database/transaction-retry.js";
+import { companyWorkspaceOrg } from "../spaces/company-workspace.js";
 import { lockSpaceForContentCreation } from "../spaces/spaces.js";
 import { createThreadMessageInTransaction } from "../threads/messages.js";
 import { withNewestThreadMessages } from "../threads/preview-messages.js";
@@ -699,7 +701,12 @@ export function createRepos(
       });
     },
 
-    async setBotComputer(actor: Actor, botId: string, mode: ComputerMode): Promise<Bot> {
+    async setBotComputer(
+      actor: Actor,
+      botId: string,
+      mode: ComputerMode,
+      managed?: boolean,
+    ): Promise<Bot> {
       const bot = await prisma.bot.findFirst({
         where: { id: botId, spaceId: actor.spaceId },
         include: { computer: true },
@@ -722,6 +729,25 @@ export function createRepos(
             botId,
             kind,
           });
+          if (
+            managed !== undefined ||
+            (companyWorkspaceOrg() && bot.computer?.scope === "dedicated")
+          ) {
+            if (bot.computer && bot.computer.id !== computer.id)
+              await tx.spaceSettingOverride.deleteMany({
+                where: desktopSetting(actor, botId, bot.computer.id),
+              });
+            if (managed === true) {
+              if (mode !== "dedicated" || computer.kind !== "docker" || bot.userId !== actor.userId)
+                throw new IsolationError();
+              const marker = desktopSetting(actor, botId, computer.id);
+              await tx.spaceSettingOverride.upsert({
+                where: { spaceId_userId_setting: marker },
+                create: marker,
+                update: {},
+              });
+            }
+          }
           return tx.bot.update({
             where: { id: botId },
             data: { computerId: computer.id },

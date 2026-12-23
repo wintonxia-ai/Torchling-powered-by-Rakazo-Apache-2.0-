@@ -88,6 +88,7 @@ async function liveBotLeaseHolder(
   };
 }
 
+import { managedDesktop } from "@rakazo/db";
 export async function computerStatus(
   deps: RouterDeps,
   actor: Actor,
@@ -106,7 +107,9 @@ export async function computerStatus(
     }),
     spaceIsShared(deps.prisma, actor.spaceId),
   ]);
-  return toComputerStatus(botId, bot.computer, work, shared, actor.userId);
+  const status = toComputerStatus(botId, bot.computer, work, shared, actor.userId);
+  const managed = await managedDesktop(deps.prisma, actor, botId);
+  return managed ? { ...status, managedDesktop: managed } : status;
 }
 
 /** Whether this person holds this bot's user control, so they may drive its screen. */
