@@ -464,6 +464,30 @@ async function publicBots(pool: Pool, org: string, session: Session, catalog: Re
   // a new statement snapshot for the final audience and database collation.
   const fresh = await resources(pool, org, session, null, "audience", names);
   if (!fresh) return null;
+  // A home-scope LEFT JOIN cannot see representative_posts stored under the
+  // resource Space's Bot RLS. Recheck only missing flags under that exact Space,
+  // after the lock wait, without returning recipients to the app.
+  for (const item of fresh) {
+    const { bot, space } = item;
+    if (spaces.get(bot) !== space || item.readOnlyReason || item.canOpenProfile !== false) continue;
+    const { rows } = await runAsTenant({ userId, spaceId: space }, () =>
+      pool.query<Pick<Resource, "allMembers" | "canOpenProfile">>(
+        `SELECT ${publicBotAudienceSql},${publicBotProfileSql}
+       FROM torchling_governance.public_bot_catalog c
+       JOIN public.bots b ON b.id=c.bot AND b."spaceId"=c.space
+       JOIN public.spaces s ON s.id=c.space AND s."organizationId"=c.org
+       LEFT JOIN torchling_governance.representative_posts p ON p.bot=c.bot
+       LEFT JOIN torchling_governance.workspace_requests w ON w.id=p.request AND w.org=c.org AND w.result_id=c.bot AND w.state='approved'
+       WHERE c.org=$1 AND c.bot=$3 AND c.space=$4 AND ${publicBotThreadSql}
+         AND current_setting('app.user_id',true)=$2 AND current_setting('app.space_id',true)=$4
+         AND current_setting('app.rls_bypass',true)='off'
+         AND torchling_governance.bot_access_workspace($1,$2,b.id,c.space)=c.catalog`,
+        [org, userId, bot, space],
+      ),
+    );
+    if (!rows[0]) spaces.delete(bot);
+    else Object.assign(item, rows[0]);
+  }
   return fresh.flatMap(({ bot, space, allMembers, canOpenProfile, readOnlyReason }) =>
     spaces.get(bot) === space
       ? [

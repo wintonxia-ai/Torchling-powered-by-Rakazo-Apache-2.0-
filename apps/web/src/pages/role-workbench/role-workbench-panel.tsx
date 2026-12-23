@@ -116,77 +116,98 @@ export function RoleWorkbenchPanel({
         {bots.length ? "请选择要查看的 Bot。" : "当前空间没有可查看的 Bot。"}
       </Empty>
     );
+  // The detail response, never the presence of a profile alone, grants editing.
+  const project = !!projectProfile || positionKind === "project" || instance?.kind === "project";
+  const profile = instance?.projectProfile ?? projectProfile;
+  const readOnly =
+    instance?.edit === false ||
+    instance?.kind === "public" ||
+    (instance && (instance.id !== bot.id || instance.space !== bot.spaceId)) ||
+    (project && !(instance?.kind === "project" && instance.edit && profile));
+  const passport = !readOnly && canEditPassport;
   return (
     <SpaceRpcProvider key={bot.id} spaceId={bot.spaceId}>
       <PrivateDetailShell
         key={initial}
         selector={selector}
-        canEditPassport={canEditPassport}
+        readOnly={!!readOnly}
+        canEditPassport={passport}
         instance={instance}
         initial={initial}
         bot={bot}
         close={close}
-        actions={actions}
+        actions={readOnly ? undefined : actions}
         refresh={refresh}
       >
-        {(tab) => (
-          <>
-            {tab === "persona" && (
-              <>
-                <LiveSlot name="ModeEditor" objectId={bot.id} spaceId={bot.spaceId} />
-                <Preferences bot={bot} kind={positionKind} />
-              </>
-            )}
-            {tab === "positions" && <Positions bot={bot} team={team} positionKind={positionKind} />}
-            {tab === "skills" &&
-              (projectProfile ? (
+        {(tab) =>
+          readOnly ? (
+            <p>{bot.name} · 只读</p>
+          ) : (
+            <>
+              {tab === "persona" && (
                 <>
-                  <p>此项目实例已配置 {projectProfile.skills.length} 条技能记录。</p>
-                  {projectProfile.skills.map((s) => (
-                    <p key={s.id + s.version}>
-                      {s.id}
-                      <span className="mx-2 text-muted-foreground">{s.version}</span>
-                      <span>{s.state}</span>
-                    </p>
-                  ))}
-                  <p>技能变更须按项目岗位授权办理。</p>
+                  <LiveSlot name="ModeEditor" objectId={bot.id} spaceId={bot.spaceId} />
+                  <Preferences bot={bot} kind={positionKind} />
                 </>
-              ) : (
-                <BotSkills bot={bot} />
-              ))}
-            {tab === "workflow" &&
-              (projectProfile ? (
-                <ProjectWorkflows profile={projectProfile} />
-              ) : (
-                <BotWorkflows bot={bot} teamId={instance?.team} />
-              ))}
-            {tab === "memory" && <KnowledgeSection botId={bot.id} profile />}
-            {tab === "apps" && (team ? <TeamApps bot={bot} /> : <BotApps bot={bot} />)}
-            {tab === "card" && (
-              <>
-                <InstanceCard bot={bot} refresh={refresh} />
-                {user && (
-                  <PassportSlot
-                    uid={user}
-                    spaceId={bot.spaceId}
-                    botId={bot.id}
-                    canEdit={canEditPassport}
-                  />
-                )}
-              </>
-            )}
-            {tab === "computer" &&
-              user &&
-              (projectProfile ? (
-                <p>
-                  {projectProfile.bound ? "已绑定电脑" : "尚未绑定电脑"}
-                  。项目实例只展示绑定状态，个人设备由实例所有人管理。
-                </p>
-              ) : (
-                <Bindings key={bot.id} uid={user} spaceId={bot.spaceId} botId={bot.id} />
-              ))}
-          </>
-        )}
+              )}
+              {tab === "positions" && (
+                <Positions bot={bot} team={team} positionKind={positionKind} />
+              )}
+              {tab === "skills" &&
+                (profile ? (
+                  <>
+                    <p>此项目实例已配置 {profile.skills.length} 条技能记录。</p>
+                    {profile.skills.map((s) => (
+                      <p key={s.id + s.version}>
+                        {s.id}
+                        <span className="mx-2 text-muted-foreground">{s.version}</span>
+                        <span>{s.state}</span>
+                      </p>
+                    ))}
+                    <p>技能变更须按项目岗位授权办理。</p>
+                  </>
+                ) : (
+                  <BotSkills bot={bot} />
+                ))}
+              {tab === "workflow" &&
+                (profile ? (
+                  <ProjectWorkflows profile={profile} />
+                ) : (
+                  <BotWorkflows bot={bot} teamId={instance?.team} />
+                ))}
+              {project && (tab === "memory" || tab === "apps") && (
+                <p>此项配置仅对获授权的管理者可见。</p>
+              )}
+              {!project && tab === "memory" && <KnowledgeSection botId={bot.id} profile />}
+              {!project &&
+                tab === "apps" &&
+                (team ? <TeamApps bot={bot} /> : <BotApps bot={bot} />)}
+              {tab === "card" && (
+                <>
+                  <InstanceCard bot={bot} refresh={refresh} />
+                  {user && (
+                    <PassportSlot
+                      uid={user}
+                      spaceId={bot.spaceId}
+                      botId={bot.id}
+                      canEdit={passport}
+                    />
+                  )}
+                </>
+              )}
+              {tab === "computer" &&
+                user &&
+                (profile ? (
+                  <p>
+                    {profile.bound ? "已绑定电脑" : "尚未绑定电脑"}
+                    。项目实例只展示绑定状态，个人设备由实例所有人管理。
+                  </p>
+                ) : (
+                  <Bindings key={bot.id} uid={user} spaceId={bot.spaceId} botId={bot.id} />
+                ))}
+            </>
+          )
+        }
       </PrivateDetailShell>
     </SpaceRpcProvider>
   );

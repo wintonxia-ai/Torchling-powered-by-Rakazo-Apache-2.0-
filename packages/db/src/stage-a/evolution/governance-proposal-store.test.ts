@@ -82,14 +82,20 @@ it("uses one home key even for different targets, before charging quota", async 
   ).rejects.toMatchObject({ status: 409, code: "IDEMPOTENCY_KEY_REUSED" });
   expect(query.mock.calls.some(([sql]) => sql.includes("count(*)"))).toBe(false);
 });
-it("checks owner, default organization and explicit team scope", async () => {
-  for (const rows of [[], [{ id: randomUUID(), is_default: true }]]) {
-    const ctx = context(async () => ({ rows }));
-    await expect(requireCharterTarget(ctx, randomUUID())).rejects.toMatchObject({ status: 403 });
-    await expect(
-      requireCharterTarget({ ...ctx, team: { ...team, personal: false } }, randomUUID()),
-    ).rejects.toMatchObject({ status: 403 });
-  }
+it("permits a verified default target and rejects absent or cross-team targets", async () => {
+  const id = randomUUID();
+  const own = { id, is_default: true };
+  const ctx = context(async () => ({ rows: [own] }));
+  await expect(requireCharterTarget(ctx, id)).resolves.toEqual(own);
+  await expect(
+    requireCharterTarget(
+      context(async () => ({ rows: [] })),
+      id,
+    ),
+  ).rejects.toMatchObject({ status: 403 });
+  await expect(
+    requireCharterTarget({ ...ctx, team: { ...team, personal: false } }, id),
+  ).rejects.toMatchObject({ status: 403 });
 });
 it("withholds standards and protects every reserved skill before parsing", async () => {
   const ctx = context(async () => ({ rows: [] }));

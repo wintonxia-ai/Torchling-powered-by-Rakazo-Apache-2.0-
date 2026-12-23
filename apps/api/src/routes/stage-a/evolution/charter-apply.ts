@@ -17,7 +17,7 @@ export async function prepareCharter({ db, s, row, plan }: Apply): Promise<Prepa
     rollbackSnapshot: { teamId, revision: beforeRevision, charter: d.beforeCharter },
     async publish(eventId) {
       const updated = await db.query(
-        `UPDATE torchling_governance.ai_organizations SET charter=$1,revision=revision+1
+        `UPDATE torchling_governance.${d.isDefault ? "confirmed_default_charters" : "ai_organizations"} SET charter=$1,revision=revision+1
  WHERE id=$2::uuid AND owner_id=$3 AND org=$4 AND revision=$5::int AND encode(sha256(convert_to(charter,'UTF8')),'hex')=$6 RETURNING revision`,
         [d.afterCharter, teamId, s.userId, s.orgId, beforeRevision, d.beforeDigest],
       );

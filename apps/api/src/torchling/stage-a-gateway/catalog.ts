@@ -22,8 +22,24 @@ import type { ReadonlyOperations } from "./operations.js";
 
 export async function ownedSpaces(db: PoolClient, s: Scope) {
   await requireHome(db, s);
+  const home = await db.query(
+    `SELECT 1 FROM public.space_members sm
+    JOIN public.spaces sp ON sp.id=sm."spaceId" AND sp."organizationId"=sm."organizationId"
+    JOIN public.member m ON m."organizationId"=sm."organizationId" AND m."userId"=sm."userId"
+    JOIN public."user" u ON u.id=m."userId"
+    WHERE sm."organizationId"=$1 AND sm."spaceId"=$2 AND sm."userId"=$3 AND sm.role='owner'
+      AND sp."pausedAt" IS NULL AND sp."deletingAt" IS NULL AND u."deactivatedAt" IS NULL
+      AND m.role IN ('owner','admin','member')
+      AND NOT EXISTS(SELECT 1 FROM public.space_members other WHERE other."spaceId"=$2 AND other."userId"<>$3)`,
+    tenantKeys(s),
+  );
+  if (home.rowCount !== 1) throw new RuntimeFailure("FORBIDDEN");
   const { rows } = await db.query<{ id: string; name: string }>(
-    `SELECT space_id AS id,name FROM torchling_governance.ai_organizations WHERE org=$1 AND owner_id=$2 AND service_scope = 'internal' ORDER BY space_id`,
+    `SELECT a.space_id AS id,a.name FROM torchling_governance.ai_organizations a
+      JOIN public.space_members sm ON sm."spaceId"=a.space_id AND sm."organizationId"=a.org AND sm."userId"=a.owner_id AND sm.role='owner'
+      WHERE a.org=$1 AND a.owner_id=$2 AND a.service_scope='internal' AND a.archived_at IS NULL
+      AND NOT EXISTS(SELECT 1 FROM public.space_members other WHERE other."spaceId"=a.space_id AND other."userId"<>a.owner_id)
+      ORDER BY a.space_id`,
     [s.orgId, s.userId],
   );
   return [{ id: s.spaceId, name: "我的私人 Bot" }, ...rows];
@@ -38,10 +54,17 @@ export async function ownedBots(db: PoolClient, s: Scope, botId?: string) {
     avatar: string;
   }>(
     `SELECT b.id AS "botId",b.name,coalesce(b.description,'') job,b.color,b."avatarSet"::text avatar
- FROM public.bots b WHERE b."spaceId"=$2 AND b."userId"=$3 AND ($4::text IS NULL OR b.id=$4)
+ FROM public.bots b
+ JOIN public.spaces s ON s.id=b."spaceId" AND s."organizationId"=$1 AND s."pausedAt" IS NULL AND s."deletingAt" IS NULL
+ JOIN public.space_members sm ON sm."spaceId"=s.id AND sm."organizationId"=$1 AND sm."userId"=$3 AND sm.role='owner'
+ JOIN public.member m ON m."organizationId"=$1 AND m."userId"=$3 AND m.role IN ('owner','admin','member')
+ JOIN public."user" u ON u.id=m."userId" AND u."deactivatedAt" IS NULL
+ WHERE b."spaceId"=$2 AND b."userId"=$3 AND ($4::text IS NULL OR b.id=$4)
  AND b."archivedAt" IS NULL AND b."parentBotId" IS NULL AND b."spawnKey" IS NULL
  AND (EXISTS (SELECT FROM torchling_governance.personal_workspaces h WHERE h.org=$1 AND h.space=$2 AND h.uid=$3)
- OR EXISTS (SELECT FROM torchling_governance.ai_organizations a WHERE a.org=$1 AND a.space_id=$2 AND a.owner_id=$3 AND a.service_scope = 'internal'))
+ OR EXISTS (SELECT FROM torchling_governance.ai_organizations a WHERE a.org=$1 AND a.space_id=$2 AND a.owner_id=$3 AND a.service_scope = 'internal' AND a.archived_at IS NULL
+ AND EXISTS(SELECT 1 FROM torchling_governance.ai_org_members am WHERE am.ai_org=a.id AND am.bot=b.id)))
+ AND NOT EXISTS(SELECT 1 FROM public.space_members other WHERE other."spaceId"=$2 AND other."userId"<>$3)
  AND NOT EXISTS(SELECT FROM torchling_governance.representative_posts WHERE bot=b.id)
  AND NOT EXISTS(SELECT FROM torchling_governance.public_bot_resource_spaces WHERE bot=b.id)
  AND NOT EXISTS(SELECT FROM torchling_governance.excluded_runtime_bots WHERE bot_id=b.id)

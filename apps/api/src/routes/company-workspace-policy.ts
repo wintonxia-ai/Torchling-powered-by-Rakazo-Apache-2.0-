@@ -3,6 +3,8 @@ import type { Actor, AgentSkill } from "@rakazo/contracts";
 import type { CompanySpace, PrismaClient } from "@rakazo/db";
 import { companySpaces, companyWorkspaceOrg, isTextAnswerableAsk, pendingAskIn } from "@rakazo/db";
 
+import { isPlatformSkill } from "@rakazo/db/stage-a";
+
 // In a conversation-only space the caller can send/read messages, but cannot gain
 // an editing capability through a newly added RPC or replay a configuration approval.
 const conversation = new Set([
@@ -70,6 +72,35 @@ const teamBoard = new Set([
 ]);
 // Only platform listings. Template origins are scoped by both user and space.
 const catalogReads = new Set(["bots.templates", "marketplace.catalog"]);
+// A persona write must carry its optimistic baseline and no unrelated settings.
+function profileChange(fields: Record<string, unknown>, project = false) {
+  const edits = Object.keys(fields).filter((key) => key !== "botId");
+  if (
+    project &&
+    edits.length &&
+    edits.every((key) =>
+      key === "teamChatRules"
+        ? typeof fields[key] === "string"
+        : key === "teamChatAmbientEnabled" && typeof fields[key] === "boolean",
+    )
+  )
+    return true;
+  if (
+    edits.length === 2 &&
+    typeof fields.instructions === "string" &&
+    typeof fields.expectedInstructions === "string"
+  )
+    return true;
+  return (
+    edits.length > 0 &&
+    edits.every(
+      (key) =>
+        ["name", "description", "color", "avatarSet"].includes(key) &&
+        typeof fields[key] === "string",
+    )
+  );
+}
+
 export type CompanyRpcDiagnostic = {
   spaceKind?: CompanySpace["kind"];
   reasonCode?: string;
@@ -106,6 +137,17 @@ export async function checkCompanyRpc(
     input.skillId.startsWith("builtin:")
   )
     return refuse("BUILTIN_READ_ONLY");
+  if (
+    (op.startsWith("agentSkills.") || op.startsWith("skills.")) &&
+    !["agentSkills.list", "agentSkills.get", "skills.list", "skills.get"].includes(op) &&
+    input &&
+    typeof input === "object" &&
+    isPlatformSkill(
+      "skillId" in input ? input.skillId : null,
+      "sourceKind" in input ? input.sourceKind : null,
+    )
+  )
+    return refuse("PLATFORM_SKILL_READ_ONLY");
   const list = op === "agentSkills.list";
   if (op === "agentSkills.get" || list) {
     const lookup = list ? (input ?? {}) : input;
@@ -279,6 +321,7 @@ export async function checkCompanyRpc(
           AND NOT EXISTS(SELECT FROM torchling_governance.representative_posts p WHERE p.bot=b.id)
           AND NOT EXISTS(SELECT FROM torchling_governance.public_bot_catalog c WHERE c.bot=b.id)))
           AND (${op === "bots.restore"}::boolean OR b."archivedAt" IS NULL) AND s."pausedAt" IS NULL AND s."deletingAt" IS NULL
+          AND NOT EXISTS(SELECT FROM public.space_members other WHERE other."spaceId"=s.id AND other."userId"<>h.uid)
           AND sm.role='owner' AND m.role IN ('member','admin','owner') AND u."deactivatedAt" IS NULL`;
       if (!owned) return refuse("BOT_NOT_OWNED");
     }
@@ -333,7 +376,9 @@ export async function checkCompanyRpc(
       { id: string }[]
     >`SELECT a.id FROM torchling_governance.ai_organizations a
     JOIN public.space_members m ON m."spaceId"=a.space_id AND m."organizationId"=a.org AND m."userId"=a.owner_id
-    WHERE a.org=${org} AND a.owner_id=${actor.userId} AND a.space_id=${actor.spaceId} AND m.role='owner'`;
+    WHERE a.org=${org} AND a.owner_id=${actor.userId} AND a.space_id=${actor.spaceId} AND m.role='owner'
+    AND a.service_scope='internal' AND a.archived_at IS NULL
+    AND NOT EXISTS(SELECT FROM public.space_members other WHERE other."spaceId"=a.space_id AND other."userId"<>a.owner_id)`;
     if (!owned) return refuse("SKILL_OWNER_REQUIRED");
     if (op === "agentSkills.update" || op === "agentSkills.remove") {
       if (
@@ -355,6 +400,46 @@ export async function checkCompanyRpc(
     return;
   }
   if (current.kind === "project" && catalogReads.has(op)) return;
+  if (current.kind === "project" && !conversation.has(op)) {
+    const admin = !!(await db.member.findFirst({
+      where: {
+        organizationId: org,
+        userId: actor.userId,
+        role: { in: ["owner", "admin"] },
+        user: { deactivatedAt: null },
+      },
+      select: { id: true },
+    }));
+    // An ordinary project member has no configuration or approval authority.
+    if (!admin && !current.manager) return refuse("PROJECT_MANAGER_REQUIRED");
+    const restore = op === "bots.restoreInstructions";
+    if (op === "bots.update" || restore) {
+      const fields = (input ?? {}) as Record<string, unknown>;
+      const bot = fields.botId;
+      if (typeof bot !== "string" || !bot) return refuse("BOT_ID_REQUIRED");
+      if (
+        !admin &&
+        !(restore
+          ? typeof fields.versionId === "string" &&
+            typeof fields.expectedInstructions === "string" &&
+            Object.keys(fields).length === 3
+          : profileChange(fields, true))
+      )
+        return refuse("PROJECT_BOT_FIELDS");
+      const [target] = await db.$queryRaw<{ id: string }[]>`SELECT b.id FROM public.bots b
+        JOIN torchling_governance.visible_workspaces(${org},${actor.userId}) v ON v.id=b."spaceId"
+        WHERE b.id=${bot} AND v.id=${actor.spaceId} AND v.kind='project' AND (v.manager OR ${admin}::boolean)
+        AND b."archivedAt" IS NULL AND b."parentBotId" IS NULL AND b."spawnKey" IS NULL
+        AND NOT torchling_governance.project_read_only(${org},v.id)
+        AND torchling_governance.bot_access_workspace(${org},${actor.userId},b.id,v.id)=v.id
+        AND NOT EXISTS(SELECT FROM torchling_governance.representative_posts p WHERE p.bot=b.id)
+        AND NOT EXISTS(SELECT FROM torchling_governance.public_bot_catalog c WHERE c.bot=b.id)`;
+      if (!target) return refuse("PROJECT_BOT_SCOPE");
+      return;
+    }
+    if (!admin) return refuse("PROJECT_ACTION_RESTRICTED");
+    if (op.startsWith("organizations.")) return;
+  }
   // Keep instance memory separate from account knowledge. The actor, current
   // appointment and (for edits) the document must all name the same instance.
   const memoryDocument = op === "memory.update" || op === "memory.remove";
@@ -366,7 +451,6 @@ export async function checkCompanyRpc(
   ) {
     const target = memoryFields.botId;
     const document = memoryFields.documentId;
-    const write = memoryDocument || op === "memory.create";
     if (
       typeof target !== "string" ||
       !target ||
@@ -395,7 +479,7 @@ export async function checkCompanyRpc(
       WHERE a.org=${org} AND a.owner_id=${actor.userId} AND a.space_id=${actor.spaceId}
         AND b.id=${target} AND b."archivedAt" IS NULL AND b."parentBotId" IS NULL
         AND s."pausedAt" IS NULL AND s."deletingAt" IS NULL
-        AND (NOT ${write}::boolean OR a.is_default IS FALSE OR m.role IN ('owner','admin'))
+        AND a.service_scope='internal' AND a.archived_at IS NULL
         AND NOT EXISTS(SELECT FROM public.space_members other WHERE other."spaceId"=s.id AND other."userId"<>a.owner_id)`;
     if (!owner) return refuse("MEMORY_OWNER_REQUIRED");
     if (memoryDocument && typeof document === "string") {
@@ -443,24 +527,7 @@ export async function checkCompanyRpc(
     const bot = teamAction ? fields.botId : null;
     if (teamAction && (typeof bot !== "string" || !bot || fields.groupId != null))
       return refuse("TEAM_ACTION_SCOPE");
-    if (op === "bots.update") {
-      const edits = Object.keys(fields).filter((key) => key !== "botId");
-      // Persona writes always carry a baseline. Other settings cannot ride along.
-      const persona =
-        edits.length === 2 &&
-        typeof fields.instructions === "string" &&
-        typeof fields.expectedInstructions === "string";
-      if (
-        !persona &&
-        (!edits.length ||
-          edits.some(
-            (key) =>
-              !["name", "description", "color", "avatarSet"].includes(key) ||
-              typeof fields[key] !== "string",
-          ))
-      )
-        return refuse("TEAM_BOT_FIELDS");
-    }
+    if (op === "bots.update" && !profileChange(fields)) return refuse("TEAM_BOT_FIELDS");
     const [owned] = await db.$queryRaw<
       { id: string }[]
     >`SELECT a.id FROM torchling_governance.ai_organizations a
@@ -469,7 +536,7 @@ export async function checkCompanyRpc(
       JOIN public.member m ON m."organizationId"=a.org AND m."userId"=a.owner_id AND m.role IN ('member','owner','admin')
       JOIN public."user" u ON u.id=m."userId" AND u."deactivatedAt" IS NULL
       WHERE a.org=${org} AND a.owner_id=${actor.userId} AND a.space_id=${actor.spaceId}
-        AND (NOT ${op === "bots.update" || op === "bots.restoreInstructions"}::boolean OR a.is_default IS FALSE OR m.role IN ('owner','admin'))
+        AND a.service_scope='internal' AND a.archived_at IS NULL
         AND (${bot}::text IS NULL OR EXISTS (
           SELECT 1 FROM torchling_governance.ai_org_members am
           JOIN public.bots b ON b.id=am.bot AND b."spaceId"=a.space_id AND b."userId"=a.owner_id

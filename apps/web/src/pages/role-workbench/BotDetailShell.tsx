@@ -324,7 +324,7 @@ export function PrivateDetailShell({
           size={42}
           identity={bot.id}
           avatarSet={bot.avatarSet}
-          disabled={save.pending}
+          disabled={props.readOnly || save.pending}
           onChange={(color, avatarSet) => save.run({ color, avatarSet })}
         />
       }

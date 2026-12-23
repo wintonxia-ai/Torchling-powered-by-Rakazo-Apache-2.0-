@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { governanceSkillCatalog } from "@rakazo/contracts/stage-a";
 import {
   createDb,
   createPool,
@@ -66,45 +67,47 @@ it("denies platform writes before opening a database transaction", async () => {
   const actor = { userId: admin, spaceId: home } as Session["actor"];
   const session = async () => ({ actor, sessionId: "test" });
   const app = new Hono();
-  const skill = "platform:gov:create-ai-org";
+  expect(governanceSkillCatalog).toHaveLength(7);
   const expected = { code: "PLATFORM_SKILL_READONLY" };
   try {
     mountBotSkillBindings(app, {} as ReturnType<typeof createPool>, origin, session);
     mountPersonalPositions(app, {} as ReturnType<typeof createPool>, origin, session);
-    for (const [path, body] of [
-      ["bot-skills", { skill, action: "unbind", sourceKind: "custom" }],
-      ["bot-skills", { skill: "shadow", sourceKind: "platform_builtin", action: "mount" }],
-      ["personal-positions", { action: "update", skillRefs: [{ skill }] }],
-    ] as const) {
-      const response = await app.request("/api/v1/torchling/" + path, {
-        method: "POST",
-        headers: {
-          cookie: "local",
-          origin,
-          "x-rakazo-space-id": home,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify(body),
-      });
-      expect(response.status).toBe(403);
-      expect(await response.json()).toMatchObject(expected);
+    for (const { skill } of governanceSkillCatalog) {
+      for (const [path, body] of [
+        ["bot-skills", { skill, action: "unbind", sourceKind: "custom" }],
+        ["bot-skills", { skill: "shadow", sourceKind: "platform_builtin", action: "mount" }],
+        ["personal-positions", { action: "update", skillRefs: [{ skill }] }],
+      ] as const) {
+        const response = await app.request("/api/v1/torchling/" + path, {
+          method: "POST",
+          headers: {
+            cookie: "local",
+            origin,
+            "x-rakazo-space-id": home,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify(body),
+        });
+        expect(response.status).toBe(403);
+        expect(await response.json()).toMatchObject(expected);
+      }
+      const svc = createAgentSkillsService({} as Parameters<typeof createAgentSkillsService>[0]);
+      for (const op of [
+        svc.remove(actor, skill),
+        svc.update(actor, { skillId: skill } as Parameters<typeof svc.update>[1]),
+      ])
+        await expect(op).rejects.toMatchObject({ ...expected, status: 403 });
+      await expect(
+        submitEvolution(
+          {} as Parameters<typeof submitEvolution>[0],
+          "skill",
+          { skillId: skill },
+          "run",
+          "propose_skill_draft",
+          "id",
+        ),
+      ).rejects.toMatchObject({ ...expected, status: 403 });
     }
-    const svc = createAgentSkillsService({} as Parameters<typeof createAgentSkillsService>[0]);
-    for (const op of [
-      svc.remove(actor, skill),
-      svc.update(actor, { skillId: skill } as Parameters<typeof svc.update>[1]),
-    ])
-      await expect(op).rejects.toMatchObject({ ...expected, status: 403 });
-    await expect(
-      submitEvolution(
-        {} as Parameters<typeof submitEvolution>[0],
-        "skill",
-        { skillId: skill },
-        "run",
-        "propose_skill_draft",
-        "id",
-      ),
-    ).rejects.toMatchObject({ ...expected, status: 403 });
   } finally {
     vi.unstubAllEnvs();
   }
@@ -125,7 +128,9 @@ it.runIf(!!disposable)(
     )
       throw Error("需要隔离测试库");
     const url = (role: string) => "postgresql://" + role + "@127.0.0.1:" + port + "/" + disposable;
-    const appDb = createDb(url("rakazo_app"), { encryptContent: false });
+    const appUrl = new URL(url("rakazo_app"));
+    if (process.env.PGP_TEST_APP_PASSWORD) appUrl.password = process.env.PGP_TEST_APP_PASSWORD;
+    const appDb = createDb(appUrl.href, { encryptContent: false });
     const pool = createPool(url("rakazo_app")),
       evo = createDb(url("rakazo_stage_a_evolution"), { encryptContent: false, poolMax: 10 }),
       fixture = createPool(url("pgp_fixture"));
@@ -442,7 +447,7 @@ it.runIf(!!disposable)(
       expect(
         await request("/" + standard + "/preview", undefined, memberHome, member),
       ).toMatchObject({ status: 403, code: "ENTERPRISE_ADMIN_REQUIRED" });
-      await sql("UPDATE public.member SET role='admin' WHERE id=$1", [member]);
+      await sql("UPDATE public.member SET role='owner' WHERE id=$1", [member]);
       const role = (role: "admin" | "member") =>
         runAsSystem("test organization administration", () =>
           setOrganizationMemberRole(appDb.prisma, {
@@ -468,7 +473,19 @@ it.runIf(!!disposable)(
       const retry = await role("member");
       expect(retry.demotedEpoch).toBe(demotedEpoch);
       expect([200, 403, 409]).toContain(race.status);
-      expect(await preview(defaultCard)).toMatchObject({ status: 403 });
+      // Losing enterprise authority does not revoke a personal evolution team.
+      expect(await preview(defaultCard)).toMatchObject({ status: 409, code: "ALREADY_DECIDED" });
+      const mine = await submit("org_charter", {
+        ...charter,
+        targetOrgId: defaultId,
+        baseRevision: 2,
+        charter: "本人调整纲领",
+      });
+      expect(await confirm(mine, await command(mine))).toMatchObject({
+        status: 200,
+        readback: { teamId: defaultId, afterRevision: 3 },
+      });
+      expect(await preview(old)).toMatchObject({ status: 403 });
       await role("admin");
       const next = race.status === 200 ? { ...revision, version: "V4", baseRevision: 3 } : v3;
       const fresh = await submit("enterprise_standard", next);

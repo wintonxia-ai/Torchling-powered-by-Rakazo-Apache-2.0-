@@ -24,14 +24,14 @@ export async function modeSpace(
   current: string,
   botId: string,
 ) {
-  const spaces = await visible(pool, org, userId);
+  const spaces = await runAsTenant({ spaceId: current, userId }, () => visible(pool, org, userId));
   const home = spaces.some((s) => s.id === current && s.kind === "private");
   for (const { id: spaceId, kind } of spaces) {
     if (spaceId !== current && !(home && kind === "ai-organization")) continue;
     const bot = await runAsTenant({ spaceId, userId }, () =>
       pool.query(
-        'select 1 from public.bots where id=$1 and "spaceId"=$2 and "userId"=$3 and "archivedAt" is null',
-        [botId, spaceId, userId],
+        'select 1 from public.bots where id=$1 and "spaceId"=$2 and ("userId"=$3 or $4::boolean) and "archivedAt" is null',
+        [botId, spaceId, userId, kind === "project"],
       ),
     );
     if (bot.rowCount === 1) return spaceId;

@@ -66,7 +66,18 @@ export function mountViews(app: Hono, m: Mount) {
     });
     return transact(pool, scope, async (db) => {
       const bot = await db.query(
-        'select 1 from public.bots b join torchling_governance.visible_workspaces($4,$3) v on v.id=b."spaceId" where b.id=$1 and b."spaceId"=$2 and b."userId"=$3 and b."archivedAt" is null for share of b',
+        `select 1 from public.bots b join torchling_governance.visible_workspaces($4,$3) v on v.id=b."spaceId"
+          join public.member m on m."organizationId"=$4 and m."userId"=$3
+          where b.id=$1 and b."spaceId"=$2 and b."archivedAt" is null
+          and b."parentBotId" is null and b."spawnKey" is null
+          and torchling_governance.bot_access_workspace($4,$3,b.id,v.id)=v.id
+          and not exists(select from torchling_governance.representative_posts p where p.bot=b.id)
+          and ((v.kind='project' and (v.manager or m.role in ('owner','admin'))
+                 and not torchling_governance.project_read_only($4,v.id))
+            or (v.kind in ('private','ai-organization') and b."userId"=$3
+                and torchling_governance.workspace_private_bot($4,$3,v.id,b.id)
+                and not exists(select from public.space_members other where other."spaceId"=v.id and other."userId"<>$3)))
+          for share of b`,
         [botId, spaceId, userId, org],
       );
       if (bot.rowCount !== 1) return null;

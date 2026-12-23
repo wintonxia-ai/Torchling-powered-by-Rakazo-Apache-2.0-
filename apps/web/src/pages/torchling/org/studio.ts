@@ -55,6 +55,7 @@ export type Instance = {
   pending: boolean;
   linked?: boolean;
   roles: string[];
+  roleNames?: string[];
   positionRevision: number;
   subject: string | null;
   projectProfile?: {
@@ -100,10 +101,12 @@ export const families: Record<Family, string> = {
 export function roleName(instance: Instance) {
   if (instance.pending) return "待负责人确认";
   const label =
+    instance.roleNames?.join("、") ||
     instance.roles
       .map((id) => catalog.roles.find((r) => r.id === id)?.name)
       .filter(Boolean)
-      .join("、") || (instance.roles.length ? "自定义岗位" : "");
+      .join("、") ||
+    (instance.roles.length ? "自定义岗位" : "");
   if (instance.kind === "public") return label ? `公共服务 · ${label}` : "公共服务岗";
   if (instance.kind === "project") return label ? `项目岗 · ${label}` : "项目服务岗";
   if (instance.kind === "private") {

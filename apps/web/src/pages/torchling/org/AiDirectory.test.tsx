@@ -26,6 +26,18 @@ it("distinguishes a personal assistant, general assistance and confirmed positio
   expect(roleName({ ...blank, kind: "public" })).toBe("公共服务岗");
   expect(roleName({ ...blank, kind: "project" })).toBe("项目服务岗");
 });
+it("uses active appointment names even for a read-only visitor", () => {
+  for (const kind of ["project", "public"] as const)
+    expect(
+      roleName({
+        ...blank,
+        kind,
+        edit: false,
+        roles: ["position/fixture"],
+        roleNames: ["交付协调员"],
+      }),
+    ).toContain("交付协调员");
+});
 it("distinguishes a hidden role from a confirmed empty seat and a pending assignment", () => {
   expect(roleName({ ...blank, edit: false })).toBe("岗位未公开");
   const seat = { ...blank, kind: "team", team: "org" } as const;

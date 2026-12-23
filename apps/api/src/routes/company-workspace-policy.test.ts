@@ -14,6 +14,7 @@ vi.mock("@rakazo/db", () => ({
     { id: "managed", kind: "shared", manager: true },
     { id: "shared", kind: "shared", manager: false },
     { id: "project", kind: "project", manager: false },
+    { id: "managed-project", kind: "project", manager: true },
   ],
 }));
 const actor = { userId: "member", spaceId: "team" } as Actor;
@@ -53,6 +54,7 @@ describe("company skill detail", () => {
       const findFirst = vi.fn(async (): Promise<{ role: string } | null> => ({ role: "member" }));
       const db = {
         spaceMember: { findFirst },
+        member: { findFirst: async () => null },
         $queryRaw: async () => [],
       } as unknown as PrismaClient;
       const read = vi.fn(async () => {
@@ -153,7 +155,12 @@ describe("AI organization catalog access", () => {
   it("rejects a shared working context and permits listings for an authorized project member", async () => {
     for (const spaceId of ["shared", "project", "invisible"]) {
       const check = (op: string) =>
-        checkCompanyRpc({} as PrismaClient, { ...actor, spaceId }, op.split("."), {});
+        checkCompanyRpc(
+          { member: { findFirst: async () => null } } as unknown as PrismaClient,
+          { ...actor, spaceId },
+          op.split("."),
+          {},
+        );
       for (const op of ["marketplace.catalog", "bots.templates"]) {
         if (spaceId !== "project")
           await expect(check(op)).rejects.toMatchObject({ code: "FORBIDDEN" });
@@ -450,6 +457,10 @@ it("isolates the catalogue from foreign principals without granting table access
   expect(helper).toContain("FROM PUBLIC");
   expect(helper).toContain("TO rakazo_app");
   expect(sql).toContain("bot_principal_active(org_id, b.id)");
+  const online = read(`${root}prod-install/37-four-space-rbac-and-role-visibility.sql`);
+  expect(online).toContain("principal.organization_id=ob.organization_id");
+  expect(online).toContain("ob.platform_organization_id=company");
+  expect(online).not.toContain("f.organization_id=company");
   const studio = read(`${root}organization/studio.sql`);
   expect(studio).not.toContain("f.organization_id=company");
   expect(studio.match(/f.organization_id=ob.organization_id/g)).toHaveLength(4);
@@ -463,4 +474,85 @@ it("isolates the catalogue from foreign principals without granting table access
   for (const file of [route, read("../torchling/mount.ts")])
     expect(file).toContain("publicBotProfileSql");
   expect(route).toContain('t."groupId" IS NULL AND t."externalConversationId" IS NULL');
+});
+
+describe("project profile capabilities", () => {
+  const check = (path: string, input: object, spaceId = "managed-project") =>
+    checkCompanyRpc(
+      {
+        member: { findFirst: async () => null },
+        $queryRaw: async (_sql: TemplateStringsArray, ...args: unknown[]) =>
+          args.includes("local") ? [{ id: "local" }] : [],
+      } as unknown as PrismaClient,
+      { ...actor, spaceId },
+      path.split("."),
+      input,
+    );
+  const denied = { code: "FORBIDDEN", status: 403 };
+  it.each([
+    "crossSpaceCommunication",
+    "fleetManagement",
+    "thinkingLevel",
+    "disabledBuiltinTools",
+    "modelId",
+    "futureSetting",
+    "enterprise_standard",
+    "passport",
+  ])("G1 blocks %s even alongside a safe field", async (key) => {
+    await expect(
+      check("bots.update", { botId: "local", name: "safe", [key]: false }),
+    ).rejects.toMatchObject(denied);
+  });
+  it.each([
+    "mcp.create",
+    "mcp.list",
+    "vault.create",
+    "vault.list",
+    "bots.setComputer",
+    "bots.create",
+    "memory.write",
+    "memory.create",
+    "memory.update",
+    "memory.remove",
+    "skills.bind",
+    "bots.approve",
+    "organizations.members.update",
+  ])("G1 blocks %s", async (op) => {
+    await expect(check(op, { botId: "local" })).rejects.toMatchObject(denied);
+  });
+  it("G2 rejects a different project by ID or space", async () => {
+    await expect(check("bots.update", { botId: "other", name: "x" })).rejects.toMatchObject(denied);
+    await expect(
+      check("bots.update", { botId: "local", spaceId: "project", name: "x" }),
+    ).rejects.toMatchObject(denied);
+  });
+  it("G3 denies project members", async () => {
+    await expect(
+      check("bots.update", { botId: "local", name: "x" }, "project"),
+    ).rejects.toMatchObject(denied);
+  });
+  it("G4 rejects service identity and enterprise writes", async () => {
+    await expect(check("bots.update", { botId: "service", name: "x" })).rejects.toMatchObject(
+      denied,
+    );
+    for (const method of ["enterprise_standard", "passport.update", "enterpriseProfile.update"])
+      await expect(check(method, { botId: "local" })).rejects.toMatchObject(denied);
+  });
+  it("supports identity and version-checked preferences", async () => {
+    for (const patch of [
+      { name: "new" },
+      { teamChatRules: "group", teamChatAmbientEnabled: false },
+      { color: "gray", avatarSet: "organic" },
+      { description: "intro" },
+      { instructions: "new", expectedInstructions: "old" },
+    ])
+      await expect(check("bots.update", { botId: "local", ...patch })).resolves.toBeUndefined();
+    await expect(
+      check("bots.restoreInstructions", {
+        botId: "local",
+        versionId: "v",
+        expectedInstructions: "old",
+      }),
+    ).resolves.toBeUndefined();
+  });
 });

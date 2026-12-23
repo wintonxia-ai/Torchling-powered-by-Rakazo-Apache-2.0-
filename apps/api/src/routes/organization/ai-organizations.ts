@@ -206,8 +206,12 @@ export function mountAiOrganizations(
           >`INSERT INTO torchling_governance.ai_org_changes(ai_org,author,base_revision,charter)
             SELECT id,owner_id,revision,${op.charter} FROM torchling_governance.ai_organizations
             WHERE id=${op.id}::uuid AND org=${org} AND owner_id=${uid} AND revision=${op.revision}
-              AND (is_default IS FALSE OR EXISTS (SELECT FROM public.member m WHERE m."organizationId"=${org}
-                AND m."userId"=${uid} AND m.role IN ('owner','admin'))) RETURNING id`;
+              AND archived_at IS NULL AND service_scope='internal'
+              AND EXISTS(SELECT FROM public.space_members sm JOIN public.spaces s ON s.id=sm."spaceId"
+                WHERE sm."organizationId"=ai_organizations.org AND sm."userId"=ai_organizations.owner_id AND sm.role='owner'
+                AND s.id=ai_organizations.space_id AND s."pausedAt" IS NULL AND s."deletingAt" IS NULL)
+              AND NOT EXISTS(SELECT FROM public.space_members other WHERE other."spaceId"=ai_organizations.space_id
+                AND other."userId"<>ai_organizations.owner_id) RETURNING id`;
           if (!change) throw new ClientError("CONFLICT", "组织状态已更新，请刷新后重试");
           return change;
         }
@@ -250,7 +254,11 @@ export function mountAiOrganizations(
           (SELECT jsonb_build_object('id',d.id,'charter',d.charter) FROM torchling_governance.ai_org_changes d
            WHERE d.ai_org=a.id AND d.author=${uid} AND d.base_revision=a.revision AND d.approved_at IS NULL ORDER BY d.created_at DESC LIMIT 1) AS pending
           FROM torchling_governance.ai_organizations a JOIN public.spaces s ON s.id=a.space_id AND s."deletingAt" IS NULL AND s."pausedAt" IS NULL
-          WHERE a.org=${org} AND a.owner_id=${uid} AND a.archived_at IS NULL ORDER BY a.is_default DESC,a.created_at`;
+          WHERE a.org=${org} AND a.owner_id=${uid} AND a.archived_at IS NULL AND a.service_scope='internal'
+            AND s."organizationId"=a.org AND EXISTS(SELECT FROM public.space_members own
+              WHERE own."organizationId"=a.org AND own."spaceId"=a.space_id AND own."userId"=a.owner_id AND own.role='owner')
+            AND NOT EXISTS(SELECT FROM public.space_members other WHERE other."spaceId"=a.space_id AND other."userId"<>a.owner_id)
+          ORDER BY a.is_default DESC,a.created_at`;
         const [capability] = await tx.$queryRaw<
           { allowed: boolean }[]
         >`SELECT EXISTS(SELECT FROM torchling_governance.gov_employee(${session.sessionId}) e

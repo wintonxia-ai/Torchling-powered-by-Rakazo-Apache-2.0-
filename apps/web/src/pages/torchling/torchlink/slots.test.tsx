@@ -357,6 +357,59 @@ it("does not mount an adapter when the probe reports unconfigured", async () => 
   expect(host.querySelector(".torchlink-mount-root")).toBeNull();
   expect(proxyCalls()).toHaveLength(0);
 });
+it.each([false, true])(
+  "gates the project card and mailbox independently (edit=%s)",
+  async (edit) => {
+    const projectProfile = { skills: [], workflows: [], routines: 0, bound: false };
+    const current = {
+      id: bot.internalId,
+      name: bot.name,
+      description: "项目简介",
+      spaceId: "home",
+      color: "gray",
+    };
+    await show(
+      <RoleWorkbenchPanel
+        initial="card"
+        bots={[current as Bot]}
+        onSelectBot={() => {}}
+        positionKind="project"
+        projectProfile={projectProfile}
+        instance={{
+          ...current,
+          space: "home",
+          kind: "project",
+          team: null,
+          roles: ["ROLE-002"],
+          edit,
+          main: false,
+          pending: false,
+          positionRevision: 0,
+          subject: null,
+          projectProfile,
+        }}
+        canEditPassport={false}
+      />,
+    );
+    if (edit) await ready("企业邮箱与电子名片 ·");
+    expect(!!host.querySelector("textarea")).toBe(edit);
+    expect(!!host.querySelector('[aria-label="修改 Bot 名称"]')).toBe(edit);
+    expect(host.querySelector('[data-testid="passport-edit-card-btn"]')).toBeNull();
+  },
+);
+it("never treats a project profile alone as permission to edit", async () => {
+  const current = { id: bot.internalId, name: bot.name, spaceId: "home", color: "gray" } as Bot;
+  await show(
+    <RoleWorkbenchPanel
+      initial="card"
+      bots={[current]}
+      onSelectBot={() => {}}
+      projectProfile={{ skills: [], workflows: [], routines: 0, bound: false }}
+    />,
+  );
+  expect(host.querySelector("textarea")).toBeNull();
+  expect(host.querySelector('[aria-label="修改 Bot 名称"]')).toBeNull();
+});
 function panel(canEdit: boolean) {
   const current = {
     name: bot.name,

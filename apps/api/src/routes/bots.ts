@@ -452,7 +452,7 @@ export function botsRoutes(ctx: RouterContext) {
         return { ok: true as const };
       }),
       update: authed.bots.update.handler(async ({ context, input }) => {
-        // Project and AI team ownership alone do not grant company identity edits.
+        // checkCompanyRpc has already verified the specific project or team Bot and edit fields.
         if (
           input.name !== undefined ||
           input.color !== undefined ||
@@ -465,7 +465,7 @@ export function botsRoutes(ctx: RouterContext) {
             const space = spaces?.find((item) => item.id === actor.spaceId);
             if (
               !space ||
-              (space.kind !== "private" &&
+              (space.kind === "shared" &&
                 !(await deps.prisma.member.findFirst({
                   where: {
                     organizationId: org,

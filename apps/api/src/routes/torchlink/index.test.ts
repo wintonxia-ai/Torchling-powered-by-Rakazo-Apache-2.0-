@@ -327,7 +327,9 @@ it("checks the session, origin, media type, manager role and worker configuratio
       headers: { ...session, origin, "content-type": "application/json", ...extra },
       body: "{}",
     });
-  expect(await (await post("member")).json()).toEqual({ error: "MANAGER_REQUIRED" });
+  const memberRequest = await post("member");
+  expect(memberRequest.status).toBe(403);
+  expect(await memberRequest.json()).toEqual({ error: "MANAGER_REQUIRED" });
   expect((await post("admin", { "x-rakazo-space-id": "foreign" })).status).toBe(403);
   expect((await post("admin", { origin: "https://other.invalid" })).status).toBe(403);
   expect((await post("owner", { "content-type": "text/plain" })).status).toBe(415);

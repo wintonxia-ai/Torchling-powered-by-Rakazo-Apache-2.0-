@@ -123,11 +123,12 @@ export async function requireCharterTarget(
  JOIN public.spaces sp ON sp.id=a.space_id AND sp."organizationId"=a.org AND sp."pausedAt" IS NULL AND sp."deletingAt" IS NULL
  JOIN public.bots b ON b.id=a.leader AND b."spaceId"=sp.id AND b."userId"=a.owner_id AND b."archivedAt" IS NULL
  JOIN torchling_governance.ai_org_members m ON m.ai_org=a.id AND m.bot=a.leader
- WHERE a.org=$1 AND a.owner_id=$2 AND a.id=$3::uuid AND (NOT a.is_default OR EXISTS(SELECT FROM public.member u WHERE u."organizationId"=a.org AND u."userId"=a.owner_id AND u.role IN ('owner','admin')))` +
+ WHERE a.org=$1 AND a.owner_id=$2 AND a.id=$3::uuid AND EXISTS(SELECT 1 FROM torchling_governance.evolution_owned_targets allowed
+   WHERE allowed.id=a.id AND allowed.org=a.org AND allowed.owner_id=a.owner_id AND allowed.space_id=a.space_id)` +
       (confirmation ? " FOR UPDATE OF a" : ""),
     [s.orgId, s.userId, id ?? team.id],
   );
-  if (!rows[0] || (rows[0].is_default && team.personal && !team.admin)) throw accessDenied();
+  if (!rows[0]) throw accessDenied();
   return rows[0];
 }
 async function latestStandard(db: ProposalContext["db"], s: Pick<ProposalContext["s"], "orgId">) {
@@ -150,10 +151,11 @@ export async function inspectPersonalGovernance(c: ProposalContext, id?: string)
   const owned = await db.query(
     `SELECT a.id AS "teamId",a.name,a.kind,a.space_id AS "spaceId",a.leader AS "leaderBotId",a.is_default AS "isDefault",a.revision,
  (SELECT count(*)::int FROM torchling_governance.ai_org_members m WHERE m.ai_org=a.id) AS "memberCount",
- (NOT a.is_default OR $3::boolean) AS "canEditCharter",encode(sha256(convert_to(a.charter,'UTF8')),'hex') AS "charterDigest"
+ true AS "canEditCharter",encode(sha256(convert_to(a.charter,'UTF8')),'hex') AS "charterDigest"
  FROM torchling_governance.ai_organizations a JOIN public.spaces sp ON sp.id=a.space_id AND sp."pausedAt" IS NULL AND sp."deletingAt" IS NULL
- JOIN public.bots b ON b.id=a.leader AND b."spaceId"=sp.id AND b."userId"=a.owner_id AND b."archivedAt" IS NULL WHERE a.org=$1 AND a.owner_id=$2 ORDER BY a.id`,
-    [s.orgId, s.userId, team.admin],
+ JOIN public.bots b ON b.id=a.leader AND b."spaceId"=sp.id AND b."userId"=a.owner_id AND b."archivedAt" IS NULL WHERE a.org=$1 AND a.owner_id=$2 AND EXISTS(SELECT 1 FROM torchling_governance.evolution_owned_targets allowed
+   WHERE allowed.id=a.id AND allowed.org=a.org AND allowed.owner_id=a.owner_id AND allowed.space_id=a.space_id) ORDER BY a.id`,
+    [s.orgId, s.userId],
   );
   const current = await latestStandard(db, s);
   const memberTemplates = BOT_TEMPLATES.flatMap((t) =>
