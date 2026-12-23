@@ -26,6 +26,26 @@ function run(path: string, owner = true, input: unknown = {}) {
   );
 }
 describe("company skill detail", () => {
+  it("limits shared catalog listing to active members of the requested space", async () => {
+    const findFirst = vi.fn(async (): Promise<{ role: string } | null> => ({ role: "member" }));
+    const db = { spaceMember: { findFirst } } as unknown as PrismaClient;
+    const diagnostic = {};
+    const list = (input?: unknown) =>
+      checkCompanyRpc(
+        db,
+        { ...actor, spaceId: "shared" },
+        ["agentSkills", "list"],
+        input,
+        undefined,
+        diagnostic,
+      );
+    await expect(list()).resolves.toEqual({ catalogOrg: "org" });
+    await expect(list({ spaceId: "other" })).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(diagnostic).toEqual({ spaceKind: "shared", reasonCode: "SKILL_SCOPE_MISMATCH" });
+    findFirst.mockResolvedValueOnce(null);
+    await expect(list()).rejects.toMatchObject({ code: "FORBIDDEN" });
+    expect(diagnostic).toEqual({ spaceKind: "shared", reasonCode: "MEMBERSHIP_INACTIVE" });
+  });
   it.each(["project", "shared", "team"])(
     "restricts %s members to an active catalog read",
     async (spaceId) => {

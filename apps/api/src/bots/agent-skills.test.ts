@@ -140,8 +140,13 @@ it("resolves only real builtins and current organization entries for catalog-onl
     { ...published, id: "foreign", name: "Foreign", organizationId: "other" },
   ]);
   Object.assign(prisma.space, { findFirst: async () => ({ organizationId: "org" }) });
+  const catalog = await service.list(actor, "org");
+  expect(catalog.filter((entry) => entry.source !== "builtin")).toMatchObject([
+    { id: "published", readOnly: true },
+  ]);
   const read = (input: { skillId?: string; name?: string }) => service.get(actor, input, "org");
   for (const [skillId, name] of [
+    ["builtin:Rakazo", "炬灵使用指南"],
     ["builtin:Interrogate", "Interrogate"],
     ["published", "Published"],
   ] as const) {

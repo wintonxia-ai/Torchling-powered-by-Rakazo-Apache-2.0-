@@ -116,64 +116,57 @@ export async function runModelTurn(
       )
       .catch((error: unknown) => getLogger().warn("run.prompt_version_failed", { error }));
     const access = currentAccess(runId);
-    const orgId = !access && usesTorchlingSkillCatalog && companyWorkspaceOrg();
-    const personaIdentity = orgId
-      ? await privateTurnIdentity(deps.prisma, orgId, hold.run)
-      : undefined;
+    const orgId = !access && companyWorkspaceOrg();
+    const personaIdentity =
+      orgId && usesTorchlingSkillCatalog
+        ? await privateTurnIdentity(deps.prisma, orgId, hold.run)
+        : undefined;
     const request = modelTurnRequest(services, hold, turn, personaIdentity);
     const runtimeContext = {
       ...context,
       signal: AbortSignal.any([context.signal, ctx.runtimeAbortController.signal]),
     };
     const { run } = hold;
-    const userTurn =
-      ["user", "messaging", "bot_message"].includes(run.trigger) ||
-      (run.trigger === "follow_up" && turn.capabilities.sourceMessage?.role === "user");
+    // An automatic task has no source message. It still needs its own authorization and hold.
     const peerMessage =
-      !access && companyWorkspaceOrg() && run.trigger === "bot_message"
+      orgId && run.trigger === "bot_message"
         ? await loadBotMessageContext(deps.prisma, run.sourceMessageId)
         : undefined;
-    const runtimeEvents =
-      !access && companyWorkspaceOrg() && userTurn
-        ? runTorchlingTurn(
-            deps,
-            {
-              ...run,
-              peerMessage,
-              forwardLetter: (letter) =>
-                forwardOwnerLetter(deps, companyWorkspaceOrg()!, run, letter),
-              consult: (target, question) =>
-                messageBot(deps, run, turn.records.bot, {
-                  bot_id: target,
-                  message: question,
-                  intent: "question",
-                  deliveryKey: `router-consult/${run.id}`,
-                }),
-              dispatchTool: (name, args, id) => applyTool(ctx, name, args, id),
-              directModel: turn.records.main?.manualChatSelection,
-              allowHandoff:
-                run.trigger === "user" &&
-                !turn.records.conversationThread.groupId &&
-                !turn.records.conversationThread.externalConversationId,
-              messageRef: run.sourceMessageId ?? run.taskId,
-            },
-            request,
-            turn.records.task.prompt,
-            runtimeContext,
-          )
-        : deps.runtime.run(request, runtimeContext);
+    const runtimeEvents = orgId
+      ? runTorchlingTurn(
+          deps,
+          {
+            ...run,
+            peerMessage,
+            forwardLetter: (letter) => forwardOwnerLetter(deps, orgId, run, letter),
+            consult: (target, question) =>
+              messageBot(deps, run, turn.records.bot, {
+                bot_id: target,
+                message: question,
+                intent: "question",
+                deliveryKey: `router-consult/${run.id}`,
+              }),
+            dispatchTool: (name, args, id) => applyTool(ctx, name, args, id),
+            directModel: turn.records.main?.manualChatSelection,
+            allowHandoff:
+              run.trigger === "user" &&
+              !!run.sourceMessageId &&
+              !turn.records.conversationThread.groupId &&
+              !turn.records.conversationThread.externalConversationId,
+            messageRef: run.sourceMessageId ?? run.taskId,
+          },
+          request,
+          turn.records.task.prompt,
+          runtimeContext,
+        )
+      : deps.runtime.run(request, runtimeContext);
     if (await consumeRunEvents(ctx, runtimeEvents, request.model.billing === "organization"))
       return;
     if (await interruptedByShutdown()) return;
     await completeRun(ctx);
     // Retrieval does not enqueue legacy message-count work. Keep the completed
     // answer authoritative even if a competing edit invalidates this snapshot.
-    if (
-      !access &&
-      companyWorkspaceOrg() &&
-      services.contextStrategy === "retrieval" &&
-      run.trigger === "user"
-    ) {
+    if (orgId && services.contextStrategy === "retrieval" && run.trigger === "user") {
       await hasThreadPressure(deps.prisma, run, ctx.thread, request.model)
         .then(async (needed) => {
           if (needed)

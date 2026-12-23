@@ -16,7 +16,7 @@ import { userDeviceRevokeReason } from "../../computers/host/user-device-protoco
 export const USER_DEVICE_FORWARD_PATH = "/internal/user-devices/request";
 export const USER_DEVICE_DISCONNECT_PATH = "/internal/user-devices/disconnect";
 export const USER_DEVICE_OFFLINE_MESSAGE =
-  "Your computer is not connected. Open the Rakazo desktop app.";
+  "Your computer is not connected. Open the 炬灵 desktop app.";
 export const DISCONNECTED_MESSAGE = "Your computer disconnected. Check the result before retrying.";
 export const MAX_MESSAGE_BYTES = HOST_COMPUTER_MAX_BYTES + 64 * 1024;
 const FORWARD_FAILED_MESSAGE =

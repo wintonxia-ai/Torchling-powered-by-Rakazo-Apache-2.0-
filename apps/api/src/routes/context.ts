@@ -74,6 +74,7 @@ import { createModelConnector, prepareAllowedThinkingLevels } from "../models/mo
 import type { RouterDeps } from "../router.js";
 import { createRoutineAnnouncer } from "../routines/routines.js";
 import { spaceChangesFor } from "../spaces/space-change-procedures.js";
+import type { CompanyRpcDiagnostic } from "./company-workspace-policy.js";
 import { checkCompanyRpc } from "./company-workspace-policy.js";
 import {
   ModelCreditOfferingUnavailableError,
@@ -110,6 +111,7 @@ export async function asTenant<T extends { output: unknown }>(
 export function createRouterContext(deps: RouterDeps) {
   const os = implement(appContract).$context<{
     actor: Actor | null;
+    diagnostic?: CompanyRpcDiagnostic;
     /** The signed-in session, so a push token ends with the session that registered it. */
     sessionId?: string;
     browserSessionCookie?: string;
@@ -642,14 +644,17 @@ export function createRouterContext(deps: RouterDeps) {
   });
 
   const authed = os.use(signedIn).use(async ({ context, next, path }, input) => {
-    const catalogSkill = await checkCompanyRpc(
+    const catalog = await checkCompanyRpc(
       deps.prisma,
       context.actor,
       path,
       input,
-      agentSkills.get,
+      (actor, lookup, org) => agentSkills.get(actor, lookup, org, context.diagnostic),
+      context.diagnostic,
     );
-    const result = await next({ context: { catalogSkill } });
+    const result = await next({
+      context: { catalogSkill: catalog?.catalogSkill, catalogOrg: catalog?.catalogOrg },
+    });
     const event = procedureSecurityEvent(path, input, context.actor, result.output);
     if (event) await recordSecurityEvent(event);
     const rosterChange = rosterChangeFor(path, context.actor, input, result.output);

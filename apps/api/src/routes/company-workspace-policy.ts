@@ -1,6 +1,6 @@
 import { ORPCError } from "@orpc/server";
 import type { Actor, AgentSkill } from "@rakazo/contracts";
-import type { PrismaClient } from "@rakazo/db";
+import type { CompanySpace, PrismaClient } from "@rakazo/db";
 import { companySpaces, companyWorkspaceOrg, isTextAnswerableAsk, pendingAskIn } from "@rakazo/db";
 
 // In a conversation-only space the caller can send/read messages, but cannot gain
@@ -70,6 +70,10 @@ const teamBoard = new Set([
 ]);
 // Only platform listings. Template origins are scoped by both user and space.
 const catalogReads = new Set(["bots.templates", "marketplace.catalog"]);
+export type CompanyRpcDiagnostic = {
+  spaceKind?: CompanySpace["kind"];
+  reasonCode?: string;
+};
 export async function checkCompanyRpc(
   db: PrismaClient,
   actor: Actor,
@@ -80,24 +84,38 @@ export async function checkCompanyRpc(
     input: { skillId?: string; name?: string },
     org: string,
   ) => Promise<AgentSkill>,
+  diagnostic: CompanyRpcDiagnostic = {},
 ) {
   const org = companyWorkspaceOrg();
   if (!org) return;
   const op = path.join(".");
   const visible = await companySpaces(db, actor.userId);
   const current = visible?.find((s) => s.id === actor.spaceId);
-  const refuse = () => {
+  diagnostic.spaceKind = current?.kind;
+  const refuse = (reasonCode: string) => {
+    diagnostic.reasonCode = reasonCode;
     throw new ORPCError("FORBIDDEN", { message: "当前空间权限不允许此操作" });
   };
-  if (!current) return refuse();
-  if (op === "agentSkills.get") {
+  if (!current) return refuse("SPACE_NOT_VISIBLE");
+  if (
+    (op === "agentSkills.update" || op === "agentSkills.remove") &&
+    input &&
+    typeof input === "object" &&
+    "skillId" in input &&
+    typeof input.skillId === "string" &&
+    input.skillId.startsWith("builtin:")
+  )
+    return refuse("BUILTIN_READ_ONLY");
+  const list = op === "agentSkills.list";
+  if (op === "agentSkills.get" || list) {
+    const lookup = list ? (input ?? {}) : input;
     if (
-      !input ||
-      typeof input !== "object" ||
-      ("spaceId" in input && input.spaceId !== actor.spaceId) ||
-      ("organizationId" in input && input.organizationId !== org)
+      !lookup ||
+      typeof lookup !== "object" ||
+      ("spaceId" in lookup && lookup.spaceId !== actor.spaceId) ||
+      ("organizationId" in lookup && lookup.organizationId !== org)
     )
-      return refuse();
+      return refuse("SKILL_SCOPE_MISMATCH");
     const membership = await db.spaceMember.findFirst({
       where: {
         userId: actor.userId,
@@ -108,7 +126,9 @@ export async function checkCompanyRpc(
       },
       select: { role: true },
     });
-    if (!membership) return refuse();
+    if (!membership) return refuse("MEMBERSHIP_INACTIVE");
+    if (list)
+      return current.kind === "shared" && !current.manager ? { catalogOrg: org } : undefined;
     // Owners keep their existing personal reads. Other members get only an
     // already resolved catalog entry, never a second lookup by a mutable name.
     if (current.kind === "private" || current.manager) return;
@@ -119,18 +139,18 @@ export async function checkCompanyRpc(
         WHERE org=${org} AND owner_id=${actor.userId} AND space_id=${actor.spaceId}`;
       if (owned) return;
     }
-    const skillId = "skillId" in input ? input.skillId : undefined;
-    const name = "name" in input ? input.name : undefined;
+    const skillId = "skillId" in lookup ? lookup.skillId : undefined;
+    const name = "name" in lookup ? lookup.name : undefined;
     if (
       !readCatalogSkill ||
       (skillId !== undefined && typeof skillId !== "string") ||
       (name !== undefined && typeof name !== "string") ||
       (!skillId && !name?.trim())
     )
-      return refuse();
-    return readCatalogSkill(actor, { skillId, name }, org);
+      return refuse("SKILL_LOOKUP_INVALID");
+    return { catalogSkill: await readCatalogSkill(actor, { skillId, name }, org) };
   }
-  if (current.kind === "shared" && !current.manager) return refuse();
+  if (current.kind === "shared" && !current.manager) return refuse("SHARED_SPACE_RESTRICTED");
   if (
     [
       "approvalRules.set",
@@ -152,7 +172,7 @@ export async function checkCompanyRpc(
       },
       select: { id: true },
     });
-    if (!admin) return refuse();
+    if (!admin) return refuse("ADMIN_REQUIRED");
   }
   if (
     op === "bots.update" &&
@@ -160,7 +180,7 @@ export async function checkCompanyRpc(
     typeof input === "object" &&
     ["modelProvider", "modelId", "modelCredentialId", "voiceId"].some((k) => k in input)
   )
-    return refuse();
+    return refuse("BOT_MODEL_OVERRIDE");
   if (
     (op === "routines.create" || op === "routines.update" || op === "bots.create") &&
     input &&
@@ -169,8 +189,8 @@ export async function checkCompanyRpc(
       ("modelProvider" in input && input.modelProvider) ||
       ("modelCredentialId" in input && input.modelCredentialId))
   )
-    return refuse();
-  if (op === "spaceSettings.setOverride") return refuse();
+    return refuse("MODEL_OVERRIDE");
+  if (op === "spaceSettings.setOverride") return refuse("SPACE_OVERRIDE");
   if (op.startsWith("models.")) {
     if (op === "models.list" || op === "models.organizationConnections.available") return;
     if (
@@ -190,6 +210,7 @@ export async function checkCompanyRpc(
       )
         return;
     }
+    diagnostic.reasonCode = "ENTERPRISE_MODEL_POLICY";
     throw new ORPCError("FORBIDDEN", {
       message: "企业云模型由管理员在「管理 → 智能权限」中统一管理。个人模型请绑定本机 Harness。",
     });
@@ -201,7 +222,7 @@ export async function checkCompanyRpc(
     "modelCredentialId" in input &&
     input.modelCredentialId
   )
-    return refuse();
+    return refuse("VOICE_CREDENTIAL");
   if (
     current.kind === "shared" &&
     op.startsWith("threads.") &&
@@ -218,7 +239,7 @@ export async function checkCompanyRpc(
       "threads.answerToolQuestion",
     ].includes(op)
   )
-    return refuse();
+    return refuse("SHARED_DIRECT_CHAT");
   const value = (input && typeof input === "object" ? input : {}) as {
     spaceId?: unknown;
     organizationId?: unknown;
@@ -228,13 +249,13 @@ export async function checkCompanyRpc(
     everySpace?: unknown;
   };
   // A company bot never goes through the cascading personal deletion RPC.
-  if (op === "bots.remove" || op === "bots.removePreview") return refuse();
+  if (op === "bots.remove" || op === "bots.removePreview") return refuse("BOT_DELETE");
   const lifecycle = op === "bots.archive" || op === "bots.restore";
-  if (lifecycle && current.kind !== "private") return refuse();
+  if (lifecycle && current.kind !== "private") return refuse("BOT_LIFECYCLE_SCOPE");
   if (current.kind === "private") {
     if (op === "bots.update" || lifecycle) {
       const bot = (input as { botId?: unknown } | null)?.botId;
-      if (typeof bot !== "string" || !bot) return refuse();
+      if (typeof bot !== "string" || !bot) return refuse("BOT_ID_REQUIRED");
       const [owned] = await db.$queryRaw<{ id: string }[]>`SELECT b.id
         FROM torchling_governance.personal_workspaces h
         JOIN public.spaces s ON s.id=h.space AND s."organizationId"=h.org
@@ -250,24 +271,25 @@ export async function checkCompanyRpc(
           AND NOT EXISTS(SELECT FROM torchling_governance.public_bot_catalog c WHERE c.bot=b.id)))
           AND (${op === "bots.restore"}::boolean OR b."archivedAt" IS NULL) AND s."pausedAt" IS NULL AND s."deletingAt" IS NULL
           AND sm.role='owner' AND m.role IN ('member','admin','owner') AND u."deactivatedAt" IS NULL`;
-      if (!owned) return refuse();
+      if (!owned) return refuse("BOT_NOT_OWNED");
     }
     if (
       op === "spaceSettings.setOverride" &&
       value.setting === "credentials" &&
       value.enabled === false
     )
-      return refuse();
+      return refuse("CREDENTIAL_OVERRIDE");
     if (op.startsWith("vault.") && (value.scope === "account" || value.everySpace === true))
-      return refuse();
+      return refuse("VAULT_SCOPE");
   }
-  if (typeof value.organizationId === "string" && value.organizationId !== org) return refuse();
+  if (typeof value.organizationId === "string" && value.organizationId !== org)
+    return refuse("ORGANIZATION_MISMATCH");
   if (typeof value.spaceId === "string" && !visible?.some((s) => s.id === value.spaceId))
-    return refuse();
+    return refuse("TARGET_NOT_VISIBLE");
   // This account report filters the caller's own spend by a visible Space. It never switches tenants.
   if (op === "usage.breakdown") return;
   if (typeof value.spaceId === "string" && value.spaceId !== actor.spaceId && !conversation.has(op))
-    return refuse();
+    return refuse("CROSS_SPACE");
   if (
     op === "spaces.remove" ||
     op === "organizations.create" ||
@@ -275,14 +297,14 @@ export async function checkCompanyRpc(
     op === "spaces.delete" ||
     op === "spaces.leave"
   )
-    return refuse();
+    return refuse("WORKSPACE_LIFECYCLE");
   // These memberships are derived from employment, private ownership, or the approved recipient list.
   if (
     op.startsWith("spaces.invites.") ||
     op.startsWith("spaces.invitations.") ||
     (op.startsWith("spaces.members.") && op !== "spaces.members.list")
   )
-    return refuse();
+    return refuse("DERIVED_MEMBERSHIP");
   // Saving the browser locale is part of booting the chat. Avatar preferences can
   // update bots across spaces, so accept only account-local presentation fields here.
   if (
@@ -297,13 +319,13 @@ export async function checkCompanyRpc(
     ["agentSkills.create", "agentSkills.update", "agentSkills.remove"].includes(op)
   ) {
     if (!input || typeof input !== "object" || ("organization" in input && input.organization))
-      return refuse();
+      return refuse("SKILL_WRITE_SCOPE");
     const [owned] = await db.$queryRaw<
       { id: string }[]
     >`SELECT a.id FROM torchling_governance.ai_organizations a
     JOIN public.space_members m ON m."spaceId"=a.space_id AND m."organizationId"=a.org AND m."userId"=a.owner_id
     WHERE a.org=${org} AND a.owner_id=${actor.userId} AND a.space_id=${actor.spaceId} AND m.role='owner'`;
-    if (!owned) return refuse();
+    if (!owned) return refuse("SKILL_OWNER_REQUIRED");
     if (op === "agentSkills.update" || op === "agentSkills.remove") {
       if (
         !("skillId" in input) ||
@@ -319,7 +341,7 @@ export async function checkCompanyRpc(
           select: { id: true },
         }))
       )
-        return refuse();
+        return refuse("SKILL_NOT_OWNED");
     }
     return;
   }
@@ -352,7 +374,7 @@ export async function checkCompanyRpc(
       (op === "memory.create" && memoryFields.scope !== "bot") ||
       (memoryDocument && (typeof document !== "string" || !document))
     )
-      return refuse();
+      return refuse("MEMORY_SCOPE");
     const [owner] = await db.$queryRaw<{ id: string }[]>`SELECT a.id
       FROM torchling_governance.ai_organizations a
       JOIN public.spaces s ON s.id=a.space_id AND s."organizationId"=a.org
@@ -366,7 +388,7 @@ export async function checkCompanyRpc(
         AND s."pausedAt" IS NULL AND s."deletingAt" IS NULL
         AND (NOT ${write}::boolean OR a.is_default IS FALSE OR m.role IN ('owner','admin'))
         AND NOT EXISTS(SELECT FROM public.space_members other WHERE other."spaceId"=s.id AND other."userId"<>a.owner_id)`;
-    if (!owner) return refuse();
+    if (!owner) return refuse("MEMORY_OWNER_REQUIRED");
     if (memoryDocument && typeof document === "string") {
       const matching = await db.memoryDocument.findFirst({
         where: {
@@ -378,7 +400,7 @@ export async function checkCompanyRpc(
         },
         select: { id: true },
       });
-      if (!matching) return refuse();
+      if (!matching) return refuse("MEMORY_DOCUMENT_SCOPE");
     }
     return;
   }
@@ -408,9 +430,10 @@ export async function checkCompanyRpc(
       (op === "memory.search" || op === "memory.create") &&
       (fields.scope !== "user" || fields.botId != null)
     )
-      return refuse();
+      return refuse("TEAM_MEMORY_SCOPE");
     const bot = teamAction ? fields.botId : null;
-    if (teamAction && (typeof bot !== "string" || !bot || fields.groupId != null)) return refuse();
+    if (teamAction && (typeof bot !== "string" || !bot || fields.groupId != null))
+      return refuse("TEAM_ACTION_SCOPE");
     if (op === "bots.update") {
       const edits = Object.keys(fields).filter((key) => key !== "botId");
       // Persona writes always carry a baseline. Other settings cannot ride along.
@@ -427,7 +450,7 @@ export async function checkCompanyRpc(
               typeof fields[key] !== "string",
           ))
       )
-        return refuse();
+        return refuse("TEAM_BOT_FIELDS");
     }
     const [owned] = await db.$queryRaw<
       { id: string }[]
@@ -444,9 +467,10 @@ export async function checkCompanyRpc(
           WHERE am.ai_org=a.id AND am.bot=${bot} AND b."archivedAt" IS NULL
         ))
         AND NOT EXISTS(SELECT 1 FROM public.space_members extra WHERE extra."spaceId"=s.id AND extra."userId"<>a.owner_id)`;
-    if (!owned) return refuse();
+    if (!owned) return refuse("TEAM_NOT_OWNED");
     if (op === "memory.update" || op === "memory.remove") {
-      if (typeof fields.documentId !== "string" || !fields.documentId) return refuse();
+      if (typeof fields.documentId !== "string" || !fields.documentId)
+        return refuse("DOCUMENT_ID_REQUIRED");
       const doc = await db.memoryDocument.findFirst({
         where: {
           id: fields.documentId,
@@ -457,12 +481,13 @@ export async function checkCompanyRpc(
         },
         select: { id: true },
       });
-      if (!doc) return refuse();
+      if (!doc) return refuse("DOCUMENT_NOT_OWNED");
     }
     // The native handler still checks the run owner, thread, pending status and nonce.
     // Do not turn the question exception into approval or credential authority.
     if (op === "threads.answer") {
-      if (typeof fields.messageId !== "string" || typeof fields.runId !== "string") return refuse();
+      if (typeof fields.messageId !== "string" || typeof fields.runId !== "string")
+        return refuse("MESSAGE_ID_REQUIRED");
       const message = await db.message.findFirst({
         where: {
           id: fields.messageId,
@@ -473,7 +498,7 @@ export async function checkCompanyRpc(
         select: { id: true, blocks: true },
       });
       const pending = message && pendingAskIn(message);
-      if (!pending || !isTextAnswerableAsk(pending.ask)) return refuse();
+      if (!pending || !isTextAnswerableAsk(pending.ask)) return refuse("QUESTION_NOT_PENDING");
     }
     return;
   }
@@ -486,6 +511,6 @@ export async function checkCompanyRpc(
         select: { id: true },
       }))
     )
-      return refuse();
+      return refuse("MEMBER_ACTION_RESTRICTED");
   }
 }

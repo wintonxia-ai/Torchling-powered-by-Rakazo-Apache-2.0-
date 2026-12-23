@@ -576,9 +576,13 @@ export function memoryRoutes(ctx: RouterContext) {
       ),
     },
     agentSkills: {
-      list: authed.agentSkills.list.handler(async ({ context }) => agentSkills.list(context.actor)),
+      list: authed.agentSkills.list.handler(async ({ context }) =>
+        agentSkills.list(context.actor, context.catalogOrg),
+      ),
       get: authed.agentSkills.get.handler(
-        async ({ context, input }) => context.catalogSkill ?? agentSkills.get(context.actor, input),
+        async ({ context, input }) =>
+          context.catalogSkill ??
+          agentSkills.get(context.actor, input, undefined, context.diagnostic),
       ),
       create: authed.agentSkills.create.handler(async ({ context, input }) =>
         agentSkills.create(context.actor, input),

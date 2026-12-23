@@ -811,6 +811,23 @@ it("does not expose malformed fallback metadata as user-facing copy", () => {
 });
 
 describe("userRunError", () => {
+  it("keeps dispatch guard failures out of provider advice", () => {
+    for (const details of [
+      "缺少核权信息",
+      "Error: dispatch-guard.ts:102",
+      "系统位外重复岗位",
+      "缺少经服务端核验的授权和计费上下文",
+    ]) {
+      expect(userRunError(new Error("wrapped", { cause: new Error(details) }))).toBe(
+        "Internal server error",
+      );
+      expect(isServerRunError(details)).toBe(true);
+      expect(normalizeRunError(details)).toEqual({
+        summary: "Something went wrong. Try again.",
+        details: "Internal server error",
+      });
+    }
+  });
   it("redacts SQLSTATE and historical bare PostgreSQL diagnostics before provider classification", () => {
     const fault = Object.assign(new Error("private_table"), { code: "42501" });
     for (const error of [

@@ -142,6 +142,8 @@ it.each(["owner", "admin", "member"])(
       [MODEL_REQUIRED_SEND_ERROR, null, "管理 → 智能权限"],
       ["quota exceeded: Upgrade your billing", null, "管理 → 用量"],
       [null, "internal error: unsafe details", "本次回复未完成"],
+      [null, "缺少核权信息", "系统服务暂时异常，请联系管理员排查。"],
+      ["dispatch-guard.ts:102", null, "系统服务暂时异常，请联系管理员排查。"],
       [null, "Internal server error", "系统服务暂时异常，请联系管理员排查。"],
       ["permission denied for schema private_schema", null, "系统服务暂时异常，请联系管理员排查。"],
     ] as const) {
@@ -156,7 +158,9 @@ it.each(["owner", "admin", "member"])(
         />,
       );
       expect(text).toContain(expected);
-      expect(text).not.toMatch(/upgrade|billing|unsafe details|private_schema|<details|<a /i);
+      expect(text).not.toMatch(
+        /upgrade|billing|unsafe details|缺少核权信息|dispatch-guard|模型提供商|private_schema|<details|<a /i,
+      );
     }
     client.clear();
   },

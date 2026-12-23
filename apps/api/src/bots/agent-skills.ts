@@ -185,8 +185,34 @@ export function createAgentSkillsService(
   events?: Pick<ThreadEvents, "publishSpaceChange">,
 ) {
   if (events?.publishSpaceChange) publishers.set(prisma, events);
-  function catalogScope(org?: string) {
-    return org ? { organizationId: org, userId: null, spaceId: null } : {};
+  // A company may have no native default Space. Check the selected Space and
+  // the employee again in the catalog query, keeping pending deletion closed.
+  function catalogScope(actor: Actor, org: string): Prisma.AgentSkillWhereInput {
+    return {
+      organizationId: org,
+      userId: null,
+      spaceId: null,
+      organization: {
+        spaces: {
+          none: { isDefault: true, deletingAt: { not: null } },
+          some: {
+            id: actor.spaceId,
+            pausedAt: null,
+            deletingAt: null,
+            memberships: {
+              some: {
+                userId: actor.userId,
+                organizationId: org,
+                member: {
+                  role: { in: ["owner", "admin", "member"] },
+                  user: { deactivatedAt: null },
+                },
+              },
+            },
+          },
+        },
+      },
+    };
   }
 
   function findVisible(
@@ -196,7 +222,10 @@ export function createAgentSkillsService(
     catalogOrg?: string,
   ) {
     return db.agentSkill.findFirst({
-      where: { id, ...personalOrOrganizationItemIn(actor), ...catalogScope(catalogOrg) },
+      where: {
+        id,
+        ...(catalogOrg ? catalogScope(actor, catalogOrg) : personalOrOrganizationItemIn(actor)),
+      },
       omit: { files: true },
       include: { availableIn: AVAILABILITY_SELECT },
     });
@@ -210,10 +239,9 @@ export function createAgentSkillsService(
 
   async function availableCatalog(actor: Actor, catalogOrg?: string) {
     const rows = await prisma.agentSkill.findMany({
-      where: {
-        ...(await personalOrOrganizationItemListIn(prisma, actor)),
-        ...catalogScope(catalogOrg),
-      },
+      where: catalogOrg
+        ? catalogScope(actor, catalogOrg)
+        : await personalOrOrganizationItemListIn(prisma, actor),
       omit: { files: true },
       include: { availableIn: AVAILABILITY_SELECT },
       orderBy: [
@@ -341,11 +369,12 @@ export function createAgentSkillsService(
       await signalOrganizationCapabilities(prisma, events ?? publishers.get(prisma), orgId);
       return result;
     },
-    async list(actor: Actor): Promise<Omit<AgentSkill, "content">[]> {
-      const { rows, builtins } = await availableCatalog(actor);
-      const managedId = rows.some((row) => row.organizationId)
-        ? await managedOrganizationId(prisma, actor)
-        : null;
+    async list(actor: Actor, catalogOrg?: string): Promise<Omit<AgentSkill, "content">[]> {
+      const { rows, builtins } = await availableCatalog(actor, catalogOrg);
+      const managedId =
+        !catalogOrg && rows.some((row) => row.organizationId)
+          ? await managedOrganizationId(prisma, actor)
+          : null;
       return mergeBuiltinSkills(
         builtins,
         rows.map((row) => mapAgentSkill(row, managedId)),
@@ -367,25 +396,32 @@ export function createAgentSkillsService(
       actor: Actor,
       input: { skillId?: string; name?: string },
       catalogOrg?: string,
+      diagnostic?: { reasonCode?: string },
     ): Promise<AgentSkill> {
-      const unavailable = (): never => {
-        if (catalogOrg) throw new ClientError("FORBIDDEN", "当前空间权限不允许此操作");
+      const unavailable = (reasonCode: string): never => {
+        if (diagnostic) diagnostic.reasonCode = reasonCode;
+        if (catalogOrg || companyWorkspaceOrg())
+          throw new ClientError("FORBIDDEN", "当前空间权限不允许此操作");
         throw new IsolationError();
       };
       if (input.skillId) {
-        if ((await inactiveSkillIds(prisma, actor)).has(input.skillId)) return unavailable();
+        if ((await inactiveSkillIds(prisma, actor)).has(input.skillId))
+          return unavailable("SKILL_INACTIVE");
         if (input.skillId.startsWith("builtin:")) {
-          return builtinCatalog().find((skill) => skill.id === input.skillId) ?? unavailable();
+          return (
+            builtinCatalog().find((skill) => skill.id === input.skillId) ??
+            unavailable("UNKNOWN_BUILTIN")
+          );
         }
         const row = await findVisible(actor, input.skillId, prisma, catalogOrg);
-        if (!row || row.source === "builtin") return unavailable();
+        if (!row || row.source === "builtin") return unavailable("SKILL_NOT_VISIBLE");
         return catalogOrg ? mapAgentSkill(row) : view(actor, row);
       }
       const name = input.name?.trim() ?? "";
       const { rows, builtins } = await availableCatalog(actor, catalogOrg);
       const row = findSkillByName(rows, name);
       if (row) return catalogOrg ? mapAgentSkill(row) : view(actor, row);
-      return findSkillByName(builtins, name) ?? unavailable();
+      return findSkillByName(builtins, name) ?? unavailable("SKILL_NAME_UNAVAILABLE");
     },
 
     async create(

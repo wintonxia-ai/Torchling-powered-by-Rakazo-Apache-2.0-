@@ -1,4 +1,6 @@
 import { ORPCError, os } from "@orpc/server";
+import { createLogger, createTestSink, getLogger, installLogger } from "@rakazo/logging";
+import { requestLogging } from "@rakazo/logging/hono";
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import { crossSiteCookieRequest, mountRpcRoute } from "./rpc-route.js";
@@ -89,4 +91,76 @@ describe("crossSiteCookieRequest", () => {
     ).toBe(false);
     expect(crossSiteCookieRequest(rpcRequest({ origin }), env)).toBe(false);
   });
+});
+
+it("opens only the two catalog reads to a directory member and logs no ambient account data", async () => {
+  const app = new Hono();
+  const sink = createTestSink();
+  const prior = getLogger();
+  const logger = createLogger({ service: "api", sinks: [sink] });
+  installLogger(logger);
+  app.use("*", requestLogging());
+  const handler = os.$context<{ actor: unknown }>().handler(({ context }) => {
+    if (!context.actor) throw new ORPCError("UNAUTHORIZED");
+    return true;
+  });
+  const session = vi.fn(
+    async (
+      request: Request,
+      _refresh = false,
+      space = request.headers.get("x-rakazo-space-id"),
+      purpose = "work",
+    ) => {
+      if (space === "shared" && purpose !== "directory") return null;
+      return {
+        actor: {
+          spaceId: space ?? "home",
+          userId: "private-user",
+          email: "user@example.test",
+          isDeploymentOwner: false,
+        },
+        sessionId: "private-session",
+      };
+    },
+  );
+  try {
+    mountRpcRoute(
+      app,
+      { agentSkills: { list: handler, get: handler, update: handler } } as never,
+      session,
+      { ...env, maxUploadSizeBytes: 1024 },
+    );
+    for (const action of ["list", "get", "update"]) {
+      const response = await app.request(`/rpc/agentSkills/${action}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-rakazo-space-id": "shared",
+          "x-request-id": "private-reference",
+          cookie: "session=private-cookie",
+        },
+        body: JSON.stringify({ json: { skillId: "private-input" } }),
+      });
+      if (action !== "update") {
+        expect(response.status).toBe(200);
+        continue;
+      }
+      expect(response.status).toBe(403);
+      const events = sink.events.filter((e) => e.message === "rpc.forbidden");
+      expect(events).toHaveLength(1);
+      expect(events[0]).toEqual({
+        timestamp: expect.any(String),
+        level: "warn",
+        message: "rpc.forbidden",
+        "service.name": "api",
+        procedure: "agentSkills/update",
+        correlationId: response.headers.get("x-correlation-id"),
+        reasonCode: "REQUESTED_SPACE_DENIED",
+        spaceKind: "unknown",
+      });
+      expect(JSON.stringify(events)).not.toContain("private-");
+    }
+  } finally {
+    installLogger(prior);
+  }
 });

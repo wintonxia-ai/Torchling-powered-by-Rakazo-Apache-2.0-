@@ -109,6 +109,9 @@ const DATABASE_ERROR =
 // node-postgres supplies SQLSTATE separately. Older runs may contain just the server text.
 const PG_MESSAGE =
   /\bpermission denied for (?:schema|table|column|sequence|relation|view|database|function|procedure|type)\b|\bSQLSTATE\s*[:=]?\s*[0-9A-Z]{5}\b|^(?:error:\s*)?42501\b|"code"\s*:\s*"42501"|\b(?:relation|column|schema) "[^"\n]+" does not exist\b|\bviolates row-level security policy\b/i;
+// Current failures and historical errors saved before the dispatch guard was classified.
+const DISPATCH_ERROR =
+  /\bdispatch-guard\b|缺少核权信息|缺少执行上下文|缺少经服务端核验的授权和计费上下文|企业路由尚未接通|执行上下文与持有人不符|会话与执行不匹配|模型或会话不符|应有岗位缺失|系统位变更或重复岗位|无法核验最终请求|无法核验请求正文|无法验证系统位|不支持的系统位|重复系统位|系统位缺失|系统位外重复岗位|工具执行范围不匹配|缺少独立计费身份|未连接计费角色|推理上下文已失效|System prompt not authorized|Missing refreshed system prompt/i;
 function postgresError(error: unknown) {
   if (!error || typeof error !== "object") return false;
   const { code, severity, message } = error as Record<string, unknown>;
@@ -138,7 +141,9 @@ export function userRunError(error: unknown): string {
     (error instanceof Error && /^(?:Prisma|DriverAdapter)/.test(error.name)) ||
     isInternalRunError(message) ||
     postgresError(error) ||
-    (error instanceof Error && postgresError(error.cause))
+    (error instanceof Error &&
+      (postgresError(error.cause) ||
+        (error.cause instanceof Error && DISPATCH_ERROR.test(error.cause.message))))
   ) {
     return INTERNAL_RUN_ERROR;
   }
@@ -189,7 +194,10 @@ const SERVER_RUN_ERRORS = new Set([
 
 export function isInternalRunError(error: string): boolean {
   return (
-    error.trim() === INTERNAL_RUN_ERROR || PG_MESSAGE.test(error) || DATABASE_ERROR.test(error)
+    error.trim() === INTERNAL_RUN_ERROR ||
+    DISPATCH_ERROR.test(error) ||
+    PG_MESSAGE.test(error) ||
+    DATABASE_ERROR.test(error)
   );
 }
 

@@ -22,3 +22,8 @@ export function enrichLogContext(bindings: LogBindings): void {
   if (!store) return;
   Object.assign(store, bindings);
 }
+
+/** A fixed-field diagnostic must not inherit request, user or tenant bindings. */
+export function withoutLogContext<T>(fn: () => T): T {
+  return storage ? storage.exit(fn) : fn();
+}

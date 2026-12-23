@@ -56,7 +56,7 @@ export async function requireMembership(
     const selected = requestedSpaceId
       ? spaces?.find((s) => s.id === requestedSpaceId)
       : spaces?.find((s) => s.kind === "private");
-    // Only the two directory reads accept an ordinary shared member. visible_workspaces
+    // Only directory and skill catalog reads accept an ordinary shared member. visible_workspaces
     // still requires the exact space membership, organization and an active space.
     if (!selected || (selected.kind === "shared" && !selected.manager && purpose !== "directory"))
       throw new IsolationError();

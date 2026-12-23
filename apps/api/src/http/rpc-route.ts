@@ -1,12 +1,13 @@
 import { getRouter, isProcedure, onError } from "@orpc/server";
 import { RPCHandler } from "@orpc/server/fetch";
 import { databaseOutage } from "@rakazo/db";
-import { enrichLogContext } from "@rakazo/logging";
+import { enrichLogContext, generateRequestId, getLogger, withoutLogContext } from "@rakazo/logging";
 import type { Hono } from "hono";
 import type { requestSessions } from "../auth/request-session.js";
 import { isTrustedOrigin } from "../auth/trusted-origins.js";
 import type { AppEnv } from "../env.js";
 import type { createRouter } from "../router.js";
+import type { CompanyRpcDiagnostic } from "../routes/company-workspace-policy.js";
 import { sessionDigest, takeTicket } from "../routes/torchling-work-binding/ticket.js";
 import {
   DATABASE_RETRY_AFTER_SECONDS,
@@ -43,12 +44,37 @@ export function mountRpcRoute(
   );
   const limitRpcBody = rpcBodyLimit(env.maxUploadSizeBytes);
   app.use("/rpc/*", async (c, next) => {
+    const diagnostic: CompanyRpcDiagnostic = {};
+    const forbidden = (reasonCode: string) => {
+      // Use a server-generated reference. Even a syntactically valid request ID may be private.
+      const correlationId = generateRequestId();
+      c.header("x-correlation-id", correlationId);
+      const name = c.req.path.slice("/rpc/".length);
+      const procedure = isProcedure(getRouter(router, name.split("/"))) ? name : "unknown";
+      withoutLogContext(() =>
+        getLogger().warn("rpc.forbidden", {
+          procedure,
+          correlationId,
+          spaceKind: diagnostic.spaceKind ?? "unknown",
+          reasonCode,
+        }),
+      );
+    };
     const ticket = takeTicket(c.req.raw, env.webOrigin);
-    if (ticket === null) return c.json({ error: "Invalid work binding" }, 403);
+    if (ticket === null) {
+      forbidden("INVALID_WORK_BINDING");
+      return c.json({ error: "Invalid work binding" }, 403);
+    }
     if (crossSiteCookieRequest(c.req.raw, env)) {
+      forbidden("UNTRUSTED_ORIGIN");
       return c.json({ error: "Request origin is not allowed." }, 403);
     }
-    const session = await requestSession(c.req.raw);
+    // Only these two read procedures may resolve a shared member for catalog access.
+    const catalogRead =
+      c.req.path === "/rpc/agentSkills/list" || c.req.path === "/rpc/agentSkills/get";
+    const session = catalogRead
+      ? await requestSession(c.req.raw, false, undefined, "directory")
+      : await requestSession(c.req.raw);
     const actor = session?.actor ?? null;
     // A valid account without membership of the requested Space must not be
     // mistaken for an expired login. Never run the procedure with its home actor.
@@ -60,7 +86,8 @@ export function mountRpcRoute(
         c.req.path === "/rpc/bots/restore" ||
         /^\/rpc\/memory\/(create|update|remove|list|search|budget)$/.test(c.req.path)) &&
       (await requestSession(c.req.raw, true, null))?.actor
-    )
+    ) {
+      forbidden("REQUESTED_SPACE_DENIED");
       return c.json(
         {
           json: {
@@ -72,8 +99,11 @@ export function mountRpcRoute(
         },
         403,
       );
-    if (ticket && (!session?.sessionId || actor?.spaceId !== c.req.header("x-rakazo-space-id")))
+    }
+    if (ticket && (!session?.sessionId || actor?.spaceId !== c.req.header("x-rakazo-space-id"))) {
+      forbidden("WORK_BINDING_MISMATCH");
       return c.json({ error: "Invalid work binding" }, 403);
+    }
     const tooLarge = await limitRpcBody(c, actor !== null);
     if (tooLarge) return tooLarge;
     if (actor) {
@@ -83,6 +113,7 @@ export function mountRpcRoute(
       prefix: "/rpc",
       context: {
         actor,
+        diagnostic,
         workTicketDigest: ticket && session ? sessionDigest(ticket, session.sessionId) : undefined,
         sessionId: session?.sessionId,
         browserSessionCookie: c.req.header("authorization") ? undefined : c.req.header("cookie"),
@@ -103,6 +134,7 @@ export function mountRpcRoute(
       },
     });
     if (!matched) return next();
+    if (response.status === 403) forbidden(diagnostic.reasonCode ?? "PROCEDURE_FORBIDDEN");
     const reply = c.newResponse(response.body, response);
     if (requestHitDatabaseOutage())
       reply.headers.set("Retry-After", String(DATABASE_RETRY_AFTER_SECONDS));
