@@ -519,10 +519,12 @@ it("announces preparation, safe retry and completed save without disclosing an e
     .mockRejectedValueOnce(new Error("private-path"))
     .mockResolvedValue({ createWritable: async () => ({ write, close }) });
   vi.stubGlobal("showSaveFilePicker", choose);
-  const status = document.querySelector("[role=status][aria-live=polite]")!;
+  const status = document.querySelector(
+    "header [data-testid=doc-host-download-status][role=status][aria-live=polite]",
+  )!;
   await act(async () => {
     document.querySelector<HTMLButtonElement>('[aria-label="下载原件"]')!.click();
-    expect(status.textContent).toContain("正在准备下载");
+    expect(status.textContent).toContain("请选择保存位置…");
   });
   expect(status.textContent).toContain("无法保存");
   expect(status.textContent).not.toContain("private-path");

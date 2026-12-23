@@ -13,7 +13,10 @@ const skills = vi.hoisted(() => ({
   save: vi.fn(async () => ({})),
   testRun: vi.fn(async () => ({ runId: "run" })),
 }));
-vi.mock("../../../lib/query/rpc", () => ({ rpc: { skills, artifacts: { get: vi.fn() } } }));
+vi.mock("../../../lib/query/rpc", () => ({
+  selectedSpaceId: () => null,
+  rpc: { skills, artifacts: { get: vi.fn() } },
+}));
 
 vi.mock("@lingui/core/macro", () => ({
   plural: (count: number, forms: { one: string; other: string }) =>

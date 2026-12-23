@@ -17,6 +17,7 @@ import type { RuntimeService } from "../stage-a-gateway/runtime.js";
 export type LiveOptions = {
   native?: RuntimeService;
   nativeDb?: Pool;
+  listenPool?: Pool;
   policies?: unknown;
   realtime: RealtimeFanout;
   signal: AbortSignal;
@@ -81,7 +82,7 @@ export function statusService(app: Hono, m: Mount) {
   let listener: ReturnType<typeof listenLive> | undefined;
   function listen() {
     listener ??= listenLive(
-      pool,
+      live.listenPool ?? pool,
       (id) => {
         for (const w of watchers) w(id);
       },

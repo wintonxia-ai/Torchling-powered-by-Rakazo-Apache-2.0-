@@ -131,14 +131,8 @@ it("accepts one explicit enterprise disclosure across secondary Bots, providers 
   config.provider = "new-provider";
   expect((await status("assistant")).recipients).toMatchObject([{ allowed: true, key }]);
   const project = { ...actor, spaceId: "project" };
-  const tx = {
-    query: async (sql: string) =>
-      sql.includes("workspace_requests")
-        ? { rows: [{ space: "project" }], rowCount: 1 }
-        : { rows: [], rowCount: 0 },
-  };
   const dm = await companyChatConsent(
-    tx as never,
+    { project: true, recheck: async () => true },
     deps,
     "a",
     { ...project, botId: "project-bot" },
@@ -196,4 +190,29 @@ it("does not disclose a verified local Harness or a loopback model or grant any 
       version: AI_DISCLOSURE_VERSION,
     }),
   ).toBeNull();
+});
+
+it("rechecks the project in the grant transaction before recording consent", async () => {
+  const { actor, deps, list } = fixture();
+  const project = { ...actor, spaceId: "project", botId: "project-bot" };
+  const first = await companyChatConsent(
+    { project: true, recheck: async () => true },
+    deps,
+    "a",
+    project,
+    false,
+    null,
+  );
+  if (!first.body.recipients?.length) throw Error("Missing disclosure");
+  const { scope, version, recipients } = first.body;
+  const denied = await companyChatConsent(
+    { project: true, recheck: async () => false },
+    deps,
+    "a",
+    project,
+    true,
+    { scope, version, keys: [recipients[0]!.key] },
+  );
+  expect(denied.status).toBe(409);
+  expect(list({ userId: actor.userId })).toEqual([]);
 });

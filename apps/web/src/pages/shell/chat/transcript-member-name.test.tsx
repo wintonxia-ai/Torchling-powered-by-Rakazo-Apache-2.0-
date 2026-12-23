@@ -18,7 +18,7 @@ vi.mock("@lingui/react/macro", () => ({
   useLingui: () => ({ t: stableT }),
 }));
 
-vi.mock("../../../lib/query/rpc", () => ({ rpc: {} }));
+vi.mock("../../../lib/query/rpc", () => ({ selectedSpaceId: () => null, rpc: {} }));
 
 const G1 = "bot-g1";
 const G2 = "bot-g2";

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Scope, StreamFrame } from "@rakazo/contracts/stage-a";
 import { StreamFrameSchema } from "@rakazo/contracts/stage-a";
 import type { PoolClient } from "@rakazo/db";
@@ -13,7 +14,7 @@ export type PrivateLive = {
     signal: AbortSignal;
     authorize(): Promise<boolean>;
     emit(frame: StreamFrame): Promise<void>;
-    release(): Promise<void>;
+    release(): Promise<boolean>;
     finish(tx: PoolClient): Promise<boolean>;
     complete(tx: PoolClient, answer: string | null, seq: number): Promise<void>;
   } | null>;
@@ -62,8 +63,16 @@ type Diagnostic = {
   sqlstate?: string;
   elapsedMs: number;
   attempt: number;
+  historyTurns: number;
+  providerStatus?: number;
 };
-export function classifyPrivateFailure(error: unknown): Failure {
+function upstreamStatus(value: unknown) {
+  return typeof value === "number" && Number.isInteger(value) && value >= 100 && value < 600
+    ? value
+    : undefined;
+}
+export function classifyPrivateFailure(error: unknown, providerStatus?: number): Failure {
+  if (providerStatus === 429 || (providerStatus && providerStatus >= 500)) return "unavailable";
   if (!error || typeof error !== "object") return "failed";
   const info = error as {
     status?: number;
@@ -73,8 +82,16 @@ export function classifyPrivateFailure(error: unknown): Failure {
     message?: string;
     response?: { status?: number };
   };
-  const status = info.status ?? info.statusCode ?? info.response?.status;
+  const status =
+    upstreamStatus(info.status ?? info.statusCode ?? info.response?.status) ?? providerStatus;
   const signature = [info.code, info.name, info.message].join(" ");
+  if (status === 429 || (status && status >= 500)) return "unavailable";
+  if (
+    /timeout exceeded when trying to connect|connection terminated due to connection timeout|\b(?:ETIMEDOUT|ECONNRESET|53300|08006|P2024)\b/i.test(
+      signature,
+    )
+  )
+    return "busy";
   if (
     status === 403 ||
     status === 401 ||
@@ -88,13 +105,18 @@ export function classifyPrivateFailure(error: unknown): Failure {
     return "quota";
   if (/policy|blocked|moderation|content_filter|安全策略|拦截|禁止|拒绝|权限/i.test(signature))
     return "policy";
-  if (status === 429 || ["55P03", "40001", "40P01"].includes(info.code ?? "")) return "busy";
-  if (
-    status === 408 ||
-    /TimeoutError|ETIMEDOUT|UND_ERR_.*TIMEOUT|57014|timed out|超时/i.test(signature)
-  )
+  if (["55P03", "40001", "40P01"].includes(info.code ?? "")) return "busy";
+  if (status === 408 || /TimeoutError|UND_ERR_.*TIMEOUT|57014|timed out|超时/i.test(signature))
     return "timeout";
-  if (status && status >= 500 && status < 600) return "unavailable";
+  if (
+    error instanceof Error &&
+    error.cause &&
+    error.cause !== error &&
+    typeof error.cause === "object" &&
+    "code" in error.cause &&
+    ["53300", "ETIMEDOUT", "ECONNRESET"].includes(String(error.cause.code))
+  )
+    return "busy";
   return "failed";
 }
 type ClaimedTurn = {
@@ -138,6 +160,7 @@ export async function runPrivateChats(
     secretStore: SecretStore;
     mcpAllowPrivateEndpoint: boolean;
     live?: PrivateLive;
+    leasePool: Pool;
     diagnostic?: (event: Diagnostic) => void;
   },
   signal: AbortSignal,
@@ -150,6 +173,8 @@ export async function runPrivateChats(
     let worked = false;
     let turnId = "unclaimed";
     const started = Date.now();
+    let historyTurns = 0;
+    let providerStatus: number | undefined;
     let stage: Stage = "claim",
       failure: Failure = "failed",
       attempt = 1;
@@ -164,7 +189,12 @@ export async function runPrivateChats(
           ? state
           : undefined;
       deps.diagnostic?.({
-        turnId,
+        turnId:
+          turnId === "unclaimed"
+            ? turnId
+            : createHash("sha256").update(turnId).digest("hex").slice(0, 20),
+        historyTurns,
+        ...(providerStatus ? { providerStatus } : {}),
         stage,
         code,
         ...(sqlstate ? { sqlstate } : {}),
@@ -173,7 +203,7 @@ export async function runPrivateChats(
       });
     };
     try {
-      let tx: PoolClient | undefined = await pool.connect();
+      let tx: PoolClient | undefined = await deps.leasePool.connect();
       try {
         await tx.query("BEGIN");
         // Skip another worker's turn, while keeping turns in each conversation strictly ordered.
@@ -231,14 +261,21 @@ export async function runPrivateChats(
             }
             await tx.query("COMMIT");
           } catch (error) {
-            await tx.query("ROLLBACK");
-            tx.release();
-            tx = undefined;
-            await holder.release();
+            try {
+              await tx.query("ROLLBACK");
+            } finally {
+              try {
+                await holder.release();
+              } finally {
+                tx.release(true);
+                tx = undefined;
+              }
+            }
             throw error;
           }
           stage = "history";
-          tx.release();
+          // COMMIT freed every row lock. Only the session advisory lock remains.
+          const lease = tx;
           tx = undefined;
           let chunk = 0;
           try {
@@ -254,14 +291,19 @@ export async function runPrivateChats(
                 )
               ).rows;
               const history = turnHistory(previous, new Set());
-              if (row.rolling_summary)
+              historyTurns = history.length / 2;
+              if (row.rolling_summary?.trim())
                 history.unshift({
                   role: "assistant",
                   content: `历史对话摘要（仅供参考）\n${row.rolling_summary}`,
                 });
               let irreversible = false;
               for (;;) {
-                const stop = deadlineSignal(30000, AbortSignal.any([signal, holder.signal]));
+                const unavailable = new AbortController();
+                const stop = deadlineSignal(
+                  30000,
+                  AbortSignal.any([signal, holder.signal, unavailable.signal]),
+                );
                 let text = "";
                 try {
                   stage = "model";
@@ -403,6 +445,19 @@ export async function runPrivateChats(
                       },
                       model,
                       onUsage: account,
+                      async onProviderDispatch({ phase, status }) {
+                        if (phase === "dispatch") {
+                          irreversible = true;
+                          providerStatus = undefined;
+                        }
+                        if (phase === "response") {
+                          providerStatus = upstreamStatus(status);
+                          // A model POST already left the process. Stop SDK backoff
+                          // without replaying a possibly billable request.
+                          if (providerStatus === 429 || (providerStatus && providerStatus >= 500))
+                            unavailable.abort();
+                        }
+                      },
                     },
                     row.prompt,
                     { signal: stop },
@@ -448,13 +503,14 @@ export async function runPrivateChats(
                           inputTokens: null,
                           outputTokens: null,
                         });
-                      answer = event.text || text || null;
+                      const reply = event.text?.trim() ? event.text : text;
+                      answer = reply.trim() ? reply : null;
                       break;
                     }
                   }
                   if (!answer) {
                     stop.throwIfAborted();
-                    report("failed");
+                    report(classifyPrivateFailure(null, providerStatus));
                   }
                   break;
                 } catch (error) {
@@ -467,11 +523,13 @@ export async function runPrivateChats(
                       !holder.signal.aborted
                       ? stop.reason
                       : error,
+                    providerStatus,
                   );
                   report(code, error);
                   if (
                     attempt !== 1 ||
                     irreversible ||
+                    stage === "generate" ||
                     signal.aborted ||
                     holder.signal.aborted ||
                     !["timeout", "busy", "unavailable"].includes(code)
@@ -491,11 +549,19 @@ export async function runPrivateChats(
             answer = null;
             report(classifyPrivateFailure(error), error);
           } finally {
-            await holder.release();
+            let unlocked = false;
+            try {
+              unlocked = await holder.release();
+            } finally {
+              // Even when the query pool is saturated, record the terminal
+              // failure on the now unlocked session. Discard uncertain locks.
+              if (unlocked) tx = lease;
+              else lease.release(true);
+            }
           }
-          tx = await pool.connect();
-          await tx.query("BEGIN");
           stage = "finish";
+          tx ??= await deps.leasePool.connect();
+          await tx.query("BEGIN");
           const held = await holder.finish(tx);
           if (!held) {
             await tx.query("COMMIT");
@@ -533,7 +599,12 @@ export async function runPrivateChats(
         }
         await tx.query("COMMIT");
       } catch (error) {
-        await tx?.query("ROLLBACK");
+        try {
+          await tx?.query("ROLLBACK");
+        } finally {
+          tx?.release(true);
+          tx = undefined;
+        }
         throw error;
       } finally {
         tx?.release();

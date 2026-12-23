@@ -141,11 +141,7 @@ export function mountCompanyPrivateChat(
             : null;
         const before = c.req.query("before");
         if (before && !/^[1-9][0-9]{0,17}$/.test(before)) return c.json({ error: "页码无效" }, 400);
-        const tx = await pool.connect();
-        try {
-          await tx.query("BEGIN");
-          const access = await tx.query(
-            `SELECT s.id AS space,b.name,b.description,b.color,b."avatarSet",b."archivedAt" AS archived,g.responsibilities,g.collaboration,g.example,coalesce(g.revision,0) AS revision,
+        const publicAccess = `SELECT s.id AS space,b.name,b.description,b.color,b."avatarSet",b."archivedAt" AS archived,g.responsibilities,g.collaboration,g.example,coalesce(g.revision,0) AS revision,
         m.role IN ('owner','admin') AS admin,
         (u."emailVerified" AND lower(u.email)=$5 AND ${action === "directory" || (auditReader() && action === "mine" && !post) ? reviewBotScope : "true"}) IS TRUE AS reviewer
       FROM torchling_governance.public_bot_catalog c
@@ -154,9 +150,33 @@ export function mountCompanyPrivateChat(
       LEFT JOIN torchling_governance.public_bot_guides g ON g.bot=b.id
       WHERE c.org=$1 AND b.id=$2 AND u.id=$3 AND ss.id=$4 AND ss."expiresAt">now() AND m.role IN ('owner','admin','member')
       AND s."organizationId"=c.org AND (ss."activeOrganizationId" IS NULL OR ss."activeOrganizationId"=c.org)
-      ${action === "mine" && !post ? "" : 'AND b."archivedAt" IS NULL'} AND s."deletingAt" IS NULL AND s."pausedAt" IS NULL AND u."deactivatedAt" IS NULL FOR SHARE OF b,m,u,s,ss`,
-            [org, bot, uid, session.sessionId, auditReader()],
-          );
+      ${action === "mine" && !post ? "" : 'AND b."archivedAt" IS NULL'} AND s."deletingAt" IS NULL AND s."pausedAt" IS NULL AND u."deactivatedAt" IS NULL FOR SHARE OF b,m,u,s,ss`;
+        const projectAccess = `${projectChatAccessSql}
+               AND s.id=$4 AND current_setting('app.space_id',true)=$4
+               AND current_setting('app.user_id',true)=$3 AND current_setting('app.rls_bypass',true)='off'
+               AND EXISTS (SELECT FROM public.session ss
+                 WHERE ss.id=$5 AND ss."userId"=$3 AND ss."expiresAt">now()
+                   AND (ss."activeOrganizationId" IS NULL OR ss."activeOrganizationId"=$1) FOR SHARE OF ss)
+               FOR SHARE OF b,m,u,s,sm`;
+        const publicAudience = `SELECT p.bot IS NOT NULL AS representative, (w.applicant=$3) IS TRUE AS applicant, c.reason,h.reason AS history_reason,h.cutoff::text AS cutoff,h.joined_at::text AS joined,
+             (p.recipients IS NULL OR $3=ANY(p.recipients) OR w.applicant=$3) IS TRUE AS can_send
+             FROM torchling_governance.public_chat_state c
+             LEFT JOIN LATERAL torchling_discussion.history(c.org,c.bot) h ON true
+             LEFT JOIN torchling_governance.representative_posts p ON p.bot=c.bot
+             LEFT JOIN torchling_governance.workspace_requests w ON w.id=p.request AND w.org=c.org
+               AND w.result_id=c.bot AND w.state='approved'
+             WHERE c.org=$1 AND c.bot=$2 AND c.space=$4 AND EXISTS(SELECT FROM torchling_governance.public_bot_catalog pc JOIN torchling_governance.visible_workspaces($1,$3) v ON v.id=pc.catalog AND v.kind='shared' WHERE pc.org=c.org AND pc.bot=c.bot AND pc.space=c.space)`;
+        const tx = await pool.connect();
+        let released = false;
+        try {
+          await tx.query("BEGIN");
+          const access = await tx.query(publicAccess, [
+            org,
+            bot,
+            uid,
+            session.sessionId,
+            auditReader(),
+          ]);
           let granted = access.rows[0];
           if (
             !granted &&
@@ -166,16 +186,13 @@ export function mountCompanyPrivateChat(
               action === "uploads") &&
             c.req.header("x-rakazo-space-id") === session.actor.spaceId
           ) {
-            const project = await tx.query(
-              `${projectChatAccessSql}
-               AND s.id=$4 AND current_setting('app.space_id',true)=$4
-               AND current_setting('app.user_id',true)=$3 AND current_setting('app.rls_bypass',true)='off'
-               AND EXISTS (SELECT FROM public.session ss
-                 WHERE ss.id=$5 AND ss."userId"=$3 AND ss."expiresAt">now()
-                   AND (ss."activeOrganizationId" IS NULL OR ss."activeOrganizationId"=$1) FOR SHARE OF ss)
-               FOR SHARE OF b,m,u,s,sm`,
-              [org, bot, uid, session.actor.spaceId, session.sessionId],
-            );
+            const project = await tx.query(projectAccess, [
+              org,
+              bot,
+              uid,
+              session.actor.spaceId,
+              session.sessionId,
+            ]);
             if (project.rowCount === 1)
               granted = { ...project.rows[0], admin: false, reviewer: false };
           }
@@ -214,19 +231,7 @@ export function mountCompanyPrivateChat(
                     [org, bot, uid, granted.space],
                   )
                 ).rows[0]
-              : (
-                  await tx.query(
-                    `SELECT p.bot IS NOT NULL AS representative, (w.applicant=$3) IS TRUE AS applicant, c.reason,h.reason AS history_reason,h.cutoff::text AS cutoff,h.joined_at::text AS joined,
-             (p.recipients IS NULL OR $3=ANY(p.recipients) OR w.applicant=$3) IS TRUE AS can_send
-             FROM torchling_governance.public_chat_state c
-             LEFT JOIN LATERAL torchling_discussion.history(c.org,c.bot) h ON true
-             LEFT JOIN torchling_governance.representative_posts p ON p.bot=c.bot
-             LEFT JOIN torchling_governance.workspace_requests w ON w.id=p.request AND w.org=c.org
-               AND w.result_id=c.bot AND w.state='approved'
-             WHERE c.org=$1 AND c.bot=$2 AND c.space=$4 AND EXISTS(SELECT FROM torchling_governance.public_bot_catalog pc JOIN torchling_governance.visible_workspaces($1,$3) v ON v.id=pc.catalog AND v.kind='shared' WHERE pc.org=c.org AND pc.bot=c.bot AND pc.space=c.space)`,
-                    [org, bot, uid, granted.space],
-                  )
-                ).rows[0];
+              : (await tx.query(publicAudience, [org, bot, uid, granted.space])).rows[0];
           const historyOnly = !audit && (audience?.can_send !== true || !!audience.reason);
           const reason = historyOnly ? (audience?.history_reason ?? audience?.reason) : null;
           if (historyOnly && (post || action !== "mine" || !audience?.history_reason))
@@ -254,15 +259,47 @@ export function mountCompanyPrivateChat(
             }
           }
           if (action === "consent") {
+            // Model discovery uses Prisma. Drop the admission connection first, then
+            // lock and recheck the same audience on the grant transaction itself.
+            await tx.query("COMMIT");
+            tx.release();
+            released = true;
             const result = await companyChatConsent(
-              tx,
+              {
+                project: !!granted.project,
+                async recheck(client) {
+                  if (granted.project) {
+                    const rows = await client.$queryRawUnsafe<{ space: string }[]>(
+                      projectAccess,
+                      org,
+                      bot,
+                      uid,
+                      session.actor.spaceId,
+                      session.sessionId,
+                    );
+                    return rows.length === 1 && rows[0]?.space === granted.space;
+                  }
+                  const [locked] = await client.$queryRawUnsafe<{ space: string }[]>(
+                    publicAccess,
+                    org,
+                    bot,
+                    uid,
+                    session.sessionId,
+                    auditReader(),
+                  );
+                  if (locked?.space !== granted.space) return false;
+                  const [current] = await client.$queryRawUnsafe<
+                    { can_send: boolean; reason: string | null }[]
+                  >(publicAudience, org, bot, uid, granted.space);
+                  return current?.can_send === true && !current.reason;
+                },
+              },
               deps,
               org,
               { userId: uid, spaceId: granted.space, botId: bot },
               post,
               body,
             );
-            await tx.query("COMMIT");
             return c.json(result.body, result.status);
           }
           if (action === "specs") {
@@ -559,12 +596,12 @@ export function mountCompanyPrivateChat(
                   },
           });
         } catch (e) {
-          await tx.query("ROLLBACK");
+          if (!released) await tx.query("ROLLBACK");
           if (e instanceof Error && "code" in e && e.code === "42501")
             return c.json({ error: "无法访问此私聊" }, 403);
           throw e;
         } finally {
-          tx.release();
+          if (!released) tx.release();
         }
       },
     );

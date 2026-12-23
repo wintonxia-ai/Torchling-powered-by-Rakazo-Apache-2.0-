@@ -98,7 +98,7 @@ import { runSkillCases } from "../skill-case-runner.js";
 import { runTorchLinkOutbox } from "../torchlink-outbox.js";
 import { dispatchRoutineWorkflows } from "../workflow-routines.js";
 import { runWorkflows } from "../workflow-runner.js";
-import { leaseTracker } from "./lease.js";
+import { graphileConnections, leaseTracker, workerBudget } from "./lease.js";
 
 export async function start(
   { env: source, policies }: BootSnapshot,
@@ -118,24 +118,31 @@ export async function start(
         maximumMs: MAX_SANDBOX_COMMAND_TIMEOUT_MS,
       });
     const poolMax = parsePositiveInteger(source.DB_POOL_MAX, 8);
+    const chat =
+      !!companyWorkspaceOrg() &&
+      (source.AGENT_RUNTIME === "scripted" || source.AGENT_RUNTIME === "pi");
+    const budget = workerBudget(poolMax, source.WAKEUP_DRIVER !== "memory", chat);
     const maintenanceConcurrency = Math.min(
       parsePositiveInteger(source.GRAPHILE_MAINTENANCE_CONCURRENCY, 4),
-      Math.max(2, poolMax - 4),
+      budget.queries,
     );
     const maintenanceLocalQueueSize = Math.max(
       maintenanceConcurrency,
       parsePositiveInteger(source.GRAPHILE_MAINTENANCE_LOCAL_QUEUE_SIZE, maintenanceConcurrency),
     );
     const maintenancePollInterval = parsePositiveInteger(source.GRAPHILE_MAINTENANCE_POLL_MS, 2000);
-    // Three queue listeners and reconciliation leadership hold connections. Leave
-    // room for job queries and transactions instead of starting a stalled worker.
-    if (source.WAKEUP_DRIVER !== "memory" && poolMax < 6)
-      throw new Error("DB_POOL_MAX must be at least 6 for the Graphile worker");
-    // Prisma, queue publishing, the three queue listeners and reconciliation
-    // leadership share one bounded pool rather than opening a pool per component.
-    // A larger max competes for Postgres max_connections (53300).
+    const residentPool = createPool(databaseUrl, {
+      poolMax: budget.resident,
+      applicationName: "rakazo-worker-resident",
+    });
+    const leasePool = budget.leases
+      ? createPool(databaseUrl, {
+          poolMax: budget.leases,
+          applicationName: "rakazo-worker-dm",
+        })
+      : undefined;
     const created = createDb(databaseUrl, {
-      poolMax,
+      poolMax: budget.queries,
       applicationName: "rakazo-worker",
       keyProvider: contentKeyProviderFromEnv(),
     });
@@ -315,7 +322,7 @@ export async function start(
       inMemoryJobs ??
       withRunWorker(
         new RunWorkerHost(prisma, realtime, runs, { pool }),
-        createReservedGraphileJobWorkerHost(pool, {
+        createReservedGraphileJobWorkerHost(graphileConnections(pool, residentPool), {
           maintenanceConcurrency,
           maintenanceLocalQueueSize,
           maintenancePollInterval,
@@ -336,7 +343,7 @@ export async function start(
         mediaGeneration,
       },
       {
-        leadership: createPostgresReconciliationLeadership(pool),
+        leadership: createPostgresReconciliationLeadership(residentPool),
         reconcileRoutineRetryNotices: inMemoryJobs
           ? undefined
           : createRoutineRetryNoticeReconciler(pool, (runId) =>
@@ -384,7 +391,11 @@ export async function start(
           // connection, such as Graphile's listener whose UNLISTEN never answered, so the
           // wait is bounded; the process exits right after.
           await Promise.race([
-            bestEffort("close database pool", pool.end()),
+            Promise.all([
+              bestEffort("close database pool", pool.end()),
+              bestEffort("close resident connections", residentPool.end()),
+              bestEffort("close private chat leases", leasePool?.end()),
+            ]),
             abortableDelay(10_000),
           ]);
         } finally {
@@ -535,10 +546,7 @@ export async function start(
       draftWorker = runDraftWorker(pool, shutdown.signal, (error) =>
         logger.error("project draft worker retry", error),
       );
-    if (
-      companyWorkspaceOrg() &&
-      (source.AGENT_RUNTIME === "scripted" || source.AGENT_RUNTIME === "pi")
-    ) {
+    if (leasePool) {
       const run = phaseOneRuntime(
         {
           pool,
@@ -577,26 +585,27 @@ export async function start(
       );
       const admission = new AbortController();
       const listener = await listenLive(
-        pool,
+        residentPool,
         () => {},
         () => admission.abort(),
       );
       const streaming = streamChannel(realtime, resolveEncryptionKey(source));
       const live = privateLive(pool, {
-        ...leaseTracker(pool),
+        ...leaseTracker(),
         watch: listener.watch,
         publish: streaming.publish,
         readable,
       });
       privateChatWorker = run(() =>
         Promise.all(
-          Array.from({ length: 4 }, () =>
+          Array.from({ length: budget.leases }, () =>
             runPrivateChats(
               pool,
               runtime,
               {
                 ...companyModels,
                 live,
+                leasePool,
                 diagnostic: (fields) => logger.warn("Private chat turn failed", fields),
               },
               AbortSignal.any([admission.signal, shutdown.signal]),

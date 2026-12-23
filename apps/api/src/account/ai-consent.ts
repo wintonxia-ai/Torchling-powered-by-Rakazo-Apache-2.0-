@@ -104,6 +104,7 @@ async function companyGrant(
 }
 
 type ConsentTx = Pick<Database, "aiDataConsent" | "aiDataDecline" | "$queryRaw">;
+export type RecheckConsent = (tx: Pick<Database, "$queryRawUnsafe">) => Promise<boolean>;
 async function recordGrant(tx: ConsentTx, actor: Subject, recipientKey: string) {
   const id = { userId: actor.userId, spaceId: actor.spaceId, recipientKey };
   await tx.aiDataConsent.upsert({
@@ -186,6 +187,7 @@ export async function companyModelDisclosure(
   actor: Subject,
   models: ModelRecipient[],
   approval?: { scope: string; version: string; keys: string[] },
+  recheck?: RecheckConsent,
 ) {
   const grant = await companyGrant(prisma, org, actor, models);
   const scope = consentScope(actor, undefined, org);
@@ -200,6 +202,7 @@ export async function companyModelDisclosure(
   )
     return null;
   const allowed = await prisma.$transaction(async (tx) => {
+    if (recheck && !(await recheck(tx))) return null;
     const local = models.filter(loopback);
     if (local.length) {
       const existing = await tx.aiDataConsent.findMany({
@@ -215,6 +218,7 @@ export async function companyModelDisclosure(
     }
     return external.length ? syncCompanyGrant(tx, actor, grant, !!approval) : false;
   });
+  if (allowed === null) return null;
   const recipients: AiRecipient[] = external.length
     ? [
         {

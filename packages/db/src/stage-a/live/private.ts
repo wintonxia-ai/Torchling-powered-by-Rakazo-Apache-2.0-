@@ -6,7 +6,7 @@ import { activeHolder, append, bindScope } from "./ledger.js";
 
 const digest = (s: string) => createHash("sha256").update(s).digest("hex");
 export interface DmRelay {
-  acquire?(run: string, abort: () => void): Promise<void>;
+  acquire?(run: string, abort: () => void, claim: PoolClient): Promise<void>;
   exitEvidence?(
     run: string,
   ): Promise<{ runId: string; exitProof: Ref; locksReleased: true } | null>;
@@ -20,7 +20,7 @@ interface Holder {
   signal: AbortSignal;
   authorize(): Promise<boolean>;
   emit(frame: StreamFrame): Promise<void>;
-  release(): Promise<void>;
+  release(): Promise<boolean>;
   finish(db: PoolClient): Promise<boolean>;
   complete(db: PoolClient, answer: string | null, seq: number): Promise<void>;
 }
@@ -47,7 +47,7 @@ export function privateLive(
       const controller = new AbortController();
       const release = relay.watch(runRef, () => controller.abort());
       try {
-        await relay.acquire?.(runRef, () => controller.abort());
+        await relay.acquire?.(runRef, () => controller.abort(), tx);
       } catch (e) {
         release();
         throw e;
@@ -89,6 +89,7 @@ export function privateLive(
           } catch {
             // A missing response never constitutes proof of exit.
           }
+          return !!evidence;
         },
         async finish(db: PoolClient) {
           await bindScope(db, scope);

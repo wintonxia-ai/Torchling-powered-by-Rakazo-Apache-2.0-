@@ -261,11 +261,18 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   const logger = loggerOverride ?? createServiceLogger({ service: SERVICE_NAMES.api });
   installLogger(logger);
   const poolMax = parsePositiveInteger(process.env.DB_POOL_MAX, 4);
-  configureProviderTransactionPool(poolMax);
+  const needsListener = !prismaOverride && companyWorkspaceOrg();
+  if (needsListener && poolMax < 2)
+    throw Error("DB_POOL_MAX must be at least 2 for the company API");
+  const listenPool = needsListener
+    ? createPool(env.databaseUrl, { poolMax: 1, applicationName: "rakazo-api-live" })
+    : undefined;
+  const requestMax = listenPool ? poolMax - 1 : poolMax;
+  configureProviderTransactionPool(requestMax);
   const created = prismaOverride
     ? { prisma: prismaOverride, pool: undefined }
     : createDb(env.databaseUrl, {
-        poolMax,
+        poolMax: requestMax,
         applicationName: "rakazo-api",
         keyProvider: contentKeyProviderFromEnv(),
         encryptContent: env.contentEncryption,
@@ -854,6 +861,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     });
   }
   const live = attachLive(app, {
+    listenPool,
     ...configureRuntime(jobPool, prisma, userDeviceHub, shutdown.signal, stagePolicies),
     realtime,
     signal: shutdown.signal,
@@ -988,6 +996,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
         await botEmail?.drain?.();
         await email?.drain?.();
         await closeServerFoundation(foundation, { jobs, connectors });
+        await bestEffort("close live database pool", listenPool?.end());
         await bestEffort("close database pool", created.pool?.end());
         await bestEffort("close job database pool", ownedJobPool?.end());
         await analytics?.flush();

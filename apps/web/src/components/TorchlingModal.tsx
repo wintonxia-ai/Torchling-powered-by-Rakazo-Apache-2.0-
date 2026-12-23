@@ -11,6 +11,7 @@ export type TorchlingModalProps = {
   panelRef?: RefObject<HTMLDivElement | null>;
   testId?: string;
   headerTestId?: string;
+  headerStatus?: ReactNode;
   onKeyDown?: KeyboardEventHandler<HTMLElement>;
   closeRef?: RefObject<HTMLButtonElement | null>;
   returnFocus?: RefObject<HTMLButtonElement | null>;
@@ -40,6 +41,7 @@ export function TorchlingModal({
   panelRef,
   testId,
   headerTestId,
+  headerStatus,
   onKeyDown,
   closeRef,
   returnFocus,
@@ -109,7 +111,7 @@ export function TorchlingModal({
       >
         <header
           data-testid={headerTestId}
-          className="flex shrink-0 items-center gap-3 px-5 pt-5 pb-3"
+          className={`flex shrink-0 items-center gap-3 px-5 pt-5 pb-3 ${headerStatus ? "flex-wrap" : ""}`}
         >
           {icon && <span className="shrink-0 text-muted-foreground [&_svg]:size-5">{icon}</span>}
           <div className="min-w-0 flex-1">
@@ -121,6 +123,7 @@ export function TorchlingModal({
               <p className="mt-0.5 truncate text-body-sm text-muted-foreground">{subtitle}</p>
             )}
           </div>
+          {headerStatus}
           {actions && (
             <div className="flex max-w-[65%] flex-wrap items-center justify-end gap-1">
               {actions}

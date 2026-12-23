@@ -1,5 +1,3 @@
-import type { AiConsentStatus } from "@rakazo/contracts";
-import { ensureAiDataConsent } from "@rakazo/core";
 import {
   Badge,
   BotAvatar,
@@ -20,7 +18,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { Notice } from "../../../components/Notice";
 import { ChatFileZone } from "../../../components/rich-preview/ChatFileZone";
 import { FileButton } from "../../../components/rich-preview/FileDropOverlay";
-import { promptDataConsent } from "../../../lib/calls/voice-consent";
 import { useQueryUserId, useSave } from "../../../lib/query/query";
 import { withSpaceHeaders } from "../../../lib/query/rpc";
 import { useBoundSpaceId } from "../../../lib/query/space-rpc";
@@ -41,15 +38,10 @@ import { Dictate, ReplyPreview } from "./MessageTools";
 import type { PublicGuide } from "./PublicBotGuide";
 import { PublicBotGuide } from "./PublicBotGuide";
 import type { HistoryPage, Turn } from "./private-chat/history";
-import {
-  AccessDenied,
-  ChatUnavailable,
-  ConsentCancelled,
-  history,
-  RoleChanged,
-  request,
-} from "./private-chat/history";
+import { AccessDenied, ChatUnavailable, history, RoleChanged } from "./private-chat/history";
 import { useMessageScroll } from "./private-chat/use-message-scroll";
+import type { Receipt } from "./private-chat/use-private-send";
+import { usePrivateSend } from "./private-chat/use-private-send";
 
 type ReadGrant = { reviewer: boolean; readOnly: boolean; canSend: boolean };
 type ReviewTarget = ReadGrant & { id: string; name: string };
@@ -205,10 +197,15 @@ type ChatProps = {
 export function CompanyPrivateChat(props: ChatProps) {
   const uid = useQueryUserId();
   const space = useBoundSpaceId();
-  return <ChatSession key={JSON.stringify([uid, space, props.bot])} {...props} uid={uid} />;
+  return (
+    <ChatSession
+      key={JSON.stringify([uid, space, props.projectId, props.bot])}
+      {...props}
+      uid={uid}
+    />
+  );
 }
 
-type Receipt = { uid: string; bot: string; conversationId: string; turn: Turn };
 function reconcile(previous: HistoryPage, next: HistoryPage) {
   if (!next.canSend || previous.conversationId !== next.conversationId) return next;
   const old = new Map(previous.turns.map((t) => [t.id, t]));
@@ -583,7 +580,6 @@ function ActiveChat({
   });
   function handleFailure(error: Error, fallback: string) {
     if (signal.aborted) return;
-    if (error.cause instanceof ConsentCancelled) return;
     if (error instanceof RoleChanged || error.cause instanceof RoleChanged) return void sync();
     // Consent errors are wrapped by ensureAiDataConsent. They cannot deny the chat.
     if (error instanceof AccessDenied || error instanceof ChatUnavailable) stop(error);
@@ -601,35 +597,11 @@ function ActiveChat({
       setMore(r.turns.length === 60);
     },
   });
-  const send = useSave<{ nonce: string; text: string; regenerate?: string }, Receipt>({
-    save: async (input) => {
-      await ensureAiDataConsent({
-        uses: ["model"],
-        status: () =>
-          request<AiConsentStatus>(`${url}/consent`, undefined, signal, "auxiliary", projectId),
-        prompt: async (recipient, privacyUrl) => {
-          signal.throwIfAborted();
-          if (!(await promptDataConsent(recipient, privacyUrl, signal, true)))
-            throw new ConsentCancelled();
-          return true;
-        },
-        allow: (value) => request(`${url}/consent`, value, signal, "auxiliary", projectId),
-      });
-      signal.throwIfAborted();
-      return request<Receipt>(
-        url,
-        {
-          ...input,
-          reply:
-            reply && !input.regenerate
-              ? { id: reply.id, answer: Boolean(reply.answer) }
-              : undefined,
-        },
-        signal,
-        "chat",
-        projectId,
-      );
-    },
+  const send = usePrivateSend({
+    url,
+    signal,
+    reply,
+    projectId,
     onFailed: (error) => handleFailure(error, "发送未确认，可重试"),
     onSaved: (r, input) => {
       if (signal.aborted) return;
@@ -947,6 +919,7 @@ function ActiveChat({
                   void quick.submit((value) => send.run({ nonce, text: value }));
               }}
             >
+              {send.notice}
               {reply && (
                 <div className="w-full">
                   <ReplyPreview

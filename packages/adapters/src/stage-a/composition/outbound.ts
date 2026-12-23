@@ -117,7 +117,7 @@ function afterTools(step: StepRequest, tail: Context["messages"], expected: Row[
 export function checkBody(
   body: string,
   step: StepRequest,
-  attempt?: { api: string; tail: Context["messages"] },
+  attempt?: { api: string; tail: Context["messages"]; emptyReasoning?: boolean },
 ) {
   const data = JSON.parse(body);
   checkModelData(data, null);
@@ -139,7 +139,13 @@ export function checkBody(
     const message = visible[i];
     const content = message.content === null ? null : text(message.content);
     if (item.role !== message.role || item.content !== content) invalid();
-    if (chat && !isDeepStrictEqual({ ...message, content }, item)) invalid();
+    // Some reasoning-capable Chat Completions models require Pi to serialize
+    // an empty assistant field. Derive it from the trusted model, never the body.
+    const serialized =
+      chat && attempt?.emptyReasoning && item.role === "assistant"
+        ? { ...item, reasoning_content: "" }
+        : item;
+    if (chat && !isDeepStrictEqual({ ...message, content }, serialized)) invalid();
   }
   const names = (data.tools ?? []).map(
     (item: { function?: { name: string }; name: string }) => item.function?.name ?? item.name,

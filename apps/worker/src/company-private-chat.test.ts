@@ -4,7 +4,20 @@ import type { Pool, PrismaClient } from "@rakazo/db";
 import * as db from "@rakazo/db";
 import { expect, it, vi } from "vitest";
 import type { PrivateLive } from "./company-private-chat.js";
-import { publicServiceInstructions, runPrivateChats } from "./company-private-chat.js";
+import {
+  classifyPrivateFailure,
+  publicServiceInstructions,
+  runPrivateChats,
+} from "./company-private-chat.js";
+
+import { workerBudget } from "./stage-a-composition/lease.js";
+
+it("reserves one lease and two independent query slots under the eight-client cap", () => {
+  expect(workerBudget(8, true, true)).toEqual({ resident: 5, leases: 1, queries: 2 });
+  expect(() => workerBudget(7, true, true)).toThrow(/at least 8/);
+  expect(workerBudget(6, true, false)).toEqual({ resident: 4, leases: 0, queries: 2 });
+  expect(workerBudget(13, true, true)).toEqual({ resident: 5, leases: 4, queries: 4 });
+});
 
 it("keeps public duties, instructions, notes and skills distinct", () => {
   const prompt = publicServiceInstructions({
@@ -115,6 +128,7 @@ it.each([
         secretStore: {} as SecretStore,
         mcpAllowPrivateEndpoint: false,
         live,
+        leasePool: pool,
       },
       stop.signal,
       () => {
@@ -146,6 +160,7 @@ it("records only allowed diagnostic fields when the database refuses a turn", as
     {} as AgentRuntime,
     {
       live: {} as PrivateLive,
+      leasePool: pool as unknown as Pool,
       prisma: {} as PrismaClient,
       secretStore: {} as SecretStore,
       mcpAllowPrivateEndpoint: false,
@@ -158,6 +173,7 @@ it("records only allowed diagnostic fields when the database refuses a turn", as
     [
       {
         turnId: "unclaimed",
+        historyTurns: 0,
         stage: "claim",
         code: "failed",
         sqlstate: "23505",
@@ -166,4 +182,13 @@ it("records only allowed diagnostic fields when the database refuses a turn", as
       },
     ],
   ]);
+});
+
+it("separates pool saturation, unavailable providers and unknown failures", () => {
+  expect(classifyPrivateFailure(Error("timeout exceeded when trying to connect"))).toBe("busy");
+  for (const code of ["53300", "ETIMEDOUT", "ECONNRESET"])
+    expect(classifyPrivateFailure({ code })).toBe("busy");
+  expect(classifyPrivateFailure({ response: { status: 429 } })).toBe("unavailable");
+  expect(classifyPrivateFailure(Error("no response"), 503)).toBe("unavailable");
+  expect(classifyPrivateFailure(Error("unknown"))).toBe("failed");
 });

@@ -1,3 +1,4 @@
+import { useTimeout } from "@rakazo/chat-ui/hooks";
 import { Button, Input, OptionSelect, SectionHeading } from "@rakazo/ui-web";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -13,11 +14,13 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { lazy, Suspense, useEffect, useState } from "react";
+import { flushSync } from "react-dom";
 import { downloadBlob } from "../../components/doc-host/api";
 import {
   DocumentHostModal,
   DocumentReferencesDrawer,
 } from "../../components/doc-host/DocumentReferencesDrawer";
+import { DownloadStatus } from "../../components/doc-host/DownloadStatus";
 import {
   ExternalFileButton,
   FileButton,
@@ -278,6 +281,12 @@ function Disk({ space, page, view, parent, request, open, refresh, denied, searc
   const [refs, references] = useState<Entry>();
   const [error, fail] = useState("");
   const [busy, hold] = useState(false);
+  const [transfer, setTransfer] = useState<{
+    text: string;
+    done?: boolean;
+    retry?: Pick<Entry, "name" | "id">;
+  }>();
+  useTimeout(() => setTransfer(undefined), transfer?.done ? 4000 : null, transfer);
 
   const manage = space.permission === "manage" && view !== "trash";
   const send = <T,>(op: string, data: object) =>
@@ -298,10 +307,21 @@ function Disk({ space, page, view, parent, request, open, refresh, denied, searc
       hold(false);
     }
   };
-  const download = (item: Pick<Entry, "name" | "id">) =>
+  const download = (item: Pick<Entry, "name" | "id">) => {
+    if (busy) return;
+    flushSync(() => setTransfer({ text: "正在准备下载…" }));
     void run(async () => {
-      downloadBlob(await send<Blob>("read", { id: item.id }), item.name);
+      try {
+        downloadBlob(await send<Blob>("read", { id: item.id }), item.name);
+        setTransfer({ text: "已开始下载", done: true });
+      } catch (error) {
+        if (failure(error).includes("权限")) {
+          setTransfer({ text: "下载权限已失效，请刷新。" });
+          denied();
+        } else setTransfer({ text: "下载未完成，请检查网络连接。", retry: item });
+      }
     });
+  };
   const local = space.kind !== "drive";
   const firstUpload =
     manage && !view && !searching && !page.rows.length && local && space.kind !== "ai-org";
@@ -394,7 +414,14 @@ function Disk({ space, page, view, parent, request, open, refresh, denied, searc
           {grid ? <List /> : <LayoutGrid />}
         </Button>
       </div>
-      {busy && <span role="status">正在传输文件…</span>}
+      <DownloadStatus
+        testId="file-pane-download-status"
+        text={transfer?.text}
+        busy={busy}
+        retry={transfer?.retry ? () => transfer.retry && download(transfer.retry) : undefined}
+        className="self-end px-4 py-2"
+      />
+      {busy && !transfer && <span role="status">正在传输文件…</span>}
       {error && <Notice tone="error">{visibleLabel(error)}</Notice>}
       <section
         className="min-h-0 flex-1 overflow-auto px-4"
@@ -516,6 +543,7 @@ function Disk({ space, page, view, parent, request, open, refresh, denied, searc
                             size="sm"
                             variant="ghost"
                             aria-label={`下载 ${visibleLabel(item.name)}`}
+                            disabled={busy}
                             onClick={() => download(item)}
                           >
                             <ArrowDownToLine />

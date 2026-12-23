@@ -334,6 +334,11 @@ export function reliableModelStream(
     APIS_WITHOUT_CUSTOM_FETCH.has(model.api),
     model.api,
     context.messages,
+    model.api === "openai-completions" &&
+      model.reasoning &&
+      !!model.compat &&
+      "requiresReasoningContentOnAssistantMessages" in model.compat &&
+      model.compat.requiresReasoningContentOnAssistantMessages === true,
   );
   const watchdog = modelStreamIdleWatchdog(options?.signal);
   let lastAttempt: string | undefined;

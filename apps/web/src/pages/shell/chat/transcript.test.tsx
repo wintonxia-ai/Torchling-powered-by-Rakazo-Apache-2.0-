@@ -24,7 +24,7 @@ vi.mock("@lingui/core/macro", () => ({
     (count === 1 ? forms.one : forms.other).replace("#", String(count)),
 }));
 
-vi.mock("../../../lib/query/rpc", () => ({ rpc: {} }));
+vi.mock("../../../lib/query/rpc", () => ({ selectedSpaceId: () => null, rpc: {} }));
 
 let container: HTMLDivElement;
 let root: Root;

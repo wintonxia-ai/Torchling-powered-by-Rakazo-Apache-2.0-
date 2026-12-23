@@ -33,6 +33,7 @@ import {
 } from "./api";
 import type { Merge } from "./ConflictMergeModal";
 import { ConflictMergeModal } from "./ConflictMergeModal";
+import { DownloadStatus } from "./DownloadStatus";
 import { RevisionHistoryDrawer } from "./RevisionHistoryDrawer";
 import { editors } from "./registry";
 import type {
@@ -476,13 +477,14 @@ function DocumentHost({ file, close }: Props) {
             }) => Promise<FileSystemFileHandle>;
           }
         ).showSaveFilePicker;
-        flushSync(() => setTransfer({ text: "正在准备下载…" }));
+        flushSync(() => setTransfer({ text: picker ? "请选择保存位置…" : "已开始下载" }));
         phase = "选择保存位置";
         const handle = picker
           ? await picker.call(window, { suggestedName: t.fileName })
           : undefined;
         requireActive(t, api.signal);
         phase = "授权";
+        if (handle) setTransfer({ text: "正在准备下载…" });
         const next = await issue(
           { ...file, docId: t.docId, revisionId: t.revisionId },
           api.signal,
@@ -672,6 +674,17 @@ function DocumentHost({ file, close }: Props) {
           void save();
         }
       }}
+      headerStatus={
+        !merge && (
+          <DownloadStatus
+            testId="doc-host-download-status"
+            text={transfer?.text}
+            busy={pending}
+            retry={transfer?.failed ? download : undefined}
+            className="order-last flex basis-full justify-end lg:order-none lg:basis-auto"
+          />
+        )
+      }
       actions={
         !merge && (
           <>
@@ -698,24 +711,6 @@ function DocumentHost({ file, close }: Props) {
           {nav("history", History)}
         </div>
       )}
-      <div
-        role="status"
-        aria-live="polite"
-        aria-atomic="true"
-        className="pointer-events-none absolute inset-x-3 top-3 z-20 flex justify-end"
-      >
-        {transfer && (
-          <div className="pointer-events-auto flex max-w-full flex-wrap items-center gap-2 rounded-xl bg-foreground px-4 py-3 text-body font-medium text-background shadow-lg">
-            <Download className="size-4 shrink-0" aria-hidden />
-            <span>{transfer.text}</span>
-            {transfer.failed && (
-              <Button size="sm" variant="secondary" onClick={download} disabled={pending}>
-                重试下载
-              </Button>
-            )}
-          </div>
-        )}
-      </div>
       {copyFailed && source !== undefined && t?.canDownload && !dirty && (
         <Textarea
           aria-label="手动复制原文"

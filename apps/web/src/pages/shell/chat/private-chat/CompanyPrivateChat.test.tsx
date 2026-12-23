@@ -10,6 +10,7 @@ import { EnterpriseAccess } from "../../../../shell-v3/enterprise-access";
 import { RecallAction } from "../../../../stage-a/live/RecallAction";
 import { announce } from "../../../../stage-a/live/transport";
 import { CompanyPrivateChat } from "../CompanyPrivateChat";
+import { request as chatRequest, consentStatus } from "./history";
 
 vi.mock("../EnterpriseModelPicker", () => ({
   EnterpriseModelPicker: () => <div data-testid="enterprise-picker">已授权目录</div>,
@@ -974,3 +975,114 @@ it.each([200, 403])(
     else expect(host.textContent).toContain(turn.answer);
   },
 );
+
+const consent503 = () =>
+  new Response("Service Unavailable", { status: 503, headers: { "Retry-After": "1" } });
+it("shares in-flight consent reads only for this grant and preserves the final HTTP error", async () => {
+  const { signal } = new AbortController();
+  request.mockImplementation(async () => consent503());
+  vi.useFakeTimers();
+  try {
+    const a = consentStatus("/chat", signal, "project");
+    expect(consentStatus("/chat", signal, "project")).toBe(a);
+    const rejection = expect(a).rejects.toMatchObject({ status: 503, retryAfter: "1" });
+    await vi.advanceTimersByTimeAsync(999);
+    expect(request).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await rejection;
+    expect(request).toHaveBeenCalledTimes(2);
+    request.mockResolvedValueOnce(Response.json({ recipients: [] }));
+    await consentStatus("/chat", signal, "project");
+    expect(request).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("caps consent backoff and never replays either POST after a 503", async () => {
+  const { signal } = new AbortController();
+  request
+    .mockResolvedValueOnce(new Response(null, { status: 503, headers: { "Retry-After": "900" } }))
+    .mockResolvedValueOnce(Response.json({ recipients: [] }))
+    .mockImplementation(async () => consent503());
+  vi.useFakeTimers();
+  try {
+    const read = consentStatus("/chat", signal);
+    await vi.advanceTimersByTimeAsync(1999);
+    expect(request).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    await read;
+    for (const url of ["/chat/consent", "/chat"])
+      await expect(chatRequest(url, {}, signal)).rejects.toMatchObject({
+        status: 503,
+        consentRead: false,
+      });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(request.mock.calls.map(([, opts]) => opts?.method)).toEqual([
+      "GET",
+      "GET",
+      "POST",
+      "POST",
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("retains the draft and a dismissible message after two 503s without posting", async () => {
+  request
+    .mockResolvedValueOnce(Response.json(allowed))
+    .mockResolvedValueOnce(consent503())
+    .mockResolvedValueOnce(consent503());
+  await show();
+  await draft();
+  await click("发送");
+  await act(async () => {
+    await vi.waitFor(() => expect(toast.error).toHaveBeenCalledOnce(), { timeout: 2500 });
+  });
+  expect(request.mock.calls.map(([, opts]) => opts?.method)).toEqual(["GET", "GET", "GET"]);
+  expect(host.querySelector("form [role=alert]")?.textContent).toContain("消息未发送");
+  await click("关闭");
+  expect(host.querySelector("form [role=alert]")).toBeNull();
+  expect(host.querySelector<HTMLTextAreaElement>('[aria-label="私聊消息"]')?.value).toBe(
+    "合成草稿",
+  );
+});
+it("aborts the consent backoff as soon as the selected bot changes", async () => {
+  request
+    .mockResolvedValueOnce(Response.json(allowed))
+    .mockResolvedValueOnce(consent503())
+    .mockResolvedValueOnce(Response.json(allowed));
+  await show();
+  await draft();
+  await click("发送");
+  const signal = request.mock.calls[1]?.[1]?.signal;
+  await show("other");
+  expect(signal?.aborted).toBe(true);
+  expect(request.mock.calls.filter(([url]) => String(url).endsWith("/consent"))).toHaveLength(1);
+  expect(toast.error).not.toHaveBeenCalled();
+});
+it("shows a specific reason and regeneration for every authorized failed turn", async () => {
+  const reasons = {
+    busy: "系统繁忙，请点击重新生成",
+    unavailable: "模型服务暂时不可用，请稍后重试",
+    quota: "可用额度不足",
+    denied: "本轮授权已失效",
+    policy: "请求未通过策略检查",
+    timeout: "回复超时",
+    failed: "本次回复未完成",
+  };
+  const turns = Object.keys(reasons).map((failureCode, i) => ({
+    ...turn,
+    id: String(i + 1),
+    answer: null,
+    state: "failed",
+    failureCode,
+  }));
+  request.mockResolvedValueOnce(Response.json({ ...allowed, turns }));
+  await show();
+  for (const [i, reason] of Object.values(reasons).entries()) {
+    const row = host.querySelector(`[data-turn-id="${i + 1}"]`);
+    expect(row?.textContent).toContain(reason);
+    expect(row?.textContent).toContain("重新生成");
+  }
+});

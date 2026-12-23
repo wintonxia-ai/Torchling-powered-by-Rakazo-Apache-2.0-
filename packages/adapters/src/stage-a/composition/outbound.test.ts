@@ -434,3 +434,39 @@ it("uses a complete historical tool result only for invalidation", () => {
     skillProcedure(skills, new Map(), [{ role: "assistant", content: result }], null),
   ).not.toContain("已升级");
 });
+
+it("accepts only the declared empty assistant reasoning placeholder on a subsequent turn", () => {
+  const { history, latest } = conversation({ history: [prior[0], prior[1]], prompt: "继续" });
+  const step = buildStepRequest(
+    StepLayersSchema.parse([
+      "平台",
+      "身份",
+      null,
+      { goal: "核对", procedure: "", constraints: [], evidence: [] },
+      [],
+      [],
+      history,
+      latest,
+    ]),
+    [],
+  );
+  const body = (extra: object) =>
+    JSON.stringify({
+      messages: [
+        { role: "user", content: prior[0].content },
+        { role: "assistant", content: prior[1].content, ...extra },
+        { role: "user", content: "继续" },
+      ],
+    });
+  const attempt = { api: "openai-completions", tail: [], emptyReasoning: true };
+  const empty = body({ reasoning_content: "" });
+  expect(checkBody(empty, step, attempt)).toBe(step);
+  expect(() => checkBody(empty, step, { ...attempt, emptyReasoning: false })).toThrow("出站历史");
+  for (const extra of [
+    { reasoning_content: "hidden" },
+    { reasoning_content: "", metadata: {} },
+    { reasoning_content: "", tool_calls: [] },
+    {},
+  ])
+    expect(() => checkBody(body(extra), step, attempt)).toThrow("出站历史");
+});

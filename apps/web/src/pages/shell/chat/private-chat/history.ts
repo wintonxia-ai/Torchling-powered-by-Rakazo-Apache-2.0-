@@ -1,3 +1,5 @@
+import type { AiConsentStatus } from "@rakazo/contracts";
+import { abortableDelay, parseRetryAfter } from "@rakazo/core";
 import { withSpaceHeaders } from "../../../../lib/query/rpc";
 import type { PublicGuide } from "../PublicBotGuide";
 
@@ -29,6 +31,39 @@ export class AccessDenied extends Error {
 export class ChatUnavailable extends Error {}
 export class RoleChanged extends Error {}
 export class ConsentCancelled extends Error {}
+export class ChatRequestError extends Error {
+  constructor(
+    readonly status: number,
+    readonly retryAfter: string | null,
+    readonly consentRead: boolean,
+  ) {
+    super("请求未完成，请重试");
+  }
+}
+
+// One signal owns a single signed-in chat grant. Its identity changes even on
+// re-entry to the same bot. Never share a result beyond an in-flight read.
+const reads = new WeakMap<AbortSignal, Map<string, Promise<AiConsentStatus>>>();
+export function consentStatus(url: string, signal: AbortSignal, projectId?: string) {
+  signal.throwIfAborted();
+  const key = JSON.stringify([url, projectId]);
+  const pending = reads.get(signal) ?? new Map<string, Promise<AiConsentStatus>>();
+  const existing = pending.get(key);
+  if (existing) return existing;
+  const read = () =>
+    request<AiConsentStatus>(`${url}/consent`, undefined, signal, "auxiliary", projectId);
+  const result = read()
+    .catch(async (error: unknown) => {
+      if (!(error instanceof ChatRequestError) || error.status !== 503) throw error;
+      await abortableDelay(Math.min(2000, parseRetryAfter(error.retryAfter) ?? 500), signal);
+      signal.throwIfAborted();
+      return read();
+    })
+    .finally(() => pending.delete(key));
+  pending.set(key, result);
+  reads.set(signal, pending);
+  return result;
+}
 export type HistoryPage = {
   conversationId?: string;
   turns: Turn[];
@@ -87,6 +122,11 @@ export async function request<T>(
     const failure = await response.json();
     if (failure.readOnlyReason) throw new RoleChanged();
   }
-  if (!response.ok) throw new Error("请求未完成，请重试");
+  if (!response.ok)
+    throw new ChatRequestError(
+      response.status,
+      response.headers.get("Retry-After"),
+      !body && url.endsWith("/consent"),
+    );
   return response.json();
 }

@@ -23,8 +23,8 @@ export function delayed(turn: Turn) {
 
 const reasons = {
   timeout: "回复超时",
-  busy: "服务繁忙",
-  unavailable: "服务暂不可用",
+  busy: "系统繁忙，请点击重新生成",
+  unavailable: "模型服务暂时不可用，请稍后重试",
   quota: "可用额度不足",
   policy: "请求未通过策略检查",
   denied: "本轮授权已失效",
