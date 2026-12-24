@@ -33,6 +33,8 @@ import { EnterpriseAccess } from "./enterprise-access";
 import { botLabels } from "./file-spaces/labels";
 import {
   isArchiving,
+  isDissolvingBot,
+  isDissolvingSpace,
   navigationAccess,
   onNavigationReset,
   reportNavigationStatus,
@@ -127,6 +129,7 @@ function lostAccess(previous: Directory, next: Directory) {
     previous.people.some((member) => !people.has(member.id)) ||
     previous.spaces.some((s) => {
       const fresh = spaces.get(s.id);
+      if (!fresh && isDissolvingSpace(previous.uid, s.id)) return false;
       return (
         !fresh ||
         fresh.kind !== s.kind ||
@@ -134,7 +137,12 @@ function lostAccess(previous: Directory, next: Directory) {
         (s.nativeManager && !fresh.nativeManager)
       );
     }) ||
-    previous.bots.some((b) => !bots.has(b.id) && (b.isMain || !isArchiving(previous.uid, b.id))) ||
+    previous.bots.some(
+      (b) =>
+        !bots.has(b.id) &&
+        !isDissolvingBot(previous.uid, b.id) &&
+        (b.isMain || !isArchiving(previous.uid, b.id)),
+    ) ||
     previous.publicBots.some((b) => {
       const fresh = services.get(b.id);
       return (

@@ -20,7 +20,7 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from "@rakazo/ui-web/components/ui/popover";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Ellipsis, Pencil, Plus } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Notice } from "../../../components/Notice";
 import { TorchlingModal } from "../../../components/TorchlingModal";
@@ -318,6 +318,11 @@ function DirectoryPage() {
   const roster = useRoster();
   const [params] = useSearchParams();
   const selected = params.get("team") ?? params.get("group") ?? "private";
+  const [archiveHold, setArchiveHold] = useState(false);
+  const heldKey = useRef<string | undefined>(undefined);
+  const selectedKey = JSON.stringify([selected, params.get("panel") === "transfer"]);
+  if (!archiveHold) heldKey.current = undefined;
+  else if (!heldKey.current) heldKey.current = selectedKey;
   if (roster.isError)
     return (
       <Notice tone="error">
@@ -344,9 +349,10 @@ function DirectoryPage() {
   }
   return (
     <Directory
-      key={JSON.stringify([selected, params.get("panel") === "transfer"])}
+      key={heldKey.current ?? selectedKey}
       selected={selected}
       roster={roster.data}
+      onArchiveHold={setArchiveHold}
     />
   );
 }
@@ -496,7 +502,15 @@ function EvolutionRebuild() {
   );
 }
 
-function Directory({ selected, roster }: { selected: string; roster: Roster }) {
+function Directory({
+  selected,
+  roster,
+  onArchiveHold,
+}: {
+  selected: string;
+  roster: Roster;
+  onArchiveHold?: (hold: boolean) => void;
+}) {
   const { admin, uid, home: rosterHome, refreshDirectory } = useStudio();
   const client = useQueryClient(),
     library = useLibrary();
@@ -521,6 +535,10 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
         : undefined,
   );
   const [archiveTeam, setArchiveTeam] = useState<Team>();
+  useEffect(() => {
+    onArchiveHold?.(action === "archive");
+    return () => onArchiveHold?.(false);
+  }, [action, onArchiveHold]);
   const [template, apply] = useState<Template>();
   const [choosing, setChoosing] = useState(false);
   const [target, setTarget] = useState<string>();

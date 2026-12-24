@@ -136,9 +136,42 @@ export function invalidateNavigation(epoch = access.sessionEpoch) {
 // A roster signal can arrive before the archive RPC returns. Limit the
 // exception to this tab's pending removal of this one private Bot.
 const archiving = new Set<string>();
-onNavigationReset(() => archiving.clear());
+type DissolveHold = { spaceId: string; botIds: Set<string> };
+const dissolvingOrgs = new Map<string, DissolveHold>();
+onNavigationReset(() => {
+  archiving.clear();
+  dissolvingOrgs.clear();
+});
 export function isArchiving(uid: string, botId: string) {
   return archiving.has(JSON.stringify([access.sessionEpoch, uid, botId]));
+}
+function dissolveKey(uid: string, teamId: string) {
+  return JSON.stringify([access.sessionEpoch, uid, teamId]);
+}
+export function beginDissolveAiOrg(
+  uid: string,
+  teamId: string,
+  spaceId: string,
+  botIds: Iterable<string> = [],
+) {
+  dissolvingOrgs.set(dissolveKey(uid, teamId), { spaceId, botIds: new Set(botIds) });
+}
+export function endDissolveAiOrg(uid: string, teamId: string) {
+  dissolvingOrgs.delete(dissolveKey(uid, teamId));
+}
+function dissolvingHold(uid: string) {
+  const holds: DissolveHold[] = [];
+  for (const [key, hold] of dissolvingOrgs) {
+    const parsed = JSON.parse(key) as [number, string, string];
+    if (parsed[0] === access.sessionEpoch && parsed[1] === uid) holds.push(hold);
+  }
+  return holds;
+}
+export function isDissolvingSpace(uid: string, spaceId: string) {
+  return dissolvingHold(uid).some((hold) => hold.spaceId === spaceId);
+}
+export function isDissolvingBot(uid: string, botId: string) {
+  return dissolvingHold(uid).some((hold) => hold.botIds.has(botId));
 }
 
 export async function archivePrivateBot(

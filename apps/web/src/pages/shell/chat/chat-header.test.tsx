@@ -116,7 +116,7 @@ afterEach(() => {
 });
 
 it.each([
-  ["member", true, false],
+  ["member", true, true],
   ["admin", false, false],
   ["owner", true, true],
   ["admin", true, true],

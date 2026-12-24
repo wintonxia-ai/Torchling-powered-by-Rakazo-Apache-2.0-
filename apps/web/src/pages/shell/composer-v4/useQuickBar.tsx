@@ -16,8 +16,9 @@ import {
   Target,
   X,
 } from "lucide-react";
-import type { KeyboardEvent, ReactNode, RefObject } from "react";
+import type { CSSProperties, KeyboardEvent, ReactNode, RefObject } from "react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Notice } from "../../../components/Notice";
 import { PersonalDemonstration } from "../../../components/teach/TeachComputerOverlay";
 import { runsOnUserMachine } from "../../../lib/computers/computer-sandbox";
@@ -124,6 +125,8 @@ function useActiveBar({
   const [notice, setNotice] = useState("");
   const [dismissed, setDismissed] = useState<string>();
   const root = useRef<HTMLDivElement>(null);
+  const [overlayHost, setOverlayHost] = useState<HTMLElement | null>(null);
+  const [overlayStyle, setOverlayStyle] = useState<CSSProperties>();
   const file = useRef<HTMLInputElement>(null);
   const lock = useRef(false);
   const [proposal, setProposal] = useState<Proposal>();
@@ -661,6 +664,114 @@ function useActiveBar({
       if (next !== "mention") focus();
     }
   }
+  useLayoutEffect(() => {
+    if (!enabled || !menu) {
+      setOverlayHost(null);
+      setOverlayStyle(undefined);
+      return;
+    }
+    const bar = root.current;
+    if (!bar) return;
+    const stack = bar.closest<HTMLElement>("[data-composer-stack]");
+    const composer = bar.closest<HTMLElement>("[data-testid='composer-bar']");
+    const capsules = stack?.querySelector<HTMLElement>("[data-composer-capsules]");
+    const host = stack ?? composer ?? bar;
+    setOverlayHost(host);
+    const place = () => {
+      const hostRect = host.getBoundingClientRect();
+      const anchor = (capsules ?? composer ?? bar).getBoundingClientRect();
+      const gap = 12;
+      const bottom = Math.max(gap, hostRect.bottom - anchor.top + gap);
+      const available = Math.max(96, anchor.top - gap - 8);
+      setOverlayStyle({
+        position: "absolute",
+        bottom,
+        marginBottom: 0,
+        maxHeight: Math.min(available, window.innerHeight * 0.55, window.innerHeight - 32),
+      });
+    };
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [enabled, menu]);
+  const overlay =
+    menu && enabled ? (
+      <section
+        aria-label="快捷操作"
+        data-overlay-lift="12"
+        data-overlay-anchor={
+          overlayHost?.querySelector("[data-composer-capsules]") ? "capsules" : "composer"
+        }
+        style={overlayStyle}
+        className={
+          "pointer-events-auto absolute -left-1 z-50 max-h-[min(55dvh,calc(100dvh-8rem))] max-w-[min(82vw,calc(100vw-7rem))] overflow-y-auto rounded-2xl border bg-popover text-body-sm text-popover-foreground shadow-lg " +
+          (overlayStyle ? "" : "bottom-[calc(100%+12px)] mb-4 ") +
+          (menu === "terminal" ? "w-80 p-4" : "w-72 p-1.5")
+        }
+      >
+        {menu === "terminal" ? (
+          <HarnessControls
+            botId={botId}
+            expand={() => {
+              close();
+              setSettings(true);
+            }}
+          />
+        ) : (
+          <>
+            {menu === "mention" ? (
+              <MentionHelp loading={query.isLoading} empty={!rows.length} />
+            ) : (
+              menu !== "more" && (
+                <p className="px-2 py-1.5 text-caption font-medium text-muted-foreground">
+                  快捷指令
+                </p>
+              )
+            )}
+            {rows.map((item, i) => (
+              <div key={item.label + String(i)}>
+                {item.group && item.group !== rows[i - 1]?.group && (
+                  <p className="mx-2 mt-1 border-t pb-1 pt-2 text-caption text-muted-foreground">
+                    {item.group}
+                  </p>
+                )}
+                <Button
+                  type="button"
+                  variant="ghost"
+                  className={
+                    "w-full justify-start gap-3 rounded-xl px-2.5 " +
+                    (i === index ? "bg-muted" : "")
+                  }
+                  onPointerMove={() => setIndex(i)}
+                  onClick={item.run}
+                >
+                  <span className="grid size-5 place-items-center">{item.icon}</span>
+                  <span className="flex-1 truncate text-left">{item.label}</span>
+                  {item.hint && (
+                    <span className="text-caption font-normal text-muted-foreground">
+                      {item.hint}
+                    </span>
+                  )}
+                </Button>
+              </div>
+            ))}
+            {menu !== "mention" && !rows.length && (
+              <p className="p-3 text-body-sm text-muted-foreground">
+                {query.isLoading
+                  ? "正在加载…"
+                  : query.isError
+                    ? "快捷指令暂时无法加载，仍可继续输入。"
+                    : "无匹配项"}
+              </p>
+            )}
+          </>
+        )}
+      </section>
+    ) : null;
   const toolbar = enabled ? (
     <div ref={root} className="relative col-start-1 row-start-2 flex min-w-0 items-center gap-1">
       <input
@@ -730,74 +841,7 @@ function useActiveBar({
           </Button>
         </>
       )}
-      {menu && (
-        <section
-          aria-label="快捷操作"
-          data-overlay-lift="12"
-          className={
-            "absolute -left-1 bottom-[calc(100%+12px)] z-50 mb-4 max-h-[min(55dvh,calc(100dvh-8rem))] max-w-[min(82vw,calc(100vw-7rem))] overflow-y-auto rounded-2xl border bg-popover text-body-sm text-popover-foreground shadow-lg " +
-            (menu === "terminal" ? "w-80 p-4" : "w-72 p-1.5")
-          }
-        >
-          {menu === "terminal" ? (
-            <HarnessControls
-              botId={botId}
-              expand={() => {
-                close();
-                setSettings(true);
-              }}
-            />
-          ) : (
-            <>
-              {menu === "mention" ? (
-                <MentionHelp loading={query.isLoading} empty={!rows.length} />
-              ) : (
-                menu !== "more" && (
-                  <p className="px-2 py-1.5 text-caption font-medium text-muted-foreground">
-                    快捷指令
-                  </p>
-                )
-              )}
-              {rows.map((item, i) => (
-                <div key={item.label + String(i)}>
-                  {item.group && item.group !== rows[i - 1]?.group && (
-                    <p className="mx-2 mt-1 border-t pb-1 pt-2 text-caption text-muted-foreground">
-                      {item.group}
-                    </p>
-                  )}
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    className={
-                      "w-full justify-start gap-3 rounded-xl px-2.5 " +
-                      (i === index ? "bg-muted" : "")
-                    }
-                    onPointerMove={() => setIndex(i)}
-                    onClick={item.run}
-                  >
-                    <span className="grid size-5 place-items-center">{item.icon}</span>
-                    <span className="flex-1 truncate text-left">{item.label}</span>
-                    {item.hint && (
-                      <span className="text-caption font-normal text-muted-foreground">
-                        {item.hint}
-                      </span>
-                    )}
-                  </Button>
-                </div>
-              ))}
-              {menu !== "mention" && !rows.length && (
-                <p className="p-3 text-body-sm text-muted-foreground">
-                  {query.isLoading
-                    ? "正在加载…"
-                    : query.isError
-                      ? "快捷指令暂时无法加载，仍可继续输入。"
-                      : "无匹配项"}
-                </p>
-              )}
-            </>
-          )}
-        </section>
-      )}
+      {overlay && (overlayHost ? createPortal(overlay, overlayHost) : overlay)}
       {settings && <PermissionDialog close={() => setSettings(false)} />}
     </div>
   ) : null;

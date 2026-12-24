@@ -20,7 +20,10 @@ export function MailReference({ thread, space }: { thread: string; space: string
   const linked = mail.reference?.thread === thread;
   return (
     // Match the fieldset gutters and clear ChatComposerArea's -mt-7 overlap.
-    <div className="mb-8 flex min-w-0 shrink-0 flex-wrap items-center gap-1 px-3 md:px-[max(1.5rem,calc((100%_-_60rem)/2))]">
+    <div
+      data-composer-capsules=""
+      className="mb-8 flex min-w-0 shrink-0 flex-wrap items-center gap-1 px-3 md:px-[max(1.5rem,calc((100%_-_60rem)/2))]"
+    >
       <Button
         className="shrink-0"
         variant="ghost"

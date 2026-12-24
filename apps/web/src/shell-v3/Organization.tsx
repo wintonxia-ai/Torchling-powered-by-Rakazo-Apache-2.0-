@@ -23,7 +23,7 @@ import { TemplateLibraryShell } from "../pages/torchling/org/TemplateLibraryShel
 import { PermissionShortcut } from "../pages/torchling/permissions/GrokOrgPermissionsPanel";
 import { EvolutionProposalInbox } from "../stage-a/evolution/EvolutionProposalInbox";
 import { Embedded, ModuleTabs } from "./Embedded";
-import { useEvolutionAccess } from "./enterprise-access";
+import { usePersonalEvolutionAccess } from "./enterprise-access";
 import { Forbidden } from "./Forbidden";
 import { pageMemory, usePageScroll } from "./navigation-cache";
 import { auxiliary, orgTabs, templateTabs } from "./registry";
@@ -87,12 +87,12 @@ export function Organization({ tab }: { tab?: string }) {
     [data.uid, activeSpaceId],
   );
   const scroll = usePageScroll(data.uid, activeSpaceId, "org", !tab || tab === "structure");
-  const evolution = useEvolutionAccess(data.uid, activeSpaceId ?? undefined);
+  const personalEvolution = usePersonalEvolutionAccess(data.uid, activeSpaceId ?? undefined);
   if (tab === "ai-workflow") {
     const teamId = params.get("orgId"),
       spaceId = params.get("spaceId");
     if (params.get("scope") === "personal_home") {
-      if (!evolution) return <WorkflowGuide unavailable />;
+      if (!personalEvolution) return <WorkflowGuide unavailable />;
       const { userId, leader, threadId } = location.state ?? {};
       if (
         teamId ||

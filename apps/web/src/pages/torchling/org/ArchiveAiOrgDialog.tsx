@@ -1,11 +1,28 @@
 import { Button, Field, FieldGroup, FieldLabel, Input } from "@rakazo/ui-web";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Notice } from "../../../components/Notice";
 import { TorchlingModal } from "../../../components/TorchlingModal";
 import { useSave } from "../../../lib/query/query";
-import type { ArchivePreview, ArchiveReceipt, Team } from "./studio";
+import type { Directory } from "../../../shell-v3/directory";
+import { beginDissolveAiOrg, endDissolveAiOrg } from "../../../shell-v3/navigation-cache";
+import type { ArchivePreview, ArchiveReceipt, Roster, Team } from "./studio";
 import { orgRequest, useStudio } from "./studio";
+
+function dissolvingBotIds(client: ReturnType<typeof useQueryClient>, uid: string, team: Team) {
+  const ids = new Set<string>([team.leader]);
+  for (const [, data] of client.getQueriesData<Roster>({ queryKey: ["org-studio", uid] })) {
+    for (const bot of data?.bots ?? []) {
+      if (bot.team === team.id || bot.space === team.space) ids.add(bot.id);
+    }
+  }
+  const directory = client.getQueryData<Directory>(["torchling", "directory", uid]);
+  for (const bot of directory?.bots ?? []) {
+    if (ids.has(bot.id) || bot.id === team.leader) ids.add(bot.id);
+  }
+  return ids;
+}
 
 function formatArchivedAt(value: string) {
   const date = new Date(value);
@@ -14,7 +31,17 @@ function formatArchivedAt(value: string) {
 
 export function ArchiveAiOrgDialog({ team, onClose }: { team: Team; onClose: () => void }) {
   const { uid, refreshDirectory } = useStudio();
+  const client = useQueryClient();
   const navigate = useNavigate();
+  const [params] = useSearchParams();
+  const leaveDissolvedTeam = () => {
+    const next = new URLSearchParams(params);
+    next.delete("team");
+    next.delete("group");
+    const search = next.toString();
+    navigate({ pathname: "/w/org/ai-orgs", search: search ? `?${search}` : "" }, { replace: true });
+  };
+  const releaseDissolve = () => endDissolveAiOrg(uid, team.id);
   const [confirmName, setName] = useState("");
   const [preview, setPreview] = useState<ArchivePreview>();
   const [previewError, setPreviewError] = useState("");
@@ -60,10 +87,6 @@ export function ArchiveAiOrgDialog({ team, onClose }: { team: Team; onClose: () 
       abortRetryPreview();
     };
   }, [team.id, team.space]);
-  const closeDialog = () => {
-    abortRetryPreview();
-    onClose();
-  };
   const save = useSave({
     save: () =>
       orgRequest<ArchiveReceipt>("ai-organizations", team.space, {
@@ -82,14 +105,29 @@ export function ArchiveAiOrgDialog({ team, onClose }: { team: Team; onClose: () 
     failed: "解散未完成，请刷新后核对组织状态。",
     onSaved: (saved) => {
       setReceipt(saved);
+      leaveDissolvedTeam();
       void refreshDirectory();
     },
+    onFailed: () => {
+      releaseDissolve();
+    },
   });
+  const confirmDissolve = () => {
+    beginDissolveAiOrg(uid, team.id, team.space, dissolvingBotIds(client, uid, team));
+    leaveDissolvedTeam();
+    save.run();
+  };
   const finish = () => {
     abortRetryPreview();
+    releaseDissolve();
     onClose();
-    navigate("/w/org/ai-orgs", { replace: true });
+    leaveDissolvedTeam();
     void refreshDirectory();
+  };
+  const closeDialog = () => {
+    abortRetryPreview();
+    releaseDissolve();
+    onClose();
   };
   if (receipt)
     return (
@@ -128,7 +166,7 @@ export function ArchiveAiOrgDialog({ team, onClose }: { team: Team; onClose: () 
           <Button
             variant="destructive"
             disabled={!matches || save.pending || previewing || !preview}
-            onClick={() => save.run()}
+            onClick={() => confirmDissolve()}
           >
             {save.pending ? "正在解散…" : "确认解散组织"}
           </Button>

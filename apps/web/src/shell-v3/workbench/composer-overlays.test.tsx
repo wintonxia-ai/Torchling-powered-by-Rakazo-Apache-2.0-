@@ -207,15 +207,112 @@ it("keeps keyboard selection on the single @ overlay", async () => {
 });
 
 it("lifts the /torch slash overlay at least 8px above the shortcut capsules", async () => {
-  await mountComposer();
-  const textarea = host.querySelector("textarea")!;
-  textarea.focus();
-  type(textarea, "/torch");
-  await act(async () => {});
-  const overlay = host.querySelector<HTMLElement>('section[aria-label="快捷操作"]');
-  expect(overlay).toBeTruthy();
-  expect(overlay?.textContent).toMatch(/快捷指令|torch|压缩上下文/);
-  expect(overlay?.className).toContain("bottom-[calc(100%+12px)]");
-  expect(Number(overlay?.dataset.overlayLift)).toBeGreaterThanOrEqual(8);
-  expect(host.querySelector('[data-testid="slash-picker"]')).toBeNull();
+  await act(async () =>
+    root.render(
+      <div data-composer-stack="" className="relative">
+        <div data-composer-capsules="">@邮件</div>
+        <DeskContext.Provider
+          value={
+            {
+              uid: "self",
+              spaceId: "home",
+              rpc: {} as never,
+              open: () => {},
+              card: {
+                mode: "private",
+                botId: "bot-1",
+                name: "主 Bot",
+                spaceId: "home",
+                serviceSpaceId: null,
+                assignmentId: null,
+                teamId: null,
+                label: "私人 Bot",
+                leader: true,
+                color: "#000",
+                avatarSet: "organic",
+                shape: null,
+                avatarUrl: null,
+                lastVisibleActivityAt: null,
+                preview: "",
+                unread: 0,
+              },
+            } as never
+          }
+        >
+          <Composer
+            {...({
+              artifactTarget: { botId: "bot-1" },
+              activeName: "主 Bot",
+              running: false,
+              pendingAttachments: [],
+              attachmentNotice: null,
+              sendError: null,
+              onOpenModels: () => {},
+              onOpenConnections: () => {},
+              runError: null,
+              runErrorId: null,
+              onRunErrorPresented: () => {},
+              onDismissError: () => {},
+              sending: false,
+              fileInputRef: createRef(),
+              onAttachmentPick: () => true,
+              onRemoveAttachment: () => {},
+              onSend: async () => true,
+              onStop: async () => {},
+              draftKey: "bot:bot-1",
+              enterToSend: true,
+              mentionTargets: [{ kind: "bot", id: "bot-2", name: "同事乙" }, mailMentionTarget()],
+              onMailMention: vi.fn(),
+            } satisfies ComponentProps<typeof Composer>)}
+          />
+        </DeskContext.Provider>
+      </div>,
+    ),
+  );
+  const stack = host.querySelector<HTMLElement>("[data-composer-stack]")!;
+  const capsules = host.querySelector<HTMLElement>("[data-composer-capsules]")!;
+  const rect = (top: number, bottom: number) =>
+    ({
+      x: 0,
+      y: top,
+      top,
+      bottom,
+      left: 0,
+      right: 320,
+      width: 320,
+      height: bottom - top,
+      toJSON() {},
+    }) as DOMRect;
+  const original = HTMLElement.prototype.getBoundingClientRect;
+  HTMLElement.prototype.getBoundingClientRect = function () {
+    if (this.hasAttribute("data-composer-stack")) return rect(360, 720);
+    if (this.hasAttribute("data-composer-capsules")) return rect(400, 432);
+    if (this.getAttribute("aria-label") === "快捷操作") {
+      const lift = Number.parseFloat((this as HTMLElement).style.bottom || "0");
+      const bottom = 720 - lift;
+      return rect(bottom - 160, bottom);
+    }
+    return original.call(this);
+  };
+  try {
+    const textarea = stack.querySelector("textarea")!;
+    textarea.focus();
+    type(textarea, "/torch");
+    await act(async () => {});
+    const overlay = stack.querySelector<HTMLElement>('section[aria-label="快捷操作"]');
+    expect(overlay).toBeTruthy();
+    expect(overlay?.textContent).toMatch(/快捷指令|torch|压缩上下文/);
+    expect(overlay?.dataset.overlayAnchor).toBe("capsules");
+    expect(overlay?.closest("[data-composer-stack]")).toBe(stack);
+    expect(overlay?.closest(".row-start-2")).toBeNull();
+    expect(Number(overlay?.dataset.overlayLift)).toBeGreaterThanOrEqual(8);
+    expect(overlay?.style.bottom).toBeTruthy();
+    expect(host.querySelector('[data-testid="slash-picker"]')).toBeNull();
+    const popoverBottom = overlay!.getBoundingClientRect().bottom;
+    const quickBarTop = capsules.getBoundingClientRect().top;
+    expect(popoverBottom).toBeLessThan(quickBarTop);
+    expect(quickBarTop - popoverBottom).toBeGreaterThanOrEqual(8);
+  } finally {
+    HTMLElement.prototype.getBoundingClientRect = original;
+  }
 });

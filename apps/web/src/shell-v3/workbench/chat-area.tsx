@@ -2,7 +2,7 @@ import { Trans } from "@lingui/react/macro";
 import { bestEffort } from "@rakazo/logging/best-effort";
 import { BotAvatar, Button, buttonVariants } from "@rakazo/ui-web";
 import { ClipboardPlus, History, Plus, UsersRound } from "lucide-react";
-import { useContext, useLayoutEffect, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { SkillReadScope } from "../../components/messages/SkillReadReceipt";
 import { DeskFiles } from "../../components/rich-preview/ChatFileZone";
@@ -173,6 +173,12 @@ export function WorkbenchChatArea({
       ? desk.card
       : undefined;
   const [reading, readTopic] = useState<string>();
+  const wasComposerRunning = useRef(false);
+  useEffect(() => {
+    if (wasComposerRunning.current && !composerRunning && userId)
+      void queryClient.invalidateQueries({ queryKey: ["torchling", "evolution", userId] });
+    wasComposerRunning.current = !!composerRunning;
+  }, [composerRunning, userId]);
   function resume() {
     thread.resetHistory();
     clearScrollRequest();
@@ -421,68 +427,70 @@ export function WorkbenchChatArea({
                       听写暂不可用，点击重试
                     </Button>
                   ) : null}
-                  {!inGroup &&
-                    !groupId &&
-                    active &&
-                    activeSnapshot?.threadId === active.threadId &&
-                    !composerRunning && (
-                      <MailReference thread={active.threadId} space={active.spaceId} />
-                    )}
-                  <ChatComposerArea
-                    composer={composer}
-                    inGroup={inGroup}
-                    groupId={groupId}
-                    active={active}
-                    activeGroup={activeGroup}
-                    activeSnapshot={activeSnapshot}
-                    meId={userId}
-                    memberName={view.resolveMemberName}
-                    recordingSkill={Boolean(recordingSkill)}
-                    running={composerRunning}
-                    enterToSend={enterToSend}
-                    sendColors={userBubble}
-                    modelPicker={
-                      chatPreferences.composerModelPicker ? modelShortcuts.pickerProps : null
-                    }
-                    onBotSaved={(updated) =>
-                      setBots((current) =>
-                        current.map((bot) => (bot.id === updated.id ? updated : bot)),
-                      )
-                    }
-                    phoneCallsEnabled={
-                      voiceStatus?.enterprise
-                        ? voiceStatus.transcribe === true
-                        : bootstrapMe?.phoneCallsEnabled === true
-                    }
-                    dictationTranscribe={voiceStatus?.transcribe}
-                    artifactTarget={view.artifactTarget}
-                    mentionTargets={
-                      mail && active && mail.space === active.spaceId
-                        ? [...composerMentionTargets, mailMentionTarget()]
-                        : composerMentionTargets
-                    }
-                    onMailMention={
-                      mail &&
+                  <div className="relative shrink-0" data-composer-stack="">
+                    {!inGroup &&
+                      !groupId &&
                       active &&
-                      (inGroup
-                        ? !!activeSnapshot?.threadId
-                        : activeSnapshot?.threadId === active.threadId) &&
-                      mail.space === active.spaceId
-                        ? () =>
-                            void mail.pick(
-                              inGroup
-                                ? (activeSnapshot?.threadId ?? active.threadId)
-                                : active.threadId,
-                            )
-                        : undefined
-                    }
-                    agentSkills={personal ? withOrgCreator(agentSkills) : agentSkills}
-                    onSlashOpen={refreshAgentSkills}
-                    openSettings={openSettings}
-                    openChatSettings={openChatSettings}
-                    setPanel={setPanel}
-                    setModelFocusRequest={setModelFocusRequest}
-                  />
+                      activeSnapshot?.threadId === active.threadId &&
+                      !composerRunning && (
+                        <MailReference thread={active.threadId} space={active.spaceId} />
+                      )}
+                    <ChatComposerArea
+                      composer={composer}
+                      inGroup={inGroup}
+                      groupId={groupId}
+                      active={active}
+                      activeGroup={activeGroup}
+                      activeSnapshot={activeSnapshot}
+                      meId={userId}
+                      memberName={view.resolveMemberName}
+                      recordingSkill={Boolean(recordingSkill)}
+                      running={composerRunning}
+                      enterToSend={enterToSend}
+                      sendColors={userBubble}
+                      modelPicker={
+                        chatPreferences.composerModelPicker ? modelShortcuts.pickerProps : null
+                      }
+                      onBotSaved={(updated) =>
+                        setBots((current) =>
+                          current.map((bot) => (bot.id === updated.id ? updated : bot)),
+                        )
+                      }
+                      phoneCallsEnabled={
+                        voiceStatus?.enterprise
+                          ? voiceStatus.transcribe === true
+                          : bootstrapMe?.phoneCallsEnabled === true
+                      }
+                      dictationTranscribe={voiceStatus?.transcribe}
+                      artifactTarget={view.artifactTarget}
+                      mentionTargets={
+                        mail && active && mail.space === active.spaceId
+                          ? [...composerMentionTargets, mailMentionTarget()]
+                          : composerMentionTargets
+                      }
+                      onMailMention={
+                        mail &&
+                        active &&
+                        (inGroup
+                          ? !!activeSnapshot?.threadId
+                          : activeSnapshot?.threadId === active.threadId) &&
+                        mail.space === active.spaceId
+                          ? () =>
+                              void mail.pick(
+                                inGroup
+                                  ? (activeSnapshot?.threadId ?? active.threadId)
+                                  : active.threadId,
+                              )
+                          : undefined
+                      }
+                      agentSkills={personal ? withOrgCreator(agentSkills) : agentSkills}
+                      onSlashOpen={refreshAgentSkills}
+                      openSettings={openSettings}
+                      openChatSettings={openChatSettings}
+                      setPanel={setPanel}
+                      setModelFocusRequest={setModelFocusRequest}
+                    />
+                  </div>
                 </>
               )
             }

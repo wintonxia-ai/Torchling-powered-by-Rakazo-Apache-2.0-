@@ -27,6 +27,7 @@ import { collabInternal } from "../../routes/torchling-documents/collab-internal
 import type { CollabServices } from "../../routes/torchling-documents/collab-session.js";
 import type { CadRoutes } from "../../routes/torchling-documents/index.js";
 import { nativePort } from "../../routes/torchling-documents/native-store.js";
+import type { OfficeSettings } from "../../routes/torchling-documents/office-store.js";
 import { officeIds, officeStore } from "../../routes/torchling-documents/office-store.js";
 import type { P2Docs } from "../../routes/torchling-documents/resumable-uploads.js";
 
@@ -425,38 +426,52 @@ export function collabFactories(
   if (env.DOC_COLLAB_ENABLED !== "1") return;
   const origin = env.DOC_NATIVE_RPC_URL ?? "";
   const control = env.DOC_COLLAB_CONTROL_KEY ?? "";
-  const privateOrigin = new URL(env.DOC_OFFICE_PRIVATE_ORIGIN ?? "");
-  const docs = new URL(env.DOC_OFFICE_SERVER_ORIGIN ?? "");
-  const host = new URL(env.RAKAZO_DOCUMENT_ORIGIN ?? "");
-  const keySecret = Buffer.from(env.DOC_OFFICE_KEY_SECRET ?? "");
-  requireDoc(
-    keySecret.length >= 32 &&
-      control.length >= 32 &&
-      control !== env.DOC_NATIVE_RPC_KEY &&
-      control !== env.DOC_OFFICE_RPC_KEY &&
-      [host, docs, privateOrigin].every(
-        (u) => u.protocol === "https:" && u.href === `${u.origin}/`,
-      ) &&
-      host.origin !== privateOrigin.origin &&
-      host.origin !== docs.origin,
-    "BAD_COLLAB_SETTINGS",
-    503,
-  );
-  const config = {
-    env,
-    keySecret,
-    fetchImpl,
-    hostUrl: new URL("/office-host", host).href,
-    callbackUrl: new URL("/callback", privateOrigin).href,
-    downloadBaseUrl: privateOrigin.origin,
-    commandUrl: new URL("/command", docs).href,
-    boundDownload: {
-      protocol: "https:" as const,
-      hostname: docs.hostname,
-      port: docs.port || "443",
-      pathPrefix: "/cache/files/",
-    },
-  };
+  // Default follows DOC_COLLAB_ENABLED. Only an explicit "0" keeps Office on the live preview path.
+  const officeOn = env.DOC_OFFICE_COLLAB_ENABLED !== "0";
+  let officeSetup: { host: URL; keySecret: Buffer; config: OfficeSettings } | undefined;
+  if (officeOn) {
+    const privateOrigin = new URL(env.DOC_OFFICE_PRIVATE_ORIGIN ?? "");
+    const docs = new URL(env.DOC_OFFICE_SERVER_ORIGIN ?? "");
+    const host = new URL(env.RAKAZO_DOCUMENT_ORIGIN ?? "");
+    const keySecret = Buffer.from(env.DOC_OFFICE_KEY_SECRET ?? "");
+    requireDoc(
+      keySecret.length >= 32 &&
+        control.length >= 32 &&
+        control !== env.DOC_NATIVE_RPC_KEY &&
+        control !== env.DOC_OFFICE_RPC_KEY &&
+        [host, docs, privateOrigin].every(
+          (u) => u.protocol === "https:" && u.href === `${u.origin}/`,
+        ) &&
+        host.origin !== privateOrigin.origin &&
+        host.origin !== docs.origin,
+      "BAD_COLLAB_SETTINGS",
+      503,
+    );
+    officeSetup = {
+      host,
+      keySecret,
+      config: {
+        env,
+        keySecret,
+        fetchImpl,
+        hostUrl: new URL("/office-host", host).href,
+        callbackUrl: new URL("/callback", privateOrigin).href,
+        downloadBaseUrl: privateOrigin.origin,
+        commandUrl: new URL("/command", docs).href,
+        boundDownload: {
+          protocol: "https:" as const,
+          hostname: docs.hostname,
+          port: docs.port || "443",
+          pathPrefix: "/cache/files/",
+        },
+      },
+    };
+  } else
+    requireDoc(
+      control.length >= 32 && control !== env.DOC_NATIVE_RPC_KEY,
+      "BAD_COLLAB_SETTINGS",
+      503,
+    );
   const proofs = new Map<string, { engine: CollabEngine; b: RoomBinding }>();
   const verified = new Map<string, RoomBinding>();
   signal.addEventListener(
@@ -491,8 +506,8 @@ export function collabFactories(
       for (const [k, v] of verified) if (Date.parse(v.expiresAt) <= Date.now()) verified.delete(k);
       const token = randomBytes(32).toString("base64url");
       proofs.set(token, { engine, b });
-      return engine === "office"
-        ? { token, origin: host.origin, hostUrl: config.hostUrl }
+      return engine === "office" && officeSetup
+        ? { token, origin: officeSetup.host.origin, hostUrl: officeSetup.config.hostUrl }
         : { token };
     },
     async resolveCredential(engine, credential) {
@@ -532,15 +547,18 @@ export function collabFactories(
       };
       return port;
     },
-    officeProvider: createOfficeProvider(config),
-    officeIds: (t, roomId) => officeIds(keySecret, t, roomId),
-    createOfficePort(d, provider) {
+  };
+  if (officeSetup) {
+    const { host, keySecret, config } = officeSetup;
+    f.officeProvider = createOfficeProvider(config);
+    f.officeIds = (t, roomId) => officeIds(keySecret, t, roomId);
+    f.createOfficePort = (d, provider) => {
       requireDoc(new URL(d.origin).origin !== host.origin, "BAD_OFFICE_ORIGIN", 503);
       office = officeStore(d, config, provider);
       f.officeConfig = office.officeConfig;
       return office.port;
-    },
-    mountOfficePrivate: (app) => office.mount(app),
-  };
+    };
+    f.mountOfficePrivate = (app) => office.mount(app);
+  }
   return f;
 }

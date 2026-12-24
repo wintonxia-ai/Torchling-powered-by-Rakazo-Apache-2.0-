@@ -18,7 +18,10 @@ import { Link, useParams, useSearchParams } from "react-router-dom";
 import { IconTooltip } from "../../../components/IconTooltip";
 import { WindowChrome } from "../../../components/WindowChrome";
 import { desktopBridge, windowChromeKind } from "../../../lib/platform/desktop";
-import { useEvolutionAccess } from "../../../shell-v3/enterprise-access";
+import {
+  useEvolutionAccess,
+  usePersonalEvolutionAccess,
+} from "../../../shell-v3/enterprise-access";
 
 const MeetingsDialog = lazy(() => import("../meetings/meetings-dialog"));
 
@@ -57,6 +60,7 @@ export function ChatHeader({
 }) {
   const { t } = useLingui();
   const evolution = useEvolutionAccess(undefined, active?.spaceId);
+  const personalEvolution = usePersonalEvolutionAccess(undefined, active?.spaceId);
   const macChrome = windowChromeKind(desktopBridge()) === "darwin";
   const header = useRef<HTMLDivElement>(null);
   const embedded = Boolean(embeddedActions);
@@ -243,7 +247,9 @@ export function ChatHeader({
         embeddedActions.type === Link &&
         typeof embeddedActions.props.to === "string" &&
         embeddedActions.props.to.startsWith("/w/org/ai-workflow?")
-          ? evolution &&
+          ? (embeddedActions.props.to.includes("scope=personal_home")
+              ? personalEvolution
+              : evolution) &&
             cloneElement(embeddedActions, {}, <ClipboardCheck className="size-5" aria-hidden />)
           : embeddedActions}
         {phoneCallsEnabled && !inGroup && active ? (

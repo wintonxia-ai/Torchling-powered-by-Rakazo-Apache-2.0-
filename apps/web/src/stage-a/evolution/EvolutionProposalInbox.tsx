@@ -5,7 +5,11 @@ import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Notice } from "../../components/Notice";
 import { useSave } from "../../lib/query/query";
 import { SpaceRpcProvider } from "../../lib/query/space-rpc";
-import { EnterpriseAccess, useEvolutionAccess } from "../../shell-v3/enterprise-access";
+import {
+  EnterpriseAccess,
+  useEvolutionAccess,
+  usePersonalEvolutionAccess,
+} from "../../shell-v3/enterprise-access";
 import type { Audit } from "../live/AuditCard";
 import { AuditCard } from "../live/AuditCard";
 import { useLiveRefresh } from "../live/transport";
@@ -48,7 +52,9 @@ function Retry({ label, reload }: { label: string; reload: () => unknown }) {
   );
 }
 export function EvolutionProposalInbox(props: Props) {
-  const available = useEvolutionAccess(props.user, props.space);
+  const orgAccess = useEvolutionAccess(props.user, props.space);
+  const personalAccess = usePersonalEvolutionAccess(props.user, props.space);
+  const available = props.scopeKind === "personal_home" ? personalAccess : orgAccess;
   if (import.meta.env.VITE_TORCHLING_V3 === "1" && !available) return <>{props.legacy}</>;
   const { user, space, teamId, leader, threadId } = props;
   if (!user || !space || !(teamId || (leader && threadId))) return null;

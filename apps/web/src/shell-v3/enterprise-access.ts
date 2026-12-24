@@ -22,3 +22,14 @@ export function useEvolutionAccess(uid?: string, space?: string) {
     (!space || !access.blockedSpaces?.has(space))
   );
 }
+// Personal-home proposals such as create_ai_org belong to the signed-in member,
+// not only to enterprise admins. Org-scoped evolution stays admin-gated above.
+export function usePersonalEvolutionAccess(uid?: string, space?: string) {
+  const access = useContext(EnterpriseAccess);
+  return (
+    !!access &&
+    (uid === undefined || access.uid === uid) &&
+    access.evolutionEnabled === true &&
+    (!space || !access.blockedSpaces?.has(space))
+  );
+}
