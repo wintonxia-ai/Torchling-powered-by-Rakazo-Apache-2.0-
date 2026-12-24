@@ -25,6 +25,7 @@ const password = "offline-password-1234";
 const origin = "https://auth.example.test";
 
 type State = {
+  dissolved?: boolean;
   spaces: string[];
   bots: string[];
   teams: string[];
@@ -49,7 +50,8 @@ function persistence() {
     expect(sql).toContain('m."userId"=');
     expect(sql).toContain('u."deactivatedAt" IS NULL');
     expect(sql).toContain("m.role IN ('owner','admin','member')");
-    expect(sql).toContain("a.is_default");
+    expect(sql).toContain("a.is_default AND a.archived_at IS NULL");
+    expect(sql).toContain("h.evolution_init_state");
     expect(sql).toContain("FOR SHARE OF m,u");
     if (!eligible()) return [];
     return [
@@ -57,6 +59,7 @@ function persistence() {
         space: rows.spaces[0] ?? null,
         main_bot: rows.bots[0] ?? null,
         team: rows.teams[0] ?? null,
+        evolution_init_state: rows.dissolved ? "dissolved" : "active",
         shared_member: rows.memberships.includes("shared"),
         home_member: rows.memberships.includes(rows.spaces[0] ?? ""),
         team_member: rows.memberships.includes(rows.teams[0] ?? ""),
@@ -127,7 +130,13 @@ function persistence() {
           return [{ roles: [assignments.get(args[1])] }];
         if (sql.includes("FROM torchling_governance.personal_workspaces")) {
           return rows.spaces.length && eligible()
-            ? [{ space: rows.spaces[0], main_bot: rows.bots[0] }]
+            ? [
+                {
+                  space: rows.spaces[0],
+                  main_bot: rows.bots[0],
+                  evolution_init_state: rows.dissolved ? "dissolved" : "active",
+                },
+              ]
             : [];
         }
         if (sql.includes("FROM torchling_governance.ai_organizations")) {
@@ -367,6 +376,20 @@ describe("A01-1 invited account initialization", () => {
     expect(f.mainProfile).not.toHaveBeenCalled();
     expect((await f.login()).status).toBe(200);
     expect(f.locks).toHaveBeenCalledTimes(2);
+  });
+
+  it("honors dissolution on reset, login and repair of a missing home membership", async () => {
+    const f = fixture();
+    f.state.spaces.push("home");
+    f.state.bots.push("chosen-main");
+    f.state.memberships.push("shared");
+    f.state.dissolved = true;
+    expect((await f.reset(await f.issue())).status).toBe(200);
+    expect(f.state.memberships).toContain("home");
+    expect((await f.login()).status).toBe(200);
+    expect(f.state.teams).toEqual([]);
+    expect(f.state.teamTemplates).toEqual([]);
+    expect(f.state.bots).toEqual(["chosen-main"]);
   });
 
   it("repairs missing bindings and owned Space memberships without recreating the mapped default team", async () => {

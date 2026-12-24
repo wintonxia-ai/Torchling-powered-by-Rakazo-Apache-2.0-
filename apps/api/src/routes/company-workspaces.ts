@@ -540,7 +540,7 @@ export function mountCompanyWorkspaces(
       if (c.req.query("view") === "navigation") {
         const welcome = await tx.query(
           `SELECT h.space, h.main_bot AS bot, a.id AS team FROM torchling_governance.personal_workspaces h
-           JOIN torchling_governance.ai_organizations a ON a.org=h.org AND a.owner_id=h.uid AND a.is_default
+           JOIN torchling_governance.ai_organizations a ON a.org=h.org AND a.owner_id=h.uid AND a.is_default AND a.archived_at IS NULL
            WHERE h.org=$1 AND h.uid=$2 AND EXISTS (
              SELECT 1 FROM public.agent_imports i WHERE i."botId"=h.main_bot AND i."spaceId"=h.space
              AND i."userId"=h.uid AND i.created->'templateOrigin'->>'templateId'='BOT-001')`,

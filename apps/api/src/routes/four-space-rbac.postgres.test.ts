@@ -13,7 +13,7 @@ import { botScope, ownedBots } from "../torchling/stage-a-gateway/catalog.js";
 import { checkCompanyRpc } from "./company-workspace-policy.js";
 
 // Disposable PG15 only. Use the synthetic phase-0 owner-check data, the four-space
-// fixture and online SQL through 37. Never inherit a configured application's URL.
+// fixture and online SQL through 47. Never inherit a configured application's URL.
 const port = process.env.FOUR_SPACE_TEST_PORT;
 const org = "pgpa-org",
   member = "pgpa-member",
@@ -172,18 +172,27 @@ describe.runIf(port)("four-space PG15 authorization", () => {
             rpc("alpha", "bots.update", { botId: "alpha-bot", [key]: "x" }),
           ).rejects.toMatchObject(denied);
       });
-      it.each([member, admin])("G5 preserves the default shell for %s", async (uid) => {
-        const space = uid + "-default",
-          leader = space + "-bot",
-          team = (await entry(leader, uid)).team;
-        await transact(app.pool, scope(space, leader, uid), async (db) => {
-          const result = await db.query(
-            "SELECT torchling_governance.archive_ai_organization($1,$2,$3,1,1,$4) AS result",
-            [org, uid, team, space],
-          );
-          expect(result.rows[0].result.code).toBe("DEFAULT_ORG_PROTECTED");
-        });
-      });
+      it.each([member, admin])(
+        "G5 allows the sole owner %s to dissolve their default evolution team",
+        async (uid) => {
+          const space = uid + "-default",
+            leader = space + "-bot",
+            team = (await entry(leader, uid)).team;
+          await transact(app.pool, scope(space, leader, uid), async (db) => {
+            await db.query("SAVEPOINT archive_default");
+            const result = await db.query(
+              "SELECT torchling_governance.archive_ai_organization($1,$2,$3,1,1,$4) AS result",
+              [org, uid, team, space],
+            );
+            expect(result.rows[0].result).toMatchObject({
+              teamId: team,
+              archived: true,
+              evolutionInitState: "dissolved",
+            });
+            await db.query("ROLLBACK TO SAVEPOINT archive_default");
+          });
+        },
+      );
       it.each(["-default", "-team"])(
         "G6 requires leader replacement before removal in %s",
         async (suffix) => {

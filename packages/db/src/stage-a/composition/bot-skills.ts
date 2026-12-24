@@ -1,8 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Scope } from "@rakazo/contracts/stage-a";
-import { findBotTemplate } from "@rakazo/core";
 import type { PoolClient } from "pg";
-import { loadEffectivePositionSix, memberFacts } from "../evolution/position-profile.js";
+import {
+  evolutionSkillRole,
+  loadEffectivePositionSix,
+  memberFacts,
+} from "../evolution/position-profile.js";
 import { append, bindScope } from "../live/ledger.js";
 import { isPlatformSkill, platformReadonly, platformSkills } from "./platform-default-skills.js";
 import { privatePosition } from "./public-position.js";
@@ -134,21 +137,11 @@ export async function liveSkillProjection(db: DB, s: Scope) {
   const eligible = mounted.some((x) => isPlatformSkill(x.skill));
   const mainBot = !!actor && !teamId && eligible;
   const roles = actor?.roles ?? [];
-  const origin = actor?.template;
-  const template =
-    origin && teamId && ["BOT-E01", "BOT-E02"].includes(origin.templateId)
-      ? findBotTemplate(origin.templateId)
-      : undefined;
-  const inherited =
-    template &&
-    origin &&
-    template.version === origin.revision &&
-    template.profile?.role.id === origin.role?.id
-      ? origin.role.id
-      : undefined;
-  const roleId = roles.includes("ROLE-012")
-    ? "ROLE-012"
-    : (job?.job.id ?? (roles.length === 1 ? roles[0] : roles.length === 0 ? inherited : undefined));
+  const roleId =
+    (teamId ? evolutionSkillRole(actor) : undefined) ??
+    (roles.includes("ROLE-012")
+      ? "ROLE-012"
+      : (job?.job.id ?? (roles.length === 1 ? roles[0] : undefined)));
   const context: SkillContext = {
     ...s,
     roleId,

@@ -126,7 +126,7 @@ export async function evolutionTeam(
  JOIN public.bots b ON b.id=a.leader AND b."userId"=a.owner_id AND b."spaceId"=a.space_id AND b."archivedAt" IS NULL
  JOIN public.threads t ON t."botId"=b.id AND t."spaceId"=sp.id AND t."userId"=u.id AND t."groupId" IS NULL AND t."externalConversationId" IS NULL
  LEFT JOIN torchling_governance.personal_workspaces h ON h.org=a.org AND h.uid=u.id
- WHERE a.org=$1 AND a.archived_at IS NULL AND a.space_id=$2 AND a.owner_id=$3 AND EXISTS(SELECT 1 FROM torchling_governance.evolution_owned_targets allowed
+ WHERE a.org=$1 AND a.archived_at IS NULL AND a.paused_at IS NULL AND a.space_id=$2 AND a.owner_id=$3 AND EXISTS(SELECT 1 FROM torchling_governance.evolution_owned_targets allowed
    WHERE allowed.id=a.id AND allowed.org=a.org AND allowed.owner_id=a.owner_id AND allowed.space_id=a.space_id)
  AND ($4::text IS NULL OR EXISTS(SELECT FROM public.session ss WHERE ss.id=$4 AND ss."userId"=u.id
  AND ss."expiresAt">clock_timestamp() AND (ss."activeOrganizationId" IS NULL OR ss."activeOrganizationId"=a.org)))` +

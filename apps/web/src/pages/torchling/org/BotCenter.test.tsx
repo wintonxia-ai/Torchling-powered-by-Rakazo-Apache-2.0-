@@ -70,10 +70,13 @@ beforeEach(() => {
   );
   detail.mockReset().mockReturnValue(bot);
   vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
-    if (typeof url !== "string" && (url as Request).url.endsWith("/bots/list"))
+    if (typeof url !== "string" && (url as unknown as Request).url.endsWith("/bots/list"))
       return Response.json({ json: [personal] });
     if (url.endsWith("/private-chat/specs"))
       return Response.json({ specs: [], consumers: [], grants: [] });
+    if (url.includes("/ai-organizations") && !init?.body)
+      return Response.json({ items: [], templates: [] });
+    if (url.includes("/linked-public-bots")) return Response.json({ items: [] });
     const request = JSON.parse(String(init.body));
     switch (request.action) {
       case "roster":

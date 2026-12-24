@@ -24,6 +24,16 @@ import {
   SpaceLimitError,
 } from "./spaces.js";
 
+// Governance tables live outside Prisma's public schema. Raw queries use these mappings.
+export type EvolutionInitState = "active" | "paused" | "dissolved";
+export type AiTeamLifecycle = { pausedAt: Date | null };
+
+export async function personalEvolutionState(tx: Tx, org: string, uid: string) {
+  const [home] = await tx.$queryRaw<{ evolution_init_state: EvolutionInitState }[]>`
+    SELECT evolution_init_state FROM torchling_governance.personal_workspaces WHERE org=${org} AND uid=${uid}`;
+  return home?.evolution_init_state;
+}
+
 export type AiTeamInput = {
   kind: "evolution" | "coding" | "custom";
   name: string;
@@ -150,16 +160,18 @@ export async function createPrivateAiTeam(
   if (!isDefault && !sessionId) throw new ClientError("FORBIDDEN", "请重新登录后创建组织");
   await lockOrganizationSpaces(tx, org);
   const [home] = await tx.$queryRaw<
-    { space: string }[]
-  >`SELECT h.space FROM torchling_governance.personal_workspaces h
+    { space: string; evolution_init_state?: EvolutionInitState }[]
+  >`SELECT h.space${isDefault ? Prisma.sql`,h.evolution_init_state` : Prisma.empty} FROM torchling_governance.personal_workspaces h
     JOIN public.member m ON m."organizationId"=h.org AND m."userId"=h.uid
     JOIN public."user" u ON u.id=h.uid AND u."deactivatedAt" IS NULL
     WHERE h.org=${org} AND h.uid=${uid} AND m.role IN ('owner','admin','member') ${options?.skipPrecheckRowLock ? Prisma.empty : Prisma.sql`FOR SHARE OF m,u`}`;
   if (!home) throw new ClientError("FORBIDDEN", "此账号没有私人空间");
+  if (isDefault && home.evolution_init_state !== "active")
+    throw new ClientError("CONFLICT", "默认进化组织已暂停或解散，不能自动创建");
   const [prior] = await tx.$queryRaw<
     { id: string }[]
   >`SELECT id FROM torchling_governance.ai_organizations
-    WHERE org=${org} AND owner_id=${uid} AND (request_id=${input.requestId}::uuid OR (${isDefault} AND is_default))`;
+    WHERE org=${org} AND owner_id=${uid} AND (request_id=${input.requestId}::uuid OR (${isDefault} AND is_default AND archived_at IS NULL))`;
   if (prior) return prior.id;
   if ((await countActiveSpacesForMember(tx, org, uid)) >= MAX_SPACES_PER_MEMBER)
     throw new SpaceLimitError();
@@ -226,6 +238,67 @@ export async function createPrivateAiTeam(
   }
   await ensureTeamComputers(tx, org, uid, space);
   return team;
+}
+
+// Serialize retries with normal team creation. Registration, role admission, computers
+// and restoring the default all commit together, under the caller's tenant context.
+export async function rebuildEvolution(
+  tx: Tx,
+  org: string,
+  uid: string,
+  home: string,
+  sid: string,
+  requestId: string,
+) {
+  await lockOrganizationSpaces(tx, org);
+  const [row] = await tx.$queryRaw<
+    {
+      evolution_init_state: EvolutionInitState;
+      live: boolean;
+      used: boolean;
+      teamId: string | null;
+      spaceId: string | null;
+    }[]
+  >`SELECT h.evolution_init_state, a.id AS "teamId",a.space_id AS "spaceId",
+      EXISTS(SELECT FROM torchling_governance.ai_organizations t WHERE t.org=h.org
+         AND t.owner_id=h.uid AND t.is_default AND t.archived_at IS NULL) AS live,
+      EXISTS(SELECT FROM torchling_governance.ai_organizations t WHERE t.org=h.org
+         AND t.owner_id=h.uid AND t.request_id=${requestId}::uuid) AS used
+    FROM torchling_governance.gov_employee(${sid}) e
+    JOIN torchling_governance.personal_workspaces h ON h.org=e.org_id AND h.uid=e.user_id AND h.space=e.scope_id
+    JOIN public.space_members sm ON sm."organizationId"=h.org AND sm."spaceId"=h.space AND sm."userId"=h.uid AND sm.role='owner'
+    LEFT JOIN torchling_governance.ai_organizations a ON a.org=h.org AND a.owner_id=h.uid AND a.is_default
+      AND a.kind='evolution' AND a.request_id=${requestId}::uuid AND a.archived_at IS NULL AND a.paused_at IS NULL
+    WHERE h.org=${org} AND h.uid=${uid} AND h.space=${home}
+      AND NOT EXISTS(SELECT FROM public.space_members other WHERE other."spaceId"=h.space AND other."userId"<>h.uid)`;
+  if (!row) throw new ClientError("FORBIDDEN", "仅本人可在私人空间重建进化组织");
+  const evolutionInitState = "active" as const;
+  if (row.teamId && row.spaceId && row.evolution_init_state === "active")
+    return { teamId: row.teamId, spaceId: row.spaceId, evolutionInitState };
+  if (row.live || row.used || row.evolution_init_state !== "dissolved")
+    throw new ClientError("CONFLICT", "组织状态已变化，请刷新后重试");
+  const teamId = await createPrivateAiTeam(
+    tx,
+    org,
+    uid,
+    {
+      kind: "evolution",
+      name: "我的 AI 进化组织",
+      charter: evolutionCharter,
+      requestId,
+      members: evolutionMembers,
+    },
+    false,
+    sid,
+  );
+  // createOwnSpace scoped the transaction to the newly registered team.
+  await tx.$queryRaw`SELECT set_config('app.space_id', ${home}, true)`;
+  const [result] = await tx.$queryRaw<
+    { spaceId: string }[]
+  >`SELECT torchling_governance.finish_evolution_rebuild(
+    ${org},${sid},${teamId}::uuid,${requestId}::uuid) AS "spaceId"`;
+  if (!result?.spaceId) throw new ClientError("CONFLICT", "重建未完成，请刷新后重试");
+  return { teamId, spaceId: result.spaceId, evolutionInitState };
 }
 
 // Initialize only newly provisioned private homes. Preserve existing profiles and team choices.
@@ -358,7 +431,7 @@ export async function confirmAiCharter(
       UPDATE torchling_governance.ai_organizations a SET charter=d.charter,revision=a.revision+1
       FROM torchling_governance.ai_org_changes d,torchling_governance.current_private_coordinators w,public.member m
       WHERE d.id=${draft}::uuid AND d.ai_org=a.id AND d.author=${actor.userId} AND d.base_revision=a.revision
-      AND d.approved_message IS NULL AND a.org=${org} AND a.owner_id=d.author AND a.space_id=${actor.spaceId}
+      AND a.paused_at IS NULL AND a.archived_at IS NULL AND d.approved_message IS NULL AND a.org=${org} AND a.owner_id=d.author AND a.space_id=${actor.spaceId}
       AND a.leader=${bot} AND w.org=a.org AND w.owner_id=a.owner_id AND w.space_id=a.space_id AND w.bot=a.leader
       AND m."organizationId"=a.org AND m."userId"=a.owner_id AND d.created_at<=${message.createdAt} RETURNING d.id)
       UPDATE torchling_governance.ai_org_changes d SET approved_at=now(),approved_message=${message.id}

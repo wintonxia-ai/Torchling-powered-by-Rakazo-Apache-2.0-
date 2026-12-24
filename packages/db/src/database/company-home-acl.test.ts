@@ -767,6 +767,13 @@ async function withHomeConnection(
     await db.exec(company);
     await db.exec(dependencies);
     await db.exec(provisioning);
+    // This reduced WASM fixture stops before the online archive and lifecycle migrations.
+    await db.exec(`CREATE FUNCTION torchling_governance.sync_company_human(text,text,text)
+      RETURNS void LANGUAGE sql AS 'SELECT torchling_governance.check_home_context()';
+      ALTER TABLE torchling_governance.ai_organizations ADD COLUMN archived_at timestamptz;
+      ALTER TABLE torchling_governance.personal_workspaces ADD COLUMN evolution_init_state text NOT NULL DEFAULT 'active';
+      GRANT SELECT(archived_at) ON torchling_governance.ai_organizations TO rakazo_app;
+      GRANT SELECT(evolution_init_state) ON torchling_governance.personal_workspaces TO rakazo_app;`);
     await db.exec(homeModels);
     await run({ db, prisma: client.prisma, events });
   } finally {
@@ -893,6 +900,25 @@ it("repairs the missing default team for the owner only and never promotes a map
     expect((await db.query("SELECT id FROM torchling_governance.ai_organizations")).rows).toEqual([
       { id: teamId },
     ]);
+  });
+}, 30000);
+
+it("does not provision a dissolved default even when the previous team row is absent", async () => {
+  await withHomeConnection(async ({ prisma, db, events }) => {
+    await runAsSystem(
+      "seed existing home",
+      () => prisma.$executeRaw`SELECT torchling_governance.ensure_workspaces('company','me')`,
+    );
+    await db.exec(
+      "RESET ROLE; UPDATE torchling_governance.personal_workspaces SET evolution_init_state='dissolved'; SET ROLE rakazo_app",
+    );
+    await runAsSystem("login after archive", () => ensureCompanyHome(prisma, "company", "me"));
+    await expect(
+      runAsSystem("automatic repair", () =>
+        prisma.$transaction((tx) => createPrivateAiTeam(tx, "company", "me", teamInput(), true)),
+      ),
+    ).rejects.toThrow(/不能自动创建/);
+    expect(events.some((e) => e.step === "ai_organizations")).toBe(false);
   });
 }, 30000);
 

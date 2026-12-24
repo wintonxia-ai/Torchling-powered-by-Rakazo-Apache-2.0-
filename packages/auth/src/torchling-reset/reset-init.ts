@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { isMessagingEmail } from "@rakazo/core";
-import type { Prisma, PrismaClient } from "@rakazo/db";
+import type { EvolutionInitState, Prisma, PrismaClient } from "@rakazo/db";
 import {
   companyWorkspaceOrg,
   createPrivateAiTeam,
@@ -15,6 +15,7 @@ type Home = {
   space: string | null;
   main_bot: string | null;
   team: string | null;
+  evolution_init_state: EvolutionInitState | null;
   shared_member: boolean;
   home_member: boolean;
   team_member: boolean;
@@ -24,14 +25,14 @@ type Home = {
 // link nor an email match with a pending invitation confers organization access.
 async function invitedHome(db: Pick<PrismaClient, "$queryRaw">, org: string, uid: string) {
   const [home] = await db.$queryRaw<Home[]>`
-    SELECT h.space, h.main_bot, a.space_id AS team,
+    SELECT h.space, h.main_bot, h.evolution_init_state, a.space_id AS team,
       sm.id IS NOT NULL AND sm.role = CASE WHEN m.role='member' THEN 'member' ELSE 'owner' END AS shared_member,
       pm.id IS NOT NULL AS home_member, tm.id IS NOT NULL AS team_member
     FROM public.member m
     JOIN public."user" u ON u.id=m."userId" AND u."deactivatedAt" IS NULL
     JOIN torchling_governance.company_workspaces c ON c.org=m."organizationId"
     LEFT JOIN torchling_governance.personal_workspaces h ON h.org=c.org AND h.uid=u.id
-    LEFT JOIN torchling_governance.ai_organizations a ON a.org=c.org AND a.owner_id=u.id AND a.is_default
+    LEFT JOIN torchling_governance.ai_organizations a ON a.org=c.org AND a.owner_id=u.id AND a.is_default AND a.archived_at IS NULL
     LEFT JOIN public.space_members sm ON sm."spaceId"=c.shared AND sm."userId"=u.id
     LEFT JOIN public.space_members pm ON pm."spaceId"=h.space AND pm."userId"=u.id
     LEFT JOIN public.space_members tm ON tm."spaceId"=a.space_id AND tm."userId"=u.id
@@ -44,10 +45,9 @@ function complete(home: Home) {
   return Boolean(
     home.space &&
       home.main_bot &&
-      home.team &&
       home.shared_member &&
       home.home_member &&
-      home.team_member,
+      (home.evolution_init_state === "dissolved" || (home.team && home.team_member)),
   );
 }
 
@@ -64,7 +64,8 @@ async function repairHome(tx: Prisma.TransactionClient, org: string, uid: string
   // change an existing membership's role, even if a concurrent writer won the insert.
   const missing = [];
   if (!home.home_member) missing.push(home.space);
-  if (home.team && !home.team_member) missing.push(home.team);
+  if (home.evolution_init_state !== "dissolved" && home.team && !home.team_member)
+    missing.push(home.team);
   if (missing.length) {
     await tx.spaceMember.createMany({
       data: missing.map((spaceId) => ({
@@ -86,7 +87,7 @@ async function repairHome(tx: Prisma.TransactionClient, org: string, uid: string
     await tx.$executeRaw`UPDATE torchling_governance.personal_workspaces SET main_bot=NULL
       WHERE org=${org} AND uid=${uid} AND main_bot IS NULL`;
   }
-  if (!home.team) {
+  if (!home.team && home.evolution_init_state === "active") {
     await tx.$executeRaw`INSERT INTO torchling_governance.workflow_coordinators(org,owner_id,space_id,bot,revision,active)
       SELECT org,uid,space,main_bot,1,true FROM torchling_governance.personal_workspaces
       WHERE org=${org} AND uid=${uid} ON CONFLICT DO NOTHING`;

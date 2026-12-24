@@ -159,7 +159,7 @@ export async function runtimePosition(
   const project = (rows: readonly Skill[]) =>
     projectRuntimeSkills(
       s,
-      role,
+      effective.evolutionSkillRole ?? role,
       effective.post?.disabled ?? row.skill_disabled,
       rows,
       permissionMode,

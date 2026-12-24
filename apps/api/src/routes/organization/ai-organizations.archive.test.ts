@@ -1,6 +1,6 @@
 import { generateKeyPairSync, randomUUID } from "node:crypto";
-import { createDb, createPool, runAsTenant } from "@rakazo/db";
-import { bindScope, evolutionTeam } from "@rakazo/db/stage-a";
+import { createDb, createPool, ensureCompanyHome, runAsSystem, runAsTenant } from "@rakazo/db";
+import { bindScope, evolutionTeam, liveSkillProjection } from "@rakazo/db/stage-a";
 import { Hono } from "hono";
 import { expect, it, vi } from "vitest";
 import { mountAiOrganizations } from "./ai-organizations.js";
@@ -11,8 +11,11 @@ it.runIf(port)(
   async () => {
     if (!port || !/^62\d{3}$/.test(port)) throw Error("需要隔离的 PG15 数据库");
     const url = (role: string) => "postgres://" + role + "@127.0.0.1:" + port + "/taf";
+    const appUrl = new URL(url("rakazo_app"));
+    // The system login check uses the disposable application password for its RLS proof.
+    appUrl.password = process.env.TAF_PG_TEST_APP_PASSWORD ?? "";
     const admin = createPool(url("postgres")),
-      app = createDb(url("rakazo_app"), { encryptContent: false });
+      app = createDb(appUrl.href, { encryptContent: false });
     const org = randomUUID(),
       uid = randomUUID(),
       sid = randomUUID(),
@@ -160,7 +163,49 @@ it.runIf(port)(
           }),
         );
       const main = await setup(true);
-      expect((await send(main.space, main.op)).status).toBe(409);
+      const list = async () => {
+        const response = await runAsTenant(actor(home), () =>
+          router.request(route, { headers: { "x-test-user": uid, "x-rakazo-space-id": home } }),
+        );
+        expect(response.status).toBe(200);
+        return response.json();
+      };
+      expect(await list()).toMatchObject({
+        evolutionInitState: "active",
+        items: [{ id: main.team, pausedAt: null }],
+      });
+      const rebuild = { action: "rebuild_evolution", requestId: randomUUID() };
+      expect((await send(home, rebuild)).status).toBe(409);
+      const preview = { action: "archive_preview", id: main.team };
+      const pause = { action: "pause", id: main.team, expectedRevision: 2 };
+      const resume = { ...pause, action: "resume", expectedRevision: 3 };
+      for (const op of [pause, resume, preview, main.op]) {
+        expect((await send(main.space, op, other)).status).toBe(403);
+        expect((await send(home, op)).status).toBe(403);
+      }
+      const second = randomUUID();
+      await q(
+        `INSERT INTO public.space_members(id,"spaceId","organizationId","userId","createdAt",role) VALUES($1,$2,$3,$4,now(),'member')`,
+        second,
+        main.space,
+        org,
+        other,
+      );
+      for (const op of [preview, { ...pause, expectedRevision: 1 }, main.op])
+        expect((await send(main.space, op)).status).toBe(403);
+      await q("DELETE FROM public.space_members WHERE id=$1", second);
+      expect((await send(main.space, { ...pause, expectedRevision: 0 })).status).toBe(400);
+      expect((await send(main.space, { ...preview, expectedRevision: 1 })).status).toBe(400);
+      expect(await (await send(main.space, preview)).json()).toEqual({
+        teamId: main.team,
+        name: teamName,
+        isDefaultEvolution: true,
+        activeBotCount: 2,
+        linkedBotCount: 0,
+        activeWorkflowCount: 1,
+        openTaskStateCount: 0,
+        warning: expect.stringContaining("不会自动重建"),
+      });
       const rename = { action: "rename", id: main.team, name: "　新名称 ", expectedRevision: 1 };
       for (const name of ["　", "文".repeat(61), "名\0称"])
         expect((await send(main.space, { ...rename, name })).status).toBe(400);
@@ -175,13 +220,117 @@ it.runIf(port)(
         revision: 2,
       });
       expect((await send(main.space, rename)).status).toBe(409);
-      const refused = await send(main.space, {
-        ...main.op,
-        expectedRevision: 2,
-        confirmName: "新名称",
+      const paused = await send(main.space, pause);
+      expect(paused.status).toBe(200);
+      const receipt = await paused.json();
+      expect(receipt).toEqual({
+        id: main.team,
+        revision: 3,
+        pausedAt: expect.any(String),
+        evolutionInitState: "paused",
       });
-      expect(refused.status).toBe(409);
-      expect(await refused.json()).toEqual({ error: "默认进化组织不可归档" });
+      expect(await list()).toMatchObject({
+        evolutionInitState: "paused",
+        items: [{ id: main.team, pausedAt: receipt.pausedAt }],
+      });
+      expect((await send(main.space, pause)).status).toBe(409);
+      expect((await send(main.space, { ...resume, expectedRevision: 2 })).status).toBe(409);
+      expect((await send(home, rebuild)).status).toBe(409);
+      const scope = {
+        orgId: org,
+        userId: uid,
+        spaceId: main.space,
+        botId: main.leader,
+        threadId: main.leader,
+        channel: "native" as const,
+      };
+      const inspect = () =>
+        runAsTenant(scope, async () => {
+          const db = await app.pool.connect();
+          try {
+            await db.query("BEGIN");
+            await bindScope(db, scope);
+            return await evolutionTeam(db, scope, { sessionId: sid });
+          } finally {
+            await db.query("ROLLBACK");
+            db.release();
+          }
+        });
+      await expect(inspect()).rejects.toMatchObject({ code: "ACCESS_REVOKED" });
+      expect(await (await send(main.space, resume)).json()).toEqual({
+        id: main.team,
+        revision: 4,
+        pausedAt: null,
+        evolutionInitState: "active",
+      });
+      await expect(inspect()).resolves.toMatchObject({ id: main.team });
+      expect((await send(main.space, { ...pause, expectedRevision: 4 })).status).toBe(200);
+      const dissolve = { ...main.op, expectedRevision: 5, confirmName: "新名称" };
+      expect((await send(main.space, { ...dissolve, expectedMemberRevision: 2 })).status).toBe(409);
+      expect((await send(main.space, { ...dissolve, confirmName: teamName })).status).toBe(400);
+      expect(await (await send(main.space, dissolve)).json()).toMatchObject({
+        archived: true,
+        teamId: main.team,
+        evolutionInitState: "dissolved",
+        archivedBotIds: [main.leader, main.bot].sort(),
+      });
+      await runAsSystem("repeat login", () => ensureCompanyHome(app.prisma, org, uid));
+      expect(await list()).toMatchObject({ evolutionInitState: "dissolved", items: [] });
+      expect((await send(home, rebuild, other)).status).toBe(403);
+      expect((await send(org, rebuild)).status).toBe(403);
+      const [oldRequest] = await q(
+        "SELECT request_id FROM torchling_governance.ai_organizations WHERE id=$1",
+        main.team,
+      );
+      expect((await send(home, { ...rebuild, requestId: oldRequest.request_id })).status).toBe(409);
+      const [first, retry] = await Promise.all([send(home, rebuild), send(home, rebuild)]);
+      const teamReceipt = await first.json();
+      expect(teamReceipt).toEqual({
+        teamId: expect.any(String),
+        spaceId: expect.any(String),
+        evolutionInitState: "active",
+      });
+      expect(await retry.json()).toEqual(teamReceipt);
+      expect(teamReceipt.teamId).not.toBe(main.team);
+      expect((await send(home, { ...rebuild, requestId: randomUUID() })).status).toBe(409);
+      expect(await list()).toMatchObject({
+        evolutionInitState: "active",
+        items: [
+          { id: teamReceipt.teamId, pausedAt: null, name: "我的 AI 进化组织", isDefault: true },
+        ],
+      });
+      const members = await q(
+        "SELECT template_id,bot FROM torchling_governance.ai_org_members WHERE ai_org=$1 ORDER BY template_id",
+        teamReceipt.teamId,
+      );
+      expect(members.map((m) => m.template_id)).toEqual(["BOT-E01", "BOT-E02"]);
+      for (const member of members) {
+        const s = { ...scope, spaceId: teamReceipt.spaceId, botId: member.bot };
+        const skills = await runAsTenant(s, async () => {
+          const db = await app.pool.connect();
+          try {
+            await db.query("BEGIN");
+            await bindScope(db, s);
+            return await liveSkillProjection(db, s);
+          } finally {
+            await db.query("ROLLBACK");
+            db.release();
+          }
+        });
+        if (member.template_id === "BOT-E01") {
+          expect(skills.readable.length).toBeLessThanOrEqual(4);
+          expect(skills.readable.map((x) => x.skill)).toContain(
+            "builtin:evolution:diagnose-propose",
+          );
+        } else {
+          expect(skills.projection.governance).toEqual([]);
+          expect(skills.readable.map((x) => x.skill)).toEqual([
+            "builtin:evolution:independent-eval",
+            "builtin:office:qa-checklist",
+            "builtin:office:table-reconcile",
+          ]);
+        }
+      }
       const { space, team, bot, leader, op } = await setup();
       expect((await send(space, op, other)).status).toBe(403);
       expect((await send(home, op)).status).toBe(403);
@@ -231,6 +380,15 @@ it.runIf(port)(
           id,
         );
       const prior = await history(team);
+      expect(
+        await (await send(space, { action: "archive_preview", id: team })).json(),
+      ).toMatchObject({
+        isDefaultEvolution: false,
+        activeBotCount: 2,
+        linkedBotCount: 1,
+        activeWorkflowCount: 1,
+        openTaskStateCount: 1,
+      });
       const response = await send(space, op);
       expect(await response.json()).toMatchObject({
         archived: true,
@@ -308,13 +466,29 @@ it.runIf(port)(
         }
       });
       const single = await setup();
+      const ordinaryPause = await send(single.space, {
+        ...pause,
+        id: single.team,
+        expectedRevision: 1,
+      });
+      expect(await ordinaryPause.json()).toEqual({
+        id: single.team,
+        revision: 2,
+        pausedAt: expect.any(String),
+      });
+      expect(await list()).toMatchObject({ evolutionInitState: "active" });
+      expect(
+        await (
+          await send(single.space, { ...resume, id: single.team, expectedRevision: 2 })
+        ).json(),
+      ).toEqual({ id: single.team, revision: 3, pausedAt: null });
       const old = await history(single.team);
       expect(old[0].bytes).toContain(single.bot);
       const removed = await send(single.space, {
         action: "removeMember",
         id: single.team,
         bot: single.bot,
-        revision: 1,
+        revision: 3,
         memberRevision: 1,
         membershipKind: "native",
         nonce: randomUUID(),

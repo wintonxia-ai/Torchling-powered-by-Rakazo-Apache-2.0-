@@ -67,6 +67,8 @@ export type Instance = {
     bound: boolean;
   } | null;
 };
+export type EvolutionInitState = "active" | "paused" | "dissolved";
+export type TeamKind = "custom" | "evolution" | "coding";
 export type Team = {
   isDefault?: boolean;
   id: string;
@@ -76,6 +78,40 @@ export type Team = {
   edit: boolean;
   revision: number;
   memberRevision: number;
+  pausedAt?: string | null;
+  kind?: TeamKind;
+};
+export type AiOrgIndexItem = {
+  id: string;
+  pausedAt?: string | null;
+  kind?: TeamKind;
+  isDefault?: boolean;
+};
+export type AiOrgIndex = {
+  items?: AiOrgIndexItem[];
+  teams?: AiOrgIndexItem[];
+  evolutionInitState?: EvolutionInitState;
+};
+export type ArchivePreview = {
+  teamId: string;
+  name: string;
+  isDefaultEvolution: boolean;
+  activeBotCount: number;
+  linkedBotCount: number;
+  activeWorkflowCount: number;
+  openTaskStateCount: number;
+  warning: string;
+};
+export type ArchiveReceipt = {
+  archived: true;
+  teamId: string;
+  spaceId: string;
+  archivedBotIds: string[];
+  unlinkedBotIds: string[];
+  archivedAt: string;
+  disabledWorkflows: number;
+  closedTaskStates: number;
+  evolutionInitState?: EvolutionInitState;
 };
 export type RetiredService = {
   id: string;
@@ -84,7 +120,37 @@ export type RetiredService = {
   name: string;
   retirement: string;
 };
-export type Roster = { bots: Instance[]; teams: Team[]; retired?: RetiredService[] };
+export type Roster = {
+  bots: Instance[];
+  teams: Team[];
+  retired?: RetiredService[];
+  evolutionInitState?: EvolutionInitState;
+};
+export function pausedAtOf(team: Pick<Team, "pausedAt">) {
+  return team.pausedAt ?? null;
+}
+export function isTeamPaused(team: Pick<Team, "pausedAt">) {
+  return Boolean(pausedAtOf(team));
+}
+export function isEvolutionOrg(team: Pick<Team, "kind" | "isDefault">) {
+  return team.kind === "evolution" || team.isDefault === true;
+}
+export function mergeOrgIndex(roster: Roster, index?: AiOrgIndex | null): Roster {
+  const extras = new Map((index?.items ?? index?.teams ?? []).map((item) => [item.id, item]));
+  return {
+    ...roster,
+    evolutionInitState: index?.evolutionInitState ?? roster.evolutionInitState,
+    teams: roster.teams.map((team) => {
+      const extra = extras.get(team.id);
+      return {
+        ...team,
+        kind: extra?.kind ?? team.kind,
+        isDefault: team.isDefault ?? extra?.isDefault,
+        pausedAt: extra && extra.pausedAt !== undefined ? extra.pausedAt : (team.pausedAt ?? null),
+      };
+    }),
+  };
+}
 export type Publication = {
   title: string;
   scope: string;
@@ -151,7 +217,12 @@ export async function orgRequest<T>(
     path === "ai-organizations" &&
     op &&
     "action" in op &&
-    (op.action === "archive" || op.action === "rename") &&
+    (op.action === "archive" ||
+      op.action === "rename" ||
+      op.action === "pause" ||
+      op.action === "resume" ||
+      op.action === "archive_preview" ||
+      op.action === "rebuild_evolution") &&
     (r.status === 409 || r.status === 400)
   ) {
     const failure = await readBoundedJsonResponse<{ error?: string }>(r, 4096, deadline);
@@ -184,7 +255,16 @@ export function useRoster() {
   const { home, uid } = useStudio();
   return useQuery({
     queryKey: ["org-studio", uid, home, "roster"],
-    queryFn: ({ signal }) => studio<Roster>(home, { action: "roster" }, signal),
+    queryFn: async ({ signal }) => {
+      const roster = await studio<Roster>(home, { action: "roster" }, signal);
+      try {
+        const index = await orgRequest<AiOrgIndex>("ai-organizations", home, undefined, signal);
+        return mergeOrgIndex(roster, index);
+      } catch (error) {
+        if (signal.aborted) throw error;
+        return mergeOrgIndex(roster);
+      }
+    },
     gcTime: 0,
     retry: false,
   });

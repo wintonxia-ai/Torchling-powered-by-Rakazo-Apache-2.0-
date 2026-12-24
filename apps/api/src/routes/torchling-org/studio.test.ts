@@ -252,7 +252,8 @@ it("accepts empty instructions and derives default roles only from the authorize
     .fn()
     .mockResolvedValueOnce([{ value: { bots, teams: [{ id: team }] } }])
     .mockResolvedValueOnce([{ value: [] }])
-    .mockResolvedValueOnce([{ id: team, is_default: true }]);
+    .mockResolvedValueOnce([{ id: team, is_default: true, pausedAt: new Date(0) }])
+    .mockResolvedValueOnce([{ evolution_init_state: "paused" }]);
   const rows = ["lead", "judge", "linked", "pending"].map((botId, i) => ({
     botId,
     spaceId: "team",
@@ -274,6 +275,8 @@ it("accepts empty instructions and derives default roles only from the authorize
     { action: "roster" },
   );
   expect(data).toMatchObject({
+    teams: [{ id: team, isDefault: true, pausedAt: new Date(0).toISOString() }],
+    evolutionInitState: "paused",
     bots: [["ROLE-001"], [], ["ROLE-011"], ["ROLE-012"], [], [], [], ["personal/123"]].map(
       (roles) => ({ roles }),
     ),

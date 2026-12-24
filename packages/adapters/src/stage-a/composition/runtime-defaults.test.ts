@@ -214,12 +214,16 @@ it.each([
     const read = () => loadEffectivePositionSix(db, scope, { runtime: true });
     const identified = await read();
     expect(identified.role).toBe(expected);
+    expect(identified.evolutionSkillRole).toBe(expected);
     expect(identified.before.text).toContain(template.role.name);
     member.template = { ...template, revision: template.revision + 1 };
     expect((await read()).role).toBeUndefined();
     member.template = template;
     member.roles.push("ROLE-005");
     expect((await read()).role).toBe("ROLE-005");
+    if (templateId === "BOT-E02") expect((await read()).evolutionSkillRole).toBe("ROLE-012");
+    member.roles.push("ROLE-012");
+    expect((await read()).evolutionSkillRole).toBe("ROLE-012");
   },
 );
 it("preserves a one-character edit once in the deployed default projection", async () => {

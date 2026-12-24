@@ -526,7 +526,19 @@ it.runIf(!!disposable)(
       );
       const commands = await Promise.all(requests.map((key) => command(key)));
       const results = await Promise.all(requests.map((key, i) => confirm(key, commands[i]!)));
-      expect(results.map((x) => x.status).sort()).toEqual([200, 409, 409, 409]);
+      // One admission consumes today's quota before the next request reaches the Space check.
+      expect(results.map((x) => x.status).sort()).toEqual([200, 429, 429, 429]);
+      const blocked = requests.flatMap((_, i) => (results[i]?.status === 429 ? [i] : []));
+      for (const i of blocked) expect(results[i]?.code).toBe("META_DAILY_LIMIT");
+      // Give the rejected proposals a fresh synthetic day. Their quota transactions roll
+      // back on the independent 32-Space limit, so each must now reach that check.
+      await sql(
+        "UPDATE torchling_governance.meta_creation_daily SET quota_day=quota_day-2 WHERE org=$1 AND owner_user_id=$2 AND kind='organization' AND quota_day=(SELECT max(quota_day) FROM torchling_governance.meta_creation_daily WHERE org=$1 AND owner_user_id=$2 AND kind='organization')",
+        [orgId, admin],
+      );
+      const retries = await Promise.all(blocked.map((i) => confirm(requests[i]!, commands[i]!)));
+      expect(retries.map((x) => x.status)).toEqual([409, 409, 409]);
+      for (const retry of retries) expect(retry.code).toBe("SPACE_LIMIT");
       expect(
         await sql('SELECT count(*)::int n FROM public.space_members WHERE "userId"=$1', [admin]),
       ).toEqual([{ n: 32 }]);

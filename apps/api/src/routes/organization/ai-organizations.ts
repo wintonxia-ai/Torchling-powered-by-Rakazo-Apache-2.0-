@@ -1,11 +1,13 @@
 import type { Actor } from "@rakazo/contracts";
 import { BOT_TEMPLATES, ClientError } from "@rakazo/core";
-import type { PrismaClient } from "@rakazo/db";
+import type { AiTeamLifecycle, PrismaClient } from "@rakazo/db";
 import {
   companyPolicyOrg,
   companyWorkspaceOrg,
   createPrivateAiTeam,
   enqueueBotTorchLinkLifecycle,
+  personalEvolutionState,
+  rebuildEvolution,
   runAsTenant,
 } from "@rakazo/db";
 import type { Hono } from "hono";
@@ -74,6 +76,7 @@ const archive = z.strictObject({
 });
 const archived = z.object({
   archived: z.literal(true),
+  evolutionInitState: z.literal("dissolved").optional(),
   teamId: z.uuid(),
   spaceId: z.string(),
   archivedBotIds: z.array(z.string()),
@@ -82,6 +85,28 @@ const archived = z.object({
   disabledWorkflows: z.int(),
   closedTaskStates: z.int(),
 });
+const preview = z.object({
+  teamId: z.uuid(),
+  name: z.string(),
+  isDefaultEvolution: z.boolean(),
+  activeBotCount: z.int().nonnegative(),
+  linkedBotCount: z.int().nonnegative(),
+  activeWorkflowCount: z.int().nonnegative(),
+  openTaskStateCount: z.int().nonnegative(),
+  warning: z.string(),
+});
+const changed = z.object({
+  id: z.uuid(),
+  spaceId: z.string(),
+  revision: z.int().positive(),
+  pausedAt: z.iso.datetime({ offset: true }).nullable(),
+  evolutionInitState: z.enum(["active", "paused"]).optional(),
+});
+const pause = z.strictObject({
+  action: z.literal("pause"),
+  id: z.uuid(),
+  expectedRevision: z.int().positive().max(2147483646),
+});
 const commands = z.discriminatedUnion("action", [
   create,
   draft,
@@ -89,8 +114,12 @@ const commands = z.discriminatedUnion("action", [
   removeMember,
   rename,
   archive,
+  pause,
+  pause.extend({ action: z.literal("resume") }),
+  z.strictObject({ action: z.literal("archive_preview"), id: z.uuid() }),
+  z.strictObject({ action: z.literal("rebuild_evolution"), requestId: z.uuid() }),
 ]);
-type Team = {
+type Team = AiTeamLifecycle & {
   isDefault: boolean;
   id: string;
   name: string;
@@ -152,10 +181,51 @@ export function mountAiOrganizations(
     const op = parsed?.data;
     try {
       const result = await db.$transaction(async (tx) => {
-        if (op?.action === "archive" || op?.action === "rename") {
+        if (
+          op &&
+          (op.action === "archive" ||
+            op.action === "rename" ||
+            op.action === "pause" ||
+            op.action === "resume" ||
+            op.action === "archive_preview" ||
+            op.action === "rebuild_evolution")
+        ) {
           const org = companyWorkspaceOrg();
           if (!org || c.req.header("x-rakazo-space-id") !== actor.spaceId)
             throw new ClientError("FORBIDDEN", "请在目标组织空间内操作");
+          if (op.action === "rebuild_evolution")
+            return rebuildEvolution(
+              tx,
+              org,
+              actor.userId,
+              actor.spaceId,
+              session.sessionId,
+              op.requestId,
+            );
+          if (op.action === "pause" || op.action === "resume" || op.action === "archive_preview") {
+            const [row] = await tx.$queryRaw<
+              { value: unknown }[]
+            >`SELECT torchling_governance.ai_org_lifecycle(
+              ${org},${session.sessionId},${op.id}::uuid,${op.action},${op.action === "archive_preview" ? null : op.expectedRevision}::int) AS value`;
+            const error = z.object({ code: z.string() }).safeParse(row?.value);
+            if (error.success) {
+              if (error.data.code === "CONFLICT")
+                throw new ClientError("CONFLICT", "组织状态已变化，请刷新后重试");
+              throw new ClientError("FORBIDDEN", "仅组织所有者可在目标组织空间内操作");
+            }
+            if (op.action === "archive_preview") {
+              const result = preview.parse(row?.value);
+              if (result.teamId !== op.id) throw new ClientError("FORBIDDEN", "组织不一致");
+              return result;
+            }
+            const { spaceId, ...result } = changed.parse(row?.value);
+            if (spaceId !== actor.spaceId || result.id !== op.id)
+              throw new ClientError("FORBIDDEN", "组织空间不一致");
+            return {
+              ...result,
+              pausedAt: result.pausedAt && new Date(result.pausedAt).toISOString(),
+            };
+          }
           if (op.action === "rename") {
             const [row] = await tx.$queryRaw<
               { value: unknown }[]
@@ -181,8 +251,6 @@ export function mountAiOrganizations(
             switch (code.data.code) {
               case "NAME_MISMATCH":
                 throw new ClientError("BAD_REQUEST", "请输入与组织名称完全一致的确认文本");
-              case "DEFAULT_ORG_PROTECTED":
-                throw new ClientError("CONFLICT", "默认进化组织不可归档");
               case "ACTIVE_RUNS_EXIST":
                 throw new ClientError(
                   "CONFLICT",
@@ -240,7 +308,7 @@ export function mountAiOrganizations(
           >`INSERT INTO torchling_governance.ai_org_changes(ai_org,author,base_revision,charter)
             SELECT id,owner_id,revision,${op.charter} FROM torchling_governance.ai_organizations
             WHERE id=${op.id}::uuid AND org=${org} AND owner_id=${uid} AND revision=${op.revision}
-              AND archived_at IS NULL AND service_scope='internal'
+              AND archived_at IS NULL AND paused_at IS NULL AND service_scope='internal'
               AND EXISTS(SELECT FROM public.space_members sm JOIN public.spaces s ON s.id=sm."spaceId"
                 WHERE sm."organizationId"=ai_organizations.org AND sm."userId"=ai_organizations.owner_id AND sm.role='owner'
                 AND s.id=ai_organizations.space_id AND s."pausedAt" IS NULL AND s."deletingAt" IS NULL)
@@ -251,7 +319,7 @@ export function mountAiOrganizations(
         }
         const items = await tx.$queryRaw<
           Team[]
-        >`SELECT a.id,a.name,a.is_default AS "isDefault",a.space_id AS space,a.leader,a.charter,a.kind,a.revision,a.member_revision AS "memberRevision",
+        >`SELECT a.id,a.name,a.paused_at AS "pausedAt",a.is_default AS "isDefault",a.space_id AS space,a.leader,a.charter,a.kind,a.revision,a.member_revision AS "memberRevision",
           (SELECT coalesce(jsonb_agg(jsonb_build_object(
               'workflow',x.workflow,'node',x.title,'reason',x.issue,'failures',x.failures,
               'lastFailure',x.last_failure,'laterCompletions',x.later_completions
@@ -299,6 +367,7 @@ export function mountAiOrganizations(
             JOIN torchling_governance.personal_workspaces h ON h.org=e.org_id AND h.uid=e.user_id
             WHERE e.org_id=${org} AND e.user_id=${uid}) AS allowed`;
         return {
+          evolutionInitState: await personalEvolutionState(tx, org, uid),
           canCreatePrivateTeam: capability?.allowed === true,
           items,
           templates: BOT_TEMPLATES.filter((t) => t.profile && t.id !== "BOT-001").map((t) => ({

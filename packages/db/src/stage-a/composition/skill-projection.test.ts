@@ -45,8 +45,8 @@ it.each([
   ["J08", "meeting-minutes,email-draft,status-report,table-reconcile"],
   ["J09", "compliance-review,email-draft,status-report,table-reconcile"],
   ["J10", "compliance-review,email-draft,status-report,table-reconcile"],
-  ["ROLE-011", "research-verify,plan-review"],
-  ["ROLE-012", "qa-checklist,plan-review,table-reconcile"],
+  ["ROLE-011", "diagnose-propose,research-verify"],
+  ["ROLE-012", "independent-eval,qa-checklist,table-reconcile"],
   ["private/ROLE-015", "task-breakdown,plan-review,qa-checklist"],
 ])("projects the %s profile", (roleId, expected) => {
   const { active, governance } = forRole(roleId!);
@@ -61,6 +61,55 @@ it.each([
   expect(active.every((x) => x.runtime_capability === "prompt-only")).toBe(true);
   expect(skillIndex([...active, ...governance]).length).toBeLessThanOrEqual(1600);
 });
+it("caps the evolution officer at four and keeps evaluation read-only even with extra bindings", () => {
+  const manuals = officeSkillCatalog.filter((x) => x.id.startsWith("builtin:evolution:"));
+  expect(manuals.map((x) => x.id)).toEqual([
+    "builtin:evolution:diagnose-propose",
+    "builtin:evolution:independent-eval",
+  ]);
+  const bindings = [
+    ...originals,
+    ...manuals,
+    custom("write"),
+    { ...custom("script"), runtime_capability: "sandbox-exec" as const },
+  ];
+  for (const terminal of [false, true]) {
+    const ctx = {
+      ...cloud,
+      terminal,
+      sandbox: true,
+      permissionMode: "full_access",
+      governanceIntent: true,
+      workDecisionTool: true,
+    };
+    const officer = readableProjection({ ...ctx, roleId: "ROLE-011" }, bindings);
+    expect(officer.length).toBeLessThanOrEqual(4);
+    expect(officer[0]).toMatchObject({
+      skill: "builtin:evolution:diagnose-propose",
+      runtime_capability: "prompt-only",
+    });
+    const judge = { ...ctx, roleId: "ROLE-012" };
+    const readable = readableProjection(judge, bindings);
+    expect(readable.map((s) => s.skill)).toEqual([
+      "builtin:evolution:independent-eval",
+      "builtin:office:qa-checklist",
+      "builtin:office:table-reconcile",
+    ]);
+    expect(
+      readable.every(
+        (s) => "mode" in s && s.mode === "readonly_audit" && s.runtime_capability === "prompt-only",
+      ),
+    ).toBe(true);
+    expect(projectSkills(judge, bindings).governance).toEqual([]);
+    expect(
+      readableProjection({ ...judge, inactiveIds: ["builtin:office:qa-checklist"] }, bindings),
+    ).toHaveLength(2);
+  }
+  expect(
+    forRole("ROLE-003", {}, bindings).active.some((x) => x.skill.startsWith("builtin:evolution:")),
+  ).toBe(false);
+});
+
 it("separates owner, tenant, service, project and read-disabled contexts", () => {
   const secret = custom("secret");
   for (const changed of [
@@ -179,7 +228,7 @@ it("only expands governance under intent and keeps tool-only decision separate",
   expect(names(read({ governanceIntent: true }))).not.toContain("structured-decision");
   expect(names(read({ workDecisionTool: true }))).toContain("structured-decision");
   expect(names(read({ roleId: "ROLE-012", governanceIntent: true, workDecisionTool: true }))).toBe(
-    "qa-checklist,plan-review,table-reconcile",
+    "independent-eval,qa-checklist,table-reconcile",
   );
   expect(names(read({ terminal: true }))).not.toMatch(/guide|router/);
   expect(skillIndex(forRole("ROLE-001").governance).length).toBeLessThanOrEqual(110);

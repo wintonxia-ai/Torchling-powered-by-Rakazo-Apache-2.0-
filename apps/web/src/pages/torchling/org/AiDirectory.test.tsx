@@ -1,9 +1,36 @@
 // @vitest-environment jsdom
+import { flush } from "@rakazo/core/test-async";
+import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { expect, it } from "vitest";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { QueryUserProvider } from "../../../lib/query/query";
+import { createQueryRoot } from "../../../lib/query/query-root.test-support";
+import { AiDirectory } from "./AiDirectory";
 import { NormFallback } from "./CurrentNorm";
-import type { Instance, Publication } from "./studio";
+import type { Instance, Publication, Team } from "./studio";
 import { roleName } from "./studio";
+
+vi.mock("../../../shell-v3/workspace-context", () => ({
+  useWorkspace: () => ({
+    data: {
+      uid: "user",
+      admin: true,
+      spaces: [{ id: "home", kind: "private" }],
+    },
+    refreshDirectory: async () => {},
+  }),
+}));
+vi.mock("../../../shell-v3/workbench/OrgCreator", () => ({
+  OrgCreator: () => null,
+}));
+vi.mock("./BotCenter", () => ({
+  BotOverlay: () => null,
+  useOpenBot: () => () => {},
+}));
+vi.mock("./PublicTemplateDetail", () => ({ Configuration: () => null }));
+vi.mock("../workflows/internal-gov", () => ({ InternalGovernance: () => null }));
+vi.mock("../ledger/LinkedBots", () => ({ LinkedBots: () => null }));
 
 const blank: Instance = {
   id: "notes",
@@ -52,4 +79,306 @@ it("only describes the system preset as active for verified empty management dat
   expect(rendered(null, false)).not.toContain("已生效");
   expect(rendered(undefined, true)).not.toContain("已生效");
   expect(rendered({ enabled: false } as Publication, true)).toContain("已停用");
+});
+
+const team: Team = {
+  id: "evo-1",
+  space: "home",
+  name: "我的 AI 进化组织",
+  leader: "leader-1",
+  edit: true,
+  revision: 3,
+  memberRevision: 2,
+  isDefault: true,
+  kind: "evolution",
+  pausedAt: null,
+};
+const leader: Instance = {
+  ...blank,
+  id: "leader-1",
+  kind: "team",
+  name: "负责人",
+  team: team.id,
+  main: true,
+};
+
+let host: HTMLDivElement, root: ReturnType<typeof createQueryRoot>;
+let pausedAt: string | null;
+let evolutionInitState: "active" | "paused" | "dissolved" | undefined;
+let teams: Team[];
+const posts: object[] = [];
+
+function hrefOf(url: RequestInfo | URL) {
+  return typeof url === "string" ? url : url instanceof Request ? url.url : String(url);
+}
+
+async function until(assertion: () => void) {
+  await vi.waitFor(async () => {
+    await act(flush);
+    assertion();
+  });
+}
+
+function menuButton(label: string) {
+  return Array.from(document.querySelectorAll("button,[role='menuitem']")).find(
+    (node) => node.textContent?.trim() === label,
+  ) as HTMLElement | undefined;
+}
+
+beforeEach(() => {
+  pausedAt = null;
+  evolutionInitState = "active";
+  teams = [{ ...team }];
+  posts.length = 0;
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("matchMedia", () => ({
+    matches: true,
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal("fetch", async (url: RequestInfo | URL, init?: RequestInit) => {
+    const href = hrefOf(url);
+    if (href.includes("/linked-public-bots")) return Response.json({ items: [] });
+    if (href.includes("/ai-organizations") && !init?.body)
+      return Response.json({
+        items: teams.map((item) => ({
+          id: item.id,
+          pausedAt,
+          kind: item.kind,
+          isDefault: item.isDefault,
+        })),
+        evolutionInitState,
+        templates: [],
+      });
+    const request = JSON.parse(String(init?.body ?? "{}")) as {
+      action?: string;
+      id?: string;
+    };
+    posts.push(request);
+    switch (request.action) {
+      case "roster":
+        return Response.json({
+          bots: teams.map((item) => ({
+            ...leader,
+            id: item.leader,
+            team: item.id,
+            name: item.leader === leader.id ? leader.name : "负责人",
+          })),
+          teams,
+          evolutionInitState,
+        });
+      case "catalogV2":
+      case "catalog":
+        return Response.json({ items: [], platform: [] });
+      case "pause": {
+        const current = teams.find((item) => item.id === request.id);
+        pausedAt = "2026-12-24T08:00:00.000Z";
+        teams = teams.map((item) =>
+          item.id === request.id ? { ...item, pausedAt, revision: item.revision + 1 } : item,
+        );
+        if (current?.kind === "evolution" || current?.isDefault) evolutionInitState = "paused";
+        return Response.json({
+          id: request.id,
+          revision: (current?.revision ?? 3) + 1,
+          pausedAt,
+        });
+      }
+      case "resume": {
+        const current = teams.find((item) => item.id === request.id);
+        pausedAt = null;
+        teams = teams.map((item) =>
+          item.id === request.id ? { ...item, pausedAt: null, revision: item.revision + 1 } : item,
+        );
+        if (current?.kind === "evolution" || current?.isDefault) evolutionInitState = "active";
+        return Response.json({
+          id: request.id,
+          revision: (current?.revision ?? 4) + 1,
+          pausedAt: null,
+        });
+      }
+      case "archive_preview":
+        return Response.json({
+          teamId: team.id,
+          name: team.name,
+          isDefaultEvolution: true,
+          activeBotCount: 2,
+          linkedBotCount: 1,
+          activeWorkflowCount: 3,
+          openTaskStateCount: 4,
+          warning: "解散后不会自动重建",
+        });
+      case "archive":
+        evolutionInitState = "dissolved";
+        teams = [];
+        return Response.json({
+          archived: true,
+          teamId: team.id,
+          spaceId: team.space,
+          archivedBotIds: ["leader-1", "bot-2"],
+          unlinkedBotIds: ["pub-1"],
+          archivedAt: "2026-12-24T08:10:00.000Z",
+          disabledWorkflows: 3,
+          closedTaskStates: 4,
+          evolutionInitState,
+        });
+      case "rebuild_evolution":
+        evolutionInitState = "active";
+        teams = [{ ...team, pausedAt: null }];
+        return Response.json({ teamId: team.id, spaceId: team.space, evolutionInitState });
+      default:
+        throw Error(`Unexpected request ${href} ${String(request.action)}`);
+    }
+  });
+  host = document.body.appendChild(document.createElement("div"));
+  root = createQueryRoot(host);
+});
+
+afterEach(async () => {
+  await act(async () => root.unmount());
+  root.queryClient.clear();
+  host.remove();
+  vi.unstubAllGlobals();
+});
+
+async function mount(path = `/w/org/ai-orgs?team=${team.id}`) {
+  await act(async () =>
+    root.render(
+      <QueryUserProvider value="user">
+        <MemoryRouter initialEntries={[path]}>
+          <AiDirectory />
+        </MemoryRouter>
+      </QueryUserProvider>,
+    ),
+  );
+}
+
+it("pauses and resumes a managed evolution organization and toggles the paused badge", async () => {
+  await mount();
+  await until(() => expect(host.textContent).toContain(team.name));
+  expect(host.textContent).not.toContain("已暂停");
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[aria-label="更多分组操作"]')?.click(),
+  );
+  await until(() => expect(menuButton("暂停组织")).toBeTruthy());
+  await act(async () => menuButton("暂停组织")?.click());
+  await until(() =>
+    expect(posts.some((item) => "action" in item && item.action === "pause")).toBe(true),
+  );
+  await until(() => expect(host.textContent).toContain("已暂停"));
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[aria-label="更多分组操作"]')?.click(),
+  );
+  await until(() => expect(menuButton("恢复运行")).toBeTruthy());
+  await act(async () => menuButton("恢复运行")?.click());
+  await until(() =>
+    expect(posts.some((item) => "action" in item && item.action === "resume")).toBe(true),
+  );
+  await until(() => expect(host.textContent).not.toContain("已暂停"));
+});
+
+it("shows dissolve for the default evolution organization, preview then receipt", async () => {
+  await mount();
+  await until(() => expect(host.textContent).toContain(team.name));
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[aria-label="更多分组操作"]')?.click(),
+  );
+  await until(() => expect(menuButton("解散 AI 组织")).toBeTruthy());
+  await act(async () => menuButton("解散 AI 组织")?.click());
+  await until(() =>
+    expect(posts.some((item) => "action" in item && item.action === "archive_preview")).toBe(true),
+  );
+  const dialog = () => document.querySelector('[role="alertdialog"],[role="dialog"]');
+  await until(() => expect(dialog()?.textContent).toContain("涉及活跃 Bot 2 个"));
+  expect(dialog()?.textContent).toContain("将解绑关联公共 Bot 1 个");
+  expect(dialog()?.textContent).toContain("将停用工作流 3 个");
+  expect(dialog()?.textContent).toContain("将关闭任务状态 4 个");
+  expect(dialog()?.textContent).toContain("解散后不会在登录或升级时自动重建");
+  const input = dialog()?.querySelector<HTMLInputElement>("#archive-team-name");
+  expect(input).toBeTruthy();
+  await act(async () => {
+    if (!input) return;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+    setter?.call(input, team.name);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  const confirm = Array.from(dialog()?.querySelectorAll("button") ?? []).find(
+    (button) => button.textContent === "确认解散组织",
+  );
+  await act(async () => confirm?.click());
+  await until(() => expect(dialog()?.textContent).toContain("解散完成"));
+  expect(dialog()?.textContent).toContain("已归档 Bot 2 个");
+  expect(dialog()?.textContent).toContain("已解绑 Bot 1 个");
+  expect(dialog()?.textContent).toContain("已停用工作流 3 个");
+  expect(dialog()?.textContent).toContain("已关闭任务 4 个");
+  expect(posts.some((item) => "action" in item && item.action === "archive")).toBe(true);
+});
+
+it("shows a manual rebuild entry after dissolve and never rebuilds on mount", async () => {
+  evolutionInitState = "dissolved";
+  teams = [];
+  await mount("/w/org/ai-orgs");
+  await until(() => expect(host.textContent).toContain("我的 AI 进化组织已解散，系统不会自动重建"));
+  expect(menuButton("重新建立我的 AI 进化组织")).toBeTruthy();
+  expect(posts.some((item) => "action" in item && item.action === "rebuild_evolution")).toBe(false);
+  await act(async () => menuButton("重新建立我的 AI 进化组织")?.click());
+  await until(() =>
+    expect(posts.some((item) => "action" in item && item.action === "rebuild_evolution")).toBe(
+      true,
+    ),
+  );
+  const rebuild = posts.find(
+    (item): item is { action: string; requestId: string } =>
+      "action" in item && item.action === "rebuild_evolution",
+  );
+  expect(rebuild?.requestId).toMatch(
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
+  );
+});
+
+it("pausing a custom organization keeps a dissolved evolutionInitState", async () => {
+  const custom: Team = {
+    id: "custom-1",
+    space: "home",
+    name: "交付小组",
+    leader: "leader-c",
+    edit: true,
+    revision: 1,
+    memberRevision: 1,
+    isDefault: false,
+    kind: "custom",
+    pausedAt: null,
+  };
+  evolutionInitState = "dissolved";
+  teams = [custom];
+  pausedAt = null;
+  await mount(`/w/org/ai-orgs?team=${custom.id}`);
+  await until(() => expect(host.textContent).toContain(custom.name));
+  expect(host.textContent).toContain("我的 AI 进化组织已解散，系统不会自动重建");
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[aria-label="更多分组操作"]')?.click(),
+  );
+  await until(() => expect(menuButton("暂停组织")).toBeTruthy());
+  await act(async () => menuButton("暂停组织")?.click());
+  await until(() =>
+    expect(posts.some((item) => "action" in item && item.action === "pause")).toBe(true),
+  );
+  await until(() => expect(host.textContent).toContain("已暂停"));
+  expect(host.textContent).toContain("我的 AI 进化组织已解散，系统不会自动重建");
+  expect(
+    root.queryClient.getQueryData<{ evolutionInitState?: string }>([
+      "org-studio",
+      "user",
+      "home",
+      "roster",
+    ])?.evolutionInitState,
+  ).toBe("dissolved");
 });

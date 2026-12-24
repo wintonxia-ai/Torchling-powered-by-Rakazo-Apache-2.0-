@@ -37,10 +37,12 @@ import { BotOverlay, useOpenBot } from "./BotCenter";
 import { ArchivedBots, BotLifecycle, RetiredServices } from "./BotLifecycle";
 import { OwnerTransferPanel } from "./OwnerTransferPanel";
 import { Configuration } from "./PublicTemplateDetail";
-import type { Instance, Roster, Team, Template } from "./studio";
+import type { EvolutionInitState, Instance, Roster, Team, Template } from "./studio";
 import {
   botPath,
   groupPath,
+  isEvolutionOrg,
+  isTeamPaused,
   orgRequest,
   roleName,
   useLibrary,
@@ -88,12 +90,14 @@ function Branch({
   items,
   selected,
   openBot,
+  paused,
 }: {
   id: string;
   name: string;
   items: Instance[];
   selected: string;
   openBot: (id: string) => void;
+  paused?: boolean;
 }) {
   const [expanded, set] = useState(true);
   const path = groupPath(["private", "public"].includes(id) ? null : id, id);
@@ -117,6 +121,11 @@ function Branch({
           to={path}
         >
           <span className="flex-1 truncate">{name}</span>
+          {paused && (
+            <span className="rounded-full bg-muted px-2 py-0.5 text-caption text-muted-foreground">
+              已暂停
+            </span>
+          )}
           <Badge variant="outline">{items.length}</Badge>
         </Link>
       </div>
@@ -446,6 +455,46 @@ function RenameOrganization({ team, close }: { team: Team; close: () => void }) 
   );
 }
 
+function EvolutionRebuild() {
+  const { home, uid, refreshDirectory } = useStudio();
+  const client = useQueryClient();
+  const [requestId] = useState(() => crypto.randomUUID());
+  const rebuild = useMutation({
+    mutationFn: () =>
+      orgRequest<{ teamId: string; spaceId: string; evolutionInitState: "active" }>(
+        "ai-organizations",
+        home,
+        { action: "rebuild_evolution", requestId },
+      ),
+    onSuccess: async () => {
+      toast.success("已重新建立我的 AI 进化组织");
+      await refreshDirectory();
+      await Promise.all(
+        [
+          ["org-studio", uid],
+          ["ai-organizations", uid],
+          ["torchling", "directory", uid],
+        ].map((queryKey) => client.invalidateQueries({ queryKey })),
+      );
+    },
+  });
+  return (
+    <div className="rounded-xl bg-muted/60 px-4 py-4">
+      <p className="text-body-sm text-muted-foreground">
+        我的 AI 进化组织已解散，系统不会自动重建。
+      </p>
+      <Button className="mt-3" disabled={rebuild.isPending} onClick={() => rebuild.mutate()}>
+        {rebuild.isPending ? "正在重新建立…" : "重新建立我的 AI 进化组织"}
+      </Button>
+      {rebuild.error && (
+        <div className="mt-3">
+          <Notice tone="error">{rebuild.error.message}</Notice>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function Directory({ selected, roster }: { selected: string; roster: Roster }) {
   const { admin, uid, home: rosterHome, refreshDirectory } = useStudio();
   const client = useQueryClient(),
@@ -470,6 +519,7 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
         ? "transfer"
         : undefined,
   );
+  const [archiveTeam, setArchiveTeam] = useState<Team>();
   const [template, apply] = useState<Template>();
   const [choosing, setChoosing] = useState(false);
   const [target, setTarget] = useState<string>();
@@ -479,6 +529,48 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
   const [position, pick] = useState<string>();
   const navigate = useNavigate();
   const team = roster.teams.find((t) => t.id === selected);
+  const pause = useMutation({
+    mutationFn: async (action: "pause" | "resume") => {
+      if (!team) throw Error("请先选择组织。");
+      return orgRequest<{
+        id: string;
+        revision: number;
+        pausedAt: string | null;
+        evolutionInitState?: EvolutionInitState;
+      }>("ai-organizations", team.space, { action, id: team.id, expectedRevision: team.revision });
+    },
+    onSuccess: async (updated, action) => {
+      toast.success(action === "pause" ? "已暂停组织" : "已恢复组织运行");
+      client.setQueryData<Roster>(["org-studio", uid, rosterHome, "roster"], (data) =>
+        data
+          ? {
+              ...data,
+              evolutionInitState:
+                updated.evolutionInitState ??
+                (team && isEvolutionOrg(team)
+                  ? action === "pause"
+                    ? "paused"
+                    : "active"
+                  : data.evolutionInitState),
+              teams: data.teams.map((item) =>
+                item.id === updated.id
+                  ? { ...item, pausedAt: updated.pausedAt ?? null, revision: updated.revision }
+                  : item,
+              ),
+            }
+          : data,
+      );
+      await refreshDirectory();
+      await Promise.all(
+        [
+          ["org-studio", uid],
+          ["ai-organizations", uid],
+          ["torchling", "directory", uid],
+        ].map((queryKey) => client.invalidateQueries({ queryKey })),
+      );
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
   const items = (id: string) =>
     roster.bots.filter(
       (b) => b.kind === id || b.team === id || (id === "public" && b.kind === "project"),
@@ -517,7 +609,9 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
     ])
       void client.invalidateQueries({ queryKey: key });
   }
-  if (!team && !["private", "public"].includes(selected))
+  const dissolved =
+    roster.evolutionInitState === "dissolved" && !roster.teams.some((item) => isEvolutionOrg(item));
+  if (!team && !["private", "public"].includes(selected) && action !== "archive")
     return (
       <Notice tone="error">
         无法访问此组织。<Link to="/w/org/ai-orgs">返回 AI 组织</Link>
@@ -591,6 +685,7 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
                 name={t.name}
                 items={items(t.id)}
                 openBot={openBot}
+                paused={isTeamPaused(t)}
               />
             ))}
           </div>
@@ -598,7 +693,7 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
       </nav>
       <div className="min-w-0 shrink-0 space-y-3 p-4 md:flex-1 md:overflow-y-auto xl:p-5">
         <header className="flex min-w-0 items-center gap-1 sm:gap-2">
-          <div className="me-auto min-w-0 truncate">
+          <div className="me-auto flex min-w-0 items-center gap-2">
             <SectionHeading className="truncate" variant="heading">
               {team?.name ??
                 (selected === "public" ? (
@@ -610,6 +705,11 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
                   "我的私人 Bot"
                 ))}
             </SectionHeading>
+            {team && isTeamPaused(team) && (
+              <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-caption text-muted-foreground">
+                已暂停
+              </span>
+            )}
           </div>
           {team?.edit && (
             <Button
@@ -713,9 +813,22 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
                             : "已卸任服务"}
                     </DropdownMenuItem>
                   )}
-                  {team?.edit && !team.isDefault && (
-                    <DropdownMenuItem onClick={() => setAction("archive")}>
-                      归档 AI 组织
+                  {team?.edit && (
+                    <DropdownMenuItem
+                      disabled={pause.isPending}
+                      onClick={() => pause.mutate(isTeamPaused(team) ? "resume" : "pause")}
+                    >
+                      {isTeamPaused(team) ? "恢复运行" : "暂停组织"}
+                    </DropdownMenuItem>
+                  )}
+                  {team?.edit && (
+                    <DropdownMenuItem
+                      onClick={() => {
+                        setArchiveTeam(team);
+                        setAction("archive");
+                      }}
+                    >
+                      解散 AI 组织
                     </DropdownMenuItem>
                   )}
                 </DropdownMenuContent>
@@ -764,8 +877,15 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
                 模板读取失败。<Button onClick={() => void library.refetch()}>重试</Button>
               </Notice>
             )}
-            {action === "archive" && team?.edit && !team.isDefault && (
-              <ArchiveAiOrgDialog team={team} onClose={() => setAction(undefined)} />
+            {action === "archive" && archiveTeam && (
+              <ArchiveAiOrgDialog
+                key={`${archiveTeam.space}:${archiveTeam.id}`}
+                team={archiveTeam}
+                onClose={() => {
+                  setArchiveTeam(undefined);
+                  setAction(undefined);
+                }}
+              />
             )}
             {action === "assign" && !template && (
               <TorchlingModal title="设置岗位与职责" onClose={back}>
@@ -808,6 +928,7 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
             {action === "manage" && <ManageTeams team={team?.id} />}
           </>
         )}
+        {dissolved && selected !== "public" && <EvolutionRebuild key={`${uid}:${rosterHome}`} />}
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
           {list.map((b) => (
             <Card className="min-w-0 gap-2 p-4" key={b.id}>

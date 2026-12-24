@@ -83,8 +83,8 @@ const defaults: Record<string, string[]> = {
   "ROLE-008": [human, "help-guide-writer", research],
   "ROLE-009": admin,
   "ROLE-010": [plan, task],
-  "ROLE-011": [research, plan],
-  "ROLE-012": [qa, plan, table],
+  "ROLE-011": ["diagnose-propose", research],
+  "ROLE-012": ["independent-eval", qa, table],
   "ROLE-013": engineering,
   "ROLE-014": [research, table, human],
   "ROLE-015": engineering,
@@ -167,10 +167,12 @@ export function projectSkills(context: SkillContext, bindings: readonly SkillBin
   const active: ProjectedSkill[] = [],
     suspended: (ProjectedSkill & { reason: string })[] = [],
     governance: ProjectedSkill[] = [];
-  const limit = skillLimits.slots;
+  const evaluator = role === "ROLE-012";
+  const limit = evaluator ? 3 : role === "ROLE-011" ? 4 : skillLimits.slots;
   const cap = terminal ? skillLimits.terminalIndex : skillLimits.index;
   const mode =
-    terminal && c.permissionMode !== "full_access" && c.permissionMode !== "workspace_write"
+    evaluator ||
+    (terminal && c.permissionMode !== "full_access" && c.permissionMode !== "workspace_write")
       ? "readonly_audit"
       : "standard";
   const loaded = new Set<string>();
@@ -187,7 +189,7 @@ export function projectSkills(context: SkillContext, bindings: readonly SkillBin
       active.length + governance.filter((g) => g.skill !== governanceRouter.skill).length >=
       limit
     )
-      return suspend(v, terminal ? "因终端 5 槽上限暂挂" : "因 5 槽上限暂挂");
+      return suspend(v, `因${terminal ? "终端" : ""} ${limit} 槽上限暂挂`);
     if (skillIndex([...active, v, ...governance]).length > cap) return suspend(v, "技能索引超限");
     active.push(v);
     loaded.add(v.skill);
@@ -203,7 +205,7 @@ export function projectSkills(context: SkillContext, bindings: readonly SkillBin
         official.some((g) => g.skill === x.skill && g.version === x.version && g.body === x.body) &&
         permitted(c, x),
     );
-  if (!service && !project && eligible && role !== "ROLE-012") {
+  if (!service && !project && eligible && !evaluator) {
     const rows =
       role === "ROLE-011"
         ? official.filter((g) =>
@@ -277,6 +279,11 @@ export function projectSkills(context: SkillContext, bindings: readonly SkillBin
           b.ownerId))
     )
       continue;
+    // The evaluator may only read its fixed checklist, even if a slot is vacant.
+    if (evaluator || id.startsWith("builtin:evolution:")) {
+      suspend(v, "仅允许岗位预置的评测与进化技能");
+      continue;
+    }
     if (v.requires_mcp?.some((m) => !c.mcp?.includes(m))) continue;
     if (inactive.has(id) || b.active === false || (b.state && b.state !== "enabled")) {
       suspend(v, "绑定已暂停或不可用");

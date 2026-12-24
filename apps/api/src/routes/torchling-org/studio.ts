@@ -3,12 +3,13 @@ import { getLogger } from "@rakazo/logging";
 
 type BindReview = ReturnType<typeof phaseOneRuntime>;
 
-import type { Prisma, PrismaClient } from "@rakazo/db";
+import type { AiTeamLifecycle, Prisma, PrismaClient } from "@rakazo/db";
 import {
   appointOnCreate,
   createAiMemberBot,
   enqueueBotTorchLinkLifecycle,
   ensureTeamComputers,
+  personalEvolutionState,
   projectBot,
   runAsTenant,
 } from "@rakazo/db";
@@ -146,9 +147,9 @@ export async function studio(tx: Tx, org: string, session: Session, op: z.infer<
           .safeParse(listing);
         if (!data.success) reject("CLOSED");
         const teams = await tx.$queryRaw<
-          { id: string; is_default: boolean }[]
-        >`SELECT id,is_default FROM torchling_governance.ai_organizations WHERE org=${org} AND owner_id=${session.actor.userId} AND archived_at IS NULL AND service_scope = 'internal'`;
-        const defaults = new Map(teams.map((t) => [t.id, t.is_default]));
+          (AiTeamLifecycle & { id: string; is_default: boolean })[]
+        >`SELECT id,is_default,paused_at AS "pausedAt" FROM torchling_governance.ai_organizations WHERE org=${org} AND owner_id=${session.actor.userId} AND archived_at IS NULL AND service_scope = 'internal'`;
+        const byId = new Map(teams.map((t) => [t.id, t]));
         const ids = data.data.bots
           .filter(
             (b) =>
@@ -157,7 +158,7 @@ export async function studio(tx: Tx, org: string, session: Session, op: z.infer<
               !b.linked &&
               !b.pending &&
               typeof b.team === "string" &&
-              defaults.get(b.team),
+              byId.get(b.team)?.is_default,
           )
           .map((b) => b.id);
         const evolution = new Map<string, { id: string; space: string }>();
@@ -183,14 +184,19 @@ export async function studio(tx: Tx, org: string, session: Session, op: z.infer<
         }
         return {
           ...listing,
+          evolutionInitState: await personalEvolutionState(tx, org, session.actor.userId),
           teams: data.data.teams
-            .filter((t) => defaults.has(t.id))
-            .map((t) => ({ ...t, isDefault: defaults.get(t.id) })),
+            .filter((t) => byId.has(t.id))
+            .map((t) => ({
+              ...t,
+              isDefault: byId.get(t.id)?.is_default,
+              pausedAt: byId.get(t.id)?.pausedAt?.toISOString() ?? null,
+            })),
           bots: data.data.bots.map((b) => {
             const visible = projectBot(b);
             if (!visible.roles.length && !visible.archived && !b.pending && !b.linked) {
               if (b.kind === "private" && b.main) visible.roles.push("ROLE-001");
-              if (b.kind === "team" && typeof b.team === "string" && defaults.get(b.team)) {
+              if (b.kind === "team" && typeof b.team === "string" && byId.get(b.team)?.is_default) {
                 const role = evolution.get(b.id);
                 if (role && b.space === role.space) visible.roles.push(role.id);
               }

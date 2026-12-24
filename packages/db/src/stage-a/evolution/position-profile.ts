@@ -260,6 +260,7 @@ export async function loadEffectivePositionSix(
   return {
     post,
     role,
+    evolutionSkillRole: post ? evolutionSkillRole(member) : undefined,
     main,
     instructions,
     revision,
@@ -344,6 +345,22 @@ type MemberRow = {
   instructions: string;
   description: string | null;
 };
+// The evaluation boundary applies even when another job is listed first.
+// Keep it independent of the position and personality selected for the turn.
+export function evolutionSkillRole(member?: Pick<MemberRow, "roles" | "template">) {
+  const roles = member?.roles ?? [];
+  const origin = member?.template;
+  const template = origin && findBotTemplate(origin.templateId);
+  const valid =
+    origin &&
+    template &&
+    template.version === origin.revision &&
+    template.profile?.role.id === origin.role?.id;
+  if (roles.includes("ROLE-012") || (valid && origin.templateId === "BOT-E02")) return "ROLE-012";
+  if (roles.includes("ROLE-011") || (valid && origin.templateId === "BOT-E01" && !roles.length))
+    return "ROLE-011";
+  return undefined;
+}
 export async function memberFacts(
   {
     db,

@@ -137,7 +137,7 @@ export async function confirmChange(
  JOIN public.bots b ON b.id=a.leader AND b."archivedAt" IS NULL JOIN public.spaces s ON s.id=a.space_id AND s."pausedAt" IS NULL AND s."deletingAt" IS NULL
  JOIN public.member m ON m."userId"=a.owner_id AND m."organizationId"=a.org
  WHERE a.id=${op.team}::uuid AND a.org=${org} AND a.space_id=${space} AND a.owner_id=${uid} AND t."groupId" IS NULL AND t."externalConversationId" IS NULL
- AND a.archived_at IS NULL AND a.service_scope='internal' AND m.role IN ('member','owner','admin') FOR UPDATE OF a FOR SHARE OF b,t,s,m`;
+ AND a.archived_at IS NULL AND a.paused_at IS NULL AND a.service_scope='internal' AND m.role IN ('member','owner','admin') FOR UPDATE OF a FOR SHARE OF b,t,s,m`;
   if (!a || (legacy && (legacy.threadId !== a.thread || legacy.leader !== a.leader)))
     throw denied();
   const requestId = "requestId" in op ? op.requestId : legacy?.requestId;

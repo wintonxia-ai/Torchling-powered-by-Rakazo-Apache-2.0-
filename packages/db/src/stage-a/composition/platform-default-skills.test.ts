@@ -194,7 +194,10 @@ it.each([
     expect(result.projection.governance).toHaveLength(governance);
     const listing = await botSkillCommand(db, s, "session", null);
     expect(listing).toMatchObject({
-      projection: { active: result.projection.active.map((x) => ({ skill: x.skill })), limit: 5 },
+      projection: {
+        active: result.projection.active.map((x) => ({ skill: x.skill })),
+        limit: role === "ROLE-011" ? 4 : role === "ROLE-012" ? 3 : 5,
+      },
     });
     expect(JSON.stringify(listing)).not.toMatch(/"body"|"content"/);
     if (role === "ROLE-012")

@@ -44,7 +44,7 @@ export async function isGovernancePrimaryBot(db: EvolutionDB, s: Scope) {
  AND e.stream_id='access:execution:'||$3 ORDER BY seq DESC LIMIT 1) IS DISTINCT FROM 'execution-revoked'
  AND (EXISTS (SELECT FROM torchling_governance.personal_workspaces h WHERE h.org=$1 AND h.uid=$3 AND h.space=$2 AND h.main_bot=b.id)
  OR EXISTS(SELECT FROM torchling_governance.ai_organizations a JOIN torchling_governance.ai_org_members m ON m.ai_org=a.id AND m.bot=a.leader
- WHERE a.org=$1 AND a.owner_id=$3 AND a.space_id=$2 AND a.leader=b.id AND m.link_space_id IS NULL AND m.membership_instance_id IS NOT NULL))) AS eligible`,
+ WHERE a.org=$1 AND a.owner_id=$3 AND a.space_id=$2 AND a.leader=b.id AND a.archived_at IS NULL AND a.paused_at IS NULL AND m.link_space_id IS NULL AND m.membership_instance_id IS NOT NULL))) AS eligible`,
     [s.orgId, s.spaceId, s.userId, s.botId],
   );
   return rows[0]?.eligible === true;
