@@ -637,3 +637,43 @@ export class LlmAutoReviewProvider implements AutoReviewProvider {
     });
   }
 }
+export type TerminalReviewer = (
+  request: AutoReviewRequest,
+  signal: AbortSignal,
+) => Promise<AutoReviewResult>;
+export async function reviewTerminalWrite(
+  input: Pick<
+    import("@rakazo/contracts/stage-a").WriteApproval,
+    "effect" | "mode" | "change" | "policyDigest"
+  >,
+  review: TerminalReviewer,
+  signal: AbortSignal,
+) {
+  const { effect, change, mode, policyDigest } = input;
+  const request: AutoReviewRequest = {
+    toolName: effect.action === "command" ? "user_computer_shell" : "workspace_file_write",
+    connectorKind: "local-runtime",
+    userTask: "",
+    botDescription: "",
+    matchingRules: [],
+    args: redactToolArgsForReview(
+      {
+        mode,
+        policyDigest,
+        change,
+        count: effect.count,
+        bytes: effect.bytes,
+        reversible: effect.reversible,
+        targetDigest: effect.target.digest,
+        contentDigest: effect.contentDigest,
+      },
+      [],
+    ),
+  };
+  if (reviewArgsTooLong(request)) throw Error("oversize review");
+  signal.throwIfAborted();
+  const answer = await review(request, signal);
+  signal.throwIfAborted();
+  if (answer.decision !== "pass" && answer.decision !== "ask") throw Error("review unavailable");
+  return answer.decision;
+}

@@ -25,6 +25,7 @@ function fixture(
   agentId: HarnessTarget["agentId"] = "codex",
   protocolVersion: AgentProbe["protocolVersion"] = "app-server/stdio",
   rootRef = "b".repeat(64),
+  version = runtimeVersion,
 ) {
   const profile: HarnessTarget = {
     agentId,
@@ -59,7 +60,7 @@ function fixture(
     spaceId: "s",
     botId: "b",
     rootRef,
-    runtimeVersion,
+    runtimeVersion: version,
     expiresAt,
   };
   const authority = { ...live, accountRef: "u", installationId: "dev", expiresAt };
@@ -104,6 +105,11 @@ function fixture(
   return { frame, agent };
 }
 afterEach(() => vi.unstubAllEnvs());
+it("retains signed V1 read-only admission for 3.0.8 without cross-version fallback", () => {
+  const { frame, agent } = fixture("codex", "app-server/stdio", undefined, "3.0.8");
+  expect(verifyEnvelope(frame, agent, "3.0.8", now, env).input).toBe("task");
+  expect(() => verifyEnvelope(frame, agent, "3.0.9", now, env)).toThrow();
+});
 it("rejects changed input, authority or signature even when the outer digest was recomputed", () => {
   const { frame: f, agent } = fixture();
   expect(digest(dispatchIdentity(f))).toBe(f.lease.scopeDigest);

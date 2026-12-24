@@ -7,6 +7,7 @@ import { discoverAcp } from "../discovery/acp-probe.js";
 import { AcpDriver } from "./acp-driver.js";
 import type { SnapshotScope } from "./app-server.js";
 import { appServer } from "./app-server.js";
+import { geminiCapability } from "./gemini-channel.js";
 import type { Harness, Wire } from "./session.js";
 
 type Id = AgentProbe["agentId"];
@@ -15,6 +16,7 @@ export type HarnessDriver = {
   names: string[];
   args: string[];
   probeArgs?: string[];
+  instructionCapability?: string;
   protocols: readonly string[];
   probe: (wire: Wire, cwd?: string) => ReturnType<AppServer["discover"]>;
   createHarness: (wire: Wire, snapshot: SnapshotScope) => Harness;
@@ -28,7 +30,12 @@ function acp(id: Id, names: string[], args: string[]): HarnessDriver {
     probe: (wire, cwd) => discoverAcp(wire, cwd, id === "cursor"),
     createHarness: (wire, scope) => {
       if (scope.native) throw Error("native_approval_unavailable");
-      return new AcpDriver(wire, id === "cursor");
+      return new AcpDriver(
+        wire,
+        id === "cursor",
+        undefined,
+        id === "gemini_cli" ? scope.gemini : undefined,
+      );
     },
   };
 }
@@ -42,7 +49,10 @@ export const drivers: Record<Id, HarnessDriver> = {
     createHarness: appServer,
   },
   claude_code: acp("claude_code", ["claude-agent-acp", "claude-code-acp"], []),
-  gemini_cli: acp("gemini_cli", ["gemini"], ["--acp"]),
+  gemini_cli: {
+    ...acp("gemini_cli", ["gemini"], ["--acp"]),
+    instructionCapability: geminiCapability,
+  },
   cursor: acp("cursor", ["cursor-agent"], ["acp"]),
   dsh: {
     ...acp("dsh", ["dsh", "deepseekharness"], ["acp"]),

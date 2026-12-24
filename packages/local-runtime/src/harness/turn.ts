@@ -1,6 +1,20 @@
-import { randomUUID } from "node:crypto";
+import { createPublicKey, randomUUID, verify as verifySignature } from "node:crypto";
 import { realpathSync } from "node:fs";
-import type { HarnessTarget, Ref } from "@rakazo/contracts/stage-a";
+import type {
+  HarnessTarget,
+  Inspection,
+  InspectRequest,
+  IsolationEvidence,
+  Ref,
+} from "@rakazo/contracts/stage-a";
+import {
+  approvalPreimage,
+  DigestSchema,
+  decisionPreimage,
+  InspectionSchema,
+  isWriteMode,
+  WriteEffectSchema,
+} from "@rakazo/contracts/stage-a";
 import type { Dispatch, Frame, Identity, Proof } from "../transport/protocol.js";
 import { digest, verify } from "../transport/protocol.js";
 import { safeWriteTarget } from "../workspace/repository-policy.js";
@@ -19,6 +33,9 @@ type Context = {
     expiresAt: string;
     native?: { jobVerified: boolean; authVerified: boolean; admissionDigest: string };
     write: boolean;
+    isolation?: IsolationEvidence;
+    isolationDigest?: string;
+    approvalPublicKey?: string;
     isolationVerified: boolean;
     readOnlyVerified: boolean;
     approvalVerified: boolean;
@@ -35,7 +52,8 @@ type Context = {
 type Callbacks = {
   guard(): void;
   repositoryCheck?(): void;
-  revalidate?(frame: Dispatch): Promise<boolean>;
+  revalidate?(frame: Dispatch, answer?: Frame<"approval">): Promise<boolean>;
+  verifyCommand?(request: InspectRequest, inspection: Inspection): Promise<boolean>;
   refused?(rpcId: string): void;
   checkpoint(proof: Proof): void;
   progress?(event: Progress): void;
@@ -46,14 +64,57 @@ type Callbacks = {
     item: string,
     requestDigest: string,
     action: "file" | "command",
-  ): Promise<{
-    path?: string;
-    target: Ref;
-    count: number;
-    bytes: number;
-    contentDigest: string;
-  } | null>;
+    request?: InspectRequest,
+  ): Promise<
+    | Inspection
+    | {
+        path?: string;
+        target: Ref;
+        count: number;
+        bytes: number;
+        contentDigest: string;
+      }
+    | null
+  >;
 };
+export function verifyWriteDecision(
+  answer: Frame<"approval">,
+  kid: string,
+  publicKey: string,
+  now: number,
+) {
+  const { authorization: a, ...body } = answer;
+  if (
+    !answer.write ||
+    !a ||
+    a.kid !== kid ||
+    !(
+      Date.parse(a.permitUntil) > now &&
+      Date.parse(a.permitUntil) <= Math.min(now + 4000, Date.parse(answer.write.expiresAt))
+    )
+  )
+    return false;
+  const key = createPublicKey({
+    key: Buffer.from(publicKey, "base64"),
+    format: "der",
+    type: "spki",
+  });
+  return (
+    key.asymmetricKeyType === "ed25519" &&
+    verifySignature(
+      null,
+      decisionPreimage(digest({ answer: body, isolationDigest: answer.write.isolationDigest })),
+      key,
+      Buffer.from(a.detached, "base64url"),
+    ) &&
+    verifySignature(
+      null,
+      approvalPreimage(digest({ body, kid, permitUntil: a.permitUntil })),
+      key,
+      Buffer.from(a.signature, "base64url"),
+    )
+  );
+}
 export class Turn {
   private activeSubagents = new Set<string>();
   private cancellable = new Set<string>();
@@ -85,7 +146,10 @@ export class Turn {
       throw error;
     }
   }
-  private pending = new Map<string, { request: Frame<"approval">; safe: () => boolean }>();
+  private pending = new Map<
+    string,
+    { request: Frame<"approval">; safe: (answer: Frame<"approval">) => Promise<boolean> }
+  >();
   private api: Harness;
   private guard?: () => void;
   private recheck?: () => Promise<void>;
@@ -106,18 +170,19 @@ export class Turn {
       req.connectionId !== answer.connectionId ||
       req.deviceId !== answer.deviceId ||
       req.lease.scopeDigest !== answer.lease.scopeDigest ||
+      (req.write && (!answer.write || digest(req.write) !== digest(answer.write))) ||
       digest(req.effect) !== digest(answer.effect)
     )
       throw Error("approval conflict");
     this.guard();
     this.pending.delete(answer.approvalId);
     const guard = this.guard;
-    if (this.recheck && answer.decision === "allow") {
-      return this.recheck().then(
-        () => {
+    if (this.recheck && answer.decision === "allow" && pending) {
+      return pending.safe(answer).then(
+        (allowed) => {
           if (this.guard !== guard) throw Error("approval expired");
           guard();
-          this.api.respondPermission(answer.rpcId, pending?.safe() === true);
+          this.api.respondPermission(answer.rpcId, allowed);
         },
         () => {
           if (this.guard === guard) this.api.respondPermission(answer.rpcId, false);
@@ -131,6 +196,13 @@ export class Turn {
     const profile = frame.profile;
     const mode = profile?.permissionMode ?? "read_only";
     const native = mode === "full_access";
+    const writer = frame.grant && "isolation" in frame.grant ? frame.grant : undefined;
+    const restricted = isWriteMode(mode);
+    const approvalKey =
+      context.authorization?.approvalPublicKey ?? process.env.TORCHLING_HARNESS_SPKI;
+    const isolationDigest = context.authorization?.isolationDigest;
+    let count = 0,
+      bytes = 0;
     const seen = new Set<string>();
     const guard = () => {
       cb.guard();
@@ -168,9 +240,33 @@ export class Turn {
             frame.grant.admissionDigest !== grant.native.admissionDigest ||
             frame.grant.expiresAt !== grant.expiresAt ||
             context.cwd !== grant.workspace)) ||
-        (!native &&
+        (mode === "read_only" &&
           grant.rootRef !== undefined &&
-          (grant.rootRef !== frame.grant?.rootRef || mode !== "read_only" || grant.write)) ||
+          (grant.rootRef !== frame.grant?.rootRef || grant.write)) ||
+        (restricted &&
+          (!writer ||
+            !grant.rootRef ||
+            grant.rootRef !== writer.rootRef ||
+            grant.rootRef !== writer.isolation.sourceRootRef ||
+            !grant.write ||
+            grant.native ||
+            (grant.isolation !== undefined &&
+              digest(grant.isolation) !== digest(writer.isolation)) ||
+            !DigestSchema.safeParse(isolationDigest).success ||
+            isolationDigest !== grant.isolationDigest ||
+            !approvalKey ||
+            !frame.harnessEnvelopeV1 ||
+            grant.readOnlyVerified ||
+            context.resume ||
+            !context.lock ||
+            !context.process ||
+            grant.expiresAt !== writer.expiresAt ||
+            writer.workId !== grant.workId ||
+            writer.mode !== mode ||
+            !cb.inspect ||
+            !cb.revalidate ||
+            !cb.request ||
+            !cb.repositoryCheck)) ||
         (!native &&
           (mode === "read_only"
             ? !grant.readOnlyVerified
@@ -179,9 +275,9 @@ export class Turn {
       )
         throw Error("local authority unavailable");
     };
-    const check = async () => {
+    const check = async (answer?: Frame<"approval">) => {
       guard();
-      if (profile && !(await cb.revalidate?.(frame))) throw Error("start refused");
+      if (profile && !(await cb.revalidate?.(frame, answer))) throw Error("start refused");
       guard();
     };
     this.guard = guard;
@@ -293,6 +389,7 @@ export class Turn {
         if (
           native ||
           mode === "read_only" ||
+          !writer ||
           (e.effect !== "file" &&
             !(
               e.effect === "command" &&
@@ -308,7 +405,41 @@ export class Turn {
           continue;
         }
         seen.add(e.rpcId);
-        const details = await cb.inspect?.(e.itemId, e.requestDigest, e.effect);
+        const requestInfo: InspectRequest = {
+          itemId: e.itemId,
+          requestDigest: e.requestDigest,
+          action: e.effect,
+          worktreeRef: writer.isolation.worktreeRef,
+          rpcId: e.rpcId,
+        };
+        let brokered = false;
+        const inspect = async () => {
+          const checked = await cb.inspect?.(e.itemId, e.requestDigest, e.effect, requestInfo);
+          if (!checked) return;
+          // The Win32 broker reserves one proposal. Its revalidate callback rereads the
+          // actual bytes and target before responding; inspect itself is single-use.
+          brokered = !("worktreeRef" in checked);
+          const result = InspectionSchema.safeParse(
+            brokered && e.effect === "file"
+              ? {
+                  ...checked,
+                  worktreeRef: writer.isolation.worktreeRef,
+                  change: { beforeDigest: checked.target.digest },
+                  reversible: false,
+                }
+              : checked,
+          );
+          if (!result.success || result.data.worktreeRef !== writer.isolation.worktreeRef) return;
+          if (
+            e.effect === "command" &&
+            (!result.data.commandDigest ||
+              result.data.commandDigest !== e.requestDigest ||
+              !(await cb.verifyCommand?.(requestInfo, result.data)))
+          )
+            return;
+          return result.data;
+        };
+        const details = await inspect();
         guard();
         const safe = () => {
           try {
@@ -324,6 +455,9 @@ export class Turn {
         };
         if (
           !details ||
+          !isolationDigest ||
+          count + details.count > writer.budget.maxCount ||
+          bytes + details.bytes > writer.budget.maxBytes ||
           !safe() ||
           !cb.request ||
           !context.authorization?.approvalVerified ||
@@ -343,19 +477,43 @@ export class Turn {
             decision: "pending",
             approvalId,
             rpcId: e.rpcId,
-            effect: {
+            write: {
+              ...writer.policy,
+              isolationDigest,
+              worktreeRef: writer.isolation.worktreeRef,
+              change: details.change,
+              expiresAt: writer.expiresAt,
+            },
+            effect: WriteEffectSchema.parse({
               target: details.target,
               count: details.count,
               bytes: details.bytes,
               contentDigest: details.contentDigest,
               operationId: randomUUID(),
               action: e.effect,
-              reversible: false,
+              reversible: details.reversible,
               approvalId,
-            },
+            }),
           };
-          this.pending.set(approvalId, { request, safe });
-          cb.request?.(request);
+          count += details.count;
+          bytes += details.bytes;
+          const pinned = digest(details);
+          this.pending.set(approvalId, {
+            request: structuredClone(request),
+            safe: async (answer) => {
+              const kid = frame.harnessEnvelopeV1?.kid,
+                key = approvalKey;
+              if (!kid || !key || !verifyWriteDecision(answer, kid, key, Date.now()) || !safe())
+                return false;
+              if (!brokered) {
+                const current = await inspect();
+                if (brokered || !current || digest(current) !== pinned) return false;
+              }
+              await check(answer);
+              return safe() && verifyWriteDecision(answer, kid, key, Date.now());
+            },
+          });
+          cb.request(request);
         }
         next = events.next();
       }

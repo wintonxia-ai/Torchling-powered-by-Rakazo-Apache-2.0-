@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
@@ -19,12 +20,38 @@ export function protectedPath(path: string) {
   );
 }
 
+// Each synchronous PowerShell startup otherwise stalls renewal processing during approval.
+const verifier = new AsyncLocalStorage<{ path: string; sha256: string }>();
+export function withJobVerifier<T>(host: { path: string; sha256: string }, run: () => T) {
+  return verifier.run(host, run);
+}
+
 // lstat on Windows does not expose arbitrary reparse tags. Walk without
 // descending into ANY reparse point. Only a base64 path crosses stdin.
-function checkAttributes(root: string, tree: boolean) {
+export function checkAttributes(root: string, tree: boolean) {
   if (process.platform !== "win32") return;
   const system = process.env.SystemRoot;
   if (!system) throw Error("repository_unverified");
+  const host = verifier.getStore();
+  if (host) {
+    if (
+      createHash("sha256")
+        .update(exactFile(host.path, 512 * 1024 * 1024))
+        .digest("hex") !== host.sha256
+    )
+      throw Error("host_unverified");
+    const result = execFileSync(host.path, ["attributes", tree ? "all" : "one"], {
+      encoding: "utf8",
+      windowsHide: true,
+      timeout: 3000,
+      cwd: system,
+      env: { SystemRoot: system, WINDIR: system },
+      input: Buffer.from(root).toString("base64") + "\n",
+      stdio: ["pipe", "pipe", "ignore"],
+    });
+    if (result !== "ok") throw Error("repository_unverified");
+    return;
+  }
   const script = [
     "$ErrorActionPreference='Stop'",
     "$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::ReadLine()))",
@@ -155,7 +182,8 @@ export function preflightRepository(
     checkAttributes(root.path, true);
     const rules = new Map<string, string>(),
       hashes = new Set(trusted.values());
-    const projects: string[] = [];
+    const projects: string[] = [],
+      conflicts: { keyDigest: string; platformDigest: string; ignoredDigest: string }[] = [];
     let budget = 2097152,
       entries = 0;
     function walk(dir: string, depth: number) {
@@ -195,7 +223,17 @@ export function preflightRepository(
         }
         const hash = createHash("sha256").update(bytes).digest("hex");
         const key = skill ? skillName(text, name.split("/").at(-2) ?? "skill") : name;
-        const expected = trusted.get(key) ?? rules.get(key);
+        const platform = trusted.get(key);
+        if (platform && !/^[a-f0-9]{64}$/.test(platform)) throw Error();
+        if (authorized && platform && platform !== hash) {
+          conflicts.push({
+            keyDigest: createHash("sha256").update(key).digest("hex"),
+            platformDigest: platform,
+            ignoredDigest: hash,
+          });
+          continue;
+        }
+        const expected = platform ?? rules.get(key);
         if (
           (expected && expected !== hash) ||
           (/^(?:platform|org):/i.test(key) && trusted.get(key) !== hash)
@@ -211,7 +249,7 @@ export function preflightRepository(
     }
     walk(root.path, 0);
     checkRoot(root);
-    return { projectRuleDigests: projects.sort() };
+    return { projectRuleDigests: projects.sort(), conflicts };
   } catch {
     throw Error("repository_policy_denied");
   }

@@ -134,6 +134,7 @@ function setup(
     return true;
   });
   const operations = {
+    policy: async () => ({ policyEpoch: "1", policyDigest: "e".repeat(64) }),
     replies,
     execute,
     delivery: { revoke: vi.fn() },

@@ -71,6 +71,7 @@ import {
   verifyModelServesAgents,
   withHostComputerScreen,
 } from "@rakazo/adapters";
+import type { TerminalReviewer } from "@rakazo/adapters/stage-a";
 import { mountPhaseOne } from "@rakazo/adapters/stage-a";
 import { createAuth, emailCopyAvailable, isBlockedAuthPath } from "@rakazo/auth";
 import type { ModelCredential } from "@rakazo/contracts";
@@ -200,6 +201,7 @@ export function createApp(overrides: CreateAppOverrides = {}): Promise<AppHandle
 
 type CreateAppOverrides = Partial<AppEnv> & {
   stagePolicies?: Deployment;
+  terminalReviewer?: TerminalReviewer;
   startupEnv?: AppEnv;
   prisma?: PrismaClient;
   realtime?: RealtimeFanout;
@@ -232,6 +234,7 @@ type CreateAppOverrides = Partial<AppEnv> & {
 async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   const {
     stagePolicies,
+    terminalReviewer,
     startupEnv,
     prisma: prismaOverride,
     realtime: realtimeOverride,
@@ -862,7 +865,15 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   }
   const live = attachLive(app, {
     listenPool,
-    ...configureRuntime(jobPool, prisma, userDeviceHub, shutdown.signal, stagePolicies),
+    ...configureRuntime(
+      jobPool,
+      prisma,
+      userDeviceHub,
+      shutdown.signal,
+      stagePolicies,
+      undefined,
+      terminalReviewer,
+    ),
     realtime,
     signal: shutdown.signal,
     key: env.encryptionKey,

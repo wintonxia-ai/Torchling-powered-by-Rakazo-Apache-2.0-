@@ -14,4 +14,4 @@ export * from "./ports.js";
 export * from "./position.js";
 export * from "./prompt.js";
 export * from "./schedule.js";
-export * from "./scope-digest.js";
+export * from "./write-approval.js";

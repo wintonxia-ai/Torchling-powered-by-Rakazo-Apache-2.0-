@@ -2,12 +2,13 @@ import { chmodSync, mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { accountModels } from "../../harness/dsh-account.js";
+import { channelUnavailable } from "../../harness/gemini-channel.js";
 import { checkRoot, exactFile, readonlyRoot } from "../../workspace/readonly.js";
 
 // The account overlay has no verified instruction channel. Never materialize
 // a protected prompt in the overlay or pass it on the command line.
 export function desktopPatch(model: string, developerInstructions?: string) {
-  if (developerInstructions !== undefined) throw Error("harness_channel_unavailable");
+  if (developerInstructions !== undefined) channelUnavailable();
   if (!accountModels.some((id) => id === model)) throw Error("no_models");
   const content = [
     "- id: credentials",

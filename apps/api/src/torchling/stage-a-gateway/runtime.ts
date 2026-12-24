@@ -2,6 +2,7 @@ import type { IncomingMessage } from "node:http";
 import type { Duplex } from "node:stream";
 import { TLSSocket } from "node:tls";
 import type { UserDeviceHub } from "@rakazo/adapters";
+import type { TerminalReviewer } from "@rakazo/adapters/stage-a";
 import type { AgentProbe, HarnessTarget } from "@rakazo/contracts/stage-a";
 import {
   incompatibleRuntime,
@@ -26,6 +27,7 @@ import { z } from "zod";
 import { attachRuntime } from "../../routes/stage-a/runtime/connect.js";
 import type { Deployment } from "../stage-a-composition/registry.js";
 import { unauthorized } from "../stage-a-composition/upgrade.js";
+import { ApprovalBridge, approvalSigner } from "./approval-bridge.js";
 import type { Operations, Peer } from "./authority.js";
 import { authority, deviceState, runtimePorts } from "./authority.js";
 import { installChat } from "./chat.js";
@@ -67,6 +69,7 @@ export function configureRuntime(
   signal: AbortSignal,
   stage?: Deployment,
   admission = runtimePolicy(),
+  reviewer?: TerminalReviewer,
 ) {
   const boot = stage?.boot,
     org = companyWorkspaceOrg();
@@ -95,6 +98,7 @@ export function configureRuntime(
     nativeDb,
     admission,
     stage?.execution,
+    reviewer,
   );
   if (nativeDb)
     installChat(
@@ -121,6 +125,7 @@ export function runtimeService(
   nativeDb?: Pool,
   admission = runtimePolicy(),
   execution?: Deployment["execution"],
+  reviewer?: TerminalReviewer,
 ) {
   const policy = RuntimePolicySchema.parse(admission);
   const wss = new WebSocketServer({
@@ -140,6 +145,10 @@ export function runtimeService(
       (execution.hosts.length || execution.fullAccessHosts?.length))
       ? new Delivery(nativeDb, find, signal)
       : undefined;
+  const watchers = new Set<(userId: string) => void>();
+  const changed = (uid: string) => {
+    for (const f of watchers) f(uid);
+  };
   const operations =
     delivery && nativeDb
       ? new ReadonlyOperations(
@@ -150,6 +159,9 @@ export function runtimeService(
           delivery,
           execution?.fullAccessHosts,
           boot.env.STAGE_A_RUNTIME_LEGACY_READONLY === "1",
+          reviewer && execution?.hosts.some((h) => h.write)
+            ? new ApprovalBridge(nativeDb, approvalSigner(boot.env), reviewer, changed)
+            : undefined,
         )
       : undefined;
   const ops = operations ?? (execution?.enabled ? injected : undefined);
@@ -162,10 +174,7 @@ export function runtimeService(
       !!operations?.admitted(id, facts, undefined, agentId)
     );
   };
-  const watchers = new Set<(userId: string) => void>();
-  const changed = (uid: string) => {
-    for (const f of watchers) f(uid);
-  };
+
   const disconnectDevice = (id: string, reason = "device_revoked") => {
     const slot = clients.get(id);
     if (!slot) return;

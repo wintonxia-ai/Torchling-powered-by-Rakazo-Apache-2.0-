@@ -62,7 +62,16 @@ it("allows benign project rules at low trust only, deduplicates hashes and rejec
     [hash("local guidance"), hash("---\nname: local\n---\nother")].sort(),
   );
   file(".agents/skills/one/SKILL.md", skill + " changed");
-  expect(() => preflightRepository(anchor, true, trusted)).toThrow();
+  expect(() => preflightRepository(anchor, false, trusted)).toThrow();
+  const filtered = preflightRepository(anchor, true, trusted);
+  expect(filtered.conflicts).toEqual([
+    {
+      keyDigest: hash("platform:review"),
+      platformDigest: hash(skill),
+      ignoredDigest: hash(skill + " changed"),
+    },
+  ]);
+  expect(filtered.projectRuleDigests).not.toContain(hash(skill + " changed"));
 });
 it("excludes instruction files and agent directories from the snapshot, even nested", () => {
   const names = [

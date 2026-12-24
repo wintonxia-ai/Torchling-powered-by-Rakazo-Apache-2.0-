@@ -222,7 +222,7 @@ export function AgentConfigPanel({
                   : target.permissionMode === "full_access"
                     ? "直接在本机修改文件和执行命令。"
                     : target.permissionMode === "workspace_write_approved"
-                      ? "仅保存偏好。每份工作单需单独授权目录，命令仍需审批。"
+                      ? "仅在已授权的临时工作树中逐次确认文件变更。禁止执行命令。"
                       : target.permissionMode === "approve_writes"
                         ? "每次写入和执行命令均需批准。"
                         : "只读分析，禁止写入或运行命令。"}

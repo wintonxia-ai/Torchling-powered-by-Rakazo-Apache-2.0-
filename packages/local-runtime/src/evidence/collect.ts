@@ -205,10 +205,18 @@ export function jobReference(
   runId: string,
   dispatchDigest: string,
   status: "started" | "stopped" | "completed" | "failed",
+  receiptDigest?: string,
 ) {
   const ref =
     status === "started"
       ? { runId, digest: dispatchDigest, status }
-      : { runId, digest: dispatchDigest, status, active: 0, workspaceReleased: true };
+      : {
+          runId,
+          digest: dispatchDigest,
+          status,
+          active: 0,
+          workspaceReleased: true,
+          receiptDigest,
+        };
   return { id: "job", rev: "1", digest: digest(ref) };
 }

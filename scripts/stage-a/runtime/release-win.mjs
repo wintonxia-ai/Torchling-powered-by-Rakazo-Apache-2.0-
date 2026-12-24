@@ -12,7 +12,7 @@ const root = resolve(import.meta.dirname, "../../..");
 const runtime = join(root, "packages/local-runtime");
 const target = resolve(process.argv[2] ?? "release");
 const version = JSON.parse(readFileSync(join(runtime, "package.json"), "utf8")).version;
-assert.equal(version, "3.0.8");
+assert.equal(version, "3.0.9");
 assert.equal(process.platform, "win32");
 assert.equal(process.arch, "x64");
 assert.equal(process.versions.node, "24.24.0");
@@ -25,7 +25,7 @@ function host() {
       .replace('||args[1]=="tree"', "")
       .replace(
         "class JobHost {",
-        '[assembly:System.Reflection.AssemblyVersion("3.0.8.0")]\nclass JobHost {',
+        '[assembly:System.Reflection.AssemblyVersion("3.0.9.0")]\nclass JobHost {',
       );
     assert(!source.includes('"tree"'));
     writeFileSync(join(temp, "JobHost.cs"), source);
@@ -99,7 +99,7 @@ const result = await build({
             replace(/"--test", format/g, '"--test", format()');
           }
           if (file.endsWith("/stage-a/local-runtime.ts")) {
-            replace('"3.0.1-stage-a"', '"3.0.8"');
+            replace('"3.0.1-stage-a"', '"3.0.9"');
             replace('z.enum(["development", "demo", "production"])', 'z.literal("production")');
           }
           if (file.endsWith("/cli/credentials.ts")) {
@@ -161,6 +161,10 @@ const code = result.outputFiles[0].text;
 for (const text of [
   digest,
   "harnessEnvelopeV1",
+  "brokered_write",
+  "torchling/gemini-instructions/v1",
+  "torchling/write-decision/v1",
+  "write_authority_unavailable",
   "Ed25519",
   "developerInstructions",
   "project_doc_max_bytes",
@@ -197,7 +201,9 @@ for (const text of [
   "STAGE_A_RUNTIME_HARNESS_PKCS8",
   "3.0.1-stage-a",
   "development",
-  "127.0.0.1",
+  "workspace-write",
+  "ws://127.0.0.1",
+  "wss://127.0.0.1",
   "TORCHLING_RUNTIME_LOOPBACK",
   "TORCHLING_JOB_HOST",
   "treeFixture",
@@ -236,6 +242,9 @@ const files = new Map([
           jobHostSha256: digest,
           mainSha256: sha(code),
           engines: ["codex", "xiaomi", "dsh", "cursor"],
+          writeEnabled: false,
+          geminiExecution: false,
+          compatibleReadOnly: ["3.0.8", "3.0.9"],
           harnessEnvelope: {
             version: 1,
             algorithm: "Ed25519",

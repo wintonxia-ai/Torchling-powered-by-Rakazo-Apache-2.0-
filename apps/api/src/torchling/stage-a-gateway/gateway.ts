@@ -38,7 +38,7 @@ const maxSequence = 9223372036854775807n;
 type Result = { conflict: true } | { conflict: false; throughSeq: string; gap: boolean };
 export interface Authority {
   update?(frame: Update): void;
-  transmit?(frame: Frame<"dispatch" | "renew">, send: () => void): Promise<void>;
+  transmit?(frame: Frame<"dispatch" | "renew" | "approval">, send: () => void): Promise<void>;
   observe?(frame: Frame<"inventory" | "inventory_ack" | "heartbeat">): Promise<boolean>;
   authenticate(client: Client): Promise<boolean>;
   // Return the authorized, committed contiguous cursors, one for each advertised run.
@@ -401,7 +401,7 @@ export class Gateway {
           Date.parse(signed.expiresAt) <= this.clock()))
     );
   }
-  async deliver(raw: unknown) {
+  async deliver(raw: unknown, active: () => boolean = () => true) {
     const f = LocalRuntimeProtocolSchema.parse(raw);
     this.check(f);
     if (
@@ -417,9 +417,20 @@ export class Gateway {
       )
     )
       throw Error("not dispatchable");
-    if ((f.kind === "dispatch" || f.kind === "renew") && this.authority.transmit) {
+    if (f.kind === "approval" && (!this.authority.transmit || !f.authorization || !f.write))
+      throw Error("unsigned approval");
+    if (
+      (f.kind === "dispatch" || f.kind === "renew" || f.kind === "approval") &&
+      this.authority.transmit
+    ) {
       return this.authority.transmit(f, () => {
-        if (!this.readyForDispatch(true) || this.blockDispatch(f)) throw Error("offline");
+        if (!active() || !this.readyForDispatch(true) || this.blockDispatch(f))
+          throw Error("offline");
+        if (
+          f.kind === "approval" &&
+          (!f.authorization || Date.parse(f.authorization.permitUntil) <= this.clock())
+        )
+          throw Error("expired approval");
         this.send(f);
       });
     }
@@ -434,7 +445,7 @@ export class Gateway {
     } else if (f.kind === "cancel") {
       if (lease.fence !== f.fence) throw Error("stale stop");
     } else currentLeaseFor(lease, new Date(this.clock()).toISOString()).parse(f.lease);
-    if (!this.online() || this.blockDispatch(f)) throw Error("offline");
+    if (!active() || !this.online() || this.blockDispatch(f)) throw Error("offline");
     this.send(f);
   }
   ports(): HarnessAdapter {

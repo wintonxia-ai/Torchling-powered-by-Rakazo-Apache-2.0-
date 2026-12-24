@@ -203,6 +203,7 @@ export function boot(
               throw Error("wrong request");
             const lease = leases.get(run);
             if (!lease) throw Error("no lease");
+            queue.expectApproval({ ...request, lease });
             link.send({ ...request, lease });
           },
           (update) => {

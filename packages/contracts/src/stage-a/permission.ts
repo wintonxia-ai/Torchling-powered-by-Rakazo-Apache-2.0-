@@ -23,6 +23,16 @@ export const EffectSchema = z
   .strict()
   .readonly();
 export type Effect = z.infer<typeof EffectSchema>;
+// An opaque target reference, never a local path, command or diff body.
+export const WriteEffectSchema = z.strictObject({
+  ...EffectSchema.unwrap().shape,
+  action: z.enum(["file", "command"]),
+  approvalId: z.uuid(),
+  operationId: z.uuid(),
+  target: RefSchema.unwrap().extend({ id: z.union([z.uuid(), DigestSchema]) }),
+  count: z.int().positive().max(5),
+  bytes: CountSchema.max(10485760),
+});
 export const GateSchema = z
   .object({ result: z.enum(["pass", "deny", "ask", "skipped"]), reason: DescriptionSchema })
   .strict()

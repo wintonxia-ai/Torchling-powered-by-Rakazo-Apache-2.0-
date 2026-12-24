@@ -1,7 +1,9 @@
+import type { WriteApproval } from "@rakazo/contracts/stage-a";
+import { DigestSchema, isWriteMode } from "@rakazo/contracts/stage-a";
 import { deadlineSignal, readBoundedJsonResponse } from "@rakazo/core";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef } from "react";
-import type { z } from "zod";
+import { z } from "zod";
 import { useQueryUserId } from "../../lib/query/query";
 import { recheckSessionOnUnauthorized } from "../../lib/query/rpc";
 import { useWorkspaceDirectory } from "../../pages/torchling/connected/data";
@@ -190,6 +192,32 @@ export function useHarnessCenter(expected?: string) {
         : query.data?.error,
     busy: workspace.isPending || query.isFetching,
     writable: !!data?.canMutate && data.runtimeAvailable,
+    approvals: data?.approvals,
+    async decide(
+      card: WriteApproval,
+      digest: string,
+      decision: "allow" | "deny",
+      signal: AbortSignal,
+    ) {
+      const body = { approvalId: card.approvalId, digest, decision };
+      const result = await write(
+        "/approvals/decide",
+        z.strictObject({
+          approvalId: z.uuid(),
+          digest: DigestSchema,
+          decision: z.enum(["allow", "deny"]),
+        }),
+        body,
+        signal,
+      );
+      if (
+        result.approvalId !== card.approvalId ||
+        result.digest !== digest ||
+        result.decision !== decision
+      )
+        throw new Refused(mismatch);
+      refresh();
+    },
     async pair(nodeKind: "local" | "remote", label: string, signal: AbortSignal) {
       const ticket = await write("/nodes/pair-token", pairSchema, { nodeKind, label }, signal);
       if (
@@ -221,6 +249,8 @@ export function useHarnessCenter(expected?: string) {
         !current ||
         current.revision !== input.expectedRevision ||
         !sameTarget(result.after, input.target) ||
+        (isWriteMode(input.target?.permissionMode) &&
+          (!result.writeProof || !result.worktreeRef || result.workIds?.length !== 1)) ||
         (input.target?.permissionMode === "full_access" &&
           (!result.fullAccessRef ||
             !result.rootAlias ||
@@ -237,6 +267,7 @@ export function useHarnessCenter(expected?: string) {
       const full = target?.permissionMode === "full_access";
       if (
         full !== confirmed ||
+        (isWriteMode(target?.permissionMode) && (!preview.writeProof || !preview.worktreeRef)) ||
         !sameTarget(preview.after, target) ||
         (full && (!preview.fullAccessRef || !preview.rootAlias || preview.riskVersion !== 1))
       )
@@ -249,6 +280,7 @@ export function useHarnessCenter(expected?: string) {
           confirmationId: preview.confirmationId,
           ...(target ? { target } : {}),
           ...(full ? { confirmFullAccess: true } : {}),
+          ...(isWriteMode(target?.permissionMode) ? { confirmWrite: true } : {}),
         },
         signal,
       );

@@ -117,6 +117,11 @@ export function BindingAction({
       </strong>
       {preview.before && <p>原配置　{old ? "旧版绑定" : chain(preview.before)}</p>}
       <p>{preview.after ? "新配置　" + chain(preview.after) : "解绑后暂停新任务派发。"}</p>
+      {preview.worktreeRef && (
+        <p className="break-all">
+          仅授权临时工作树 {preview.worktreeRef}。每次变更均需审批，原目录保持只读。
+        </p>
+      )}
       {full && (
         <>
           <p>{preview.rootAlias}</p>

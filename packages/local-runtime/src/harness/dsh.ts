@@ -8,6 +8,7 @@ import {
   readConfig,
 } from "../../../adapters/src/providers/agent-cli/dsh-headless/index.js";
 import type { HarnessDriver } from "./driver.js";
+import { channelUnavailable } from "./gemini-channel.js";
 import type { Harness, HarnessEvent, TurnOptions, Wire } from "./session.js";
 
 function entry(config: string, id: string, name: string) {
@@ -91,8 +92,7 @@ export class Headless implements Harness {
     return { enabled: !!this.model && model === this.model };
   }
   async open(_cwd: string, model: string, options?: TurnOptions) {
-    if (options?.developerInstructions !== undefined || this.native)
-      throw Error("harness_channel_unavailable");
+    if (options?.developerInstructions !== undefined || this.native) channelUnavailable();
     if (
       this.opened ||
       model !== this.model ||

@@ -1,8 +1,15 @@
 import { randomUUID } from "node:crypto";
 import type { Actor } from "@rakazo/contracts";
-import type { HarnessTarget, ReadonlyRegistration, Scope } from "@rakazo/contracts/stage-a";
+import type {
+  HarnessTarget,
+  PolicyHead,
+  ReadonlyRegistration,
+  Scope,
+  WriteGrant,
+} from "@rakazo/contracts/stage-a";
 import {
   HarnessTargetSchema,
+  isWriteMode,
   LocalRuntimeProtocolSchema,
   runtimeScopeDigest,
   StepRequestSchema,
@@ -52,6 +59,8 @@ type Route = {
   connectionId: string;
   version: string;
   signing?: SigningContext;
+  policy?: PolicyHead;
+  write?: Pick<WriteGrant, "mode" | "isolation" | "budget" | "admissionDigest" | "bindingProof">;
   full?: { admissionDigest: string; fullAccessRef: string; expiresAt: string };
 };
 export function registration(
@@ -64,6 +73,11 @@ export function registration(
     route;
   const { orgId, userId, spaceId, botId } = scope;
   const { deviceId } = profile;
+  if (
+    isWriteMode(profile.permissionMode) &&
+    (!route.write || !route.policy || !route.signing || route.full)
+  )
+    throw Error("unverified writer");
   const grant = {
     orgId,
     userId,
@@ -72,14 +86,23 @@ export function registration(
     rootRef,
     runtimeVersion: version,
     expiresAt,
-    ...(route.full
+    ...(route.write && route.policy
       ? {
-          mode: "full_access" as const,
+          ...route.write,
           workId,
-          fullAccessRef: route.full.fullAccessRef,
-          admissionDigest: route.full.admissionDigest,
+          policy: route.policy,
+          policyDigest: route.policy.policyDigest,
+          baseCommit: route.write.isolation.baseCommit,
+          writeVersion: 1 as const,
         }
-      : { mode: "read_only" as const }),
+      : route.full
+        ? {
+            mode: "full_access" as const,
+            workId,
+            fullAccessRef: route.full.fullAccessRef,
+            admissionDigest: route.full.admissionDigest,
+          }
+        : { mode: "read_only" as const }),
   };
   const authority = {
     deviceId,
@@ -134,7 +157,7 @@ export function registration(
     digest: runtimeDigest(body),
   });
   if (dispatch.kind !== "dispatch") throw Error("invalid dispatch");
-  return { scope, dispatch };
+  return { scope, dispatch, ...(route.policy ? { policy: route.policy } : {}) };
 }
 
 function unavailable(message = "本机执行不可用，请检查电脑连接和授权") {
@@ -263,14 +286,17 @@ async function routeChat(
   });
   if (!profile.success || !operations) throw unavailable();
   const native = profile.data.permissionMode === "full_access";
-  if (!native && profile.data.permissionMode !== "read_only")
-    throw unavailable("此设备尚未完成写入审批核验");
+  const restricted = isWriteMode(profile.data.permissionMode);
+  const writer = restricted ? operations.writeRoute(scope, profile.data) : undefined;
+  if (restricted && !writer) throw unavailable("此设备尚未完成写入审批核验");
   const full = native
     ? operations.fullAccess(binding.deviceId, profile.data.agentId, scope)
     : undefined;
   if (native && (!full || full.fullAccessRef !== bindingRef))
     throw unavailable("本机完全访问授权已失效，请重新确认绑定");
-  const route = native ? full : operations.chatRoute(binding.deviceId, botId, profile.data.agentId);
+  const route = native
+    ? full
+    : (writer ?? operations.chatRoute(binding.deviceId, botId, profile.data.agentId));
   if (
     !route ||
     route.peer.userId !== userId ||
@@ -284,18 +310,24 @@ async function routeChat(
     )
   )
     throw unavailable();
+  const policy = await operations.policy(scope, native || restricted);
   const signing = await prepareSigning(service.harness, prisma, scope, profile.data, route, text);
   const linked = full ? undefined : (route.workId ?? (await linkedWork(prisma, scope)));
   if (!full && !linked) throw unavailable("请先为本会话关联唯一有效的工作单，再发起本机执行");
   const leaseOwner = `runtime:${randomUUID()}`,
     leaseFence = 1;
   const expiresAt = new Date(
-    Math.min(Date.now() + 120000, full ? Date.parse(full.expiresAt) : Infinity),
+    Math.min(
+      Date.now() + 120000,
+      full ? Date.parse(full.expiresAt) : writer ? Date.parse(writer.expiresAt) : Infinity,
+    ),
   ).toISOString();
   const plan = {
     scope,
     profile: profile.data,
     full,
+    policy,
+    write: writer?.write,
     workId: linked ?? "",
     rootRef: route.rootRef,
     bindingId: String(binding.bindingId),
@@ -358,7 +390,7 @@ async function routeChat(
   const active = async () => {
     return runAsTenant({ spaceId, userId }, async () => {
       if (
-        full &&
+        (full || writer) &&
         (!sessionId ||
           !(await prisma.session.findFirst({
             where: { id: sessionId, userId, expiresAt: { gt: new Date() } },
@@ -374,7 +406,7 @@ async function routeChat(
           status: "running",
           leaseOwner,
           leaseFence,
-          ...(full
+          ...(full || writer
             ? {
                 attempts: { some: { id: attemptId, status: "running", fence: leaseFence } },
                 leaseExpiresAt: { gt: new Date() },

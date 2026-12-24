@@ -35,6 +35,12 @@ export async function doctor(root?: string, native?: string) {
     agents: agents.map(({ agentId, admission, protocolVersion }) => ({
       ...diagnostics.get(agentId),
       ...hashes.get(agentId),
+      ...(agentId === "gemini_cli"
+        ? {
+            instructionChannel: "unavailable",
+            instructionReason: "未验证 Gemini CLI 签名指令通道，暂不可执行",
+          }
+        : {}),
       ...(agentId === "dsh" && hashes.get(agentId)?.bundleDigest
         ? {
             configModelCount: diagnostics.get(agentId)?.modelCount ?? null,

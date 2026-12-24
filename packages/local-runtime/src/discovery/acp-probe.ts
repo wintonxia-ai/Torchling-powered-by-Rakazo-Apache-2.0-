@@ -106,6 +106,7 @@ export async function initialize(
   cursor = false,
   negotiated?: (version: string) => void,
   requireExplicitLogin = false,
+  handshake?: (init: Json) => void,
 ) {
   const init = await rpc.request(
     "initialize",
@@ -122,6 +123,7 @@ export async function initialize(
   );
   if (init.protocolVersion !== 1 && init.protocolVersion !== 2)
     throw Error("protocol_incompatible");
+  handshake?.(init);
   // agentInfo is optional in ACP v1. The installed version comes from --version.
   const protocolVersion = "acp-v" + init.protocolVersion;
   negotiated?.(protocolVersion);

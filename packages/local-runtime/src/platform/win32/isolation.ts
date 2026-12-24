@@ -8,8 +8,12 @@ import { bundle, launchSpec } from "../../discovery/installation.js";
 import { agentProbe, runtimeVersion } from "../../discovery/probe-agents.js";
 import { driverRegistry, drivers } from "../../harness/driver.js";
 import { headless } from "../../harness/dsh.js";
+import type { WriteAuthorityV1 } from "../../harness/inspection.js";
 import { checkRoot, exactFile, readonlyRoot, snapshotReadonly } from "../../workspace/readonly.js";
+import { createWriteWorktree } from "../../workspace/write-worktree.js";
 import { launchJob } from "./job.js";
+import { loopbackProxy } from "./loopback-proxy.js";
+import { launchWriteIsolation } from "./write-isolation.js";
 
 export type Configuration = {
   signal?: AbortSignal;
@@ -257,13 +261,70 @@ export async function verifyIsolation(config: Configuration) {
       }),
       admission,
     };
+    const canWrite =
+      id === "codex" && !!entry?.pinned && entry.kind === "native" && runtimeVersion === "3.0.9";
     return {
       root,
       agent,
+      canWrite,
+      verifier: Object.freeze({ path: host, sha256: hostDigest }),
       driver,
       runtimeVersion,
       isolationLevel: restricted ? "restricted_job_low" : "appcontainer",
       check,
+      async launchWrite(options: {
+        runId: string;
+        baseCommit: string;
+        expiresAt: number;
+        service: WriteAuthorityV1;
+        until(): number;
+        signal: AbortSignal;
+        revoke(): void;
+      }) {
+        const { runId, baseCommit, expiresAt, service, until, signal, revoke } = options;
+        if (!canWrite || service.version !== 1) throw Error("write_engine_unavailable");
+        check();
+        const tree = createWriteWorktree(
+          root,
+          baseCommit,
+          service.git,
+          undefined,
+          service.trustedRules,
+        );
+        try {
+          service.recover(runId, { recoveryId: tree.recoveryId, cleanupId: tree.cleanupId });
+        } catch (error) {
+          tree.release(tree.cleanupId);
+          throw error;
+        }
+        const proxy = await loopbackProxy({ runId, origins: service.origins, expiresAt }, revoke);
+        try {
+          const isolation = await launchWriteIsolation({
+            tree,
+            source: root,
+            host: { path: host, sha256: hostDigest },
+            engine: { path: binary, sha256: binaryDigest },
+            args: driver.args,
+            proxy,
+            until,
+            signal,
+            revoke,
+          });
+          return {
+            task: isolation.task,
+            isolation,
+            snapshot: {
+              ...tree,
+              release() {
+                proxy.close();
+              },
+            },
+          };
+        } catch (error) {
+          proxy.close();
+          throw error;
+        }
+      },
       async launch(until: () => number, treeFixture = false) {
         checkRoot(root);
         file(host, hostDigest);

@@ -53,7 +53,11 @@ export async function persistEvent(
       operationId,
       event.code,
       event.payload.digest,
-      JSON.stringify([event.payload.id, event.payload.rev]),
+      JSON.stringify([
+        event.payload.id,
+        event.payload.rev,
+        ...(event.receipt ? [event.receipt] : []),
+      ]),
     ];
     const inserted = await client.query(
       `INSERT INTO torchling_governance.a_local_event
@@ -104,9 +108,13 @@ export async function releaseAfterReceipt(
   digest: string,
   status: "completed" | "stopped" | "failed",
   proof: string,
+  receiptDigest?: string,
 ) {
   await requireBindingRole(db);
-  if (proof !== runtimeDigest({ runId, digest, status, active: 0, workspaceReleased: true }))
+  if (
+    proof !==
+    runtimeDigest({ runId, digest, status, active: 0, workspaceReleased: true, receiptDigest })
+  )
     throw Error("missing exit proof");
   const { rowCount } = await db.query(
     `UPDATE torchling_governance.a_local_run SET state=$3,lock_released_at=clock_timestamp()

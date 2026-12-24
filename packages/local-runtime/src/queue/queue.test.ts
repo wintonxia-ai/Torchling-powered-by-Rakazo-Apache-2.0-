@@ -3,9 +3,49 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import type { Frame } from "../transport/protocol.js";
 import { command, event, header, identity, live } from "./fixtures.js";
 import { Queue } from "./store.js";
 
+it("consumes only a locally pending, exact approval and forgets it on stop", () => {
+  const q = new Queue(":memory:");
+  try {
+    q.accept(command(), live, identity);
+    q.claim("r");
+    const request: Frame<"approval"> = {
+      ...header,
+      kind: "approval",
+      lease: live,
+      commandId: "c",
+      approvalId: "one",
+      rpcId: "1",
+      decision: "pending",
+      effect: {
+        approvalId: "one",
+        target: command().spec,
+        operationId: "op",
+        action: "file",
+        bytes: 1,
+        count: 1,
+        reversible: false,
+        contentDigest: "a".repeat(64),
+      },
+    };
+    const answer = { ...request, decision: "allow" };
+    expect(() => q.control(answer, live, identity)).toThrow();
+    q.expectApproval(request);
+    expect(() => q.control({ ...answer, rpcId: "2" }, live, identity)).toThrow();
+    expect(() => q.control(answer, live, identity)).toThrow();
+    q.expectApproval(request);
+    expect(q.control(answer, live, identity)).toEqual(answer);
+    expect(() => q.control(answer, live, identity)).toThrow();
+    q.expectApproval(request);
+    q.stop("r");
+    expect(() => q.control(answer, live, identity)).toThrow();
+  } finally {
+    q.close();
+  }
+});
 it("recovers a committed WAL after abrupt process exit without second execution", () => {
   const dir = mkdtempSync(join(tmpdir(), "a5b-wal-")),
     path = join(dir, "queue.db");

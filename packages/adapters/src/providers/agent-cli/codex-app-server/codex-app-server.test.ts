@@ -4,11 +4,87 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { JSDOM } from "jsdom";
 import { expect, it } from "vitest";
 import { AppServer, capabilities } from "./index.js";
 
+it.each(["valid", "wrong-digest", "network", "missing"])(
+  "requires broker extension and RX sandbox readback before prompting (%s)",
+  async (fault) => {
+    const stdin = new PassThrough(),
+      stdout = new PassThrough(),
+      cwd = "fixture";
+    const isolationDigest = "a".repeat(64);
+    const rpc = new AppServer(
+      { stdin, stdout, exit: once(stdin, "finish").then(() => ({ code: 0, signal: null })) },
+      {
+        cwd,
+        state: cwd,
+        definitions: [],
+        invoke() {
+          throw Error();
+        },
+        inspection: {
+          isolationDigest,
+          check() {},
+          stage() {
+            throw Error();
+          },
+          respond() {
+            throw Error();
+          },
+        },
+      },
+    );
+    const calls: string[] = [];
+    stdin.on("data", (raw) => {
+      const { method, id, params } = JSON.parse(String(raw));
+      if (id === undefined) return;
+      calls.push(method);
+      const results: Record<string, object> = {
+        initialize: {},
+        "account/read": { account: {} },
+        "model/list": { data: [{ id: "test" }] },
+        "config/batchWrite": { status: "ok", filePath: params.filePath },
+        "config/read": { config: { developer_instructions: "D1", project_doc_max_bytes: 2400 } },
+        "thread/start": {
+          model: "test",
+          thread: { id: "thread" },
+          cwd,
+          approvalPolicy: "never",
+          sandbox: { type: "readOnly", networkAccess: fault === "network" },
+          torchlingWriteV1:
+            fault === "missing"
+              ? undefined
+              : {
+                  operation: "replace_file_v1",
+                  isolationDigest: fault === "wrong-digest" ? "b".repeat(64) : isolationDigest,
+                },
+        },
+      };
+      if (method === "thread/start") {
+        expect(params.sandbox).toBe("read-only");
+        expect(params.torchlingWriteV1.isolationDigest).toBe(isolationDigest);
+      }
+      queueMicrotask(() => stdout.write(JSON.stringify({ id, result: results[method] }) + "\n"));
+    });
+    try {
+      await rpc.probe("test");
+      const open = rpc.open(cwd, "test", {
+        permissionMode: "approve_writes",
+        developerInstructions: "D1",
+        reasoningEffort: "default",
+      });
+      if (fault === "valid") await expect(open).resolves.toBe("thread");
+      else await expect(open).rejects.toThrow();
+      expect(calls).not.toContain("turn/start");
+    } finally {
+      await rpc.close();
+    }
+  },
+);
 it("disables missing, expired and undetermined model access", () => {
   expect(capabilities(false, null, null).enabled).toBe(false);
   expect(capabilities(true, false, true).enabled).toBe(false);
@@ -56,6 +132,9 @@ it.each([1, 2])(
     let app = start();
     try {
       expect((await app.probe(model)).enabled).toBe(true);
+      await expect(
+        app.open(cwd, model, { permissionMode: "approve_writes", reasoningEffort: "default" }),
+      ).rejects.toThrow("write_broker_required");
       const thread = await app.open(cwd, model);
       const stream = app.events(new AbortController().signal);
       for (const name of ["first", "second", "denied"]) {

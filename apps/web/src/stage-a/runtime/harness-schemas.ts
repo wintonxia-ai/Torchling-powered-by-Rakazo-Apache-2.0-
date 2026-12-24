@@ -5,6 +5,7 @@ import {
   localRuntimeLoopback,
   PermissionModeSchema,
   ReasoningEffortSchema,
+  WriteApprovalSchema,
 } from "@rakazo/contracts/stage-a";
 import { z } from "zod";
 
@@ -115,6 +116,9 @@ export const catalogSchema = z
     homeSpaceId: id,
     runtimeAvailable: z.boolean(),
     canMutate: z.boolean(),
+    approvals: z
+      .array(z.strictObject({ card: WriteApprovalSchema, digest: DigestSchema }))
+      .optional(),
     readOnlyReason: z.string().nullable(),
     limits: z.object({
       pairedLimit: z.literal(10),
@@ -190,6 +194,8 @@ export const previewSchema = z.object({
   after: snapshot.nullable(),
   activeWorkCount: count,
   fullAccessRef: DigestSchema.optional(),
+  writeProof: DigestSchema.optional(),
+  worktreeRef: DigestSchema.optional(),
   riskVersion: z.literal(1).optional(),
   rootAlias: z
     .string()

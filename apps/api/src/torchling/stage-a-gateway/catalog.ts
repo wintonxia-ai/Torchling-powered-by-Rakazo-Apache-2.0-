@@ -2,6 +2,7 @@ import type { AgentProbe, HarnessTarget, Scope } from "@rakazo/contracts/stage-a
 import {
   engineNames,
   incompatibleRuntime,
+  isWriteMode,
   RuntimeFactsSchema,
   runtimePolicy,
   supportsProtocol,
@@ -102,9 +103,15 @@ export function agentView(
     supportsProtocol(a.agentId, a.protocolVersion) &&
     a.supportedPermissionModes.length === 1;
   const modes = a.supportedPermissionModes.filter(
-    (p) => m1 && (full ? p === "full_access" : p === "read_only" && device.isolationVerified),
+    (p) =>
+      m1 &&
+      (full
+        ? p === "full_access"
+        : (p === "read_only" ||
+            (isWriteMode(p) && device.nodeKind === "local" && a.isolation?.mode === p)) &&
+          device.isolationVerified),
   );
-  const { admission: _pins, fullAccessAdmission: _native, ...safe } = a;
+  const { isolation: _proof, admission: _pins, fullAccessAdmission: _native, ...safe } = a;
   const displayName = engineNames[a.agentId],
     providerLabel = displayName + " 本机执行";
   return {
@@ -118,7 +125,7 @@ export function agentView(
       ? "在授权目录执行命令和修改文件，可使用本机账号及其可访问的资源"
       : "仅发送本次授权工作区文件，不含企业规范全文与个人凭据",
     supportedPermissionModes: modes,
-    defaultPermissionMode: full ? null : (modes[0] ?? null),
+    defaultPermissionMode: modes.find((p) => p === "read_only") ?? null,
     dispatchable:
       m1 &&
       device.online &&

@@ -302,61 +302,13 @@ it("redacts all three final Turn channels after joining split deltas", async () 
     commandOutput: "trace: [redacted:private]",
   });
 });
-it("blocks sensitive ACP paths and requires an exact, single-use human approval", async () => {
+it("rejects an unsigned ACP write without a bound root or WriteGrant before opening a session", async () => {
   const s = acp(),
     t = task(new AcpDriver(s.wire), "claude_code", "approve_writes");
-  await vi.waitFor(() => expect(t.checkpoint).toHaveBeenCalled());
-  const permission = (id: number, path: string) =>
-    s.send({
-      id,
-      method: "session/request_permission",
-      params: {
-        sessionId: "main",
-        toolCall: { kind: "edit", toolCallId: path, rawInput: { path } },
-        options: [{ kind: "allow_once", optionId: "yes" }],
-      },
-    });
-  s.send({
-    id: 19,
-    method: "session/request_permission",
-    params: {
-      sessionId: "main",
-      toolCall: {
-        kind: "execute",
-        toolCallId: "review.txt",
-        rawInput: { path: "review.txt", command: "unverified" },
-      },
-      options: [{ kind: "allow_once", optionId: "yes" }],
-    },
-  });
-  permission(20, ".env.local");
-  permission(21, ".ssh/config");
-  permission(22, "review.txt");
-  await vi.waitFor(() => expect(t.request).toHaveBeenCalledOnce());
-  expect(s.calls.filter((x) => x.result)).toEqual(
-    [19, 20, 21].map((id) =>
-      expect.objectContaining({ id, result: { outcome: { outcome: "cancelled" } } }),
-    ),
-  );
-  const answer = { ...t.request.mock.calls[0]![0], decision: "allow" as const };
-  for (const field of ["approvalId", "runId", "commandId", "rpcId", "connectionId", "deviceId"]) {
-    expect(() => t.turn.decide({ ...answer, [field]: "other" })).toThrow("approval conflict");
-  }
-  for (const field of ["scopeDigest", "fence", "bindingId"])
-    expect(() =>
-      t.turn.decide({ ...answer, lease: { ...answer.lease, [field]: "other" } }),
-    ).toThrow("approval conflict");
-  expect(() => t.turn.decide({ ...answer, effect: { ...answer.effect, bytes: 999 } })).toThrow(
-    "approval conflict",
-  );
-  await t.turn.decide(answer);
-  expect(() => t.turn.decide(answer)).toThrow("approval conflict");
-  expect(s.calls.at(-1)).toMatchObject({
-    id: 22,
-    result: { outcome: { outcome: "selected", optionId: "yes" } },
-  });
-  s.finish();
-  await t.run;
+  await expect(t.run).rejects.toThrow("local authority unavailable");
+  expect(t.checkpoint).not.toHaveBeenCalled();
+  expect(t.request).not.toHaveBeenCalled();
+  expect(s.calls).toEqual([]);
 });
 
 it("interrupts only a correlated Codex child, without mixing child text into the reply", async () => {

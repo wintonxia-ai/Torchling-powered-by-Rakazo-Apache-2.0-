@@ -9,6 +9,7 @@ import {
   createFailClosedStageAPorts,
   currentLeaseFor,
   DeviceFrameSchema,
+  isWriteMode,
 } from "@rakazo/contracts/stage-a";
 import type { BootSnapshot } from "@rakazo/core/node/stage-a-boot";
 import { assertCleanBoot, assertCleanBootSources } from "@rakazo/core/node/stage-a-preflight";
@@ -28,6 +29,7 @@ import {
   runtimeDigest,
   runtimeScope,
   tenantKeys,
+  transitionApproval,
 } from "@rakazo/db/stage-a/runtime";
 import { transact } from "../stage-a-composition/status.js";
 import { ownedBots, ownedSpaces } from "./catalog.js";
@@ -131,7 +133,7 @@ export function authority(
         release_pending: boolean;
         native_grant: boolean;
       }>(
-        `SELECT command_id,bot_id,binding_id,binding_revision,account_ref,work_id,workspace_ref,engine_ref,dispatch_id,state,checkpoint_ref::jsonb->'grant'->>'mode'='full_access' AS native_grant,(lock_released_at IS NULL AND turn_ref IN ('accepted','sent','cancelled')) release_pending
+        `SELECT command_id,bot_id,binding_id,binding_revision,account_ref,work_id,workspace_ref,engine_ref,dispatch_id,state,checkpoint_ref::jsonb->'grant'->>'mode'<>'read_only' AS native_grant,(lock_released_at IS NULL AND turn_ref IN ('accepted','sent','cancelled')) release_pending
  FROM torchling_governance.a_local_run WHERE org=$1 AND space_id=$2 AND user_id=$3 AND installation_id=$4 AND run_id=$5 AND state<>'frozen' FOR UPDATE`,
         [...tenantKeys(s), installationId, runId],
       );
@@ -166,7 +168,7 @@ export function authority(
       frame.kind === "renew" ||
       (frame.kind === "accepted" && row.native_grant) ||
       frame.kind === "cancel_subagent" ||
-      (frame.kind === "approval" && frame.decision === "allow");
+      frame.kind === "approval";
     let digest: string | undefined,
       write = false,
       proof: string | undefined;
@@ -202,9 +204,7 @@ export function authority(
           frame.workId !== row.work_id)
       )
         throw Error("dispatch mismatch");
-      write =
-        target.permissionMode === "workspace_write_approved" ||
-        target.permissionMode === "full_access";
+      write = isWriteMode(target.permissionMode) || target.permissionMode === "full_access";
       proof = binding.proof_ref;
       if (
         !(
@@ -266,6 +266,11 @@ export function authority(
           runtimeDigest(locked.facts) !== registered.factsDigest)
       )
         throw new RuntimeFailure("DIRECTORY_FORBIDDEN");
+      if (
+        isWriteMode(target.permissionMode) &&
+        (!peer.wss || !directory.writable || runtimeDigest(locked.facts) !== registered.factsDigest)
+      )
+        throw new RuntimeFailure("DIRECTORY_FORBIDDEN");
       await runtimeScope(db, s);
       currentLeaseFor(lease, new Date().toISOString()).parse(lease);
       if (!current()) throw Error("stale connection");
@@ -309,13 +314,23 @@ export function authority(
       }),
     async transmit(frame, send) {
       await restricted(async (db) => {
-        await verify(db, frame);
+        const run = await verify(db, frame);
+        if (frame.kind === "approval") await transitionApproval(db, run.s, frame, true);
         if (frame.kind === "dispatch")
           await advanceOperation(db, frame.runId, "reserved", "sent", "running");
         if (!current() || !connected() || Date.parse(frame.lease.expiresAt) <= Date.now())
           throw Error("expired dispatch");
-        send();
+        if (
+          frame.kind === "renew" &&
+          (!frame.permitUntil || Date.parse(frame.permitUntil) <= Date.now())
+        )
+          throw Error("expired renewal");
+        if (frame.kind !== "approval") send();
       });
+      if (frame.kind === "approval") {
+        if (!connected() || !current()) throw Error("stale connection");
+        send();
+      }
     },
     async commit(_, frame) {
       let authorized = peer;

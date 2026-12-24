@@ -14,8 +14,17 @@ type Bounds = {
   treeFixture?: boolean;
   restricted?: boolean;
   fullAccessKey?: string;
+  broker?: { source: string; key: string };
 };
-type RecordOfJob = { job: string; pid: number; started: string; mode: string };
+type RecordOfJob = {
+  job: string;
+  pid: number;
+  started: string;
+  mode: string;
+  sid?: string;
+  denyAce?: boolean;
+  networkCaps?: number;
+};
 export async function launchJob(
   host: string,
   exe: string,
@@ -29,15 +38,30 @@ export async function launchJob(
   const signal = bounds?.signal;
   signal?.throwIfAborted();
   const job = bounds?.job ?? randomUUID(),
-    mode = bounds?.fullAccessKey
-      ? "full_access"
-      : bounds?.restricted
-        ? "restricted"
-        : bounds
-          ? bounds.treeFixture
-            ? "tree"
-            : "readonly"
-          : "managed";
+    mode = bounds?.broker
+      ? "brokered_write"
+      : bounds?.fullAccessKey
+        ? "full_access"
+        : bounds?.restricted
+          ? "restricted"
+          : bounds
+            ? bounds.treeFixture
+              ? "tree"
+              : "readonly"
+            : "managed";
+  // Reserve 50 ms for cross-process clock quantization. The private Job
+  // watchdog may expire early, but a duplicate must never restart it.
+  let lastPermit = 0;
+  function sendPermit(socket: Socket, until: number) {
+    const now = Date.now();
+    if (!Number.isSafeInteger(until) || until <= now || until > now + 4000) {
+      socket.write("stop\n");
+      return;
+    }
+    if (until <= lastPermit) return;
+    lastPermit = until;
+    socket.write(String(Math.min(until, now + 3950)) + "\n");
+  }
   let control: Socket | undefined;
   const pipe = createServer((socket) => {
     if (control) {
@@ -46,7 +70,7 @@ export async function launchJob(
     }
     control = socket;
     socket.on("error", () => socket.destroy());
-    if (bounds) socket.write(String(bounds.until()) + "\n");
+    if (bounds) sendPermit(socket, bounds.until());
   });
   pipe.listen("\\\\.\\pipe\\tl-" + job);
   await once(pipe, "listening");
@@ -54,7 +78,11 @@ export async function launchJob(
     pipe.close();
     signal.throwIfAborted();
   }
-  const rootArgs = bounds?.fullAccessKey ? [cwd, bounds.fullAccessKey] : [];
+  const rootArgs = bounds?.broker
+    ? [bounds.broker.source, bounds.broker.key]
+    : bounds?.fullAccessKey
+      ? [cwd, bounds.fullAccessKey]
+      : [];
   const child = spawn(host, [job, mode, exe, ...rootArgs, ...args], {
     cwd: bounds?.fullAccessKey ? dirname(host) : cwd,
     env,
@@ -79,6 +107,10 @@ export async function launchJob(
         if (
           !record &&
           data.mode === mode &&
+          (!bounds?.broker ||
+            (data.denyAce === true &&
+              data.networkCaps === 0 &&
+              /^S-1-15-2-(?:\d+-){6}\d+$/.test(data.sid))) &&
           Number.isSafeInteger(data.pid) &&
           data.pid > 0 &&
           typeof data.started === "string" &&
@@ -125,12 +157,14 @@ export async function launchJob(
     throw Error("job startup unknown");
   }
   const processRef = JSON.stringify(record);
+  const sid = (record as RecordOfJob).sid;
   return {
     async terminate() {
       if ((await this.stop(processRef, async () => {}, 0)) !== "exited")
         throw Error("unknown process tree");
     },
     processRef,
+    sid,
     mode,
     pid: record.pid,
     stdin: child.stdin,
@@ -143,10 +177,10 @@ export async function launchJob(
         !Number.isSafeInteger(until) ||
         !control?.writable ||
         until <= Date.now() ||
-        until > Date.now() + 4200
+        until > Date.now() + 4000
       )
         throw Error("invalid execution permit");
-      control.write(String(until) + "\n");
+      sendPermit(control, until);
     },
     async stop(identity: string, interrupt: () => Promise<void>, grace: number) {
       if (processRef !== identity) return "unknown";

@@ -16,13 +16,14 @@ export type NativeScope = { mode: "full_access"; cwd: string; model: string; gua
 function safety(options?: Options) {
   if (options?.permissionMode === "full_access") throw Error("native_approval_unavailable");
   if (!options) return { approvalPolicy: "on-request", sandbox: "read-only" };
-  const read = options.permissionMode === "read_only";
+  if (options.permissionMode !== "read_only") throw Error("write_broker_required");
   return {
-    approvalPolicy: read ? "never" : "on-request",
-    sandbox: read ? "read-only" : "workspace-write",
+    approvalPolicy: "never",
+    sandbox: "read-only",
     config: {
       ...(options.developerInstructions !== undefined ? { project_doc_max_bytes: 2400 } : {}),
-      ...(read ? { "features.shell_tool": false, "features.unified_exec": false } : {}),
+      "features.shell_tool": false,
+      "features.unified_exec": false,
       ...(options.reasoningEffort === "default"
         ? {}
         : { model_reasoning_effort: options.reasoningEffort }),
@@ -37,6 +38,18 @@ type Wire = {
 type Json = Record<string, unknown>;
 type SnapshotTools = {
   state?: string;
+  inspection?: {
+    isolationDigest: string;
+    check(): void;
+    stage(input: {
+      itemId: string;
+      rpcId: string;
+      requestDigest: string;
+      path: string;
+      text: string;
+    }): void;
+    respond(id: string, allow: boolean): void;
+  };
   cwd: string;
   definitions: readonly { name: string; description: string; inputSchema: object }[];
   invoke(name: string, args: Json): string;
@@ -247,6 +260,28 @@ export class AppServer {
       this.write({ id, result: { decision: "decline" } });
       return;
     }
+    const requestDigest = createHash("sha256").update(JSON.stringify(p)).digest("hex");
+    const inspector = this.snapshot?.inspection;
+    if (inspector) {
+      if (
+        effect !== "file" ||
+        p.isolationDigest !== inspector.isolationDigest ||
+        typeof p.path !== "string" ||
+        typeof p.text !== "string" ||
+        p.operation !== "replace_file_v1" ||
+        turnId !== this.activeToolTurn
+      ) {
+        this.write({ id, result: { decision: "decline" } });
+        return;
+      }
+      inspector.stage({
+        rpcId,
+        itemId: IdSchema.parse(p.itemId),
+        requestDigest,
+        path: p.path,
+        text: p.text,
+      });
+    }
     this.permissions.set(rpcId, { id: id as string | number, turnId });
     this.stream.emit("event", {
       kind: "permission",
@@ -255,12 +290,23 @@ export class AppServer {
       threadId,
       turnId,
       itemId: IdSchema.parse(p.itemId),
-      requestDigest: createHash("sha256").update(JSON.stringify(p)).digest("hex"),
+      requestDigest,
     });
   }
   private checkScope(cwd: string, options?: Options) {
     if (this.native || options?.permissionMode === "full_access")
       throw Error("native_approval_unavailable");
+    if (this.snapshot?.inspection) {
+      this.snapshot.inspection.check();
+      if (
+        !options?.developerInstructions ||
+        this.snapshot.cwd !== cwd ||
+        !["approve_writes", "workspace_write_approved"].includes(options.permissionMode)
+      )
+        throw Error("brokered scope missing");
+      return;
+    }
+    if (options && options.permissionMode !== "read_only") throw Error("write_broker_required");
     if (this.snapshot && (options?.permissionMode !== "read_only" || this.snapshot.cwd !== cwd))
       throw Error("snapshot requires read-only scope");
   }
@@ -372,7 +418,19 @@ export class AppServer {
         ...(developerInstructions !== undefined ? { developerInstructions } : {}),
         cwd,
         model,
-        ...safety(options),
+        ...safety(
+          this.snapshot?.inspection && options
+            ? { ...options, permissionMode: "read_only" }
+            : options,
+        ),
+        ...(this.snapshot?.inspection
+          ? {
+              torchlingWriteV1: {
+                isolationDigest: this.snapshot.inspection.isolationDigest,
+                operation: "replace_file_v1",
+              },
+            }
+          : {}),
         ...(this.snapshot
           ? {
               dynamicTools: this.snapshot.definitions.map(({ name, description, inputSchema }) => ({
@@ -387,6 +445,16 @@ export class AppServer {
         ephemeral: developerInstructions !== undefined,
       });
       this.checkThread(r, model);
+      if (this.snapshot?.inspection) {
+        const proof = object(r.torchlingWriteV1);
+        if (
+          proof.isolationDigest !== this.snapshot.inspection.isolationDigest ||
+          proof.operation !== "replace_file_v1" ||
+          !this.snapshotVerified
+        )
+          throw Error("unverified write policy");
+        this.snapshot.inspection.check();
+      }
       if (developerInstructions !== undefined) {
         if (
           !this.snapshotVerified ||
@@ -407,6 +475,7 @@ export class AppServer {
     }
   }
   async prompt(text: string, options?: Options) {
+    this.snapshot?.inspection?.check();
     if (this.native || options?.permissionMode === "full_access")
       this.checkScope(this.native?.cwd ?? "", options);
     if (
@@ -447,7 +516,12 @@ export class AppServer {
     if (!pending || pending.turnId !== this.turnId || this.terminal.has(pending.turnId))
       throw Error("unknown approval");
     this.permissions.delete(rpcId);
-    this.write({ id: pending.id, result: { decision: allow ? "accept" : "decline" } });
+    const inspector = this.snapshot?.inspection;
+    if (inspector) inspector.respond(rpcId, allow);
+    this.write({
+      id: pending.id,
+      result: { decision: allow ? (inspector ? "applied_by_host" : "accept") : "decline" },
+    });
   }
   async cancel() {
     this.activeToolTurn = undefined;
@@ -468,6 +542,7 @@ export class AppServer {
   async resume(threadId: string, cwd: string, verifiedInactive: boolean, options?: Options) {
     if (
       this.native ||
+      this.snapshot?.inspection ||
       options?.permissionMode === "full_access" ||
       options?.developerInstructions !== undefined
     )

@@ -12,7 +12,7 @@ export function allows(n: Computer, a: Agent, p: Target["permissionMode"]) {
       a.dispatchable &&
       !a.fullAccessReason
     );
-  return p === "read_only" || n.isolationVerified;
+  return p === "read_only" || (n.nodeKind === "local" && n.isolationVerified && a.dispatchable);
 }
 
 export function available(n: Computer, a: Agent) {
@@ -67,19 +67,17 @@ export function resolveDraft(
     ...model.supportedReasoningEfforts,
   ].find((effort) => effort && model.supportedReasoningEfforts.includes(effort));
   // A different machine or a withdrawn permission must not implicitly raise privileges.
-  const canUse = (mode: Target["permissionMode"] | null | undefined) =>
-    mode && mode !== "full_access" && allows(n, a, mode) ? mode : undefined;
+  const requested = config?.permissionMode;
   const permissionMode =
     explicit &&
-    config?.permissionMode === "full_access" &&
-    config.modelId === model.modelId &&
+    requested &&
+    config?.modelId === model.modelId &&
     config.reasoningEffort === reasoningEffort &&
-    allows(n, a, "full_access")
-      ? "full_access"
-      : (canUse(config?.permissionMode) ??
-        (draft ? canUse("read_only") : undefined) ??
-        canUse(a.defaultPermissionMode) ??
-        modes.find((p) => p !== "full_access" && allows(n, a, p)));
+    allows(n, a, requested)
+      ? requested
+      : allows(n, a, "read_only")
+        ? "read_only"
+        : undefined;
   if (!reasoningEffort) return;
   return {
     deviceId: n.deviceId,

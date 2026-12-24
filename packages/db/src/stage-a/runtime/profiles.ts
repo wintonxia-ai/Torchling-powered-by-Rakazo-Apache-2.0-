@@ -9,6 +9,8 @@ import {
   DigestSchema,
   FullAccessAdmissionSchema,
   HarnessTargetSchema,
+  IsolationEvidenceSchema,
+  isWriteMode,
   PairExchangeSchema,
   RuntimeFactsSchema,
   supportsProtocol,
@@ -341,12 +343,26 @@ export function supportsTarget(facts: RuntimeFacts, target: HarnessTarget) {
     !!agent &&
     (target.permissionMode === "read_only"
       ? !!agent.admission && !agent.fullAccessAdmission && facts.isolationVerified
-      : target.permissionMode === "full_access" &&
-        !facts.isolationVerified &&
-        !agent.admission &&
-        !!agent.fullAccessAdmission &&
-        FullAccessAdmissionSchema.safeParse(agent.fullAccessAdmission).success &&
-        validInstallation(agent.agentId, agent.protocolVersion, agent.fullAccessAdmission)) &&
+      : isWriteMode(target.permissionMode)
+        ? !!agent.admission &&
+          !agent.fullAccessAdmission &&
+          facts.isolationVerified &&
+          !!agent.isolation &&
+          IsolationEvidenceSchema.safeParse(agent.isolation).success &&
+          agent.isolation.deviceId === target.deviceId &&
+          agent.isolation.agentId === target.agentId &&
+          agent.isolation.runtimeVersion === facts.runtimeVersion &&
+          agent.isolation.binaryVersion === agent.binaryVersion &&
+          agent.isolation.mode === target.permissionMode &&
+          agent.isolation.protocolVersion === agent.protocolVersion &&
+          agent.isolation.sourceRootRef === agent.admission.rootRef &&
+          Date.parse(agent.isolation.expiresAt) > Date.now()
+        : target.permissionMode === "full_access" &&
+          !facts.isolationVerified &&
+          !agent.admission &&
+          !!agent.fullAccessAdmission &&
+          FullAccessAdmissionSchema.safeParse(agent.fullAccessAdmission).success &&
+          validInstallation(agent.agentId, agent.protocolVersion, agent.fullAccessAdmission)) &&
     supportsProtocol(agent.agentId, agent.protocolVersion) &&
     agent.supportedPermissionModes.length === 1 &&
     agent.status === "available" &&
@@ -398,7 +414,7 @@ export async function lockRuntimeTarget(
     facts.data.os.platform !== n.os_platform ||
     n.isolation_verified !== facts.data.isolationVerified ||
     runtimeDigest(facts.data) !== n.capabilities_digest ||
-    (target.permissionMode === "full_access" && n.node_kind !== "local") ||
+    (target.permissionMode !== "read_only" && n.node_kind !== "local") ||
     !supportsTarget(facts.data, target)
   )
     throw new RuntimeFailure("AGENT_NOT_DISPATCHABLE");

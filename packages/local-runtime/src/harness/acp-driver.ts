@@ -4,6 +4,8 @@ import { IdSchema, LocalRuntimeProtocolSchema } from "@rakazo/contracts/stage-a"
 import type { Json } from "../discovery/acp-probe.js";
 import { AcpRpc, initialize, record } from "../discovery/acp-probe.js";
 import { digest } from "../transport/protocol.js";
+import type { GeminiChannel } from "./gemini-channel.js";
+import { channelUnavailable } from "./gemini-channel.js";
 import type { Harness, HarnessEvent, Progress, TurnOptions, Wire } from "./session.js";
 
 const channels = new Map([
@@ -53,6 +55,7 @@ export class AcpDriver implements Harness {
     wire: Wire,
     private cursor = false,
     private native?: { work: string; guard(): void; native?: { model: string } },
+    private gemini?: GeminiChannel,
   ) {
     this.rpc = new AcpRpc(
       wire,
@@ -66,7 +69,15 @@ export class AcpDriver implements Harness {
     this.probedCwd = cwd;
     this.model = undefined;
     this.deferred = false;
-    const info = await initialize(this.rpc, cwd, false, this.cursor).catch((error) => {
+    const info = await initialize(
+      this.rpc,
+      cwd,
+      false,
+      this.cursor,
+      undefined,
+      !!this.gemini,
+      this.gemini?.handshake,
+    ).catch((error) => {
       if (
         this.cursor &&
         cwd &&
@@ -87,7 +98,10 @@ export class AcpDriver implements Harness {
     return { enabled };
   }
   async open(cwd: string, model: string, options?: TurnOptions) {
-    if (options?.developerInstructions !== undefined) throw Error("harness_channel_unavailable");
+    if (this.gemini) {
+      if (!options?.developerInstructions || options.permissionMode !== "read_only")
+        channelUnavailable();
+    } else if (options?.developerInstructions !== undefined) channelUnavailable();
     if (this.native || options?.permissionMode === "full_access")
       throw Error("native_approval_unavailable");
     if (this.model !== model || this.session || options?.reasoningEffort !== "default")
@@ -110,6 +124,8 @@ export class AcpDriver implements Harness {
       if (picked.currentModelId !== undefined && picked.currentModelId !== model)
         throw Error("wrong ACP model");
     }
+    if (this.gemini)
+      await this.gemini.install(this.rpc, sessionId, model, options.developerInstructions!);
     this.session = sessionId;
     return sessionId;
   }
@@ -119,6 +135,7 @@ export class AcpDriver implements Harness {
   async prompt(text: string) {
     if (!this.session || this.turn) throw Error("ACP occupied");
     this.native?.guard();
+    if (this.gemini) await this.gemini.beforePrompt(this.rpc, this.session, text);
     const turnId = randomUUID();
     this.turn = turnId;
     void this.rpc

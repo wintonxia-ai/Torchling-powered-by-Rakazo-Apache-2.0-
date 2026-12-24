@@ -10,11 +10,14 @@ import type {
   Scope,
   StageAPorts,
   StageATx,
+  WriteApproval,
 } from "@rakazo/contracts/stage-a";
 import {
   currentLeaseFor,
+  DigestSchema,
   IdSchema,
   incompatibleRuntime,
+  isWriteMode,
   parseFullAccessHosts,
   protectedChannel,
   RuntimeAdmissionSchema,
@@ -23,20 +26,32 @@ import {
   RuntimeProtocolSchema,
   supportsHarnessEnvelope,
   supportsProtocol,
+  UtcSchema,
+  WorktreeReceiptSchema,
+  WriteBudgetSchema,
+  WriteModeSchema,
 } from "@rakazo/contracts/stage-a";
 import type { Pool, PoolClient } from "@rakazo/db";
 import {
   advanceOperation,
+  assertPolicyHead,
+  lockWriteGrant,
   matchesDispatch,
   readOperation,
+  readPolicyEpoch,
   registerOperation,
   releaseAfterReceipt,
   requireBindingRole,
+  revokeWriteGrant,
   runtimeDigest,
+  savePending,
+  saveWorktreeReceipt,
   supportsTarget,
 } from "@rakazo/db/stage-a/runtime";
 import { z } from "zod";
 import { transact } from "../stage-a-composition/status.js";
+import type { ApprovalBridge, ApprovalFrame } from "./approval-bridge.js";
+import { readRuntimePolicy } from "./approval-bridge.js";
 import type { Operations, Peer, RunFrame } from "./authority.js";
 import type { Delivery, Lookup } from "./delivery.js";
 import { RuntimeReplies } from "./replies.js";
@@ -46,6 +61,20 @@ const pin = RuntimeAdmissionSchema.extend({
   protocolVersion: RuntimeProtocolSchema.optional(),
   deviceId: IdSchema,
   version: RuntimeClientVersionSchema,
+  write: z
+    .strictObject({
+      mode: WriteModeSchema,
+      orgId: IdSchema,
+      spaceId: IdSchema,
+      userId: IdSchema,
+      botId: IdSchema,
+      workId: z.uuid(),
+      evidenceDigest: DigestSchema,
+      binaryVersion: IdSchema,
+      budget: WriteBudgetSchema,
+      expiresAt: UtcSchema,
+    })
+    .optional(),
   chat: z.strictObject({ botId: IdSchema, workId: z.uuid() }).optional(),
 }).refine((h) => supportsProtocol(h.agentId ?? "codex", h.protocolVersion ?? "app-server/stdio"));
 export type Admission = z.infer<typeof pin>;
@@ -57,6 +86,25 @@ export function executionConfig(source: NodeJS.ProcessEnv) {
           .min(1)
           .parse(JSON.parse(source.STAGE_A_READONLY_HOSTS ?? "[]"))
       : [];
+  if (hosts.some((h) => h.write)) throw Error("wrong admission channel");
+  if (source.STAGE_A_RUNTIME_WRITE_DISPATCH === "1") {
+    const writers = z
+      .array(pin)
+      .min(1)
+      .parse(JSON.parse(source.STAGE_A_RUNTIME_WRITE_HOSTS ?? "[]"));
+    if (
+      writers.some(
+        (h) =>
+          !h.write ||
+          h.chat ||
+          h.version !== "3.0.9" ||
+          h.agentId !== "codex" ||
+          h.protocolVersion !== "app-server/stdio",
+      )
+    )
+      throw Error("invalid writer");
+    hosts.push(...writers);
+  }
   const fullAccessHosts =
     source.STAGE_A_RUNTIME_FULL_ACCESS_DISPATCH === "1"
       ? parseFullAccessHosts(source.STAGE_A_RUNTIME_FULL_ACCESS_HOSTS)
@@ -71,6 +119,7 @@ type Attempt = {
     "runId" | "commandId" | "deviceId" | "grant" | "profile"
   >;
   db: PoolClient;
+  card?: WriteApproval;
 };
 export class ReadonlyOperations implements Operations {
   private readonly transactions = new WeakMap<StageATx, Attempt>();
@@ -86,9 +135,23 @@ export class ReadonlyOperations implements Operations {
     readonly delivery: Delivery,
     private fullAccessHosts: FullAccessHost[] = [],
     private legacyReadOnly = false,
+    readonly approvals?: ApprovalBridge,
   ) {
     this.replies = new RuntimeReplies(find, (f) => this.canRun(f));
-    delivery.onRevoke = (id) => this.replies.finish(id, false);
+    delivery.onFinish = (id) => this.approvals?.clear(id);
+    delivery.onRevoke = (id, scope) => {
+      this.replies.finish(id, false);
+      if (scope)
+        void transact(this.db, scope, async (db) => {
+          await requireBindingRole(db);
+          const m = await readOperation(db, scope, id);
+          if ("isolation" in m.grant) await revokeWriteGrant(db, scope, id);
+          if (m.state === "running" || m.state === "queued")
+            await advanceOperation(db, id, m.phase, "cancelled", "stopping");
+        }).catch(() => {
+          /* Local permission already stopped. The original lease expires independently. */
+        });
+    };
   }
   install(ports: StageAPorts, signal: AbortSignal) {
     if (this.ports) throw Error("duplicate install");
@@ -96,11 +159,80 @@ export class ReadonlyOperations implements Operations {
     this.ports = ports;
     this.signal = signal;
   }
+  policy(s: Scope, write: boolean, frame?: ApprovalFrame) {
+    return transact(this.app, s, (db) => readRuntimePolicy(db, s, write, frame));
+  }
+  writeRoute(s: Pick<Scope, "orgId" | "spaceId" | "botId" | "userId">, profile: HarnessTarget) {
+    const id = profile.deviceId,
+      slot = this.find(id),
+      facts = slot?.gateway.facts();
+    const agent = facts?.agents.find((a) => a.agentId === profile.agentId);
+    if (
+      !this.approvals ||
+      !isWriteMode(profile.permissionMode) ||
+      !slot?.peer.wss ||
+      slot.peer.userId !== s.userId ||
+      slot.peer.scope.orgId !== s.orgId ||
+      slot.peer.deviceId !== id ||
+      slot.peer.installationId !== id ||
+      !facts ||
+      !agent?.admission ||
+      !agent.isolation ||
+      !supportsTarget(facts, profile) ||
+      !this.admitted(id, facts, agent.admission.rootRef, profile.agentId)
+    )
+      return;
+    const pins = this.hosts.filter(
+      (h) =>
+        this.matches(h, id, facts, agent) &&
+        h.write?.botId === s.botId &&
+        h.write.orgId === s.orgId &&
+        h.write.spaceId === s.spaceId &&
+        h.write.userId === s.userId,
+    );
+    const pin = pins[0];
+    if (pins.length !== 1 || !pin?.write) return;
+    const { workId, budget, expiresAt } = pin.write;
+    const admissionDigest = runtimeDigest(agent.admission);
+    const bindingProof = runtimeDigest({ pin, profile, admissionDigest });
+    return {
+      peer: slot.peer,
+      agent,
+      version: facts.runtimeVersion,
+      rootRef: pin.rootRef,
+      workId,
+      expiresAt: new Date(
+        Math.min(Date.parse(expiresAt), Date.parse(agent.isolation.expiresAt)),
+      ).toISOString(),
+      factsDigest: runtimeDigest(facts),
+      write: {
+        mode: profile.permissionMode,
+        budget,
+        admissionDigest,
+        bindingProof,
+        isolation: agent.isolation,
+      },
+    };
+  }
   private canRun(f: Attempt["dispatch"]) {
     if (!f.profile || !f.grant || f.profile.deviceId !== f.deviceId) return false;
     const facts = this.find(f.deviceId)?.gateway.facts();
     const q = f.grant;
     if (q.mode !== f.profile.permissionMode) return false;
+    if ("isolation" in q) {
+      const live = this.writeRoute(q, f.profile);
+      return (
+        !!live &&
+        live.write.bindingProof === q.bindingProof &&
+        live.workId === q.workId &&
+        live.rootRef === q.rootRef &&
+        runtimeDigest(live.write.isolation) === runtimeDigest(q.isolation) &&
+        live.write.admissionDigest === q.admissionDigest &&
+        runtimeDigest(live.write.budget) === runtimeDigest(q.budget) &&
+        Date.parse(q.expiresAt) > Date.now() &&
+        Date.parse(q.expiresAt) <= Date.parse(live.expiresAt)
+      );
+    }
     if (q.mode === "full_access") {
       const pin = this.fullAccess(f.profile.deviceId, f.profile.agentId, q);
       return (
@@ -205,6 +337,17 @@ export class ReadonlyOperations implements Operations {
     const p = agent.admission;
     return (
       !!p &&
+      (h.write
+        ? !!this.approvals &&
+          !!agent.isolation &&
+          h.write.mode === agent.isolation.mode &&
+          h.write.binaryVersion === agent.binaryVersion &&
+          Date.parse(h.write.expiresAt) > Date.now() &&
+          h.write.evidenceDigest === runtimeDigest(agent.isolation) &&
+          agent.isolation.deviceId === id &&
+          agent.isolation.runtimeVersion === f.runtimeVersion &&
+          Date.parse(agent.isolation.expiresAt) > Date.now()
+        : !agent.isolation && agent.supportedPermissionModes[0] === "read_only") &&
       supportsProtocol(agent.agentId, agent.protocolVersion) &&
       (h.agentId ?? "codex") === agent.agentId &&
       (h.protocolVersion ?? "app-server/stdio") === agent.protocolVersion &&
@@ -241,7 +384,8 @@ export class ReadonlyOperations implements Operations {
           a.status === "available" &&
           a.models.length > 0 &&
           a.supportedPermissionModes.length === 1 &&
-          a.supportedPermissionModes[0] === "read_only" &&
+          (a.supportedPermissionModes[0] === "read_only" ||
+            (isWriteMode(a.supportedPermissionModes[0]) && !!slot.peer.wss)) &&
           (!root || a.admission?.rootRef === root) &&
           this.hosts.some((h) => this.matches(h, id, f, a)),
       )
@@ -274,7 +418,7 @@ export class ReadonlyOperations implements Operations {
   }
   private dispatchable(frame: ReadonlyRegistration["dispatch"]) {
     const { profile, grant, harnessEnvelopeV1: signed } = frame;
-    if (!profile || !grant || grant.mode !== "read_only") return false;
+    if (!profile || !grant || grant.mode === "full_access") return false;
     if (!supportsHarnessEnvelope(grant.runtimeVersion))
       return grant.runtimeVersion === "3.0.7" && !signed && this.legacyReadOnly;
     const slot = this.find(frame.deviceId);
@@ -336,6 +480,7 @@ export class ReadonlyOperations implements Operations {
       await advanceOperation(db, run, m.phase, "cancelled", "stopping");
     });
     const committed = performance.now();
+    this.approvals?.clear(run);
     this.delivery.revoke(run);
     return committed;
   }
@@ -370,20 +515,26 @@ export class ReadonlyOperations implements Operations {
       lease.accountRef !== peer.userId ||
       lease.deviceId !== peer.deviceId ||
       frame.deviceId !== peer.deviceId ||
-      frame.kind === "approval"
+      (frame.kind === "approval" &&
+        (!("isolation" in q) ||
+          frame.commandId !== m.commandId ||
+          !frame.write ||
+          m.state !== "running" ||
+          m.phase !== "accepted"))
     )
       throw Error("invalid peer");
     const start =
       frame.kind === "dispatch" ||
       frame.kind === "renew" ||
       frame.kind === "cancel_subagent" ||
-      (frame.kind === "accepted" && q.mode === "full_access");
+      frame.kind === "approval" ||
+      (frame.kind === "accepted" && q.mode !== "read_only");
     if (
       start &&
       !(await this.replies.active(
         frame.runId,
-        q.mode === "full_access",
-        q.mode === "full_access" ? m.digest : undefined,
+        q.mode !== "read_only",
+        q.mode !== "read_only" ? m.digest : undefined,
       ))
     )
       throw Error("thread no longer active");
@@ -401,6 +552,26 @@ export class ReadonlyOperations implements Operations {
         ),
       );
       if (!member.rowCount) throw Error("inactive member");
+      const live = await this.policy(
+        peer.scope,
+        q.mode !== "read_only",
+        frame.kind === "approval" ? frame : undefined,
+      );
+      assertPolicyHead(m.policy, live);
+      if (live.policyEpoch !== (await readPolicyEpoch(db, peer.scope))) throw Error("stale policy");
+      if ("isolation" in q) {
+        await lockWriteGrant(db, peer.scope, frame.runId, m.commandId, lease.fence, q);
+        if (frame.kind === "renew") {
+          assertPolicyHead(frame.policy, live);
+          if (frame.policy?.permitUntil !== frame.permitUntil) throw Error("permit mismatch");
+        }
+        if (frame.kind === "approval") {
+          currentLeaseFor(lease, new Date().toISOString()).parse(frame.lease);
+          if (!this.approvals || frame.effect.approvalId !== frame.approvalId)
+            throw Error("missing approval");
+          if (frame.decision !== "pending") this.approvals.signer.verify(frame);
+        }
+      }
     }
     if (
       (start || frame.kind === "accepted") &&
@@ -434,7 +605,7 @@ export class ReadonlyOperations implements Operations {
         !frame.permitUntil ||
         Date.parse(frame.permitUntil) <= Date.now() ||
         Date.parse(frame.permitUntil) > Date.now() + 4000 ||
-        (q.mode === "full_access" && Date.parse(frame.permitUntil) > Date.parse(lease.expiresAt)))
+        Date.parse(frame.permitUntil) > Date.parse(lease.expiresAt))
     )
       throw Error("permit unavailable");
     if (
@@ -448,6 +619,30 @@ export class ReadonlyOperations implements Operations {
         ))
     )
       throw Error("unexpected receipt");
+    if (frame.kind === "event") {
+      const receipt = frame.receipt;
+      if (receipt && (!("isolation" in q) || frame.code !== "completed"))
+        throw Error("unexpected worktree");
+      if ("isolation" in q && frame.code === "completed") {
+        if (
+          !receipt ||
+          receipt.baseCommit !== q.isolation.baseCommit ||
+          receipt.worktreeRef !== q.isolation.worktreeRef ||
+          receipt.verification !== "passed" ||
+          receipt.changedFiles.length > q.budget.maxCount ||
+          frame.payload.digest !==
+            runtimeDigest({
+              runId: frame.runId,
+              digest: m.digest,
+              status: frame.code,
+              active: 0,
+              workspaceReleased: true,
+              receiptDigest: runtimeDigest(receipt),
+            })
+        )
+          throw Error("unverified worktree");
+      }
+    }
     const full =
       start && q.mode === "full_access"
         ? this.fullAccess(peer.deviceId, m.profile.agentId, q)
@@ -457,7 +652,9 @@ export class ReadonlyOperations implements Operations {
     return {
       ...m,
       fullAccessRef: full?.fullAccessRef,
-      factsDigest: full?.factsDigest,
+      factsDigest:
+        full?.factsDigest ??
+        ("isolation" in q ? this.writeRoute(q, m.profile)?.factsDigest : undefined),
       lateReceipt: frame.kind === "event",
       directory: {
         workId: m.workId,
@@ -465,7 +662,7 @@ export class ReadonlyOperations implements Operations {
         scopeDigest: lease.scopeDigest,
         fence: lease.fence,
         expiresAt: q.expiresAt,
-        writable: !!full,
+        writable: !!full || (start && "isolation" in q),
         revoked: false,
         canonical: true,
       },
@@ -491,8 +688,31 @@ export class ReadonlyOperations implements Operations {
     client: Parameters<Operations["receipt"]>[0],
     frame: Parameters<Operations["receipt"]>[1],
   ) {
-    if (frame.kind !== "accepted" || !("scope" in client)) throw Error("unexpected response");
+    try {
+      await this.handleReceipt(client, frame);
+    } catch (error) {
+      if (frame.kind === "approval") this.delivery.revoke(frame.runId);
+      throw error;
+    }
+  }
+  private async handleReceipt(
+    client: Parameters<Operations["receipt"]>[0],
+    frame: Parameters<Operations["receipt"]>[1],
+  ) {
+    if (!("scope" in client) || (frame.kind === "approval" && frame.decision !== "pending"))
+      throw Error("unexpected response");
     const peer = client as Peer;
+    let card: WriteApproval | undefined;
+    if (frame.kind === "approval") {
+      const grant = await transact(
+        this.db,
+        peer.scope,
+        async (db) => (await readOperation(db, peer.scope, frame.runId)).grant,
+      );
+      if (!("isolation" in grant) || !this.approvals || !this.signal)
+        throw Error("unexpected approval");
+      card = await this.approvals.review(frame, grant, this.signal);
+    }
     await transact(this.db, peer.scope, async (db) => {
       await requireBindingRole(db);
       const m = await this.verify(db, peer, frame);
@@ -502,6 +722,7 @@ export class ReadonlyOperations implements Operations {
       this.transactions.set(tx, {
         db,
         scope: peer.scope,
+        card,
         dispatch: { ...frame, grant: m.grant, profile: m.profile },
       });
       try {
@@ -512,15 +733,57 @@ export class ReadonlyOperations implements Operations {
         this.transactions.delete(tx);
       }
     });
+    if (
+      card &&
+      frame.kind === "approval" &&
+      this.delivery.isActive(frame.runId) &&
+      this.find(frame.deviceId)?.peer.connectionId === frame.connectionId
+    )
+      this.approvals?.add({ scope: peer.scope, card, frame });
+  }
+  async decide(scope: Scope, id: string, digest: string, answer: "allow" | "deny") {
+    if (!this.approvals) throw Error("no reviewer");
+    await this.approvals.decide(
+      scope,
+      id,
+      digest,
+      answer,
+      async (db, p, f) => {
+        await requireBindingRole(db);
+        const peer = this.find(f.deviceId)?.peer;
+        if (
+          !peer ||
+          !this.delivery.isActive(f.runId) ||
+          peer.userId !== scope.userId ||
+          peer.scope.orgId !== scope.orgId
+        )
+          throw Error("unavailable");
+        await this.verify(db, { ...peer, scope: p.scope }, f);
+      },
+      async (f) => {
+        const slot = this.find(f.deviceId);
+        if (!slot || slot.peer.connectionId !== f.connectionId) throw Error("stale connection");
+        await slot.gateway.deliver(f, () => this.delivery.isActive(f.runId));
+      },
+      (run) => this.delivery.revoke(run),
+    );
   }
   async receive(f: LocalRuntimeProtocol, tx: StageATx, signal: AbortSignal): Promise<Ref> {
     signal.throwIfAborted();
     const c = this.context(tx),
       peer = this.find(f.deviceId)?.peer;
-    if (!peer || f.kind !== "accepted" || !(await this.allowed(tx, peer, f, signal)))
+    if (
+      !peer ||
+      (f.kind !== "accepted" && f.kind !== "approval") ||
+      !(await this.allowed(tx, peer, f, signal))
+    )
       throw Error("unexpected input");
     const m = await this.verify(c.db, { ...peer, scope: c.scope }, f);
-    if (m.phase !== "accepted")
+    if (f.kind === "approval") {
+      if (!c.card || f.decision !== "pending" || !("isolation" in m.grant))
+        throw Error("missing review");
+      await savePending(c.db, c.scope, f, c.card, m.grant);
+    } else if (m.phase !== "accepted")
       await advanceOperation(c.db, f.runId, "sent", "accepted", "running");
     return { id: m.operationId, rev: "1", digest: m.digest };
   }
@@ -532,17 +795,37 @@ export class ReadonlyOperations implements Operations {
       const {
         rows: [r],
       } = await db.query(
-        "SELECT kind,payload_digest FROM torchling_governance.a_local_event WHERE run_id=$1 AND seq=2 AND operation_id=$2",
+        "SELECT kind,payload_digest,evidence_ref FROM torchling_governance.a_local_event WHERE run_id=$1 AND seq=2 AND operation_id=$2",
         [frame.runId, m.operationId],
       );
       if (!r || !["completed", "stopped", "failed"].includes(r.kind))
         throw Error("no terminal proof");
-      return { digest: m.digest, status: r.kind, proof: r.payload_digest };
+      const receipt =
+        "isolation" in m.grant && r.kind === "completed"
+          ? WorktreeReceiptSchema.parse(JSON.parse(r.evidence_ref)[2])
+          : undefined;
+      return {
+        digest: m.digest,
+        status: r.kind,
+        proof: r.payload_digest,
+        receipt,
+        command: m.commandId,
+        fence: m.lease.fence,
+      };
     });
     this.delivery.finish(frame.runId);
-    const released = await transact(this.db, s, (db) =>
-      releaseAfterReceipt(db, frame.runId, result.digest, result.status, result.proof),
-    );
+    const released = await transact(this.db, s, async (db) => {
+      if (result.receipt)
+        await saveWorktreeReceipt(db, s, frame.runId, result.command, result.fence, result.receipt);
+      return releaseAfterReceipt(
+        db,
+        frame.runId,
+        result.digest,
+        result.status,
+        result.proof,
+        result.receipt ? runtimeDigest(result.receipt) : undefined,
+      );
+    });
     if (released) this.replies.finish(frame.runId, result.status === "completed");
   }
 }

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Scope } from "@rakazo/contracts/stage-a";
-import { HarnessTargetSchema, IdSchema } from "@rakazo/contracts/stage-a";
+import { HarnessTargetSchema, IdSchema, isWriteMode } from "@rakazo/contracts/stage-a";
 import type { Pool, PoolClient } from "@rakazo/db";
 import {
   issuePair,
@@ -24,6 +24,7 @@ import { z } from "zod";
 import { parseJson, readBoundedBody } from "../../http/http-body.js";
 import type { Mount } from "../stage-a-composition/status.js";
 import { transact } from "../stage-a-composition/status.js";
+import { approvalRoute } from "./approval-routes.js";
 import { botScope, catalog, ownedBots } from "./catalog.js";
 import type { ReadonlyOperations } from "./operations.js";
 
@@ -32,9 +33,18 @@ const keys = { botId: IdSchema, requestId: z.uuid(), expectedRevision: z.int().n
 const preview = z.strictObject({ ...keys, target: HarnessTargetSchema.nullable() });
 const unbind = z.strictObject({ ...keys, confirmationId: z.uuid() });
 const commit = unbind
-  .extend({ target: HarnessTargetSchema, confirmFullAccess: z.literal(true).optional() })
+  .extend({
+    target: HarnessTargetSchema,
+    confirmFullAccess: z.literal(true).optional(),
+    confirmWrite: z.literal(true).optional(),
+  })
+  .refine((i) => isWriteMode(i.target.permissionMode) === (i.confirmWrite === true))
   .refine((i) => (i.target.permissionMode === "full_access") === (i.confirmFullAccess === true));
-type Input = z.infer<typeof preview> & { confirmationId?: string; confirmFullAccess?: true };
+type Input = z.infer<typeof preview> & {
+  confirmationId?: string;
+  confirmFullAccess?: true;
+  confirmWrite?: true;
+};
 type Active = (deviceId: string) => { sessionId: string; connectionId: string } | undefined;
 export async function bindRuntime(
   db: PoolClient,
@@ -44,6 +54,7 @@ export async function bindRuntime(
   input: Input,
   active: Active,
   fullAccess?: ReadonlyOperations["fullAccess"],
+  writeRoute?: ReadonlyOperations["writeRoute"],
 ) {
   await requireBindingRole(db);
   const { botId, requestId, expectedRevision, target, confirmationId } = input;
@@ -65,6 +76,10 @@ export async function bindRuntime(
   const full = target?.permissionMode === "full_access";
   if (confirmationId && full !== (input.confirmFullAccess === true))
     throw new RuntimeFailure("CONFIRMATION_INVALID");
+  const restricted = isWriteMode(target?.permissionMode);
+  const writer = restricted && target ? writeRoute?.(scope, target) : undefined;
+  if (restricted && (!writer || (confirmationId && !input.confirmWrite)))
+    throw new RuntimeFailure("DIRECTORY_FORBIDDEN");
   const resolve = () => (full ? fullAccess?.(target.deviceId, target.agentId, scope) : undefined);
   const grant = resolve();
   if (full && !grant) throw new RuntimeFailure("DIRECTORY_FORBIDDEN");
@@ -103,6 +118,13 @@ export async function bindRuntime(
     target,
     profileDigest: target ? profileDigest(target) : null,
     action: target ? "commit" : "unbind",
+    ...(writer
+      ? {
+          writeProof: writer.write.bindingProof,
+          connectionId: writer.peer.connectionId,
+          factsDigest: writer.factsDigest,
+        }
+      : {}),
     ...(grant
       ? { risk, work, connectionId: grant.peer.connectionId, factsDigest: grant.factsDigest }
       : {}),
@@ -188,13 +210,32 @@ export async function bindRuntime(
     };
   }
   // A known binding may always be released after all writer locks have cleared.
+  const confirmedPrior =
+    previous &&
+    isWriteMode(before?.permissionMode) &&
+    (
+      await db.query(
+        "SELECT 1 FROM torchling_governance.harness_requests WHERE org=$1 AND uid=$2 AND bot=$3 AND target ? 'writeProof' AND result->>'bindingId'=$4 AND result->>'revision'=$5",
+        [org, userId, botId, previous.id, String(previous.binding_version)],
+      )
+    ).rowCount === 1;
   const known =
     !previous ||
     (!previous.legacy &&
-      (before?.permissionMode === "read_only" || before?.permissionMode === "full_access"));
+      (before?.permissionMode === "read_only" ||
+        before?.permissionMode === "full_access" ||
+        confirmedPrior));
   const readOnly = known && (!target || target.permissionMode === "read_only");
   const requireIdleWork = async () => {
     if (readOnly) return;
+    if (writer && known) {
+      const current = await db.query(
+        "SELECT 1 FROM torchling_governance.work_orders WHERE org=$1 AND space_id=$2 AND lead_bot_id=$3 AND id=$4 AND state IN ('open','returned') AND showcase_archived_at IS NULL",
+        [org, spaceId, botId, writer.workId],
+      );
+      if (current.rowCount !== 1) throw new RuntimeFailure("DIRECTORY_FORBIDDEN");
+      return;
+    }
     if (known && grant) {
       if (runtimeDigest(await coveredWork()) !== runtimeDigest(work))
         throw new RuntimeFailure("REQUEST_CONFLICT");
@@ -213,6 +254,19 @@ export async function bindRuntime(
   const paired = target ? await lockRuntimeTarget(db, home, target, peer) : null;
   await runtimeScope(db, scope);
   const fresh = () => {
+    if (writer && target) {
+      const live = writeRoute?.(scope, target);
+      if (
+        !paired ||
+        !live ||
+        live.peer !== writer.peer ||
+        peer?.connectionId !== live.peer.connectionId ||
+        live.write.bindingProof !== writer.write.bindingProof ||
+        live.factsDigest !== writer.factsDigest ||
+        runtimeDigest(paired.facts) !== writer.factsDigest
+      )
+        throw new RuntimeFailure("DIRECTORY_FORBIDDEN");
+    }
     if (grant) {
       const live = resolve();
       if (
@@ -250,7 +304,14 @@ export async function bindRuntime(
       before,
       after: target ? { ...target, deviceName: paired?.deviceName } : null,
       ...risk,
-      activeWorkCount: work.length,
+      ...(writer
+        ? {
+            writeProof: writer.write.bindingProof,
+            worktreeRef: writer.write.isolation.worktreeRef,
+            workIds: [writer.workId],
+          }
+        : {}),
+      activeWorkCount: writer ? 1 : work.length,
       blockingRuns: [],
     };
   }
@@ -372,7 +433,19 @@ export function mountRuntime(app: Hono, m: Mount) {
           native?.admitted,
           native?.operations?.fullAccess?.bind(native.operations),
         );
-      if (req.method === "GET") return c.json(await view());
+      if (c.req.path === endpoint + "/approvals/decide") {
+        if (!nativeDb || !native?.operations) throw new RuntimeFailure("RUNTIME_UNAVAILABLE");
+        return c.json(await approvalRoute(req, s, nativeDb, session.sessionId, native.operations));
+      }
+      if (req.method === "GET") {
+        const data = await view();
+        const pending = native?.operations?.approvals?.list(s) ?? [];
+        return c.json(
+          data.canMutate && pending.length
+            ? { ...data, approvals: pending.map((card) => ({ card, digest: runtimeDigest(card) })) }
+            : data,
+        );
+      }
       if (!native || !nativeDb) throw new RuntimeFailure("RUNTIME_UNAVAILABLE");
       if (c.req.path === `${endpoint}/runs/cancel-subagent`) {
         if (
@@ -446,7 +519,8 @@ export function mountRuntime(app: Hono, m: Mount) {
           input.target &&
           (!native.admitted(input.target.deviceId, input.target.agentId, input.target) ||
             !native.find(input.target.deviceId)?.gateway.readyForDispatch(true) ||
-            !["read_only", "full_access"].includes(input.target.permissionMode))
+            (!["read_only", "full_access"].includes(input.target.permissionMode) &&
+              !isWriteMode(input.target.permissionMode)))
         )
           throw new RuntimeFailure("AGENT_NOT_DISPATCHABLE");
         const result = await transact(nativeDb, s, (db) =>
@@ -463,6 +537,7 @@ export function mountRuntime(app: Hono, m: Mount) {
                 ? active(id)
                 : undefined,
             native.operations?.fullAccess?.bind(native.operations),
+            native.operations?.writeRoute?.bind(native.operations),
           ),
         );
         if (audit) getLogger().info("runtime.binding", { ...audit, result: "allowed" });
@@ -525,6 +600,8 @@ export function mountRuntime(app: Hono, m: Mount) {
     }
   }
   app.get(endpoint, route);
+
+  app.post(endpoint + "/approvals/decide", route);
   for (const path of [
     "/nodes/pair-token",
     "/nodes/:deviceId/:action",

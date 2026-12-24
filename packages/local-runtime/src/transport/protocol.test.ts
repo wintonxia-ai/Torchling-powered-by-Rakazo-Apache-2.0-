@@ -2,8 +2,37 @@ import { afterEach, expect, it } from "vitest";
 import { Sessions } from "../harness/session.js";
 import { command, header, identity, live } from "../queue/fixtures.js";
 import { Queue } from "../queue/store.js";
-import { verify } from "./protocol.js";
+import { PermitWindow, verify, writeGrant } from "./protocol.js";
 
+it("bounds duplicate renewals, delayed frames and wall clock rollback by monotonic time", () => {
+  let wall = 10000,
+    tick = 0;
+  const permit = new PermitWindow(
+    () => wall,
+    () => tick,
+  );
+  expect(() => permit.renew(14001, 20000)).toThrow();
+  expect(permit.renew(14000, 20000)).toBe(true);
+  wall -= 1000;
+  tick = 3900;
+  expect(permit.renew(14000, 20000)).toBe(false);
+  expect(permit.remaining()).toBe(100);
+  tick = 4000;
+  expect(permit.valid()).toBe(false);
+  expect(() => permit.renew(15000, 20000)).toThrow();
+  expect(permit.deadline()).toBe(0);
+});
+it.each(["3.0.8", "3.0.10", "3.0.9-rc"])(
+  "does not infer write authority from version %s",
+  (runtimeVersion) => {
+    expect(() =>
+      writeGrant({
+        ...command(),
+        grant: { mode: "approve_writes", runtimeVersion },
+      } as unknown as ReturnType<typeof command>),
+    ).toThrow();
+  },
+);
 let q: Queue;
 function setup() {
   q = new Queue(":memory:");

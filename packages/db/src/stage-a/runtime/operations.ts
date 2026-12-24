@@ -6,12 +6,15 @@ import {
   IdSchema,
   LeaseSchema,
   LocalRuntimeProtocolSchema,
+  PolicyHeadSchema,
   RuntimeEngineSchema,
   RuntimeGrantSchema,
   runtimeScopeDigest,
 } from "@rakazo/contracts/stage-a";
 import type { PoolClient } from "pg";
 import { profileDigest, requireBindingRole, runtimeDigest, tenantKeys } from "./profiles.js";
+
+import { registerWriteGrant } from "./write-approvals.js";
 
 type Dispatch = ReadonlyRegistration["dispatch"];
 function metadata(f: Dispatch) {
@@ -41,7 +44,7 @@ function metadata(f: Dispatch) {
     profile,
     lease,
     digest,
-    ...(grant.mode === "full_access"
+    ...(grant.mode !== "read_only"
       ? { threadId: f.spec.id, requestId: f.requestId, dispatchId: f.dispatchId }
       : {}),
   };
@@ -50,15 +53,15 @@ function metadata(f: Dispatch) {
 // references and digest. A retry must bring the original dispatch back.
 export async function registerOperation(
   db: PoolClient,
-  { scope: s, dispatch }: ReadonlyRegistration,
+  { scope: s, dispatch, policy }: ReadonlyRegistration,
 ) {
   await requireBindingRole(db);
   const f = LocalRuntimeProtocolSchema.parse(dispatch);
   if (f.kind !== "dispatch") throw Error("dispatch expected");
-  const m = metadata(f);
+  const m = { ...metadata(f), ...(policy ? { policy: PolicyHeadSchema.parse(policy) } : {}) };
   const { grant: q, lease: b } = m;
   if (
-    (q.mode === "full_access" && s.threadId !== f.spec.id) ||
+    (q.mode !== "read_only" && s.threadId !== f.spec.id) ||
     s.orgId !== q.orgId ||
     s.spaceId !== q.spaceId ||
     s.userId !== q.userId ||
@@ -104,6 +107,7 @@ export async function registerOperation(
       JSON.stringify(m),
     ],
   );
+  if ("isolation" in q) await registerWriteGrant(db, s, f, q);
 }
 export async function readOperation(db: PoolClient, s: Scope, run: string) {
   const {
@@ -140,7 +144,7 @@ export async function readOperation(db: PoolClient, s: Scope, run: string) {
     lease.accountRef !== grant.userId ||
     lease.fence === "0" ||
     Date.parse(grant.expiresAt) < Date.parse(lease.expiresAt) ||
-    (grant.mode === "full_access" &&
+    (grant.mode !== "read_only" &&
       (grant.workId !== r.work_id ||
         r.run_id !== run ||
         saved.dispatchId !== r.dispatch_id ||
@@ -156,6 +160,7 @@ export async function readOperation(db: PoolClient, s: Scope, run: string) {
     grant,
     profile,
     profileDigest: profileDigest(profile),
+    policy: "isolation" in grant ? grant.policy : PolicyHeadSchema.optional().parse(saved.policy),
     state: String(r.state),
     phase: r.turn_ref as string | null,
     workId: String(r.work_id),

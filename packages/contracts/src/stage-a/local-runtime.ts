@@ -14,6 +14,16 @@ import {
 import { HarnessEnvelopeV1Schema } from "./harness-envelope.js";
 import { EffectSchema } from "./permission.js";
 import { StepRequestSchema } from "./prompt.js";
+import {
+  IsolationEvidenceSchema,
+  isWriteMode,
+  PolicyHeadSchema,
+  RenewPolicyDecisionSchema,
+  WorktreeReceiptSchema,
+  WriteBudgetSchema,
+  WriteModeSchema,
+  WriteRequestSchema,
+} from "./write-approval.js";
 export const MIN_RUNTIME_CLIENT_VERSION = "3.0.1-stage-a";
 export const RuntimeClientVersionSchema = z
   .string()
@@ -194,9 +204,33 @@ export const FullAccessGrantSchema = ReadonlyGrantSchema.extend({
   admissionDigest: DigestSchema,
 });
 export type FullAccessGrant = z.infer<typeof FullAccessGrantSchema>;
+export const WriteGrantSchema = ReadonlyGrantSchema.extend({
+  mode: WriteModeSchema,
+  writeVersion: z.literal(1),
+  baseCommit: z.string().regex(/^[a-f0-9]{40}$/),
+  policyDigest: DigestSchema,
+  workId: IdSchema,
+  policy: PolicyHeadSchema,
+  admissionDigest: DigestSchema,
+  // Keep the frozen v1 scope encoder compatible without accepting a native credential.
+  fullAccessRef: z.never().optional(),
+  isolation: IsolationEvidenceSchema,
+  budget: WriteBudgetSchema,
+  bindingProof: DigestSchema,
+}).refine(
+  (q) =>
+    q.mode === q.isolation.mode &&
+    q.runtimeVersion === q.isolation.runtimeVersion &&
+    q.rootRef === q.isolation.sourceRootRef &&
+    q.baseCommit === q.isolation.baseCommit &&
+    q.policyDigest === q.policy.policyDigest &&
+    Date.parse(q.expiresAt) <= Date.parse(q.isolation.expiresAt),
+);
+export type WriteGrant = z.infer<typeof WriteGrantSchema>;
 export const RuntimeGrantSchema = z.discriminatedUnion("mode", [
   ReadonlyGrantSchema,
   FullAccessGrantSchema,
+  WriteGrantSchema,
 ]);
 export type RuntimeGrant = z.infer<typeof RuntimeGrantSchema>;
 export const AgentProbeSchema = z
@@ -214,6 +248,7 @@ export const AgentProbeSchema = z
       "unavailable",
     ]),
     admission: RuntimeAdmissionSchema.optional(),
+    isolation: IsolationEvidenceSchema.optional(),
     fullAccessAdmission: FullAccessAdmissionSchema.optional(),
     binaryVersion: fact.nullable(),
     protocolVersion: fact.nullable(),
@@ -226,6 +261,17 @@ export const AgentProbeSchema = z
   })
   .refine((a) => {
     const p = a.fullAccessAdmission;
+    if (a.isolation)
+      return (
+        !p &&
+        !!a.admission &&
+        a.supportedPermissionModes.length === 1 &&
+        a.supportedPermissionModes[0] === a.isolation.mode &&
+        a.isolation.agentId === a.agentId &&
+        a.isolation.protocolVersion === a.protocolVersion &&
+        a.isolation.binaryVersion === a.binaryVersion &&
+        a.isolation.sourceRootRef === a.admission.rootRef
+      );
     if (!p) return !a.supportedPermissionModes.includes("full_access");
     return (
       !a.admission &&
@@ -292,7 +338,9 @@ export function supportsHarnessEnvelope(version: string | undefined) {
 export function protectedChannel(id: string, protocol: string | null, mode: PermissionMode) {
   // No native job currently enforces per-action approval. The other protocols
   // have no verified system instruction receipt on these pinned builds.
-  return mode === "read_only" && id === "codex" && protocol === "app-server/stdio";
+  return (
+    (mode === "read_only" || isWriteMode(mode)) && id === "codex" && protocol === "app-server/stdio"
+  );
 }
 export const InventoryRejectionSchema = z.enum([
   "inventory_stale",
@@ -407,6 +455,7 @@ export const LocalRuntimeProtocolSchema = z
         kind: z.literal("renew"),
         lease: LeaseSchema,
         permitUntil: UtcSchema.optional(),
+        policy: RenewPolicyDecisionSchema.optional(),
       })
       .strict(),
     z.strictObject({ ...run, kind: z.literal("revoked"), fence: DecimalSchema }),
@@ -417,6 +466,15 @@ export const LocalRuntimeProtocolSchema = z
         approvalId: IdSchema,
         rpcId: IdSchema,
         effect: EffectSchema,
+        write: WriteRequestSchema.optional(),
+        authorization: z
+          .strictObject({
+            kid: IdSchema,
+            permitUntil: UtcSchema,
+            detached: z.string().regex(/^[A-Za-z0-9_-]{86}$/),
+            signature: z.string().regex(/^[A-Za-z0-9_-]{86}$/),
+          })
+          .optional(),
         decision: z.enum(["pending", "allow", "deny"]),
         lease: LeaseSchema,
       })
@@ -438,6 +496,7 @@ export const LocalRuntimeProtocolSchema = z
         eventId: IdSchema,
         code: IdSchema,
         payload: RefSchema,
+        receipt: WorktreeReceiptSchema.optional(),
       })
       .strict(),
     z.strictObject({
@@ -476,6 +535,8 @@ export const LocalRuntimeProtocolSchema = z
   .refine((f) => {
     if (f.kind === "inventory" && f.agents.some((a) => a.fullAccessAdmission))
       return f.nodeKind === "local" && !f.isolationVerified && !f.agents.some((a) => a.admission);
+    if (f.kind === "approval") return f.decision !== "pending" || !f.authorization;
+    if (f.kind === "renew") return !f.policy || f.policy.permitUntil === f.permitUntil;
     if (f.kind !== "dispatch") return true;
     const { profile, grant, lease } = f;
     const signed = f.harnessEnvelopeV1;
@@ -510,6 +571,16 @@ export const LocalRuntimeProtocolSchema = z
     )
       return false;
     if (profile && grant && profile.permissionMode !== grant.mode) return false;
+    if (grant && "isolation" in grant)
+      return (
+        !!signed &&
+        !!profile &&
+        grant.workId === f.workId &&
+        grant.isolation.deviceId === f.deviceId &&
+        grant.isolation.agentId === profile.agentId &&
+        grant.isolation.protocolVersion === signed.protocolVersion &&
+        signed.admissionDigest === grant.admissionDigest
+      );
     if (profile?.permissionMode !== "full_access" && grant?.mode !== "full_access") return true;
     return (
       grant?.mode === "full_access" &&

@@ -4,7 +4,6 @@ import { Button, Card, Field, FieldGroup, FieldLabel, Input, SectionHeading } fr
 import { useId, useState } from "react";
 import { Notice } from "../../../components/Notice";
 
-const sizes = [5, 10, 20, 50] as const;
 export function PolicyCustomizer({
   source,
   busy,
@@ -17,7 +16,10 @@ export function PolicyCustomizer({
   publish: (content: string, tuning: PolicyTuning) => void;
 }) {
   const id = useId();
-  const [tuning, set] = useState<PolicyTuning>(source.tuning ?? stageA.policyDefaults);
+  const [tuning, set] = useState<PolicyTuning>(() => {
+    const saved = source.tuning ?? stageA.policyDefaults;
+    return { ...saved, batchThreshold: 5, largeMiB: Math.min(saved.largeMiB, 10) };
+  });
   const [body, edit] = useState(() =>
     source.content
       .split("\n")
@@ -77,18 +79,7 @@ export function PolicyCustomizer({
           })}
         </div>
         <Field>
-          <FieldLabel htmlFor={id + "batch"}>批量审批起点 · {tuning.batchThreshold} 项</FieldLabel>
-          <Input
-            id={id + "batch"}
-            disabled={busy}
-            type="range"
-            min={0}
-            max={3}
-            step={1}
-            value={sizes.indexOf(tuning.batchThreshold)}
-            aria-valuetext={tuning.batchThreshold + " 项"}
-            onChange={(e) => set({ ...tuning, batchThreshold: sizes[e.target.valueAsNumber]! })}
-          />
+          <p>批量审批起点 · 5 项</p>
         </Field>
         <Field>
           <FieldLabel htmlFor={id + "size"}>大文件审批起点 · {tuning.largeMiB} MiB</FieldLabel>
@@ -97,16 +88,14 @@ export function PolicyCustomizer({
             disabled={busy}
             type="range"
             min={1}
-            max={100}
+            max={10}
             step={1}
             value={tuning.largeMiB}
             onChange={(e) => set({ ...tuning, largeMiB: e.target.valueAsNumber })}
           />
         </Field>
       </FieldGroup>
-      <p className="text-caption text-muted-foreground">
-        平台要求最迟从 5 项和 10 MiB 开始审批。选择更高的起点会触发冲突，无法发布。
-      </p>
+      <p className="text-caption text-muted-foreground">文件达到所选大小时需要审批。</p>
       <details>
         <summary aria-live="polite">
           Slot 1 摘要 {p.slot1} / 300 字 · {invalid ? "请修正规范" : "预检通过"}

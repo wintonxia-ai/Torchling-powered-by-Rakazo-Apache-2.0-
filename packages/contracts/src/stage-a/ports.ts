@@ -18,6 +18,7 @@ import type {
   Lease,
   LocalRuntimeProtocol,
   ReadonlyGrant,
+  WriteGrant,
 } from "./local-runtime.js";
 import type { Effect, PermissionFourLayerCheck } from "./permission.js";
 import type { PositionPin, PositionSixFields } from "./position.js";
@@ -31,6 +32,7 @@ import type {
   StepCandidate,
 } from "./schedule.js";
 import { ActualResourcesSchema } from "./schedule.js";
+import type { PolicyHead } from "./write-approval.js";
 
 // The composition root resolves this opaque handle to its current transaction.
 // No transport schema accepts a transaction or a database client.
@@ -195,13 +197,20 @@ export interface A4Ports {
 }
 // Only an authenticated server composition can open a reservation transaction.
 type Dispatch = Extract<LocalRuntimeProtocol, { kind: "dispatch" }>;
-type Registration<G extends ReadonlyGrant | FullAccessGrant> = Readonly<{
+type Registration<G extends ReadonlyGrant | FullAccessGrant | WriteGrant> = Readonly<{
   scope: Scope;
   dispatch: Dispatch & { grant: G; profile: HarnessTarget & { permissionMode: G["mode"] } };
 }>;
-export type RuntimeRegistration = Registration<ReadonlyGrant> | Registration<FullAccessGrant>;
+export type RuntimeRegistration =
+  | Registration<ReadonlyGrant>
+  | Registration<FullAccessGrant>
+  | Registration<WriteGrant>;
 // Legacy v1 callers still validate optional dispatch fields at the reservation boundary.
-export type ReadonlyRegistration = Readonly<{ scope: Scope; dispatch: Dispatch }>;
+export type ReadonlyRegistration = Readonly<{
+  scope: Scope;
+  dispatch: Dispatch;
+  policy?: PolicyHead;
+}>;
 export interface HarnessAdapter {
   dispatch(
     frame: Extract<LocalRuntimeProtocol, { kind: "dispatch" }>,

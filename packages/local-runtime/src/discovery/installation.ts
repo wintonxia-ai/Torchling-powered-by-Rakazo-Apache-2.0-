@@ -260,7 +260,7 @@ export function resolveInstallation(id: Id, env: NodeJS.ProcessEnv = process.env
       dsh: local && join(local, "Programs/DeepSeek Harness/DeepSeek Harness.exe"),
       cursor: undefined,
       claude_code: undefined,
-      gemini_cli: undefined,
+      gemini_cli: local && join(local, "Programs/Gemini CLI/gemini.exe"),
     }[id];
     if (fixed && existsSync(fixed)) return candidate(fixed, "standard");
     if (id === "cursor" && local) {

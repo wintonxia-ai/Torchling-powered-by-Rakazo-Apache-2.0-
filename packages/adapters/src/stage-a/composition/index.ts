@@ -1,4 +1,5 @@
 export { compileHarness, HarnessEnvelopeCompiler, lintPolicy } from "@rakazo/contracts/stage-a";
+export { reviewTerminalWrite, type TerminalReviewer } from "../../approvals/auto-review.js";
 export { checkAction } from "../access/check-action.js";
 export { type AuthorizedTurn, stageAHooks, withAuthorizedTurn } from "../access/dispatch-guard.js";
 export { type AccessSource, createAccess } from "../access/resolve.js";
@@ -26,6 +27,7 @@ export {
   resolveRuntimeHarness,
   virtualMode,
 } from "./runtime-defaults.js";
+export { activeSources, currentPolicy, hasPublishedPolicy, sourceBasis } from "./source-guard.js";
 export { streamChannel } from "./stream.js";
 export { membership, supervisionModel } from "./tenant.js";
 export { type BoundServices, connectTurn, observeAttempt } from "./turn.js";

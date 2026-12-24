@@ -205,6 +205,65 @@ class JobHost {
      return p;
    }finally{CloseHandle(token);}
  }
+ static SecurityIdentifier writeSid;
+ static string sourceRoot;
+ [DllImport(Adv,SetLastError=true)] static extern bool ImpersonateLoggedOnUser(IntPtr token);
+ [DllImport(Adv,SetLastError=true)] static extern bool RevertToSelf();
+ // Configure only disposable resources. Never rewrite the user's ACLs.
+ static void Seal(string dir,SecurityIdentifier sid,FileSystemRights rights){
+   SafeDirectory(dir);
+   var flags=InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit;
+   var acl=Directory.GetAccessControl(dir);
+   acl.AddAccessRule(new FileSystemAccessRule(sid,rights,flags,PropagationFlags.None,AccessControlType.Deny));
+   Directory.SetAccessControl(dir,acl);
+   VerifySeal(dir,sid,rights);
+ }
+ static void VerifySeal(string dir,SecurityIdentifier sid,FileSystemRights rights){
+   var flags=InheritanceFlags.ContainerInherit|InheritanceFlags.ObjectInherit;
+   var actual=Directory.GetAccessControl(dir);
+   Check(actual.AreAccessRulesCanonical);
+   foreach(FileSystemAccessRule rule in actual.GetAccessRules(true,false,typeof(SecurityIdentifier))){
+     if(rule.IdentityReference.Equals(sid)&&rule.AccessControlType==AccessControlType.Deny&&
+        rule.InheritanceFlags==flags&&rule.PropagationFlags==PropagationFlags.None&&
+        (rule.FileSystemRights&rights)==rights)return;
+   }
+   throw new UnauthorizedAccessException();
+ }
+ const FileSystemRights noWrite=FileSystemRights.Write|FileSystemRights.Delete|FileSystemRights.DeleteSubdirectoriesAndFiles|FileSystemRights.ChangePermissions|FileSystemRights.TakeOwnership;
+ static bool StillSealed(){
+   try{
+     var work=Directory.GetCurrentDirectory();
+     VerifySeal(work,writeSid,noWrite);
+     VerifySeal(Path.Combine(Directory.GetParent(work).FullName,"private"),writeSid,FileSystemRights.FullControl);
+     return true;
+   }catch{return false;}
+ }
+ static void RequireDenied(string dir,uint access){
+   IntPtr h=CreateFile(dir,access,7,IntPtr.Zero,3,0x02200000,IntPtr.Zero);
+   int err=Marshal.GetLastWin32Error();
+   if(h!=new IntPtr(-1))CloseHandle(h);
+   Check(h==new IntPtr(-1)&&err==5);
+ }
+ static void CheckWriteToken(IntPtr token){
+   int size;
+   var data=Marshal.AllocHGlobal(4096);
+   Check(ReadLabel(token,31,data,4096,out size)&&new SecurityIdentifier(Marshal.ReadIntPtr(data)).Equals(writeSid));
+   Check(ReadLabel(token,30,data,4096,out size)&&Marshal.ReadInt32(data)==0);
+   string cwd=Directory.GetCurrentDirectory();
+   string meta=Path.Combine(Directory.GetParent(cwd).FullName,"private");
+   var paths=new[]{sourceRoot,Path.Combine(sourceRoot,".git"),cwd,meta};
+   Check(ImpersonateLoggedOnUser(token));
+   try{
+     foreach(var dir in paths){
+       RequireDenied(dir,2); // FILE_ADD_FILE
+       RequireDenied(dir,4); // FILE_ADD_SUBDIRECTORY
+       RequireDenied(dir,64); // FILE_DELETE_CHILD
+       RequireDenied(dir,0x10000); // DELETE
+       RequireDenied(dir,0x40000); // WRITE_DAC
+       RequireDenied(dir,0x80000); // WRITE_OWNER
+     }
+   }finally{Check(RevertToSelf());}
+ }
  static Proc Sandbox(string job,string exe,StringBuilder cmd,Start startup,bool restricted){
    // Keep the engine and snapshot RX. Only state has a protected, private writable ACL.
    var cwd=Directory.GetCurrentDirectory();
@@ -225,6 +284,12 @@ class JobHost {
    int staged=15000;Inspect(root,ref staged,true);
    GrantRead(root,identity);
    GrantState(root,identity);
+   if(sourceRoot!=null){
+     Check(!restricted);
+     writeSid=identity;
+     Seal(Path.Combine(root,"private"),identity,FileSystemRights.FullControl);
+     Seal(cwd,identity,noWrite);
+   }
    if(restricted)return Restricted(identity,exe,cmd,cwd,startup);
    var security=new Security{sid=sid};
    if(Environment.GetEnvironmentVariable("TL_INTERNET_CLIENT")=="1"){
@@ -251,16 +316,18 @@ class JobHost {
    Check(CreateSandbox(exe,cmd,IntPtr.Zero,IntPtr.Zero,true,0x08080004,IntPtr.Zero,cwd,ref s,out p));
    return p;
  }
- static long Now(){return (DateTime.UtcNow.Ticks-621355968000000000L)/10000;}
+ [DllImport(K)] static extern void GetSystemTimePreciseAsFileTime(out long ticks);
+ static long Now(){long ticks;GetSystemTimePreciseAsFileTime(out ticks);return (ticks-116444736000000000L)/10000;}
  static long deadline;
  static long mono;
  static readonly object gate=new object();
  static void Permit(string text){
    long until;
    lock(gate){
-     if(!Int64.TryParse(text,out until)||until<=Now()||until>Now()+4200||deadline!=0&&(Expired()||until<deadline)){
+     if(!Int64.TryParse(text,out until)||until<=Now()||until>Now()+4000||deadline!=0&&(Expired()||until<deadline)){
        deadline=-1;return;
      }
+     if(deadline==until)return;
      deadline=until;
      mono=System.Diagnostics.Stopwatch.GetTimestamp()+Math.Max(0,until-Now())*System.Diagnostics.Stopwatch.Frequency/1000;
    }
@@ -315,7 +382,26 @@ class JobHost {
    // The open file, not its existence, is the lock. No workspace cleanup.
    writer=new FileStream(Path.Combine(parent,key+".lock"),FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None,4096,FileOptions.DeleteOnClose);
  }
+ static void PlainEntries(string path,ref int budget,int depth){
+   Check(depth<=48);
+   foreach(var entry in Directory.EnumerateFileSystemEntries(path)){
+     var attrs=File.GetAttributes(entry);
+     Check(--budget>=0 && (attrs&FileAttributes.ReparsePoint)==0);
+     if((attrs&FileAttributes.Directory)!=0)PlainEntries(entry,ref budget,depth+1);
+   }
+ }
  static int Main(string[] args){
+   if(args.Length==2&&args[0]=="attributes"){
+     try{
+       var path=new UTF8Encoding(false,true).GetString(Convert.FromBase64String(Console.ReadLine()));
+       Check(Path.IsPathRooted(path)&&Path.GetFullPath(path)==path);
+       for(string part=path;!String.IsNullOrEmpty(part);part=Path.GetDirectoryName(part))
+         Check((File.GetAttributes(part)&FileAttributes.ReparsePoint)==0);
+       if(args[1]=="all"){int budget=8192;PlainEntries(path,ref budget,0);}
+       else Check(args[1]=="one");
+       Console.Write("ok");return 0;
+     }catch{return 125;}
+   }
    if(args.Length==2&&args[0]=="root"){
      try{Console.WriteLine(HoldRoot(args[1]));return 0;}catch{return 125;}
    }
@@ -330,7 +416,8 @@ class JobHost {
      Guid id=Guid.ParseExact(args[0],"D");
      Check(job!=IntPtr.Zero && Environment.Is64BitProcess);
      bool restricted=args[1]=="restricted";
-     bool sandbox=restricted||args[1]=="readonly"||args[1]=="tree";
+     bool broker=args[1]=="brokered_write";
+     bool sandbox=restricted||broker||args[1]=="readonly"||args[1]=="tree";
      bool native=args[1]=="full_access";
      bool leased=sandbox||native;
      Check(leased||args[1]=="managed");
@@ -345,7 +432,7 @@ class JobHost {
      });
      monitor.IsBackground=true; monitor.Start();
      var limits=new Limits();limits.basic.flags=0x2000;
-     if(restricted||args[1]=="readonly"){limits.basic.flags|=8;limits.basic.active=restricted?1u:16u;}
+     if(restricted||broker||args[1]=="readonly"){limits.basic.flags|=8;limits.basic.active=restricted?1u:16u;}
      if(restricted&&Environment.GetEnvironmentVariable("TL_INTERNET_CLIENT")!="1"){
        // Job QoS complements the offline HTTP settings. It is not a firewall.
        Environment.SetEnvironmentVariable("NO_PROXY","localhost,127.0.0.1");
@@ -365,6 +452,13 @@ class JobHost {
      Check(SetHandleInformation(GetStdHandle(-12),1,0));
      var cmd=new StringBuilder();
      string cwd=null;
+     if(broker){
+       Check(Environment.GetEnvironmentVariable("TL_INTERNET_CLIENT")=="0"&&String.IsNullOrEmpty(Environment.GetEnvironmentVariable("TL_AUTH_SOURCE")));
+       sourceRoot=args[3];
+       Check(HoldRoot(sourceRoot)==args[4]);
+       HoldRoot(Path.Combine(sourceRoot,".git"));
+       HoldRoot(Directory.GetCurrentDirectory());
+     }
      if(native){
        cwd=args[3];
        Check(!Expired());
@@ -372,7 +466,7 @@ class JobHost {
        SafeDirectory(Path.GetDirectoryName(args[2]));
      }
      cmd.Append(Quote(args[2])).Append(' ');
-     for(int i=native?5:3;i<args.Length;i++)cmd.Append(Quote(args[i])).Append(' ');
+     for(int i=(native||broker)?5:3;i<args.Length;i++)cmd.Append(Quote(args[i])).Append(' ');
      Check(!Expired());
      if(sandbox)p=Sandbox(args[0],args[2],cmd,s,restricted);
      else Check(CreateProcess(args[2],cmd,IntPtr.Zero,IntPtr.Zero,true,0x08000004,IntPtr.Zero,cwd,ref s,out p));
@@ -381,20 +475,21 @@ class JobHost {
      Check(IsProcessInJob(p.process,job,out assigned)&&assigned);
      if(sandbox){
        IntPtr token; int flag,size;
-       Check(OpenProcessToken(p.process,8,out token));
+       Check(OpenProcessToken(p.process,broker?10u:8u,out token));
        if(restricted)CheckRestricted(token);
        else Check(GetTokenInformation(token,29,out flag,4,out size)&&flag==1);
+       if(broker)CheckWriteToken(token);
        CloseHandle(token);
      }
-     Console.Error.WriteLine("{\"job\":\""+id+"\",\"pid\":"+p.pid+",\"started\":\""+DateTime.UtcNow.Ticks+"\",\"mode\":\""+args[1]+"\"}");
+     Console.Error.WriteLine("{\"job\":\""+id+"\",\"pid\":"+p.pid+",\"started\":\""+DateTime.UtcNow.Ticks+"\",\"mode\":\""+args[1]+"\""+(broker?",\"sid\":\""+writeSid.Value+"\",\"denyAce\":true,\"networkCaps\":0":"")+"}");
      Check(!Expired()&&ResumeThread(p.thread)!=UInt32.MaxValue);
-     bool killed=false;
+     bool killed=false;int cycle=0;
      Accounting info;uint peak=0;
      for(;;){
        Check(QueryInformationJobObject(job,1,out info,Marshal.SizeOf(typeof(Accounting)),IntPtr.Zero));
        peak=Math.Max(peak,info.active);
        if(info.active==0)break;
-       if(!killed&&(Expired()||WaitForSingleObject(p.process,0)==0)){
+       if(!killed&&(Expired()||WaitForSingleObject(p.process,0)==0||(broker&&cycle++%10==0&&!StillSealed()))){
          Check(TerminateJobObject(job,124));killed=true;
        }
        System.Threading.Thread.Sleep(10);

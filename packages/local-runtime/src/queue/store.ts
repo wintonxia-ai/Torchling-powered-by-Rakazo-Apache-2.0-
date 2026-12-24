@@ -20,6 +20,23 @@ export function queuePath(dir: string, origin: string, deviceId: string) {
 }
 export class Queue {
   private db: DatabaseSync;
+  private pending = new Map<string, Map<string, string>>();
+  // Deliberately volatile. No approval survives reconnection or process restart.
+  expectApproval(request: Frame<"approval">) {
+    const row = this.row(request.runId);
+    const map = this.pending.get(request.runId) ?? new Map<string, string>();
+    if (
+      row.state !== "running" ||
+      row.command_id !== request.commandId ||
+      request.decision !== "pending" ||
+      digest(JSON.parse(row.lease)) !== digest(request.lease) ||
+      map.has(request.approvalId) ||
+      map.size >= 32
+    )
+      throw Error("approval unavailable");
+    map.set(request.approvalId, digest(request));
+    this.pending.set(request.runId, map);
+  }
   constructor(path: string) {
     this.db = new DatabaseSync(path);
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA busy_timeout=3000;
@@ -28,6 +45,7 @@ export class Queue {
  CREATE TABLE IF NOT EXISTS checkpoint(run_id TEXT PRIMARY KEY REFERENCES commands(run_id),through_seq INTEGER NOT NULL DEFAULT 0,workspace_ref TEXT,session_ref TEXT,turn_ref TEXT,process_ref TEXT,lock_ref TEXT);`);
   }
   close() {
+    this.pending.clear();
     if (this.db.isOpen) this.db.close();
   }
   private atomic<T>(fn: () => T) {
@@ -122,6 +140,7 @@ export class Queue {
       .map((r) => String(r.run_id));
   }
   stop(run: string) {
+    this.pending.delete(run);
     this.db
       .prepare(
         "UPDATE commands SET state=CASE state WHEN 'queued' THEN 'cancelled' ELSE 'stopping' END WHERE run_id=? AND state IN ('queued','running','unknown')",
@@ -129,6 +148,7 @@ export class Queue {
       .run(run);
   }
   finish(run: string, exited: boolean) {
+    this.pending.delete(run);
     this.db
       .prepare(
         "UPDATE commands SET state=? WHERE run_id=? AND state IN ('running','stopping','unknown')",
@@ -237,6 +257,14 @@ export class Queue {
       digest(previous) !== digest(live)
     )
       throw Error("approval unavailable");
+    if (f.kind === "approval") {
+      const pending = this.pending.get(f.runId);
+      const expected = pending?.get(f.approvalId);
+      pending?.delete(f.approvalId);
+      const { authorization: _authorization, ...body } = f;
+      if (!expected || expected !== digest({ ...body, decision: "pending" }))
+        throw Error("approval conflict");
+    }
     return f;
   }
   append(input: unknown) {

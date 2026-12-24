@@ -149,3 +149,41 @@ it.each([
   a.protocolVersion = "unknown";
   expect(supportsTarget(facts, profile)).toBe(false);
 });
+it.each(["approve_writes", "workspace_write_approved"] as const)(
+  "requires matching fresh isolation for %s",
+  (permissionMode) => {
+    const facts = inventoryFacts(sample()),
+      agent = facts.agents[0]!;
+    const p = { ...target, permissionMode };
+    facts.runtimeVersion = "3.0.9";
+    agent.supportedPermissionModes = [permissionMode];
+    agent.admission = {
+      binaryDigest: "a".repeat(64),
+      hostDigest: "b".repeat(64),
+      rootRef: "c".repeat(64),
+    };
+    expect(supportsTarget(facts, p)).toBe(false);
+    agent.isolation = {
+      mode: permissionMode,
+      deviceId: p.deviceId,
+      agentId: "codex",
+      protocolVersion: "app-server/stdio",
+      runtimeVersion: "3.0.9",
+      binaryVersion: agent.binaryVersion!,
+      sourceRootRef: agent.admission.rootRef,
+      worktreeRef: "d".repeat(64),
+      baseCommit: "e".repeat(40),
+      proofDigest: "f".repeat(64),
+      sandboxVerified: true,
+      jobVerified: true,
+      sourceReadOnly: true,
+      expiresAt: new Date(Date.now() + 30000).toISOString(),
+    };
+    expect(supportsTarget(facts, p)).toBe(true);
+    expect(supportsTarget({ ...facts, runtimeVersion: "3.0.8" }, p)).toBe(false);
+    expect(supportsTarget(facts, { ...p, deviceId: "other" })).toBe(false);
+    expect(supportsTarget({ ...facts, isolationVerified: false }, p)).toBe(false);
+    agent.isolation.expiresAt = new Date(0).toISOString();
+    expect(supportsTarget(facts, p)).toBe(false);
+  },
+);

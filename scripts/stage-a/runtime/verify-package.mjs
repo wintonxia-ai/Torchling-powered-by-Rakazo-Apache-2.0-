@@ -2,6 +2,7 @@ import { createHash, createPublicKey, timingSafeEqual, verify } from "node:crypt
 import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { crc32, inflateRawSync } from "node:zlib";
 
 export const nodeVersion = "24.24.0";
 // The current Windows builder imports this list. Unix packages ship only the POSIX launcher.
@@ -152,6 +153,99 @@ export function prepareSbom(dir, out, trust, target = process) {
   return digest;
 }
 
+// The standalone Windows candidate is a deterministic ZIP32 archive with
+// its own inventory. It is distinct from the bundled-Node installer manifest.
+export function verifyWindowsCandidate(path, expected) {
+  const bytes = readFileSync(path);
+  const sha = sha256(bytes);
+  if (!match(sha, expected)) throw Error("Archive digest mismatch");
+  const entries = [
+    "torchling-runtime.cmd",
+    "bin/main.mjs",
+    "bin/JobHost.exe",
+    "VERSION.json",
+    "README-使用说明.txt",
+    "LICENSE",
+    "NOTICE",
+    "ZOD-LICENSE",
+    "SHA256SUMS.txt",
+  ];
+  const end = bytes.length - 22;
+  const u32 = (i) => bytes.readUInt32LE(i),
+    u16 = (i) => bytes.readUInt16LE(i);
+  function requireEntry(ok) {
+    if (!ok) throw Error("Invalid Windows candidate");
+  }
+  requireEntry(
+    u32(end) === 0x06054b50 &&
+      u16(end + 10) === entries.length &&
+      u16(end + 8) === entries.length &&
+      u16(end + 20) === 0,
+  );
+  const directory = u32(end + 16);
+  let offset = 0,
+    central = directory;
+  const files = new Map();
+  for (const name of entries) {
+    const size = Buffer.byteLength(name);
+    requireEntry(
+      u32(offset) === 0x04034b50 &&
+        u16(offset + 6) === 0x800 &&
+        u16(offset + 8) === 8 &&
+        u16(offset + 26) === size &&
+        u16(offset + 28) === 0,
+    );
+    requireEntry(
+      u32(central) === 0x02014b50 &&
+        u32(central + 42) === offset &&
+        u16(central + 30) === 0 &&
+        u16(central + 32) === 0 &&
+        bytes.subarray(offset + 4, offset + 28).equals(bytes.subarray(central + 6, central + 30)),
+    );
+    requireEntry(
+      bytes.toString("utf8", offset + 30, offset + 30 + size) === name &&
+        bytes.toString("utf8", central + 46, central + 46 + size) === name,
+    );
+    const at = offset + 30 + size,
+      next = at + u32(offset + 18);
+    const data = inflateRawSync(bytes.subarray(at, next), { maxOutputLength: 16 * 1024 * 1024 });
+    requireEntry(
+      data.length === u32(offset + 22) && crc32(data) === u32(offset + 14) && data.length > 0,
+    );
+    files.set(name, data);
+    offset = next;
+    central += 46 + size;
+  }
+  requireEntry(offset === directory && central === end && central - directory === u32(end + 12));
+  const sums = files.get("SHA256SUMS.txt").toString();
+  files.delete("SHA256SUMS.txt");
+  requireEntry(
+    sums === Array.from(files, ([name, data]) => sha256(data) + "  " + name + "\r\n").join(""),
+  );
+  const v = JSON.parse(files.get("VERSION.json").toString());
+  requireEntry(
+    v.version === "3.0.9" &&
+      v.runtimeVersion === v.version &&
+      v.arch === "x64" &&
+      v.platform === "win32" &&
+      v.protocolVersion === 1 &&
+      v.writeEnabled === false &&
+      v.geminiExecution === false &&
+      v.harnessEnvelope.nativeExecution === false &&
+      match(sha256(files.get("bin/main.mjs")), v.mainSha256) &&
+      match(sha256(files.get("bin/JobHost.exe")), v.jobHostSha256) &&
+      files.get("bin/main.mjs").includes(v.jobHostSha256),
+  );
+  return {
+    verified: true,
+    runtimeVersion: v.version,
+    sha256: sha,
+    entries: entries.length,
+    mainSha256: v.mainSha256,
+    jobHostSha256: v.jobHostSha256,
+  };
+}
+
 export function input() {
   const { values } = parseArgs({
     options: {
@@ -173,7 +267,12 @@ export function input() {
     throw Error("Expected --dir DIR with --sha256 HEX or --signature FILE --public-key PEM");
   return { dir: resolve(values.dir), trust: values };
 }
-if (import.meta.main) {
+if (import.meta.main && process.argv[2] === "--zip") {
+  const { values } = parseArgs({
+    options: { zip: { type: "string" }, sha256: { type: "string" } },
+  });
+  console.log(JSON.stringify(verifyWindowsCandidate(values.zip, values.sha256)));
+} else if (import.meta.main) {
   const { dir, trust } = input();
   const target = { platform: trust.platform ?? process.platform, arch: trust.arch ?? process.arch };
   if (trust["prepare-sbom"]) {

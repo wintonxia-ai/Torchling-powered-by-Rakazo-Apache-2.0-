@@ -4,6 +4,8 @@ import { IdSchema } from "@rakazo/contracts/stage-a";
 import { AppServer as ManagedServer } from "../../../adapters/src/providers/agent-cli/codex-app-server/index.js";
 import { snapshotTools } from "../mcp/files.js";
 import { tools } from "../mcp/readonly.tool-definition.js";
+import type { GeminiChannel } from "./gemini-channel.js";
+import type { Inspection } from "./inspection.js";
 import type { Delta, Harness, HarnessEvent, Wire } from "./session.js";
 
 const channels = new Map<string, Delta["channel"]>([
@@ -16,6 +18,8 @@ const channels = new Map<string, Delta["channel"]>([
 export type SnapshotScope = {
   work: string;
   state?: string;
+  inspection?: Inspection;
+  gemini?: GeminiChannel;
   guard(): void;
   native?: { mode: "full_access"; model: string };
 };
@@ -31,6 +35,7 @@ export function appServer(wire: Wire, snapshot?: SnapshotScope): Harness {
       ? {
           cwd: snapshot.work,
           state: snapshot.state,
+          inspection: snapshot.inspection,
           definitions: tools,
           invoke(name, args) {
             snapshot.guard();
