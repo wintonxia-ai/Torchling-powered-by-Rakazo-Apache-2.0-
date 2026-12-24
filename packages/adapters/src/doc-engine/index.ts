@@ -1,6 +1,10 @@
 export type { OfficeCollabProvider } from "@rakazo/contracts/doc-engine";
+export * from "../providers/dwg/libredwg/index.js";
 export * from "../providers/office/onlyoffice/index.js";
 export * from "./blob-store.js";
+export * from "./cad-cache.js";
+export * from "./cad-output.js";
+export * from "./cad-sandbox.js";
 export * from "./content-inspector.js";
 export * from "./doc-tools.tool-definition.js";
 export * from "./office-collab.js";

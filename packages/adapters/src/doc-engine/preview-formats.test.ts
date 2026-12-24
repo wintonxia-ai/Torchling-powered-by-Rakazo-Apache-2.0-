@@ -117,3 +117,31 @@ it("rejects link entries, duplicate keys, invalid CRC, ZIP64 and compression bom
   expect(() => inspectContent("a.zip", archive({ É: "a", "e\u0301": "b" }))).toThrow();
   expect(() => inspectContent("a.zip", archive({ "a.txt": "a".repeat(60000) }))).toThrow();
 });
+
+it("recognizes the Visio OPC graph only, with safe relationships", () => {
+  const files = {
+    "[Content_Types].xml":
+      '<Types><Override PartName="/visio/document.xml" ContentType="application/vnd.ms-visio.drawing.main+xml"/></Types>',
+    "_rels/.rels":
+      '<Relationships><Relationship Type="http://schemas.microsoft.com/visio/2010/relationships/document" Target="visio/document.xml" Id="r1"/></Relationships>',
+    "visio/document.xml": "<VisioDocument/>",
+    "visio/pages/pages.xml": "<Pages><Page ID='1'/></Pages>",
+  };
+  expect(inspectContent("a.vsdx", archive(files)).mime).toContain("visio");
+  const cases: Record<string, string>[] = [
+    { "visio/document.xml": "<Other/>" },
+    { "visio/document.xml": "<!DOCTYPE foo><VisioDocument/>" },
+    { "visio/embeddings/x.bin": "ole" },
+    {
+      "visio/pages/_rels/page1.xml.rels":
+        '<Relationships><Relationship Target="https://outside.invalid/" /></Relationships>',
+    },
+    {
+      "visio/_rels/document.xml.rels":
+        '<Relationships><Relationship Target="&#x2f;/outside.invalid" /></Relationships>',
+    },
+    { "visio/vbaProject.bin": "x" },
+  ];
+  for (const changes of cases)
+    expect(() => inspectContent("a.vsdx", archive({ ...files, ...changes }))).toThrow();
+});

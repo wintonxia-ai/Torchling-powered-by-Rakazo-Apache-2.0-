@@ -9,6 +9,7 @@ import type { ProxyOptions, UserConfig } from "vite";
 import { createServer, loadConfigFromFile, preview } from "vite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DEVICE_SOCKET, RUNTIME_SOCKET, STATUS_SOCKET } from "./api-proxy.js";
+import { previewPages } from "./preview-middleware.js";
 
 const configFile = path.resolve(import.meta.dirname, "../vite.config.ts");
 const cleanup: (() => Promise<void>)[] = [];
@@ -68,6 +69,18 @@ async function useStandInApi() {
 }
 
 describe("vite.config", () => {
+  it("omits only redundant single-module preload hints and preserves HTML and parallel imports", async () => {
+    vi.spyOn(process, "cwd").mockReturnValue(path.dirname(configFile));
+    const loaded = await loadConfigFromFile({ command: "build", mode: "production" }, configFile);
+    const preload = loaded?.config.build?.modulePreload;
+    if (!preload || typeof preload !== "object" || !preload.resolveDependencies)
+      throw Error("missing preload resolver");
+    const resolve = preload.resolveDependencies,
+      host = { hostId: "main.js", hostType: "js" as const };
+    expect(resolve("a.js", ["a.js"], host)).toEqual([]);
+    expect(resolve("a.js", ["a.js", "b.js"], host)).toEqual(["a.js", "b.js"]);
+    expect(resolve("a.js", ["a.js"], { ...host, hostType: "html" })).toEqual(["a.js"]);
+  });
   it.each([undefined, "6300"])(
     "reads the root environment port, with shell override %s",
     async (shellPort) => {
@@ -163,4 +176,34 @@ describe("vite.config", () => {
     ).resolves.toBe(101);
     await expect(upgrade(port, "evil.example")).resolves.toBe(404);
   });
+});
+
+it("limits WASM permission to the two opaque geometry pages and refuses ambient credentials", async () => {
+  const page = previewPages(
+    { sandboxOrigin: undefined, sandboxParent: undefined },
+    async () => "void 0",
+  );
+  async function load(url: string, headers: Record<string, string> = {}) {
+    const out = new http.ServerResponse(
+      new http.IncomingMessage(new (await import("node:net")).Socket()),
+    );
+    await page({ url, method: "GET", headers } as http.IncomingMessage, out, () => {
+      throw Error("escaped sandbox route");
+    });
+    return out;
+  }
+  for (const id of ["formats", "model", "cad2d", "cad3d", "bim", "extra", "cadcloud"]) {
+    const url = `/file-preview/${id}.html`,
+      r = await load(url);
+    expect(r.statusCode).toBe(200);
+    const csp = String(r.getHeader("Content-Security-Policy"));
+    expect(csp).toContain("connect-src 'none'");
+    expect(csp).toContain("script-src 'sha256-");
+    expect(csp).not.toMatch(/script-src[^;]*blob:/);
+    expect(csp.includes("'wasm-unsafe-eval'")).toBe(["cad3d", "bim"].includes(id));
+    expect(csp).not.toMatch(/'unsafe-eval'|allow-same-origin|https:/);
+    const forbidden: Record<string, string>[] = [{ cookie: "x" }, { authorization: "x" }];
+    for (const headers of forbidden) expect((await load(url, headers)).statusCode).toBe(403);
+    expect((await load(`${url}?q`)).statusCode).toBe(403);
+  }
 });

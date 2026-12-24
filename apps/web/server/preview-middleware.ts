@@ -9,7 +9,7 @@ import net from "node:net";
 import path from "node:path";
 import type { Duplex } from "node:stream";
 import { wuyingScreenPolicy } from "@rakazo/adapters/wuying-screen-policy";
-import type { DesktopStackProbeResponse } from "@rakazo/contracts";
+import type { DesktopStackProbeResponse, SandboxAdapter } from "@rakazo/contracts";
 import {
   appContentSecurityPolicy,
   COMPUTER_SCREEN_RUNTIME_PATH,
@@ -605,8 +605,9 @@ const sandboxStyle =
   "html,body,#root{margin:0;height:100%;overflow:auto;color-scheme:light dark;font:14px system-ui,sans-serif}*{box-sizing:border-box}canvas,img{max-width:100%}#root>pre{padding:12px 20px;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.75}" +
   // The isolated model frame has no application stylesheet. Size the WebGL
   // surface and its selection overlay together, including at high pixel ratios.
-  "#root>section{display:flex;flex-direction:column;height:100%}#root>section>.flex{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px}" +
-  "#root>section>.relative{position:relative;min-height:0;flex:1}section canvas,section canvas+svg{position:absolute;inset:0;width:100%;height:100%;touch-action:none}" +
+  "#root>div:has(>section){height:100%}.cad-model{flex:1;min-height:16rem}section:has(>canvas){min-height:20rem}section>canvas{min-height:16rem;width:100%;flex:1;touch-action:none}" +
+  "#root>section,#root>div>section,.cad-model>section{display:flex;flex-direction:column;height:100%}section>.flex{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px}" +
+  "section>.relative{position:relative;min-height:0;flex:1}section>.relative>canvas,section canvas+svg{position:absolute;inset:0;width:100%;height:100%;touch-action:none}" +
   "section canvas+svg,section output{pointer-events:none}section output{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);background:Canvas;padding:6px}" +
   "section button{display:inline-flex;align-items:center;gap:4px;padding:4px 8px;border-radius:6px;border:1px solid ButtonBorder;font:inherit}section button svg{width:16px;height:16px}section button[aria-pressed=true]{background:Highlight;color:HighlightText}";
 function scriptHash(text: string) {
@@ -614,7 +615,7 @@ function scriptHash(text: string) {
 }
 export function previewPages(
   { sandboxOrigin, sandboxParent }: Pick<WebServerSettings, "sandboxOrigin" | "sandboxParent">,
-  script: (id: "formats" | "model") => Promise<string>,
+  script: (id: SandboxAdapter["id"]) => Promise<string>,
 ): Middleware {
   const preview = sandboxOrigin ? new URL(sandboxOrigin) : undefined;
   const host = preview?.host;
@@ -627,12 +628,9 @@ export function previewPages(
     }
     const pathname = req.url?.split("?", 1)[0] ?? "";
     if (!isolated && !pathname.startsWith("/file-preview/")) return next();
-    const id =
-      pathname === "/file-preview/formats.html"
-        ? "formats"
-        : pathname === "/file-preview/model.html"
-          ? "model"
-          : undefined;
+    const id = (["formats", "model", "cad2d", "cad3d", "bim", "cadcloud", "extra"] as const).find(
+      (name) => pathname === `/file-preview/${name}.html`,
+    );
     res.setHeader("Cache-Control", "private, no-store");
     res.setHeader("Referrer-Policy", "no-referrer");
     res.setHeader("X-Content-Type-Options", "nosniff");
@@ -669,7 +667,7 @@ export function previewPages(
           "worker-src blob:",
           "img-src blob:",
           `frame-ancestors ${sandboxParent ?? "'self'"}`,
-          `script-src ${scriptHash(js)}`,
+          `script-src ${scriptHash(js)}${id === "cad3d" || id === "bim" ? " 'wasm-unsafe-eval'" : ""}`,
           `style-src ${scriptHash(sandboxStyle)}`,
         ].join("; "),
       );

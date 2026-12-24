@@ -6,8 +6,17 @@ import { canEdit } from "../doc-host/types";
 export const segmentLimit = 1024 * 1024;
 type Mode = "view" | "read" | "comment" | "edit";
 
+export function cadAdapter(ext: string): SandboxAdapter["id"] | undefined {
+  if (/^dxf$/i.test(ext)) return "cad2d";
+  if (/^dwg$/i.test(ext)) return "cadcloud";
+  if (/^(step|stp|iges|igs)$/i.test(ext)) return "cad3d";
+  if (/^ifc$/i.test(ext)) return "bim";
+  if (/^(vsdx|eml|msg|7z|rar|mpp)$/i.test(ext)) return "extra";
+}
 export class PreviewAdapterRegistry {
   resolve(meta: PreviewMeta, mode: Mode): SandboxAdapter["id"] | undefined {
+    const cad = cadAdapter(meta.ext);
+    if (cad) return cad;
     if (/^(glb|gltf|obj|stl|3mf|mtl)$/i.test(meta.ext)) return "model";
     if (/^(zip|ofd|svg|tiff?|heic|heif|xmind|drawio)$/i.test(meta.ext)) return "formats";
     if (

@@ -1,5 +1,13 @@
-import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { randomBytes, randomUUID } from "node:crypto";
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { request as connect } from "node:http";
 import { request as connectTls } from "node:https";
@@ -10,14 +18,17 @@ import { createOfficeProvider } from "@rakazo/adapters/doc-engine";
 import type { CollabEngine, CollabPort, RoomBinding } from "@rakazo/contracts/doc-engine";
 import { requireDoc, retireCollabBinding } from "@rakazo/db/doc-engine";
 import { Hono } from "hono";
+import type { AppHandles } from "../../app.js";
 import { assertBinding } from "../../doc-collab/room.js";
 import { restore, seedNative, snapshot } from "../../doc-collab/schema.js";
 import type { Docs } from "../../routes/torchling-documents/acl-and-tickets.js";
 import type { InternalKeys } from "../../routes/torchling-documents/collab-internal.js";
 import { collabInternal } from "../../routes/torchling-documents/collab-internal.js";
 import type { CollabServices } from "../../routes/torchling-documents/collab-session.js";
+import type { CadRoutes } from "../../routes/torchling-documents/index.js";
 import { nativePort } from "../../routes/torchling-documents/native-store.js";
 import { officeIds, officeStore } from "../../routes/torchling-documents/office-store.js";
+import type { P2Docs } from "../../routes/torchling-documents/resumable-uploads.js";
 
 export const yjsPath = "/api/v1/torchling/documents/collab/yjs";
 export interface CollabFactories
@@ -65,6 +76,166 @@ export function guardLevel(path: string) {
   }
   return "seal";
 }
+const GiB = 2 ** 30;
+type Claims = { at: number; owner: "rooms" | "cad"; token?: string };
+export function sharedBudget(gate: string) {
+  // One trusted local filesystem for all API instances. An abandoned lock or
+  // reservation closes admission until an operator reconciles the supervisor.
+  const waitCell = new Int32Array(new SharedArrayBuffer(4));
+  const ledger = `${gate}.reservations`;
+  function update<T>(change: (state: Claims | undefined) => [Claims, T]): T {
+    const lock = `${ledger}.lock`;
+    // Both room admission and release are synchronous. Only wait for another
+    // process's short critical section. Never reclaim a lock on a timeout.
+    const until = performance.now() + 175;
+    let fd: number;
+    for (;;) {
+      try {
+        fd = openSync(lock, "wx", 0o600);
+        break;
+      } catch (error) {
+        const left = until - performance.now();
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST" || left <= 0) throw error;
+        Atomics.wait(waitCell, 0, 0, Math.min(5, left));
+        if (performance.now() >= until) throw error;
+      }
+    }
+    try {
+      const prior: Claims | undefined = existsSync(ledger)
+        ? JSON.parse(readFileSync(ledger, "utf8"))
+        : undefined;
+      if (prior !== undefined)
+        requireDoc(
+          prior &&
+            Number.isSafeInteger(prior.at) &&
+            (prior.owner === "rooms" || prior.owner === "cad") &&
+            (prior.token === undefined ||
+              (typeof prior.token === "string" && prior.owner === "cad")),
+        );
+      const [next, result] = change(prior);
+      writeFileSync(`${ledger}.next`, JSON.stringify(next), { flag: "wx", mode: 0o600 });
+      renameSync(`${ledger}.next`, ledger);
+      return result;
+    } finally {
+      closeSync(fd);
+      unlinkSync(lock);
+    }
+  }
+  function claim(owner: Claims["owner"], expectedAt?: number) {
+    try {
+      return update((prior) => {
+        const { at, level, sample: s } = JSON.parse(readFileSync(gate, "utf8"));
+        const age = Date.now() - at;
+        requireDoc(
+          level === "open" &&
+            Number.isSafeInteger(at) &&
+            age >= 0 &&
+            age < 15000 &&
+            s.at === at &&
+            (!prior || prior.at <= at) &&
+            !prior?.token &&
+            (prior?.at !== at || (owner === "rooms" && prior?.owner === owner)),
+        );
+        requireDoc(
+          s.psi === 0 &&
+            s.swap === 0 &&
+            s.oomKills === 0 &&
+            s.quota > 0 &&
+            Number.isSafeInteger(s.quota) &&
+            s.quota <= 50 * GiB &&
+            Number.isSafeInteger(s.peak) &&
+            s.peak >= 0 &&
+            Number.isSafeInteger(s.available),
+        );
+        // The legacy guard does not report room usage. Cover all potential
+        // room growth even for CAD-only processes on the same host.
+        const reserve = (owner === "cad" ? 9 : 5) * GiB;
+        requireDoc(s.available - reserve >= 29 * GiB && s.peak + reserve <= 33.4 * GiB);
+        if (owner === "cad") requireDoc(expectedAt === at);
+        const token = owner === "cad" ? randomUUID() : undefined;
+        const state = { at, owner, token };
+        return [state, state];
+      });
+    } catch {
+      return undefined;
+    }
+  }
+  return {
+    admitRoom: () => !!claim("rooms"),
+    reserveCad(sampleAt: number) {
+      const token = claim("cad", sampleAt)?.token;
+      if (!token) return;
+      let released = false;
+      return () => {
+        if (released) return;
+        update((prior) => {
+          requireDoc(prior?.token === token);
+          return [{ at: Math.max(prior.at, Date.now()), owner: "cad" }, true];
+        });
+        released = true;
+      };
+    },
+  };
+}
+
+export interface CadRuntime extends CadRoutes {
+  bindLeaseClient(client: AppHandles["prisma"]): void | Promise<void>;
+  purgeDerived(org: string, id: string): Promise<void>;
+  stop(): Promise<void>;
+}
+export type CadFactory = (
+  docs: P2Docs,
+  signal: AbortSignal,
+  reserveCad: ReturnType<typeof sharedBudget>["reserveCad"],
+) => CadRuntime;
+let cadSetup:
+  | {
+      factory: CadFactory;
+      budget: ReturnType<typeof sharedBudget>;
+      runtime?: CadRuntime;
+      bound?: boolean;
+      stop?: Promise<void>;
+    }
+  | undefined;
+export function configureCad(factory: CadFactory, gate: string) {
+  requireDoc(!cadSetup);
+  cadSetup = { factory, budget: sharedBudget(gate) };
+}
+export function attachCad(d: P2Docs, signal: AbortSignal): CadRoutes | undefined {
+  const setup = cadSetup;
+  if (!setup) return;
+  requireDoc(!setup.runtime && !signal.aborted);
+  const runtime = setup.factory(d, signal, setup.budget.reserveCad);
+  setup.runtime = runtime;
+  const previous = d.purgeDerived;
+  d.purgeDerived = async (org, id) => {
+    await runtime.purgeDerived(org, id);
+    await previous?.(org, id);
+  };
+  return {
+    get available() {
+      return cadSetup === setup && setup.bound === true && !signal.aborted && runtime.available;
+    },
+    mountCad: (app, docs) => runtime.mountCad(app, docs),
+  };
+}
+export async function bindLeaseClient(client: AppHandles["prisma"]) {
+  const setup = cadSetup;
+  if (!setup?.runtime) return;
+  await setup.runtime.bindLeaseClient(client);
+  setup.bound = true;
+}
+export async function stopCad() {
+  const setup = cadSetup;
+  if (!setup) return;
+  setup.bound = false;
+  if (setup.runtime) {
+    setup.stop ??= setup.runtime.stop();
+    await setup.stop;
+  }
+  if (cadSetup === setup) cadSetup = undefined;
+}
+
 export function assembleCollab(d: Docs, setup: Setup) {
   const { factories: f, keys, gate } = setup;
   const ports: CollabServices["ports"] = {};
@@ -107,7 +278,10 @@ export function assembleCollab(d: Docs, setup: Setup) {
     seedNative: f.seedNative,
     validateState: f.validateState,
     resolveCredential: f.resolveCredential,
-    admit: (engine, bytes) => guardLevel(gate) === "open" && f.admit(engine, bytes),
+    admit: (engine, bytes) =>
+      guardLevel(gate) === "open" &&
+      f.admit(engine, bytes) &&
+      (!cadSetup || cadSetup.budget.admitRoom()),
     freezeWrites: () => guardLevel(gate) === "seal",
   };
   d.collab = services;

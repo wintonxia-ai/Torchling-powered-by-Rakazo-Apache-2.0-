@@ -1,6 +1,9 @@
 import type { ByteSource, PreviewMeta, PreviewResult, SandboxAdapter } from "@rakazo/contracts";
+import type { SandboxTools } from "@rakazo/contracts/cad-preview";
+import { cadSummary } from "@rakazo/contracts/cad-preview";
 import { segmentLimit } from "../PreviewAdapterRegistry";
-
+import { permitsAsset, permitsPart } from "./cad-resources";
+export const protocolV2 = "torchling.preview.v2";
 export const protocol = "torchling.preview.v1";
 export const maxBytes = 200 * 1024 * 1024;
 export function validResult(value: unknown): value is PreviewResult {
@@ -41,7 +44,9 @@ export function validResult(value: unknown): value is PreviewResult {
   );
 }
 
-type BridgeOptions = {
+export type BridgeOptions = {
+  tools?: SandboxTools;
+  ready?: () => void;
   id: SandboxAdapter["id"];
   meta: PreviewMeta;
   src: ByteSource;
@@ -52,9 +57,13 @@ type BridgeOptions = {
 
 export function mountSandbox(
   root: HTMLElement,
-  { id, meta, src, signal, result, fail }: BridgeOptions,
+  { id, meta, src, signal, result, fail, tools, ready: onReady }: BridgeOptions,
 ) {
   signal.throwIfAborted();
+  const v2 = id !== "formats" && id !== "model";
+  if (v2 !== !!tools) throw Error("缺少预览能力");
+  const wire = v2 ? protocolV2 : protocol;
+  const summary = tools ? cadSummary.parse(tools.summary) : undefined;
   const frame = document.createElement("iframe");
   const origin = import.meta.env.RAKAZO_PREVIEW_ORIGIN || location.origin;
   // Same-origin deployments must support credentialless navigation, including the first request.
@@ -74,6 +83,12 @@ export function mountSandbox(
   let port: MessagePort | undefined;
   let seq = 0;
   let pending = 0;
+  let assets = 0,
+    assetBytes = 0,
+    parts = 0,
+    partBytes = 0,
+    requests = 0;
+  const requested = new Set<string>();
   let ready = false;
   const timeout = setTimeout(() => stop(Error("预览超时")), 30000);
   function dispose() {
@@ -84,7 +99,7 @@ export function mountSandbox(
     controller.abort();
     if (port) {
       port.onmessage = port.onmessageerror = null;
-      port.postMessage({ protocol, session, type: "close" });
+      port.postMessage({ protocol: wire, session, type: "close" });
       port.close();
       port = undefined;
     }
@@ -97,9 +112,69 @@ export function mountSandbox(
   }
   async function receive({ data }: MessageEvent) {
     if (lifetime.aborted) return;
-    if (data?.protocol !== protocol || data.session !== session || data.seq !== ++seq)
+    if (data?.protocol !== wire || data.session !== session || data.seq !== ++seq)
       throw Error("无效的预览会话");
+    if (v2) {
+      const fields: Record<string, string[]> = {
+        read: ["offset", "length"],
+        ready: [],
+        failed: [],
+        result: ["value"],
+        asset: ["key"],
+        part: ["kind", "offset", "length"],
+        lost: [],
+        unavailable: [],
+      };
+      if (
+        !Object.hasOwn(fields, data.type) ||
+        !Object.keys(data).every((key) =>
+          ["protocol", "session", "type", "seq", ...fields[data.type]!].includes(key),
+        )
+      )
+        throw Error("预览消息无效");
+      if ((data.type === "lost" || data.type === "unavailable") && (id === "cad3d" || id === "bim"))
+        throw Error("LOCAL_CAPABILITY_LOST");
+      if (data.type === "asset") {
+        if (
+          !tools ||
+          !permitsAsset(id, meta.ext, data.key) ||
+          requested.has(data.key) ||
+          assets >= 4 ||
+          ++requests > 17
+        )
+          throw Error("资源未授权");
+        requested.add(data.key);
+        assets++;
+        try {
+          const bytes = await tools.asset(
+            data.key,
+            AbortSignal.any([lifetime, AbortSignal.timeout(20000)]),
+          );
+          if (
+            !(bytes instanceof ArrayBuffer) ||
+            !bytes.byteLength ||
+            bytes.byteLength > 8 * segmentLimit ||
+            assetBytes + bytes.byteLength > 24 * segmentLimit
+          )
+            throw Error("资源超限");
+          assetBytes += bytes.byteLength;
+          if (!lifetime.aborted)
+            port?.postMessage({ protocol: wire, session, type: "asset", seq: data.seq, bytes }, [
+              bytes,
+            ]);
+        } catch (error) {
+          if (data.key.startsWith("font-sc-")) {
+            if (!lifetime.aborted)
+              port?.postMessage({ protocol: wire, session, type: "missing", seq: data.seq });
+          } else throw error;
+        } finally {
+          assets--;
+        }
+        return;
+      }
+    }
     if (data.type === "ready" && !ready) {
+      onReady?.();
       ready = true;
       clearTimeout(timeout);
       return;
@@ -115,26 +190,47 @@ export function mountSandbox(
     }
     const { offset, length } = data;
     if (
-      data.type !== "read" ||
+      (data.type !== "read" && !(v2 && data.type === "part")) ||
       !Number.isSafeInteger(offset) ||
       offset < 0 ||
       !Number.isSafeInteger(length) ||
       length < 1 ||
       length > segmentLimit ||
-      offset + length > meta.size ||
+      (data.type === "read" && offset + length > meta.size) ||
       pending >= 16
     )
       throw Error("预览读取失败");
     pending++;
     try {
-      const bytes = await src.read(
-        offset,
-        length,
-        AbortSignal.any([lifetime, AbortSignal.timeout(20000)]),
-      );
+      const token = AbortSignal.any([lifetime, AbortSignal.timeout(20000)]);
+      let bytes: ArrayBuffer;
+      if (data.type === "part") {
+        if (
+          !summary ||
+          !tools ||
+          !permitsPart(id, summary, data.kind) ||
+          parts >= 4 ||
+          partBytes + length > 64 * segmentLimit
+        )
+          throw Error("部件未授权");
+        const spec = summary.parts.find((p) => p.kind === data.kind)!;
+        if (offset + length > spec.size) throw Error("部件越界");
+        partBytes += length;
+        parts++;
+        try {
+          const part = await tools.part(data.kind, token);
+          token.throwIfAborted();
+          bytes = await part.source.read(offset, length, token);
+        } finally {
+          parts--;
+        }
+      } else bytes = await src.read(offset, length, token);
+      token.throwIfAborted();
       if (bytes.byteLength !== length) throw Error("预览读取不完整");
       if (!lifetime.aborted)
-        port?.postMessage({ protocol, session, type: "bytes", seq: data.seq, bytes }, [bytes]);
+        port?.postMessage({ protocol: wire, session, type: "bytes", seq: data.seq, bytes }, [
+          bytes,
+        ]);
     } finally {
       pending--;
     }
@@ -151,7 +247,7 @@ export function mountSandbox(
       return;
     if (
       data?.type !== "hello" ||
-      data.protocol !== protocol ||
+      data.protocol !== wire ||
       data.challenge !== challenge ||
       ports.length !== 1 ||
       !ports[0]
@@ -167,7 +263,13 @@ export function mountSandbox(
       mime: /^[\w+./-]+$/.test(meta.mime) ? meta.mime : "application/octet-stream",
       label: `预览.${meta.ext}`,
     };
-    port.postMessage({ type: "mount", protocol, session, meta: clean });
+    port.postMessage({
+      type: "mount",
+      protocol: wire,
+      session,
+      meta: clean,
+      ...(summary ? { summary } : {}),
+    });
   }
   frame.title = "只读文件预览";
   frame.className = "min-h-0 w-full flex-1 border-0";

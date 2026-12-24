@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
+import { cadExtension } from "@rakazo/contracts/cad-preview";
 import type { Scope } from "@rakazo/core/node/torchlink-assertion";
 import { getMailRange, liveMail } from "@rakazo/core/node/torchlink-assertion";
-import { fileMime } from "../governance/rich-file-preview.js";
+import { fileMime, identifyUpload } from "../governance/rich-file-preview.js";
 import { mailLimit } from "./mail-attachments.js";
 
 const safe = {
@@ -46,6 +47,13 @@ async function exactBody(response: Response, range: string, length: number) {
   }
 }
 
+const segment = 1048576;
+const digest = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");
+// Short lived, user and revision bound evidence only. No attachment bytes or document identifiers.
+const inspected = new Map<string, { expires: number; hashes: string[] }>();
+const transfer = (status: number) =>
+  Response.json({ code: "AUTHORIZED_TRANSFER_REQUIRED" }, { status, headers: safe });
+let inspecting = 0;
 export async function attachmentPreview(
   req: Request,
   scope: Scope,
@@ -68,14 +76,61 @@ export async function attachmentPreview(
     const file = matches[0];
     if (matches.length !== 1 || !file?.downloadable || !mail.revision.trim()) return denied(403);
     const size = file.sizeBytes;
-    if (!size || !Number.isSafeInteger(size) || size < 1 || size > mailLimit) return denied(413);
+    if (!size || !Number.isSafeInteger(size) || size < 1 || size > mailLimit) return transfer(413);
+    const ext = /\.([a-z0-9]{1,16})$/i.exec(file.name)?.[1]?.toLowerCase();
+    if (!ext) return denied(415);
+    const cad = cadExtension.safeParse(ext).success;
+    if (
+      cad &&
+      (ext === "dwg" ||
+        size >
+          segment *
+            (/^(eml|msg|mpp)$/.test(ext) ? 8 : /^(dxf|step|stp|iges|igs|ifc)$/.test(ext) ? 15 : 25))
+    )
+      return transfer(415);
     const version = createHash("sha256")
-      .update(JSON.stringify([scope.org, scope.userId, scope.spaceId, id, mail.contentDigest]))
+      .update(
+        JSON.stringify([
+          scope.org,
+          scope.userId,
+          scope.spaceId,
+          thread,
+          message,
+          id,
+          mail.revision,
+          mail.contentDigest,
+        ]),
+      )
       .digest("hex");
     const etag = `"${version}"`;
     if (!content) {
-      const ext = /\.([a-z0-9]{1,16})$/i.exec(file.name)?.[1]?.toLowerCase();
-      if (!ext) return denied(415);
+      if (cad) {
+        if (inspecting >= 2) return denied(429);
+        inspecting++;
+        try {
+          if (!(await authorized())) return denied(403);
+          const bytes = Buffer.alloc(size),
+            hashes: string[] = [];
+          for (let i = 0; i < size; i += segment) {
+            signal.throwIfAborted();
+            const last = Math.min(i + segment, size) - 1;
+            const data = await exactBody(
+              await getMailRange(scope, thread, message, id, i, last, signal),
+              `bytes ${i}-${last}/${size}`,
+              last - i + 1,
+            );
+            bytes.set(data, i);
+            hashes.push(digest(data));
+          }
+          if (!identifyUpload(file.name, bytes)) return denied(415);
+          if ((await current()).contentDigest !== mail.contentDigest) return denied(409);
+          if (!(await authorized()) || signal.aborted) return denied(403);
+          if (inspected.size >= 256) inspected.delete(inspected.keys().next().value!);
+          inspected.set(version, { expires: Date.now() + 120000, hashes });
+        } finally {
+          inspecting--;
+        }
+      }
       return Response.json(
         {
           ext,
@@ -97,8 +152,27 @@ export async function attachmentPreview(
         headers: { ...safe, "content-range": `bytes */${size}` },
       });
     const part = `bytes ${start}-${end}/${size}`;
-    const source = await getMailRange(scope, thread, message, id, start, end, signal);
-    const data = await exactBody(source, part, end - start + 1);
+    const data = new Uint8Array(end - start + 1);
+    if (cad) {
+      const proof = inspected.get(version);
+      if (!proof || proof.expires <= Date.now()) return denied(409);
+      for (let i = Math.floor(start / segment) * segment; i <= end; i += segment) {
+        const last = Math.min(i + segment, size) - 1;
+        const bytes = await exactBody(
+          await getMailRange(scope, thread, message, id, i, last, signal),
+          `bytes ${i}-${last}/${size}`,
+          last - i + 1,
+        );
+        if (digest(bytes) !== proof.hashes[i / segment]) return denied(409);
+        data.set(
+          bytes.subarray(Math.max(0, start - i), Math.min(segment, end - i + 1)),
+          Math.max(0, i - start),
+        );
+      }
+    } else {
+      const source = await getMailRange(scope, thread, message, id, start, end, signal);
+      data.set(await exactBody(source, part, end - start + 1));
+    }
     if ((await current()).contentDigest !== mail.contentDigest) return denied(409);
     if (!(await authorized()) || signal.aborted) return denied(403);
     return new Response(data, {

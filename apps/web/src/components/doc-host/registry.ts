@@ -1,7 +1,12 @@
 import type { ComponentType } from "react";
 import { createElement, lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
-import { documentSource, ticketAdapter, ticketMeta } from "../rich-preview/PreviewAdapterRegistry";
+import {
+  cadAdapter,
+  documentSource,
+  ticketAdapter,
+  ticketMeta,
+} from "../rich-preview/PreviewAdapterRegistry";
 import { mountSandbox } from "../rich-preview/sandbox/bridge";
 import {
   checkTicket,
@@ -210,14 +215,16 @@ const sandbox: DocumentEditorAdapter = {
     const id = ticketAdapter(t) ?? (t.ext.toLowerCase() === "csv" ? "formats" : undefined);
     if (!id) throw new DocumentError(422, "NO_ADAPTER");
     const signal = callbacks.signal ?? new AbortController().signal;
-    const dispose = mountSandbox(container, {
-      id,
-      meta: ticketMeta(t),
-      src: documentSource(t),
-      signal,
-      result: callbacks.onPreviewResult,
-      fail: (e) => callbacks.onError?.(e),
-    });
+    const dispose = cadAdapter(t.ext)
+      ? (await import("./cad-preview")).mountCad(container, t, callbacks, signal)
+      : mountSandbox(container, {
+          id,
+          meta: ticketMeta(t),
+          src: documentSource(t),
+          signal,
+          result: callbacks.onPreviewResult,
+          fail: (e) => callbacks.onError?.(e),
+        });
     callbacks.onReadOnlyPreview?.();
     return {
       dispose,
@@ -295,6 +302,7 @@ export class EditorPluginRegistry {
     this.adapters.sort((a, b) => b.priority - a.priority);
   }
   resolve(t: Ticket) {
+    if (cadAdapter(t.ext)) return sandbox;
     if (!sheetPreview(t) && t.collab?.engine === "office") return office;
     if (!sheetPreview(t) && !t.collab && ticketAdapter(t)) return sandbox;
     const mode = t.derivedPerm === "read" ? "view" : t.derivedPerm;

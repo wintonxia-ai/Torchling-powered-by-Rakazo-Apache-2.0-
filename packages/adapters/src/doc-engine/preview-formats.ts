@@ -3,6 +3,19 @@ import { DocError } from "@rakazo/db/doc-engine";
 import { XMLValidator } from "fast-xml-parser";
 
 export const previewMimes = {
+  dxf: "image/vnd.dxf",
+  dwg: "image/vnd.dwg",
+  step: "model/step",
+  stp: "model/step",
+  iges: "model/iges",
+  igs: "model/iges",
+  ifc: "application/x-step",
+  vsdx: "application/vnd.ms-visio.drawing",
+  eml: "message/rfc822",
+  msg: "application/vnd.ms-outlook",
+  "7z": "application/x-7z-compressed",
+  rar: "application/vnd.rar",
+  mpp: "application/vnd.ms-project",
   ofd: "application/ofd",
   xmind: "application/vnd.xmind.workbook",
   drawio: "application/vnd.jgraph.mxfile",
@@ -86,6 +99,55 @@ function documentRoot(bytes: Buffer) {
 }
 
 export function checkContainerRoot(ext: string, path: string, data: Buffer) {
+  if (ext === "vsdx") {
+    check(/^(?:\[Content_Types\]\.xml|(?:_rels|visio|docProps)\/[\w./-]+)$/.test(path));
+    if (path.endsWith("/")) return;
+    if (/^visio\/media\/[\w-]+\.(?:png|jpg|jpeg)$/.test(path)) {
+      check(
+        path.endsWith(".png")
+          ? data.toString("hex", 0, 8) === "89504e470d0a1a0a"
+          : data.readUInt16BE(0) === 0xffd8,
+      );
+      return;
+    }
+    check(/\.(?:rels|xml)$/.test(path) && !/embeddings|oleObject|vba|activex|macro/i.test(path));
+    const root = documentRoot(data);
+    const xml = data.toString();
+    check(
+      !/<!|(?:javascript|vbscript|file|data)\s*:|(?:vbaProject|oleObject|macroEnabled|ActiveX|<[\w:.-]*ForeignData)\b|\b(?:href|src|on\w+)\s*=/i.test(
+        xml,
+      ),
+    );
+    if (path.endsWith(".rels")) {
+      check(root === "Relationships" && !/TargetMode\s*=|&/.test(xml));
+      for (const tag of xml.matchAll(/<(?:[\w.-]+:)?Relationship\s[^<>]*>/g)) {
+        const target = /\sTarget\s*=\s*["']([^"']+)["']/.exec(tag[0])?.[1];
+        check(
+          target && /^\/?[\w.-]+(?:\/[\w.-]+)*$/.test(target) && !target.split("/").includes(".."),
+        );
+      }
+      if (path === "_rels/.rels")
+        check(
+          /<(?:[\w.-]+:)?Relationship\s[^<>]*\bTarget\s*=\s*["']\/?visio\/document\.xml["']/.test(
+            xml,
+          ) && /\/relationships\/document["']/.test(xml),
+        );
+    }
+    if (path === "[Content_Types].xml")
+      check(
+        root === "Types" &&
+          /<Override\s(?=[^<>]*PartName=["']\/visio\/document\.xml["'])(?=[^<>]*ContentType=["']application\/vnd\.ms-visio\.drawing\.main\+xml["'])/.test(
+            xml,
+          ),
+      );
+    if (!path.endsWith(".rels") && path !== "[Content_Types].xml") {
+      const content = xml.replace(/\sxmlns(?::[\w.-]+)?\s*=\s*(?:"[^"]*"|'[^']*')/g, "");
+      check(!/(?:https?|ftp):|\\\\|<[\w.-]*:?Hyperlink\b|&#(?:x[0-9a-f]+|[0-9]+);/i.test(content));
+    }
+    if (path === "visio/document.xml") check(root === "VisioDocument");
+    if (path === "visio/pages/pages.xml")
+      check(root === "Pages" && /<(?:[\w.-]+:)?Page[\s>]/.test(xml));
+  }
   if (ext === "ofd" && path === "OFD.xml")
     check(documentRoot(data) === "OFD" && /<(?:[\w.-]+:)?DocRoot[\s>]/.test(data.toString()));
   if (ext === "3mf" && path === "3D/3dmodel.model") check(documentRoot(data) === "model");

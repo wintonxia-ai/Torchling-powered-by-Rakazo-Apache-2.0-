@@ -17,7 +17,7 @@ import {
 import { canSubscribe, mountTorchlingDocuments } from "../../routes/torchling-documents/index.js";
 import type { P2Docs } from "../../routes/torchling-documents/resumable-uploads.js";
 import { connectPath } from "../stage-a-gateway/gateway.js";
-import { attachCollab, yjsPath } from "./collab-runtime.js";
+import { attachCad, attachCollab, stopCad, yjsPath } from "./collab-runtime.js";
 import type { Mount } from "./status.js";
 
 export const documentPath = "/api/v1/torchling/documents/ws";
@@ -64,7 +64,8 @@ export function mountDocumentRuntime(
     },
   };
   const native = attachCollab(docs, m.live.signal);
-  const stop = mountTorchlingDocuments(app, docs);
+  const cad = attachCad(docs, m.live.signal);
+  const stop = mountTorchlingDocuments(app, docs, app, cad);
   const { signal } = m.live;
   signal.addEventListener(
     "abort",
@@ -73,7 +74,8 @@ export function mountDocumentRuntime(
       for (const ws of server.clients) ws.terminate();
       server.close();
       listeners.clear();
-      void docs.pool.end();
+      if (cad) void stopCad().finally(() => docs.pool.end());
+      else void docs.pool.end();
     },
     { once: true },
   );

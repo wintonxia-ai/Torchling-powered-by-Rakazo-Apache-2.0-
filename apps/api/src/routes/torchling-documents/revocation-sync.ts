@@ -91,6 +91,7 @@ export async function syncProjection(d: Docs, a: DocActor, id: string, authority
           : "freeze_readonly_and_reissue_read_ticket",
     });
   }
+  const invalidated = invalidateDerived(d, id);
   for (const room of event.rooms) {
     const port = d.collab?.ports[room.engine];
     if (!port) continue;
@@ -110,10 +111,29 @@ export async function syncProjection(d: Docs, a: DocActor, id: string, authority
     };
     await port.revoke(room, notice).catch(() => d.onMaintenanceError?.("projection"));
   }
+  await invalidated;
   return event.epochs;
 }
 export function referenced(d: Docs, key: string) {
   return engineTx(d.pool, d.org, (tx) => referencedDocumentBlob(tx, d.org, key));
+}
+// The durable cache owner must tombstone before unlinking. Retry transient failures
+// on this instance too, without delaying websocket revocation or room retirement.
+const outstanding = new WeakMap<Docs, Set<string>>();
+export async function invalidateDerived(d: Docs, id: string, required = false) {
+  if (!d.purgeDerived) return;
+  try {
+    await d.purgeDerived(d.org, id);
+    outstanding.get(d)?.delete(id);
+  } catch (error) {
+    const pending = outstanding.get(d) ?? new Set<string>();
+    if (pending.size < 4096) {
+      pending.add(id);
+      outstanding.set(d, pending);
+    }
+    d.onMaintenanceError?.("expiry");
+    if (required) throw error;
+  }
 }
 export async function purgeExpired(d: Docs) {
   const rows = await engineTx(
@@ -147,6 +167,7 @@ export async function purgeExpired(d: Docs) {
         source.release();
       }
     }
+    await invalidateDerived(d, id, true);
     const params = [d.org, id];
     const blobs = await engineTx(
       d.pool,
@@ -168,7 +189,6 @@ export async function purgeExpired(d: Docs) {
       requireDoc(store, "BACKEND_UNAVAILABLE", 503);
       await store.remove(b.storage_key);
     }
-    await d.purgeDerived?.(d.org, id);
     await engineTx(d.pool, d.org, async (tx) => {
       await docLock(tx, d.org, id);
       if (
@@ -351,6 +371,8 @@ export function maintenance(d: Docs) {
   }, 3600000);
   const expiry = setInterval(() => {
     scheduleCustomerPurge(d.org);
+    for (const id of Array.from(outstanding.get(d) ?? []).slice(0, 16))
+      void invalidateDerived(d, id);
     void retireExpiredRooms(d).catch(() => d.onMaintenanceError?.("expiry"));
   }, 30000);
   gc.unref();

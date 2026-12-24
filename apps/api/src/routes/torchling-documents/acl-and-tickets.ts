@@ -1,5 +1,6 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { BlobStore, DocRunService } from "@rakazo/adapters/doc-engine";
+import { cadExtension } from "@rakazo/contracts/cad-preview";
 import type { Pool } from "@rakazo/db";
 import type { DirectCheck, DocActor, MediaConfig, TicketProof } from "@rakazo/db/doc-engine";
 import {
@@ -359,6 +360,7 @@ export function wrapCollabTickets(app: Hono, d: Docs) {
     if (!d.collab || c.req.method !== "POST" || c.res.status !== 200) return;
     const result = await c.res.clone().json();
     if (result.ok === true && result.security_state === "verified") {
+      if (cadExtension.safeParse(result.ticket.ext).success) return;
       const ticket = describeTicket(d, result.ticket, pinnedOpens.has(c.req.raw));
       c.res = c.json({
         ...result,
@@ -445,6 +447,12 @@ export function mountAcl(app: Hono, d: Docs) {
       d.media,
       input.revisionId ? "read" : input.mode,
     );
+    if (cadExtension.safeParse(ticket.ext).success)
+      requireDoc(
+        ticket.derivedPerm === "read" && !ticket.canAiPropose && !ticket.saveUrl,
+        "READ_ONLY_FORMAT",
+        403,
+      );
     return c.json({
       ok: true,
       security_state: "verified",

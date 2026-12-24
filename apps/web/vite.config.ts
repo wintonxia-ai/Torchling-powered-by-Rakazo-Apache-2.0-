@@ -34,6 +34,9 @@ import { dedupeTldtsTrie } from "./server/tldts-trie.js";
 export default defineConfig(({ command, mode }) => {
   // Names this build in every API request; the dev server has none, so the handshake stays off.
   let inventory: Record<string, unknown> = {};
+  // A dynamic import cannot run until its importer and all static imports
+  // are loaded. Avoid repeating those URLs in the runtime preload table.
+  const loadedBy = new Map<string, Set<string>>();
   const buildId = command === "build" ? buildIdAt(new Date()) : "";
   const rootEnv = loadEnv(mode, path.resolve(import.meta.dirname, "../.."), "");
   const cert = process.env.TORCHLING_DEV_CERT;
@@ -55,6 +58,15 @@ export default defineConfig(({ command, mode }) => {
   }
   return {
     build: {
+      modulePreload: {
+        resolveDependencies(file, deps, { hostId, hostType }) {
+          if (hostType !== "js") return deps;
+          const pending = deps.filter((dep) => !loadedBy.get(hostId)?.has(dep));
+          // When only the import target remains the browser already requests it
+          // via import(). Keep the parallel hints for every multi-chunk graph.
+          return pending.length === 1 && pending[0] === file ? [] : pending;
+        },
+      },
       sourcemap: mode === "development" || process.env.VITE_BUILD_SOURCEMAP === "1",
       rolldownOptions: {
         output: {
@@ -75,7 +87,29 @@ export default defineConfig(({ command, mode }) => {
       "import.meta.env.RAKAZO_PREVIEW_ORIGIN": JSON.stringify(settings.sandboxOrigin ?? ""),
     },
     plugins: [
-      previewSandboxBuild(),
+      previewSandboxBuild(import.meta.dirname),
+      {
+        name: "deduplicate-static-module-preloads",
+        apply: "build",
+        generateBundle: {
+          order: "pre",
+          handler(_options, bundle) {
+            loadedBy.clear();
+            for (const entry of Object.values(bundle))
+              if (entry.type === "chunk") {
+                if (
+                  Object.keys(entry.modules).some((file) =>
+                    /(?:^|\/)node_modules\/(?:dxf-parser|@kenjiuno\/msgreader|buffer)\//.test(
+                      file.replaceAll("\\", "/"),
+                    ),
+                  )
+                )
+                  throw Error("Isolated parser dependency in web application");
+                loadedBy.set(entry.fileName, new Set(entry.imports));
+              }
+          },
+        },
+      },
       {
         name: "stage-a-web-inventory",
         apply: "build",

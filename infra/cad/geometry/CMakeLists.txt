@@ -1,0 +1,13 @@
+cmake_minimum_required(VERSION 3.22)
+project(cad_geometry LANGUAGES CXX)
+find_package(OpenCASCADE REQUIRED)
+find_package(OpenSSL REQUIRED)
+find_package(ZLIB REQUIRED)
+find_package(nlohmann_json 3.11 REQUIRED)
+find_package(Python3 3.11 COMPONENTS Development.Embed REQUIRED)
+add_executable(cad-geometry convert.cpp step.cpp ifc.cpp bom.cpp orthographic.cpp)
+target_compile_features(cad-geometry PRIVATE cxx_std_20)
+target_include_directories(cad-geometry SYSTEM PRIVATE ${OpenCASCADE_INCLUDE_DIR})
+target_link_directories(cad-geometry PRIVATE ${OpenCASCADE_LIBRARY_DIR})
+target_link_libraries(cad-geometry PRIVATE TKDESTEP TKDEIGES TKXCAF TKCAF TKLCAF TKDE TKXSBase
+  TKMesh TKTopAlgo TKBRep TKMath TKernel TKG3d Python3::Python OpenSSL::Crypto ZLIB::ZLIB nlohmann_json::nlohmann_json)

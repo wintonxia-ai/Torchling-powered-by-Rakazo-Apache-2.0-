@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { cadExtension } from "@rakazo/contracts/cad-preview";
 import type {
   CollabEngine,
   DocumentPermission,
@@ -228,6 +229,8 @@ export async function withTicket<T>(
       actorType: "human",
     };
     const d = await lockDocument(tx, a, t.doc_id);
+    if (cadExtension.safeParse(d.asset.ext).success)
+      requireDoc(need === "read" && t.derived_perm === "read", "READ_ONLY_FORMAT", 403);
     const grant = await authorize(d, need);
     requireDoc(
       d.tickets.some((row) => row.id === t.id) &&
@@ -312,6 +315,15 @@ async function ticket(d: Locked, r: Revision, perm: DocumentPermission, media: b
   requireDoc(expires);
   return { id, token, expires };
 }
+export function ticketPermission(
+  asset: Locked["asset"],
+  pinned: boolean,
+  grant: DocumentPermission,
+  mode?: DocumentPermission,
+): DocumentPermission {
+  if (pinned || cadExtension.safeParse(asset.ext).success || previewOnly(asset)) return "read";
+  return mode && rank[mode] < rank[grant] ? mode : grant;
+}
 export function openTicket(
   pool: Pool,
   a: DocActor,
@@ -327,12 +339,7 @@ export function openTicket(
     const r = await readRevision(d, revisionId);
     const asset = d.asset,
       pinned = r.id !== asset.current_revision_id;
-    const perm =
-      pinned || previewOnly(asset)
-        ? "read"
-        : mode && rank[mode] < rank[g.effective_perm]
-          ? mode
-          : g.effective_perm;
+    const perm = ticketPermission(asset, pinned, g.effective_perm, mode);
     const api = await ticket(d, r, perm, false);
     let mediaStreamUrl: string | undefined;
     if (media && /^(audio|video)\//.test(asset.detected_mime)) {
@@ -417,6 +424,7 @@ export async function commitRevision(
   writer?: { channel: CollabEngine; binding: RoomBinding } | { channel: "wopi" | "range" },
 ) {
   const { tx, a, asset } = d;
+  requireDoc(!cadExtension.safeParse(asset.ext).success, "READ_ONLY_FORMAT", 403);
   await authorize(d, "edit");
   await collabWriteGuard.assertCanWrite(
     d,

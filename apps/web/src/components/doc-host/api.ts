@@ -25,15 +25,21 @@ export class DocumentError extends Error {
     readonly conflict?: Conflict,
   ) {
     super(
-      status === 422
-        ? "文件安全检查未通过，已停止预览。"
-        : status === 403
-          ? "无权访问此文档。"
-          : status === 401
-            ? "文档授权已失效，请重新打开。"
-            : status === 409
-              ? "版本已变化，请重新核对。"
-              : "无法读取文档，请检查连接后重试。",
+      code === "capability_disabled"
+        ? "此文件的只读预览尚未启用。"
+        : code === "queue_full" || code === "resource_pressure"
+          ? "转换服务繁忙，请稍后重试。"
+          : code === "timed_out"
+            ? "文件转换超时，请稍后重试。"
+            : status === 422
+              ? "文件安全检查未通过，已停止预览。"
+              : status === 403
+                ? "无权访问此文档。"
+                : status === 401
+                  ? "文档授权已失效，请重新打开。"
+                  : status === 409
+                    ? "版本已变化，请重新核对。"
+                    : "无法读取文档，请检查连接后重试。",
     );
   }
 }
@@ -315,8 +321,16 @@ export async function stream(
   path: string,
   body?: unknown,
   range?: string,
+  release?: "DELETE",
 ) {
   requireActive(t, signal);
+  if (
+    release &&
+    (!/^cad\/jobs\/[\da-f-]{36}$/i.test(path.slice(streamPrefix(t).length)) ||
+      body !== undefined ||
+      range)
+  )
+    throw new DocumentError(422, "INVALID_ADDRESS");
   const headers = new Headers({ Authorization: `Bearer ${t.scopeToken}` });
   if (range) headers.set("Range", range);
   if (body !== undefined) headers.set("Content-Type", "application/json");
@@ -328,7 +342,7 @@ export async function stream(
       cache: "no-store",
       redirect: "error",
       referrerPolicy: "no-referrer",
-      method: body === undefined ? "GET" : "POST",
+      method: release ?? (body === undefined ? "GET" : "POST"),
       body: JSON.stringify(body),
     }),
   );

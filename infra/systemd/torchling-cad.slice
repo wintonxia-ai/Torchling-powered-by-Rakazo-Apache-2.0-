@@ -1,0 +1,10 @@
+[Unit]
+Description=Torchling isolated CAD conversion budget
+
+[Slice]
+MemoryAccounting=yes
+CPUAccounting=yes
+MemoryMax=4G
+MemorySwapMax=0
+CPUQuota=200%
+TasksMax=160

@@ -5,14 +5,14 @@ const scope = { userId: "u", spaceId: "s", org: "org", role: "member" } as const
 const url = "https://work.invalid/preview?threadId=t&messageId=m&attachmentId=a";
 const authorized = vi.fn(async () => true);
 const upstream = vi.fn<typeof fetch>();
-function metadata(revision = "1", sizeBytes = 5, downloadable = true) {
+function metadata(revision = "1", sizeBytes = 5, downloadable = true, name = "file.zip") {
   return Response.json({
     threadId: "t",
     messageId: "m",
     subject: "Test",
     snippet: "data",
     revision,
-    attachmentsMeta: [{ id: "a", name: "file.zip", sizeBytes, downloadable }],
+    attachmentsMeta: [{ id: "a", name, sizeBytes, downloadable }],
   });
 }
 function part(body = "bc", range = "bytes 1-2/5") {
@@ -101,4 +101,31 @@ it("discards in-flight bytes on upstream revision changes or a lost session", as
     expect(result.status).toBe(status);
     expect(result.body).toBeNull();
   }
+});
+
+it("requires authorized transfer for DWG and cloud-sized mail before requesting any range", async () => {
+  for (const [name, size] of [
+    ["a.dwg", 128],
+    ["a.stp", 15 * 1048576 + 1],
+  ] as const) {
+    upstream.mockResolvedValueOnce(metadata("1", size, true, name));
+    const r = await attachmentPreview(new Request(url), scope, false, authorized);
+    expect(r.status).toBe(415);
+    expect(await r.json()).toEqual({ code: "AUTHORIZED_TRANSFER_REQUIRED" });
+  }
+  expect(upstream).toHaveBeenCalledTimes(2);
+});
+it("verifies local mail structure and rejects byte drift even under the same mail revision", async () => {
+  const s = "From: me@test.invalid\r\nSubject: OK\r\n\r\nhello";
+  const meta = () => metadata("1", s.length, true, "a.eml");
+  const body = (v: string) => part(v, `bytes 0-${s.length - 1}/${s.length}`);
+  upstream.mockResolvedValueOnce(meta()).mockResolvedValueOnce(body("a".repeat(s.length)));
+  expect((await attachmentPreview(new Request(url), scope, false, authorized)).status).toBe(415);
+  upstream
+    .mockResolvedValueOnce(meta())
+    .mockResolvedValueOnce(body(s))
+    .mockResolvedValueOnce(meta())
+    .mockResolvedValueOnce(meta())
+    .mockResolvedValueOnce(body(s.replace("hello", "world")));
+  expect((await read()).status).toBe(409);
 });

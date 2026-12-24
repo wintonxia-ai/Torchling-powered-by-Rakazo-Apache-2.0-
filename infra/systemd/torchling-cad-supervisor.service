@@ -1,0 +1,43 @@
+[Unit]
+Description=Torchling local CAD conversion supervisor
+After=docker.service
+Requires=docker.service
+RequiresMountsFor=/srv/torchling/collab-cache
+ConditionPathIsMountPoint=/srv/torchling/collab-cache
+ConditionPathExists=/etc/torchling-cad/approved.json
+ConditionPathExists=/run/torchling-collab/guard.json
+
+[Service]
+Type=simple
+User=torchling-cad
+Group=torchling-cad-api
+SupplementaryGroups=docker torchling-collab
+Slice=torchling-cad.slice
+OOMScoreAdjust=800
+StateDirectory=torchling-cad
+StateDirectoryMode=0700
+RuntimeDirectory=torchling-cad
+RuntimeDirectoryMode=0750
+WorkingDirectory=/opt/torchling
+ExecStart=/usr/bin/node /opt/torchling/scripts/stage-a/v1135/cad-supervisor.mjs
+UMask=0007
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=145
+KillMode=mixed
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ReadWritePaths=/srv/torchling/collab-cache
+LimitNOFILE=256
+
+[Install]
+WantedBy=multi-user.target

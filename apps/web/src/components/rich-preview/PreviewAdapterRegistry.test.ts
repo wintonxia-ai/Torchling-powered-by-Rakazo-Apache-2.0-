@@ -9,6 +9,15 @@ it("keeps existing editors and routes only the new read-only formats before open
     expect(choose(ext)).toBe("formats");
   for (const ext of ["xlsx", "md", "ts", "docx", "pptx", "pdf", "csv"])
     expect(choose(ext, "edit")).toBeUndefined();
+  for (const [id, exts] of Object.entries({
+    cad2d: ["dxf"],
+    cad3d: ["step", "stp", "iges", "igs"],
+    cadcloud: ["DWG"],
+    bim: ["IFC"],
+    extra: ["vsdx", "eml", "msg", "7z", "rar", "mpp"],
+  }))
+    for (const ext of exts) expect(choose(ext, "edit")).toBe(id);
+  expect(choose("ifczip")).toBeUndefined();
   expect(choose("csv", "edit", segmentLimit + 1)).toBe("formats");
   expect(choose("csv", "edit", 45, "text/csv; charset=GB18030")).toBe("formats");
 });

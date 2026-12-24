@@ -1,4 +1,5 @@
 export * from "./asset-store.js";
+export * from "./cad-derivative-store.js";
 export * from "./collab-and-patch-store.js";
 export * from "./collab-room-store.js";
 export * from "./office-receipt-store.js";

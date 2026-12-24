@@ -366,7 +366,11 @@ function DocumentHost({ file, close }: Props) {
           setOutput(result);
         },
         onReadOnlyPreview() {
-          if (alive()) readOnly(true);
+          if (alive()) {
+            setOutput(undefined);
+            choose("");
+            readOnly(true);
+          }
         },
         onFallback: () => {
           if (alive()) {

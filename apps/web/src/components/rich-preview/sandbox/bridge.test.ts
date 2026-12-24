@@ -1,12 +1,16 @@
 // @vitest-environment jsdom
+
+import type { SandboxTools } from "@rakazo/contracts/cad-preview";
+import { createCadPreviewVectors } from "@rakazo/contracts/cad-preview";
 import { afterEach, expect, it, vi } from "vitest";
-import { mountSandbox, protocol, validResult } from "./bridge";
+import { protocol as legacy, mountSandbox, protocolV2, validResult } from "./bridge";
 
 afterEach(() => {
   vi.unstubAllEnvs();
   document.body.replaceChildren();
 });
-function connect() {
+function connect(tools?: SandboxTools) {
+  const protocol = tools ? protocolV2 : legacy;
   vi.stubEnv("RAKAZO_PREVIEW_ORIGIN", "https://sandbox.invalid");
   const abort = new AbortController();
   const read = vi.fn(async () => new Uint8Array([4, 5]).buffer);
@@ -14,13 +18,21 @@ function connect() {
     result = vi.fn();
   const root = document.body.appendChild(document.createElement("div"));
   const meta = {
-    ext: "zip",
+    ext: tools ? "dxf" : "zip",
     size: 100,
     label: "https://files.invalid/private",
     mime: "application/zip",
     scopeToken: "forbidden",
   };
-  mountSandbox(root, { id: "formats", meta, src: { read }, signal: abort.signal, fail, result });
+  mountSandbox(root, {
+    id: tools ? (tools.summary.route === "cloud" ? "cadcloud" : "cad2d") : "formats",
+    tools,
+    meta,
+    src: { read },
+    signal: abort.signal,
+    fail,
+    result,
+  });
   const frame = root.querySelector("iframe")!;
   const nonce = frame.src.split("#")[1];
   const postMessage = vi.fn(),
@@ -88,4 +100,57 @@ it("rejects excessive text and files disguised as PNG", () => {
     false,
   );
   expect(validResult({ kind: "png", width: 2, height: 2, bytes: new ArrayBuffer(54) })).toBe(false);
+});
+
+it("transfers one approved asset and closes on extra path fields or protocol downgrade", async () => {
+  const asset = vi.fn(async () => new Uint8Array([1, 2]).buffer);
+  const tools: SandboxTools = {
+    asset,
+    part: vi.fn(),
+    summary: { route: "local", parts: [], warnings: [] },
+  };
+  const c = connect(tools);
+  c.hello(c.frame.contentWindow);
+  expect(c.postMessage.mock.calls[0]![0].summary).toEqual(tools.summary);
+  c.send({ seq: 1, type: "asset", key: "dxf-worker" });
+  await vi.waitFor(() => expect(c.postMessage).toHaveBeenCalledTimes(2));
+  expect(c.postMessage.mock.calls[1]![1][0]).toBe(c.postMessage.mock.calls[1]![0].bytes);
+  c.send({ seq: 2, type: "asset", key: "font-sc-112", url: "/path" });
+  await vi.waitFor(() => expect(c.fail).toHaveBeenCalledOnce());
+  expect(asset).toHaveBeenCalledOnce();
+  const d = connect(tools);
+  d.hello(d.frame.contentWindow);
+  d.send({ seq: 1, type: "ready", protocol: legacy });
+  await vi.waitFor(() => expect(d.fail).toHaveBeenCalledOnce());
+});
+it("rejects resource requests on v1", async () => {
+  const c = connect();
+  c.hello(c.frame.contentWindow);
+  c.send({ seq: 1, type: "asset", key: "eml-worker" });
+  await vi.waitFor(() => expect(c.fail).toHaveBeenCalledOnce());
+  expect(c.read).not.toHaveBeenCalled();
+});
+
+it("fences auxiliary reads by kind, verified size, and aborts in-flight bytes on revocation", async () => {
+  const { manifest } = createCadPreviewVectors();
+  const read = vi.fn(async (_offset: number, _length: number, signal: AbortSignal) => {
+    await new Promise<void>((resolve) =>
+      signal.addEventListener("abort", () => resolve(), { once: true }),
+    );
+    return new ArrayBuffer(2);
+  });
+  const part = vi.fn(async () => ({ size: 256, mime: "image/png" as const, source: { read } }));
+  const c = connect({
+    summary: { route: "cloud", parts: manifest.parts, warnings: [] },
+    part,
+    asset: vi.fn(),
+  });
+  c.hello(c.frame.contentWindow);
+  c.send({ type: "part", kind: "front", offset: 254, length: 2, seq: 1 });
+  await vi.waitFor(() => expect(read).toHaveBeenCalledOnce());
+  c.send({ type: "part", kind: "front", offset: 255, length: 2, seq: 2 });
+  await vi.waitFor(() => expect(c.close).toHaveBeenCalledOnce());
+  expect(read.mock.calls[0]![2].aborted).toBe(true);
+  expect(part).toHaveBeenCalledOnce();
+  expect(c.postMessage.mock.calls.some(([message]) => message.type === "bytes")).toBe(false);
 });

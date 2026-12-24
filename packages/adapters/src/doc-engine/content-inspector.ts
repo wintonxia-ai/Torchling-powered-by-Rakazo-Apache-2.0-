@@ -1,7 +1,9 @@
 import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import { crc32, inflateRawSync } from "node:zlib";
+import { cadExtension } from "@rakazo/contracts/cad-preview";
 import { DocError, requireDoc } from "@rakazo/db/doc-engine";
+import { inspectCad } from "./cad-inspector.js";
 import { inspectModel, modelMimes } from "./model-formats.js";
 import {
   check,
@@ -215,7 +217,13 @@ function inspectZip(b: Buffer, ext: string) {
   check(pos === end);
   spans.sort((a, b) => a.start - b.start);
   check(spans.every((s, i) => s.start >= (spans[i - 1]?.end ?? 0)));
-  if (ext === "ofd") check(entries.has("OFD.xml"));
+  if (ext === "vsdx")
+    check(
+      ["[Content_Types].xml", "_rels/.rels", "visio/document.xml", "visio/pages/pages.xml"].every(
+        (name) => entries.has(name),
+      ),
+    );
+  else if (ext === "ofd") check(entries.has("OFD.xml"));
   else if (ext === "xmind") check(entries.has("content.json") || entries.has("content.xml"));
   else if (ext === "3mf") check(entries.has("3D/3dmodel.model"));
   else if (ext !== "zip")
@@ -295,7 +303,10 @@ export function inspectContent(name: string, b: Buffer) {
   requireDoc(b.length <= 536870912, "SIZE_EXCEEDED", 413);
   const at = (v: string, pos = 0) => b.toString("latin1", pos, pos + v.length) === v;
   const magic = (hex: string) => b.subarray(0, hex.length / 2).toString("hex") === hex;
+  const cad = cadExtension.safeParse(ext);
+  if (cad.success) requireDoc(b.length <= 200 * 1024 * 1024, "SIZE_EXCEEDED", 413);
   switch (ext) {
+    case "vsdx":
     case "docx":
     case "xlsx":
     case "pptx":
@@ -336,6 +347,7 @@ export function inspectContent(name: string, b: Buffer) {
     case "ppt":
       check(
         magic("d0cf11e0a1b11ae1") &&
+          !b.includes(Buffer.from("__properties_version1.0", "utf16le")) &&
           b.length >= 512 &&
           b.includes(
             Buffer.from(
@@ -400,7 +412,8 @@ export function inspectContent(name: string, b: Buffer) {
       check(b.length > 10 && (at("ID3") || (b[0] === 255 && ((b[1] ?? 0) & 224) === 224)));
       break;
     default:
-      inspectText(b, ext);
+      if (cad.success) inspectCad(cad.data, b);
+      else inspectText(b, ext);
   }
   const detected =
     ext === "csv" && !isUtf8(b)

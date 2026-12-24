@@ -20,7 +20,24 @@ export { canSubscribe } from "./acl-and-tickets.js";
 export { mountMedia, redactDocumentPath } from "./revisions-and-stream.js";
 export { catchUp, purgeExpired, syncProjection } from "./revocation-sync.js";
 
-export function mountTorchlingDocuments(root: Hono, d: P2Docs, mediaApp: Hono = root) {
+export interface CadRoutes {
+  readonly available: boolean;
+  mountCad(app: Hono, d: P2Docs): void;
+}
+export function mountCadSlot(app: Hono, d: P2Docs, cad?: CadRoutes) {
+  const prefix = `${stream}/:docId/cad/*`;
+  app.use(prefix, async (c, next) => {
+    if (!cad?.available) return c.json({ ok: false, code: "capability_disabled" }, 503);
+    await next();
+  });
+  cad?.mountCad(app, d);
+}
+export function mountTorchlingDocuments(
+  root: Hono,
+  d: P2Docs,
+  mediaApp: Hono = root,
+  cad?: CadRoutes,
+) {
   const app = new Hono();
   const origin = process.env.DOCUMENT_STREAM_ORIGIN;
   const secret = process.env.DOCUMENT_STREAM_HMAC_SECRET;
@@ -55,6 +72,7 @@ export function mountTorchlingDocuments(root: Hono, d: P2Docs, mediaApp: Hono = 
   mountAcl(app, d);
   mountCollabSession(app, d);
   mountShadowReview(app, d);
+  mountCadSlot(app, d, cad);
   mountStream(app, d);
   mountMedia(mediaApp, d);
   mountAnnotations(app, d);

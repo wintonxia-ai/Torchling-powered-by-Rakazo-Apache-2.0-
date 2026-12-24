@@ -4,7 +4,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { useEventListener } from "../../lib/use-event-listener";
 import { previewLocator } from "../../pages/torchling/torchlink/mail-bridge";
 import { TorchlingModal } from "../TorchlingModal";
-import { previews, rangeSource } from "./PreviewAdapterRegistry";
+import { cadAdapter, previews, rangeSource } from "./PreviewAdapterRegistry";
 import { mountSandbox } from "./sandbox/bridge";
 
 type Props = {
@@ -39,6 +39,7 @@ export async function openMailPreview({
     return response;
   }
   const response = await get("", signal);
+  if (response.status === 413 || response.status === 415) throw Error("TRANSFER_REQUIRED");
   if (response.status !== 200) throw Error("附件不可用");
   const { version, revision, ...meta }: PreviewMeta & { version: string; revision: string } =
     await response.json();
@@ -62,12 +63,19 @@ export async function openMailPreview({
     }
     return part;
   });
+  if (cadAdapter(meta.ext)) {
+    const { localTools } = await import("../doc-host/cad-preview");
+    signal.throwIfAborted();
+    const tools = localTools(id, meta);
+    if (!tools) throw Error("TRANSFER_REQUIRED");
+    return { id, meta, src, tools };
+  }
   return { id, meta, src };
 }
 
 export function PreviewHost({ request, space, signal, invalidate, close }: Props) {
   const slot = useRef<HTMLDivElement>(null);
-  const [failure, setFailure] = useState(false);
+  const [failure, setFailure] = useState("");
   const [loading, setLoading] = useState(true);
   const [label, setLabel] = useState("");
   useEventListener(window, "offline", invalidate);
@@ -75,10 +83,17 @@ export function PreviewHost({ request, space, signal, invalidate, close }: Props
   useLayoutEffect(() => {
     const cancel = new AbortController();
     const active = AbortSignal.any([signal, cancel.signal]);
-    function fail() {
+    setFailure("");
+    setLoading(true);
+    setLabel("");
+    function fail(error?: unknown) {
       if (active.aborted) return;
       cancel.abort();
-      setFailure(true);
+      setFailure(
+        error instanceof Error && error.message === "TRANSFER_REQUIRED"
+          ? "此附件需要经授权转存到微盘后再打开。"
+          : "暂时无法安全预览此附件。",
+      );
     }
     void openMailPreview({ request, space, signal: active, invalidate })
       .then((source) => {
@@ -101,7 +116,7 @@ export function PreviewHost({ request, space, signal, invalidate, close }: Props
     >
       {failure ? (
         <p role="alert" className="m-auto p-4">
-          暂时无法安全预览此附件。可返回后选择转存。
+          {failure}
         </p>
       ) : loading ? (
         <p role="status" className="m-auto">
