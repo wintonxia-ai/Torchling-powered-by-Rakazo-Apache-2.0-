@@ -92,6 +92,7 @@ export function classifyPrivateFailure(error: unknown, providerStatus?: number):
     )
   )
     return "busy";
+  if (info.code === "COST_STOP" || info.message === "预算封顶或已停止") return "quota";
   if (
     status === 403 ||
     status === 401 ||

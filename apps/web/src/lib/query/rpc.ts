@@ -1,4 +1,4 @@
-import { createORPCClient } from "@orpc/client";
+import { createORPCClient, ORPCError } from "@orpc/client";
 import { RPCLink } from "@orpc/client/fetch";
 import type { ContractRouterClient } from "@orpc/contract";
 import type { AppContract, ProductEvent } from "@rakazo/contracts";
@@ -7,10 +7,13 @@ import { displayIdentityEvent, displayIdentityResult } from "@rakazo/core";
 import { identityLabels } from "@rakazo/i18n/identity-display";
 import { clientCorrelationHeaders, responseCorrelation } from "@rakazo/logging/monitoring";
 import {
+  gatewayRejection,
+  isJsonResponse,
   navigationAccess,
   navigationSignal,
   onNavigationReset,
   reportNavigationStatus,
+  revokedAccess,
 } from "../../shell-v3/navigation-cache";
 import { authClient } from "../auth/auth";
 import { i18n } from "../locale/i18n";
@@ -125,13 +128,19 @@ const link = new RPCLink<RpcClientContext>({
     // Server exceptions are reported by the API; do not report every HTTP failure twice.
     signal?.throwIfAborted();
     // Historical link decoration can be unavailable even while the workspace is valid.
-    // Only these exact RPCs have a safe empty result. Keep all other denials synchronous.
+    // Only these exact RPCs have a safe empty result.
     if (request.method === "POST" && [401, 403, 404].includes(response.status)) {
       const path = new URL(request.url).pathname;
       if (path === "/rpc/links/favicon") return Response.json({ json: { icon: null } });
       if (path === "/rpc/links/preview") return Response.json({ json: null });
     }
-    recheckSessionOnUnauthorized(response.status, sessionEpoch);
+    if (response.status === 403) {
+      if (!isJsonResponse(response))
+        throw new ORPCError("FORBIDDEN", { message: gatewayRejection });
+      const revoked = await revokedAccess(response, new URL(request.url).pathname, request.method);
+      signal?.throwIfAborted();
+      if (revoked) reportNavigationStatus(403, sessionEpoch);
+    } else recheckSessionOnUnauthorized(response.status, sessionEpoch);
     if (response.status === 401 && spaceId && spaceId === selectedSpaceId())
       void leaveUnavailableSpace(spaceId);
     for (const listener of responseListeners) listener(response);
@@ -148,9 +157,10 @@ export function recheckSessionOnUnauthorized(
   status: number,
   epoch = navigationAccess().sessionEpoch,
 ): void {
-  if (epoch !== navigationAccess().sessionEpoch || navigationAccess().blocked) return;
+  if (status !== 401 || epoch !== navigationAccess().sessionEpoch || navigationAccess().blocked)
+    return;
   reportNavigationStatus(status, epoch);
-  if (status === 401) authClient.$store.notify("$sessionSignal");
+  authClient.$store.notify("$sessionSignal");
 }
 
 let leavingSpace: Promise<void> | null = null;

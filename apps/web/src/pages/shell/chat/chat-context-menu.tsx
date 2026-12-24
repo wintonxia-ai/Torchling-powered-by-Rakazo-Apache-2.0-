@@ -3,11 +3,14 @@ import { Trans } from "@lingui/react/macro";
 import type { Bot, BotSection, Group } from "@rakazo/contracts";
 import { chatSnoozed } from "@rakazo/core";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, toast } from "@rakazo/ui-web";
+import { useQueryClient } from "@tanstack/react-query";
 import type { ComponentProps, Dispatch, ReactNode, SetStateAction } from "react";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import { lazyOverlay } from "../../../components/ErrorBoundary";
 import type { createSpaceRpc } from "../../../lib/query/rpc";
 import { errorText } from "../../../lib/query/user-error";
+import type { Directory } from "../../../shell-v3/directory";
+import { archivePrivateBot, navigationAccess } from "../../../shell-v3/navigation-cache";
 import type { ShellDialogsState } from "../shell-dialogs";
 import type { SnoozeChat } from "../sidebar/use-chat-snooze";
 import type { useChatRead } from "./use-chat-read";
@@ -126,6 +129,7 @@ export function ChatContextMenu({
   openChatSettings: (kind: "bot" | "group", id: string) => void;
   navigate: (path: string) => void;
 }) {
+  const client = useQueryClient();
   const chat = bot ?? group;
   if (!chat) return null;
   function toggleUnread() {
@@ -204,9 +208,18 @@ export function ChatContextMenu({
       }}
       onArchive={() => {
         onClose();
-        const request = bot
-          ? rpc.bots.archive({ botId: bot.id })
-          : rpc.groups.archive({ groupId: group!.id });
+        const uid = navigationAccess().uid;
+        const directory = client.getQueryData<Directory>(["torchling", "directory", uid]);
+        const archive = () => rpc.bots.archive({ botId: bot!.id });
+        const request = !bot
+          ? rpc.groups.archive({ groupId: group!.id })
+          : uid && directory?.bots.some((item) => item.id === bot.id && !item.isMain)
+            ? archivePrivateBot(client, uid, bot.spaceId, bot.id, archive, (next) => {
+                const id = encodeURIComponent(bot.id);
+                if (["/app/" + id, "/w/workbench/" + id].includes(window.location.pathname))
+                  navigate(next ? "/app/" + encodeURIComponent(next) : "/w/workbench");
+              })
+            : archive();
         void request.then(() => refreshBots(true));
       }}
       onDelete={() => {

@@ -5,11 +5,12 @@ import { act } from "react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { sharedChunk } from "../lib/platform/preload-recovery";
-import { queryClient, setQueryUser } from "../lib/query/query";
+import { queryClient, setQueryUser, spaceQueries } from "../lib/query/query";
 import { createQueryRoot } from "../lib/query/query-root.test-support";
 import { useBoundSpaceId } from "../lib/query/space-rpc";
 import { announce } from "../stage-a/live/transport";
 import {
+  archivePrivateBot,
   authorizedList,
   guardWorkspaceRequests,
   invalidateNavigation,
@@ -193,7 +194,7 @@ function Protected() {
   return <span>{access.blocked ? "denied" : "authorized"}</span>;
 }
 it.each([401, 403])("synchronously covers the protected tree on HTTP %i", async (status) => {
-  vi.stubGlobal("fetch", async () => new Response(null, { status }));
+  vi.stubGlobal("fetch", async () => Response.json({ code: "FORBIDDEN" }, { status }));
   const restore = guardWorkspaceRequests(reportNavigationStatus);
   try {
     await act(async () => root.render(<Protected />));
@@ -341,3 +342,83 @@ it.each(["?spaceId=shared", "?group=g&spaceId=absent", "?group=g&spaceId=shared&
     expect(prime).not.toHaveBeenCalled();
   },
 );
+
+it("does not fence a login for gateway or operation-level denials on workspace endpoints", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response("gateway", { status: 403, headers: { "content-type": "text/html" } }),
+      )
+      .mockResolvedValueOnce(Response.json({ code: "ADMIN_REQUIRED" }, { status: 403 }))
+      .mockResolvedValueOnce(
+        new Response("broken", { status: 403, headers: { "content-type": "application/json" } }),
+      ),
+  );
+  const restore = guardWorkspaceRequests(reportNavigationStatus);
+  try {
+    for (const method of ["GET", "POST", "GET"])
+      await window.fetch("/api/v1/torchling/workspaces", { method });
+    expect(navigationAccess().blocked).toBeNull();
+  } finally {
+    restore();
+  }
+});
+it("cancels only the archived Bot, tolerates a racing roster update and keeps real revocations", async () => {
+  await open("/w/workbench?spaceId=home");
+  const key = ["torchling", "directory", "a"];
+  const directory = queryClient.getQueryData<Record<string, unknown>>(key)!;
+  const main = { id: "main", isMain: true },
+    old = { id: "old", isMain: false };
+  const target = (botId: string) =>
+    spaceQueries("a", "home").threads.get.queryKey({ input: { botId } });
+  const pending = deferred<never>();
+  let aborted = false;
+  await act(async () => {
+    queryClient.setQueryData(key, { ...directory, bots: [main, old] });
+    queryClient.setQueryData(target("main") as readonly unknown[], "kept");
+    const loading = queryClient
+      .fetchQuery({
+        queryKey: target("old") as readonly unknown[],
+        queryFn: ({ signal }) => {
+          signal.addEventListener("abort", () => {
+            aborted = true;
+          });
+          return pending.promise;
+        },
+      })
+      .catch(() => null);
+    const switched = vi.fn();
+    await archivePrivateBot(
+      queryClient,
+      "a",
+      "home",
+      "old",
+      async () => {
+        expect(aborted).toBe(true);
+        queryClient.setQueryData(key, { ...directory, bots: [main] });
+      },
+      switched,
+    );
+    expect(switched).toHaveBeenCalledWith("main");
+    await loading;
+    expect(queryClient.getQueryState(target("old"))).toBeUndefined();
+    expect(queryClient.getQueryData(target("main"))).toBe("kept");
+    expect(navigationAccess().blocked).toBeNull();
+    queryClient.setQueryData(key, { ...directory, bots: [] });
+    expect(navigationAccess().blocked).toBe(403);
+  });
+});
+
+it("routes to an empty workbench only when no other private Bot remains", async () => {
+  const key = ["torchling", "directory", "a"];
+  const after = vi.fn();
+  const old = { id: "old", isMain: false },
+    other = { id: "other", isMain: false };
+  queryClient.setQueryData(key, { bots: [old, other] });
+  await archivePrivateBot(queryClient, "a", "home", "old", async () => {}, after);
+  expect(after).toHaveBeenLastCalledWith("other");
+  await archivePrivateBot(queryClient, "a", "home", "other", async () => {}, after);
+  expect(after).toHaveBeenLastCalledWith(undefined);
+});

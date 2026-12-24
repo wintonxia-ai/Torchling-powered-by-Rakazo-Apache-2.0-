@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   bindNavigationSession,
+  gatewayRejection,
   navigationAccess,
   navigationSignal,
 } from "../../shell-v3/navigation-cache.js";
@@ -8,6 +9,7 @@ import {
   clearSpaceSelection,
   createSpaceRpc,
   leaveUnavailableSpace,
+  recheckSessionOnUnauthorized,
   rpc,
   rpcForSpace,
   SPACE_SELECTED_EVENT,
@@ -356,7 +358,7 @@ for (const [label, call] of [
       const signal = navigationSignal();
       vi.stubGlobal(
         "fetch",
-        vi.fn(async () => Response.json({ json: {} }, { status })),
+        vi.fn(async () => Response.json({ json: { code: "SESSION_REVOKED", status } }, { status })),
       );
       await expect(call()).rejects.toMatchObject({ status });
       expect(navigationAccess().blocked).toBe(status);
@@ -366,3 +368,45 @@ for (const [label, call] of [
     }
   });
 }
+
+it("keeps a gateway refusal local and exposes only safe copy to the composer", async () => {
+  bindNavigationSession("member", "org");
+  try {
+    const before = navigationAccess();
+    recheckSessionOnUnauthorized(403);
+    vi.stubGlobal(
+      "fetch",
+      async () =>
+        new Response("<html>blocked</html>", {
+          status: 403,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        }),
+    );
+    await expect(rpc.threads.send({ botId: "bot", text: "500kW/1MWh" })).rejects.toMatchObject({
+      status: 403,
+      message: gatewayRejection,
+    });
+    await expect(rpc.me()).rejects.toMatchObject({ status: 403, message: gatewayRejection });
+    expect(navigationAccess()).toBe(before);
+  } finally {
+    bindNavigationSession(null, null);
+  }
+});
+it("keeps send and archived object 403 local while a session probe can revoke access", async () => {
+  bindNavigationSession("member", "org");
+  try {
+    vi.stubGlobal("fetch", async () =>
+      Response.json({ json: { status: 403, code: "FORBIDDEN" } }, { status: 403 }),
+    );
+    await expect(rpc.threads.send({ botId: "bot", text: "hello" })).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(rpc.threads.get({ botId: "old" })).rejects.toMatchObject({ status: 403 });
+    await expect(rpc.bots.get({ botId: "old" })).rejects.toMatchObject({ status: 403 });
+    expect(navigationAccess().blocked).toBeNull();
+    await expect(rpc.me()).rejects.toMatchObject({ status: 403 });
+    expect(navigationAccess().blocked).toBe(403);
+  } finally {
+    bindNavigationSession(null, null);
+  }
+});

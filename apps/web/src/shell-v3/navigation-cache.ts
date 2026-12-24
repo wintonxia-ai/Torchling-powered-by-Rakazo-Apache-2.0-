@@ -1,5 +1,7 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import type { Directory } from "./directory";
+import type { Roster } from "./workbench/target";
 
 export const authorizedList = {
   meta: { navigationList: true },
@@ -131,6 +133,114 @@ export function invalidateNavigation(epoch = access.sessionEpoch) {
   if (epoch === access.sessionEpoch && !access.blocked) reset(access);
 }
 
+// A roster signal can arrive before the archive RPC returns. Limit the
+// exception to this tab's pending removal of this one private Bot.
+const archiving = new Set<string>();
+onNavigationReset(() => archiving.clear());
+export function isArchiving(uid: string, botId: string) {
+  return archiving.has(JSON.stringify([access.sessionEpoch, uid, botId]));
+}
+
+export async function archivePrivateBot(
+  client: QueryClient,
+  uid: string,
+  spaceId: string,
+  botId: string,
+  save: () => Promise<unknown>,
+  publish?: (nextId?: string) => void,
+) {
+  const key = JSON.stringify([access.sessionEpoch, uid, botId]);
+  const filters = {
+    predicate: ({ queryKey: [path, params] }: { queryKey: readonly unknown[] }) => {
+      if (!Array.isArray(path) || path[0] !== "user:" + uid || path[1] !== "space:" + spaceId)
+        return false;
+      const input = params && typeof params === "object" && "input" in params ? params.input : null;
+      return !!input && typeof input === "object" && "botId" in input && input.botId === botId;
+    },
+  };
+  archiving.add(key);
+  try {
+    await client.cancelQueries(filters);
+    if (!archiving.has(key)) return;
+    await save();
+    if (!archiving.has(key)) return;
+    client.removeQueries(filters);
+    const roster = ["torchling", "workbench", uid];
+    const directory = ["torchling", "directory", uid];
+    for (const queryKey of [directory, roster])
+      void client.cancelQueries({ queryKey, exact: true });
+    const fresh = client.setQueryData<Directory>(
+      directory,
+      (old) =>
+        old && {
+          ...old,
+          bots: old.bots.filter((item) => item.id !== botId),
+        },
+    );
+    client.setQueryData<Roster>(
+      roster,
+      (old) =>
+        old && {
+          ...old,
+          personal: old.personal.filter((item) => item.botId !== botId || item.spaceId !== spaceId),
+        },
+    );
+    const next = fresh?.bots.find((item) => item.isMain) ?? fresh?.bots[0];
+    publish?.(next?.id);
+    for (const queryKey of [
+      directory,
+      roster,
+      ["org-studio", uid, spaceId, "roster"],
+      [[`user:${uid}`, `space:${spaceId}`, "bots", "list"]],
+    ])
+      void client.invalidateQueries({ queryKey });
+  } finally {
+    archiving.delete(key);
+  }
+}
+
+export const gatewayRejection = "请求被安全网关拦截，请检查内容格式后重试。";
+
+export function isJsonResponse(response: Response) {
+  return (
+    response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() === "application/json"
+  );
+}
+
+// An object-level refusal does not invalidate the login. Only the session
+// and directory probes can establish global access loss from a plain FORBIDDEN.
+export async function revokedAccess(response: Response, path: string, method: string) {
+  if (
+    response.status !== 403 ||
+    !isJsonResponse(response) ||
+    [
+      "/rpc/threads/send",
+      "/rpc/threads/sendWithRoutines",
+      "/rpc/links/favicon",
+      "/rpc/links/preview",
+    ].includes(path)
+  )
+    return false;
+  let body: unknown;
+  try {
+    body = await response.clone().json();
+  } catch {
+    return false;
+  }
+  if (!body || typeof body !== "object") return false;
+  const error = "json" in body ? body.json : body;
+  if (!error || typeof error !== "object") return false;
+  const code = "code" in error ? error.code : "error" in error ? error.error : null;
+  if (code === "ACCOUNT_DEACTIVATED" || code === "SESSION_REVOKED" || code === "MEMBERSHIP_REVOKED")
+    return true;
+  const directory = method === "GET" && /^\/api\/(?:v1\/)?torchling\/workspaces$/.test(path);
+  return (
+    code === "FORBIDDEN" &&
+    (directory ||
+      ["/rpc/me", "/rpc/bootstrap", "/rpc/spaces/list", "/rpc/organizations/list"].includes(path))
+  );
+}
+
 // Legacy workspace endpoints do not all expose HTTP status to the calling hooks.
 // Install only for the authenticated employee app and only wrap same-origin API reads/writes.
 export function guardWorkspaceRequests(report: (status: number, epoch: number) => void) {
@@ -150,7 +260,14 @@ export function guardWorkspaceRequests(report: (status: number, epoch: number) =
     const signal = navigationSignal(init?.signal ?? request?.signal);
     const response = await original.call(window, input, { ...init, signal });
     signal?.throwIfAborted();
-    if (response.status === 401 || response.status === 403) report(response.status, epoch);
+    if (response.status === 401) report(401, epoch);
+    if (
+      response.status === 403 &&
+      (await revokedAccess(response, url.pathname, init?.method ?? request?.method ?? "GET"))
+    ) {
+      signal?.throwIfAborted();
+      reportNavigationStatus(403, epoch);
+    }
     return response;
   };
   window.fetch = guarded;

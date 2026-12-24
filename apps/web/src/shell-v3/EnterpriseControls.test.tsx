@@ -139,6 +139,12 @@ it.each(["owner", "admin", "member"])(
     ).toBe("普通会话");
     expect(client.getQueryCache().getAll()).toHaveLength(before);
     for (const [sendError, runError, expected] of [
+      [
+        "请求被安全网关拦截，请检查内容格式后重试。",
+        null,
+        "请求被安全网关拦截，请检查内容格式后重试。",
+      ],
+      [null, "预算封顶或已停止", "管理 → 用量"],
       [MODEL_REQUIRED_SEND_ERROR, null, "管理 → 智能权限"],
       ["quota exceeded: Upgrade your billing", null, "管理 → 用量"],
       [null, "internal error: unsafe details", "本次回复未完成"],

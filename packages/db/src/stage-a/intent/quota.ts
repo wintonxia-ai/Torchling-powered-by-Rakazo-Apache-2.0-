@@ -91,6 +91,32 @@ function reservation(row: Pick<Hold, "reservation_digest">) {
     digest: row.reservation_digest,
   });
 }
+// Keep the original idempotency digest and the verified, content-free receipt
+// together. The billing role can read this ledger, but cannot read usage across tenants.
+export function settlementRecord(receipt: UsageReceipt) {
+  const parsed = UsageReceiptSchema.parse(receipt);
+  if (!ResourcesSchema.safeParse(parsed.usage).success) return hash(parsed);
+  return `${hash(parsed)}:${JSON.stringify(parsed)}`;
+}
+
+export function settlementUsage(
+  row: Pick<Hold, "receipt_digest" | "root_id" | "operation_id" | "settled_usage_id">,
+) {
+  const value = row.receipt_digest;
+  if (value && /^[a-f0-9]{64}$/.test(value)) return null; // Older, digest-only settlement.
+  if (value?.[64] !== ":") throw conflict();
+  const receipt = UsageReceiptSchema.parse(JSON.parse(value.slice(65)));
+  if (
+    receipt.status !== "confirmed" ||
+    receipt.rootId !== row.root_id ||
+    receipt.operationId !== row.operation_id ||
+    receipt.receiptRef.id !== row.settled_usage_id ||
+    hash(receipt) !== value.slice(0, 64)
+  )
+    throw conflict();
+  return ResourcesSchema.parse(receipt.usage);
+}
+
 async function lock(tx: BillingTx, root: string) {
   for (const key of [
     ["org", tx.org],
@@ -296,7 +322,8 @@ export async function settle(ref: Ref, receipt: UsageReceipt, tx: BillingTx, sig
       safeToRetry: false,
     });
   if (row.state === "settled") {
-    if (row.receipt_digest !== hash(usage)) throw conflict();
+    if (row.receipt_digest !== hash(usage) && row.receipt_digest !== settlementRecord(usage))
+      throw conflict();
     return usage.receiptRef;
   }
   if (
@@ -313,7 +340,7 @@ export async function settle(ref: Ref, receipt: UsageReceipt, tx: BillingTx, sig
   signal?.throwIfAborted();
   const saved = await client.query(
     "UPDATE torchling_governance.a_cost_hold SET state='settled',settled_usage_id=$3,receipt_digest=$4 WHERE org=$1 AND reservation_digest=$2 AND state IN ('held','reconciling')",
-    [org, ref.digest, usage.receiptRef.id, hash(usage)],
+    [org, ref.digest, usage.receiptRef.id, settlementRecord(usage)],
   );
   if (saved.rowCount !== 1) throw conflict();
   return usage.receiptRef;

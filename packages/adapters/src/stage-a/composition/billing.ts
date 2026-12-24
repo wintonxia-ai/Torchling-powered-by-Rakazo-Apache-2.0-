@@ -8,8 +8,9 @@ import type {
 } from "@rakazo/contracts/stage-a";
 import { ResourcesSchema, UsageReceiptSchema } from "@rakazo/contracts/stage-a";
 import type { Pool } from "@rakazo/db";
+import { cnyMicrosToUsd } from "@rakazo/db";
 import type { BillingTx } from "@rakazo/db/stage-a";
-import { append } from "@rakazo/db/stage-a";
+import { append, settlementUsage } from "@rakazo/db/stage-a";
 import { z } from "zod";
 import { digest, reference } from "../intent/digest.js";
 import type { PhaseOneServices } from "./mount.js";
@@ -39,6 +40,21 @@ const rates = z.object({
     ),
   }),
 });
+type Settled = {
+  actor: string;
+  action: string;
+  space_id: string;
+  run_id: string;
+  operation_id: string;
+  settled_usage_id: string | null;
+  receipt_digest: string | null;
+  tariff: string;
+  bounds: unknown;
+  root_id: string;
+  day_key: string;
+  month_key: string;
+  payer_id: string;
+};
 export type State = {
   ctx: ExecutionContext;
   provider: string;
@@ -73,6 +89,13 @@ export function account(r: Runtime, pool: Pool | undefined) {
         (
           await db.query(
             `select id,provider,model,("usageSource"='pi-normalized' and num_nonnulls("inputTokens","outputTokens","cacheReadTokens","cacheWriteTokens","cacheWrite1hTokens","reasoningTokens","totalTokens","costUsd")=0) as placeholder,"cacheReadTokens" as cache,"costUsd" as cost,
+ case when currency='cny' and billing='organization'
+   and "costSource" in ('official-reference','enterprise')
+   and "pricingSnapshot"->>'source'="costSource" and "pricingSnapshot"->>'sku'=model
+   and "pricingSnapshot"->>'version'="pricingVersion" and "pricingSnapshot"->>'unit'='million_tokens'
+   and "pricingSnapshot"->>'kind' in ('vision','chat')
+   and jsonb_typeof("pricingSnapshot"->'costCny')='number'
+   then ("pricingSnapshot"->>'costCny')::float8 end as cny,
  coalesce("totalTokens","inputTokens"+"outputTokens"+coalesce("cacheReadTokens",0)+coalesce("cacheWriteTokens",0)) as tokens
  from public.usage_records where "spaceId"=$1 and "userId"=$2 and "botId"=$3 and "runId"=$4 and ((model=$5 and provider=$6) OR $9::boolean)
  -- Desktop turns span providers. Separately billed media jobs share the run, not a Pi dispatch.
@@ -141,6 +164,79 @@ export function account(r: Runtime, pool: Pool | undefined) {
     });
     return { receipt, cache: row.length === 1 ? (row[0].cache as number | null) : null };
   }
+  // Pre-upgrade receipts contain just a digest. Recover only a single measured
+  // call from this payer's private home with an unchanged tariff. A full run
+  // duration is a conservative upper bound on its inference duration.
+  async function legacyUsage(
+    s: ExecutionContext["scope"],
+    rows: Settled[],
+    p: ReturnType<typeof config>,
+  ) {
+    const result = new Map<string, Resources>();
+    const rate = reference("billing", "1", p);
+    const groups = new Map<string, Map<string, Settled>>();
+    for (const row of rows) {
+      if (
+        row.payer_id !== s.userId ||
+        row.actor !== s.userId ||
+        row.action !== "inference" ||
+        row.run_id.includes(":") || // Service conversations have no corresponding native run.
+        row.tariff !== rate.digest ||
+        !row.settled_usage_id ||
+        row.settled_usage_id.startsWith("usage-") ||
+        row.receipt_digest?.length !== 64
+      )
+        continue;
+      const group = groups.get(row.space_id) ?? new Map<string, Settled>();
+      group.set(row.settled_usage_id, row);
+      groups.set(row.space_id, group);
+    }
+    for (const [spaceId, group] of groups) {
+      const records = await transaction(
+        r.pool,
+        { ...s, spaceId },
+        async (db) =>
+          (
+            await db.query<
+              Measured & { run: string; elapsed: number; model: string; provider: string }
+            >(
+              `select u.id,u.provider,u.model,u."runId" as run,u."costUsd" as cost,
+            coalesce(u."totalTokens",u."inputTokens"+u."outputTokens"+coalesce(u."cacheReadTokens",0)+coalesce(u."cacheWriteTokens",0)) as tokens,
+            ceil(extract(epoch from (r."completedAt"-r."createdAt"))*1000)::float8 as elapsed
+          from public.usage_records u join public.runs r on r.id=u."runId" and r."botId"=u."botId"
+            and r."spaceId"=u."spaceId" and r."userId"=u."userId"
+          join torchling_governance.personal_workspaces h on h.org=$1 and h.space=u."spaceId" and h.uid=u."userId"
+          where u."spaceId"=$2 and u."userId"=$3 and u.id=any($4::text[]) and r."completedAt" is not null
+            and u."createdAt" between r."createdAt" and r."completedAt"`,
+              [s.orgId, spaceId, s.userId, [...group.keys()]],
+            )
+          ).rows,
+      );
+      for (const record of records) {
+        if (
+          group.get(record.id)?.run_id !== record.run ||
+          !Number.isSafeInteger(record.elapsed) ||
+          record.elapsed < 0
+        )
+          continue;
+        const price = p.models.find(
+          (x) => x.provider === record.provider && x.model === record.model,
+        );
+        const usage = combineUsage([record], 1, price?.microsPerToken);
+        if (usage)
+          result.set(record.id, {
+            currency: p.bounds.currency,
+            tokens: usage.tokens,
+            costMicros: String(usage.micros),
+            steps: 1,
+            calls: 1,
+            elapsedMs: record.elapsed,
+            slots: 0,
+          });
+      }
+    }
+    return result;
+  }
   const billing: PhaseOneServices["billing"] = async (tx, work) => {
     const state = contexts.get(tx);
     contexts.delete(tx);
@@ -173,13 +269,19 @@ export function account(r: Runtime, pool: Pool | undefined) {
           }),
           actual: async (root, day, month, payer) => {
             const rows = (
-              await db.query(
-                "select bounds,root_id,day_key,month_key,payer_id from torchling_governance.a_cost_hold where org=$1 and state='settled' and (month_key=$2 or root_id=$3)",
+              await db.query<Settled>(
+                "select bounds,root_id,day_key,month_key,payer_id,space_id,actor,action,run_id,operation_id,settled_usage_id,receipt_digest,rate_ref->>'digest' as tariff from torchling_governance.a_cost_hold where org=$1 and state='settled' and (month_key=$2 or root_id=$3)",
                 [s.orgId, month, root],
               )
             ).rows;
-            // The billing principal cannot read another tenant's usage rows. Charge
-            // the full upper bound for prior operations until reconciliation.
+            const legacy = await legacyUsage(s, rows, p);
+            const charges = rows.map((row) => ({
+              ...row,
+              actual:
+                settlementUsage(row) ??
+                legacy.get(row.settled_usage_id ?? "") ??
+                ResourcesSchema.parse(row.bounds),
+            }));
             const sum = (filter: (row: (typeof rows)[number]) => boolean) => {
               const result = {
                 tokens: 0,
@@ -190,8 +292,7 @@ export function account(r: Runtime, pool: Pool | undefined) {
                 elapsedMs: 0,
                 slots: 0,
               };
-              for (const row of rows.filter(filter)) {
-                const value = ResourcesSchema.parse(row.bounds);
+              for (const { actual: value } of charges.filter(filter)) {
                 if (value.currency !== result.currency) throw Error("计费币种变更");
                 for (const field of ["tokens", "steps", "calls", "elapsedMs"] as const)
                   result[field] += value[field];
@@ -295,7 +396,23 @@ export function account(r: Runtime, pool: Pool | undefined) {
   return { billing, estimate, finish, config, close };
 }
 
-type Measured = { id: string; placeholder: boolean; tokens: number | null; cost: number | null };
+type Measured = {
+  id: string;
+  placeholder: boolean;
+  tokens: number | null;
+  cost: number | null;
+  cny?: number | null;
+};
+function chargeMicros(r: Measured, price?: number) {
+  if (r.cost !== null) return r.cost >= 0 ? Math.ceil(r.cost * 1e6) : null;
+  if (price !== undefined && r.tokens !== null) return r.tokens * price;
+  // A managed desktop may switch to a separately priced enterprise model.
+  // Never borrow the chat model rate or treat missing evidence as zero.
+  if (r.cny == null || !(r.cny > 0)) return null;
+  const micros = Math.round(r.cny * 1e6);
+  if (!Number.isSafeInteger(micros * 10) || micros / 1e6 !== r.cny) return null;
+  return cnyMicrosToUsd(micros);
+}
 export function combineUsage(
   rows: Measured[],
   sent: number,
@@ -308,8 +425,7 @@ export function combineUsage(
     const price = Array.isArray(rate) ? rate[i] : rate;
     if (r.placeholder || r.tokens === null || !Number.isSafeInteger(r.tokens) || r.tokens < 0)
       return null;
-    const charge =
-      r.cost !== null ? Math.ceil(r.cost * 1e6) : price === undefined ? null : r.tokens * price;
+    const charge = chargeMicros(r, price);
     if (charge === null || !Number.isSafeInteger(charge) || charge < 0) return null;
     tokens += r.tokens;
     micros += charge;

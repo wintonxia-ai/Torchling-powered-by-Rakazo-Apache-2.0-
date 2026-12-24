@@ -10,10 +10,22 @@ export const verifiedUsdProviders = [
   "mistral",
 ];
 
+// The same accounting convention in both directions, rounded up per call.
+const cnyTenthsPerUsd = 68;
+export function cnyMicrosToUsd(micros: number) {
+  if (!Number.isSafeInteger(micros) || micros < 0 || !Number.isSafeInteger(micros * 10))
+    throw Error("无效人民币用量");
+  return Math.ceil((micros * 10) / cnyTenthsPerUsd);
+}
+
 export function usdMicrosToCny(micros: number) {
-  if (!Number.isSafeInteger(micros) || micros < 0 || !Number.isSafeInteger(micros * 68))
+  if (
+    !Number.isSafeInteger(micros) ||
+    micros < 0 ||
+    !Number.isSafeInteger(micros * cnyTenthsPerUsd)
+  )
     throw Error("无效美元用量");
-  return Math.ceil((micros * 68) / 10);
+  return Math.ceil((micros * cnyTenthsPerUsd) / 10);
 }
 
 export interface TokenRate {

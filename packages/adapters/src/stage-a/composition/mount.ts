@@ -146,7 +146,7 @@ export function mountPhaseOne(pool: Pool) {
           const hold = await services.billing(tx, (bound) =>
             db.billingPorts(() => bound).reserve(ctx.rootId, operation, bounds, tx, signal),
           );
-          if ("code" in hold) throw Error(hold.reason);
+          if ("code" in hold) throw Object.assign(Error(hold.reason), { code: hold.code });
           return hold;
         },
       };

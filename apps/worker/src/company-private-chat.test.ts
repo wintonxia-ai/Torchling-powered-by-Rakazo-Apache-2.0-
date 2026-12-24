@@ -19,6 +19,13 @@ it("reserves one lease and two independent query slots under the eight-client ca
   expect(workerBudget(13, true, true)).toEqual({ resident: 5, leases: 4, queries: 4 });
 });
 
+it("distinguishes the Stage-A budget stop from a revoked project turn", () => {
+  expect(classifyPrivateFailure(Error("预算封顶或已停止"))).toBe("quota");
+  expect(classifyPrivateFailure({ code: "COST_STOP" })).toBe("quota");
+  expect(classifyPrivateFailure(Error("本轮已停止"))).toBe("denied");
+  expect(classifyPrivateFailure({ status: 403 })).toBe("denied");
+});
+
 it("keeps public duties, instructions, notes and skills distinct", () => {
   const prompt = publicServiceInstructions({
     responsibilities: "接待访客",

@@ -39,6 +39,7 @@ export {
 } from "../evolution/rollout.js";
 export { assertOneHop, transfer } from "../intent/delegation.js";
 export type { BillingTx } from "../intent/quota.js";
+export { settlementUsage } from "../intent/quota.js";
 export {
   advanceAttempt,
   delegationChain,

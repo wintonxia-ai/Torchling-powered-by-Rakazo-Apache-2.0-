@@ -7,6 +7,7 @@ import { Notice } from "../../../components/Notice";
 import { TorchlingModal } from "../../../components/TorchlingModal";
 import { spaceQueries, useSave } from "../../../lib/query/query";
 import { SpaceRpcProvider } from "../../../lib/query/space-rpc";
+import { archivePrivateBot } from "../../../shell-v3/navigation-cache";
 import type { Instance, RetiredService, Roster, Team } from "./studio";
 import { groupPath, orgRequest, studio, useRoster, useStudio } from "./studio";
 
@@ -83,7 +84,9 @@ function Decision({
     save: async (_, rpc) => {
       switch (action.kind) {
         case "private":
-          return rpc.bots.archive({ botId: bot.id });
+          return archivePrivateBot(client, uid, bot.space, bot.id, () =>
+            rpc.bots.archive({ botId: bot.id }),
+          );
         case "native":
         case "external_link": {
           const { id, space, revision, memberRevision } = action.team;

@@ -5,7 +5,7 @@ import { Pool } from "pg";
 import { expect, it, vi } from "vitest";
 import { transfer } from "./delegation.js";
 import type { BillingTx, Limits } from "./quota.js";
-import { evaluate, reserve, settle } from "./quota.js";
+import { evaluate, reserve, settle, settlementRecord, settlementUsage } from "./quota.js";
 
 const usage = (n: number): Resources => ({
   tokens: n,
@@ -65,6 +65,32 @@ it("keeps holds across retries and time boundaries on the same billing root", ()
     ).alarms[0],
   ).toMatchObject({ bucket: "root", level: "stop" });
 });
+it("counts a confirmed receipt once and rejects a changed amount or a different operation", () => {
+  const receipt: UsageReceipt = {
+    v: 1,
+    operationId: "step",
+    rootId: "turn",
+    status: "confirmed",
+    receiptRef: { id: "usage", rev: "1", digest: "d".repeat(64) },
+    usage: { ...usage(2), slots: 0 },
+  };
+  const row = {
+    operation_id: "step",
+    root_id: "turn",
+    settled_usage_id: "usage",
+    receipt_digest: settlementRecord(receipt),
+  };
+  expect(settlementUsage(row)).toEqual(receipt.usage);
+  expect(settlementUsage({ ...row, receipt_digest: row.receipt_digest.slice(0, 64) })).toBeNull();
+  expect(() => settlementUsage({ ...row, operation_id: "other" })).toThrow();
+  expect(() =>
+    settlementUsage({
+      ...row,
+      receipt_digest: row.receipt_digest.replace('"tokens":2', '"tokens":1'),
+    }),
+  ).toThrow();
+});
+
 const port = Number(process.env.A2_PG_PORT);
 it.runIf(Number.isInteger(port) && port > 58000 && port < 65000)(
   "serializes real concurrent reservations, idempotent settlement and conflicting digests on isolated PG15",

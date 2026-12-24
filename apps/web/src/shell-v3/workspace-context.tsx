@@ -31,9 +31,11 @@ import { workingSpaces } from "./directory";
 import { EnterpriseAccess } from "./enterprise-access";
 import { botLabels } from "./file-spaces/labels";
 import {
+  isArchiving,
   navigationAccess,
   onNavigationReset,
   reportNavigationStatus,
+  revokedAccess,
   verifyAccess,
 } from "./navigation-cache";
 import { skillsRedirect, workspaceRoute } from "./registry";
@@ -131,7 +133,7 @@ function lostAccess(previous: Directory, next: Directory) {
         (s.nativeManager && !fresh.nativeManager)
       );
     }) ||
-    previous.bots.some((b) => !bots.has(b.id)) ||
+    previous.bots.some((b) => !bots.has(b.id) && (b.isMain || !isArchiving(previous.uid, b.id))) ||
     previous.publicBots.some((b) => {
       const fresh = services.get(b.id);
       return (
@@ -208,7 +210,11 @@ export function WorkspaceContextProvider({ uid, children }: { uid: string; child
       const original = debugSignal();
       const r = await fetch("/api/v1/torchling/workspaces", { signal, cache: "no-store" });
       signal.throwIfAborted();
-      if (r.status === 401 || r.status === 403) recheckSessionOnUnauthorized(r.status, epoch);
+      if (r.status === 401) recheckSessionOnUnauthorized(401, epoch);
+      if (r.status === 403 && (await revokedAccess(r, "/api/v1/torchling/workspaces", "GET"))) {
+        signal.throwIfAborted();
+        reportNavigationStatus(403, epoch);
+      }
       if (!r.ok) throw Error("工作空间不可用");
       const data: Directory = await r.json();
       signal.throwIfAborted();

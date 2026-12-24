@@ -14,6 +14,7 @@ import { AvatarStudioPopover } from "../../pages/shell/bots/avatar-studio-popove
 import { DescriptionGroup } from "../../pages/shell/bots/bot-settings-sections";
 import { InstructionSettings } from "../../pages/shell/bots/instruction-settings";
 import type { Directory } from "../directory";
+import { archivePrivateBot } from "../navigation-cache";
 import { useWorkspace } from "../workspace-context";
 import type { Card, Roster } from "./target";
 import { readWorkbench } from "./target";
@@ -28,11 +29,11 @@ function useProfileDirectory(bot: Identity) {
   } = useWorkspace();
   const client = useQueryClient();
   const queries = useSpaceQueries();
-  return (edit: Edit | null) => {
+  return (edit: Edit) => {
     const roster = ["torchling", "workbench", uid];
     const directory = ["torchling", "directory", uid];
     const update = (card: Card) => {
-      if (!edit || card.botId !== bot.id || card.spaceId !== bot.spaceId) return card;
+      if (card.botId !== bot.id || card.spaceId !== bot.spaceId) return card;
       if ("name" in edit) return { ...card, name: edit.name };
       const value = parseBotAvatarValue(edit.color);
       return {
@@ -52,9 +53,7 @@ function useProfileDirectory(bot: Identity) {
       (old) =>
         old && {
           ...old,
-          personal: edit
-            ? old.personal.map(update)
-            : old.personal.filter((item) => item.botId !== bot.id || item.spaceId !== bot.spaceId),
+          personal: old.personal.map(update),
           supervision: old.supervision.map(update),
           organizations: old.organizations.map((team) => ({
             ...team,
@@ -64,7 +63,6 @@ function useProfileDirectory(bot: Identity) {
     );
     client.setQueryData<Directory>(directory, (old) => {
       if (!old) return old;
-      if (!edit) return { ...old, bots: old.bots.filter((item) => item.id !== bot.id) };
       if (!("name" in edit)) return old;
       const rename = <T extends { id: string }>(item: T) =>
         item.id === bot.id ? { ...item, name: edit.name } : item;
@@ -203,20 +201,31 @@ export function ProfileIdentity({ bot, assignment, onSaved }: ProfileProps) {
 export function ArchivePrivateBot({ bot }: { bot: Bot }) {
   const { data } = useWorkspace();
   const navigate = useNavigate();
-  const publish = useProfileDirectory(bot);
   const [confirm, ask] = useState(false);
+  const client = useQueryClient();
   const archive = useSave({
-    save: (_, rpc) => rpc.bots.archive({ botId: bot.id }),
+    save: (_, rpc) => {
+      const origin = window.location.href;
+      return archivePrivateBot(
+        client,
+        data.uid,
+        bot.spaceId,
+        bot.id,
+        () => rpc.bots.archive({ botId: bot.id }),
+        (next) => {
+          const search = new URLSearchParams({ spaceId: bot.spaceId });
+          if (window.location.href === origin)
+            navigate(
+              next ? `/app/${encodeURIComponent(next)}?${search}` : `/w/workbench?${search}`,
+              {
+                replace: true,
+              },
+            );
+        },
+      );
+    },
     failed: "归档失败，请刷新档案后重试",
     closesScreen: true,
-    onSaved: () => {
-      const main = data.bots.find((item) => item.isMain && item.id !== bot.id);
-      const search = new URLSearchParams({ spaceId: bot.spaceId });
-      navigate(main ? `/app/${encodeURIComponent(main.id)}?${search}` : `/w/workbench?${search}`, {
-        replace: true,
-      });
-      publish(null);
-    },
   });
   return (
     <div className="border-t pt-4">

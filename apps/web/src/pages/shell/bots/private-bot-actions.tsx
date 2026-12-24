@@ -1,10 +1,12 @@
 import type { Bot } from "@rakazo/contracts";
 import { Button } from "@rakazo/ui-web";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { TorchlingModal } from "../../../components/TorchlingModal";
 import { useSpaceRpc } from "../../../lib/query/space-rpc";
+import { archivePrivateBot } from "../../../shell-v3/navigation-cache";
 import { useWorkspace } from "../../../shell-v3/workspace-context";
 
 export function PrivateBotActions({
@@ -18,6 +20,7 @@ export function PrivateBotActions({
 }) {
   const { data, refreshDirectory } = useWorkspace();
   const rpc = useSpaceRpc();
+  const client = useQueryClient();
   const navigate = useNavigate();
   const [busy, wait] = useState(false);
   const [error, fail] = useState("");
@@ -49,7 +52,22 @@ export function PrivateBotActions({
     fail("");
     try {
       if (id) await rpc.bots.restore({ botId: id });
-      else await rpc.bots.archive({ botId: bot.id });
+      else {
+        const origin = window.location.href;
+        await archivePrivateBot(
+          client,
+          data.uid,
+          bot.spaceId,
+          bot.id,
+          () => rpc.bots.archive({ botId: bot.id }),
+          (next) => {
+            if (window.location.href !== origin) return;
+            close();
+            navigate(next ? "/app/" + encodeURIComponent(next) : "/w/workbench", { replace: true });
+          },
+        );
+        return;
+      }
       await finish(id);
     } catch {
       fail("无法完成操作，请刷新后核对 Bot 状态。");

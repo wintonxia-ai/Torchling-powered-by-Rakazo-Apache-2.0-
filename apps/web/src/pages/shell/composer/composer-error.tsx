@@ -7,12 +7,14 @@ import { FileIcon, RotateCw, X } from "lucide-react";
 import type { RefObject } from "react";
 import { useEffect, useId, useRef } from "react";
 import { enterpriseUI } from "../../../lib/enterprise";
+import { gatewayRejection } from "../../../shell-v3/navigation-cache";
 
 function enterpriseError(
   send: string | null,
   run: ReturnType<typeof normalizeRunError> | null,
   image: boolean,
 ) {
+  if (send === gatewayRejection) return send;
   if (image) return "当前模型无法识别图片，可以改为发送文件。";
   const error = send ? normalizeRunError(send) : run;
   if (!error) return null;
@@ -31,7 +33,7 @@ function enterpriseError(
     error.recovery === "plan" ||
     error.status === 402 ||
     ["quota", "credits", "credit", "key", "budget"].includes(error.kind ?? "") ||
-    /配额|额度|余额|quota|credits|computer hours/i.test(error.details)
+    /预算封顶|配额|额度|余额|quota|credits|computer hours/i.test(error.details)
   )
     return "当前可用额度不足，请联系企业管理员在「管理 → 用量」中核查。";
   if (
