@@ -208,3 +208,18 @@ describe("Crisp chat widget", () => {
     }
   });
 });
+
+it("grants a single isolated preview origin only to frame-src", () => {
+  const previewOrigin = "https://preview.invalid";
+  const policy = directives(appContentSecurityPolicy({ previewOrigin }));
+  expect(policy.get("frame-src")).toContain(previewOrigin);
+  expect(policy.get("connect-src")).toEqual(["'self'"]);
+  expect(policy.get("script-src")).toEqual(["'self'"]);
+  for (const value of [
+    "https://*.example.invalid",
+    "http://preview.invalid",
+    "https://preview.invalid/extra",
+    "https://one.invalid https://two.invalid",
+  ])
+    expect(() => appContentSecurityPolicy({ previewOrigin: value })).toThrow();
+});

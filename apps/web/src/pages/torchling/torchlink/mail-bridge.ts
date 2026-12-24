@@ -90,6 +90,23 @@ export function command(
   }
   throw Error("邮件操作无效");
 }
+export function previewLocator(req: TorchlingHostActionRequest) {
+  const attachmentId = req.payload?.attachmentId;
+  if (
+    req.type !== "mail.saveAttachment" ||
+    !req.threadId ||
+    !req.messageId ||
+    typeof attachmentId !== "string" ||
+    !attachmentId
+  )
+    throw Error("邮件附件不可用");
+  return new URLSearchParams({
+    threadId: req.threadId,
+    messageId: req.messageId,
+    attachmentId,
+  }).toString();
+}
+
 export function mailKey(
   user: string,
   org: string,

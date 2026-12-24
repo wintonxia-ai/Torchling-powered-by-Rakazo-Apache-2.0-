@@ -390,12 +390,12 @@ export function subscribe(
   const url = new URL(`${root}/documents/ws`, location.origin);
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const ws = new WebSocket(url);
-  const { topic, subscriptionToken } = t.wsRevokeChannel;
+  const { topic, subscriptionToken, chat } = t.wsRevokeChannel;
   signal.addEventListener("abort", () => ws.close(), { once: true });
   ws.onopen = () => {
     if (!signal.aborted)
       ws.send(
-        JSON.stringify({ type: "subscribe", ticketId: t.ticketId, topic, subscriptionToken }),
+        JSON.stringify({ type: "subscribe", ticketId: t.ticketId, topic, subscriptionToken, chat }),
       );
   };
   ws.onmessage = ({ data }) => {

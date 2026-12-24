@@ -1,11 +1,20 @@
 import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
-import { inflateRawSync } from "node:zlib";
+import { crc32, inflateRawSync } from "node:zlib";
 import { DocError, requireDoc } from "@rakazo/db/doc-engine";
+import { inspectModel, modelMimes } from "./model-formats.js";
+import {
+  check,
+  checkContainerRoot,
+  csvText,
+  inspectPreview,
+  previewMimes,
+} from "./preview-formats.js";
 
 const office = "application/vnd.openxmlformats-officedocument.";
 const mimeTypes = new Map(
   Object.entries({
+    ...previewMimes,
     docx: `${office}wordprocessingml.document`,
     xlsx: `${office}spreadsheetml.sheet`,
     pptx: `${office}presentationml.presentation`,
@@ -65,67 +74,151 @@ export function safeHeaders() {
     "Cross-Origin-Resource-Policy": "same-site",
   } as const;
 }
-function check(ok: unknown, code = "MAGIC_MISMATCH"): asserts ok {
-  if (!ok) throw new DocError(code, 415);
-}
+
 function executable(b: Buffer) {
   return /^(?:4d5a|7f454c46|cafebabe|feedfac[ef]|c[ef]faedfe|2321)/.test(
     b.subarray(0, 4).toString("hex"),
   );
 }
-// Walk the central directory before expansion. Never trust declared lengths as output limits.
+
+function extras(b: Buffer, start: number, end: number) {
+  check(end <= b.length);
+  for (let p = start; p < end; ) {
+    check(p + 4 <= end);
+    // ZIP64, Unicode path overrides, Unix link payloads and AES.
+    check(![1, 0x7075, 0x000d, 0x756e, 0x9901].includes(b.readUInt16LE(p)));
+    p += 4 + b.readUInt16LE(p + 2);
+    check(p <= end);
+  }
+}
 function inspectZip(b: Buffer, ext: string) {
-  const end = b.lastIndexOf(Buffer.from("504b0506", "hex"));
-  check(end >= 0 && end + 22 <= b.length && end + 22 + b.readUInt16LE(end + 20) === b.length);
-  const count = b.readUInt16LE(end + 10);
-  let pos = b.readUInt32LE(end + 16),
-    expanded = 0;
-  check(count > 0 && count <= 5000 && pos + b.readUInt32LE(end + 12) === end, "ZIP_BOMB_OR_XXE");
-  const entries = new Set<string>();
+  let end = b.length - 22;
+  for (; end >= Math.max(0, b.length - 65557); end--) {
+    if (b.readUInt32LE(end) === 0x06054b50 && end + 22 + b.readUInt16LE(end + 20) === b.length)
+      break;
+  }
+  check(end >= Math.max(0, b.length - 65557) && b.readUInt32LE(end + 4) === 0);
+  const count = b.readUInt16LE(end + 10),
+    central = b.readUInt32LE(end + 16);
+  check(
+    count &&
+      count <= 5000 &&
+      count === b.readUInt16LE(end + 8) &&
+      central + b.readUInt32LE(end + 12) === end &&
+      end - central <= 8 * 1024 * 1024,
+    "ZIP_BOMB_OR_XXE",
+  );
+  let pos = central,
+    total = 0,
+    compressed = 0;
+  const names = new Set<string>(),
+    entries = new Set<string>();
+  const spans: { start: number; end: number }[] = [];
   for (let i = 0; i < count; i++) {
     check(pos + 46 <= end && b.readUInt32LE(pos) === 0x02014b50);
-    const method = b.readUInt16LE(pos + 10),
+    const flags = b.readUInt16LE(pos + 8),
+      method = b.readUInt16LE(pos + 10),
+      crc = b.readUInt32LE(pos + 16),
       packed = b.readUInt32LE(pos + 20),
       size = b.readUInt32LE(pos + 24),
       len = b.readUInt16LE(pos + 28),
-      local = b.readUInt32LE(pos + 42);
+      local = b.readUInt32LE(pos + 42),
+      attr = b.readUInt32LE(pos + 38),
+      type = attr >>> 28;
+    const next = pos + 46 + len + b.readUInt16LE(pos + 30);
     check(
-      !(b.readUInt16LE(pos + 8) & 1) &&
-        (method === 0 || method === 8) &&
-        local + 30 <= pos &&
-        b.readUInt32LE(local) === 0x04034b50,
+      next <= end &&
+        len &&
+        len <= 4096 &&
+        !(flags & ~0x80e) &&
+        b.readUInt16LE(pos + 34) === 0 &&
+        b.readUInt16LE(pos + 6) < 45 &&
+        (method === 8 || (method === 0 && size === packed)) &&
+        [0, 4, 8].includes(type) &&
+        !(attr & 0x400),
     );
-    expanded += size;
-    check(size <= 33554432 && expanded <= 134217728, "ZIP_BOMB_OR_XXE");
-    const name = b.toString("utf8", pos + 46, pos + 46 + len);
+    extras(b, pos + 46 + len, next);
+    total += size;
+    compressed += packed;
     check(
-      name &&
-        !entries.has(name) &&
-        !/(?:^\/|\\|:|\0|(?:^|\/)\.\.(?:\/|$))/.test(name) &&
-        b.toString("utf8", local + 30, local + 30 + b.readUInt16LE(local + 26)) === name,
+      size <= 33554432 &&
+        total <= 134217728 &&
+        packed <= 34603008 &&
+        size <= 100 * packed &&
+        total <= 100 * compressed,
+      "ZIP_BOMB_OR_XXE",
     );
+    const encoded = b.subarray(pos + 46, pos + 46 + len);
+    check(isUtf8(encoded));
+    const name = encoded.toString(),
+      key = name.normalize("NFKC").toLowerCase().replace(/\/$/, "");
+    check(
+      !names.has(key) &&
+        !/[\\:\p{Cc}]/u.test(key) &&
+        key.split("/").every((s) => s && !/[. ]$/.test(s)) &&
+        (type !== 4 || name.endsWith("/")) &&
+        (!name.endsWith("/") || size === 0),
+    );
+    names.add(key);
     check(!/(vbaProject\.bin|macrosheets\/|activeX\/|\.exe$|\.dll$)/i.test(name), "MACRO_BLOCKED");
-    const start = local + 30 + b.readUInt16LE(local + 26) + b.readUInt16LE(local + 28);
-    check(start + packed <= pos && b.readUInt16LE(local + 8) === method);
+    check(
+      local + 30 <= central &&
+        b.readUInt32LE(local) === 0x04034b50 &&
+        b.readUInt16LE(local + 4) < 45 &&
+        b.readUInt16LE(local + 6) === flags &&
+        b.readUInt16LE(local + 8) === method &&
+        b.readUInt16LE(local + 26) === len &&
+        b.subarray(local + 30, local + 30 + len).equals(encoded),
+    );
+    const start = local + 30 + len + b.readUInt16LE(local + 28);
+    check(start + packed <= central);
+    extras(b, local + 30 + len, start);
+    let stop = start + packed;
+    if (flags & 8) {
+      check(stop + 12 <= central);
+      if (b.readUInt32LE(stop) === 0x08074b50) stop += 4;
+      check(
+        stop + 12 <= central &&
+          b.readUInt32LE(stop) === crc &&
+          b.readUInt32LE(stop + 4) === packed &&
+          b.readUInt32LE(stop + 8) === size,
+      );
+      stop += 12;
+    }
+    for (const [offset, value] of [
+      [14, crc],
+      [18, packed],
+      [22, size],
+    ] as const) {
+      const v = b.readUInt32LE(local + offset);
+      check(v === value || (flags & 8 && v === 0));
+    }
+    spans.push({ start: local, end: stop });
     const payload = b.subarray(start, start + packed);
     const data =
       method === 0 ? payload : inflateRawSync(payload, { maxOutputLength: Math.max(1, size) });
-    check(data.length === size && !executable(data));
-    if (/\.(?:xml|rels|svg)$/i.test(name)) {
+    check(data.length === size && crc32(data) === crc && !executable(data));
+    if (/\.(?:xml|rels|svg|model)$/i.test(name)) {
       check(
         isUtf8(data) &&
           !data.includes(0) &&
-          !/<!(?:DOCTYPE|ENTITY)\b|TargetMode\s*=\s*["']External|macroEnabled|<script\b/i.test(
+          !/<!\s*(?:DOCTYPE|ENTITY)\b|TargetMode\s*=\s*["']External|macroEnabled|<(?:[\w.-]+:)?script\b/i.test(
             data.toString(),
           ),
         "ZIP_BOMB_OR_XXE",
       );
     }
+    checkContainerRoot(ext, name, data);
     entries.add(name);
-    pos += 46 + len + b.readUInt16LE(pos + 30) + b.readUInt16LE(pos + 32);
+    pos = next + b.readUInt16LE(pos + 32);
   }
   check(pos === end);
-  if (ext !== "zip")
+  spans.sort((a, b) => a.start - b.start);
+  check(spans.every((s, i) => s.start >= (spans[i - 1]?.end ?? 0)));
+  if (ext === "ofd") check(entries.has("OFD.xml"));
+  else if (ext === "xmind") check(entries.has("content.json") || entries.has("content.xml"));
+  else if (ext === "3mf") check(entries.has("3D/3dmodel.model"));
+  else if (ext !== "zip")
     check(
       entries.has("[Content_Types].xml") &&
         entries.has(
@@ -137,10 +230,11 @@ function inspectZip(b: Buffer, ext: string) {
         ),
     );
 }
+
 function inspectText(b: Buffer, ext: string) {
   requireDoc(b.length <= 52428800, "SIZE_EXCEEDED", 413);
-  check(isUtf8(b) && !b.includes(0));
-  const text = b.toString();
+  if (ext !== "csv") check(isUtf8(b) && !b.includes(0));
+  const text = ext === "csv" ? csvText(b) : b.toString();
   check(
     !/^\s*(?:#!|@echo\s+off)|<\s*(?:!doctype|html|svg|script|iframe|object|embed|meta|style|link|base|form)\b|\bon[a-z]+\s*=|(?:javascript|vbscript)\s*:/i.test(
       text,
@@ -187,14 +281,6 @@ function isValidJson(value: string) {
     return false;
   }
 }
-function isGltfJson(bytes: Buffer) {
-  if (!isUtf8(bytes)) return false;
-  try {
-    return JSON.parse(bytes.toString())?.asset?.version === "2.0";
-  } catch {
-    return false;
-  }
-}
 export function inspectContent(name: string, b: Buffer) {
   const ext = extension(name),
     mime = fileMime(name);
@@ -213,14 +299,37 @@ export function inspectContent(name: string, b: Buffer) {
     case "docx":
     case "xlsx":
     case "pptx":
+    case "ofd":
+    case "xmind":
+    case "3mf":
     case "zip":
       check(magic("504b0304"));
       try {
         inspectZip(b, ext);
+        if (ext === "3mf") {
+          check(modelMimes.has(mime));
+          inspectModel(ext, b);
+        }
       } catch (e) {
         if (e instanceof DocError) throw e;
         throw new DocError("ZIP_BOMB_OR_XXE", 415);
       }
+      break;
+    case "heic":
+    case "heif":
+    case "tiff":
+    case "tif":
+    case "svg":
+    case "drawio":
+      inspectPreview(ext, b);
+      break;
+    case "obj":
+    case "mtl":
+    case "stl":
+    case "gltf":
+    case "glb":
+      check(modelMimes.has(mime));
+      inspectModel(ext, b);
       break;
     case "doc":
     case "xls":
@@ -262,25 +371,6 @@ export function inspectContent(name: string, b: Buffer) {
     case "webp":
       check(at("RIFF") && at("WEBP", 8) && at("VP8", 12) && b.readUInt32LE(4) + 8 === b.length);
       break;
-    case "glb": {
-      check(
-        b.length >= 20 &&
-          at("glTF") &&
-          b.readUInt32LE(4) === 2 &&
-          b.readUInt32LE(8) === b.length &&
-          at("JSON", 16),
-      );
-      let pos = 12;
-      while (pos < b.length) {
-        check(pos + 8 <= b.length);
-        const length = b.readUInt32LE(pos);
-        const end = pos + 8 + length;
-        check(length % 4 === 0 && end <= b.length);
-        if (pos === 12) check(isGltfJson(b.subarray(20, end)));
-        pos = end;
-      }
-      break;
-    }
     case "wav":
       check(
         at("RIFF") &&
@@ -312,5 +402,14 @@ export function inspectContent(name: string, b: Buffer) {
     default:
       inspectText(b, ext);
   }
-  return { ext, mime, size: b.length, sha256: createHash("sha256").update(b).digest("hex") };
+  const detected =
+    ext === "csv" && !isUtf8(b)
+      ? `text/csv; charset=${b[0] === 255 && b[1] === 254 ? "utf-16le" : b[0] === 254 && b[1] === 255 ? "utf-16be" : "gb18030"}`
+      : mime;
+  return {
+    ext,
+    mime: detected,
+    size: b.length,
+    sha256: createHash("sha256").update(b).digest("hex"),
+  };
 }

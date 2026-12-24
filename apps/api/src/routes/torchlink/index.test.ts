@@ -556,3 +556,17 @@ it.each([
   expect(response.status).toBe(403);
   expect(upstream).not.toHaveBeenCalled();
 });
+
+it("checks the browser session, space and origin before resolving a preview locator", async () => {
+  const app = fixture();
+  const path =
+    "/api/v1/torchling/torchlink/attachment-preview?threadId=t&messageId=m&attachmentId=a";
+  for (const headers of [
+    { "x-rakazo-space-id": "home" },
+    { ...session, "x-rakazo-space-id": "other" },
+    { ...session, "x-rakazo-space-id": "home", origin: "https://other.invalid" },
+  ]) {
+    expect([401, 403]).toContain((await app.request(path, { headers })).status);
+  }
+  expect(upstream).not.toHaveBeenCalled();
+});

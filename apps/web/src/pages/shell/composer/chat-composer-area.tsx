@@ -11,6 +11,7 @@ import { toast } from "@rakazo/ui-web";
 import { useIsMutating } from "@tanstack/react-query";
 import type { ComponentProps } from "react";
 import { Notice } from "../../../components/Notice";
+import { usePreviewTarget } from "../../../components/rich-preview/preview-ai";
 import { enterpriseUI } from "../../../lib/enterprise";
 import type { ArtifactTarget } from "../../../lib/pages/artifact-open";
 import { useEnterpriseAdmin } from "../../../shell-v3/enterprise-access";
@@ -87,6 +88,13 @@ export function ChatComposerArea({
   const admin = useEnterpriseAdmin(meId ?? null);
   const switching = useIsMutating({ mutationKey: ["save-bot-model", active?.id] }) > 0;
   const explain = () => toast.info("请联系企业管理员在「管理 → 智能权限」中核查模型配置。");
+  usePreviewTarget(
+    meId,
+    active?.spaceId,
+    !inGroup && !recordingSkill && !composer.sending && !switching ? active?.id : undefined,
+    active?.name,
+    (file) => composer.onAttachmentPick([file]),
+  );
   if (!active && !activeGroup) return null;
   const { replyTarget } = composer;
   const authorOf = (message: ThreadMessage) =>

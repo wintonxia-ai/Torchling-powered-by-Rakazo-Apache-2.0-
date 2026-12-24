@@ -269,6 +269,8 @@ it("routes every file surface into the existing host, directly or via its shared
   for (const path of surfaces) expect(source(path)).toMatch(/<(DocumentHostModal|FileCard)\b/);
   expect(source("../rich-preview/RichFilePreviewModal")).toContain("<DocumentHostModal");
   expect(source(surfaces[0]!)).not.toContain("<Textarea");
+  expect(source(surfaces[0]!)).not.toContain("GlbPreviewViewer");
+  expect(source(surfaces[0]!)).toContain("revisionId: preview.revisionId");
   expect(source(surfaces[2]!)).not.toContain("<TorchlingModal");
   expect(source(surfaces[6]!)).toContain("<DynamicWorkCard");
 });

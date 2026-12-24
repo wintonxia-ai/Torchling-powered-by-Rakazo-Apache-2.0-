@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { act } from "react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { openMailPreview } from "../../../components/rich-preview/PreviewHost";
 import { QueryUserProvider } from "../../../lib/query/query";
 import { createQueryRoot } from "../../../lib/query/query-root.test-support";
 import { RoleWorkbenchPanel } from "../../role-workbench/role-workbench-panel";
@@ -753,5 +754,56 @@ it("destroys the mailbox immediately on a later health refusal", async () => {
     expect(host.querySelector(".torchlink-mount-root")).toBeNull();
   } finally {
     me.mockRestore();
+  }
+});
+
+it("previews by locator only and invalidates the mailbox on a refused segment without a save action", async () => {
+  const signal = new AbortController().signal;
+  const invalidate = vi.fn();
+  const version = "f".repeat(64);
+  const get = vi
+    .fn<typeof fetch>()
+    .mockResolvedValueOnce(
+      Response.json({
+        ext: "zip",
+        size: 10,
+        mime: "application/zip",
+        label: "a.zip",
+        version,
+        revision: "v1",
+      }),
+    )
+    .mockResolvedValueOnce(new Response(null, { status: 403 }));
+  vi.stubGlobal("fetch", get);
+  const preview = await openMailPreview({
+    request: {
+      v: 1,
+      type: "mail.saveAttachment",
+      requestId: "r",
+      nonce: "n",
+      issuedAt: new Date().toISOString(),
+      threadId: "t",
+      messageId: "m",
+      revision: "v1",
+      payload: { attachmentId: "a", name: "untrusted", body: "private" },
+    },
+    space: "demo",
+    signal,
+    invalidate,
+  });
+  await expect(preview.src.read(1, 4, signal)).rejects.toThrow();
+  expect(invalidate).toHaveBeenCalledOnce();
+  expect(get.mock.calls.map(([url]) => url)).toEqual([
+    "/api/v1/torchling/torchlink/attachment-preview?threadId=t&messageId=m&attachmentId=a",
+    "/api/v1/torchling/torchlink/attachment-preview/content?threadId=t&messageId=m&attachmentId=a",
+  ]);
+  expect(get.mock.calls[1]?.[1]?.headers).toEqual({
+    "x-rakazo-space-id": "demo",
+    range: "bytes=1-4",
+    "if-match": `"${version}"`,
+  });
+  for (const [, options] of get.mock.calls) {
+    expect(options?.body).toBeUndefined();
+    expect(options?.method ?? "GET").toBe("GET");
   }
 });

@@ -1,8 +1,10 @@
+import type { Camera } from "../../components/rich-preview/model/interaction";
+import { direction, plane, projection } from "../../components/rich-preview/model/interaction";
 import type { GlbModel, Vec3 } from "./glb-parser";
 import { FLOATS_PER_VERTEX } from "./glb-parser";
 
-export type Camera = { yaw: number; pitch: number; zoom: number; wire: boolean };
-export const initialCamera: Camera = { yaw: 0.54, pitch: 0.58, zoom: 1, wire: false };
+export { initialCamera } from "../../components/rich-preview/model/interaction";
+export type { Camera };
 
 // Orthographic camera. The first triangle covers the viewport for a procedural
 // ground grid. The second pass draws all geometry from one interleaved buffer.
@@ -12,7 +14,9 @@ layout(location=1) in vec3 normal;
 layout(location=2) in vec3 color;
 layout(location=3) in vec3 emission;
 uniform bool ground;
-uniform vec3 center;
+layout(location=4) in vec3 travel;
+uniform float explosion;
+out vec3 relative;
 uniform mat3 basis;
 uniform vec3 scale;
 out vec3 n, albedo, glow, bary;
@@ -23,13 +27,16 @@ void main(){
   glow=emission;
   bary=vec3(gl_VertexID%3==0,gl_VertexID%3==1,gl_VertexID%3==2);
   screen=vec2(gl_VertexID==1?3.:-1.,gl_VertexID==2?3.:-1.);
-  vec3 view=(position-center)*basis;
+  relative=position+travel*explosion;
+  vec3 view=relative*basis;
   gl_Position=ground?vec4(screen,0.,1.):vec4(view*scale,1.);
 }`;
 const fragment = `#version 300 es
 precision highp float;
 in vec3 n, albedo, glow, bary;
 in vec2 screen;
+in vec3 relative;
+uniform vec4 section;
 uniform mat3 basis;
 uniform vec3 scale,ink;
 uniform float floorY,stepSize;
@@ -51,6 +58,7 @@ void main(){
     pixel=vec4(ink*alpha,alpha);
     return;
   }
+  if(dot(relative,section.xyz)>section.w) discard;
   vec3 N=normalize(n);
   vec3 V=basis[2];
   vec3 key=normalize(vec3(-0.55,1.,0.72));
@@ -105,11 +113,42 @@ export function createGlbRenderer(canvas: HTMLCanvasElement, model: GlbModel) {
     // biome-ignore lint/correctness/useHookAtTopLevel: WebGL2RenderingContext.useProgram is a graphics API.
     gl.useProgram(program);
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, model.vertices, gl.STATIC_DRAW);
+    // Rebase in double precision in bounded batches. At the triangle cap,
+    // avoid another full interleaved copy plus a separate travel array.
+    const count = model.triangles * 3;
+    const batch = Math.min(count, 32768);
+    const data = new Float32Array(batch * FLOATS_PER_VERTEX);
+    const vectors = new Float32Array(batch * 3);
+    gl.bufferData(gl.ARRAY_BUFFER, model.vertices.byteLength + count * 12, gl.STATIC_DRAW);
+    let current = 0;
+    let part = model.parts[current];
+    if (!part) throw Error("模型没有可显示的部件");
+    let delta = direction(model, part);
+    for (let start = 0; start < count; start += batch) {
+      const n = Math.min(batch, count - start);
+      const offset = start * FLOATS_PER_VERTEX;
+      data.set(model.vertices.subarray(offset, offset + n * FLOATS_PER_VERTEX));
+      for (let i = 0; i < n; i++) {
+        if (i + start >= part.first + part.count) {
+          part = model.parts[++current];
+          if (!part) throw Error("模型部件索引无效");
+          delta = direction(model, part);
+        }
+        for (const axis of [0, 1, 2] as const) {
+          data[i * FLOATS_PER_VERTEX + axis] =
+            (model.positions[(start + i) * 3 + axis] as number) - model.center[axis];
+          vectors[i * 3 + axis] = delta[axis];
+        }
+      }
+      gl.bufferSubData(gl.ARRAY_BUFFER, offset * 4, data, 0, n * FLOATS_PER_VERTEX);
+      gl.bufferSubData(gl.ARRAY_BUFFER, model.vertices.byteLength + start * 12, vectors, 0, n * 3);
+    }
     for (let i = 0; i < 4; i++) {
       gl.enableVertexAttribArray(i);
       gl.vertexAttribPointer(i, 3, gl.FLOAT, false, FLOATS_PER_VERTEX * 4, i * 12);
     }
+    gl.enableVertexAttribArray(4);
+    gl.vertexAttribPointer(4, 3, gl.FLOAT, false, 0, model.vertices.byteLength);
     const location = (name: string) => gl.getUniformLocation(program, name);
     const scale = location("scale"),
       basis = location("basis"),
@@ -117,14 +156,15 @@ export function createGlbRenderer(canvas: HTMLCanvasElement, model: GlbModel) {
       ground = location("ground");
     const { size } = model;
     const span = Math.hypot(...size);
-    gl.uniform3fv(location("center"), model.center);
+    const section = location("section"),
+      explosion = location("explosion");
     gl.uniform1f(location("floorY"), -size[1] / 2);
     gl.uniform1f(location("stepSize"), 10 ** Math.round(Math.log10(span / 20)));
     const ink = location("ink");
     const theme = () => gl.uniform3fv(ink, foreground(canvas));
     theme();
     if (gl.getError() !== gl.NO_ERROR) throw Error("显存不足");
-    function draw({ yaw, pitch, zoom, wire: show }: Camera) {
+    function draw(camera: Camera) {
       if (!gl || gl.isContextLost()) return;
       const ratio = Math.min(
         window.devicePixelRatio || 1,
@@ -137,22 +177,14 @@ export function createGlbRenderer(canvas: HTMLCanvasElement, model: GlbModel) {
         canvas.width = w;
         canvas.height = h;
       }
-      const s = Math.sin(yaw),
-        c = Math.cos(yaw),
-        u = Math.sin(pitch),
-        v = Math.cos(pitch);
-      const right: Vec3 = [c, 0, -s],
-        up: Vec3 = [-s * u, v, -c * u],
-        eye: Vec3 = [s * v, u, c * v];
-      const extent = ([x, y, z]: Vec3) =>
-        Math.abs(x) * size[0] + Math.abs(y) * size[1] + Math.abs(z) * size[2];
-      const fit =
-        (1.72 * zoom) / Math.max(extent(right) / w, extent(up) / h, span / (4 * Math.max(w, h)));
+      const { right, up, eye, fit, depth } = projection(model, camera, w, h);
+      gl.uniform4fv(section, plane(model, camera));
+      gl.uniform1f(explosion, camera.explode);
       gl.viewport(0, 0, w, h);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      gl.uniform3f(scale, fit / w, fit / h, -1.8 / span);
+      gl.uniform3f(scale, fit / w, fit / h, depth);
       gl.uniformMatrix3fv(basis, false, [...right, ...up, ...eye]);
-      gl.uniform1i(wire, show ? 1 : 0);
+      gl.uniform1i(wire, camera.wire ? 1 : 0);
       gl.disable(gl.DEPTH_TEST);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);

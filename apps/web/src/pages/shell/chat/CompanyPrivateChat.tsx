@@ -17,9 +17,10 @@ import type { ReactNode } from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Notice } from "../../../components/Notice";
 import { ChatFileZone } from "../../../components/rich-preview/ChatFileZone";
+import { usePreviewTarget } from "../../../components/rich-preview/preview-ai";
 
 import { useQueryUserId, useSave } from "../../../lib/query/query";
-import { withSpaceHeaders } from "../../../lib/query/rpc";
+import { selectedSpaceId, withSpaceHeaders } from "../../../lib/query/rpc";
 import { useBoundSpaceId } from "../../../lib/query/space-rpc";
 import { errorText } from "../../../lib/query/user-error";
 import { useEventListener } from "../../../lib/use-event-listener";
@@ -602,15 +603,16 @@ function ActiveChat({
   const [pending, setPending] = useState<{ id: string; file: File }[]>([]);
   const uploaded = useRef(new Set<string>());
   const uploadLock = useRef(false);
-  function append(files: FileList) {
-    if (busy || !page.canUpload || !files.length) return;
+  function append(files: FileList | readonly File[]) {
+    if (signal.aborted || busy || !page.canUpload || !files.length) return false;
     const added = Array.from(files);
     if (pending.length + added.length > 8 || added.some((f) => !f.size || f.size > 50 * 1048576)) {
       toast.error("最多 8 个附件，每个不超过 50 MB，不能是空文件。");
-      return;
+      return false;
     }
     setPending([...pending, ...added.map((file) => ({ id: crypto.randomUUID(), file }))]);
     setNonce(crypto.randomUUID());
+    return true;
   }
   async function sendWithFiles(value: string) {
     if (uploadLock.current || signal.aborted) return;
@@ -668,6 +670,17 @@ function ActiveChat({
   });
   const switching = useIsMutating({ mutationKey: ["save-bot-model", bot] }) > 0;
   const busy = uploading || earlier.pending || send.pending || switching;
+  const bound = useBoundSpaceId();
+  const draftSpace = projectId ?? bound ?? selectedSpaceId();
+  usePreviewTarget(
+    actor,
+    draftSpace,
+    !restriction && !busy && page.canUpload && page.canSend && !signal.aborted
+      ? (page.conversationId ?? undefined)
+      : undefined,
+    `${name}（私聊）`,
+    (file) => !uploadLock.current && append([file]),
+  );
   const quick = useQuickBar({
     botId: restriction ? undefined : bot,
     name,
@@ -835,6 +848,7 @@ function ActiveChat({
           available={!restriction && page.canUpload === true}
           url={`${url}/uploads`}
           space={projectId}
+          previewSpace={draftSpace ?? undefined}
           target={name}
         >
           <div

@@ -140,12 +140,13 @@ export function mailMessagePath(thread: string, message: string, attachment?: st
   if (attachment !== undefined) parts.push("attachments", segment(attachment), "content");
   return parts.map(encodeURIComponent).join("/");
 }
-export async function getMailResource(
+async function fetchMailResource(
   scope: Scope,
   thread: string,
   message: string,
   attachment?: string,
   signal?: AbortSignal,
+  range?: string,
 ) {
   const config = configuration(process.env);
   if (typeof config === "string") throw Error("MAIL_UNAVAILABLE");
@@ -154,19 +155,59 @@ export async function getMailResource(
   const timeout = AbortSignal.timeout(15000);
   const result = await fetch(url, {
     method: "GET",
-    headers: { "X-TorchLink-Host-Assertion": issueAssertion(config, scope) },
+    headers: {
+      "X-TorchLink-Host-Assertion": issueAssertion(config, scope),
+      ...(range ? { Range: range, "Accept-Encoding": "identity" } : {}),
+    },
     redirect: "error",
     cache: "no-store",
     signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
   });
-  if (result.status !== 200) {
+  if (result.status !== (range ? 206 : 200)) {
     await result.body?.cancel();
-    throw Error("MAIL_DENIED");
+    throw Error(
+      range && result.status !== 401 && result.status !== 403
+        ? "MAIL_RANGE_UNAVAILABLE"
+        : "MAIL_DENIED",
+    );
   }
   return result;
 }
-export async function liveMail(scope: Scope, thread: string, message: string) {
-  const raw = await getMailResource(scope, thread, message);
+export function getMailResource(
+  scope: Scope,
+  thread: string,
+  message: string,
+  attachment?: string,
+  signal?: AbortSignal,
+) {
+  return fetchMailResource(scope, thread, message, attachment, signal);
+}
+export function getMailRange(
+  scope: Scope,
+  thread: string,
+  message: string,
+  attachment: string,
+  start: number,
+  end: number,
+  signal: AbortSignal,
+) {
+  if (
+    !Number.isSafeInteger(start) ||
+    !Number.isSafeInteger(end) ||
+    start < 0 ||
+    end < start ||
+    end - start >= 1048576
+  )
+    throw Error("MAIL_RANGE_UNAVAILABLE");
+  return fetchMailResource(scope, thread, message, attachment, signal, `bytes=${start}-${end}`);
+}
+export async function liveMail(
+  scope: Scope,
+  thread: string,
+  message: string,
+  signal?: AbortSignal,
+) {
+  const raw = await getMailResource(scope, thread, message, undefined, signal);
   const value = metadata(await readBoundedJsonResponse(raw, 262144));
   if (value.threadId !== thread || value.messageId !== message) throw Error("MAIL_DENIED");
   return {

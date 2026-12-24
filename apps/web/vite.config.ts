@@ -23,9 +23,11 @@ import {
   attachDesktopStackProbe,
   attachNovncProxy,
   attachPreviewMiddleware,
+  previewPages,
   sharedPageHeaders,
   webServerSettings,
 } from "./server/preview-middleware.js";
+import { buildSandbox, previewSandboxBuild } from "./server/preview-sandbox-build.js";
 import { rakazoPwa } from "./server/pwa-plugin.js";
 import { dedupeTldtsTrie } from "./server/tldts-trie.js";
 
@@ -68,8 +70,12 @@ export default defineConfig(({ command, mode }) => {
         },
       },
     },
-    define: { "import.meta.env.RAKAZO_BUILD": JSON.stringify(buildId) },
+    define: {
+      "import.meta.env.RAKAZO_BUILD": JSON.stringify(buildId),
+      "import.meta.env.RAKAZO_PREVIEW_ORIGIN": JSON.stringify(settings.sandboxOrigin ?? ""),
+    },
     plugins: [
+      previewSandboxBuild(),
       {
         name: "stage-a-web-inventory",
         apply: "build",
@@ -135,6 +141,9 @@ export default defineConfig(({ command, mode }) => {
           }
         },
         configureServer(server) {
+          server.middlewares.use(
+            previewPages(settings, (id) => buildSandbox(server.config.root, id)),
+          );
           server.middlewares.use((req, res, next) => {
             const pathname = req.url?.split("?", 1)[0] ?? "/";
             if (pathname.startsWith(COMPUTER_SCREEN_PREFIX)) {

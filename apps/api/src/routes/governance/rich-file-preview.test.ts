@@ -31,3 +31,14 @@ it("reads exactly the requested part and never reads an invalid range", async ()
   expect((await app.request("/", { headers: { range: "bytes=1000-" } })).status).toBe(416);
   expect(reads).toEqual([[900, 100]]);
 });
+
+it("always serves SVG originals as attachments", async () => {
+  const app = new Hono();
+  app.get("/", (c) =>
+    serveFile(c, { name: "vector.svg", size: 6, mime: "image/svg+xml" }, async () =>
+      Buffer.from("<svg/>"),
+    ),
+  );
+  const res = await app.request("/?preview=1");
+  expect(res.headers.get("content-disposition")).toMatch(/^attachment/);
+});

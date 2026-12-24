@@ -69,6 +69,7 @@ import { createAgentSkillsService } from "../bots/agent-skills.js";
 import { createBotRemoval } from "../bots/bot-removal.js";
 import { rosterChangeFor } from "../bots/roster-procedures.js";
 import { createTaughtSkillsService } from "../bots/taught-skills.js";
+import type { BinaryArtifact } from "../content/artifact-stream.js";
 import { createMcpServers } from "../integrations/mcp-servers.js";
 import { createModelConnector, prepareAllowedThinkingLevels } from "../models/model-credentials.js";
 import type { RouterDeps } from "../router.js";
@@ -118,6 +119,7 @@ export function createRouterContext(deps: RouterDeps) {
     workTicketDigest?: string;
     nativeSessionId?: string;
     signal?: AbortSignal;
+    binaryArtifact?: (source: BinaryArtifact) => void;
     /** Re-runs the request's auth so a long-lived stream notices sign-out and revocation. */
     stillAuthorized?: () => Promise<boolean>;
   }>();

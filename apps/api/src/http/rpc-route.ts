@@ -5,6 +5,8 @@ import { enrichLogContext, generateRequestId, getLogger, withoutLogContext } fro
 import type { Hono } from "hono";
 import type { requestSessions } from "../auth/request-session.js";
 import { isTrustedOrigin } from "../auth/trusted-origins.js";
+import type { BinaryArtifact } from "../content/artifact-stream.js";
+import { artifactResponse } from "../content/artifact-stream.js";
 import type { AppEnv } from "../env.js";
 import type { createRouter } from "../router.js";
 import type { CompanyRpcDiagnostic } from "../routes/company-workspace-policy.js";
@@ -109,11 +111,21 @@ export function mountRpcRoute(
     if (actor) {
       enrichLogContext({ "user.id": actor.userId, "space.id": actor.spaceId });
     }
+    // Negotiate only the representation. Run the original procedure, including
+    // its input schema, tenant policy and target authorization, in both modes.
+    const binary =
+      c.req.path === "/rpc/artifacts/get" && c.req.header("accept") === "application/octet-stream";
+    let file: BinaryArtifact | undefined;
     const { matched, response } = await rpc.handle(c.req.raw, {
       prefix: "/rpc",
       context: {
         actor,
         diagnostic,
+        binaryArtifact: binary
+          ? (source) => {
+              file = source;
+            }
+          : undefined,
         workTicketDigest: ticket && session ? sessionDigest(ticket, session.sessionId) : undefined,
         sessionId: session?.sessionId,
         browserSessionCookie: c.req.header("authorization") ? undefined : c.req.header("cookie"),
@@ -135,6 +147,7 @@ export function mountRpcRoute(
     });
     if (!matched) return next();
     if (response.status === 403) forbidden(diagnostic.reasonCode ?? "PROCEDURE_FORBIDDEN");
+    if (file && actor && response.ok) return artifactResponse(c.req.raw, actor, file);
     const reply = c.newResponse(response.body, response);
     if (requestHitDatabaseOutage())
       reply.headers.set("Retry-After", String(DATABASE_RETRY_AFTER_SECONDS));

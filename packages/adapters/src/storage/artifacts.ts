@@ -108,15 +108,29 @@ export class LocalArtifactStore implements ArtifactStore {
   }
 
   async get(id: string, context: AdapterContext) {
+    const parts: Uint8Array[] = [];
+    for await (const part of this.stream(id, context)) parts.push(part);
+    return new Uint8Array(Buffer.concat(parts));
+  }
+
+  async *stream(id: string, context: AdapterContext): AsyncGenerator<Uint8Array> {
+    context.signal?.throwIfAborted();
     const handle = await open(this.file(context.spaceId, id), constants.O_RDONLY | O_NOFOLLOW);
     try {
-      if (!isSealedArtifact(await readHead(handle))) return new Uint8Array(await handle.readFile());
-      if (!this.keys) throw new Error("Artifact is encrypted but no content keys are configured");
-      const parts: Buffer[] = [];
-      const stream = handle.createReadStream({ start: 0, autoClose: false });
-      for await (const part of openArtifact(this.keyIn(context.spaceId), id, stream))
-        parts.push(part);
-      return new Uint8Array(Buffer.concat(parts));
+      const sealed = isSealedArtifact(await readHead(handle));
+      if (sealed && !this.keys)
+        throw new Error("Artifact is encrypted but no content keys are configured");
+      context.signal?.throwIfAborted();
+      const stream = handle.createReadStream({
+        start: 0,
+        autoClose: false,
+        signal: context.signal,
+      });
+      const chunks = sealed ? openArtifact(this.keyIn(context.spaceId), id, stream) : stream;
+      for await (const chunk of chunks) {
+        context.signal?.throwIfAborted();
+        yield chunk;
+      }
     } finally {
       await handle.close();
     }

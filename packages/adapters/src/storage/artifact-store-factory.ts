@@ -60,20 +60,27 @@ export class ObjectArtifactStore implements ArtifactStore {
   }
 
   async get(id: string, context: AdapterContext) {
-    context.signal.throwIfAborted();
-    const bytes = await buffer(
-      openArtifact(
-        async (keyId) => {
-          const key = await this.keys.byId(keyId);
-          if (key.spaceId !== context.spaceId)
-            throw new ContentDecryptionError("Encrypted artifact belongs to another space");
-          return key;
-        },
-        id,
-        this.storage.get(this.key(id, context.spaceId)),
-      ),
-    );
+    const bytes = await buffer(this.stream(id, context));
     return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  }
+
+  async *stream(id: string, context: AdapterContext) {
+    context.signal.throwIfAborted();
+    const source = this.storage.get(this.key(id, context.spaceId));
+    const chunks = openArtifact(
+      async (keyId) => {
+        const key = await this.keys.byId(keyId);
+        if (key.spaceId !== context.spaceId)
+          throw new ContentDecryptionError("Encrypted artifact belongs to another space");
+        return key;
+      },
+      id,
+      source,
+    );
+    for await (const chunk of chunks) {
+      context.signal.throwIfAborted();
+      yield chunk;
+    }
   }
 
   async remove(id: string, context: AdapterContext) {
@@ -98,6 +105,12 @@ export class DeploymentArtifactStore implements ArtifactStore {
     if (!id.startsWith("object:")) return this.local;
     if (!this.object) throw new Error("This artifact requires the configured object storage");
     return this.object;
+  }
+  async *stream(id: string, context: AdapterContext): AsyncGenerator<Uint8Array> {
+    context.signal.throwIfAborted();
+    const store = id.startsWith(MEETING_TRANSCRIPT_STORAGE_PREFIX) ? undefined : this.forId(id);
+    if (store?.stream) yield* store.stream(id, context);
+    else yield await this.get(id, context);
   }
   async get(id: string, context: AdapterContext) {
     if (id.startsWith(MEETING_TRANSCRIPT_STORAGE_PREFIX)) {

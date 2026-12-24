@@ -54,7 +54,10 @@ export async function serveFile(
   const length = end - start + 1;
   const data = await read(start, length);
   if (!data || data.length !== length) return c.json({ error: "文件不可用" }, 403);
-  const inline = c.req.query("preview") === "1" && /^(?:image|video|audio)\//.test(meta.mime);
+  const inline =
+    c.req.query("preview") === "1" &&
+    !/^image\/svg/i.test(meta.mime) &&
+    /^(?:image|video|audio)\//.test(meta.mime);
   c.header(
     "Content-Disposition",
     (inline ? "inline" : "attachment") +

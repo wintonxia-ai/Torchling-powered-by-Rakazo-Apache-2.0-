@@ -105,6 +105,27 @@ describe("object artifacts", () => {
     await expect(local.get(old.id, context())).rejects.toThrow();
   });
 
+  it.each([true, false])(
+    "stops a local read after one chunk (encryption %s)",
+    async (encrypted) => {
+      const root = await mkdtemp(path.join(tmpdir(), "artifact-stream-"));
+      dirs.push(root);
+      const { keys } = setup(encrypted);
+      const store = new DeploymentArtifactStore(new LocalArtifactStore(root, keys));
+      const bytes = Buffer.alloc(300000, 65);
+      const saved = await store.put(artifact(bytes), context());
+      const controller = new AbortController();
+      const chunks = store.stream(saved.id, { ...context(), signal: controller.signal });
+      const first = await chunks.next();
+      if (first.done) throw Error("Missing first chunk");
+      expect(first.value.byteLength).toBeLessThan(bytes.length);
+      expect(Buffer.from(first.value)).toEqual(bytes.subarray(0, first.value.byteLength));
+      controller.abort();
+      await expect(chunks.next()).rejects.toMatchObject({ name: "AbortError" });
+      await store.remove(saved.id, context());
+    },
+  );
+
   it("keeps local storage optional and refuses unencrypted object storage", () => {
     const db = {} as PrismaClient;
     expect(createArtifactStore("unused", db, {}).describe().id).toBe("local-artifacts");

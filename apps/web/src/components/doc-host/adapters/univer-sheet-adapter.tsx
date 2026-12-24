@@ -81,6 +81,8 @@ function put(sheet: Sheet, r: number, c: number, value: ICellData) {
 }
 
 export function csvSource(data: Uint8Array) {
+  // Keep the read-only boundary even when a ticket changes during an edit.
+  if (data.byteLength > 1024 * 1024) throw invalid();
   const text = new TextDecoder("utf-8", { fatal: true }).decode(data);
   if (text.includes("\0")) throw invalid();
   const first = text.split(/\r?\n/, 1)[0]?.replace(/"(?:[^"]|"")*"/g, "") ?? "";

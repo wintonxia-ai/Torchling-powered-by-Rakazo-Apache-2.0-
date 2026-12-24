@@ -4,17 +4,29 @@ import { useQueryUserId } from "../../lib/query/query";
 import { UploadZone } from "./FileDropOverlay";
 import { FileCard } from "./RichFilePreviewModal";
 
-type Entry = { id: string; name: string; size: number; mime: string };
+type Entry = {
+  id: string;
+  name: string;
+  size: number;
+  mime: string;
+  docId?: string;
+  revisionId?: string;
+  conversationId?: string;
+  botId?: string;
+  space?: string;
+};
 export function ChatFileZone({
   url,
   target,
   space,
+  previewSpace,
   children,
   draftOnly = false,
   available = true,
 }: {
   url: string;
   space?: string;
+  previewSpace?: string;
   target: string;
   children: ReactNode;
   available?: boolean;
@@ -22,7 +34,7 @@ export function ChatFileZone({
 }) {
   const uid = useQueryUserId();
   const list = useQuery({
-    queryKey: ["torchling", "chat-files", uid, space, url],
+    queryKey: ["torchling", "chat-files", uid, space, url, previewSpace],
     enabled: available,
     gcTime: 0,
     retry: false,
@@ -49,10 +61,22 @@ export function ChatFileZone({
         >
           {list.data.map((f) => (
             <FileCard
-              key={f.id}
+              key={JSON.stringify([
+                uid,
+                space,
+                previewSpace,
+                url,
+                f.id,
+                f.revisionId,
+                f.conversationId,
+              ])}
               {...f}
-              space={space}
-              url={`${url + (url.includes("?") ? "&" : "?")}file=${encodeURIComponent(f.id)}`}
+              space={space ?? f.space ?? previewSpace}
+              url={
+                f.docId
+                  ? undefined
+                  : `${url + (url.includes("?") ? "&" : "?")}file=${encodeURIComponent(f.id)}`
+              }
             />
           ))}
         </section>

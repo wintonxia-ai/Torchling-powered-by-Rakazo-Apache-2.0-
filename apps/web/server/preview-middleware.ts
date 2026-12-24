@@ -1,6 +1,6 @@
 // The web server's own middleware: what `vite preview` (and, where it applies, the dev server)
 // adds in front of the built app, and what the standalone server runs without Vite.
-import { randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { ClientRequest, IncomingMessage, ServerResponse } from "node:http";
 import http from "node:http";
@@ -17,6 +17,7 @@ import {
   contentSecurityPolicyFor,
   parseContentSecuritySources,
   parseCrispWebsiteId,
+  previewOrigin,
 } from "@rakazo/contracts/content-security-policy";
 import {
   DESKTOP_STACK_CHALLENGE_HEADER,
@@ -535,8 +536,20 @@ export function attachNovncProxy(server: WebServerHost, settings: WebServerSetti
 /** The web server's environment, read once. Invalid CSP origins throw, so it refuses to start. */
 export function webServerSettings(read: (name: string) => string | undefined, log: Logger) {
   const themeFile = read("RAKAZO_THEME");
+  const sandboxOrigin = previewOrigin(read("RAKAZO_PREVIEW_ORIGIN"));
+  const sandboxParent = sandboxOrigin
+    ? previewOrigin(read("RAKAZO_PREVIEW_PARENT_ORIGIN") ?? publicOrigin(read("RAKAZO_HOST")))
+    : undefined;
+  if (
+    sandboxOrigin &&
+    (!sandboxParent ||
+      sandboxParent === sandboxOrigin ||
+      new URL(sandboxParent).hostname === new URL(sandboxOrigin).hostname)
+  )
+    throw Error("Configure a separate preview host and a trusted parent origin");
   return {
     log,
+    ...(sandboxOrigin ? { sandboxOrigin, sandboxParent } : {}),
     api: read("API_PROXY_TARGET") ?? "http://127.0.0.1:3100",
     allowedHosts: [
       read("RAKAZO_HOST") ?? "localhost",
@@ -562,6 +575,7 @@ export function webServerSettings(read: (name: string) => string | undefined, lo
     publicOrigin: publicOrigin(read("RAKAZO_HOST")),
     imageTag: read("RAKAZO_IMAGE_TAG") ?? "edge",
     appPolicy: appContentSecurityPolicy({
+      previewOrigin: sandboxOrigin,
       scriptSrc: parseContentSecuritySources(
         "RAKAZO_CSP_SCRIPT_SRC",
         read("RAKAZO_CSP_SCRIPT_SRC"),
@@ -577,6 +591,89 @@ export function webServerSettings(read: (name: string) => string | undefined, lo
 
 export type WebServerSettings = ReturnType<typeof webServerSettings>;
 
+const sandboxStyle =
+  "html,body,#root{margin:0;height:100%;overflow:auto;color-scheme:light dark;font:14px system-ui,sans-serif}*{box-sizing:border-box}canvas,img{max-width:100%}#root>pre{padding:12px 20px;margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;line-height:1.75}" +
+  // The isolated model frame has no application stylesheet. Size the WebGL
+  // surface and its selection overlay together, including at high pixel ratios.
+  "#root>section{display:flex;flex-direction:column;height:100%}#root>section>.flex{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px}" +
+  "#root>section>.relative{position:relative;min-height:0;flex:1}section canvas,section canvas+svg{position:absolute;inset:0;width:100%;height:100%;touch-action:none}" +
+  "section canvas+svg,section output{pointer-events:none}section output{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);background:Canvas;padding:6px}" +
+  "section button{display:inline-flex;align-items:center;gap:4px;padding:4px 8px;border-radius:6px;border:1px solid ButtonBorder;font:inherit}section button svg{width:16px;height:16px}section button[aria-pressed=true]{background:Highlight;color:HighlightText}";
+function scriptHash(text: string) {
+  return `'sha256-${createHash("sha256").update(text).digest("base64")}'`;
+}
+export function previewPages(
+  { sandboxOrigin, sandboxParent }: Pick<WebServerSettings, "sandboxOrigin" | "sandboxParent">,
+  script: (id: "formats" | "model") => Promise<string>,
+): Middleware {
+  const preview = sandboxOrigin ? new URL(sandboxOrigin) : undefined;
+  const host = preview?.host;
+  return async (req, res, next) => {
+    const isolated = host && req.headers.host?.toLowerCase() === host;
+    if (host && !isolated && req.headers.host?.split(":")[0]?.toLowerCase() === preview?.hostname) {
+      res.statusCode = 403;
+      res.end();
+      return;
+    }
+    const pathname = req.url?.split("?", 1)[0] ?? "";
+    if (!isolated && !pathname.startsWith("/file-preview/")) return next();
+    const id =
+      pathname === "/file-preview/formats.html"
+        ? "formats"
+        : pathname === "/file-preview/model.html"
+          ? "model"
+          : undefined;
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox; frame-ancestors 'none'");
+    res.setHeader(
+      "Permissions-Policy",
+      "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+    );
+    if (
+      !id ||
+      req.method !== "GET" ||
+      req.url !== pathname ||
+      (host && !isolated) ||
+      req.headers.cookie !== undefined ||
+      req.headers.authorization !== undefined
+    ) {
+      res.statusCode = 403;
+      res.end();
+      return;
+    }
+    try {
+      const js = (await script(id)).replaceAll("\r\n", "\n");
+      if (/<\/script/i.test(js)) throw Error("Invalid preview script");
+      res.setHeader(
+        "Content-Security-Policy",
+        [
+          "sandbox allow-scripts",
+          "default-src 'none'",
+          "base-uri 'none'",
+          "form-action 'none'",
+          "connect-src 'none'",
+          "object-src 'none'",
+          "frame-src 'none'",
+          "worker-src blob:",
+          "img-src blob:",
+          `frame-ancestors ${sandboxParent ?? "'self'"}`,
+          `script-src ${scriptHash(js)}`,
+          `style-src ${scriptHash(sandboxStyle)}`,
+        ].join("; "),
+      );
+      res.setHeader("Content-Type", "text/html; charset=utf-8");
+      res.end(
+        `<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="host-origin" content="${sandboxParent ?? ""}"><title>文件预览</title><style>${sandboxStyle}</style><body><main id="root"></main><script>${js}</script></body></html>`,
+      );
+    } catch {
+      res.statusCode = 503;
+      res.end();
+    }
+  };
+}
+
 /**
  * Everything the built app's server adds before its proxy and static files, in order. Returns
  * what runs after the SPA fallback has resolved the page.
@@ -587,6 +684,11 @@ export function attachPreviewMiddleware(
   site: { root: string; outDir: string; assetsDir: string; assetsUrl: string },
 ): () => void {
   const { middlewares } = server;
+  middlewares.use(
+    previewPages(settings, (id) =>
+      Promise.resolve(readFileSync(path.join(site.outDir, "file-preview", `${id}.js`), "utf8")),
+    ),
+  );
   middlewares.use((req, res, next) => {
     const pathname = req.url?.split("?", 1)[0] ?? "/";
     if (pathname !== COMPUTER_SCREEN_RUNTIME_PATH) res.setHeader("x-frame-options", "SAMEORIGIN");

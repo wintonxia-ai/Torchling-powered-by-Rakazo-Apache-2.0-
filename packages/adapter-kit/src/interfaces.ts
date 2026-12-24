@@ -605,6 +605,8 @@ export interface ArtifactStore {
   describe(): AdapterDescriptor<{ stream: boolean }>;
   put(artifact: ArtifactPut, context: AdapterContext): Promise<{ id: string; hash: string }>;
   get(id: string, context: AdapterContext): Promise<Uint8Array>;
+  /** Authenticated plaintext chunks, in order. Stop reading when the consumer cancels. */
+  stream?(id: string, context: AdapterContext): AsyncIterable<Uint8Array>;
   remove(id: string, context: AdapterContext): Promise<void>;
 }
 

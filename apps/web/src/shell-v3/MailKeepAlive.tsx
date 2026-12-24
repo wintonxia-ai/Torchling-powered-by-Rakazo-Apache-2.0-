@@ -35,6 +35,9 @@ function scheduleWhen(start: Date) {
   return `${start.getFullYear()}年${start.getMonth() + 1}月${start.getDate()}日 ${String(start.getHours()).padStart(2, "0")}:${String(start.getMinutes()).padStart(2, "0")}`;
 }
 
+const PreviewHost = lazy(() =>
+  import("../components/rich-preview/PreviewHost").then((m) => ({ default: m.PreviewHost })),
+);
 const Fallback = lazy(async () => ({
   default: (await import("../pages/torchling/connected/ConnectedPage")).ConnectedPage,
 }));
@@ -330,6 +333,8 @@ function Panel({
           key={pending.req.requestId}
           space={space}
           identity={identity}
+          invalidate={invalidate}
+          signal={controller.current.signal}
           req={pending.req}
           done={async (choice) => {
             const out = choice
@@ -345,12 +350,16 @@ function Panel({
   );
 }
 function Confirm({
+  signal,
+  invalidate,
   identity,
   req,
   space,
   done,
 }: {
   req: Action;
+  signal: AbortSignal;
+  invalidate: () => void;
   identity: string;
   space: string;
   done: (choice?: Parameters<typeof command>[1]) => Promise<void>;
@@ -382,21 +391,41 @@ function Confirm({
   const disk = disks.data?.find((d) => d.id === diskId);
   const [busy, setBusy] = useState(false);
   const schedule = req.type === "mail.toSchedule";
+  const [preview, show] = useState(false);
+  if (attachment && preview)
+    return (
+      <Suspense fallback={<span role="status">正在打开预览…</span>}>
+        <PreviewHost
+          request={req}
+          space={space}
+          signal={signal}
+          invalidate={invalidate}
+          close={() => show(false)}
+        />
+      </Suspense>
+    );
   return (
     <TorchlingModal
       title={attachment ? "转存附件" : schedule ? "新建一小时日程" : "新建个人任务"}
       busy={busy}
       onClose={() => void done()}
       footer={
-        <Button
-          disabled={busy || (attachment ? !disk : !start)}
-          onClick={() => {
-            setBusy(true);
-            void done(attachment ? { disk } : { start: new Date(start) });
-          }}
-        >
-          确认
-        </Button>
+        <>
+          {attachment && (
+            <Button variant="secondary" disabled={busy} onClick={() => show(true)}>
+              仅预览
+            </Button>
+          )}
+          <Button
+            disabled={busy || (attachment ? !disk : !start)}
+            onClick={() => {
+              setBusy(true);
+              void done(attachment ? { disk } : { start: new Date(start) });
+            }}
+          >
+            确认
+          </Button>
+        </>
       }
     >
       <p className="truncate">

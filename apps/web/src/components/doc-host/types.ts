@@ -1,3 +1,5 @@
+import type { PreviewResult } from "@rakazo/contracts";
+
 export type EditorCapability =
   | "view"
   | "comment"
@@ -64,6 +66,7 @@ export interface DocumentOpenTicket {
   wsRevokeChannel: {
     topic: string; // doc.acl:<org>:<docId>:<userId>:<sessionId>
     subscriptionToken: string;
+    chat?: { botId: string; conversationId?: string; spaceId: string };
   };
   wopiEligible?: boolean; // 仅服务端显式启用可选 Office 槽且格式匹配时为 true，默认 false
 }
@@ -123,6 +126,9 @@ export interface DocumentEditorAdapter {
       annotations?: Annotation[];
       onError?(error: unknown): void;
       onFallback?(): void;
+      preparedCsv?: { ticketId: string; bytes: ArrayBuffer };
+      onReadOnlyPreview?(): void;
+      onPreviewResult?(result: PreviewResult): void;
       onSource?(text: string): void;
       onExport?(data: Blob, name: string): Promise<void>;
       renewMedia?(): Promise<Ticket>;

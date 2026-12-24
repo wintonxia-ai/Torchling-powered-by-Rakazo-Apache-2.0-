@@ -149,13 +149,23 @@ function useArtifactPlayback({ target, artifactId, mimeType }: ArtifactFileCardP
   const [state, setState] = useState<
     { status: "idle" | "loading" | "error" } | { status: "ready"; src: string }
   >({ status: "idle" });
-  const lifetime = useRef<{ cancelled: boolean; started: boolean; url?: string }>(null);
+  const lifetime = useRef<{
+    cancelled: boolean;
+    started: boolean;
+    url?: string;
+    controller: AbortController;
+  }>(null);
 
   useEffect(() => {
-    const current: NonNullable<typeof lifetime.current> = { cancelled: false, started: false };
+    const current: NonNullable<typeof lifetime.current> = {
+      cancelled: false,
+      started: false,
+      controller: new AbortController(),
+    };
     lifetime.current = current;
     return () => {
       current.cancelled = true;
+      current.controller.abort();
       if (current.url) URL.revokeObjectURL(current.url);
     };
   }, []);
@@ -175,7 +185,7 @@ function useArtifactPlayback({ target, artifactId, mimeType }: ArtifactFileCardP
     current.started = true;
     setState({ status: "loading" });
     try {
-      const bytes = await fetchArtifactBytes(target, artifactId);
+      const bytes = await fetchArtifactBytes(target, artifactId, current.controller.signal);
       if (current.cancelled) return;
       current.url = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: mimeType }));
       setState({ status: "ready", src: current.url });

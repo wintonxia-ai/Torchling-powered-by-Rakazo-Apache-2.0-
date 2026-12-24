@@ -37,6 +37,12 @@ export * from "./bots/scratchpad.js";
 export * from "./clients/app-icons.js";
 export * from "./clients/client-build.js";
 export * from "./clients/desktop.js";
+export type {
+  ByteSource,
+  PreviewMeta,
+  PreviewResult,
+  SandboxAdapter,
+} from "./clients/file-preview.js";
 export * from "./clients/local-settings.js";
 export * from "./clients/nav-links.js";
 // Public consumers use the Torchling help page for submission and claim links.

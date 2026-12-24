@@ -21,7 +21,9 @@ import { cancelHighlight, useHistoryAction } from "../../pages/torchling/history
 import { ThreadMeetingCard } from "../../pages/torchling/meetings/MeetingPreFlightCard";
 import { EvolutionProposalInbox } from "../../stage-a/evolution/EvolutionProposalInbox";
 import { ManagedDesktop } from "../../stage-a/runtime/ManagedDesktop";
+import { sameSession, WaitingForTarget } from "../access-retry";
 import { MailContext } from "../MailKeepAlive";
+import { navigationAccess } from "../navigation-cache";
 import { MailReference, mailMentionTarget } from "./MailReference";
 import { withOrgCreator } from "./OrgCreator";
 import type { Card } from "./target";
@@ -134,11 +136,16 @@ export function WorkbenchChatArea({
   const mail = useContext(MailContext);
   const space = spaces?.find((s) => s.id === active?.spaceId);
 
+  const epoch = navigationAccess().sessionEpoch;
   const waitingForTarget =
     !!desk?.card &&
     !inGroup &&
     (!active ||
       desk.uid !== userId ||
+      desk.spaceId !== desk.card.spaceId ||
+      !active.threadId ||
+      !!groupId ||
+      !!activeSnapshot?.groupId ||
       desk.card.botId !== active.id ||
       desk.spaceId !== active.spaceId ||
       !activeSnapshot ||
@@ -340,9 +347,26 @@ export function WorkbenchChatArea({
             }
             composer={
               waitingForTarget ? (
-                <p role="status" className="p-4 text-body-sm text-muted-foreground">
-                  正在核对指定 Bot 的会话，暂时无法发送。
-                </p>
+                <WaitingForTarget
+                  key={JSON.stringify([
+                    epoch,
+                    desk.uid,
+                    desk.spaceId,
+                    desk.card?.botId,
+                    active?.threadId,
+                  ])}
+                  refresh={() => {
+                    if (desk.uid !== userId || !sameSession(desk.uid, epoch)) return;
+                    bestEffort("refresh conversation roster", refreshBots());
+                    if (
+                      active &&
+                      !groupId &&
+                      desk.spaceId === active.spaceId &&
+                      desk.card?.botId === active.id
+                    )
+                      bestEffort("verify active conversation", refreshActiveThread());
+                  }}
+                />
               ) : (
                 <>
                   {inGroup && activeGroup?.pauseState && (

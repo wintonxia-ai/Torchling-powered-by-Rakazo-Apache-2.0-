@@ -83,6 +83,7 @@ export function contentRoutes(ctx: RouterContext) {
             artifactId: input.artifactId,
             groupId: input.groupId,
             contextBotId,
+            binaryArtifact: context.binaryArtifact,
           });
         }
         await repos.getBot(context.actor, input.botId!);
@@ -90,6 +91,7 @@ export function contentRoutes(ctx: RouterContext) {
           return await getOwnedArtifact(deps, context.actor, {
             botId: input.botId!,
             artifactId: input.artifactId,
+            binaryArtifact: context.binaryArtifact,
           });
         } catch (error) {
           if (error instanceof IsolationError) throw error;

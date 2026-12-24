@@ -98,11 +98,9 @@ export function onRpcResponse(listener: (response: Response) => void): () => voi
   };
 }
 
-const link = new RPCLink<RpcClientContext>({
-  url: () =>
-    typeof window === "undefined" ? "http://127.0.0.1:5173/rpc" : `${window.location.origin}/rpc`,
-  fetch: async (input, init, options) => {
-    const request = new Request(input, init);
+/** Reuse the RPC space, session, cancellation and build checks for binary replies. */
+export const rpcTransport = {
+  async fetch(request: Request, options: { context: RpcClientContext; signal?: AbortSignal }) {
     const spaceId =
       options.context.spaceId === undefined ? selectedSpaceId() : options.context.spaceId;
     const correlation = clientCorrelationHeaders();
@@ -145,6 +143,15 @@ const link = new RPCLink<RpcClientContext>({
       void leaveUnavailableSpace(spaceId);
     for (const listener of responseListeners) listener(response);
     return response;
+  },
+};
+
+const link = new RPCLink<RpcClientContext>({
+  url: () =>
+    typeof window === "undefined" ? "http://127.0.0.1:5173/rpc" : `${window.location.origin}/rpc`,
+  fetch: async (input, init, options) => {
+    const request = new Request(input, init);
+    return rpcTransport.fetch(request, options);
   },
 });
 

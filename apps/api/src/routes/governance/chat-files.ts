@@ -132,7 +132,12 @@ export async function chatFiles(
     scope;
   if (file === undefined) {
     const result = await tx.query(`${meta} ORDER BY created_at DESC LIMIT 100`, params);
-    return c.json({ files: [...native, ...result.rows].slice(0, 100) });
+    const bound = native.map((item) => ({
+      ...item,
+      space: item.space ?? space,
+      conversationId: channel.startsWith("assignment:") ? channel : item.conversationId,
+    }));
+    return c.json({ files: [...bound, ...result.rows].slice(0, 100) });
   }
   const row = (await tx.query<Meta>(`${meta} AND id=$6`, [...params, file])).rows[0];
   if (!row) return c.json({ error: "无权访问" }, 403);

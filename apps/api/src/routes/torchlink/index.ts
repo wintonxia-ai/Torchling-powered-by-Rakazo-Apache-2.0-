@@ -4,6 +4,7 @@ import type { Context, Hono } from "hono";
 import type { requestSessions } from "../../auth/request-session.js";
 import type { Scope } from "./assertion.js";
 import { configuration, issueAssertion } from "./assertion.js";
+import { attachmentPreview } from "./attachment-preview.js";
 
 type Sessions = Pick<ReturnType<typeof requestSessions>, "readSession" | "requestSession">;
 const prefix = "/api/v1/torchlink/";
@@ -229,6 +230,26 @@ export function mountTorchLink(
   const bots = "/api/v1/torchling/torchlink/bots/:botId";
   app.get(bots + "/binding", (c) => mailbox(c, false));
   app.post(bots + "/provision", (c) => mailbox(c, true));
+  const preview = "/api/v1/torchling/torchlink/attachment-preview";
+  app.on("GET", [preview, `${preview}/content`], async (c) => {
+    const req = c.req.raw;
+    c.header("Cache-Control", "private, no-store");
+    const from = req.headers.get("origin");
+    if (!req.headers.get("x-rakazo-space-id") || (from !== null && from !== new URL(origin).origin))
+      return c.body(null, 403);
+    const scope = await authorize(req, sessions, pool, org);
+    if (typeof scope === "number") return c.body(null, scope);
+    return attachmentPreview(req, scope, c.req.path === `${preview}/content`, async () => {
+      const live = await authorize(req, sessions, pool, org);
+      return (
+        typeof live !== "number" &&
+        live.userId === scope.userId &&
+        live.sessionId === scope.sessionId &&
+        live.spaceId === scope.spaceId &&
+        live.role === scope.role
+      );
+    });
+  });
   app.on(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD"], [probe, prefix + "*"], async (c) => {
     c.header("Cache-Control", "private, no-store");
     const req = c.req.raw;

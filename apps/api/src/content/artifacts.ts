@@ -36,6 +36,7 @@ import {
 } from "@rakazo/db";
 import { InboundAttachmentUnavailableError } from "../messaging/inbound-attachments.js";
 import type { DownloadBudget } from "../messaging/intake/download-budget.js";
+import type { BinaryArtifact } from "./artifact-stream.js";
 
 export async function createOwnedArtifact(
   deps: {
@@ -281,13 +282,15 @@ function createdArtifact(row: Prisma.ArtifactGetPayload<Record<string, never>>) 
   };
 }
 
+type Download = { binaryArtifact?: (source: BinaryArtifact) => void };
+
 export async function getOwnedArtifact(
   deps: {
     prisma: PrismaClient;
     artifacts: ArtifactStore;
   },
   actor: Actor,
-  input: { botId: string; artifactId: string },
+  input: { botId: string; artifactId: string } & Download,
 ) {
   const row = await deps.prisma.artifact.findFirst({
     where: {
@@ -298,7 +301,7 @@ export async function getOwnedArtifact(
     },
   });
   if (!row) throw new IsolationError();
-  return readArtifact(deps.artifacts, actor, row, input.botId);
+  return readArtifact(deps.artifacts, actor, row, input.botId, input.binaryArtifact);
 }
 
 export async function getSpaceArtifact(
@@ -307,7 +310,7 @@ export async function getSpaceArtifact(
     artifacts: ArtifactStore;
   },
   actor: Actor,
-  input: { artifactId: string; groupId: string; contextBotId: string },
+  input: { artifactId: string; groupId: string; contextBotId: string } & Download,
 ) {
   const row = await deps.prisma.artifact.findFirst({
     where: {
@@ -317,7 +320,7 @@ export async function getSpaceArtifact(
     },
   });
   if (!row) throw new IsolationError();
-  return readArtifact(deps.artifacts, actor, row, input.contextBotId);
+  return readArtifact(deps.artifacts, actor, row, input.contextBotId, input.binaryArtifact);
 }
 
 // Trace with the row's own bot; space and user authorize the read.
@@ -356,13 +359,24 @@ async function readArtifact(
     createdAt: Date;
   },
   contextBotId: string,
+  binaryArtifact?: Download["binaryArtifact"],
 ) {
   // A reply's kept screenshot is for the bot's own later runs, never for a person's client.
   if (isStepScreenshotMimeType(row.mimeType)) throw new IsolationError();
-  const bytes = await artifacts.get(
-    row.storageKey,
-    createAdapterContext(actor, contextBotId, `artifact-get:${row.id}`),
-  );
+  const context = createAdapterContext(actor, contextBotId, `artifact-get:${row.id}`);
+  let contentBase64 = "";
+  if (binaryArtifact) {
+    binaryArtifact({
+      size: row.size,
+      async *open(signal) {
+        const scoped = { ...context, signal };
+        if (artifacts.stream) yield* artifacts.stream(row.storageKey, scoped);
+        else yield await artifacts.get(row.storageKey, scoped);
+      },
+    });
+  } else {
+    contentBase64 = Buffer.from(await artifacts.get(row.storageKey, context)).toString("base64");
+  }
   return {
     id: row.id,
     botId: row.botId,
@@ -374,7 +388,7 @@ async function readArtifact(
     size: row.size,
     version: row.version,
     createdAt: row.createdAt.toISOString(),
-    contentBase64: Buffer.from(bytes).toString("base64"),
+    contentBase64,
   };
 }
 

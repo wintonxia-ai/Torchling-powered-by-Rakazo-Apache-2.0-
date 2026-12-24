@@ -13,7 +13,7 @@ import {
   Upload,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { flushSync } from "react-dom";
 import { downloadBlob } from "../../components/doc-host/api";
 import {
@@ -33,8 +33,6 @@ import { TorchlingModal } from "../../components/TorchlingModal";
 import { SpaceMembers } from "./BotDriveAccess";
 import type { Item, Page, RequestFiles, Space } from "./client";
 import { ancestors, client, failure, fileParams, formatSize } from "./client";
-
-const GlbPreviewViewer = lazy(() => import("./GlbPreviewViewer"));
 
 type Props = {
   searching?: boolean;
@@ -336,40 +334,26 @@ function Disk({ space, page, view, parent, request, open, refresh, denied, searc
           onRemoved={refresh}
         />
       )}
-      {preview?.id && /\.glb$/i.test(preview.name) ? (
-        <Suspense fallback={<span role="status">正在打开模型…</span>}>
-          <GlbPreviewViewer
-            key={preview.id}
-            id={preview.id}
-            name={preview.name}
-            size={preview.size}
-            space={space}
-            close={() => inspect(undefined)}
-            download={() => download({ id: preview.id ?? "", name: preview.name })}
-          />
-        </Suspense>
-      ) : (
-        preview && (
-          <DocumentHostModal
-            file={{
-              url:
-                "/api/v1/torchling/file-spaces/read?" +
-                new URLSearchParams({
-                  space: space.id,
-                  id: preview.id ?? "",
-                }),
-              space: space.native ?? undefined,
-              name: preview.name,
-              docId: preview.docId,
-              revisionId: preview.revisionId,
-              size: preview.size,
-            }}
-            close={() => {
-              inspect(undefined);
-              refresh();
-            }}
-          />
-        )
+      {preview && (
+        <DocumentHostModal
+          file={{
+            url:
+              "/api/v1/torchling/file-spaces/read?" +
+              new URLSearchParams({
+                space: space.id,
+                id: preview.id ?? "",
+              }),
+            space: space.native ?? undefined,
+            name: preview.name,
+            docId: preview.docId,
+            revisionId: preview.revisionId,
+            size: preview.size,
+          }}
+          close={() => {
+            inspect(undefined);
+            refresh();
+          }}
+        />
       )}
       <div className="flex flex-wrap items-center gap-2 border-b px-4 py-3">
         {manage && (
@@ -485,7 +469,7 @@ function Disk({ space, page, view, parent, request, open, refresh, denied, searc
                   >
                     {grid ? (
                       <div className="flex h-28 w-full items-center justify-center overflow-hidden rounded-lg bg-muted text-muted-foreground">
-                        {item.media.startsWith("image/") && view !== "trash" ? (
+                        {/^image\/(png|jpeg|gif|webp)$/i.test(item.media) && view !== "trash" ? (
                           <Thumbnail item={item} space={space} />
                         ) : (
                           <Icon className="size-12" />

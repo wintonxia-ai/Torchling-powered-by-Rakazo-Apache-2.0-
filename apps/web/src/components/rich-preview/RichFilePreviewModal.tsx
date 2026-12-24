@@ -7,7 +7,7 @@ import { fileSize } from "./FileDropOverlay";
 const DocumentHostModal = lazy(() =>
   import("../doc-host/DocumentHostModal").then((m) => ({ default: m.DocumentHostModal })),
 );
-type FileInfo = FileReference & { url: string };
+type FileInfo = FileReference;
 export type PageProps = {
   blob: Blob;
   page: number;

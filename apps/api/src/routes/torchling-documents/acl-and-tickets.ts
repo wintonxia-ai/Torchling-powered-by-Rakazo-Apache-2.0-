@@ -9,6 +9,7 @@ import {
   lockDocument,
   openTicket,
   requireDoc,
+  verifySpace,
 } from "@rakazo/db/doc-engine";
 import { getLogger } from "@rakazo/logging";
 import type { Context, Hono } from "hono";
@@ -35,7 +36,7 @@ export type Docs = {
   media?: MediaConfig;
   sessionFor: (req: Request) => Promise<{
     sessionId: string;
-    actor: { userId: string };
+    actor: { userId: string; spaceId?: string };
     botId?: string;
     conversationId?: string;
   } | null>;
@@ -114,7 +115,8 @@ export async function session(c: Context, d: Docs) {
   const s = await d.sessionFor(c.req.raw);
   requireDoc(s?.sessionId);
   const a = await identify(d, s.actor.userId, s.sessionId, s.botId, s.conversationId);
-  return c.req.param("docId") ? postedActor(d, a, docId(c)) : a;
+  const actor = c.req.param("docId") ? await postedActor(d, a, docId(c)) : a;
+  return { ...actor, sessionSpaceId: s.actor.spaceId };
 }
 export function docId(c: Context) {
   return z.uuid().parse(c.req.param("docId"));
@@ -169,6 +171,80 @@ const binding = {
   conversationId: z.string().min(1).max(160).optional(),
   botId: z.string().min(1).max(160).optional(),
 };
+export const chatBinding = z.strictObject({
+  ...binding,
+  botId: z.string().min(1).max(160),
+  spaceId: z.string().min(1).max(160),
+});
+
+// These are lookup hints only. Never attach client-supplied scope until the
+// locked native asset, owner's live grant and signed-in space all agree.
+export async function chatActor(
+  d: Docs,
+  a: DocActor,
+  id: string,
+  scope: z.infer<typeof chatBinding>,
+) {
+  requireDoc(a.org === d.org && a.actorType === "human" && !a.botId && !a.conversationId);
+  // Assignment uploads store their channel in owner_object_id and have
+  // no conversation_id. The grant must still match the exact stored pair.
+  const assignment = scope.conversationId?.startsWith("assignment:")
+    ? scope.conversationId
+    : undefined;
+  const candidate = {
+    ...a,
+    botId: scope.botId,
+    conversationId: assignment ? undefined : scope.conversationId,
+  };
+  return engineTx(d.pool, a.org, async (tx) => {
+    const locked = await lockDocument(tx, candidate, id);
+    const asset = locked.asset;
+    requireDoc(
+      asset.source_kind === "chat_upload" &&
+        asset.created_by === a.userId &&
+        asset.created_member_id === a.memberId &&
+        asset.bot_id === scope.botId &&
+        asset.conversation_id === (candidate.conversationId ?? null),
+    );
+    const personal = asset.owner_kind === "public_bot_conversation";
+    requireDoc(
+      personal
+        ? !!candidate.conversationId && asset.owner_object_id === candidate.conversationId
+        : asset.owner_kind === "workbench_conversation" &&
+            !candidate.conversationId &&
+            asset.owner_object_id === (assignment ?? "desk") &&
+            !!asset.space_id,
+    );
+    // Public conversations are stored without space_id. Resolve the Bot in
+    // the authenticated request's space as well as checking its owner.
+    if (asset.space_id) requireDoc(asset.space_id === scope.spaceId);
+    else await verifySpace(tx, candidate, { space_id: scope.spaceId });
+    const grant = await authorize(locked);
+    requireDoc(grant.source_layer === (personal ? "public_bot_conv_owner" : "workbench_owner"));
+    return candidate;
+  });
+}
+
+async function boundActor(
+  d: Docs,
+  a: DocActor & { sessionSpaceId?: string },
+  id: string,
+  input: unknown,
+) {
+  const hint = z.object(binding).parse(input);
+  if (!a.botId && !a.conversationId && hint.botId) {
+    requireDoc(a.sessionSpaceId);
+    const chat = {
+      botId: hint.botId,
+      conversationId: hint.conversationId,
+      spaceId: a.sessionSpaceId,
+    };
+    return { actor: await chatActor(d, a, id, chat), chat };
+  }
+  checkBinding(a, input);
+  return { actor: a, chat: undefined };
+}
+
 function checkBinding(a: DocActor, input: unknown) {
   const v = z.object(binding).parse(input);
   requireDoc(
@@ -277,12 +353,18 @@ export function mountAcl(app: Hono, d: Docs) {
     try {
       const a = await session(c, d),
         input = await jsonBody(c);
-      checkBinding(a, input);
+      if (d.resolveLegacy) checkBinding(a, input);
       reason = "LEGACY_GRANT_MISSING";
       const id = d.resolveLegacy
         ? z.uuid().parse(await d.resolveLegacy(a, input))
         : await resolveRegistered(d, a, input);
-      const actor = await postedActor(d, a, id);
+      const posted = await postedActor(d, a, id);
+      const { actor } = await boundActor(
+        d,
+        { ...posted, sessionSpaceId: a.sessionSpaceId },
+        id,
+        input,
+      );
       let space: string | null | undefined;
       const check = () =>
         engineTx(d.pool, a.org, async (tx) => {
@@ -333,11 +415,12 @@ export function mountAcl(app: Hono, d: Docs) {
         ...binding,
       })
       .parse(await jsonBody(c));
-    checkBinding(a, input);
+    const { actor, chat } = await boundActor(d, a, docId(c), input);
+    const ticket = await openTicket(d.pool, actor, docId(c), input.revisionId, d.media, input.mode);
     return c.json({
       ok: true,
       security_state: "verified",
-      ticket: await openTicket(d.pool, a, docId(c), input.revisionId, d.media, input.mode),
+      ticket: chat ? { ...ticket, wsRevokeChannel: { ...ticket.wsRevokeChannel, chat } } : ticket,
     });
   });
   app.post(`${docs}/:docId/stream-ticket`, async (c) => {

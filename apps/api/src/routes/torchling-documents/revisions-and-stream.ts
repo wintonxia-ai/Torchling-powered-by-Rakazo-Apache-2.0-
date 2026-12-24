@@ -81,7 +81,9 @@ async function content(c: Context, d: Docs, proof: TicketProof, id?: string) {
   c.header("Content-Length", String(bytes.length));
   c.header(
     "Content-Disposition",
-    /^(audio|video|image)\//.test(asset.detected_mime) ? "inline" : "attachment",
+    /^(audio|video|image)\//.test(asset.detected_mime) && !/^image\/svg/i.test(asset.detected_mime)
+      ? "inline"
+      : "attachment",
   );
   return c.body(new Uint8Array(bytes), range ? 206 : 200);
 }
@@ -147,7 +149,12 @@ export function mountStream(app: Hono, d: Docs) {
     const proof = bearer(c, d),
       id = docId(c);
     await withTicket(d.pool, proof, id, "read", async (doc) =>
-      requireDoc(doc.asset.detected_mime.startsWith("image/"), "NO_THUMBNAIL", 404),
+      requireDoc(
+        doc.asset.detected_mime.startsWith("image/") &&
+          !/^image\/svg/i.test(doc.asset.detected_mime),
+        "NO_THUMBNAIL",
+        404,
+      ),
     );
     return content(c, d, proof, id);
   });
@@ -277,6 +284,11 @@ export async function chatAssets(
       });
       items.push({
         id,
+        docId: asset.id,
+        revisionId: asset.current_revision_id,
+        botId: asset.bot_id ?? undefined,
+        conversationId: asset.conversation_id ?? undefined,
+        space: asset.space_id ?? undefined,
         name: asset.file_name,
         mime: asset.detected_mime,
         size: Number(asset.size_bytes),

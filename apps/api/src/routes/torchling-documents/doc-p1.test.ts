@@ -27,7 +27,7 @@ import {
   redactDocumentPath,
   syncProjection,
 } from "./index.js";
-import { publicBotEntries, save } from "./revisions-and-stream.js";
+import { chatAssets, publicBotEntries, save } from "./revisions-and-stream.js";
 import { catchUp } from "./revocation-sync.js";
 
 const origin = "http://app.localhost:34001";
@@ -636,9 +636,11 @@ describe.runIf(!!url)("document API with isolated roles", () => {
       body: "private",
     });
     expect(result.status).toBe(201);
-    expect((await openTicket(d.pool, { ...actor, botId, conversationId }, id)).derivedPerm).toBe(
-      "edit",
-    );
+    const opened = await openTicket(d.pool, { ...actor, botId, conversationId }, id);
+    expect(opened.derivedPerm).toBe("edit");
+    expect(
+      await chatAssets(d, { ...actor, botId, conversationId }, botId, conversationId, id),
+    ).toMatchObject([{ docId: id, revisionId: opened.revisionId, botId, conversationId }]);
     await expect(
       openTicket(d.pool, { ...actor, botId, conversationId: randomUUID() }, id),
     ).rejects.toMatchObject({ status: 403 });

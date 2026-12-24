@@ -1,6 +1,8 @@
 import type { ComponentType } from "react";
 import { createElement, lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
+import { documentSource, ticketAdapter, ticketMeta } from "../rich-preview/PreviewAdapterRegistry";
+import { mountSandbox } from "../rich-preview/sandbox/bridge";
 import { checkTicket, DocumentError, requireActive, stream } from "./api";
 import type {
   Callbacks,
@@ -100,8 +102,14 @@ function adapter(
       async function open(t: Ticket) {
         const seq = ++generation;
         checkTicket(t, current.docId, signal);
-        const response = media.test(t.ext) ? undefined : await stream(t, signal, t.contentUrl);
-        const next = (await response?.blob()) ?? new Blob();
+        if (ticketAdapter(t)) throw new DocumentError(409, "ADAPTER_CHANGED");
+        const csv = callbacks.preparedCsv;
+        const next =
+          csv?.ticketId === t.ticketId
+            ? new Blob([csv.bytes])
+            : media.test(t.ext)
+              ? new Blob()
+              : await (await stream(t, signal, t.contentUrl)).blob();
         const content =
           priority === 100 && !/^(pdf|xlsx|docx|pptx)$/i.test(t.ext) ? await next.text() : "";
         requireActive(t, signal);
@@ -168,6 +176,40 @@ export const fallback = adapter(
   ["view", "export_original"],
   () => import("./adapters/wave4g-fallback-adapter"),
 );
+const sandbox: DocumentEditorAdapter = {
+  id: "sandbox-preview",
+  displayName: "只读预览",
+  priority: 100,
+  capabilities: ["view", "range_io", "export_original"],
+  supports: (_ext, _mime, _mode, t) => !!ticketAdapter(t),
+  async load() {},
+  async mount(container, t, callbacks) {
+    const id = ticketAdapter(t) ?? (t.ext.toLowerCase() === "csv" ? "formats" : undefined);
+    if (!id) throw new DocumentError(422, "NO_ADAPTER");
+    const signal = callbacks.signal ?? new AbortController().signal;
+    const dispose = mountSandbox(container, {
+      id,
+      meta: ticketMeta(t),
+      src: documentSource(t),
+      signal,
+      result: callbacks.onPreviewResult,
+      fail: (e) => callbacks.onError?.(e),
+    });
+    callbacks.onReadOnlyPreview?.();
+    return {
+      dispose,
+      purgeAndBlank: dispose,
+      freezeReadOnly: dispose,
+      getPendingSavePayload: async () => null,
+      async applyExternalRevision(next) {
+        dispose();
+        checkTicket(next, t.docId, signal);
+        throw new DocumentError(409, "REOPEN_REVISION");
+      },
+      highlightAnchor() {},
+    };
+  },
+};
 const defaults = [
   adapter(
     "univer-sheet-adapter",
@@ -222,6 +264,7 @@ export class EditorPluginRegistry {
     this.adapters.sort((a, b) => b.priority - a.priority);
   }
   resolve(t: Ticket) {
+    if (ticketAdapter(t)) return sandbox;
     const mode = t.derivedPerm === "read" ? "view" : t.derivedPerm;
     return this.adapters.find((a) => a.supports(t.ext, t.detectedMime, mode, t));
   }
@@ -234,6 +277,17 @@ export class EditorPluginRegistry {
     checkTicket(t, t.docId, signal);
     const plugin = this.resolve(t);
     if (!plugin) throw new DocumentError(422, "NO_ADAPTER");
+    // A read-only failure must never enter the legacy whole-file recovery path.
+    if (plugin === sandbox) return sandbox.mount(container, t, callbacks);
+    if (t.ext.toLowerCase() === "csv" && canEdit(t) && t.sizeBytes > 0) {
+      const bytes = await documentSource(t).read(0, t.sizeBytes, signal);
+      try {
+        new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+      } catch {
+        return sandbox.mount(container, t, callbacks);
+      }
+      callbacks = { ...callbacks, preparedCsv: { ticketId: t.ticketId, bytes } };
+    }
     let active: EditorSessionHandle | undefined;
     let switching = false;
     const read = async () => {

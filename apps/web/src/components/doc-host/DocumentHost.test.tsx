@@ -6,6 +6,8 @@ import { PDFDict, PDFDocument, PDFHexString, PDFName } from "pdf-lib";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { createQueryRoot } from "../../lib/query/query-root.test-support";
+import { ChatFileZone } from "../rich-preview/ChatFileZone";
 import { annotatedCopy, region, rotateRect } from "./adapters/pdf-annotator-adapter";
 import { extensions, markdownHtml, raster, toMarkdown } from "./adapters/tiptap-doc-adapter";
 import {
@@ -700,4 +702,114 @@ it("binds the WS subscription to the ticket and recognizes only the exact purge 
     }),
   );
   expect(document.querySelector(".ProseMirror")).toBeNull();
+});
+
+it("pins task deliveries to their ticket and removes the isolated viewer on revocation without fetching a blob", async () => {
+  vi.stubEnv("RAKAZO_PREVIEW_ORIGIN", "https://sandbox.invalid");
+  try {
+    fetcher.mockResolvedValueOnce(
+      Response.json({
+        ok: true,
+        ticket: {
+          ...ticket("read"),
+          ext: "glb",
+          fileName: "part.glb",
+          isPinnedHistoricalRevision: true,
+        },
+      }),
+    );
+    const root = createRoot(document.body.appendChild(document.createElement("div")));
+    cleanup = () => root.unmount();
+    await act(async () =>
+      root.render(
+        <DocumentHostModal
+          file={{ name: "任务交付", size: 0, space: "demo", docId: "doc", revisionId: "rev3" }}
+          close={vi.fn()}
+        />,
+      ),
+    );
+    const frame = document.querySelector("iframe")!;
+    expect(frame.src).toContain("/file-preview/model.html#");
+    expect(JSON.parse(String(fetcher.mock.calls[0]![1]!.body))).toEqual({ revisionId: "rev3" });
+    expect(fetcher).toHaveBeenCalledOnce();
+    await act(async () => Socket.last.event("revoke_read"));
+    expect(frame.isConnected).toBe(false);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+it("does not fall back to whole-file download when an isolated viewer cannot load", async () => {
+  vi.stubEnv("RAKAZO_PREVIEW_ORIGIN", "https://sandbox.invalid");
+  try {
+    const fail = vi.fn(),
+      fallback = vi.fn();
+    const slot = document.createElement("div");
+    await editors.mount(
+      slot,
+      { ...ticket("read"), ext: "zip" },
+      { ...callbacks, onError: fail, onFallback: fallback },
+    );
+    slot.querySelector("iframe")!.dispatchEvent(new Event("error"));
+    expect(fail).toHaveBeenCalledOnce();
+    expect(slot.querySelector("iframe")).toBeNull();
+    expect(fallback).not.toHaveBeenCalled();
+    expect(fetcher).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
+it("waits for a chat card click and keeps the native version and conversation through a denial", async () => {
+  fetcher
+    .mockResolvedValueOnce(
+      Response.json({
+        files: [
+          {
+            id: "file",
+            docId: "doc",
+            revisionId: "rev3",
+            botId: "bot",
+            conversationId: "chat",
+            name: "part.glb",
+            size: 32,
+            mime: "model/gltf-binary",
+          },
+        ],
+      }),
+    )
+    .mockResolvedValueOnce(Response.json({ code: "DOC_ACCESS_REVOKED" }, { status: 403 }));
+  const root = createQueryRoot(document.body.appendChild(document.createElement("div")));
+  cleanup = () => {
+    root.unmount();
+    root.queryClient.clear();
+  };
+  await act(async () =>
+    root.render(
+      <ChatFileZone draftOnly target="bot" url="/api/chat/uploads" space="demo">
+        <span />
+      </ChatFileZone>,
+    ),
+  );
+  const button = await vi.waitFor(async () => {
+    await act(async () => {});
+    const card = document.querySelector<HTMLButtonElement>('button[aria-label="预览 part.glb"]');
+    expect(card).toBeTruthy();
+    return card!;
+  });
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(document.querySelector("iframe,canvas")).toBeNull();
+  await act(async () => button.click());
+  await vi.waitFor(async () => {
+    await act(async () => {});
+    expect(document.body.textContent).toContain("无权访问");
+  });
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  const [path, init] = fetcher.mock.calls[1]!;
+  expect(path).toBe("/api/v1/torchling/documents/doc/tickets");
+  expect(JSON.parse(String(init?.body))).toEqual({
+    revisionId: "rev3",
+    botId: "bot",
+    conversationId: "chat",
+  });
+  expect(new Headers(init?.headers).get("x-rakazo-space-id")).toBe("demo");
 });

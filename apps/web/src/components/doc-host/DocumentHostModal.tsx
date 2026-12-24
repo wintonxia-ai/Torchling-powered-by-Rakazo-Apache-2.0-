@@ -1,5 +1,6 @@
 import { useTimeout } from "@rakazo/chat-ui/hooks";
-import { Button, Textarea } from "@rakazo/ui-web";
+import type { PreviewResult } from "@rakazo/contracts";
+import { Button, OptionSelect, Textarea } from "@rakazo/ui-web";
 import {
   Copy,
   Download,
@@ -17,6 +18,7 @@ import { flushSync } from "react-dom";
 import { useCopyText } from "../../lib/copy-text";
 import { useMedia } from "../../lib/pages/pages";
 import { useEventListener } from "../../lib/use-event-listener";
+import { confirmPreviewDraft, usePreviewTargets } from "../rich-preview/preview-ai";
 import { TorchlingModal } from "../TorchlingModal";
 import type { Selection } from "./AiCollabSidebar";
 import { AiCollabSidebar } from "./AiCollabSidebar";
@@ -151,6 +153,10 @@ function DocumentHost({ file, close }: Props) {
     opener?.closest<HTMLElement>("[role=list],ul,main,[data-file-list]"),
   );
   const t = api?.t;
+  const [output, setOutput] = useState<PreviewResult>();
+  const [target, choose] = useState("");
+  const destinations = usePreviewTargets(t, file.space);
+  const selected = destinations.find((d) => d.value === target);
   const sourceLabel = t && (diskLabels.get(t.sourceLabel) ?? visibleLabel(t.sourceLabel));
   const writable =
     t && canEdit(t) && !fallback && editors.resolve(t)?.capabilities.includes("edit");
@@ -161,6 +167,8 @@ function DocumentHost({ file, close }: Props) {
     current.current = null;
     connect(undefined);
     sourceText(undefined);
+    setOutput(undefined);
+    choose("");
     resetCopy.current?.();
     compare(undefined);
     select(undefined);
@@ -298,6 +306,19 @@ function DocumentHost({ file, close }: Props) {
       const handle = await editors.mount(slot.current, ticket, {
         signal,
         onError: error,
+        onPreviewResult(result) {
+          if (!alive() || lock.current) return;
+          if (!ticket.canDownload || !ticket.canShare || !space) {
+            notify("当前文档未获授权加入对话草稿。");
+            return;
+          }
+          notify("");
+          choose("");
+          setOutput(result);
+        },
+        onReadOnlyPreview() {
+          if (alive()) readOnly(true);
+        },
         onFallback: () => {
           if (alive()) {
             readOnly(true);
@@ -718,6 +739,60 @@ function DocumentHost({ file, close }: Props) {
           value={source}
           onFocus={(e) => e.currentTarget.select()}
         />
+      )}
+      {output && api && t && (
+        <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2 text-body-sm">
+          <span>
+            {output.kind === "text"
+              ? `第 ${output.page} 页文本${output.truncated ? "（已截断）" : ""}`
+              : "当前截图"}
+          </span>
+          <OptionSelect
+            aria-label="目标 AI 对话"
+            value={selected?.value ?? ""}
+            options={[
+              {
+                value: "",
+                label: destinations.length ? "选择 AI 对话" : "请先打开同一空间的 AI 对话",
+              },
+              ...destinations,
+            ]}
+            onValueChange={choose}
+          />
+          <Button
+            size="sm"
+            disabled={!selected || pending}
+            onClick={() => {
+              void run(async () => {
+                const added = await confirmPreviewDraft(
+                  output,
+                  target,
+                  t,
+                  file.space,
+                  api.signal,
+                  () =>
+                    issue(
+                      { ...file, docId: t.docId, revisionId: t.revisionId },
+                      api.signal,
+                      "read",
+                    ),
+                );
+                if (!added) {
+                  notify("草稿不可用，请重新选择对话。");
+                  return;
+                }
+                setOutput(undefined);
+                choose("");
+                notify("已添加到对话草稿，尚未发送。");
+              });
+            }}
+          >
+            确认加入草稿
+          </Button>
+          <Button size="sm" variant="ghost" disabled={pending} onClick={() => setOutput(undefined)}>
+            取消
+          </Button>
+        </div>
       )}
       {message && (
         <p role="status" className="bg-muted px-5 py-2 text-body-sm">

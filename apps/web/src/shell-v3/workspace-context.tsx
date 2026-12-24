@@ -25,6 +25,7 @@ import type { Catalog } from "../pages/torchling/permissions/client";
 import { StageWorkspace } from "../stage-a/composition/Workspace";
 import { watch } from "../stage-a/live/transport";
 import { debugSignal, useDebugAccess } from "../stage-a/schedule/debug-session";
+import { retryDirectory, sameSession, verificationTimeout } from "./access-retry";
 import { createArtifactActivity } from "./artifact-activity";
 import type { Directory } from "./directory";
 import { workingSpaces } from "./directory";
@@ -206,7 +207,9 @@ export function WorkspaceContextProvider({ uid, children }: { uid: string; child
     queryKey: key,
     ...verifyAccess,
     refetchOnWindowFocus: false,
-    queryFn: async ({ signal }): Promise<Directory> => {
+    retry: (failures, error) => retryDirectory(uid, epoch, failures, error),
+    queryFn: async ({ signal: lifetime }): Promise<Directory> => {
+      const signal = AbortSignal.any([lifetime, AbortSignal.timeout(verificationTimeout)]);
       const original = debugSignal();
       const r = await fetch("/api/v1/torchling/workspaces", { signal, cache: "no-store" });
       signal.throwIfAborted();
@@ -355,7 +358,18 @@ export function WorkspaceContextProvider({ uid, children }: { uid: string; child
   if (directory.isError || (fresh && !data))
     return (
       <Notice tone="error">
-        工作空间不可用 <Button onClick={() => void directory.refetch()}>重试</Button>
+        {directory.error?.name === "TimeoutError"
+          ? "工作空间加载超时，请检查网络后重试。"
+          : "工作空间不可用。"}
+        <Button
+          size="sm"
+          variant="secondary"
+          onClick={() => {
+            if (sameSession(uid, epoch)) void directory.refetch();
+          }}
+        >
+          重试
+        </Button>
       </Notice>
     );
   if (!data) return <PageLoading screen={route === "workbench" ? "workbench" : undefined} />;

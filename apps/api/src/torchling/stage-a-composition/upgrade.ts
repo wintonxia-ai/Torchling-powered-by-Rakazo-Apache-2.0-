@@ -8,7 +8,11 @@ import type { Hono } from "hono";
 import { WebSocket, WebSocketServer } from "ws";
 import { z } from "zod";
 import { statusPath } from "../../routes/stage-a/live/subscription.js";
-import { identify } from "../../routes/torchling-documents/acl-and-tickets.js";
+import {
+  chatActor,
+  chatBinding,
+  identify,
+} from "../../routes/torchling-documents/acl-and-tickets.js";
 import { canSubscribe, mountTorchlingDocuments } from "../../routes/torchling-documents/index.js";
 import type { P2Docs } from "../../routes/torchling-documents/resumable-uploads.js";
 import { connectPath } from "../stage-a-gateway/gateway.js";
@@ -17,6 +21,7 @@ import type { Mount } from "./status.js";
 export const documentPath = "/api/v1/torchling/documents/ws";
 const subscription = z.strictObject({
   type: z.literal("subscribe"),
+  chat: chatBinding.optional(),
   topic: z.string().max(800),
   ticketId: z.uuid(),
   subscriptionToken: z.string().regex(/^[\w-]{43}$/),
@@ -90,7 +95,7 @@ export function mountDocumentRuntime(
         off?.();
       });
       const subscribe = async (text: string) => {
-        const { topic, ticketId, subscriptionToken } = subscription.parse(JSON.parse(text));
+        const { topic, ticketId, subscriptionToken, chat } = subscription.parse(JSON.parse(text));
         const id = z.uuid().parse(topic.split(":")[2]);
         if (topic !== ["doc.acl", docs.org, id, login.user.id, login.session.id].join(":"))
           return ws.close(1008);
@@ -110,7 +115,17 @@ export function mountDocumentRuntime(
           bucket.delete(send);
           if (!bucket.size) listeners.delete(topic);
         };
-        const actor = await identify(docs, login.user.id, login.session.id);
+        let actor = await identify(docs, login.user.id, login.session.id);
+        if (chat) {
+          const current = await m.sessions.requestSession(request, true, chat.spaceId);
+          if (
+            current?.sessionId !== actor.sessionId ||
+            current.actor.userId !== actor.userId ||
+            current.actor.spaceId !== chat.spaceId
+          )
+            return ws.close(1008);
+          actor = await chatActor(docs, actor, id, chat);
+        }
         const proof = await canSubscribe(docs, actor, id, ticketId, subscriptionToken);
         if (ws.readyState !== WebSocket.OPEN) return;
         const ttl = proof.expiresAt.getTime() - Date.now();
