@@ -1,4 +1,5 @@
 import type { PreviewResult } from "@rakazo/contracts";
+import type { AclRevokedEvent, CollabDescriptor } from "@rakazo/contracts/doc-engine";
 
 export type EditorCapability =
   | "view"
@@ -68,6 +69,7 @@ export interface DocumentOpenTicket {
     subscriptionToken: string;
     chat?: { botId: string; conversationId?: string; spaceId: string };
   };
+  collab?: CollabDescriptor;
   wopiEligible?: boolean; // 仅服务端显式启用可选 Office 槽且格式匹配时为 true，默认 false
 }
 
@@ -121,6 +123,9 @@ export interface DocumentEditorAdapter {
         kind: "downgrade_readonly" | "downgrade_comment" | "revoke_read";
         reason: string;
       }): void;
+      onCollabFreeze?(reason: string): void;
+      onCollabRevoked?(event: AclRevokedEvent): void;
+      onCollabRefresh?(event: AclRevokedEvent): Promise<void>;
       onConvertToNativeRequested?(): Promise<void>;
       signal?: AbortSignal;
       annotations?: Annotation[];
@@ -198,6 +203,7 @@ export type EditorControls = {
 };
 export type EditorProps = {
   ticket: Ticket;
+  collab?: CollabDescriptor;
   callbacks: Callbacks;
   controls: EditorControls;
   signal: AbortSignal;

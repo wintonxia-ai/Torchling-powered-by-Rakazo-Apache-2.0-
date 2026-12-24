@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 export * from "./ai-primitives.js";
+export type * from "./collaboration.js";
 export const documentNamespace = z.enum([
   "torchling-attachments",
   "torchling-knowledge",

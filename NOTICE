@@ -27,3 +27,47 @@ Nous Research, used under the MIT License:
   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
   SOFTWARE.
+
+The following document collaboration dependencies use the MIT License
+reproduced above. Preserve the copyright and license notices when distributing
+copies or substantial portions of these packages.
+
+  yjs 13.6.33
+  Copyright (c) 2023 Kevin Jahns and the Chair of Computer Science 5
+  (Databases & Information Systems), RWTH Aachen University, Germany.
+  y-protocols 1.0.7, y-prosemirror 1.3.7 and lib0 0.2.121
+  Copyright (c) 2019 Kevin Jahns.
+  isomorphic.js 0.2.5
+  Copyright (c) 2020 Kevin Jahns.
+
+  @tiptap/core 2.27.3, @tiptap/extension-collaboration 2.11.5 and
+  @tiptap/extension-collaboration-cursor 2.11.5
+  Copyright (c) 2025, Tiptap GmbH.
+  @hocuspocus/common, @hocuspocus/provider and @hocuspocus/server 4.11.0
+  Copyright (c) 2023, Tiptap GmbH.
+
+  prosemirror-model 1.25.13, prosemirror-state 1.4.4 and
+  prosemirror-view 1.44.4
+  Copyright (C) 2015-2017 by Marijn Haverbeke and others.
+
+  jose 6.2.8
+  Copyright (c) 2018 Filip Skokan.
+  @lifeomic/attempt 3.1.0
+  Copyright 2018 LifeOmic.
+  async-mutex 0.5.0
+  Copyright (c) 2016 Christian Speckner.
+  crossws 0.4.17
+  Copyright (c) Pooya Parsa.
+  Its bundled ws code is Copyright (c) 2011 Einar Otto Stangvik,
+  Copyright (c) 2013 Arnout Kazemier and contributors, and
+  Copyright (c) 2016 Luigi Pinca and contributors.
+
+Optional external service
+
+ONLYOFFICE Docs Community Edition is deployed as a separate, unmodified
+upstream container. This package includes no ONLYOFFICE code or image.
+The service is subject to AGPLv3 and its additional terms. Preserve the
+upstream notices, attribution, branding and access to corresponding source.
+Review the license, additional terms and trademark policy for the selected
+release and its integration before deployment or redistribution.
+https://www.onlyoffice.com/legalterms
