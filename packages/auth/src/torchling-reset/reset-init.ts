@@ -96,7 +96,7 @@ async function repairHome(tx: Prisma.TransactionClient, org: string, uid: string
       uid,
       {
         kind: "evolution",
-        name: "我的进化组织",
+        name: "我的 AI 进化组织",
         charter: evolutionCharter,
         requestId: randomUUID(),
         members: evolutionMembers,

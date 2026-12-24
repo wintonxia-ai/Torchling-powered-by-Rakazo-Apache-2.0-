@@ -447,6 +447,40 @@ it("uses a complete historical tool result only for invalidation", () => {
   ).not.toContain("已升级");
 });
 
+it("keeps adjacent assistant replies separate only for a model requiring reasoning fields", () => {
+  const { history, latest } = conversation({
+    history: [..."uauauuaa"].map((role, i) => ({
+      role: role === "a" ? ("assistant" as const) : ("user" as const),
+      content: String(i),
+    })),
+    prompt: "继续",
+  });
+  const step = buildStepRequest(
+    StepLayersSchema.parse([
+      "平台",
+      "身份",
+      null,
+      { goal: "核对", procedure: "", constraints: [], evidence: [] },
+      [],
+      [],
+      history,
+      latest,
+    ]),
+    [],
+  );
+  const messages = ["0", "1", "2", "3", "4\n\n5", "6", "7", "继续"].map((content, i) =>
+    [1, 3, 5, 6].includes(i)
+      ? { role: "assistant", content, reasoning_content: "" }
+      : { role: "user", content },
+  );
+  const attempt = { api: "openai-completions", tail: [], emptyReasoning: true };
+  const body = JSON.stringify({ messages });
+  expect(checkBody(body, step, attempt)).toBe(step);
+  expect(() => checkBody(body, step, { ...attempt, emptyReasoning: false })).toThrow("count@8/7");
+  messages[6]!.reasoning_content = "hidden";
+  expect(() => checkBody(JSON.stringify({ messages }), step, attempt)).toThrow("reasoning@6");
+});
+
 it("accepts only the declared empty assistant reasoning placeholder on a subsequent turn", () => {
   const { history, latest } = conversation({ history: [prior[0], prior[1]], prompt: "继续" });
   const step = buildStepRequest(

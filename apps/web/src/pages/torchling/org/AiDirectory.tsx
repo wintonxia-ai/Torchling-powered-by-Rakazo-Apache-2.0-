@@ -3,10 +3,13 @@ import {
   BotAvatar,
   Button,
   Card,
+  Field,
   FieldGroup,
   FieldLabel,
+  Input,
   OptionSelect,
   SectionHeading,
+  toast,
 } from "@rakazo/ui-web";
 import {
   DropdownMenu,
@@ -16,11 +19,12 @@ import {
 } from "@rakazo/ui-web/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@rakazo/ui-web/components/ui/popover";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Ellipsis, Plus } from "lucide-react";
+import { Ellipsis, Pencil, Plus } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Notice } from "../../../components/Notice";
 import { TorchlingModal } from "../../../components/TorchlingModal";
+import type { Directory as WorkspaceDirectory } from "../../../shell-v3/directory";
 import { usePrivateBotCreation } from "../../../shell-v3/workbench/private-bot";
 import { useWorkspace } from "../../../shell-v3/workspace-context";
 import { AiOrganizations } from "../../role-workbench/ai-organizations";
@@ -335,6 +339,112 @@ function DirectoryPage() {
     />
   );
 }
+function RenameOrganization({ team, close }: { team: Team; close: () => void }) {
+  const { uid, home } = useStudio();
+  const client = useQueryClient();
+  const [original] = useState(team);
+  const [draft, setDraft] = useState(original.name);
+  const name = draft.trim();
+  const size = Array.from(name).length;
+  const valid = size > 0 && size <= 60 && !name.includes("\0") && name !== original.name;
+  const rosterKey = ["org-studio", uid, home, "roster"];
+  const directoryKey = ["torchling", "directory", uid];
+  const save = useMutation({
+    mutationFn: () =>
+      orgRequest<Pick<Team, "name" | "id" | "revision"> & { spaceId: string }>(
+        "ai-organizations",
+        original.space,
+        {
+          action: "rename",
+          id: original.id,
+          expectedRevision: original.revision,
+          name,
+        },
+      ),
+    onError: () => client.invalidateQueries({ queryKey: rosterKey }),
+    onSuccess: async (updated) => {
+      await Promise.all(
+        [rosterKey, directoryKey].map((queryKey) =>
+          client.cancelQueries({ queryKey, exact: true }),
+        ),
+      );
+      client.setQueryData<Roster>(
+        rosterKey,
+        (data) =>
+          data && {
+            ...data,
+            teams: data.teams.map((t) =>
+              t.id === updated.id && t.revision <= updated.revision
+                ? { ...t, name: updated.name, revision: updated.revision }
+                : t,
+            ),
+          },
+      );
+      client.setQueryData<WorkspaceDirectory>(
+        directoryKey,
+        (data) =>
+          data && {
+            ...data,
+            spaces: data.spaces.map((s) =>
+              s.id === updated.spaceId ? { ...s, name: updated.name } : s,
+            ),
+          },
+      );
+      for (const queryKey of [
+        directoryKey,
+        ["torchling", "workbench", uid],
+        ["org-studio", uid],
+        ["torchling", "org-structure", uid],
+        ["ai-organizations", uid],
+        ["torchling", "internal-governance", uid],
+      ])
+        void client.invalidateQueries({ queryKey });
+      close();
+      toast.success("已修改组织名称");
+    },
+  });
+  return (
+    <TorchlingModal
+      title="修改组织名称"
+      size="sm"
+      busy={save.isPending}
+      onClose={close}
+      footer={
+        <>
+          <Button variant="outline" disabled={save.isPending} onClick={close}>
+            取消
+          </Button>
+          <Button type="submit" form="rename-organization" disabled={!valid || save.isPending}>
+            {save.isPending ? "正在保存…" : "保存"}
+          </Button>
+        </>
+      }
+    >
+      <form
+        id="rename-organization"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (valid && !save.isPending) save.mutate();
+        }}
+      >
+        <FieldGroup>
+          <Field>
+            <FieldLabel htmlFor="team-name">组织名称（最多 60 个字符）</FieldLabel>
+            <Input
+              id="team-name"
+              value={draft}
+              disabled={save.isPending}
+              onChange={(event) => setDraft(event.target.value)}
+            />
+          </Field>
+          {size > 60 && <Notice tone="error">请将组织名称缩短至 60 个字符以内。</Notice>}
+          {save.error && <Notice tone="error">{save.error.message}</Notice>}
+        </FieldGroup>
+      </form>
+    </TorchlingModal>
+  );
+}
+
 function Directory({ selected, roster }: { selected: string; roster: Roster }) {
   const { admin, uid, home: rosterHome, refreshDirectory } = useStudio();
   const client = useQueryClient(),
@@ -343,7 +453,15 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
   const [expanded, fold] = useState(true);
   const [params] = useSearchParams();
   const [action, setAction] = useState<
-    "assign" | "dispatch" | "transfer" | "manage" | "archive" | "create" | "tools" | undefined
+    | "rename"
+    | "assign"
+    | "dispatch"
+    | "transfer"
+    | "manage"
+    | "archive"
+    | "create"
+    | "tools"
+    | undefined
   >(
     admin && params.get("panel") === "positions"
       ? "assign"
@@ -432,7 +550,7 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
             aria-expanded={expanded}
             onClick={() => fold(!expanded)}
           >
-            {expanded ? "▾" : "▸"} AI 进化组织
+            {expanded ? "▾" : "▸"} 我的 AI 组织
           </Button>
           {admin && (
             <DropdownMenu>
@@ -483,6 +601,17 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
                 ))}
             </SectionHeading>
           </div>
+          {team?.edit && (
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="修改组织名称"
+              title="修改组织名称"
+              onClick={() => setAction("rename")}
+            >
+              <Pencil />
+            </Button>
+          )}
           {selected === "private" && creation.open && (
             <Button size="sm" onClick={creation.open}>
               <Plus />
@@ -584,6 +713,9 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
             </>
           )}
         </header>
+        {action === "rename" && team?.edit && (
+          <RenameOrganization key={team.id} team={team} close={() => setAction(undefined)} />
+        )}
         {admin && (
           <>
             {action === "create" && (

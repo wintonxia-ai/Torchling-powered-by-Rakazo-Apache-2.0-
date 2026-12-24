@@ -21,6 +21,7 @@ import { getLogger } from "@rakazo/logging";
 import { z } from "zod";
 import { resolveBotWorkspacePath } from "../../computers/screens/computer-support.js";
 import {
+  fixedVideoSubmission,
   generateMediaFromTool,
   MEDIA_JOB_KIND,
   MEDIA_UNAVAILABLE,
@@ -128,7 +129,10 @@ export async function callMediaTool(ctx: RunContext, call: ToolCall, recoverOnly
     !deps.artifacts
   )
     return { error: MEDIA_UNAVAILABLE };
-  if (Object.keys(args).some((key) => key !== "prompt" && key !== "jobId"))
+  if (
+    Object.keys(args).some((key) => key !== "prompt" && key !== "jobId") &&
+    !(name === "generate_video" && fixedVideoSubmission.safeParse(args).success)
+  )
     return { error: MEDIA_UNAVAILABLE };
   // Only a well-formed video check reads its saved job; anything else gets the tool's own refusal.
   const saved =

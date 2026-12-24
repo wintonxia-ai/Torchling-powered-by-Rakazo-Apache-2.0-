@@ -102,7 +102,7 @@ describe("Torchling platform Bot templates", () => {
 
 it("groups new presets without turning old display aliases into grant keys", () => {
   const general = projectPresetCatalog();
-  expect(general.roles.map((x) => x.id)).toEqual(["ROLE-009", "J01", "J05", "J07", "J08", "J09"]);
+  expect(general.roles.map((x) => x.id)).toEqual(["J12", "J01", "J05", "J07", "J08", "J11"]);
   expect(general.anchor.roleId).toBe("ROLE-001");
   expect(general.styles.map((x) => x.name)).toEqual([
     "务实执行",
@@ -111,11 +111,11 @@ it("groups new presets without turning old display aliases into grant keys", () 
     "创意沟通",
   ]);
   expect(general.organizations).toHaveLength(2);
-  expect(general.norms).toEqual(["N01", "N02"]);
+  expect(general.norms).toEqual(["N00", "N01", "N02"]);
   expect(JSON.stringify(general)).not.toMatch(/ROLE-01[0-4]/);
   const admin = projectPresetCatalog(true);
   expect(admin.packs).toHaveLength(3);
-  expect(admin.packs[2]?.roles.filter((x) => x.visibility === "internal_lab")).toHaveLength(4);
+  expect(admin.packs[2]?.roles.map((x) => x.name)).toEqual(["AI 组织架构师", "AI 评测与优化官"]);
   const canonical = findBotTemplate("BOT-C01");
   for (const old of ["OpenHands 执行控制员", "private/ROLE-015", "ROLE-015", "BOT-C01"])
     expect(lookupPreset(old)).toBe(canonical);

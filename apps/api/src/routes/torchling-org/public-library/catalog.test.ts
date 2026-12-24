@@ -15,6 +15,7 @@ import {
   fields,
   item,
   publicCatalog,
+  publicPresetCatalog,
   source,
   technicalTemplate,
 } from "./data.js";
@@ -158,7 +159,7 @@ describe("TL-PUBLIC-2", () => {
     },
   );
 
-  it("serves all 24 immutable projections in appendix order without reassigning historical keys", async () => {
+  it("retains all 24 immutable snapshots but lists only active presets", async () => {
     const tx = {
       $queryRaw: vi.fn().mockResolvedValue([{ value: { editable: false, items: [] } }]),
     } as unknown as Prisma.TransactionClient;
@@ -166,7 +167,10 @@ describe("TL-PUBLIC-2", () => {
       studio(tx, "org", { sessionId: "session" } as Session, { action: "catalogV2" });
     const a = await read();
     expect(a).toEqual(await read());
-    expect(a).toMatchObject({ platform: publicCatalog, edition: "TL-PUBLIC-2" });
+    expect(a).toMatchObject({
+      platform: publicPresetCatalog(false).platform,
+      edition: "TL-PUBLIC-2",
+    });
     expect(publicCatalog.map((x) => x.id)).toEqual(
       Object.values(source.families)
         .flat()
@@ -459,8 +463,12 @@ it("binds a personal position ref into the preview and rejects stale, mismatched
 
 it("creates, appoints and binds exact persona and job versions under one receipt, then replays once", async () => {
   vi.stubEnv("TORCHLING_PUBLIC_LIBRARY_WRITE", "1");
-  const ref = exactRef(publicCatalog.find((x) => x.family === "bot-templates")!);
-  const position = exactRef(publicCatalog.find((x) => x.family === "role-templates")!);
+  const ref = exactRef(
+    publicPresetCatalog(false).platform.find((x) => x.family === "bot-templates")!,
+  );
+  const position = exactRef(
+    publicPresetCatalog(false).platform.find((x) => x.family === "role-templates")!,
+  );
   const target = { type: "bot", name: "新助手", mode: "日常均衡", position };
   let saved: object | undefined;
   let fail = true;
@@ -536,5 +544,51 @@ it("creates, appoints and binds exact persona and job versions under one receipt
     expect(writes).toHaveLength(2);
   } finally {
     vi.unstubAllEnvs();
+  }
+});
+
+it("separates defaults, optional packs and owner-only governance from precise historical reads", () => {
+  const employee = publicPresetCatalog(false).platform;
+  const admin = publicPresetCatalog(true).platform;
+  expect(
+    employee.filter((t) => t.family === "role-templates" && !t.pack).map((t) => t.design.name),
+  ).toEqual([
+    "行政与工作协调员",
+    "项目交付经理",
+    "内容与文档专员",
+    "经营与市场研究员",
+    "客户交付与服务专员",
+    "财务与合规复核员",
+  ]);
+  expect(employee.filter((t) => t.family === "norms").map((t) => t.id)).toEqual([
+    "N00",
+    "N01",
+    "N02",
+  ]);
+  expect(employee[0]?.design.body.split("\n")).toHaveLength(6);
+  expect(employee.filter((t) => t.family === "bot-templates").map((t) => t.design.name)).toEqual([
+    "务实执行",
+    "严谨审校",
+    "深度分析",
+    "创意沟通",
+  ]);
+  expect(
+    employee.filter((t) => t.family === "ai-org-templates" && !t.pack).map((t) => t.design.name),
+  ).toEqual(["企业日常办公与运营组", "客户交付与项目服务组"]);
+  expect([...new Set(admin.flatMap((t) => (t.pack ? [t.pack] : [])))]).toEqual([
+    "研发与工程",
+    "增长与财法",
+    "管理员治理",
+  ]);
+  expect(employee.some((t) => t.pack === "管理员治理")).toBe(false);
+  expect(employee.find((t) => t.design.base === "ROLE-015")).toMatchObject({
+    pack: "研发与工程",
+    design: { name: "自动化执行工程师" },
+  });
+  expect(JSON.stringify(admin)).not.toMatch(/P01|P05|P07|O05|OpenHands|SK-303/);
+  for (const row of [...admin, ...publicCatalog, ...platformCatalog]) {
+    const ref = { kind: "platform", id: row.id, revision: row.revision } as const;
+    expect(validPlatform(ref, row.family, row.design.base)).toBe(true);
+    expect(validPlatform({ ...ref, revision: 99 }, row.family)).toBe(false);
   }
 });

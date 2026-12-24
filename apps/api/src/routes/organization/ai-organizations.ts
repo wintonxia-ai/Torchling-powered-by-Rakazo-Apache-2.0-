@@ -49,6 +49,22 @@ const draft = z.strictObject({
   revision: z.int().positive(),
   charter: field(4000),
 });
+const rename = z.strictObject({
+  action: z.literal("rename"),
+  id: z.uuid(),
+  expectedRevision: z.int().positive().max(2147483646),
+  name: z
+    .string()
+    .trim()
+    .min(1)
+    .refine((s) => !s.includes("\0") && Array.from(s).length <= 60),
+});
+const renamed = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  revision: z.int().positive(),
+  spaceId: z.string(),
+});
 const archive = z.strictObject({
   action: z.literal("archive"),
   id: z.uuid(),
@@ -71,6 +87,7 @@ const commands = z.discriminatedUnion("action", [
   draft,
   proposeMember,
   removeMember,
+  rename,
   archive,
 ]);
 type Team = {
@@ -135,10 +152,27 @@ export function mountAiOrganizations(
     const op = parsed?.data;
     try {
       const result = await db.$transaction(async (tx) => {
-        if (op?.action === "archive") {
+        if (op?.action === "archive" || op?.action === "rename") {
           const org = companyWorkspaceOrg();
           if (!org || c.req.header("x-rakazo-space-id") !== actor.spaceId)
             throw new ClientError("FORBIDDEN", "请在目标组织空间内操作");
+          if (op.action === "rename") {
+            const [row] = await tx.$queryRaw<
+              { value: unknown }[]
+            >`SELECT torchling_governance.rename_ai_organization(${org},${session.sessionId},${op.id}::uuid,${op.expectedRevision}::int,${op.name}) AS value`;
+            const error = z.object({ code: z.string() }).safeParse(row?.value);
+            if (error.success) {
+              if (error.data.code === "CONFLICT")
+                throw new ClientError("CONFLICT", "组织状态已变化，请刷新后重试");
+              if (error.data.code === "INVALID_NAME")
+                throw new ClientError("BAD_REQUEST", "请输入 1 至 60 个字符的组织名称");
+              throw new ClientError("FORBIDDEN", "仅组织所有者可修改名称");
+            }
+            const updated = renamed.parse(row?.value);
+            if (updated.id !== op.id || updated.spaceId !== actor.spaceId)
+              throw new ClientError("FORBIDDEN", "组织空间不一致");
+            return updated;
+          }
           const [row] = await tx.$queryRaw<
             { value: unknown }[]
           >`SELECT torchling_governance.archive_ai_organization(${org},${session.sessionId},${op.id}::uuid,${op.expectedRevision}::int,${op.expectedMemberRevision}::int,${op.confirmName}) AS value`;

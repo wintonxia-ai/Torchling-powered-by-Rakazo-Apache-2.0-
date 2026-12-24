@@ -3,6 +3,7 @@ import { ATTACHMENT_MAX_BYTES } from "@rakazo/contracts";
 import { toolRequiresApproval } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
 import { describe, expect, it, vi } from "vitest";
+import { domesticPrice } from "../providers/media/domestic-media-catalog.js";
 import { selectBuiltinToolsForRun } from "../runs/tools/run-tool-selection.js";
 import { FakeMediaGenerationProvider } from "./media-generation-provider.js";
 import { generateMediaFromTool } from "./media-generation-tools.js";
@@ -373,7 +374,7 @@ describe("bot media tools", () => {
       await generateMediaFromTool({ ...options, name: "generate_video", args: { jobId: row.id } }),
     ).toMatchObject({ error: expect.not.stringContaining("private") });
     expect(externalEffect.updateMany).toHaveBeenCalledWith({
-      where: { id: row.id, status: "media_polling" },
+      where: { id: row.id, status: "media_polling", result: { equals: row.result } },
       data: { status: "media_pending" },
     });
   });
@@ -425,6 +426,33 @@ describe("bot media tools", () => {
     expect(await generateMediaFromTool(options)).toHaveProperty("error");
     expect(attach).not.toHaveBeenCalled();
   });
+});
+
+it("echoes server-locked video settings and sends only the prompt to the provider", async () => {
+  const { options, provider, externalEffect } = setup();
+  const sku = "doubao-seedance-2-6-flash-261215";
+  const video = domesticPrice("volcengine-ark", "video", sku);
+  const fixed = Object.assign(provider, { priceCny: { video } });
+  const send = vi.spyOn(fixed, "generateVideo");
+  const input = { ...options, provider: fixed, name: "generate_video" as const };
+  const args = { prompt: "clip", duration: 4, resolution: "720p", ratio: "16:9" };
+  for (const extra of [
+    { duration: 5 },
+    { resolution: "1080p" },
+    { ratio: "9:16" },
+    { model: sku },
+    { jobId: "other" },
+  ])
+    expect(await generateMediaFromTool({ ...input, args: { ...args, ...extra } })).toHaveProperty(
+      "error",
+    );
+  expect(externalEffect.create).not.toHaveBeenCalled();
+  expect(await generateMediaFromTool({ ...input, args })).toMatchObject({
+    status: "queued",
+    model: sku,
+    specification: "4s / 720p / 16:9",
+  });
+  expect(send).toHaveBeenCalledExactlyOnceWith({ prompt: "clip" }, expect.anything());
 });
 
 it("refuses duration, resolution and escalation arguments before creating an effect", async () => {

@@ -1,3 +1,4 @@
+import { projectPresetCatalog } from "@rakazo/core";
 import {
   Button,
   buttonVariants,
@@ -24,7 +25,8 @@ import {
 } from "./studio";
 
 const skillName = (id: string) => Reflect.get(library.skillNames, id) ?? id;
-const names = library.families["role-templates"];
+const directory = projectPresetCatalog();
+const names = [...directory.roles, ...directory.packs.flatMap((pack) => pack.roles)];
 export function PositionFields({ job }: { job: Job }) {
   return (
     <dl className="space-y-3 text-body-sm">
@@ -177,6 +179,10 @@ export function CreateFromLibrary({
     catalog = useLibrary();
   const client = useQueryClient();
   const p = item.payload!;
+  const teamJobs =
+    catalog.data?.platform.flatMap((t) =>
+      t.teamCompatible && t.payload && "positioning" in t.payload ? [t.payload] : [],
+    ) ?? [];
   const teams = roster.data?.teams.filter((t) => t.edit) ?? [];
   const [destination, setDestination] = useState(initialTarget ?? "private");
   const [job, setJob] = useState("");
@@ -312,10 +318,10 @@ export function CreateFromLibrary({
                   <OptionSelect
                     aria-label="明确选择岗位"
                     value={job || null}
-                    options={names.map((j) => ({ value: j.id, label: j.name }))}
+                    options={teamJobs.map((j) => ({ value: j.id, label: j.name }))}
                     onValueChange={setJob}
                   />
-                  {names
+                  {teamJobs
                     .filter((j) => j.id === job)
                     .map((j) => (
                       <PositionFields key={j.id} job={j} />

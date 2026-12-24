@@ -309,7 +309,7 @@ export async function ensureCompanyHomeInTransaction(
     uid,
     {
       kind: "evolution",
-      name: "我的进化组织",
+      name: "我的 AI 进化组织",
       charter: evolutionCharter,
       requestId: randomUUID(),
       members: evolutionMembers,

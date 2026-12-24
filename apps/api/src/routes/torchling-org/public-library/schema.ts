@@ -12,7 +12,7 @@ export const mode = z.enum(["极速出稿", "日常均衡", "严谨复核", "团
 const level = z.literal([0, 25, 50, 75, 100]);
 const lines = z.array(text(400)).min(1).max(20);
 const keys = z.enum(["A", "B", "C", "D"]);
-const jobId = z.string().regex(/^J(?:0[1-9]|10)$/);
+const jobId = z.string().regex(/^J(?:0[1-9]|1[0-6])$/);
 const styleId = z.string().regex(/^P0[1-7]$/);
 const unique = (a: string[]) => new Set(a).size === a.length;
 export const persona = z.strictObject({
@@ -29,7 +29,19 @@ export const persona = z.strictObject({
 export const job = z.strictObject({
   id: jobId,
   name: text(80),
-  base: z.enum(["ROLE-002", "ROLE-003", "ROLE-004", "ROLE-005", "ROLE-007", "ROLE-008"]),
+  base: z.enum([
+    "ROLE-002",
+    "ROLE-003",
+    "ROLE-004",
+    "ROLE-005",
+    "ROLE-006",
+    "ROLE-007",
+    "ROLE-008",
+    "ROLE-009",
+    "ROLE-010",
+    "ROLE-012",
+    "ROLE-015",
+  ]),
   positioning: text(400),
   responsibilities: lines,
   boundaries: lines,
@@ -46,7 +58,7 @@ export const job = z.strictObject({
 });
 export const organization = z
   .strictObject({
-    id: z.string().regex(/^O0[1-5]$/),
+    id: z.string().regex(/^O0[1-6]$/),
     name: text(60),
     purpose: text(400),
     charter: text(4000),
@@ -82,7 +94,7 @@ export const organization = z
       o.charter.length + 2 + o.purpose.length <= 4000,
   );
 const norm = z.strictObject({
-  id: z.enum(["N01", "N02"]),
+  id: z.enum(["N00", "N01", "N02"]),
   title: text(80),
   category: text(80),
   scope: text(500),

@@ -17,7 +17,7 @@ import { loadOrgWorkflowContext } from "../../../../../../packages/adapters/src/
 import type { Session } from "../../torchling-customer/http.js";
 import { executeStudio } from "../studio.js";
 import { libraryCommand } from "./apply.js";
-import { exactRef, jobs, publicCatalog, technicalTemplate } from "./data.js";
+import { exactRef, jobs, publicCatalog, publicPresetCatalog, technicalTemplate } from "./data.js";
 import { boundPresets, initializeMode } from "./modes.js";
 import { registerPolicies } from "./positions.js";
 import type { ApplyContext } from "./receipts.js";
@@ -90,6 +90,15 @@ it.runIf(fixture)(
  GRANT SELECT ON public.spaces,public.space_members TO rakazo_app;
  REVOKE SELECT ON torchling_governance.ai_organizations FROM rakazo_app;
  GRANT SELECT(id,org,owner_id,request_id,space_id,leader,revision,member_revision,name,is_default,charter,archived_at) ON torchling_governance.ai_organizations TO rakazo_app;`);
+      await db.query(
+        "ALTER TABLE torchling_governance.ai_organizations ADD COLUMN service_scope text DEFAULT 'internal'",
+      );
+      const visibility = local("prod-install/37-four-space-rbac-and-role-visibility.sql").match(
+        /CREATE OR REPLACE VIEW torchling_governance\.evolution_owned_targets[^;]*;/,
+      );
+      if (!visibility) throw Error("missing ownership view");
+      await db.query(visibility[0]);
+      await db.query("GRANT SELECT ON torchling_governance.evolution_owned_targets TO rakazo_app");
       const history =
         "SELECT count(*),md5(json_agg(h ORDER BY org,id)::text) AS digest FROM torchling_governance.fixture_history h";
       const baseline = (await db.query(history)).rows;
@@ -111,7 +120,7 @@ it.runIf(fixture)(
         $queryRawUnsafe: async (text: string, ...args: unknown[]) =>
           (await db.query(text, args)).rows,
       } as unknown as Prisma.TransactionClient;
-      const p = publicCatalog[2]!;
+      const p = publicPresetCatalog(false).platform.find((row) => row.id === "P03")!;
       if (!("portrait" in p.payload)) throw Error("missing persona");
       const persona = p.payload;
       const c: ApplyContext = {
@@ -482,7 +491,7 @@ it.runIf(port)(
       home = randomUUID(),
       sid = randomUUID();
     const standard = "仅处理用户已确认的业务范围，对外沟通须取得独立授权。";
-    const blueprints = publicCatalog.filter((t) => "charter" in t.payload);
+    const blueprints = publicPresetCatalog(false).platform.filter((t) => "charter" in t.payload);
     const policy = {
       org,
       evolutionRollout: {

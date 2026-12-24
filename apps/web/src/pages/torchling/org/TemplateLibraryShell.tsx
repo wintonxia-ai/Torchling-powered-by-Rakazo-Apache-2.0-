@@ -6,7 +6,6 @@ import {
   FieldGroup,
   FieldLabel,
   Input,
-  OptionSelect,
   SectionHeading,
   Textarea,
 } from "@rakazo/ui-web";
@@ -35,7 +34,6 @@ import {
   previewTemplate,
   saveTemplate,
   studio,
-  useLegacyCatalog,
   useLibrary,
   useStudio,
 } from "./studio";
@@ -144,11 +142,7 @@ export function TemplateLibraryShell({ family }: { family: Family }) {
   const [copyName, rename] = useState("");
   const [draft, changeDraft] = useState<DraftField[]>([]);
   const lastCopy = useRef<{ key: string; id: string } | undefined>(undefined);
-  const legacy = useLegacyCatalog(
-    family !== "norms" &&
-      Boolean(editing || (selected && !selected.payload && selected.kind === "enterprise")),
-  );
-  const older = legacy.data?.platform ?? query.data?.platform.filter((t) => !t.payload) ?? [];
+  const [chooseBase, setChooseBase] = useState(false);
   const [compare, toggle] = useState(false);
   const copy = useMutation({
     mutationFn: async (t: Template) => {
@@ -192,7 +186,14 @@ export function TemplateLibraryShell({ family }: { family: Family }) {
   const scope = norm && (draft.find((f) => f.key === "scope")?.value.trim() || norm.scope);
   const changed = norm && content !== norm.content;
   const available = query.data?.platform ?? [];
-  const platform = available.filter((t) => t.family === family);
+  const platform = available.filter((t) => t.family === family && t.payload);
+  const primary = platform.filter((t) => !t.pack);
+  const packs = [...new Set(platform.flatMap((t) => (t.pack ? [t.pack] : [])))];
+  // A saved legacy organization may reuse its own seats without loading retired templates.
+  const seatOptions = Array.from(
+    new Map(selected?.design.members.map((m) => [m.template, m.name])),
+    ([id, name]) => ({ id, design: { name } }),
+  );
   const owned = (query.data?.items ?? []).filter((t) => t.family === family);
   const Icon = symbols[family];
   const personaId = params.get("persona");
@@ -230,18 +231,16 @@ export function TemplateLibraryShell({ family }: { family: Family }) {
   }
   function newDesign() {
     open();
+    if (family !== "norms") {
+      setChooseBase(true);
+      return;
+    }
     edit({
       name: "",
       body: "",
       notes: "",
-      base: family === "norms" || family === "ai-org-templates" ? "custom" : "",
-      members:
-        family === "ai-org-templates"
-          ? [
-              { name: "", template: "" },
-              { name: "", template: "" },
-            ]
-          : [],
+      base: "custom",
+      members: [],
     });
   }
   const creating = editing && !selected;
@@ -251,6 +250,20 @@ export function TemplateLibraryShell({ family }: { family: Family }) {
       : family === "role-templates"
         ? "新建自有岗位模板"
         : `新建自有 ${families[family]}`;
+  const baseButton = (t: Template) => (
+    <Button
+      variant="outline"
+      key={t.id}
+      disabled={!query.data?.writes}
+      onClick={() => {
+        setChooseBase(false);
+        open(t);
+        rename(t.design.name + " · 企业版");
+      }}
+    >
+      {t.design.name}
+    </Button>
+  );
   const ownedSelection = owned.some((t) => t.id === selected?.id);
   const button = (t: Template, isOwn: boolean, inModal = false) => (
     <div className="mt-auto flex flex-wrap gap-2">
@@ -296,59 +309,78 @@ export function TemplateLibraryShell({ family }: { family: Family }) {
       {canEdit && !(inModal && t.payload) && !t.archived && (
         <Button
           size="sm"
+          variant={inModal ? "default" : "outline"}
           onClick={() => {
             open();
             apply(t);
           }}
         >
-          {family === "bot-templates" && t.payload ? "用这个性格创建" : verbs[family]}
+          {family === "bot-templates" && t.payload ? "用此风格创建" : verbs[family]}
         </Button>
       )}
     </div>
   );
-  function section(title: string, items: Template[], own: boolean) {
+  function section(title: string, items: Template[], own: boolean, collapsed = false) {
     const shown = items.filter(matches);
+    if (collapsed && !shown.length) return null;
+    const heading = (
+      <div className="flex items-center gap-2">
+        <SectionHeading variant="title">{title}</SectionHeading>
+        <Badge variant="outline">{shown.length}</Badge>
+      </div>
+    );
+    const cards = (
+      <div className="grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+        {shown.map((t) => (
+          <Card
+            key={t.id}
+            className="group flex h-full min-w-0 flex-col gap-4 p-5 wrap-anywhere transition-colors hover:border-foreground/30"
+          >
+            <Button
+              variant="ghost"
+              size="lg"
+              className="min-w-0 justify-start px-0"
+              onClick={() => open(t)}
+              aria-label={`预览 ${t.design.name}`}
+            >
+              <Icon />
+              <span className="line-clamp-2 min-w-0 text-start text-body-sm leading-tight font-medium whitespace-normal">
+                {t.design.name}
+              </span>
+              <ChevronRight className="ms-auto shrink-0 text-muted-foreground" />
+            </Button>
+            <div className="flex flex-wrap items-center gap-2 text-caption text-muted-foreground">
+              <Badge variant="outline">{t.archived ? "已归档" : `v${t.revision}`}</Badge>
+              {t.origin
+                ? `源自 ${t.origin.name} v${t.origin.version}`
+                : own
+                  ? "企业自有"
+                  : "平台公共"}
+              {t.design.members.length > 0 && <span>{t.design.members.length} 台 Bot</span>}
+            </div>
+            <p className="line-clamp-3 whitespace-pre-line text-body-sm leading-relaxed text-muted-foreground">
+              {t.payload && "portrait" in t.payload
+                ? `${t.payload.tag} ${t.payload.portrait}`
+                : t.design.body}
+            </p>
+            {button(t, own)}
+          </Card>
+        ))}
+      </div>
+    );
+    if (collapsed)
+      return (
+        <details open={!!search.trim()} key={title} className="space-y-3 border-t pt-3">
+          <summary className="cursor-pointer text-body font-medium">
+            {title} · {shown.length}
+          </summary>
+          {cards}
+        </details>
+      );
     return (
       <section className="space-y-3" aria-label={title}>
-        <div className="flex items-center gap-2">
-          <SectionHeading variant="title">{title}</SectionHeading>
-          <Badge variant="outline">{shown.length}</Badge>
-        </div>
-        <div className="grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-          {shown.map((t) => (
-            <Card
-              key={t.id}
-              className="group flex h-full min-w-0 flex-col gap-4 p-5 wrap-anywhere transition-colors hover:border-foreground/30"
-            >
-              <Button
-                variant="ghost"
-                size="sm"
-                className="justify-start px-0"
-                onClick={() => open(t)}
-                aria-label={`预览 ${t.design.name}`}
-              >
-                <Icon />
-                <span className="truncate text-body font-medium">{t.design.name}</span>
-                <ChevronRight className="ms-auto shrink-0 text-muted-foreground" />
-              </Button>
-              <div className="flex flex-wrap items-center gap-2 text-caption text-muted-foreground">
-                <Badge variant="outline">{t.archived ? "已归档" : `v${t.revision}`}</Badge>
-                {t.origin
-                  ? `源自 ${t.origin.name} v${t.origin.version}`
-                  : own
-                    ? "企业自有"
-                    : "平台公共"}
-                {t.design.members.length > 0 && <span>{t.design.members.length} 台 Bot</span>}
-              </div>
-              <p className="line-clamp-3 whitespace-pre-line text-body-sm leading-relaxed text-muted-foreground">
-                {t.payload && "portrait" in t.payload
-                  ? `${t.payload.tag} ${t.payload.portrait}`
-                  : t.design.body}
-              </p>
-              {button(t, own)}
-            </Card>
-          ))}
-        </div>
+        {heading}
+        {cards}
         {!shown.length && (
           <p className="rounded-xl border border-dashed p-5 text-body-sm text-muted-foreground">
             {search
@@ -381,7 +413,7 @@ export function TemplateLibraryShell({ family }: { family: Family }) {
         />
         {family === "norms" && <CurrentNorm />}
         {canEdit ? (
-          <Button onClick={newDesign}>
+          <Button onClick={newDesign} disabled={family !== "norms" && !query.data.writes}>
             <Plus />
             新建自有模板
           </Button>
@@ -405,9 +437,7 @@ export function TemplateLibraryShell({ family }: { family: Family }) {
       )}
       {family === "bot-templates" && platform[0]?.payload && (
         <div className="space-y-3">
-          <p>
-            先看遇到同一件事时，谁的做法更合你心意。选择人格只设置工作习惯。加入组织后，再决定负责什么、能用什么、交给谁验收。
-          </p>
+          <p>工作风格只设置工作习惯，岗位与权限另行配置。</p>
           <Button variant="secondary" onClick={() => toggle(!compare)}>
             {compare ? "收起比较" : "比较工作方式"}
           </Button>
@@ -426,8 +456,32 @@ export function TemplateLibraryShell({ family }: { family: Family }) {
       {query.data.edition === "TL-PUBLIC-2" && !query.data.writes && (
         <p className="text-muted-foreground">新版模板只读预览。已有企业版本和任职保持不变。</p>
       )}
-      {section("平台公共模板库", platform, false)}
+      {section("平台公共模板库", primary, false)}
+      {packs.map((pack) =>
+        section(
+          pack,
+          platform.filter((t) => t.pack === pack),
+          false,
+          true,
+        ),
+      )}
       {section("本企业自有设计", owned, true)}
+      {chooseBase && canEdit && (
+        <TorchlingModal title={creationTitle} onClose={() => setChooseBase(false)}>
+          <FieldGroup>
+            <FieldLabel>选择基础模板</FieldLabel>
+            {primary.map(baseButton)}
+            {packs.map((pack) => (
+              <details key={pack} className="space-y-2 border-t pt-3">
+                <summary className="cursor-pointer text-body-sm font-medium">{pack}</summary>
+                <div className="grid gap-2">
+                  {platform.filter((t) => t.pack === pack).map(baseButton)}
+                </div>
+              </details>
+            ))}
+          </FieldGroup>
+        </TorchlingModal>
+      )}
       <TorchlingModal
         open={!!selected || !!editing}
         title={creating ? creationTitle : editing ? "编辑设计" : selected?.design.name}
@@ -478,9 +532,6 @@ export function TemplateLibraryShell({ family }: { family: Family }) {
       >
         {editing && canEdit ? (
           <FieldGroup>
-            {family !== "norms" && legacy.isError && (
-              <Notice tone="error">{legacy.error.message}</Notice>
-            )}
             <FieldLabel htmlFor="design-name">
               {family === "norms" ? "规范名称" : "模板名称"}
             </FieldLabel>
@@ -491,20 +542,6 @@ export function TemplateLibraryShell({ family }: { family: Family }) {
               value={editing.name}
               onChange={(e) => patch({ name: e.target.value })}
             />
-            {(family === "role-templates" || family === "bot-templates") && (
-              <>
-                <FieldLabel>基础类型</FieldLabel>
-                <OptionSelect
-                  aria-label="基础类型"
-                  placeholder="选择基础类型"
-                  value={editing.base || null}
-                  options={older
-                    .filter((t) => t.family === family)
-                    .map((t) => ({ value: t.id, label: t.design.name }))}
-                  onValueChange={(base) => patch({ base })}
-                />
-              </>
-            )}
             <FieldLabel htmlFor="design-body">{labels[family][0]}</FieldLabel>
             <Textarea
               id="design-body"
@@ -536,7 +573,7 @@ export function TemplateLibraryShell({ family }: { family: Family }) {
               <Seats
                 value={editing.members}
                 change={(members) => patch({ members })}
-                options={older.filter((t) => t.family === "bot-templates")}
+                options={seatOptions}
               />
             )}
           </FieldGroup>
@@ -618,7 +655,6 @@ export function TemplateLibraryShell({ family }: { family: Family }) {
                   {selected.design.members.map((m, i) => (
                     <div key={m.template + String(i)} className="rounded-xl bg-muted p-3">
                       {i === 0 ? "负责人" : "成员"}　{m.name}　
-                      {older.find((x) => x.id === m.template)?.design.name ?? m.template}
                     </div>
                   ))}
                 </>

@@ -1,6 +1,5 @@
 import { useLingui } from "@lingui/react/macro";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { SkillsPanel } from "../components/integrations/skills-dialog";
 import { PluginsPanel } from "../pages/plugins/PluginsOverlay";
 import { DevicesPage } from "../pages/torchling/devices/DevicesPage";
 import { Goals } from "../pages/torchling/goals";
@@ -11,6 +10,7 @@ import { WorkflowManager } from "../pages/workflows/workflow-manager";
 import { Embedded, ModuleTabs, SpaceSwitcher, useWorkspaceBots } from "./Embedded";
 import { navigationKey, usePageScroll } from "./navigation-cache";
 import { capabilities, tasks } from "./registry";
+import { SkillCenter } from "./SkillCenter";
 import { Slot } from "./Slot";
 import { useWorkspace } from "./workspace-context";
 
@@ -94,7 +94,7 @@ export function Services({ section, tab }: { section: "capability" | "tasks"; ta
         />
       )}
       {active === "skills" && (
-        <SkillsPanel
+        <SkillCenter
           bots={bots}
           activeBotId={bot}
           openChat={(b) => navigate(`/w/workbench/${encodeURIComponent(b.id)}`)}

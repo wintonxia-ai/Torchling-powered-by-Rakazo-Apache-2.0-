@@ -2,7 +2,7 @@ import { ClientError } from "@rakazo/core";
 import type { Prisma } from "@rakazo/db";
 import { z } from "zod";
 import { platformCatalog } from "./catalog.js";
-import source from "./public-library/data.json" with { type: "json" };
+import { publicCatalog, publicPresetCatalog } from "./public-library/data.js";
 
 const rev = z.int().positive().max(2147483646);
 export const templateRef = z.discriminatedUnion("kind", [
@@ -14,21 +14,7 @@ type Family = "norms" | "bot-templates" | "role-templates" | "ai-org-templates";
 export function validPlatform(ref: Ref, family: Family, base?: string) {
   return (
     ref.kind === "platform" &&
-    [
-      ...platformCatalog,
-      ...source.families.norms.map((n) => ({
-        family: "norms",
-        id: n.id,
-        revision: source.revision,
-        design: { base: n.id },
-      })),
-      ...source.families["role-templates"].map((j) => ({
-        family: "role-templates",
-        id: j.id,
-        revision: source.revision,
-        design: { base: j.base },
-      })),
-    ].some(
+    [...platformCatalog, ...publicCatalog, ...publicPresetCatalog(true).platform].some(
       (t) =>
         t.family === family &&
         t.id === ref.id &&

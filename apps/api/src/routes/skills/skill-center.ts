@@ -207,7 +207,9 @@ export function mountSkillCenter(
               coalesce(a.version=v.version,false) AS active, EXISTS(SELECT FROM torchling_governance.skill_center_installs i WHERE i.org=v.org AND i.skill=v.skill AND i.version=v.version AND i.uid=${actor.userId} AND i.space=${actor.spaceId}) AS installed,
               EXISTS(SELECT FROM jsonb_array_elements(v.package->'findings') f WHERE f->>'level'='block') AS blocked
             FROM torchling_governance.skill_center_versions v LEFT JOIN torchling_governance.skill_center_active a USING(org,skill)
-            WHERE v.org=${org} ORDER BY v.skill,string_to_array(v.version,'.')::int[] DESC`;
+            WHERE v.org=${org}
+              AND v.skill NOT IN ('SK-601','SK-603','SK-102','SK-201','SK-202','SK-303','SK-305')
+            ORDER BY v.skill,string_to_array(v.version,'.')::int[] DESC`;
           return { items, canReview: who.canReview };
         }
         const op = action;

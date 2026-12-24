@@ -148,6 +148,7 @@ export function preparePiTurn(setup: PiTurnSetup) {
   let sentContext: { context: Context; sourceLength: number } | undefined;
   let policyDenied = false;
   let outboundFailure: Error | undefined;
+  let previousTools: Set<string> | undefined;
   const prepareContext = (ctx: Context, m: Model<Api>) => {
     const prepared = contextPolicy.prepareContext(ctx, m);
     // The checkpoint keeps what the policy chose; the opening turn is added to each call.
@@ -163,6 +164,28 @@ export function preparePiTurn(setup: PiTurnSetup) {
           getCurrentSystemPrompt(outbound.messages) || outbound.systemPrompt,
           signal,
         );
+        // A mode transition changes the NEXT tool set. Pi can synthesize a
+        // result for an unknown desktop call without invoking executeTool.
+        // Stop that batch before reserving another model call. The final
+        // serialized transcript is still checked against every dispatch.
+        const last = outbound.messages.findLast(
+          (message) => message.role === "assistant" || message.role === "user",
+        );
+        if (previousTools && last?.role === "assistant") {
+          for (const call of last.content) {
+            if (
+              call.type === "toolCall" &&
+              (COMPUTER_MODE_TOOLS.has(call.name) ||
+                call.name === "enter_computer_mode" ||
+                call.name === "leave_computer_mode") &&
+              !previousTools.has(call.name)
+            ) {
+              outboundFailure = Error("本轮未授权该电脑工具，请核对托管云电脑状态和当前模式。");
+              throw outboundFailure;
+            }
+          }
+        }
+        previousTools = new Set(tools.map((tool) => tool.name));
       } catch (error) {
         policyDenied = true;
         throw error;

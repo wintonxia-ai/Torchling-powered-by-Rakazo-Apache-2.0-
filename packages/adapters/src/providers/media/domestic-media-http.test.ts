@@ -171,6 +171,68 @@ it("checks both movie and video track duration and rejects a larger frame", () =
   expect(() => checkClip(clip())).toThrow();
 });
 
+it("accepts the 97th boundary sample only with a matching receipt and exact 24 fps sample table", async () => {
+  const movie = Buffer.alloc(20);
+  movie.writeUInt32BE(1000, 12);
+  movie.writeUInt32BE(4042, 16);
+  const media = Buffer.alloc(20);
+  media.writeUInt32BE(12288, 12);
+  media.writeUInt32BE(97 * 512, 16);
+  const track = Buffer.alloc(84);
+  track.writeUInt32BE(1280 * 65536, 76);
+  track.writeUInt32BE(720 * 65536, 80);
+  const times = Buffer.alloc(16);
+  times.writeUInt32BE(1, 4);
+  times.writeUInt32BE(97, 8);
+  times.writeUInt32BE(512, 12);
+  const sizes = Buffer.alloc(12);
+  sizes.writeUInt32BE(1, 4);
+  sizes.writeUInt32BE(97, 8);
+  const clip = () =>
+    Buffer.concat([
+      box("ftyp", Buffer.from("isom")),
+      box("mdat", Buffer.alloc(97)),
+      box(
+        "moov",
+        box("mvhd", movie),
+        box(
+          "trak",
+          box("tkhd", track),
+          box(
+            "mdia",
+            box("mdhd", media),
+            box("hdlr", Buffer.alloc(8), Buffer.from("vide")),
+            box("minf", box("stbl", box("stts", times), box("stsz", sizes))),
+          ),
+        ),
+      ),
+    ]);
+  const receipt = domesticPrice(
+    "volcengine-ark",
+    "video",
+    "doubao-seedance-2-6-flash-261215",
+    undefined,
+    87300,
+  );
+  reply(200, clip(), "video/mp4");
+  const output = await downloadDomestic(
+    "volcengine-ark",
+    "https://ark-acg-cn-beijing.tos-cn-beijing.volces.com",
+    ctx,
+    receipt,
+  );
+  expect(output.mimeType).toBe("video/mp4");
+  expect(() => checkClip(clip())).toThrow();
+  sizes.writeUInt32BE(96, 8);
+  expect(() => checkClip(clip(), true)).toThrow();
+  sizes.writeUInt32BE(97, 8);
+  times.writeUInt32BE(511, 12);
+  expect(() => checkClip(clip(), true)).toThrow();
+  times.writeUInt32BE(512, 12);
+  movie.writeUInt32BE(4043, 16);
+  expect(() => checkClip(clip(), true)).toThrow();
+});
+
 it("allows DashScope accelerated outputs only on its dedicated host pattern", () => {
   const url = "https://dashscope-bj-a12.oss-accelerate.aliyuncs.com/a";
   expect(outputUrl("dashscope", url).href).toBe(url);

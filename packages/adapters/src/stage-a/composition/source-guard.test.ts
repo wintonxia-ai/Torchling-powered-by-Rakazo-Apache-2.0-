@@ -1,11 +1,20 @@
 import { expect, it } from "vitest";
-import { requiredReplyMarker } from "./reply-marker.js";
+import { completeReply, requiredReplyMarker } from "./reply-marker.js";
 import { guardConditions, guardSources } from "./source-guard.js";
 
 const sources = [
   { content: "企业样本SC214：交付前须核实所有日期。\n\n附上依据，确认每个数据来源。" },
   { content: "章程样本OR978：只核实本次授权的项目。\n不得自行扩大交付受众。" },
 ];
+it("completes the service worker's text fallback without duplicating a streamed suffix", () => {
+  const marker = "[H05-LIVE-20261224]";
+  const text = "已完成\n" + marker;
+  expect(completeReply(marker, undefined, "已完成", true)).toEqual({ text, delta: "\n" + marker });
+  expect(completeReply(marker, "已完成", text, true)).toEqual({ text, delta: "" });
+  expect(completeReply(marker, text + " ", "已完成", true)).toBeUndefined();
+  expect(completeReply(marker, undefined, "  ", true)).toBeUndefined();
+  expect(completeReply(marker, undefined, "工具执行中", false)).toBeUndefined();
+});
 it.each(sources)("rejects marked source text with a dimension suffix %#", ({ content }) => {
   expect(() => guardSources(sources, [{ requirement: content + "（边界）" }])).toThrow(/提炼/);
 });

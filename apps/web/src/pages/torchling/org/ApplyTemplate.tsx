@@ -50,7 +50,7 @@ export function Seats({
 }: {
   value: Design["members"];
   change: (value: Design["members"]) => void;
-  options: Template[];
+  options: { id: string; design: { name: string } }[];
 }) {
   return (
     <div className="space-y-2">
@@ -277,7 +277,10 @@ function LegacyOrGoverned({
   );
   const botOptions =
     (historical.data?.platform ?? library.data?.platform)?.filter(
-      (t) => t.family === "bot-templates" && !t.payload,
+      (t) =>
+        t.family === "bot-templates" &&
+        !t.payload &&
+        item.design.members.some((m) => m.template === t.id),
     ) ?? [];
   const needsPosition = !!job && !!selected && ["private", "team"].includes(selected.kind);
   const roleTarget = {

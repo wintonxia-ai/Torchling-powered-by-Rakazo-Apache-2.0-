@@ -200,24 +200,21 @@ export function checkBody(
   const rows: Row[] = [...history, { role: "user", content: prompt }];
   if (history[0]?.role === "assistant") rows.unshift({ role: "user", content: CONVERSATION_START });
   const projected = afterTools(step, attempt?.tail ?? [], rows, sentTools);
-  const expected = chat ? (normalizeMessages(rows, {}) ?? rows) : rows;
+  // Pi serializes required placeholders before the compatibility pass. They
+  // prevent adjacent assistant messages from being merged as plain text.
+  const serialized =
+    chat && attempt?.emptyReasoning
+      ? rows.map((row) => (row.role === "assistant" ? { ...row, reasoning_content: "" } : row))
+      : rows;
+  const expected = chat ? (normalizeMessages(serialized, {}) ?? serialized) : serialized;
   if (visible.length !== expected.length) invalid("count", visible.length, expected.length);
   for (const [i, item] of expected.entries()) {
     const message = visible[i];
     const content = message.content === null ? null : text(message.content, i);
     if (item.role !== message.role) invalid("role", i);
     if (item.content !== content) invalid("content", i);
-    // Some reasoning-capable Chat Completions models require Pi to serialize
-    // an empty assistant field. Derive it from the trusted model, never the body.
-    const serialized =
-      chat && attempt?.emptyReasoning && item.role === "assistant"
-        ? { ...item, reasoning_content: "" }
-        : item;
-    if (chat && !isDeepStrictEqual({ ...message, content }, serialized))
-      invalid(
-        message.reasoning_content !== serialized.reasoning_content ? "reasoning" : "fields",
-        i,
-      );
+    if (chat && !isDeepStrictEqual({ ...message, content }, item))
+      invalid(message.reasoning_content !== item.reasoning_content ? "reasoning" : "fields", i);
   }
   const names = (data.tools ?? []).map(
     (item: { function?: { name: string }; name: string }) => item.function?.name ?? item.name,

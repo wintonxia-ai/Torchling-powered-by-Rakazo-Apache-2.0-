@@ -331,7 +331,7 @@ function userComputerInstruction(state: UserComputerState): string | undefined {
 }
 
 export function managedDesktopTurnInstruction(running: boolean): string {
-  return `托管云电脑已启用${running ? "，运行中" : ""}。需要操作云端桌面时调用 enter_computer_mode，无需打开用户本机的桌面端。仅按实际工具结果报告操作进度。`;
+  return `托管云电脑已启用${running ? "，运行中" : ""}。需要操作云端桌面时，第一步只能单独调用 enter_computer_mode（goal 填写目标），等待返回后再使用新一轮提供的工具。无需打开用户本机的桌面端。仅按实际工具结果报告操作进度。`;
 }
 
 /** Sent with the turn, never in the system prompt, which must not change when a desktop connects. */

@@ -25,6 +25,8 @@ export type Template = {
   readonly reviewRuleMatched?: boolean;
   kind: "platform" | "enterprise";
   payload?: Payload;
+  pack?: string;
+  teamCompatible?: boolean;
   edition?: string;
   digest?: string;
   id: string;
@@ -149,7 +151,7 @@ export async function orgRequest<T>(
     path === "ai-organizations" &&
     op &&
     "action" in op &&
-    op.action === "archive" &&
+    (op.action === "archive" || op.action === "rename") &&
     (r.status === 409 || r.status === 400)
   ) {
     const failure = await readBoundedJsonResponse<{ error?: string }>(r, 4096, deadline);

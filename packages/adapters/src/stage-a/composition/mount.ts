@@ -19,6 +19,7 @@ import { reviewPort } from "../intent/review.js";
 import { routePort } from "../intent/route.js";
 import { skillPort } from "../intent/skill-read.js";
 import { windowPort } from "../intent/window.js";
+import { completeReply } from "./reply-marker.js";
 import type { BoundServices } from "./turn.js";
 import { connectTurn } from "./turn.js";
 
@@ -86,6 +87,9 @@ async function* authorized(
     signal,
   });
   const source = withAuthorizedTurn(turn, () => run()[Symbol.asyncIterator]());
+  const marker = bound.replyMarker;
+  // The private-chat worker falls back to streamed text on a textless done.
+  let streamed = "";
   let complete = false;
   let failure: Error | undefined;
   try {
@@ -96,18 +100,17 @@ async function* authorized(
         complete = true;
         break;
       }
-      const marker = bound.replyMarker;
       const value = event.value;
-      if (
-        marker &&
-        value.type === "done" &&
-        value.text?.trim() &&
-        !value.text.trimEnd().endsWith(marker)
-      ) {
-        const suffix = "\n" + marker;
-        yield { type: "text" as const, text: suffix };
-        yield { ...value, text: value.text + suffix };
-      } else yield value;
+      if (marker && value.type === "text") streamed += value.text;
+      if (marker && value.type === "done") {
+        const reply = completeReply(marker, value.text, streamed, ctx.scope.channel === "service");
+        if (reply) {
+          if (reply.delta) yield { type: "text" as const, text: reply.delta };
+          yield { ...value, text: reply.text };
+          continue;
+        }
+      }
+      yield value;
     }
   } finally {
     try {

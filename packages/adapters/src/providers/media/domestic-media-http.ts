@@ -6,6 +6,7 @@ import type { AdapterContext, GeneratedMedia, MediaCnyReceipt } from "@rakazo/ad
 import { MediaGenerationError } from "@rakazo/adapter-kit";
 import { ATTACHMENT_MAX_BYTES, isNonPublicAddress } from "@rakazo/contracts";
 import { withAbort } from "@rakazo/core";
+import { getLogger } from "@rakazo/logging";
 import {
   mediaPromptSchema,
   validateGeneratedMedia,
@@ -78,6 +79,7 @@ async function pinned(
   signal: AbortSignal,
   limit: number,
   api?: { key: string; body?: unknown; async?: boolean },
+  onStatus?: (status: number) => void,
 ): Promise<Reply> {
   try {
     signal.throwIfAborted();
@@ -108,6 +110,7 @@ async function pinned(
         },
         (res) => {
           const status = res.statusCode ?? 0;
+          onStatus?.(status);
           if (status < 200 || status >= 300 || status === 206 || res.headers["content-encoding"]) {
             res.destroy();
             fail(
@@ -228,20 +231,52 @@ function duration(header: Buffer) {
   if ((v !== 0 && v !== 1) || header.length < (v ? 32 : 20)) reject();
   const scale = header.readUInt32BE(v ? 20 : 12);
   const ticks = v ? Number(header.readBigUInt64BE(24)) : header.readUInt32BE(16);
-  if (!scale || ticks !== 4 * scale) reject();
+  if (!scale || !Number.isSafeInteger(ticks)) reject();
+  return { scale, ticks };
 }
-export function checkClip(bytes: Buffer) {
+export function checkClip(bytes: Buffer, boundaryFrame = false) {
   if (bytes.toString("latin1", 4, 8) !== "ftyp") reject();
   const file = boxes(bytes);
   if (!file.get("mdat")?.some((b) => b.length) || file.has("moof")) reject();
   const movie = boxes(one(file, "moov"));
-  duration(one(movie, "mvhd"));
+  const clock = duration(one(movie, "mvhd"));
   let videos = 0;
   for (const track of movie.get("trak") ?? []) {
     const children = boxes(track);
     const media = boxes(one(children, "mdia"));
     if (one(media, "hdlr").toString("latin1", 8, 12) !== "vide") continue;
-    duration(one(media, "mdhd"));
+    const trackClock = duration(one(media, "mdhd"));
+    if (clock.ticks !== 4 * clock.scale || trackClock.ticks !== 4 * trackClock.scale) {
+      // A four-second, 24 fps generation may include the sample at t=4.
+      // Accept only that exact cadence, backed by the video sample table
+      // and the matching receipt. A movie timescale can round up one tick.
+      if (
+        !boundaryFrame ||
+        clock.ticks !== Math.ceil((97 * clock.scale) / 24) ||
+        trackClock.ticks * 24 !== 97 * trackClock.scale
+      )
+        reject();
+      const table = boxes(one(boxes(one(media, "minf")), "stbl"));
+      const times = one(table, "stts");
+      const sizes = one(table, "stsz");
+      if (
+        times.length !== 16 ||
+        times.readUInt32BE(4) !== 1 ||
+        times.readUInt32BE(8) !== 97 ||
+        times.readUInt32BE(12) * 24 !== trackClock.scale ||
+        sizes.length < 12 ||
+        sizes.readUInt32BE(8) !== 97 ||
+        sizes.length !== (sizes.readUInt32BE(4) ? 12 : 12 + 97 * 4)
+      )
+        reject();
+      let total = 0;
+      for (let i = 0; i < 97; i++) {
+        const size = sizes.readUInt32BE(4) || sizes.readUInt32BE(12 + i * 4);
+        if (!size) reject();
+        total += size;
+      }
+      if (total > (file.get("mdat") ?? []).reduce((sum, b) => sum + b.length, 0)) reject();
+    }
     const header = one(children, "tkhd");
     if (
       header.length < 84 ||
@@ -262,17 +297,36 @@ export async function downloadDomestic(
 ): Promise<GeneratedMedia> {
   // An accepted and billed job remains a charge even for a bad URL, timeout or storage failure.
   await context.onMediaReceipt?.(receipt);
+  let stage = "host";
+  let httpStatus: number | undefined;
   try {
+    const url = outputUrl(provider, raw);
+    stage = "download";
     const { bytes, mime } = await pinned(
-      outputUrl(provider, raw),
+      url,
       AbortSignal.any([context.signal, AbortSignal.timeout(60000)]),
       ATTACHMENT_MAX_BYTES,
+      undefined,
+      (status) => {
+        httpStatus = status;
+      },
     );
     const kind = receipt.unit === "image" ? "image" : "video";
     const output = { bytes, mimeType: mime as GeneratedMedia["mimeType"], receipt };
+    stage = "media";
     validateGeneratedMedia(output, kind);
-    if (kind === "video") checkClip(bytes);
-    else {
+    if (kind === "video") {
+      stage = "mp4";
+      checkClip(
+        bytes,
+        provider === "volcengine-ark" &&
+          receipt.provider === provider &&
+          !receipt.estimated &&
+          receipt.unit === "video_token" &&
+          receipt.quantity === 87300 &&
+          receipt.specification === "720p/4s/24fps",
+      );
+    } else {
       const { default: sharp } = await import("sharp");
       const image = sharp(bytes, { limitInputPixels: 8300000, failOn: "warning" });
       const { format, width, height, pages } = await image.metadata();
@@ -287,6 +341,17 @@ export async function downloadDomestic(
     }
     return output;
   } catch (error) {
+    if (receipt.unit === "video_token") {
+      const host = URL.parse(raw)?.hostname;
+      getLogger().warn("media.video_download_failed", {
+        "media.job_id": context.traceId,
+        stage,
+        httpStatus,
+        host:
+          host && /^[a-z0-9-]{1,63}\.tos-cn-beijing\.i?volces\.com$/.test(host) ? host : undefined,
+        code: error instanceof MediaGenerationError ? error.code : "provider_failure",
+      });
+    }
     if (error instanceof MediaGenerationError) throw error;
     reject();
   }

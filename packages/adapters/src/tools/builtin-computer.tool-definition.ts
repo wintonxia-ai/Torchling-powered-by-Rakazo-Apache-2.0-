@@ -30,12 +30,15 @@ export const computerTools: ConnectorTool[] = [
   {
     name: "generate_video",
     description:
-      "Submit a short video from a prompt (may incur charges). It is attached to the chat when ready, without polling; pass jobId only to check progress. Do not resubmit failed or uncertain jobs automatically.",
+      "Submit a short video using prompt only (may incur charges). Report the returned fixed specification. It is attached to the chat when ready. Pass jobId alone to check progress. Do not resubmit failed or uncertain jobs automatically.",
     inputSchema: {
       type: "object",
       properties: {
         prompt: { type: "string", minLength: 1, maxLength: 4000 },
         jobId: { type: "string", minLength: 1, maxLength: 200 },
+        duration: { type: "integer", enum: [4] },
+        resolution: { type: "string", enum: ["720p"] },
+        ratio: { type: "string", enum: ["16:9"] },
       },
     },
     readOnly: false,

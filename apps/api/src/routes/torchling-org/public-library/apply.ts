@@ -10,8 +10,8 @@ import {
   editionDigest,
   exactRef,
   item,
-  jobs,
   publicCatalog,
+  publicPresetCatalog,
   source,
   technicalTemplate,
 } from "./data.js";
@@ -61,16 +61,15 @@ export async function compatible(c: Context, modern: boolean) {
     row.family === "norms"
       ? { ...row, reviewRuleMatched: reviewRuleMatched(c.org, row.design.body) }
       : row;
+  const presets = publicPresetCatalog(data.editable);
   const enabled = process.env.TORCHLING_PUBLIC_LIBRARY_READ !== "0";
   const writes = enabled && process.env.TORCHLING_PUBLIC_LIBRARY_WRITE === "1";
   return {
     editable: data.editable,
     items: items.map(withReview),
-    platform: enabled
-      ? publicCatalog.map(withReview)
-      : platformCatalog.map((t) => withReview({ ...t, kind: "platform" })),
+    platform: enabled ? presets.platform.map(withReview) : [],
     edition: enabled ? source.edition : "legacy",
-    digest: editionDigest,
+    digest: enabled ? digest(presets.references) : editionDigest,
     writes,
     reviewGates: process.env.TORCHLING_PUBLIC_LIBRARY_REVIEW_GATES !== "0",
   };
@@ -84,10 +83,11 @@ async function create(
   t: Extract<Target, { type: "bot" }>,
   p: Persona,
   position?: Job,
+  memberRole?: Item,
 ) {
   const { tx, session, org, op, invoke } = c;
   const { userId, spaceId } = session.actor;
-  const job = t.team ? jobs.find((j) => j.id === t.team?.position) : undefined;
+  const job = memberRole && "positioning" in memberRole.payload ? memberRole.payload : undefined;
   const request = {
     requestId: op.requestId,
     spec: { name: t.name, template: null, library: op.ref.digest, target: digest(t) },
@@ -131,7 +131,7 @@ async function create(
   }
   await initializeMode(c, spaceId, bot, p, t.mode, op.ref);
   await invoke({ ...request, action: "record", bot });
-  if (t.team && job) {
+  if (t.team && job && memberRole) {
     const { id, revision, memberRevision } = t.team;
     const proposal = await proposeTeamMember(tx, session, {
       action: "proposeMember",
@@ -140,7 +140,7 @@ async function create(
       memberRevision,
       change: { op: "attach", bot },
     });
-    await bind(c, spaceId, "bot", bot, "candidate", exactRef(item(job)), job, {
+    await bind(c, spaceId, "bot", bot, "candidate", exactRef(memberRole), job, {
       member: { team: id, proposal: proposal.id },
       state: "pending",
     });
@@ -167,7 +167,12 @@ async function resolve(c: Context, op: Operation) {
   if (target.type === "copy" && !catalog.editable) reject("FORBIDDEN");
   const row = catalog.items.find((x) => x.id === ref.id && !x.archived);
   const sourceItem =
-    ref.kind === "platform" ? publicCatalog.find((t) => t.id === ref.id) : row && enterprise(row);
+    ref.kind === "platform"
+      ? [
+          ...publicPresetCatalog(catalog.editable).platform,
+          ...(op.action === "previewV2" ? publicCatalog : []),
+        ].find((t) => t.id === ref.id && t.revision === ref.revision)
+      : row && enterprise(row);
   if (!sourceItem || !("payload" in sourceItem)) reject("CONFLICT");
   const value = sourceItem as Item;
   if (digest(exactRef(value)) !== digest(ref)) reject("CONFLICT");
@@ -247,11 +252,16 @@ async function prepare(c: Context, op: Operation) {
         apply: (a: ApplyContext) => create(a, t, p, position),
       };
     }
-    const job = t.team ? jobs.find((x) => x.id === t.team?.position) : undefined;
+    const memberRole = t.team
+      ? publicPresetCatalog(
+          listing.parse(await c.invoke({ action: "catalog" })).editable,
+        ).platform.find((x) => x.teamCompatible && x.id === t.team?.position)
+      : undefined;
+    const job = memberRole?.payload;
     if (t.team && !job) reject("INVALID_REQUEST");
     return {
       preview: { stage: job ? "pending" : "unassigned", job: job ?? null },
-      apply: (a: ApplyContext) => create(a, t, p),
+      apply: (a: ApplyContext) => create(a, t, p, undefined, memberRole),
     };
   }
   reject("INVALID_REQUEST");

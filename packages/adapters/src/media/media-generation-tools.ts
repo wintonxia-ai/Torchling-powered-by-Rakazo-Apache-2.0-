@@ -42,6 +42,13 @@ const savedJob = z.object({
   provider: z.string(),
   jobId: z.string().optional(),
   artifactId: z.string().optional(),
+  deliveryFailures: z.number().int().nonnegative().optional(),
+});
+export const fixedVideoSubmission = z.strictObject({
+  prompt: mediaPromptSchema.shape.prompt,
+  duration: z.literal(4).optional(),
+  resolution: z.literal("720p").optional(),
+  ratio: z.literal("16:9").optional(),
 });
 const savedCharge = z.object({
   charge: z.object({ organizationId: z.string(), micros: z.number().int().positive() }).optional(),
@@ -105,7 +112,18 @@ export async function generateMediaFromTool(options: {
   const video = options.name === "generate_video";
   const kind = video ? "video" : "image";
   const org = companyWorkspaceOrg();
-  if (Object.keys(args).some((key) => key !== "prompt" && key !== "jobId"))
+  // Confirmations describe the server quote. Only the prompt reaches the
+  // provider, and a poll always takes a job id alone.
+  const quote = video && provider.priceCny?.video;
+  const confirmation =
+    quote && quote.unit === "video_token" && args.jobId === undefined
+      ? { specification: "4s / 720p / 16:9", model: quote.sku }
+      : undefined;
+  if (
+    confirmation
+      ? !fixedVideoSubmission.safeParse(args).success
+      : Object.keys(args).some((key) => key !== "prompt" && key !== "jobId")
+  )
     return { error: MEDIA_UNAVAILABLE };
   if (video && provider.supportsFourSecond720p === false) return { error: MEDIA_UNAVAILABLE };
   if (
@@ -171,6 +189,7 @@ export async function generateMediaFromTool(options: {
             return {
               jobId: prior.id,
               status: prior.status === "media_failed" ? "failed" : "queued",
+              ...confirmation,
             };
           if (options.recoverOnly) return undefined;
           return {
@@ -281,6 +300,29 @@ export async function generateMediaFromTool(options: {
     const callId = "media:" + job.id;
     const maxMicrosCny = maximumMediaMicros(provider, kind);
     let held: Awaited<ReturnType<typeof beginEnterpriseCall>>;
+    let billed = false;
+    // A confirmed provider success followed by a failed delivery must not
+    // disappear into the normal hour-long wait for an unfinished generation.
+    // Count only worker attempts. Keep the existing charge and commit the
+    // terminal notice and state together under the same claim.
+    const failedDelivery = async (expected: typeof saved) => {
+      const failures = (saved.deliveryFailures ?? 0) + 1;
+      const track = billed && options.recoverOnly && !!options.onSettled;
+      const terminal = track && failures >= 3;
+      const release = async (tx: Prisma.TransactionClient) => {
+        const updated = await tx.externalEffect.updateMany({
+          where: { id: job.id, status: "media_polling", result: { equals: expected } },
+          data: {
+            status: terminal ? "media_failed" : "media_pending",
+            ...(track ? { result: { ...expected, deliveryFailures: failures } } : {}),
+          },
+        });
+        if (!updated.count || !terminal) return false;
+        await options.onSettled?.(tx, "failed");
+        return true;
+      };
+      return terminal ? prisma.$transaction(release) : release(prisma);
+    };
     let output: MediaVideoJob | { status: "completed"; output: GeneratedMedia };
     try {
       context.signal.throwIfAborted();
@@ -317,6 +359,7 @@ export async function generateMediaFromTool(options: {
                 }),
               );
               if (hold) await updateEnterpriseSpend(hold, "settled", receipt.microsCny);
+              billed = true;
             },
           };
       output = video
@@ -338,11 +381,7 @@ export async function generateMediaFromTool(options: {
       if (held && !polling && error instanceof MediaGenerationError && error.notBilled)
         await updateEnterpriseSpend(held, "released");
       // Release only this check's claim; a finished or failed job stays settled.
-      if (polling)
-        await prisma.externalEffect.updateMany({
-          where: { id: reservation.id, status: "media_polling" },
-          data: { status: "media_pending" },
-        });
+      if (polling && (await failedDelivery(saved))) return { jobId: job.id, status: "failed" };
       if (!video || (org && !polling)) await failImage(prisma, reservation.id);
       throw error;
     }
@@ -379,6 +418,7 @@ export async function generateMediaFromTool(options: {
       return {
         jobId: reservation.id,
         status: output.status,
+        ...confirmation,
         ...("progress" in output ? { progress: output.progress } : {}),
       };
     const fetched = {
@@ -425,11 +465,8 @@ export async function generateMediaFromTool(options: {
     } catch (error) {
       // A finished video that could not be stored releases its claim, so a later check retries
       // it and the deadline can still report it failed.
-      if (video && "id" in output)
-        await prisma.externalEffect.updateMany({
-          where: { id: reservation.id, status: "media_polling", result: { equals: fetched } },
-          data: { status: "media_pending" },
-        });
+      if (video && "id" in output && (await failedDelivery(fetched)))
+        return { jobId: job.id, status: "failed" };
       if (!video) await failImage(prisma, reservation.id);
       throw error;
     }

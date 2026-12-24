@@ -161,6 +161,27 @@ it.runIf(port)(
         );
       const main = await setup(true);
       expect((await send(main.space, main.op)).status).toBe(409);
+      const rename = { action: "rename", id: main.team, name: "　新名称 ", expectedRevision: 1 };
+      for (const name of ["　", "文".repeat(61), "名\0称"])
+        expect((await send(main.space, { ...rename, name })).status).toBe(400);
+      expect((await send(main.space, rename, other)).status).toBe(403);
+      expect((await send(home, rename)).status).toBe(403);
+      const renamed = await send(main.space, rename);
+      expect(renamed.status).toBe(200);
+      expect(await renamed.json()).toEqual({
+        id: main.team,
+        spaceId: main.space,
+        name: "新名称",
+        revision: 2,
+      });
+      expect((await send(main.space, rename)).status).toBe(409);
+      const refused = await send(main.space, {
+        ...main.op,
+        expectedRevision: 2,
+        confirmName: "新名称",
+      });
+      expect(refused.status).toBe(409);
+      expect(await refused.json()).toEqual({ error: "默认进化组织不可归档" });
       const { space, team, bot, leader, op } = await setup();
       expect((await send(space, op, other)).status).toBe(403);
       expect((await send(home, op)).status).toBe(403);

@@ -588,6 +588,12 @@ export const publicJobRoles: Readonly<Record<string, string>> = Object.freeze({
   J08: "ROLE-002",
   J09: "ROLE-003",
   J10: "ROLE-007",
+  J11: "ROLE-007",
+  J12: "ROLE-009",
+  J13: "ROLE-006",
+  J14: "ROLE-015",
+  J15: "ROLE-010",
+  J16: "ROLE-012",
 });
 
 export function presetRoleName(key: string, savedName: string) {
@@ -607,7 +613,7 @@ export function projectPresetCatalog(admin = false) {
   const role = (
     id: string,
     name: string,
-    visibility: "default" | "scene" | "admin" | "internal_lab" = "default",
+    visibility: "default" | "scene" | "admin" = "default",
     aliases: string[] = [],
   ) => {
     const roleId = publicJobRoles[id] ?? id;
@@ -616,22 +622,17 @@ export function projectPresetCatalog(admin = false) {
   };
   const scene = (id: string, name: string) => role(id, name, "scene");
   const governance = admin
-    ? [
-        role("ROLE-010", "AI 组织架构师", "admin"),
-        ...BOT_TEMPLATES.filter((t) => /^BOT-E0[1-4]$/.test(t.id)).map((t) =>
-          role(t.profile!.role.id, t.profile!.role.name, "internal_lab"),
-        ),
-      ]
+    ? [role("J15", "AI 组织架构师", "admin"), role("J16", "AI 评测与优化官", "admin")]
     : [];
   return {
     anchor: role("ROLE-001", "私人主助手"),
     roles: [
-      role("ROLE-009", "行政与工作协调员"),
+      role("J12", "行政与工作协调员"),
       role("J01", "项目交付经理"),
       role("J05", "内容与文档专员"),
       role("J07", "经营与市场研究员"),
       role("J08", "客户交付与服务专员"),
-      role("J09", "财务与合规复核员", "default", ["J10"]),
+      role("J11", "财务与合规复核员", "default", ["J09", "J10"]),
     ],
     packs: [
       {
@@ -641,8 +642,8 @@ export function projectPresetCatalog(admin = false) {
           scene("J02", "产品经理"),
           scene("J03", "软件开发工程师"),
           scene("J04", "独立质量验证员"),
-          scene("ROLE-006", "UI/体验设计师"),
-          scene("ROLE-015", "自动化执行工程师"),
+          scene("J13", "UI/体验设计师"),
+          scene("J14", "自动化执行工程师"),
         ],
         organizations: ["O01"],
       },
@@ -666,11 +667,10 @@ export function projectPresetCatalog(admin = false) {
       { id: "P02", name: "深度分析", aliases: [] },
       { id: "P06", name: "创意沟通", aliases: ["P07"] },
     ],
-    // No signed office blueprint exists in TL-PUBLIC-2. This entry is display-only.
     organizations: [
-      { id: "office", name: "企业日常办公与运营组", displayOnly: true },
-      { id: "O03", name: "客户交付与项目服务组", displayOnly: false },
+      { id: "O06", name: "企业日常办公与运营组" },
+      { id: "O03", name: "客户交付与项目服务组" },
     ],
-    norms: ["N01", "N02"],
+    norms: ["N00", "N01", "N02"],
   };
 }

@@ -2,6 +2,20 @@ import { ClientError } from "@rakazo/core";
 import { isPublicModelText } from "./persona-prompt.js";
 import { cloudPolicy, guardSources } from "./source-guard.js";
 
+// The service worker falls back to deltas when Pi finishes without final
+// text. Native turns may also stream tool narration, which is not a reply.
+export function completeReply(
+  marker: string,
+  final: string | undefined,
+  streamed: string,
+  service: boolean,
+) {
+  const reply = final?.trim() ? final : service ? streamed : "";
+  if (!reply.trim() || reply.trimEnd().endsWith(marker)) return;
+  const suffix = "\n" + marker;
+  return { text: reply + suffix, delta: streamed.trimEnd().endsWith(marker) ? "" : suffix };
+}
+
 // Only a short, explicitly required reply suffix in the authenticated policy.
 // Never derive it from the prompt, history, a tool, or an untrusted charter.
 export function requiredReplyMarker(sources: Parameters<typeof cloudPolicy>[0]) {

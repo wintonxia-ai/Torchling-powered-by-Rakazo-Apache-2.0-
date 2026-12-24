@@ -373,7 +373,10 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
           ctx,
           vision: choice.vision,
           replyMarker:
-            s.channel === "native" && scope.trigger === "user" && !order && !scope.skillCase
+            !order &&
+            !scope.skillCase &&
+            ((s.channel === "native" && scope.trigger === "user") ||
+              (s.channel === "service" && !!scope.publicConversation && !scope.trigger))
               ? choice.replyMarker
               : undefined,
           greeting,
