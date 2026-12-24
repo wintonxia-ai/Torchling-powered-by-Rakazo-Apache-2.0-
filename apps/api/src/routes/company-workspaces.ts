@@ -602,7 +602,7 @@ export function mountCompanyWorkspaces(
       return c.json({
         uid,
         admin,
-        evolutionEnabled: admin && process.env.TORCHLING_AI_ORG_EVOLUTION_PROPOSALS === "1",
+        evolutionEnabled: process.env.TORCHLING_AI_ORG_EVOLUTION_PROPOSALS === "1",
         canDecideBot,
         spaces,
         projects,

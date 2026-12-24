@@ -376,7 +376,6 @@ async function resolveRegistered(
   return row.id;
 }
 // Wrap the P2 middleware so its frozen strict ticket schema always sees the legacy DTO first.
-const pinnedOpens = new WeakSet<Request>();
 export function wrapCollabTickets(app: Hono, d: Docs) {
   app.use(`${docs}/:docId/tickets`, async (c, next) => {
     await next();
@@ -384,7 +383,7 @@ export function wrapCollabTickets(app: Hono, d: Docs) {
     const result = await c.res.clone().json();
     if (result.ok === true && result.security_state === "verified") {
       if (cadExtension.safeParse(result.ticket.ext).success) return;
-      const ticket = describeTicket(d, result.ticket, pinnedOpens.has(c.req.raw));
+      const ticket = describeTicket(d, result.ticket, result.ticket.isPinnedHistoricalRevision);
       c.res = c.json({
         ...result,
         ticket: "collab" in ticket ? { ...ticket, wopiEligible: false } : ticket,
@@ -489,15 +488,7 @@ export function mountAcl(app: Hono, d: Docs) {
       })
       .parse(await jsonBody(c));
     const { actor, chat } = await boundActor(d, a, docId(c), input);
-    if (input.revisionId) pinnedOpens.add(c.req.raw);
-    const ticket = await openTicket(
-      d.pool,
-      actor,
-      docId(c),
-      input.revisionId,
-      d.media,
-      input.revisionId ? "read" : input.mode,
-    );
+    const ticket = await openTicket(d.pool, actor, docId(c), input.revisionId, d.media, input.mode);
     if (cadExtension.safeParse(ticket.ext).success)
       requireDoc(
         ticket.derivedPerm === "read" && !ticket.canAiPropose && !ticket.saveUrl,

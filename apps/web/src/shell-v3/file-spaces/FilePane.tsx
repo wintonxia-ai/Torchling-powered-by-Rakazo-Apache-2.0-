@@ -108,10 +108,28 @@ function FileOperation({
     try {
       disable(true);
       if (mode === "doc") {
-        if (!name.trim()) throw Error("请输入文件名");
+        const trimmed = name.trim();
+        if (!trimmed) throw Error("请输入文件名");
+        const title = trimmed.replace(/\.torchdoc$/i, "").trim() || trimmed;
+        const body =
+          type === "md"
+            ? `# ${trimmed}\n`
+            : type === "torchdoc"
+              ? JSON.stringify({
+                  type: "doc",
+                  content: [
+                    {
+                      type: "heading",
+                      attrs: { level: 1 },
+                      content: [{ type: "text", text: title }],
+                    },
+                    { type: "paragraph" },
+                  ],
+                })
+              : "\n";
         const file = new File(
-          [type === "md" ? `# ${name.trim()}\n` : "\n"],
-          name.endsWith(`.${type}`) ? name : `${name}.${type}`,
+          [body],
+          trimmed.toLowerCase().endsWith(`.${type}`) ? trimmed : `${trimmed}.${type}`,
           { type: type === "md" ? "text/markdown" : "text/plain" },
         );
         picker?.add([file]);
@@ -174,6 +192,7 @@ function FileOperation({
               aria-label="文档格式"
               value={type}
               options={[
+                { value: "torchdoc", label: "原生协作文档 (.torchdoc)" },
                 { value: "md", label: "Markdown" },
                 { value: "txt", label: "纯文本" },
               ]}
@@ -567,8 +586,9 @@ function Disk({ space, page, view, parent, request, open, refresh, denied, searc
       target={{ ownerKind, ownerObjectId: space.id, parent }}
       enabled={manage}
       onUploaded={({ docId }, file) => {
-        // Refresh unmounts this pane. For text files the modal refreshes on close.
-        if (/\.(md|txt)$/i.test(file.name)) inspect({ docId, name: file.name, size: file.size });
+        // Refresh unmounts this pane. For text and native collab files the modal refreshes on close.
+        if (/\.(md|txt|torchdoc)$/i.test(file.name))
+          inspect({ docId, name: file.name, size: file.size });
         else refresh();
       }}
     >
