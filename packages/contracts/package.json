@@ -9,6 +9,7 @@
     "./external-ai-org": "./src/external-ai-org/index.ts",
     "./public-ledger": "./src/public-ledger.ts",
     "./doc-engine": "./src/doc-engine/core.ts",
+    "./cad-preview": "./src/doc-engine/cad-preview.ts",
     "./stage-a": {
       "types": "./src/stage-a/index.ts",
       "development": "./src/stage-a/index.ts",
