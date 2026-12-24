@@ -1,4 +1,5 @@
 import type { MessageBlock } from "@rakazo/contracts";
+import { createReplyStream } from "@rakazo/contracts/node/stream-dlp";
 import type { ToolStepOutcome } from "@rakazo/core";
 import {
   appendTextSegment,
@@ -31,6 +32,7 @@ import {
 import type { ExecutorDeps } from "../executor/executor-deps.js";
 import { PAGE_BROWSER_TOOL_NAMES } from "../tools/run-tool-selection.js";
 import {
+  assistantTurnSeparator,
   clampUserProgressMessage,
   extractNarrationText,
   isUserProgressClientNonce,
@@ -77,6 +79,7 @@ export async function createReplyState(
     lastProgressAt: 0,
     hasStreamedText: false,
     assistantTurnBreakPending: false,
+    output: createReplyStream(),
     redactor: createStreamingRedactor(secrets),
   };
   const priorProgress = await deps.prisma.message.findMany({
@@ -265,6 +268,28 @@ export function shownProgress(ctx: Pick<RunContext, "replyMode">) {
   return ctx.replyMode === "chat" ? { shown: true as const } : {};
 }
 
+export function appendReplyText(ctx: RunContext, text: string) {
+  if (!text) return;
+  const { reply } = ctx.state;
+  reply.assistantTurnText += text;
+  reply.narrationStatusShowing = false;
+  reply.textSinceLastStep += text;
+  if (reply.assistantTurnBreakPending) {
+    reply.assistantTurnBreakPending = false;
+    const separator = assistantTurnSeparator(reply.assembled, text);
+    if (separator) {
+      reply.assembled += separator;
+      reply.currentTextSegment += separator;
+      reply.pendingProgress += reply.redactor.push(separator);
+    }
+  }
+  reply.assembled += text;
+  reply.currentTextSegment += text;
+  ctx.state.toolCallStreak = { key: undefined, count: 0 };
+  tryFlushPendingTools(reply);
+  reply.pendingProgress += reply.redactor.push(text);
+}
+
 export async function flushProgress(ctx: RunContext) {
   const { deps, run, runId, bot, thread } = ctx;
   const { reply } = ctx.state;
@@ -302,6 +327,9 @@ export async function flushProgress(ctx: RunContext) {
 export async function publishMidTurnNarration(ctx: RunContext, beforeConnectCard = false) {
   const { run } = ctx;
   const { reply } = ctx.state;
+  // A runtime tool can execute before its queued tool event arrives. Its
+  // narration must move as a whole, including the last inspected word.
+  appendReplyText(ctx, reply.output.flush());
   const extracted = extractNarrationText(reply.messageSegments, reply.currentTextSegment);
   reply.messageSegments = extracted.remaining;
   reply.currentTextSegment = "";

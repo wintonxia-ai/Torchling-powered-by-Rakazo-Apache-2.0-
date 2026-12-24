@@ -5,6 +5,7 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
+    "./node/stream-dlp": "./src/node/stream-dlp.ts",
     "./external-ai-org": "./src/external-ai-org/index.ts",
     "./public-ledger": "./src/public-ledger.ts",
     "./doc-engine": "./src/doc-engine/core.ts",

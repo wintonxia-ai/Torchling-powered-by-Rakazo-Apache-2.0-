@@ -17,6 +17,7 @@ import type {
   ReplyMode,
   ToolStepCall,
 } from "@rakazo/contracts";
+import type { createReplyStream } from "@rakazo/contracts/node/stream-dlp";
 import type { ToolStepOutcome } from "@rakazo/core";
 import { createStreamingRedactor, toolResultTaintsRun } from "@rakazo/core";
 import {
@@ -162,6 +163,8 @@ export interface ReplyState {
    * assistant turn and needs a break from the earlier text that stayed in this reply.
    */
   assistantTurnBreakPending: boolean;
+  /** Per-attempt filter. Its undecided tail is never serialized in a reply snapshot. */
+  output: ReturnType<typeof createReplyStream>;
   /** Replaced whenever a secret is added, so streamed progress hides it too. */
   redactor: ReturnType<typeof createStreamingRedactor>;
   /** The runtime's record of the turn as sent, stored with the final reply. */

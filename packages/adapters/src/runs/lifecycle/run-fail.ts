@@ -6,6 +6,7 @@ import {
   SandboxRateLimitError,
   TransientModelError,
 } from "@rakazo/adapter-kit";
+import { redactOutput } from "@rakazo/contracts/node/stream-dlp";
 import {
   BACKGROUND_HELPER_TRIGGER,
   containsSecret,
@@ -134,9 +135,8 @@ export async function failRun(
   if (!ctx.state.terminalCheckpointComplete) {
     await ctx.computer.checkpoint.flush().catch(() => undefined);
   }
-  const message = redactSecrets(
-    computerFailed ? computerRunError(error) : userRunError(error),
-    ctx.secrets,
+  const message = redactOutput(
+    redactSecrets(computerFailed ? computerRunError(error) : userRunError(error), ctx.secrets),
   );
   // Reply text the user watched stream in since the last saved message stays in the
   // thread, above the error, instead of vanishing with the live row.
@@ -147,9 +147,11 @@ export async function failRun(
     reply.explicitNoResponse ||
     !runPromotesMidTurnNarration(run.trigger)
       ? ""
-      : redactSecrets(
-          extractNarrationText(reply.messageSegments, reply.currentTextSegment).text,
-          ctx.secrets,
+      : redactOutput(
+          redactSecrets(
+            extractNarrationText(reply.messageSegments, reply.currentTextSegment).text,
+            ctx.secrets,
+          ),
         ).trim();
   const partialReply =
     partialText && !containsSecret(partialText, ctx.secrets)

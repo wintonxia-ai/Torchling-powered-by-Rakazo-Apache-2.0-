@@ -3,6 +3,7 @@ import {
   historyCompactJob,
   memoryRetainTurnJob,
 } from "@rakazo/adapter-kit";
+import { redactOutput } from "@rakazo/contracts/node/stream-dlp";
 import {
   BACKGROUND_HELPER_TRIGGER,
   containsSecret,
@@ -334,7 +335,9 @@ async function finalReply(ctx: RunContext) {
       );
   const text = ctx.state.handedOff
     ? ""
-    : redactSecrets(completionNotificationBody(silentReply.assembled, blocks), ctx.secrets);
+    : redactOutput(
+        redactSecrets(completionNotificationBody(silentReply.assembled, blocks), ctx.secrets),
+      );
   if (containsSecret(text, ctx.secrets)) {
     throw new Error("refusing to persist a secret in the thread");
   }

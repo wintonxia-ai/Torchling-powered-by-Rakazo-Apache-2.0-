@@ -844,6 +844,18 @@ describe("notes that can't be posted as messages", () => {
     return { results, sent: sentTexts(messages), statuses, reply: finalText(finalizeRun) };
   };
 
+  it("filters message_user before showing or keeping it as the fallback reply", async () => {
+    const safe = "[redacted:credential][redacted:identity][H05-LIVE-20261224]";
+    const update = "sk-proj-test 13800000000 [H05-LIVE-20261224]";
+    expect(await updateTurn([update], { final: "" })).toMatchObject({
+      statuses: [safe],
+      reply: safe,
+    });
+    expect(await updateTurn([update], { startedAt: new Date(Date.now() - 120_000) })).toMatchObject(
+      { sent: [safe] },
+    );
+  });
+
   it("shows a message_user update it can't post as the working line, with nothing to retry", async () => {
     expect(await updateTurn(["On it, checking now."])).toEqual({
       results: [{ ok: true }],
@@ -2023,7 +2035,8 @@ describe("a run that fails partway through its reply", () => {
       expect.objectContaining({
         outcome: "failed",
         error: "fixture runtime failure",
-        partialReply: [{ kind: "text", text: "Part one. Part tw" }],
+        // The trailing token was never shown. It could still be the start of an address.
+        partialReply: [{ kind: "text", text: "Part one. Part" }],
       }),
     );
   });

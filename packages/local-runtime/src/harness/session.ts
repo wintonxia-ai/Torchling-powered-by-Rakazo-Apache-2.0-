@@ -1,9 +1,8 @@
 import type { Readable, Writable } from "node:stream";
-import type {
-  LocalRuntimeProtocol,
-  PermissionMode,
-  ReasoningEffort,
-} from "@rakazo/contracts/stage-a";
+import type { Delta, Progress } from "@rakazo/contracts/node/stream-dlp";
+import type { PermissionMode, ReasoningEffort } from "@rakazo/contracts/stage-a";
+
+export type { Delta, Progress };
 export type TurnOptions = {
   developerInstructions?: string;
   permissionMode: PermissionMode;
@@ -48,20 +47,6 @@ export type Wire = {
   stdout: Readable;
   stdin: Writable;
   exit: Promise<{ code: number | null; signal: string | null }>;
-};
-type ProgressFrame = Extract<
-  LocalRuntimeProtocol,
-  { kind: "subagent_spawn" | "subagent_step" | "subagent_state" }
->;
-type StripHeader<T> = T extends unknown
-  ? Omit<T, "v" | "runId" | "commandId" | "connectionId" | "deviceId" | "fence">
-  : never;
-export type Progress = StripHeader<ProgressFrame>;
-export type Delta = {
-  kind: "delta";
-  channel: "message" | "thought" | "terminal";
-  itemId: string;
-  text: string;
 };
 export type HarnessEvent = (
   | Progress

@@ -1,4 +1,5 @@
 import type { AgentRuntimeEvent } from "@rakazo/adapter-kit";
+import { redactOutput } from "@rakazo/contracts/node/stream-dlp";
 import { isBackgroundRunTrigger, redactSecrets, redactSecretsAfter } from "@rakazo/core";
 import { RunHistoryWriteError, recordUsage, runLeaseTopic } from "@rakazo/db";
 import { bestEffort } from "@rakazo/logging";
@@ -11,6 +12,7 @@ import { publishMessage } from "../assembly/run-messages.js";
 import { requeueComputerRun, requeueInterruptedRun } from "../lifecycle/run-lifecycle.js";
 import { subagentMarksUnread } from "../lifecycle/run-notifications.js";
 import {
+  appendReplyText,
   canPublishDurableNarration,
   flushProgress,
   holdsTransientProgress,
@@ -22,10 +24,8 @@ import {
   recordExplicitNoResponse,
   showNarrationStatus,
   shownProgress,
-  tryFlushPendingTools,
 } from "../lifecycle/run-progress.js";
 import {
-  assistantTurnSeparator,
   extractNarrationText,
   STEERING_RESET_MIN_GAP_MS,
   STEERING_RESETS_MAX_PER_RUN,
@@ -52,6 +52,9 @@ export async function consumeRunEvents(
 ): Promise<boolean> {
   const { deps, run, runId, bot } = ctx;
   const { reply } = ctx.state;
+  // Filter before assembling any reply state. Failure, pause and checkpoint
+  // paths also read that state and must never see an unresolved model tail.
+  const { output } = reply;
   let thinking = false;
   const publishThinking = async (active: boolean) => {
     if (thinking === active) return;
@@ -80,7 +83,7 @@ export async function consumeRunEvents(
   try {
     for await (const event of withRuntimeCleanup(events, ctx.abortController)) {
       if (ctx.state.approval.pausePending) return true;
-      if (!ctx.state.lease.valid) return true;
+      if (!ctx.state.lease.valid || ctx.abortController.signal.aborted) return true;
 
       if (
         isStrategicInitiativeRun(run) &&
@@ -103,6 +106,18 @@ export async function consumeRunEvents(
       )
         await publishThinking(false);
 
+      // A status or usage event can interrupt a token. Only an actual turn
+      // boundary closes a record, before its narration is moved to a tool step.
+      if (
+        event.type === "turn" ||
+        event.type === "tool" ||
+        event.type === "steered" ||
+        event.type === "ask" ||
+        event.type === "takeover" ||
+        event.type === "yielded"
+      ) {
+        appendReplyText(ctx, output.flush());
+      }
       // Check complete assistant turns so split sentinel chunks are recognized
       // without treating a partial identifier (NO_RESPONSE_POLICY) as silence.
       if (event.type === "tool" || event.type === "takeover") {
@@ -110,7 +125,9 @@ export async function consumeRunEvents(
         reply.assistantTurnText = "";
       }
       if (event.type === "text") {
-        await streamText(ctx, event);
+        appendReplyText(ctx, output.push(event.text));
+        if (!ctx.scripted && reply.pendingProgress && Date.now() - reply.lastProgressAt >= 250)
+          await flushProgress(ctx);
       } else if (event.type === "turn") {
         reply.assistantTurnBreakPending = true;
       } else if (event.type === "steered") {
@@ -145,6 +162,8 @@ export async function consumeRunEvents(
           },
         );
       } else if (event.type === "done") {
+        if (deps.shutdownSignal?.aborted) return false;
+        appendReplyText(ctx, output.finish(event.text));
         recordExplicitNoResponse(reply, event.text ?? "");
         if (!reply.assembled && event.text) {
           if (reply.publishedMidTurnUserMessage || reply.discardedMidTurnNarration) {
@@ -152,8 +171,8 @@ export async function consumeRunEvents(
             // Post-tool finals are streamed into assembled; do not restore
             // cumulative done.text (clamp/redaction make substring stripping brittle).
           } else {
-            reply.assembled = event.text;
-            reply.currentTextSegment += event.text;
+            reply.assembled = redactOutput(event.text);
+            reply.currentTextSegment += reply.assembled;
           }
         }
       }
@@ -250,31 +269,6 @@ async function runLeaseLost(ctx: RunContext, active = () => true) {
   return false;
 }
 
-async function streamText(ctx: RunContext, event: RuntimeEvent<"text">) {
-  const { reply } = ctx.state;
-  reply.assistantTurnText += event.text;
-  if (event.text) reply.narrationStatusShowing = false;
-  reply.textSinceLastStep += event.text;
-  if (reply.assistantTurnBreakPending && event.text) {
-    reply.assistantTurnBreakPending = false;
-    const separator = assistantTurnSeparator(reply.assembled, event.text);
-    if (separator) {
-      reply.assembled += separator;
-      reply.currentTextSegment += separator;
-      reply.pendingProgress += reply.redactor.push(separator);
-    }
-  }
-  reply.assembled += event.text;
-  reply.currentTextSegment += event.text;
-  ctx.state.toolCallStreak = { key: undefined, count: 0 };
-  tryFlushPendingTools(reply);
-  reply.pendingProgress += reply.redactor.push(event.text);
-  const now = Date.now();
-  if (!ctx.scripted && reply.pendingProgress && now - reply.lastProgressAt >= 250) {
-    await flushProgress(ctx);
-  }
-}
-
 async function streamProgress(ctx: RunContext, event: RuntimeEvent<"progress">) {
   const { deps, run, runId, bot, thread } = ctx;
   const { reply } = ctx.state;
@@ -304,7 +298,7 @@ async function streamProgress(ctx: RunContext, event: RuntimeEvent<"progress">) 
     type: "thread.progress",
     runId,
     payload: {
-      text: redactSecrets(event.text, ctx.secrets),
+      text: redactOutput(redactSecrets(event.text, ctx.secrets)),
       ...(event.activity ? { activity: true } : {}),
     },
   });

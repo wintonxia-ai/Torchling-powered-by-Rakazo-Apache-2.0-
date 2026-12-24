@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { createReplyStream, redactOutput } from "@rakazo/contracts/node/stream-dlp";
 import type { Scope, StreamFrame } from "@rakazo/contracts/stage-a";
 import { StreamFrameSchema } from "@rakazo/contracts/stage-a";
 import type { PoolClient } from "@rakazo/db";
@@ -305,7 +306,28 @@ export async function runPrivateChats(
                   30000,
                   AbortSignal.any([signal, holder.signal, unavailable.signal]),
                 );
+                const output = createReplyStream();
                 let text = "";
+                const publish = async (safe: string) => {
+                  // A buffered line may exceed a single encrypted realtime
+                  // notification. Split only after filtering, on code points.
+                  for (const [part] of safe.matchAll(/[\s\S]{1,768}/gu)) {
+                    stop.throwIfAborted();
+                    if (!(await holder.authorize())) throw Error("本轮已停止");
+                    stop.throwIfAborted();
+                    await holder.emit(
+                      StreamFrameSchema.parse({
+                        kind: "delta",
+                        accessEpoch: holder.epoch,
+                        turnId,
+                        messageId: String(row.seq),
+                        seq: String(++chunk),
+                        text: part,
+                      }),
+                    );
+                    text += part;
+                  }
+                };
                 try {
                   stage = "model";
                   let model: AgentRunModel = {
@@ -479,21 +501,7 @@ export async function runPrivateChats(
                     )
                       break;
                     if (event.type === "usage" && !event.accounted) await account(event);
-                    if (event.type === "text" && event.text) {
-                      stop.throwIfAborted();
-                      if (!(await holder.authorize())) throw Error("本轮已停止");
-                      text += event.text;
-                      await holder.emit(
-                        StreamFrameSchema.parse({
-                          kind: "delta",
-                          accessEpoch: holder.epoch,
-                          turnId,
-                          messageId: String(row.seq),
-                          seq: String(++chunk),
-                          text: event.text,
-                        }),
-                      );
-                    }
+                    if (event.type === "text" && event.text) await publish(output.push(event.text));
                     if (event.type === "done") {
                       if (!measured)
                         await account({
@@ -504,6 +512,8 @@ export async function runPrivateChats(
                           inputTokens: null,
                           outputTokens: null,
                         });
+                      stop.throwIfAborted();
+                      await publish(output.finish(event.text));
                       const reply = event.text?.trim() ? event.text : text;
                       answer = reply.trim() ? reply : null;
                       break;
@@ -546,6 +556,9 @@ export async function runPrivateChats(
                 }
               }
             } else if (!bot) report("denied");
+            // A provider may replace streamed text at completion. Check the
+            // actual answer, including direct replies, before both durable writes.
+            if (answer) answer = redactOutput(answer) || null;
           } catch (error) {
             answer = null;
             report(classifyPrivateFailure(error), error);

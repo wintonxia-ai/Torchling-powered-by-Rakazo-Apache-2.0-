@@ -4,6 +4,8 @@ import { runLeaseTopic } from "@rakazo/db";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InMemoryRealtimeFanout } from "../../notifications/realtime.js";
 import type { RunContext } from "../assembly/run-context.js";
+import { completeRun } from "../lifecycle/run-complete.js";
+import { failRun } from "../lifecycle/run-fail.js";
 import { createReplyState } from "../lifecycle/run-progress.js";
 import { consumeRunEvents } from "./run-turn.js";
 
@@ -74,7 +76,7 @@ async function context(row: { status: string }, signalled = true) {
     abortController: new AbortController(),
     computer: {
       lazy: { throwIfFailed: () => {} },
-      checkpoint: { flush: vi.fn() },
+      checkpoint: { flush: vi.fn(async () => {}) },
     },
     tools: { approvedReplays: { assertDrained: () => {} } },
     source: {},
@@ -82,7 +84,7 @@ async function context(row: { status: string }, signalled = true) {
     scripted: true,
   } as unknown as RunContext;
   const signal = () => realtime?.publish(runLeaseTopic(run.id), "");
-  return { ctx, findUnique, signal };
+  return { ctx, findUnique, signal, events: deps.events };
 }
 
 /** A call that streams nothing until it finishes, or until the run's signal aborts it. */
@@ -322,5 +324,139 @@ describe("consumeRunEvents and Stop", () => {
     requeue.resolve();
     await vi.advanceTimersByTimeAsync(0);
     expect(ctx.abortController.signal.aborted).toBe(false);
+  });
+});
+
+describe("native cloud reply boundary", () => {
+  async function chat() {
+    const { ctx, events } = await context({ status: "running" }, false);
+    ctx.scripted = false;
+    ctx.replyMode = "chat";
+    ctx.run.trigger = "user";
+    Object.assign(ctx, { memory: {}, settleRunningHelpers: async () => {} });
+    return { ctx, ...events };
+  }
+
+  it("checks each live frame, stored block and replay transcript across split model events", async () => {
+    const { ctx, append, finalizeRun } = await chat();
+    const intro = "储能报价 1,280万元，31.4%，500kW/1MWh，2026-12-24。\n";
+    const key = "sk-proj-AAAA1111BBBB2222CCCC3333DDDD4444";
+    const marker = "[H05-LIVE-20261224]";
+    const raw = `${intro}${key}\n13800000000${marker}`;
+    const safe = `${intro}[redacted:credential]\n[redacted:identity]${marker}`;
+    ctx.state.reply.transcript = JSON.stringify({
+      version: 1,
+      represents: ["prompt"],
+      messages: [
+        { role: "user", content: "报价" },
+        { role: "assistant", content: [{ type: "text", text: raw }] },
+      ],
+    });
+    async function* runtime(): AsyncIterable<AgentRuntimeEvent> {
+      yield { type: "text", text: `${intro}sk-pro` };
+      expect(append).toHaveBeenCalledWith(
+        expect.objectContaining({
+          payload: { text: intro, streaming: true, shown: true },
+        }),
+      );
+      yield { type: "progress", text: "核对中", activity: true };
+      yield { type: "text", text: `${key.slice(6)}\n13800` };
+      yield { type: "text", text: `000000${marker}` };
+      yield { type: "done", text: raw };
+    }
+    await consumeRunEvents(ctx, runtime());
+    await completeRun(ctx);
+    const frames = append.mock.calls.map(([event]) => event.payload).filter((p) => p.streaming);
+    expect(frames.length).toBeGreaterThan(1);
+    for (const frame of frames)
+      expect(frame.text ?? frame.delta).not.toMatch(/sk-pro|j-AAAA|4444|13800|000000/);
+    expect(frames.map((p) => p.text ?? p.delta).join("")).toBe(safe);
+    const saved = finalizeRun.mock.calls[0]![0];
+    expect(saved.blocks).toEqual([{ kind: "text", text: safe }]);
+    expect(JSON.parse(saved.transcript).messages.at(-1).content[0].text).toBe(safe);
+  });
+
+  it("omits an optional replay when the provider splits a value between text parts", async () => {
+    const { ctx, finalizeRun } = await chat();
+    ctx.state.reply.transcript = JSON.stringify({
+      version: 1,
+      represents: ["prompt"],
+      messages: [
+        { role: "user", content: "报价" },
+        {
+          role: "assistant",
+          content: [
+            { type: "text", text: "13800" },
+            { type: "text", text: "000000" },
+          ],
+        },
+      ],
+    });
+    async function* runtime(): AsyncIterable<AgentRuntimeEvent> {
+      yield { type: "done", text: "13800000000" };
+    }
+    await consumeRunEvents(ctx, runtime());
+    await completeRun(ctx);
+    const saved = finalizeRun.mock.calls[0]![0];
+    expect(saved.transcript).toBeUndefined();
+    expect(saved.blocks).toEqual([{ kind: "text", text: "[redacted:identity]" }]);
+  });
+
+  it("checks a number completed only by the final event before flushing its prefix", async () => {
+    const { ctx, append, finalizeRun } = await chat();
+    async function* runtime(): AsyncIterable<AgentRuntimeEvent> {
+      yield { type: "text", text: "13800" };
+      yield { type: "done", text: "13800000000[H05-LIVE-20261224]" };
+    }
+    await consumeRunEvents(ctx, runtime());
+    await completeRun(ctx);
+    const text = "[redacted:identity][H05-LIVE-20261224]";
+    expect(append.mock.calls[0]![0].payload.text).toBe(text);
+    expect(finalizeRun.mock.calls[0]![0].blocks).toEqual([{ kind: "text", text }]);
+  });
+
+  it("rechecks a completion supplied without any model deltas", async () => {
+    const { ctx, finalizeRun } = await chat();
+    async function* runtime(): AsyncIterable<AgentRuntimeEvent> {
+      yield { type: "done", text: "sk-proj-test\n13800000000[H05-LIVE-20261224]" };
+    }
+    await consumeRunEvents(ctx, runtime());
+    await completeRun(ctx);
+    expect(finalizeRun.mock.calls[0]![0].blocks).toEqual([
+      {
+        kind: "text",
+        text: "[redacted:credential]\n[redacted:identity][H05-LIVE-20261224]",
+      },
+    ]);
+  });
+
+  it("drops the pending tail on a late completion after cancellation", async () => {
+    const { ctx, append } = await chat();
+    async function* runtime(): AsyncIterable<AgentRuntimeEvent> {
+      yield { type: "text", text: "13800" };
+      ctx.abortController.abort();
+      yield { type: "done", text: "13800" };
+    }
+    expect(await consumeRunEvents(ctx, runtime())).toBe(true);
+    expect(append).not.toHaveBeenCalled();
+    expect(ctx.state.reply.assembled).toBe("");
+  });
+
+  it("discards an undecided tail even when a failure saves partial progress", async () => {
+    const { ctx, append, finalizeRun } = await chat();
+    const failure = Error("interrupted");
+    async function* runtime(): AsyncIterable<AgentRuntimeEvent> {
+      yield { type: "text", text: "已核对。\n13800" };
+      throw failure;
+    }
+    await expect(consumeRunEvents(ctx, runtime())).rejects.toBe(failure);
+    await failRun(ctx, failure, {
+      ownCredential: false,
+      active: { "model.provider": "fixture", "model.id": "test" },
+    });
+    expect(JSON.stringify(append.mock.calls)).not.toContain("13800");
+    expect(finalizeRun.mock.calls[0]![0].partialReply).toEqual([
+      { kind: "text", text: "已核对。" },
+    ]);
   });
 });

@@ -1,5 +1,6 @@
 import { posix } from "node:path";
 import { ATTACHMENT_MAX_COUNT } from "@rakazo/contracts";
+import { redactOutput } from "@rakazo/contracts/node/stream-dlp";
 import {
   BOT_MESSAGE_MAX_LENGTH,
   BOT_MESSAGE_TOO_LONG,
@@ -316,7 +317,7 @@ export const messagingTools: ToolHandlers = {
   async message_user(ctx, call) {
     const { args } = call;
     const { reply } = ctx.state;
-    const rawMessage = redactSecrets(String(args.message ?? ""), ctx.secrets);
+    const rawMessage = redactOutput(redactSecrets(String(args.message ?? ""), ctx.secrets));
     const maxLength = messageUserMaxLength();
     const text = clampUserProgressMessage(rawMessage, maxLength);
     if (!text) return call.finish({ error: "message is required" });

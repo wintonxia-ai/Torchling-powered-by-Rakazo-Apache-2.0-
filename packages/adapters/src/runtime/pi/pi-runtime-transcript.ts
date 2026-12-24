@@ -176,6 +176,16 @@ export function mapTurnTranscript(
   const turn = readTurnTranscript(serialized);
   if (!turn) return undefined;
   if (turnToolNames(turn.messages, { reached: true }).some((name) => !keep(name))) return undefined;
+  // Provider text parts can split one sensitive token. When a change would
+  // span parts, replay from the checked message instead of retaining fragments.
+  for (const message of turn.messages) {
+    if (message.role !== "assistant" || message.content.length < 2) continue;
+    const parts = message.content.filter((part) => part.type === "text");
+    if (parts.length > 1) {
+      const whole = parts.map((part) => part.text).join("");
+      if (change(whole, "reply") !== whole) return undefined;
+    }
+  }
   const deep = (value: unknown): unknown =>
     typeof value === "string"
       ? change(value, "arguments")

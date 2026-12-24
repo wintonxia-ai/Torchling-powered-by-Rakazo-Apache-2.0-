@@ -1,6 +1,7 @@
 import type { AgentRunRequest, AgentToolCompletion } from "@rakazo/adapter-kit";
 import type { ToolStepCall } from "@rakazo/contracts";
 import { storedImageMimeType } from "@rakazo/contracts";
+import { redactOutput } from "@rakazo/contracts/node/stream-dlp";
 import { redactSecrets } from "@rakazo/core";
 import { isForeignKeyViolation } from "@rakazo/db";
 import { bestEffort, getLogger } from "@rakazo/logging";
@@ -173,7 +174,9 @@ export function keptTurnTranscript(transcript: string, secrets: string[]): strin
     (text, kind) =>
       kind === "arguments" || kind === "result"
         ? cleanToolText(text, secrets)
-        : redactSecrets(text, secrets),
+        : kind === "reply"
+          ? redactOutput(redactSecrets(text, secrets))
+          : redactSecrets(text, secrets),
     (name) => !SECRET_TOOL.test(name),
     (args) => redactToolArgsForReview(args, secrets),
   );

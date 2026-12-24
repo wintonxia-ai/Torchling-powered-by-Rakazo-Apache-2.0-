@@ -199,3 +199,85 @@ it("separates pool saturation, unavailable providers and unknown failures", () =
   expect(classifyPrivateFailure(Error("no response"), 503)).toBe("unavailable");
   expect(classifyPrivateFailure(Error("unknown"))).toBe("failed");
 });
+
+it.each(["project", "service", "interrupted"])(
+  "filters Stage-A %s frames before emit and rechecks the exact saved answer",
+  async (path) => {
+    const project = path === "project";
+    const stop = new AbortController();
+    const turn = {
+      seq: "1",
+      conversation: "dm",
+      prompt: "报价",
+      bot: "bot",
+      member_id: "member",
+      org: "org",
+      space: "space",
+    };
+    const writes: unknown[][] = [];
+    const query = async (statement: string, args: unknown[] = []) => {
+      if (args[0] === "0") return { rows: [turn] };
+      if (args.length === 3 && (args[1] === "done" || args[1] === "failed")) {
+        writes.push(args);
+        return { rows: [{ state: args[1] }] };
+      }
+      if (statement.includes(project ? db.projectChatAccessSql : "public_chat_state"))
+        return { rows: [{ space: turn.space, project }], rowCount: 1 };
+      return { rows: [] };
+    };
+    const pool = { query, connect: async () => ({ query, release: vi.fn() }) } as unknown as Pool;
+    const complete = vi.fn(async () => stop.abort());
+    const emit = vi.fn();
+    const live: PrivateLive = {
+      claim: async () => ({
+        runRef: "run",
+        epoch: "1",
+        signal: stop.signal,
+        authorize: async () => true,
+        emit,
+        release: async () => true,
+        finish: async () => true,
+        complete,
+      }),
+    };
+    vi.spyOn(db, "boundTorchSkills").mockResolvedValue([]);
+    vi.spyOn(db, "recordUsage").mockResolvedValue(undefined);
+    const intro = "报价 1,280万元，31.4%，500kW/1MWh，2026-12-24。\n";
+    const key = "sk-proj-AAAA1111BBBB2222CCCC3333DDDD4444";
+    const marker = "[H05-LIVE-20261224]";
+    vi.spyOn(adapters, "runTorchlingTurn").mockImplementation(async function* () {
+      yield { type: "text", text: `${intro}sk-pro` };
+      if (path === "interrupted") throw Error("interrupted");
+      yield { type: "text", text: `${key.slice(6)}\n13800` };
+      yield { type: "text", text: `000000${marker}` };
+      // A replacement only on done must not bypass the durable check.
+      yield { type: "done", text: project ? `终稿\n${key}\n13800000000${marker}` : undefined };
+    });
+    await runPrivateChats(
+      pool,
+      { describe: () => ({ capabilities: { scripted: true } }) } as unknown as AgentRuntime,
+      {
+        prisma: {} as PrismaClient,
+        secretStore: {} as SecretStore,
+        mcpAllowPrivateEndpoint: false,
+        live,
+        leasePool: pool,
+      },
+      stop.signal,
+      () => {
+        throw Error("unexpected worker failure");
+      },
+    );
+    const frames = emit.mock.calls.map(([frame]) => frame);
+    for (const [index, frame] of frames.entries()) {
+      expect(frame).toMatchObject({ kind: "delta", seq: String(index + 1) });
+      expect(frame.text).not.toMatch(/sk-pro|j-AAAA|4444|13800|000000/);
+    }
+    const masks = `[redacted:credential]\n[redacted:identity]${marker}`;
+    const interrupted = path === "interrupted";
+    expect(frames.map((f) => f.text).join("")).toBe(intro + (interrupted ? "" : masks));
+    const saved = interrupted ? null : (project ? "终稿\n" : intro) + masks;
+    expect(writes).toEqual([["1", interrupted ? "failed" : "done", saved]]);
+    expect(complete).toHaveBeenCalledWith(expect.anything(), saved, frames.length + 1);
+  },
+);

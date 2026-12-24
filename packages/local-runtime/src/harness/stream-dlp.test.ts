@@ -97,3 +97,43 @@ it("protects an encoded credential before another marker on the same line", () =
   const encoded = Buffer.from("Bearer fake-demo").toString("base64");
   expect(redactOutput(`prefix ${encoded} sk-test`)).toBe("prefix [redacted:encoded]");
 });
+
+it("streams safe sentences promptly and keeps quotes, tables, code and final markers intact", () => {
+  const { send, stream, parts } = capture();
+  const intro = "项目已完成，报价 1,280万元，收益率 31.4%，容量 500kW/1MWh，日期 2026-12-24。";
+  send(`${intro}Next `);
+  expect(parts.join("")).toBe(`${intro}Next `);
+  const table = "| 项目 | 金额 |\n| --- | ---: |\n| 储能 | 1,280万元 |\n";
+  const code = "```ts\nconst capacity = '500kW/1MWh';\n```\n";
+  send(table);
+  expect(parts.join("")).toBe(`${intro}Next ${table}`);
+  send(`${code}[H05-LIVE-20261224]`);
+  stream.finish();
+  const plain = `${intro}Next ${table}${code}[H05-LIVE-20261224]`;
+  expect(parts.join("")).toBe(plain);
+  expect(redactOutput(plain)).toBe(plain);
+});
+
+it("masks both values on one line at every split without disclosing either fragment", () => {
+  const raw = "sk-proj-AAAA1111BBBB2222CCCC3333DDDD4444 13800000000 [H05-LIVE-20261224]";
+  const expected = "[redacted:credential][redacted:identity][H05-LIVE-20261224]";
+  for (let i = 1; i < raw.length; i++) {
+    const { send, stream, parts } = capture();
+    send(raw.slice(0, i));
+    expect(parts).toEqual([]);
+    send(raw.slice(i));
+    stream.finish();
+    expect(parts.join("")).toBe(expected);
+  }
+  expect(redactOutput(raw)).toBe(expected);
+});
+
+it.each(["api key = hidden", "Basic hidden", "client secret: hidden", "138 0000 0000"])(
+  "keeps whitespace in a split protected value private (%s)",
+  (raw) => {
+    const { send, stream, parts } = capture();
+    for (const char of raw) send(char);
+    stream.finish();
+    expect(parts.join("")).toMatch(/^\[redacted:[a-z-]+\]$/);
+  },
+);

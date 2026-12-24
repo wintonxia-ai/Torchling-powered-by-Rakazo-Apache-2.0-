@@ -1,9 +1,5 @@
+import { OutputStream, publicProgress, redactOutput } from "@rakazo/contracts/node/stream-dlp";
 import type { SubagentProgress } from "@rakazo/contracts/stage-a";
-import {
-  OutputStream,
-  publicProgress,
-  redactOutput,
-} from "../../../../../packages/local-runtime/src/harness/stream-dlp.js";
 
 export { publicProgress };
 

@@ -1,4 +1,5 @@
 import type { HistoryToolStep, MessageBlock } from "@rakazo/contracts";
+import { redactOutput } from "@rakazo/contracts/node/stream-dlp";
 import {
   callIdFromClientNonce,
   isBackgroundRunTrigger,
@@ -58,7 +59,7 @@ export function redactBlocks(blocks: MessageBlock[], secrets: string[]): Message
     if (block.kind === "text") {
       return {
         kind: "text" as const,
-        text: redactSecrets(block.text, secrets),
+        text: redactOutput(redactSecrets(block.text, secrets)),
       };
     }
     if (block.kind === "bot_message_sent" || block.kind === "bot_message_received") {
@@ -71,7 +72,9 @@ export function redactBlocks(blocks: MessageBlock[], secrets: string[]): Message
         steps: (block.steps as HistoryToolStep[]).map((step) => ({
           ...step,
           label: redactSecrets(step.label, secrets),
-          ...(step.note === undefined ? {} : { note: redactSecrets(step.note, secrets) }),
+          ...(step.note === undefined
+            ? {}
+            : { note: redactOutput(redactSecrets(step.note, secrets)) }),
           // Secrets a later call revealed are redacted from earlier calls' arguments too.
           ...(step.calls
             ? {
