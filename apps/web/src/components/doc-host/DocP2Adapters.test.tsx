@@ -7,7 +7,12 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { frameUrl, officeRequest } from "./adapters/docx-pptx-wopi-adapter";
-import { csvSource, openSheet } from "./adapters/univer-sheet-adapter";
+import {
+  csvSource,
+  openSheet,
+  SHEET_EDIT_LIMIT,
+  sheetForceReadonly,
+} from "./adapters/univer-sheet-adapter";
 import { client } from "./api";
 import { DocumentReferencesDrawer, TargetDocuments } from "./DocumentReferencesDrawer";
 import { chunkPlan, digest, ResumableUploadBar, transfer } from "./ResumableUploadBar";
@@ -152,6 +157,30 @@ it("keeps WOPI off without eligibility, blocks foreign URLs and prohibits export
     }),
   ).toBeUndefined();
   expect(network).not.toHaveBeenCalled();
+});
+it("blocks WOPI while office collab is active and splits Univer at 20 MiB", async () => {
+  const signal = new AbortController().signal;
+  await expect(
+    officeRequest(
+      {
+        ...ticket,
+        wopiEligible: true,
+        collab: {
+          engine: "office",
+          mode: "edit",
+          capabilities: ["view", "edit"],
+          sessionUrl: "/api/v1/torchling/documents/doc/collab/session",
+          limits: { maxDocumentBytes: 536870912 },
+          expiresAt: ticket.expiresAt,
+        },
+      },
+      signal,
+      "wopi",
+    ),
+  ).rejects.toMatchObject({ status: 403 });
+  expect(SHEET_EDIT_LIMIT).toBe(20_971_520);
+  expect(sheetForceReadonly(SHEET_EDIT_LIMIT)).toBe(false);
+  expect(sheetForceReadonly(SHEET_EDIT_LIMIT + 1)).toBe(true);
 });
 it("negotiates the 512 MiB boundary and rejects larger files before any read", () => {
   expect(chunkPlan(512 * MiB)).toEqual({ chunkSizeBytes: 8 * MiB, totalChunks: 64 });

@@ -7,11 +7,12 @@ import path from "node:path";
 import { USER_DEVICE_CONNECT_PATH } from "@rakazo/contracts";
 import type { PreviewServer } from "vite";
 import { preview } from "vite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { apiProxy, hostAllowed, rejectUnknownUpgrade } from "./api-proxy.js";
 
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => {
+  vi.unstubAllEnvs();
   await Promise.all(cleanup.splice(0).map((close) => close()));
 });
 
@@ -243,4 +244,34 @@ describe("hostAllowed", () => {
   it("allows a missing host like Vite", () => {
     expect(hostAllowed(undefined, allowed)).toBe(true);
   });
+});
+
+it("keeps the native websocket closed by default in preview", async () => {
+  vi.stubEnv("TORCHLING_COLLAB_YJS", undefined);
+  const { target, upgrades } = await startApi();
+  const port = await startPreview(target);
+  await expect(
+    upgrade(port, {
+      path: "/api/v1/torchling/documents/collab/yjs",
+      headers: { Origin: "https://app.example.test", Host: "app.example.test" },
+    }),
+  ).resolves.toBe(404);
+  expect(upgrades).toHaveLength(0);
+});
+it("routes the exact native websocket only and rejects a query credential", async () => {
+  vi.stubEnv("TORCHLING_COLLAB_YJS", "1");
+  const { target, upgrades } = await startApi();
+  const port = await startPreview(target);
+  const path = "/api/v1/torchling/documents/collab/yjs";
+  const headers = {
+    Origin: "https://app.example.test",
+    Host: "app.example.test",
+    Cookie: "session=test",
+  };
+  await expect(upgrade(port, { path, headers })).resolves.toBe(101);
+  await expect(upgrade(port, { path: `${path}?token=invalid`, headers })).resolves.toBe(404);
+  await expect(
+    upgrade(port, { path, headers: { ...headers, Origin: "https://foreign.example.test" } }),
+  ).resolves.not.toBe(101);
+  expect(upgrades).toHaveLength(1);
 });

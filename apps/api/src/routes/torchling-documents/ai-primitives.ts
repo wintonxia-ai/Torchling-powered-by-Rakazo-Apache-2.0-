@@ -81,7 +81,12 @@ export async function executePrimitive(
         ops: await patchPlan(doc, v, d.directPolicy),
         old: await readRevision(doc, v.baseRevisionId),
       }));
-      requireDoc(textFile.test(asset.ext), "UNSUPPORTED_FORMAT", 415);
+      requireDoc(
+        textFile.test(asset.ext) &&
+          !/^(native|tldoc|torchdoc|torchling|xlsx|docx|pptx)$/i.test(asset.ext),
+        "UNSUPPORTED_FORMAT",
+        415,
+      );
       const next = applyTextOps((await readBytes(d, old)).toString(), ops);
       return await immutable(d, asset, Buffer.from(next), (p) =>
         lock((doc) => applyPatch(doc, v, ops, p, d.directPolicy)),

@@ -282,3 +282,23 @@ it("routes five distinct builtin names through the live handler map with the ori
     release();
   }
 });
+
+it("keeps snapshots and review objects through ambiguous publication and orphan collection", async () => {
+  const s = await store();
+  const retained = new Set<string>();
+  await expect(
+    publishThenCommit(
+      s,
+      input,
+      async (p) => {
+        retained.add(p.key);
+        throw Error("uncertain commit");
+      },
+      async (key) => retained.has(key),
+    ),
+  ).rejects.toThrow("uncertain commit");
+  expect(
+    await collectOrphans(s, input.org, async (key) => retained.has(key), Date.now() + 7200000),
+  ).toBe(0);
+  for (const key of retained) expect(await s.read(key)).toEqual(input.bytes);
+});

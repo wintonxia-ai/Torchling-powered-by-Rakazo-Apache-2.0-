@@ -19,8 +19,14 @@ export const DEVICE_SOCKET = `^${USER_DEVICE_CONNECT_PATH}$`;
  */
 export const RUNTIME_SOCKET = "^/v1/runtime/connect$";
 export const STATUS_SOCKET = "^/api/v1/torchling/stage-a/status$";
+const yjsPath = "/api/v1/torchling/documents/collab/yjs";
+// Keep local dev and preview upgrades closed until the native sidecar is explicitly enabled.
+function nativePreviewEnabled() {
+  return process.env.TORCHLING_COLLAB_YJS === "1";
+}
 export const API_ROUTES: Readonly<Record<string, boolean>> = {
   "^/api/v1/torchling/documents/ws$": true,
+  [`^${yjsPath}$`]: true,
   [DEVICE_SOCKET]: true,
   [STATUS_SOCKET]: true,
   [RUNTIME_SOCKET]: true,
@@ -59,6 +65,15 @@ export function apiProxy(
     ...(upgrades
       ? {
           bypass: (req) => {
+            if (req.url === yjsPath) {
+              const host = req.headers.host;
+              if (
+                !host ||
+                !req.headers.origin ||
+                ![`https://${host}`, `http://${host}`].includes(req.headers.origin)
+              )
+                return false;
+            }
             const hosts = allowedHosts();
             return hosts === true || hostAllowed(req.headers.host, hosts) ? undefined : false;
           },
@@ -83,13 +98,16 @@ export function apiProxy(
     },
   });
   return Object.fromEntries(
-    Object.entries(API_ROUTES).map(([route, upgrades]) => [route, options(upgrades)]),
+    Object.entries(API_ROUTES)
+      .filter(([route]) => route !== `^${yjsPath}$` || nativePreviewEnabled())
+      .map(([route, upgrades]) => [route, options(upgrades)]),
   );
 }
 
 // Preview has no HMR listener. Leave the screen tunnel and explicit API
 // paths to their owners. An unclaimed Upgrade never reaches the HTTP fallback.
 export function rejectUnknownUpgrade(req: IncomingMessage, socket: Duplex) {
+  if (req.url === yjsPath && !nativePreviewEnabled()) return endUnknownUpgrade(socket);
   if (forwardsToApi(req.url, true) || novncRequestPath(req.url)) return;
   endUnknownUpgrade(socket);
 }

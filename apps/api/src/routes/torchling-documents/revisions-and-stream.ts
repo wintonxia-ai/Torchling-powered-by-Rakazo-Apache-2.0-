@@ -4,6 +4,7 @@ import { documentNamespace, savePayload } from "@rakazo/contracts/doc-engine";
 import type { Asset, DocActor, Revision, TicketProof } from "@rakazo/db/doc-engine";
 import {
   authorize,
+  collabWriteGuard,
   commitRevision,
   DocError,
   engineTx,
@@ -103,6 +104,11 @@ export async function save(
       "INVALID_TICKET_BASE",
       409,
     );
+    await collabWriteGuard.assertCanWrite(doc, {
+      channel: restore ? "restore" : "save",
+      baseRevisionId: v.baseRevisionId,
+      baseEtag: v.baseEtag,
+    });
     return { asset: doc.asset, source: restore ? await readRevision(doc, restore) : undefined };
   });
   const bytes = source

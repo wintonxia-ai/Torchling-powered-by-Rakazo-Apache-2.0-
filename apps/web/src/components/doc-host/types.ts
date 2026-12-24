@@ -123,6 +123,14 @@ export interface DocumentEditorAdapter {
         kind: "downgrade_readonly" | "downgrade_comment" | "revoke_read";
         reason: string;
       }): void;
+      bootstrap?: {
+        roomId: string;
+        token: string;
+        expiresAt: string;
+        origin?: string;
+        hostUrl?: string;
+      };
+      onShadowReview?: (id: string) => void;
       onCollabFreeze?(reason: string): void;
       onCollabRevoked?(event: AclRevokedEvent): void;
       onCollabRefresh?(event: AclRevokedEvent): Promise<void>;

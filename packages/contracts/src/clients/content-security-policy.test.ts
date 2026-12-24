@@ -223,3 +223,25 @@ it("grants a single isolated preview origin only to frame-src", () => {
   ])
     expect(() => appContentSecurityPolicy({ previewOrigin: value })).toThrow();
 });
+
+it("only allows an exact HTTPS document origin for frames, retaining preview isolation", () => {
+  const documentOrigin = "https://editor.example.test";
+  const policy = directives(
+    appContentSecurityPolicy({ documentOrigin, previewOrigin: "https://preview.example.test" }),
+  );
+  expect(policy.get("frame-src")).toEqual([
+    "'self'",
+    "blob:",
+    "https://preview.example.test",
+    documentOrigin,
+  ]);
+  expect(policy.get("script-src")).not.toContain(documentOrigin);
+  expect(policy.get("connect-src")).not.toContain(documentOrigin);
+  for (const invalid of [
+    "https://*.example.test",
+    `${documentOrigin}/file`,
+    "http://localhost",
+    `${documentOrigin}?x`,
+  ])
+    expect(() => appContentSecurityPolicy({ documentOrigin: invalid })).toThrow();
+});

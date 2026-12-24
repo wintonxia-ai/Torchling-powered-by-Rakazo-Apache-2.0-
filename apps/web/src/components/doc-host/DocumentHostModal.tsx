@@ -13,7 +13,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useCopyText } from "../../lib/copy-text";
 import { useMedia } from "../../lib/pages/pages";
@@ -22,13 +22,15 @@ import { confirmPreviewDraft, usePreviewTargets } from "../rich-preview/preview-
 import { TorchlingModal } from "../TorchlingModal";
 import type { Selection } from "./AiCollabSidebar";
 import { AiCollabSidebar } from "./AiCollabSidebar";
-import type { Client } from "./api";
+import type { Client, HostEvent } from "./api";
 import {
   beginOpen,
   client,
   DocumentError,
   downloadBlob,
+  enterCollab,
   issue,
+  requestCollab,
   requireActive,
   stream,
   subscribe,
@@ -38,14 +40,7 @@ import { ConflictMergeModal } from "./ConflictMergeModal";
 import { DownloadStatus } from "./DownloadStatus";
 import { RevisionHistoryDrawer } from "./RevisionHistoryDrawer";
 import { editors } from "./registry";
-import type {
-  AccessEvent,
-  Annotation,
-  EditorSessionHandle,
-  FileReference,
-  SavePayload,
-  Ticket,
-} from "./types";
+import type { Annotation, EditorSessionHandle, FileReference, SavePayload, Ticket } from "./types";
 import { canEdit, visibleLabel } from "./types";
 
 const diskLabels = new Map([
@@ -97,6 +92,8 @@ const labels = { ai: "AI 协作", history: "版本历史", refs: "引用", detai
 type Panel = keyof typeof labels;
 type Props = { file: FileReference; close: () => void };
 type Attempt = { n: number; mode?: Ticket["derivedPerm"]; revisionId?: string };
+const ShadowReview = lazy(() => import("./adapters/office-shadow-review"));
+
 export function DocumentHostModal({ file, close }: Props) {
   return (
     <DocumentHost
@@ -134,6 +131,9 @@ function DocumentHost({ file, close }: Props) {
   const [fallback, readOnly] = useState(false);
   const [panel, show] = useState<Panel>();
   const [confirm, ask] = useState(false);
+  const [shadow, review] = useState<
+    import("./adapters/office-shadow-review").ShadowReviewProps & { id: string }
+  >();
   const [merge, compare] = useState<Merge>();
   const [selection, select] = useState<Selection>();
   const [annotations, setNotes] = useState<Annotation[]>([]);
@@ -171,6 +171,7 @@ function DocumentHost({ file, close }: Props) {
     choose("");
     resetCopy.current?.();
     compare(undefined);
+    review(undefined);
     select(undefined);
     show(undefined);
     setNotes([]);
@@ -200,7 +201,7 @@ function DocumentHost({ file, close }: Props) {
     [reset],
   );
   const revoked = useCallback(
-    ({ kind, newGlobalAclEpoch, newUserAclEpoch }: AccessEvent) => {
+    ({ kind, newGlobalAclEpoch, newUserAclEpoch }: HostEvent) => {
       if (kind === "revoke_read") {
         previous.current = undefined;
         deny("文档访问权限已撤销，内容已清空。");
@@ -218,10 +219,13 @@ function DocumentHost({ file, close }: Props) {
       }
       session.current?.freezeReadOnly("权限变更");
       flushSync(() =>
-        reopen(attempt.revisionId, kind === "downgrade_comment" ? "comment" : "read"),
+        reopen(
+          attempt.revisionId,
+          kind === "refresh" ? attempt.mode : kind === "downgrade_comment" ? "comment" : "read",
+        ),
       );
     },
-    [deny, reopen, attempt.revisionId],
+    [deny, reopen, attempt.revisionId, attempt.mode],
   );
   const handleError = useCallback(
     (e: unknown) => {
@@ -248,6 +252,20 @@ function DocumentHost({ file, close }: Props) {
     t ? Math.max(0, Date.parse(t.expiresAt) - Date.now()) : null,
     t,
   );
+  useTimeout(
+    () => {
+      if (t?.collab) revoked({ kind: "refresh", reason: "更新协作授权" });
+    },
+    t?.collab
+      ? Math.max(
+          0,
+          Date.parse(t.collab.expiresAt) -
+            Date.now() -
+            Math.min(15000, (Date.parse(t.collab.expiresAt) - Date.now()) / 4),
+        )
+      : null,
+    t,
+  );
   const { url, docId, name, size, space, botId, conversationId } = file;
   useLayoutEffect(() => {
     const op = beginOpen();
@@ -268,7 +286,7 @@ function DocumentHost({ file, close }: Props) {
       if (alive()) handleError(e);
     };
     async function start() {
-      const ticket = await issue(ref, signal, attempt.mode);
+      let ticket = await issue(ref, signal, attempt.mode);
       if (!alive()) return;
       const old = previous.current;
       if (
@@ -283,13 +301,14 @@ function DocumentHost({ file, close }: Props) {
         globalAclEpoch: ticket.globalAclEpoch,
         userAclEpoch: ticket.userAclEpoch,
       };
-      const socket = subscribe(ticket, signal, revoked, offline);
-      const clientApi = client(ref, ticket, signal, error);
       await new Promise<void>((resolve, reject) => {
-        socket.addEventListener("open", () => resolve(), { once: true });
         signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        subscribe(ticket, signal, revoked, offline, resolve);
       });
       requireActive(ticket, signal);
+      const launch = await enterCollab(ref, ticket, signal);
+      ticket = launch.ticket;
+      const clientApi = client(ref, ticket, signal, error);
       if (!alive() || !slot.current) return;
       connect(clientApi);
       const fresh = async () => {
@@ -304,6 +323,36 @@ function DocumentHost({ file, close }: Props) {
         return next;
       };
       const handle = await editors.mount(slot.current, ticket, {
+        bootstrap: launch.bootstrap,
+        onShadowReview(id) {
+          if (!alive() || ticket.collab?.engine !== "office" || ticket.derivedPerm !== "edit")
+            return;
+          const path = ticket.collab.sessionUrl;
+          const request = (confirm: boolean) =>
+            requestCollab(ticket, path, signal, ref, { id, confirm });
+          void request(false)
+            .then((data) => {
+              if (!alive() || data.id !== id) return;
+              review({
+                id,
+                parentLabel: "父快照",
+                candidateLabel: "候选版本",
+                parentText: data.parentText,
+                candidateText: data.candidateText,
+                closed: data.closed === true,
+                expired: data.expired !== false,
+                onRedo: () => review(undefined),
+                onConfirm: () => {
+                  void request(true)
+                    .then(() => {
+                      if (alive()) reopen();
+                    })
+                    .catch(error);
+                },
+              });
+            })
+            .catch(error);
+        },
         signal,
         onError: error,
         onPreviewResult(result) {
@@ -336,6 +385,15 @@ function DocumentHost({ file, close }: Props) {
           if (alive()) sourceText(value);
         },
         onAuthRevoked: revoked,
+        onCollabFreeze: () => {
+          if (alive()) offline();
+        },
+        onCollabRevoked: (e) => {
+          if (alive()) revoked({ ...e, reason: "权限变更" });
+        },
+        onCollabRefresh: async (e) => {
+          if (alive()) revoked({ ...e, reason: "权限变更" });
+        },
         onDirtyChange: (v) => {
           if (alive()) change(v);
         },
@@ -392,6 +450,7 @@ function DocumentHost({ file, close }: Props) {
     conversationId,
     offline,
     handleError,
+    reopen,
     revoked,
   ]);
   useLayoutEffect(() => {
@@ -821,6 +880,11 @@ function DocumentHost({ file, close }: Props) {
           正在核验文档权限…
         </p>
       )}
+      {shadow && t && (
+        <Suspense fallback={null}>
+          <ShadowReview key={shadow.id} {...shadow} />
+        </Suspense>
+      )}
       {merge && api && (
         <ConflictMergeModal
           key={merge.conflict.currentRevision.revisionId + String(merge.latest !== undefined)}
@@ -833,7 +897,7 @@ function DocumentHost({ file, close }: Props) {
       )}
       <div
         className="relative flex min-h-0 flex-1 overflow-hidden"
-        style={{ display: !t || merge ? "none" : undefined }}
+        style={{ display: !t || merge || shadow ? "none" : undefined }}
       >
         <div
           ref={slot}

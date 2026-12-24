@@ -1,0 +1,48 @@
+# Dedicated overlay. Require digest pins and an isolated bridge, never publish backend ports.
+services:
+  hocuspocus:
+    image: "${COLLAB_NATIVE_IMAGE:?required}@sha256:${COLLAB_NATIVE_SHA256:?required}"
+    cgroup_parent: torchling-collab.slice
+    mem_limit: 512m
+    memswap_limit: 512m
+    cpus: "0.50"
+    oom_score_adj: 400
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      DOC_COLLAB_PUBLIC_ORIGIN: "${DOC_COLLAB_PUBLIC_ORIGIN:?web origin required}"
+      DOC_COLLAB_API_ORIGIN: "${DOC_COLLAB_API_ORIGIN:?private API origin required}"
+      DOC_COLLAB_API_KEY: "${DOC_NATIVE_RPC_KEY:?isolated service credential required}"
+      DOC_COLLAB_CONTROL_KEY: "${DOC_COLLAB_CONTROL_KEY:?independent control key required}"
+      DOC_COLLAB_BIND: "${NATIVE_PRIVATE_IP:?isolated address required}"
+    networks:
+      collab:
+        ipv4_address: "${NATIVE_PRIVATE_IP:?isolated address required}"
+  documentserver:
+    image: "onlyoffice/documentserver:${DOCS_CE_TAG:?reviewed 9.4+ tag required}@sha256:${DOCS_CE_SHA256:?required}"
+    cgroup_parent: torchling-collab.slice
+    mem_limit: 4608m
+    memswap_limit: 4608m
+    cpus: "4.00"
+    oom_score_adj: 500
+    environment:
+      JWT_ENABLED: "true"
+      JWT_SECRET: "${DOCS_CE_JWT_SECRET:?required}"
+      GENERATE_FONTS: "true"
+      ALLOW_META_IP_ADDRESS: "false"
+      ALLOW_PRIVATE_IP_ADDRESS: "false"
+    networks:
+      collab:
+        ipv4_address: "${DOCS_PRIVATE_IP:?isolated address required}"
+    volumes:
+      - "/srv/torchling/ofl:/usr/share/fonts/truetype/torchling:ro"
+      - "/srv/torchling/collab-recovery:/var/lib/onlyoffice"
+      - "/srv/torchling/collab-docs-db:/var/lib/postgresql"
+networks:
+  collab:
+    internal: true
+    ipam:
+      config:
+        - subnet: "${COLLAB_PRIVATE_SUBNET:?isolated subnet required}"
+          gateway: "${COLLAB_BRIDGE_IP:?isolated gateway required}"

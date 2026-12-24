@@ -1,6 +1,9 @@
+export type { OfficeCollabProvider } from "@rakazo/contracts/doc-engine";
+export * from "../providers/office/onlyoffice/index.js";
 export * from "./blob-store.js";
 export * from "./content-inspector.js";
 export * from "./doc-tools.tool-definition.js";
+export * from "./office-collab.js";
 export * from "./ooxml-converter.js";
 export * from "./run-doc-tools.js";
 export * from "./sandbox-runner.js";

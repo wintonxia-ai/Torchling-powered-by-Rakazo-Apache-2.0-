@@ -3,6 +3,28 @@ import { wopiCallback, wopiCallbackRefusal, wopiProvider, wopiSlotStatus } from 
 import { requireDoc } from "@rakazo/db/doc-engine";
 import { fileMime } from "./content-inspector.js";
 
+export {
+  deriveDocumentKey,
+  deriveParticipantId,
+  OFFICE_SHEET_LIMIT,
+  officeCollabEligible,
+} from "../providers/office/onlyoffice/editor.js";
+
+const officeExclusive = new Set<string>();
+export function officeExclusiveKey(org: string, docId: string) {
+  return `${org}:${docId}`;
+}
+export function setOfficeCollabExclusive(org: string, docId: string, exclusive: boolean) {
+  const key = officeExclusiveKey(org, docId);
+  if (exclusive) officeExclusive.add(key);
+  else officeExclusive.delete(key);
+}
+export function officeCollabExclusive(org: string, docId: string) {
+  return officeExclusive.has(officeExclusiveKey(org, docId));
+}
+export function assertOfficeLegacyWrite(org: string, docId: string) {
+  requireDoc(!officeCollabExclusive(org, docId), "OFFICE_COLLAB_EXCLUSIVE", 409);
+}
 export function wopiEligible(name: string, mime: string) {
   return /\.(?:xlsx|docx|pptx)$/i.test(name) && fileMime(name) === mime;
 }

@@ -1,0 +1,9 @@
+[Unit]
+Description=Torchling isolated collaboration workloads
+
+[Slice]
+MemoryAccounting=yes
+CPUAccounting=yes
+MemoryMax=5G
+MemorySwapMax=0
+CPUQuota=450%

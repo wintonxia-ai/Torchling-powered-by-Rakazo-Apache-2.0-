@@ -8,6 +8,7 @@ import type {
 import { annotationInput, docInputs } from "@rakazo/contracts/doc-engine";
 import type { DocActor, Locked } from "./asset-store.js";
 import { audit, authorize, requireDoc } from "./asset-store.js";
+import { collabWriteGuard } from "./collab-room-store.js";
 import type { Publication } from "./revision-and-ticket-store.js";
 import { checkBase, commitRevision, readRevision } from "./revision-and-ticket-store.js";
 
@@ -136,6 +137,11 @@ export async function patchPlan(d: Locked, v: PatchInput, check?: DirectCheck) {
     );
     await authorize(d, "edit");
     await checkBase(d, v);
+    await collabWriteGuard.assertCanWrite(d, {
+      channel: "ai_apply",
+      baseRevisionId: v.baseRevisionId,
+      baseEtag: v.baseEtag,
+    });
     return p.ops_json;
   }
   requireDoc(
@@ -161,6 +167,11 @@ export async function patchPlan(d: Locked, v: PatchInput, check?: DirectCheck) {
     "BOT_DIRECT_WRITE_DENIED",
   );
   await checkBase(d, v);
+  await collabWriteGuard.assertCanWrite(d, {
+    channel: "ai_apply",
+    baseRevisionId: v.baseRevisionId,
+    baseEtag: v.baseEtag,
+  });
   return v.ops;
 }
 export async function applyPatch(

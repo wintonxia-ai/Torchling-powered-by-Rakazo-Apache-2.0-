@@ -2,7 +2,13 @@ import { createHash, createHmac, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { exportDocx, localManaged } from "@rakazo/adapters/doc-engine";
+import {
+  assertOfficeLegacyWrite,
+  exportDocx,
+  localManaged,
+  officeCollabExclusive,
+  setOfficeCollabExclusive,
+} from "@rakazo/adapters/doc-engine";
 import { negotiateChunks, referenceRequest, uploadInit } from "@rakazo/contracts";
 import type { Pool } from "@rakazo/db";
 import { createPool } from "@rakazo/db";
@@ -46,6 +52,15 @@ it("negotiates the full limit and checks the last chunk", () => {
   const r = { expected_size_bytes: "524289", chunk_size_bytes: 524288, total_chunks: 2 };
   expect(expectedChunkSize(r, 1)).toBe(1);
   expect(() => expectedChunkSize(r, 2)).toThrow();
+});
+it("blocks legacy Office writes while an exclusive collab room is open", () => {
+  const org = "org";
+  const docId = randomUUID();
+  expect(officeCollabExclusive(org, docId)).toBe(false);
+  setOfficeCollabExclusive(org, docId, true);
+  expect(() => assertOfficeLegacyWrite(org, docId)).toThrow("OFFICE_COLLAB_EXCLUSIVE");
+  setOfficeCollabExclusive(org, docId, false);
+  expect(() => assertOfficeLegacyWrite(org, docId)).not.toThrow();
 });
 it("rejects forged customer fields and incomplete T32 requests", () => {
   const target = {

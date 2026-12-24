@@ -14,11 +14,14 @@ import {
   beginOpen,
   checkTicket,
   client,
+  collaborativeEdit,
   DocumentError,
+  enterCollab,
   issue,
   mediaChunks,
   signedMedia,
   stream,
+  subscribe,
 } from "./api";
 import { DocumentHostModal } from "./DocumentHostModal";
 import { clearContent, EditorPluginRegistry, editors, fallback } from "./registry";
@@ -79,11 +82,24 @@ class Socket extends EventTarget {
     queueMicrotask(() => {
       this.onopen?.();
       this.dispatchEvent(new Event("open"));
+      this.onmessage?.({
+        data: JSON.stringify({
+          type: "subscribed",
+          docId: "doc",
+          topic: ticket().wsRevokeChannel.topic,
+        }),
+      });
     });
   }
   event(kind: string, topic = ticket().wsRevokeChannel.topic) {
     this.onmessage?.({
-      data: JSON.stringify({ kind, topic, docId: "doc", newGlobalAclEpoch: 2, newUserAclEpoch: 5 }),
+      data: JSON.stringify({
+        kind,
+        topic,
+        docId: "doc",
+        newGlobalAclEpoch: 2,
+        newUserAclEpoch: kind === "refresh" ? undefined : 5,
+      }),
     });
   }
 }
@@ -812,4 +828,121 @@ it("waits for a chat card click and keeps the native version and conversation th
     conversationId: "chat",
   });
   expect(new Headers(init?.headers).get("x-rakazo-space-id")).toBe("demo");
+});
+
+it("freezes, replaces the socket and keeps the original intent on a peer refresh", async () => {
+  await host("edit");
+  const old = Socket.last;
+  await act(async () => old.event("refresh"));
+  expect(old.close).toHaveBeenCalledOnce();
+  expect(Socket.last).not.toBe(old);
+  const tickets = fetcher.mock.calls.filter(([path]) => String(path).endsWith("/tickets"));
+  expect(tickets.length).toBe(2);
+  expect(JSON.parse(String(tickets[1]?.[1]?.body)).mode).toBeUndefined();
+  expect(document.querySelector(".ProseMirror")?.getAttribute("contenteditable")).toBe("true");
+});
+it("requires a matching subscribed confirmation before opening the editor", async () => {
+  const ready = vi.fn(),
+    op = beginOpen();
+  subscribe(ticket(), op.signal, vi.fn(), vi.fn(), ready);
+  Socket.last.onopen?.();
+  Socket.last.onmessage?.({
+    data: JSON.stringify({ type: "subscribed", topic: "wrong", docId: "doc" }),
+  });
+  expect(ready).not.toHaveBeenCalled();
+  await Promise.resolve();
+  expect(ready).toHaveBeenCalledOnce();
+  op.cancel();
+});
+it("routes a collaborative spreadsheet at the limit without saveUrl, and larger sheets to read-only", () => {
+  const t: Ticket = {
+    ...ticket(),
+    sizeBytes: 20971520,
+    ext: "xlsx",
+    saveUrl: undefined,
+    detectedMime: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    collab: {
+      engine: "office",
+      mode: "edit",
+      capabilities: ["view", "edit"],
+      expiresAt: new Date(Date.now() + 90000).toISOString(),
+      limits: { maxDocumentBytes: 20971520 },
+      sessionUrl: "/api/v1/torchling/documents/doc/collab/session",
+    },
+  };
+  const signal = beginOpen().signal;
+  expect(collaborativeEdit(checkTicket(t, t.docId, signal))).toBe(true);
+  expect(editors.resolve(t)?.id).toBe("office-collab-adapter");
+  const next = checkTicket({ ...t, sizeBytes: t.sizeBytes + 1 }, t.docId, signal);
+  expect(next.derivedPerm).toBe("read");
+  expect(next.collab).toBeUndefined();
+  expect(editors.resolve(next)?.id).toBe("univer-sheet-adapter");
+  expect(() => checkTicket({ ...t, isPinnedHistoricalRevision: true }, t.docId, signal)).toThrow(
+    DocumentError,
+  );
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("keeps download available without reading a workbook over the local preview budget", async () => {
+  const t = { ...ticket(), ext: "xlsx", sizeBytes: 33554433, canDownload: true };
+  const container = document.createElement("div");
+  const session = await editors.mount(container, t, callbacks);
+  expect(container.textContent).toContain("可下载原件");
+  expect(await session.getPendingSavePayload()).toBeNull();
+  expect(fetcher).not.toHaveBeenCalled();
+  session.dispose();
+  expect(container.textContent).toBe("");
+});
+
+it("mounts Office from a single authenticated session without streaming the source or exposing the proof in the frame URL", async () => {
+  const expiresAt = new Date(Date.now() + 60000).toISOString();
+  const t: Ticket = {
+    ...ticket(),
+    ext: "docx",
+    saveUrl: undefined,
+    collab: {
+      engine: "office",
+      mode: "edit",
+      capabilities: ["view", "edit"],
+      sessionUrl: "/api/v1/torchling/documents/doc/collab/session",
+      limits: { maxDocumentBytes: 1e6 },
+      expiresAt,
+    },
+  };
+  const origin = "https://host.example";
+  const token = "x".repeat(43);
+  fetcher.mockResolvedValueOnce(
+    Response.json({
+      ok: true,
+      roomId: "11111111-1111-4111-8111-111111111111",
+      expiresAt,
+      token,
+      collab: t.collab,
+      origin,
+      hostUrl: `${origin}/office-host`,
+    }),
+  );
+  const signal = beginOpen().signal;
+  const launch = await enterCollab({ ...file, botId: "bot", conversationId: "chat" }, t, signal);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const handle = await act(async () =>
+    editors.mount(container, launch.ticket, { ...callbacks, signal, bootstrap: launch.bootstrap }),
+  );
+  cleanup = () => handle.dispose();
+  await vi.waitFor(() =>
+    expect(container.querySelector("iframe")?.src).toBe(`${origin}/office-host`),
+  );
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  const [path, init] = fetcher.mock.calls[0]!;
+  expect(path).toBe(t.collab?.sessionUrl);
+  expect(init).toMatchObject({
+    credentials: "include",
+    redirect: "error",
+    method: "POST",
+    cache: "no-store",
+  });
+  expect(JSON.parse(String(init?.body))).toEqual({ botId: "bot", conversationId: "chat" });
+  expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${t.scopeToken}`);
+  expect(JSON.stringify(launch.ticket.collab)).not.toContain(token);
 });

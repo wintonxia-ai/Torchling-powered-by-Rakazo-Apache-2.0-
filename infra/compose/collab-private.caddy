@@ -1,0 +1,41 @@
+# Run on the host with the private bridge address and a certificate trusted by both sidecars.
+# Firewall the listener to the two fixed /32 addresses. Never import into the public site.
+https://{$COLLAB_PRIVATE_HOST} {
+	bind {$COLLAB_BRIDGE_IP}
+	tls /run/torchling/private.crt /run/torchling/private.key
+	route {
+		@ambiguous expression `{http.request.orig_uri}.matches('(?i)^[^?]*(%|//|;|/[.])')`
+		respond @ambiguous 403
+		@callback {
+			remote_ip {$DOCS_PRIVATE_IP}
+			method POST
+			path /callback
+		}
+		@download {
+			remote_ip {$DOCS_PRIVATE_IP}
+			method GET
+			path_regexp opaque ^/DownloadFile/[A-Za-z0-9_-]{22,128}$
+		}
+		@native {
+			remote_ip {$NATIVE_PRIVATE_IP}
+			method POST
+			path /internal/collab/yjs /internal/doc-collab/yjs/authenticate /internal/doc-collab/yjs/verify /internal/doc-collab/yjs/load /internal/doc-collab/yjs/cas
+		}
+		@hostPage {
+			remote_ip {$DOCS_PRIVATE_IP}
+			method GET
+			path /office-host
+		}
+		@office {
+			remote_ip {$DOCS_PRIVATE_IP}
+			method POST
+			path /internal/collab/office /internal/doc-collab/office/candidate
+		}
+		reverse_proxy @callback 127.0.0.1:{$DOC_COLLAB_PRIVATE_PORT}
+		reverse_proxy @download 127.0.0.1:{$DOC_COLLAB_PRIVATE_PORT}
+		reverse_proxy @native 127.0.0.1:{$DOC_COLLAB_PRIVATE_PORT}
+		reverse_proxy @hostPage 127.0.0.1:{$DOC_COLLAB_PRIVATE_PORT}
+		reverse_proxy @office 127.0.0.1:{$DOC_COLLAB_PRIVATE_PORT}
+		respond 403
+	}
+}

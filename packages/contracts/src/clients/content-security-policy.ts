@@ -60,6 +60,7 @@ function serialize(directives: Record<string, string[]>) {
 /** Origins an operator adds for a script a CDN in front of the app injects, such as analytics. */
 export interface ContentSecurityPolicyExtensions {
   previewOrigin?: string;
+  documentOrigin?: string;
   scriptSrc?: readonly string[];
   connectSrc?: readonly string[];
   /** Allows the Crisp chat widget the paywall loads when `CRISP_WEBSITE_ID` is set. */
@@ -130,7 +131,11 @@ export function appContentSecurityPolicy(extensions: ContentSecurityPolicyExtens
     "connect-src": ["'self'", ...(extensions.connectSrc ?? [])],
   };
   const origin = previewOrigin(extensions.previewOrigin);
-  if (origin) directives["frame-src"] = ["'self'", "blob:", origin];
+  const document = previewOrigin(extensions.documentOrigin);
+  if (origin || document)
+    directives["frame-src"] = [
+      ...new Set(["'self'", "blob:", ...(origin ? [origin] : []), ...(document ? [document] : [])]),
+    ];
   if (extensions.crisp) {
     for (const [name, sources] of Object.entries(CRISP_DIRECTIVES)) {
       directives[name] = [...new Set([...(directives[name] ?? []), ...sources])];

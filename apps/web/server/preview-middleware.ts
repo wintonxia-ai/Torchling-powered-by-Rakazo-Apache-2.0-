@@ -537,6 +537,15 @@ export function attachNovncProxy(server: WebServerHost, settings: WebServerSetti
 export function webServerSettings(read: (name: string) => string | undefined, log: Logger) {
   const themeFile = read("RAKAZO_THEME");
   const sandboxOrigin = previewOrigin(read("RAKAZO_PREVIEW_ORIGIN"));
+  const documentOrigin = previewOrigin(read("RAKAZO_DOCUMENT_ORIGIN"));
+  const parent = publicOrigin(read("RAKAZO_HOST"));
+  if (
+    documentOrigin &&
+    [parent, sandboxOrigin].some(
+      (origin) => origin && new URL(origin).hostname === new URL(documentOrigin).hostname,
+    )
+  )
+    throw Error("Configure a separate document origin");
   const sandboxParent = sandboxOrigin
     ? previewOrigin(read("RAKAZO_PREVIEW_PARENT_ORIGIN") ?? publicOrigin(read("RAKAZO_HOST")))
     : undefined;
@@ -576,6 +585,7 @@ export function webServerSettings(read: (name: string) => string | undefined, lo
     imageTag: read("RAKAZO_IMAGE_TAG") ?? "edge",
     appPolicy: appContentSecurityPolicy({
       previewOrigin: sandboxOrigin,
+      documentOrigin,
       scriptSrc: parseContentSecuritySources(
         "RAKAZO_CSP_SCRIPT_SRC",
         read("RAKAZO_CSP_SCRIPT_SRC"),

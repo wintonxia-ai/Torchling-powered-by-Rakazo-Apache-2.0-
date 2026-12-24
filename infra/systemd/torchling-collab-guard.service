@@ -1,0 +1,27 @@
+[Unit]
+Description=Torchling collaboration pressure guard
+After=local-fs.target
+Before=docker.service
+
+[Service]
+Type=simple
+User=torchling
+Group=torchling
+RuntimeDirectory=torchling-collab
+RuntimeDirectoryMode=0750
+UMask=0027
+WorkingDirectory=/opt/torchling/current
+ExecStart=/usr/bin/node scripts/stage-a/v1130/collab-guard.mjs --watch
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=/run/torchling-collab
+
+[Install]
+WantedBy=multi-user.target

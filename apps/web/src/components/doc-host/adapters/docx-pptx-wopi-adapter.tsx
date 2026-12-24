@@ -50,7 +50,7 @@ export async function officeRequest(
   if (
     t.isPinnedHistoricalRevision ||
     (operation === "wopi"
-      ? !t.wopiEligible
+      ? !t.wopiEligible || t.collab?.engine === "office"
       : operation === "convert-native"
         ? !t.canConvertNative || ext !== "docx"
         : !t.canDownload || operation !== `export-${ext}`)
@@ -294,7 +294,7 @@ export default function OfficeAdapter({
             {ppt ? "导出提案 PPTX" : "另导出 DOCX"}
           </Button>
         )}
-        {!frozen && ticket.wopiEligible === true && (
+        {!frozen && ticket.wopiEligible === true && ticket.collab?.engine !== "office" && (
           <Button
             size="sm"
             variant="secondary"

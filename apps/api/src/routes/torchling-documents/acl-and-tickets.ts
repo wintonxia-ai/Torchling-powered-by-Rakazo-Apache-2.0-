@@ -14,6 +14,8 @@ import {
 import { getLogger } from "@rakazo/logging";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
+import type { CollabServices } from "./collab-session.js";
+import { describeTicket } from "./collab-session.js";
 import {
   fileSpaceAsset,
   registerLegacyFileSpaceEntry,
@@ -24,6 +26,8 @@ import { syncProjection } from "./revocation-sync.js";
 export const docs = "/api/v1/torchling/documents",
   stream = "/api/v1/torchling/doc-stream";
 export type Docs = {
+  collab?: CollabServices;
+  recheckSubscriptions?: () => Promise<void>;
   pool: Pool;
   org: string;
   origin: string;
@@ -225,7 +229,7 @@ export async function chatActor(
   });
 }
 
-async function boundActor(
+export async function boundActor(
   d: Docs,
   a: DocActor & { sessionSpaceId?: string },
   id: string,
@@ -347,6 +351,22 @@ async function resolveRegistered(d: Docs, a: DocActor, input: unknown) {
   requireDoc(row, "LEGACY_ASSET_MISSING");
   return row.id;
 }
+// Wrap the P2 middleware so its frozen strict ticket schema always sees the legacy DTO first.
+const pinnedOpens = new WeakSet<Request>();
+export function wrapCollabTickets(app: Hono, d: Docs) {
+  app.use(`${docs}/:docId/tickets`, async (c, next) => {
+    await next();
+    if (!d.collab || c.req.method !== "POST" || c.res.status !== 200) return;
+    const result = await c.res.clone().json();
+    if (result.ok === true && result.security_state === "verified") {
+      const ticket = describeTicket(d, result.ticket, pinnedOpens.has(c.req.raw));
+      c.res = c.json({
+        ...result,
+        ticket: "collab" in ticket ? { ...ticket, wopiEligible: false } : ticket,
+      });
+    }
+  });
+}
 export function mountAcl(app: Hono, d: Docs) {
   app.post(`${docs}/resolve-legacy`, async (c) => {
     let reason = "LEGACY_BINDING_MISMATCH";
@@ -416,7 +436,15 @@ export function mountAcl(app: Hono, d: Docs) {
       })
       .parse(await jsonBody(c));
     const { actor, chat } = await boundActor(d, a, docId(c), input);
-    const ticket = await openTicket(d.pool, actor, docId(c), input.revisionId, d.media, input.mode);
+    if (input.revisionId) pinnedOpens.add(c.req.raw);
+    const ticket = await openTicket(
+      d.pool,
+      actor,
+      docId(c),
+      input.revisionId,
+      d.media,
+      input.revisionId ? "read" : input.mode,
+    );
     return c.json({
       ok: true,
       security_state: "verified",
@@ -461,4 +489,46 @@ export function mountAcl(app: Hono, d: Docs) {
     const result = await syncProjection(d, a, docId(c), async () => null);
     return c.json({ ok: true, changed: !!result });
   });
+}
+
+// Reconstruct the event after a LISTEN reconnect without putting tenant or subject data in NOTIFY.
+export async function subscriptionLoss(
+  d: Docs,
+  a: DocActor,
+  id: string,
+  ticket: string,
+  topic: string,
+) {
+  const row = await engineTx(
+    d.pool,
+    d.org,
+    async (tx) =>
+      (
+        await tx.query(
+          `select g.revocation_epoch as global_epoch,u.revocation_epoch as user_epoch,
+    case when u.revocation_epoch>t.bound_user_epoch then u.last_event_kind else 'refresh' end as kind
+    from a_doc_open_tickets t
+    join a_doc_acl_epochs g on g.org=t.org and g.doc_id=t.doc_id and g.subject_user_id='*'
+    left join a_doc_acl_epochs u on u.org=g.org and u.doc_id=g.doc_id and u.subject_user_id=t.user_id
+    where t.org=$1 and t.doc_id=$2 and t.id=$3 and t.user_id=$4 and t.session_id=$5 and t.revoked_at is not null`,
+          [d.org, id, ticket, a.userId, a.sessionId],
+        )
+      ).rows[0],
+  );
+  if (!row) return;
+  const kind = ["refresh", "downgrade_comment", "downgrade_readonly"].includes(row.kind)
+    ? row.kind
+    : "revoke_read";
+  return {
+    type: "acl.revoked",
+    docId: id,
+    topic,
+    kind,
+    newGlobalAclEpoch: Number(row.global_epoch),
+    newUserAclEpoch: Number(row.user_epoch ?? 1),
+    clientDirective:
+      kind === "revoke_read"
+        ? "purge_and_blank_immediately"
+        : "freeze_readonly_and_reissue_read_ticket",
+  };
 }

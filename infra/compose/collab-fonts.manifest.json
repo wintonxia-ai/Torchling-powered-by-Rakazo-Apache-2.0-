@@ -1,0 +1,34 @@
+{
+  "license": "OFL-1.1",
+  "mount": "/srv/torchling/ofl",
+  "fonts": [
+    {
+      "file": "SourceHanSansSC-Regular.otf",
+      "release": "2.005R",
+      "sha256": "f1d8611151880c6c336aabeac4640ef434fa13cbfbf1ffe82d0a71b2a5637256",
+      "source": "https://raw.githubusercontent.com/adobe-fonts/source-han-sans/2.005R/OTF/SimplifiedChinese/SourceHanSansSC-Regular.otf",
+      "copyright": "Copyright 2014-2025 Adobe",
+      "reservedFontNames": [
+        "Source"
+      ],
+      "license": "OFL-1.1",
+      "licenseFile": "SourceHanSans-LICENSE.txt",
+      "licenseSource": "https://raw.githubusercontent.com/adobe-fonts/source-han-sans/2.005R/LICENSE.txt",
+      "licenseSha256": "fcac737e761ec63dbfbdce11030a1780161920d80315edba9c8beff1c2bac5a2"
+    },
+    {
+      "file": "SourceHanSerifSC-Regular.otf",
+      "release": "2.003R",
+      "sha256": "78aa7a328fd974df2d688c8a9fd74a33d8334dfa84ab24d9d11efb2ffc464117",
+      "source": "https://raw.githubusercontent.com/adobe-fonts/source-han-serif/2.003R/OTF/SimplifiedChinese/SourceHanSerifSC-Regular.otf",
+      "copyright": "Copyright 2017-2022 Adobe",
+      "reservedFontNames": [
+        "Source"
+      ],
+      "license": "OFL-1.1",
+      "licenseFile": "SourceHanSerif-LICENSE.txt",
+      "licenseSource": "https://raw.githubusercontent.com/adobe-fonts/source-han-serif/2.003R/LICENSE.txt",
+      "licenseSha256": "9ff5bb567e1b92c801fc1069e5fbf992ff8efccacb9db94e5959a5b3ba9bb903"
+    }
+  ]
+}

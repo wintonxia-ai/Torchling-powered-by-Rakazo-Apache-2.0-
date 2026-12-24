@@ -49,10 +49,11 @@ export function AiCollabSidebar({
   const [patches, setPatches] = useState<Suggestion[]>([]);
   const [failure, warn] = useState(false);
   const active = useRef(selection);
-  const propose = t.canAiPropose && canComment(t);
+  const propose = t.canAiPropose && canComment(t) && !t.collab;
+  const mayApply = canEdit(t) && !t.collab;
   useEffect(() => {
     let alive = true;
-    if (propose || canEdit(t))
+    if (propose || mayApply)
       void api
         .request<{ patches: Suggestion[] }>("patches?status=proposed")
         .then((r) => {
@@ -64,7 +65,7 @@ export function AiCollabSidebar({
     return () => {
       alive = false;
     };
-  }, [api, propose, t]);
+  }, [api, propose, t, mayApply]);
   useEffect(() => {
     active.current = selection;
     respond("");
@@ -189,7 +190,7 @@ export function AiCollabSidebar({
               <ins className="block text-success no-underline">{visibleLabel(op.afterText)}</ins>
             </div>
           ))}
-          {canEdit(t) && (
+          {mayApply && (
             <div className="flex gap-2">
               <Button
                 variant="secondary"

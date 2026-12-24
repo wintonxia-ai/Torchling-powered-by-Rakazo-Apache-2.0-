@@ -12,10 +12,12 @@ import {
   chatActor,
   chatBinding,
   identify,
+  subscriptionLoss,
 } from "../../routes/torchling-documents/acl-and-tickets.js";
 import { canSubscribe, mountTorchlingDocuments } from "../../routes/torchling-documents/index.js";
 import type { P2Docs } from "../../routes/torchling-documents/resumable-uploads.js";
 import { connectPath } from "../stage-a-gateway/gateway.js";
+import { attachCollab, yjsPath } from "./collab-runtime.js";
 import type { Mount } from "./status.js";
 
 export const documentPath = "/api/v1/torchling/documents/ws";
@@ -42,7 +44,11 @@ export function mountDocumentRuntime(
   });
   type Deliver = (frame: string) => void;
   const listeners = new Map<string, Set<Deliver>>();
+  const rechecks = new Set<() => Promise<void>>();
   const docs: P2Docs = {
+    async recheckSubscriptions() {
+      await Promise.allSettled(Array.from(rechecks, (check) => check()));
+    },
     groupKeys,
     org: m.org,
     origin: m.origin,
@@ -57,6 +63,7 @@ export function mountDocumentRuntime(
       for (const send of listeners.get(topic) ?? []) send(frame);
     },
   };
+  const native = attachCollab(docs, m.live.signal);
   const stop = mountTorchlingDocuments(app, docs);
   const { signal } = m.live;
   signal.addEventListener(
@@ -71,7 +78,7 @@ export function mountDocumentRuntime(
     { once: true },
   );
   return async (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-    if (req.url !== documentPath) return status(req, socket, head);
+    if (req.url !== documentPath && req.url !== yjsPath) return status(req, socket, head);
     if (
       req.method !== "GET" ||
       signal.aborted ||
@@ -85,6 +92,7 @@ export function mountDocumentRuntime(
     socket.once("error", () => socket.destroy());
     const login = await m.sessions.readSession(request, true);
     if (!login?.user.id || !login.session.id || socket.destroyed || signal.aborted) return false;
+    if (req.url === yjsPath) return native ? native(req, socket, head) : false;
     server.handleUpgrade(req, socket, head, (ws) => {
       let started = false;
       let off: (() => void) | undefined;
@@ -132,9 +140,26 @@ export function mountDocumentRuntime(
         if (proof.topic !== topic || !(ttl > 0)) return ws.close(1008);
         clearTimeout(limit);
         limit = setTimeout(() => ws.close(1008), ttl);
+        const recheck = async () => {
+          if (ws.readyState !== WebSocket.OPEN) return;
+          try {
+            await canSubscribe(docs, actor, id, ticketId, subscriptionToken);
+          } catch {
+            try {
+              const lost = await subscriptionLoss(docs, actor, id, ticketId, topic);
+              if (lost && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(lost));
+            } finally {
+              ws.close(1008);
+            }
+          }
+        };
+        rechecks.add(recheck);
+        ws.once("close", () => rechecks.delete(recheck));
+        if (!pending) await recheck();
+        if (ws.readyState !== WebSocket.OPEN) return;
         authorized = true;
-        send(JSON.stringify({ type: "subscribed", topic, docId: id }));
         if (pending) send(pending);
+        else send(JSON.stringify({ type: "subscribed", topic, docId: id }));
       };
       ws.on("message", (data, binary) => {
         if (started || binary) return ws.close(1008);
@@ -159,7 +184,7 @@ export function upgrade(
 ): Upgrade {
   return (req, socket, head) => {
     const route =
-      req.url === statusPath || req.url === documentPath
+      req.url === statusPath || req.url === documentPath || req.url === yjsPath
         ? status
         : req.url === connectPath
           ? runtime
@@ -168,7 +193,9 @@ export function upgrade(
             : undefined;
     if (
       req.method !== "GET" ||
-      ![documentPath, statusPath, connectPath, USER_DEVICE_CONNECT_PATH].includes(req.url ?? "")
+      ![yjsPath, documentPath, statusPath, connectPath, USER_DEVICE_CONNECT_PATH].includes(
+        req.url ?? "",
+      )
     ) {
       socket.once("error", () => socket.destroy());
       socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
@@ -176,7 +203,10 @@ export function upgrade(
     }
     if (
       !route ||
-      (req.url !== documentPath && req.url !== statusPath && !req.headers.authorization)
+      (req.url !== yjsPath &&
+        req.url !== documentPath &&
+        req.url !== statusPath &&
+        !req.headers.authorization)
     )
       return unauthorized(socket);
     try {

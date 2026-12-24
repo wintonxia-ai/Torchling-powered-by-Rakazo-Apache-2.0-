@@ -31,6 +31,7 @@ import remarkGfm from "remark-gfm";
 import { DocumentError } from "../api";
 import type { DocumentAnchor, EditorProps } from "../types";
 import { base } from "../types";
+import type { LiveEditor } from "./native-collaboration";
 
 export function raster(value: string) {
   const m = /^data:image\/(png|jpeg|gif|webp);base64,([\w+/]+={0,2})$/i.exec(value);
@@ -247,25 +248,69 @@ function blocks(editor: Editor) {
   });
   return entries;
 }
-export default function TipTapDoc({
+export default function TipTapDoc(props: EditorProps) {
+  const collab = props.collab ?? props.ticket.collab;
+  return collab?.engine === "yjs" ? (
+    <NativeSession key={props.ticket.ticketId} {...props} collab={collab} />
+  ) : (
+    <DocEditor {...props} />
+  );
+}
+function NativeSession(props: EditorProps) {
+  const [session, setSession] = useState<LiveEditor | null>(null);
+  const initial = useRef(props);
+  useLayoutEffect(() => {
+    const current = initial.current;
+    const abort = new AbortController();
+    const stop = () => abort.abort();
+    const { controls, signal } = current;
+    delete controls.save;
+    controls.freeze = stop;
+    if (signal.aborted) return;
+    signal.addEventListener("abort", stop, { once: true });
+    void import("./native-collaboration")
+      .then(({ startNative }) => startNative(current, current.collab!, abort.signal, setSession))
+      .catch((error) => {
+        if (!abort.signal.aborted) {
+          current.callbacks.onCollabFreeze?.("session");
+          current.fail(error);
+        }
+      });
+    return () => {
+      signal.removeEventListener("abort", stop);
+      stop();
+    };
+  }, []);
+  return session ? <DocEditor {...props} editable={session.editable} live={session} /> : null;
+}
+
+function DocEditor({
+  live,
   ticket,
   callbacks,
   controls,
   editable,
   text,
   signal,
-}: EditorProps) {
+}: EditorProps & { live?: LiveEditor }) {
   const markdown = /^(md|markdown|mdown)$/i.test(ticket.ext);
   const content = useMemo(
-    () => (markdown ? markdownHtml(text) : safeNative(text)),
-    [markdown, text],
+    () => (live ? undefined : markdown ? markdownHtml(text) : safeNative(text)),
+    [live, markdown, text],
   );
   const image = useRef<HTMLInputElement>(null);
   const [url, setUrl] = useState<string>();
   const [message, notify] = useState("");
   const editor = useEditor({
-    extensions,
-    content,
+    ...(live
+      ? {
+          extensions: [
+            StarterKit.configure({ history: false }),
+            ...extensions.slice(1),
+            ...live.extensions,
+          ],
+        }
+      : { extensions, content }),
     editable,
     enableContentCheck: true,
     editorProps: {
@@ -290,7 +335,9 @@ export default function TipTapDoc({
         },
       },
     },
-    onUpdate: () => callbacks.onDirtyChange(true),
+    onUpdate: () => {
+      if (!live) callbacks.onDirtyChange(true);
+    },
     onSelectionUpdate: ({ editor }) => {
       const { from, to } = editor.state.selection;
       const b = blocks(editor).find((e) => from >= e.from && from <= e.from + e.size);
@@ -307,12 +354,15 @@ export default function TipTapDoc({
   useLayoutEffect(() => {
     if (!editor) return;
     editor.setEditable(editable, false);
-    controls.freeze = () => editor.setEditable(false, false);
-    controls.save = () => ({
-      ...base(ticket),
-      contentType: markdown ? "text/markdown" : "application/json",
-      bodyUtf8: markdown ? toMarkdown(editor) : JSON.stringify(editor.getJSON()),
-    });
+    if (live) live.attach(editor);
+    else {
+      controls.freeze = () => editor.setEditable(false, false);
+      controls.save = () => ({
+        ...base(ticket),
+        contentType: markdown ? "text/markdown" : "application/json",
+        bodyUtf8: markdown ? toMarkdown(editor) : JSON.stringify(editor.getJSON()),
+      });
+    }
     controls.highlight = (anchor) => {
       if (anchor.kind !== "heading_block") return;
       const list = blocks(editor);
@@ -335,7 +385,7 @@ export default function TipTapDoc({
       );
       editor.view.focus();
     };
-  }, [controls, editable, editor, markdown, ticket]);
+  }, [controls, editable, editor, live, markdown, ticket]);
   if (!editor) return null;
   const cmd = () => editor.chain().focus();
   const tools = [

@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { OfficeCommand } from "@rakazo/adapters/doc-engine";
 import {
+  assertOfficeLegacyWrite,
   inspectContent,
   publishThenCommit,
   revokedCallback,
@@ -59,6 +60,7 @@ export async function wopiPut(
   config = wopiConfig(),
 ) {
   const v = verifyWopi(raw, origin, signature, config);
+  assertOfficeLegacyWrite(d.org, v.docId);
   const proof = { org: d.org, token: v.scopeToken };
   const bytes = Buffer.from(v.bodyBase64, "base64");
   const marker = `wopi:${v.nonce}:`;
@@ -246,6 +248,7 @@ export function mountOfficeAndWopi(app: Hono, d: OfficeDocs) {
           status.enabled && wopiEligible(asset.file_name, asset.detected_mime),
           "WOPI_DISABLED_OR_INVALID",
         );
+        assertOfficeLegacyWrite(d.org, id);
         requireDoc(d.wopiFrame, "WOPI_DISABLED_OR_INVALID");
         const frameUrl = await d.wopiFrame(t.id, id);
         requireDoc(
@@ -338,6 +341,7 @@ export function mountOfficeAndWopi(app: Hono, d: OfficeDocs) {
       return c.json(
         await withTicket(d.pool, bearer(c, d), docId(c), "edit", async (doc, t) => {
           requireDoc(wopiEligible(doc.asset.file_name, doc.asset.detected_mime));
+          assertOfficeLegacyWrite(d.org, doc.asset.id);
           await audit(doc.tx, doc.a, doc.asset.id, "wopi_opened", t.bound_revision_id);
           return { ...status, wopiEligible: true, ticketId: t.id };
         }),
@@ -355,6 +359,7 @@ export function mountOfficeAndWopi(app: Hono, d: OfficeDocs) {
       const patch = sheetPatch.parse(await jsonBody(c));
       const { id, proof, asset, bytes } = await input(c, true);
       requireDoc(["xlsx", "csv"].includes(asset.ext), "INVALID_SHEET", 415);
+      assertOfficeLegacyWrite(d.org, id);
       const result = await runOffice(asset.ext, bytes, { op: "sheet_patch", patch });
       return c.json(
         await immutable(d, asset, result, (p) =>

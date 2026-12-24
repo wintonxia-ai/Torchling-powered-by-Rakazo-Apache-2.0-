@@ -214,6 +214,10 @@ describe("standalone web server", () => {
     await expect(
       upgrade(port, "app.example.test", "/api/v1/torchling/stage-a/approvers"),
     ).resolves.toBe(404);
+    const path = "/api/v1/torchling/documents/collab/yjs";
+    await expect(upgrade(port, "app.example.test", path)).resolves.toBe(101);
+    await expect(upgrade(port, "app.example.test", `${path}?token=x`)).resolves.toBe(404);
+    await expect(upgrade(port, "app.example.test", `${path}/`)).resolves.toBe(404);
     await expect(upgrade(port, "evil.example")).resolves.toBe(404);
   });
 

@@ -12,6 +12,8 @@ import { loadEnv } from "../../env.js";
 import { RUN_DRAIN_SIGNAL, trackConnections } from "../../http/drain.js";
 import { inboundOnly } from "../../http/inbound-ingress.js";
 import { executionConfig } from "../stage-a-gateway/operations.js";
+import type { CollabFactories } from "./collab-runtime.js";
+import { collabFactories, configureCollab } from "./collab-runtime.js";
 
 export async function start(
   boot: BootSnapshot,
@@ -19,6 +21,7 @@ export async function start(
     service: string,
     env: NodeJS.ProcessEnv,
   ) => Promise<import("@rakazo/logging").Logger>,
+  collab?: CollabFactories,
 ) {
   const { env: source, policies } = boot;
   const logger = await createRootLogger(SERVICE_NAMES.api, source);
@@ -26,6 +29,15 @@ export async function start(
 
   try {
     const env = loadEnv(source);
+    const collabStop = new AbortController();
+    collab ??= collabFactories(source, collabStop.signal);
+    if (collab)
+      configureCollab({
+        factories: collab,
+        privatePort: Number(source.DOC_COLLAB_PRIVATE_PORT),
+        keys: { yjs: source.DOC_NATIVE_RPC_KEY, office: source.DOC_OFFICE_RPC_KEY },
+        gate: source.DOC_COLLAB_GATE ?? "/run/torchling-collab/guard.json",
+      });
     const { app, stop, handleUpgrade } = await createApp({
       startupEnv: env,
       logger,
@@ -78,6 +90,8 @@ export async function start(
         return stopped;
       }
       stopStallWatch();
+      collabStop.abort();
+      if (collab) configureCollab(undefined);
       stopped = (async () => {
         const connectionsClosed = Promise.all([drain(20_000), drainIngress?.(20_000)]).then(
           () => undefined,

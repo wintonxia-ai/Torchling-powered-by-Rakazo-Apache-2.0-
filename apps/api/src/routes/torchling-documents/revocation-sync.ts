@@ -1,4 +1,5 @@
-import { collectOrphans } from "@rakazo/adapters/doc-engine";
+import { collectOrphans, referencedDocumentBlob } from "@rakazo/adapters/doc-engine";
+import type { AclRevokedEvent } from "@rakazo/contracts/doc-engine";
 import type { Pool } from "@rakazo/db";
 import type { Asset, DocActor, DocTx, Projection } from "@rakazo/db/doc-engine";
 import {
@@ -7,7 +8,9 @@ import {
   engineTx,
   fenceSource,
   fresh,
+  hasCollabSchema,
   lockDocument,
+  purgeRooms,
   requireDoc,
   verifySpace,
   writeGrant,
@@ -51,14 +54,14 @@ export async function syncProjection(d: Docs, a: DocActor, id: string, authority
       : next.perm === "read"
         ? "downgrade_readonly"
         : "downgrade_comment";
-    const epochs = await advanceEpochs(doc, kind);
+    const { rooms, ...epochs } = await advanceEpochs(doc, kind);
     const recipients = doc.tickets
       .filter((t) => t.channel_kind === "api_bearer")
       .map((t) => ({
         topic: ["doc.acl", a.org, id, t.user_id, t.session_id].join(":"),
         user: t.user_id,
       }));
-    return { kind, epochs, recipients };
+    return { kind, epochs, recipients, rooms };
   });
   if (!event) return null;
   const sent = new Set<string>();
@@ -67,9 +70,9 @@ export async function syncProjection(d: Docs, a: DocActor, id: string, authority
     sent.add(topic);
     const target = user === a.userId;
     d.push?.(topic, {
+      type: "acl.revoked",
       topic,
       docId: id,
-      targetUserId: user,
       kind: target ? event.kind : "refresh",
       newGlobalAclEpoch: event.epochs.globalAclEpoch,
       ...(target ? { newUserAclEpoch: event.epochs.userAclEpoch } : {}),
@@ -88,20 +91,29 @@ export async function syncProjection(d: Docs, a: DocActor, id: string, authority
           : "freeze_readonly_and_reissue_read_ticket",
     });
   }
+  for (const room of event.rooms) {
+    const port = d.collab?.ports[room.engine];
+    if (!port) continue;
+    const notice: AclRevokedEvent & { targetUserId: string } = {
+      targetUserId: a.userId,
+      type: "acl.revoked",
+      docId: id,
+      topic: ["doc.acl", d.org, id, a.userId, a.sessionId].join(":"),
+      newGlobalAclEpoch: event.epochs.globalAclEpoch,
+      newUserAclEpoch: event.epochs.userAclEpoch,
+      ...(event.kind === "revoke_read"
+        ? ({ kind: "revoke_read", clientDirective: "purge_and_blank_immediately" } as const)
+        : ({
+            kind: event.kind === "downgrade_comment" ? "downgrade_comment" : "downgrade_readonly",
+            clientDirective: "freeze_readonly_and_reissue_read_ticket",
+          } as const)),
+    };
+    await port.revoke(room, notice).catch(() => d.onMaintenanceError?.("projection"));
+  }
   return event.epochs;
 }
 export function referenced(d: Docs, key: string) {
-  return engineTx(
-    d.pool,
-    d.org,
-    async (tx) =>
-      !!(
-        await tx.query("select 1 from a_doc_revisions where org=$1 and storage_key=$2 limit 1", [
-          d.org,
-          key,
-        ])
-      ).rowCount,
-  );
+  return engineTx(d.pool, d.org, (tx) => referencedDocumentBlob(tx, d.org, key));
 }
 export async function purgeExpired(d: Docs) {
   const rows = await engineTx(
@@ -142,7 +154,10 @@ export async function purgeExpired(d: Docs) {
       async (tx) =>
         (
           await tx.query<{ storage_key: string; storage_backend: Docs["store"]["backend"] }>(
-            "select storage_key,storage_backend from a_doc_revisions where org=$1 and doc_id=$2 and purged_at is null",
+            "select storage_key,storage_backend from a_doc_revisions where org=$1 and doc_id=$2 and purged_at is null" +
+              ((await hasCollabSchema(tx))
+                ? " union select storage_key,storage_backend from a_doc_office_receipts where org=$1 and doc_id=$2 and storage_key is not null"
+                : ""),
             params,
           )
         ).rows,
@@ -177,6 +192,8 @@ export async function purgeExpired(d: Docs) {
         "update a_doc_open_tickets set revoked_at=clock_timestamp(),revoke_reason='expired' where org=$1 and doc_id=$2 and revoked_at is null",
         params,
       );
+      await purgeRooms(tx, d.org, id);
+      await tx.query("select pg_notify('doc_fence_changed','')");
       await tx.query(
         `update a_doc_ai_patches set ops_json='[]',rationale='[PURGED_EXPIRED]',status='purged_expired' where org=$1 and doc_id=$2`,
         params,
@@ -279,6 +296,7 @@ function watchSources(d: Docs, authority: Authority) {
       while (!stopped && dirty) {
         dirty = false;
         await catchUp(d, authority);
+        await d.recheckSubscriptions?.();
       }
     } catch {
       failed();
@@ -331,7 +349,10 @@ export function maintenance(d: Docs) {
       d.onMaintenanceError?.("gc"),
     );
   }, 3600000);
-  const expiry = setInterval(() => scheduleCustomerPurge(d.org), 30000);
+  const expiry = setInterval(() => {
+    scheduleCustomerPurge(d.org);
+    void retireExpiredRooms(d).catch(() => d.onMaintenanceError?.("expiry"));
+  }, 30000);
   gc.unref();
   expiry.unref();
   return () => {
@@ -400,4 +421,37 @@ export async function fenceRemovedFile(
     actor,
     "public_file_removed",
   );
+}
+
+// Never evict the last trusted Y state or a pending review on lease expiry.
+async function retireExpiredRooms(d: Docs) {
+  const ids = await engineTx(d.pool, d.org, async (tx) => {
+    if (!(await hasCollabSchema(tx))) return [];
+    return (
+      await tx.query<{ doc_id: string }>(
+        `select doc_id from a_doc_collab_rooms where org=$1 and
+     phase in ('active','draining') and expires_at<=clock_timestamp() order by expires_at limit 100`,
+        [d.org],
+      )
+    ).rows;
+  });
+  for (const { doc_id: id } of ids) {
+    const rooms = await engineTx(d.pool, d.org, async (tx) => {
+      await docLock(tx, d.org, id);
+      const p = [d.org, id];
+      const ended = await tx.query<{ room_id: string; engine: "office" | "yjs" }>(
+        `update a_doc_collab_rooms set phase='revoked',updated_at=clock_timestamp()
+      where org=$1 and doc_id=$2 and phase in ('active','draining') and expires_at<=clock_timestamp() returning room_id,engine`,
+        p,
+      );
+      if (ended.rowCount)
+        await tx.query(
+          "update a_doc_collab_members set revoked_at=clock_timestamp() where org=$1 and doc_id=$2 and revoked_at is null and expires_at<=clock_timestamp()",
+          p,
+        );
+      return ended.rows;
+    });
+    for (const r of rooms)
+      await d.collab?.ports[r.engine]?.close({ org: d.org, docId: id, roomId: r.room_id });
+  }
 }

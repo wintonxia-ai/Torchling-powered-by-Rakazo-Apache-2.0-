@@ -43,6 +43,98 @@ export function requireActive(t: Ticket, signal: AbortSignal) {
   if (t.security_state !== undefined && t.security_state !== "verified")
     throw new DocumentError(422, "UNVERIFIED");
 }
+export function sheetPreview(t: Ticket) {
+  return (
+    t.ext.toLowerCase() === "xlsx" &&
+    (t.sizeBytes > 20971520 || ("sheetPreview" in t && t.sheetPreview === true))
+  );
+}
+export function collaborativeEdit(t: Ticket) {
+  return (
+    !!t.collab &&
+    t.collab.mode === "edit" &&
+    t.derivedPerm === "edit" &&
+    !t.isPinnedHistoricalRevision &&
+    !sheetPreview(t) &&
+    t.collab.capabilities.includes("edit")
+  );
+}
+function checkDescriptor(t: Ticket) {
+  const d = t.collab;
+  if (!d) return;
+  const office = /^(xlsx|docx|pptx)$/i.test(t.ext);
+  const native = /^(native|torchling|torchdoc|tldoc)$/i.test(t.ext);
+  const mode = t.derivedPerm === "read" ? "readonly" : t.derivedPerm;
+  if (
+    t.security_state !== "verified" ||
+    !/^[A-Za-z0-9_-]+$/.test(t.docId) ||
+    t.isPinnedHistoricalRevision ||
+    !(d.engine === "office" ? office : d.engine === "yjs" && native) ||
+    d.sessionUrl !== `${root}/documents/${encodeURIComponent(t.docId)}/collab/session` ||
+    !Number.isSafeInteger(d.limits?.maxDocumentBytes) ||
+    t.sizeBytes > d.limits.maxDocumentBytes ||
+    !(Date.parse(d.expiresAt) > Date.now() && Date.parse(d.expiresAt) < Date.parse(t.expiresAt)) ||
+    d.mode !== mode ||
+    !Array.isArray(d.capabilities) ||
+    !d.capabilities.includes("view") ||
+    (d.mode === "edit") !== d.capabilities.includes("edit") ||
+    (d.mode === "readonly" && d.capabilities.includes("comment")) ||
+    (!t.canDownload && d.capabilities.includes("export_original"))
+  )
+    throw new DocumentError(422, "INVALID_COLLAB_DESCRIPTOR");
+}
+export async function requestCollab(
+  t: Ticket,
+  path: string,
+  signal: AbortSignal,
+  file?: FileReference,
+  shadow?: { id: string; confirm: boolean },
+) {
+  if (
+    !/^[\w-]+$/.test(t.docId) ||
+    path !== `${root}/documents/${t.docId}/collab/session` ||
+    t.isPinnedHistoricalRevision
+  )
+    throw new DocumentError(422, "INVALID_COLLAB_DESCRIPTOR");
+  const headers = new Headers({
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${t.scopeToken}`,
+  });
+  if (file?.space) headers.set("x-rakazo-space-id", file.space);
+  const response = await checked(
+    await fetch(shadow ? path.replace(/session$/, "shadow") : path, {
+      method: "POST",
+      headers,
+      signal,
+      credentials: "include",
+      cache: "no-store",
+      redirect: "error",
+      referrerPolicy: "no-referrer",
+      body: JSON.stringify({ botId: file?.botId, conversationId: file?.conversationId, ...shadow }),
+    }),
+  );
+  return response.json();
+}
+
+export async function enterCollab(file: FileReference, t: Ticket, signal: AbortSignal) {
+  t = checkTicket(t, t.docId, signal);
+  if (!t.collab) return { ticket: t, bootstrap: undefined };
+  const result = await requestCollab(t, t.collab.sessionUrl, signal, file);
+  const { roomId, token, expiresAt, hostUrl, origin } = result;
+  if (
+    result.ok !== true ||
+    result.collab?.engine !== t.collab.engine ||
+    !/^[-\w]{43}$/.test(token) ||
+    token === t.scopeToken ||
+    !/^[a-f0-9-]{36}$/i.test(roomId) ||
+    expiresAt !== result.collab.expiresAt
+  )
+    throw new DocumentError(409, "COLLAB_UNAVAILABLE");
+  return {
+    ticket: checkTicket({ ...t, collab: result.collab }, t.docId, signal),
+    bootstrap: { roomId, token, expiresAt, hostUrl, origin },
+  };
+}
 function local(path: string, prefix: string) {
   const url = new URL(path, location.origin);
   if (
@@ -55,9 +147,13 @@ function local(path: string, prefix: string) {
     throw new DocumentError(422, "INVALID_ADDRESS");
   return url.pathname + url.search;
 }
-export function checkTicket(t: Ticket, docId: string, signal: AbortSignal) {
+export function checkTicket(t: Ticket, docId: string, signal: AbortSignal): Ticket {
   requireActive(t, signal);
   const topic = t.wsRevokeChannel?.topic?.split(":");
+  if (!Number.isSafeInteger(t.sizeBytes) || t.sizeBytes < 0)
+    throw new DocumentError(422, "INVALID_SIZE");
+  const preview = sheetPreview(t);
+  if (!preview) checkDescriptor(t);
   if (
     !/^[A-Za-z0-9_-]{43}$/.test(t.scopeToken) ||
     docId !== t.docId ||
@@ -72,7 +168,9 @@ export function checkTicket(t: Ticket, docId: string, signal: AbortSignal) {
     topic[0] !== "doc.acl" ||
     topic[2] !== docId ||
     !t.wsRevokeChannel.subscriptionToken ||
-    Boolean(t.saveUrl) !== (t.derivedPerm === "edit" && !t.isPinnedHistoricalRevision) ||
+    (!preview &&
+      Boolean(t.saveUrl) !==
+        (!t.collab && t.derivedPerm === "edit" && !t.isPinnedHistoricalRevision)) ||
     !t.contentUrl ||
     !t.annotationsUrl
   )
@@ -80,6 +178,14 @@ export function checkTicket(t: Ticket, docId: string, signal: AbortSignal) {
   for (const path of [t.contentUrl, t.saveUrl, t.annotationsUrl, t.thumbnailUrl]) {
     if (path) local(path, streamPrefix(t));
   }
+  if (preview)
+    return {
+      ...t,
+      derivedPerm: "read",
+      saveUrl: undefined,
+      canAiPropose: false,
+      collab: undefined,
+    };
   return t;
 }
 function streamPrefix(t: Ticket) {
@@ -381,11 +487,15 @@ export function client(
 }
 export type Client = ReturnType<typeof client>;
 
+export type HostEvent =
+  | AccessEvent
+  | { kind: "refresh"; reason: string; newGlobalAclEpoch?: number; newUserAclEpoch?: number };
 export function subscribe(
   t: Ticket,
   signal: AbortSignal,
-  onEvent: (event: AccessEvent) => void,
+  onEvent: (event: HostEvent) => void,
   disconnect: () => void,
+  subscribed?: () => void,
 ) {
   const url = new URL(`${root}/documents/ws`, location.origin);
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
@@ -403,12 +513,16 @@ export function subscribe(
     try {
       const payload = JSON.parse(data);
       const event = payload.wsEvent ?? payload;
+      if (event.type === "subscribed" && event.topic === topic && event.docId === t.docId) {
+        subscribed?.();
+        return;
+      }
       const kind =
         event.clientDirective === "purge_and_blank_immediately" ? "revoke_read" : event.kind;
       if (
         event.topic !== topic ||
         event.docId !== t.docId ||
-        !["revoke_read", "downgrade_readonly", "downgrade_comment"].includes(kind)
+        !["revoke_read", "downgrade_readonly", "downgrade_comment", "refresh"].includes(kind)
       )
         return;
       onEvent({

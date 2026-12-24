@@ -1,7 +1,9 @@
 import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import type {
+  CollabEngine,
   DocumentPermission,
   DocumentNamespace as Namespace,
+  RoomBinding,
 } from "@rakazo/contracts/doc-engine";
 import { documentOpenTicket, scopeToken } from "@rakazo/contracts/doc-engine";
 import type { Pool } from "pg";
@@ -21,6 +23,7 @@ import {
   verifySpace,
   writeGrant,
 } from "./asset-store.js";
+import { collabWriteGuard, previewOnly, sealRooms } from "./collab-room-store.js";
 export type Publication = {
   id: string;
   backend: "local_managed" | "s3_compatible" | "legacy_pg_bytea";
@@ -179,8 +182,11 @@ export async function advanceEpochs(
     "update a_doc_open_tickets set revoked_at=clock_timestamp(),revoke_reason=$3 where org=$1 and doc_id=$2 and revoked_at is null",
     [a.org, asset.id, kind],
   );
+  const rooms = await sealRooms(tx, a.org, asset.id);
+  await tx.query("select pg_notify('doc_fence_changed','')");
   await audit(tx, a, asset.id, kind === "revoke_read" ? "access_revoked" : "perm_downgraded");
   return {
+    rooms,
     globalAclEpoch: Number(changed.rows.find((r) => r.subject_user_id === "*")?.revocation_epoch),
     userAclEpoch: Number(
       changed.rows.find((r) => r.subject_user_id === a.userId)?.revocation_epoch,
@@ -321,11 +327,12 @@ export function openTicket(
     const r = await readRevision(d, revisionId);
     const asset = d.asset,
       pinned = r.id !== asset.current_revision_id;
-    const perm = pinned
-      ? "read"
-      : mode && rank[mode] < rank[g.effective_perm]
-        ? mode
-        : g.effective_perm;
+    const perm =
+      pinned || previewOnly(asset)
+        ? "read"
+        : mode && rank[mode] < rank[g.effective_perm]
+          ? mode
+          : g.effective_perm;
     const api = await ticket(d, r, perm, false);
     let mediaStreamUrl: string | undefined;
     if (media && /^(audio|video)\//.test(asset.detected_mime)) {
@@ -407,9 +414,22 @@ export async function commitRevision(
   action: "saved" | "restored" | "ai_patch_accepted" | "ai_patch_applied",
   summary = "",
   decide?: (tx: DocTx) => Promise<void>,
+  writer?: { channel: CollabEngine; binding: RoomBinding } | { channel: "wopi" | "range" },
 ) {
   const { tx, a, asset } = d;
   await authorize(d, "edit");
+  await collabWriteGuard.assertCanWrite(
+    d,
+    writer && "binding" in writer
+      ? writer
+      : {
+          channel:
+            writer?.channel ??
+            (action === "restored" ? "restore" : action === "saved" ? "save" : "ai_apply"),
+          baseRevisionId: base.baseRevisionId,
+          baseEtag: base.baseEtag,
+        },
+  );
   await checkBase(d, base);
   requireDoc(
     p.mime === asset.detected_mime && p.backend !== "legacy_pg_bytea",
@@ -431,6 +451,19 @@ export async function commitRevision(
     [a.org, asset.id, p.id, rev.revisionNo, rev.etag, p.sha256, p.size],
   );
   requireDoc(result.rowCount);
+  if (writer && "binding" in writer) {
+    const moved = await tx.query(
+      `update a_doc_collab_rooms set base_revision_id=$4,base_etag=$5,updated_at=clock_timestamp() where org=$1 and doc_id=$2 and room_id=$3 and base_revision_id=$6 and base_etag=$7`,
+      [a.org, asset.id, writer.binding.roomId, p.id, rev.etag, base.baseRevisionId, base.baseEtag],
+    );
+    requireDoc(moved.rowCount, "COLLAB_CONFLICT", 409);
+    await sealRooms(tx, a.org, asset.id, "closed");
+    await tx.query(
+      "update a_doc_open_tickets set revoked_at=clock_timestamp(),revoke_reason='collab_checkpoint' where org=$1 and doc_id=$2 and revoked_at is null",
+      [a.org, asset.id],
+    );
+    await tx.query("select pg_notify('doc_fence_changed','')");
+  }
   await decide?.(tx);
   await audit(tx, a, asset.id, action, p.id);
   requireDoc(!a.recalled?.(), "MESSAGE_RECALLED", 409);
@@ -497,6 +530,8 @@ export async function removeBotDocument(pool: Pool, a: DocActor, bot: string, id
       "update a_doc_assets set deleted_at=clock_timestamp(),deleted_by=$3 where org=$1 and id=$2",
       [...params, a.userId],
     );
+    await sealRooms(tx, a.org, id);
+    await tx.query("select pg_notify('doc_fence_changed','')");
     await audit(tx, a, id, "soft_deleted");
     return true;
   });

@@ -38,6 +38,25 @@ import { annotationText, base, visibleLabel } from "../types";
 
 const { encode_cell: address, encode_col: letter, decode_cell: cell, decode_range: range } = utils;
 const invalid = () => Error("暂不支持安全编辑此工作簿，请使用离线阅读。");
+export const SHEET_EDIT_LIMIT = 20_971_520;
+let sheetCircuitOpen = false;
+export function setSheetCircuitOpen(open: boolean) {
+  sheetCircuitOpen = open;
+}
+export function sheetForceReadonly(sizeBytes: number, circuitOpen = sheetCircuitOpen) {
+  return circuitOpen || sizeBytes > SHEET_EDIT_LIMIT;
+}
+type WindowPage = {
+  names?: string[];
+  sheet?: number;
+  cells?: string[][];
+  totalRows?: number;
+  totalCols?: number;
+  stopped?: boolean;
+  reason?: string;
+  canExport?: boolean;
+  readonly?: boolean;
+};
 type Grid = Record<number, Record<number, ICellData>>;
 type Sheet = {
   name: string;
@@ -515,10 +534,46 @@ export default function UniverSheetAdapter({
   const field = useRef<HTMLInputElement>(null);
   const viewport = useRef<HTMLDivElement>(null);
   const csv = ticket.ext.toLowerCase() === "csv";
-  const writable = editable && !frozen;
+  const degraded =
+    !csv && sheetForceReadonly(Math.max(ticket.sizeBytes, blob.size), sheetCircuitOpen);
+  const [page, setPage] = useState<WindowPage>();
+  const [windowSheet, setWindowSheet] = useState(0);
+  const [windowRow, setWindowRow] = useState(0);
+  const workerRef = useRef<Worker>(null);
+  const writable = editable && !frozen && !degraded;
+  function requestWindow(sheet: number, row: number) {
+    workerRef.current?.postMessage({ sheet, row, col: 0, rows: block, cols: width });
+  }
   useEffect(() => {
     let active = true;
     let book: Model | undefined;
+    let worker: Worker | undefined;
+    if (degraded) {
+      worker = new Worker(new URL("./sheet-window.worker.ts", import.meta.url), { type: "module" });
+      workerRef.current = worker;
+      worker.onmessage = (event: MessageEvent<WindowPage>) => {
+        if (active && !signal.aborted) setPage(event.data);
+      };
+      worker.onerror = () => {
+        if (active && !signal.aborted) fail(Error("表格只读解析失败"));
+      };
+      void blob
+        .arrayBuffer()
+        .then((data) => {
+          if (!active || signal.aborted) return;
+          worker?.postMessage({ bytes: data, sheet: 0, row: 0, col: 0, rows: block, cols: width }, [
+            data,
+          ]);
+        })
+        .catch((error) => {
+          if (active && !signal.aborted) fail(error);
+        });
+      return () => {
+        active = false;
+        worker?.terminate();
+        workerRef.current = null;
+      };
+    }
     void blob
       .arrayBuffer()
       .then((data) => {
@@ -535,7 +590,7 @@ export default function UniverSheetAdapter({
       active = false;
       book?.dispose();
     };
-  }, [blob, csv, signal, fail]);
+  }, [blob, csv, degraded, signal, fail]);
   const sheet = model?.sheets[index];
   const grid = model?.values(index);
   const { r, c } = cell(pos);
@@ -596,7 +651,7 @@ export default function UniverSheetAdapter({
       );
     };
     controls.save = (): SavePayload | null => {
-      if (!model || !writable || (!dirty && draft === undefined)) return null;
+      if (degraded || !model || !writable || (!dirty && draft === undefined)) return null;
       requireActive(ticket, signal);
       commit();
       return {
@@ -621,6 +676,98 @@ export default function UniverSheetAdapter({
       ?.querySelector('[aria-current="true"]')
       ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [index, pos]);
+  if (degraded) {
+    if (!page)
+      return (
+        <p role="status" className="m-auto">
+          正在以只读窗口载入大型工作簿…
+        </p>
+      );
+    return (
+      <>
+        <div className="flex flex-wrap items-center gap-2 border-b bg-dialog px-4 py-2 text-body-sm">
+          <Table2 className="size-4 text-primary" />
+          <span>大型工作簿只读</span>
+          {page.stopped && (
+            <span role="status" className="text-muted-foreground">
+              解析已停止（{page.reason ?? "超预算"}），原件仍可按下载权限导出。
+            </span>
+          )}
+          {ticket.canDownload && callbacks.onExport && (
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() =>
+                void blob
+                  .arrayBuffer()
+                  .then((data) => callbacks.onExport?.(new Blob([data]), ticket.fileName))
+                  .catch(fail)
+              }
+            >
+              导出原件
+            </Button>
+          )}
+          {(page.names ?? []).map((name, i) => (
+            <Button
+              key={name}
+              size="sm"
+              variant={i === (page.sheet ?? windowSheet) ? "default" : "secondary"}
+              onClick={() => {
+                setWindowSheet(i);
+                setWindowRow(0);
+                requestWindow(i, 0);
+              }}
+            >
+              {name}
+            </Button>
+          ))}
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={windowRow <= 0}
+            onClick={() => {
+              const next = Math.max(0, windowRow - block);
+              setWindowRow(next);
+              requestWindow(page.sheet ?? windowSheet, next);
+            }}
+          >
+            上一页
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={windowRow + block >= (page.totalRows ?? 0)}
+            onClick={() => {
+              const next = windowRow + block;
+              setWindowRow(next);
+              requestWindow(page.sheet ?? windowSheet, next);
+            }}
+          >
+            下一页
+          </Button>
+          <span className="text-muted-foreground">
+            {Math.min((page.totalRows ?? 0) - windowRow, block)}/{page.totalRows ?? 0} 行 ·{" "}
+            {page.totalCols ?? 0} 列
+          </span>
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto">
+          <table className="w-full border-separate border-spacing-0 text-body-sm">
+            <tbody>
+              {(page.cells ?? []).map((row, r) => (
+                <tr key={r}>
+                  {row.map((value, c) => (
+                    <td key={c} className="border-e border-b px-2 py-1">
+                      {visibleLabel(value)}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </>
+    );
+  }
   if (!model || !sheet || !grid)
     return (
       <p role="status" className="m-auto">

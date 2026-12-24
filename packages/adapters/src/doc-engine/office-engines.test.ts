@@ -3,6 +3,7 @@ import * as XLSX from "@e965/xlsx";
 import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { describe, expect, it } from "vitest";
 import { fileMime } from "./content-inspector.js";
+import { OFFICE_SHEET_LIMIT } from "./office-collab.js";
 import {
   convertDocx,
   exportDocx,
@@ -12,7 +13,16 @@ import {
   zipManifest,
 } from "./ooxml-converter.js";
 import { patchSheetRange, readSheetRange } from "./spreadsheet-engine.js";
-import { revokedCallback, verifyWopi, wopiConfig, wopiEligible, wopiStatus } from "./wopi-slot.js";
+import {
+  assertOfficeLegacyWrite,
+  officeCollabEligible,
+  revokedCallback,
+  setOfficeCollabExclusive,
+  verifyWopi,
+  wopiConfig,
+  wopiEligible,
+  wopiStatus,
+} from "./wopi-slot.js";
 
 const digest = (b: Buffer) => createHash("sha256").update(b).digest("hex");
 function fixture() {
@@ -174,5 +184,20 @@ describe("optional Office callback", () => {
       revisionWritten: false,
       signatureVerified: true,
     });
+  });
+  it("keeps WOPI compatible and isolates exclusive collab writes", () => {
+    expect(wopiEligible("a.docx", fileMime("a.docx") ?? "")).toBe(true);
+    setOfficeCollabExclusive("org", "doc", true);
+    expect(() => assertOfficeLegacyWrite("org", "doc")).toThrow("OFFICE_COLLAB_EXCLUSIVE");
+    setOfficeCollabExclusive("org", "doc", false);
+    expect(OFFICE_SHEET_LIMIT).toBe(20_971_520);
+    expect(
+      officeCollabEligible({
+        fileName: "legacy.doc",
+        mime: "application/msword",
+        bytes: Buffer.from("not-office"),
+        verified: true,
+      }),
+    ).toBe(false);
   });
 });

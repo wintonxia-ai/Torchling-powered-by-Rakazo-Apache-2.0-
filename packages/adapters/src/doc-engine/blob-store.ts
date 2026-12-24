@@ -9,8 +9,8 @@ import {
   PutObjectCommand,
 } from "@aws-sdk/client-s3";
 import type { DocumentNamespace } from "@rakazo/contracts/doc-engine";
-import type { Publication } from "@rakazo/db/doc-engine";
-import { DocError, requireDoc } from "@rakazo/db/doc-engine";
+import type { DocTx, Publication } from "@rakazo/db/doc-engine";
+import { DocError, hasCollabSchema, requireDoc } from "@rakazo/db/doc-engine";
 import { inspectContent } from "./content-inspector.js";
 
 export type BlobRef = Pick<Publication, "backend" | "key">;
@@ -268,4 +268,19 @@ export class DocumentBlobStore {
   ) {
     return verifyBackendReadabilityAndRollback(this.active, next, expected);
   }
+}
+
+// Also used when COMMIT was interrupted. Y updates are inline bytea, their seed is a revision.
+export async function referencedDocumentBlob(tx: DocTx, org: string, key: string) {
+  const extra = (await hasCollabSchema(tx))
+    ? ` union all select 1 from a_doc_office_receipts where org=$1 and storage_key=$2
+ union all select 1 from a_doc_collab_rooms r join a_doc_revisions v on (v.org,v.doc_id,v.id)=(r.org,r.doc_id,r.base_revision_id)
+ where r.org=$1 and v.storage_key=$2`
+    : "";
+  return !!(
+    await tx.query(
+      `select 1 from a_doc_revisions where org=$1 and storage_key=$2${extra} limit 1`,
+      [org, key],
+    )
+  ).rowCount;
 }

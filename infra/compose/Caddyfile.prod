@@ -75,6 +75,10 @@ https://{$RAKAZO_HOST:app.example.com} {
 		Referrer-Policy no-referrer
 	}
 	route {
+		@collabPrivate path_regexp collabPrivate (?i)(^|/)(callback|downloadfile|command|documents/wopi/callback|internal/collab|internal/doc-collab)([/;]|$)
+		respond @collabPrivate 403
+		@ambiguous expression `{http.request.orig_uri}.matches('(?i)^[^?]*(%25|%2f|%5c|%2e|//|/\\\\.|;|%3b)')`
+		respond @ambiguous 403
 		@internal path /internal/* /internal /ready /ready/*
 		respond @internal 404
 		@private path_regexp private (?i)(^|/)(\.env|\.git|stage-a-boot|Caddyfile|docker-compose|stage-a-web\.json|torchling-release|release\.json)|\.map([.;/]|$)|\.(key|pem|pfx|p12|dump|sql|bak)(/|$)
@@ -108,6 +112,14 @@ https://{$RAKAZO_HOST:app.example.com} {
 					import api
 				}
 				respond 400
+			}
+		}
+		handle /api/v1/torchling/documents/collab/yjs {
+			route {
+				header >Cache-Control no-store
+				@badYjs expression `{http.request.orig_uri} != "/api/v1/torchling/documents/collab/yjs" || {http.request.header.Origin} != "https://{$RAKAZO_HOST:app.example.com}"`
+				respond @badYjs 403
+				import socket yjsGet
 			}
 		}
 		@channels path /api/devices/connect /api/v1/torchling/stage-a/status /api/v1/torchling/documents/ws

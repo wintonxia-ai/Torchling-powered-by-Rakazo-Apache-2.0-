@@ -3,7 +3,14 @@ import { createElement, lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { documentSource, ticketAdapter, ticketMeta } from "../rich-preview/PreviewAdapterRegistry";
 import { mountSandbox } from "../rich-preview/sandbox/bridge";
-import { checkTicket, DocumentError, requireActive, stream } from "./api";
+import {
+  checkTicket,
+  collaborativeEdit,
+  DocumentError,
+  requireActive,
+  sheetPreview,
+  stream,
+} from "./api";
 import type {
   Callbacks,
   DocumentEditorAdapter,
@@ -35,6 +42,17 @@ export function clearContent(element: HTMLElement) {
   for (const url of urls) URL.revokeObjectURL(url);
   // Remove the entire root synchronously. React owns its children until unmount.
   element.remove();
+}
+// Defer all byte reads until the read-only path is chosen. Bound each operation and cancel on revoke.
+async function sheetSource(ticket: Ticket, signal: AbortSignal) {
+  const source = documentSource(ticket);
+  const chunks: ArrayBuffer[] = [];
+  for (let offset = 0; offset < ticket.sizeBytes; offset += 1024 * 1024) {
+    const length = Math.min(1024 * 1024, ticket.sizeBytes - offset);
+    chunks.push(await source.read(offset, length, signal));
+  }
+  requireActive(ticket, signal);
+  return new Blob(chunks);
 }
 function adapter(
   id: string,
@@ -82,13 +100,14 @@ function adapter(
         requireActive(current, signal);
         const props: EditorProps = {
           ticket: current,
+          collab: current.collab,
           controls,
           signal,
           blob,
           text,
           callbacks,
           annotations,
-          editable: !frozen && canEdit(current),
+          editable: !frozen && (current.collab ? collaborativeEdit(current) : canEdit(current)),
           fail: report,
         };
         root.render(
@@ -101,17 +120,21 @@ function adapter(
       }
       async function open(t: Ticket) {
         const seq = ++generation;
-        checkTicket(t, current.docId, signal);
-        if (ticketAdapter(t)) throw new DocumentError(409, "ADAPTER_CHANGED");
+        t = checkTicket(t, current.docId, signal);
+        if (!t.collab && !sheetPreview(t) && ticketAdapter(t))
+          throw new DocumentError(409, "ADAPTER_CHANGED");
         const csv = callbacks.preparedCsv;
-        const next =
-          csv?.ticketId === t.ticketId
+        const next = sheetPreview(t)
+          ? await sheetSource(t, signal)
+          : csv?.ticketId === t.ticketId
             ? new Blob([csv.bytes])
-            : media.test(t.ext)
+            : media.test(t.ext) || t.collab
               ? new Blob()
               : await (await stream(t, signal, t.contentUrl)).blob();
         const content =
-          priority === 100 && !/^(pdf|xlsx|docx|pptx)$/i.test(t.ext) ? await next.text() : "";
+          !t.collab && priority === 100 && !/^(pdf|xlsx|docx|pptx)$/i.test(t.ext)
+            ? await next.text()
+            : "";
         requireActive(t, signal);
         if (seq !== generation) return;
         current = t;
@@ -135,7 +158,7 @@ function adapter(
       return {
         async getPendingSavePayload() {
           requireActive(current, signal);
-          return frozen || !canEdit(current) ? null : (controls.save?.() ?? null);
+          return frozen || current.collab || !canEdit(current) ? null : (controls.save?.() ?? null);
         },
         async applyExternalRevision(next) {
           annotations = [];
@@ -210,6 +233,14 @@ const sandbox: DocumentEditorAdapter = {
     };
   },
 };
+const office = adapter(
+  "office-collab-adapter",
+  "协作文档",
+  110,
+  /^(docx|xlsx|pptx)$/i,
+  write,
+  () => import("./adapters/office-collab-adapter"),
+);
 const defaults = [
   adapter(
     "univer-sheet-adapter",
@@ -264,7 +295,8 @@ export class EditorPluginRegistry {
     this.adapters.sort((a, b) => b.priority - a.priority);
   }
   resolve(t: Ticket) {
-    if (ticketAdapter(t)) return sandbox;
+    if (!sheetPreview(t) && t.collab?.engine === "office") return office;
+    if (!sheetPreview(t) && !t.collab && ticketAdapter(t)) return sandbox;
     const mode = t.derivedPerm === "read" ? "view" : t.derivedPerm;
     return this.adapters.find((a) => a.supports(t.ext, t.detectedMime, mode, t));
   }
@@ -274,7 +306,31 @@ export class EditorPluginRegistry {
     callbacks: Callbacks,
   ): Promise<EditorSessionHandle> {
     const signal = callbacks.signal ?? new AbortController().signal;
-    checkTicket(t, t.docId, signal);
+    t = checkTicket(t, t.docId, signal);
+    if (sheetPreview(t)) {
+      callbacks.onReadOnlyPreview?.();
+      if (t.sizeBytes > 32 * 1024 * 1024) {
+        const note = document.createElement("p");
+        note.className = "m-auto text-muted-foreground";
+        note.setAttribute("role", "status");
+        note.textContent = t.canDownload
+          ? "工作簿超出预览上限，可下载原件。"
+          : "工作簿超出预览上限。";
+        container.replaceChildren(note);
+        const dispose = () => note.remove();
+        signal.addEventListener("abort", dispose, { once: true });
+        return {
+          dispose,
+          purgeAndBlank: dispose,
+          freezeReadOnly: dispose,
+          getPendingSavePayload: async () => null,
+          async applyExternalRevision() {
+            throw new DocumentError(409, "REOPEN_REVISION");
+          },
+          highlightAnchor() {},
+        };
+      }
+    }
     const plugin = this.resolve(t);
     if (!plugin) throw new DocumentError(422, "NO_ADAPTER");
     // A read-only failure must never enter the legacy whole-file recovery path.
@@ -303,7 +359,7 @@ export class EditorPluginRegistry {
     try {
       await plugin.load();
     } catch (error) {
-      if (error instanceof DocumentError) throw error;
+      if (error instanceof DocumentError || t.collab || sheetPreview(t)) throw error;
       return read();
     }
     requireActive(t, signal);
@@ -316,7 +372,13 @@ export class EditorPluginRegistry {
       },
       onError(error) {
         if (signal.aborted || switching) return;
-        if (dirty || error instanceof DocumentError || t.security_state !== "verified") {
+        if (
+          dirty ||
+          t.collab ||
+          sheetPreview(t) ||
+          error instanceof DocumentError ||
+          t.security_state !== "verified"
+        ) {
           callbacks.onError?.(error);
           return;
         }
