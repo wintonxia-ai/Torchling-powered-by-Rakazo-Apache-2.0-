@@ -69,6 +69,10 @@ INSERT INTO spaces VALUES ('s','o'),('p','o'),('t','other');
 INSERT INTO "user" VALUES ('u'),('v'),('w'),('x');
 INSERT INTO member VALUES ('o','u','member'),('o','v','member'),('o','w','member'),('other','x','member');
 INSERT INTO space_members VALUES ('s','o','u','member'),('s','o','v','member'),('s','o','w','member'),('p','o','v','owner'),('t','other','x','owner');
+INSERT INTO spaces VALUES ('q','o');
+INSERT INTO "user" VALUES ('disabled',now());
+INSERT INTO member VALUES ('o','disabled','member');
+INSERT INTO space_members VALUES ('s','o','disabled','member'),('q','o','v','member'),('q','o','w','owner');
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO rakazo_app;
 CREATE SCHEMA torchling_governance;
 GRANT USAGE ON SCHEMA torchling_governance TO rakazo_app;
@@ -77,7 +81,12 @@ CREATE FUNCTION torchling_governance.visible_workspaces(o text,u text) RETURNS T
 `);
   sql(file("25-native-events"));
   const apply = () => {
-    for (const name of ["43-schedule-collaboration", "44-fusion-delivery"]) sql(file(name));
+    for (const name of [
+      "43-schedule-collaboration",
+      "44-fusion-delivery",
+      "46-schedule-cross-space-busy",
+    ])
+      sql(file(name));
     const dump = run("pg_dump", [
       ...db,
       "-U",
@@ -90,6 +99,12 @@ CREATE FUNCTION torchling_governance.visible_workspaces(o text,u text) RETURNS T
   };
   const first = apply();
   assert.equal(first, apply());
+  assert.equal(
+    sql(`SELECT count(*) FROM pg_proc p, LATERAL aclexplode(p.proacl) a
+      WHERE p.oid='torchling_planner.event_busy_status(text,text,text,timestamptz,timestamptz)'::regprocedure
+      AND a.grantee=0`),
+    "0",
+  );
   assert.equal(
     sql(
       `SELECT count(*) FROM pg_class WHERE relnamespace='torchling_planner'::regnamespace AND relkind='r' AND relrowsecurity AND relforcerowsecurity`,
@@ -115,6 +130,7 @@ CREATE FUNCTION torchling_governance.visible_workspaces(o text,u text) RETURNS T
         resolve("node_modules/vitest/vitest.mjs"),
         "run",
         "apps/api/src/torchling/wave5/native-events.v112.test.ts",
+        "apps/api/src/torchling/wave5/event-busy.test.ts",
         "apps/api/src/routes/torchlink/host-actions.test.ts",
       ],
       {

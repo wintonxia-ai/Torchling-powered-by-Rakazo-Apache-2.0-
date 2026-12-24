@@ -20,9 +20,7 @@ export async function eventBusy(
   return (
     await ctx.tx.query(
       `SELECT u AS "userRef",$4::timestamptz AS "start",$5::timestamptz AS "end",
- CASE WHEN NOT torchling_planner.event_member($1,$2,u) THEN 'unknown'
- WHEN EXISTS(SELECT FROM torchling_planner.event_busy_v1 b WHERE b."userRef"=u AND b."start"<$5 AND b."end">$4) THEN 'busy'
- ELSE 'free' END status FROM unnest($3::text[]) u`,
+ torchling_planner.event_busy_status($1,$2,u,$4,$5) AS status FROM unnest($3::text[]) u`,
       [ctx.org, ctx.spaceId, [...new Set(x.userRefs)], x.start, x.end],
     )
   ).rows;

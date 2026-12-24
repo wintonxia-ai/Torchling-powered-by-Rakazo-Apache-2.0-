@@ -1,4 +1,5 @@
 export * from "./industry-profile.js";
+export { organizationCreator } from "./org-creator.prompt.js";
 export * from "./published-policy.js";
 
 // Shared public catalog. Publishing, eligibility and read receipts stay on the server.

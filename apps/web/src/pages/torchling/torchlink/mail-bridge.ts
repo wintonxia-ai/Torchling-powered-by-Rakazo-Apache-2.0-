@@ -15,6 +15,7 @@ export type MailBridge = {
 };
 export const capabilities: TorchlingHostCapabilities = {
   protocolVersion: 1,
+  calendarInvite: true,
   toTask: true,
   toSchedule: true,
   saveAttachment: true,

@@ -21,7 +21,9 @@ import { cancelHighlight, useHistoryAction } from "../../pages/torchling/history
 import { ThreadMeetingCard } from "../../pages/torchling/meetings/MeetingPreFlightCard";
 import { EvolutionProposalInbox } from "../../stage-a/evolution/EvolutionProposalInbox";
 import { ManagedDesktop } from "../../stage-a/runtime/ManagedDesktop";
-import { MailReference } from "./MailReference";
+import { MailContext } from "../MailKeepAlive";
+import { MailReference, mailMentionTarget } from "./MailReference";
+import { withOrgCreator } from "./OrgCreator";
 import type { Card } from "./target";
 import { DeskContext } from "./target";
 import { useInsight } from "./use-insight";
@@ -129,6 +131,7 @@ export function WorkbenchChatArea({
   openPeerMessages,
 }: WorkbenchController & { embedded: boolean }) {
   const desk = useContext(DeskContext);
+  const mail = useContext(MailContext);
   const space = spaces?.find((s) => s.id === active?.spaceId);
 
   const waitingForTarget =
@@ -429,8 +432,22 @@ export function WorkbenchChatArea({
                     }
                     dictationTranscribe={voiceStatus?.transcribe}
                     artifactTarget={view.artifactTarget}
-                    mentionTargets={composerMentionTargets}
-                    agentSkills={agentSkills}
+                    mentionTargets={
+                      mail && !inGroup && !groupId && active && mail.space === active.spaceId
+                        ? [...composerMentionTargets, mailMentionTarget()]
+                        : composerMentionTargets
+                    }
+                    onMailMention={
+                      mail &&
+                      !inGroup &&
+                      !groupId &&
+                      active &&
+                      activeSnapshot?.threadId === active.threadId &&
+                      mail.space === active.spaceId
+                        ? () => void mail.pick(active.threadId)
+                        : undefined
+                    }
+                    agentSkills={personal ? withOrgCreator(agentSkills) : agentSkills}
                     onSlashOpen={refreshAgentSkills}
                     openSettings={openSettings}
                     openChatSettings={openChatSettings}

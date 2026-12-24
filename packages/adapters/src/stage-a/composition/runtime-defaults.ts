@@ -10,6 +10,7 @@ import {
   clipHarnessInstructions,
   HarnessCompileError,
   HarnessEnvelopeCompiler,
+  organizationCreator,
   ScopeSchema,
 } from "@rakazo/contracts/stage-a";
 import { ClientError, dayZeroMode, legacyNeutral } from "@rakazo/core";
@@ -37,6 +38,7 @@ import {
 } from "./source-guard.js";
 
 export function currentSkillId(value: unknown) {
+  if (value === organizationCreator.name) return organizationCreator.id;
   const canonical = Reflect.get(stageDb, "canonicalSkillId");
   return typeof value === "string" && typeof canonical === "function"
     ? (canonical(value) as string)
@@ -113,6 +115,8 @@ export function projectRuntimeSkills(
     disabled,
   };
   // A and C ship independently. Never send an unprojected catalogue to a terminal.
+  if (!terminal && mainBot && !organization && s.channel === "native")
+    return stageDb.readableProjection(context, bindings);
   const projectSkills = Reflect.get(stageDb, "projectSkills");
   if (typeof projectSkills === "function") {
     const { active, governance } = projectSkills(context, bindings) as {
@@ -184,6 +188,9 @@ export async function runtimePosition(
       ? !permissionMode && skills.some((k) => k.skill.startsWith("platform:gov:"))
       : !permissionMode && skills.some((k) => k.name === x.name && !k.skill.startsWith("builtin:")),
   );
+  const router = index.findIndex((entry) => entry.name === "platform:gov:router");
+  if (router >= 0 && projected.some((x) => x.skill === organizationCreator.id))
+    index[router] = { ...index[router]!, purpose: organizationCreator.index };
   const content = measurePosition([six[0], six[1], six[2], six[3], index, six[5]], 8192);
   return { effective, personal, role, skills: projected, content };
 }

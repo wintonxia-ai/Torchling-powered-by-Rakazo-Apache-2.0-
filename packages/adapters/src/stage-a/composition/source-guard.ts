@@ -26,7 +26,13 @@ type ReadRow = Source & {
   rules_schema_version?: unknown;
   source_sha256?: unknown;
 };
-type Verified = { digest: string; rules?: PolicyLayer; origin: string; binding: string };
+type Verified = {
+  digest: string;
+  rules?: PolicyLayer;
+  origin: string;
+  binding: string;
+  boundContent?: boolean;
+};
 const verified = new WeakMap<Source, Verified>();
 const published = new WeakSet<Source>();
 export function currentPolicy(sources: readonly Source[]) {
@@ -65,6 +71,7 @@ function verifyArtifact(row: ReadRow, scope: Scope, source: Source) {
   if (a.rules.sourceSha256 && policySha256(source.content) !== a.rules.sourceSha256)
     invalidSource();
   verified.set(source, {
+    boundContent: !!a.rules.sourceSha256,
     digest: a.digest,
     rules: compiledPolicyLayer(a.rules),
     origin: a.origin,
@@ -80,6 +87,14 @@ export function sourceBasis(sources: readonly Source[]) {
 }
 export function defaultPolicy(sources: readonly Source[]) {
   return sources.includes(baseline) ? baselinePolicy : "";
+}
+// A compiled prompt may truncate a format instruction. Only inspect the original
+// when it belongs to this publication (and matches its artifact, if present).
+export function replyPolicy(sources: readonly Source[]) {
+  const source = sources.find((x) => published.has(x));
+  if (!source) return "";
+  const artifact = verified.get(source);
+  return !artifact || artifact.boundContent ? source.content : artifact.digest;
 }
 // Only a freshly read tenant row can contribute a trusted cloud policy.
 // Keep both ends of a long publication within the native prompt budget.

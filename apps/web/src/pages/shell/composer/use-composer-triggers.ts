@@ -206,6 +206,7 @@ export function useComposerTriggers({
 
   return {
     knownMentions,
+    mentionQuery,
     setMentionQuery,
     setMentionHighlightKey,
     setSlashQuery,

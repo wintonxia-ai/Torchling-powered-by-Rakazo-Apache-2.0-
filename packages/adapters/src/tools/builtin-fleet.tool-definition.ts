@@ -578,7 +578,7 @@ export const orgProposalTools = {
   workflow: {
     name: "propose_org_workflow",
     description:
-      "拟定组织流程。交付前一节点必须由本人复核，reviewNodeId 指定该节点，更新须给出 baseVersion。",
+      "拟定组织流程。工作单用 order，普通任务用 task。交付前一节点必须由本人复核，reviewNodeId 指定该节点，更新须给出 baseVersion。",
   },
   member_bot: {
     name: "propose_org_member_assign",

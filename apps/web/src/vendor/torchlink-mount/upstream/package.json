@@ -1,0 +1,35 @@
+{
+  "name": "@torchlink/torchling-mount",
+  "version": "2.7.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./style.css": "./dist/style.css"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "vite build && tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@torchlink/core-sdk": "workspace:*",
+    "@torchlink/http-adapter": "workspace:*",
+    "@torchlink/views": "workspace:*",
+    "lucide-react": "^0.483.0"
+  },
+  "peerDependencies": {
+    "@tanstack/react-query": "^5.69.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  }
+}

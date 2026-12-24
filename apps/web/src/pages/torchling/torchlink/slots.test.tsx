@@ -265,6 +265,34 @@ it("renders the real embedded mailbox and ledger without the standalone shell or
   await click("查看成员详情");
   await ready("/w/org/ai-orgs/bots/b2?panel=card");
 });
+
+it("keeps the ready mailbox through a pending status reset and drops it on a negative result", async () => {
+  await show(mail);
+  await ready("收件箱");
+  const mount = host.querySelector(".torchlink-mount-root");
+  expect(mount).not.toBeNull();
+  const probe = deferred<Response>();
+  const serve = request.getMockImplementation()!;
+  request.mockImplementation((url, init) =>
+    String(url) === status ? probe.promise : serve(url, init),
+  );
+  const queryKey = ["torchling", "u", "torchlink", "home", "status"];
+  let reset: Promise<void> | undefined;
+  await act(async () => {
+    reset = root.queryClient.resetQueries({ queryKey });
+    await flush();
+  });
+  expect(root.queryClient.getQueryState(queryKey)?.status).toBe("pending");
+  expect(host.querySelector(".torchlink-mount-root")).toBe(mount);
+  expect(host.textContent).not.toMatch(/正在加载邮件|尚未配置/);
+  await act(async () => {
+    probe.resolve(Response.json({ configured: false }));
+    await reset;
+  });
+  await ready("企业邮箱尚未配置");
+  expect(host.querySelector(".torchlink-mount-root")).toBeNull();
+});
+
 async function retryMail() {
   const action = host.querySelector<HTMLButtonElement>('[role="alert"] button');
   expect(action?.textContent).toBe("重新加载");
@@ -653,6 +681,7 @@ it.each([true, false])(
     expect(dialog.textContent).toContain("新建日程");
     expect(dialog.querySelector("input")).toBeTruthy();
     expect(dialog.textContent).toContain("创建日程");
+    expect(dialog.textContent).toContain("已开启：开始前 15 分钟站内提醒");
     expect(request.mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(
       true,
     );

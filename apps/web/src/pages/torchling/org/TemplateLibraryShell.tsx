@@ -26,6 +26,7 @@ import { TorchlingModal } from "../../../components/TorchlingModal";
 import { ApplyTemplate, Seats, verbs } from "./ApplyTemplate";
 import { CurrentNorm } from "./CurrentNorm";
 import { DesignHistory, SpecIndex, StandardManager } from "./LibraryHistory";
+import { NormCustomizer } from "./NormCustomizer";
 import { NormReviewNotice, PublicTemplateDetail } from "./PublicTemplateDetail";
 import type { Design, Family, Payload, Preview, Template } from "./studio";
 import {
@@ -412,6 +413,7 @@ export function TemplateLibraryShell({ family }: { family: Family }) {
           aria-label="搜索模板"
         />
         {family === "norms" && <CurrentNorm />}
+        {family === "norms" && <NormCustomizer />}
         {canEdit ? (
           <Button onClick={newDesign} disabled={family !== "norms" && !query.data.writes}>
             <Plus />
@@ -581,7 +583,7 @@ export function TemplateLibraryShell({ family }: { family: Family }) {
           selected && (
             <>
               <p className="text-body-sm text-muted-foreground">
-                v{selected.revision}　
+                v{selected.revision} ·{" "}
                 {selected.origin
                   ? `源自 ${selected.origin.name} v${selected.origin.version}`
                   : families[family]}

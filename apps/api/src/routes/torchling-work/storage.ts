@@ -7,6 +7,7 @@ import { check, WorkError } from "./model.js";
 type Table =
   | "quick_work"
   | "native_events"
+  | "event_invite_outbox"
   | "a_w5_collab_sealed_bodies"
   | "a_w5_work_supplements"
   | "workbench_turns"

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   BotCommunicationPassportCard,
@@ -123,15 +123,17 @@ export function Mail({
 }) {
   const navigate = useNavigate();
   const [adapter, setAdapter] = useState<MailAdapter>();
+  const startup = useRef(onStartup);
+  startup.current = onStartup;
   useEffect(() => {
     const controller = new AbortController();
     setAdapter(
       new MailAdapter(spaceId, controller.signal, (result) => {
-        if (!controller.signal.aborted) onStartup(result);
+        if (!controller.signal.aborted) startup.current(result);
       }),
     );
     return () => controller.abort();
-  }, [spaceId, onStartup]);
+  }, [spaceId]);
   const visible = bridge?.visible ?? true;
   useLayoutEffect(() => {
     if (!visible) adapter?.stopReads();

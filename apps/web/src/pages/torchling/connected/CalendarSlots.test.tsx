@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { defaultScheduler, notifyManager } from "@tanstack/react-query";
 import { act } from "react";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createQueryRoot } from "../../../lib/query/query-root.test-support";
 import { CalendarSection } from "./CalendarSection";
@@ -52,21 +53,23 @@ async function show(items: CalendarEvent[], tutorial = false) {
   );
   await act(async () =>
     root.render(
-      <CalendarSection
-        heading="日程"
-        uid="u"
-        spaceId="s"
-        account={{
-          id: tutorial ? "" : accountId,
-          state: tutorial ? "revoked" : "connected",
-          displayName: "",
-          providerLabel: "",
-        }}
-        onUnauthorized={vi.fn()}
-        contentAvailable={!tutorial}
-        preview={!tutorial}
-        tutorial={tutorial}
-      />,
+      <MemoryRouter>
+        <CalendarSection
+          heading="日程"
+          uid="u"
+          spaceId="s"
+          account={{
+            id: tutorial ? "" : accountId,
+            state: tutorial ? "revoked" : "connected",
+            displayName: "",
+            providerLabel: "",
+          }}
+          onUnauthorized={vi.fn()}
+          contentAvailable={!tutorial}
+          preview={!tutorial}
+          tutorial={tutorial}
+        />
+      </MemoryRouter>,
     ),
   );
 }
@@ -192,6 +195,31 @@ it("shares a single track for each of 24 hours across the axis and seven days, e
   expect(
     request.mock.calls.some(([url]) => decodeURIComponent(String(url)).includes("安排5")),
   ).toBe(true);
+});
+
+it("opens the requested schedule date from the URL", async () => {
+  await act(async () =>
+    root.render(
+      <MemoryRouter initialEntries={["/w/schedule?date=2026-12-20"]}>
+        <CalendarSection
+          heading="日程"
+          uid="u"
+          spaceId="s"
+          account={{
+            id: accountId,
+            state: "connected",
+            displayName: "",
+            providerLabel: "",
+          }}
+          onUnauthorized={vi.fn()}
+          contentAvailable
+          preview
+        />
+      </MemoryRouter>,
+    ),
+  );
+  expect(host.querySelector('[aria-label="日视图"]')).toBeTruthy();
+  expect(host.textContent).toMatch(/12\/20|2026年12月20日/);
 });
 
 it("keeps the selected day scrollable through the last appointment on small screens", async () => {

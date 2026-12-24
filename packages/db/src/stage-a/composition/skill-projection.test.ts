@@ -150,6 +150,27 @@ it("gates MCP and old read IDs without changing revision, digest or the 8 baseli
     });
   }
 });
+it("reserves organization creation for a verified private main bot with live skill access", () => {
+  const main = { ...cloud, spaceKind: "private", mainBot: true, roleId: "ROLE-001" } as const;
+  const name = "torchling-org-creator";
+  const creator = (patch: SkillContext) =>
+    readableProjection({ ...main, ...patch }, originals).find((x) => x.name === name);
+  expect(creator({})).toMatchObject({
+    runtime_capability: "prompt-only",
+    sourceKind: "platform_builtin",
+    body: expect.stringContaining("propose_ai_org"),
+  });
+  for (const override of [
+    { mainBot: false },
+    { governanceEligible: false },
+    { disabled: true },
+    { terminal: true },
+    { spaceKind: "organization" },
+    { channel: "service" },
+    { roleId: "ROLE-012" },
+  ] as const)
+    expect(creator(override)).toBeUndefined();
+});
 it("only expands governance under intent and keeps tool-only decision separate", () => {
   const root = { ...cloud, roleId: "ROLE-001" };
   const read = (c: SkillContext) => readableProjection({ ...root, ...c }, originals);

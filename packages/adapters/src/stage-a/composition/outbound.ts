@@ -99,6 +99,7 @@ function afterTools(
   step: StepRequest,
   tail: Context["messages"],
   expected: Row[],
+  chat: boolean,
   sentTools?: readonly StepRequest["tools"][],
 ) {
   let round = 0;
@@ -143,6 +144,8 @@ function afterTools(
       const calls = message.content.filter((p) => p.type === "toolCall");
       const content = message.content
         .filter((p) => p.type === "text")
+        // Pi omits whitespace-only blocks, but preserves every byte of nonblank text.
+        .filter((p) => !chat || p.text.trim().length > 0)
         .map((p) => p.text)
         .join("");
       if (!calls.length) invalid("call-missing", index);
@@ -199,7 +202,7 @@ export function checkBody(
   const { history, prompt } = encodeConversation(step);
   const rows: Row[] = [...history, { role: "user", content: prompt }];
   if (history[0]?.role === "assistant") rows.unshift({ role: "user", content: CONVERSATION_START });
-  const projected = afterTools(step, attempt?.tail ?? [], rows, sentTools);
+  const projected = afterTools(step, attempt?.tail ?? [], rows, chat, sentTools);
   // Pi serializes required placeholders before the compatibility pass. They
   // prevent adjacent assistant messages from being merged as plain text.
   const serialized =

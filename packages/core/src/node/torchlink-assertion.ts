@@ -1,6 +1,7 @@
 import type { KeyObject } from "node:crypto";
 import { createHash, createHmac, createPrivateKey, randomUUID, sign } from "node:crypto";
 import { firstAccountEmailSchema } from "@rakazo/contracts";
+import { deadlineSignal } from "../primitives/async.js";
 import { readBoundedJsonResponse } from "../primitives/http-response.js";
 
 type SigningKey = { alg: "HS256"; secret: string } | { alg: "EdDSA"; key: KeyObject; kid?: string };
@@ -174,4 +175,51 @@ export async function liveMail(scope: Scope, thread: string, message: string) {
     tainted: true as const,
     contentDigest: createHash("sha256").update(JSON.stringify(value)).digest("hex"),
   };
+}
+
+type InvitationCall =
+  | { operation: "preview"; body: object }
+  | { operation: "confirm"; body: object; idempotencyKey: string }
+  | { operation: "status"; deliveryId: string };
+
+export class InvitationError extends Error {
+  constructor(
+    readonly status: number,
+    readonly reason?: string,
+  ) {
+    super("CALENDAR_INVITATION");
+  }
+}
+
+// No general proxy, cookies, bearer tokens, caller-selected organizer or HS256 fallback.
+export async function calendarInvitation(scope: Scope, call: InvitationCall): Promise<unknown> {
+  const config = configuration(process.env);
+  if (typeof config === "string" || config.signingKey.alg !== "EdDSA")
+    throw new InvitationError(503, "unconfigured");
+  const url = new URL(config.base);
+  url.pathname +=
+    "/calendar/invitations/" +
+    (call.operation === "status" ? encodeURIComponent(segment(call.deliveryId)) : call.operation);
+  if (call.operation === "status") url.searchParams.set("syncReplies", "1");
+  const headers = new Headers({ "X-TorchLink-Host-Assertion": issueAssertion(config, scope) });
+  if (call.operation !== "status") headers.set("Content-Type", "application/json");
+  if (call.operation === "confirm") headers.set("Idempotency-Key", call.idempotencyKey);
+  const signal = deadlineSignal(15000);
+  const response = await fetch(url, {
+    method: call.operation === "status" ? "GET" : "POST",
+    headers,
+    body: call.operation === "status" ? undefined : JSON.stringify(call.body),
+    redirect: "error",
+    cache: "no-store",
+    signal,
+  });
+  if (response.status !== 200) {
+    if (response.status === 409) {
+      const body = await readBoundedJsonResponse<{ reason?: string }>(response, 16384, signal);
+      throw new InvitationError(409, body?.reason);
+    }
+    await response.body?.cancel();
+    throw new InvitationError(response.status);
+  }
+  return readBoundedJsonResponse(response, 262144, signal);
 }

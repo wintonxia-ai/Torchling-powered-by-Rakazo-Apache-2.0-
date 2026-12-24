@@ -54,6 +54,7 @@ import type { PaidTools } from "./paid-tools.js";
 import { defaultExpression, injectedPersona } from "./persona-prompt.js";
 import { policyRead, policyReadTool, registerPolicyRead } from "./policy-read.js";
 import { regression } from "./regression.js";
+import { replyHistory } from "./reply-marker.js";
 import { reviewServices } from "./review.js";
 import { currentSkillId, explicitSkill } from "./runtime-defaults.js";
 import { skillProcedure, skillTimeTail } from "./skill-version.prompt.js";
@@ -467,7 +468,8 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
             return resolveSkill(args, skills);
           },
           async assemble(step, _ctx, _signal, requiredRefs = []) {
-            const { history, latest } = conversation(step);
+            const prior = s.channel === "service" ? replyHistory(step.history) : step.history;
+            const { history, latest } = conversation({ ...step, history: prior });
             if (!greeting && s.channel === "native" && mounted.length)
               latest.push({
                 body: skillTimeTail(zone),

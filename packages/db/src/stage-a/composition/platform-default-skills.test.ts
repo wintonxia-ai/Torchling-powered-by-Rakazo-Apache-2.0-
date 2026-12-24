@@ -23,7 +23,7 @@ const first = builtin[0]!;
 it("locks seven UTF-8 documents and rejects empty guides", () => {
   expect(Object.isFrozen(builtin) && builtin.every((x) => Object.isFrozen(x))).toBe(true);
   expect(builtin.map((x) => x.version)).toEqual([
-    "08f37aa1b61ea4c9086de2f0ebee7962543aa736121903076df590f2fef5a924",
+    "3a37b239f2a8251df4c83539325d2749a624166fc047b6217fab3b41505f2a32",
     "eac4cd8e24cdf67cded8233948a3d25657425bd1e96dab48b8bc0737c470301b",
     "44ca1ece768f5e1b7804d34704bea364f9a3d4a0369d9546628f3857d08b7291",
     "1354f3826eb30e6f82f157d5816012c471af49550871b465d5b2fe1d451c12c2",

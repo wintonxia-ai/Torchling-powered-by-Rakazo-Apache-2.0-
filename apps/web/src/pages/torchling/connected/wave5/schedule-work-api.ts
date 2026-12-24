@@ -59,6 +59,12 @@ export async function waveRequest<T>(
   if (!res.ok || !result || result.ok === false) {
     const reason = result?.reason ?? "";
     const messages: Record<string, string> = {
+      MAILBOX_UNAVAILABLE: "企业邮箱尚未开通，未发送邀请。日程已保留在本地。",
+      MAIL_NOT_CONFIGURED: "未配置企业邮件服务，仅保留本地日程。",
+      INVITE_PENDING: "请先在邮件邀请中核实待确认的投递结果。",
+      INVITE_CONFLICT: "邀请内容或版本已变更，请重新预览。",
+      INVITE_UNAVAILABLE: "暂时无法核实邀请，请稍后刷新。",
+      INVALID_INVITATION: "请检查收件人和日程。",
       DST_NONEXISTENT_LOCAL_TIME: "当地没有这个时刻，请重新选择。",
       DST_AMBIGUOUS_LOCAL_TIME: "当地时间重复，请明确选择时差。",
       STALE_ATTEMPT_RECOVERY_FORBIDDEN: "轮次已切换，历史现场只可查看。",

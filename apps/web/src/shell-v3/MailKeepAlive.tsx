@@ -15,7 +15,9 @@ import {
   useRef,
   useState,
 } from "react";
+import { useNavigate } from "react-router-dom";
 import { TorchlingModal } from "../components/TorchlingModal";
+import { isoDay } from "../pages/torchling/connected/model";
 import {
   capabilities,
   command,
@@ -27,6 +29,11 @@ import {
 import { MailSlot } from "../pages/torchling/torchlink/slots";
 import { useNavigationAccess } from "./navigation-cache";
 import { useWorkspace } from "./workspace-context";
+
+const reminderNote = "已开启：开始前 15 分钟站内提醒";
+function scheduleWhen(start: Date) {
+  return `${start.getFullYear()}年${start.getMonth() + 1}月${start.getDate()}日 ${String(start.getHours()).padStart(2, "0")}:${String(start.getMinutes()).padStart(2, "0")}`;
+}
 
 const Fallback = lazy(async () => ({
   default: (await import("../pages/torchling/connected/ConnectedPage")).ConnectedPage,
@@ -46,7 +53,22 @@ type Pending = { req: Action; finish: (result: Result) => void };
 export function MailKeepAlive({ children }: { children: ReactNode }) {
   const { data, denied, activeSpaceId, route } = useWorkspace();
   const access = useNavigationAccess();
-  const space = activeSpaceId ?? "";
+  const scopeKey = `${data.uid}:${access.org ?? location.origin}:${access.sessionEpoch}:${access.permissionEpoch}`;
+  const allowed = !denied && !access.blocked && (!access.uid || access.uid === data.uid);
+  const live =
+    allowed && data.spaces.some((s) => s.id === activeSpaceId) ? (activeSpaceId ?? "") : "";
+  // Keep the last mailbox while switching conversations within the same access scope.
+  const held = useRef({ scopeKey, space: live });
+  if (
+    !allowed ||
+    held.current.scopeKey !== scopeKey ||
+    (held.current.space && !data.spaces.some((s) => s.id === held.current.space))
+  ) {
+    held.current = { scopeKey, space: live };
+  } else if (live && (route !== "workbench" || !held.current.space)) {
+    held.current.space = live;
+  }
+  const space = route === "workbench" ? held.current.space || live : live;
   const id = mailKey(
     data.uid,
     access.org ?? location.origin,
@@ -56,10 +78,10 @@ export function MailKeepAlive({ children }: { children: ReactNode }) {
     access.permissionEpoch,
   );
   const [commands, setCommands] = useState<{ id: string; value: Commands }>();
-  const allowed = !denied && !access.blocked && !!space && (!access.uid || access.uid === data.uid);
+  const enabled = allowed && !!space;
   return (
-    <MailContext.Provider value={allowed && commands?.id === id ? commands.value : null}>
-      {allowed && (
+    <MailContext.Provider value={enabled && commands?.id === id ? commands.value : null}>
+      {enabled && (
         <Panel key={id} id={id} visible={route === "mail"} space={space} bind={setCommands} />
       )}
       {children}
@@ -79,6 +101,7 @@ function Panel({
 }) {
   const { data, directory } = useWorkspace();
   const cache = useQueryClient();
+  const navigate = useNavigate();
   const handle = useRef<TorchlingMountHandle | null>(null);
   const mailbox = useRef("");
   const target = useRef<{ requestId: string; thread: string } | undefined>(undefined);
@@ -181,14 +204,28 @@ function Panel({
         typeof value.resourceRef !== "string"
       )
         throw Error();
-      if (req.type !== "mail.referenceSelected")
-        toast.success(
-          req.type === "mail.saveAttachment"
-            ? "已转存附件"
-            : req.type === "mail.toTask"
-              ? "已创建个人任务"
-              : "已创建日程",
-        );
+      if (req.type !== "mail.referenceSelected") {
+        if (req.type === "mail.toSchedule" && choice.start) {
+          const day = isoDay(choice.start);
+          toast.success(
+            `已创建日程：${scheduleWhen(choice.start)} 至 ${scheduleWhen(new Date(choice.start.getTime() + 3600000))}`,
+            {
+              duration: 15000,
+              action: {
+                label: "查看日程",
+                onClick: () => navigate(`/w/schedule?date=${day}`),
+              },
+            },
+          );
+        } else
+          toast.success(
+            req.type === "mail.saveAttachment"
+              ? "已转存附件"
+              : req.type === "mail.toTask"
+                ? "已创建个人任务"
+                : "已创建日程",
+          );
+      }
       void cache.invalidateQueries({ queryKey: ["torchling", data.uid] });
       return result(req.requestId, "created", value.resourceRef);
     } catch {
@@ -219,6 +256,14 @@ function Panel({
         ),
       );
       setReady(true);
+      return;
+    }
+    if (req.type === "mail.inviteStatus") {
+      // Treat the envelope as a hint only. Never forward its payload or create a calendar entry.
+      if (mailbox.current && req.mailboxId === mailbox.current)
+        void cache.invalidateQueries({
+          queryKey: ["torchling", data.uid, "native-events", space, "invitations"],
+        });
       return;
     }
     if (req.type === "mail.draftSaved") {
@@ -371,10 +416,17 @@ function Confirm({
           onValueChange={setDisk}
         />
       ) : (
-        <FieldLabel>
-          {schedule ? "开始时间（不邀请他人）" : "截止时间"}
-          <Input type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} />
-        </FieldLabel>
+        <>
+          <FieldLabel>
+            {schedule ? "开始时间（不邀请他人）" : "截止时间"}
+            <Input type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} />
+          </FieldLabel>
+          {schedule && (
+            <p role="status" className="text-body-sm text-muted-foreground">
+              {reminderNote}
+            </p>
+          )}
+        </>
       )}
     </TorchlingModal>
   );

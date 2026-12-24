@@ -15,6 +15,7 @@ import {
 const scope = {
   trigger: "user",
   allowHandoff: true,
+  cleanOwnerTurn: async () => true,
   botId: "b",
   spaceId: "s",
   userId: "u",
@@ -113,6 +114,23 @@ function fixture() {
   } as unknown as Deps;
   return { gate: evolutionGate(runtime, bound, "run"), team, policy, deps, request, query };
 }
+it("keeps workflow and member proposals on the authorized organization leader only", async () => {
+  vi.stubEnv("TORCHLING_AI_ORG_EVOLUTION_PROPOSALS", "1");
+  const { gate, deps, request, policy, query } = fixture();
+  policy.allowedKinds = ["workflow", "member_bot", "create_ai_org"];
+  const original = query.getMockImplementation()!;
+  query.mockImplementation(async (sql) =>
+    sql.includes("allowed_kinds FROM")
+      ? { rows: [{ allowed_kinds: policy.allowedKinds }] }
+      : original(sql),
+  );
+  const result = await gate.equip(deps, scope, request);
+  expect(result.tools.map((t) => t.name)).toEqual([
+    inspectName,
+    "propose_org_workflow",
+    "propose_org_member_assign",
+  ]);
+});
 it("rejects a member Bot, another organization and an expired Pi lease", async () => {
   vi.stubEnv("TORCHLING_AI_ORG_EVOLUTION_PROPOSALS", "1");
   const { gate, team, deps, request, policy } = fixture();

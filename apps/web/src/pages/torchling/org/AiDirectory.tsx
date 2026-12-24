@@ -25,6 +25,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Notice } from "../../../components/Notice";
 import { TorchlingModal } from "../../../components/TorchlingModal";
 import type { Directory as WorkspaceDirectory } from "../../../shell-v3/directory";
+import { OrgCreator } from "../../../shell-v3/workbench/OrgCreator";
 import { usePrivateBotCreation } from "../../../shell-v3/workbench/private-bot";
 import { useWorkspace } from "../../../shell-v3/workspace-context";
 import { AiOrganizations } from "../../role-workbench/ai-organizations";
@@ -482,6 +483,9 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
     roster.bots.filter(
       (b) => b.kind === id || b.team === id || (id === "public" && b.kind === "project"),
     );
+  const main = items("private").find(
+    (b) => b.main && b.space === rosterHome && !b.pending && !b.linked,
+  );
   const botLabel = useBotLabel(roster);
   const list = items(selected);
   const bot =
@@ -573,6 +577,12 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
         </div>
         {expanded && (
           <div className="ms-2 border-s ps-1">
+            {main && (
+              <OrgCreator
+                botId={main.id}
+                openChat={() => navigate(`/w/workbench/${encodeURIComponent(main.id)}`)}
+              />
+            )}
             {roster.teams.map((t) => (
               <Branch
                 key={t.id}

@@ -16,7 +16,8 @@ import {
 import { skipToken, useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import type { ReactNode } from "react";
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { Notice } from "../../../components/Notice";
 import { TorchlingModal } from "../../../components/TorchlingModal";
 import { useExternalLayer } from "../torchlink/external-layer";
@@ -309,11 +310,28 @@ export function CalendarSection({
   preview: boolean;
 }) {
   const today = new Date();
+  const [params] = useSearchParams();
+  const dateParam = params.get("date");
   const [creating, setCreating] = useState<Slot | null>(null);
   const [nativeSpace, chooseSpace] = useState(spaceId);
   const [inspected, inspect] = useState("");
-  const [selected, pick] = useState(() => plusDays(today, 0));
+  const [selected, pick] = useState(() => {
+    if (dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam)) {
+      const [year, month, day] = dateParam.split("-").map(Number);
+      const next = new Date(year!, month! - 1, day);
+      if (!Number.isNaN(next.getTime())) return next;
+    }
+    return plusDays(today, 0);
+  });
   const [period, setPeriod] = useState<Period>("month");
+  useEffect(() => {
+    if (!dateParam || !/^\d{4}-\d{2}-\d{2}$/.test(dateParam)) return;
+    const [year, month, day] = dateParam.split("-").map(Number);
+    const next = new Date(year!, month! - 1, day);
+    if (Number.isNaN(next.getTime())) return;
+    pick(next);
+    setPeriod("day");
+  }, [dateParam]);
   const [search, setSearch] = useState("");
   const [hidden, setHidden] = useState<Set<string>>(() => new Set());
   const [previous, remember] = useState({ id: account.id, state: account.state, preview });
@@ -544,8 +562,8 @@ export function CalendarSection({
           个人日程读取失败，重试
         </Button>
       )}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
-        <aside className="flex min-w-0 shrink-0 flex-wrap gap-4 overflow-y-auto overscroll-contain border-e bg-dialog px-4 py-3 max-md:max-h-[min(20rem,42dvh)] max-md:pb-[max(1rem,env(safe-area-inset-bottom))] md:block md:w-[248px] md:space-y-5">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col max-md:gap-y-2 md:flex-row">
+        <aside className="flex min-w-0 shrink-0 flex-wrap gap-4 overflow-y-auto overscroll-contain border-e bg-dialog px-4 py-3 max-md:max-h-[min(24rem,46dvh)] max-md:gap-y-2 max-md:pb-[max(1rem,env(safe-area-inset-bottom))] md:block md:w-[248px] md:space-y-5">
           <div className="max-md:hidden">
             <MiniMonth day={selected} pick={pick} />
           </div>
@@ -595,7 +613,7 @@ export function CalendarSection({
               <section
                 aria-label="已选日期"
                 aria-live="polite"
-                className="min-w-0 w-full space-y-2 border-t pt-3 max-md:order-first max-md:shrink-0 max-md:pb-2"
+                className="min-w-0 w-full space-y-2 border-t pt-3 max-md:order-first max-md:max-h-24 max-md:shrink-0 max-md:overflow-y-auto max-md:pb-2"
               >
                 <SectionHeading variant="label">{dayLabel(selected)}</SectionHeading>
                 {selectedExternal}

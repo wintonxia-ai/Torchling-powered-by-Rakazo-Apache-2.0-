@@ -1,9 +1,4 @@
-export const organizationCreator = Object.freeze({
-  name: "torchling-org-creator",
-  runtime_capability: "prompt-only",
-  description: "本人希望建立私人协作组织、分配成员或设计流程",
-  body: "从本人主助手核对目标、交付边界、异常即停条件和本人具名复核。用 propose_ai_org 拟建含负责人在内一至五岗的组织，建组只扣组织额度。请在组织主助手用 propose_org_member_assign 追加或编入成员，优先复用。用 propose_org_workflow 提交流程，交付前须由本人复核。仅生成提案，待本人在独立确认卡核准后依据回执报告。",
-});
+export { organizationCreator } from "@rakazo/contracts/stage-a";
 export const metaCreationSkills = Object.freeze({
   "torchling-bot-creator": {
     runtime_capability: "prompt-only",

@@ -193,15 +193,15 @@ function workHandler(
           }
         }
         const op = operation(c, body);
-        const run = (ctx: Context) =>
-          op(
-            Object.assign(ctx, {
-              sessionId:
-                "sessionId" in session && typeof session.sessionId === "string"
-                  ? session.sessionId
-                  : null,
-            }),
+        const sessionId =
+          "sessionId" in session && typeof session.sessionId === "string"
+            ? session.sessionId
+            : null;
+        const transactAgain = <T>(fn: (fresh: Context) => Promise<T>) =>
+          transact(connectionPool, prisma, { org, spaceId, userId }, (fresh) =>
+            fn({ ...fresh, sessionId }),
           );
+        const run = (ctx: Context) => op(Object.assign(ctx, { sessionId, transactAgain }));
         const result = await runAsTenant(session.actor, async () => {
           const mode = wavePool(pool) && !write ? workReadMode(c) : "default";
           const ready = await transact(

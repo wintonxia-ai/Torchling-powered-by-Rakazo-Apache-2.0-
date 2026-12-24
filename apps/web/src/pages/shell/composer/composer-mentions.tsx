@@ -2,7 +2,7 @@ import { t } from "@lingui/core/macro";
 import type { ComposerMention, ComposerMentionBinding, SlashActionId } from "@rakazo/core";
 import { composerMentionSegments, mentionChipKey } from "@rakazo/core";
 import { BotAvatar, resolvePersonaColorDef } from "@rakazo/ui-web";
-import { Clock, Puzzle, X } from "lucide-react";
+import { Clock, Mail, Puzzle, X } from "lucide-react";
 import type { ComponentProps, ReactNode, Ref } from "react";
 import { Fragment } from "react";
 import { FALLBACK_BOT_COLOR } from "../chat/chat-shared";
@@ -19,6 +19,9 @@ export function slashActionLabel(id: SlashActionId) {
 }
 
 export function MentionOptionIcon({ mention }: { mention: ComposerMention }) {
+  if (mention.id === "torchling-mail-reference") {
+    return <Mail size={16} strokeWidth={1.7} className="shrink-0 text-muted-foreground" />;
+  }
   if (mention.kind === "routine") {
     return <Clock size={16} strokeWidth={1.7} className="shrink-0 text-muted-foreground" />;
   }

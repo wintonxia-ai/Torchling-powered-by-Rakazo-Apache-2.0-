@@ -9,6 +9,7 @@ import {
   composerSelectedMentions,
   mentionChipKey,
   newClientId,
+  removeComposerSlashQuery,
   replyAttachment,
   resolveComposerMentionEdit,
   resolveMentionPickerKey,
@@ -50,6 +51,7 @@ import { isFilePaste } from "../../../lib/composer/pending-attachments";
 import { usePageSession } from "../../../lib/pages/pages";
 import { hasOpenDialog } from "../../../lib/platform/has-open-dialog";
 import { useEventListener } from "../../../lib/use-event-listener";
+import { MAIL_MENTION_ID, MAIL_MENTION_NAME } from "../../../shell-v3/workbench/MailReference";
 import { ComposerReplyPreview } from "../chat/chat-context";
 import { previewMessageText } from "../chat/chat-shared";
 import { DockedComposer, noDock } from "../composer-v4/DockedComposer";
@@ -113,6 +115,7 @@ const ComposerBody = memo(function Composer({
   replyTargetName,
   onClearReply,
   mentionTargets,
+  onMailMention,
   agentSkills,
   onSlashOpen,
   onSlashAction,
@@ -178,6 +181,7 @@ const ComposerBody = memo(function Composer({
   const completedSelection = useRef<number | null>(null);
   const {
     knownMentions,
+    mentionQuery,
     setMentionQuery,
     setMentionHighlightKey,
     setSlashQuery,
@@ -317,6 +321,39 @@ const ComposerBody = memo(function Composer({
     composerFieldRef,
     expanded: measured,
   } = useComposerLayout(draft, selectedSkill !== null);
+  function takeMailMention() {
+    if (!onMailMention) return false;
+    const field = textareaRef.current;
+    const query = composerMentionQuery(
+      draft,
+      field?.selectionStart ?? draft.length,
+      field?.selectionEnd ?? draft.length,
+      knownMentions,
+      mentionBindings,
+    );
+    if (!query) return false;
+    markEdited();
+    const removed = removeComposerSlashQuery(draft, query, mentionBindings);
+    commitComposition({ text: removed.text, bindings: removed.bindings });
+    setMentionQuery(null);
+    setMentionHighlightKey(null);
+    pendingCaret.current = { start: removed.caret, end: removed.caret };
+    onMailMention();
+    return true;
+  }
+  function pickMention(mention: (typeof mentionOptions)[number]) {
+    if (onMailMention && mention.id === MAIL_MENTION_ID) {
+      takeMailMention();
+      return;
+    }
+    insertMention(mention);
+  }
+  const takeMailMentionRef = useRef(takeMailMention);
+  takeMailMentionRef.current = takeMailMention;
+  useEffect(() => {
+    if (!onMailMention || imeComposing || mentionQuery !== MAIL_MENTION_NAME) return;
+    takeMailMentionRef.current();
+  }, [imeComposing, mentionQuery, onMailMention]);
   const [caret, setCaret] = useState<number | null>();
   const quick = useQuickBar({
     caret,
@@ -715,7 +752,7 @@ const ComposerBody = memo(function Composer({
           listboxId={mentionListboxId}
           options={mentionOptions}
           activeIndex={activeMentionIndex}
-          onPick={insertMention}
+          onPick={pickMention}
           onHighlight={(mention) => setMentionHighlightKey(mentionChipKey(mention))}
         />
       ) : null}
@@ -902,7 +939,7 @@ const ComposerBody = memo(function Composer({
                   const mention = mentionOptions[action.index];
                   if (!mention) return;
                   event.preventDefault();
-                  insertMention(mention);
+                  pickMention(mention);
                   return;
                 }
                 if (action.type === "move") {

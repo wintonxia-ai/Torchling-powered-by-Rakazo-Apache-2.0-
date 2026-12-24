@@ -4,6 +4,7 @@ import { PLATFORM_DEFAULT_GOVERNANCE_SKILLS } from "@rakazo/db/stage-a";
 import { expect, it, vi } from "vitest";
 import type { Deps, Scope } from "../../models/torchling-router/turn-routing.js";
 import { failedSkillRef, resolveSkill } from "../composition/runtime.js";
+import { explicitSkill, projectRuntimeSkills } from "../composition/runtime-defaults.js";
 import type { Runtime } from "../composition/tenant.js";
 import { directEvolution, evolutionGate } from "./evolution-tools.js";
 
@@ -18,6 +19,7 @@ const main: BoundScope = {
 const scope = {
   trigger: "user",
   allowHandoff: true,
+  cleanOwnerTurn: async () => true,
   botId: "b",
   spaceId: "s",
   userId: "u",
@@ -25,7 +27,7 @@ const scope = {
   taskId: "task",
 } as Scope;
 const kinds = ["create_ai_org", "org_charter", "enterprise_standard"];
-async function tools(admin: boolean, leader: string) {
+async function equip(admin: boolean, leader: string, patch: Partial<Scope> = {}) {
   vi.stubEnv("TORCHLING_AI_ORG_EVOLUTION_PROPOSALS", "1");
   const query = async (sql: string) => {
     if (sql.includes("current_user as role"))
@@ -59,8 +61,69 @@ async function tools(admin: boolean, leader: string) {
     botId: "b",
     tools: [],
   } as unknown as AgentRunRequest;
-  return (await evolutionGate(runtime, main, "run").equip(deps, scope, request)).tools;
+  return evolutionGate(runtime, main, "run").equip(deps, { ...scope, ...patch }, request);
 }
+async function tools(admin: boolean, leader: string) {
+  return (await equip(admin, leader)).tools;
+}
+it("checks the live owner turn before granting and again before proposing", async () => {
+  let clean = true;
+  const owner = { cleanOwnerTurn: async () => clean };
+  const request = await equip(false, "b", owner);
+  expect(request.tools.some((tool) => tool.name === "propose_ai_org")).toBe(true);
+  clean = false;
+  await expect(request.executeTool!("propose_ai_org", {}, "call")).resolves.toMatchObject({
+    ok: false,
+    status: 403,
+  });
+  for (const patch of [owner, { cleanOwnerTurn: undefined }, { userId: "other" }]) {
+    expect((await equip(false, "b", patch)).tools.some((t) => t.name === "propose_ai_org")).toBe(
+      false,
+    );
+  }
+});
+it("resolves a private main bot slash command and skill_read to the same versioned guide", () => {
+  const skills = projectRuntimeSkills(
+    main,
+    "ROLE-001",
+    false,
+    PLATFORM_DEFAULT_GOVERNANCE_SKILLS,
+    undefined,
+    true,
+  );
+  const refs = skills.map(({ skill, revision, version, name }) => ({
+    name,
+    ref: { id: skill, rev: revision, digest: version },
+  }));
+  const name = "torchling-org-creator";
+  const named = explicitSkill(`/${name}\n起草`, refs);
+  expect(named?.ref.id).toBe("platform:gov:org-creator");
+  expect(resolveSkill({ skillId: name }, refs)).toBe(named);
+  expect(resolveSkill({ name }, refs)).toBe(named);
+  expect(() =>
+    resolveSkill(
+      { name },
+      refs.filter((x) => x !== named),
+    ),
+  ).toThrow("未挂载");
+});
+
+it("blocks another reviewer and a sixth position before submitting an organization proposal", async () => {
+  const request = await equip(false, "b");
+  const args = {
+    name: "组",
+    summary: "测试",
+    positioning: "支持",
+    charter: "核验",
+    leader: { templateId: "BOT-004" },
+  };
+  const propose = (extra: object) =>
+    request.executeTool!("propose_ai_org", { ...args, ...extra }, "call");
+  await expect(propose({ reviewerRef: "other" })).resolves.toMatchObject({ status: 403 });
+  await expect(propose({ initialMembers: Array(5).fill(args.leader) })).resolves.toMatchObject({
+    code: "META_ROLES",
+  });
+});
 it("restricts enterprise drafting to the personal administrator", async () => {
   const ordinary = [
     "inspect_personal_governance_state",

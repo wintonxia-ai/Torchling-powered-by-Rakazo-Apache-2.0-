@@ -44,6 +44,7 @@ export function ChatComposerArea({
   dictationTranscribe,
   artifactTarget,
   mentionTargets,
+  onMailMention,
   agentSkills,
   onSlashOpen,
   openSettings,
@@ -73,6 +74,7 @@ export function ChatComposerArea({
   dictationTranscribe: boolean | undefined;
   artifactTarget: ArtifactTarget;
   mentionTargets: ComposerProps["mentionTargets"];
+  onMailMention?: ComposerProps["onMailMention"];
   agentSkills: AgentSkillCatalogEntry[];
   onSlashOpen: () => void;
   openSettings: (section: SettingsSection) => void;
@@ -183,6 +185,7 @@ export function ChatComposerArea({
         replyTargetName={replyTargetName}
         onClearReply={composer.clearReply}
         mentionTargets={mentionTargets}
+        onMailMention={onMailMention}
         agentSkills={agentSkills}
         onSlashOpen={onSlashOpen}
         onSlashAction={(action) => {

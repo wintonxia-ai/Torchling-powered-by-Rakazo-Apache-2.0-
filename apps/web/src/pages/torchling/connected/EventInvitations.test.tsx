@@ -1,0 +1,188 @@
+// @vitest-environment jsdom
+import { flush } from "@rakazo/core/test-async";
+import { defaultScheduler, notifyManager } from "@tanstack/react-query";
+import { act } from "react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { QueryUserProvider } from "../../../lib/query/query";
+import { createQueryRoot } from "../../../lib/query/query-root.test-support";
+import { EventEditor } from "./EventEditor";
+import type { NativeEvent } from "./model";
+
+const event: NativeEvent = {
+  id: crypto.randomUUID(),
+  own: true,
+  revision: 1,
+  title: "设计评审",
+  notes: "",
+  startAt: "2027-01-04T02:00:00Z",
+  endAt: "2027-01-04T03:00:00Z",
+  timeZone: "Asia/Shanghai",
+  allDay: false,
+  seriesId: null,
+  occurrenceKey: null,
+  meetingId: null,
+  response: null,
+  reminded: false,
+};
+const people = [
+  { email: "planner@example.invalid", isExternal: false },
+  { email: "guest@example.org", isExternal: true },
+];
+const preview = {
+  title: event.title,
+  method: "REQUEST",
+  attendees: people,
+  startIso: event.startAt,
+  endIso: event.endAt,
+  tzid: event.timeZone,
+  previewDigest: "b".repeat(64),
+  proof: "a".repeat(64),
+  expiresAt: Date.now() + 60000,
+};
+const record = (replied = false) => ({
+  pending: null,
+  delivery: {
+    method: "REQUEST",
+    status: "sent",
+    revision: 1,
+    attendees: people.map((a, i) => ({
+      ...a,
+      deliveryStatus: "sent",
+      partstat: replied ? (i ? "TENTATIVE" : "ACCEPTED") : "NEEDS-ACTION",
+    })),
+  },
+});
+const send = vi.fn<typeof fetch>();
+let host: HTMLDivElement, root: ReturnType<typeof createQueryRoot>;
+beforeEach(() => {
+  notifyManager.setScheduler((fn) => fn());
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("fetch", send.mockReset());
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createQueryRoot(host);
+});
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  notifyManager.setScheduler(defaultScheduler);
+  vi.unstubAllGlobals();
+});
+async function show(extra: Partial<NativeEvent> = {}) {
+  await act(async () =>
+    root.render(
+      <QueryUserProvider value="owner">
+        <EventEditor
+          event={{ ...event, ...extra }}
+          scope={{ uid: "owner", spaceId: "space" }}
+          close={() => {}}
+        />
+      </QueryUserProvider>,
+    ),
+  );
+}
+async function click(label: string) {
+  const item = [...host.querySelectorAll<HTMLElement>("button,summary")].find((e) =>
+    e.textContent?.includes(label),
+  );
+  expect(item).toBeDefined();
+  await act(async () => {
+    item!.click();
+    await flush();
+  });
+}
+async function waitText(text: string) {
+  await vi.waitFor(async () => {
+    await act(flush);
+    expect(host.textContent).toContain(text);
+  });
+}
+async function input() {
+  await show();
+  await click("邮件邀请与回执");
+  await waitText("预览邮件邀请");
+  const field = host.querySelector<HTMLInputElement>("#invitation-emails")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+      field,
+      people.map((a) => a.email).join("，"),
+    );
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click("预览邮件邀请");
+}
+it("binds a separate confirmation to the isolated recipient preview and refreshes RSVP without another send", async () => {
+  send
+    .mockResolvedValueOnce(Response.json({ pending: null, delivery: null }))
+    .mockResolvedValueOnce(Response.json(preview))
+    .mockResolvedValueOnce(Response.json(record()))
+    .mockResolvedValueOnce(Response.json(record(true)));
+  await input();
+  await waitText("名单已隔离");
+  expect(host.textContent).toContain("外部 · guest@example.org");
+  expect(host.textContent).toContain("内部 · planner@example.invalid");
+  expect(host.textContent).not.toContain(preview.previewDigest);
+  expect(send).toHaveBeenCalledTimes(2);
+
+  await click("确认发送邀请");
+  await waitText("待回复");
+  expect(JSON.parse(String(send.mock.calls[2]?.[1]?.body))).toEqual({
+    ...JSON.parse(String(send.mock.calls[1]?.[1]?.body)),
+    previewDigest: preview.previewDigest,
+    proof: preview.proof,
+    expiresAt: preview.expiresAt,
+    confirmed: true,
+  });
+  await click("刷新回执");
+  await waitText("已接受");
+  expect(host.textContent).toContain("暂定");
+  expect(send.mock.calls.filter(([url]) => String(url).endsWith("/confirm"))).toHaveLength(1);
+});
+it("keeps the recipient draft and explains a missing mailbox", async () => {
+  send
+    .mockResolvedValueOnce(Response.json({ pending: null, delivery: null }))
+    .mockResolvedValueOnce(
+      Response.json({ ok: false, code: "MAILBOX_UNAVAILABLE" }, { status: 422 }),
+    );
+  await input();
+  await waitText("企业邮箱尚未开通");
+  expect(host.querySelector<HTMLInputElement>("#invitation-emails")?.value).toContain(
+    "guest@example.org",
+  );
+  expect(host.textContent).not.toContain("确认发送邀请");
+});
+it("never offers invitation controls for attendees or external mail", async () => {
+  await show({ own: false });
+  expect(host.textContent).not.toContain("邮件邀请");
+  await show({ source: "external_mail", tainted: true });
+  expect(host.textContent).not.toContain("邮件邀请");
+  expect(send).not.toHaveBeenCalled();
+});
+it("allows only explicit reconciliation for uncertain deliveries", async () => {
+  send
+    .mockResolvedValueOnce(
+      Response.json({
+        pending: {
+          method: "REQUEST",
+          previewDigest: preview.previewDigest,
+          recipients: people.map((p) => p.email),
+        },
+        delivery: null,
+      }),
+    )
+    .mockResolvedValueOnce(Response.json(record()));
+  await show();
+  await click("邮件邀请与回执");
+  await waitText("按原请求对账");
+  expect(host.textContent).not.toContain("预览邮件邀请");
+  expect(send).toHaveBeenCalledOnce();
+  await click("按原请求对账");
+  await waitText("待回复");
+  expect(send.mock.calls[1]?.[0]).toBe("/api/torchling/schedule/events/invite/reconcile");
+  expect(JSON.parse(String(send.mock.calls[1]?.[1]?.body))).toEqual({
+    eventId: event.id,
+    scope: "single",
+    confirmed: true,
+    previewDigest: preview.previewDigest,
+  });
+});

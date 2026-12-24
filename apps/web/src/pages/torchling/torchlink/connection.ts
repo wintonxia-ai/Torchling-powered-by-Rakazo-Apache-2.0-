@@ -7,7 +7,9 @@ export function useConnection(uid: string, spaceId?: string, enabled = true) {
     queryKey: ["torchling", uid, "torchlink", spaceId, "status"],
     enabled,
     retry: false,
-    gcTime: 0,
+    // Keep the last successful probe so a Keep-Alive remount does not flash loading.
+    gcTime: 300_000,
+    staleTime: 15_000,
     queryFn: async ({ signal }) => {
       const response = await fetch("/api/v1/torchling/torchlink/status", {
         credentials: "same-origin",

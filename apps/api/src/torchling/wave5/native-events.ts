@@ -5,7 +5,9 @@ import type {
   eventChange,
   eventConfirm,
   eventInvite,
+  eventInviteStatus,
   eventMeeting,
+  eventReconcile,
   eventWindow,
   NativeEvent,
   rescheduleEvent,
@@ -14,7 +16,15 @@ import type {
 import type { Context } from "../../routes/torchling-work/model.js";
 import { check, hash } from "../../routes/torchling-work/model.js";
 import { content } from "../../routes/torchling-work/storage.js";
-import { invite, refreshEvent } from "./event-delivery.js";
+import type { InvitationTarget } from "./event-delivery.js";
+import {
+  confirmInvitation,
+  invitationStatus,
+  previewInvitation,
+  reconcileInvitation,
+  refreshEvent,
+  requireSettled,
+} from "./event-delivery.js";
 import { instances, timing, wall } from "./event-series.js";
 
 export { instant } from "./event-series.js";
@@ -199,8 +209,7 @@ type Mutation =
   | Change
   | z.infer<typeof rescheduleEvent>
   | z.infer<typeof eventMeeting>
-  | z.infer<typeof respondEvent>
-  | z.infer<typeof eventConfirm>;
+  | z.infer<typeof respondEvent>;
 async function base(c: Context, x: Change, respond = false) {
   const r = await read(c, x.eventId, !respond);
   check(respond ? !r.own && r.response : r.own, 403);
@@ -213,16 +222,90 @@ async function base(c: Context, x: Change, respond = false) {
   check(x.scope === "single" || r.series_id, 400);
   return r;
 }
-export async function previewEvent(c: Context, x: z.infer<typeof eventInvite>) {
-  check(x.scope === "single", 400);
-  const event = await base(c, x);
-  check(!event.external_mail, 403);
-  return invite(c, await project(c, event), x.recipients);
+type TargetInput = z.infer<typeof eventInviteStatus> | z.infer<typeof eventInvite>;
+async function invitationTarget(
+  c: Context,
+  x: TargetInput,
+  lock: boolean,
+): Promise<InvitationTarget> {
+  check(x.scope === "single" || x.scope === "series", 400);
+  check(!("spaceId" in x) || !x.spaceId || x.spaceId === c.spaceId, 403);
+  const candidate = await read(c, x.eventId);
+  check(candidate.own && !candidate.external_mail, 403);
+  if (lock && candidate.series_id)
+    await c.tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", [
+      hash("event-series", ...actor(c), candidate.series_id),
+    ]);
+  const row = lock ? await read(c, x.eventId, true) : candidate;
+  check(row.own && !row.external_mail, 403);
+  if ("baseRevision" in x)
+    check(
+      !row.cancelled_at &&
+        row.revision === x.baseRevision &&
+        (row.occurrence_key?.toISOString() ?? null) === (x.occurrenceKey ?? null),
+    );
+  if (x.scope === "single")
+    return { event: await project(c, row), icalUid: row.id, revision: row.revision, rrule: null };
+  check(row.series_id && row.series_revision, 400);
+  const revision = Number(row.series_revision);
+  if ("baseRevision" in x) check(revision === x.seriesRevision);
+  const args = [...actor(c), row.series_id];
+  const { rows } = await c.tx.query<Row>(
+    select + " AND e.owner_user_id=$3 AND e.series_id=$4 ORDER BY e.occurrence_key",
+    args,
+  );
+  const first = rows[0];
+  check(first && rows.every((r) => r.own && !r.external_mail), 403);
+  const event = await project(c, first);
+  const {
+    rows: [series],
+  } = await c.tx.query<{ frequency: "daily" | "weekly" | "monthly"; occurrences: number }>(
+    "SELECT frequency,occurrences FROM torchling_planner.event_series WHERE org=$1 AND space_id=$2 AND owner_user_id=$3 AND id=$4",
+    args,
+  );
+  check(series);
+  // RRULE must describe all actual instances. Never silently reintroduce a local exception.
+  if ("baseRevision" in x) {
+    const expected = instances({
+      ...event,
+      repeat: { frequency: series.frequency, count: series.occurrences },
+    });
+    check(
+      rows.length === expected.length &&
+        rows.every(
+          (r, i) =>
+            !r.cancelled_at &&
+            r.time_zone === event.timeZone &&
+            r.start_at.toISOString() === expected[i]?.start &&
+            r.end_at.toISOString() === expected[i]?.end,
+        ),
+    );
+  }
+  return {
+    event,
+    icalUid: row.series_id,
+    revision,
+    rrule: "FREQ=" + series.frequency.toUpperCase() + ";COUNT=" + series.occurrences,
+  };
+}
+export async function previewEvent(c: Context, x: z.infer<typeof eventInvite>, key: Uint8Array) {
+  return previewInvitation(c, await invitationTarget(c, x, false), x, key);
+}
+export async function confirmEvent(c: Context, x: z.infer<typeof eventConfirm>, key: Uint8Array) {
+  const reload = (fresh: Context) => invitationTarget(fresh, x, true);
+  return confirmInvitation(c, await reload(c), x, key, reload);
+}
+export async function eventStatus(c: Context, x: z.infer<typeof eventInviteStatus>, sync = false) {
+  return invitationStatus(c, await invitationTarget(c, x, sync), sync);
+}
+export async function reconcileInvite(c: Context, x: z.infer<typeof eventReconcile>) {
+  check(x.confirmed === true, 403);
+  return reconcileInvitation(c, await invitationTarget(c, x, true), x.previewDigest);
 }
 export async function changeEvent(c: Context, action: string, x: Mutation) {
   return mutate(c, action, x, async () => {
     // Lock the whole series before any instance, regardless of which occurrence the caller selected.
-    if (!("response" in x) && !("recipients" in x)) {
+    if (!("response" in x)) {
       const candidate = await read(c, x.eventId);
       check(candidate.own, 403);
       if (candidate.series_id)
@@ -243,13 +326,8 @@ export async function changeEvent(c: Context, action: string, x: Mutation) {
       check(updated.rowCount === 1);
       return r.id;
     }
-    if ("recipients" in x) {
-      check(!r.external_mail, 403);
-      check(x.scope === "single", 400);
-      await invite(c, await project(c, r), x.recipients, x.previewHash);
-      return r.id;
-    }
     if ("meetingId" in x) {
+      await requireSettled(c, [r.id], r.series_id);
       check(x.scope === "single" && !r.meeting_id && !r.external_mail, 409);
       const linked = await c.tx.query(
         `UPDATE torchling_planner.native_events SET meeting_id=$5,updated_at=now(),revision=revision+1
@@ -272,6 +350,11 @@ export async function changeEvent(c: Context, action: string, x: Mutation) {
             )
           ).rows;
     const next = "startAt" in x ? timing({ ...x, allDay: r.all_day }) : null;
+    await requireSettled(
+      c,
+      rows.map((item) => item.id),
+      r.series_id,
+    );
     for (const item of rows) {
       if (x.scope === "single" || x.seriesRevision === undefined)
         check(item.revision === x.baseRevision, 409);

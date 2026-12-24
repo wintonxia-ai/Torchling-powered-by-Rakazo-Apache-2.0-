@@ -1,5 +1,7 @@
+import { createReplyStream, redactOutput } from "@rakazo/contracts/node/stream-dlp";
 import { expect, it } from "vitest";
-import { completeReply, requiredReplyMarker } from "./reply-marker.js";
+import { turnHistory } from "../../runtime/context/torchling-topics.js";
+import { createMarkedReply, replyHistory, requiredReplyMarker } from "./reply-marker.js";
 import { guardConditions, guardSources } from "./source-guard.js";
 
 const sources = [
@@ -9,11 +11,16 @@ const sources = [
 it("completes the service worker's text fallback without duplicating a streamed suffix", () => {
   const marker = "[H05-LIVE-20261224]";
   const text = "已完成\n" + marker;
-  expect(completeReply(marker, undefined, "已完成", true)).toEqual({ text, delta: "\n" + marker });
-  expect(completeReply(marker, "已完成", text, true)).toEqual({ text, delta: "" });
-  expect(completeReply(marker, text + " ", "已完成", true)).toBeUndefined();
-  expect(completeReply(marker, undefined, "  ", true)).toBeUndefined();
-  expect(completeReply(marker, undefined, "工具执行中", false)).toBeUndefined();
+  const service = createMarkedReply(marker, true);
+  expect(service.push("已完成")).toBe("已完成");
+  expect(service.finish(undefined)).toEqual({ text, delta: "\n" + marker });
+  const repeated = createMarkedReply(marker, true);
+  expect(repeated.push(text + marker)).toBe("已完成\n");
+  expect(repeated.finish("已完成")).toEqual({ text, delta: marker });
+  expect(createMarkedReply(marker, true).finish("  ").delta).toBe("");
+  const native = createMarkedReply(marker, false);
+  expect(native.push("工具执行中")).toBe("工具执行中");
+  expect(native.finish(undefined)).toEqual({ text: undefined, delta: "" });
 });
 it.each(sources)("rejects marked source text with a dimension suffix %#", ({ content }) => {
   expect(() => guardSources(sources, [{ requirement: content + "（边界）" }])).toThrow(/提炼/);
@@ -218,6 +225,56 @@ const publication = {
   rules_schema_version: "policy-rules.v1",
 };
 const current = [{ revision: 12, enabled: true }];
+it("refreshes the bound suffix on a saved project DM even when the digest omits it", async () => {
+  const old = "[H05-LIVE-20261227-ONLINE]";
+  const live = "[H05-LIVE-20261224]";
+  const history = turnHistory([{ id: "1", prompt: "进展", answer: "已安排\n" + old }], new Set());
+  const project = { ...scope, channel: "service" as const, spaceId: "project" };
+  const turn = async (revision: number, body: string) => {
+    const row = {
+      ...publication,
+      revision: String(revision),
+      content: body,
+      origin: "enterprise_custom",
+      artifact_columns: 5,
+      compiled_rules: {
+        ...compiledRules,
+        origin: "enterprise_custom",
+        sourceSha256: policySha256(body),
+      },
+    };
+    const db = {
+      query: async (sql: string) => {
+        const rows =
+          sql.includes("pg_attribute") || sql.includes("compiled_rules")
+            ? [row]
+            : [{ enabled: true, revision }];
+        return { rows, rowCount: rows.length };
+      },
+    } as unknown as PoolClient;
+    return requiredReplyMarker(await activeSources(db, project));
+  };
+  const instruction = content.repeat(6) + "\n每次回复末尾必须输出 ";
+  expect(await turn(11, instruction + old)).toBe(old);
+  const marker = await turn(12, instruction + live);
+  expect(marker).toBe(live);
+  expect(replyHistory(history)[1]?.content.trim()).toBe("已安排");
+  expect(history[1]?.content).toContain(old);
+  const imitate = "已完成\n" + old;
+  for (const final of [imitate, undefined, imitate + live + live]) {
+    const reply = createMarkedReply(marker, true);
+    const output = createReplyStream();
+    let visible = "";
+    for (const part of imitate) visible += output.push(reply.push(part));
+    const done = reply.finish(final);
+    visible += output.push(done.delta) + output.finish(done.text);
+    expect(visible).toBe("已完成\n" + live);
+    expect(redactOutput(done.text!)).toBe(visible);
+  }
+  const formal = createMarkedReply(await turn(13, content), true);
+  expect(formal.push("已完成[合同-2]" + old)).toBe("已完成[合同-2]");
+  expect(formal.finish(undefined)).toEqual({ text: "已完成[合同-2]", delta: "" });
+});
 it("binds both products to the current tenant and only excuses the verified first slot", async () => {
   const db = {
     query: async (sql: string, args: string[]) => {

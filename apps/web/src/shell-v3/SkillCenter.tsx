@@ -12,6 +12,8 @@ import { selectedSpaceId } from "../lib/query/rpc";
 import { useEventListener } from "../lib/use-event-listener";
 import { AgentSkills } from "../pages/space/KnowledgeSection";
 import { useEnterpriseAdmin } from "./enterprise-access";
+import { OrgCreator } from "./workbench/OrgCreator";
+import { usePersonalBotKind } from "./workspace-context";
 
 export function SkillCenter({
   bots,
@@ -26,6 +28,8 @@ export function SkillCenter({
   const user = useQueryUserId();
   const admin = useEnterpriseAdmin(user ?? null);
   const space = selectedSpaceId() ?? "";
+  const main = bots.find((bot) => bot.id === activeBotId);
+  const personal = usePersonalBotKind(main?.spaceId ?? "", main?.id ?? "") === "main";
   const client = useQueryClient();
   const refresh = useCallback(() => {
     for (const queryKey of [
@@ -62,6 +66,9 @@ export function SkillCenter({
         <TabsTrigger value="training">Bot 自训练</TabsTrigger>
       </TabsList>
       <TabsContent value="official">
+        {personal && main && (
+          <OrgCreator botId={main.id} openChat={() => openChat(main)} showCommand />
+        )}
         <OfficialSkills defaultExpandBuiltins />
       </TabsContent>
       <TabsContent value="custom">

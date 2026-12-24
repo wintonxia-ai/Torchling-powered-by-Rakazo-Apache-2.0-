@@ -450,9 +450,7 @@ export function ActiveSpace({ children }: { children: ReactNode }) {
   const narrow = route === "manage/debug" && debugView && !data.admin;
   const settings = route.startsWith("settings/");
   const local = settings || narrow || route === "workbench" || route === "tasks/workflows";
-  const explicitScope =
-    route === "capability/harness" ||
-    (route === "mail" && data.spaces.some((s) => s.id === activeSpaceId && s.kind === "shared"));
+  const explicitScope = route === "capability/harness" || route === "mail";
   const [bound, bind] = useState<string | null>();
   const [revision, retry] = useState(0);
   useLayoutEffect(() => {

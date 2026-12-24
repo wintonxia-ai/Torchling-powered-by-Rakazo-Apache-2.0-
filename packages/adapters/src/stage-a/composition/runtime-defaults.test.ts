@@ -176,6 +176,7 @@ it("includes just the daily business slots and a compact governance router on a 
   const main = await resolveRuntimeDefaults(scope, { db: fixture(true, "", false, true) });
   expect(main.d4.split("\n")).toHaveLength(4);
   expect(main.d2).toContain("platform:gov:router");
+  expect(main.prefix).toContain("torchling-org-creator");
   expect(main.d4).not.toContain("platform:gov:");
   expect(estimateTokens(main.prefix)).toBeLessThanOrEqual(1600);
   const blank = await resolveRuntimeDefaults(scope, { db: fixture(false, "", false, true) });

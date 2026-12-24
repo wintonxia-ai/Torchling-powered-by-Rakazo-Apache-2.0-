@@ -8,7 +8,9 @@ import {
   eventChange,
   eventConfirm,
   eventInvite,
+  eventInviteStatus,
   eventMeeting,
+  eventReconcile,
   eventWindow,
   rescheduleEvent,
   respondEvent,
@@ -65,9 +67,12 @@ import {
 } from "./goal-evidence-complete.js";
 import {
   changeEvent,
+  confirmEvent,
+  eventStatus,
   listEvents,
   previewEvent,
   reconcileEvent,
+  reconcileInvite,
   removeEvent,
   saveEvent,
 } from "./native-events.js";
@@ -168,8 +173,39 @@ export function mountWave5P2(app: Hono, opt: Wave5P2Options) {
   action("respond", (ctx, b) => changeEvent(ctx, "respond", parse(respondEvent, b)));
   action("meeting", (ctx, b) => changeEvent(ctx, "meeting", parse(eventMeeting, b)));
   action("busy", (ctx, b) => eventBusy(ctx, parse(busyRequest, b)));
-  action("invite/preview", (ctx, b) => previewEvent(ctx, parse(eventInvite, b)));
-  action("invite/confirm", (ctx, b) => changeEvent(ctx, "invite", parse(eventConfirm, b)));
+  function human(c: Http) {
+    check(
+      c.req.header("cookie") &&
+        !c.req.header("authorization") &&
+        !c.req.header("x-api-key") &&
+        !c.req.header("x-bot-token"),
+      403,
+    );
+  }
+  app.get(
+    events + "/invite/status",
+    handle((c) => (ctx) => {
+      human(c);
+      check(c.req.header("x-rakazo-space-id") === ctx.spaceId, 403);
+      const q = new URL(c.req.url).searchParams;
+      check(q.size === new Set(q.keys()).size, 400);
+      return eventStatus(ctx, parse(eventInviteStatus, Object.fromEntries(q)));
+    }),
+  );
+  const invitation = (suffix: string, op: (ctx: Context, b: unknown) => Promise<unknown>) =>
+    app.post(
+      events + "/invite/" + suffix,
+      requestBodyLimit(64 * 1024),
+      handle((c, b) => (ctx) => {
+        human(c);
+        check(c.req.header("x-rakazo-space-id") === ctx.spaceId, 403);
+        return op(ctx, b);
+      }),
+    );
+  invitation("preview", (ctx, b) => previewEvent(ctx, parse(eventInvite, b), opt.signingKey));
+  invitation("confirm", (ctx, b) => confirmEvent(ctx, parse(eventConfirm, b), opt.signingKey));
+  invitation("status/refresh", (ctx, b) => eventStatus(ctx, parse(eventInviteStatus, b), true));
+  invitation("reconcile", (ctx, b) => reconcileInvite(ctx, parse(eventReconcile, b)));
   action("receipt", (ctx, b) =>
     reconcileEvent(ctx, parse(z.strictObject({ requestId: uuid }), b).requestId),
   );

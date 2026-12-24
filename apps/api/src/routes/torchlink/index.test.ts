@@ -543,3 +543,16 @@ it.runIf(pgUrl && process.env.TORCHLINK_TEST_CATALOG === "1")(
   },
   180000,
 );
+
+it.each([
+  "calendar/invitations/preview",
+  "calendar/%69nvitations/confirm",
+  "calendar/invitations/calin_v1",
+])("reserves %s for native schedule", async (path) => {
+  const response = await fixture().request(endpoint + path, {
+    method: path.endsWith("v1") ? "GET" : "POST",
+    headers: { ...session, origin },
+  });
+  expect(response.status).toBe(403);
+  expect(upstream).not.toHaveBeenCalled();
+});

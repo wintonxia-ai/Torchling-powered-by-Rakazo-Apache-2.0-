@@ -1,9 +1,11 @@
 import { createHash } from "node:crypto";
 import type { Scope } from "@rakazo/contracts/stage-a";
+import { organizationCreator } from "@rakazo/contracts/stage-a";
 import { publicJobRoles } from "@rakazo/core";
 import { canonicalSkillId, harnessSkills, officeSkillCatalog } from "./office-skills.prompt.js";
 import {
   governanceRouter,
+  governanceSkill,
   isPlatformSkill,
   PLATFORM_DEFAULT_GOVERNANCE_SKILLS,
 } from "./platform-default-skills.js";
@@ -281,7 +283,8 @@ export function projectSkills(context: SkillContext, bindings: readonly SkillBin
       continue;
     }
     if (
-      /(?:^|:)torchling-(?:bot-creator|skill-creator|routine-orchestrator)$|^torchling\/skill-engineering$/i.test(
+      b.name.trim().toLowerCase() === organizationCreator.name ||
+      /(?:^|:)torchling-(?:bot-creator|org-creator|skill-creator|routine-orchestrator)$|^torchling\/skill-engineering$/i.test(
         id,
       )
     ) {
@@ -334,17 +337,38 @@ export function projectSkills(context: SkillContext, bindings: readonly SkillBin
   };
 }
 
+// A versioned document behind the router. It never displaces a business skill.
+const creatorGuide = projected(
+  governanceSkill(
+    organizationCreator.id,
+    organizationCreator.name,
+    organizationCreator.description,
+    organizationCreator.body,
+  ),
+  1,
+  "standard",
+);
+
 /** Expand only at explicit read time, never in the resident index. */
 export function readableProjection(context: SkillContext, bindings: readonly SkillBinding[]) {
   const { active, governance } = projectSkills(context, bindings);
-  const originals = governance.some((g) => g.skill === governanceRouter.skill)
+  const routed = governance.some((g) => g.skill === governanceRouter.skill);
+  const creator =
+    routed &&
+    context.channel === "native" &&
+    context.mainBot === true &&
+    context.spaceKind === "private" &&
+    !context.inactiveIds?.includes(organizationCreator.id)
+      ? [creatorGuide]
+      : [];
+  const originals = routed
     ? PLATFORM_DEFAULT_GOVERNANCE_SKILLS.filter((g) =>
         g.skill === "platform:gov:structured-decision"
           ? context.workDecisionTool
           : context.governanceIntent,
       )
     : [];
-  return [...active, ...governance, ...originals];
+  return [...active, ...governance, ...creator, ...originals];
 }
 
 export type SkillProjectionV1 = Pick<

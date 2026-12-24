@@ -138,7 +138,15 @@ export type Result = {
 };
 export type Tx = Pick<PoolClient, "query">;
 export type Identity = { org: string; spaceId: string; userId: string };
-export type Context = Identity & { tx: Tx; me: Ref; space: Ref; ring: ContentKeyRing | undefined };
+export type Context = Identity & {
+  tx: Tx;
+  me: Ref;
+  space: Ref;
+  ring: ContentKeyRing | undefined;
+  sessionId?: string | null;
+  // A deferred operation can reauthorize the same caller after its first transaction commits.
+  transactAgain?: <T>(op: (fresh: Context) => Promise<T>) => Promise<T>;
+};
 export type ConfirmedOrder = Order & {
   confirm_id: string;
   preview_revision: number;

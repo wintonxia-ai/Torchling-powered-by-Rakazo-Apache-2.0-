@@ -79,8 +79,23 @@ export const respondEvent = eventChange.extend({
 export const eventMeeting = eventChange.extend({ meetingId: z.uuid() });
 export const eventInvite = eventChange.extend({
   recipients: z.array(z.email().max(254)).min(1).max(50),
+  method: z.enum(["REQUEST", "CANCEL"]).default("REQUEST"),
 });
-export const eventConfirm = eventInvite.extend({ previewHash: z.string().regex(/^[0-9a-f]{64}$/) });
+const invitationHash = z.string().regex(/^[0-9a-f]{64}$/);
+export const eventConfirm = eventInvite.extend({
+  confirmed: z.literal(true),
+  previewDigest: invitationHash,
+  proof: invitationHash,
+  expiresAt: z.int().positive(),
+});
+export const eventInviteStatus = z.strictObject({
+  eventId: z.uuid(),
+  scope: z.enum(["single", "series"]).default("single"),
+});
+export const eventReconcile = eventInviteStatus.extend({
+  confirmed: z.literal(true),
+  previewDigest: invitationHash,
+});
 export const busyRequest = z.strictObject({
   ...scope,
   userRefs: z.array(text(160)).min(1).max(50),

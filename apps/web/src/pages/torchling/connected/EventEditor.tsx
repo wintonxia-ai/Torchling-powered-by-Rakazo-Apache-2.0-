@@ -5,17 +5,11 @@ import { useSave } from "../../../lib/query/query";
 import type { Listing } from "../meetings/client";
 import { center, request } from "../meetings/client";
 import type { Scope } from "./EventGrid";
-import { changeBody, key, localInput, path, writeEvent } from "./EventGrid";
+import { changeBody, key, localInput, writeEvent } from "./EventGrid";
 import type { NativeEvent } from "./model";
-import { WaveError, waveRequest } from "./wave5/schedule-work-api";
+import { EventInvitations } from "./NativeEvents";
+import { WaveError } from "./wave5/schedule-work-api";
 
-type Preview = {
-  recipients: string[];
-  title: string;
-  startAt: string;
-  endAt: string;
-  previewHash: string;
-};
 export function EventEditor({
   event,
   scope,
@@ -28,9 +22,7 @@ export function EventEditor({
   const client = useQueryClient();
   const [start, setStart] = useState(localInput(new Date(event.startAt))),
     [end, setEnd] = useState(localInput(new Date(event.endAt)));
-  const [range, setRange] = useState("single"),
-    [emails, setEmails] = useState(""),
-    [preview, setPreview] = useState<Preview>();
+  const [range, setRange] = useState("single");
   const [showMeetings, show] = useState(false),
     [confirm, set] = useState(false);
   const meetings = useQuery({
@@ -59,15 +51,6 @@ export function EventEditor({
     },
     failed: "日程已变化，请核对后重试",
   });
-  const inspect = useSave({
-    save: () =>
-      waveRequest<Preview>(path + "/invite/preview", scope.spaceId, {
-        ...changeBody(event),
-        recipients: emails.split(/[,，\s]+/).filter(Boolean),
-      }),
-    onSaved: setPreview,
-    failed: "请核对收件人和日程",
-  });
   if (!event.own)
     return (
       <div className="flex gap-2">
@@ -88,6 +71,22 @@ export function EventEditor({
     );
   return (
     <div className="grid gap-3">
+      <p role="status" className="text-body-sm text-muted-foreground">
+        已开启：开始前 15 分钟站内提醒
+      </p>
+      {!event.tainted && event.source !== "external_mail" && (
+        <EventInvitations
+          key={JSON.stringify([
+            scope.uid,
+            scope.spaceId,
+            event.id,
+            event.revision,
+            event.seriesRevision,
+          ])}
+          scope={scope}
+          event={event}
+        />
+      )}
       <details>
         <summary className="cursor-pointer">调整时间或取消</summary>
         <div className="grid gap-3 py-2">
@@ -138,9 +137,10 @@ export function EventEditor({
               disabled={save.pending}
               onClick={() => (confirm ? save.run({ action: "cancel" }) : set(true))}
             >
-              {confirm ? "确认取消日程" : "取消日程"}
+              {confirm ? "仅取消本地日程" : "取消日程"}
             </Button>
           </div>
+          {confirm && !event.tainted && <p>如需通知邮箱收件人，请先在邮件邀请中发送取消通知。</p>}
         </div>
       </details>
       {range === "single" && !event.tainted && (
@@ -181,44 +181,6 @@ export function EventEditor({
               </a>
             </details>
           )}
-          <details>
-            <summary>记录外部邀请</summary>
-            <FieldLabel>
-              收件人
-              <Input
-                value={emails}
-                onChange={(e) => {
-                  setPreview(undefined);
-                  setEmails(e.target.value);
-                }}
-              />
-            </FieldLabel>
-            <Button disabled={inspect.pending || !emails} onClick={() => inspect.run()}>
-              预览邀请
-            </Button>
-            {preview && (
-              <section>
-                <p>
-                  {preview.title} · {new Date(preview.startAt).toLocaleString()} 至{" "}
-                  {new Date(preview.endAt).toLocaleString()}
-                </p>
-                <p>
-                  {preview.recipients.join("、")} · 无附件 · 第 {event.revision} 版
-                </p>
-                <Button
-                  disabled={save.pending}
-                  onClick={() =>
-                    save.run({
-                      action: "invite/confirm",
-                      extra: { recipients: preview.recipients, previewHash: preview.previewHash },
-                    })
-                  }
-                >
-                  确认记录，不发信
-                </Button>
-              </section>
-            )}
-          </details>
         </>
       )}
     </div>

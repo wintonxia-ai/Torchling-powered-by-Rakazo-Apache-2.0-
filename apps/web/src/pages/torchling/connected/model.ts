@@ -363,3 +363,33 @@ export type NativeEvent = {
   source?: "external_mail";
   tainted?: true;
 };
+
+type Invitee = { email: string; isExternal: boolean };
+type InvitationMethod = "REQUEST" | "CANCEL";
+export type InvitationPreview = {
+  title: string;
+  method: InvitationMethod;
+  startIso: string;
+  endIso: string;
+  tzid: string;
+  rrule: string | null;
+  attendees: Invitee[];
+  previewDigest: string;
+  proof: string;
+  expiresAt: number;
+};
+export type InvitationState = {
+  pending: { method: InvitationMethod; previewDigest: string; recipients: string[] } | null;
+  delivery: {
+    deliveryId: string;
+    revision: number;
+    method: InvitationMethod;
+    status: "sent" | "partial_failed" | "cancelled" | "failed";
+    attendees: (Invitee & {
+      deliveryStatus: "pending" | "sent" | "failed" | "skipped";
+      partstat: "NEEDS-ACTION" | "ACCEPTED" | "DECLINED" | "TENTATIVE";
+      replySequence: number;
+      repliedAt?: string | null;
+    })[];
+  } | null;
+};

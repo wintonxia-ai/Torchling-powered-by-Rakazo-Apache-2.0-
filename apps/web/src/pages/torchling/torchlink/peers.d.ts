@@ -9,6 +9,7 @@ declare module "@torchlink/core-sdk" {
     pickMail?: boolean;
     openDraft?: boolean;
     focusThread?: boolean;
+    calendarInvite?: boolean;
   }
 
   export type TorchlingHostActionType =
@@ -18,7 +19,8 @@ declare module "@torchlink/core-sdk" {
     | "mail.toSchedule"
     | "mail.saveAttachment"
     | "mail.referenceSelected"
-    | "mail.draftSaved";
+    | "mail.draftSaved"
+    | "mail.inviteStatus";
 
   /**
    * Versioned host action envelope emitted from TorchLink Mount to the Torchling host.
@@ -115,6 +117,103 @@ declare module "@torchlink/core-sdk" {
     }[];
   };
   export type CalendarProposalResult = unknown;
+  export type CalendarInvitationMethod = "REQUEST" | "CANCEL";
+  export type CalendarInvitationStatus =
+    | "preview"
+    | "sent"
+    | "partial_failed"
+    | "cancelled"
+    | "failed";
+  export type CalendarInvitationDeliveryStatus = "pending" | "sent" | "failed" | "skipped";
+  export type CalendarInvitationPartstat = Exclude<ImipPartstat, "CANCELLED">;
+  export type CalendarInvitationAttendeeRole =
+    | "REQ-PARTICIPANT"
+    | "OPT-PARTICIPANT"
+    | "NON-PARTICIPANT"
+    | "CHAIR";
+  export type CalendarInvitationAttendeeVisibility = "isolated" | "shared";
+  export type CalendarInvitationAttendeeInput = {
+    email: string;
+    name?: string;
+    role?: CalendarInvitationAttendeeRole;
+  };
+  export type CalendarInvitationPreviewRequest = {
+    icalUid?: string;
+    sequence?: number;
+    method: CalendarInvitationMethod;
+    title: string;
+    description?: string;
+    location?: string;
+    startIso: string;
+    endIso: string;
+    tzid: string;
+    rrule?: string | null;
+    recurrenceId?: string | null;
+    organizerEmail?: string;
+    organizerName?: string;
+    attendees: CalendarInvitationAttendeeInput[];
+    attendeeVisibility?: CalendarInvitationAttendeeVisibility;
+    approvalRef?: string | null;
+  };
+  export type CalendarInvitationPreviewAttendee = Required<CalendarInvitationAttendeeInput> & {
+    isExternal: boolean;
+  };
+  export type CalendarInvitationPreviewResponse = Required<
+    Omit<CalendarInvitationPreviewRequest, "rrule" | "recurrenceId" | "approvalRef" | "attendees">
+  > &
+    Pick<CalendarInvitationPreviewRequest, "rrule" | "recurrenceId" | "approvalRef"> & {
+      attendees: CalendarInvitationPreviewAttendee[];
+      internalAttendeeCount: number;
+      externalAttendeeCount: number;
+      previewSummary: string;
+      icsPreview: string;
+      previewDigest: string;
+    };
+  export type CalendarInvitationConfirmRequest = CalendarInvitationPreviewRequest & {
+    icalUid: string;
+    sequence: number;
+    previewDigest: string;
+  };
+  export type CalendarInvitationAttendeeRecord = CalendarInvitationPreviewAttendee & {
+    deliveryStatus: CalendarInvitationDeliveryStatus;
+    deliveryError?: string | null;
+    rfcMessageId?: string | null;
+    partstat: CalendarInvitationPartstat;
+    replySequence: number;
+    replyComment?: string | null;
+    repliedAt?: string | null;
+    replyMessageId?: string | null;
+    updatedAt: string;
+  };
+  export type CalendarInvitationRecord = Omit<
+    CalendarInvitationPreviewResponse,
+    | "attendees"
+    | "attendeeVisibility"
+    | "internalAttendeeCount"
+    | "externalAttendeeCount"
+    | "icsPreview"
+    | "previewSummary"
+  > & {
+    attendees: CalendarInvitationAttendeeRecord[];
+    invitationId: string;
+    deliveryId: string;
+    status: CalendarInvitationStatus;
+    createdAt: string;
+    updatedAt: string;
+  };
+  export const CalendarInvitationMethodSchema: import("zod").ZodType<CalendarInvitationMethod>;
+  export const CalendarInvitationStatusSchema: import("zod").ZodType<CalendarInvitationStatus>;
+  export const CalendarInvitationDeliveryStatusSchema: import("zod").ZodType<CalendarInvitationDeliveryStatus>;
+  export const CalendarInvitationPartstatSchema: import("zod").ZodType<CalendarInvitationPartstat>;
+  export const CalendarInvitationAttendeeRoleSchema: import("zod").ZodType<CalendarInvitationAttendeeRole>;
+  export const CalendarInvitationAttendeeVisibilitySchema: import("zod").ZodType<CalendarInvitationAttendeeVisibility>;
+  export const CalendarInvitationAttendeeInputSchema: import("zod").ZodType<CalendarInvitationAttendeeInput>;
+  export const CalendarInvitationPreviewRequestSchema: import("zod").ZodType<CalendarInvitationPreviewRequest>;
+  export const CalendarInvitationPreviewAttendeeSchema: import("zod").ZodType<CalendarInvitationPreviewAttendee>;
+  export const CalendarInvitationPreviewResponseSchema: import("zod").ZodType<CalendarInvitationPreviewResponse>;
+  export const CalendarInvitationConfirmRequestSchema: import("zod").ZodType<CalendarInvitationConfirmRequest>;
+  export const CalendarInvitationAttendeeRecordSchema: import("zod").ZodType<CalendarInvitationAttendeeRecord>;
+  export const CalendarInvitationRecordSchema: import("zod").ZodType<CalendarInvitationRecord>;
 }
 declare module "@torchlink/http-adapter" {
   export interface HttpDataAdapterOptions {
@@ -122,7 +221,25 @@ declare module "@torchlink/http-adapter" {
     fetchImpl?: typeof fetch;
     timeoutMs?: number;
   }
+
+  import type {
+    CalendarInvitationConfirmRequest,
+    CalendarInvitationPreviewRequest,
+    CalendarInvitationPreviewResponse,
+    CalendarInvitationRecord,
+  } from "@torchlink/core-sdk";
   export class HttpDataAdapter {
+    previewCalendarInvitation(
+      request: CalendarInvitationPreviewRequest,
+    ): Promise<CalendarInvitationPreviewResponse>;
+    confirmCalendarInvitation(
+      request: CalendarInvitationConfirmRequest,
+      options: { idempotencyKey: string },
+    ): Promise<CalendarInvitationRecord>;
+    getCalendarInvitation(
+      invitationId: string,
+      options?: { syncReplies?: boolean; signal?: AbortSignal },
+    ): Promise<CalendarInvitationRecord | null>;
     private readonly baseUrl: string;
     constructor(options?: HttpDataAdapterOptions);
     getSessionMe(): Promise<unknown>;

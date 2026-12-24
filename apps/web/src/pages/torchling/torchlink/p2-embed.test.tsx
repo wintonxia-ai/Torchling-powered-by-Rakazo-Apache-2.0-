@@ -189,15 +189,30 @@ async function show(path: string, text: string) {
     { timeout: 15000 },
   );
 }
-it("P2-AC-05 pins mount 2.6.0 and its seven dist artifacts and scopes global selectors", () => {
+it("P2-AC-05 pins mount 2.7.0 and its seven dist artifacts and scopes global selectors", () => {
   const dir = join(import.meta.dirname, "../../../vendor/torchlink-mount");
   const info = JSON.parse(readFileSync(join(dir, "provenance.json"), "utf8"));
-  expect(info.commit).toBe("edfb8d6374bb13cfaacaa1150d276a5a86ad7e7c");
-  expect(info.version).toBe("2.6.0");
+  expect(info.commit).toBe("bf9d548c8bfa15d3fa3905c625d06794f46491a6");
+  expect(info.version).toBe("2.7.0");
   expect(info.packageJsonSha256).toBe(
-    "2773f2f79c9c42f86a7bcd86bcdd3ffbedb7e43881e3f1d73b4befc4dff86337",
+    "b4b43cbcd213dd93118ab80384a33e583a4991a5abcd7cdfcb0763bae186887e",
   );
-  expect(Object.keys(info.sha256)).toHaveLength(7);
+  expect(info.packageJsonPath).toBe("upstream/package.json");
+  expect(
+    createHash("sha256")
+      .update(readFileSync(join(dir, info.packageJsonPath)))
+      .digest("hex"),
+  ).toBe(info.packageJsonSha256);
+  expect(info.sha256).toEqual({
+    "BotCommunicationPassportCard.d.ts":
+      "1f1531e92be24b82c90767c99fb0793910ef3291d604ad3e3a534fea0b36d5a8",
+    "calendar-layer.d.ts": "6bdf91424b2cbe975b57f30fc3846b3ea1c024465fc54aae2bfbcb1a7ee0808e",
+    "index.d.ts": "3a70cbea04b3e1037978d6f7c052a8c09477cbe030c2bf08821cc7061f43b824",
+    "index.js": "aa97771c0e48521ee5dd4c5ccf7827a7c305192703d89a543c27752f7c602a91",
+    "style.css": "82f777278489e5490499768cd09f5577b8723c2c1476d9f828a44257ae5d8c20",
+    "theme-utils.d.ts": "c9ec713b812bf3788320cd94f1f4cd4246aba32e336b2c15af0623d843be53a8",
+    "TorchlingMount.d.ts": "e42c987a9f6afff1094526d141c6ce1407f351b9d512f0f888798a8eb11417ff",
+  });
   for (const [name, expected] of Object.entries(info.sha256))
     expect(
       createHash("sha256")

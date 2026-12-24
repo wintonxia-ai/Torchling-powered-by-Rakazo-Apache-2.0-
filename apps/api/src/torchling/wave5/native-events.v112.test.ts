@@ -43,7 +43,7 @@ it("uses exclusive ends and skips non-existent monthly dates", () => {
 });
 const port = process.env.FUSION_PG_TEST_PORT;
 if (port)
-  it("executes schedule writes, receipts, CAS, busy, responses, local invitations and revocation under forced RLS", async () => {
+  it("executes schedule writes, receipts, CAS, busy, responses, sessionless invitation denial and revocation under forced RLS", async () => {
     expect(Number(port)).toBeGreaterThan(1024);
     const pool = createPool("postgresql://rakazo_app@127.0.0.1:" + Number(port) + "/postgres");
     const tx = await pool.connect();
@@ -102,12 +102,12 @@ if (port)
       await bindSpace(tx, ctx);
       expect(await upcomingReminders(ctx)).toEqual({ count: 0 });
       const invite = { ...change, requestId: randomUUID(), recipients: ["test@example.invalid"] };
-      const preview = await previewEvent(ctx, invite);
-      expect(preview.sent).toBe(false);
-      await changeEvent(ctx, "invite", { ...invite, previewHash: preview.previewHash });
+      await expect(
+        previewEvent(ctx, { ...invite, method: "REQUEST" }, new Uint8Array(32)),
+      ).rejects.toMatchObject({ status: 403 });
       expect(
         (await tx.query("SELECT state FROM torchling_planner.event_invite_outbox")).rows,
-      ).toEqual([{ state: "recorded" }]);
+      ).toEqual([]);
       const next = {
         ...change,
         requestId: randomUUID(),

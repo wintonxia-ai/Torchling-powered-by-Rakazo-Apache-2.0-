@@ -44,6 +44,8 @@ export type ComposerInputProps = {
   replyTargetName?: string;
   onClearReply?: () => void;
   mentionTargets?: ComposerMention[];
+  /** Opens the workbench mail picker instead of inserting a mention chip. */
+  onMailMention?: () => void;
   agentSkills?: AgentSkillCatalogEntry[];
   onSlashOpen?: () => void;
   onSlashAction?: (action: SlashActionId) => void;

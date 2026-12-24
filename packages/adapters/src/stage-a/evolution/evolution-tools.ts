@@ -60,6 +60,9 @@ export function evolutionGate(r: Runtime, s: TenantScope, runId: string) {
       const lease = deps.runLease;
       if (
         !directEvolution(scope, s.channel) ||
+        scope.userId !== s.userId ||
+        scope.spaceId !== s.spaceId ||
+        scope.botId !== s.botId ||
         !lease ||
         runId !== lease.runId ||
         runId !== request.runId ||
@@ -83,8 +86,11 @@ export function evolutionGate(r: Runtime, s: TenantScope, runId: string) {
         fence: String(lease.fence),
         taskId: scope.taskId,
       };
-      const checked = <T>(fn: (c: ProposalContext, kinds: EvolutionKind[]) => Promise<T>) =>
-        transaction(r.pool, s, async (db) => {
+      const checked = async <T>(fn: (c: ProposalContext, kinds: EvolutionKind[]) => Promise<T>) => {
+        // A fresh outside message can arrive after the first model dispatch.
+        // Check with the run's trust loaders before taking a connection from the pool.
+        if (!tainted && !(await scope.cleanOwnerTurn?.())) tainted = true;
+        return transaction(r.pool, s, async (db) => {
           r.signal.throwIfAborted();
           if (
             !directEvolution(scope, s.channel) ||
@@ -110,6 +116,7 @@ export function evolutionGate(r: Runtime, s: TenantScope, runId: string) {
             ),
           );
         });
+      };
       let kinds: EvolutionKind[],
         personal = false;
       try {

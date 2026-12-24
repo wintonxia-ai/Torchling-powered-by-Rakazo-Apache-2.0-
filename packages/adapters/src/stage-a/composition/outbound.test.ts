@@ -56,7 +56,7 @@ const tool = {
   inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
 };
 
-async function loopback(useTool = false, mimo?: "plain" | "thinking") {
+async function loopback(useTool = false, mimo?: "plain" | "thinking", preamble?: string) {
   const requests: string[] = [];
   const server = createServer(async (req, res) => {
     if (req.url !== "/v1/chat/completions" || req.method !== "POST")
@@ -68,6 +68,7 @@ async function loopback(useTool = false, mimo?: "plain" | "thinking") {
     const delta = call
       ? {
           role: "assistant",
+          ...(preamble !== undefined ? { content: preamble } : {}),
           ...(mimo === "thinking" ? { reasoning_content: "fixture thought" } : {}),
           tool_calls: [
             {
@@ -197,7 +198,9 @@ async function loopback(useTool = false, mimo?: "plain" | "thinking") {
           signal: AbortSignal.timeout(12000),
         }))
           events.push(event);
-        expect(events).toContainEqual(expect.objectContaining({ type: "done", text: "已完成" }));
+        expect(events).toContainEqual(
+          expect.objectContaining({ type: "done", text: `${preamble ?? ""}已完成` }),
+        );
       },
     );
   }
@@ -302,6 +305,29 @@ it("revalidates a real assistant call and its paired result before the second PO
       { role: "assistant", tool_calls: [{ id: "call_A", function: { name: "skill_read" } }] },
       { role: "tool", tool_call_id: "call_A", content: JSON.stringify({ content: "技能资料" }) },
     ]);
+  } finally {
+    l.close();
+  }
+}, 30000);
+it("continues after skill_read when Pi omits a whitespace-only tool preamble", async () => {
+  const l = await loopback(true, "thinking", " \n");
+  try {
+    await l.run([]);
+    expect(l.executeTool).toHaveBeenCalledOnce();
+    expect(received(l.requests[1]!).slice(-2)).toMatchObject([
+      { role: "assistant", content: null, tool_calls: [{ function: { name: "skill_read" } }] },
+      { role: "tool", tool_call_id: "call_A" },
+    ]);
+  } finally {
+    l.close();
+  }
+}, 30000);
+it("preserves padding on nonblank tool preambles while matching the second POST", async () => {
+  const preamble = " \n核对技能 \n";
+  const l = await loopback(true, "thinking", preamble);
+  try {
+    await l.run([]);
+    expect(received(l.requests[1]!)[1]).toMatchObject({ role: "assistant", content: preamble });
   } finally {
     l.close();
   }

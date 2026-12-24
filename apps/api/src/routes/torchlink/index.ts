@@ -257,6 +257,11 @@ export function mountTorchLink(
     const raw = (c.env as { incoming?: { url?: string } } | undefined)?.incoming?.url;
     if (!validTarget(url.pathname) || (raw !== undefined && !validTarget(raw)))
       return c.json({ error: "INVALID_PATH" }, 400);
+    // Only the native schedule routes may attest an event or disclose its delivery record.
+    if (
+      /^calendar\/invitations(?:\/|$)/i.test(decodeURIComponent(url.pathname.slice(prefix.length)))
+    )
+      return c.json({ error: "USE_NATIVE_SCHEDULE" }, 403);
     const upstream = config.base;
     upstream.pathname += "/" + url.pathname.slice(prefix.length);
     upstream.search = url.search;

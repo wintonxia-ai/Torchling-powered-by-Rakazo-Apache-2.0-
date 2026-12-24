@@ -27,6 +27,8 @@ it("signs the trimmed lowercase account email with Ed25519", () => {
 
 it("preserves the original claims for callers without an email", () => {
   expect(verifiedClaims(scope)).toEqual({
+    iss: process.env.TORCHLINK_ASSERTION_ISSUER?.trim() || "torchling-local",
+    aud: "torchlink-bff",
     sub: "me",
     tenantId: "org",
     legalEntityId: "le_default_org",

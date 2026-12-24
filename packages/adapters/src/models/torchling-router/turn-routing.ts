@@ -59,6 +59,7 @@ export type Scope = {
     question: string,
   ) => Promise<{ ok: boolean; name?: string; error?: string }>;
   allowHandoff?: boolean;
+  cleanOwnerTurn?: () => Promise<boolean>;
   publicConversation?: string;
   dmHolder?: string;
   dmTurnId?: string;

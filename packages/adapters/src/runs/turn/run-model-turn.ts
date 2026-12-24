@@ -26,6 +26,7 @@ import { builtinAgentTools } from "../../tools/builtin.tool-definition.js";
 import { usesTorchlingSkillCatalog } from "../../tools/builtin-skills.prompt.js";
 import { promptVersion } from "../assembly/prompt-version.js";
 import type { AssembledTurn } from "../assembly/run-assembly.js";
+import { isRunTainted } from "../assembly/run-context.js";
 import {
   botEmailInstruction,
   currentTurnDataPrompt,
@@ -255,6 +256,14 @@ export async function runModelTurn(
             {
               ...run,
               paidTurn: paidTurn(ctx, input),
+              cleanOwnerTurn: async () =>
+                ctx.source.ownerStartedRun &&
+                !run.delegatedFromRunId &&
+                !ctx.thread.helperBotId &&
+                ctx.bot.parentBotId === null &&
+                ctx.bot.spawnKey === null &&
+                !ctx.source.replaysOutsideContent &&
+                !(await isRunTainted(ctx)),
               peerMessage,
               forwardLetter: (letter) => forwardOwnerLetter(deps, orgId, run, letter),
               consult: (target, question) =>
