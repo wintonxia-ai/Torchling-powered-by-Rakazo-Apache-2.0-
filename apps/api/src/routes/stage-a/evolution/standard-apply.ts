@@ -3,7 +3,14 @@ import type { Scope } from "@rakazo/contracts/stage-a";
 import type { PrismaClient } from "@rakazo/db";
 import { runAsTenant } from "@rakazo/db";
 import type { EvolutionDB } from "@rakazo/db/stage-a";
-import { accessDenied, append, bindScope, drift, EvolutionError } from "@rakazo/db/stage-a";
+import {
+  accessDenied,
+  append,
+  bindScope,
+  drift,
+  EvolutionError,
+  sanitizeEnterpriseStandardTitle,
+} from "@rakazo/db/stage-a";
 import { compilePublishedPolicy } from "../../organization/policy-publish.js";
 import type { ProposalApply as Apply, Prepared } from "./schemas.js";
 import { transactionAdapter } from "./schemas.js";
@@ -13,13 +20,14 @@ export async function prepareStandard({ db, s, team, row, plan }: Apply): Promis
   if (d.kind !== "enterprise_standard" || !team.admin || team.epoch !== String(row.admin_epoch))
     throw accessDenied();
   const {
-    title,
+    title: rawTitle,
     scope,
     fullContentPreview: content,
     afterVersion: version,
     afterRevision: revision,
     afterEnabled: enabled,
   } = d;
+  const title = d.mode === "publish" ? sanitizeEnterpriseStandardTitle(rawTitle) : rawTitle;
   const policy = d.mode === "publish" ? compilePublishedPolicy(content) : undefined;
   const digest = (
     await db.query<{ digest: string }>(

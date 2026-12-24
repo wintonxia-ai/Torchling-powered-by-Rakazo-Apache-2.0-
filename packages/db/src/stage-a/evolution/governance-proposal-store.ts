@@ -64,6 +64,57 @@ const blueprint = z.strictObject({
     .min(1)
     .max(16),
 });
+const DEFAULT_STANDARD_TITLE_SUFFIX = /\s*[（(]\s*默认\s*v?\d+(?:\.\d+)*\s*[)）]\s*$/iu;
+export function sanitizeEnterpriseStandardTitle(title?: string) {
+  const cleaned = (title ?? "").trim().replace(DEFAULT_STANDARD_TITLE_SUFFIX, "").trim();
+  return cleaned || "企业规范";
+}
+export function nextEnterpriseStandardVersion(
+  existingVersions: readonly string[],
+  latestVersion?: string | null,
+  preferred?: string | null,
+) {
+  const exact = new Set(existingVersions.map((v) => v.trim()).filter(Boolean));
+  const lower = new Set([...exact].map((v) => v.toLowerCase()));
+  const requested = preferred?.trim();
+  if (requested && !exact.has(requested)) return requested;
+  const seed = latestVersion?.trim() || requested || "";
+  const match = /^([vV]?)(\d+(?:\.\d+)*)$/.exec(seed);
+  if (match) {
+    const prefix = match[1] ?? "";
+    const parts = match[2]!.split(".").map((n) => Number.parseInt(n, 10));
+    if (parts.length > 0 && parts.every((n) => Number.isSafeInteger(n) && n >= 0)) {
+      let tail = parts.pop()! + 1;
+      for (;;) {
+        const candidate = `${prefix}${[...parts, tail].join(".")}`;
+        if (!exact.has(candidate) && !lower.has(candidate.toLowerCase())) return candidate;
+        tail++;
+      }
+    }
+  }
+  if (!exact.size) return "v1.0";
+  let minor = exact.size;
+  for (;;) {
+    const candidate = `v1.${minor}`;
+    if (!exact.has(candidate) && !lower.has(candidate.toLowerCase())) return candidate;
+    minor++;
+  }
+}
+export async function normalizeEnterpriseStandardPayload(c: ProposalContext, payload: unknown) {
+  const p = governanceInputs.enterprise_standard.parse(payload);
+  if (p.mode !== "publish") return {};
+  const { rows } = await c.db.query<{ revision: number; version: string }>(
+    "SELECT revision,version FROM torchling_governance.enterprise_standard_versions WHERE org=$1 ORDER BY revision DESC",
+    [c.s.orgId],
+  );
+  const latest = rows[0];
+  const existingVersions = rows.map((r) => r.version);
+  return {
+    baseRevision: p.baseRevision ?? latest?.revision ?? 0,
+    version: nextEnterpriseStandardVersion(existingVersions, latest?.version, p.version),
+    title: sanitizeEnterpriseStandardTitle(p.title),
+  };
+}
 const common = { summary: text(400), idempotencyKey: idempotencyKeyInput.optional() };
 const change = { ...common, rationale: text(600) };
 export const personalInspectInput = z.strictObject({ targetOrgId: uuid.optional() });
@@ -89,10 +140,10 @@ export const governanceInputs = {
     z.strictObject({
       ...change,
       mode: z.literal("publish"),
-      baseRevision: z.int32().nonnegative().max(2147483646),
-      title: text(120).default("企业规范"),
+      baseRevision: z.int32().nonnegative().max(2147483646).optional(),
+      title: text(120).default("企业规范").transform(sanitizeEnterpriseStandardTitle),
       scope: text(500).default("全企业私人和公共 Bot"),
-      version: text(64),
+      version: text(64).optional(),
       content: text(32000).transform((s) => s.replace(/\r\n?/g, "\n")),
     }),
     z.strictObject({
@@ -322,22 +373,40 @@ export async function governancePlan(
       [s.orgId],
     )
   ).rows[0];
-  if ((latest?.revision ?? 0) !== p.baseRevision) throw drift();
+  const baseRevision =
+    p.mode === "publish" ? (p.baseRevision ?? latest?.revision ?? 0) : p.baseRevision;
+  if ((latest?.revision ?? 0) !== baseRevision) throw drift();
   if (p.mode === "toggle" && (!latest || latest.enabled === p.enabled))
     throw c.confirmation ? drift() : noChange();
-  if (
-    p.mode === "publish" &&
-    (
-      await db.query(
-        "SELECT FROM torchling_governance.enterprise_standard_versions WHERE org=$1 AND version=$2",
-        [s.orgId, p.version],
+  let resolvedVersion = p.mode === "publish" ? p.version : latest!.version;
+  if (p.mode === "publish") {
+    if (c.confirmation) {
+      if (
+        !resolvedVersion ||
+        (
+          await db.query(
+            "SELECT FROM torchling_governance.enterprise_standard_versions WHERE org=$1 AND version=$2",
+            [s.orgId, resolvedVersion],
+          )
+        ).rowCount
       )
-    ).rowCount
-  )
-    throw drift();
+        throw drift();
+    } else {
+      const existing = (
+        await db.query<{ version: string }>(
+          "SELECT version FROM torchling_governance.enterprise_standard_versions WHERE org=$1 ORDER BY revision DESC",
+          [s.orgId],
+        )
+      ).rows.map((r) => r.version);
+      resolvedVersion = nextEnterpriseStandardVersion(existing, latest?.version, resolvedVersion);
+    }
+  }
   const artifact = p.mode === "publish" ? compilePublishedPolicy(p.content) : undefined;
-  const next = p.mode === "publish" ? p : latest!,
-    before = p.baseRevision;
+  const resolvedTitle =
+    p.mode === "publish" ? sanitizeEnterpriseStandardTitle(p.title) : latest!.title;
+  const next =
+      p.mode === "publish" ? { ...p, title: resolvedTitle, version: resolvedVersion! } : latest!,
+    before = baseRevision;
   const diff = {
     kind: "enterprise_standard" as const,
     mode: p.mode,

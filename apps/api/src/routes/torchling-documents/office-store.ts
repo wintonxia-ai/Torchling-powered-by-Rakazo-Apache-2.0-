@@ -72,6 +72,21 @@ async function mapped(doc: Locked, b: RoomBinding, key: string, participant: str
   );
 }
 
+export async function resolveParticipantName(d: Pick<Docs, "sourcePool">, b: RoomBinding) {
+  if (!d.sourcePool) return undefined;
+  try {
+    const row = (
+      await d.sourcePool.query<{ name: string | null }>(
+        `select u.name from public.member m join public."user" u on u.id=m."userId" where m.id=$1 and m."organizationId"=$2 and m."userId"=$3 and u."deactivatedAt" is null limit 1`,
+        [b.memberId, b.org, b.userId],
+      )
+    ).rows[0];
+    return row?.name ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function officeStore(d: Docs, config: OfficeSettings, provider: OfficeCollabProvider) {
   const { keySecret } = config;
   const port = createOfficePort({
@@ -101,16 +116,19 @@ export function officeStore(d: Docs, config: OfficeSettings, provider: OfficeCol
     const room = officeRoomState(b);
     const m = room?.members.get(b.ticketId);
     requireDoc(room && room.phase === "active" && m && !m.revoked && !room.ticketsRevoked);
-    return withRoom(d.pool, "office", b, false, async (doc) => {
+    const canDownload = await withRoom(d.pool, "office", b, false, async (doc) => {
       await mapped(doc, b, room.documentKey, m.participantId);
-      return provider.createConfig({
-        documentKey: room.documentKey,
-        participantId: m.participantId,
-        downloadId: room.downloadId,
-        fileName: room.fileName,
-        mode: b.derivedPerm === "read" ? "readonly" : b.derivedPerm,
-        canDownload: (await authorize(doc, b.derivedPerm)).can_download,
-      });
+      return (await authorize(doc, b.derivedPerm)).can_download;
+    });
+    const participantName = await resolveParticipantName(d, b);
+    return provider.createConfig({
+      documentKey: room.documentKey,
+      participantId: m.participantId,
+      participantName,
+      downloadId: room.downloadId,
+      fileName: room.fileName,
+      mode: b.derivedPerm === "read" ? "readonly" : b.derivedPerm,
+      canDownload,
     });
   }
   async function persist(state: OfficeRoomState, cb: OfficeCallback, bytes?: Buffer) {

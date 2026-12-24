@@ -10,7 +10,12 @@ import {
 } from "@rakazo/contracts/stage-a";
 import type { AccessFacts, Pool, PoolClient } from "@rakazo/db";
 import { measurePosition, privatePosition, runAsTenant } from "@rakazo/db";
-import { bindSchedule, bindScope, readable } from "@rakazo/db/stage-a";
+import {
+  bindSchedule,
+  bindScope,
+  isEnterpriseStandardEvolutionEnabled,
+  readable,
+} from "@rakazo/db/stage-a";
 import { z } from "zod";
 import { checkAction } from "../access/check-action.js";
 import { digest, reference } from "../intent/digest.js";
@@ -295,13 +300,21 @@ export async function authority(
     ...(s.channel === "native" ? [row.instructions] : []),
   ]);
   const role = `bot:${s.botId}`;
+  const enterpriseAdmin = member.role === "owner" || member.role === "admin";
+  const enterpriseEvolutionEnabled =
+    s.channel === "native" && !row.owner_id && enterpriseAdmin
+      ? await isEnterpriseStandardEvolutionEnabled(db, s, r.policies)
+      : false;
   const {
     effective,
     personal,
     content,
     skills: projected,
     role: roleId,
-  } = await runtimePosition(db, s, row, undefined, selection);
+  } = await runtimePosition(db, s, row, undefined, selection, {
+    enterpriseAdmin,
+    enterpriseEvolutionEnabled,
+  });
   const skills = projected.map((x) => ({
     name: x.name,
     ref: { id: x.skill, rev: x.revision, digest: x.version },

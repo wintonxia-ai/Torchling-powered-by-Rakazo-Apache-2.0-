@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Scope } from "@rakazo/contracts/stage-a";
-import { organizationCreator } from "@rakazo/contracts/stage-a";
+import { enterpriseNormDesigner, organizationCreator } from "@rakazo/contracts/stage-a";
 import { publicJobRoles } from "@rakazo/core";
 import { canonicalSkillId, harnessSkills, officeSkillCatalog } from "./office-skills.prompt.js";
 import {
@@ -24,6 +24,8 @@ export type SkillContext = Partial<Scope> & {
   projectAllowlist?: readonly string[];
   governanceIntent?: boolean;
   workDecisionTool?: boolean;
+  enterpriseAdmin?: boolean;
+  enterpriseEvolutionEnabled?: boolean;
 };
 type Capability = "prompt-only" | "local-harness" | "sandbox-exec";
 export type SkillBinding = {
@@ -291,7 +293,9 @@ export function projectSkills(context: SkillContext, bindings: readonly SkillBin
     }
     if (
       b.name.trim().toLowerCase() === organizationCreator.name ||
-      /(?:^|:)torchling-(?:bot-creator|org-creator|skill-creator|routine-orchestrator)$|^torchling\/skill-engineering$/i.test(
+      b.name.trim().toLowerCase() === enterpriseNormDesigner.name.toLowerCase() ||
+      b.name.trim().toLowerCase() === enterpriseNormDesigner.slug ||
+      /(?:^|:)torchling-(?:bot-creator|org-creator|skill-creator|routine-orchestrator|enterprise-norm-designer)$|^torchling\/skill-engineering$/i.test(
         id,
       )
     ) {
@@ -358,6 +362,19 @@ export const creatorGuide = Object.freeze(
   ),
 );
 
+export const enterpriseNormDesignerGuide = Object.freeze(
+  projected(
+    governanceSkill(
+      enterpriseNormDesigner.id,
+      enterpriseNormDesigner.name,
+      enterpriseNormDesigner.description,
+      enterpriseNormDesigner.body,
+    ),
+    1,
+    "standard",
+  ),
+);
+
 /** Expand only at explicit read time, never in the resident index. */
 export function readableProjection(context: SkillContext, bindings: readonly SkillBinding[]) {
   const { active, governance } = projectSkills(context, bindings);
@@ -370,6 +387,16 @@ export function readableProjection(context: SkillContext, bindings: readonly Ski
     !context.inactiveIds?.includes(organizationCreator.id)
       ? [creatorGuide]
       : [];
+  const normDesigner =
+    routed &&
+    context.channel === "native" &&
+    context.mainBot === true &&
+    context.spaceKind === "private" &&
+    context.enterpriseAdmin === true &&
+    context.enterpriseEvolutionEnabled === true &&
+    !context.inactiveIds?.includes(enterpriseNormDesigner.id)
+      ? [enterpriseNormDesignerGuide]
+      : [];
   const originals = routed
     ? PLATFORM_DEFAULT_GOVERNANCE_SKILLS.filter((g) =>
         g.skill === "platform:gov:structured-decision"
@@ -377,7 +404,7 @@ export function readableProjection(context: SkillContext, bindings: readonly Ski
           : context.governanceIntent,
       )
     : [];
-  return [...active, ...governance, ...creator, ...originals];
+  return [...active, ...governance, ...creator, ...normDesigner, ...originals];
 }
 
 export type SkillProjectionV1 = Pick<

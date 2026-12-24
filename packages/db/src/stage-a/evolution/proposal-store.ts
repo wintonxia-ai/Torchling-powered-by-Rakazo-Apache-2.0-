@@ -12,6 +12,7 @@ import {
   governancePlan,
   idempotencyKeyInput,
   lineChanges,
+  normalizeEnterpriseStandardPayload,
   normalizeIdempotencyKey,
   requireCharterTarget,
 } from "./governance-proposal-store.js";
@@ -589,6 +590,9 @@ export async function submitEvolution(
     teamId = target.id;
     Object.assign(payload, { targetOrgId: teamId });
   }
+  if (kind === "enterprise_standard") {
+    Object.assign(payload, await normalizeEnterpriseStandardPayload(c, payload));
+  }
   const target = proposalTarget(kind, payload),
     digest = evolutionDigest(payload),
     key = idempotencyKey
@@ -683,6 +687,13 @@ export async function submitEvolution(
     state: "pending",
     expiresAt: row.expires_at,
     replayed: false,
+    ...(result.diff.kind === "enterprise_standard"
+      ? {
+          beforeVersion: result.diff.beforeVersion,
+          afterVersion: result.diff.afterVersion,
+          title: result.diff.title,
+        }
+      : {}),
     message: "已生成待审草案，请由负责人在确认卡核对差异。",
   };
 }

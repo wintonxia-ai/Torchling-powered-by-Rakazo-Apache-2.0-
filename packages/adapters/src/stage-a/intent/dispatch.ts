@@ -17,8 +17,9 @@ import {
   StepRequestSchema,
   sameRef,
 } from "@rakazo/contracts/stage-a";
+import { parseSkillReference } from "@rakazo/core";
 import { companyWorkspaceOrg, startPrivateWorkflow } from "@rakazo/db";
-import { creatorGuide } from "@rakazo/db/stage-a";
+import { creatorGuide, enterpriseNormDesignerGuide } from "@rakazo/db/stage-a";
 import type { DmVerifier } from "../../models/torchling-router/route-plan.js";
 import { verifyDmTurn } from "../../models/torchling-router/route-plan.js";
 import type { Deps, Scope } from "../../models/torchling-router/turn-routing.js";
@@ -103,6 +104,7 @@ export async function* dispatch(
       await verifyDmTurn(org, scope, request, installed.verifyDm, signal);
   };
   await live();
+  const slashSkillId = parseSkillReference(message)?.id;
   const creatorMessage = creatorSlash(message, scope.botId);
   if (creatorMessage) {
     const prompt = creatorSlash(request.prompt, scope.botId);
@@ -125,11 +127,15 @@ export async function* dispatch(
       throw Error("执行上下文与持有人不符");
     if (!ctx.permission.allowed || Date.parse(ctx.permission.validUntil) <= Date.now())
       throw Error("执行权限已撤回");
+    const expectedSlashGuide =
+      slashSkillId === enterpriseNormDesignerGuide.skill
+        ? enterpriseNormDesignerGuide
+        : creatorGuide;
     if (
       creatorMessage &&
       (ctx.scope.channel !== "native" ||
-        binding.named?.id !== creatorGuide.skill ||
-        binding.named.digest !== creatorGuide.version)
+        binding.named?.id !== expectedSlashGuide.skill ||
+        binding.named.digest !== expectedSlashGuide.version)
     )
       throw Error("所选技能已更新、停用或不属于当前 Bot，请从 / 重新选择");
     const manual = scope.directModel || scope.modelPinned;

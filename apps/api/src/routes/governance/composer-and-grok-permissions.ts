@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { AgentRunRequest, AgentRuntime } from "@rakazo/adapter-kit";
 import { runTorchlingTurn } from "@rakazo/adapters";
+import { enterpriseNormDesigner } from "@rakazo/contracts/stage-a";
 import { deadlineSignal } from "@rakazo/core";
 import type { Pool, PrismaClient } from "@rakazo/db";
 import {
@@ -10,7 +11,14 @@ import {
   recordUsage,
   runAsTenant,
 } from "@rakazo/db";
-import { bindScope, creatorGuide, isGovernancePrimaryBot } from "@rakazo/db/stage-a";
+import {
+  bindScope,
+  creatorGuide,
+  enterpriseNormDesignerGuide,
+  isEnterpriseAdmin,
+  isEnterpriseStandardEvolutionEnabled,
+  isGovernancePrimaryBot,
+} from "@rakazo/db/stage-a";
 import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
@@ -156,25 +164,32 @@ export function mountComposer(
             // The immutable creator is supplied by the private main bot's governance
             // projection, never by a role binding. Visibility grants no proposal rights.
             const threadId = access.threadId;
-            const offerCreator =
+            const offer =
               access.kind === "private" &&
               access.canEdit &&
               access.spaceId === access.storage &&
               session.actor.spaceId === access.spaceId &&
               threadId &&
-              !safe.conversationId &&
-              (await runAsTenant(scope, () =>
-                prisma.$transaction(async (tx) => {
-                  const db = transactionAdapter(tx);
-                  const bound = { ...scope, orgId: org, threadId, channel: "native" as const };
-                  await bindScope(db, bound);
-                  return (
-                    (await isCompanyMainBot(db, bound)) && (await isGovernancePrimaryBot(db, bound))
-                  );
-                }),
-              ));
+              !safe.conversationId
+                ? await runAsTenant(scope, () =>
+                    prisma.$transaction(async (tx) => {
+                      const db = transactionAdapter(tx);
+                      const bound = { ...scope, orgId: org, threadId, channel: "native" as const };
+                      await bindScope(db, bound);
+                      const creator =
+                        (await isCompanyMainBot(db, bound)) &&
+                        (await isGovernancePrimaryBot(db, bound));
+                      const normDesigner =
+                        creator &&
+                        process.env.TORCHLING_AI_ORG_EVOLUTION_PROPOSALS === "1" &&
+                        (await isEnterpriseAdmin(db, bound)) &&
+                        (await isEnterpriseStandardEvolutionEnabled(db, bound));
+                      return { creator, normDesigner };
+                    }),
+                  )
+                : { creator: false, normDesigner: false };
             const skills = [
-              ...(offerCreator
+              ...(offer.creator
                 ? [
                     {
                       id: creatorGuide.skill,
@@ -184,13 +199,27 @@ export function mountComposer(
                     },
                   ]
                 : []),
+              ...(offer.normDesigner
+                ? [
+                    {
+                      id: enterpriseNormDesignerGuide.skill,
+                      version: enterpriseNormDesignerGuide.version,
+                      name: enterpriseNormDesignerGuide.name,
+                      key: enterpriseNormDesigner.slug,
+                    },
+                  ]
+                : []),
               ...new Map(
                 rows
                   .filter(
                     (row) =>
                       row.active &&
                       row.skill !== creatorGuide.skill &&
-                      row.item.name.trim().toLowerCase() !== creatorGuide.name,
+                      row.item.name.trim().toLowerCase() !== creatorGuide.name &&
+                      row.skill !== enterpriseNormDesignerGuide.skill &&
+                      row.item.name.trim().toLowerCase() !==
+                        enterpriseNormDesignerGuide.name.toLowerCase() &&
+                      row.item.name.trim().toLowerCase() !== enterpriseNormDesigner.slug,
                   )
                   .map((row) => [
                     JSON.stringify([row.skill, row.version]),

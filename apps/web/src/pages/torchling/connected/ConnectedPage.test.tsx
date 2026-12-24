@@ -20,6 +20,8 @@ const { subscribe } = vi.hoisted(() => ({ subscribe: vi.fn() }));
 vi.mock("../../../lib/query/rpc", () => ({
   selectedSpaceId: () => "s1",
   rpc: { notifications: { subscribe } },
+  createSpaceRpc: () => ({ notifications: { subscribe } }),
+  rpcForSpace: () => ({ notifications: { subscribe } }),
   recheckSessionOnUnauthorized: vi.fn(),
 }));
 

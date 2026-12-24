@@ -24,9 +24,8 @@ import { useSearchParams } from "react-router-dom";
 import { Notice } from "../../../components/Notice";
 import { TorchlingModal } from "../../../components/TorchlingModal";
 import { ApplyTemplate, Seats, verbs } from "./ApplyTemplate";
-import { CurrentNorm } from "./CurrentNorm";
-import { DesignHistory, SpecIndex, StandardManager } from "./LibraryHistory";
-import { NormCustomizer } from "./NormCustomizer";
+import { EnterpriseNormsPage } from "./EnterpriseNormsPage";
+import { DesignHistory } from "./LibraryHistory";
 import { NormReviewNotice, PublicTemplateDetail } from "./PublicTemplateDetail";
 import type { Design, Family, Payload, Preview, Template } from "./studio";
 import {
@@ -131,6 +130,10 @@ const labels = {
   "ai-org-templates": ["组织纲领", "交付要求"],
 };
 export function TemplateLibraryShell({ family }: { family: Family }) {
+  if (family === "norms") return <EnterpriseNormsPage />;
+  return <FamilyTemplateLibrary family={family} />;
+}
+function FamilyTemplateLibrary({ family }: { family: Family }) {
   const query = useLibrary(),
     { home, uid, admin } = useStudio();
   const cache = useQueryClient();
@@ -412,8 +415,6 @@ export function TemplateLibraryShell({ family }: { family: Family }) {
           placeholder="搜索名称、正文或用途"
           aria-label="搜索模板"
         />
-        {family === "norms" && <CurrentNorm />}
-        {family === "norms" && <NormCustomizer />}
         {canEdit ? (
           <Button onClick={newDesign} disabled={family !== "norms" && !query.data.writes}>
             <Plus />
@@ -430,12 +431,6 @@ export function TemplateLibraryShell({ family }: { family: Family }) {
       )}
       {mutation.isError && !editing && !selected && (
         <Notice tone="error">{mutation.error.message}</Notice>
-      )}
-      {family === "norms" && (
-        <div className="grid items-stretch gap-4 xl:grid-cols-2">
-          <StandardManager />
-          <SpecIndex />
-        </div>
       )}
       {family === "bot-templates" && platform[0]?.payload && (
         <div className="space-y-3">

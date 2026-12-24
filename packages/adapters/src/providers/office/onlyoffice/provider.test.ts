@@ -236,4 +236,235 @@ describe("onlyoffice provider", () => {
     });
     expect(streamed.equals(docx)).toBe(true);
   });
+  it("accepts ONLYOFFICE 10.0.0 status 1/4/2/6 callbacks with operation=callback and rejects wrong operation", async () => {
+    const bound = {
+      protocol: "https:" as const,
+      hostname: "docs-internal.torchling.internal",
+      port: "13444",
+      pathPrefix: "/cache/files/",
+      acceptedOrigins: [
+        { protocol: "https:" as const, hostname: "docs.torchling.com", port: "443" },
+      ],
+    };
+    const provider = createOfficeProvider({
+      secrets,
+      keySecret,
+      downloadBaseUrl: "https://collab-private.torchling.internal:13443/",
+      callbackUrl: "https://collab-private.torchling.internal:13443/callback",
+      commandUrl: "https://docs-internal.torchling.internal:13444/command",
+      boundDownload: bound,
+      now: () => 1_700_000_010,
+    });
+    const makeOo10Request = async (
+      body: Record<string, unknown>,
+      bodyOp: string | undefined = "callback",
+    ) => {
+      const bodyClaims = bodyOp === undefined ? body : { ...body, operation: bodyOp };
+      const bodyToken = await signOfficeJwt("outbox", bodyClaims, secrets, 1_700_000_000);
+      const raw = { ...body, token: bodyToken };
+      const headerToken = await signOfficeJwt("outbox", { payload: raw }, secrets, 1_700_000_000);
+      return new Request("https://collab-private.torchling.internal:13443/callback", {
+        method: "POST",
+        headers: { authorization: `Bearer ${headerToken}`, "content-type": "application/json" },
+        body: JSON.stringify(raw),
+      });
+    };
+    await expect(
+      provider.verifyCallback(
+        await makeOo10Request({
+          key: "oo10-key",
+          status: 1,
+          users: ["p1"],
+          actions: [{ type: 1, userid: "p1" }],
+        }),
+      ),
+    ).resolves.toEqual({ kind: "presence", documentKey: "oo10-key", participantIds: ["p1"] });
+    await expect(
+      provider.verifyCallback(
+        await makeOo10Request({
+          key: "oo10-key",
+          status: 4,
+          actions: [{ type: 0, userid: "p1" }],
+        }),
+      ),
+    ).resolves.toEqual({ kind: "closed", documentKey: "oo10-key", participantIds: [] });
+    const publicCacheUrl =
+      "https://docs.torchling.com/cache/files/data/oo10-key/output.docx/output.docx?md5=abc&expires=1700000999&filename=output.docx";
+    await expect(
+      provider.verifyCallback(
+        await makeOo10Request({
+          key: "oo10-key",
+          status: 2,
+          users: ["p1"],
+          url: publicCacheUrl,
+        }),
+      ),
+    ).resolves.toMatchObject({
+      kind: "final",
+      documentKey: "oo10-key",
+      downloadUrl: publicCacheUrl,
+    });
+    await expect(
+      provider.verifyCallback(
+        await makeOo10Request({
+          key: "oo10-key",
+          status: 6,
+          users: ["p1"],
+          userdata: "req-1",
+          url: publicCacheUrl,
+        }),
+      ),
+    ).resolves.toMatchObject({
+      kind: "snapshot",
+      documentKey: "oo10-key",
+      requestId: "req-1",
+      downloadUrl: publicCacheUrl,
+    });
+    await expect(
+      provider.verifyCallback(
+        await makeOo10Request({ key: "oo10-key", status: 1, users: ["p1"] }, "command"),
+      ),
+    ).rejects.toThrow("OFFICE_JWT_PAYLOAD");
+  });
+  it("rewrites allowlisted public cache URLs to the fixed internal origin and blocks SSRF targets", async () => {
+    const bound = {
+      protocol: "https:" as const,
+      hostname: "docs-internal.torchling.internal",
+      port: "13444",
+      pathPrefix: "/cache/files/",
+      acceptedOrigins: [
+        { protocol: "https:" as const, hostname: "docs.torchling.com", port: "443" },
+      ],
+    };
+    const publicUrl =
+      "https://docs.torchling.com/cache/files/data/abc/output.docx/output.docx?md5=sig&expires=999";
+    const expectedInternal =
+      "https://docs-internal.torchling.internal:13444/cache/files/data/abc/output.docx/output.docx?md5=sig&expires=999";
+    expect(assertBoundDownloadUrl(publicUrl, bound).href).toBe(expectedInternal);
+    expect(assertBoundDownloadUrl(expectedInternal, bound).href).toBe(expectedInternal);
+    for (const bad of [
+      "https://evil.example/cache/files/data/abc/output.docx",
+      "https://docs.torchling.com:8443/cache/files/data/abc/output.docx",
+      "http://docs.torchling.com/cache/files/data/abc/output.docx",
+      "https://docs.torchling.com/internal/secret",
+      "https://docs.torchling.com/cache/files/../secret",
+      "https://other.internal:13444/cache/files/data/abc/output.docx",
+      "https://metadata.google.internal/cache/files/data/abc/output.docx",
+      "https://169.254.169.254/cache/files/data/abc/output.docx",
+    ]) {
+      expect(() => assertBoundDownloadUrl(bad, bound)).toThrow("OFFICE_DOWNLOAD_TARGET");
+    }
+    let fetchedUrl = "";
+    let fetchedRedirect = "";
+    const pulled = await pullBoundOfficeFile({
+      url: publicUrl,
+      bound,
+      fileName: "a.docx",
+      mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      fetchImpl: async (input, init) => {
+        fetchedUrl = String(input);
+        fetchedRedirect = String(init?.redirect ?? "");
+        return new Response(docx, { headers: { "content-length": String(docx.length) } });
+      },
+    });
+    expect(fetchedUrl).toBe(expectedInternal);
+    expect(fetchedRedirect).toBe("error");
+    expect(pulled.equals(docx)).toBe(true);
+  });
+  it("sets Chinese UI lang=zh, sanitizes collaborator display name, and keeps opaque HMAC user.id", async () => {
+    const provider = createOfficeProvider({
+      secrets,
+      keySecret,
+      downloadBaseUrl: "https://collab-private.torchling.internal:13443/",
+      callbackUrl: "https://collab-private.torchling.internal:13443/callback",
+      commandUrl: "https://docs-internal.torchling.internal:13444/command",
+      boundDownload: {
+        protocol: "https:",
+        hostname: "docs-internal.torchling.internal",
+        port: "13444",
+        pathPrefix: "/cache/files/",
+      },
+      now: () => 1_700_000_000,
+    });
+    const documentKey = deriveDocumentKey(keySecret, {
+      org: "org",
+      docId: "11111111-1111-4111-8111-111111111111",
+      revisionId: "22222222-2222-4222-8222-222222222222",
+      roomId: "33333333-3333-4333-8333-333333333333",
+    });
+    const participantId = deriveParticipantId(keySecret, {
+      ticketId: "t1",
+      userId: "real-user-id-123",
+      sessionId: "s1",
+    });
+    const named = await provider.createConfig({
+      documentKey,
+      participantId,
+      participantName: "张伟 <研发>\n组",
+      downloadId: "downloadiddownloadid",
+      fileName: "工序.docx",
+      mode: "edit",
+      canDownload: true,
+    });
+    expect(named).toMatchObject({
+      editorConfig: {
+        lang: "zh",
+        user: { id: participantId, name: "张伟 研发 组" },
+      },
+    });
+    expect(String((named.editorConfig as { user: { id: string } }).user.id)).not.toContain(
+      "real-user-id-123",
+    );
+    const emailFallback = await provider.createConfig({
+      documentKey,
+      participantId,
+      participantName: "alice@example.com",
+      downloadId: "downloadiddownloadid",
+      fileName: "工序.docx",
+      mode: "edit",
+      canDownload: true,
+    });
+    expect(emailFallback).toMatchObject({
+      editorConfig: {
+        lang: "zh",
+        user: { id: participantId, name: "协作者" },
+      },
+    });
+  });
+  it("signs command Authorization header with wrapped payload and body token flat", async () => {
+    let seenAuth = "";
+    let seenBody: Record<string, unknown> = {};
+    const provider = createOfficeProvider({
+      secrets,
+      keySecret,
+      downloadBaseUrl: "https://collab-private.torchling.internal:13443/",
+      callbackUrl: "https://collab-private.torchling.internal:13443/callback",
+      commandUrl: "https://docs-internal.torchling.internal:13444/command",
+      boundDownload: {
+        protocol: "https:",
+        hostname: "docs-internal.torchling.internal",
+        port: "13444",
+        pathPrefix: "/cache/files/",
+      },
+      now: () => 1_700_000_000,
+      fetchImpl: async (_input, init) => {
+        seenAuth = new Headers(init?.headers).get("authorization") ?? "";
+        seenBody = JSON.parse(String(init?.body ?? "{}"));
+        return Response.json({ error: 0 });
+      },
+    });
+    await provider.forceSave("doc-key-1", "req-1");
+    const headerJwt = seenAuth.replace(/^Bearer /, "");
+    const headerPayload = JSON.parse(Buffer.from(headerJwt.split(".")[1]!, "base64url").toString());
+    expect(headerPayload.payload).toEqual({ c: "forcesave", key: "doc-key-1", userdata: "req-1" });
+    await expect(
+      verifyOfficeJwt(
+        "command",
+        String(seenBody.token),
+        secrets,
+        { c: "forcesave", key: "doc-key-1", userdata: "req-1" },
+        1_700_000_010,
+      ),
+    ).resolves.toMatchObject({ c: "forcesave", key: "doc-key-1", userdata: "req-1" });
+  });
 });

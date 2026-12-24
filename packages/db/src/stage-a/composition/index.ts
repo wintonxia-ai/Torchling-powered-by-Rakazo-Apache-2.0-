@@ -2,8 +2,10 @@ export { saveContextPin } from "../access/pins.js";
 export {
   adminRequired,
   inspectPersonalGovernance,
+  nextEnterpriseStandardVersion,
   personalInspectInput,
   requireCharterTarget,
+  sanitizeEnterpriseStandardTitle,
 } from "../evolution/governance-proposal-store.js";
 export {
   type EffectivePosition,
@@ -65,6 +67,8 @@ export {
 } from "./office-skills.prompt.js";
 export {
   governanceRouter,
+  isEnterpriseAdmin,
+  isEnterpriseStandardEvolutionEnabled,
   isGovernancePrimaryBot,
   isPlatformSkill,
   PLATFORM_DEFAULT_GOVERNANCE_SKILLS,
@@ -73,6 +77,7 @@ export {
 export { readable } from "./readable.js";
 export {
   creatorGuide,
+  enterpriseNormDesignerGuide,
   hasLocalSkillCode,
   type ProjectedSkill,
   projectSkills,

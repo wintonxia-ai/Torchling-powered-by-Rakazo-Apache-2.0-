@@ -94,7 +94,7 @@ export function collabInternal(d: Docs, services: CollabServices, keys: Internal
         const nonce = randomBytes(18).toString("base64");
         c.header(
           "Content-Security-Policy",
-          `default-src 'none'; base-uri 'none'; frame-ancestors ${parentOrigin}; script-src 'nonce-${nonce}' 'self'; connect-src 'self'; style-src 'unsafe-inline'; frame-src 'self'`,
+          `default-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors ${parentOrigin}; script-src 'nonce-${nonce}' 'self'; connect-src 'self'; style-src 'unsafe-inline'; frame-src 'self'`,
         );
         c.header("Referrer-Policy", "no-referrer");
         return c.html(`<!doctype html><html><head><meta charset="utf-8"><title>协作文档</title>

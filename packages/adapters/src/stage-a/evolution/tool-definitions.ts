@@ -21,11 +21,11 @@ const examples = {
   },
   enterprise_standard: {
     mode: "publish",
-    baseRevision: 0,
-    version: "V1",
-    content: "遵循最小权限原则",
-    rationale: "统一授权要求",
-    summary: "发布规范",
+    title: "企业安全与协作底线规范",
+    content:
+      "1. 严禁外泄商业秘密、客户资料及密钥凭据。\n2. 对外发送、删除正式数据及资金动作须人工审批。",
+    rationale: "按管理员意见更新企业底线条款",
+    summary: "发布企业规范",
   },
   workflow: {
     mode: "create",
@@ -94,7 +94,8 @@ export const legacyAliases: Record<string, string> = {
 const descriptions = {
   create_ai_org: orgProposalTools.create_ai_org.description,
   org_charter: "调整本人组织纲领。私人空间须提供 targetOrgId。",
-  enterprise_standard: "仅企业管理员可发布或启停企业规范。启停用 toggle 和 enabled。",
+  enterprise_standard:
+    "仅企业管理员可发布或启停企业规范。发布时可省略 version 与 baseRevision，系统自动递增不冲突版本号并执行内置 HCL 冲突预检；标题勿附带（默认 v1.0）。启停用 toggle 和 enabled。",
   workflow: orgProposalTools.workflow.description,
   skill: "起草或升级技能，升级须给 skillId，可给 baseDigest。targetBotIds 指定挂载。",
   member_bot: orgProposalTools.member_bot.description,

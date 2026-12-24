@@ -1,5 +1,6 @@
 export {
   assertBoundDownloadUrl,
+  type OfficeBoundOrigin,
   type OfficeBoundTarget,
   parseOfficeCallbackBody,
   pullBoundOfficeFile,

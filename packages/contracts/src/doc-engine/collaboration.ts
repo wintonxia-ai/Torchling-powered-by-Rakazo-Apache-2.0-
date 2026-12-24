@@ -112,6 +112,7 @@ export interface OfficeCollabProvider {
   createConfig(input: {
     documentKey: string;
     participantId: string;
+    participantName?: string;
     downloadId: string;
     fileName: string;
     mode: CollabMode;

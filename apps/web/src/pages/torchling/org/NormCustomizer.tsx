@@ -6,11 +6,20 @@ import { useState } from "react";
 import { Notice } from "../../../components/Notice";
 import { TorchlingModal } from "../../../components/TorchlingModal";
 import { PolicyCustomizer } from "../../settings/standards/PolicyCustomizer";
+import {
+  cleanNormTitle,
+  DEFAULT_NORM_SCOPE,
+  nextNormVersion,
+  usedNormVersions,
+} from "./norm-display";
 import type { Publication } from "./studio";
 import { orgRequest, useStudio } from "./studio";
 
 type ManagedPublication = Publication & { tuning?: PolicyTuning | null };
-type ManagedStandard = { publication: ManagedPublication | null };
+type ManagedStandard = {
+  publication: ManagedPublication | null;
+  history?: Pick<Publication, "version">[];
+};
 
 export function NormCustomizer() {
   const { uid, home, admin } = useStudio();
@@ -43,15 +52,19 @@ export function NormCustomizer() {
   if (!admin) return null;
   const current = latest.data?.publication;
   const baseRevision = current?.revision ?? 0;
+  const version = nextNormVersion(
+    current?.version,
+    usedNormVersions(current?.version, latest.data?.history ?? []),
+  );
   return (
     <>
-      <Button size="sm" onClick={() => setOpen(true)}>
-        1 分钟定制本企业规范
+      <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
+        手动微调 / 快速定制
       </Button>
       {open && (
         <TorchlingModal
           open={open}
-          title="1 分钟定制本企业规范"
+          title="手动微调 / 快速定制"
           size="xl"
           busy={publish.isPending}
           onClose={() => {
@@ -67,16 +80,16 @@ export function NormCustomizer() {
               busy={publish.isPending || latest.isFetching}
               source={{
                 content: current?.content ?? defaultStandardBody,
-                version: `V${baseRevision + 1}.0`,
+                version,
                 tuning: current?.tuning,
               }}
               cancel={() => setOpen(false)}
               publish={(content, tuning) =>
                 publish.mutate({
                   baseRevision,
-                  title: current?.title ?? "企业规范",
-                  scope: current?.scope ?? "全企业私人和公共 Bot",
-                  version: `V${baseRevision + 1}.0`,
+                  title: cleanNormTitle(current?.title ?? "企业规范"),
+                  scope: current?.scope.trim() || DEFAULT_NORM_SCOPE,
+                  version,
                   content,
                   tuning,
                 })

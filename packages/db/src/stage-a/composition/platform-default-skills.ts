@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import type { Scope } from "@rakazo/contracts/stage-a";
-import { governanceSkillCatalog } from "@rakazo/contracts/stage-a";
+import { enterpriseNormDesigner, governanceSkillCatalog } from "@rakazo/contracts/stage-a";
 import { buildSkillMd } from "@rakazo/core";
 import type { EvolutionDB } from "../evolution/rollout.js";
+import { evolutionRollout } from "../evolution/rollout.js";
 
 export const platformReadonly = Object.freeze({
   ok: false,
@@ -10,9 +11,11 @@ export const platformReadonly = Object.freeze({
   error: "平台内置治理技能为只读原件，不可修改、删除、暂停或解绑。",
 });
 export function isPlatformSkill(id: unknown, source?: unknown) {
+  const normalized = typeof id === "string" ? id.trim().toLowerCase() : "";
   return (
     source === "platform_builtin" ||
-    (typeof id === "string" && id.trim().toLowerCase().startsWith("platform:gov:"))
+    normalized.startsWith("platform:gov:") ||
+    normalized === enterpriseNormDesigner.id
   );
 }
 export function governanceSkill(skill: string, name: string, shortPurpose: string, guide: string) {
@@ -51,6 +54,33 @@ export async function isGovernancePrimaryBot(db: EvolutionDB, s: Scope) {
 }
 export async function platformSkills(db: EvolutionDB, s: Scope) {
   return (await isGovernancePrimaryBot(db, s)) ? PLATFORM_DEFAULT_GOVERNANCE_SKILLS : [];
+}
+
+export async function isEnterpriseAdmin(db: EvolutionDB, s: Pick<Scope, "orgId" | "userId">) {
+  const { rows } = await db.query<{ admin: boolean }>(
+    `SELECT EXISTS(
+ SELECT 1 FROM public.member m
+ JOIN public."user" u ON u.id=m."userId" AND u."deactivatedAt" IS NULL
+ WHERE m."organizationId"=$1 AND m."userId"=$2 AND m.role IN ('owner','admin')) AS admin`,
+    [s.orgId, s.userId],
+  );
+  return rows[0]?.admin === true;
+}
+
+export async function isEnterpriseStandardEvolutionEnabled(
+  db: EvolutionDB,
+  s: Scope,
+  policies?: unknown,
+) {
+  if (process.env.TORCHLING_AI_ORG_EVOLUTION_PROPOSALS !== "1") return false;
+  if (policies !== undefined) {
+    return (await evolutionRollout(db, s, null, policies)).includes("enterprise_standard");
+  }
+  const { rows } = await db.query<{ allowed_kinds: string[] }>(
+    `SELECT allowed_kinds FROM torchling_governance.a_governance_rollout WHERE enabled AND org=$1 AND space_id=$2`,
+    [s.orgId, s.spaceId],
+  );
+  return rows[0]?.allowed_kinds?.includes("enterprise_standard") === true;
 }
 
 /** Index only. It never replaces a versioned document in the read ledger. */

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { fileMime } from "@rakazo/adapters/doc-engine";
 import type { DocumentOpenTicket } from "@rakazo/contracts/doc-engine";
 import { afterEach, expect, it } from "vitest";
+import { signOfficeJwt } from "../../../../../packages/adapters/src/providers/office/onlyoffice/jwt.js";
 import type { Docs } from "../../routes/torchling-documents/acl-and-tickets.js";
 import { describeTicket } from "../../routes/torchling-documents/collab-session.js";
 import { assembleCollab, collabFactories } from "./collab-runtime.js";
@@ -142,4 +143,67 @@ it("rejects Yjs-only startup when native collab settings are incomplete", () => 
       stop.signal,
     ),
   ).toThrow("BAD_COLLAB_SETTINGS");
+});
+
+it("wires Daqing-style internal server + public document origin and keeps /office-host CSP strict", async () => {
+  const jwtSecret = key();
+  const env = {
+    ...nativeEnv(),
+    ...officeEnv(),
+    DOC_OFFICE_PRIVATE_ORIGIN: "https://collab-private.torchling.internal:13443",
+    DOC_OFFICE_SERVER_ORIGIN: "https://docs-internal.torchling.internal:13444",
+    RAKAZO_DOCUMENT_ORIGIN: "https://docs.torchling.com",
+    DOCUMENT_OFFICE_JWT_SECRET: jwtSecret,
+  };
+  const { app, factories } = await assembled(env);
+  const secrets = {
+    browser: Buffer.from(jwtSecret),
+    command: Buffer.from(jwtSecret),
+    inbox: Buffer.from(jwtSecret),
+    outbox: Buffer.from(jwtSecret),
+  };
+  const signedRequest = async (body: Record<string, unknown>) => {
+    const bodyToken = await signOfficeJwt("outbox", { ...body, operation: "callback" }, secrets);
+    const raw = { ...body, token: bodyToken };
+    const headerToken = await signOfficeJwt("outbox", { payload: raw }, secrets);
+    return new Request("https://collab-private.torchling.internal:13443/callback", {
+      method: "POST",
+      headers: { authorization: `Bearer ${headerToken}`, "content-type": "application/json" },
+      body: JSON.stringify(raw),
+    });
+  };
+  await expect(
+    factories.officeProvider!.verifyCallback(
+      await signedRequest({
+        key: "k1",
+        status: 2,
+        users: ["p1"],
+        url: "https://docs.torchling.com/cache/files/data/k1/output.docx/output.docx?md5=1&expires=2",
+      }),
+    ),
+  ).resolves.toMatchObject({ kind: "final", documentKey: "k1" });
+  await expect(
+    factories.officeProvider!.verifyCallback(
+      await signedRequest({
+        key: "k1",
+        status: 2,
+        users: ["p1"],
+        url: "https://other.internal:13444/cache/files/data/k1/output.docx",
+      }),
+    ),
+  ).rejects.toThrow("OFFICE_DOWNLOAD_TARGET");
+
+  const hostRes = await app.request("/office-host", {
+    headers: { authorization: `Bearer ${env.DOC_OFFICE_RPC_KEY}` },
+  });
+  expect(hostRes.status).toBe(200);
+  const csp = hostRes.headers.get("content-security-policy") ?? "";
+  expect(csp).toMatch(/script-src 'nonce-[^']+' 'self'/);
+  expect(csp).not.toContain("script-src 'unsafe-inline'");
+  expect(csp).toContain("form-action 'none'");
+  expect(csp).toContain("object-src 'none'");
+  const html = await hostRes.text();
+  expect(html).not.toMatch(/\son[a-z]+\s*=/i);
+  expect(html).toContain('addEventListener("pagehide"');
+  expect(html).not.toContain('addEventListener("unload"');
 });

@@ -463,6 +463,13 @@ export function collabFactories(
           hostname: docs.hostname,
           port: docs.port || "443",
           pathPrefix: "/cache/files/",
+          acceptedOrigins: [
+            {
+              protocol: "https:" as const,
+              hostname: host.hostname,
+              port: host.port || "443",
+            },
+          ],
         },
       },
     };

@@ -7,7 +7,11 @@ import {
 import { ClientError } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
 import { companyPolicyOrg, companyWorkspaceOrg } from "@rakazo/db";
-import { EvolutionError } from "@rakazo/db/stage-a";
+import {
+  EvolutionError,
+  nextEnterpriseStandardVersion,
+  sanitizeEnterpriseStandardTitle,
+} from "@rakazo/db/stage-a";
 import type { Hono } from "hono";
 import { z } from "zod";
 import { parseJson } from "../../http/http-body.js";
@@ -31,10 +35,10 @@ const submission = z.union([
   }),
   z.strictObject({
     templateRef: templateRef.optional(),
-    title: text(120).default("企业规范"),
+    title: text(120).default("企业规范").transform(sanitizeEnterpriseStandardTitle),
     scope: text(500).default("全企业私人和公共 Bot"),
     baseRevision: z.number().int().nonnegative().max(2147483646),
-    version: text(64),
+    version: text(64).optional(),
     content: text(32000).transform(normalizePolicyText),
     tuning: policyTuning.optional(),
   }),
@@ -141,24 +145,35 @@ export function mountEnterpriseStandards(
           return { publication: updated };
         }
         const policy = compilePublishedPolicy(draft.content, draft.tuning);
-        const [existing] = await tx.$queryRaw<
-          (Publication & { author: string; sameRules: boolean })[]
-        >`
+        let version = draft.version;
+        if (version) {
+          const [existing] = await tx.$queryRaw<
+            (Publication & { author: string; sameRules: boolean })[]
+          >`
           SELECT revision, version, title, scope, enabled, content, publisher, to_char(published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "publishedAt", published_by AS author,compiled_rules=${JSON.stringify(policy.rules)}::jsonb AS "sameRules"
-          FROM torchling_governance.enterprise_standard_versions WHERE org=${org} AND version=${draft.version}`;
-        if (existing) {
-          if (
-            existing.sameRules &&
-            existing.author === actor.userId &&
-            existing.content === draft.content &&
-            existing.title === draft.title &&
-            existing.scope === draft.scope &&
-            existing.revision === draft.baseRevision + 1
-          ) {
-            const { author: _author, sameRules: _sameRules, ...receipt } = existing;
-            return { publication: receipt };
+          FROM torchling_governance.enterprise_standard_versions WHERE org=${org} AND version=${version}`;
+          if (existing) {
+            if (
+              existing.sameRules &&
+              existing.author === actor.userId &&
+              existing.content === draft.content &&
+              existing.title === draft.title &&
+              existing.scope === draft.scope &&
+              existing.revision === draft.baseRevision + 1
+            ) {
+              const { author: _author, sameRules: _sameRules, ...receipt } = existing;
+              return { publication: receipt };
+            }
+            throw new ClientError("CONFLICT", "这个版本号已发布，请填写新的版本号。");
           }
-          throw new ClientError("CONFLICT", "这个版本号已发布，请填写新的版本号。");
+        } else {
+          const versions = await tx.$queryRaw<{ version: string }[]>`
+            SELECT version FROM torchling_governance.enterprise_standard_versions
+            WHERE org=${org} ORDER BY revision DESC`;
+          version = nextEnterpriseStandardVersion(
+            versions.map((v) => v.version),
+            versions[0]?.version,
+          );
         }
         const [last] = await tx.$queryRaw<{ revision: number }[]>`
           SELECT revision FROM torchling_governance.enterprise_standard_versions
@@ -168,7 +183,7 @@ export function mountEnterpriseStandards(
         const [published] = await tx.$queryRaw<Publication[]>`
           INSERT INTO torchling_governance.enterprise_standard_versions
             (org, revision, version, title, scope, content, published_by, publisher,origin,compiled_digest,compiled_digest_sha256,compiled_rules,rules_schema_version)
-          SELECT ${org}, ${draft.baseRevision + 1}::int, ${draft.version}, ${draft.title}, ${draft.scope}, ${policy.content}, u.id, coalesce(nullif(u.name,''),u.email),${policy.origin},${policy.digest},${policy.digestSha256},${JSON.stringify(policy.rules)}::jsonb,${policy.rulesSchemaVersion}
+          SELECT ${org}, ${draft.baseRevision + 1}::int, ${version}, ${draft.title}, ${draft.scope}, ${policy.content}, u.id, coalesce(nullif(u.name,''),u.email),${policy.origin},${policy.digest},${policy.digestSha256},${JSON.stringify(policy.rules)}::jsonb,${policy.rulesSchemaVersion}
           FROM public."user" u WHERE u.id=${actor.userId}
           RETURNING revision, version, title, scope, enabled, content, publisher, to_char(published_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "publishedAt"`;
         if (!published) throw new Error("Missing enterprise standard publication");

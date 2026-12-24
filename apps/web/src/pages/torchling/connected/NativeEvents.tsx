@@ -9,7 +9,7 @@ import {
   Textarea,
 } from "@rakazo/ui-web";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { TorchlingModal } from "../../../components/TorchlingModal";
 import { useSave } from "../../../lib/query/query";
 import { SpaceRpcProvider } from "../../../lib/query/space-rpc";
@@ -127,6 +127,7 @@ export function NativeForm({
     retry: false,
     gcTime: 0,
   });
+  const creating = useRef(false);
   const save = useSave({
     save: async () => {
       const next = new Date(end.slice(0, 10) + "T00:00:00Z");
@@ -158,6 +159,9 @@ export function NativeForm({
         client.removeQueries({ queryKey: key(scope) });
     },
   });
+  useEffect(() => {
+    if (save.error) creating.current = false;
+  }, [save.error]);
   return (
     <SpaceRpcProvider spaceId={scope.spaceId || null}>
       <TorchlingModal
@@ -172,7 +176,12 @@ export function NativeForm({
             <Button
               type="button"
               disabled={save.pending || !title.trim() || !start || !end || invalid || !zone.trim()}
-              onClick={() => save.run()}
+              onClick={() => {
+                if (creating.current || save.pending) return;
+                if (!title.trim() || !start || !end || invalid || !zone.trim()) return;
+                creating.current = true;
+                save.run();
+              }}
             >
               {save.pending ? "正在创建…" : "创建日程"}
             </Button>

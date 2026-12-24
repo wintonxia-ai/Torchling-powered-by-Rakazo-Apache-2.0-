@@ -7,7 +7,13 @@ import {
   memberFacts,
 } from "../evolution/position-profile.js";
 import { append, bindScope } from "../live/ledger.js";
-import { isPlatformSkill, platformReadonly, platformSkills } from "./platform-default-skills.js";
+import {
+  isEnterpriseAdmin,
+  isEnterpriseStandardEvolutionEnabled,
+  isPlatformSkill,
+  platformReadonly,
+  platformSkills,
+} from "./platform-default-skills.js";
 import { privatePosition } from "./public-position.js";
 import type { SkillContext } from "./skill-projection.js";
 import { hasLocalSkillCode, projectSkills, readableProjection } from "./skill-projection.js";
@@ -142,11 +148,20 @@ export async function liveSkillProjection(db: DB, s: Scope) {
     (roles.includes("ROLE-012")
       ? "ROLE-012"
       : (job?.job.id ?? (roles.length === 1 ? roles[0] : undefined)));
+  const enterpriseAdmin =
+    mainBot && process.env.TORCHLING_AI_ORG_EVOLUTION_PROPOSALS === "1"
+      ? await isEnterpriseAdmin(db, s)
+      : false;
+  const enterpriseEvolutionEnabled = enterpriseAdmin
+    ? await isEnterpriseStandardEvolutionEnabled(db, s)
+    : false;
   const context: SkillContext = {
     ...s,
     roleId,
     mainBot,
     governanceEligible: eligible,
+    enterpriseAdmin,
+    enterpriseEvolutionEnabled,
     disabled: actor?.disabledBuiltinTools.includes("skill_read"),
     spaceKind: actor ? (teamId ? "organization" : "private") : "service",
   };

@@ -1,21 +1,29 @@
 import type { A2Ports, ExecutionContext, Ref } from "@rakazo/contracts/stage-a";
 import {
   ApprovedSkillSchema,
+  enterpriseNormDesigner,
   RefListSchema,
   sameRef,
   UntrustedFragmentSchema,
 } from "@rakazo/contracts/stage-a";
 import { parseSkillReference, skillReference } from "@rakazo/core";
-import { creatorGuide } from "@rakazo/db/stage-a";
+import { creatorGuide, enterpriseNormDesignerGuide } from "@rakazo/db/stage-a";
+
+const slashGuides = [
+  { guide: creatorGuide, command: creatorGuide.name },
+  { guide: enterpriseNormDesignerGuide, command: enterpriseNormDesigner.slug },
+] as const;
 
 // The composer pins the bot and guide version. Use the same mounted guide and
 // read receipts as the slash command, never a role binding with a similar name.
 export function creatorSlash(input: string, botId: string) {
-  if (parseSkillReference(input)?.id !== creatorGuide.skill) return;
-  const prefix = skillReference(botId, { ...creatorGuide, id: creatorGuide.skill }).trimEnd();
+  const parsed = parseSkillReference(input);
+  const match = slashGuides.find(({ guide }) => parsed?.id === guide.skill);
+  if (!match) return;
+  const prefix = skillReference(botId, { ...match.guide, id: match.guide.skill }).trimEnd();
   const text = input.trimStart();
   if (!text.startsWith(prefix)) throw Error("所选技能已更新或不属于当前 Bot，请从 / 重新选择");
-  return `/${creatorGuide.name}\n${text.slice(prefix.length).trimStart()}`;
+  return `/${match.command}\n${text.slice(prefix.length).trimStart()}`;
 }
 
 type Skill = {

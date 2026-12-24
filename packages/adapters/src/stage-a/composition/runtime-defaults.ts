@@ -8,6 +8,7 @@ import type {
 } from "@rakazo/contracts/stage-a";
 import {
   clipHarnessInstructions,
+  enterpriseNormDesigner,
   HarnessCompileError,
   HarnessEnvelopeCompiler,
   organizationCreator,
@@ -39,6 +40,12 @@ import {
 
 export function currentSkillId(value: unknown) {
   if (value === organizationCreator.name) return organizationCreator.id;
+  if (
+    value === enterpriseNormDesigner.id ||
+    value === enterpriseNormDesigner.slug ||
+    value === enterpriseNormDesigner.name
+  )
+    return enterpriseNormDesigner.id;
   const canonical = Reflect.get(stageDb, "canonicalSkillId");
   return typeof value === "string" && typeof canonical === "function"
     ? (canonical(value) as string)
@@ -81,14 +88,20 @@ export function explicitSkill<T extends { name: string } & ({ skill: string } | 
 ) {
   const slash = prompt.trimStart();
   if (!slash.startsWith("/")) return;
-  const hits = rows.filter((x) =>
-    ["skill" in x ? x.skill : x.ref.id, x.name, x.name.replace(/^【平台内置】/u, "")].some(
+  const hits = rows.filter((x) => {
+    const id = "skill" in x ? x.skill : x.ref.id;
+    return [
+      id,
+      x.name,
+      x.name.replace(/^【平台内置】/u, ""),
+      ...(id === enterpriseNormDesigner.id ? [enterpriseNormDesigner.slug] : []),
+    ].some(
       (name) =>
         slash.slice(1) === name ||
         slash.slice(1).startsWith(name + " ") ||
         slash.slice(1).startsWith(name + "\n"),
-    ),
-  );
+    );
+  });
   return hits.length === 1 ? hits[0] : undefined;
 }
 export function projectRuntimeSkills(
@@ -99,6 +112,7 @@ export function projectRuntimeSkills(
   permissionMode?: PermissionMode,
   mainBot = false,
   organization = false,
+  governance?: { enterpriseAdmin?: boolean; enterpriseEvolutionEnabled?: boolean },
 ) {
   if (disabled) return [];
   const terminal = permissionMode !== undefined;
@@ -106,6 +120,8 @@ export function projectRuntimeSkills(
     ...s,
     roleId: role,
     mainBot,
+    enterpriseAdmin: governance?.enterpriseAdmin === true,
+    enterpriseEvolutionEnabled: governance?.enterpriseEvolutionEnabled === true,
     spaceKind: (s.channel === "service" ? "service" : organization ? "organization" : "private") as
       | "service"
       | "organization"
@@ -147,6 +163,7 @@ export async function runtimePosition(
   row: Awaited<ReturnType<typeof runtimeBot>>,
   permissionMode?: PermissionMode,
   selection?: string | readonly Ref[],
+  governance?: { enterpriseAdmin?: boolean; enterpriseEvolutionEnabled?: boolean },
 ) {
   if (row.owner_id && s.channel === "native") await assertLibrarySeat(db, s);
   const effective = await loadEffectivePositionSix(db, s, { fallback: row, runtime: true });
@@ -165,6 +182,7 @@ export async function runtimePosition(
       permissionMode,
       effective.main,
       !!effective.post,
+      governance,
     );
   const skills = project(bindings);
   // Reorder only current ACL-filtered bindings, then repeat the full capability,
@@ -189,8 +207,15 @@ export async function runtimePosition(
       : !permissionMode && skills.some((k) => k.name === x.name && !k.skill.startsWith("builtin:")),
   );
   const router = index.findIndex((entry) => entry.name === "platform:gov:router");
-  if (router >= 0 && projected.some((x) => x.skill === organizationCreator.id))
-    index[router] = { ...index[router]!, purpose: organizationCreator.index };
+  if (router >= 0 && projected.some((x) => x.skill === organizationCreator.id)) {
+    const hasNormDesigner = projected.some((x) => x.skill === enterpriseNormDesigner.id);
+    index[router] = {
+      ...index[router]!,
+      purpose: hasNormDesigner
+        ? `${organizationCreator.index}${enterpriseNormDesigner.index}`
+        : organizationCreator.index,
+    };
+  }
   const content = measurePosition([six[0], six[1], six[2], six[3], index, six[5]], 8192);
   return { effective, personal, role, skills: projected, content };
 }
@@ -276,7 +301,7 @@ export function compileDefaults(input: {
     requestedSkill: input.requestedSkill,
     dynamic: input.dynamic,
     skills: input.skills
-      .filter((x) => !x.skill.startsWith("platform:gov:"))
+      .filter((x) => !x.skill.startsWith("platform:gov:") && x.skill !== enterpriseNormDesigner.id)
       .map((x) => ({
         skill: x.skill,
         name: cleanModelText(x.name),

@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Notice } from "../../../components/Notice";
 import { TorchlingModal } from "../../../components/TorchlingModal";
+import { cleanNormTitle, DEFAULT_NORM_SCOPE } from "./norm-display";
 import type { Publication } from "./studio";
 import { orgRequest, useStudio } from "./studio";
 export function CurrentNorm({ inline = false }: { inline?: boolean }) {
@@ -34,10 +35,10 @@ export function CurrentNorm({ inline = false }: { inline?: boolean }) {
         <p>正在核验生效版本…</p>
       ) : current?.enabled ? (
         <article className="space-y-4">
-          <SectionHeading variant="heading">{current.title}</SectionHeading>
+          <SectionHeading variant="heading">{cleanNormTitle(current.title)}</SectionHeading>
           <div className="space-y-1 text-body-sm text-muted-foreground">
             <p>版本号　{current.version}</p>
-            <p>适用范围　{current.scope}</p>
+            <p>适用范围　{current.scope.trim() || DEFAULT_NORM_SCOPE}</p>
             <p>发布时间　{new Date(current.publishedAt).toLocaleString("zh-CN")}</p>
           </div>
           <div className="whitespace-pre-wrap break-words border-t pt-4 text-body leading-relaxed">

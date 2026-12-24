@@ -273,6 +273,61 @@ async function fillTitle(value: string) {
   });
 }
 
+it("sends only one create POST when 创建日程 is clicked three times within 500ms", async () => {
+  await show([], false, true);
+  await act(async () =>
+    [...host.querySelectorAll("button")].find((b) => b.textContent === "新建日程")!.click(),
+  );
+  await fillTitle("连点防重");
+  let finish: ((value: Response) => void) | undefined;
+  request.mockImplementation(async (input, init) => {
+    if (String(input).includes("/schedule/events") && init?.method === "POST")
+      return new Promise<Response>((resolve) => {
+        finish = resolve;
+      });
+    return Response.json({ events: [] });
+  });
+  const create = [...document.querySelectorAll("button")].find(
+    (b) => b.textContent === "创建日程",
+  )!;
+  await act(async () => {
+    create.click();
+    create.click();
+    create.click();
+  });
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  });
+  await act(async () => create.click());
+  expect(
+    request.mock.calls.filter(
+      ([input, init]) => String(input).includes("/schedule/events") && init?.method === "POST",
+    ),
+  ).toHaveLength(1);
+  finish?.(
+    Response.json({
+      ok: true,
+      event: {
+        id: "lock-1",
+        title: "连点防重",
+        startAt: local(14, 9).toISOString(),
+        endAt: local(14, 10).toISOString(),
+        notes: "",
+        timeZone: "Asia/Shanghai",
+        allDay: false,
+        revision: 1,
+        own: true,
+        seriesId: null,
+        occurrenceKey: null,
+        meetingId: null,
+        response: null,
+        reminded: false,
+      },
+    }),
+  );
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+});
+
 it("keeps the create dialog open while the save request is pending", async () => {
   await show([], false, true);
   await act(async () =>

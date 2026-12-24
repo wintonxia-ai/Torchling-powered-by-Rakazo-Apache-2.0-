@@ -1,3 +1,4 @@
+export { enterpriseNormDesigner } from "./enterprise-norm-designer.prompt.js";
 export * from "./industry-profile.js";
 export { organizationCreator } from "./org-creator.prompt.js";
 export * from "./published-policy.js";

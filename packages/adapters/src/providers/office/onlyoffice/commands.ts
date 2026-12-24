@@ -10,7 +10,11 @@ export type OfficeCommandRuntime = {
 };
 
 async function postCommand(runtime: OfficeCommandRuntime, body: Record<string, unknown>) {
-  const token = await signOfficeJwt("command", body, runtime.secrets, runtime.now?.());
+  const now = runtime.now?.();
+  const [headerToken, token] = await Promise.all([
+    signOfficeJwt("command", { payload: body }, runtime.secrets, now),
+    signOfficeJwt("command", body, runtime.secrets, now),
+  ]);
   const fetchImpl = runtime.fetchImpl ?? fetch;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), runtime.timeoutMs ?? 8000);
@@ -19,7 +23,7 @@ async function postCommand(runtime: OfficeCommandRuntime, body: Record<string, u
       method: "POST",
       headers: {
         "content-type": "application/json",
-        authorization: `Bearer ${token}`,
+        authorization: `Bearer ${headerToken}`,
       },
       body: JSON.stringify({ ...body, token }),
       signal: controller.signal,

@@ -7,6 +7,12 @@ import { TorchlingModal } from "../../../components/TorchlingModal";
 import { authClient } from "../../../lib/auth/auth";
 import type { PendingPost } from "../../../stage-a/access/public-post";
 import { applyPublic, emptyPost, PublicFields } from "../../../stage-a/access/public-post";
+import {
+  cleanNormTitle,
+  DEFAULT_NORM_SCOPE,
+  nextNormVersion,
+  usedNormVersions,
+} from "./norm-display";
 import { CreateFromLibrary, NormReviewNotice, PositionFields } from "./PublicTemplateDetail";
 import type { Design, Instance, Publication, Team, Template } from "./studio";
 import {
@@ -332,12 +338,10 @@ function LegacyOrGoverned({
     gcTime: 0,
     retry: false,
     queryFn: ({ signal }) =>
-      orgRequest<{ publication: Publication | null }>(
-        "enterprise-standards?manage=1",
-        home,
-        undefined,
-        signal,
-      ),
+      orgRequest<{
+        publication: Publication | null;
+        history?: Pick<Publication, "version">[];
+      }>("enterprise-standards?manage=1", home, undefined, signal),
   });
   const directory = useQuery({
     queryKey: ["org-studio", uid, catalog, "appointment-directory"],
@@ -390,11 +394,15 @@ function LegacyOrGoverned({
           baseRevision,
           templateRef: ref,
           version: version.trim(),
-          title: design.name,
-          scope: design.notes,
+          title: cleanNormTitle(design.name),
+          scope: design.notes.trim() || DEFAULT_NORM_SCOPE,
           content: design.body,
         });
-        return { message: "已发布为现行企业规范。", href: "/w/org", label: "返回企业组织" };
+        return {
+          message: "已发布为现行企业规范。",
+          href: "/w/org/norms",
+          label: "返回企业规范",
+        };
       }
       if (family === "role-templates") {
         if (nominee && catalog)
@@ -523,6 +531,15 @@ function LegacyOrGoverned({
     set((old) => ({ ...old, ...data }));
   }
   const latest = current.data?.publication;
+  useEffect(() => {
+    if (family !== "norms" || version || !current.data) return;
+    setVersion(
+      nextNormVersion(
+        latest?.version,
+        usedNormVersions(latest?.version, current.data.history ?? []),
+      ),
+    );
+  }, [current.data, family, latest?.version, version]);
   return (
     <TorchlingModal
       title={verbs[family]}
@@ -551,11 +568,7 @@ function LegacyOrGoverned({
                 !design.body.trim() ||
                 // Publishing a standard reads a template; it never writes to the library.
                 (family === "norms"
-                  ? !admin ||
-                    !library.data?.editable ||
-                    !current.data ||
-                    !design.notes.trim() ||
-                    !version.trim()
+                  ? !admin || !library.data?.editable || !current.data || !version.trim()
                   : !!item.payload && !library.data?.writes) ||
                 (needsPosition && !positionCheck.data)
               }
@@ -598,9 +611,9 @@ function LegacyOrGoverned({
         <FieldGroup>
           {family === "norms" ? (
             <>
-              <strong>{design.name}</strong>
+              <strong>{cleanNormTitle(design.name)}</strong>
               <NormReviewNotice matched={item.reviewRuleMatched} />
-              <p>{design.notes}</p>
+              <p>{design.notes.trim() || DEFAULT_NORM_SCOPE}</p>
               <div className="max-h-64 overflow-y-auto whitespace-pre-wrap rounded-xl bg-muted p-4 text-body-sm">
                 {design.body}
               </div>

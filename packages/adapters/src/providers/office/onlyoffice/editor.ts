@@ -12,11 +12,25 @@ const LEGACY = /\.(?:doc|xls|ppt|wps|et|dps|docm|xlsm|pptm)$/i;
 export type OfficeEditorConfigInput = {
   documentKey: string;
   participantId: string;
+  participantName?: string;
   downloadId: string;
   fileName: string;
   mode: CollabMode;
   canDownload: boolean;
 };
+
+const EMAIL_LIKE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function sanitizeParticipantName(name?: string) {
+  if (typeof name !== "string") return "协作者";
+  const cleaned = name
+    .replace(/[\p{Cc}<>]/gu, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 64);
+  if (!cleaned || EMAIL_LIKE.test(cleaned)) return "协作者";
+  return cleaned;
+}
 
 export type OfficeEditorRuntime = {
   secrets: OfficeJwtSecrets;
@@ -116,9 +130,10 @@ export async function buildOfficeEditorConfig(
       permissions: officePermissions(input.mode, input.canDownload),
     },
     editorConfig: {
+      lang: "zh",
       mode: input.mode === "edit" ? "edit" : "view",
       callbackUrl: runtime.callbackUrl,
-      user: { id: input.participantId, name: "editor" },
+      user: { id: input.participantId, name: sanitizeParticipantName(input.participantName) },
       customization: {
         anonymous: { request: false },
         comments: input.mode !== "readonly",

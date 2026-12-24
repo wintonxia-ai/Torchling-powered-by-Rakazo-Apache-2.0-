@@ -7,6 +7,7 @@ import type {
 } from "@rakazo/contracts/stage-a";
 import {
   ExecutionContextSchema,
+  enterpriseNormDesigner,
   HistoryItemSchema,
   ScopeSchema,
   sameRef,
@@ -418,7 +419,9 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
             name === "post_space_append_ledger" ||
             name === "post_space_archive_receipt");
         const evolution = evolutionGate(r, s, runId);
-        const mounted = skills.filter(({ ref }) => !ref.id.startsWith("builtin:"));
+        const mounted = skills.filter(
+          ({ ref }) => !ref.id.startsWith("builtin:") || ref.id === enterpriseNormDesigner.id,
+        );
         const named = explicitSkill(request.prompt, mounted)?.ref;
         return {
           ctx,

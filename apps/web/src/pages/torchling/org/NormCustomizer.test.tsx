@@ -25,12 +25,12 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it("shows the one-minute customizer entry to administrators and hides it from members", async () => {
+it("shows the manual customizer entry to administrators and hides it from members", async () => {
   admin = true;
   await act(async () => root.render(<NormCustomizer />));
-  expect(host.textContent).toContain("1 分钟定制本企业规范");
+  expect(host.textContent).toContain("手动微调 / 快速定制");
   admin = false;
   await act(async () => root.render(<NormCustomizer />));
-  expect(host.textContent).not.toContain("1 分钟定制本企业规范");
+  expect(host.textContent).not.toContain("手动微调 / 快速定制");
   expect(host.querySelector("button")).toBeNull();
 });

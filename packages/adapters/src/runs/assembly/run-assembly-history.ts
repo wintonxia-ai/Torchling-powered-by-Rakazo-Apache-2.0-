@@ -5,7 +5,7 @@ import {
   loadCurrentRunImageMessages,
   storedMessageBlocks,
 } from "@rakazo/db";
-import { creatorGuide, officeSkillCatalog } from "@rakazo/db/stage-a";
+import { creatorGuide, enterpriseNormDesignerGuide, officeSkillCatalog } from "@rakazo/db/stage-a";
 import { loadAgentMemoryContext } from "../../memory/memory-context.js";
 import { latestEndedDate } from "../../memory/memory-expiry.js";
 import { reportRecallFailure } from "../../memory/memory-failures.js";
@@ -50,9 +50,12 @@ const receiptTools = new Set([
 // Only complete, byte-identical built-in guides qualify. A skill name, version or
 // successful read alone cannot establish that a stored result contains no outside text.
 const guideResults = new Set(
-  [creatorGuide, ...officeSkillCatalog.filter((s) => s.skill === "builtin:torchling:guide")].map(
-    ({ skill, name, version, body }) =>
-      JSON.stringify(skillReadResult({ name, ref: { id: skill, digest: version } }, body)),
+  [
+    creatorGuide,
+    enterpriseNormDesignerGuide,
+    ...officeSkillCatalog.filter((s) => s.skill === "builtin:torchling:guide"),
+  ].map(({ skill, name, version, body }) =>
+    JSON.stringify(skillReadResult({ name, ref: { id: skill, digest: version } }, body)),
   ),
 );
 

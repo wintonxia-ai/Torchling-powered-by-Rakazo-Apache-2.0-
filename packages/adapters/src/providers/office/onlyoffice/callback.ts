@@ -3,11 +3,15 @@ import { inspectContent } from "../../../doc-engine/content-inspector.js";
 import type { OfficeJwtSecrets } from "./jwt.js";
 import { bearerToken, officePayloadMatches, verifyOfficeJwt } from "./jwt.js";
 
-export type OfficeBoundTarget = {
+export type OfficeBoundOrigin = {
   protocol: "http:" | "https:";
   hostname: string;
   port: string;
+};
+
+export type OfficeBoundTarget = OfficeBoundOrigin & {
   pathPrefix: string;
+  acceptedOrigins?: readonly OfficeBoundOrigin[];
 };
 
 export type OfficeCallbackBody = {
@@ -48,16 +52,38 @@ async function verifyDocsOutboxToken(
   return verifyOfficeJwt("outbox", token, secrets, expected, now, false);
 }
 
+function stripCallbackTokenClaims(claims: Record<string, unknown>) {
+  const normalized = { ...claims };
+  if (normalized.operation !== undefined) {
+    if (normalized.operation !== "callback") throw new Error("OFFICE_JWT_PAYLOAD");
+    delete normalized.operation;
+  }
+  delete normalized.token;
+  return normalized;
+}
+
 async function readSignedOfficeBody(request: Request, secrets: OfficeJwtSecrets, now?: number) {
   const headerToken = bearerToken(request.headers.get("authorization"));
   const raw = asRecord(await request.clone().json());
   const { body, bodyToken } = stripCallbackBody(raw);
   const token = headerToken ?? bodyToken;
   if (!token) throw new Error("OFFICE_JWT");
-  const headerClaims = await verifyDocsOutboxToken(token, secrets, body, now);
+  const rawHeaderClaims = await verifyDocsOutboxToken(token, secrets, body, now);
+  if (
+    headerToken &&
+    bodyToken &&
+    typeof rawHeaderClaims.token === "string" &&
+    rawHeaderClaims.token !== bodyToken
+  )
+    throw new Error("OFFICE_JWT_PAYLOAD");
+  const headerClaims = stripCallbackTokenClaims(rawHeaderClaims);
+  if (!officePayloadMatches(body, headerClaims)) throw new Error("OFFICE_JWT_PAYLOAD");
   if (bodyToken) {
-    const bodyClaims = await verifyDocsOutboxToken(bodyToken, secrets, body, now);
+    const bodyClaims = stripCallbackTokenClaims(
+      await verifyDocsOutboxToken(bodyToken, secrets, body, now),
+    );
     if (
+      !officePayloadMatches(body, bodyClaims) ||
       !officePayloadMatches(headerClaims, bodyClaims) ||
       !officePayloadMatches(bodyClaims, headerClaims)
     )
@@ -140,7 +166,30 @@ function pathUnderPrefix(pathname: string, prefix: string) {
   return pathname === bound || pathname.startsWith(`${bound}/`);
 }
 
+const CLOUD_METADATA_HOSTS = new Set([
+  "169.254.169.254",
+  "metadata.google.internal",
+  "metadata.goog",
+]);
+
+function effectivePort(protocol: string, port: string) {
+  return port || (protocol === "https:" ? "443" : "80");
+}
+
+function isMetadataHost(hostname: string) {
+  return CLOUD_METADATA_HOSTS.has(hostname.toLowerCase());
+}
+
+function originMatches(url: URL, target: OfficeBoundOrigin) {
+  return (
+    url.protocol === target.protocol &&
+    url.hostname === target.hostname &&
+    effectivePort(url.protocol, url.port) === effectivePort(target.protocol, target.port)
+  );
+}
+
 export function assertBoundDownloadUrl(raw: string, bound: OfficeBoundTarget) {
+  if (isMetadataHost(bound.hostname)) throw new Error("OFFICE_DOWNLOAD_TARGET");
   if (pathHasDotDot(raw)) throw new Error("OFFICE_DOWNLOAD_TARGET");
   let url: URL;
   try {
@@ -149,16 +198,26 @@ export function assertBoundDownloadUrl(raw: string, bound: OfficeBoundTarget) {
     throw new Error("OFFICE_DOWNLOAD_TARGET");
   }
   if (pathHasDotDot(url.pathname)) throw new Error("OFFICE_DOWNLOAD_TARGET");
-  if (url.protocol !== bound.protocol) throw new Error("OFFICE_DOWNLOAD_TARGET");
-  if (url.hostname !== bound.hostname) throw new Error("OFFICE_DOWNLOAD_TARGET");
-  const port = url.port || (url.protocol === "https:" ? "443" : "80");
-  const boundPort = bound.port || (bound.protocol === "https:" ? "443" : "80");
-  if (port !== boundPort) throw new Error("OFFICE_DOWNLOAD_TARGET");
   if (url.username || url.password || url.hash) throw new Error("OFFICE_DOWNLOAD_TARGET");
   if (!pathUnderPrefix(url.pathname, bound.pathPrefix)) throw new Error("OFFICE_DOWNLOAD_TARGET");
-  if (url.hostname === "169.254.169.254" || url.hostname.endsWith(".internal"))
-    throw new Error("OFFICE_DOWNLOAD_TARGET");
-  return url;
+  if (isMetadataHost(url.hostname)) throw new Error("OFFICE_DOWNLOAD_TARGET");
+  const direct = originMatches(url, bound);
+  const publicAlias =
+    !direct &&
+    (bound.acceptedOrigins ?? []).some(
+      (allowed) =>
+        !isMetadataHost(allowed.hostname) &&
+        !allowed.hostname.toLowerCase().endsWith(".internal") &&
+        originMatches(url, allowed),
+    );
+  if (!direct && !publicAlias) throw new Error("OFFICE_DOWNLOAD_TARGET");
+  const boundPort = effectivePort(bound.protocol, bound.port);
+  const defaultPort = bound.protocol === "https:" ? "443" : "80";
+  const hostPort = boundPort === defaultPort ? bound.hostname : `${bound.hostname}:${boundPort}`;
+  const target = new URL(`${bound.protocol}//${hostPort}`);
+  target.pathname = url.pathname;
+  target.search = url.search;
+  return target;
 }
 
 async function readLimitedBody(response: Response, maxBytes: number) {
