@@ -519,6 +519,13 @@ function expectAccountScope(sharedGroup = false) {
     expect(router.state.location.search).not.toContain("spaceId");
   }
   for (const [url, init] of request.mock.calls) {
+    if (
+      url === "/api/v1/torchling/torchlink/status" ||
+      url === "/api/torchling/schedule/events/reminders"
+    ) {
+      expect(new Headers(init?.headers).get("x-rakazo-space-id")).toBe("company");
+      continue;
+    }
     if (url === "/api/torchling/groups" || url === "/api/torchling/groups/candidates") {
       expect(new Headers(init?.headers).get("x-rakazo-space-id")).toBe("company");
       continue;

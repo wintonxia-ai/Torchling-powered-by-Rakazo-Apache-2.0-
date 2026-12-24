@@ -284,7 +284,7 @@ async function routeChat(
     )
   )
     throw unavailable();
-  const signing = await prepareSigning(service.harness, prisma, scope, profile.data, route);
+  const signing = await prepareSigning(service.harness, prisma, scope, profile.data, route, text);
   const linked = full ? undefined : (route.workId ?? (await linkedWork(prisma, scope)));
   if (!full && !linked) throw unavailable("请先为本会话关联唯一有效的工作单，再发起本机执行");
   const leaseOwner = `runtime:${randomUUID()}`,

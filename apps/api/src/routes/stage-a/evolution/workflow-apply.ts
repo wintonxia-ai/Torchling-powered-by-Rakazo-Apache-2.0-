@@ -96,6 +96,15 @@ export async function prepareWorkflow(c: Apply): Promise<Prepared> {
         ],
       );
       if (written.rowCount !== 1) throw drift();
+      const node = p.nodes.at(-2);
+      if (node) {
+        const gate = await db.query(
+          `INSERT INTO torchling_governance.workflow_human_gates(org,space_id,team,workflow_id,edition,node_id,reviewer_ref)
+ VALUES($1,$2,$3::uuid,$4::uuid,$5::int,$6,$7) RETURNING reviewer_ref`,
+          [s.orgId, s.spaceId, team.id, workflowId, edition, node.nodeId, s.userId],
+        );
+        if (gate.rowCount !== 1) throw drift();
+      }
     },
   };
 }

@@ -4,6 +4,7 @@ import {
   Checkbox,
   FieldLabel,
   Input,
+  OptionSelect,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -21,6 +22,9 @@ import { TorchlingModal } from "../../../components/TorchlingModal";
 import { useExternalLayer } from "../torchlink/external-layer";
 import type { CalendarEvent } from "./content";
 import { fetchCalendarDetail, fetchCalendarEvents } from "./content";
+import { EventEditor } from "./EventEditor";
+import type { Slot } from "./EventGrid";
+import { slot, useEventGrid } from "./EventGrid";
 import { calendarExamples } from "./Examples";
 import type { SectionAccount } from "./model";
 import {
@@ -34,7 +38,7 @@ import {
   timeRange,
   weekdays,
 } from "./model";
-import { NativeForm, RemoveEvent, useNativeEvents } from "./NativeEvents";
+import { NativeForm, useNativeEvents } from "./NativeEvents";
 import { ReadUnavailable } from "./ReadUnavailable";
 import { useWorkLayer, WorkScheduleLayer } from "./wave5/WorkScheduleLayer";
 
@@ -153,6 +157,7 @@ function hourLabel(hour: number) {
 }
 
 function Agenda({
+  grid,
   events,
   days,
   pick,
@@ -162,6 +167,7 @@ function Agenda({
   work,
   external,
 }: {
+  grid?: ReturnType<typeof useEventGrid>;
   external: ReturnType<typeof useExternalLayer>;
   work: ReturnType<typeof useWorkLayer>;
   events: CalendarEvent[];
@@ -177,6 +183,7 @@ function Agenda({
   ) {
     return (
       <button
+        {...grid?.eventProps(item.id)}
         key={item.id}
         data-event-id={item.id.replace(/^external:/, "")}
         type="button"
@@ -238,10 +245,11 @@ function Agenda({
                 <div
                   key={hour}
                   data-hour={hour}
-                  {...work.drop(day, hour)}
-                  className="relative min-h-0 min-w-0 border-b p-1 [&>button+button]:mt-0.5"
+                  {...(grid?.cellProps(day, hour, work.drop(day, hour)) ?? work.drop(day, hour))}
+                  className="relative min-h-0 min-w-0 border-b p-1 [&>*:nth-child(n+3)]:relative [&>button+button]:mt-0.5"
                 >
                   <span className="sr-only">{hourLabel(hour)}</span>
+                  {grid?.blank(day, hour)}
                   {work.entries(day, hour)}
                   {external.entries(day, hour)}
                   {cell
@@ -284,8 +292,10 @@ export function CalendarSection({
   connectionBanner,
   example,
   tutorial = false,
+  nativeSpaces,
   workSpaces,
 }: {
+  nativeSpaces?: { id: string; name?: string; kind: string }[];
   workSpaces?: string[];
   connectionBanner?: ReactNode;
   example?: ReactNode;
@@ -299,7 +309,8 @@ export function CalendarSection({
   preview: boolean;
 }) {
   const today = new Date();
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState<Slot | null>(null);
+  const [nativeSpace, chooseSpace] = useState(spaceId);
   const [inspected, inspect] = useState("");
   const [selected, pick] = useState(() => plusDays(today, 0));
   const [period, setPeriod] = useState<Period>("month");
@@ -313,7 +324,7 @@ export function CalendarSection({
   ) {
     remember({ id: account.id, state: account.state, preview });
     inspect("");
-    setCreating(false);
+    setCreating(null);
     setHidden(new Set());
     if (previous.id) setSearch("");
   }
@@ -384,11 +395,15 @@ export function CalendarSection({
     : readable && !events.isFetching && !events.isError && events.data?.kind === "ready"
       ? events.data.value
       : null;
-  const scope = { uid, spaceId };
+  const scope = {
+    uid,
+    spaceId: nativeSpaces?.some((s) => s.id === nativeSpace) ? nativeSpace : spaceId,
+  };
   // The workspace route supplies the work layer even with no connected account.
   // A standalone external account reader remains read-only.
   const workspaceCalendar = !tutorial && workSpaces !== undefined;
   const native = useNativeEvents(scope, from, to, workspaceCalendar);
+  const grid = useEventGrid(scope, from, to, native.query.data?.events ?? [], setCreating);
   const rows = [
     ...native.rows,
     ...(response?.items ?? []).map((e) => ({ ...e, id: "external:" + e.id })),
@@ -462,12 +477,6 @@ export function CalendarSection({
   const unit = period === "month" ? "个月" : period === "week" ? "周" : "一天";
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-auto">
-      {!external.connected && connectionBanner && (
-        <details className="px-3 py-1 text-body-sm">
-          <summary>同步外部日历（选填）</summary>
-          {connectionBanner}
-        </details>
-      )}
       <header className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
         {heading}
         {layerOnly && <Badge variant="secondary">外部日程只读</Badge>}
@@ -498,23 +507,35 @@ export function CalendarSection({
           </TabsList>
         </Tabs>
         {workspaceCalendar && (
-          <Button size="sm" onClick={() => setCreating(true)}>
+          <Button size="sm" onClick={() => setCreating(slot(selected, 9))}>
             <Plus aria-hidden className="size-4" />
             新建日程
           </Button>
         )}
+        {!tutorial && (
+          <details className="relative ms-auto text-body-sm">
+            <summary className="cursor-pointer rounded-md border px-3 py-1.5">
+              同步外部日历（选填）
+            </summary>
+            <div className="absolute end-0 z-30 mt-1 max-h-[65vh] w-80 max-w-[85vw] space-y-2 overflow-auto rounded-lg border bg-popover p-3 shadow-sm">
+              {!external.connected && connectionBanner}
+              {external.controls}
+              <p>外部日历只读</p>
+            </div>
+          </details>
+        )}
       </header>
       {creating && !tutorial && (
         <NativeForm
-          key={JSON.stringify([uid, spaceId])}
+          key={JSON.stringify([uid, scope.spaceId])}
           scope={scope}
-          date={selected}
-          close={() => setCreating(false)}
+          slot={creating}
+          close={() => setCreating(null)}
           saved={(d) => {
             pick(d);
             setSearch("");
             setHidden(new Set());
-            setCreating(false);
+            setCreating(null);
           }}
         />
       )}
@@ -528,8 +549,23 @@ export function CalendarSection({
           <div className="max-md:hidden">
             <MiniMonth day={selected} pick={pick} />
           </div>
+          {nativeSpaces && nativeSpaces.length > 1 && (
+            <OptionSelect
+              aria-label="日程空间"
+              value={scope.spaceId}
+              options={nativeSpaces.map((s, i) => ({
+                value: s.id,
+                label: s.name || (s.kind === "private" ? "个人空间" : "协作空间 " + (i + 1)),
+              }))}
+              onValueChange={(v) => {
+                inspect("");
+                setCreating(null);
+                chooseSpace(v);
+              }}
+            />
+          )}
           <WorkScheduleLayer layer={work} />
-          {external.controls}
+
           <div hidden={!calendars.size} className="space-y-2">
             <SectionHeading variant="label">{tutorial ? "示例日历" : "我的日历"}</SectionHeading>
             {account.id && !calendars.size && (
@@ -658,7 +694,10 @@ export function CalendarSection({
                       size="icon-xs"
                       variant={sameDay(date, today) ? "default" : "ghost"}
                       aria-pressed={chosen}
-                      onClick={() => pick(date)}
+                      onClick={() => {
+                        pick(date);
+                        if (workspaceCalendar) setCreating(slot(date, 9));
+                      }}
                       className="static rounded-full text-label after:absolute after:inset-0"
                     >
                       {date.getDate()}
@@ -666,15 +705,17 @@ export function CalendarSection({
                     {work.entries(date)}
                     {marker}
                     {chips.slice(0, 2).map((event) => (
-                      <span
+                      <button
+                        type="button"
+                        onClick={() => inspect(event.id)}
                         key={event.id}
                         className={
-                          "pointer-events-none truncate rounded border-s-[3px] px-1 py-0.5 text-label " +
+                          "relative truncate rounded text-start border-s-[3px] px-1 py-0.5 text-label " +
                           tone(event)
                         }
                       >
                         {event.title}
-                      </span>
+                      </button>
                     ))}
                     {chips.length > 2 && (
                       <span className="pointer-events-none text-caption text-muted-foreground">
@@ -687,6 +728,7 @@ export function CalendarSection({
             </section>
           ) : (
             <Agenda
+              grid={workspaceCalendar ? grid : undefined}
               external={external}
               work={work}
               open={inspect}
@@ -714,7 +756,12 @@ export function CalendarSection({
               {local && (
                 <>
                   <span>{local.timeZone}</span>
-                  <RemoveEvent scope={scope} id={local.id} close={() => inspect("")} />
+                  <EventEditor
+                    key={local.id + local.event.revision}
+                    scope={scope}
+                    event={local.event}
+                    close={() => inspect("")}
+                  />
                 </>
               )}
               {focused.description && (

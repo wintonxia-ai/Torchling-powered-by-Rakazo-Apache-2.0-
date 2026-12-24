@@ -1,4 +1,4 @@
-import { assertLibrarySeat, createPrivateAiTeam } from "@rakazo/db";
+import { assertLibrarySeat } from "@rakazo/db";
 import {
   evolutionRollout,
   loadEffectivePositionSix,
@@ -78,19 +78,35 @@ export function workflowInput(
   });
 }
 export const neutral = "";
-export async function createOrganization(c: ApplyContext, p: Blueprint, t: Creation) {
-  const { tx, org, session, op } = c;
-  const uid = session.actor.userId;
-  const input = teamInput(p, t, op.requestId);
-  // The legacy table is readable only through the existing scoped reservation.
-  const prior = await c.invoke({
-    action: "reserve",
-    requestId: op.requestId,
-    spec: { blueprint: op.ref.digest, target: digest(t) },
-  });
-  if (!("team" in prior) || prior.team !== null || "bot" in prior) reject("CONFLICT");
-  const id = await createPrivateAiTeam(tx, org, uid, input, false, session.sessionId);
-  return assembleOrganization(c, p, t, id);
+// Binding and rollout are available to the application login, whereas decisions require the
+// evolution login to equal session_user. Never commit a team while that boundary is split.
+export function blueprintPreview(p: Blueprint, t: Creation) {
+  if (
+    p.nodes.length !== 5 ||
+    p.nodes.map((n) => n.seat).join("") !== "ABCDA" ||
+    t.members.length !== 4
+  )
+    reject("CONFLICT");
+  return {
+    name: t.name,
+    stage: "preview",
+    previewOnly: true,
+    members: t.members,
+    workflow: {
+      edition: 1,
+      version: 1,
+      name: t.name + "内部交付",
+      purpose: p.purpose,
+      nodes: p.nodes.map((n) => ({
+        ...n,
+        assignee: t.members.find((m) => m.key === n.seat)?.name,
+      })),
+      reviewNodeId: p.nodes[3]!.nodeId,
+    },
+  };
+}
+export function createOrganization(_c: ApplyContext, _p: Blueprint, _t: Creation): never {
+  reject("FORBIDDEN");
 }
 export async function assembleOrganization(c: ApplyContext, p: Blueprint, t: Creation, id: string) {
   const {

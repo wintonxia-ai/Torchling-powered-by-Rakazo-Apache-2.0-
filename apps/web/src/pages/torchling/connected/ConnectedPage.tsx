@@ -327,7 +327,7 @@ function ReaderPage({
   );
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      {(!calendar || authorized) && connectionBanner}
+      {!calendar && connectionBanner}
       <section aria-label="阅读区" className="min-h-0 flex flex-1 flex-col">
         {tutorialAllowed && (
           <>
@@ -364,7 +364,14 @@ function ReaderPage({
             privateSpace?.id,
             calendar ? "calendar" : [reader.id, reader.state, preview],
           ])}
-          connectionBanner={calendar && !authorized ? connectionBanner : undefined}
+          connectionBanner={calendar ? connectionBanner : undefined}
+          nativeSpaces={
+            calendar
+              ? directory.data.spaces.filter((s) =>
+                  ["private", "project", "shared", "ai-organization"].includes(s.kind),
+                )
+              : undefined
+          }
           workSpaces={calendar ? scheduleSpaces(directory.data.spaces) : undefined}
           heading={heading}
           uid={uid}

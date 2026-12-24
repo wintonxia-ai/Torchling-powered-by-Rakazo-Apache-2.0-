@@ -1,3 +1,4 @@
+import { dayZeroCharters } from "@rakazo/contracts/stage-a";
 import { appointOnCreate } from "../stage-a/access/creation.js";
 
 export { appointOnCreate, projectBot } from "../stage-a/access/creation.js";
@@ -31,7 +32,7 @@ export type AiTeamInput = {
   members: { template: string; name?: string; initialDuties?: string }[];
 };
 export const evolutionMembers = [{ template: "BOT-E01" }, { template: "BOT-E02" }];
-export const evolutionCharter = "根据用户授权的交付证据提出改进，独立评测后交用户决定是否采用。";
+export const evolutionCharter = dayZeroCharters.evolution;
 type Tx = Prisma.TransactionClient;
 /** Repair pre-existing organization members on first use, and provision new members atomically. */
 export async function ensureTeamComputers(

@@ -21,7 +21,14 @@ import type { ApplyContext, Context } from "./receipts.js";
 import { bind, once, scope } from "./receipts.js";
 import type { Command, Job, Persona, Target } from "./schema.js";
 import { snapshot } from "./schema.js";
-import { advance, blueprintFor, createOrganization, inspectWorkflow, neutral } from "./workflow.js";
+import {
+  advance,
+  blueprintFor,
+  blueprintPreview,
+  createOrganization,
+  inspectWorkflow,
+  neutral,
+} from "./workflow.js";
 
 const tenantRow = z.looseObject({
   id: z.uuid(),
@@ -239,7 +246,7 @@ async function prepare(c: Context, op: Operation) {
   }
   if (t.type === "team" && "charter" in p)
     return {
-      preview: { name: t.name, stage: "pending", members: t.members },
+      preview: blueprintPreview(p, t),
       apply: (a: ApplyContext) => createOrganization(a, p, t),
     };
   if (t.type === "bot" && "portrait" in p) {

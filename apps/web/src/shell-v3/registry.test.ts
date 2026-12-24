@@ -70,6 +70,7 @@ it.each([
   ["/w/org/templates", "org/bot-templates"],
   ["/w/org/templates/?q=bot", "org/bot-templates"],
   ["/w/mail", "mail"],
+  ["/w/schedule?spaceId=demo", "calendar"],
   ["/w/calendar", "calendar"],
 ])("resolves %s without adding another navigation root", (path, target) => {
   const url = new URL(path, "http://localhost");

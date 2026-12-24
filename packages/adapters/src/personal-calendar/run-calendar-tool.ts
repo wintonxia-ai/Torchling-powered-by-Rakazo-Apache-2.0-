@@ -7,10 +7,12 @@ import type { RunContext } from "../runs/assembly/run-context.js";
 import type { ToolHandler } from "../runs/tools/run-tool-gate.js";
 import { calendarWriteKey } from "./calendar-write-key.js";
 import { requestNativeCalendar } from "./native-calendar.js";
+import { checkCalendarRevision } from "./verify-target.js";
 
 async function connectedCalendar(
   ctx: RunContext,
   operation: ConnectedCalendarOperation,
+  verified: boolean,
 ): Promise<CalendarResponse> {
   const { run, thread, bot, deps } = ctx;
   const eligible =
@@ -45,6 +47,23 @@ async function connectedCalendar(
   if (operation.action !== "list_calendars" || accountId) {
     const selected = providers[0];
     if (!selected) return { status: "unavailable" };
+    const revision = await checkCalendarRevision(
+      ctx,
+      operation,
+      selected.connection.externalId,
+      selected.connection.connectorId,
+    );
+    if (revision === false || (verified && !revision)) return { status: "denied" };
+    if (revision)
+      return (
+        selected.provider.calendarIfPrivate?.(
+          selected.connection,
+          operation,
+          calendarWriteKey(run.id, operation),
+          ctx.context,
+          revision,
+        ) ?? { status: "denied" }
+      );
     return selected.provider.calendar(
       selected.connection,
       operation,
@@ -107,6 +126,7 @@ export const calendarTool: ToolHandler = async (ctx, call) => {
     return call.finish({ error: parsed.error.issues[0]?.message ?? "Invalid calendar request." });
   const operation = parsed.data;
   if (calendarOperationSource(operation) === "device") {
+    if (call.calendarVerified) return call.finish(outcome(unavailable));
     if (await ctx.trust.receivedOutsideMessage()) return call.finish(outcome(unavailable));
     return call.finish(
       outcome(
@@ -125,6 +145,6 @@ export const calendarTool: ToolHandler = async (ctx, call) => {
     operation.action === "list_calendar_events" ||
     operation.action === "create_calendar_event"
   )
-    return call.finish(outcome(await connectedCalendar(ctx, operation)));
+    return call.finish(outcome(await connectedCalendar(ctx, operation, !!call.calendarVerified)));
   return call.finish(outcome(unavailable));
 };

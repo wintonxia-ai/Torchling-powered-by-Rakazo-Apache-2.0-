@@ -164,3 +164,557 @@ it("only derives a literal suffix from an explicit current enterprise instructio
   ])
     expect(requiredReplyMarker(await publish(value))).toBeUndefined();
 });
+
+import {
+  deniedPolicyActions,
+  mandatoryPolicyActions,
+  mandatoryPolicyTools,
+  platformLockedKeys,
+  policySha256,
+} from "@rakazo/contracts/stage-a";
+import { digest } from "../intent/digest.js";
+import { policyRead, readToolRules } from "./policy-read.js";
+import { currentPolicy, policySlot } from "./source-guard.js";
+
+const compiled = "只执行经授权的需求，不对外传送客户资料。";
+const content =
+  "所有交付须核实凭据，并附可核验的收据与审批结果。\n不得外传受限资料或复用其他空间的授权。";
+const compiledRules = {
+  schemaVersion: "policy-rules.v1",
+  origin: "system_baseline",
+  baselineId: "torchling-baseline-v1",
+  approvalFloor: "auto_review",
+  batchThreshold: 5,
+  largeBytesThreshold: 10485760,
+  blockExternalShare: true,
+  allowedExternalDomains: [],
+  mandatoryActions: mandatoryPolicyActions,
+  mandatoryBuiltinTools: mandatoryPolicyTools,
+  deniedActions: deniedPolicyActions,
+  platformLockedKeys,
+  sourceSha256: policySha256(content),
+  hardGuards: {
+    allowRelaxationByLowerLayers: false,
+    requireDryRunPreviewForMandatory: true,
+    taintStrictMode: "ask_on_mutation",
+    disableMetaCreationWhenTainted: true,
+    stripPersonalMemoryInGroup: true,
+    redactSecretsOnOutput: true,
+    maxSpawnDepth: 1,
+    consecutiveFailureStop: 3,
+    unattendedApprovalTtlSeconds: 1800,
+  },
+};
+const publication = {
+  id: "enterprise",
+  org: scope.orgId,
+  revision: "12",
+  enabled: true,
+  content,
+  origin: compiledRules.origin,
+  compiled_digest: compiled,
+  compiled_digest_sha256: policySha256(compiled),
+  compiled_rules: compiledRules,
+  rules_schema_version: "policy-rules.v1",
+};
+const current = [{ revision: 12, enabled: true }];
+it("binds both products to the current tenant and only excuses the verified first slot", async () => {
+  const db = {
+    query: async (sql: string, args: string[]) => {
+      expect(args[0]).toBe(scope.orgId);
+      const rows = sql.includes("pg_attribute")
+        ? [{ ...publication, artifact_columns: 5 }]
+        : sql.includes("compiled_rules")
+          ? [publication]
+          : current;
+      return { rows, rowCount: rows.length };
+    },
+  } as unknown as PoolClient;
+  const sources = await activeSources(db, scope);
+  const platform = platformSlot(sources);
+  expect(platform).toContain(compiled);
+  expect(platform).not.toContain(content);
+  expect(policySlot(sources, true)).toBe(compiled);
+  expect(currentPolicy(sources)?.manual).toContain("send_email");
+  expect(platformSlot(sources.map((x) => ({ ...x })))).toBe(platformFloor);
+  const wire = (value: string) =>
+    JSON.stringify({
+      messages: [
+        { role: "system", content: platform },
+        { role: "user", content: value },
+      ],
+    });
+  expect(() => guardPlatform(sources, platform, [], wire("问题"))).not.toThrow();
+  for (const value of [compiled, content, content.split("\n")[0]!]) {
+    expect(() =>
+      guardPlatform(sources, platform, [{ args: { nested: JSON.stringify({ value }) } }]),
+    ).toThrow();
+    expect(() => guardPlatform(sources, platform, [], wire(value))).toThrow();
+    expect(() => guardPlatform(sources, platform + "\n" + value, [])).toThrow();
+  }
+});
+it("rejects partial or corrupted products, stale revisions and a changed source", async () => {
+  for (const edit of [
+    { org: "foreign" },
+    { revision: "11" },
+    { compiled_digest: compiled + "!" },
+    { content: "替换" },
+    { compiled_rules: null },
+    { compiled_rules: { ...compiledRules, platformLockedKeys: [] } },
+    { rules_schema_version: "v2" },
+    { origin: "custom" },
+    { artifact_columns: 4 },
+  ]) {
+    await expect(
+      activeSources(sourceDB([{ ...publication, ...edit }], current), scope),
+    ).rejects.toThrow();
+  }
+  await expect(activeSources(sourceDB([], current), scope)).rejects.toThrow();
+});
+it("distinguishes an all-null legacy row, a disabled newest row and absence", async () => {
+  const legacy = {
+    ...publication,
+    compiled_digest: null,
+    compiled_digest_sha256: null,
+    origin: null,
+    compiled_rules: null,
+    rules_schema_version: null,
+  };
+  const old = await activeSources(sourceDB([legacy], current), scope);
+  expect(platformSlot(old)).toContain(content);
+  expect(policySlot(old, true)).toBe("");
+  const disabled = await activeSources(
+    sourceDB([{ ...publication, enabled: false }], [{ revision: 12, enabled: false }]),
+    scope,
+  );
+  expect(policySlot(disabled)).toBe("");
+  expect(policySlot(await activeSources(sourceDB([], []), scope))).toBe(baselinePolicy);
+});
+it("projects only a matching, owner-scoped charter summary", async () => {
+  const charter = {
+    id: "team",
+    org: scope.orgId,
+    revision: "8",
+    content: "当前组织的内部纲领不可逐段传送。",
+    has_charter_artifacts: true,
+  };
+  const db = (revision: string) =>
+    ({
+      query: async (sql: string, args: string[]) => {
+        if (sql.includes("where org=$1 and space_id=$2 and owner_id=$3"))
+          expect(args).toEqual([scope.orgId, scope.spaceId, scope.userId]);
+        if (sql.includes("subject_kind"))
+          expect(args).toEqual([scope.orgId, scope.spaceId, charter.id, charter.revision]);
+        const rows = sql.includes("pg_attribute")
+          ? [charter]
+          : sql.includes("subject_kind")
+            ? [
+                {
+                  org: scope.orgId,
+                  revision,
+                  source_sha256: policySha256(charter.content),
+                  compiled_digest: "查验依据",
+                  compiled_digest_sha256: policySha256("查验依据"),
+                },
+              ]
+            : [];
+        return { rows, rowCount: rows.length };
+      },
+    }) as unknown as PoolClient;
+  const sources = await activeSources(db("8"), scope);
+  expect(policySlot(sources)).toBe(baselinePolicy + "\n查验依据");
+  expect(() => guardPlatform(sources, platformSlot(sources), [charter.content])).toThrow();
+  await expect(activeSources(db("7"), scope)).rejects.toThrow();
+});
+it("policy_read rechecks the pinned publication, denies arbitrary selectors and never returns a paragraph", async () => {
+  const rows = [
+    publication,
+    {
+      id: "charter",
+      revision: "3",
+      content: "本组织只接收已核实并且得到授权的项目工作，保留必要证据。",
+    },
+  ];
+  const sources = await activeSources(sourceDB(rows, current), scope);
+  const pin = digest(sourceBasis(sources));
+  const args = { source: "enterprise", clause: 1 };
+  for (const source of ["enterprise", "charter"]) {
+    const result = await policyRead(sourceDB(rows, current), scope, { source, clause: 1 }, pin);
+    expect(result.excerpt).toMatch(/…$/);
+    expect(() => guardSources(sources, result)).not.toThrow();
+  }
+  await expect(
+    policyRead(sourceDB(rows, current), scope, { ...args, org: "other" }, pin),
+  ).rejects.toThrow();
+  await expect(
+    policyRead(sourceDB(rows, current), { ...scope, channel: "group" }, args, pin),
+  ).rejects.toThrow();
+  await expect(policyRead(sourceDB(rows, current), scope, args, "stale")).rejects.toThrow();
+  await expect(
+    policyRead(sourceDB(rows, [{ enabled: false, revision: 12 }]), scope, args, pin),
+  ).rejects.toThrow();
+});
+
+it("binds native tool policy reads to tenant settings and checks nested arguments", async () => {
+  let reads = 0;
+  const prisma = (bound: boolean) =>
+    ({
+      $transaction: async (work: (tx: unknown) => unknown) =>
+        work({
+          $queryRaw: async (_sql: TemplateStringsArray, ...values: string[]) => {
+            expect(values).toEqual([scope.orgId, scope.spaceId, scope.userId]);
+            return bound ? [{ ok: true }] : [];
+          },
+          $queryRawUnsafe: async (sql: string, ...values: string[]) => {
+            reads++;
+            expect(values[0]).toBe(scope.orgId);
+            return sql.includes("pg_attribute")
+              ? [{ ...publication, artifact_columns: 5 }]
+              : sql.includes("compiled_rules")
+                ? [publication]
+                : current;
+          },
+        }),
+    }) as unknown as Parameters<typeof readToolRules>[0];
+  await expect(readToolRules(prisma(false), scope, {})).rejects.toThrow();
+  expect(reads).toBe(0);
+  await expect(readToolRules(prisma(true), scope, { note: "查询" })).resolves.toMatchObject({
+    batch: 5,
+  });
+  await expect(
+    readToolRules(prisma(true), scope, { params: JSON.stringify({ excerpt: compiled }) }),
+  ).rejects.toThrow();
+});
+
+import type { StageATx } from "@rakazo/contracts/stage-a";
+import {
+  CompiledRulesSchema,
+  compiledPolicyLayer,
+  createFailClosedStageAPorts,
+  ExecutionContextSchema,
+} from "@rakazo/contracts/stage-a";
+import * as dbModule from "@rakazo/db";
+import { vi } from "vitest";
+import {
+  createApprovedEffectReplayQueue,
+  isApprovalPausedResult,
+} from "../../approvals/approval-effect.js";
+import type { ToolCall } from "../../runs/tools/run-tool-gate.js";
+import * as review from "../../runs/tools/run-tool-review.js";
+import { applyTool } from "../../runs/tools/run-tools.js";
+import { checkAction, nativeApprovalId } from "../access/check-action.js";
+import { withAuthorizedTurn } from "../access/dispatch-guard.js";
+import { action, facts, signal, step, subject, tx } from "../access/fixture.js";
+import { systemSlot } from "../access/position.prompt.js";
+
+// Exercise the real dispatcher, gate, claim transaction and card builder.
+// Replace only the handler's external I/O and the persistent store.
+vi.mock("../../runs/tools/run-tools-files.js", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("../../runs/tools/run-tools-files.js")>();
+  const run = (_ctx: unknown, call: ToolCall) => call.finish({ ran: call.name });
+  return { ...mod, fileTools: { ...mod.fileTools, generate_image: run, write_file: run } };
+});
+vi.mock("../../personal-calendar/run-calendar-tool.js", () => ({
+  calendarTool: (_ctx: unknown, call: ToolCall) => call.finish({ ran: call.name }),
+}));
+vi.mock("../../runs/tools/run-tools-email.js", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("../../runs/tools/run-tools-email.js")>();
+  return {
+    ...mod,
+    emailTools: {
+      ...mod.emailTools,
+      send_email: (_ctx: unknown, call: ToolCall) => call.finish({ ran: call.name }),
+    },
+  };
+});
+vi.mock("../../runs/tools/run-tools-integrations.js", async (importOriginal) => {
+  const mod = await importOriginal<typeof import("../../runs/tools/run-tools-integrations.js")>();
+  return {
+    ...mod,
+    integrationTools: {
+      ...mod.integrationTools,
+      service_call: (_ctx: unknown, call: ToolCall) => call.finish({ ran: call.name }),
+    },
+  };
+});
+
+type Stored = {
+  id: string;
+  idempotencyKey: string;
+  status: string;
+  kind: string;
+  runId: string;
+  spaceId: string;
+  request: Record<string, unknown>;
+  reviewDecision?: string;
+};
+function nativeGateFixture(name: string, args: Record<string, unknown>) {
+  const { actorMode, ...base } = subject;
+  const runId = subject.trace.runId;
+  const permission = checkAction(subject, action("read"), facts(action("read")));
+  const ctx = ExecutionContextSchema.parse({ ...base, permission });
+  const initial = { ctx, step: step(ctx), system: systemSlot(ctx, step(ctx)) };
+  const enterprise = compiledPolicyLayer(CompiledRulesSchema.parse(compiledRules));
+  const order: string[] = [];
+  let row: Stored | undefined;
+  const externalEffect = {
+    findMany: async () => [],
+    findUnique: async ({ where }: { where: { idempotencyKey?: string } }) =>
+      row && row.idempotencyKey === where.idempotencyKey ? { ...row } : null,
+    findFirst: async () => (row?.reviewDecision === "pass" ? { id: row.id } : null),
+    create: async ({ data }: { data: Stored }) => {
+      row = { ...data, id: "effect" };
+      return { ...row };
+    },
+    updateMany: async ({
+      where,
+      data,
+    }: {
+      where: { status: string };
+      data: { status: string };
+    }) => {
+      if (!row || row.status !== where.status) return { count: 0 };
+      order.push(data.status);
+      row.status = data.status;
+      return { count: 1 };
+    },
+  };
+  const client = {
+    externalEffect,
+    $queryRaw: async () => [{ ok: true }],
+    $queryRawUnsafe: async (sql: string) =>
+      sql.includes("pg_attribute")
+        ? [{ ...publication, artifact_columns: 5 }]
+        : sql.includes("compiled_rules")
+          ? [publication]
+          : current,
+  };
+  const pauseRunForInput = vi.fn(async (_input: { blocks: unknown[] }) => ({
+    continuationRunId: null,
+  }));
+  const deps = {
+    events: { append: async () => {}, pauseRunForInput },
+    prisma: {
+      externalEffect,
+      $transaction: async (work: (arg: typeof client) => unknown) => work(client),
+      $queryRaw: async () => [
+        { locked: false, policy: { mode: "run_all", ask: [], never: [], connectors: [] } },
+      ],
+      attempt: { count: async () => 1 },
+      run: { updateMany: async () => ({ count: 1 }) },
+    },
+  };
+  const handle = {} as StageATx;
+  const call = async (resume = false, revoked = false, outside = false) => {
+    const effect = {
+      ...action(name),
+      contentDigest: digest(args),
+      bytes: Buffer.byteLength(JSON.stringify(args)),
+    };
+    const executionId = effect.operationId;
+    const state = {
+      tainted: resume,
+      taintedBeyondOwnComputer: resume,
+      markedOutsideContent: outside,
+      reply: {},
+      approval: {},
+      effects: {
+        counts: new Map(),
+        consumedIds: new Set(),
+        occurrences: [],
+        pendingTurnCheckpoints: new Map(),
+        restoredPending: resume
+          ? { executionId, fingerprint: row!.idempotencyKey, occurrence: 0 }
+          : undefined,
+      },
+    };
+    const run = {
+      deps,
+      runId,
+      run: { id: runId, ...scope, trigger: "user" },
+      attempt: { id: "attempt" },
+      secrets: [],
+      state,
+      context: { signal },
+      source: { ownerStartedRun: true, replaysOutsideContent: false },
+      bot: { id: scope.botId, name: "测试", userId: scope.userId },
+      thread: {
+        id: scope.threadId,
+        botId: scope.botId,
+        spaceId: scope.spaceId,
+        userId: scope.userId,
+      },
+      verifyCalendarTarget: async () => ({
+        ownerId: scope.userId,
+        personal: true,
+        shared: false,
+        attendees: 0,
+        ics: false,
+        outbound: false,
+        tainted: false,
+      }),
+      tools: {
+        connector: new Map(),
+        connectedPlugins: [],
+        disabled: new Set(),
+        offered: [{ name }],
+        approvedReplays: createApprovedEffectReplayQueue(resume ? [row!] : []),
+      },
+      trust: {
+        receivedOutsideMessage: async () => outside,
+        loadApprovalRules: async () => [],
+        loadApprovalModel: async () => null,
+        loadAutoReviewPreference: async () => ({ enabled: false, skipApprovals: true }),
+      },
+      computer: { checkpoint: { flush: async () => {} } },
+      settleRunningHelpers: async () => {},
+    };
+    return withAuthorizedTurn(
+      {
+        initial,
+        signal,
+        decode: async () => initial,
+        bindClaimTransaction: () => handle,
+        classify: async (phase, _name, _args, _id, bound) => {
+          order.push(phase);
+          const approvalId = nativeApprovalId(runId, executionId);
+          return { ctx, effect: approvalId ? { ...effect, approvalId } : effect, tx: bound ?? tx };
+        },
+        ports: {
+          ...createFailClosedStageAPorts(),
+          checkAction: async (_ctx, e, transaction) => {
+            const live = facts(e);
+            live.confirmation.reviewer = scope.userId;
+            live.confirmation.enterprise = "run_all";
+            if (transaction === handle && revoked) live.enabled = false;
+            return checkAction({ ...base, actorMode }, e, {
+              ...live,
+              policyLayers: { enterprise },
+            });
+          },
+        },
+      },
+      () => applyTool(run as never, name, args, executionId),
+    );
+  };
+  return { call, order, pauseRunForInput, row: () => row! };
+}
+async function inCompany(work: () => Promise<void>) {
+  const org = vi.spyOn(dbModule, "companyWorkspaceOrg").mockReturnValue(scope.orgId);
+  const audit = vi.spyOn(dbModule, "recordAuditEvent").mockResolvedValue(undefined);
+  try {
+    await work();
+  } finally {
+    audit.mockRestore();
+    org.mockRestore();
+  }
+}
+it.each(["generate_image", "write_file"])(
+  "runs authorized %s without an unintended independent review",
+  async (name) => {
+    await inCompany(async () => {
+      const run = nativeGateFixture(name, {
+        prompt: "草稿",
+        path: "notes/a.txt",
+        content: "draft",
+      });
+      expect(await run.call()).toEqual({ ran: name });
+      expect(run.order).toContain("commit");
+      expect(run.row().status).toBe("completed");
+      expect(run.pauseRunForInput).not.toHaveBeenCalled();
+    });
+  },
+);
+it("pauses authorized mandatory mail on a real card and claims the approved row only after reauthorization", async () => {
+  await inCompany(async () => {
+    const run = nativeGateFixture("send_email", {
+      to: ["a@example.test"],
+      subject: "确认",
+      body: "草稿",
+    });
+    expect(isApprovalPausedResult(await run.call())).toBe(true);
+    expect(run.row().status).toBe("intended");
+    expect(run.order).not.toContain("executing");
+    expect(run.pauseRunForInput.mock.calls[0]![0].blocks[0]).toMatchObject({
+      kind: "ask",
+      approvalEffectId: run.row().id,
+      status: "pending",
+    });
+    run.row().status = "approved";
+    expect(await run.call(true)).toEqual({ ran: "send_email" });
+    expect(run.order.slice(-3)).toEqual(["commit", "executing", "completed"]);
+    expect(nativeApprovalId(subject.trace.runId, "op")).toBeUndefined();
+    expect(run.pauseRunForInput).toHaveBeenCalledTimes(1);
+  });
+});
+it("does not claim approved mail when the commit-time grant is revoked", async () => {
+  await inCompany(async () => {
+    const run = nativeGateFixture("send_email", {
+      to: ["a@example.test"],
+      subject: "核对",
+      body: "草稿",
+    });
+    await run.call();
+    run.row().status = "approved";
+    expect(await run.call(true, true)).toMatchObject({ error: expect.any(String) });
+    expect(run.row().status).toBe("approved");
+    expect(run.order).not.toContain("executing");
+  });
+});
+it("runs the independent reviewer before claiming a consequential action under run_all", async () => {
+  await inCompany(async () => {
+    const run = nativeGateFixture("service_call", { query: "任务" });
+    const judge = vi.spyOn(review, "reviewToolCall").mockImplementation(async () => {
+      expect(run.row().status).toBe("intended");
+      run.row().reviewDecision = "pass";
+      return { decision: "allow", reason: undefined };
+    });
+    try {
+      expect(await run.call()).toEqual({ ran: "service_call" });
+      expect(judge).toHaveBeenCalledTimes(1);
+      expect(run.pauseRunForInput).not.toHaveBeenCalled();
+      expect(run.row().status).toBe("completed");
+    } finally {
+      judge.mockRestore();
+    }
+  });
+});
+
+it("keeps the trusted calendar target bound to the authorized tool and commit checks", async () => {
+  await inCompany(async () => {
+    const run = nativeGateFixture("create_reminder", {
+      list: { listId: "list", accountId: "a" },
+      title: "核对",
+    });
+    expect(await run.call()).toEqual({ ran: "create_reminder" });
+    expect(run.pauseRunForInput).not.toHaveBeenCalled();
+    expect(run.order).toContain("commit");
+  });
+});
+it("asks before execution if the independent reviewer cannot return a persisted pass", async () => {
+  await inCompany(async () => {
+    const run = nativeGateFixture("service_call", { query: "任务" });
+    const judge = vi.spyOn(review, "reviewToolCall").mockResolvedValue(undefined);
+    try {
+      expect(isApprovalPausedResult(await run.call())).toBe(true);
+      expect(run.pauseRunForInput).toHaveBeenCalledTimes(1);
+      expect(run.order).not.toContain("executing");
+      expect(run.row().status).toBe("intended");
+    } finally {
+      judge.mockRestore();
+    }
+  });
+});
+it("keeps a freshly tainted approved replay from executing", async () => {
+  await inCompany(async () => {
+    const run = nativeGateFixture("send_email", {
+      to: ["a@example.test"],
+      subject: "确认",
+      body: "草稿",
+    });
+    await run.call();
+    run.row().status = "approved";
+    expect(await run.call(true, false, true)).toMatchObject({ error: expect.any(String) });
+    expect(run.order).not.toContain("executing");
+  });
+});

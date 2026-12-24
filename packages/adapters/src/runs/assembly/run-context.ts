@@ -354,6 +354,10 @@ export interface RunProviders {
  * the turn loop instead of closing over dozens of locals.
  */
 export interface RunContext {
+  verifyCalendarTarget?: (
+    operation: import("@rakazo/contracts").CalendarOperation,
+  ) => Promise<import("@rakazo/core").CalendarPrivacy | undefined>;
+
   deps: ExecutorDeps;
   providers: RunProviders;
   run: Run;

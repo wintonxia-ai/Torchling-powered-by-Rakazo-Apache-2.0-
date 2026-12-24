@@ -5,6 +5,7 @@ import type {
   SubagentProgress,
 } from "@rakazo/contracts/stage-a";
 import type { Lookup } from "./delivery.js";
+import { publicNode, publicProgress, ReplyDlp } from "./reply-dlp.js";
 
 export type Update = Extract<
   LocalRuntimeProtocol,
@@ -14,21 +15,22 @@ type Change = { type: "thread.progress" | "thread.subagent"; payload: Record<str
 type Listener = {
   input: ReadonlyRegistration;
   agent: Map<string, SubagentProgress>;
-  messages: Map<string, string>;
+  output: ReplyDlp;
   finish: (success: boolean) => void;
   push: (change: Change) => void;
   active: () => Promise<boolean>;
-  size: number;
+  closed: boolean;
   stopping: Set<string>;
   frames: number;
 };
 function treeBlock(l: Listener, finished = false): MessageBlock {
   const { scope, dispatch: f } = l.input;
-  const nodes = Array.from(l.agent.values(), (a) =>
-    finished
+  const nodes = Array.from(l.agent.values(), (node) => {
+    const a = publicNode(node);
+    return finished
       ? { ...a, canCancel: false, status: a.status === "running" ? "stopped" : a.status }
-      : a,
-  );
+      : a;
+  });
   // The shared thread schema retains progress and result strings across live/saved rows.
   const data = JSON.stringify({ spaceId: scope.spaceId, runId: f.runId, nodes });
   return {
@@ -83,8 +85,10 @@ export class RuntimeReplies {
       finish: resolve,
       active,
       agent: new Map(),
-      messages: new Map(),
-      size: 0,
+      output: new ReplyDlp((delta) =>
+        listener.push({ type: "thread.progress", payload: { delta } }),
+      ),
+      closed: false,
       frames: 0,
       stopping: new Set(),
       push(change) {
@@ -103,10 +107,10 @@ export class RuntimeReplies {
       if (!(await execute())) throw Error("dispatch unavailable");
       const ok = await result;
       if (!ok) throw Error("local execution failed");
+      const text = listener.output.finish();
       flush();
       await chain;
       if (failed || !(await active())) throw Error("inactive conversation");
-      const text = [...listener.messages.values()].join("\n\n");
       if (!text.trim()) throw Error("empty reply");
       const blocks: MessageBlock[] = [];
       if (listener.agent.size) blocks.push(treeBlock(listener, true));
@@ -122,11 +126,15 @@ export class RuntimeReplies {
     return l ? (!digest || l.input.dispatch.digest === digest) && l.active() : !required;
   }
   finish(runId: string, ok: boolean) {
-    this.listeners.get(runId)?.finish(ok);
+    const listener = this.listeners.get(runId);
+    if (listener) {
+      listener.closed = true;
+      listener.finish(ok);
+    }
   }
   update(e: Update) {
     const l = this.listeners.get(e.runId);
-    if (!l) return;
+    if (!l || l.closed) return;
     const f = l.input.dispatch;
     if (
       (this.admitted && !this.admitted(f)) ||
@@ -140,18 +148,20 @@ export class RuntimeReplies {
       throw Error("wrong reply");
     if (++l.frames > 32768) throw Error("frame limit");
     if (e.kind === "reply_delta") {
-      l.size += e.text.length;
-      if (l.size > 524288 || l.messages.size >= 2048) throw Error("reply limit");
-      l.messages.set(e.itemId, (l.messages.get(e.itemId) ?? "") + e.text);
-      l.push({ type: "thread.progress", payload: { delta: e.text } });
+      l.output.accept(e.itemId, e.text);
       return;
     }
-    const id = e.subagentId,
+    const progress = publicProgress(e);
+    const id = progress.subagentId,
       agent = l.agent.get(id);
-    if (e.kind === "subagent_spawn") {
-      if (agent || l.agent.size >= 32 || (e.parentSubagentId && !l.agent.has(e.parentSubagentId)))
+    if (progress.kind === "subagent_spawn") {
+      if (
+        agent ||
+        l.agent.size >= 32 ||
+        (progress.parentSubagentId && !l.agent.has(progress.parentSubagentId))
+      )
         throw Error("invalid child");
-      const { subagentId, parentSubagentId, task, name, model, canCancel } = e;
+      const { subagentId, parentSubagentId, task, name, model, canCancel } = progress;
       l.agent.set(id, {
         subagentId,
         parentSubagentId,
@@ -163,16 +173,16 @@ export class RuntimeReplies {
         steps: [],
       });
     } else if (agent?.status === "running") {
-      if (e.kind === "subagent_step") {
-        const { stepId, category, detail, status } = e;
+      if (progress.kind === "subagent_step") {
+        const { stepId, category, detail, status } = progress;
         const steps = agent.steps.filter((x) => x.stepId !== stepId);
         steps.push({ stepId, category, detail, status });
         agent.steps = steps.slice(-32);
       } else {
-        agent.status = e.status;
-        agent.canCancel = e.status === "running" && e.canCancel;
-        agent.summary = e.summary;
-        agent.error = e.error;
+        agent.status = progress.status;
+        agent.canCancel = progress.status === "running" && progress.canCancel;
+        agent.summary = progress.summary;
+        agent.error = progress.error;
       }
     } else return;
     const payload = treeBlock(l);

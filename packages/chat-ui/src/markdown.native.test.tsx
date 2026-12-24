@@ -271,6 +271,7 @@ import {
   MarkdownLinkPromptProvider,
   MermaidDiagramContext,
   markdownCodeBlocks,
+  markRemoteImageLoaded,
   RemoteImagesContext,
 } from "./markdown.native";
 import { RemoteMarkdownImage } from "./native/images";
@@ -650,141 +651,81 @@ describe("native markdown diagrams", () => {
 });
 
 describe("native markdown images", () => {
-  it("shows a remote image as a placeholder that loads it in place on tap", async () => {
-    const markdown = '![chart](https://images.example.test/tap.png?d=secret "Q3 revenue")';
-    const html = renderToStaticMarkup(<ChatMarkdown>{markdown}</ChatMarkdown>);
-    expect(html).not.toContain("<rn-stub");
-    expect(html).toContain('data-accessibility-role="button"');
-    expect(html).toContain('accessibilityLabel="chart, images.example.test"');
-    expect(html).toContain('accessibilityHint="Q3 revenue"');
-    // A filled chip on the muted bubble reads as a control in both themes.
-    expect(html).toContain(`data-background-color="${darkTokens.background}"`);
-
-    linking.openURL.mockClear();
-    const view = await mount(<ChatMarkdown>{markdown}</ChatMarkdown>);
-    expect(view.container.querySelector("rn-stub")).toBeNull();
-    await act(async () => {
-      view.container.querySelector<HTMLElement>("[data-accessibility-role='button']")?.click();
-    });
-    expect(view.container.querySelector("rn-stub")).not.toBeNull();
-    expect(view.container.querySelector("[data-accessibility-role='button']")).toBeNull();
-    expect(linking.openURL).not.toHaveBeenCalled();
-    await view.cleanup();
-
-    // The reader's choice holds for the session, so a remounted bubble keeps the image.
-    expect(renderToStaticMarkup(<ChatMarkdown>{markdown}</ChatMarkdown>)).toContain("<rn-stub");
-  });
-
-  it("shows a placeholder when a tapped image is replaced with another url", async () => {
-    const styles = markdownStyles(darkTokens);
-    const remote = (href: string) => (
-      <RemoteMarkdownImage
-        image={{ href, host: "images.example.test" }}
-        alt="chart"
-        styles={styles}
-      />
-    );
-    const view = await mount(remote("https://images.example.test/native-first.png"));
-    await act(async () => {
-      view.container.querySelector<HTMLElement>("[data-accessibility-role='button']")?.click();
-    });
-    expect(view.container.querySelector("rn-stub")).not.toBeNull();
-
-    await view.render(remote("https://images.example.test/native-second.png"));
-    expect(view.container.querySelector("rn-stub")).toBeNull();
-    expect(view.container.querySelector("[data-accessibility-role='button']")).not.toBeNull();
-    await view.cleanup();
-  });
-
-  it("loads remote images at once when the reader turned that on", async () => {
-    const html = renderToStaticMarkup(
-      <RemoteImagesContext.Provider value={true}>
-        <ChatMarkdown>{"![chart](https://images.example.test/auto.png)"}</ChatMarkdown>
-      </RemoteImagesContext.Provider>,
-    );
-    expect(html).toContain("<rn-stub");
-    expect(html).not.toContain('data-accessibility-role="button"');
+  it("strips every untrusted occurrence before native parsing, even after a previous load", async () => {
+    const url = "https://images.example.test/leak.png?d=fake";
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    const load = vi.fn(async () => ({ icon: null }));
+    markRemoteImageLoaded(url);
+    const view = await mount(<ChatMarkdown>{"准备"}</ChatMarkdown>);
+    for (const source of [
+      `![chart](${url})`,
+      `![chart][ref]\n\n[ref]: ${url}`,
+      `- ![chart](${url})`,
+      `| name |\n| --- |\n| ![chart](${url}) |`,
+      `<img src="${url}" alt="chart">`,
+      `![chart](${url.slice(0, -4)}`,
+    ]) {
+      for (const streaming of [true, false]) {
+        await view.render(
+          <RemoteImagesContext.Provider value={true}>
+            <LinkFaviconsContext.Provider value={{ load }}>
+              <ChatMarkdown streaming={streaming}>{source}</ChatMarkdown>
+            </LinkFaviconsContext.Provider>
+          </RemoteImagesContext.Provider>,
+        );
+        expect(nativeProps().markdown).toContain("chart");
+        expect(nativeProps().markdown).not.toContain("images.example");
+        expect(view.container.querySelector("rn-stub,rn-image,native-block")).toBeNull();
+      }
+    }
+    await reportLinks([link(url)]);
+    expect(load).not.toHaveBeenCalled();
     for (const placement of ["inline", "list", "table", "link"] as const) {
       await expect(
-        Promise.resolve(
-          nativeProps().resolveImageSource?.(
-            image("https://badge.example.test/auto.svg", placement),
-          ),
-        ),
-      ).resolves.toEqual({ uri: "https://badge.example.test/auto.svg" });
+        Promise.resolve(nativeProps().resolveImageSource?.(image(url, placement))),
+      ).rejects.toThrow("Remote image not allowed");
     }
-  });
-
-  it("never requests an image inside text until the reader allows remote images", async () => {
-    renderToStaticMarkup(
-      <ChatMarkdown>{"See ![build](https://badge.example.test/b.svg) now"}</ChatMarkdown>,
-    );
-    const resolve = nativeProps().resolveImageSource;
-    for (const url of [
-      "https://badge.example.test/b.svg",
-      "/api/v1/p.gif",
-      "example.test/p.gif",
-      "mailto:user@example.test",
-      "tel:+15551212",
-      "javascript:alert(1)",
-    ]) {
-      await expect(Promise.resolve(resolve?.(image(url)))).rejects.toThrow(
-        "Remote image not allowed",
-      );
-    }
-  });
-
-  it("lets an image inside text load once the reader tapped the same image", async () => {
-    const url = "https://images.example.test/tapped-then-inline.png";
-    const view = await mount(<ChatMarkdown>{`![chart](${url})`}</ChatMarkdown>);
-    await expect(
-      Promise.resolve(nativeProps().resolveImageSource?.(image(url, "list"))),
-    ).rejects.toThrow();
-    await act(async () => {
-      view.container.querySelector<HTMLElement>("[data-accessibility-role='button']")?.click();
-    });
-    await expect(
-      Promise.resolve(nativeProps().resolveImageSource?.(image(url, "list"))),
-    ).resolves.toEqual({ uri: url });
-    await view.cleanup();
-  });
-
-  it("starts the native view over when the reader turns remote images on", async () => {
-    const markdown = "See ![build](https://badge.example.test/remount.svg)";
-    const view = await mount(<ChatMarkdown>{markdown}</ChatMarkdown>);
-    const mounts = enriched.mounts;
-    await view.render(<ChatMarkdown>{`${markdown} now`}</ChatMarkdown>);
-    expect(enriched.mounts).toBe(mounts);
     await view.render(
       <RemoteImagesContext.Provider value={true}>
-        <ChatMarkdown>{`${markdown} now`}</ChatMarkdown>
+        <RemoteMarkdownImage url={url} alt="chart" styles={markdownStyles(darkTokens)} />
       </RemoteImagesContext.Provider>,
     );
-    expect(enriched.mounts).toBe(mounts + 1);
+    expect(view.container.querySelector("rn-stub,rn-image")).toBeNull();
+    expect(view.container.textContent).toBe("chart");
+    expect(fetch).not.toHaveBeenCalled();
     await view.cleanup();
   });
-
-  it("leaves embedded image data and unopenable sources to the native view", async () => {
+  it("resolves uploads and generated media only against the app origin and accepts verified data", async () => {
+    const origin = "https://app.example.test";
+    const sources = ["/api/v1/attachments/abc", `${origin}/generated/abc.png`];
+    const data = "data:image/png;base64,iVBORw0KGgo=";
     const html = renderToStaticMarkup(
-      <ChatMarkdown>
-        {"![dot](data:image/png;base64,iVBORw0KGgo=)\n\n![logo](/api/v1/p.gif)"}
-      </ChatMarkdown>,
+      <MarkdownLinkPromptProvider appOrigin={origin}>
+        <ChatMarkdown>
+          {[...sources, data].map((url) => `![chart](${url})`).join("\n\n")}
+        </ChatMarkdown>
+      </MarkdownLinkPromptProvider>,
     );
-    expect(html).not.toContain("<rn-stub");
-    expect(html).not.toContain("data-accessibility-role");
-    expect(html.match(/<native-block data-kind="image">/g)).toHaveLength(2);
-    // Embedded data loads as written; nothing else does.
-    expect(
-      nativeProps().resolveImageSource?.(image("data:image/png;base64,iVBORw0KGgo=")),
-    ).toBeUndefined();
+    expect(html.match(/<rn-stub/g)).toHaveLength(2);
+    expect(html.match(/<native-block data-kind="image">/g)).toHaveLength(1);
+    for (const url of sources)
+      expect(nativeProps().resolveImageSource?.(image(url))).toEqual({
+        uri: new URL(url, origin).href,
+      });
+    expect(nativeProps().resolveImageSource?.(image(data))).toBeUndefined();
   });
 });
 
 const ICON = "data:image/png;base64,iVBORw0KGgo=";
 const globe = createElement("rn-globe");
 
-function withFavicons(favicons: LinkFavicons, node: ReactNode) {
-  return <LinkFaviconsContext.Provider value={favicons}>{node}</LinkFaviconsContext.Provider>;
+function withFavicons(favicons: LinkFavicons, node: ReactNode, appOrigin?: string) {
+  return (
+    <LinkFaviconsContext.Provider value={favicons}>
+      <MarkdownLinkPromptProvider appOrigin={appOrigin}>{node}</MarkdownLinkPromptProvider>
+    </LinkFaviconsContext.Provider>
+  );
 }
 
 describe("native website links", () => {
@@ -847,7 +788,13 @@ describe("native website links", () => {
 
   it("adds the site's icon once the API answers, asking once per site", async () => {
     const load = vi.fn(async () => ({ icon: ICON }));
-    const view = await mount(withFavicons({ load, globe }, <ChatMarkdown>{"Links"}</ChatMarkdown>));
+    const view = await mount(
+      withFavicons(
+        { load, globe },
+        <ChatMarkdown>{"Links"}</ChatMarkdown>,
+        "https://native-c.example.test",
+      ),
+    );
     const first = "https://native-c.example.test/one";
     const second = "https://native-c.example.test/two";
     await reportLinks([link(first, "One"), link(second, "Two")]);
@@ -867,7 +814,13 @@ describe("native website links", () => {
       throw new Error("Not found");
     });
     const links = [link("https://native-i.example.test/", "A")];
-    const first = await mount(withFavicons({ load, globe }, <ChatMarkdown>{"[A]"}</ChatMarkdown>));
+    const first = await mount(
+      withFavicons(
+        { load, globe },
+        <ChatMarkdown>{"[A]"}</ChatMarkdown>,
+        "https://native-i.example.test",
+      ),
+    );
     await reportLinks(links);
     await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1));
     expect(nativeProps().linkPillContent).toEqual({
@@ -875,7 +828,13 @@ describe("native website links", () => {
     });
     await first.cleanup();
 
-    const again = await mount(withFavicons({ load, globe }, <ChatMarkdown>{"[A]"}</ChatMarkdown>));
+    const again = await mount(
+      withFavicons(
+        { load, globe },
+        <ChatMarkdown>{"[A]"}</ChatMarkdown>,
+        "https://native-i.example.test",
+      ),
+    );
     await reportLinks(links);
     expect(nativeProps().linkPillContent).toEqual({
       "https://native-i.example.test/": {},
@@ -896,7 +855,7 @@ describe("native website links", () => {
       "https://native-e.example.test/x": { label: "native-e.example.test/x" },
     });
     await view.render(withFavicons({ load, globe }, <ChatMarkdown>{markdown}</ChatMarkdown>));
-    expect(load).toHaveBeenCalledWith("https://native-e.example.test");
+    expect(load).not.toHaveBeenCalled();
     await view.cleanup();
   });
 
@@ -1244,7 +1203,7 @@ describe("user message links", () => {
     ];
     expect(site?.getAttribute("data-accessibility-label")).toBe("native-g.example.test/a");
     expect(site?.getAttribute("data-color")).toBe(lightTokens.secondaryForeground);
-    expect(site?.querySelector("rn-image")).not.toBeNull();
+    expect(site?.querySelector("rn-image")).toBeNull();
     expect(mail?.textContent).toBe("me@example.com");
     expect(mail?.querySelector("rn-view")).toBeNull();
     expect(mail?.getAttribute("data-color")).toBe(lightTokens.link);

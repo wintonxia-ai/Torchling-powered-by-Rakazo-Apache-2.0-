@@ -316,7 +316,25 @@ export type EvolutionDiffSummary = z.infer<typeof diffSummary>;
 const matched = (p: Scoped & { diffSummary: EvolutionDiffSummary }) =>
   validScope(p) && p.kind === p.diffSummary.kind;
 export const previewSchema = summary
-  .extend({ serverNow: time, targetUrl: text, intentReview: intent.optional(), diffSummary })
+  .extend({
+    serverNow: time,
+    targetUrl: text,
+    intentReview: intent.optional(),
+    meta: z
+      .strictObject({
+        token: z.uuid(),
+        kind: z.enum(["organization", "bot", "skill", "attach", "workflow"]),
+        day: z.string(),
+        remaining: z.int().nonnegative().nullable(),
+        expiresAt: time,
+        reviewer: z.string(),
+        reviewNode: z.string().optional(),
+        newBots: z.int().nonnegative(),
+        reusedBots: z.int().nonnegative(),
+      })
+      .optional(),
+    diffSummary,
+  })
   .refine((p) => p.state === "pending" && matched(p));
 export type Preview = z.infer<typeof previewSchema>;
 export const recordSchema = decided
@@ -330,7 +348,11 @@ export const recordSchema = decided
 export type EvolutionProposalRecord = z.infer<typeof recordSchema>;
 const input = z.object({ requestId: z.uuid(), diffDigest: digest });
 export const confirmBody = input
-  .extend({ confirm: z.literal(true), confirmScopeExpansion: z.boolean().optional() })
+  .extend({
+    confirm: z.literal(true),
+    metaToken: z.uuid().optional(),
+    confirmScopeExpansion: z.boolean().optional(),
+  })
   .strict();
 export const rejectBody = input.extend({ reason: text.optional() }).strict();
 const receipt = z.object({

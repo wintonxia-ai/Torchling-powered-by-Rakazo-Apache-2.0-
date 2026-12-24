@@ -100,7 +100,9 @@ export function privateCalendarWrite(
 ) {
   return (
     isPersonalCalendarWrite(tool) &&
-    !!ownerId &&
+    !!ownerId.trim() &&
+    !!proof &&
+    Object.keys(proof).length === 7 &&
     proof?.ownerId === ownerId &&
     proof.personal === true &&
     proof.shared === false &&

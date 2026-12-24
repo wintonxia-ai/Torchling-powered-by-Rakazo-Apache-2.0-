@@ -1,6 +1,6 @@
 import { useLingui } from "@lingui/react/macro";
 import { Button, Spinner, toast } from "@rakazo/ui-web";
-import { useIsFetching, useQueryClient } from "@tanstack/react-query";
+import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Moon, Sun } from "lucide-react";
 import { Suspense, useEffect, useLayoutEffect } from "react";
 import { Link, Outlet, useLocation, useNavigate, useSearchParams } from "react-router-dom";
@@ -10,6 +10,8 @@ import { setUiAppearance } from "../lib/preferences/ui-appearance";
 import { AccountMenu } from "../pages/torchling/account/AccountMenu";
 import { TitleBar } from "../stage-a/runtime/TitleBar";
 import { Forbidden } from "./Forbidden";
+import { MailKeepAlive } from "./MailKeepAlive";
+import { useNavigationAccess } from "./navigation-cache";
 import { navigation } from "./registry";
 import { preloadSection, warmSections } from "./section-loaders";
 import { settingsPage } from "./settings-registry";
@@ -115,6 +117,56 @@ function RefreshStatus() {
     </span>
   ) : null;
 }
+function ReminderBadge({ uid, space }: { uid: string; space: string }) {
+  const access = useNavigationAccess();
+  const { data, isError } = useQuery({
+    queryKey: [
+      "torchling",
+      uid,
+      "native-events",
+      space,
+      "reminders",
+      access.org,
+      access.sessionEpoch,
+      access.permissionEpoch,
+    ],
+    enabled: !access.blocked && (!access.uid || access.uid === uid),
+    retry: false,
+    gcTime: 0,
+    refetchInterval: 30000,
+    refetchOnWindowFocus: "always",
+    queryFn: async ({ signal }) => {
+      const response = await fetch("/api/torchling/schedule/events/reminders", {
+        mode: "same-origin",
+        cache: "no-store",
+        credentials: "same-origin",
+        redirect: "error",
+        headers: { "x-rakazo-space-id": space },
+        signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
+      });
+      if (!response.ok) throw Error();
+      const value: unknown = await response.json();
+      return value &&
+        typeof value === "object" &&
+        "count" in value &&
+        typeof value.count === "number" &&
+        Number.isSafeInteger(value.count)
+        ? value.count
+        : 0;
+    },
+  });
+  if (!data || data < 1 || isError || access.blocked) return null;
+  return (
+    <span
+      role="status"
+      title={data + " 项日程即将开始"}
+      className="absolute end-1 top-1 rounded-full bg-primary px-1 text-caption text-primary-foreground"
+    >
+      {data}
+      <span className="sr-only"> 项日程即将开始</span>
+    </span>
+  );
+}
 function Frame() {
   const { t } = useLingui();
   const { data, route, activeSpaceId, lastMessages, debugView, denied } = useWorkspace();
@@ -161,14 +213,19 @@ function Frame() {
               to={
                 id === "manage" && !data.admin
                   ? "/w/manage/debug"
-                  : id === "messages"
-                    ? lastMessages
-                    : `/w/${id}`
+                  : id === "calendar"
+                    ? "/w/schedule"
+                    : id === "messages"
+                      ? lastMessages
+                      : `/w/${id}`
               }
               className="torch-rail-link relative flex w-full shrink-0 flex-col items-center gap-1 rounded-lg py-2 text-label text-muted-foreground motion-safe:transition hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-tone-gold/12 aria-[current=page]:font-medium aria-[current=page]:text-primary aria-[current=page]:shadow-xs aria-[current=page]:ring-1 aria-[current=page]:ring-inset aria-[current=page]:ring-primary/40"
             >
               <Icon className="size-5" strokeWidth={1.75} />
               {label}
+              {id === "calendar" && !denied && activeSpaceId && (
+                <ReminderBadge uid={data.uid} space={activeSpaceId} />
+              )}
             </Link>
           ))}
         <div className="mt-auto flex w-full shrink-0 flex-col items-center gap-1 border-t border-sidebar-border pt-2">
@@ -199,24 +256,29 @@ function Frame() {
         </div>
       </nav>
       <div className="torch-main-canvas relative flex min-h-0 min-w-0 flex-1 overflow-hidden [contain:layout]">
-        <RefreshStatus />
-        {denied ? (
-          <Forbidden />
-        ) : (
-          <ActiveSpace
-            key={JSON.stringify([data.uid, section === "workbench" ? "workbench" : activeSpaceId])}
-          >
-            <ErrorBoundary key={route} fallback={<SectionLoadFailed />}>
-              <Suspense
-                fallback={
-                  <PageLoading screen={section === "workbench" ? "workbench" : undefined} />
-                }
-              >
-                <Outlet />
-              </Suspense>
-            </ErrorBoundary>
-          </ActiveSpace>
-        )}
+        <MailKeepAlive>
+          <RefreshStatus />
+          {denied ? (
+            <Forbidden />
+          ) : (
+            <ActiveSpace
+              key={JSON.stringify([
+                data.uid,
+                section === "workbench" ? "workbench" : activeSpaceId,
+              ])}
+            >
+              <ErrorBoundary key={route} fallback={<SectionLoadFailed />}>
+                <Suspense
+                  fallback={
+                    <PageLoading screen={section === "workbench" ? "workbench" : undefined} />
+                  }
+                >
+                  <Outlet />
+                </Suspense>
+              </ErrorBoundary>
+            </ActiveSpace>
+          )}
+        </MailKeepAlive>
       </div>
     </>
   );

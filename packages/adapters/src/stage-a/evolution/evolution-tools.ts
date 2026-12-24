@@ -5,15 +5,19 @@ import {
   accessDenied,
   adminRequired,
   disabled,
+  EvolutionError,
   evolutionPersonalHome,
   evolutionRollout,
   evolutionTeam,
   inspectEvolution,
   inspectPersonalGovernance,
   personalInspectInput,
+  proposalInputs,
   submitEvolution,
 } from "@rakazo/db/stage-a";
 import type { Deps, Scope } from "../../models/torchling-router/turn-routing.js";
+import { historyReplaysOutsideContent } from "../../runs/turn/tool-step-calls.js";
+import { hasUntrustedMailRef } from "../../tools/meta-creation-guard.js";
 import type { Runtime } from "../composition/tenant.js";
 import { transaction } from "../composition/tenant.js";
 import {
@@ -22,6 +26,7 @@ import {
   inspectInput,
   inspectName,
   isEvolution,
+  legacyAliases,
   personalInspectName,
   allProposalNames as proposalNames,
 } from "./tool-definitions.js";
@@ -32,6 +37,10 @@ export function directEvolution(scope: Scope, channel: string) {
     scope.trigger === "user" &&
     scope.allowHandoff &&
     !scope.order &&
+    !scope.discussion &&
+    !scope.dmHolder &&
+    !scope.dmTurnId &&
+    !hasUntrustedMailRef(scope) &&
     !scope.peerMessage &&
     !scope.supervision &&
     !scope.publicConversation &&
@@ -60,6 +69,14 @@ export function evolutionGate(r: Runtime, s: TenantScope, runId: string) {
         process.env.TORCHLING_AI_ORG_EVOLUTION_PROPOSALS !== "1"
       )
         return request;
+      let tainted = Boolean(
+        request.resumeFromCheckpoint ||
+          request.turnCheckpoint ||
+          request.routineId ||
+          request.promptSpeaker ||
+          historyReplaysOutsideContent(request.history ?? []) ||
+          hasUntrustedMailRef([request.history, request.prompt]),
+      );
       const run = {
         id: runId,
         owner: lease.owner,
@@ -86,7 +103,11 @@ export function evolutionGate(r: Runtime, s: TenantScope, runId: string) {
           const allowed = await evolutionRollout(db, s, team.personal ? null : team.id, r.policies);
           return fn(
             { db, s, team, policies: r.policies },
-            allowed.filter((k) => k !== "enterprise_standard" || team.admin === true),
+            allowed.filter(
+              (k) =>
+                (k !== "enterprise_standard" || team.admin === true) &&
+                (!tainted || !["create_ai_org", "member_bot", "workflow", "skill"].includes(k)),
+            ),
           );
         });
       let kinds: EvolutionKind[],
@@ -114,7 +135,13 @@ export function evolutionGate(r: Runtime, s: TenantScope, runId: string) {
         ...request,
         tools: [...request.tools.filter((t) => !isEvolution(t.name)), ...definitions],
         async executeTool(name, args, id, route, observer) {
-          if (!isEvolution(name)) return request.executeTool?.(name, args, id, route, observer);
+          if (!isEvolution(name)) {
+            if (name !== "skill_read") tainted = true;
+            const output = await request.executeTool?.(name, args, id, route, observer);
+            if (hasUntrustedMailRef(output)) tainted = true;
+            return output;
+          }
+          if (Object.hasOwn(legacyAliases, name)) name = legacyAliases[name]!;
           try {
             if (
               personal &&
@@ -142,6 +169,36 @@ export function evolutionGate(r: Runtime, s: TenantScope, runId: string) {
               }
               const kind = kinds.find((k) => proposalNames[k] === name);
               if (!kind) throw accessDenied();
+              if (
+                ["create_ai_org", "member_bot", "workflow", "skill"].includes(kind) &&
+                (tainted || hasUntrustedMailRef([args, scope, request.history]))
+              )
+                throw accessDenied();
+              if (kind === "create_ai_org" || kind === "workflow" || kind === "member_bot") {
+                const p = proposalInputs[kind].parse(args);
+                if (p.reviewerRef && p.reviewerRef !== s.userId) throw accessDenied();
+                if ("initialMembers" in p && p.initialMembers.length > 4)
+                  throw new EvolutionError(400, "META_ROLES", "负责人在内最多五岗。");
+                if (
+                  "nodes" in p &&
+                  (p.nodes.length < 2 ||
+                    !p.reviewNodeId ||
+                    p.nodes.at(-2)?.nodeId !== p.reviewNodeId ||
+                    (p.mode === "update" && !p.baseVersion))
+                )
+                  throw new EvolutionError(400, "HCL-006", "交付前须由本人复核，更新需携带基版。");
+                return {
+                  ok: true,
+                  ...(await submitEvolution(
+                    c,
+                    kind,
+                    { ...p, reviewerRef: s.userId },
+                    runId,
+                    name,
+                    id,
+                  )),
+                };
+              }
               return { ok: true, ...(await submitEvolution(c, kind, args, runId, name, id)) };
             });
           } catch (e) {

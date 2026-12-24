@@ -1,4 +1,4 @@
-import { useContext } from "react";
+import { useContext, useMemo } from "react";
 import { useMessageJump } from "../../pages/shell/chat/use-message-jump";
 import { useTranscriptView } from "../../pages/shell/chat/use-transcript-view";
 import { useComposerActions } from "../../pages/shell/composer/use-composer-actions";
@@ -8,6 +8,7 @@ import { rightPanelStorageKey } from "../../pages/shell/right-panel-state";
 import { useRightPanelRestore } from "../../pages/shell/use-right-panel";
 import { useRoutineList } from "../../pages/shell/use-routine-list";
 import { useShellReadyMarks } from "../../pages/shell/use-shell-ready-marks";
+import { MailContext } from "../MailKeepAlive";
 import { useArtifactActivity } from "../workspace-context";
 import { DeskContext } from "./target";
 import type { WorkbenchConversation } from "./use-workbench-conversation";
@@ -138,12 +139,46 @@ export function useWorkbenchComposer(
   const { computerBot, openComputer } = computerControls;
   const activity = useArtifactActivity();
   const desk = useContext(DeskContext);
+  const mail = useContext(MailContext);
+  const scopedRpc = useMemo(() => {
+    const ref = mail?.reference;
+    if (
+      !ref ||
+      !mail ||
+      inGroup ||
+      !active ||
+      active.spaceId !== mail.space ||
+      active.threadId !== ref.thread ||
+      activeSnapshot?.threadId !== ref.thread ||
+      composerRunning
+    )
+      return rpc;
+    const send: typeof rpc.threads.send = async (input, options) => {
+      if (input.botId !== active.id || input.groupId) throw Error("邮件引用已切换会话");
+      const sent = await rpc.threads.send({ ...input, mailRefId: ref.refId }, options);
+      mail.clear();
+      return sent;
+    };
+    const threads = new Proxy(rpc.threads, {
+      get: (target, prop) =>
+        prop === "send"
+          ? send
+          : prop === "sendWithRoutines"
+            ? async () => {
+                throw Error("引用邮件时无法启动自动化");
+              }
+            : Reflect.get(target, prop),
+    });
+    return new Proxy(rpc, {
+      get: (target, prop) => (prop === "threads" ? threads : Reflect.get(target, prop)),
+    });
+  }, [rpc, mail, inGroup, active, activeSnapshot?.threadId, composerRunning]);
   const composer = useComposerActions({
     explicit: desk?.card
       ? { uid: desk.uid, spaceId: desk.spaceId, botId: desk.card.botId }
       : undefined,
     onCreatedArtifact: activity?.uploaded,
-    rpc,
+    rpc: scopedRpc,
     pageSession: pages.session,
     activeId: active?.id,
     inGroup,

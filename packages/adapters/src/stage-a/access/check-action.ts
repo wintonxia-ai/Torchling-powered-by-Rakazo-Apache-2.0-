@@ -1,17 +1,73 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
-import type { Effect, Gate, PermissionFourLayerCheck } from "@rakazo/contracts/stage-a";
+import { isDeepStrictEqual } from "node:util";
+import type {
+  Effect,
+  Gate,
+  PermissionFourLayerCheck,
+  PolicyLayers,
+} from "@rakazo/contracts/stage-a";
 import {
   EffectSchema,
   PermissionFourLayerCheckSchema,
   ScopeSchema,
 } from "@rakazo/contracts/stage-a";
+import type { CalendarPrivacy } from "@rakazo/core";
 import type { AccessFacts, AccessSubject } from "@rakazo/db";
 import { governs, resources, visible } from "@rakazo/db";
 
+import { evaluatePolicy } from "../composition/effective-policy.js";
+
+type PolicyFacts = AccessFacts & {
+  policyLayers?: PolicyLayers;
+  tainted?: boolean;
+  managedDesktop?: boolean;
+};
+// Only the verified calendar operation receives the server proof, through commit.
+const verifiedTarget = new AsyncLocalStorage<{
+  runId: string;
+  operationId: string;
+  action: string;
+  contentDigest: string;
+  calendar: CalendarPrivacy;
+}>();
+export function withCalendarTarget<T>(
+  runId: string,
+  operationId: string,
+  action: string,
+  contentDigest: string,
+  calendar: CalendarPrivacy,
+  work: () => T,
+) {
+  return verifiedTarget.run({ runId, operationId, action, contentDigest, calendar }, work);
+}
+// Populated only for the replay of an approved native ExternalEffect. This
+// scope encloses the gate and its serializable recheck, never the tool handler.
+const approved = new AsyncLocalStorage<{
+  id: string;
+  runId: string;
+  scope: AccessSubject["scope"];
+  initial: PermissionFourLayerCheck;
+}>();
+export function withApprovedTool<T>(
+  id: string,
+  runId: string,
+  scope: AccessSubject["scope"],
+  initial: PermissionFourLayerCheck,
+  work: () => T,
+) {
+  return approved.run({ id, runId, scope, initial }, work);
+}
+export function nativeApprovalId(runId: string, operationId: string) {
+  const proof = approved.getStore();
+  return proof && proof.runId === runId && proof.initial.action.operationId === operationId
+    ? proof.id
+    : undefined;
+}
 const pass: Gate = { result: "pass", reason: "通过" };
 const skip: Gate = { result: "skipped", reason: "前置检查未通过" };
 const deny = (reason: string): Gate => ({ result: "deny", reason });
-export function approvalDigest(c: AccessSubject, e: Effect, f: AccessFacts) {
+export function approvalDigest(c: AccessSubject, e: Effect, f: PolicyFacts) {
   const { approvalId: _, ...action } = EffectSchema.parse(e);
   return createHash("sha256")
     .update(
@@ -33,6 +89,7 @@ export function approvalDigest(c: AccessSubject, e: Effect, f: AccessFacts) {
         c.skills,
         c.authEpoch,
         f.policyRev,
+        ...(f.policyLayers ? [f.policyLayers] : []),
         f.epoch,
         f.domain,
         f.dependencies,
@@ -45,10 +102,50 @@ export function approvalDigest(c: AccessSubject, e: Effect, f: AccessFacts) {
     )
     .digest("hex");
 }
-function confirm(c: AccessSubject, f: AccessFacts, e: Effect, now: number): Gate {
+function confirm(c: AccessSubject, f: PolicyFacts, e: Effect, now: number): Gate {
   const a = f.confirmation;
-  if (a.review === "unavailable" && (a.receipt || e.approvalId)) return deny("复核服务不可用");
+  const target = verifiedTarget.getStore();
+  const calendar =
+    target &&
+    target.runId === c.trace.runId &&
+    target.operationId === e.operationId &&
+    target.action === e.action &&
+    target.contentDigest === e.contentDigest &&
+    c.scope.channel === "native"
+      ? target.calendar
+      : undefined;
+  const { decision } = evaluatePolicy({
+    calendar,
+    action: e.action,
+    layers: f.policyLayers,
+    count: e.count,
+    bytes: e.bytes,
+    write: !["read", "send", "policy_read", "skill_read", "computer_observe"].includes(e.action),
+    actorId: c.scope.userId,
+    group: c.scope.channel === "group",
+    tainted: f.tainted,
+    now,
+  });
+  if (decision === "deny") return deny("有效策略拒绝");
+  if (a.review === "unavailable" && (a.receipt || e.approvalId || approved.getStore()))
+    return deny("复核服务不可用");
   if (a.review === "deny") return deny("企业策略拒绝");
+  const proof = approved.getStore();
+  if (proof && !a.receipt) {
+    const { approvalId, ...operation } = e;
+    const initial = proof.initial;
+    return (!approvalId || approvalId === proof.id) &&
+      proof.runId === c.trace.runId &&
+      isDeepStrictEqual(proof.scope, c.scope) &&
+      a.reviewer === c.scope.userId &&
+      c.scope.channel === "native" &&
+      initial.actorMode === c.actorMode &&
+      initial.policyRev === f.policyRev &&
+      Date.parse(initial.validUntil) > now &&
+      isDeepStrictEqual(initial.action, operation)
+      ? pass
+      : deny("审批与当前操作不匹配");
+  }
   if (e.approvalId || a.receipt) {
     const r = a.receipt;
     return r &&
@@ -72,7 +169,12 @@ function confirm(c: AccessSubject, f: AccessFacts, e: Effect, now: number): Gate
   const terminal = !f.terminal || a.terminalRule === "allow";
   const waiver = enterprise && personal && terminal;
   if (
-    a.required.length ||
+    decision === "manual_confirm" ||
+    (decision === "auto_review" && a.review !== "safe") ||
+    a.required.some(
+      (risk) =>
+        !(risk === "mandatory" && ((f.managedDesktop && e.action === "computer_act") || calendar)),
+    ) ||
     a.review === "unavailable" ||
     a.ask ||
     (f.terminal && a.terminalRule === "ask") ||
@@ -85,7 +187,7 @@ function confirm(c: AccessSubject, f: AccessFacts, e: Effect, now: number): Gate
 export function checkAction(
   ctx: AccessSubject,
   action: Effect,
-  f: AccessFacts,
+  f: PolicyFacts,
   now = Date.now(),
 ): PermissionFourLayerCheck {
   const e = EffectSchema.parse(action);

@@ -159,13 +159,27 @@ export async function preview(space: string, id: string, signal?: AbortSignal) {
   if (data.id !== id) throw new Refusal(409);
   return data;
 }
+const tickets = new Map<string, string>();
+export function bindMetaClick(requestId: string, token?: string) {
+  if (!token) return;
+  tickets.set(requestId, token);
+  return requestId;
+}
 export function confirm(
   space: string,
   id: string,
   input: z.infer<typeof confirmBody>,
   signal?: AbortSignal,
 ) {
-  return request(confirmed, space, path(id, "confirm"), signal, confirmBody.parse(input));
+  const metaToken = tickets.get(input.requestId);
+  tickets.delete(input.requestId);
+  return request(
+    confirmed,
+    space,
+    path(id, "confirm"),
+    signal,
+    confirmBody.parse(metaToken ? { ...input, metaToken } : input),
+  );
 }
 export function reject(
   space: string,

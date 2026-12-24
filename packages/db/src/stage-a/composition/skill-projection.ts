@@ -346,3 +346,28 @@ export function readableProjection(context: SkillContext, bindings: readonly Ski
     : [];
   return [...active, ...governance, ...originals];
 }
+
+export type SkillProjectionV1 = Pick<
+  ProjectedSkill,
+  "revision" | "runtime_capability" | "slot_family" | "priority"
+> & {
+  canonicalId: string;
+  sha256: string;
+  tenantScope: Pick<Scope, "orgId" | "spaceId" | "userId" | "botId">;
+};
+export function skillProjectionV1(
+  scope: SkillContext & Scope,
+  bindings: readonly SkillBinding[],
+): SkillProjectionV1[] {
+  const { orgId, spaceId, userId, botId } = scope;
+  const { active, governance } = projectSkills(scope, bindings);
+  return [...active, ...governance].map((s) => ({
+    canonicalId: canonicalSkillId(s.skill),
+    revision: s.revision,
+    sha256: s.version,
+    runtime_capability: s.runtime_capability,
+    slot_family: s.slot_family,
+    priority: s.priority,
+    tenantScope: { orgId, spaceId, userId, botId },
+  }));
+}

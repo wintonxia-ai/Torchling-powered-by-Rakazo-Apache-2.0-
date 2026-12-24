@@ -35,11 +35,11 @@ import {
   CopyTextFallback,
   useCopyText,
 } from "@rakazo/ui-web";
-import { CheckIcon, CopyIcon, GlobeIcon, ImageIcon } from "./icons";
+import { CheckIcon, CopyIcon, GlobeIcon } from "./icons";
+import { filterMarkdownImages, markdownImageSource } from "./image-policy";
 import type { ChatMarkdownProps } from "./markdown";
 import {
   closeUnterminatedFence,
-  inlineMarkdownImageSrc,
   isProseFence,
   LinkFaviconsPausedContext,
   linkFaviconOrigin,
@@ -49,11 +49,7 @@ import {
   markdownMentionAdded,
   markdownMentionId,
   markdownPageId,
-  markRemoteImageLoaded,
   plainTextLinkParts,
-  RemoteImagesContext,
-  remoteImageRenders,
-  remoteMarkdownImage,
   withBlockMentions as rewriteBlockMentions,
   sanitizeMarkdownUrl,
   useLinkFavicon,
@@ -372,137 +368,12 @@ type MarkdownHast = {
   position?: { start?: { offset?: number }; end?: { offset?: number } };
 };
 
-function hastString(value: unknown): string | undefined {
-  return typeof value === "string" && value ? value : undefined;
-}
-
-function linkHost(href: string): string {
-  try {
-    return new URL(href).host || href;
-  } catch {
-    return href;
-  }
-}
-
-function soleRemoteImage(node: MarkdownHast | undefined):
-  | {
-      href: string;
-      host: string;
-      alt?: string;
-      title?: string;
-    }
-  | undefined {
-  const parts = (node?.children ?? []).filter((child) => {
-    if (child.type === "text") return Boolean(child.value?.trim());
-    return child.type === "element";
-  });
-  const only = parts.length === 1 ? parts[0] : undefined;
-  if (only?.tagName !== "img") return undefined;
-  const remote = remoteMarkdownImage(hastString(only.properties?.src) ?? "");
-  if (!remote) return undefined;
-  return {
-    ...remote,
-    alt: hastString(only.properties?.alt),
-    title: hastString(only.properties?.title),
-  };
-}
-
-function RemoteImageButton({
-  image,
-  alt,
-  title,
-  onLoad,
-}: {
-  image: { href: string; host: string };
-  alt?: string;
-  title?: string;
-  onLoad: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      className="rk-chat-markdown-image"
-      title={title}
-      onClick={() => {
-        markRemoteImageLoaded(image.href);
-        onLoad();
-      }}
-    >
-      <ImageIcon />
-      {alt ? <span>{alt}</span> : null}
-      <span className="rk-chat-markdown-image-host">{image.host}</span>
-    </button>
-  );
-}
-
 function MarkdownImage({ src = "", alt, title }: { src?: string; alt?: string; title?: string }) {
   const enclosingLink = useContext(InsideLinkContext);
-  const loadRemote = useContext(RemoteImagesContext);
-  const remote = remoteMarkdownImage(src);
-  // Bumping this redraws after a tap. Whether the image shows is read from the current URL.
-  const [, setRevision] = useState(0);
-  const rejectedLink = enclosingLink === "rejected";
-  if (inlineMarkdownImageSrc(src)) {
-    return <img src={src} alt={alt ?? ""} title={title} loading="lazy" />;
-  }
-  if (remote && remoteImageRenders(remote.href, loadRemote, rejectedLink)) {
-    return (
-      <img
-        src={remote.href}
-        alt={alt ?? ""}
-        title={title}
-        loading="lazy"
-        referrerPolicy="no-referrer"
-      />
-    );
-  }
-  if (!remote || enclosingLink !== false) return alt || remote?.host || src;
+  const allowed = markdownImageSource(src, pageOrigin());
+  if (!allowed || enclosingLink === "rejected") return alt ?? "";
   return (
-    <RemoteImageButton
-      image={remote}
-      alt={alt}
-      title={title}
-      onLoad={() => setRevision((revision) => revision + 1)}
-    />
-  );
-}
-
-function LinkedRemoteImage({
-  href,
-  image,
-  alt,
-  title,
-}: {
-  href: string;
-  image: { href: string; host: string };
-  alt?: string;
-  title?: string;
-}) {
-  const loadRemote = useContext(RemoteImagesContext);
-  const [, setRevision] = useState(0);
-  if (remoteImageRenders(image.href, loadRemote, false)) {
-    return (
-      <ConfirmableAnchor href={href}>
-        <img
-          src={image.href}
-          alt={alt ?? ""}
-          title={title}
-          loading="lazy"
-          referrerPolicy="no-referrer"
-        />
-      </ConfirmableAnchor>
-    );
-  }
-  return (
-    <span className="rk-chat-markdown-linked-image">
-      <RemoteImageButton
-        image={image}
-        alt={alt}
-        title={title}
-        onLoad={() => setRevision((revision) => revision + 1)}
-      />
-      <ConfirmableAnchor href={href}>{linkHost(href)}</ConfirmableAnchor>
-    </span>
+    <img src={allowed} alt={alt ?? ""} title={title} loading="lazy" referrerPolicy="no-referrer" />
   );
 }
 
@@ -567,7 +438,6 @@ function MarkdownAnchor({
   node,
   ...props
 }: React.ComponentPropsWithoutRef<"a"> & { node?: MarkdownHast }) {
-  const loadRemote = useContext(RemoteImagesContext);
   const { renderMention, onOpenPage: openPage } = useContext(InlineChipsContext);
   const href = typeof props.href === "string" ? props.href : "";
   const pageId = markdownPageId(href);
@@ -585,10 +455,6 @@ function MarkdownAnchor({
     // An added name isn't in the message text, so a selection must not carry it into a quote.
     if (chip && markdownMentionAdded(href)) return <span className="select-none">{chip}</span>;
     return chip ?? <span>{props.children}</span>;
-  }
-  const image = href ? soleRemoteImage(node) : undefined;
-  if (image && !remoteImageRenders(image.href, loadRemote, false)) {
-    return <LinkedRemoteImage href={href} image={image} alt={image.alt} title={image.title} />;
   }
   // urlTransform blanks unsafe URLs. Keep their text without a link that opens the app again.
   const opens = Boolean(props.href);
@@ -767,9 +633,10 @@ export function withBlockMentions(
 
 const rehypePlugins = [preserveSkippedTableText, rehypeDisplayMath];
 
-// MarkdownImage decides what an image source may do, so it receives the source as written.
+// Reject untrusted image sources before React receives any image props.
 function urlTransform(url: string, key: string) {
-  return key === "src" || markdownMentionId(url) || markdownPageId(url)
+  if (key === "src") return markdownImageSource(url, pageOrigin()) ?? "";
+  return markdownMentionId(url) || markdownPageId(url)
     ? url
     : (sanitizeMarkdownUrl(url, true) ?? "");
 }
@@ -877,12 +744,13 @@ function splitSource(text: string, previous: SplitSource | undefined): SplitSour
 }
 
 export const ChatMarkdown = memo(function ChatMarkdown({
-  children,
+  children: source,
   streaming = false,
   renderMention,
   onOpenPage,
 }: ChatMarkdownProps) {
   const { request, dialog } = useExternalLinkConfirm();
+  const children = useMemo(() => filterMarkdownImages(source, pageOrigin()), [source]);
   // A streamed reply stays split once it finishes, so its blocks are not drawn again.
   const [split, setSplit] = useState(streaming);
   if (streaming && !split) setSplit(true);

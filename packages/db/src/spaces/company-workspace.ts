@@ -1,3 +1,4 @@
+import { dayZeroCharters } from "@rakazo/contracts/stage-a";
 import { previewOrganization } from "@rakazo/core/node/stage-a-boot";
 import { createRepos } from "../bots/bot-repository.js";
 import type { Prisma, PrismaClient } from "../database/client.js";
@@ -58,7 +59,7 @@ export async function provisionProject(tx: Prisma.TransactionClient, target: Pro
       {
         name: "项目助手",
         description: "协助本项目成员推进任务",
-        instructions: "仅在本项目内协助成员处理已授权的工作。",
+        instructions: dayZeroCharters.project,
         notifyOnFinish: false,
         dailyCheckIns: false,
         fleetManagement: false,

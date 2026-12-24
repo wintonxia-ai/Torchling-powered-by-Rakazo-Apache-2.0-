@@ -11,9 +11,10 @@ import type { Audit } from "../live/AuditCard";
 import { AuditCard } from "../live/AuditCard";
 import { currentGrant } from "../live/transport";
 import type { Target } from "./api";
-import { preview, Refusal, record, scopeKey } from "./api";
+import { bindMetaClick, preview, Refusal, record, scopeKey } from "./api";
 import type { SpaceNames } from "./DiffViews";
 import { DiffViews, needsExpansion, scopeNames, workflowText } from "./DiffViews";
+import { MetaConfirmation } from "./MetaConfirmation";
 import type { Historical, Preview, Proposal, Result } from "./schemas";
 import { createdOrganization } from "./schemas";
 
@@ -371,16 +372,23 @@ function Review({
       needsExpansion(plan.diffSummary));
   const reviewMissing = plan?.kind === "workflow" && plan.intentReview?.status !== "pass";
   const disabled = expired || !item.canDecide || !plan?.canDecide || busy || query.isFetching;
-  const canConfirm = !disabled && !reviewMissing && (!expansion || approved);
+  const canConfirm =
+    plan?.meta?.remaining !== 0 &&
+    (!plan?.meta || now < Date.parse(plan.meta.expiresAt)) &&
+    !disabled &&
+    !reviewMissing &&
+    (!expansion || approved);
   function submit(accept: boolean) {
     if (!plan || disabled || (accept && !canConfirm)) return;
     if (Date.now() >= Math.min(deadline, controls.deadline(item))) {
       refused(new Refusal(410), item);
       return;
     }
+    const requestId = crypto.randomUUID();
+    if (accept) bindMetaClick(requestId, plan.meta?.token);
     controls.decide({
       item: plan,
-      requestId: crypto.randomUUID(),
+      requestId,
       accept,
       expand: accept && expansion && approved,
     });
@@ -497,6 +505,7 @@ function Review({
           </div>
           {reviewMissing && <Notice tone="warning">意图审查尚未通过，请修改后重新提案。</Notice>}
           {expired && <Notice tone="warning">提案已过期，请重新提案。</Notice>}
+          {plan?.meta && <MetaConfirmation card={plan.meta} />}
           <DiffViews
             diff={detail.diffSummary}
             org={{ space: target.space, teamName: detail.teamName, names }}

@@ -660,13 +660,13 @@ it.each([true, false])(
   },
 );
 
-it("keeps the same editor and subject after auto-save and manual draft refusals", async () => {
+it("keeps the same editor and subject after recoverable auto-save and manual draft errors", async () => {
   const serve = request.getMockImplementation()!;
   let saves = 0;
   request.mockImplementation(async (input, init) => {
     if (String(input).endsWith("/mail/drafts") && init?.method === "POST") {
       saves++;
-      return Response.json({ message: "private backend diagnostic" }, { status: 403 });
+      return Response.json({ message: "private backend diagnostic" }, { status: 503 });
     }
     return serve(input, init);
   });
@@ -702,7 +702,7 @@ it("keeps the same editor and subject after auto-save and manual draft refusals"
   expect(document.body.textContent).not.toMatch(/暂无访问权限|private backend diagnostic/);
 });
 
-it("keeps the mailbox on a later health refusal and closes on session revocation", async () => {
+it("destroys the mailbox immediately on a later health refusal", async () => {
   const { HttpDataAdapter } = await import("../../../vendor/torchlink-mount");
   const me = vi.spyOn(HttpDataAdapter.prototype, "getSessionMe");
   try {
@@ -715,7 +715,8 @@ it("keeps the mailbox on a later health refusal and closes on session revocation
     await act(async () => {
       await expect(adapter.getControlPlaneHealth()).rejects.toThrow();
     });
-    expect(host.querySelector(".torchlink-mount-root")).toBe(mount);
+    expect(mount).not.toBeNull();
+    expect(host.querySelector(".torchlink-mount-root")).toBeNull();
     await act(async () => {
       await expect(adapter.getSessionMe()).rejects.toThrow();
     });

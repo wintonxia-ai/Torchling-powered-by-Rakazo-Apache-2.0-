@@ -36,47 +36,35 @@ describe("ChatMarkdown", () => {
     expect(html).toMatch(/<a[^>]*href="https:\/\/example.test"[^>]*target="_blank"/);
   });
 
-  it("shows remote images as load buttons and relative ones as text, without loading them", () => {
+  it("keeps only escaped alt text for untrusted images", () => {
     const html = renderToStaticMarkup(
       <ChatMarkdown>
         {
-          '![chart](https://images.example.test/p.gif?d=secret "Q3 revenue") ![logo](/api/v1/p.gif) ![](./p.gif)'
+          '![chart & sales](https://images.example.test/p.gif?d=secret "Q3 revenue") ![logo](/api/v1/p.gif) ![](./p.gif)'
         }
       </ChatMarkdown>,
     );
 
     expect(html).not.toContain("<img");
-    expect(html).not.toContain("images.example.test/p.gif");
-    expect(html).toContain(
-      '<button type="button" class="rk-chat-markdown-image" title="Q3 revenue">',
-    );
-    expect(html).toContain(
-      '<span>chart</span><span class="rk-chat-markdown-image-host">images.example.test</span></button>',
-    );
-    expect(html).not.toContain('href="/api/v1/p.gif"');
-    expect(html).not.toContain('href="./p.gif"');
-    expect(html).toContain("logo");
-    expect(html).toContain("./p.gif");
+    expect(html).not.toMatch(/<button|images\.example\.test|Q3 revenue|p\.gif/);
+    expect(html).toContain("chart &amp; sales logo");
   });
 
-  it("loads remote images at once, without a referrer, when the reader turned that on", () => {
+  it("strips remote images even when the old automatic loading preference is on", () => {
     const html = renderToStaticMarkup(
       <RemoteImagesContext.Provider value={true}>
         <ChatMarkdown>
           {
-            "![chart](https://images.example.test/auto.png) [![build](https://badge.example.test/auto.svg)](https://ci.example.test/run)"
+            "![chart & sales](https://images.example.test/auto.png) [![build](https://badge.example.test/auto.svg)](https://ci.example.test/run)"
           }
         </ChatMarkdown>
       </RemoteImagesContext.Provider>,
     );
 
-    expect(html).toContain(
-      '<img src="https://images.example.test/auto.png" alt="chart" loading="lazy" referrerPolicy="no-referrer"/>',
-    );
-    expect(html).toContain(
-      '<a href="https://ci.example.test/run" target="_blank" rel="noreferrer noopener"><img src="https://badge.example.test/auto.svg"',
-    );
-    expect(html).not.toContain("<button");
+    expect(html).not.toMatch(/<img|<button|(?:images|badge)\.example\.test/);
+    expect(html).toContain("chart &amp; sales");
+    expect(html).toContain('href="https://ci.example.test/run"');
+    expect(html).toContain(">build</bdi>");
   });
 
   it("never puts an unsafe image source into an attribute", () => {
@@ -93,21 +81,16 @@ describe("ChatMarkdown", () => {
     expect(html).toContain("p");
   });
 
-  it("shows an image inside an open link as a placeholder that does not request it", () => {
+  it("keeps the outer link with only escaped alt text for its remote image", () => {
     const html = renderToStaticMarkup(
       <ChatMarkdown>
-        {"[![build](https://badge.example.test/b.svg)](https://ci.example.test/run)"}
+        {"[![build & test](https://badge.example.test/b.svg)](https://ci.example.test/run)"}
       </ChatMarkdown>,
     );
 
-    expect(html).not.toContain("<img");
-    expect(html).not.toContain("badge.example.test/b.svg");
-    const anchor = html.match(/<a\b[^>]*>[\s\S]*?<\/a>/)?.[0] ?? "";
-    expect(anchor).not.toContain("<button");
-    expect(anchor).toContain("ci.example.test");
-    expect(html).toContain('class="rk-chat-markdown-image"');
-    expect(html).toContain(">build</span>");
-    expect(html).toContain("badge.example.test");
+    expect(html).not.toMatch(/<img|<button|badge\.example\.test|rk-chat-markdown-image/);
+    expect(html).toContain('href="https://ci.example.test/run"');
+    expect(html).toContain(">build &amp; test</bdi>");
   });
 
   it("keeps an image inside a rejected link as plain text", () => {

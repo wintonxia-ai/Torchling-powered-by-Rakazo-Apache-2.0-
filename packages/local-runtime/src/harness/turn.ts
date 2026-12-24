@@ -6,6 +6,7 @@ import { digest, verify } from "../transport/protocol.js";
 import { safeWriteTarget } from "../workspace/repository-policy.js";
 import { driverRegistry } from "./driver.js";
 import type { Delta, Harness, Progress } from "./session.js";
+import { redactOutput } from "./stream-dlp.js";
 
 type Context = {
   cwd: string;
@@ -240,9 +241,9 @@ export class Turn {
             threadId: thread,
             turnId: e.turnId,
             exit,
-            text: output.message,
-            reasoning: output.thought,
-            commandOutput: output.terminal,
+            text: redactOutput(output.message),
+            reasoning: redactOutput(output.thought),
+            commandOutput: redactOutput(output.terminal),
           };
         }
         if (e.kind === "delta") {

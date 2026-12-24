@@ -13,18 +13,17 @@ import type {
   MarkdownStyle,
 } from "react-native-enriched-markdown";
 import { EnrichedMarkdownText } from "react-native-enriched-markdown";
+import { filterMarkdownImages, markdownImageSource, sameImageOrigin } from "../image-policy";
 import {
   inlineMarkdownImageSrc,
   isProseFence,
   linkFaviconOrigin,
   markdownMentionId,
   markdownPageId,
-  RemoteImagesContext,
-  remoteImageRenders,
-  remoteMarkdownImage,
   sanitizeMarkdownUrl,
   useLinkFavicons,
 } from "../markdown";
+import { useMarkdownLinkAppOrigin } from "../markdown-link-prompt";
 import { isMermaidFence } from "../mermaid";
 import { CodeFence, MermaidDiagramContext, MermaidFence, ProseFence } from "./code";
 import { RemoteMarkdownImage } from "./images";
@@ -163,12 +162,21 @@ export function NativeMarkdown({
   onOpenPage?: (pageId: string) => void;
   onOpenLink: (url: string) => void;
 }) {
+  const appOrigin = useMarkdownLinkAppOrigin();
+  const safeMarkdown = useMemo(
+    () => filterMarkdownImages(markdown, appOrigin),
+    [markdown, appOrigin],
+  );
   const [links, setLinks] = useState<readonly MarkdownLinkOccurrence[]>([]);
   const websiteLinks = useMemo(
     () => links.filter((link) => linkFaviconOrigin(link.url) !== undefined),
     [links],
   );
-  const websiteHrefs = useMemo(() => websiteLinks.map((link) => link.url), [websiteLinks]);
+  const websiteHrefs = useMemo(
+    () =>
+      websiteLinks.filter((link) => sameImageOrigin(link.url, appOrigin)).map((link) => link.url),
+    [websiteLinks, appOrigin],
+  );
   const favicons = useLinkFavicons(websiteHrefs);
   // The bubble hands a new lookup each render; the colors it gives decide the style.
   const mentionColorList = JSON.stringify(
@@ -196,7 +204,7 @@ export function NativeMarkdown({
         .map((link) => link.url),
     );
     for (const link of websiteLinks) {
-      const icon = favicons.get(link.url);
+      const icon = inlineMarkdownImageSrc(favicons.get(link.url) ?? "");
       content[link.url] = {
         ...(authored.has(link.url) ? {} : { label: linkLabel(link.label, link.url) }),
         ...(icon ? { iconUri: icon } : {}),
@@ -205,7 +213,6 @@ export function NativeMarkdown({
     return content;
   }, [websiteLinks, favicons]);
 
-  const loadRemote = useContext(RemoteImagesContext);
   const Diagram = useContext(MermaidDiagramContext);
   const renderers = useMemo(
     () => ({
@@ -230,32 +237,21 @@ export function NativeMarkdown({
           />
         );
       },
-      image: ({ url, altText, title }: MarkdownImageBlock): ReactElement | undefined => {
+      image: ({ url, altText }: MarkdownImageBlock): ReactElement | undefined => {
         if (inlineMarkdownImageSrc(url)) return undefined;
-        const remote = remoteMarkdownImage(url);
-        if (!remote) return undefined;
-        return (
-          <RemoteMarkdownImage
-            image={remote}
-            alt={altText || undefined}
-            title={title || undefined}
-            styles={fenceStyles}
-          />
-        );
+        return <RemoteMarkdownImage url={url} alt={altText} styles={fenceStyles} />;
       },
     }),
     [Diagram, streaming, colorScheme, fenceStyles],
   );
-  // Images inside text, lists, tables and links load only when the reader allowed remote
-  // images; until then they keep their placeholder and the address is never requested.
   const resolveImageSource = useCallback(
     (image: MarkdownImageOccurrence) => {
       if (inlineMarkdownImageSrc(image.url)) return undefined;
-      const remote = remoteMarkdownImage(image.url);
-      if (remote && remoteImageRenders(remote.href, loadRemote, false)) return { uri: remote.href };
+      const uri = markdownImageSource(image.url, appOrigin);
+      if (uri) return { uri };
       return Promise.reject(new Error("Remote image not allowed"));
     },
-    [loadRemote],
+    [appOrigin],
   );
 
   const onLinkPress = useCallback(
@@ -277,10 +273,9 @@ export function NativeMarkdown({
 
   return (
     <EnrichedMarkdownText
-      // A new resolver only applies to a fresh view, so allowing remote images remounts it.
-      key={loadRemote ? "remote" : "local"}
+      key={appOrigin ?? "offline"}
       flavor="github"
-      markdown={markdown}
+      markdown={safeMarkdown}
       markdownStyle={style}
       linkPillContent={pillContent}
       onLinksChange={setLinks}

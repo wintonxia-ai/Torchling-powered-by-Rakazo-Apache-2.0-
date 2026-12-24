@@ -286,7 +286,7 @@ export const taskTools: ToolHandlers = {
     const requested = String(call.args.name ?? call.args.skillId ?? "").trim();
     const intent =
       requested === "torchling/skill-engineering" ? "torchling-skill-creator" : requested;
-    if (isMetaIntent(intent)) {
+    if (isMetaIntent(intent) || intent === "torchling-org-creator") {
       if (call.args.file || (call.args.name && call.args.skillId))
         return { error: "请只指定一项元创造技能。" };
       return boundedSkillResult(ctx, await metaPreview(ctx, intent));

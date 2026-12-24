@@ -5,6 +5,7 @@ import { BOT_TEMPLATES, buildSkillMd, parseSkillMd } from "@rakazo/core";
 import { z } from "zod";
 import { isPlatformSkill, platformReadonly } from "../composition/platform-default-skills.js";
 import { append } from "../live/ledger.js";
+import { consumeCreation, issueCreation } from "./creation-ledger.js";
 import {
   adminRequired,
   governanceInputs,
@@ -38,6 +39,8 @@ const workflowNodeInput = z.strictObject({
 const proposeOrgWorkflowInput = z.discriminatedUnion("mode", [
   z.strictObject({
     mode: z.literal("create"),
+    reviewerRef: text(180).optional(),
+    reviewNodeId: text(48).optional(),
     name: text(80),
     purpose: text(400),
     routeSource: z.enum(["task", "order", "cross"]),
@@ -48,6 +51,8 @@ const proposeOrgWorkflowInput = z.discriminatedUnion("mode", [
   }),
   z.strictObject({
     mode: z.literal("update"),
+    reviewerRef: text(180).optional(),
+    reviewNodeId: text(48).optional(),
     workflowId: z.uuid(),
     baseVersion: z.int().positive().optional(),
     name: text(80),
@@ -81,6 +86,7 @@ const proposeSkillDraftInput = z.strictObject({
 const proposeOrgMemberBotInput = z.discriminatedUnion("mode", [
   z.strictObject({
     mode: z.literal("add"),
+    reviewerRef: text(180).optional(),
     templateId: text(40),
     name: text(80),
     initialDuties: text(1500),
@@ -89,6 +95,7 @@ const proposeOrgMemberBotInput = z.discriminatedUnion("mode", [
   }),
   z.strictObject({
     mode: z.literal("attach"),
+    reviewerRef: text(180).optional(),
     existingBotId: text(180),
     name: text(80).optional(),
     initialDuties: text(1500).optional(),
@@ -265,7 +272,7 @@ async function workflowDiff(c: ProposalContext, p: ProposalInput<"workflow">) {
   });
   const basis = (
     await c.db.query(
-      "SELECT revision,encode(sha256(convert_to(content,'UTF8')),'hex') AS digest FROM torchling_governance.enterprise_standard_versions WHERE org=$1 AND enabled AND published_at<=now() ORDER BY published_at DESC,revision DESC LIMIT 1",
+      "SELECT revision,encode(sha256(convert_to(content,'UTF8')),'hex') AS digest FROM torchling_governance.enterprise_standard_versions WHERE org=$1 AND enabled AND revision=(SELECT max(revision) FROM torchling_governance.enterprise_standard_versions WHERE org=$1)",
       [c.s.orgId],
     )
   ).rows;
@@ -678,3 +685,6 @@ export async function submitEvolution(
 }
 
 export { lineChanges };
+
+submitEvolution.issueCreation = issueCreation;
+submitEvolution.consumeCreation = consumeCreation;

@@ -19,6 +19,7 @@ export const confirmInput = z.strictObject({
   requestId: uuid,
   diffDigest: digest,
   confirm: z.literal(true),
+  metaToken: uuid.optional(),
   confirmScopeExpansion: bool.optional().default(false),
 });
 export const rejectInput = z.strictObject({
@@ -245,6 +246,7 @@ export type Stored = {
   proposer_bot_id: string;
   required_approver_id: string;
   original_human_id: string;
+  idempotency_key?: string;
   payload_json: unknown;
   payload_digest: string;
   diff_summary: unknown;

@@ -1,3 +1,5 @@
+import type { PolicyTuning } from "@rakazo/contracts/stage-a";
+import { defaultStandardBody, policyTuning } from "@rakazo/contracts/stage-a";
 import {
   Badge,
   Button,
@@ -19,6 +21,7 @@ import {
 } from "../../components/doc-host/ResumableUploadBar";
 import { Notice } from "../../components/Notice";
 import { useQueryUserId } from "../../lib/query/query";
+import { PolicyCustomizer } from "./standards/PolicyCustomizer";
 import { standardTemplates } from "./standards/templates";
 
 const path = "/api/v1/torchling/enterprise-standards";
@@ -28,6 +31,7 @@ const response = z.object({
     .default([]),
   publication: z
     .object({
+      tuning: policyTuning.nullish(),
       docId: z.string().optional(),
       revisionId: z.string().optional(),
       version: z.string(),
@@ -43,7 +47,14 @@ const response = z.object({
 });
 type Publication = NonNullable<z.infer<typeof response>["publication"]>;
 type Draft =
-  | { version: string; title: string; scope: string; content: string; baseRevision: number }
+  | {
+      version: string;
+      title: string;
+      scope: string;
+      content: string;
+      tuning?: PolicyTuning;
+      baseRevision: number;
+    }
   | { enabled: boolean; baseRevision: number };
 type Scope = { spaceId?: string };
 
@@ -179,7 +190,7 @@ export function EnterpriseStandardsSettings({ spaceId }: Scope) {
   const current = useVersion(spaceId, undefined, true);
   const userId = useQueryUserId();
   const client = useQueryClient();
-  const [mode, setMode] = useState<"templates" | "edit" | null>(null);
+  const [mode, setMode] = useState<"templates" | "custom" | "edit" | null>(null);
   const [draft, setDraft] = useState(blank);
   const [base, setBase] = useState(0);
   const [selected, select] = useState<number>();
@@ -231,8 +242,18 @@ export function EnterpriseStandardsSettings({ spaceId }: Scope) {
         <SectionHeading as="h2" variant="heading">
           企业规范
         </SectionHeading>
-        {mode !== "edit" && (
+        {mode !== "edit" && mode !== "custom" && (
           <div className="flex flex-wrap gap-2">
+            <Button
+              disabled={busy}
+              onClick={() => {
+                action.reset();
+                setBase(latest);
+                setMode("custom");
+              }}
+            >
+              定制本企业规范
+            </Button>
             <Button
               variant="outline"
               disabled={busy}
@@ -244,12 +265,38 @@ export function EnterpriseStandardsSettings({ spaceId }: Scope) {
             >
               选用已有规范模板
             </Button>
-            <Button disabled={busy} onClick={() => begin(blank)}>
+            <Button variant="outline" disabled={busy} onClick={() => begin(blank)}>
               自己设计规范
             </Button>
           </div>
         )}
       </div>
+      {mode === "custom" &&
+        (changed ? (
+          <Notice tone="warning">
+            版本已更新，请刷新底稿。<Button onClick={() => setMode(null)}>返回</Button>
+          </Notice>
+        ) : (
+          <PolicyCustomizer
+            busy={busy}
+            source={{
+              content: item?.content ?? defaultStandardBody,
+              version: "V" + (base + 1) + ".0",
+              tuning: item?.tuning,
+            }}
+            cancel={() => setMode(null)}
+            publish={(content, tuning) =>
+              action.mutate({
+                baseRevision: base,
+                title: item?.title ?? "企业规范",
+                scope: item?.scope ?? "全企业私人和公共 Bot",
+                version: "V" + (base + 1) + ".0",
+                content,
+                tuning,
+              })
+            }
+          />
+        ))}
       {mode === "templates" && (
         <Card className="gap-4 p-5">
           <div className="flex flex-wrap items-center gap-2">
@@ -416,7 +463,7 @@ export function EnterpriseStandardsSettings({ spaceId }: Scope) {
               <Badge variant={item.enabled ? "jade" : "outline"}>
                 {item.enabled ? "生效中" : "已停用"}
               </Badge>
-              {mode !== "edit" && (
+              {mode !== "edit" && mode !== "custom" && (
                 <div className="ms-auto flex gap-2">
                   <Button variant="ghost" size="sm" disabled={busy} onClick={() => begin(item)}>
                     以当前版本为底稿

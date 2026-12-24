@@ -16,6 +16,7 @@ import {
   evolutionRollout,
   evolutionTeam,
   requireCharterTarget,
+  submitEvolution,
 } from "@rakazo/db/stage-a";
 import type { Context, Hono } from "hono";
 import { z } from "zod";
@@ -24,6 +25,7 @@ import type { Facts } from "./audit.js";
 import { capture, facts, verifyPublished, versionFields } from "./audit.js";
 import { prepareCharter } from "./charter-apply.js";
 import { prepareMember } from "./member-apply.js";
+import { metaContext, metaPreview } from "./meta-confirm.js";
 import { prepareOrganization } from "./org-create-apply.js";
 import { preparePosition } from "./position-apply.js";
 import type { ProposalApply as Apply, Prepared, Session, Stored } from "./schemas.js";
@@ -395,6 +397,12 @@ async function decide(c: Apply, cmd: Command) {
       "勾选范围核准后重试",
       "pending",
     );
+  const meta =
+    "confirm" in cmd ? await metaContext(db, s, c.team, row, c.session, c.policies) : undefined;
+  const complete =
+    meta && "confirm" in cmd
+      ? await submitEvolution.consumeCreation(db, meta.facts, cmd.metaToken, c.requestId)
+      : undefined;
   const prepared: Prepared | undefined = "confirm" in cmd ? await prepare(c) : undefined;
   const governance =
     row.kind === "create_ai_org" ||
@@ -457,6 +465,10 @@ async function decide(c: Apply, cmd: Command) {
   );
   if (saved.rowCount !== 1) throw drift();
   await prepared?.publish(eventId);
+  if (complete) {
+    if (!prepared?.resultRef) throw drift();
+    await complete(prepared.resultRef);
+  }
   if (proof && isLegacyApply(c)) await verifyPublished(c, proof);
   const closed = await db.query(
     "UPDATE torchling_governance.a_evolution_proposals SET state=$2,updated_at=clock_timestamp() WHERE id=$1::uuid AND state='pending' RETURNING id",
@@ -590,6 +602,7 @@ async function locked(
         serverNow: new Date().toISOString(),
         targetUrl: link(row),
         intentReview,
+        meta: await metaPreview(db, s, team, row, session, policies),
         diffSummary: frozen(row),
       },
     };

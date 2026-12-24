@@ -1,3 +1,6 @@
+export * from "./industry-profile.js";
+export * from "./published-policy.js";
+
 // Shared public catalog. Publishing, eligibility and read receipts stay on the server.
 function definition(
   skill: string,
@@ -24,7 +27,7 @@ export const governanceSkillCatalog = Object.freeze([
     "【平台内置】建立 AI 组织",
     "澄清定位纲领成员并起草建组织确认卡",
     "明确组织目标、初始纲领和成员分工。",
-    "先问清业务目标、组织定位、初始纲领与首任主 Bot 的职责。请从私人主 Bot 核对本人剩余空间及可用模板，选一名主 Bot 和至多 15 名初始成员，逐一确认名称与分工。列清参考工作流的节点、交接与责任人。建组织只初始化默认内部流，定制流程须另行审查确认。起草建组织确认卡，待本人确认后再报告建成。",
+    "先问清业务目标、组织定位、初始纲领与首任主 Bot 的职责。请从私人主 Bot 核对本人剩余空间及可用模板，选一名主 Bot 和至多 4 名初始成员，明确具名的人类复核人、止损和交付边界，逐一确认名称与分工。列清参考工作流的节点、交接与责任人。建组织只初始化默认内部流，定制流程须另行审查确认。起草建组织确认卡，待本人确认后再报告建成。",
   ),
   definition(
     "platform:gov:recruit-org-bot",

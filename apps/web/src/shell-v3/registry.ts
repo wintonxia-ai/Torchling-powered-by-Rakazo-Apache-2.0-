@@ -104,6 +104,7 @@ export function skillsRedirect(pathname: string) {
 export function workspaceRoute(pathname: string, params: URLSearchParams) {
   if (retiredSpaceTarget(pathname)) return "space/board";
   const [, base, leaf, part, id] = pathname.replace(/\/+$/, "").split("/");
+  if (base === "w" && leaf === "schedule" && !part) return "calendar";
   if (base === "w" && leaf === "settings") return `settings/${part ?? "general"}`;
   if (skillsRedirect(pathname)) return "capability/skills";
   if (base === "w" && leaf === "org" && part === "templates" && !id) return "org/bot-templates";

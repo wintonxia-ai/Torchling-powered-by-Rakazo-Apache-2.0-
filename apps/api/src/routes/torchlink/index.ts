@@ -266,7 +266,7 @@ export function mountTorchLink(
       if (value !== null) headers.set(name, value);
     }
     headers.set("X-TorchLink-Host-Assertion", issueAssertion(config, scope));
-    const signal = AbortSignal.timeout(15000);
+    const signal = AbortSignal.any([req.signal, AbortSignal.timeout(15000)]);
     try {
       const response = await fetch(upstream, {
         method: req.method,
@@ -288,7 +288,7 @@ export function mountTorchLink(
         const value = response.headers.get(name);
         if (value !== null) outgoing.set(name, value);
       }
-      const body = req.method === "HEAD" || !response.body ? null : await response.arrayBuffer();
+      const body = req.method === "HEAD" || !response.body ? null : response.body;
       return new Response(body, { status: response.status, headers: outgoing });
     } catch {
       return signal.aborted

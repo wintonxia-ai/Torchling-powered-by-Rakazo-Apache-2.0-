@@ -512,13 +512,14 @@ export async function recordTaskRoleModel(
 
 export async function taskRoleStandards(db: Reader, org: string, scope: Scope) {
   const [standard] = await db.$queryRaw<{ version: string; content: string }[]>`
-    SELECT version,content FROM torchling_governance.enterprise_standard_versions
-    WHERE org=${org} AND enabled AND published_at<=now() AND revision = (
-      SELECT max(revision) FROM torchling_governance.enterprise_standard_versions WHERE org=${org}
-    )
-    AND torchling_governance.bot_access_workspace(
-      ${org},${scope.userId},${scope.botId},${scope.spaceId}) IS NOT NULL
-    ORDER BY revision DESC LIMIT 1`;
+    WITH tenant AS MATERIALIZED (
+       SELECT set_config('app.org_id',${org},true) AS id
+       WHERE current_setting('app.user_id',true)=${scope.userId} AND current_setting('app.space_id',true)=${scope.spaceId}
+       AND current_setting('app.rls_bypass',true)='off'
+       AND torchling_governance.bot_access_workspace(${org},${scope.userId},${scope.botId},${scope.spaceId}) IS NOT NULL
+    ) SELECT h.version,coalesce(h.compiled_digest,h.content) AS content FROM tenant
+      CROSS JOIN LATERAL (SELECT * FROM torchling_governance.policy_current_v1 WHERE org=tenant.id LIMIT 1) h
+      WHERE h.enabled`;
   const [charter] = await db.$queryRaw<{ revision: number; charter: string }[]>`
     SELECT a.revision,a.charter FROM torchling_governance.ai_organizations a
     JOIN torchling_governance.ai_org_members am ON am.ai_org=a.id AND am.bot=${scope.botId}

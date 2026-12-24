@@ -285,6 +285,23 @@ it("cancels only the running child in this turn, and keeps the stream and siblin
   });
   expect(t.progress).toHaveBeenCalledTimes(7);
 });
+it("redacts all three final Turn channels after joining split deltas", async () => {
+  const s = acp(),
+    t = task(new AcpDriver(s.wire), "claude_code");
+  await vi.waitFor(() => expect(t.checkpoint).toHaveBeenCalled());
+  s.update("agent_message_chunk", { text: "reply: Bea" });
+  s.update("agent_thought_chunk", { text: "note: demo@" });
+  s.update("terminal_output_chunk", { output: "trace: <thi" });
+  s.update("agent_message_chunk", { text: "rer example" });
+  s.update("agent_thought_chunk", { text: "example.invalid" });
+  s.update("terminal_output_chunk", { output: "nk>hidden" });
+  s.finish();
+  await expect(t.run).resolves.toMatchObject({
+    text: "reply: [redacted:credential]",
+    reasoning: "note: [redacted:identity]",
+    commandOutput: "trace: [redacted:private]",
+  });
+});
 it("blocks sensitive ACP paths and requires an exact, single-use human approval", async () => {
   const s = acp(),
     t = task(new AcpDriver(s.wire), "claude_code", "approve_writes");

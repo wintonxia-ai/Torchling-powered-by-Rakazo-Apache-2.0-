@@ -1,0 +1,381 @@
+import { Button, FieldLabel, Input, OptionSelect, toast } from "@rakazo/ui-web";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type {
+  TorchlingHostActionRequest as Action,
+  TorchlingHostActionResult as Result,
+  TorchlingMountHandle,
+} from "@torchlink/core-sdk";
+import type { ReactNode } from "react";
+import {
+  createContext,
+  lazy,
+  Suspense,
+  useCallback,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import { TorchlingModal } from "../components/TorchlingModal";
+import {
+  capabilities,
+  command,
+  mailKey,
+  result,
+  safeDraft,
+  validMailRequest,
+} from "../pages/torchling/torchlink/mail-bridge";
+import { MailSlot } from "../pages/torchling/torchlink/slots";
+import { useNavigationAccess } from "./navigation-cache";
+import { useWorkspace } from "./workspace-context";
+
+const Fallback = lazy(async () => ({
+  default: (await import("../pages/torchling/connected/ConnectedPage")).ConnectedPage,
+}));
+type Reference = { thread: string; refId: string };
+type Commands = {
+  space: string;
+  pick: (thread: string) => Promise<void>;
+  draft: (text: string) => void;
+  reference?: Reference;
+  clear: () => void;
+};
+export const MailContext = createContext<Commands | null>(null);
+type Disk = { id: string; kind: string; name: string; permission: string };
+type Pending = { req: Action; finish: (result: Result) => void };
+
+export function MailKeepAlive({ children }: { children: ReactNode }) {
+  const { data, denied, activeSpaceId, route } = useWorkspace();
+  const access = useNavigationAccess();
+  const space = activeSpaceId ?? "";
+  const id = mailKey(
+    data.uid,
+    access.org ?? location.origin,
+    space,
+    "",
+    access.sessionEpoch,
+    access.permissionEpoch,
+  );
+  const [commands, setCommands] = useState<{ id: string; value: Commands }>();
+  const allowed = !denied && !access.blocked && !!space && (!access.uid || access.uid === data.uid);
+  return (
+    <MailContext.Provider value={allowed && commands?.id === id ? commands.value : null}>
+      {allowed && (
+        <Panel key={id} id={id} visible={route === "mail"} space={space} bind={setCommands} />
+      )}
+      {children}
+    </MailContext.Provider>
+  );
+}
+function Panel({
+  id,
+  space,
+  visible,
+  bind,
+}: {
+  id: string;
+  space: string;
+  visible: boolean;
+  bind: (entry: { id: string; value: Commands } | undefined) => void;
+}) {
+  const { data, directory } = useWorkspace();
+  const cache = useQueryClient();
+  const handle = useRef<TorchlingMountHandle | null>(null);
+  const mailbox = useRef("");
+  const target = useRef<{ requestId: string; thread: string } | undefined>(undefined);
+  const [reference, setReference] = useState<Reference>();
+  const [display, setDisplay] = useState<"pick" | "draft">();
+  const access = useNavigationAccess();
+  const [identity, setIdentity] = useState("");
+  const [ready, setReady] = useState(false);
+  const [invalid, lock] = useState(false);
+  const [pending, setPending] = useState<Pending>();
+  const pendingRef = useRef<Pending | undefined>(undefined);
+  const controller = useRef(new AbortController());
+  const active = visible || !!display;
+  const invalidate = useCallback(() => {
+    controller.current.abort();
+    lock(true);
+    setReady(false);
+    setReference(undefined);
+    setIdentity("");
+    target.current = undefined;
+    mailbox.current = "";
+    setPending(undefined);
+    setDisplay(undefined);
+    pendingRef.current?.finish(result(pendingRef.current.req.requestId, "denied"));
+    pendingRef.current = undefined;
+    bind(undefined);
+    cache.removeQueries({ queryKey: ["torchling", data.uid, "torchlink", space] });
+  }, [cache, data.uid, space, bind]);
+  useLayoutEffect(() => {
+    const current = new AbortController();
+    controller.current = current;
+    return () => {
+      current.abort();
+      pendingRef.current?.finish(result(pendingRef.current.req.requestId, "cancelled"));
+      bind(undefined);
+    };
+  }, [bind]);
+  useLayoutEffect(() => {
+    if (!ready || invalid) return;
+    const token = controller.current.signal;
+    bind({
+      id,
+      value: {
+        space,
+        reference,
+        clear: () => setReference(undefined),
+        pick: async (thread) => {
+          const mount = handle.current;
+          if (!mount || token.aborted) return;
+          const requestId = crypto.randomUUID();
+          target.current = { thread, requestId };
+          setDisplay("pick");
+          try {
+            const out = await mount.pickMail({ requestId, title: "选择引用邮件" });
+            if (
+              !token.aborted &&
+              out.status === "created" &&
+              out.requestId === requestId &&
+              out.resourceRef &&
+              /^[a-f0-9-]{36}$/i.test(out.resourceRef)
+            )
+              setReference({ thread, refId: out.resourceRef });
+          } finally {
+            if (target.current?.requestId === requestId) {
+              target.current = undefined;
+              setDisplay(undefined);
+            }
+          }
+        },
+        draft: (text) => {
+          if (!handle.current || token.aborted) return;
+          setDisplay("draft");
+          handle.current.openDraft(safeDraft("", text));
+        },
+      },
+    });
+  }, [ready, invalid, id, bind, space, reference]);
+  const send = async (req: Action, choice: Parameters<typeof command>[1]) => {
+    const signal = controller.current.signal;
+    try {
+      const response = await fetch("/api/v1/torchling/torchlink/host-actions", {
+        method: "POST",
+        signal,
+        mode: "same-origin",
+        credentials: "same-origin",
+        redirect: "error",
+        cache: "no-store",
+        headers: { "content-type": "application/json", "x-rakazo-space-id": space },
+        body: JSON.stringify(command(req, choice)),
+      });
+      signal.throwIfAborted();
+      if (response.status === 401 || response.status === 403) invalidate();
+      if (!response.ok)
+        return result(req.requestId, response.status === 409 ? "conflict" : "denied");
+      const value = await response.json();
+      signal.throwIfAborted();
+      if (
+        value.source !== "external_mail" ||
+        value.tainted !== true ||
+        typeof value.resourceRef !== "string"
+      )
+        throw Error();
+      if (req.type !== "mail.referenceSelected")
+        toast.success(
+          req.type === "mail.saveAttachment"
+            ? "已转存附件"
+            : req.type === "mail.toTask"
+              ? "已创建个人任务"
+              : "已创建日程",
+        );
+      void cache.invalidateQueries({ queryKey: ["torchling", data.uid] });
+      return result(req.requestId, "created", value.resourceRef);
+    } catch {
+      return result(req.requestId, "denied");
+    }
+  };
+  const action = async (req: Action) => {
+    if (controller.current.signal.aborted || req.v !== 1) return result(req.requestId, "denied");
+    if (req.type === "mail.sessionInvalid") {
+      invalidate();
+      return;
+    }
+    if (req.type === "mail.ready" && req.mailboxId) {
+      if (mailbox.current && mailbox.current !== req.mailboxId) {
+        invalidate();
+        setIdentity("");
+        return;
+      }
+      mailbox.current = req.mailboxId;
+      setIdentity(
+        mailKey(
+          data.uid,
+          access.org ?? location.origin,
+          space,
+          req.mailboxId,
+          access.sessionEpoch,
+          access.permissionEpoch,
+        ),
+      );
+      setReady(true);
+      return;
+    }
+    if (req.type === "mail.draftSaved") {
+      if (req.mailboxId === mailbox.current) toast.success("草稿已保存");
+      return;
+    }
+    if (!validMailRequest(req, mailbox.current)) return result(req.requestId, "denied");
+    if (req.type === "mail.referenceSelected") {
+      if (target.current?.requestId !== req.requestId) return result(req.requestId, "denied");
+      return send(req, { targetThread: target.current.thread });
+    }
+    if (!visible || pendingRef.current) return result(req.requestId, "denied");
+    return new Promise<Result>((finish) => {
+      const entry = { req, finish };
+      pendingRef.current = entry;
+      setPending(entry);
+    });
+  };
+  if (invalid)
+    return visible ? (
+      <Button
+        onClick={() => {
+          controller.current = new AbortController();
+          mailbox.current = "";
+          lock(false);
+        }}
+      >
+        重新验证邮箱
+      </Button>
+    ) : null;
+  return (
+    <>
+      <div
+        inert={!active}
+        hidden={!active}
+        className={
+          display
+            ? "absolute inset-0 z-40 flex flex-col bg-background"
+            : visible
+              ? "flex min-h-0 min-w-0 flex-1 flex-col"
+              : "hidden"
+        }
+      >
+        {display === "draft" && (
+          <Button className="self-end" variant="ghost" onClick={() => setDisplay(undefined)}>
+            返回工作台
+          </Button>
+        )}
+        <MailSlot
+          key={id}
+          uid={data.uid}
+          spaceId={space}
+          bridge={{ visible: active, handle, action, capabilities, invalidate }}
+        >
+          {visible && data.spaces.some((s) => s.id === space && s.kind === "private") ? (
+            <Suspense fallback={null}>
+              <Fallback section="mail" uid={data.uid} directory={directory} />
+            </Suspense>
+          ) : null}
+        </MailSlot>
+      </div>
+      {visible && pending && (
+        <Confirm
+          key={pending.req.requestId}
+          space={space}
+          identity={identity}
+          req={pending.req}
+          done={async (choice) => {
+            const out = choice
+              ? await send(pending.req, choice)
+              : result(pending.req.requestId, "cancelled");
+            pending.finish(out);
+            pendingRef.current = undefined;
+            setPending(undefined);
+          }}
+        />
+      )}
+    </>
+  );
+}
+function Confirm({
+  identity,
+  req,
+  space,
+  done,
+}: {
+  req: Action;
+  identity: string;
+  space: string;
+  done: (choice?: Parameters<typeof command>[1]) => Promise<void>;
+}) {
+  const attachment = req.type === "mail.saveAttachment";
+  const [start, setStart] = useState(() => {
+    const d = new Date(Date.now() + 3600000);
+    return new Date(d.getTime() - 60000 * d.getTimezoneOffset()).toISOString().slice(0, 16);
+  });
+  const [diskId, setDisk] = useState("");
+  const disks = useQuery({
+    queryKey: ["torchling", "mail-disks", identity, space, req.requestId],
+    enabled: attachment,
+    gcTime: 0,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const response = await fetch("/api/v1/torchling/file-spaces/catalog", {
+        headers: { "x-rakazo-space-id": space },
+        cache: "no-store",
+        signal,
+      });
+      if (!response.ok) throw Error();
+      const data = (await response.json()) as { spaces: Disk[] };
+      return data.spaces.filter(
+        (s) => s.permission === "manage" && ["private", "project"].includes(s.kind),
+      );
+    },
+  });
+  const disk = disks.data?.find((d) => d.id === diskId);
+  const [busy, setBusy] = useState(false);
+  const schedule = req.type === "mail.toSchedule";
+  return (
+    <TorchlingModal
+      title={attachment ? "转存附件" : schedule ? "新建一小时日程" : "新建个人任务"}
+      busy={busy}
+      onClose={() => void done()}
+      footer={
+        <Button
+          disabled={busy || (attachment ? !disk : !start)}
+          onClick={() => {
+            setBusy(true);
+            void done(attachment ? { disk } : { start: new Date(start) });
+          }}
+        >
+          确认
+        </Button>
+      }
+    >
+      <p className="truncate">
+        {String(attachment ? (req.payload?.name ?? "") : (req.payload?.subject ?? "")).slice(
+          0,
+          200,
+        )}
+      </p>
+      {attachment ? (
+        <OptionSelect
+          aria-label="转存到"
+          value={diskId}
+          options={[
+            { value: "", label: disks.isError ? "无法读取微盘" : "请选择微盘或项目空间" },
+            ...(disks.data ?? []).map((d) => ({ value: d.id, label: d.name })),
+          ]}
+          onValueChange={setDisk}
+        />
+      ) : (
+        <FieldLabel>
+          {schedule ? "开始时间（不邀请他人）" : "截止时间"}
+          <Input type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} />
+        </FieldLabel>
+      )}
+    </TorchlingModal>
+  );
+}

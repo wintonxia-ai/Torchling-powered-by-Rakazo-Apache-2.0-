@@ -64,7 +64,7 @@ async function tools(admin: boolean, leader: string) {
 it("restricts enterprise drafting to the personal administrator", async () => {
   const ordinary = [
     "inspect_personal_governance_state",
-    "propose_create_ai_org",
+    "propose_ai_org",
     "propose_org_charter_update",
   ];
   expect((await tools(false, "b")).map((x) => x.name)).toEqual(ordinary);

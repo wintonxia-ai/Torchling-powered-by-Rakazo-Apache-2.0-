@@ -222,6 +222,36 @@ export async function assign(
 
 type Props = { item: Template; initialTarget?: string; initialBot?: string; onClose: () => void };
 export function ApplyTemplate(props: Props) {
+  const payload = props.item.payload;
+  if (payload && "charter" in payload && props.item.family === "ai-org-templates") {
+    return (
+      <TorchlingModal
+        open
+        title={props.item.design.name + " · 蓝图预览"}
+        onClose={props.onClose}
+        footer={<Button onClick={props.onClose}>关闭预览</Button>}
+      >
+        <div className="space-y-4">
+          <Notice tone="warning">
+            当前环境仅支持预览。岗位和工作流须一次核准并同时生效，暂不创建组织。
+          </Notice>
+          <p>{payload.charter}</p>
+          <ol className="space-y-3">
+            {payload.nodes.map((n, i) => (
+              <li key={n.nodeId}>
+                <strong>
+                  {i + 1}　{n.name} ·{" "}
+                  {payload.members[payload.seats.findIndex((s) => s.key === n.seat)]?.position.name}
+                </strong>
+                <p>{n.duty}</p>
+                <p className="text-muted-foreground">{n.handoff}</p>
+              </li>
+            ))}
+          </ol>
+        </div>
+      </TorchlingModal>
+    );
+  }
   if (props.item.payload && ["bot-templates", "ai-org-templates"].includes(props.item.family))
     return <CreateFromLibrary {...props} />;
   return <LegacyOrGoverned {...props} />;

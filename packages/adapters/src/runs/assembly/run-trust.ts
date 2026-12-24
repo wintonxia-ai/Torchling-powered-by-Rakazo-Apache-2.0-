@@ -11,6 +11,8 @@ import {
   siteAlwaysAllowed,
 } from "@rakazo/core";
 import { sitesInText, urlSite } from "@rakazo/core/egress";
+import { liveMail } from "@rakazo/core/node/torchlink-assertion";
+import type { PrismaClient } from "@rakazo/db";
 import {
   companyWorkspaceOrg,
   findAutoReviewPreference,
@@ -137,6 +139,7 @@ export function createRunTrustLoaders(
     return autoReviewPreferencePromise;
   };
   const startingOwnerWords = async () => {
+    if (externalMail) return "";
     // The executor passes chat-app blocks only for the owner's own message.
     const ownerBlocks =
       ownerStartedRun && !messagingChannelRun && sourceMessage?.role === "user"
@@ -331,7 +334,10 @@ export function createRunTrustLoaders(
   };
   // Channel and webhook text this run took in mid-turn is not the owner's. Rows queued
   // before origins were recorded are recognized by their channel message.
+  const externalMail =
+    hasExternalMail(taskPrompt) || hasExternalMail(JSON.stringify(sourceMessage?.blocks ?? []));
   const receivedOutsideMessage = async () =>
+    externalMail ||
     Boolean(
       await deps.prisma.steeringMessage.findFirst({
         where: {
@@ -346,6 +352,7 @@ export function createRunTrustLoaders(
       }),
     );
   return {
+    externalMail,
     loadApprovalRules,
     loadApprovalModel,
     loadAutoReviewPreference,
@@ -355,5 +362,57 @@ export function createRunTrustLoaders(
     routineNamesNewSite,
     loadTrustedConnectors,
     receivedOutsideMessage,
+  };
+}
+
+export function hasExternalMail(text: string) {
+  return (
+    text.includes("[[external_mail:") ||
+    text.includes('"source":"external_mail"') ||
+    text.includes("external_mail_") ||
+    text.includes("外部邮件 · ")
+  );
+}
+
+export async function resolveExternalMail(
+  prisma: PrismaClient,
+  actor: { userId: string; spaceId: string },
+  threadId: string,
+  refId: string,
+) {
+  const org = companyWorkspaceOrg(),
+    { userId, spaceId } = actor;
+  if (!org || !threadId) return;
+  const row = await prisma.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT set_config('app.org_id',${org},true),set_config('app.space_id',${spaceId},true),set_config('app.user_id',${userId},true),set_config('app.rls_bypass','off',true)`;
+    const rows = await tx.$queryRaw<
+      Array<{
+        mail_thread: string;
+        message_id: string;
+        content_digest: string;
+        role: "member" | "owner" | "admin";
+        email: string;
+      }>
+    >`
+ SELECT g.mail_thread,g.message_id,g.content_digest,m.role,u.email FROM torchling_planner.mail_reference_grants g
+ JOIN public.member m ON m."organizationId"=g.org AND m."userId"=g.owner_user_id
+ JOIN public."user" u ON u.id=g.owner_user_id AND u."deactivatedAt" IS NULL
+ JOIN public.threads t ON t.id=g.thread_id AND t."userId"=g.owner_user_id AND t."spaceId"=g.space_id AND t."groupId" IS NULL AND t."externalConversationId" IS NULL
+ WHERE g.org=${org} AND g.space_id=${spaceId} AND g.owner_user_id=${userId} AND g.thread_id=${threadId}
+ AND g.ref_id=${refId}::uuid AND g.expires_at>now() AND g.revoked_at IS NULL AND g.tainted AND torchling_planner.event_scope(g.org,g.space_id)`;
+    return rows[0];
+  });
+  if (!row) return;
+  const mail = await liveMail(
+    { org, spaceId, userId, email: row.email, role: row.role },
+    row.mail_thread,
+    row.message_id,
+  );
+  if (mail.contentDigest !== row.content_digest) return;
+  return {
+    source: mail.source,
+    tainted: mail.tainted,
+    subject: mail.subject,
+    snippet: mail.snippet,
   };
 }

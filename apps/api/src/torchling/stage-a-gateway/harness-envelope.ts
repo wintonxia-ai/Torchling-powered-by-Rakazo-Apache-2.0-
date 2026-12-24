@@ -3,6 +3,7 @@ import * as adapters from "@rakazo/adapters/stage-a";
 import type {
   AgentProbe,
   HarnessDimensions,
+  HarnessDynamic,
   HarnessTarget,
   HistoryItem,
   ReadonlyRegistration,
@@ -33,6 +34,7 @@ type Facts = {
   db: PoolClient;
   profile: HarnessTarget;
   terminal: true;
+  dynamic?: HarnessDynamic;
   permissionMode: HarnessTarget["permissionMode"];
 };
 type Resolver = (scope: Scope, facts: Facts) => unknown;
@@ -191,6 +193,7 @@ export async function prepareSigning(
   scope: Scope,
   profile: HarnessTarget,
   route: { version: string; agent: AgentProbe; peer: { wss?: boolean; clientVersion?: string } },
+  text?: string,
 ) {
   const { version, agent, peer } = route;
   if (!supportsHarnessEnvelope(version)) {
@@ -217,15 +220,23 @@ export async function prepareSigning(
     throw new ClientError("CONFLICT", "本机签名通道未核准");
   const sign = signingKey(service.env);
   try {
+    const history = await authorizedHistory(prisma, scope);
     const dimensions = await transact(service.pool, scope, (db) =>
       runtimeDimensions(scope, {
         db,
         profile,
         terminal: true,
         permissionMode: profile.permissionMode,
+        dynamic: text
+          ? {
+              task: { goal: "", constraints: [], procedure: profile.permissionMode, evidence: [] },
+              untrusted: [],
+              history,
+              latest: [{ source: "conversation", trust: "untrusted", body: text }],
+            }
+          : undefined,
       }),
     );
-    const history = await authorizedHistory(prisma, scope);
     return {
       sign,
       dimensions,

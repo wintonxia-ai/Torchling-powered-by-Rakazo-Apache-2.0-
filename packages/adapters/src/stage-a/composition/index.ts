@@ -1,3 +1,4 @@
+export { compileHarness, HarnessEnvelopeCompiler, lintPolicy } from "@rakazo/contracts/stage-a";
 export { checkAction } from "../access/check-action.js";
 export { type AuthorizedTurn, stageAHooks, withAuthorizedTurn } from "../access/dispatch-guard.js";
 export { type AccessSource, createAccess } from "../access/resolve.js";
@@ -7,11 +8,24 @@ export { relay } from "../live/relay.js";
 export { disposition } from "../live/stop.js";
 export { recordInference } from "../schedule/inference-trace.js";
 export { createSchedulePorts } from "../schedule/ports.js";
+export {
+  type EffectivePolicy,
+  effectivePolicy,
+  evaluatePolicy,
+  type PolicyEvaluation,
+} from "./effective-policy.js";
 export { readEvidence } from "./evidence.js";
 export { mountPhaseOne, type PhaseOneServices, withStageAServices } from "./mount.js";
+export { policyRead, policyReadTool } from "./policy-read.js";
 export { reviewPolicySchema } from "./review.js";
 export { phaseOneRuntime } from "./runtime.js";
-export { readDefaultMode, resolveRuntimeDefaults, virtualMode } from "./runtime-defaults.js";
+export {
+  compileRuntimeHarness,
+  readDefaultMode,
+  resolveRuntimeDefaults,
+  resolveRuntimeHarness,
+  virtualMode,
+} from "./runtime-defaults.js";
 export { streamChannel } from "./stream.js";
 export { membership, supervisionModel } from "./tenant.js";
 export { type BoundServices, connectTurn, observeAttempt } from "./turn.js";

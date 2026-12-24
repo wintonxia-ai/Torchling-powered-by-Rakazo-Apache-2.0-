@@ -2,6 +2,7 @@ import type { ConnectorTool } from "@rakazo/adapter-kit";
 import type { EvolutionKind } from "@rakazo/db/stage-a";
 import { EvolutionError, personalInspectInput, proposalInputs } from "@rakazo/db/stage-a";
 import { z } from "zod";
+import { orgProposalTools } from "../../tools/builtin-fleet.tool-definition.js";
 
 const examples = {
   create_ai_org: {
@@ -32,6 +33,7 @@ const examples = {
     purpose: "检查交付",
     routeSource: "order",
     summary: "新增交付核验",
+    reviewNodeId: "check",
     nodes: [
       {
         nodeId: "check",
@@ -40,6 +42,14 @@ const examples = {
         duty: "核对成果",
         entry: "收齐材料",
         handoff: "提交结论",
+      },
+      {
+        nodeId: "deliver",
+        name: "交付",
+        assigneeBotId: "leader-id",
+        duty: "归档签收",
+        entry: "本人已核准",
+        handoff: "交付完成",
       },
     ],
   },
@@ -65,30 +75,34 @@ const examples = {
 };
 export const inspectName = "inspect_org_evolution_state";
 export const proposalNames = {
-  workflow: "propose_org_workflow",
+  workflow: orgProposalTools.workflow.name,
   skill: "propose_skill_draft",
-  member_bot: "propose_org_member_bot",
+  member_bot: orgProposalTools.member_bot.name,
   position: "propose_bot_position_update",
 };
 export const personalInspectName = "inspect_personal_governance_state";
 export const allProposalNames = {
   ...proposalNames,
-  create_ai_org: "propose_create_ai_org",
+  create_ai_org: orgProposalTools.create_ai_org.name,
   org_charter: "propose_org_charter_update",
   enterprise_standard: "propose_enterprise_standard_update",
 };
+export const legacyAliases: Record<string, string> = {
+  propose_create_ai_org: orgProposalTools.create_ai_org.name,
+  propose_org_member_bot: orgProposalTools.member_bot.name,
+};
 const descriptions = {
-  create_ai_org: "仅在私人空间建立 AI 组织，使用目录中的模板。蓝图仅供参考，建成只初始化默认流。",
+  create_ai_org: orgProposalTools.create_ai_org.description,
   org_charter: "调整本人组织纲领。私人空间须提供 targetOrgId。",
   enterprise_standard: "仅企业管理员可发布或启停企业规范。启停用 toggle 和 enabled。",
-  workflow:
-    "提出内部工作流。按来源选择 routeSource：新工作单用 order，普通任务用 task，跨组织转入用 cross。更新用 workflowId 和 baseVersion。",
+  workflow: orgProposalTools.workflow.description,
   skill: "起草或升级技能，升级须给 skillId，可给 baseDigest。targetBotIds 指定挂载。",
-  member_bot: "提出新成员或编入已有 Bot，先核对模板。",
+  member_bot: orgProposalTools.member_bot.description,
   position: "提出岗位调整，技能索引只读。",
 };
 export const inspectInput = z.strictObject({});
 export const isEvolution = (name: string) =>
+  Object.hasOwn(legacyAliases, name) ||
   name === personalInspectName ||
   name === inspectName ||
   Object.values(allProposalNames).includes(name);

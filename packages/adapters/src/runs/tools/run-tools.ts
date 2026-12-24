@@ -1,15 +1,29 @@
+import { isDeepStrictEqual } from "node:util";
 import type { AgentToolExecutionObserver } from "@rakazo/adapter-kit";
 import {
   BACKGROUND_HELPER_TRIGGER,
+  batchActions,
+  connectorKindFromToolName,
+  connectorToolApprovalIdentity,
+  displayName,
+  isPersonalCalendarWrite,
   isRetiredConnector,
   isRetiredConnectorTool,
+  repeatsDeniedAction,
+  resolveActionApprovalForTools,
+  toolRequiresExplicitApproval,
   toolResultTaintsRun,
 } from "@rakazo/core";
-import { isTrainingTool } from "@rakazo/db";
+import { toolEffectIdempotencyKey } from "@rakazo/core/node/approval-effect-key";
+import { companyWorkspaceOrg, isTrainingTool } from "@rakazo/db";
+import { approvalActionName, buildApprovalAskBlock } from "../../approvals/approval-ask.js";
 import {
   isInternalTermination,
   isTerminatingReplyResult,
+  resolveDuplicateEffectGate,
 } from "../../approvals/approval-effect.js";
+import { scheduleApprovalExpiry } from "../../approvals/approval-expiry.js";
+import { resolveAutoReviewChecker } from "../../approvals/auto-review.js";
 import { argumentGiven } from "../../bots/update-bot-patch.js";
 import { phoneAppUsage } from "../../devices/tools/phone-app-usage.js";
 import { PHONE_APP_USAGE_TOOL } from "../../devices/tools/phone-app-usage.tool-definition.js";
@@ -19,25 +33,49 @@ import {
   meetingTranscriptArgs,
   READ_MEETING_TRANSCRIPT,
 } from "../../meetings/meeting-chat.tool-definition.js";
+import { reportBotMessageWait } from "../../messaging/bot-messages.js";
 import { IMAGE_RETURNING_COMPUTER_TOOLS } from "../../models/model-vision.js";
 import { MODEL_CANNOT_SEE_MESSAGE } from "../../models/model-vision.prompt.js";
 import { personalCalendarTools } from "../../personal-calendar/personal-calendar.tool-definition.js";
 import { calendarTool } from "../../personal-calendar/run-calendar-tool.js";
 import { strategicInitiativeToolAllowed } from "../../routines/strategic-initiative.js";
+import { scheduleRunSecretsExpiry } from "../../secrets/run-secrets-expiry.js";
+import { withApprovedTool, withCalendarTarget } from "../../stage-a/access/check-action.js";
+import { currentAccess, toolDecision } from "../../stage-a/access/dispatch-guard.js";
+import { evaluatePolicy } from "../../stage-a/composition/effective-policy.js";
+import { readToolRules } from "../../stage-a/composition/policy-read.js";
+import { digest } from "../../stage-a/intent/digest.js";
 import { executeStorageTool } from "../../storage/run-storage.js";
 import { storageNames } from "../../storage/storage.tool-definition.js";
 import type { RunContext } from "../assembly/run-context.js";
-import { markReadOutsideContent } from "../assembly/run-context.js";
-import { noteComputerTaskStep } from "../lifecycle/run-progress.js";
+import {
+  isRunTainted,
+  markReadOutsideContent,
+  nextMutatingEffectOccurrence,
+  pauseForApproval,
+  persistTurnCheckpoint,
+} from "../assembly/run-context.js";
+import { recordEffect } from "../lifecycle/run-effects.js";
+import { enqueueSteeringContinuation, renewRunLease } from "../lifecycle/run-lifecycle.js";
+import { notifyRun } from "../lifecycle/run-notifications.js";
+import { noteComputerTaskStep, publishNarrationBeforeAsk } from "../lifecycle/run-progress.js";
 import { logToolRefusal } from "../turn/tool-completion-audit.js";
 import { refusal } from "../turn/tool-refusal.js";
+import { organizationGate } from "./org-policy.js";
 import { auditToolCall } from "./run-tool-audit.js";
 import type { ToolHandler } from "./run-tool-gate.js";
-import { gateToolCall } from "./run-tool-gate.js";
-import { prepareToolRequest, resolveToolRequest } from "./run-tool-request.js";
+import { calendarException, gateToolCall } from "./run-tool-gate.js";
+import type { ToolRequest } from "./run-tool-request.js";
+import {
+  prepareScheduleUpdateApproval,
+  prepareToolRequest,
+  resolveToolRequest,
+} from "./run-tool-request.js";
+import { reviewToolCall } from "./run-tool-review.js";
 import {
   BUILTIN_AGENT_TOOL_NAMES,
   PAGE_BROWSER_TOOL_NAMES,
+  READ_ONLY_AGENT_TOOLS,
   SUBAGENT_HIDDEN_TOOLS,
 } from "./run-tool-selection.js";
 import { computerTools, pageBrowserTool } from "./run-tools-computer.js";
@@ -212,6 +250,237 @@ function errorText(result: unknown): string {
   return typeof error === "string" ? error : "it was refused.";
 }
 
+// A Stage-A authorization admits the tool to the native gate. It is not a
+// review of this effect. Resolve a stricter enterprise requirement before the
+// gate can claim the effect, then let the gate reauthorize and claim the same row.
+async function askPolicyOwner(
+  ctx: RunContext,
+  request: ToolRequest,
+  effectId: string,
+  reviewReason?: string,
+) {
+  const { deps, run, runId, bot } = ctx;
+  const { name, args, executionId } = request;
+  if (!(await renewRunLease(deps, runId, ctx.workerId, ctx.fence))) return pauseForApproval(ctx);
+  if (ctx.replyMode === "chat") await publishNarrationBeforeAsk(ctx);
+  await ctx.computer.checkpoint.flush();
+  await persistTurnCheckpoint(ctx, executionId);
+  await ctx.settleRunningHelpers();
+  const batch = (request.resolvedTool ?? ctx.tools.connector.get(name))?.batch;
+  const paused = await deps.events.pauseRunForInput({
+    spaceId: run.spaceId,
+    threadId: run.threadId,
+    botId: run.botId,
+    runId,
+    attemptId: ctx.attempt.id,
+    leaseOwner: ctx.workerId,
+    leaseFence: ctx.fence,
+    onPaused: async (tx) => {
+      await scheduleRunSecretsExpiry(deps.jobs, runId)(tx);
+      await scheduleApprovalExpiry(deps.jobs, tx, { trigger: run.trigger, runId, effectId });
+    },
+    blocks: [
+      buildApprovalAskBlock(
+        effectId,
+        name,
+        name === "update_bot" && "previousInstructions" in args ? { ...args, botId: bot.id } : args,
+        ctx.secrets,
+        {
+          onceOnly: true,
+          reviewReason,
+          batch,
+          summary: request.fleetSummary,
+        },
+      ),
+    ],
+  });
+  if (!paused) throw Error("审批等待状态已变化，请重试");
+  await enqueueSteeringContinuation(deps, paused.continuationRunId);
+  await reportBotMessageWait(deps, run, bot, "approve " + name, ctx.attempt.id);
+  await notifyRun(deps, run, {
+    kind: "help",
+    title: displayName(bot.name, "Bot") + " needs approval",
+    body: approvalActionName(name, args, batch, ctx.secrets),
+    botId: bot.id,
+    threadId: run.threadId,
+  });
+  return pauseForApproval(ctx);
+}
+
+type ToolGate = Awaited<ReturnType<typeof gateToolCall>>;
+async function reviewPolicyCall(
+  ctx: RunContext,
+  request: ToolRequest,
+  observer: AgentToolExecutionObserver | undefined,
+  orgId: string,
+  scheduledApproval: unknown,
+  manual: boolean,
+  batch: ReturnType<typeof batchActions> | undefined,
+): Promise<ToolGate> {
+  const { runId, run, deps, state } = ctx;
+  const { name, args, executionId, replayEffectToolName: kind, approvedEffectKey } = request;
+  const denied = () => ({ result: refusal("approval_denied", "当前工具或审批授权已失效") });
+  const access = currentAccess(runId);
+  const initial = access ? await toolDecision(access, name, args, executionId, "tool") : undefined;
+  if (access && (!initial || (!initial.allowed && initial.decision !== "confirm"))) return denied();
+  if (initial?.decision === "confirm") manual = true;
+  const connector = request.resolvedTool ?? ctx.tools.connector.get(name);
+  const identity = connectorToolApprovalIdentity(name, request.connectorCall.route);
+  const providers = ctx.tools.connectedPlugins.map((p) => p.provider);
+  const connectorKind = connectorKindFromToolName(identity.name, providers);
+  const names = batch?.actions.length ? batch.actions : [identity.name];
+  const resolved = resolveActionApprovalForTools({
+    tools: names.map((tool) => ({
+      name: tool,
+      aliases: tool === identity.name ? identity.aliases : undefined,
+      connectorKind: connectorKindFromToolName(tool, providers),
+      readOnly: connector?.readOnly,
+    })),
+    wrapper: batch ? { name, connectorKind } : undefined,
+    rules: await ctx.trust.loadApprovalRules(),
+  });
+  if (resolved.decision === "deny" || (batch && !batch.complete)) return denied();
+  manual ||=
+    resolved.decision === "ask" ||
+    toolRequiresExplicitApproval(name) ||
+    !!connector?.explicitApproval ||
+    !!(request.purchase || request.cardUse || request.loginUse) ||
+    (await organizationGate(deps.prisma, orgId, run, names, connectorKind)) === "ask";
+  if (name === "schedule_update" && !approvedEffectKey) {
+    const refusal = await prepareScheduleUpdateApproval(ctx, request);
+    if (refusal) return { result: refusal };
+  }
+  request.heldForApproval = true;
+  request.ignoresAllowRules = true;
+  // Reserve once, exactly as the native gate does. A reviewed first attempt
+  // reuses the reservation without fabricating an approved replay.
+  const single =
+    (name === "request_secret" && args.oneTimeCode === undefined) || name === "connect_app";
+  const occurrence =
+    approvedEffectKey || single ? 0 : nextMutatingEffectOccurrence(ctx, kind, args, executionId);
+  const fingerprint = toolEffectIdempotencyKey(runId, kind, args);
+  const key = approvedEffectKey ?? toolEffectIdempotencyKey(runId, kind, args, occurrence);
+  const applied = await recordEffect(
+    deps,
+    run,
+    kind,
+    key,
+    request.effectRequest,
+    executionId,
+    state.effects.consumedIds,
+    batch?.actions,
+  );
+  const { effect } = applied;
+  if (
+    effect.kind !== kind ||
+    effect.idempotencyKey !== key ||
+    effect.runId !== runId ||
+    effect.spaceId !== run.spaceId
+  )
+    return denied();
+  const status = resolveDuplicateEffectGate(effect, name);
+  if (status.action === "return") return { result: status.result, replayed: true };
+  if (status.action === "uncertain") return denied();
+  const approved = status.action === "execute";
+  if (
+    approved !== !!approvedEffectKey ||
+    (approved && !isDeepStrictEqual(effect.request, scheduledApproval))
+  )
+    return denied();
+  if (!approved) {
+    if (!isDeepStrictEqual(effect.request, request.effectRequest)) return denied();
+    const prior = await deps.prisma.externalEffect.findMany({
+      where: { runId, kind, status: "denied" },
+      select: { request: true, result: true },
+    });
+    if (
+      repeatsDeniedAction({
+        toolName: kind,
+        args,
+        denied: prior.filter((x) => x.result == null).map((x) => x.request),
+      })
+    )
+      return denied();
+    let passed = !manual && effect.reviewDecision === "pass";
+    let reason = effect.reviewReason ?? undefined;
+    if (!manual && !effect.reviewDecision) {
+      const settings = await ctx.trust.loadApprovalModel();
+      const primary = settings?.primary;
+      const checker = primary
+        ? {
+            provider: primary.provider,
+            model: primary.modelId,
+            thinkingLevel: primary.thinkingLevel,
+            credentialId: primary.credentialId,
+            creditOfferingId: primary.creditOfferingId,
+          }
+        : settings
+          ? null
+          : resolveAutoReviewChecker();
+      const result = await reviewToolCall(ctx, {
+        name,
+        args,
+        connectorKind,
+        matchingRules: resolved.matchingRules,
+        gated: true,
+        applied,
+        reviewSettings: settings,
+        checker,
+        memberChecker: settings?.primarySource === "member",
+        injectedReview: undefined,
+        newSiteUrl: undefined,
+        savedContextWrite: false,
+        ownComputerAction: false,
+        pageUrl: undefined,
+      });
+      reason = result?.reason;
+      passed =
+        result?.decision === "allow" &&
+        !!(await deps.prisma.externalEffect.findFirst({
+          where: { id: effect.id, runId, status: "intended", reviewDecision: "pass" },
+          select: { id: true },
+        }));
+    }
+    ctx.context.signal.throwIfAborted();
+    if (!passed) {
+      state.approval.request ??= askPolicyOwner(ctx, request, effect.id, reason);
+      return { result: await state.approval.request };
+    }
+  }
+  const gateCtx =
+    approved || single
+      ? ctx
+      : {
+          ...ctx,
+          state: {
+            ...state,
+            effects: {
+              ...state.effects,
+              restoredPending: { fingerprint, occurrence, executionId },
+            },
+          },
+        };
+  const invoke = () => gateToolCall(gateCtx, request, observer);
+  const gate =
+    approved && initial && access
+      ? await withApprovedTool(effect.id, runId, access.initial.ctx.scope, initial, invoke)
+      : await invoke();
+  if (gateCtx !== ctx && gateCtx.state.pageUrlUncertain) state.pageUrlUncertain = true;
+  if (
+    "call" in gate &&
+    (gate.call.applied?.effect.id !== effect.id ||
+      !gate.call.claimedEffect ||
+      (approved
+        ? gate.call.applied.effect.status !== "approved"
+        : gate.call.applied.effect.reviewDecision !== "pass"))
+  ) {
+    const rejection = denied();
+    if (gate.call.claimedEffect) await gate.call.finish(rejection.result);
+    return rejection;
+  }
+  return gate;
+}
+
 async function dispatchTool(
   ctx: RunContext,
   name: string,
@@ -346,6 +615,8 @@ async function dispatchTool(
   if (IMAGE_RETURNING_COMPUTER_TOOLS.has(name) && !ctx.computer.acceptsImages) {
     return refuse(refusal("model_cannot_see_images", MODEL_CANNOT_SEE_MESSAGE));
   }
+  const scheduledApproval = ctx.tools.approvedReplays.nextRequest();
+  // resolveToolRequest consumes the queue, so retain the approved request for the row comparison.
   const request = await resolveToolRequest(ctx, name, args, executionId);
   if ("error" in request) return refuse(request);
   const route = request.connectorCall.route;
@@ -369,8 +640,97 @@ async function dispatchTool(
   }
   const refused = await prepareToolRequest(ctx, request);
   if (refused) return refuse(refused, request.name);
+  const orgId = companyWorkspaceOrg();
+  let batch: ReturnType<typeof batchActions> | undefined;
+  let calendar: Awaited<ReturnType<typeof calendarException>>;
+  let manual = false,
+    auto = false;
+  if (orgId) {
+    const { spaceId, userId, threadId, botId } = ctx.run;
+    const scope = currentAccess(ctx.runId)?.initial.ctx.scope;
+    if (
+      scope &&
+      (scope.orgId !== orgId ||
+        scope.spaceId !== spaceId ||
+        scope.userId !== userId ||
+        scope.threadId !== threadId ||
+        scope.botId !== botId)
+    )
+      return refuse(refusal("approval_denied", "工具执行范围不匹配"), request.name);
+    const enterprise = await readToolRules(
+      ctx.deps.prisma,
+      { orgId, spaceId, userId, threadId, botId, channel: "native" },
+      request.args,
+    );
+    const builtin = BUILTIN_AGENT_TOOL_NAMES.has(request.name);
+    const connector = builtin
+      ? undefined
+      : (request.resolvedTool ?? ctx.tools.connector.get(request.name));
+    batch = connector?.batch ? batchActions(connector.batch, request.args) : undefined;
+    const write = builtin
+      ? !READ_ONLY_AGENT_TOOLS.has(request.name)
+      : connector?.readOnly !== true || !!batch;
+    // A clean saved turn and the approved FIFO key identify a single resumed
+    // call. A second attempt alone is a conservative review hint, not external
+    // content. Never clear the run's taint or exempt any subsequent call.
+    const replay =
+      !!request.approvedEffectKey &&
+      request.nextApprovedTool === request.name &&
+      ctx.run.trigger === "user" &&
+      ctx.source.ownerStartedRun &&
+      !ctx.source.replaysOutsideContent &&
+      ctx.state.markedOutsideContent === false &&
+      !ctx.state.outsideText &&
+      ctx.state.effects.restoredPending?.executionId === request.executionId &&
+      ctx.state.effects.restoredPending.fingerprint ===
+        toolEffectIdempotencyKey(ctx.runId, request.replayEffectToolName, request.args) &&
+      !(await ctx.trust.receivedOutsideMessage());
+    manual = replay;
+    const tainted = write && !replay && (await isRunTainted(ctx));
+    calendar =
+      builtin &&
+      isPersonalCalendarWrite(request.name) &&
+      !tainted &&
+      !request.heldForApproval &&
+      !request.ignoresAllowRules
+        ? await calendarException(ctx, request.name, request.args)
+        : undefined;
+    for (const action of [request.name, ...(batch?.actions ?? [])]) {
+      const verdict = evaluatePolicy({
+        action,
+        layers: enterprise ? { enterprise } : {},
+        actorId: userId,
+        calendar: calendar?.proof,
+        group: !!ctx.thread.groupId,
+        tainted,
+        write,
+        connector: !builtin,
+        requiresApproval: request.heldForApproval || !!connector?.explicitApproval,
+        count: batch?.actions.length ?? 1,
+        bytes: Buffer.byteLength(JSON.stringify(request.args)),
+        now: Date.now(),
+      });
+      if (verdict.decision === "deny")
+        return refuse(refusal("approval_denied", "当前策略禁止此操作"), request.name);
+      manual ||= verdict.decision === "manual_confirm";
+      auto ||= verdict.decision === "auto_review";
+    }
+  }
   noteComputerTaskStep(ctx.state.reply, request.name);
-  const gate = await gateToolCall(ctx, request, observer);
+  const invoke = () =>
+    orgId && (manual || auto)
+      ? reviewPolicyCall(ctx, request, observer, orgId, scheduledApproval, manual, batch)
+      : gateToolCall(ctx, request, observer);
+  const gate = calendar
+    ? await withCalendarTarget(
+        ctx.runId,
+        request.executionId,
+        request.name,
+        digest(request.args),
+        calendar.proof,
+        invoke,
+      )
+    : await invoke();
   if ("result" in gate) {
     if (gate.replayed && name === "project_draft_append") return invokeProjectTool(true);
     const ownProfile = name === "update_bot" && !argumentGiven(args.bot_id);

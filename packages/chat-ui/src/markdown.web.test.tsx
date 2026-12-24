@@ -7,7 +7,7 @@ import { act, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { closeUnterminatedFence } from "./markdown";
+import { closeUnterminatedFence, markRemoteImageLoaded } from "./markdown";
 import type { LinkFavicons } from "./markdown.web";
 import {
   ChatMarkdown,
@@ -20,104 +20,82 @@ import {
   useLinkPrompt,
 } from "./markdown.web";
 
-describe("web markdown remote images", () => {
-  it("loads a remote image in place only after the reader asks", async () => {
+describe("web Markdown image policy", () => {
+  it("sends no image, preload or icon request for untrusted streaming and replayed Markdown", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    const markdown = "![chart](https://images.example.test/tap.png)";
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    const root = createRoot(container);
-    await act(async () => {
-      root.render(<ChatMarkdown>{markdown}</ChatMarkdown>);
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    const icon = vi.fn(async () => ({ icon: null }));
+    const url = "https://images.example.test/tracker.png?d=example";
+    markRemoteImageLoaded(url);
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const requests: string[] = [];
+    const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "src")!;
+    const spy = vi.spyOn(HTMLImageElement.prototype, "src", "set").mockImplementation(function (
+      this: HTMLImageElement,
+      value: string,
+    ) {
+      requests.push(value);
+      src.set?.call(this, value);
     });
-    expect(container.querySelector("img")).toBeNull();
-
-    const button = container.querySelector("button");
-    expect(button?.textContent).toBe("chartimages.example.test");
-    await act(async () => {
-      button?.click();
-    });
-    const image = container.querySelector("img");
-    expect(image?.getAttribute("src")).toBe("https://images.example.test/tap.png");
-    expect(image?.getAttribute("referrerpolicy")).toBe("no-referrer");
-    expect(container.querySelector("button")).toBeNull();
-    await act(async () => {
-      root.unmount();
-    });
-    container.remove();
-
-    // The reader's choice holds for the session, so a remounted bubble keeps the image.
-    expect(renderToStaticMarkup(<ChatMarkdown>{markdown}</ChatMarkdown>)).toContain(
-      'src="https://images.example.test/tap.png"',
-    );
+    try {
+      for (const source of [
+        `![chart](${url})`,
+        `![chart][ref]\n\n[ref]: ${url}`,
+        `- ![chart](${url})`,
+        `| name |\n| --- |\n| ![chart](${url}) |`,
+        `<img src="${url}" alt="chart">`,
+        `![chart](${url.slice(0, -4)}`,
+        "![chart](//images.example.test/track)",
+        `![chart](${url}) [link](https://images.example.test/info)`,
+      ]) {
+        for (const streaming of [true, false]) {
+          await act(async () => {
+            root.render(
+              <RemoteImagesContext.Provider value={true}>
+                <LinkFaviconsContext.Provider value={{ load: icon }}>
+                  <ChatMarkdown streaming={streaming}>{source}</ChatMarkdown>
+                </LinkFaviconsContext.Provider>
+              </RemoteImagesContext.Provider>,
+            );
+          });
+          expect(host.textContent).toContain("chart");
+          expect(host.querySelector("img,.rk-chat-markdown-image")).toBeNull();
+          expect(document.querySelector('link[as="image"]')).toBeNull();
+          expect(host.innerHTML).not.toContain("tracker.png");
+        }
+      }
+      expect(requests).toEqual([]);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(icon).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+      await act(async () => root.unmount());
+      host.remove();
+    }
   });
 
-  it("shows a placeholder when a tapped image is replaced with another url", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    const root = createRoot(container);
-    const render = (src: string) => {
-      root.render(<ChatMarkdown>{`![chart](${src})`}</ChatMarkdown>);
-    };
-    await act(async () => {
-      render("https://images.example.test/first.png");
-    });
-    await act(async () => {
-      container.querySelector("button")?.click();
-    });
-    expect(container.querySelector("img")?.getAttribute("src")).toBe(
-      "https://images.example.test/first.png",
+  it("renders controlled uploads, generated images and verified raster data", () => {
+    const origin = window.location.origin;
+    const urls = [
+      `${origin}/api/v1/attachments/abc`,
+      `${origin}/generated/abc.png`,
+      "data:image/png;base64,iVBORw0KGgo=",
+    ];
+    const html = renderToStaticMarkup(
+      <ChatMarkdown>
+        {"![upload](/api/v1/attachments/abc)\n\n![generated][ref]\n\n[ref]: " +
+          urls[1] +
+          "\n\n![data](" +
+          urls[2] +
+          ")"}
+      </ChatMarkdown>,
     );
-
-    await act(async () => {
-      render("https://images.example.test/second.png");
-    });
-    expect(container.querySelector("img")).toBeNull();
-    expect(container.querySelector("button")?.textContent).toContain("images.example.test");
-
-    await act(async () => {
-      root.unmount();
-    });
-    container.remove();
-  });
-
-  it("loads a linked image from a placeholder that is not inside the anchor", async () => {
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-    const markdown =
-      "See [![build](https://badge.example.test/tap-linked.svg)](https://ci.example.test/tap-linked) now";
-    const container = document.createElement("div");
-    document.body.appendChild(container);
-    const root = createRoot(container);
-    await act(async () => {
-      root.render(<ChatMarkdown>{markdown}</ChatMarkdown>);
-    });
-    expect(container.querySelector("img")).toBeNull();
-    expect(container.innerHTML).not.toContain("tap-linked.svg");
-    expect(container.querySelector("a button")).toBeNull();
-
-    const button = container.querySelector("button");
-    const link = container.querySelector("a");
-    expect(button?.closest("a")).toBeNull();
-    expect(button?.textContent).toContain("build");
-    expect(button?.textContent).toContain("badge.example.test");
-    expect(link?.getAttribute("href")).toBe("https://ci.example.test/tap-linked");
-    expect(link?.textContent).toBe("ci.example.test");
-    expect(container.querySelectorAll("a")).toHaveLength(1);
-
-    await act(async () => {
-      button?.click();
-    });
-    const image = container.querySelector("a img");
-    expect(image?.getAttribute("src")).toBe("https://badge.example.test/tap-linked.svg");
-    expect(image?.getAttribute("referrerpolicy")).toBe("no-referrer");
-    expect(container.querySelector("a button")).toBeNull();
-    expect(container.querySelector("button")).toBeNull();
-
-    await act(async () => {
-      root.unmount();
-    });
-    container.remove();
+    const parsed = new DOMParser().parseFromString(html, "text/html");
+    expect(parsed.images).toHaveLength(urls.length);
+    for (const url of urls) expect(html).toContain(`src="${url}"`);
   });
 
   it("keeps an image inside a rejected link as text when automatic loading is on", () => {
@@ -144,7 +122,7 @@ const ICON = "data:image/png;base64,iVBORw0KGgo=";
 async function renderLinks(
   markdown: string,
   favicons: LinkFavicons,
-  options: { streaming?: boolean } = {},
+  options: { streaming?: boolean; appOrigin?: string } = {},
 ) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const container = document.createElement("div");
@@ -154,7 +132,9 @@ async function renderLinks(
     await act(async () => {
       root.render(
         <LinkFaviconsContext.Provider value={source}>
-          <ChatMarkdown streaming={streaming}>{markdown}</ChatMarkdown>
+          <MarkdownLinkPromptProvider appOrigin={options.appOrigin}>
+            <ChatMarkdown streaming={streaming}>{markdown}</ChatMarkdown>
+          </MarkdownLinkPromptProvider>
         </LinkFaviconsContext.Provider>,
       );
     });
@@ -173,7 +153,7 @@ async function renderLinks(
 }
 
 describe("web markdown website links", () => {
-  it("isolates cached misses and pending answers when the API endpoint changes", async () => {
+  it("isolates pending answers across endpoints and ignores external links", async () => {
     let oldAnswer: Deferred<{ icon: string | null }> | undefined;
     const oldLoad = vi.fn<LinkFavicons["load"]>((origin) => {
       if (!origin.includes("pending")) return Promise.resolve({ icon: null });
@@ -184,15 +164,16 @@ describe("web markdown website links", () => {
     const view = await renderLinks(
       "[Miss](https://scope-miss.example.test/) [Pending](https://scope-pending.example.test/)",
       { endpoint: "https://old-api.example.test", load: oldLoad },
+      { appOrigin: "https://scope-pending.example.test" },
     );
     expect(view.container.querySelectorAll("a img")).toHaveLength(0);
     await view.render(false, { endpoint: "https://new-api.example.test", load: newLoad });
-    expect(newLoad).toHaveBeenCalledTimes(2);
-    expect(view.container.querySelectorAll("a img")).toHaveLength(2);
+    expect(newLoad).toHaveBeenCalledTimes(1);
+    expect(view.container.querySelectorAll("a img")).toHaveLength(1);
     await act(async () => {
       oldAnswer!.resolve({ icon: null });
     });
-    expect(view.container.querySelectorAll("a img")).toHaveLength(2);
+    expect(view.container.querySelectorAll("a img")).toHaveLength(1);
     await view.cleanup();
   });
 
@@ -201,6 +182,7 @@ describe("web markdown website links", () => {
     const view = await renderLinks(
       "Traffic plunges. [Post](https://icon-a.example.test/p/1) and [odds](https://icon-a.example.test/o)",
       { load },
+      { appOrigin: "https://icon-a.example.test" },
     );
     const links = view.container.querySelectorAll("a");
     expect(links).toHaveLength(2);
@@ -268,8 +250,9 @@ describe("web markdown website links", () => {
 
   it("falls back to the globe when the icon fails or is a 1×1 pixel", async () => {
     const view = await renderLinks(
-      "[A](https://icon-d.example.test/) [B](https://icon-e.example.test/)",
+      "[A](https://icon-d.example.test/) [B](https://icon-d.example.test/other)",
       { load: async () => ({ icon: ICON }) },
+      { appOrigin: "https://icon-d.example.test" },
     );
     const [first, second] = view.container.querySelectorAll<HTMLImageElement>("a img");
     await act(async () => {
@@ -288,10 +271,18 @@ describe("web markdown website links", () => {
       throw new Error("Not found");
     });
     const markdown = "[A](https://icon-j.example.test/) [B](https://icon-j.example.test/b)";
-    const first = await renderLinks(markdown, { load });
+    const first = await renderLinks(
+      markdown,
+      { load },
+      { appOrigin: "https://icon-j.example.test" },
+    );
     expect(first.container.querySelectorAll(".rk-chat-link-tile svg")).toHaveLength(2);
     await first.cleanup();
-    const second = await renderLinks(markdown, { load });
+    const second = await renderLinks(
+      markdown,
+      { load },
+      { appOrigin: "https://icon-j.example.test" },
+    );
     expect(second.container.querySelectorAll(".rk-chat-link-tile svg")).toHaveLength(2);
     expect(load).toHaveBeenCalledTimes(1);
     await second.cleanup();
@@ -300,7 +291,11 @@ describe("web markdown website links", () => {
     const now = Date.now();
     const clock = vi.spyOn(Date, "now").mockReturnValue(now + 6 * 60 * 1000);
     load.mockResolvedValue({ icon: ICON });
-    const third = await renderLinks(markdown, { load });
+    const third = await renderLinks(
+      markdown,
+      { load },
+      { appOrigin: "https://icon-j.example.test" },
+    );
     expect(load).toHaveBeenCalledTimes(2);
     expect(third.container.querySelectorAll(".rk-chat-link-tile img")).toHaveLength(2);
     await third.cleanup();
@@ -314,7 +309,11 @@ describe("web markdown website links", () => {
         .fn<LinkFavicons["load"]>()
         .mockResolvedValueOnce({ icon: null, retry: true })
         .mockResolvedValue({ icon: ICON });
-      const view = await renderLinks("[Busy](https://icon-l.example.test/)", { load });
+      const view = await renderLinks(
+        "[Busy](https://icon-l.example.test/)",
+        { load },
+        { appOrigin: "https://icon-l.example.test" },
+      );
       expect(view.container.querySelector(".rk-chat-link-tile svg")).not.toBeNull();
       expect(load).toHaveBeenCalledTimes(1);
 
@@ -338,6 +337,7 @@ describe("web markdown website links", () => {
       const view = await renderLinks(
         "[A](https://icon-n.example.test/) [B](https://icon-n.example.test/b)",
         { load },
+        { appOrigin: "https://icon-n.example.test" },
       );
       expect(load).toHaveBeenCalledTimes(1);
       await view.cleanup();
@@ -348,7 +348,11 @@ describe("web markdown website links", () => {
 
       // Nothing was remembered, so the next link to that site asks again.
       load.mockResolvedValue({ icon: ICON });
-      const again = await renderLinks("[A](https://icon-n.example.test/)", { load });
+      const again = await renderLinks(
+        "[A](https://icon-n.example.test/)",
+        { load },
+        { appOrigin: "https://icon-n.example.test" },
+      );
       expect(load).toHaveBeenCalledTimes(2);
       expect(again.container.querySelector(".rk-chat-link-tile img")).not.toBeNull();
       await again.cleanup();
@@ -361,13 +365,21 @@ describe("web markdown website links", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {
       const load = vi.fn<LinkFavicons["load"]>(async () => ({ icon: null, retry: true }));
-      const view = await renderLinks("[Busy](https://icon-m.example.test/)", { load });
+      const view = await renderLinks(
+        "[Busy](https://icon-m.example.test/)",
+        { load },
+        { appOrigin: "https://icon-m.example.test" },
+      );
       await act(async () => {
         await vi.advanceTimersByTimeAsync(60_000);
       });
       expect(load).toHaveBeenCalledTimes(3);
       await view.cleanup();
-      const again = await renderLinks("[Busy](https://icon-m.example.test/)", { load });
+      const again = await renderLinks(
+        "[Busy](https://icon-m.example.test/)",
+        { load },
+        { appOrigin: "https://icon-m.example.test" },
+      );
       expect(load).toHaveBeenCalledTimes(3);
       expect(again.container.querySelector(".rk-chat-link-tile svg")).not.toBeNull();
       await again.cleanup();
@@ -383,6 +395,7 @@ describe("web markdown website links", () => {
       { load },
       {
         streaming: true,
+        appOrigin: "https://icon-f.example.test",
       },
     );
     expect(view.container.querySelector(".rk-chat-link-tile svg")).not.toBeNull();
@@ -408,7 +421,7 @@ describe("web markdown website links", () => {
       ].join("\n\n"),
       { load },
     );
-    expect(view.container.querySelector(".rk-chat-link-tile")).toBeNull();
+    expect(view.container.querySelectorAll(".rk-chat-link-tile")).toHaveLength(1);
     expect(load).not.toHaveBeenCalled();
     await view.cleanup();
   });
@@ -447,7 +460,7 @@ describe("web markdown website links", () => {
       );
     });
     const links = container.querySelectorAll("a");
-    expect(links[0]?.querySelector(".rk-chat-link-tile img")?.getAttribute("src")).toBe(ICON);
+    expect(links[0]?.querySelector(".rk-chat-link-tile img")).toBeNull();
     expect(links[0]?.textContent).toBe("icon-i.example.test/a/b");
     expect(links[1]?.getAttribute("href")).toBe("mailto:me@example.com");
     expect(links[1]?.querySelector(".rk-chat-link-tile")).toBeNull();

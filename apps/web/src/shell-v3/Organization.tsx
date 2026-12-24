@@ -16,6 +16,7 @@ import { AppointmentsPage } from "../pages/auth/AppointmentsPage";
 import { ProjectDecisionPage } from "../pages/auth/ProjectDecisionPage";
 import { AiDirectory, ManageTeams } from "../pages/torchling/org/AiDirectory";
 import { BotCenter } from "../pages/torchling/org/BotCenter";
+import { IndustryChoice } from "../pages/torchling/org/IndustryChoice";
 import { OrgNavigation } from "../pages/torchling/org/Navigation";
 import { botPath, useRoster } from "../pages/torchling/org/studio";
 import { TemplateLibraryShell } from "../pages/torchling/org/TemplateLibraryShell";
@@ -217,6 +218,9 @@ export function Organization({ tab }: { tab?: string }) {
         )}
         {admin && <PermissionShortcut />}
       </ModuleTabs>
+      {admin && activeSpaceId && (!tab || tab === "structure" || tab === "admin") && (
+        <IndustryChoice uid={data.uid} space={activeSpaceId} />
+      )}
       {templates && (
         <nav
           aria-label="模板分类"

@@ -1,19 +1,38 @@
-import type { PositionSixFields, Ref, Scope } from "@rakazo/contracts/stage-a";
-import { ScopeSchema } from "@rakazo/contracts/stage-a";
-import { dayZeroMode, legacyNeutral } from "@rakazo/core";
+import type {
+  HarnessCompilerInput,
+  HarnessDynamic,
+  HarnessSkill,
+  PositionSixFields,
+  Ref,
+  Scope,
+} from "@rakazo/contracts/stage-a";
+import {
+  clipHarnessInstructions,
+  HarnessCompileError,
+  HarnessEnvelopeCompiler,
+  ScopeSchema,
+} from "@rakazo/contracts/stage-a";
+import { ClientError, dayZeroMode, legacyNeutral } from "@rakazo/core";
 import { assertLibrarySeat, measurePosition, privatePosition } from "@rakazo/db";
 import type { EvolutionDB } from "@rakazo/db/stage-a";
 import * as stageDb from "@rakazo/db/stage-a";
 import { bindSchedule, loadEffectivePositionSix, officeSkillsFor } from "@rakazo/db/stage-a";
-import { platformFloor } from "../access/position.prompt.js";
+import { getLogger } from "@rakazo/logging";
+import { cleanInstructions, platformFloor } from "../access/position.prompt.js";
 import { digest, reference } from "../intent/digest.js";
-import { estimateTokens } from "../intent/window.js";
-import { cleanModelText, freezePersona, personaModeName } from "./persona-prompt.js";
+
+import {
+  cleanModelText,
+  freezePersona,
+  isPublicModelText,
+  personaModeName,
+} from "./persona-prompt.js";
 import {
   activeSources,
-  cloudPolicy,
-  defaultPolicy,
+  currentPolicy,
   guardSources,
+  hasPublishedPolicy,
+  policySlot,
   sourceBasis,
 } from "./source-guard.js";
 
@@ -49,14 +68,27 @@ export async function runtimeBot(db: EvolutionDB, s: Scope) {
 }
 
 type PermissionMode = "read_only" | "full_access" | "approve_writes" | "workspace_write_approved";
-type Skill = {
-  skill: string;
-  name: string;
+type Skill = HarnessSkill & {
   revision: string;
   version: string;
   body: string;
-  mode?: "standard" | "readonly_audit";
 };
+export function explicitSkill<T extends { name: string } & ({ skill: string } | { ref: Ref })>(
+  prompt: string,
+  rows: readonly T[],
+) {
+  const slash = prompt.trimStart();
+  if (!slash.startsWith("/")) return;
+  const hits = rows.filter((x) =>
+    ["skill" in x ? x.skill : x.ref.id, x.name, x.name.replace(/^【平台内置】/u, "")].some(
+      (name) =>
+        slash.slice(1) === name ||
+        slash.slice(1).startsWith(name + " ") ||
+        slash.slice(1).startsWith(name + "\n"),
+    ),
+  );
+  return hits.length === 1 ? hits[0] : undefined;
+}
 export function projectRuntimeSkills(
   s: Scope,
   role: string | undefined,
@@ -110,23 +142,42 @@ export async function runtimePosition(
   s: Scope,
   row: Awaited<ReturnType<typeof runtimeBot>>,
   permissionMode?: PermissionMode,
+  selection?: string | readonly Ref[],
 ) {
   if (row.owner_id && s.channel === "native") await assertLibrarySeat(db, s);
   const effective = await loadEffectivePositionSix(db, s, { fallback: row, runtime: true });
   const personal =
     effective.post || s.channel !== "native" ? undefined : await privatePosition(db, s, []);
   const role = personal?.job.id ?? effective.role;
-  const skills = projectRuntimeSkills(
-    s,
-    role,
-    effective.post?.disabled ?? row.skill_disabled,
-    effective.skills.flatMap((x) =>
-      "body" in x && typeof x.body === "string" ? [{ ...x, body: x.body }] : [],
-    ),
-    permissionMode,
-    effective.main,
-    !!effective.post,
+  const bindings = effective.skills.flatMap((x) =>
+    "body" in x && typeof x.body === "string" ? [{ ...x, body: x.body }] : [],
   );
+  const project = (rows: readonly Skill[]) =>
+    projectRuntimeSkills(
+      s,
+      role,
+      effective.post?.disabled ?? row.skill_disabled,
+      rows,
+      permissionMode,
+      effective.main,
+      !!effective.post,
+    );
+  const skills = project(bindings);
+  // Reorder only current ACL-filtered bindings, then repeat the full capability,
+  // tenant, hash and shadow checks. Never lift a suspension by its reason text.
+  const requested =
+    typeof selection === "string"
+      ? explicitSkill(selection, bindings)
+      : bindings.find(
+          (x) =>
+            selection?.some(
+              (ref) => ref.id === x.skill && ref.digest === x.version && ref.rev === x.revision,
+            ) && !skills.some((k) => k.skill === x.skill),
+        );
+  const projected =
+    requested && !skills.some((k) => k.skill === requested.skill)
+      ? project([{ ...requested, priority: 2 }, ...bindings.filter((x) => x !== requested)])
+      : skills;
   const six = (personal?.content ?? effective.before).six;
   const index = effective.before.six[4].filter((x) =>
     x.name === "platform:gov:router"
@@ -134,7 +185,7 @@ export async function runtimePosition(
       : !permissionMode && skills.some((k) => k.name === x.name && !k.skill.startsWith("builtin:")),
   );
   const content = measurePosition([six[0], six[1], six[2], six[3], index, six[5]], 8192);
-  return { effective, personal, role, skills, content };
+  return { effective, personal, role, skills: projected, content };
 }
 async function ownedBot(db: EvolutionDB, s: Scope) {
   const row = await runtimeBot(db, s);
@@ -154,67 +205,92 @@ export function withoutPlaceholder(instructions: string, library: boolean) {
   return library && instructions === legacyNeutral ? "" : instructions;
 }
 
-export function clipInstructions(text: string) {
-  if (estimateTokens(text) <= 400) return text;
-  let cost = 0,
-    clipped = "";
-  for (const char of text) {
-    cost += char.charCodeAt(0) > 127 ? 4 : 1;
-    if (cost > 399 * 4) break;
-    clipped += char;
+export const clipInstructions = clipHarnessInstructions;
+export function compileRuntimeHarness(input: HarnessCompilerInput) {
+  try {
+    return HarnessEnvelopeCompiler.compile(input, (six) => measurePosition(six, 8192).text);
+  } catch (error) {
+    if (input.phase === "save")
+      throw new ClientError(
+        "BAD_REQUEST",
+        "配置冲突或超出提示容量",
+        error instanceof HarnessCompileError ? error.issues[0]?.code : "HCL-006",
+      );
+    getLogger().warn("harness.compilation_blocked", {
+      target: input.target,
+      codes: error instanceof HarnessCompileError ? error.issues.map((x) => x.code) : ["HCL-006"],
+    });
+    throw error;
   }
-  return clipped + "…";
 }
-export function fitDefaults(input: {
+export function compileDefaults(input: {
   d1: string;
   six: PositionSixFields;
   style: string;
   compactStyle: string;
-  clippedStyle?: string;
+  instructions?: string;
   skills: readonly Skill[];
   basis: readonly Ref[];
   terminal: boolean;
+  stage?: boolean;
+  published?: boolean;
+  policy?: HarnessCompilerInput["policy"];
+  policyEpoch?: string;
+  requestedSkill?: string;
+  dynamic?: HarnessDynamic;
 }) {
-  const { d1, six, terminal } = input;
-  const limit = terminal ? 3100 : 1600;
-  const l0 = platformFloor;
-  const projected = input.skills.filter((x) => !x.skill.startsWith("platform:gov:"));
-  const index = (names: boolean) =>
-    projected
-      .map((x) =>
-        [names ? cleanModelText(x.name) : "", x.skill, x.mode === "readonly_audit" ? "仅审阅" : ""]
-          .filter(Boolean)
-          .join(" · "),
-      )
-      .join("\n");
-  let d4 = index(true);
-  const indexLimit = terminal ? 1200 : 1600;
-  const full = measurePosition(six, 8192);
   const basis = [
     ...input.basis,
-    reference("effective-position", "0", full.contentDigest),
+    reference("effective-position", "0", input.six),
     ...input.skills.map((x) => ({ id: x.skill, rev: x.revision, digest: x.version })),
   ];
-  let d2 = full.text,
-    d3 = input.style;
-  const prefix = () => [l0, d1, d2, d3, d4].filter(Boolean).join("\n\n");
-  // D verifies UTF-8 length before signing, independently of the cloud estimate.
-  const over = () =>
-    estimateTokens(prefix()) > limit || (terminal && Buffer.byteLength(prefix(), "utf8") > limit);
-  if (d4.length > indexLimit || over()) d4 = index(false);
-  if (d4.length > indexLimit) throw Error("技能索引超出上限");
-  if (over()) d3 = input.compactStyle;
-  if (over() && input.clippedStyle) d3 = input.clippedStyle;
-  if (over())
-    d2 = measurePosition([six[0], [six[1][0]!], six[2], [six[3][0]!], six[4], six[5]], 8192).text;
-  if (over()) throw Error("岗位边界与底线超出提示上限");
-  const result = { l0, d1, d2, d3, d4, prefix: prefix(), basis };
-  return { ...result, digest: digest(result) };
+  const instructions = input.instructions ?? "";
+  const safe = cleanInstructions(
+    isPublicModelText(instructions) &&
+      !/\d{4}-?\d\d-?\d\d[T ]\d\d:?\d\d|[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}/i.test(
+        instructions,
+      )
+      ? instructions
+      : cleanModelText(instructions),
+  );
+  const compiled = compileRuntimeHarness({
+    target: input.terminal ? "terminal" : input.stage ? "stage-a" : "native",
+    l0: platformFloor,
+    d1: input.d1,
+    published: input.published,
+    six: input.six,
+    style: input.style,
+    compactStyle: input.compactStyle,
+    instructions: safe,
+    legacyTemplate: legacyNeutral,
+    basis,
+    policy: input.policy,
+    policyEpoch: input.policyEpoch,
+    requestedSkill: input.requestedSkill,
+    dynamic: input.dynamic,
+    skills: input.skills
+      .filter((x) => !x.skill.startsWith("platform:gov:"))
+      .map((x) => ({
+        skill: x.skill,
+        name: cleanModelText(x.name),
+        mode: x.mode,
+        description: cleanModelText(x.description ?? ""),
+        priority: x.priority,
+        runtime_capability: x.runtime_capability,
+        slot_family: x.slot_family,
+      })),
+  });
+  const [l0, d1, d2, d3, d4] = compiled.slots;
+  const projection = { l0, d1, d2, d3, d4, prefix: compiled.prefix, basis };
+  return { compiled, projection: { ...projection, digest: digest(projection) } };
+}
+export function fitDefaults(input: Parameters<typeof compileDefaults>[0]) {
+  return compileDefaults(input).projection;
 }
 
-export async function resolveRuntimeDefaults(
+export async function resolveRuntimeHarness(
   scope: Scope,
-  facts: { db: EvolutionDB; permissionMode?: PermissionMode },
+  facts: { db: EvolutionDB; permissionMode?: PermissionMode; dynamic?: HarnessDynamic },
 ) {
   const s = ScopeSchema.parse(scope);
   const { db, permissionMode } = facts;
@@ -225,6 +301,7 @@ export async function resolveRuntimeDefaults(
     s,
     row,
     permissionMode,
+    facts.dynamic?.latest[0]?.body,
   );
   const mode = (await repo.currentMode()) ?? virtualMode(role);
   const persona = await privatePosition.persona(db, s);
@@ -234,27 +311,27 @@ export async function resolveRuntimeDefaults(
     mode: mode.dims,
     modeName: personaModeName(mode.dims, persona),
     persona,
-    instructions,
     compact: mode.revision === "0",
     separatePlatform: true,
   };
   const identity = freezePersona(style, mode.revision);
   const compact = freezePersona({ ...style, persona: null, compact: true }, mode.revision);
-  const clipped =
-    estimateTokens(instructions) > 400
-      ? freezePersona(
-          { ...style, persona: null, compact: true, instructions: clipInstructions(instructions) },
-          mode.revision,
-        )
-      : undefined;
-  const result = fitDefaults({
-    // Custom enterprise text is never forwarded to a terminal.
-    d1: permissionMode ? defaultPolicy(sources) : cloudPolicy(sources),
+  const enterprise = currentPolicy(sources);
+  const { compiled, projection: result } = compileDefaults({
+    d1: policySlot(sources, !!permissionMode),
+    published: hasPublishedPolicy(sources),
+    instructions,
+    policy: {
+      ...(enterprise ? { enterprise } : {}),
+      ...(permissionMode ? { device: { readOnly: permissionMode === "read_only" } } : {}),
+    },
+    policyEpoch: row.epoch,
+    dynamic: facts.dynamic,
     six: content.six,
     style: identity.text,
     compactStyle: compact.text,
-    clippedStyle: clipped?.text,
     skills,
+    requestedSkill: explicitSkill(facts.dynamic?.latest[0]?.body ?? "", skills)?.skill,
     basis: [
       ...sourceBasis(sources),
       mode.source,
@@ -270,6 +347,10 @@ export async function resolveRuntimeDefaults(
     ],
     terminal: permissionMode !== undefined,
   });
-  guardSources(sources, [result.l0, result.d2, result.d3, result.d4]);
-  return result;
+  guardSources(sources, [result.l0, result.d2, result.d3, result.d4, facts.dynamic]);
+  return { compiled, projection: result };
+}
+// V1 consumes the strict legacy projection only.
+export async function resolveRuntimeDefaults(...args: Parameters<typeof resolveRuntimeHarness>) {
+  return (await resolveRuntimeHarness(...args)).projection;
 }

@@ -42,6 +42,7 @@ const structuredMentionTarget = z.discriminatedUnion("kind", [
 ]);
 
 const threadSendFields = threadTarget.safeExtend({
+  mailRefId: z.uuid().optional(),
   imageHandling: z.enum(["confirm", "file"]).optional(),
   text: z.string().max(THREAD_MESSAGE_TEXT_MAX_LENGTH).optional(),
   artifactIds: z.array(Id).max(ATTACHMENT_COUNT_CEILING).optional(),
@@ -120,3 +121,12 @@ export const threadSendWithRoutinesInput = threadSendFields.safeExtend({
   clientNonce: z.string().min(1).max(200),
   routineIds: z.array(Id).min(1).max(64),
 });
+
+export type UntrustedMailRef = {
+  refId: string;
+  source: "external_mail";
+  tainted: true;
+  contentDigest: string;
+  scopeRef: string;
+  expiresAt: string;
+};

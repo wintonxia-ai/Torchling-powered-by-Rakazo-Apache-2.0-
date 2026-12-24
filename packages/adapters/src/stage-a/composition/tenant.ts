@@ -9,7 +9,7 @@ import {
   sameRef,
 } from "@rakazo/contracts/stage-a";
 import type { AccessFacts, Pool, PoolClient } from "@rakazo/db";
-import { privatePosition, runAsTenant } from "@rakazo/db";
+import { measurePosition, privatePosition, runAsTenant } from "@rakazo/db";
 import { bindSchedule, bindScope, readable } from "@rakazo/db/stage-a";
 import { z } from "zod";
 import { checkAction } from "../access/check-action.js";
@@ -19,12 +19,19 @@ import { loadOrgWorkflowContext } from "./org-workflow-context.js";
 import { freezePersona, personaModeName } from "./persona-prompt.js";
 import { requiredReplyMarker } from "./reply-marker.js";
 import {
+  compileDefaults,
   runtimeBot,
   runtimePosition,
   virtualMode,
   withoutPlaceholder,
 } from "./runtime-defaults.js";
-import { activeSources, platformSlot, sourceBasis } from "./source-guard.js";
+import {
+  activeSources,
+  currentPolicy,
+  hasPublishedPolicy,
+  policySlot,
+  sourceBasis,
+} from "./source-guard.js";
 
 export type Caller = () => Promise<{
   actor: { userId: string; spaceId: string };
@@ -219,7 +226,13 @@ async function discussionAuthority(
   };
 }
 
-export async function authority(r: Runtime, db: PoolClient, s: Scope, t: Trace) {
+export async function authority(
+  r: Runtime,
+  db: PoolClient,
+  s: Scope,
+  t: Trace,
+  selection?: string | readonly Ref[],
+) {
   const member = await membership(r, db, s);
   if (s.channel === "group") return discussionAuthority(db, s, t, member);
   const row = await runtimeBot(db, s);
@@ -288,7 +301,7 @@ export async function authority(r: Runtime, db: PoolClient, s: Scope, t: Trace) 
     content,
     skills: projected,
     role: roleId,
-  } = await runtimePosition(db, s, row);
+  } = await runtimePosition(db, s, row, undefined, selection);
   const skills = projected.map((x) => ({
     name: x.name,
     ref: { id: x.skill, rev: x.revision, digest: x.version },
@@ -475,6 +488,7 @@ export async function context(
   messageId: string,
   model: AgentRunModel,
   includeOffice: boolean,
+  prompt = "",
 ) {
   const trace = {
     turnId: runId,
@@ -485,7 +499,7 @@ export async function context(
     stepId: runId,
   };
   return transaction(r.pool, s, async (db) => {
-    const b = await authority(r, db, s, trace);
+    const b = await authority(r, db, s, trace, prompt);
     if (!includeOffice) b.skills = b.skills.filter(({ ref }) => !ref.id.startsWith("builtin:"));
     const sources = await activeSources(db, s);
     const persona = s.channel === "native" ? await privatePosition.persona(db, s) : null;
@@ -495,17 +509,34 @@ export async function context(
             .object({ org: z.literal(s.orgId), configuration: StageAConfigSchema })
             .safeParse(r.policies).data
         : undefined;
-    const identity = freezePersona(
-      {
-        mode: b.mode.dims,
-        modeName: personaModeName(b.mode.dims, persona, config?.configuration.presets),
-        persona,
-        instructions: withoutPlaceholder(b.instructions, !!persona),
-        separatePlatform: true,
-        compact: b.mode.revision === "0",
-      },
-      b.mode.revision,
-    );
+    const style = {
+      mode: b.mode.dims,
+      modeName: personaModeName(b.mode.dims, persona, config?.configuration.presets),
+      persona,
+      separatePlatform: true,
+      compact: b.mode.revision === "0",
+    };
+    const identity = freezePersona(style, b.mode.revision);
+    const enterprise = currentPolicy(sources);
+    const { compiled, projection } = compileDefaults({
+      d1: policySlot(sources),
+      published: hasPublishedPolicy(sources),
+      stage: true,
+      terminal: false,
+      style: identity.text,
+      compactStyle: freezePersona({ ...style, persona: null, compact: true }, b.mode.revision).text,
+      instructions: withoutPlaceholder(b.instructions, !!persona),
+      six: b.position.six,
+      skills: b.projected.filter((x) => b.skills.some((k) => k.ref.id === x.skill)),
+      requestedSkill: prompt.trimStart().match(/^\/([^\s]+)/u)?.[1],
+      basis: [...sourceBasis(sources), b.mode.source, b.position.primary, b.position.appointment],
+      policy: enterprise ? { enterprise } : {},
+      policyEpoch: b.row.epoch,
+    });
+    // Preserve the authorized primary and appointment. Wire proof pins the
+    // exact projected text, including any deterministic detail compression.
+    const { text: _text, ...rendered } = measurePosition(compiled.six!, b.position.limit);
+    const position = PositionPinSchema.parse({ ...b.position, ...rendered });
     const workflow = b.row.owner_id ? await loadOrgWorkflowContext(db, s) : null;
     const choice = await resolveModel(db, s, model);
     const read = operation(trace, b.identity, "read", s);
@@ -514,7 +545,7 @@ export async function context(
       trace,
       scope: s,
       identity: b.identity,
-      position: b.position,
+      position,
       purpose: "chat" as const,
       basis: [b.mode.source],
       requiredEvidence: [],
@@ -525,20 +556,21 @@ export async function context(
       ancestors: [],
       authEpoch: b.row.epoch,
     };
-    const permission = checkAction(
-      { ...base, actorMode: "position" },
-      read,
-      facts(s, b, read, choice.model),
-    );
+    const permission = checkAction({ ...base, actorMode: "position" }, read, {
+      ...facts(s, b, read, choice.model),
+      policyLayers: enterprise ? { enterprise } : {},
+    });
     if (!permission.allowed) throw Error(permission.reason);
     return {
       ctx: ExecutionContextSchema.parse({ ...base, permission, selectedModel: choice.model }),
       choice: {
         ...choice,
-        platform: platformSlot(sources),
+        platform: compiled.platform,
+        skillIndex: projection.d4,
+        canReadPolicy: sources.length > 0,
         replyMarker: requiredReplyMarker(sources),
         sourceDigest: digest(sourceBasis(sources)),
-        personaIdentity: identity.text,
+        personaIdentity: projection.d3,
         persona: identity.snapshot,
         workflow,
       },
@@ -608,7 +640,12 @@ and w.thread_id is null and w.message_id is null`,
       },
     ];
 
-  return checked;
+  const enterprise = currentPolicy(await activeSources(db, ctx.scope));
+  return {
+    ...checked,
+    managedDesktop: funded && action.action === "computer_act",
+    policyLayers: enterprise ? { enterprise } : {},
+  };
 }
 export async function verify(
   r: Runtime,
@@ -617,7 +654,7 @@ export async function verify(
   model: AgentRunModel,
 ) {
   return transaction(r.pool, ctx.scope, async (db) => {
-    const fresh = await authority(r, db, ctx.scope, ctx.trace);
+    const fresh = await authority(r, db, ctx.scope, ctx.trace, ctx.skills);
     const choice = await resolveModel(db, ctx.scope, model);
     if (
       !ctx.selectedModel ||

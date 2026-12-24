@@ -18,6 +18,21 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  skills:
+    name: Verify L0 skill projections
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-workspace
+      - run: pnpm db:generate
+        env:
+          DATABASE_URL: postgres://rakazo:rakazo@127.0.0.1:5433/rakazo
+      - run: pnpm skills:check
+      - run: node --test scripts/sync-skills.test.mjs
+
   # Pull requests skip suites their files cannot affect (see .github/scripts/changed-areas.sh). A
   # suite gated here never takes a runner, and a job skipped by `if` still satisfies a required
   # check. Gates read `!= 'false'`, so main (which skips this job) and a failed classification run

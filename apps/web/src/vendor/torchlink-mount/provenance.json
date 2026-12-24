@@ -1,15 +1,16 @@
 {
   "package": "@torchlink/torchling-mount",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "source": "TorchLink-Web/packages/torchling-mount/dist",
-  "commit": "d89382b2bed0868ae801229b4a1231f8f45642dc",
+  "commit": "edfb8d6374bb13cfaacaa1150d276a5a86ad7e7c",
   "sha256": {
     "BotCommunicationPassportCard.d.ts": "1f1531e92be24b82c90767c99fb0793910ef3291d604ad3e3a534fea0b36d5a8",
     "calendar-layer.d.ts": "6bdf91424b2cbe975b57f30fc3846b3ea1c024465fc54aae2bfbcb1a7ee0808e",
-    "index.d.ts": "337168785b7f85c069bf16ad1fae09932bb099ae1d8eaf622be18d77057ccaa7",
-    "index.js": "095d4b4833691b0cfe50e3b09fced068414390706e7b3c83b223742322d32be2",
-    "style.css": "5a6ca41ee150bdb578210457c1554ac3d48b4f1ce4d82c2a8e4e4dc9d43a1e96",
+    "index.d.ts": "b3926ba59b12fc04b04500846ab8a59478361f46eb003cd4aa3b7984688f16e6",
+    "index.js": "a86e4c82be69bb7a8cfbadb874dea5721aaaa0730a3664d4770ab98a391f5d6e",
+    "style.css": "82f777278489e5490499768cd09f5577b8723c2c1476d9f828a44257ae5d8c20",
     "theme-utils.d.ts": "c9ec713b812bf3788320cd94f1f4cd4246aba32e336b2c15af0623d843be53a8",
-    "TorchlingMount.d.ts": "95b41f60c8deea753a7eb176578b1d6f9dbdac222ceb80a136a7fced827f421b"
-  }
+    "TorchlingMount.d.ts": "e42c987a9f6afff1094526d141c6ce1407f351b9d512f0f888798a8eb11417ff"
+  },
+  "packageJsonSha256": "2773f2f79c9c42f86a7bcd86bcdd3ffbedb7e43881e3f1d73b4befc4dff86337"
 }

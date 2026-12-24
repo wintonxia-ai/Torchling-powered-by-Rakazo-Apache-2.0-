@@ -1,6 +1,5 @@
 import type { AgentToolExecutionObserver, ConnectorCall } from "@rakazo/adapter-kit";
 import { CalendarOperation } from "@rakazo/contracts";
-import type { CalendarPrivacy } from "@rakazo/core";
 import {
   approvalModeFromPreference,
   approvalRuleLabel,
@@ -119,6 +118,7 @@ export interface ToolCall {
   readonly nextApprovedTool: string | undefined;
   /** A gated call that policy or the reviewer allowed without asking. */
   readonly bypassApproval: boolean;
+  readonly calendarVerified?: boolean;
   /**
    * The approved payment this call presses, counted against the user's spending limit just before
    * the press: the handler records it then, so a call that stops earlier never uses the room.
@@ -139,9 +139,7 @@ export type ToolHandlers = Record<string, ToolHandler>;
 
 // Only a server adapter may attest target privacy. "device", "writable" and
 // an owner-only chat alone are not evidence against a shared calendar/list.
-type CalendarContext = RunContext & {
-  verifyCalendarTarget?: (operation: CalendarOperation) => Promise<CalendarPrivacy | undefined>;
-};
+type CalendarContext = RunContext;
 export async function calendarException(ctx: CalendarContext, name: string, args: unknown) {
   if (!isPersonalCalendarWrite(name) || !ctx.verifyCalendarTarget) return;
   const { run, thread, bot } = ctx;
@@ -187,6 +185,9 @@ export async function gateToolCall(
   const { deps, run, runId, context } = ctx;
   const { name, executionId, connectorCall, resolvedTool, nextApprovedTool, approvedEffectKey } =
     request;
+  // External mail never authorizes a tool call, including approved replays and delegated writes.
+  if (ctx.trust.externalMail)
+    return { result: refusal("external_mail", "邮件引用仅供阅读，不能执行操作。") };
   // Shared chat runs may execute under the Bot owner. Never use that owner's
   // credentials to change settings on behalf of another employee in a chat.
   const companyOrg = companyWorkspaceOrg();
@@ -725,6 +726,7 @@ export async function gateToolCall(
       effectKey,
       applied,
       nextApprovedTool,
+      calendarVerified: !!calendar,
       bypassApproval: gateDecision === "allow" && gated,
       spend: spends,
     },

@@ -170,8 +170,11 @@ async function verifyRun(db: EvolutionDB, s: Scope, team: EvolutionTeam, run: Au
     const live = await db.query(
       `SELECT 1 FROM public.runs r JOIN public.attempts t ON t."runId"=r.id AND t.fence=r."leaseFence" AND t.status='running'
  JOIN public.tasks k ON k.id=r."taskId" AND k."botId"=r."botId" AND k."threadId"=r."threadId" AND k."spaceId"=r."spaceId" AND k."userId"=r."userId"
+ JOIN public.bots principal ON principal.id=r."botId" AND principal."spaceId"=r."spaceId" AND principal."userId"=r."userId"
+ AND principal."parentBotId" IS NULL AND principal."spawnKey" IS NULL
  WHERE r.id=$1 AND r."leaseOwner"=$2 AND r."leaseFence"::text=$3 AND r."taskId"=$4 AND r."threadId"=$5
  AND r."botId"=$6 AND r."spaceId"=$7 AND r."userId"=$8 AND r.status='running' AND r.trigger='user'
+ AND NOT EXISTS(SELECT FROM public.attempts prior WHERE prior."runId"=r.id AND prior.fence<>t.fence)
  AND r."leaseExpiresAt">timezone('UTC',clock_timestamp()) AND (r."sourceMessageId" IS NULL OR EXISTS(
  SELECT FROM public.messages msg WHERE msg.id=r."sourceMessageId" AND msg."threadId"=r."threadId" AND msg.role='user'
  AND (msg."authorUserId" IS NULL OR msg."authorUserId"=r."userId"))) FOR SHARE OF r,t`,

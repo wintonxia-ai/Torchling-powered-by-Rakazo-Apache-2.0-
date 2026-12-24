@@ -2,9 +2,16 @@ import type { Pool } from "@rakazo/db";
 import type { Hono, Context as Http } from "hono";
 import { z } from "zod";
 import {
+  busyRequest,
   createEvent,
   deleteEvent,
+  eventChange,
+  eventConfirm,
+  eventInvite,
+  eventMeeting,
   eventWindow,
+  rescheduleEvent,
+  respondEvent,
 } from "../../../../../packages/contracts/src/stage-a/torchling-wave5-schedule.js";
 import {
   wave5GoalComplete,
@@ -34,9 +41,12 @@ import { bindWave5Execution } from "../../routes/torchling-work/execution.js";
 import type { Context } from "../../routes/torchling-work/model.js";
 import { check, parse, uuid } from "../../routes/torchling-work/model.js";
 import { loadOrderReadOnly } from "../../routes/torchling-work/storage.js";
+import { hostAction } from "../../routes/torchlink/host-actions.js";
 import { progress } from "./collab-blind-seal.js";
 import { confirmReplan, previewReplan, readReplan, recoverReplan } from "./cross-domain-replan.js";
 import { crossDelegate } from "./cross-space-delegation.js";
+import { directory, eventBusy } from "./event-busy.js";
+import { upcomingReminders } from "./event-delivery.js";
 import {
   appendEvent,
   beginAttempt,
@@ -53,7 +63,14 @@ import {
   verifyEvidenceDecision,
   withdrawEvidence,
 } from "./goal-evidence-complete.js";
-import { listEvents, removeEvent, saveEvent } from "./native-events.js";
+import {
+  changeEvent,
+  listEvents,
+  previewEvent,
+  reconcileEvent,
+  removeEvent,
+  saveEvent,
+} from "./native-events.js";
 import { requireSealPool } from "./pool-role.js";
 import type { ReminderChannel } from "./reminder-scheduler.js";
 import { dispatchReminder } from "./reminder-scheduler.js";
@@ -111,6 +128,14 @@ export function mountWave5P2(app: Hono, opt: Wave5P2Options) {
         routePool(path),
       ),
     );
+  app.post(
+    "/api/v1/torchling/torchlink/host-actions",
+    requestBodyLimit(16384),
+    handle((c, b) => (ctx) => {
+      c.header("Cache-Control", "private, no-store");
+      return hostAction(ctx, app, c.req.raw, b);
+    }),
+  );
   const events = prefix + "/schedule/events";
   app.get(
     events,
@@ -128,6 +153,36 @@ export function mountWave5P2(app: Hono, opt: Wave5P2Options) {
       if (!saved.replayed) c.status(201);
       return saved;
     }),
+  );
+  const action = (path: string, op: (ctx: Context, b: unknown) => Promise<unknown>) =>
+    app.post(
+      events + "/" + path,
+      requestBodyLimit(64 * 1024),
+      handle((c, b) => async (ctx) => {
+        check(c.req.header("x-rakazo-space-id") === ctx.spaceId, 403);
+        return op(ctx, b);
+      }),
+    );
+  action("reschedule", (ctx, b) => changeEvent(ctx, "reschedule", parse(rescheduleEvent, b)));
+  action("cancel", (ctx, b) => changeEvent(ctx, "cancel", parse(eventChange, b)));
+  action("respond", (ctx, b) => changeEvent(ctx, "respond", parse(respondEvent, b)));
+  action("meeting", (ctx, b) => changeEvent(ctx, "meeting", parse(eventMeeting, b)));
+  action("busy", (ctx, b) => eventBusy(ctx, parse(busyRequest, b)));
+  action("invite/preview", (ctx, b) => previewEvent(ctx, parse(eventInvite, b)));
+  action("invite/confirm", (ctx, b) => changeEvent(ctx, "invite", parse(eventConfirm, b)));
+  action("receipt", (ctx, b) =>
+    reconcileEvent(ctx, parse(z.strictObject({ requestId: uuid }), b).requestId),
+  );
+  app.get(
+    events + "/reminders",
+    handle((c) => (ctx) => {
+      c.header("Cache-Control", "private, no-store");
+      return upcomingReminders(ctx);
+    }),
+  );
+  app.get(
+    events + "/people",
+    handle(() => (ctx) => directory(ctx)),
   );
   app.delete(
     events,

@@ -16,7 +16,11 @@ import { currentAccess } from "../../stage-a/access/dispatch-guard.js";
 import { platformFloor } from "../../stage-a/access/position.prompt.js";
 import { paidTurn } from "../../stage-a/composition/paid-tools.js";
 import { renderPersonaIdentity } from "../../stage-a/composition/persona-prompt.js";
-import { resolveRuntimeDefaults, virtualMode } from "../../stage-a/composition/runtime-defaults.js";
+import {
+  compileRuntimeHarness,
+  resolveRuntimeDefaults,
+  virtualMode,
+} from "../../stage-a/composition/runtime-defaults.js";
 import { backgroundHelpersAllowed } from "../../tasks/background-helpers.js";
 import { builtinAgentTools } from "../../tools/builtin.tool-definition.js";
 import { usesTorchlingSkillCatalog } from "../../tools/builtin-skills.prompt.js";
@@ -55,19 +59,31 @@ export async function privateTurnIdentity(...args: Parameters<typeof privateTurn
   return (await privateTurnProfile(...args)).text;
 }
 function genericProfile() {
+  const style = renderPersonaIdentity({
+    mode: virtualMode().dims,
+    modeName: "通用协助",
+    compact: true,
+    separatePlatform: true,
+  }).text;
   return {
     includesInstructions: false,
-    text: renderPersonaIdentity({
-      mode: virtualMode().dims,
-      modeName: "通用协助",
-      compact: true,
-    }).text,
+    text: compileRuntimeHarness({
+      target: "native",
+      l0: platformFloor,
+      d1: "",
+      six: null,
+      style,
+      compactStyle: style,
+      skills: [],
+      basis: [],
+    }).prefix,
   };
 }
 async function privateTurnProfile(
   prisma: RunHold["deps"]["prisma"],
   orgId: string,
   run: Pick<RunHold["run"], "spaceId" | "userId" | "botId" | "threadId">,
+  prompt?: string,
 ) {
   const { spaceId, userId, botId, threadId } = run;
   return prisma.$transaction(async (tx) => {
@@ -86,7 +102,19 @@ async function privateTurnProfile(
     const db = { query: query as EvolutionDB["query"] };
     const scope = { orgId, userId, spaceId, botId, threadId, channel: "native" as const };
     return {
-      text: (await resolveRuntimeDefaults(scope, { db })).prefix,
+      text: (
+        await resolveRuntimeDefaults(scope, {
+          db,
+          dynamic: prompt
+            ? {
+                task: { goal: "", procedure: "", constraints: [], evidence: [] },
+                untrusted: [],
+                history: [],
+                latest: [{ source: "conversation", trust: "untrusted", body: prompt }],
+              }
+            : undefined,
+        })
+      ).prefix,
       includesInstructions: true,
     };
   });
@@ -103,7 +131,7 @@ export async function* createdGreeting(
   for (let attempt = 0; attempt < 2; attempt++) {
     signal.throwIfAborted();
     const input = textOnlyGreeting(request);
-    input.instructions = [platformFloor, input.instructions].join("\n");
+    input.instructions = [genericProfile().text, input.instructions].join("\n");
     const controller = new AbortController();
     let denied = false;
     let text = "";
@@ -205,7 +233,7 @@ export async function runModelTurn(
     const orgId = !access && companyWorkspaceOrg();
     const personaIdentity =
       orgId && usesTorchlingSkillCatalog
-        ? await privateTurnProfile(deps.prisma, orgId, hold.run)
+        ? await privateTurnProfile(deps.prisma, orgId, hold.run, turn.records.task.prompt)
         : access
           ? undefined
           : genericProfile();

@@ -4,6 +4,7 @@ import type { PrismaClient } from "@rakazo/db";
 import { runAsTenant } from "@rakazo/db";
 import type { EvolutionDB } from "@rakazo/db/stage-a";
 import { accessDenied, append, bindScope, drift, EvolutionError } from "@rakazo/db/stage-a";
+import { compilePublishedPolicy } from "../../organization/policy-publish.js";
 import type { ProposalApply as Apply, Prepared } from "./schemas.js";
 import { transactionAdapter } from "./schemas.js";
 
@@ -19,6 +20,7 @@ export async function prepareStandard({ db, s, team, row, plan }: Apply): Promis
     afterRevision: revision,
     afterEnabled: enabled,
   } = d;
+  const policy = d.mode === "publish" ? compilePublishedPolicy(content) : undefined;
   const digest = (
     await db.query<{ digest: string }>(
       `SELECT encode(sha256(convert_to(jsonb_build_object('title',$1::text,'scope',$2::text,'content',$3::text)::text,'UTF8')),'hex') AS digest`,
@@ -32,17 +34,29 @@ export async function prepareStandard({ db, s, team, row, plan }: Apply): Promis
     standard: { revision, version, enabled, digest },
     readback: { mode: d.mode, revision, version, enabled, title, contentDigest: d.afterDigest },
     async publish() {
-      const changed =
-        d.mode === "publish"
-          ? await db.query(
-              `INSERT INTO torchling_governance.enterprise_standard_versions(org,revision,version,title,scope,content,published_by,publisher)
- SELECT $1,$2::int,$3,$4,$5,$6,u.id,u.name FROM public."user" u WHERE u.id=$7 RETURNING revision,enabled`,
-              [s.orgId, revision, version, title, scope, content, s.userId],
-            )
-          : await db.query(
-              `UPDATE torchling_governance.enterprise_standard_versions SET enabled=$1 WHERE org=$2 AND revision=$3::int AND version=$4 AND enabled<>$1 RETURNING revision,enabled`,
-              [enabled, s.orgId, revision, version],
-            );
+      const changed = policy
+        ? await db.query(
+            `INSERT INTO torchling_governance.enterprise_standard_versions(org,revision,version,title,scope,content,published_by,publisher,origin,compiled_digest,compiled_digest_sha256,compiled_rules,rules_schema_version)
+ SELECT $1,$2::int,$3,$4,$5,$6,u.id,u.name,$8,$9,$10,$11::jsonb,$12 FROM public."user" u WHERE u.id=$7 RETURNING revision,enabled`,
+            [
+              s.orgId,
+              revision,
+              version,
+              title,
+              scope,
+              policy.content,
+              s.userId,
+              policy.origin,
+              policy.digest,
+              policy.digestSha256,
+              JSON.stringify(policy.rules),
+              policy.rulesSchemaVersion,
+            ],
+          )
+        : await db.query(
+            `UPDATE torchling_governance.enterprise_standard_versions SET enabled=$1 WHERE org=$2 AND revision=$3::int AND version=$4 AND enabled<>$1 RETURNING revision,enabled`,
+            [enabled, s.orgId, revision, version],
+          );
       if (changed.rows[0]?.revision !== revision || changed.rows[0]?.enabled !== enabled)
         throw drift();
     },

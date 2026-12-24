@@ -2,9 +2,10 @@ import { useTimeout } from "@rakazo/chat-ui/hooks";
 import { Button } from "@rakazo/ui-web";
 import { Mail } from "lucide-react";
 import type { ReactNode } from "react";
-import { Component, lazy, Suspense, useCallback, useState } from "react";
+import { Component, lazy, Suspense, useCallback, useLayoutEffect, useState } from "react";
 import { lazyComponent } from "../../../lib/platform/preload-recovery";
 import { useConnection } from "./connection";
+import type { MailBridge } from "./mail-bridge";
 import type { MailState } from "./runtime";
 
 const Passport = lazy(async () => ({ default: (await import("./runtime")).Passport }));
@@ -19,11 +20,7 @@ class Boundary extends Component<{ children: ReactNode; fallback: ReactNode }> {
   }
 }
 
-type MailProps = {
-  uid: string;
-  spaceId?: string;
-  children: ReactNode;
-};
+type MailProps = { bridge?: MailBridge; uid: string; spaceId?: string; children: ReactNode };
 
 export function MailSlot(props: MailProps) {
   return <Mailbox key={JSON.stringify([props.uid, props.spaceId])} {...props} />;
@@ -61,6 +58,7 @@ function Mailbox(props: MailProps) {
 }
 
 function MailAttempt({
+  bridge,
   uid,
   spaceId,
   children,
@@ -73,12 +71,25 @@ function MailAttempt({
   // A new attempt gets a fresh lazy component, including after a rejected import.
   const [Embedded] = useState(() => lazyComponent(() => import("./runtime").then((m) => m.Mail)));
   const status = useConnection(uid, spaceId, !!spaceId);
+  const invalidate = bridge?.invalidate;
+  useLayoutEffect(() => {
+    if (
+      status.error &&
+      "status" in status.error &&
+      (status.error.status === 401 || status.error.status === 403)
+    )
+      invalidate?.();
+  }, [invalidate, status.error]);
   const [startup, settle] = useState<"pending" | MailState>("pending");
-  const onStartup = useCallback((result: MailState) => {
-    settle((previous) =>
-      previous === "forbidden" || previous === "authorization" ? previous : result,
-    );
-  }, []);
+  const onStartup = useCallback(
+    (result: MailState) => {
+      if (result === "authorization" || result === "forbidden") bridge?.invalidate();
+      settle((previous) =>
+        previous === "forbidden" || previous === "authorization" ? previous : result,
+      );
+    },
+    [bridge?.invalidate],
+  );
   if (startup !== "pending" && (status.data !== true || status.isError)) settle("pending");
   const waiting = status.isPending || (status.data === true && startup === "pending");
   useTimeout(onTimeout, waiting && !status.isError ? 8_000 : null);
@@ -108,7 +119,7 @@ function MailAttempt({
     );
   return (
     <Suspense fallback={loading}>
-      <Embedded spaceId={spaceId} onStartup={onStartup} />
+      <Embedded bridge={bridge} spaceId={spaceId} onStartup={onStartup} />
     </Suspense>
   );
 }

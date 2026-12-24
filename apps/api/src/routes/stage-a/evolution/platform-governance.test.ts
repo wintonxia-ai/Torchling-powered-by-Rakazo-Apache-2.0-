@@ -224,7 +224,12 @@ it.runIf(!!disposable)(
     const command = async (id: string, space = home) => {
       const data = await preview(id, space);
       expect(data).toMatchObject({ status: 200, id });
-      return { requestId: randomUUID(), confirm: true, diffDigest: data.diffDigest };
+      return {
+        requestId: randomUUID(),
+        confirm: true,
+        diffDigest: data.diffDigest,
+        metaToken: data.meta?.token,
+      };
     };
     const confirm = (id: string, cmd: object, space = home) =>
       request("/" + id + "/confirm", cmd, space);
@@ -510,6 +515,12 @@ it.runIf(!!disposable)(
       expect(await confirm(fresh, await command(fresh))).toMatchObject({ status: 200 });
       await sql(`INSERT INTO public.spaces(id,"organizationId",name,"createdByUserId") SELECT 'pgpa-fill-'||i,'pgpa-org','填充'||i,'pgpa-admin' FROM generate_series(1,31-(SELECT count(*)::int FROM public.space_members WHERE "userId"='pgpa-admin')) i;
  INSERT INTO public.space_members(id,"organizationId","spaceId","userId",role,"createdAt") SELECT id,"organizationId",id,"createdByUserId",'owner',now() FROM public.spaces WHERE id LIKE 'pgpa-fill-%'`);
+      // The first successful creation already consumed today’s organization allowance.
+      // Advance only the synthetic quota day to exercise the independent space limit.
+      await sql(
+        "UPDATE torchling_governance.meta_creation_daily SET quota_day=quota_day-1 WHERE org=$1 AND owner_user_id=$2 AND kind='organization'",
+        [orgId, admin],
+      );
       const requests = await Promise.all(
         origins.map((_, i) => submit("create_ai_org", { ...creation, name: "并发组织" + i })),
       );

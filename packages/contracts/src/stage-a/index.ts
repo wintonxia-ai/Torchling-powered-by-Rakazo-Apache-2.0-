@@ -8,6 +8,8 @@ export * from "./harness-envelope.js";
 export * from "./intent.js";
 export * from "./local-runtime.js";
 export * from "./permission.js";
+export * from "./policy-compiler.js";
+export * from "./policy-conflicts.js";
 export * from "./ports.js";
 export * from "./position.js";
 export * from "./prompt.js";

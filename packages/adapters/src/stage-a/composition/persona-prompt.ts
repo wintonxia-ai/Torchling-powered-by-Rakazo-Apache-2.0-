@@ -128,7 +128,7 @@ export function renderPersonaIdentity({
             );
           }),
         ]),
-    ...(!p ? [defaultExpression] : []),
+    ...(!p || separatePlatform ? [defaultExpression] : []),
   ];
   if (p) {
     lines.push(
@@ -164,6 +164,17 @@ export function renderPersonaIdentity({
     injectedChars: Array.from(text).length,
     digest: createHash("sha256").update(text).digest("hex"),
   };
+}
+
+export function injectedPersona(
+  snapshot: ReturnType<typeof freezePersona>["snapshot"],
+  text: string,
+) {
+  return Object.freeze({
+    ...snapshot,
+    digest: createHash("sha256").update(text).digest("hex"),
+    injectedChars: Array.from(text).length,
+  });
 }
 
 export function freezePersona(input: PersonaPromptInput, modeRevision: string) {

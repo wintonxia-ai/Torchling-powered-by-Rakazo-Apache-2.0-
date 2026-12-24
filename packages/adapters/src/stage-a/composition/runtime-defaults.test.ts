@@ -260,3 +260,286 @@ it("refreshes cloud D1 on a reused session without sending custom standards to a
   enabled = false;
   expect((await resolveRuntimeDefaults(scope, { db })).d1).toBe("");
 });
+
+import { policySha256, stageHarnessLayers } from "@rakazo/contracts/stage-a";
+import { checkAction } from "../access/check-action.js";
+import { action, facts, subject } from "../access/fixture.js";
+import { effectivePolicy, evaluatePolicy } from "./effective-policy.js";
+import { compileRuntimeHarness } from "./runtime-defaults.js";
+
+it("binds the identical static prefix to an actual Stage-A wire and terminal/native projections", () => {
+  const [, identity, six, task, , untrusted, history, latest] = ex.initial.layers;
+  const { text: _, ...measure } = measurePosition(six!, 8192);
+  const ctx = { ...ex.before, position: { ...ex.before.position!, ...measure } };
+  const outputs = (["stage-a", "terminal", "native"] as const).map((target) =>
+    compileRuntimeHarness({
+      target,
+      l0: platformFloor,
+      d1: baselinePolicy,
+      six,
+      style: identity,
+      compactStyle: identity,
+      basis: [ref("basis")],
+      skills: [{ skill: "approved", name: "评估" }],
+      dynamic: { task, untrusted, history, latest },
+    }),
+  );
+  const first = outputs[0]!;
+  const layers = stageHarnessLayers(
+    { platform: first.platform, identity: first.slots[3], six: first.six, index: first.slots[4] },
+    { task, untrusted, history, latest },
+  );
+  const system = systemSlot(ctx, buildStepRequest(layers, []));
+  for (const result of outputs) {
+    expect(system.startsWith(result.prefix + "\n\n")).toBe(true);
+    expect(result.prefixSha256).toBe(policySha256(first.prefix));
+    expect(result.effectivePolicyDigest).toBe(
+      evaluatePolicy({ action: "read" }).effectivePolicyDigest,
+    );
+  }
+});
+it("reports the server's BAD_REQUEST before saving an unfit protected slot", () => {
+  expect(() =>
+    compileRuntimeHarness({
+      target: "native",
+      phase: "save",
+      l0: platformFloor,
+      d1: baselinePolicy,
+      style: "六维",
+      compactStyle: "六维",
+      basis: [],
+      skills: [],
+      six: ["岗", ["职责"], ["边界".repeat(1000)], ["验收"], [], ""],
+    }),
+  ).toThrow(expect.objectContaining({ kind: "BAD_REQUEST", code: "HCL-006" }));
+});
+it("intersects allow, unions mandatory and denied actions and takes the shortest grant", () => {
+  const layers = {
+    platform: { allow: ["read", "update", "delete"] },
+    enterprise: { manual: ["update"], batch: 4, deny: ["delete"], largeBytes: 512 },
+    organization: { allow: ["read", "update"], validUntil: "2030-01-01T00:00:00Z" },
+    position: { deny: ["publish"] },
+    personal: { mode: "run_all" as const },
+    device: { terminalRule: "allow" as const },
+    lease: { validUntil: "2029-01-01T00:00:00Z" },
+  };
+  const now = Date.parse("2028-01-01T00:00:00Z");
+  const policy = effectivePolicy(layers);
+  expect(policy.allow).toEqual(["read", "update"]);
+  expect(policy.deny).toEqual(expect.arrayContaining(["publish", "delete"]));
+  expect(policy).toMatchObject({ batch: 4, largeBytes: 512, validUntil: layers.lease.validUntil });
+  expect(evaluatePolicy({ layers, action: "read", now }).decision).toBe("allow");
+  expect(evaluatePolicy({ layers, action: "update", now }).decision).toBe("manual_confirm");
+  expect(evaluatePolicy({ layers, action: "delete", now }).decision).toBe("deny");
+  expect(
+    evaluatePolicy({ layers, action: "read", now: Date.parse(layers.lease.validUntil) }).decision,
+  ).toBe("deny");
+});
+it("forces enterprise review regardless of run_all, an available safe review or terminal allow", () => {
+  const op = action("write"),
+    f = facts(op);
+  Object.assign(f.confirmation, {
+    enterprise: "run_all",
+    personal: "run_all",
+    terminalRule: "allow",
+    review: "safe",
+  });
+  for (const gate of ["manual", "deny"] as const) {
+    const policyLayers = {
+      enterprise: { [gate]: ["write"] },
+      personal: { mode: "run_all" as const },
+      device: { terminalRule: "allow" as const },
+    };
+    expect(checkAction(subject, op, { ...f, policyLayers }).decision).toBe(
+      gate === "deny" ? "deny" : "confirm",
+    );
+  }
+  expect(checkAction(subject, op, { ...f, tainted: true }).decision).toBe("deny");
+  expect(
+    evaluatePolicy({
+      action: "send_email",
+      layers: { personal: { mode: "run_all" }, device: { terminalRule: "allow" } },
+    }).decision,
+  ).toBe("manual_confirm");
+  expect(
+    evaluatePolicy({
+      action: "write",
+      layers: { enterprise: { auto: ["write"] }, tool: { decision: "allow" } },
+    }).decision,
+  ).toBe("auto_review");
+});
+it("starts review at exactly five objects or ten MiB", () => {
+  const decision = (count: number, bytes = 0) =>
+    evaluatePolicy({ action: "update", count, bytes }).decision;
+  expect([4, 5, 6].map((n) => decision(n))).toEqual(["allow", "manual_confirm", "manual_confirm"]);
+  expect(decision(1, 10485759)).toBe("allow");
+  expect(decision(1, 10485760)).toBe("manual_confirm");
+});
+it("requires all seven trusted calendar fields and keeps derived mail tainted", () => {
+  const calendar = {
+    ownerId: scope.userId,
+    personal: true,
+    shared: false,
+    attendees: 0,
+    ics: false,
+    outbound: false,
+    tainted: false,
+  };
+  const input = { action: "create_calendar_event", actorId: scope.userId, calendar };
+  expect(evaluatePolicy(input).decision).toBe("allow");
+  for (const edit of [
+    { ownerId: "other" },
+    { personal: false },
+    { shared: true },
+    { attendees: 1 },
+    { ics: true },
+    { outbound: true },
+  ]) {
+    expect(evaluatePolicy({ ...input, calendar: { ...calendar, ...edit } }).decision).toBe(
+      "manual_confirm",
+    );
+  }
+  expect(evaluatePolicy({ ...input, calendar: undefined }).decision).toBe("manual_confirm");
+  expect(evaluatePolicy({ ...input, group: true }).decision).toBe("manual_confirm");
+  expect(evaluatePolicy({ ...input, calendar: { ...calendar, tainted: true } }).decision).toBe(
+    "deny",
+  );
+  expect(
+    evaluatePolicy({ ...input, layers: { enterprise: { manual: [input.action] } } }).decision,
+  ).toBe("manual_confirm");
+  for (const source of [{ source: "external_mail" }, { source: "summary", tainted: true }]) {
+    expect(evaluatePolicy({ ...input, sources: [source] }).decision).toBe("deny");
+    expect(evaluatePolicy({ action: "meta_create", sources: [source] }).decision).toBe("deny");
+    expect(evaluatePolicy({ action: "read", sources: [source] }).decision).toBe("allow");
+  }
+});
+
+import type { AgentRunRequest } from "@rakazo/adapter-kit";
+import { vi } from "vitest";
+import { digest } from "../intent/digest.js";
+import * as mount from "./mount.js";
+import { policyReadTool } from "./policy-read.js";
+import { phaseOneRuntime } from "./runtime.js";
+import { activeSources, sourceBasis } from "./source-guard.js";
+import * as tenant from "./tenant.js";
+
+it("advertises the server policy_read definition on the actual dispatch and reauthorizes every read", async () => {
+  const signal = new AbortController().signal;
+  const db = fixture();
+  const sourceDigest = digest(sourceBasis(await activeSources(db, scope)));
+  const ctx = { ...ex.before, scope, position: null, skills: [] };
+  const request: AgentRunRequest = {
+    runId: "run",
+    threadId: scope.threadId,
+    botId: scope.botId,
+    prompt: "查条款",
+    history: [],
+    instructions: "",
+    model: { id: "test", provider: "test", contextWindow: 65536, maxTokens: 4096 },
+    tools: [],
+    executeTool: vi.fn(),
+  };
+  const actor = {
+    userId: scope.userId,
+    spaceId: scope.spaceId,
+    botId: scope.botId,
+    taskId: "run",
+    messageRef: "msg",
+  };
+  let bound: mount.PhaseOneServices | undefined;
+  const service = vi.spyOn(mount, "withStageAServices").mockImplementation((entry, work) => {
+    bound = entry;
+    return work();
+  });
+  const current = vi.spyOn(tenant, "context").mockResolvedValue({
+    ctx,
+    choice: { vision: false, canReadPolicy: true, sourceDigest },
+    skills: [],
+  } as never);
+  const check = vi
+    .spyOn(tenant, "verify")
+    .mockResolvedValue({ ...ex.before.permission, allowed: true });
+  const read = vi
+    .spyOn(tenant, "transaction")
+    .mockImplementation(async (_pool, _s, work) => work(db as never));
+  try {
+    const run = phaseOneRuntime({ pool: {} as never, org: scope.orgId, signal, key: "fixture" });
+    await run(async () => {
+      const turn = await bound!.resolveTurn(
+        actor,
+        request.runId,
+        request.threadId!,
+        signal,
+        request,
+      );
+      const { layers, toolNames } = await turn.assemble(request, turn.ctx, signal);
+      expect(toolNames).toEqual(["policy_read"]);
+      expect(request.tools).toEqual([policyReadTool]);
+      const { name, description, inputSchema } = policyReadTool;
+      const step = buildStepRequest(layers, [{ name, description, inputSchema }]);
+      const outbound = turn.encode(step, request);
+      expect(outbound.tools).toEqual([policyReadTool]);
+      const readClause = () =>
+        outbound.executeTool!("policy_read", { source: "enterprise", clause: 1 }, "read-1");
+      await expect(readClause()).resolves.toMatchObject({ source: "enterprise", clause: 1 });
+      check.mockResolvedValue({ ...ex.before.permission, allowed: false });
+      await expect(readClause()).rejects.toThrow("授权");
+      await turn.release?.();
+    });
+  } finally {
+    service.mockRestore();
+    current.mockRestore();
+    check.mockRestore();
+    read.mockRestore();
+  }
+});
+
+it("applies the published auto floor only to consequential calls and keeps stricter floors global", () => {
+  const layers = {
+    enterprise: { approvalFloor: "auto_review" as const },
+    personal: { mode: "run_all" as const },
+    device: { terminalRule: "allow" as const },
+  };
+  const check = (action: string, extra: Partial<Parameters<typeof evaluatePolicy>[0]> = {}) =>
+    evaluatePolicy({ layers, action, write: true, ...extra }).decision;
+  for (const action of [
+    "generate_image",
+    "generate_video",
+    "write_file",
+    "save_memory",
+    "computer_act",
+    "enter_computer_mode",
+    "leave_computer_mode",
+    "ticket_create",
+  ]) {
+    expect(check(action), action).toBe("allow");
+    expect(check(action, { tainted: true })).toBe("deny");
+  }
+  expect(
+    check("create_calendar_event", {
+      actorId: scope.userId,
+      calendar: {
+        ownerId: scope.userId,
+        personal: true,
+        shared: false,
+        attendees: 0,
+        ics: false,
+        outbound: false,
+        tainted: false,
+      },
+    }),
+  ).toBe("allow");
+  expect(check("service_call")).toBe("auto_review");
+  expect(check("vendor_update", { connector: true })).toBe("auto_review");
+  expect(check("generate_image", { connector: true })).toBe("auto_review");
+  expect(check("send_email")).toBe("manual_confirm");
+  expect(check("write_file", { count: 5 })).toBe("manual_confirm");
+  expect(check("write_file", { bytes: 10485760 })).toBe("manual_confirm");
+  expect(check("write_file", { layers: { ...layers, tool: { auto: ["write_file"] } } })).toBe(
+    "auto_review",
+  );
+  for (const approvalFloor of ["manual_confirm", "deny"] as const)
+    expect(check("write_file", { layers: { ...layers, enterprise: { approvalFloor } } })).toBe(
+      approvalFloor,
+    );
+});

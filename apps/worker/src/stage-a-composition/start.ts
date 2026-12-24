@@ -95,6 +95,7 @@ import { runExternalJobs } from "../external-async-jobs.js";
 import { runExternalCallbacks } from "../external-callback-outbox.js";
 import { startWorkerHealth } from "../health.js";
 import { runDraftWorker } from "../project-draft-worker.js";
+import { runEventDelivery } from "../schedule-event-delivery.js";
 import { runSkillCases } from "../skill-case-runner.js";
 import { runTorchLinkOutbox } from "../torchlink-outbox.js";
 import { dispatchRoutineWorkflows } from "../workflow-routines.js";
@@ -373,6 +374,7 @@ export async function start(
     let externalWorker: Promise<void> | undefined;
     let externalReviews: Promise<void> | undefined;
     let torchLinkWorker: Promise<void> | undefined;
+    let eventDelivery: Promise<void> | undefined;
     let draftWorker: Promise<void> | undefined;
     let routineWorkflowWorker: Promise<void> | undefined;
     let engineeringWorker: Promise<void> | undefined;
@@ -391,6 +393,7 @@ export async function start(
           await torchLinkWorker;
           await externalWorker;
           await externalReviews;
+          await eventDelivery;
           await draftWorker;
           await privateChatWorker;
           await workflowWorker;
@@ -560,6 +563,10 @@ export async function start(
     if (source.NODE_ENV === "test" && source.TORCHLING_ISOLATED_DRAFTS === "1")
       draftWorker = runDraftWorker(pool, shutdown.signal, (error) =>
         logger.error("project draft worker retry", error),
+      );
+    if (localOrg)
+      eventDelivery = runEventDelivery(pool, localOrg, shutdown.signal, () =>
+        logger.warn("Calendar reminder retry"),
       );
     if (leasePool) {
       const run = phaseOneRuntime(

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { BOT_TEMPLATES, findBotTemplate } from "@rakazo/core";
 import { z } from "zod";
 import { MAX_SPACES_PER_MEMBER, normalizeSpaceName } from "../../spaces/spaces.js";
+import { compilePublishedPolicy, readPublishedPolicy } from "./policy-artifacts.js";
 import type { ProposalContext } from "./proposal-store.js";
 
 import { accessDenied, drift, EvolutionError } from "./rollout.js";
@@ -46,6 +47,7 @@ export const personalInspectInput = z.strictObject({ targetOrgId: uuid.optional(
 export const governanceInputs = {
   create_ai_org: z.strictObject({
     ...common,
+    reviewerRef: text(180).optional(),
     orgKind: z.enum(["custom", "coding", "evolution"]).default("custom"),
     name: text(60),
     positioning: text(400),
@@ -68,7 +70,7 @@ export const governanceInputs = {
       title: text(120).default("企业规范"),
       scope: text(500).default("全企业私人和公共 Bot"),
       version: text(64),
-      content: text(32000),
+      content: text(32000).transform((s) => s.replace(/\r\n?/g, "\n")),
     }),
     z.strictObject({
       ...change,
@@ -187,6 +189,8 @@ export async function inspectPersonalGovernance(c: ProposalContext, id?: string)
   };
 }
 inspectPersonalGovernance.latestStandard = latestStandard;
+inspectPersonalGovernance.readPublishedPolicy = readPublishedPolicy;
+inspectPersonalGovernance.compilePublishedPolicy = compilePublishedPolicy;
 
 export async function governancePlan(
   c: ProposalContext,
@@ -235,6 +239,13 @@ export async function governancePlan(
       new Set(members.map((x) => x.botName.normalize("NFKC").toLowerCase())).size !== members.length
     )
       throw new EvolutionError(400, "DUPLICATE_MEMBER", "成员名称不能重复。");
+    if (members.length > 5) throw new EvolutionError(400, "META_ROLES", "含负责人在内最多五岗。");
+    if (p.reviewerRef && p.reviewerRef !== s.userId) throw accessDenied();
+    if (
+      p.reviewerRef &&
+      new Set(members.map((x) => x.initialDuties.normalize("NFKC").trim())).size !== members.length
+    )
+      throw new EvolutionError(400, "META_DUTIES", "请为每个岗位明确不同职责。");
     const b = p.initialWorkflowBlueprint;
     if (
       b &&
@@ -301,6 +312,7 @@ export async function governancePlan(
     ).rowCount
   )
     throw drift();
+  const artifact = p.mode === "publish" ? compilePublishedPolicy(p.content) : undefined;
   const next = p.mode === "publish" ? p : latest!,
     before = p.baseRevision;
   const diff = {
@@ -324,7 +336,14 @@ export async function governancePlan(
         ? "停用后普通同事不再看到该版本，新意图审查暂不引用。"
         : "确认后新意图审查按企业规范执行，全文不常驻日常对话。",
   };
-  return { revision: before, base: [team.epoch, latest], label: next.title, diff };
+  return {
+    revision: before,
+    base: artifact
+      ? [team.epoch, latest, artifact.digestSha256, artifact.rules]
+      : [team.epoch, latest],
+    label: next.title,
+    diff,
+  };
 }
 export function lineChanges(old: string | undefined, body: string) {
   const a = old?.split("\n") ?? [],

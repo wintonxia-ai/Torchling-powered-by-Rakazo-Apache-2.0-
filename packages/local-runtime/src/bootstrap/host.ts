@@ -4,6 +4,7 @@ import type { scanLocal } from "../discovery/probe-agents.js";
 import { readonlyDiscovery, runtimeVersion } from "../discovery/probe-agents.js";
 import { jobReference } from "../evidence/collect.js";
 import { EnvelopeWindow, verifyEnvelope } from "../harness/envelope.js";
+import { OutputStream, publicProgress } from "../harness/stream-dlp.js";
 import { Turn } from "../harness/turn.js";
 import type { NativeEngine, NativeScan } from "../platform/win32/full-access.js";
 import type { verifyIsolation } from "../platform/win32/isolation.js";
@@ -313,6 +314,15 @@ export function readonlyHost(
             commandId: frame.commandId,
             fence: lease.fence,
           };
+          const output = new OutputStream((itemId, text) => {
+            for (let offset = 0; offset < text.length; ) {
+              let end = Math.min(offset + 32768, text.length);
+              if (end < text.length && /[\ud800-\udbff]/.test(text.charAt(end - 1))) end--;
+              authorized();
+              update({ ...header, kind: "reply_delta", itemId, text: text.slice(offset, end) });
+              offset = end;
+            }
+          });
           const result = await turn.run(
             frame,
             {
@@ -354,18 +364,13 @@ export function readonlyHost(
               request: approval,
               progress(value) {
                 authorized();
-                update({ ...value, ...header });
+                update({ ...publicProgress(value), ...header });
               },
               delta({ channel, itemId, text }) {
                 authorized();
                 // Reasoning and tool output stay on the local device.
                 if (channel !== "message") return;
-                for (let offset = 0; offset < text.length; ) {
-                  let end = Math.min(offset + 32768, text.length);
-                  if (end < text.length && /[\ud800-\udbff]/.test(text.charAt(end - 1))) end--;
-                  update({ ...header, kind: "reply_delta", itemId, text: text.slice(offset, end) });
-                  offset = end;
-                }
+                output.push({ itemId, channel, text });
               },
               revalidate: async () => {
                 verifyEnvelope(frame, sandbox.agent, runtimeVersion);
@@ -382,7 +387,10 @@ export function readonlyHost(
               },
             },
           );
-          if (result.status === "completed" && (await task.exit).code === 0) status = "completed";
+          if (result.status === "completed" && (await task.exit).code === 0) {
+            output.finish();
+            status = "completed";
+          }
         } catch {
           status = "failed";
         }

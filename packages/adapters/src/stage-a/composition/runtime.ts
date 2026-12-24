@@ -7,9 +7,10 @@ import type {
 } from "@rakazo/contracts/stage-a";
 import {
   ExecutionContextSchema,
+  HistoryItemSchema,
   ScopeSchema,
-  StepLayersSchema,
   sameRef,
+  stageHarnessLayers,
   ToolDefinitionSchema,
 } from "@rakazo/contracts/stage-a";
 import { skillReferenceNames } from "@rakazo/core";
@@ -37,6 +38,7 @@ import {
 } from "../../runtime/pi/pi-runtime-limits.js";
 import { resolveRuntimeModel } from "../../runtime/pi/pi-runtime-models.js";
 import { WORK_REQUEST_DECISION_TOOL } from "../../tools/builtin-work.tool-definition.js";
+import { nativeApprovalId } from "../access/check-action.js";
 import { platformFloor, renderPosition, systemSlot } from "../access/position.prompt.js";
 import { evolutionGate } from "../evolution/evolution-tools.js";
 import { digest, reference } from "../intent/digest.js";
@@ -49,13 +51,15 @@ import { observer } from "./evidence.js";
 import type { PhaseOneServices } from "./mount.js";
 import { withStageAServices } from "./mount.js";
 import type { PaidTools } from "./paid-tools.js";
-import { defaultExpression } from "./persona-prompt.js";
+import { defaultExpression, injectedPersona } from "./persona-prompt.js";
+import { policyRead, policyReadTool, registerPolicyRead } from "./policy-read.js";
 import { regression } from "./regression.js";
 import { reviewServices } from "./review.js";
-import { currentSkillId } from "./runtime-defaults.js";
-import { officeSkillIndex, skillProcedure, skillTimeTail } from "./skill-version.prompt.js";
+import { currentSkillId, explicitSkill } from "./runtime-defaults.js";
+import { skillProcedure, skillTimeTail } from "./skill-version.prompt.js";
 import {
   activeSources,
+  currentPolicy,
   guardConditions,
   guardPlatform,
   guardSources,
@@ -296,6 +300,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
           scope.messageRef,
           model,
           !scope.order && !scope.skillCase && !("ownPromptOnly" in scope && scope.ownPromptOnly),
+          request.prompt,
         );
         // Only the resumed creator's execution may clear a wait left by a
         // different answerer. The persisted queue nonce binds it to this run.
@@ -413,18 +418,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
             name === "post_space_archive_receipt");
         const evolution = evolutionGate(r, s, runId);
         const mounted = skills.filter(({ ref }) => !ref.id.startsWith("builtin:"));
-        const slash = request.prompt.trimStart();
-        const hits = slash.startsWith("/")
-          ? mounted.filter((x) =>
-              [x.ref.id, x.name, x.name.replace(/^【平台内置】/u, "")].some(
-                (name) =>
-                  slash.slice(1) === name ||
-                  slash.slice(1).startsWith(`${name} `) ||
-                  slash.slice(1).startsWith(`${name}\n`),
-              ),
-            )
-          : [];
-        const named = hits.length === 1 ? hits[0]?.ref : undefined;
+        const named = explicitSkill(request.prompt, mounted)?.ref;
         return {
           ctx,
           paid,
@@ -529,40 +523,54 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                     inputSchema: def.inputSchema,
                   }),
                 );
+            if (
+              choice.canReadPolicy &&
+              s.channel === "native" &&
+              !greeting &&
+              !order &&
+              !scope.skillCase &&
+              !("ownPromptOnly" in scope && scope.ownPromptOnly)
+            ) {
+              registerPolicyRead(step, tools);
+            }
             if (paid?.computer && tools.has(paid.enter.name))
               latest.push({
                 body: managedDesktopTurnInstruction(paid.desktopRunning),
                 source: "conversation",
                 trust: "untrusted",
               });
-            const layers = StepLayersSchema.parse([
-              (choice.platform ?? platformFloor) +
-                (tools.has("work_request_decision") ? `\n${STRUCTURED_DECISION_DISCIPLINE}` : ""),
-              choice.personaIdentity ?? defaultExpression,
-              ctx.position?.six ?? null,
+            const layers = stageHarnessLayers(
               {
-                goal: order ? "执行已确认工作单" : "答复当前问题",
-                procedure: [
-                  choice.workflow,
-                  tools.has("skill_read") ? officeSkillIndex(skills) : "",
-                  !greeting && s.channel === "native" && mounted.length > 0
-                    ? skillProcedure(
-                        mounted,
-                        await transaction(r.pool, s, (db) => previousReads(db, s)),
-                        step.history,
-                      )
-                    : "",
-                ]
-                  .filter(Boolean)
-                  .join("\n"),
-                constraints: order?.constraints ?? [],
-                evidence: [],
+                platform: choice.platform ?? platformFloor,
+                identity: choice.personaIdentity ?? defaultExpression,
+                six: ctx.position?.six ?? null,
+                index: tools.has("skill_read") ? (choice.skillIndex ?? "") : "",
               },
-              [],
-              [],
-              history,
-              latest,
-            ]);
+              {
+                task: {
+                  goal: order ? "执行已确认工作单" : "答复当前问题",
+                  procedure: [
+                    choice.workflow,
+                    tools.has("work_request_decision") ? STRUCTURED_DECISION_DISCIPLINE : "",
+                    !greeting && s.channel === "native" && mounted.length > 0
+                      ? skillProcedure(
+                          mounted,
+                          await transaction(r.pool, s, (db) => previousReads(db, s)),
+                          step.history,
+                        ).replace(/\b([a-f0-9]{12})[a-f0-9]{52}\b/gi, "$1")
+                      : "",
+                  ]
+                    .filter(Boolean)
+                    .join("\n"),
+                  constraints: order?.constraints ?? [],
+                  evidence: [],
+                },
+                untrusted: [],
+                history: history.map((item) => HistoryItemSchema.parse(item)),
+                latest,
+              },
+            );
+            if (choice.persona) get(ctx).persona = injectedPersona(choice.persona, layers[1]);
             return { layers, toolNames: [...tools.keys()], reserveOut };
           },
           fit: windowPort(async () => ({
@@ -635,27 +643,37 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
             }
             return {
               ...raw,
-              executeTool: tools.has("work_request_decision")
-                ? async (name, args, id, ...rest) => {
-                    if (name !== "work_request_decision")
-                      return raw.executeTool?.(name, args, id, ...rest);
-                    signal.throwIfAborted();
-                    if (!(await authorize(ctx))) throw Error("工作单授权已失效");
-                    return transaction(r.pool, s, async (db) => {
-                      await db.query("SET LOCAL ROLE rakazo_app");
-                      return requestWorkDecision(
-                        async (sql, values) => (await db.query(sql, values)).rows,
-                        decisionActor,
-                        id,
-                        args,
-                      );
-                    });
-                  }
-                : raw.executeTool,
+              executeTool:
+                tools.has("work_request_decision") || tools.has("policy_read")
+                  ? async (name, args, id, ...rest) => {
+                      if (name === "policy_read") {
+                        signal.throwIfAborted();
+                        if (!tools.has(name) || !(await authorize(ctx)))
+                          throw Error("条款授权已失效");
+                        return transaction(r.pool, s, (db) =>
+                          policyRead(db, s, args, get(ctx).sourceDigest),
+                        );
+                      }
+                      if (name !== "work_request_decision" || !tools.has(name))
+                        return raw.executeTool?.(name, args, id, ...rest);
+                      signal.throwIfAborted();
+                      if (!(await authorize(ctx))) throw Error("工作单授权已失效");
+                      return transaction(r.pool, s, async (db) => {
+                        await db.query("SET LOCAL ROLE rakazo_app");
+                        return requestWorkDecision(
+                          async (sql, values) => (await db.query(sql, values)).rows,
+                          decisionActor,
+                          id,
+                          args,
+                        );
+                      });
+                    }
+                  : raw.executeTool,
               tools: raw.tools.filter(
                 (t) =>
                   tools.has(t.name) &&
                   (paid?.accepts(t) ||
+                    t === policyReadTool ||
                     t.name === "skill_read" ||
                     t.name === "delegate_member" ||
                     t.name === "work_request_decision" ||
@@ -715,7 +733,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
           if (!(await authorize(ctx))) return;
           if (!ctx.skills.some((skill) => sameRef(skill, ref))) return;
           const fresh = await transaction(r.pool, ctx.scope, (db) =>
-            authority(r, db, ctx.scope, ctx.trace),
+            authority(r, db, ctx.scope, ctx.trace, ctx.skills),
           );
           const found = fresh.projected.find(
             (x) => x.skill === ref.id && x.revision === ref.rev && x.version === ref.digest,
@@ -848,15 +866,18 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
             abort.throwIfAborted();
             const args = input.args ?? {};
             checkModelData(args, null);
-            guardSources(await currentSources(ctx), args);
+            const sources = await currentSources(ctx);
+            guardSources(sources, args);
+            const rules = currentPolicy(sources);
             const bounded = paid?.permits(input.name) && (await paid.current());
             if (bounded && !currentStep().tools.some((t) => t.name === input.name))
               throw Error("工具不属于当前模型");
             return {
+              approvalId: nativeApprovalId(ctx.trace.runId, input.id),
               policy: {
                 ref: reference("policy", ctx.authEpoch, ctx.identity),
-                batch: 5,
-                largeBytes: 65536,
+                batch: rules?.batch ?? 5,
+                largeBytes: Math.min(65536, rules?.largeBytes ?? Infinity),
                 mandatory: ["tool", "commit"],
                 ...(bounded ? { [fundedTool]: input.name } : {}),
               },
@@ -886,7 +907,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
               checkedFacts(
                 db,
                 ctx,
-                await authority(r, db, ctx.scope, ctx.trace),
+                await authority(r, db, ctx.scope, ctx.trace, ctx.skills),
                 effect,
                 ctx.selectedModel!,
                 funded,

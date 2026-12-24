@@ -189,10 +189,14 @@ async function show(path: string, text: string) {
     { timeout: 15000 },
   );
 }
-it("P2-AC-05 pins all seven mount artifacts and scopes global selectors", () => {
+it("P2-AC-05 pins mount 2.6.0 and its seven dist artifacts and scopes global selectors", () => {
   const dir = join(import.meta.dirname, "../../../vendor/torchlink-mount");
   const info = JSON.parse(readFileSync(join(dir, "provenance.json"), "utf8"));
-  expect(info.commit).toBe("d89382b2bed0868ae801229b4a1231f8f45642dc");
+  expect(info.commit).toBe("edfb8d6374bb13cfaacaa1150d276a5a86ad7e7c");
+  expect(info.version).toBe("2.6.0");
+  expect(info.packageJsonSha256).toBe(
+    "2773f2f79c9c42f86a7bcd86bcdd3ffbedb7e43881e3f1d73b4befc4dff86337",
+  );
   expect(Object.keys(info.sha256)).toHaveLength(7);
   for (const [name, expected] of Object.entries(info.sha256))
     expect(

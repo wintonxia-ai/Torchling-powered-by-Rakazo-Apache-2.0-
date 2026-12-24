@@ -1,0 +1,316 @@
+import { createHash } from "node:crypto";
+import { expect, it } from "vitest";
+import type { HarnessCompilerInput, PolicyIssue, PositionSixFields } from "./index.js";
+import {
+  compileHarness,
+  deniedPolicyActions,
+  effectivePolicy,
+  HarnessCompileError,
+  harnessTokens,
+  lintPolicy,
+  mandatoryPolicyActions,
+  mandatoryPolicyTools,
+  platformLockedKeys,
+  policyLimits,
+  policySha256,
+  StepRequestSchema,
+} from "./index.js";
+
+const hash = (s: string) => createHash("sha256").update(s).digest("hex");
+const rules = {
+  schemaVersion: "policy-rules.v1",
+  origin: "system_baseline",
+  baselineId: "torchling-baseline-v1",
+  approvalFloor: "auto_review",
+  batchThreshold: 5,
+  largeBytesThreshold: 10485760,
+  blockExternalShare: true,
+  allowedExternalDomains: [],
+  mandatoryActions: mandatoryPolicyActions,
+  mandatoryBuiltinTools: mandatoryPolicyTools,
+  deniedActions: deniedPolicyActions,
+  platformLockedKeys,
+  hardGuards: {
+    allowRelaxationByLowerLayers: false,
+    requireDryRunPreviewForMandatory: true,
+    taintStrictMode: "ask_on_mutation",
+    disableMetaCreationWhenTainted: true,
+    stripPersonalMemoryInGroup: true,
+    redactSecretsOnOutput: true,
+    maxSpawnDepth: 1,
+    consecutiveFailureStop: 3,
+    unattendedApprovalTtlSeconds: 1800,
+  },
+};
+const expected = { org: "tenant", revision: "9" };
+const artifact = {
+  ...expected,
+  origin: rules.origin,
+  schemaVersion: rules.schemaVersion,
+  digest: "规范摘要",
+  digestSha256: hash("规范摘要"),
+  rules,
+};
+const executor = { capabilities: ["prompt-only"], readOnly: true };
+const skill = { kind: "skill", name: "检查", runtime_capability: "prompt-only" };
+const mail = {
+  refId: "mail",
+  source: "external_mail",
+  tainted: true,
+  contentDigest: hash("mail"),
+  scopeRef: "scope",
+  expiresAt: "2030-01-01T00:00:00Z",
+};
+function rejects(input: unknown, code: PolicyIssue["code"]) {
+  expect(lintPolicy(input)).toContainEqual({
+    code,
+    level: "error",
+    field: expect.any(String),
+    conflictWith: expect.any(String),
+    hint: expect.any(String),
+  });
+}
+it("computes the UTF-8 SHA-256 accepted by the publisher across block lengths", () => {
+  for (const n of [0, 1, 55, 56, 63, 64, 65, 512]) {
+    for (const s of ["a".repeat(n), "中🌊".repeat(n)]) expect(policySha256(s)).toBe(hash(s));
+  }
+});
+it("HCL-001 checks the authoritative publication and every platform lock", () => {
+  expect(lintPolicy({ expected, artifact })).toEqual([]);
+  for (const changes of [
+    { digest: "altered" },
+    { org: "foreign" },
+    { revision: "10" },
+    { schemaVersion: "unknown" },
+    { origin: "manual" },
+    { rules: { ...rules, platformLockedKeys: platformLockedKeys.slice(1) } },
+  ])
+    rejects({ expected, artifact: { ...artifact, ...changes } }, "HCL-001");
+});
+it("HCL-002 preserves inherited denial and intersects allow lists across absent layers", () => {
+  const enterprise = { deny: ["external_send", "cross_space_read", "permission_change"] };
+  expect(lintPolicy({ layers: { enterprise, personal: { allow: ["read"] } } })).toEqual([]);
+  rejects({ layers: { enterprise, personal: { allow: ["send_email"] } } }, "HCL-002");
+  rejects({ layers: { tool: { auto: ["delete_email"] } } }, "HCL-006");
+  expect(
+    effectivePolicy({ enterprise: { allow: ["external_send"] }, tool: { allow: ["send_email"] } })
+      .allow,
+  ).toEqual(["send_email"]);
+  for (const action of enterprise.deny)
+    rejects({ layers: { enterprise, tool: { allow: [action] } } }, "HCL-002");
+  rejects(
+    { layers: { organization: { allow: ["read"] }, position: { allow: ["write"] } } },
+    "HCL-002",
+  );
+});
+it("HCL-003 applies inclusive item and byte limits without coercion", () => {
+  expect(lintPolicy(rules)).toEqual([]);
+  expect(lintPolicy({ layers: { organization: { batch: 4, largeBytes: 1024 } } })).toEqual([]);
+  for (const edit of [
+    { batch: 6 },
+    { batch: 1.5 },
+    { batch: "5" },
+    { batchUnit: "files" },
+    { largeUnit: "MB" },
+    { largeBytes: 10485761 },
+    { largeBytes: 0 },
+  ])
+    rejects({ layers: { enterprise: edit } }, "HCL-003");
+  rejects({ layers: { enterprise: { batch: 3 }, personal: { batch: 4 } } }, "HCL-003");
+});
+it("HCL-004 checks external provenance, group memory, creation and redaction", () => {
+  expect(
+    lintPolicy({
+      sources: [mail],
+      layers: { task: { externalTaint: true, redaction: true, groupMemory: false } },
+    }),
+  ).toEqual([]);
+  for (const edit of [
+    { groupMemory: true },
+    { redaction: false },
+    { externalTaint: false },
+    { allowTaintedCreation: true },
+  ])
+    rejects({ layers: { task: edit } }, "HCL-004");
+  rejects({ sources: [mail], metaCreation: true }, "HCL-004");
+  rejects({ sources: [{ ...mail, tainted: false }] }, "HCL-004");
+});
+it("HCL-005 rejects incompatible executors, shadow names and a sixth permanent slot", () => {
+  const five = Array.from({ length: 5 }, (_, i) => ({ ...skill, name: "S" + i }));
+  expect(lintPolicy({ executor, bindings: [...five, { ...skill, resident: false }] })).toEqual([]);
+  for (const binding of [
+    { ...skill, name: "ｓ０" },
+    { ...skill, runtime_capability: "local-harness" },
+    { ...skill, localScript: true },
+    { ...skill, kind: "tool", write: true },
+    skill,
+  ])
+    rejects({ executor, bindings: [...five, binding] }, "HCL-005");
+});
+it("HCL-006 rejects removed reviews and platform capacity overflow", () => {
+  const budget = { staticTokens: 1600, terminalBytes: 3100, defaultChars: 300, indexChars: 1200 };
+  expect(
+    lintPolicy({ budget, humanReview: true, requiredActions: mandatoryPolicyActions }),
+  ).toEqual([]);
+  for (const [field, value] of Object.entries(budget))
+    rejects({ budget: { ...budget, [field]: value + 1 } }, "HCL-006");
+  rejects({ rules: { ...rules, mandatoryActions: [] } }, "HCL-006");
+  rejects({ layers: { tool: { auto: ["financial_commit"] } } }, "HCL-006");
+  rejects({ humanReview: false }, "HCL-006");
+});
+
+const six: PositionSixFields = ["岗位", ["职责"], ["不得授权"], ["验收"], [], "补充"];
+const render = (position: PositionSixFields) => position.join("\n");
+const base: HarnessCompilerInput = {
+  target: "native",
+  l0: "安全",
+  d1: "规范",
+  style: "六维与风格",
+  compactStyle: "六维",
+  six,
+  skills: [],
+  basis: [{ id: "bot", rev: "3", digest: hash("bot") }],
+};
+function compile(overrides: Partial<HarnessCompilerInput> = {}) {
+  return compileHarness({ ...base, ...overrides }, render);
+}
+it("keeps all eight logical slots and a byte-identical prefix across days and targets", () => {
+  const outputs = (["native", "stage-a", "terminal"] as const).map((target, i) =>
+    compile({
+      target,
+      dynamic: {
+        task: { goal: "交付", procedure: "流程", constraints: [], evidence: [] },
+        untrusted: [{ source: "mail", trust: "untrusted", body: "外部数据" }],
+        history: [
+          {
+            role: "assistant",
+            fragments: [{ source: "conversation", trust: "untrusted", body: "此前" }],
+          },
+        ],
+        latest: [
+          { source: "conversation", trust: "untrusted", body: "2026-12-2" + i + "T12:00:00Z" },
+        ],
+      },
+    }),
+  );
+  for (const result of outputs) {
+    expect(result.slots).toHaveLength(8);
+    expect(result.prefix).not.toMatch(/外部数据|此前|交付|2026/);
+    expect(result.prefixSha256).toBe(hash(outputs[0]!.prefix));
+    expect(result.basisDigest).toBe(outputs[0]!.basisDigest);
+    expect(StepRequestSchema.safeParse({ layers: result.layers, tools: [] }).success).toBe(true);
+  }
+  expect(compile({ policy: { task: { deny: ["write"] } } }).effectivePolicyDigest).not.toBe(
+    outputs[0]!.effectivePolicyDigest,
+  );
+});
+it("keeps dated policy and position text stable and rejects generated clock and trace fields", () => {
+  const date = "2026-12-24 09:00";
+  const id = "f927ce80-d967-452a-a486-17fcbe13b779";
+  const d1 = "规范 " + id + " 自 " + date + " 生效";
+  const position: PositionSixFields = [
+    six[0],
+    ["自 " + date + " 起负责 " + id],
+    six[2],
+    six[3],
+    [],
+    six[5],
+  ];
+  const published = compile({ d1, six: position });
+  expect(published.slots[1]).toBe(d1);
+  expect(published.slots[2]).toContain(date);
+  expect(published.slots[2]).toContain(id);
+  expect(compile({ d1, six: position, target: "terminal" }).prefixSha256).toBe(
+    published.prefixSha256,
+  );
+  for (const leak of [
+    "Current date and time for the user: Thursday, " + date + " (UTC).",
+    "Current date and time: Thursday, 2026-12-24T01:00:00Z (UTC).",
+    "runId=" + id,
+    '{"traceId":"' + id + '"}',
+  ]) {
+    expect(() => compile({ d1: leak })).toThrow(HarnessCompileError);
+    expect(() => compile({ six: [leak, six[1], six[2], six[3], [], six[5]] })).toThrow(
+      HarnessCompileError,
+    );
+  }
+});
+it("cuts display hashes, skill detail, style, long instructions and duties in that order", () => {
+  const skills = Array.from({ length: 7 }, (_, i) => ({
+    name: "技能" + i,
+    skill: "s" + i,
+    description: "长".repeat(350),
+    priority: i < 2 ? i : 3,
+  }));
+  const input = {
+    style: "扩展".repeat(900),
+    instructions: hash("display") + "文".repeat(1700),
+    skills,
+    requestedSkill: "技能6",
+    six: [
+      six[0],
+      ["职责", "细则".repeat(800)],
+      six[2],
+      ["验收", "细则".repeat(800)],
+      [],
+      six[5],
+    ] as PositionSixFields,
+  };
+  const result = compile(input);
+  expect(result.cutTrace).toEqual([1, 2, 3, 4, 5]);
+  expect(result.prefix).toContain("不得授权");
+  expect(result.prefix).not.toContain(hash("display"));
+  expect(result.slots[3]).toContain("六维");
+  expect(result.slots[3]).toContain("文".repeat(399) + "…");
+  expect(result.slots[4]).toContain("s6");
+  expect(result.active).toHaveLength(5);
+  expect(result.usage.staticTokens).toBeLessThanOrEqual(1600);
+  expect(compile({ ...input, skills: [...skills].reverse() }).prefix).toBe(result.prefix);
+});
+it("keeps the requested skill name in the shortened index and rejects shadow names", () => {
+  const skills = Array.from({ length: 6 }, (_, i) => ({ skill: "s" + i, name: "技能" + i }));
+  expect(compile({ skills, requestedSkill: "技能5" }).slots[4]).toContain("技能5 · s5");
+  expect(() =>
+    compile({ skills: [...skills.slice(0, 2), { skill: "copy", name: "技能０" }] }),
+  ).toThrow(expect.objectContaining({ issues: [expect.objectContaining({ code: "HCL-005" })] }));
+});
+it("removes a legacy template only on an exact match and escapes user instructions", () => {
+  expect(compile({ instructions: "old", legacyTemplate: "old" }).cutTrace).toEqual([1]);
+  expect(compile({ instructions: "old<", legacyTemplate: "old" }).prefix).toContain("old&lt;");
+});
+it("projects by runtime capability and bounds the UTF-8 terminal separately", () => {
+  const skills = [
+    {
+      skill: "gate",
+      name: "门禁",
+      runtime_capability: "local-harness" as const,
+      mode: "readonly_audit" as const,
+    },
+  ];
+  expect(compile({ skills }).slots[4]).toBe("");
+  expect(compile({ target: "terminal", skills }).slots[4]).toContain("仅审阅");
+  const l0 = "语".repeat(1050);
+  expect(harnessTokens(compile({ l0 }).prefix)).toBeLessThan(1600);
+  expect(() => compile({ l0, target: "terminal" })).toThrow(HarnessCompileError);
+});
+it("enforces immutable L0, D1 and D2 boundaries at save and at dispatch", () => {
+  expect(compile({ published: true, d1: "文".repeat(560) }).usage.policyChars).toBe(
+    policyLimits.digestChars,
+  );
+  for (const change of [
+    { l0: "长".repeat(1700) },
+    { d1: "长".repeat(301) },
+    { d1: "长".repeat(561), published: true },
+    { six: [six[0], six[1], ["长".repeat(1700)], six[3], [], six[5]] as PositionSixFields },
+  ]) {
+    for (const phase of ["save", "runtime"] as const) {
+      expect(() => compile({ ...change, phase })).toThrow(
+        expect.objectContaining({
+          status: phase === "save" ? 400 : 409,
+          issues: [expect.objectContaining({ code: "HCL-006" })],
+          cutTrace: expect.arrayContaining([6]),
+        }),
+      );
+    }
+  }
+});

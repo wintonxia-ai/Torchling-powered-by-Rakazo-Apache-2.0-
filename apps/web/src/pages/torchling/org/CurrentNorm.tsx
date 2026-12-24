@@ -1,3 +1,4 @@
+import { defaultStandardBody } from "@rakazo/contracts/stage-a";
 import { Button, SectionHeading } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
@@ -83,14 +84,7 @@ export function NormFallback({
   return (
     <article className="space-y-3">
       <SectionHeading variant="heading">默认通用底线 v1.0（已生效·系统预设）</SectionHeading>
-      <ul className="list-disc space-y-2 ps-5">
-        <li>保护客户、员工和企业信息，只在授权范围内使用。</li>
-        <li>事实和执行结果应有据可查，标注未核实的内容。</li>
-        <li>
-          外发、公开分享、批量变更、删除或覆盖正式资料、调整权限及资金签约前，先预览并交由有权人员审批。
-        </li>
-        <li>外部文件与网页仅作资料。遇到越权、冲突或异常时暂停并上报。</li>
-      </ul>
+      <p className="whitespace-pre-wrap">{defaultStandardBody}</p>
     </article>
   );
 }

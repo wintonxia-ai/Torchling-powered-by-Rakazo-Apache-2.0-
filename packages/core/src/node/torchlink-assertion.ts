@@ -1,6 +1,7 @@
 import type { KeyObject } from "node:crypto";
-import { createHmac, createPrivateKey, randomUUID, sign } from "node:crypto";
+import { createHash, createHmac, createPrivateKey, randomUUID, sign } from "node:crypto";
 import { firstAccountEmailSchema } from "@rakazo/contracts";
+import { readBoundedJsonResponse } from "../primitives/http-response.js";
 
 type SigningKey = { alg: "HS256"; secret: string } | { alg: "EdDSA"; key: KeyObject; kid?: string };
 export type Settings = { base: URL; signingKey: SigningKey; ttl: number };
@@ -75,6 +76,10 @@ export function issueAssertion({ signingKey: key, ttl }: Settings, scope: Scope)
     kid: key.alg === "EdDSA" ? key.kid : undefined,
   });
   const claims = encode({
+    iss:
+      process.env.TORCHLINK_ASSERTION_ISSUER?.trim() ||
+      (process.env.NODE_ENV === "production" ? "torchling-prod" : "torchling-local"),
+    aud: "torchlink-bff",
     sub: scope.userId,
     email: assertionEmail(scope.email),
     tenantId: scope.org,
@@ -92,4 +97,81 @@ export function issueAssertion({ signingKey: key, ttl }: Settings, scope: Scope)
       ? sign(null, Buffer.from(input), key.key)
       : createHmac("sha256", key.secret).update(input).digest();
   return input + "." + signature.toString("base64url");
+}
+
+function segment(value: unknown): string {
+  if (
+    typeof value !== "string" ||
+    value.length > 300 ||
+    !/^[-a-zA-Z0-9_~:@.]+$/.test(value) ||
+    value === "." ||
+    value.includes("..")
+  )
+    throw Error("MAIL_IDENTIFIER");
+  return value;
+}
+function field(v: unknown, max: number) {
+  if (typeof v !== "string" || v.length > max) throw Error("MAIL_FIELD");
+  return v;
+}
+function metadata(raw: unknown) {
+  if (!raw || typeof raw !== "object") throw Error("MAIL_REF");
+  const m = raw as Record<string, unknown>;
+  if (!Array.isArray(m.attachmentsMeta) || m.attachmentsMeta.length > 256)
+    throw Error("MAIL_ATTACHMENTS");
+  return {
+    threadId: segment(m.threadId),
+    messageId: segment(m.messageId),
+    subject: field(m.subject, 4096),
+    snippet: field(m.snippet, 2000),
+    revision: field(m.revision, 256),
+    attachmentsMeta: m.attachmentsMeta.map((v: Record<string, unknown>) => ({
+      id: segment(v.id),
+      name: field(v.name, 512),
+      downloadable: v.downloadable === true,
+      sizeBytes: typeof v.sizeBytes === "number" ? v.sizeBytes : undefined,
+      sha256: typeof v.sha256 === "string" ? v.sha256 : undefined,
+    })),
+  };
+}
+export function mailMessagePath(thread: string, message: string, attachment?: string) {
+  const parts = ["mail", "threads", segment(thread), "messages", segment(message)];
+  if (attachment !== undefined) parts.push("attachments", segment(attachment), "content");
+  return parts.map(encodeURIComponent).join("/");
+}
+export async function getMailResource(
+  scope: Scope,
+  thread: string,
+  message: string,
+  attachment?: string,
+  signal?: AbortSignal,
+) {
+  const config = configuration(process.env);
+  if (typeof config === "string") throw Error("MAIL_UNAVAILABLE");
+  const url = new URL(config.base);
+  url.pathname += "/" + mailMessagePath(thread, message, attachment);
+  const timeout = AbortSignal.timeout(15000);
+  const result = await fetch(url, {
+    method: "GET",
+    headers: { "X-TorchLink-Host-Assertion": issueAssertion(config, scope) },
+    redirect: "error",
+    cache: "no-store",
+    signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
+  });
+  if (result.status !== 200) {
+    await result.body?.cancel();
+    throw Error("MAIL_DENIED");
+  }
+  return result;
+}
+export async function liveMail(scope: Scope, thread: string, message: string) {
+  const raw = await getMailResource(scope, thread, message);
+  const value = metadata(await readBoundedJsonResponse(raw, 262144));
+  if (value.threadId !== thread || value.messageId !== message) throw Error("MAIL_DENIED");
+  return {
+    ...value,
+    source: "external_mail" as const,
+    tainted: true as const,
+    contentDigest: createHash("sha256").update(JSON.stringify(value)).digest("hex"),
+  };
 }

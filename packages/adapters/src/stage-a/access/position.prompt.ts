@@ -138,13 +138,16 @@ const oldMarker = "本轮岗位核对";
 export function hasPositionCopy(s: string) {
   return s.includes(oldMarker) || positionLabels.some((label) => s.includes(`【${label}】`));
 }
-export function instructionSlot(value: string) {
+export function cleanInstructions(value: string) {
   let text = value
     .replace(/\p{Cf}/gu, "")
     .replaceAll(oldMarker, "")
     .replaceAll(platformFloor, "");
   for (const label of positionLabels) text = text.replaceAll("【" + label + "】", "");
-  text = text
+  return hasPositionCopy(text) ? "" : text.trim();
+}
+export function instructionSlot(value: string) {
+  const text = cleanInstructions(value)
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
@@ -200,8 +203,8 @@ export function systemSlot(ctx: ExecutionContext, raw: StepRequest) {
   // History and latest remain protocol messages, never promoted into the system slot.
   return [
     platform,
-    identity,
     rendered?.text,
+    identity,
     JSON.stringify(task),
     JSON.stringify(skills),
     JSON.stringify(memory),

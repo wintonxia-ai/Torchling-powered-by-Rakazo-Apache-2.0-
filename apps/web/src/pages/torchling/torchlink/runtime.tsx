@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   BotCommunicationPassportCard,
   HttpDataAdapter,
   TorchlingMount,
 } from "../../../vendor/torchlink-mount";
+import type { MailBridge } from "./mail-bridge";
 import "../../../vendor/torchlink-mount/style.css";
 import { BotMailboxProvisionBar } from "./BotMailboxProvisionBar";
 import { adapterOptions, apiBaseUrl } from "./connection";
@@ -16,18 +17,27 @@ function useAdapter(spaceId?: string) {
 export type MailState = "ready" | "failed" | "authorization" | "forbidden";
 type Startup = (result: MailState) => void;
 
-function mailOptions(spaceId: string, signal: AbortSignal, settle: Startup) {
+function mailOptions(
+  spaceId: string,
+  signal: AbortSignal,
+  settle: Startup,
+  reads: { current: AbortController },
+) {
   const options = adapterOptions(spaceId, signal);
   return {
     ...options,
     fetchImpl: async (input: RequestInfo | URL, init?: RequestInit) => {
-      const response = await options.fetchImpl(input, init);
+      const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+      const signal =
+        method.toUpperCase() === "GET"
+          ? AbortSignal.any([reads.current.signal, ...(init?.signal ? [init.signal] : [])])
+          : init?.signal;
+      const response = await options.fetchImpl(input, { ...init, signal });
       if (response.ok) return response;
       // The embedded client prints upstream messages verbatim, even after startup.
       const path = new URL(input instanceof Request ? input.url : String(input), location.origin)
         .pathname;
-      const admission = path === apiBaseUrl + "/session/me" || path === apiBaseUrl + "/bootstrap";
-      if (admission && (response.status === 401 || response.status === 403))
+      if (response.status === 401 || response.status === 403)
         settle(response.status === 401 ? "authorization" : "forbidden");
       return Response.json(
         {
@@ -42,21 +52,41 @@ function mailOptions(spaceId: string, signal: AbortSignal, settle: Startup) {
   };
 }
 
-// The mount has no ready callback. Observe its own validated reads without issuing
+// Observe startup reads as a fallback without issuing
 // a second session request or inspecting rendered text.
 class MailAdapter extends HttpDataAdapter {
+  private mailboxId?: string;
   private readonly pending = new Set(["session", "control", "sync"]);
   constructor(
     spaceId: string,
     signal: AbortSignal,
     private readonly settle: Startup,
+    private readonly reads = { current: new AbortController() },
   ) {
-    super(mailOptions(spaceId, signal, settle));
+    super(mailOptions(spaceId, signal, settle, reads));
+  }
+  stopReads() {
+    this.reads.current.abort();
+    this.reads.current = new AbortController();
   }
 
   private async observe(step: string, request: Promise<unknown>) {
     try {
       const result = await request;
+      // The mount emits ready once per session. Check every subsequent heartbeat before it can render another mailbox.
+      if (
+        step === "session" &&
+        result &&
+        typeof result === "object" &&
+        "mailboxId" in result &&
+        typeof result.mailboxId === "string"
+      ) {
+        if (this.mailboxId && this.mailboxId !== result.mailboxId) {
+          this.settle("forbidden");
+          throw Error("mailbox changed");
+        }
+        this.mailboxId = result.mailboxId;
+      }
       if (this.pending.delete(step) && !this.pending.size) this.settle("ready");
       return result;
     } catch (error) {
@@ -82,7 +112,15 @@ class MailAdapter extends HttpDataAdapter {
   }
 }
 
-export function Mail({ spaceId, onStartup }: { spaceId: string; onStartup: Startup }) {
+export function Mail({
+  spaceId,
+  onStartup,
+  bridge,
+}: {
+  spaceId: string;
+  onStartup: Startup;
+  bridge?: MailBridge;
+}) {
   const navigate = useNavigate();
   const [adapter, setAdapter] = useState<MailAdapter>();
   useEffect(() => {
@@ -94,6 +132,10 @@ export function Mail({ spaceId, onStartup }: { spaceId: string; onStartup: Start
     );
     return () => controller.abort();
   }, [spaceId, onStartup]);
+  const visible = bridge?.visible ?? true;
+  useLayoutEffect(() => {
+    if (!visible) adapter?.stopReads();
+  }, [visible, adapter]);
   const openBot = useCallback(
     (botId?: string) =>
       navigate(
@@ -106,6 +148,10 @@ export function Mail({ spaceId, onStartup }: { spaceId: string; onStartup: Start
   if (!adapter) return null;
   return (
     <TorchlingMount
+      ref={bridge?.handle}
+      visible={bridge?.visible ?? true}
+      hostCapabilities={bridge?.capabilities}
+      onHostAction={bridge?.action}
       hostMode="torchling-embedded"
       apiBaseUrl={apiBaseUrl}
       adapter={adapter}

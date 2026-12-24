@@ -6,7 +6,7 @@ import type { RunContext } from "../runs/assembly/run-context.js";
 import { isRunTainted } from "../runs/assembly/run-context.js";
 import type { ToolCall } from "../runs/tools/run-tool-gate.js";
 import type { MetaIntent } from "./meta-creation.prompt.js";
-import { metaCreationSkills } from "./meta-creation.prompt.js";
+import { metaCreationSkills, organizationCreator } from "./meta-creation.prompt.js";
 
 const privateTermDomain = "torchling:l0:private:v1:";
 export const privateTermDigests = Object.freeze([
@@ -227,14 +227,23 @@ async function eligibleActor(ctx: RunContext, org: string) {
   return roles.some((r) => r.key === "personal-main") && !roles.some((r) => r.id === "ROLE-012");
 }
 
-export async function metaPreview(ctx: RunContext, name: MetaIntent) {
+export async function metaPreview(
+  ctx: RunContext,
+  name: MetaIntent | typeof organizationCreator.name,
+) {
   if (!(await eligibleActor(ctx, companyWorkspaceOrg() ?? "")))
     return { error: "当前会话不能使用元创造技能。" };
-  return { name, content: metaCreationSkills[name].body, readOnly: true, previewOnly: true };
+  return {
+    name,
+    content:
+      name === organizationCreator.name ? organizationCreator.body : metaCreationSkills[name].body,
+    readOnly: true,
+    previewOnly: true,
+  };
 }
 
 /** Every execution and approved replay enters here. Neither args nor Auto Review
- * can supply a reservation. No atomic, owner/day-scoped reserve API exists yet. */
+ * can supply a reservation. Only the separate evolution transaction may consume a one-use confirmation. */
 export async function guardCreation(
   kind: CreationKind,
   ctx: RunContext,
@@ -275,4 +284,37 @@ export async function guardCreation(
     call.args,
   );
   return { error: reason ?? "缺少原子写入授权", code: "META_WRITE_BLOCKED", previewOnly: true };
+}
+
+/** Reject direct mail references and all transitive wrappers, including summaries. */
+export function hasUntrustedMailRef(value: unknown): boolean {
+  const pending: unknown[] = [value],
+    seen = new WeakSet<object>();
+  while (pending.length) {
+    const current = pending.pop();
+    if (
+      typeof current === "string" &&
+      /UntrustedMailRef|untrusted[_-]?mail|mail_reference_grant|external_mail|外部邮件 · /i.test(
+        current,
+      )
+    )
+      return true;
+    if (!current || typeof current !== "object" || seen.has(current)) continue;
+    seen.add(current);
+    for (const [key, v] of Object.entries(current)) {
+      if (
+        (/^(?:untrustedMailRef|mailRef|mailReferences|externalMail|taint|tainted|untrusted|derivedFromMail)$/i.test(
+          key,
+        ) &&
+          v !== false &&
+          v != null) ||
+        v === "external_mail" ||
+        v === "untrusted" ||
+        v === "untrusted_mail_ref"
+      )
+        return true;
+      pending.push(v);
+    }
+  }
+  return false;
 }

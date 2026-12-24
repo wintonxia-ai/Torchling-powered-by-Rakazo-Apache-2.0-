@@ -15,6 +15,8 @@ export function useConnection(uid: string, spaceId?: string, enabled = true) {
         signal,
         headers: spaceHeaders(spaceId),
       });
+      if (response.status === 401 || response.status === 403)
+        throw Object.assign(new Error("邮箱访问已失效"), { status: response.status });
       if (response.status === 404 || response.status === 501) return null;
       if (!response.ok) throw new Error("无法读取连接状态");
       const status: unknown = await response.json();

@@ -18,6 +18,7 @@ import type { ConnectedSection } from "./model";
 const { subscribe } = vi.hoisted(() => ({ subscribe: vi.fn() }));
 
 vi.mock("../../../lib/query/rpc", () => ({
+  selectedSpaceId: () => "s1",
   rpc: { notifications: { subscribe } },
   recheckSessionOnUnauthorized: vi.fn(),
 }));
@@ -617,7 +618,10 @@ it("switches month, week and day with an independent calendar filter and search"
   expect(container.querySelectorAll('[aria-label="迷你月历"] button[aria-pressed]')).toHaveLength(
     42,
   );
-  expect(container.querySelectorAll('[aria-label="月视图"] button')).toHaveLength(42);
+  expect(container.querySelectorAll('[aria-label="月视图"] button[aria-pressed]')).toHaveLength(42);
+  expect(
+    container.querySelectorAll('[aria-label="月视图"] button:not([aria-pressed])'),
+  ).toHaveLength(2);
   const choice = container.querySelector<HTMLElement>('[role="checkbox"][aria-label="团队安排"]')!;
   await act(async () => choice.click());
   expect(container.textContent).not.toContain("团队同步");
@@ -908,7 +912,9 @@ it.each(["mail", "calendar"] as const)(
       expect(dialog.textContent).not.toContain("读书会邀请");
     } else {
       expect(dialog.querySelectorAll('[role="checkbox"]')).toHaveLength(2);
-      expect(dialog.querySelectorAll('[aria-label="月视图"] button')).toHaveLength(42);
+      expect(dialog.querySelectorAll('[aria-label="月视图"] button[aria-pressed]')).toHaveLength(
+        42,
+      );
       expect(dialog.textContent).toContain("示例跨日交流会");
       expect(dialog.textContent).toContain("示例小组讨论");
       await act(async () =>

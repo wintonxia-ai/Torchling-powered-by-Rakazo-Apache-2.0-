@@ -567,3 +567,21 @@ export const fleetTools: ConnectorTool[] = [
     },
   },
 ];
+
+// These thin tools are mounted only by the lease-bound evolution gate, never as direct writes.
+export const orgProposalTools = {
+  create_ai_org: {
+    name: "propose_ai_org",
+    description:
+      "拟建私人组织。含负责人一至五岗，写明目标、交付边界、异常即停条件，由本人具名复核。",
+  },
+  workflow: {
+    name: "propose_org_workflow",
+    description:
+      "拟定组织流程。交付前一节点必须由本人复核，reviewNodeId 指定该节点，更新须给出 baseVersion。",
+  },
+  member_bot: {
+    name: "propose_org_member_assign",
+    description: "拟新增或编入本人的 Bot。已有成员优先复用，权限不得扩大。",
+  },
+} as const;

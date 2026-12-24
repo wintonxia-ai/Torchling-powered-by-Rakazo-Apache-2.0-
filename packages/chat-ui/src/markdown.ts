@@ -6,10 +6,11 @@ import { urlSite } from "@rakazo/core/egress";
 import LinkifyIt from "linkify-it";
 import type { ReactNode } from "react";
 import { createContext, useContext, useEffect, useMemo, useSyncExternalStore } from "react";
-
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
+import { inlineMarkdownImageSrc, sameImageOrigin } from "./image-policy";
+import { useMarkdownLinkAppOrigin } from "./markdown-link-prompt";
 
 export type ChatMarkdownProps = {
   children: string;
@@ -405,33 +406,9 @@ export function sanitizeMarkdownImageUrl(url: string): string | undefined {
   return protocol && imageLinkProtocols.has(protocol) ? href : undefined;
 }
 
-const inlineImagePattern = /^data:image\/(?:png|gif|jpe?g|webp);base64,[a-z\d+/=]+$/i;
-const MAX_INLINE_IMAGE_URL_LENGTH = 1024 * 1024;
+export { inlineMarkdownImageSrc } from "./image-policy";
 
-/**
- * Markdown images in bot output never fetch on their own: an image URL can carry conversation
- * data to any host the moment a reply renders. Only embedded raster data renders at once; a
- * remote image waits for the reader's tap unless they turned on loading web images.
- */
-export function inlineMarkdownImageSrc(url: string): string | undefined {
-  const value = url.trim();
-  return value.length <= MAX_INLINE_IMAGE_URL_LENGTH && inlineImagePattern.test(value)
-    ? value
-    : undefined;
-}
-
-/** A markdown image that may load on request, with the host its placeholder names. */
-export function remoteMarkdownImage(url: string): { href: string; host: string } | undefined {
-  const href = sanitizeMarkdownImageUrl(url);
-  if (!href) return undefined;
-  try {
-    return { href, host: new URL(href).host };
-  } catch {
-    return undefined;
-  }
-}
-
-/** Whether remote markdown images load without a tap. Apps provide the reader's device setting. */
+/** Device preference for product cards. Markdown is independent of this preference. */
 export const RemoteImagesContext = createContext(false);
 
 // Images the reader chose to load stay loaded for the session, even after a bubble remounts.
@@ -562,7 +539,9 @@ function askForFavicon(source: LinkFavicons, origin: string, key: string) {
 export function useLinkFavicon(href: string): { icon: string | null; unusable: () => void } {
   const source = useContext(LinkFaviconsContext);
   const paused = useContext(LinkFaviconsPausedContext);
-  const origin = linkFaviconOrigin(href);
+  const appOrigin =
+    useMarkdownLinkAppOrigin() ?? (typeof window !== "undefined" ? window.location?.origin : null);
+  const origin = sameImageOrigin(href, appOrigin)?.origin;
   const key = faviconKey(source, origin ?? "");
   const snapshot = () => (origin ? (linkFavicons.get(key) ?? null) : null);
   const icon = useSyncExternalStore(subscribeLinkFavicons, snapshot, snapshot);
@@ -571,7 +550,7 @@ export function useLinkFavicon(href: string): { icon: string | null; unusable: (
     if (source && !paused && origin) askForFavicon(source, origin, key);
   }, [source, paused, origin, key]);
   return {
-    icon,
+    icon: icon ? (inlineMarkdownImageSrc(icon) ?? null) : null,
     unusable: () => {
       if (origin) setLinkFavicon(key, null);
     },

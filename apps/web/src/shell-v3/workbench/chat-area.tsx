@@ -21,6 +21,7 @@ import { cancelHighlight, useHistoryAction } from "../../pages/torchling/history
 import { ThreadMeetingCard } from "../../pages/torchling/meetings/MeetingPreFlightCard";
 import { EvolutionProposalInbox } from "../../stage-a/evolution/EvolutionProposalInbox";
 import { ManagedDesktop } from "../../stage-a/runtime/ManagedDesktop";
+import { MailReference } from "./MailReference";
 import type { Card } from "./target";
 import { DeskContext } from "./target";
 import { useInsight } from "./use-insight";
@@ -393,6 +394,13 @@ export function WorkbenchChatArea({
                       听写暂不可用，点击重试
                     </Button>
                   ) : null}
+                  {!inGroup &&
+                    !groupId &&
+                    active &&
+                    activeSnapshot?.threadId === active.threadId &&
+                    !composerRunning && (
+                      <MailReference thread={active.threadId} space={active.spaceId} />
+                    )}
                   <ChatComposerArea
                     composer={composer}
                     inGroup={inGroup}

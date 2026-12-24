@@ -5,6 +5,7 @@ import type { Actor } from "@rakazo/contracts";
 import { AttachmentValidationError, ClientError, MODEL_REQUIRED_SEND_ERROR } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
 import { companyWorkspaceOrg } from "@rakazo/db";
+import { resolveExternalMail } from "../../../../packages/adapters/src/runs/assembly/run-trust.js";
 import { assertTeachingSendAllowed } from "../bots/taught-skills.js";
 import type { RouterDeps } from "../router.js";
 import { botsRunOwnModels, modelSetup } from "../routes/shared.js";
@@ -25,6 +26,7 @@ import {
 export type UserSendInput = Parameters<typeof sendThreadMessage>[3] & {
   botId?: string;
   groupId?: string;
+  mailRefId?: string;
   nativeCalendarDeviceKey?: string;
 };
 
@@ -47,9 +49,24 @@ export async function sendAsUser(
   }
   if (workTicketDigest) parse(manualSend, input);
   const target = await resolveThreadTarget(deps.prisma, actor, input);
+  if (input.text?.includes("[[external_mail:"))
+    throw new ClientError("BAD_REQUEST", "请使用邮件选择器");
+  if (input.mailRefId) {
+    if (
+      target.kind !== "bot" ||
+      workTicketDigest ||
+      startRoutines ||
+      input.artifactIds?.length ||
+      input.replyQuotes?.length ||
+      !(await resolveExternalMail(deps.prisma, actor, target.threadId, input.mailRefId))
+    )
+      throw new ClientError("FORBIDDEN", "邮件不可用，请重新选择");
+    input = { ...input, text: "[[external_mail:" + input.mailRefId + "]]\n" + (input.text ?? "") };
+  }
   if (target.kind === "bot") {
     await assertTeachingSendAllowed(deps.prisma, actor.spaceId, target.botId);
     if (
+      !input.mailRefId &&
       !workTicketDigest &&
       !startRoutines &&
       !isStopMessage(input) &&

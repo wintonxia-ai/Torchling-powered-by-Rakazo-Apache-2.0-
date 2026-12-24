@@ -343,3 +343,23 @@ export function scheduleBlocks(feed: ScheduleFeed) {
   }
   return [...unique.values()];
 }
+
+export type NativeEvent = {
+  id: string;
+  title: string;
+  startAt: string;
+  endAt: string;
+  timeZone: string;
+  allDay: boolean;
+  notes: string;
+  revision: number;
+  own: boolean;
+  seriesId: string | null;
+  seriesRevision?: number;
+  occurrenceKey: string | null;
+  meetingId: string | null;
+  response: string | null;
+  reminded: boolean;
+  source?: "external_mail";
+  tainted?: true;
+};
