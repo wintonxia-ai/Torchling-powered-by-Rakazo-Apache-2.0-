@@ -152,6 +152,7 @@ export async function* dispatch(
     )
       throw Error("所选模型与执行路径不兼容");
     const selected = ExecutionContextSchema.parse({ ...ctx, selectedModel: route.modelRef });
+    let activeCtx = selected;
     const model = await binding.model(route.modelRef, signal);
     if (
       manual &&
@@ -210,7 +211,7 @@ export async function* dispatch(
         try {
           const item = await binding.toolSkill(args);
           denied = true;
-          const skill = await installed.ports.readSkill(selected, item.ref, signal);
+          const skill = await installed.ports.readSkill(activeCtx, item.ref, signal);
           if ("code" in skill) throw Error(skill.reason);
           denied = false;
           await hop?.skillRead?.(rest[0], item.ref);
@@ -315,13 +316,10 @@ export async function* dispatch(
           payload.tools.some((t) => !toolNames.includes(t.name))
         )
           throw Error("工具白名单已变化");
-        const gate = await installed.ports.verifyOutbound(selected, payload, signal);
+        const gate = await installed.ports.verifyOutbound(activeCtx, payload, signal);
         if ("code" in gate || !PermissionFourLayerCheckSchema.parse(gate).allowed)
           throw Error(gate.reason);
-        const expires = Math.min(
-          Date.parse(gate.validUntil),
-          Date.parse(ctx.permission.validUntil),
-        );
+        let expires = Math.min(Date.parse(gate.validUntil), Date.parse(ctx.permission.validUntil));
         if (expires <= Date.now()) throw Error("发送许可已过期");
         for (const tool of step.tools)
           if (isEvolution(tool.name) && (!evolution || !(await evolution.fresh(tool))))
@@ -381,7 +379,26 @@ export async function* dispatch(
                       await live();
                       if (paid?.permits(name) && !(await paid.current()))
                         throw Error("付费工具授权已失效");
-                      if (expires <= Date.now()) throw Error("工具授权已过期");
+                      if (expires <= Date.now()) {
+                        const refreshed = await installed.ports.verifyOutbound(
+                          activeCtx,
+                          payload,
+                          signal,
+                        );
+                        signal.throwIfAborted();
+                        if ("code" in refreshed) throw Error(refreshed.reason);
+                        const checked = PermissionFourLayerCheckSchema.parse(refreshed);
+                        if (!checked.allowed) throw Error(checked.reason);
+                        if (checked.actorMode !== activeCtx.permission.actorMode)
+                          throw Error("执行上下文与持有人不符");
+                        const nextExpires = Date.parse(checked.validUntil);
+                        if (nextExpires <= Date.now()) throw Error("工具授权已过期");
+                        expires = nextExpires;
+                        activeCtx = ExecutionContextSchema.parse({
+                          ...activeCtx,
+                          permission: checked,
+                        });
+                      }
                       return outbound.executeTool!(name, ...args);
                     },
               searchTools: undefined,

@@ -74,6 +74,7 @@ import { RoutineEventRow } from "./routine-event-row";
 
 export const MessageView = memo(function MessageView({
   artifactTarget,
+  spaceId,
   canAnswer,
   separateAnswers,
   canDismiss,
@@ -111,6 +112,7 @@ export const MessageView = memo(function MessageView({
   onReact,
 }: {
   artifactTarget: ArtifactTarget;
+  spaceId?: string;
   canAnswer: boolean;
   separateAnswers?: ReadonlySet<MessageBlock>;
   canDismiss: boolean;
@@ -706,6 +708,7 @@ export const MessageView = memo(function MessageView({
                 className={`flex ${message.role === "user" ? "justify-end" : "justify-start"}`}
               >
                 <ArtifactFileCard
+                  space={spaceId}
                   target={artifactTarget}
                   artifactId={block.artifactId}
                   name={block.name}

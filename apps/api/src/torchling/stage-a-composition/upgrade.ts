@@ -54,6 +54,7 @@ export function mountDocumentRuntime(
     origin: m.origin,
     pool: docPool(),
     sourcePool: m.pool,
+    artifactStore: m.live.artifacts,
     store: localManaged(resolve(process.env.DATA_DIR ?? "./data", "document-blobs")),
     sessionFor: m.session,
     // A changed source fence invalidates the projection until its owner grants access again.

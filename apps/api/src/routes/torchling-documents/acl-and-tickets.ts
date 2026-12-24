@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import type { ArtifactStore } from "@rakazo/adapter-kit";
 import type { BlobStore, DocRunService } from "@rakazo/adapters/doc-engine";
 import { cadExtension } from "@rakazo/contracts/cad-preview";
 import type { Pool } from "@rakazo/db";
@@ -20,7 +21,10 @@ import { describeTicket } from "./collab-session.js";
 import {
   fileSpaceAsset,
   registerLegacyFileSpaceEntry,
+  registerLegacyWorkArtifact,
   syncFileSpaceAssetProjection,
+  syncWorkArtifactProjection,
+  workArtifactAsset,
 } from "./resumable-uploads.js";
 import type { Authority } from "./revocation-sync.js";
 import { syncProjection } from "./revocation-sync.js";
@@ -34,6 +38,7 @@ export type Docs = {
   origin: string;
   store: BlobStore;
   sourcePool?: Pool;
+  artifactStore?: ArtifactStore;
   authority?: Authority;
   onMaintenanceError?: (job: "gc" | "expiry" | "projection") => void;
   streamAccess?: (path: string) => void;
@@ -263,10 +268,23 @@ async function resolveDisk(d: Docs, a: DocActor, space: string | undefined, id: 
   requireDoc(space, "LEGACY_ASSET_MISSING");
   return registerLegacyFileSpaceEntry(d, a, space, id);
 }
-async function resolveRegistered(d: Docs, a: DocActor, input: unknown) {
+async function resolveWorkArtifact(
+  d: Docs,
+  a: DocActor & { sessionSpaceId?: string },
+  artifactId: string,
+) {
+  const found = await workArtifactAsset(d, a, artifactId);
+  if (found) return found;
+  return registerLegacyWorkArtifact(d, a, artifactId);
+}
+async function resolveRegistered(
+  d: Docs,
+  a: DocActor & { sessionSpaceId?: string },
+  input: unknown,
+) {
   const ref = z
     .union([
-      z.strictObject({ docId: z.uuid() }),
+      z.strictObject({ docId: z.uuid(), ...binding }),
       z.strictObject({
         sourceKind: z.literal("file_space_entry"),
         legacyRef: z.uuid().toLowerCase(),
@@ -320,6 +338,9 @@ async function resolveRegistered(d: Docs, a: DocActor, input: unknown) {
           : match?.[1] === "files"
             ? "public_bot_file"
             : null;
+    if (kind === "work_artifact" && match?.[2] && d.sourcePool && d.artifactStore) {
+      return resolveWorkArtifact(d, a, match[2]);
+    }
     const rows = await engineTx(
       d.pool,
       d.org,
@@ -338,6 +359,8 @@ async function resolveRegistered(d: Docs, a: DocActor, input: unknown) {
   }
   if (ref.sourceKind === "file_space_entry")
     return resolveDisk(d, a, ref.fileSpaceId, ref.legacyRef);
+  if (ref.sourceKind === "work_artifact" && d.sourcePool && d.artifactStore)
+    return resolveWorkArtifact(d, a, ref.legacyRef);
   const row = await engineTx(
     d.pool,
     d.org,
@@ -388,23 +411,51 @@ export function mountAcl(app: Hono, d: Docs) {
         input,
       );
       let space: string | null | undefined;
+      let workArtifactRef: string | null | undefined;
       const check = () =>
         engineTx(d.pool, a.org, async (tx) => {
           const locked = await lockDocument(tx, actor, id);
           if (locked.asset.owner_kind.endsWith("_disk")) space = locked.asset.source_file_space_id;
+          if (locked.asset.source_kind === "work_artifact" && locked.asset.legacy_ref)
+            workArtifactRef = locked.asset.legacy_ref;
           return authorize(locked);
         });
+      // For chat/work artifacts backed by public.artifacts, always verify live
+      // space membership and thread visibility before authorizing the projection.
+      if (d.sourcePool && d.artifactStore && !actor.botId && !actor.conversationId) {
+        const artifactMeta = await engineTx(
+          d.pool,
+          a.org,
+          async (tx) =>
+            (
+              await tx.query<{ legacy_ref: string | null }>(
+                "select legacy_ref from a_doc_assets where org=$1 and id=$2 and source_kind='work_artifact' and deleted_at is null",
+                [a.org, id],
+              )
+            ).rows[0],
+        );
+        if (artifactMeta?.legacy_ref) {
+          workArtifactRef = artifactMeta.legacy_ref;
+          await syncWorkArtifactProjection(d, a, artifactMeta.legacy_ref, id);
+        }
+      }
       try {
         await check();
       } catch (error) {
         if (
-          !space ||
           !(error instanceof DocError) ||
           !["SOURCE_FENCE_STALE", "DOC_ACCESS_REVOKED"].includes(error.code)
         )
           throw error;
-        await syncFileSpaceAssetProjection(d, a, space, id);
-        await check();
+        if (space) {
+          await syncFileSpaceAssetProjection(d, a, space, id);
+          await check();
+        } else if (workArtifactRef && d.sourcePool && d.artifactStore) {
+          await syncWorkArtifactProjection(d, a, workArtifactRef, id);
+          await check();
+        } else {
+          throw error;
+        }
       }
       return c.json({ ok: true, docId: id });
     } catch (error) {

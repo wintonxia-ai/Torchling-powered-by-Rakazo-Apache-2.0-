@@ -559,6 +559,7 @@ export function WorkbenchChatArea({
                     activeSnapshot?.threadId,
                   ])}
                   meId={userId}
+                  spaceId={active?.spaceId ?? desk?.spaceId ?? bootstrapMe?.spaceId}
                   scrollRef={thread.messageScroll}
                   scrollRequest={scrollRequest}
                   onScrollRequestHandled={clearScrollRequest}

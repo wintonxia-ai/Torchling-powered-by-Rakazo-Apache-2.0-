@@ -751,7 +751,7 @@ const ComposerBody = memo(function Composer({
         />
       </div>
       {quick.info}
-      {mentionPickerOpen ? (
+      {!quick.enabled && mentionPickerOpen ? (
         <MentionPicker
           listboxId={mentionListboxId}
           options={mentionOptions}
@@ -919,12 +919,14 @@ const ComposerBody = memo(function Composer({
                   altKey: event.altKey,
                   enterToSend,
                   isComposing: event.nativeEvent.isComposing || event.keyCode === 229,
-                  optionCount: mentionPickerOpen
-                    ? mentionOptions.length
-                    : quick.enabled
-                      ? 0
-                      : slashOptionKeys.length,
-                  highlightedIndex: mentionPickerOpen ? activeMentionIndex : activeSlashIndex,
+                  optionCount:
+                    !quick.enabled && mentionPickerOpen
+                      ? mentionOptions.length
+                      : quick.enabled
+                        ? 0
+                        : slashOptionKeys.length,
+                  highlightedIndex:
+                    !quick.enabled && mentionPickerOpen ? activeMentionIndex : activeSlashIndex,
                 });
                 // An open slash menu only sends once closed, so Ctrl/Cmd+Enter picks the row too.
                 if (!quick.enabled && showSlashPicker && action.type !== "none") {
@@ -989,9 +991,13 @@ const ComposerBody = memo(function Composer({
               role="combobox"
               aria-autocomplete="list"
               aria-haspopup="listbox"
-              aria-expanded={mentionPickerOpen || showSlashPicker}
+              aria-expanded={(!quick.enabled && mentionPickerOpen) || showSlashPicker}
               aria-controls={
-                mentionPickerOpen ? mentionListboxId : showSlashPicker ? slashListboxId : undefined
+                !quick.enabled && mentionPickerOpen
+                  ? mentionListboxId
+                  : showSlashPicker
+                    ? slashListboxId
+                    : undefined
               }
               aria-activedescendant={activeOptionId}
               name="chat-message"

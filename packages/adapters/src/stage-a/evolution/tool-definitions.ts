@@ -124,14 +124,23 @@ export function evolutionDefinition(kind?: EvolutionKind, personal = false): Con
 export function evolutionFailure(error: unknown) {
   if (error instanceof z.ZodError) {
     const issue = error.issues[0];
+    const field = issue?.path.join(".") || "input";
     return {
       ok: false,
       status: 400,
       code: "INVALID_INPUT",
-      field: issue?.path.join(".") || "input",
-      expected: issue?.code === "unrecognized_keys" ? "仅允许定义中的字段" : "符合工具参数定义",
+      field,
+      expected:
+        issue?.code === "unrecognized_keys"
+          ? "仅允许定义中的字段"
+          : field === "idempotencyKey"
+            ? "可选 1-128 字符的非空标识（不含控制字符），或省略该字段"
+            : "符合工具参数定义",
       reason: "参数格式有误。",
-      nextAction: "请按示例校正字段。",
+      nextAction:
+        field === "idempotencyKey"
+          ? "请省略 idempotencyKey 或改用 1-128 字符常规标识。"
+          : "请按示例校正字段。",
       retryable: true,
     };
   }

@@ -89,6 +89,7 @@ export const Transcript = memo(function Transcript({
   receipt,
   retryReceipt,
   artifactTarget,
+  spaceId,
   transcript,
   meId,
   showToolActivity,
@@ -136,6 +137,7 @@ export const Transcript = memo(function Transcript({
   receipt?: DirectRunReceipt | null;
   retryReceipt?: (runId: string) => void;
   artifactTarget: ArtifactTarget;
+  spaceId?: string;
   transcript: FoldedTranscript<ThreadMessage>;
   meId?: string;
   showToolActivity: boolean;
@@ -791,6 +793,7 @@ export const Transcript = memo(function Transcript({
                     >
                       <MessageView
                         artifactTarget={artifactTarget}
+                        spaceId={spaceId}
                         message={message}
                         separateAnswers={separateAnswers.get(message.id)}
                         meId={meId}

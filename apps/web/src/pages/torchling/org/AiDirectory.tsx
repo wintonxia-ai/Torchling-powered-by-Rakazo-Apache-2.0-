@@ -40,6 +40,7 @@ import { Configuration } from "./PublicTemplateDetail";
 import type { EvolutionInitState, Instance, Roster, Team, Template } from "./studio";
 import {
   botPath,
+  canManageOrgLifecycle,
   groupPath,
   isEvolutionOrg,
   isTeamPaused,
@@ -529,6 +530,7 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
   const [position, pick] = useState<string>();
   const navigate = useNavigate();
   const team = roster.teams.find((t) => t.id === selected);
+  const canLifecycle = canManageOrgLifecycle(team);
   const pause = useMutation({
     mutationFn: async (action: "pause" | "resume") => {
       if (!team) throw Error("请先选择组织。");
@@ -813,15 +815,15 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
                             : "已卸任服务"}
                     </DropdownMenuItem>
                   )}
-                  {team?.edit && (
+                  {canLifecycle && (
                     <DropdownMenuItem
                       disabled={pause.isPending}
-                      onClick={() => pause.mutate(isTeamPaused(team) ? "resume" : "pause")}
+                      onClick={() => pause.mutate(isTeamPaused(team!) ? "resume" : "pause")}
                     >
-                      {isTeamPaused(team) ? "恢复运行" : "暂停组织"}
+                      {isTeamPaused(team!) ? "恢复运行" : "暂停组织"}
                     </DropdownMenuItem>
                   )}
-                  {team?.edit && (
+                  {canLifecycle && (
                     <DropdownMenuItem
                       onClick={() => {
                         setArchiveTeam(team);
@@ -834,6 +836,33 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
                 </DropdownMenuContent>
               </DropdownMenu>
             </>
+          )}
+          {!admin && canLifecycle && (
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button size="icon-sm" variant="ghost" aria-label="更多分组操作">
+                    <Ellipsis />
+                  </Button>
+                }
+              />
+              <DropdownMenuContent className="w-48" align="end">
+                <DropdownMenuItem
+                  disabled={pause.isPending}
+                  onClick={() => pause.mutate(isTeamPaused(team!) ? "resume" : "pause")}
+                >
+                  {isTeamPaused(team!) ? "恢复运行" : "暂停组织"}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onClick={() => {
+                    setArchiveTeam(team);
+                    setAction("archive");
+                  }}
+                >
+                  解散 AI 组织
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           )}
         </header>
         {action === "rename" && team?.edit && (
@@ -877,16 +906,6 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
                 模板读取失败。<Button onClick={() => void library.refetch()}>重试</Button>
               </Notice>
             )}
-            {action === "archive" && archiveTeam && (
-              <ArchiveAiOrgDialog
-                key={`${archiveTeam.space}:${archiveTeam.id}`}
-                team={archiveTeam}
-                onClose={() => {
-                  setArchiveTeam(undefined);
-                  setAction(undefined);
-                }}
-              />
-            )}
             {action === "assign" && !template && (
               <TorchlingModal title="设置岗位与职责" onClose={back}>
                 <FieldGroup>
@@ -927,6 +946,16 @@ function Directory({ selected, roster }: { selected: string; roster: Roster }) {
             )}
             {action === "manage" && <ManageTeams team={team?.id} />}
           </>
+        )}
+        {action === "archive" && archiveTeam && (admin || canManageOrgLifecycle(archiveTeam)) && (
+          <ArchiveAiOrgDialog
+            key={`${archiveTeam.space}:${archiveTeam.id}`}
+            team={archiveTeam}
+            onClose={() => {
+              setArchiveTeam(undefined);
+              setAction(undefined);
+            }}
+          />
         )}
         {dissolved && selected !== "public" && <EvolutionRebuild key={`${uid}:${rosterHome}`} />}
         <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">

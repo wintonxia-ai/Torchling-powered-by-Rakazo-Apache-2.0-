@@ -865,6 +865,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   }
   const live = attachLive(app, {
     listenPool,
+    artifacts,
     ...configureRuntime(
       jobPool,
       prisma,

@@ -140,4 +140,9 @@ export async function watch() {
     await sleep(5000);
   }
 }
-if (import.meta.main && process.argv.includes("--watch")) await watch();
+if (import.meta.main && process.argv.includes("--watch")) {
+  void watch().catch((error) => {
+    console.error(error);
+    process.exit(1);
+  });
+}

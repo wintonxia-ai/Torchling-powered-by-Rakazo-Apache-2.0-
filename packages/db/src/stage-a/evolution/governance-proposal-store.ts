@@ -8,6 +8,29 @@ import type { ProposalContext } from "./proposal-store.js";
 import { accessDenied, drift, EvolutionError } from "./rollout.js";
 
 const uuid = z.uuid().refine((v) => v === v.toLowerCase());
+const CONTROL_OR_SURROGATE = /[\p{Control}\p{Surrogate}]/u;
+const NS_EVOLUTION_IDEMPOTENCY = "c6a74b8c-94f2-4b2e-9c7b-3d6f5c2d9a10";
+export const idempotencyKeyInput = z
+  .string()
+  .min(1)
+  .max(128)
+  .refine((v) => !CONTROL_OR_SURROGATE.test(v) && v.trim().length > 0)
+  .describe(
+    "可选幂等键（建议省略，由系统自动生成；若传入支持 1-128 字符的 UUID、字母数字、下划线、连字符或中文标识，不含控制字符）。",
+  );
+export function normalizeIdempotencyKey(value: string) {
+  const trimmed = value.trim();
+  if (z.uuid().safeParse(trimmed).success) return trimmed.toLowerCase();
+  const b = createHash("sha256")
+    .update(NS_EVOLUTION_IDEMPOTENCY)
+    .update("\0")
+    .update(trimmed)
+    .digest()
+    .subarray(0, 16);
+  b[6] = (b[6]! & 15) | 128;
+  b[8] = (b[8]! & 63) | 128;
+  return b.toString("hex").replace(/^(.{8})(.{4})(.{4})(.{4})(.+)$/, "$1-$2-$3-$4-$5");
+}
 const text = (n: number) =>
   z
     .string()
@@ -41,7 +64,7 @@ const blueprint = z.strictObject({
     .min(1)
     .max(16),
 });
-const common = { summary: text(400), idempotencyKey: uuid.optional() };
+const common = { summary: text(400), idempotencyKey: idempotencyKeyInput.optional() };
 const change = { ...common, rationale: text(600) };
 export const personalInspectInput = z.strictObject({ targetOrgId: uuid.optional() });
 export const governanceInputs = {

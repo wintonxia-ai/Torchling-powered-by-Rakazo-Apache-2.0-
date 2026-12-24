@@ -1,4 +1,4 @@
-import type { RealtimeFanout } from "@rakazo/adapter-kit";
+import type { ArtifactStore, RealtimeFanout } from "@rakazo/adapter-kit";
 import { afterCommit, digest, reference, statusUpgrade } from "@rakazo/adapters/stage-a";
 import type { Scope, StatusFrame } from "@rakazo/contracts/stage-a";
 import { ScopeSchema } from "@rakazo/contracts/stage-a";
@@ -18,6 +18,7 @@ export type LiveOptions = {
   native?: RuntimeService;
   nativeDb?: Pool;
   listenPool?: Pool;
+  artifacts?: ArtifactStore;
   policies?: unknown;
   realtime: RealtimeFanout;
   signal: AbortSignal;

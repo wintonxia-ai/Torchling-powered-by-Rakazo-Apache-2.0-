@@ -11,11 +11,12 @@ import { NormFallback } from "./CurrentNorm";
 import type { Instance, Publication, Team } from "./studio";
 import { roleName } from "./studio";
 
+const workspace = vi.hoisted(() => ({ admin: true }));
 vi.mock("../../../shell-v3/workspace-context", () => ({
   useWorkspace: () => ({
     data: {
       uid: "user",
-      admin: true,
+      admin: workspace.admin,
       spaces: [{ id: "home", kind: "private" }],
     },
     refreshDirectory: async () => {},
@@ -126,6 +127,7 @@ function menuButton(label: string) {
 }
 
 beforeEach(() => {
+  workspace.admin = true;
   pausedAt = null;
   evolutionInitState = "active";
   teams = [{ ...team }];
@@ -381,4 +383,85 @@ it("pausing a custom organization keeps a dissolved evolutionInitState", async (
       "roster",
     ])?.evolutionInitState,
   ).toBe("dissolved");
+});
+
+it("lets a regular member pause, resume and dissolve their own private evolution organization", async () => {
+  workspace.admin = false;
+  await mount();
+  await until(() => expect(host.textContent).toContain(team.name));
+  expect(host.textContent).not.toContain("组织管理");
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[aria-label="更多分组操作"]')?.click(),
+  );
+  await until(() => expect(menuButton("暂停组织")).toBeTruthy());
+  expect(menuButton("解散 AI 组织")).toBeTruthy();
+  expect(menuButton("负责人换任")).toBeUndefined();
+  await act(async () => menuButton("暂停组织")?.click());
+  await until(() =>
+    expect(posts.some((item) => "action" in item && item.action === "pause")).toBe(true),
+  );
+  await until(() => expect(host.textContent).toContain("已暂停"));
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[aria-label="更多分组操作"]')?.click(),
+  );
+  await until(() => expect(menuButton("恢复运行")).toBeTruthy());
+  await act(async () => menuButton("恢复运行")?.click());
+  await until(() =>
+    expect(posts.some((item) => "action" in item && item.action === "resume")).toBe(true),
+  );
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('[aria-label="更多分组操作"]')?.click(),
+  );
+  await until(() => expect(menuButton("解散 AI 组织")).toBeTruthy());
+  await act(async () => menuButton("解散 AI 组织")?.click());
+  await until(() =>
+    expect(posts.some((item) => "action" in item && item.action === "archive_preview")).toBe(true),
+  );
+});
+
+it("lets a regular member rebuild their dissolved private evolution organization", async () => {
+  workspace.admin = false;
+  evolutionInitState = "dissolved";
+  teams = [];
+  await mount("/w/org/ai-orgs");
+  await until(() => expect(host.textContent).toContain("我的 AI 进化组织已解散，系统不会自动重建"));
+  expect(menuButton("重新建立我的 AI 进化组织")).toBeTruthy();
+  await act(async () => menuButton("重新建立我的 AI 进化组织")?.click());
+  await until(() =>
+    expect(posts.some((item) => "action" in item && item.action === "rebuild_evolution")).toBe(
+      true,
+    ),
+  );
+});
+
+it("hides lifecycle actions from a regular member on enterprise and non-owned organizations", async () => {
+  workspace.admin = false;
+  const enterprise: Team = {
+    id: "ent-1",
+    space: "shared",
+    name: "企业交付组织",
+    leader: "leader-e",
+    edit: false,
+    revision: 1,
+    memberRevision: 1,
+    isDefault: false,
+    kind: "custom",
+    pausedAt: null,
+  };
+  teams = [enterprise];
+  await mount(`/w/org/ai-orgs?team=${enterprise.id}`);
+  await until(() => expect(host.textContent).toContain(enterprise.name));
+  expect(host.querySelector('[aria-label="更多分组操作"]')).toBeNull();
+  expect(menuButton("暂停组织")).toBeUndefined();
+  expect(menuButton("解散 AI 组织")).toBeUndefined();
+});
+
+it("does not expose another user's private organization in the member directory", async () => {
+  workspace.admin = false;
+  teams = [];
+  await mount("/w/org/ai-orgs?team=foreign-1");
+  await until(() => expect(host.textContent).toContain("无法访问此组织"));
+  expect(host.querySelector('[aria-label="更多分组操作"]')).toBeNull();
+  expect(menuButton("暂停组织")).toBeUndefined();
+  expect(menuButton("重新建立我的 AI 进化组织")).toBeUndefined();
 });

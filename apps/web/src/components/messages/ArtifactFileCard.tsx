@@ -17,6 +17,7 @@ import {
   fetchArtifactBytes,
 } from "../../lib/pages/artifact-open";
 import { AttachmentPlaybackPausedContext } from "../../lib/pages/attachment-playback-context";
+import { selectedSpaceId } from "../../lib/query/rpc";
 
 import { useNearViewport } from "../../lib/use-near-viewport";
 import { BuiCard } from "../ai/primitives";
@@ -127,7 +128,7 @@ export function ArtifactFileCard(props: ArtifactFileCardProps) {
           file={{
             docId: props.docId,
             revisionId: props.revisionId,
-            space: props.space,
+            space: props.space ?? selectedSpaceId() ?? undefined,
             botId: props.conversationId && "botId" in props.target ? props.target.botId : undefined,
             conversationId: props.conversationId,
             url: `/api/v1/torchling/artifacts/${encodeURIComponent(props.artifactId)}`,

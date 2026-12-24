@@ -9,9 +9,11 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { openMailPreview } from "../../../components/rich-preview/PreviewHost";
 import { QueryUserProvider } from "../../../lib/query/query";
 import { createQueryRoot } from "../../../lib/query/query-root.test-support";
+import type { TorchlingMountHandle } from "../../../vendor/torchlink-mount";
 import { RoleWorkbenchPanel } from "../../role-workbench/role-workbench-panel";
 import { CalendarSection } from "../connected/CalendarSection";
 import { ConnectedPage } from "../connected/ConnectedPage";
+import { capabilities } from "./mail-bridge";
 import { MailSlot } from "./slots";
 
 vi.mock("../../../lib/query/follow-stream", () => ({ followStream: () => () => {} }));
@@ -892,6 +894,117 @@ it("lists host main and deputy bots when internal-forwarding mail", async () => 
     expect(document.body.textContent).toContain("副 Bot");
   });
   expect(document.body.textContent).not.toContain("Fwd:");
+  const confirm = [...document.body.querySelectorAll("button")].find(
+    (button) => button.textContent === "确认内部转发",
+  )!;
+  expect(confirm.disabled).toBe(true);
+  const deputy = [...document.body.querySelectorAll("button")].find((button) =>
+    button.textContent?.includes("副 Bot"),
+  )!;
+  await act(async () => deputy.click());
+  expect(deputy.getAttribute("aria-selected")).toBe("true");
+  expect(confirm.disabled).toBe(false);
+});
+
+it("lets pickMail list inbox threads that omit message bodies", async () => {
+  const thread = {
+    id: "t-inbox",
+    folder: "inbox",
+    unread: false,
+    pending: false,
+    starred: false,
+    labels: [],
+    fromName: "供应商",
+    fromEmail: "vendor@example.invalid",
+    participants: ["me@example.invalid"],
+    timeLabel: "09:00",
+    subject: "报价确认",
+    snippet: "请核对报价单",
+    verificationLevel: "E2",
+    verifyLabel: "外部",
+    botHandling: false,
+    botQueuedAutoReplies: 0,
+    humanTakenOver: true,
+    noticeType: "none",
+    noticeText: "",
+    messages: [],
+    securityDetails: {
+      atSendTime: "now",
+      currentStatus: "ok",
+      coverageGap: "",
+      inboundDomainCheck: {
+        level: "E2",
+        spf: "pass",
+        dkim: "pass",
+        dmarc: "pass",
+        summary: "ok",
+      },
+    },
+  };
+  const serve = request.getMockImplementation()!;
+  request.mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (url.startsWith(`${base}/mail/threads/t-inbox`))
+      return Response.json({
+        ...thread,
+        messages: [
+          {
+            id: "m-inbox",
+            outgoing: false,
+            senderDisplay: "供应商",
+            senderEmail: "vendor@example.invalid",
+            timeLabel: "09:00",
+            sentAtIso: "2026-12-15T01:00:00Z",
+            bodyText: "请核对报价单",
+            attachments: [],
+          },
+        ],
+      });
+    if (url.startsWith(`${base}/mail/threads`)) return Response.json([thread]);
+    return serve(input, init);
+  });
+  const handle: { current: TorchlingMountHandle | null } = { current: null };
+  const action = vi.fn(async (req: { requestId: string }) => ({
+    v: 1 as const,
+    type: "host.action.result" as const,
+    requestId: req.requestId,
+    status: "created" as const,
+    resourceRef: "11111111-1111-4111-8111-111111111111",
+  }));
+  await show(
+    <MailSlot
+      uid="u"
+      spaceId="home"
+      bridge={{
+        handle,
+        visible: true,
+        invalidate: () => {},
+        capabilities,
+        action,
+      }}
+    >
+      旧邮箱
+    </MailSlot>,
+  );
+  await ready("收件箱");
+  await vi.waitFor(() => expect(handle.current).toBeTruthy());
+  let picked: Promise<unknown> | undefined;
+  await act(async () => {
+    picked = handle.current!.pickMail({ requestId: "pick-1", title: "选择引用邮件" });
+  });
+  await vi.waitFor(() => {
+    expect(document.body.querySelector('[data-testid="torchling-pick-mail-dialog"]')).toBeTruthy();
+    expect(document.body.textContent).toContain("报价确认");
+    expect(document.body.textContent).toContain("供应商");
+    expect(document.body.textContent).toContain("请核对报价单");
+    expect(document.body.textContent).toContain("写邮件草稿");
+  });
+  const option = document.body.querySelector<HTMLButtonElement>(
+    '[data-testid="pick-mail-option-t-inbox-t-inbox:ref"]',
+  )!;
+  await act(async () => option.click());
+  await picked;
+  expect(action).toHaveBeenCalled();
 });
 
 it("shows a Chinese message when no authorized bot can receive an internal forward", async () => {

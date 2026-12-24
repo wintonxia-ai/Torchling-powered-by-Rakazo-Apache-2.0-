@@ -662,10 +662,7 @@ function useActiveBar({
     }
   }
   const toolbar = enabled ? (
-    <div
-      ref={root}
-      className={`${bindBot ? "" : "relative "}col-start-1 row-start-2 flex min-w-0 items-center gap-1`}
-    >
+    <div ref={root} className="relative col-start-1 row-start-2 flex min-w-0 items-center gap-1">
       <input
         ref={file}
         type="file"
@@ -736,8 +733,9 @@ function useActiveBar({
       {menu && (
         <section
           aria-label="快捷操作"
+          data-overlay-lift="12"
           className={
-            "absolute -left-1 bottom-full z-50 mb-4 max-h-[55dvh] max-w-[min(82vw,calc(100vw-7rem))] overflow-y-auto rounded-2xl border bg-popover text-body-sm text-popover-foreground shadow-lg " +
+            "absolute -left-1 bottom-[calc(100%+12px)] z-50 mb-4 max-h-[min(55dvh,calc(100dvh-8rem))] max-w-[min(82vw,calc(100vw-7rem))] overflow-y-auto rounded-2xl border bg-popover text-body-sm text-popover-foreground shadow-lg " +
             (menu === "terminal" ? "w-80 p-4" : "w-72 p-1.5")
           }
         >

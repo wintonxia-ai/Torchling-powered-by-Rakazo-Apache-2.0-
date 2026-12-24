@@ -135,6 +135,10 @@ export function isTeamPaused(team: Pick<Team, "pausedAt">) {
 export function isEvolutionOrg(team: Pick<Team, "kind" | "isDefault">) {
   return team.kind === "evolution" || team.isDefault === true;
 }
+/** Pause, resume and dissolve follow roster owner `edit`. Enterprise admin-only actions stay elsewhere on the page. */
+export function canManageOrgLifecycle(team: Pick<Team, "edit"> | undefined) {
+  return team?.edit === true;
+}
 export function mergeOrgIndex(roster: Roster, index?: AiOrgIndex | null): Roster {
   const extras = new Map((index?.items ?? index?.teams ?? []).map((item) => [item.id, item]));
   return {

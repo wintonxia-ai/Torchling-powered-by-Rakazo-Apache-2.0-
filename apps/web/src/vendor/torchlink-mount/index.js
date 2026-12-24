@@ -11422,7 +11422,7 @@ function md({ refreshSignal: t = 0 }) {
     fe(!0);
   }, $r = () => {
     var x;
-    !U || T || (qe(((x = ue[0]) == null ? void 0 : x.id) ?? ""), ct(""), Ce(null), et(!0));
+    !U || T || (qe(""), ct(""), Ce(null), et(!0));
   }, Mr = async () => {
     if (!(!U || T || Ue)) {
       if (!ye) {
@@ -12563,21 +12563,27 @@ ${le.bodyText}` : "", Te = x.participants.filter(
                             children: "选择本企业运行中的内部 Bot"
                           }
                         ),
-                        /* @__PURE__ */ a(
-                          "select",
-                          {
-                            id: "internal-forward-bot",
-                            value: ye,
-                            onChange: (x) => qe(x.target.value),
-                            className: "w-full rounded-[10px] border border-[var(--input)] bg-[var(--background)] px-3 py-2 text-sm text-[var(--foreground)] focus:border-[var(--ring)] focus:outline-none",
-                            children: ue.map((x) => /* @__PURE__ */ s("option", { value: x.id, children: [
-                              x.name,
-                              "（",
-                              x.mailbox,
-                              "）"
-                            ] }, x.id))
-                          }
-                        )
+                        /* @__PURE__ */ a("div", {
+                          id: "internal-forward-bot",
+                          role: "listbox",
+                          "aria-label": "选择本企业运行中的内部 Bot",
+                          className: "grid max-h-56 gap-1 overflow-y-auto",
+                          style: { pointerEvents: "auto", position: "relative", zIndex: 1 },
+                          children: ue.map((x) => /* @__PURE__ */ a(
+                            "button",
+                            {
+                              type: "button",
+                              role: "option",
+                              "aria-selected": ye === x.id,
+                              "data-testid": `internal-forward-bot-${x.id}`,
+                              onClick: () => qe(x.id),
+                              className: `w-full rounded-[10px] border px-3 py-2 text-left text-sm ${ye === x.id ? "border-[var(--ring)] bg-[var(--primary-soft)] font-semibold text-[var(--foreground)]" : "border-[var(--input)] bg-[var(--background)] text-[var(--foreground)] hover:bg-[var(--muted)]"}`,
+                              style: { pointerEvents: "auto" },
+                              children: [x.name, "（", x.mailbox, "）"]
+                            },
+                            x.id
+                          ))
+                        })
                       ] }),
                       /* @__PURE__ */ s("div", { children: [
                         /* @__PURE__ */ a(
@@ -12613,7 +12619,7 @@ ${le.bodyText}` : "", Te = x.participants.filter(
                           "button",
                           {
                             type: "button",
-                            disabled: T || Ue,
+                            disabled: T || Ue || !ye,
                             onClick: () => void Mr(),
                             className: "rounded-[10px] bg-[var(--primary)] px-4 py-2 text-xs font-semibold text-[var(--primary-foreground)] hover:bg-[var(--primary-hover)] disabled:opacity-50 whitespace-nowrap shrink-0",
                             children: Ue ? "转发中..." : "确认内部转发"
@@ -19112,10 +19118,10 @@ const rx = ai(
       if (!fe) return;
       const O = new AbortController();
       return Fe(!0), Ue(null), S.listMailThreads(
-        et.trim() ? { search: et.trim() } : void 0,
+        et.trim() ? { folder: "inbox", search: et.trim() } : { folder: "inbox" },
         { signal: O.signal }
       ).then((te) => {
-        O.signal.aborted || pt(te);
+        O.signal.aborted || pt((te ?? []).map((row) => ({ ...row, messages: Array.isArray(row.messages) ? row.messages : [] })));
       }).catch((te) => {
         O.signal.aborted || (te instanceof yt && ht(te), Ue(te instanceof Error ? te.message : "加载邮件列表失败"));
       }).finally(() => {
@@ -19126,36 +19132,44 @@ const rx = ai(
       async (O, te) => {
         const Ne = oe.current;
         if (!Ne) return;
+        let thread = O, message = te;
+        if (!Array.isArray(O.messages) || O.messages.length === 0 || String(te.id).endsWith(":ref")) {
+          const full = await S.getMailThread(O.id).catch(() => null);
+          if (full) {
+            thread = full;
+            message = (full.messages && full.messages[full.messages.length - 1]) || te;
+          }
+        }
         oe.current = null, Pe(null);
-        const st = (C == null ? void 0 : C.mailboxId) ?? ot.current, pe = Nd(te.bodyText, te.bodyHtml, 280), wt = $o({
-          threadId: O.id,
-          messageId: te.id,
-          subject: O.subject,
-          senderEmail: te.senderEmail,
-          sentAtIso: te.sentAtIso,
+        const st = (C == null ? void 0 : C.mailboxId) ?? ot.current, pe = Nd(message.bodyText, message.bodyHtml, 280), wt = $o({
+          threadId: thread.id,
+          messageId: message.id,
+          subject: thread.subject,
+          senderEmail: message.senderEmail,
+          sentAtIso: message.sentAtIso,
           snippet: pe
-        }), E = O.revision ?? $o({
-          threadId: O.id,
-          messageId: te.id,
-          updatedAt: O.updatedAt ?? te.sentAtIso
-        }).slice(0, 16), Q = `torchlink:mail:${st ?? "default"}:${O.id}:${te.id}`, ae = await ce({
+        }), E = thread.revision ?? $o({
+          threadId: thread.id,
+          messageId: message.id,
+          updatedAt: thread.updatedAt ?? message.sentAtIso
+        }).slice(0, 16), Q = `torchlink:mail:${st ?? "default"}:${thread.id}:${message.id}`, ae = await ce({
           v: 1,
           type: "mail.referenceSelected",
           requestId: Ne.requestId,
           nonce: Lr("nonce"),
           issuedAt: (/* @__PURE__ */ new Date()).toISOString(),
           ...st ? { mailboxId: st } : {},
-          threadId: O.id,
-          messageId: te.id,
+          threadId: thread.id,
+          messageId: message.id,
           revision: E,
           payload: {
-            subject: O.subject,
-            senderEmail: te.senderEmail,
-            senderDisplay: te.senderDisplay,
-            sentAtIso: te.sentAtIso,
+            subject: thread.subject,
+            senderEmail: message.senderEmail,
+            senderDisplay: message.senderDisplay,
+            sentAtIso: message.sentAtIso,
             snippet: pe,
             contentDigest: wt,
-            attachmentsMeta: te.attachments.map((K) => ({
+            attachmentsMeta: (message.attachments ?? []).map((K) => ({
               id: K.id,
               name: K.name,
               contentType: K.contentType,
@@ -19432,7 +19446,7 @@ const rx = ai(
               hostTokensInherited: L
             }
           ),
-          fe && /* @__PURE__ */ a(
+          fe && /* @__PURE__ */ oi.createPortal(/* @__PURE__ */ a(
             "div",
             {
               ...bt,
@@ -19493,7 +19507,15 @@ const rx = ai(
                         className: "m-4 rounded-[10px] border border-[var(--destructive-border)] bg-[var(--destructive-bg)] p-3 text-xs text-[var(--destructive-fg)]",
                         children: Ce
                       }
-                    ) : qe.length === 0 ? /* @__PURE__ */ a("div", { className: "p-6 text-center text-xs text-[var(--muted-foreground)]", children: "未找到匹配的受权邮件" }) : qe.flatMap((O) => (O.messages.length > 0 ? O.messages : []).map((Ne) => /* @__PURE__ */ s(
+                    ) : qe.length === 0 ? /* @__PURE__ */ a("div", { className: "p-6 text-center text-xs text-[var(--muted-foreground)]", children: "未找到匹配的受权邮件" }) : qe.flatMap((O) => ((Array.isArray(O.messages) && O.messages.length > 0 ? O.messages : [{
+                      id: `${O.id}:ref`,
+                      senderDisplay: O.fromName,
+                      senderEmail: O.fromEmail,
+                      timeLabel: O.timeLabel,
+                      bodyText: O.snippet || "",
+                      sentAtIso: O.updatedAt || (/* @__PURE__ */ new Date()).toISOString(),
+                      attachments: []
+                    }])).map((Ne) => /* @__PURE__ */ s(
                       "button",
                       {
                         type: "button",
@@ -19516,20 +19538,34 @@ const rx = ai(
                       },
                       `${O.id}:${Ne.id}`
                     ))) }),
-                    /* @__PURE__ */ a("div", { className: "flex items-center justify-end gap-2 border-t border-[var(--border)] px-4 py-2.5 shrink-0", children: /* @__PURE__ */ a(
-                      "button",
-                      {
-                        type: "button",
-                        onClick: $e,
-                        className: "rounded-[10px] border border-[var(--input)] bg-[var(--card)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--muted)]",
-                        children: "取消"
-                      }
-                    ) })
+                    /* @__PURE__ */ s("div", { className: "flex items-center justify-end gap-2 border-t border-[var(--border)] px-4 py-2.5 shrink-0", children: [
+                      /* @__PURE__ */ a(
+                        "button",
+                        {
+                          type: "button",
+                          onClick: () => {
+                            $e();
+                            It({ mode: "new", senderMode: "human" });
+                          },
+                          className: "rounded-[10px] border border-[var(--input)] bg-[var(--card)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--muted)]",
+                          children: "写邮件草稿"
+                        }
+                      ),
+                      /* @__PURE__ */ a(
+                        "button",
+                        {
+                          type: "button",
+                          onClick: $e,
+                          className: "rounded-[10px] border border-[var(--input)] bg-[var(--card)] px-3 py-1.5 text-xs font-medium text-[var(--foreground)] hover:bg-[var(--muted)]",
+                          children: "取消"
+                        }
+                      )
+                    ] })
                   ]
                 }
               )
             }
-          )
+          ), document.body)
         ]
       }
     ) }) : (T == null ? void 0 : T.status) === "offline" ? /* @__PURE__ */ s(

@@ -289,7 +289,10 @@ export async function issue(
     retryStale(error);
     // A cached list can have a docId already. Reauthorize that exact asset
     // before reissuing a ticket, keeping the pinned revision and mode.
-    const checked = await session<{ docId: string }>(file, signal, "resolve-legacy", { docId });
+    const checked = await session<{ docId: string }>(file, signal, "resolve-legacy", {
+      docId,
+      ...context,
+    });
     if (checked.docId !== docId) throw new DocumentError(403, "TICKET_DENIED");
     return requestTicket();
   });

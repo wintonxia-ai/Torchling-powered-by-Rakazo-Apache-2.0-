@@ -10,14 +10,15 @@ import {
   adminRequired,
   governanceInputs,
   governancePlan,
+  idempotencyKeyInput,
   lineChanges,
+  normalizeIdempotencyKey,
   requireCharterTarget,
 } from "./governance-proposal-store.js";
 import { loadEffectivePositionSix, memberDiff, memberFacts } from "./position-profile.js";
 import type { EvolutionDB, EvolutionKind, EvolutionTeam } from "./rollout.js";
 import { accessDenied, consent, drift, EvolutionError } from "./rollout.js";
 
-const uuid = z.uuid().refine((x) => x === x.toLowerCase());
 const text = (n: number) =>
   z
     .string()
@@ -47,7 +48,7 @@ const proposeOrgWorkflowInput = z.discriminatedUnion("mode", [
     enabled: z.boolean().default(true),
     summary: text(400),
     nodes: z.array(workflowNodeInput).min(1).max(16),
-    idempotencyKey: uuid.optional(),
+    idempotencyKey: idempotencyKeyInput.optional(),
   }),
   z.strictObject({
     mode: z.literal("update"),
@@ -62,7 +63,7 @@ const proposeOrgWorkflowInput = z.discriminatedUnion("mode", [
     enabled: z.boolean(),
     summary: text(400),
     nodes: z.array(workflowNodeInput).min(1).max(16),
-    idempotencyKey: uuid.optional(),
+    idempotencyKey: idempotencyKeyInput.optional(),
   }),
 ]);
 const proposeSkillDraftInput = z.strictObject({
@@ -81,7 +82,7 @@ const proposeSkillDraftInput = z.strictObject({
   targetBotIds: z.array(text(180)).min(0).max(16).default([]),
   remount: z.boolean().default(true),
   summary: text(400),
-  idempotencyKey: uuid.optional(),
+  idempotencyKey: idempotencyKeyInput.optional(),
 });
 const proposeOrgMemberBotInput = z.discriminatedUnion("mode", [
   z.strictObject({
@@ -91,7 +92,7 @@ const proposeOrgMemberBotInput = z.discriminatedUnion("mode", [
     name: text(80),
     initialDuties: text(1500),
     summary: text(400),
-    idempotencyKey: uuid.optional(),
+    idempotencyKey: idempotencyKeyInput.optional(),
   }),
   z.strictObject({
     mode: z.literal("attach"),
@@ -100,7 +101,7 @@ const proposeOrgMemberBotInput = z.discriminatedUnion("mode", [
     name: text(80).optional(),
     initialDuties: text(1500).optional(),
     summary: text(400),
-    idempotencyKey: uuid.optional(),
+    idempotencyKey: idempotencyKeyInput.optional(),
   }),
 ]);
 const sixFieldsPatch = z
@@ -119,7 +120,7 @@ const proposeBotPositionUpdateInput = z.strictObject({
   basePositionRevision: z.int().nonnegative().optional(),
   changes: sixFieldsPatch,
   rationale: text(600),
-  idempotencyKey: uuid.optional(),
+  idempotencyKey: idempotencyKeyInput.optional(),
 });
 export const proposalInputs = {
   ...governanceInputs,
@@ -590,7 +591,9 @@ export async function submitEvolution(
   }
   const target = proposalTarget(kind, payload),
     digest = evolutionDigest(payload),
-    key = idempotencyKey ?? proposalKey(runId, toolName, target, digest);
+    key = idempotencyKey
+      ? normalizeIdempotencyKey(idempotencyKey)
+      : proposalKey(runId, toolName, target, digest);
   const tenant = [s.orgId, s.spaceId, teamId, s.userId];
   for (const lock of [
     ["evo-run", s.orgId, s.spaceId, runId],

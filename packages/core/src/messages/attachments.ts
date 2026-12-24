@@ -336,6 +336,36 @@ function blockHistoryText(block: MessageBlock): string {
   return "";
 }
 
+/** Executables and active script/HTML formats are never accepted as chat attachments. */
+const DANGEROUS_ATTACHMENT_EXTENSIONS: ReadonlySet<string> = new Set([
+  ".exe",
+  ".bat",
+  ".cmd",
+  ".com",
+  ".msi",
+  ".dll",
+  ".scr",
+  ".pif",
+  ".ps1",
+  ".vbs",
+  ".vbe",
+  ".sh",
+  ".bash",
+  ".zsh",
+  ".ksh",
+  ".csh",
+  ".html",
+  ".htm",
+  ".xhtml",
+  ".shtml",
+  ".js",
+  ".mjs",
+  ".cjs",
+  ".jsx",
+  ".hta",
+  ".jar",
+]);
+
 const EXTENSION_MIME_TYPES: Record<string, AttachmentMimeType> = {
   ".mp3": "audio/mpeg",
   ".wav": "audio/wav",
@@ -346,6 +376,9 @@ const EXTENSION_MIME_TYPES: Record<string, AttachmentMimeType> = {
   ".3gp": "video/3gpp",
   ".heic": "image/heic",
   ".heif": "image/heif",
+  ".tif": "image/tiff",
+  ".tiff": "image/tiff",
+  ".svg": "image/svg+xml",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
   ".png": "image/png",
@@ -362,13 +395,57 @@ const EXTENSION_MIME_TYPES: Record<string, AttachmentMimeType> = {
   ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
   ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   ".pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  ".html": "text/html",
-  ".htm": "text/html",
   ".json": "application/json",
+  ".obj": "model/obj",
+  ".mtl": "model/mtl",
+  ".stl": "model/stl",
+  ".glb": "model/gltf-binary",
+  ".gltf": "model/gltf+json",
+  ".3mf": "model/3mf",
+  ".ofd": "application/ofd",
+  ".xmind": "application/vnd.xmind.workbook",
+  ".drawio": "application/vnd.jgraph.mxfile",
+  ".dxf": "image/vnd.dxf",
+  ".dwg": "image/vnd.dwg",
+  ".step": "model/step",
+  ".stp": "model/step",
+  ".iges": "model/iges",
+  ".igs": "model/iges",
+  ".ifc": "application/x-step",
+  ".vsdx": "application/vnd.ms-visio.drawing",
+  ".eml": "message/rfc822",
+  ".msg": "application/vnd.ms-outlook",
+  ".mpp": "application/vnd.ms-project",
   ".zip": "application/zip",
   ".rar": "application/vnd.rar",
   ".7z": "application/x-7z-compressed",
 };
+
+/** Extensions whose specialized preview/CAD/3D format takes precedence over generic browser MIME reports. */
+const SPECIALIZED_EXTENSION_MIME_TYPES: ReadonlySet<AttachmentMimeType> = new Set([
+  "image/heic",
+  "image/heif",
+  "image/svg+xml",
+  "image/tiff",
+  "model/obj",
+  "model/mtl",
+  "model/stl",
+  "model/gltf-binary",
+  "model/gltf+json",
+  "model/3mf",
+  "application/ofd",
+  "application/vnd.xmind.workbook",
+  "application/vnd.jgraph.mxfile",
+  "image/vnd.dxf",
+  "image/vnd.dwg",
+  "model/step",
+  "model/iges",
+  "application/x-step",
+  "application/vnd.ms-visio.drawing",
+  "message/rfc822",
+  "application/vnd.ms-outlook",
+  "application/vnd.ms-project",
+]);
 
 const MIME_TYPE_EXTENSIONS: Record<AttachmentMimeType, string> = {
   "audio/mpeg": ".mp3",
@@ -380,6 +457,8 @@ const MIME_TYPE_EXTENSIONS: Record<AttachmentMimeType, string> = {
   "video/3gpp": ".3gp",
   "image/heic": ".heic",
   "image/heif": ".heif",
+  "image/tiff": ".tiff",
+  "image/svg+xml": ".svg",
   "image/jpeg": ".jpg",
   "image/png": ".png",
   "image/webp": ".webp",
@@ -393,8 +472,25 @@ const MIME_TYPE_EXTENSIONS: Record<AttachmentMimeType, string> = {
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
   "application/vnd.openxmlformats-officedocument.presentationml.presentation": ".pptx",
-  "text/html": ".html",
   "application/json": ".json",
+  "model/obj": ".obj",
+  "model/mtl": ".mtl",
+  "model/stl": ".stl",
+  "model/gltf-binary": ".glb",
+  "model/gltf+json": ".gltf",
+  "model/3mf": ".3mf",
+  "application/ofd": ".ofd",
+  "application/vnd.xmind.workbook": ".xmind",
+  "application/vnd.jgraph.mxfile": ".drawio",
+  "image/vnd.dxf": ".dxf",
+  "image/vnd.dwg": ".dwg",
+  "model/step": ".step",
+  "model/iges": ".iges",
+  "application/x-step": ".ifc",
+  "application/vnd.ms-visio.drawing": ".vsdx",
+  "message/rfc822": ".eml",
+  "application/vnd.ms-outlook": ".msg",
+  "application/vnd.ms-project": ".mpp",
   "application/zip": ".zip",
   "application/vnd.rar": ".rar",
   "application/x-7z-compressed": ".7z",
@@ -480,6 +576,16 @@ export function inferAttachmentMimeType(
   name: string,
   reportedType?: string,
 ): AttachmentMimeType | null {
+  const dot = name.lastIndexOf(".");
+  const ext = dot < 0 ? "" : name.slice(dot).toLowerCase();
+  if (ext && DANGEROUS_ATTACHMENT_EXTENSIONS.has(ext)) return null;
+  const extensionType = ext ? EXTENSION_MIME_TYPES[ext] : undefined;
+  const normalizedReported = reportedType?.split(";")[0]?.trim().toLowerCase();
+  // Browsers frequently report 3D, CAD, diagram, and container preview formats as
+  // empty, text/plain, application/json, application/zip, or octet-stream.
+  if (extensionType && SPECIALIZED_EXTENSION_MIME_TYPES.has(extensionType)) {
+    return extensionType;
+  }
   const archiveAliases: Record<string, AttachmentMimeType> = {
     "application/x-zip-compressed": "application/zip",
     "application/x-zip": "application/zip",
@@ -489,8 +595,8 @@ export function inferAttachmentMimeType(
     "application/rar": "application/vnd.rar",
     "application/x-7z": "application/x-7z-compressed",
   };
-  if (reportedType && Object.hasOwn(archiveAliases, reportedType)) {
-    return archiveAliases[reportedType]!;
+  if (normalizedReported && Object.hasOwn(archiveAliases, normalizedReported)) {
+    return archiveAliases[normalizedReported]!;
   }
   const audioAliases: Record<string, AttachmentMimeType> = {
     "audio/mp3": "audio/mpeg",
@@ -499,20 +605,41 @@ export function inferAttachmentMimeType(
     "audio/vnd.wave": "audio/wav",
     "audio/x-m4a": "audio/mp4",
   };
-  if (reportedType && Object.hasOwn(audioAliases, reportedType)) return audioAliases[reportedType]!;
+  if (normalizedReported && Object.hasOwn(audioAliases, normalizedReported)) {
+    return audioAliases[normalizedReported]!;
+  }
+  const previewAliases: Record<string, AttachmentMimeType> = {
+    "image/x-tiff": "image/tiff",
+    "application/sla": "model/stl",
+    "application/vnd.ms-pki.stl": "model/stl",
+    "application/vnd.ms-package.3dmanufacturing-3dmodel+xml": "model/3mf",
+    "application/dxf": "image/vnd.dxf",
+    "application/x-dxf": "image/vnd.dxf",
+    "application/step": "model/step",
+    "application/iges": "model/iges",
+    "model/ifc": "application/x-step",
+    "application/vnd.ms-visio.drawing.main+xml": "application/vnd.ms-visio.drawing",
+    "application/msproj": "application/vnd.ms-project",
+  };
+  if (normalizedReported && Object.hasOwn(previewAliases, normalizedReported)) {
+    return previewAliases[normalizedReported]!;
+  }
   // audio/aac may describe an M4A's codec, not its container. Infer from .m4a;
   // do not advertise standalone AAC streams as MP4 containers.
-  const dot = name.lastIndexOf(".");
-  const extensionType = dot < 0 ? undefined : EXTENSION_MIME_TYPES[name.slice(dot).toLowerCase()];
   // Some browsers and native document pickers report Markdown as text/plain.
-  if (extensionType === "text/markdown" && (!reportedType || reportedType === "text/plain")) {
+  if (
+    extensionType === "text/markdown" &&
+    (!normalizedReported || normalizedReported === "text/plain")
+  ) {
     return extensionType;
   }
   // Windows reports .csv as an Excel file when Excel is installed.
-  if (extensionType === "text/csv" && reportedType === "application/vnd.ms-excel") {
+  if (extensionType === "text/csv" && normalizedReported === "application/vnd.ms-excel") {
     return extensionType;
   }
-  if (reportedType && isAllowedAttachmentMimeType(reportedType)) return reportedType;
+  if (normalizedReported && isAllowedAttachmentMimeType(normalizedReported)) {
+    return normalizedReported;
+  }
   return extensionType ?? null;
 }
 

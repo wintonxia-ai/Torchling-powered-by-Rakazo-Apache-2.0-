@@ -209,6 +209,7 @@ export type Asset = Scope & {
   owner_kind: string;
   owner_object_id: string;
   source_kind: string;
+  legacy_ref?: string | null;
   created_member_id: string | null;
   created_by: string;
   bot_id: string | null;

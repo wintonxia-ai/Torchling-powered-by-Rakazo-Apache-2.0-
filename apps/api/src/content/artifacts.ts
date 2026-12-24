@@ -2,19 +2,19 @@ import { createHash } from "node:crypto";
 import type { ArtifactStore, MessagingInboundAttachment } from "@rakazo/adapter-kit";
 import { createAdapterContext } from "@rakazo/adapter-kit";
 import { inboundAttachmentMimeType, inboundAttachmentRefusal } from "@rakazo/adapters";
+import { inspectContent } from "@rakazo/adapters/doc-engine";
 import type { Actor } from "@rakazo/contracts";
 import {
   ARTIFACT_NAME_MAX_LENGTH,
   ATTACHMENT_MAX_BYTES,
   attachmentMaxCount,
   attachmentSizeLabel,
-  isAttachmentArchiveMimeType,
-  isAttachmentAudioMimeType,
   isStepScreenshotMimeType,
   STEP_SCREENSHOT_MIME_TYPES,
 } from "@rakazo/contracts";
 import {
   AttachmentValidationError,
+  attachmentExtensionForMimeType,
   attachmentStoredName,
   ClientError,
   decodeAttachmentBase64,
@@ -38,6 +38,44 @@ import { InboundAttachmentUnavailableError } from "../messaging/inbound-attachme
 import type { DownloadBudget } from "../messaging/intake/download-budget.js";
 import type { BinaryArtifact } from "./artifact-stream.js";
 
+/** V1.12.5 light-preview/3D and V1.13.5 read-only CAD/engineering formats checked with strict structural inspection on chat upload. */
+const INSPECTED_CHAT_EXTENSIONS: ReadonlySet<string> = new Set([
+  "svg",
+  "obj",
+  "mtl",
+  "stl",
+  "glb",
+  "gltf",
+  "3mf",
+  "ofd",
+  "tif",
+  "tiff",
+  "heic",
+  "heif",
+  "xmind",
+  "drawio",
+  "csv",
+  "zip",
+  "dxf",
+  "dwg",
+  "step",
+  "stp",
+  "iges",
+  "igs",
+  "ifc",
+  "vsdx",
+  "eml",
+  "msg",
+  "mpp",
+]);
+
+function hasExecutableMagic(bytes: Uint8Array): boolean {
+  const head = Buffer.from(bytes.buffer, bytes.byteOffset, Math.min(bytes.byteLength, 4)).toString(
+    "hex",
+  );
+  return /^(?:4d5a|7f454c46|cafebabe|feedfac[ef]|c[ef]faedfe|2321)/.test(head);
+}
+
 export async function createOwnedArtifact(
   deps: {
     prisma: PrismaClient;
@@ -58,13 +96,27 @@ export async function createOwnedArtifact(
   const replayed = await findReplayedArtifact(deps.prisma, actor, input);
   if (replayed) return createdArtifact(replayed);
   const inferredType = inferAttachmentMimeType(input.name, input.mimeType);
-  const mimeType =
-    inferredType &&
-    (isAttachmentArchiveMimeType(inferredType) || isAttachmentAudioMimeType(inferredType))
-      ? inferredType
-      : input.mimeType;
+  if (!inferredType) {
+    throw new AttachmentValidationError(`Unsupported attachment type: ${input.mimeType}`);
+  }
+  const mimeType = inferredType;
   validateAttachmentMimeType(mimeType);
   const bytes = decodeAttachmentBase64(input.contentBase64, deps.maxUploadSizeBytes);
+  if (hasExecutableMagic(bytes)) {
+    throw new AttachmentValidationError("Executable attachment content is not allowed");
+  }
+  const dot = input.name.lastIndexOf(".");
+  const ext = dot > 0 ? input.name.slice(dot + 1).toLowerCase() : "";
+  const canonicalExt = attachmentExtensionForMimeType(mimeType).slice(1).toLowerCase();
+  const inspectExt = ext || canonicalExt;
+  if (INSPECTED_CHAT_EXTENSIONS.has(inspectExt)) {
+    const inspectName = ext ? input.name : `${input.name}.${inspectExt}`;
+    try {
+      inspectContent(inspectName, Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength));
+    } catch {
+      throw new AttachmentValidationError(`Attachment failed content validation: ${input.name}`);
+    }
+  }
   return storeOwnedArtifact(deps, actor, { ...input, mimeType, bytes });
 }
 

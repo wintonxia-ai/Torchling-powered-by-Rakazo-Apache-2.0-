@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { createAdapterContext } from "@rakazo/adapter-kit";
 import { DocumentBlobStore, fileMime, publishThenCommit } from "@rakazo/adapters/doc-engine";
 import { uploadDigest, uploadInit } from "@rakazo/contracts";
 import { retry } from "@rakazo/core";
@@ -833,6 +834,187 @@ export async function registerLegacyFileSpaceEntry(
           latest.legacyUsed === rights.legacyUsed,
       );
     });
+    return published.docId;
+  });
+}
+
+type WorkArtifactRow = {
+  id: string;
+  space_id: string;
+  bot_id: string | null;
+  group_id: string | null;
+  owner_user_id: string;
+  name: string;
+  mime_type: string;
+  size: number;
+  storage_key: string;
+};
+
+async function findAuthorizedWorkArtifact(
+  tx: DocTx,
+  org: string,
+  a: DocActor,
+  spaceId: string,
+  artifactId: string,
+): Promise<WorkArtifactRow | undefined> {
+  return (
+    await tx.query<WorkArtifactRow>(
+      `select
+        ar.id,
+        ar."spaceId" as space_id,
+        ar."botId" as bot_id,
+        ar."groupId" as group_id,
+        ar."userId" as owner_user_id,
+        ar.name,
+        ar."mimeType" as mime_type,
+        ar.size,
+        ar."storageKey" as storage_key
+      from public.artifacts ar
+      join public.spaces s
+        on s.id = ar."spaceId"
+       and s."organizationId" = $1
+       and s."pausedAt" is null
+       and s."deletingAt" is null
+      join public.space_members sm
+        on sm."spaceId" = s.id
+       and sm."organizationId" = s."organizationId"
+       and sm."userId" = $2
+      join public.member m
+        on m."organizationId" = s."organizationId"
+       and m."userId" = $2
+       and m.id = $3
+       and m.role in ('owner', 'admin', 'member')
+      join public."user" u
+        on u.id = m."userId"
+       and u."deactivatedAt" is null
+      left join public.bots b
+        on b.id = ar."botId"
+       and b."spaceId" = ar."spaceId"
+      left join public.chat_groups g
+        on g.id = ar."groupId"
+       and g."spaceId" = ar."spaceId"
+      where ar.id = $4
+        and ar."spaceId" = $5
+        and ar."mimeType" not like '%;profile=step-screenshot'
+        and ar."mimeType" <> 'text/html;profile=mcp-app'
+        and (
+          (ar."groupId" is not null and g.id is not null and g."archivedAt" is null)
+          or (
+            ar."groupId" is null
+            and ar."botId" is not null
+            and b.id is not null
+            and b."archivedAt" is null
+            and (
+              ar."userId" = $2
+              or not exists (
+                select 1
+                from torchling_governance.company_workspaces cw
+                where cw.org = $1 and cw.shared = s.id
+              )
+            )
+          )
+          or (ar."groupId" is null and ar."botId" is null and ar."userId" = $2)
+        )
+      for share of ar, s, sm, m, u`,
+      [org, a.userId, a.memberId, artifactId, spaceId],
+    )
+  ).rows[0];
+}
+
+export async function workArtifactAsset(d: Docs, a: DocActor, artifactId: string) {
+  return engineTx(d.pool, a.org, async (tx) => {
+    await memberContext(tx, a);
+    const rows = (
+      await tx.query<{ id: string }>(
+        `select id from a_doc_assets
+    where org=$1 and deleted_at is null and source_kind='work_artifact' and legacy_ref=$2 limit 2`,
+        [a.org, artifactId],
+      )
+    ).rows;
+    requireDoc(rows.length < 2, "LEGACY_ASSET_AMBIGUOUS");
+    return rows[0]?.id;
+  });
+}
+
+export async function syncWorkArtifactProjection(
+  d: Docs,
+  a: DocActor & { sessionSpaceId?: string },
+  artifactId: string,
+  id: string,
+) {
+  requireDoc(a.actorType === "human" && !a.botId && !a.conversationId);
+  const spaceId = a.sessionSpaceId;
+  await sourceRead(d, a, spaceId ?? "", (tx) =>
+    syncProjection(d, a, id, async (_engineTx, asset) => {
+      if (
+        !spaceId ||
+        asset.source_kind !== "work_artifact" ||
+        asset.legacy_ref !== artifactId ||
+        asset.space_id !== spaceId
+      )
+        return null;
+      const row = await findAuthorizedWorkArtifact(tx, a.org, a, spaceId, artifactId);
+      if (!row || row.space_id !== asset.space_id) return null;
+      return { layer: "workbench_owner", perm: "read", download: true };
+    }),
+  );
+}
+
+export async function registerLegacyWorkArtifact(
+  d: Docs,
+  a: DocActor & { sessionSpaceId?: string },
+  artifactId: string,
+) {
+  requireDoc(a.actorType === "human" && !a.botId && !a.conversationId);
+  const spaceId = a.sessionSpaceId;
+  requireDoc(spaceId && d.sourcePool && d.artifactStore, "LEGACY_ASSET_MISSING");
+  return sourceRead(d, a, spaceId, async (tx) => {
+    await tx.query("select pg_advisory_xact_lock(hashtextextended($1,0))", [
+      `doc-legacy-work-artifact:${a.org}:${artifactId}`,
+    ]);
+    const existing = await workArtifactAsset(d, a, artifactId);
+    if (existing) return existing;
+    const row = await findAuthorizedWorkArtifact(tx, a.org, a, spaceId, artifactId);
+    requireDoc(row, "DOC_ACCESS_REVOKED");
+    requireDoc(fileMime(row.name), "UNSUPPORTED_MEDIA_TYPE", 415);
+    const context = createAdapterContext(
+      { userId: a.userId, spaceId: row.space_id },
+      row.bot_id ?? row.group_id ?? row.id,
+      `doc-resolve:${row.id}`,
+    );
+    let raw: Uint8Array;
+    try {
+      raw = await d.artifactStore!.get(row.storage_key, context);
+    } catch {
+      throw new DocError("LEGACY_ASSET_MISSING", 403);
+    }
+    const bytes = Buffer.from(raw.buffer, raw.byteOffset, raw.byteLength);
+    requireDoc(bytes.length > 0, "FILE_TOO_LARGE", 413);
+    const ownerId = row.group_id
+      ? `group:${row.group_id}`
+      : row.bot_id
+        ? `bot:${row.bot_id}`
+        : `artifact:${row.id}`;
+    const published = await publishLinked(
+      d,
+      a,
+      {
+        space_id: row.space_id,
+        namespace: "torchling-artifacts",
+        ownerKind: "workbench_conversation",
+        ownerId: ownerId.slice(0, 160),
+        sourceKind: "work_artifact",
+        legacyRef: row.id,
+        grant: { layer: "workbench_owner", perm: "read", download: true },
+      },
+      { name: row.name, bytes },
+      async () => {
+        const latest = await findAuthorizedWorkArtifact(tx, a.org, a, spaceId, artifactId);
+        requireDoc(
+          latest && latest.space_id === row.space_id && latest.storage_key === row.storage_key,
+        );
+      },
+    );
     return published.docId;
   });
 }

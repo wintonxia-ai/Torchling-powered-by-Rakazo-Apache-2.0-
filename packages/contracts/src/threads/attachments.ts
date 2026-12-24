@@ -63,6 +63,9 @@ export const ATTACHMENT_FILE_MIME_TYPES = [
   "video/3gpp",
   "image/heic",
   "image/heif",
+  "image/tiff",
+  // SVG stays a file attachment (never an inline raster image); preview always runs through the sandbox.
+  "image/svg+xml",
   "application/pdf",
   // EPUB books. Stored and downloaded as files; no chat preview.
   "application/epub+zip",
@@ -74,8 +77,27 @@ export const ATTACHMENT_FILE_MIME_TYPES = [
   // Word and PowerPoint files. Macro-free formats only: .docm, .pptm, .doc and .ppt are not added.
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
   "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-  "text/html",
   "application/json",
+  // V1.12.5 light-preview and 3D formats.
+  "model/obj",
+  "model/mtl",
+  "model/stl",
+  "model/gltf-binary",
+  "model/gltf+json",
+  "model/3mf",
+  "application/ofd",
+  "application/vnd.xmind.workbook",
+  "application/vnd.jgraph.mxfile",
+  // V1.13.5 read-only CAD, BIM, and extended engineering/office formats.
+  "image/vnd.dxf",
+  "image/vnd.dwg",
+  "model/step",
+  "model/iges",
+  "application/x-step",
+  "application/vnd.ms-visio.drawing",
+  "message/rfc822",
+  "application/vnd.ms-outlook",
+  "application/vnd.ms-project",
   ...ATTACHMENT_ARCHIVE_MIME_TYPES,
 ] as const;
 

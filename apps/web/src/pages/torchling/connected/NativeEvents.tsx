@@ -65,14 +65,23 @@ export function NativeForm({
   slot,
   close,
   saved,
+  from,
+  to,
 }: {
   scope: Scope;
   slot: Slot;
   close: () => void;
   saved: (value: Date) => void;
+  from: string;
+  to: string;
 }) {
   const client = useQueryClient();
-  const [requestId] = useState(() => crypto.randomUUID());
+  const [requestId, setRequestId] = useState(() => crypto.randomUUID());
+  const remember = (event: NativeEvent) => {
+    client.setQueryData<{ events: NativeEvent[] }>([...key(scope), from, to], (prev) => ({
+      events: [...(prev?.events ?? []).filter((item) => item.id !== event.id), event],
+    }));
+  };
   const [title, setTitle] = useState(""),
     [notes, setNotes] = useState("");
   const [zone, setZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
@@ -119,7 +128,7 @@ export function NativeForm({
     gcTime: 0,
   });
   const save = useSave({
-    save: () => {
+    save: async () => {
       const next = new Date(end.slice(0, 10) + "T00:00:00Z");
       next.setUTCDate(next.getUTCDate() + 1);
       const body = {
@@ -133,11 +142,17 @@ export function NativeForm({
         startAt: allDay ? start.slice(0, 10) + "T00:00" : start,
         endAt: allDay ? next.toISOString().slice(0, 10) + "T00:00" : end,
       };
-      return writeEvent(scope, "", body);
+      const result = await writeEvent(scope, "", body);
+      remember(result.event);
+      return result;
     },
     failed: "日程保存失败，请核对时间和时区",
     stale: [key(scope)],
-    onSaved: (result) => saved(new Date(result.event.startAt)),
+    onSaved: (result) => {
+      remember(result.event);
+      setRequestId(crypto.randomUUID());
+      saved(new Date(result.event.startAt));
+    },
     onFailed: (error) => {
       if (error instanceof WaveError && [401, 403].includes(error.status))
         client.removeQueries({ queryKey: key(scope) });
@@ -155,6 +170,7 @@ export function NativeForm({
               取消
             </Button>
             <Button
+              type="button"
               disabled={save.pending || !title.trim() || !start || !end || invalid || !zone.trim()}
               onClick={() => save.run()}
             >

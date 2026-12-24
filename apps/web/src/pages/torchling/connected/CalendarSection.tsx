@@ -547,6 +547,8 @@ export function CalendarSection({
           key={JSON.stringify([uid, scope.spaceId])}
           scope={scope}
           slot={creating}
+          from={from}
+          to={to}
           close={() => setCreating(null)}
           saved={(d) => {
             pick(d);
