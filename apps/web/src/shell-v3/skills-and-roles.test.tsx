@@ -7,8 +7,10 @@ import { OfficialSkills } from "../components/integrations/official-skills";
 import { QueryUserProvider } from "../lib/query/query";
 import { createQueryRoot } from "../lib/query/query-root.test-support";
 import { RoleEditor } from "../pages/role-workbench/private-roles";
+import { SkillCenter } from "./SkillCenter";
 
 vi.mock("../pages/space/KnowledgeSection", () => ({ AgentSkills: () => null }));
+vi.mock("../lib/query/follow-stream", () => ({ followStream: () => () => {} }));
 const request = vi.fn<typeof fetch>();
 let root: ReturnType<typeof createQueryRoot>;
 let host: HTMLDivElement;
@@ -90,6 +92,27 @@ it("keeps the training result, version and evaluation together in one row", asyn
     expect(row?.textContent).toContain("需改进");
     expect(row?.querySelector("details")?.textContent).toContain("试写");
   });
+});
+
+it("opens the built-in skills by default in Skill Center and lets the user collapse them", async () => {
+  request.mockResolvedValueOnce(Response.json({ items: [] }));
+  await act(async () =>
+    root.render(
+      <QueryUserProvider value="owner">
+        <SkillCenter bots={[]} openChat={vi.fn()} />
+      </QueryUserProvider>,
+    ),
+  );
+  await vi.waitFor(async () => {
+    await act(flush);
+    expect(host.textContent).toContain("暂无官方技能");
+  });
+  const toggle = [...host.querySelectorAll("button")].find(
+    (button) => button.textContent === "平台基础内置技能",
+  )!;
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  await act(async () => toggle.click());
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
 });
 
 it("retries only the missing engineering guide and renders the returned document", async () => {

@@ -24,7 +24,7 @@ import {
   neutralizeSpeakerLabels,
 } from "../../runtime/context/history-speakers.js";
 import { loadAgentScratchpadContext } from "../../runtime/context/scratchpad-context.js";
-import { mapTurnTranscript } from "../../runtime/pi/pi-runtime-transcript.js";
+import { mapTurnTranscript, readTurnTranscript } from "../../runtime/pi/pi-runtime-transcript.js";
 import { loadAgentTicketContext } from "../../tasks/ticket-context.js";
 import type { RunHold } from "../lifecycle/run-attempt.js";
 import { loadCurrentTurnImages } from "../turn/run-turn-images.js";
@@ -36,6 +36,43 @@ import {
 import type { ConnectedRun, RunRecords } from "./run-assembly-records.js";
 import { threadContextForRun } from "./run-instructions.prompt.js";
 import { DELEGATED_EMPTY_NOTICE, runAllowsSilentEmpty } from "./run-replies.prompt.js";
+
+const receiptTools = new Set([
+  "generate_image",
+  "generate_video",
+  "enter_computer_mode",
+  "leave_computer_mode",
+]);
+
+// Native topics send business text, never these earlier receipts. Remove them
+// before replay and taint detection together. Mixed turns and screenshots stay guarded.
+function topicReceiptOnly(
+  segments: ReturnType<typeof messageToAgentHistorySegments>,
+  transcript: string | undefined,
+) {
+  const steps = segments?.flatMap((part) => ("steps" in part ? part.steps : []));
+  if (
+    !steps?.length ||
+    !steps.every(
+      (step) =>
+        step.tool &&
+        receiptTools.has(step.tool) &&
+        step.calls?.length &&
+        step.calls.every((call) => !call.image && !call.failed),
+    )
+  )
+    return false;
+  if (!transcript) return true;
+  return (
+    readTurnTranscript(transcript)?.messages.every(
+      (m) =>
+        m.role !== "toolResult" ||
+        (receiptTools.has(m.toolName) &&
+          !m.isError &&
+          m.content.every((part) => part.type === "text")),
+    ) === true
+  );
+}
 
 export async function readThreadHistory(hold: RunHold, parts: { records: RunRecords }) {
   const { deps, run } = hold;
@@ -85,7 +122,7 @@ export async function readThreadHistory(hold: RunHold, parts: { records: RunReco
         const speaker = historySpeaker(speakers, m);
         // In a group, turns from several speakers are joined, so no line may pose as a label.
         const neutral = (value: string) => (speakers ? neutralizeSpeakerLabels(value) : value);
-        const text = neutral(messageToAgentHistoryText(m, !!companyWorkspaceOrg()));
+        const text = neutral(messageToAgentHistoryText(m, !!org));
         const partial = isPartialReplyClientNonce(m.clientNonce);
         // Runs for someone other than the owner replay replies as everyone saw them.
         const segments =
@@ -120,6 +157,13 @@ export async function readThreadHistory(hold: RunHold, parts: { records: RunReco
                 kind === "result" || kind === "reply" ? neutral(value) : value,
               )
             : stored;
+        const textOnly =
+          parts.records.topicThread &&
+          !speakers &&
+          !run.delegatedFromRunId &&
+          m.role === "bot" &&
+          m.botId === run.botId &&
+          topicReceiptOnly(segments, transcript);
         return {
           id: m.id,
           createdAt: m.createdAt?.toISOString(),
@@ -131,10 +175,10 @@ export async function readThreadHistory(hold: RunHold, parts: { records: RunReco
           ...(speaker ? { speaker } : {}),
           waiting: m.steeringMessages.length > 0,
           content: partial ? `${text}\n\n${PARTIAL_REPLY_NOTE}` : text,
-          ...(segments
+          ...(segments && !textOnly
             ? { segments: partial ? [...segments, { text: PARTIAL_REPLY_NOTE }] : segments }
             : {}),
-          ...(transcript ? { transcript } : {}),
+          ...(transcript && !textOnly ? { transcript } : {}),
         };
       }),
       summary:

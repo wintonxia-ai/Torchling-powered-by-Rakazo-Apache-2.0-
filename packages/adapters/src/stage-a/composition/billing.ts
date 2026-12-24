@@ -75,6 +75,8 @@ export function account(r: Runtime, pool: Pool | undefined) {
             `select id,provider,model,("usageSource"='pi-normalized' and num_nonnulls("inputTokens","outputTokens","cacheReadTokens","cacheWriteTokens","cacheWrite1hTokens","reasoningTokens","totalTokens","costUsd")=0) as placeholder,"cacheReadTokens" as cache,"costUsd" as cost,
  coalesce("totalTokens","inputTokens"+"outputTokens"+coalesce("cacheReadTokens",0)+coalesce("cacheWriteTokens",0)) as tokens
  from public.usage_records where "spaceId"=$1 and "userId"=$2 and "botId"=$3 and "runId"=$4 and ((model=$5 and provider=$6) OR $9::boolean)
+ -- Desktop turns span providers. Separately billed media jobs share the run, not a Pi dispatch.
+ and ("usageSource"='media-receipt' and "operationKind" in ('image','video') and "callId" like 'media:%') is not true
  and "createdAt">=to_timestamp($7::double precision/1000) order by "createdAt",id limit $8`,
             [
               s.spaceId,

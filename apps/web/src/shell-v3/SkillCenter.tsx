@@ -62,7 +62,7 @@ export function SkillCenter({
         <TabsTrigger value="training">Bot 自训练</TabsTrigger>
       </TabsList>
       <TabsContent value="official">
-        <OfficialSkills />
+        <OfficialSkills defaultExpandBuiltins />
       </TabsContent>
       <TabsContent value="custom">
         <AgentSkills sourceFilter="user" canCreate={!enterpriseUI() || admin} />

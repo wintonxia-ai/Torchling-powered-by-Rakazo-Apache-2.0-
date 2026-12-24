@@ -199,7 +199,11 @@ function LibraryGuide({ space, back }: { space: string; back: () => void }) {
 }
 const catalogKey = (user: string | null, space: string) => ["torch-skills", user, space, "list"];
 
-export function OfficialSkills() {
+export function OfficialSkills({
+  defaultExpandBuiltins = false,
+}: {
+  defaultExpandBuiltins?: boolean;
+}) {
   const space = selectedSpaceId() ?? "";
   const [query, setQuery] = useState(""),
     [category, setCategory] = useState(""),
@@ -333,7 +337,7 @@ export function OfficialSkills() {
               <EmptyDescription>
                 {category || search
                   ? "请调整领域或搜索词。"
-                  : "可展开下方内置技能，或查看技能开发指南。"}
+                  : "可使用下方内置技能，或查看技能开发指南。"}
               </EmptyDescription>
             </Empty>
           )}
@@ -354,7 +358,7 @@ export function OfficialSkills() {
           </Fold>
         )}
       {!category && !query && (
-        <Fold title="平台基础内置技能">
+        <Fold title="平台基础内置技能" expanded={defaultExpandBuiltins}>
           <AgentSkills sourceFilter="builtin" />
         </Fold>
       )}
