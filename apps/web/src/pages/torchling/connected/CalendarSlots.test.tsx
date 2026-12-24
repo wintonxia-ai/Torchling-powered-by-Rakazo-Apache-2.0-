@@ -40,7 +40,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   notifyManager.setScheduler(defaultScheduler);
 });
-async function show(items: CalendarEvent[], tutorial = false) {
+async function show(items: CalendarEvent[], tutorial = false, workspace = false) {
   request.mockImplementation(async () =>
     Response.json({
       readOnly: true,
@@ -68,6 +68,7 @@ async function show(items: CalendarEvent[], tutorial = false) {
           contentAvailable={!tutorial}
           preview={!tutorial}
           tutorial={tutorial}
+          workSpaces={workspace ? ["s"] : undefined}
         />
       </MemoryRouter>,
     ),
@@ -232,4 +233,97 @@ it("keeps the selected day scrollable through the last appointment on small scre
   expect(list.textContent).toContain("预约2");
   expect(list.textContent).toContain("预约5");
   expect(list.closest("aside")?.classList.contains("overflow-y-auto")).toBe(true);
+});
+
+it("keeps the create dialog and shows a Chinese error when the first save fails", async () => {
+  await show([], false, true);
+  await act(async () =>
+    [...host.querySelectorAll("button")].find((b) => b.textContent === "新建日程")!.click(),
+  );
+  const dialog = document.querySelector('[role="dialog"]')!;
+  const title = dialog.querySelector<HTMLInputElement>("#event-title")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+      title,
+      "首次日程",
+    );
+    title.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  request.mockImplementation(async (input, init) => {
+    if (String(input).includes("/schedule/events") && init?.method === "POST")
+      return Response.json({ ok: false, reason: "SAVE_FAILED" }, { status: 400 });
+    return Response.json({ events: [] });
+  });
+  await act(async () =>
+    [...dialog.querySelectorAll("button")].find((b) => b.textContent === "创建日程")!.click(),
+  );
+  await vi.waitFor(() => {
+    expect(document.querySelector<HTMLInputElement>("#event-title")?.value).toBe("首次日程");
+    expect(document.querySelector('[role="alert"]')?.textContent).toMatch(
+      /日程|失败|权限|保存|未完成/,
+    );
+  });
+});
+
+it("closes the create dialog only after the event is saved", async () => {
+  await show([], false, true);
+  await act(async () =>
+    [...host.querySelectorAll("button")].find((b) => b.textContent === "新建日程")!.click(),
+  );
+  const dialog = document.querySelector('[role="dialog"]')!;
+  const title = dialog.querySelector<HTMLInputElement>("#event-title")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+      title,
+      "已落库",
+    );
+    title.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  request.mockImplementation(async (input, init) => {
+    if (String(input).includes("/schedule/events") && init?.method === "POST")
+      return Response.json({
+        ok: true,
+        event: {
+          id: "e1",
+          title: "已落库",
+          startAt: local(14, 9).toISOString(),
+          endAt: local(14, 10).toISOString(),
+        },
+      });
+    return Response.json({ events: [] });
+  });
+  await act(async () =>
+    [...dialog.querySelectorAll("button")].find((b) => b.textContent === "创建日程")!.click(),
+  );
+  await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+});
+
+it("does not close an open create dialog when the calendar account preview arrives", async () => {
+  await show([], false, true);
+  await act(async () =>
+    [...host.querySelectorAll("button")].find((b) => b.textContent === "新建日程")!.click(),
+  );
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("新建日程");
+  await act(async () =>
+    root.render(
+      <MemoryRouter>
+        <CalendarSection
+          heading="日程"
+          uid="u"
+          spaceId="s"
+          account={{
+            id: accountId,
+            state: "connected",
+            displayName: "日历",
+            providerLabel: "本机",
+          }}
+          onUnauthorized={vi.fn()}
+          contentAvailable
+          preview
+          workSpaces={["s"]}
+        />
+      </MemoryRouter>,
+    ),
+  );
+  expect(document.querySelector('[role="dialog"]')?.textContent).toContain("新建日程");
 });

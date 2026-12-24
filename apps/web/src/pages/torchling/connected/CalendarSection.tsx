@@ -342,7 +342,6 @@ export function CalendarSection({
   ) {
     remember({ id: account.id, state: account.state, preview });
     inspect("");
-    setCreating(null);
     setHidden(new Set());
     if (previous.id) setSearch("");
   }

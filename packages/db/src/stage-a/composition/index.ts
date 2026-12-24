@@ -36,6 +36,7 @@ export {
   evolutionPersonalHome,
   evolutionRollout,
   evolutionTeam,
+  personalCreationRollout,
 } from "../evolution/rollout.js";
 export { assertOneHop, transfer } from "../intent/delegation.js";
 export type { BillingTx } from "../intent/quota.js";
@@ -71,6 +72,7 @@ export {
 } from "./platform-default-skills.js";
 export { readable } from "./readable.js";
 export {
+  creatorGuide,
   hasLocalSkillCode,
   type ProjectedSkill,
   projectSkills,

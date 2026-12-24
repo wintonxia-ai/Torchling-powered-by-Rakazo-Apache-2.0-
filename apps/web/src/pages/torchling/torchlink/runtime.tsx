@@ -54,6 +54,86 @@ function mailOptions(
 
 // Observe startup reads as a fallback without issuing
 // a second session request or inspecting rendered text.
+type HostBot = {
+  id: string;
+  internalId: string;
+  name: string;
+  status: "active";
+  org: string;
+  role: string;
+  mailbox: string;
+  approver: string;
+  since: string;
+  nationalAicSlot: { status: "unassigned"; note: string };
+  acpsSandbox: { formatValid: false; note: string };
+  e2PublicCard: {
+    publisherDomain: string;
+    verificationLevel: "E0";
+    selfAssertedNote: string;
+    knownRevocationHistory: string[];
+  };
+  allowed: string[];
+  forbidden: string[];
+  changes: string[];
+};
+
+function asHostBot(id: string, name: string, org: string): HostBot {
+  return {
+    id,
+    internalId: id,
+    name,
+    status: "active",
+    org,
+    role: org,
+    mailbox: `${id}@torchling.local`,
+    approver: org,
+    since: "2026-01-01",
+    nationalAicSlot: { status: "unassigned", note: "" },
+    acpsSandbox: { formatValid: false, note: "" },
+    e2PublicCard: {
+      publisherDomain: "torchling.local",
+      verificationLevel: "E0",
+      selfAssertedNote: "",
+      knownRevocationHistory: [],
+    },
+    allowed: [],
+    forbidden: [],
+    changes: [],
+  };
+}
+
+async function listHostBots(uid: string, spaceId: string, signal?: AbortSignal) {
+  try {
+    const response = await fetch("/api/v1/torchling/workbench", {
+      credentials: "same-origin",
+      cache: "no-store",
+      signal,
+      headers: { "x-rakazo-space-id": spaceId },
+    });
+    if (!response.ok) return [];
+    const data: unknown = await response.json();
+    if (!data || typeof data !== "object" || !("uid" in data) || data.uid !== uid) return [];
+    const roster = data as {
+      personal?: { botId?: string; name?: string; spaceId?: string; label?: string }[];
+      organizations?: {
+        name?: string;
+        bots?: { botId?: string; name?: string; label?: string }[];
+      }[];
+    };
+    const cards = [
+      ...(roster.personal ?? []),
+      ...(roster.organizations ?? []).flatMap((team) =>
+        (team.bots ?? []).map((bot) => ({ ...bot, label: bot.label || team.name })),
+      ),
+    ];
+    return cards.flatMap((card) =>
+      card.botId && card.name ? [asHostBot(card.botId, card.name, card.label || "本企业 Bot")] : [],
+    );
+  } catch {
+    return [];
+  }
+}
+
 class MailAdapter extends HttpDataAdapter {
   private mailboxId?: string;
   private readonly pending = new Set(["session", "control", "sync"]);
@@ -61,9 +141,34 @@ class MailAdapter extends HttpDataAdapter {
     spaceId: string,
     signal: AbortSignal,
     private readonly settle: Startup,
+    private readonly uid: string,
     private readonly reads = { current: new AbortController() },
+    private readonly openHostBot?: (botId: string) => void,
   ) {
     super(mailOptions(spaceId, signal, settle, reads));
+    this.spaceId = spaceId;
+  }
+  private readonly spaceId: string;
+  override async listBots(
+    query?: Parameters<HttpDataAdapter["listBots"]>[0],
+    options?: Parameters<HttpDataAdapter["listBots"]>[1],
+  ) {
+    const remote = await super.listBots(query, options).catch(() => []);
+    const host = await listHostBots(this.uid, this.spaceId, options?.signal);
+    const seen = new Set(
+      remote.flatMap((bot) => [bot.id, bot.internalId].filter((id): id is string => !!id)),
+    );
+    return [...remote, ...host.filter((bot) => !seen.has(bot.id) && !seen.has(bot.internalId))];
+  }
+  override async internalForwardToBot(
+    input: Parameters<HttpDataAdapter["internalForwardToBot"]>[0],
+  ) {
+    try {
+      return await super.internalForwardToBot(input);
+    } catch (error) {
+      this.openHostBot?.(input.targetBotId);
+      throw error;
+    }
   }
   stopReads() {
     this.reads.current.abort();
@@ -114,30 +219,60 @@ class MailAdapter extends HttpDataAdapter {
 
 export function Mail({
   spaceId,
+  uid,
   onStartup,
   bridge,
 }: {
   spaceId: string;
+  uid: string;
   onStartup: Startup;
   bridge?: MailBridge;
 }) {
   const navigate = useNavigate();
   const [adapter, setAdapter] = useState<MailAdapter>();
+  const [emptyBots, setEmptyBots] = useState(false);
   const startup = useRef(onStartup);
   startup.current = onStartup;
   useEffect(() => {
     const controller = new AbortController();
     setAdapter(
-      new MailAdapter(spaceId, controller.signal, (result) => {
-        if (!controller.signal.aborted) startup.current(result);
-      }),
+      new MailAdapter(
+        spaceId,
+        controller.signal,
+        (result) => {
+          if (!controller.signal.aborted) startup.current(result);
+        },
+        uid,
+        undefined,
+        (botId) =>
+          navigate(
+            botId && botId !== "." && botId !== ".."
+              ? `/app/${encodeURIComponent(botId)}?${new URLSearchParams({ spaceId })}`
+              : "/w/workbench",
+          ),
+      ),
     );
     return () => controller.abort();
-  }, [spaceId]);
+  }, [navigate, spaceId, uid]);
   const visible = bridge?.visible ?? true;
   useLayoutEffect(() => {
     if (!visible) adapter?.stopReads();
   }, [visible, adapter]);
+  useEffect(() => {
+    if (!adapter || !visible) return;
+    let cancelled = false;
+    void adapter.listBots().then(
+      (bots) => {
+        if (!cancelled) setEmptyBots(bots.length === 0);
+      },
+      () => {
+        if (!cancelled) setEmptyBots(true);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [adapter, visible]);
   const openBot = useCallback(
     (botId?: string) =>
       navigate(
@@ -149,16 +284,23 @@ export function Mail({
   );
   if (!adapter) return null;
   return (
-    <TorchlingMount
-      ref={bridge?.handle}
-      visible={bridge?.visible ?? true}
-      hostCapabilities={bridge?.capabilities}
-      onHostAction={bridge?.action}
-      hostMode="torchling-embedded"
-      apiBaseUrl={apiBaseUrl}
-      adapter={adapter}
-      onNavigateToHostOrgBot={openBot}
-    />
+    <>
+      {emptyBots && visible ? (
+        <p role="status" className="px-4 py-2 text-body-sm text-muted-foreground">
+          当前没有可内部转发的授权 Bot。请确认主 Bot 或副 Bot 已开通后再试。
+        </p>
+      ) : null}
+      <TorchlingMount
+        ref={bridge?.handle}
+        visible={bridge?.visible ?? true}
+        hostCapabilities={bridge?.capabilities}
+        onHostAction={bridge?.action}
+        hostMode="torchling-embedded"
+        apiBaseUrl={apiBaseUrl}
+        adapter={adapter}
+        onNavigateToHostOrgBot={openBot}
+      />
+    </>
   );
 }
 export function Passport({

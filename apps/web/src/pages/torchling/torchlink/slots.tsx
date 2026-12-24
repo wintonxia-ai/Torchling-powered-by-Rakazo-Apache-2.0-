@@ -126,7 +126,7 @@ function MailAttempt({
     );
   return (
     <Suspense fallback={loading}>
-      <Embedded bridge={bridge} spaceId={spaceId} onStartup={onStartup} />
+      <Embedded bridge={bridge} spaceId={spaceId} uid={uid} onStartup={onStartup} />
     </Suspense>
   );
 }

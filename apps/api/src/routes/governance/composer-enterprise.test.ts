@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
+import { skillReference } from "@rakazo/core";
 import { createDb, runAsTenant } from "@rakazo/db";
 import { Hono } from "hono";
 import { expect, it, vi } from "vitest";
+import { creatorSlash } from "../../../../../packages/adapters/src/stage-a/intent/skill-read.js";
 import { mountDeskFiles } from "./chat-files.js";
 import { mountComposer } from "./composer-and-grok-permissions.js";
 import { composerAction, publicPlan } from "./composer-plans.js";
@@ -28,6 +30,85 @@ it("binds desk-file access before and after a read", async () => {
   expect(await request(["other"])).toBe(403);
   expect(await request(["home", "other"])).toBe(403);
   expect(await request(["home", "home"])).toBe(200);
+});
+it("includes the immutable creator command on an eligible private main bot with no role skills", async () => {
+  vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+  vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "acme");
+  try {
+    const actor = { userId: "member", spaceId: "home" };
+    const menu = {
+      kind: "private",
+      storage: "home",
+      spaceId: "home",
+      canEdit: true,
+      threadId: "thread",
+      terminal: null,
+      mentions: [],
+      connectors: [],
+    };
+    let main = "main",
+      eligible = true;
+    const pool = { query: async () => ({ rows: [{ data: menu }] }) };
+    const tx = {
+      $queryRawUnsafe: async (sql: string) => {
+        if (sql.includes("set_config")) return [];
+        if (sql.includes("AS eligible")) return [{ eligible }];
+        if (sql.includes("personal_workspaces")) return [{ space: "home", main_bot: main }];
+        throw Error("unexpected query");
+      },
+    };
+    const prisma = {
+      $queryRaw: async () => [],
+      $transaction: async (work: (client: typeof tx) => Promise<unknown>) => work(tx),
+    };
+    const app = new Hono();
+    mountComposer(
+      app,
+      pool as never,
+      "acme",
+      prisma as never,
+      async () => ({ actor, sessionId: "session" }),
+      {} as never,
+    );
+    const get = async () => {
+      const response = await app.request("/api/v1/torchling/bots/main/composer");
+      expect(response.status).toBe(200);
+      return (
+        (await response.json()) as {
+          skills: { id: string; name: string; key: string; version: string }[];
+        }
+      ).skills;
+    };
+    const skills = await get();
+    expect(skills).toEqual([
+      {
+        id: "platform:gov:org-creator",
+        name: "torchling-org-creator",
+        key: "torchling-org-creator",
+        version: expect.stringMatching(/^[0-9a-f]{64}$/),
+      },
+    ]);
+    const command = skills[0]!;
+    const selection = `${skillReference("main", command)}prepare`;
+    expect(creatorSlash(selection, "main")).toBe("/torchling-org-creator\nprepare");
+    expect(() => creatorSlash(selection, "other")).toThrow();
+    expect(() =>
+      creatorSlash(skillReference("main", { ...command, version: "old" }), "main"),
+    ).toThrow();
+    expect(
+      creatorSlash(skillReference("main", { ...command, id: "custom" }), "main"),
+    ).toBeUndefined();
+    eligible = false;
+    expect(await get()).toEqual([]);
+    eligible = true;
+    main = "other";
+    expect(await get()).toEqual([]);
+    main = "main";
+    menu.kind = "shared";
+    expect(await get()).toEqual([]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });
 const url = process.env.TORCHLING_COMPOSER_TEST_DATABASE;
 if (url)

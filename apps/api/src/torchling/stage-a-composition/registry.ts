@@ -24,6 +24,7 @@ import type { FullAccessHost } from "@rakazo/contracts/stage-a";
 import type { BootSnapshot } from "@rakazo/core/node/stage-a-boot";
 import type { Pool } from "@rakazo/db";
 import { companyWorkspaceOrg } from "@rakazo/db";
+import { personalCreationRollout } from "@rakazo/db/stage-a";
 import type { requestSessions } from "../../auth/request-session.js";
 import type { Operations } from "../stage-a-gateway/authority.js";
 import type { Admission } from "../stage-a-gateway/operations.js";
@@ -40,11 +41,11 @@ export type Deployment = {
   evolutionDbUrl?: string;
 };
 // A deployment can configure inference before registering review rules.
-// Keep all other capabilities behind the original review policy check.
+// Only signed personal creation can accompany billing without a complete review policy.
 export function requestPolicies(org: string, policies: unknown) {
   const checked = reviewPolicySchema.safeParse(policies);
   if (checked.success) return checked.data.org === org ? policies : undefined;
-  return z
+  const billing = z
     .object({
       org: z.literal(org),
       billing: z.looseObject({}),
@@ -52,6 +53,9 @@ export function requestPolicies(org: string, policies: unknown) {
       privateGoal: z.undefined().optional(),
     })
     .safeParse(policies).data;
+  if (!billing) return;
+  const evolutionRollout = personalCreationRollout(org, policies);
+  return evolutionRollout ? { ...billing, evolutionRollout } : billing;
 }
 
 export function bindRequests(

@@ -5,6 +5,18 @@ import {
   sameRef,
   UntrustedFragmentSchema,
 } from "@rakazo/contracts/stage-a";
+import { parseSkillReference, skillReference } from "@rakazo/core";
+import { creatorGuide } from "@rakazo/db/stage-a";
+
+// The composer pins the bot and guide version. Use the same mounted guide and
+// read receipts as the slash command, never a role binding with a similar name.
+export function creatorSlash(input: string, botId: string) {
+  if (parseSkillReference(input)?.id !== creatorGuide.skill) return;
+  const prefix = skillReference(botId, { ...creatorGuide, id: creatorGuide.skill }).trimEnd();
+  const text = input.trimStart();
+  if (!text.startsWith(prefix)) throw Error("所选技能已更新或不属于当前 Bot，请从 / 重新选择");
+  return `/${creatorGuide.name}\n${text.slice(prefix.length).trimStart()}`;
+}
 
 type Skill = {
   ref: Ref;
@@ -41,6 +53,21 @@ export function skillPort(load: SkillReader): A2Ports["readSkill"] {
     )
       throw Error("技能授权或版本已变化，暂停当前工序");
     return ApprovedSkillSchema.parse({ source: "skill", trust: "approvedSkill", body: skill.body });
+  };
+}
+export function skillReadResult(
+  item: { name: string; ref: Pick<Ref, "id" | "digest"> },
+  body: string,
+) {
+  return {
+    source: "skill",
+    trust: "approvedSkill",
+    body,
+    content: body,
+    skillId: item.ref.id,
+    version: item.ref.digest,
+    digest: item.ref.digest,
+    name: item.name,
   };
 }
 export async function loadStepSkills(

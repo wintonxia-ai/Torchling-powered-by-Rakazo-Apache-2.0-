@@ -11,8 +11,15 @@ vi.hoisted(() => {
 });
 vi.mock("../../../lib/query/query", () => ({ useQueryUserId: () => "self" }));
 const refetch = vi.fn();
+const policy = {
+  data: { skills: [], connectors: [] } as { skills: []; connectors: [] } | undefined,
+  isLoading: false,
+  isError: false,
+  isPending: false,
+  refetch,
+};
 vi.mock("../../torchling/permissions/client", () => ({
-  usePolicy: () => ({ query: { data: { skills: [], connectors: [] }, refetch } }),
+  usePolicy: () => ({ query: policy }),
 }));
 let prepare: ReturnType<typeof useQuickBar>["prepare"];
 function QuickBar() {
@@ -92,6 +99,57 @@ it("opens a preview for the literal Chinese command without sending it as chat",
     });
     expect(document.body.textContent).toContain("保留摘要继续聊");
   } finally {
+    await act(async () => root.unmount());
+    root.queryClient.clear();
+    host.remove();
+    vi.unstubAllEnvs();
+  }
+});
+
+it("does not leave /torch stuck on the loading slash overlay", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubEnv("VITE_TORCHLING_V3", "1");
+  policy.isLoading = true;
+  policy.isPending = true;
+  policy.data = undefined;
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createQueryRoot(host);
+  function Slash() {
+    const bar = useQuickBar({
+      botId: "bot",
+      text: "/torch",
+      caret: 6,
+      change: vi.fn(),
+      field: { current: null },
+    });
+    return bar.toolbar;
+  }
+  try {
+    await act(async () =>
+      root.render(
+        <EnterpriseAccess.Provider value={{ uid: "self", admin: false }}>
+          <Slash />
+        </EnterpriseAccess.Provider>,
+      ),
+    );
+    expect(host.textContent).toContain("正在加载…");
+    policy.isLoading = false;
+    policy.isPending = false;
+    policy.isError = true;
+    await act(async () =>
+      root.render(
+        <EnterpriseAccess.Provider value={{ uid: "self", admin: false }}>
+          <Slash />
+        </EnterpriseAccess.Provider>,
+      ),
+    );
+    expect(host.textContent).not.toContain("正在加载…");
+    expect(host.textContent).toMatch(/快捷指令暂时无法加载|无匹配项|压缩上下文/);
+  } finally {
+    policy.data = { skills: [], connectors: [] };
+    policy.isLoading = false;
+    policy.isError = false;
+    policy.isPending = false;
     await act(async () => root.unmount());
     root.queryClient.clear();
     host.remove();

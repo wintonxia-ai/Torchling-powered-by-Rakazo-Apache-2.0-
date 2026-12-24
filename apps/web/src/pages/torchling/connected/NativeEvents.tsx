@@ -12,6 +12,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { TorchlingModal } from "../../../components/TorchlingModal";
 import { useSave } from "../../../lib/query/query";
+import { SpaceRpcProvider } from "../../../lib/query/space-rpc";
 import { useLiveRefresh } from "../../../stage-a/live/transport";
 import type { Scope, Slot } from "./EventGrid";
 import { changeBody, key, localInput, path, writeEvent } from "./EventGrid";
@@ -138,145 +139,154 @@ export function NativeForm({
     stale: [key(scope)],
     onSaved: (result) => saved(new Date(result.event.startAt)),
     onFailed: (error) => {
-      if (error instanceof WaveError && [401, 403].includes(error.status)) {
+      if (error instanceof WaveError && [401, 403].includes(error.status))
         client.removeQueries({ queryKey: key(scope) });
-        close();
-      }
     },
   });
   return (
-    <TorchlingModal
-      onClose={close}
-      title="新建日程"
-      busy={save.pending}
-      footer={
-        <>
-          <Button variant="outline" disabled={save.pending} onClick={close}>
-            取消
-          </Button>
-          <Button
-            disabled={save.pending || !title.trim() || !start || !end || invalid || !zone.trim()}
-            onClick={() => save.run()}
-          >
-            创建日程
-          </Button>
-        </>
-      }
-    >
-      <FieldGroup className="shrink-0 gap-4">
-        <Field>
-          <FieldLabel htmlFor="event-title">标题</FieldLabel>
-          <Input
-            id="event-title"
-            required
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
-            maxLength={200}
-          />
-        </Field>
-        <FieldLabel className="flex items-center gap-2">
-          <Checkbox checked={allDay} onCheckedChange={(v) => toggle(!!v)} />
-          全天
-        </FieldLabel>
-        <div className="grid gap-3 sm:grid-cols-2">
-          {(
-            [
-              ["开始时间", start, setStart],
-              ["结束时间", end, setEnd],
-            ] as const
-          ).map(([label, v, set]) => (
-            <Field className="min-w-0" key={label}>
-              <FieldLabel>{label}</FieldLabel>
-              <Input
-                aria-label={label}
-                type={allDay ? "date" : "datetime-local"}
-                value={allDay ? v.slice(0, 10) : v}
-                onChange={(e) =>
-                  set(
-                    allDay && e.target.value
-                      ? e.target.value + (v.slice(10) || "T00:00")
-                      : e.target.value,
-                  )
-                }
-              />
-            </Field>
-          ))}
-        </div>
-        <OptionSelect
-          aria-label="重复"
-          value={frequency}
-          onValueChange={setFrequency}
-          options={[
-            { value: "once", label: "不重复" },
-            { value: "daily", label: "每天" },
-            { value: "weekly", label: "每周" },
-            { value: "monthly", label: "每月" },
-          ]}
-        />
-        {frequency !== "once" && (
-          <FieldLabel>
-            重复次数
+    <SpaceRpcProvider spaceId={scope.spaceId || null}>
+      <TorchlingModal
+        onClose={close}
+        title="新建日程"
+        busy={save.pending}
+        footer={
+          <>
+            <Button variant="outline" disabled={save.pending} onClick={close}>
+              取消
+            </Button>
+            <Button
+              disabled={save.pending || !title.trim() || !start || !end || invalid || !zone.trim()}
+              onClick={() => save.run()}
+            >
+              {save.pending ? "正在创建…" : "创建日程"}
+            </Button>
+          </>
+        }
+      >
+        <FieldGroup className="shrink-0 gap-4">
+          <Field>
+            <FieldLabel htmlFor="event-title">标题</FieldLabel>
             <Input
-              type="number"
-              min={2}
-              max={64}
-              value={count}
-              onChange={(e) => setCount(e.target.valueAsNumber)}
+              id="event-title"
+              required
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              maxLength={200}
             />
+          </Field>
+          <FieldLabel className="flex items-center gap-2">
+            <Checkbox checked={allDay} onCheckedChange={(v) => toggle(!!v)} />
+            全天
           </FieldLabel>
-        )}
-        <details>
-          <summary>邀请同事（{attendees.length}）</summary>
-          <p className="text-muted-foreground text-body-sm">如需通过邮件邀请，请保存后打开日程。</p>
-          {people.isError && <p>暂时无法获取同事列表</p>}
-          {Array.isArray(people.data) &&
-            people.data
-              .filter((p) => p.userRef !== scope.uid)
-              .map((p) => {
-                const state = busy.data?.find((b) => b.userRef === p.userRef)?.status;
-                return (
-                  <FieldLabel key={p.userRef}>
-                    <Checkbox
-                      checked={attendees.includes(p.userRef)}
-                      onCheckedChange={(on) =>
-                        select((prev) =>
-                          on ? [...prev, p.userRef] : prev.filter((id) => id !== p.userRef),
-                        )
-                      }
-                    />
-                    {p.name}
-                    {attendees.includes(p.userRef) &&
-                      (state === "busy" ? " 忙碌" : state === "free" ? " 空闲" : " 忙闲未知")}
-                  </FieldLabel>
-                );
-              })}
-        </details>
-        {invalid && <p role="alert">请核对起止时间。</p>}
-        <p role="status" className="text-body-sm text-muted-foreground">
-          已开启：开始前 15 分钟站内提醒
-        </p>
-        <Field>
-          <FieldLabel htmlFor="event-zone">时区</FieldLabel>
-          <Input
-            id="event-zone"
-            value={zone}
-            onChange={(e) => setZone(e.target.value)}
-            placeholder="Asia/Shanghai"
-            maxLength={80}
+          <div className="grid gap-3 sm:grid-cols-2">
+            {(
+              [
+                ["开始时间", start, setStart],
+                ["结束时间", end, setEnd],
+              ] as const
+            ).map(([label, v, set]) => (
+              <Field className="min-w-0" key={label}>
+                <FieldLabel>{label}</FieldLabel>
+                <Input
+                  aria-label={label}
+                  type={allDay ? "date" : "datetime-local"}
+                  value={allDay ? v.slice(0, 10) : v}
+                  onChange={(e) =>
+                    set(
+                      allDay && e.target.value
+                        ? e.target.value + (v.slice(10) || "T00:00")
+                        : e.target.value,
+                    )
+                  }
+                />
+              </Field>
+            ))}
+          </div>
+          <OptionSelect
+            aria-label="重复"
+            value={frequency}
+            onValueChange={setFrequency}
+            options={[
+              { value: "once", label: "不重复" },
+              { value: "daily", label: "每天" },
+              { value: "weekly", label: "每周" },
+              { value: "monthly", label: "每月" },
+            ]}
           />
-        </Field>
-        <Field>
-          <FieldLabel htmlFor="event-notes">备注（选填）</FieldLabel>
-          <Textarea
-            id="event-notes"
-            rows={3}
-            value={notes}
-            maxLength={4000}
-            onChange={(e) => setNotes(e.target.value)}
-          />
-        </Field>
-      </FieldGroup>
-    </TorchlingModal>
+          {frequency !== "once" && (
+            <FieldLabel>
+              重复次数
+              <Input
+                type="number"
+                min={2}
+                max={64}
+                value={count}
+                onChange={(e) => setCount(e.target.valueAsNumber)}
+              />
+            </FieldLabel>
+          )}
+          <details>
+            <summary>邀请同事（{attendees.length}）</summary>
+            <p className="text-muted-foreground text-body-sm">
+              如需通过邮件邀请，请保存后打开日程。
+            </p>
+            {people.isError && <p>暂时无法获取同事列表</p>}
+            {Array.isArray(people.data) &&
+              people.data
+                .filter((p) => p.userRef !== scope.uid)
+                .map((p) => {
+                  const state = busy.data?.find((b) => b.userRef === p.userRef)?.status;
+                  return (
+                    <FieldLabel key={p.userRef}>
+                      <Checkbox
+                        checked={attendees.includes(p.userRef)}
+                        onCheckedChange={(on) =>
+                          select((prev) =>
+                            on ? [...prev, p.userRef] : prev.filter((id) => id !== p.userRef),
+                          )
+                        }
+                      />
+                      {p.name}
+                      {attendees.includes(p.userRef) &&
+                        (state === "busy" ? " 忙碌" : state === "free" ? " 空闲" : " 忙闲未知")}
+                    </FieldLabel>
+                  );
+                })}
+          </details>
+          {invalid && <p role="alert">请核对起止时间。</p>}
+          {save.error && (
+            <p role="alert">
+              {save.error instanceof WaveError
+                ? save.error.message
+                : "日程保存失败，请核对时间和时区"}
+            </p>
+          )}
+          <p role="status" className="text-body-sm text-muted-foreground">
+            已开启：开始前 15 分钟站内提醒
+          </p>
+          <Field>
+            <FieldLabel htmlFor="event-zone">时区</FieldLabel>
+            <Input
+              id="event-zone"
+              value={zone}
+              onChange={(e) => setZone(e.target.value)}
+              placeholder="Asia/Shanghai"
+              maxLength={80}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="event-notes">备注（选填）</FieldLabel>
+            <Textarea
+              id="event-notes"
+              rows={3}
+              value={notes}
+              maxLength={4000}
+              onChange={(e) => setNotes(e.target.value)}
+            />
+          </Field>
+        </FieldGroup>
+      </TorchlingModal>
+    </SpaceRpcProvider>
   );
 }
 

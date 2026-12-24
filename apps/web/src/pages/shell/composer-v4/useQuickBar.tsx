@@ -69,6 +69,7 @@ type Props = {
   files?: File[];
   clearFiles?: () => void;
   disabled?: boolean;
+  mailMention?: () => void;
 };
 function useActiveBar({
   bindBot,
@@ -86,6 +87,7 @@ function useActiveBar({
   files,
   clearFiles,
   disabled,
+  mailMention,
 }: Props) {
   const enabled = !!botId && import.meta.env.VITE_TORCHLING_V3 === "1";
 
@@ -254,19 +256,39 @@ function useActiveBar({
   });
   const items: Item[] =
     menu === "mention"
-      ? (data?.mentions ?? [])
-          .filter((m) => m.kind !== "文件")
-          .map((m) => ({
-            label: m.name,
-            hint: m.kind,
-            icon: m.kind === "文件" ? <FileText size={16} /> : <AtSign size={16} />,
-            run: () => {
-              if (m.kind !== "Bot" || !bindBot) return insert(`@${m.name} `);
-              bindBot(m.id, m.name, start, end);
-              close();
-              focus();
-            },
-          }))
+      ? [
+          ...(mailMention
+            ? [
+                {
+                  label: "邮件",
+                  hint: "引用只读邮件",
+                  icon: <AtSign size={16} />,
+                  run: () => {
+                    mailMention();
+                    close();
+                    focus();
+                  },
+                } satisfies Item,
+              ]
+            : []),
+          ...(data?.mentions ?? []),
+        ]
+          .filter((m) => !("kind" in m) || m.kind !== "文件")
+          .map((m) =>
+            "run" in m
+              ? m
+              : {
+                  label: m.name,
+                  hint: m.kind,
+                  icon: m.kind === "文件" ? <FileText size={16} /> : <AtSign size={16} />,
+                  run: () => {
+                    if (m.kind !== "Bot" || !bindBot) return insert(`@${m.name} `);
+                    bindBot(m.id, m.name, start, end);
+                    close();
+                    focus();
+                  },
+                },
+          )
       : menu === "slash"
         ? [
             {
@@ -730,7 +752,7 @@ function useActiveBar({
           ) : (
             <>
               {menu === "mention" ? (
-                <MentionHelp loading={query.isPending} empty={!rows.length} />
+                <MentionHelp loading={query.isLoading} empty={!rows.length} />
               ) : (
                 menu !== "more" && (
                   <p className="px-2 py-1.5 text-caption font-medium text-muted-foreground">
@@ -767,7 +789,11 @@ function useActiveBar({
               ))}
               {menu !== "mention" && !rows.length && (
                 <p className="p-3 text-body-sm text-muted-foreground">
-                  {query.isPending ? "正在加载…" : "无匹配项"}
+                  {query.isLoading
+                    ? "正在加载…"
+                    : query.isError
+                      ? "快捷指令暂时无法加载，仍可继续输入。"
+                      : "无匹配项"}
                 </p>
               )}
             </>

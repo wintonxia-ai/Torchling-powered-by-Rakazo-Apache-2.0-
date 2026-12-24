@@ -331,7 +331,10 @@ const ComposerBody = memo(function Composer({
       knownMentions,
       mentionBindings,
     );
-    if (!query) return false;
+    if (!query) {
+      onMailMention();
+      return true;
+    }
     markEdited();
     const removed = removeComposerSlashQuery(draft, query, mentionBindings);
     commitComposition({ text: removed.text, bindings: removed.bindings });
@@ -384,6 +387,7 @@ const ComposerBody = memo(function Composer({
     files: pendingAttachments.map((a) => a.file),
     clearFiles: () => pendingAttachments.forEach(onRemoveAttachment),
     disabled,
+    mailMention: onMailMention ? () => takeMailMentionRef.current() : undefined,
   });
   const expanded = measured || quick.enabled;
   // Cmd/Ctrl+D in the message field dictates hands-free, like a keyboard press on the mic button,
@@ -747,7 +751,7 @@ const ComposerBody = memo(function Composer({
         />
       </div>
       {quick.info}
-      {!quick.enabled && mentionPickerOpen ? (
+      {mentionPickerOpen ? (
         <MentionPicker
           listboxId={mentionListboxId}
           options={mentionOptions}
@@ -915,10 +919,10 @@ const ComposerBody = memo(function Composer({
                   altKey: event.altKey,
                   enterToSend,
                   isComposing: event.nativeEvent.isComposing || event.keyCode === 229,
-                  optionCount: quick.enabled
-                    ? 0
-                    : mentionPickerOpen
-                      ? mentionOptions.length
+                  optionCount: mentionPickerOpen
+                    ? mentionOptions.length
+                    : quick.enabled
+                      ? 0
                       : slashOptionKeys.length,
                   highlightedIndex: mentionPickerOpen ? activeMentionIndex : activeSlashIndex,
                 });

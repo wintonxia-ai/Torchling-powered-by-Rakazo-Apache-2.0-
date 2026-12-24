@@ -807,3 +807,161 @@ it("previews by locator only and invalidates the mailbox on a refused segment wi
     expect(options?.method ?? "GET").toBe("GET");
   }
 });
+
+it("lists host main and deputy bots when internal-forwarding mail", async () => {
+  const thread = {
+    id: "t1",
+    folder: "inbox",
+    unread: false,
+    pending: false,
+    starred: false,
+    labels: [],
+    fromName: "供应商",
+    fromEmail: "vendor@example.invalid",
+    participants: ["me@example.invalid"],
+    timeLabel: "09:00",
+    subject: "报价",
+    snippet: "请核对",
+    verificationLevel: "E2",
+    verifyLabel: "外部",
+    botHandling: false,
+    botQueuedAutoReplies: 0,
+    humanTakenOver: true,
+    noticeType: "none",
+    noticeText: "",
+    messages: [
+      {
+        id: "m1",
+        outgoing: false,
+        senderDisplay: "供应商",
+        senderEmail: "vendor@example.invalid",
+        timeLabel: "09:00",
+        sentAtIso: "2026-12-15T01:00:00Z",
+        bodyText: "请核对报价",
+        attachments: [],
+      },
+    ],
+    securityDetails: {
+      atSendTime: "now",
+      currentStatus: "ok",
+      coverageGap: "",
+      inboundDomainCheck: {
+        level: "E2",
+        spf: "pass",
+        dkim: "pass",
+        dmarc: "pass",
+        summary: "ok",
+      },
+    },
+  };
+  const serve = request.getMockImplementation()!;
+  request.mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (url === "/api/v1/torchling/workbench")
+      return Response.json({
+        uid: "u",
+        personal: [
+          { botId: "main-bot", name: "主 Bot", spaceId: "home", label: "私人主 Bot" },
+          { botId: "deputy-bot", name: "副 Bot", spaceId: "home", label: "副 Bot" },
+        ],
+        organizations: [],
+        supervision: [],
+      });
+    if (url.startsWith(`${base}/mail/threads/t1`)) return Response.json(thread);
+    if (url.startsWith(`${base}/mail/threads`)) return Response.json([thread]);
+    if (url === `${base}/bots`) return Response.json([]);
+    if (url.startsWith(`${base}/mail/drafts`)) return Response.json([]);
+    return serve(input, init);
+  });
+  await show(mail);
+  await ready("报价");
+  await act(async () =>
+    [...host.querySelectorAll("button, [role='button'], div")]
+      .find((node) => node.textContent?.includes("报价"))
+      ?.dispatchEvent(new MouseEvent("click", { bubbles: true })),
+  );
+  await ready("内部转发给 Bot");
+  const forward = [...host.querySelectorAll("button")].find(
+    (button) => button.textContent === "内部转发给 Bot",
+  )!;
+  expect(forward.disabled).toBe(false);
+  await act(async () => forward.click());
+  await vi.waitFor(() => {
+    expect(document.body.textContent).toContain("内部转发给本企业 Bot");
+    expect(document.body.textContent).toContain("主 Bot");
+    expect(document.body.textContent).toContain("副 Bot");
+  });
+  expect(document.body.textContent).not.toContain("Fwd:");
+});
+
+it("shows a Chinese message when no authorized bot can receive an internal forward", async () => {
+  const thread = {
+    id: "t1",
+    folder: "inbox",
+    unread: false,
+    pending: false,
+    starred: false,
+    labels: [],
+    fromName: "供应商",
+    fromEmail: "vendor@example.invalid",
+    participants: ["me@example.invalid"],
+    timeLabel: "09:00",
+    subject: "报价",
+    snippet: "请核对",
+    verificationLevel: "E2",
+    verifyLabel: "外部",
+    botHandling: false,
+    botQueuedAutoReplies: 0,
+    humanTakenOver: true,
+    noticeType: "none",
+    noticeText: "",
+    messages: [
+      {
+        id: "m1",
+        outgoing: false,
+        senderDisplay: "供应商",
+        senderEmail: "vendor@example.invalid",
+        timeLabel: "09:00",
+        sentAtIso: "2026-12-15T01:00:00Z",
+        bodyText: "请核对报价",
+        attachments: [],
+      },
+    ],
+    securityDetails: {
+      atSendTime: "now",
+      currentStatus: "ok",
+      coverageGap: "",
+      inboundDomainCheck: {
+        level: "E2",
+        spf: "pass",
+        dkim: "pass",
+        dmarc: "pass",
+        summary: "ok",
+      },
+    },
+  };
+  const serve = request.getMockImplementation()!;
+  request.mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (url === "/api/v1/torchling/workbench")
+      return Response.json({ uid: "u", personal: [], organizations: [], supervision: [] });
+    if (url.startsWith(`${base}/mail/threads/t1`)) return Response.json(thread);
+    if (url.startsWith(`${base}/mail/threads`)) return Response.json([thread]);
+    if (url === `${base}/bots`) return Response.json([]);
+    if (url.startsWith(`${base}/mail/drafts`)) return Response.json([]);
+    return serve(input, init);
+  });
+  await show(mail);
+  await ready("报价");
+  await act(async () =>
+    [...host.querySelectorAll("button, [role='button'], div")]
+      .find((node) => node.textContent?.includes("报价"))
+      ?.dispatchEvent(new MouseEvent("click", { bubbles: true })),
+  );
+  await ready("当前没有可内部转发的授权 Bot");
+  const forward = [...host.querySelectorAll("button")].find(
+    (button) => button.textContent === "内部转发给 Bot",
+  )!;
+  expect(forward.disabled).toBe(true);
+  expect(document.body.textContent).not.toContain("Fwd:");
+});

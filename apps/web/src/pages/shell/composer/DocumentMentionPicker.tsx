@@ -1,6 +1,6 @@
 import { Button, FieldError, Input } from "@rakazo/ui-web";
 import type { ReactNode } from "react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useState } from "react";
 import { DocumentMentionAction } from "../../../stage-a/live/Experience";
 import type { Choice } from "./document-mentions";
 import { documentText } from "./document-mentions";
@@ -30,14 +30,7 @@ export function DocumentMentionPicker({
 }) {
   const picker = useDocumentMentions(draftKey, disabled ? undefined : mention?.query);
   const [index, select] = useState(0);
-  const input = useRef<HTMLInputElement>(null);
   const open = picker.enabled && !disabled && !!mention;
-  useLayoutEffect(() => {
-    if (open) {
-      input.current?.focus();
-      select(0);
-    }
-  }, [open, draftKey]);
   const data = picker.list.data;
   const choices = data?.choices ?? [];
   function close() {
@@ -54,7 +47,6 @@ export function DocumentMentionPicker({
   const action = (
     <section aria-label="可引用文档" className="grid min-w-0 gap-1 border-b p-1.5 text-body-sm">
       <Input
-        ref={input}
         value={picker.query}
         aria-label="搜索文档"
         placeholder="搜索企业、项目和私人文档"

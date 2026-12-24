@@ -345,15 +345,17 @@ export function projectSkills(context: SkillContext, bindings: readonly SkillBin
 }
 
 // A versioned document behind the router. It never displaces a business skill.
-const creatorGuide = projected(
-  governanceSkill(
-    organizationCreator.id,
-    organizationCreator.name,
-    organizationCreator.description,
-    organizationCreator.body,
+export const creatorGuide = Object.freeze(
+  projected(
+    governanceSkill(
+      organizationCreator.id,
+      organizationCreator.name,
+      organizationCreator.description,
+      organizationCreator.body,
+    ),
+    1,
+    "standard",
   ),
-  1,
-  "standard",
 );
 
 /** Expand only at explicit read time, never in the resident index. */

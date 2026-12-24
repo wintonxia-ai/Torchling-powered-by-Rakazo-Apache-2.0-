@@ -3,10 +3,18 @@ import type { AgentRunRequest, AgentRuntime } from "@rakazo/adapter-kit";
 import { runTorchlingTurn } from "@rakazo/adapters";
 import { deadlineSignal } from "@rakazo/core";
 import type { Pool, PrismaClient } from "@rakazo/db";
-import { boundTorchSkills, companyWorkspaceOrg, recordUsage, runAsTenant } from "@rakazo/db";
+import {
+  boundTorchSkills,
+  companyWorkspaceOrg,
+  isCompanyMainBot,
+  recordUsage,
+  runAsTenant,
+} from "@rakazo/db";
+import { bindScope, creatorGuide, isGovernancePrimaryBot } from "@rakazo/db/stage-a";
 import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
+import { transactionAdapter } from "../stage-a/evolution/schemas.js";
 import type { WorkbenchRuntime } from "../torchling-workbench/index.js";
 import type { Channel } from "./composer-context.js";
 import { composerTopic, contextStatus } from "./composer-context.js";
@@ -14,7 +22,13 @@ import { ComposerFailure, composerAction, publicPlan, spokenTeaching } from "./c
 import { reviewDetails } from "./terminal-review.js";
 
 type Session = { actor: { userId: string; spaceId: string }; sessionId?: string | null };
-type Access = { kind: string; storage: string; spaceId: string; canEdit: boolean };
+type Access = {
+  kind: string;
+  storage: string;
+  spaceId: string;
+  canEdit: boolean;
+  threadId?: string;
+};
 const label = z.string().trim().min(1).max(100);
 const rules = z
   .array(label)
@@ -139,10 +153,45 @@ export function mountComposer(
             const access = data as Access;
             const scope = { userId, botId, spaceId: access.storage };
             const rows = await runAsTenant(scope, () => boundTorchSkills(prisma, scope));
+            // The immutable creator is supplied by the private main bot's governance
+            // projection, never by a role binding. Visibility grants no proposal rights.
+            const threadId = access.threadId;
+            const offerCreator =
+              access.kind === "private" &&
+              access.canEdit &&
+              access.spaceId === access.storage &&
+              session.actor.spaceId === access.spaceId &&
+              threadId &&
+              !safe.conversationId &&
+              (await runAsTenant(scope, () =>
+                prisma.$transaction(async (tx) => {
+                  const db = transactionAdapter(tx);
+                  const bound = { ...scope, orgId: org, threadId, channel: "native" as const };
+                  await bindScope(db, bound);
+                  return (
+                    (await isCompanyMainBot(db, bound)) && (await isGovernancePrimaryBot(db, bound))
+                  );
+                }),
+              ));
             const skills = [
+              ...(offerCreator
+                ? [
+                    {
+                      id: creatorGuide.skill,
+                      version: creatorGuide.version,
+                      name: creatorGuide.name,
+                      key: creatorGuide.name,
+                    },
+                  ]
+                : []),
               ...new Map(
                 rows
-                  .filter((row) => row.active)
+                  .filter(
+                    (row) =>
+                      row.active &&
+                      row.skill !== creatorGuide.skill &&
+                      row.item.name.trim().toLowerCase() !== creatorGuide.name,
+                  )
                   .map((row) => [
                     JSON.stringify([row.skill, row.version]),
                     {

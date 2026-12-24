@@ -5,6 +5,7 @@ import {
   loadCurrentRunImageMessages,
   storedMessageBlocks,
 } from "@rakazo/db";
+import { creatorGuide, officeSkillCatalog } from "@rakazo/db/stage-a";
 import { loadAgentMemoryContext } from "../../memory/memory-context.js";
 import { latestEndedDate } from "../../memory/memory-expiry.js";
 import { reportRecallFailure } from "../../memory/memory-failures.js";
@@ -25,7 +26,9 @@ import {
 } from "../../runtime/context/history-speakers.js";
 import { loadAgentScratchpadContext } from "../../runtime/context/scratchpad-context.js";
 import { mapTurnTranscript, readTurnTranscript } from "../../runtime/pi/pi-runtime-transcript.js";
+import { skillReadResult } from "../../stage-a/intent/skill-read.js";
 import { loadAgentTicketContext } from "../../tasks/ticket-context.js";
+import { hasUntrustedMailRef } from "../../tools/meta-creation-guard.js";
 import type { RunHold } from "../lifecycle/run-attempt.js";
 import { loadCurrentTurnImages } from "../turn/run-turn-images.js";
 import {
@@ -44,13 +47,49 @@ const receiptTools = new Set([
   "leave_computer_mode",
 ]);
 
+// Only complete, byte-identical built-in guides qualify. A skill name, version or
+// successful read alone cannot establish that a stored result contains no outside text.
+const guideResults = new Set(
+  [creatorGuide, ...officeSkillCatalog.filter((s) => s.skill === "builtin:torchling:guide")].map(
+    ({ skill, name, version, body }) =>
+      JSON.stringify(skillReadResult({ name, ref: { id: skill, digest: version } }, body)),
+  ),
+);
+
 // Native topics send business text, never these earlier receipts. Remove them
 // before replay and taint detection together. Mixed turns and screenshots stay guarded.
 function topicReceiptOnly(
   segments: ReturnType<typeof messageToAgentHistorySegments>,
   transcript: string | undefined,
+  privateTopic: boolean,
 ) {
   const steps = segments?.flatMap((part) => ("steps" in part ? part.steps : []));
+  if (privateTopic && steps?.length && steps.every((step) => step.tool === "skill_read")) {
+    if (hasUntrustedMailRef([segments, transcript])) return false;
+    if (
+      !steps.every(
+        (step) =>
+          step.calls?.length &&
+          step.calls.every(
+            (call) => !call.image && !call.failed && !!call.result && guideResults.has(call.result),
+          ),
+      )
+    )
+      return false;
+    if (!transcript) return true;
+    const results = readTurnTranscript(transcript)?.messages.filter((m) => m.role === "toolResult");
+    return (
+      results?.length === steps.reduce((n, step) => n + (step.calls?.length ?? 0), 0) &&
+      results.every(
+        (m) =>
+          m.toolName === "skill_read" &&
+          !m.isError &&
+          m.content.length === 1 &&
+          m.content[0]?.type === "text" &&
+          guideResults.has(m.content[0].text),
+      )
+    );
+  }
   if (
     !steps?.length ||
     !steps.every(
@@ -163,7 +202,7 @@ export async function readThreadHistory(hold: RunHold, parts: { records: RunReco
           !run.delegatedFromRunId &&
           m.role === "bot" &&
           m.botId === run.botId &&
-          topicReceiptOnly(segments, transcript);
+          topicReceiptOnly(segments, transcript, !!boundary);
         return {
           id: m.id,
           createdAt: m.createdAt?.toISOString(),

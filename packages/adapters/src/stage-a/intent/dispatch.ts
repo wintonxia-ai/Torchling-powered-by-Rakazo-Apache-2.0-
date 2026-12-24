@@ -18,6 +18,7 @@ import {
   sameRef,
 } from "@rakazo/contracts/stage-a";
 import { companyWorkspaceOrg, startPrivateWorkflow } from "@rakazo/db";
+import { creatorGuide } from "@rakazo/db/stage-a";
 import type { DmVerifier } from "../../models/torchling-router/route-plan.js";
 import { verifyDmTurn } from "../../models/torchling-router/route-plan.js";
 import type { Deps, Scope } from "../../models/torchling-router/turn-routing.js";
@@ -28,7 +29,7 @@ import { directEvolution } from "../evolution/evolution-tools.js";
 import { isEvolution } from "../evolution/tool-definitions.js";
 import { digest } from "./digest.js";
 import { executeTurn } from "./execute-turn.js";
-import { loadStepSkills } from "./skill-read.js";
+import { creatorSlash, loadStepSkills, skillReadResult } from "./skill-read.js";
 import { skillReadTool } from "./skill-read.tool-definition.js";
 
 type Binding = {
@@ -102,6 +103,13 @@ export async function* dispatch(
       await verifyDmTurn(org, scope, request, installed.verifyDm, signal);
   };
   await live();
+  const creatorMessage = creatorSlash(message, scope.botId);
+  if (creatorMessage) {
+    const prompt = creatorSlash(request.prompt, scope.botId);
+    if (!prompt) throw Error("所选技能与当前消息不符");
+    request = { ...request, prompt };
+    message = creatorMessage;
+  }
   const binding = await installed.resolve(scope, request.runId, request.threadId, signal, request);
   try {
     const ctx = ExecutionContextSchema.parse(binding.ctx);
@@ -117,6 +125,13 @@ export async function* dispatch(
       throw Error("执行上下文与持有人不符");
     if (!ctx.permission.allowed || Date.parse(ctx.permission.validUntil) <= Date.now())
       throw Error("执行权限已撤回");
+    if (
+      creatorMessage &&
+      (ctx.scope.channel !== "native" ||
+        binding.named?.id !== creatorGuide.skill ||
+        binding.named.digest !== creatorGuide.version)
+    )
+      throw Error("所选技能已更新、停用或不属于当前 Bot，请从 / 重新选择");
     const manual = scope.directModel || scope.modelPinned;
     if (manual && !ctx.selectedModel) throw Error("手选模型缺少当前版本");
     const vision = !!(
@@ -200,14 +215,7 @@ export async function* dispatch(
           denied = false;
           await hop?.skillRead?.(rest[0], item.ref);
           if (!isWorkOrder) await binding.readReceipt?.(rest[0], item.ref);
-          return {
-            ...skill,
-            content: skill.body,
-            skillId: item.ref.id,
-            version: item.ref.digest,
-            digest: item.ref.digest,
-            name: item.name,
-          };
+          return skillReadResult(item, skill.body);
         } catch (error) {
           if (!isWorkOrder) await binding.failedRead?.(rest[0], args, denied);
           throw error;

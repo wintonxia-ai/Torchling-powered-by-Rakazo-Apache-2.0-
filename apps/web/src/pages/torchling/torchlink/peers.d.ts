@@ -245,5 +245,22 @@ declare module "@torchlink/http-adapter" {
     getSessionMe(): Promise<unknown>;
     getControlPlaneHealth(signal?: AbortSignal): Promise<unknown>;
     getMailboxSyncHealth(mailboxId: string): Promise<unknown>;
+    listBots(
+      query?: { externalBotId?: string },
+      options?: { signal?: AbortSignal },
+    ): Promise<
+      {
+        id: string;
+        internalId: string;
+        name: string;
+        status: string;
+        mailbox: string;
+      }[]
+    >;
+    internalForwardToBot(input: {
+      sourceThreadId: string;
+      targetBotId: string;
+      internalNote?: string;
+    }): Promise<unknown>;
   }
 }

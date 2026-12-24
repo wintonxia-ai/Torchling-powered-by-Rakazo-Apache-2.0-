@@ -47,6 +47,24 @@ const signed = z.object({
       .optional(),
   }),
 });
+// Without review rules only the separately confirmed personal creation path is eligible.
+// Validate the whole signed section before narrowing it. Never discard unknown constraints.
+export function personalCreationRollout(org: string, policies: unknown) {
+  const rollout = signed.safeParse(policies).data?.evolutionRollout;
+  if (
+    !rollout?.orgIds.includes(org) ||
+    !rollout.personalSpaceIds ||
+    !rollout.personalAllowedKinds?.includes("create_ai_org")
+  )
+    return;
+  return {
+    mode: "allowlist",
+    orgIds: [org],
+    personalSpaceIds: rollout.personalSpaceIds,
+    personalAllowedKinds: ["create_ai_org"],
+  };
+}
+
 export type EvolutionTeam = {
   personal?: boolean;
   admin?: boolean;

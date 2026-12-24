@@ -457,18 +457,23 @@ export function WorkbenchChatArea({
                     dictationTranscribe={voiceStatus?.transcribe}
                     artifactTarget={view.artifactTarget}
                     mentionTargets={
-                      mail && !inGroup && !groupId && active && mail.space === active.spaceId
+                      mail && active && mail.space === active.spaceId
                         ? [...composerMentionTargets, mailMentionTarget()]
                         : composerMentionTargets
                     }
                     onMailMention={
                       mail &&
-                      !inGroup &&
-                      !groupId &&
                       active &&
-                      activeSnapshot?.threadId === active.threadId &&
+                      (inGroup
+                        ? !!activeSnapshot?.threadId
+                        : activeSnapshot?.threadId === active.threadId) &&
                       mail.space === active.spaceId
-                        ? () => void mail.pick(active.threadId)
+                        ? () =>
+                            void mail.pick(
+                              inGroup
+                                ? (activeSnapshot?.threadId ?? active.threadId)
+                                : active.threadId,
+                            )
                         : undefined
                     }
                     agentSkills={personal ? withOrgCreator(agentSkills) : agentSkills}
