@@ -1,6 +1,5 @@
-import { createPrivateKey } from "node:crypto";
 import type { Signer } from "@rakazo/adapters/external-ai-org";
-import { runMicrogridGates } from "@rakazo/adapters/external-ai-org";
+import { externalSigner, runMicrogridGates } from "@rakazo/adapters/external-ai-org";
 import {
   ActorSchema,
   AnswerWorkDecisionInputSchema,
@@ -119,9 +118,9 @@ export function mountWorkDecisions(app: Hono, deps: Services) {
   const prefix = "/api/v1/torchling/work-decisions";
   const signer = () => {
     if (deps.signer) return deps.signer;
-    const { EXTERNAL_AI_SIGNING_KEY: pem, EXTERNAL_AI_SIGNING_KID: kid } = process.env;
-    if (!pem || !kid) throw new ExternalError(503, "SERVICE_OFFLINE");
-    return { kid, key: createPrivateKey(pem) };
+    const active = externalSigner(process.env);
+    if (!active) throw new ExternalError(503, "SERVICE_OFFLINE");
+    return active;
   };
   app.use(prefix + "/*", async (c, next) => {
     if (c.req.header("x-bot-token") !== undefined || c.req.header("x-api-key") !== undefined)

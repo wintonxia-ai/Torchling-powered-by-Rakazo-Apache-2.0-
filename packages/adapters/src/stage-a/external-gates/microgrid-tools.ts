@@ -100,9 +100,16 @@ export async function runMicrogridGates<T>(
   return { receipt, check, simulation };
 }
 
-// Ed25519 is deterministic. A fresh nonce and a separate domain let retries
-// reproduce the same capability without persisting the token or a reversible copy.
-function token(signer: Signer, id: string, nonce: string) {
+// The restricted nonce column is a capability secret. Never expose it in receipts or logs.
+// A fresh 256-bit seed binds retries to one decision, independently of the transport key.
+function rollbackCapability(id: string, nonce: string) {
+  return createHash("sha256")
+    .update(JSON.stringify(["rollback:v2", id, nonce]))
+    .digest("base64url");
+}
+
+// Drain pre-upgrade deployments under their original active key before the first switch.
+function legacyCapability(signer: Signer, id: string, nonce: string) {
   if (signer.key.asymmetricKeyType !== "ed25519") throw new Error("INVALID_KEY");
   return createHash("sha256")
     .update(
@@ -110,9 +117,9 @@ function token(signer: Signer, id: string, nonce: string) {
     )
     .digest("base64url");
 }
-export function issueRollback(signer: Signer, id: string) {
+export function issueRollback(id: string) {
   const nonce = randomBytes(32).toString("base64url");
-  return { nonce, hash: sha256Text(token(signer, id, nonce)) };
+  return { nonce, hash: sha256Text(rollbackCapability(id, nonce)) };
 }
 export function deploymentForWire(
   raw: unknown,
@@ -126,7 +133,11 @@ export function deploymentForWire(
       rollbackHash: z.string().regex(/^[a-f0-9]{64}$/),
     })
     .parse(raw);
-  const rollbackToken = token(signer, id, rollbackNonce);
+  const candidate = rollbackCapability(id, rollbackNonce);
+  const rollbackToken =
+    sha256Text(candidate) === rollbackHash
+      ? candidate
+      : legacyCapability(signer, id, rollbackNonce);
   const result = deploymentPayload.parse({ ...payload, rollbackToken });
   if (
     result.decisionId !== id ||

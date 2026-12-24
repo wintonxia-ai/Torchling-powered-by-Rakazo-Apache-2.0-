@@ -5,6 +5,8 @@ import {
   externalClient,
   externalId,
   externalNode,
+  noticeDetail,
+  noticeText,
   taskPolicy,
 } from "@rakazo/contracts/external-ai-org";
 import type { Pool } from "@rakazo/db";
@@ -40,7 +42,8 @@ const adminAction = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("offline"),
     ...mutation,
-    offlineNotice: z.string().max(500).optional(),
+    offlineNotice: z.union([noticeText, z.literal("")]).optional(),
+    offlineNoticeDetail: noticeDetail.optional(),
   }),
   z.strictObject({ action: z.literal("audit"), clientId: externalId }),
 ]);
@@ -99,7 +102,14 @@ export function mountExternalAdmin(
           await db.query("SELECT torchling_governance.external_admin($1,$2,$3::jsonb) AS result", [
             org,
             current.sessionId,
-            cmd,
+            cmd.action === "offline" && cmd.offlineNoticeDetail
+              ? {
+                  action: cmd.action,
+                  clientId: cmd.clientId,
+                  expectedVersion: cmd.expectedVersion,
+                  offlineNotice: JSON.stringify(cmd.offlineNoticeDetail),
+                }
+              : cmd,
           ])
         ).rows[0]?.result;
         await db.query("COMMIT");

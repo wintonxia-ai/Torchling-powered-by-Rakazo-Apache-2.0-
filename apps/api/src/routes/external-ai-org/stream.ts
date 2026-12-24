@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Completion } from "@rakazo/adapters/external-ai-org";
+import type { ClientVerification, Completion } from "@rakazo/adapters/external-ai-org";
 import { runStrictTurn } from "@rakazo/adapters/external-ai-org";
 import type { ExternalMessage } from "@rakazo/contracts/external-ai-org";
 import { ExternalError, filterConfidential } from "@rakazo/contracts/external-ai-org";
@@ -19,6 +19,7 @@ export type Gateway = {
   signals: StreamSignals;
   complete: Completion;
   signer: Signer;
+  verification?: ClientVerification;
   key: Buffer;
   price: number;
 };

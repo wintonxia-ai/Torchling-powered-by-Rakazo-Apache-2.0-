@@ -1,3 +1,4 @@
+import { clientVerification } from "@rakazo/adapters/external-ai-org";
 import {
   authorizePage,
   confirmExternal,
@@ -6,6 +7,7 @@ import {
   externalId,
   externalMessage,
   filterConfidential,
+  publicNotice,
 } from "@rakazo/contracts/external-ai-org";
 import type { ReviewDispatch } from "@rakazo/db/external-ai-org";
 import { confirmSession, sessionFor, sessionState } from "@rakazo/db/external-ai-org";
@@ -16,6 +18,7 @@ import type { GatewayEnv } from "./auth.js";
 import { authenticate, jsonBody } from "./auth.js";
 import { mountInbound } from "./events-inbound.js";
 import { mountJobs } from "./jobs.js";
+import { offlineResponse } from "./offline.js";
 import type { Gateway } from "./stream.js";
 import { messages } from "./stream.js";
 
@@ -25,30 +28,40 @@ function sessionId(id: string) {
 }
 export function externalRoutes(org: string, g: Gateway, dispatch?: ReviewDispatch) {
   const api = new Hono<GatewayEnv>();
-  api.onError((error, c) =>
-    error instanceof ExternalError
-      ? c.json({ code: error.code }, error.status)
-      : c.json({ code: "SERVICE_UNAVAILABLE" }, 503),
-  );
-  mountInbound(api, org, g.pool, dispatch);
+  const verification = g.verification ?? clientVerification();
+  api.onError((error, c) => {
+    if (!(error instanceof ExternalError)) return c.json({ code: "SERVICE_UNAVAILABLE" }, 503);
+    if (error.status === 503 && error.code === "SERVICE_OFFLINE")
+      return offlineResponse(error.offlineNotice);
+    return c.json({ code: error.code }, error.status);
+  });
+  mountInbound(api, org, g.pool, verification, dispatch);
   api.use("*", async (c, next) => {
     c.header("Cache-Control", "no-store");
-    c.set("access", await authenticate(c.req.raw, org, g.pool));
+    c.set("access", await authenticate(c.req.raw, org, g.pool, verification, g.price));
     return next();
   });
   mountJobs(api, g.pool);
   api.get("/health", (c) => {
     const { client } = c.get("access");
+    const offline = client.status !== "published" || client.quotaExhausted;
+    const detail =
+      client.status !== "published"
+        ? publicNotice(client.offlineNotice)
+        : client.quotaExhausted
+          ? publicNotice(undefined, "quota_exhausted")
+          : client.offlineNotice
+            ? publicNotice(client.offlineNotice)
+            : undefined;
     return c.json({
-      status:
-        client.status !== "published"
-          ? "offline"
-          : client.canaryPercent < 100
-            ? "degraded"
-            : "online",
-      publishedEdition: client.edition,
+      status: offline ? "offline" : client.canaryPercent < 100 ? "degraded" : "online",
+      publishedEdition: String(client.edition ?? ""),
       canaryEnabled: client.canaryPercent > 0 && client.canaryPercent < 100,
-      offlineNotice: client.offlineNotice,
+      offlineNotice: detail?.displayMessage ?? null,
+      offlineNoticeDetail: detail,
+      contractVersion: "1.1",
+      clientId: client.clientId,
+      activeKids: verification.kids(client),
     });
   });
   api.post("/acl/revoke", async (c) =>

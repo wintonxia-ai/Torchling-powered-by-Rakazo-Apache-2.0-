@@ -1,9 +1,14 @@
-import type { InboundEvent, SubmitExternalJob } from "@rakazo/contracts/external-ai-org";
+import type {
+  ExternalClient,
+  InboundEvent,
+  SubmitExternalJob,
+} from "@rakazo/contracts/external-ai-org";
 import {
   cancelJobResult,
   ExternalError,
   jobAccepted,
   jobState,
+  publicNotice,
 } from "@rakazo/contracts/external-ai-org";
 import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
@@ -126,20 +131,24 @@ export async function receiveEvent(
   orgId: string,
   keyId: string,
   event: InboundEvent,
-  verify: (publicKey: string) => void,
+  verify: (client: ExternalClient) => void,
   dispatch?: ReviewDispatch,
+  configuredClientId?: string,
 ) {
   const { eventId, eventType, extTenantId, extUserId, resourceId, resourceVersion, payload } =
     event;
   return scoped(pool, { orgId, clientId: keyId, extTenantId, extUserId }, async (db) => {
-    const clientId = (await db.query("SELECT external_event_client($1) AS id", [keyId])).rows[0]
-      ?.id;
+    const clientId =
+      configuredClientId ??
+      (await db.query("SELECT external_event_client($1) AS id", [keyId])).rows[0]?.id;
     if (!clientId) throw new ExternalError(401, "INVALID_SIGNATURE");
     await db.query("SELECT set_config('app.ext_client_id',$1,true)", [clientId]);
     const client = await loadClient(db, true);
-    if (client.keyId !== keyId) throw new ExternalError(401, "INVALID_SIGNATURE");
-    verify(client.publicKey);
-    if (client.status !== "published") throw new ExternalError(503, "SERVICE_OFFLINE");
+    if (client.clientId !== clientId || (!configuredClientId && client.keyId !== keyId))
+      throw new ExternalError(401, "INVALID_SIGNATURE");
+    verify(client);
+    if (client.status !== "published")
+      throw new ExternalError(503, "SERVICE_OFFLINE", publicNotice(client.offlineNotice));
     const prior = (
       await db.query(
         `SELECT dispatch_run_id AS id, payload_jsonb-'jti'=($2::jsonb-'jti') AS same

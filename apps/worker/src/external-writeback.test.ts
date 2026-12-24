@@ -1,5 +1,6 @@
-import { generateKeyPairSync, randomUUID, sign, verify } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID, sign, verify } from "node:crypto";
 import {
+  externalSigner,
   issueRollback,
   runMicrogridGates,
   sha256Text,
@@ -8,13 +9,31 @@ import {
 } from "@rakazo/adapters/external-ai-org";
 import { conflictNotice, jwtClaims } from "@rakazo/contracts/external-ai-org";
 import type { Delivery } from "@rakazo/db/external-ai-org";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { mockNexusOne } from "../../../tools/mock-nexusone/server.js";
 import { deliveryResult, signedDelivery } from "./external-callback-outbox.js";
 
 const keys = generateKeyPairSync("ed25519"),
   signer = { kid: "torchling-test", key: keys.privateKey };
-const mock = mockNexusOne({ torchlingKey: keys.publicKey });
+const fresh = generateKeyPairSync("ed25519");
+const publicKeys = new Map([
+  [signer.kid, keys.publicKey],
+  ["fresh", fresh.publicKey],
+]);
+const ringKeys = [...publicKeys].map(([kid, key]) => ({
+  kid,
+  publicKey: key.export({ type: "spki", format: "pem" }).toString(),
+}));
+function selectSigner(activeKid: string, pair = keys, nextKid?: string) {
+  const result = externalSigner({
+    EXTERNAL_AI_SIGNING_KEY: pair.privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+    EXTERNAL_AI_SIGNING_RING: JSON.stringify({ activeKid, nextKid, keys: ringKeys }),
+  });
+  if (!result) throw Error("Missing signer");
+  return result;
+}
+const rotated = selectSigner("fresh", fresh);
+const mock = mockNexusOne({ torchlingKeys: publicKeys });
 let base: string;
 beforeAll(async () => {
   await new Promise<void>((resolve) => mock.listen(0, "127.0.0.1", resolve));
@@ -35,8 +54,8 @@ const auth = (role: "enterprise_readonly" | "enterprise_admin" = "enterprise_adm
   toolHeaders({ ...claims, role }, signer, randomUUID());
 const entry = { orgId: "org", clientId: "client", seq: "1", hosts: ["cb.example"], attempts: 1 };
 const cb = "https://cb.example/api/callbacks";
-const send = (d: Delivery) => {
-  const { url, headers, body } = signedDelivery(d, signer);
+const send = (d: Delivery, active = signer) => {
+  const { url, headers, body } = signedDelivery(d, active);
   return fetch(base + url.pathname, { method: "POST", headers, body });
 };
 const script = {
@@ -167,8 +186,22 @@ it("deduplicates signed job receipts and rejects modified bytes", async () => {
   expect(
     (await fetch(base + url.pathname, { method: "POST", headers, body: body + " " })).status,
   ).toBe(401);
-  expect((await send(d)).status).toBe(200);
-  expect((await send(d)).status).toBe(200);
+  for (const alg of ["HS256", "hmac-sha256", "none"]) {
+    expect(
+      (
+        await fetch(base + url.pathname, {
+          method: "POST",
+          body,
+          headers: {
+            ...headers,
+            "X-Torchling-Signature": headers["X-Torchling-Signature"].replace("ed25519", alg),
+          },
+        })
+      ).status,
+    ).toBe(401);
+  }
+  expect((await send(d, selectSigner(signer.kid, keys, "fresh"))).status).toBe(200);
+  expect((await send(d, rotated)).status).toBe(200);
   expect((await (await fetch(base + "/__admin/inbox")).json()).items).toHaveLength(1);
 });
 const approved = (resourceId: string) => ({
@@ -213,7 +246,7 @@ it("delivers the same rollback capability on retry and restores the previous pol
   const { check, simulation } = await gates();
   const common = approved("control"),
     key = common.decisionId,
-    proof = issueRollback(signer, key);
+    proof = issueRollback(key);
   const payload = {
     ...common,
     ...script,
@@ -234,14 +267,31 @@ it("delivers the same rollback capability on retry and restores the previous pol
   const { headers, body } = signedDelivery(d, signer);
   expect(headers["If-Match"]).toBe('"v3"');
   expect(headers["Idempotency-Key"]).toBe("microgrid:" + key);
-  expect(body).toBe(signedDelivery(d, signer).body);
+  const legacyToken = createHash("sha256")
+    .update(
+      sign(
+        null,
+        Buffer.from(JSON.stringify(["torchling:rollback:v1", key, proof.nonce])),
+        signer.key,
+      ),
+    )
+    .digest("base64url");
+  const legacy = { ...d, payload: { ...payload, rollbackHash: sha256Text(legacyToken) } };
+  expect(JSON.parse(signedDelivery(legacy, signer).body).rollbackToken).toBe(legacyToken);
+  expect(() =>
+    signedDelivery({ ...d, payload: { ...payload, rollbackHash: "0".repeat(64) } }, rotated),
+  ).toThrow("INVALID_DEPLOYMENT");
+  const retry = signedDelivery(d, rotated);
+  expect(body).toBe(retry.body);
+  expect(retry.headers["X-Torchling-Key-Id"]).toBe("fresh");
   const { rollbackToken } = JSON.parse(body);
   expect(sha256Text(rollbackToken)).toBe(proof.hash);
   expect(body).not.toContain("rollbackHash");
   expect(JSON.stringify(payload)).not.toContain(rollbackToken);
   const result = await (await send(d)).json();
   expect(result.deployed).toBe(true);
-  expect(await (await send(d)).json()).toEqual(result);
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 4 * 3600000);
+  expect(await (await send(d, rotated)).json()).toEqual(result);
   const path = "/api/callbacks/microgrid/rollback",
     ts = String(Math.floor(Date.now() / 1000));
   const rollback = (token: string) => {
@@ -258,10 +308,10 @@ it("delivers the same rollback capability on retry and restores the previous pol
         "Idempotency-Key": id,
         "If-Match": '"' + result.resourceVersion + '"',
         "X-Torchling-Timestamp": ts,
-        "X-Torchling-Key-Id": signer.kid,
+        "X-Torchling-Key-Id": rotated.kid,
         "X-Torchling-Signature":
           "ed25519=" +
-          sign(null, signatureBytes(path, ts, id, data), signer.key).toString("base64url"),
+          sign(null, signatureBytes(path, ts, id, data), rotated.key).toString("base64url"),
       },
     });
   };
@@ -270,4 +320,17 @@ it("delivers the same rollback capability on retry and restores the previous pol
   const state = await (await fetch(base + "/__admin/deployments")).json();
   expect(state.policies.control).toBe("previous_policy");
   expect((await rollback(rollbackToken)).status).toBe(403);
+  clock.mockRestore();
+});
+it("rejects private key mismatch, missing next keys and non-Ed25519 signers", () => {
+  expect(() => selectSigner("fresh", keys)).toThrow("Invalid external key configuration");
+  expect(() => selectSigner(signer.kid, keys, "unknown")).toThrow();
+  const other = generateKeyPairSync("ed448");
+  expect(() =>
+    externalSigner({
+      EXTERNAL_AI_SIGNING_KID: "bad",
+      EXTERNAL_AI_SIGNING_KEY: other.privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+    }),
+  ).toThrow();
+  expect(() => mockNexusOne({ torchlingKeys: new Map([["bad", other.publicKey]]) })).toThrow();
 });

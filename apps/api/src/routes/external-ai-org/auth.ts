@@ -1,4 +1,6 @@
-import { createPublicKey, verify } from "node:crypto";
+import { verify } from "node:crypto";
+import type { ClientVerification } from "@rakazo/adapters/external-ai-org";
+import { clientVerification } from "@rakazo/adapters/external-ai-org";
 import type { ExternalClaims, ExternalClient } from "@rakazo/contracts/external-ai-org";
 import {
   confidential,
@@ -28,7 +30,11 @@ export function checkTransport(req: Request) {
   )
     throw new ExternalError(403, "HTTPS_REQUIRED");
 }
-export function decodeRequest(req: Request, now = Math.floor(Date.now() / 1000)) {
+export function decodeRequest(
+  req: Request,
+  now = Math.floor(Date.now() / 1000),
+  verification = clientVerification(),
+) {
   checkTransport(req);
   const header = req.headers.get("authorization") ?? "";
   const parts =
@@ -41,16 +47,18 @@ export function decodeRequest(req: Request, now = Math.floor(Date.now() / 1000))
     const meta = jwtHeader.parse(parse(h)),
       claims = jwtClaims.parse(parse(p));
     if (claims.iat > now + 10 || claims.exp <= now - 10) throw bad;
+    if (new URL(req.url).pathname.endsWith("/health") && (claims.exp <= now || claims.iat > now))
+      throw bad;
     return {
       claims,
       validate(client: ExternalClient) {
         try {
-          const key = createPublicKey(client.publicKey);
+          const key = verification.key(client, meta.kid);
           if (
-            meta.kid !== client.keyId ||
+            !key ||
             claims.iss !== client.clientId ||
             key.asymmetricKeyType !== "ed25519" ||
-            !verify(null, Buffer.from(h + "." + p), key, Buffer.from(s, "base64url"))
+            !verify(null, Buffer.from(`${h}.${p}`), key, Buffer.from(s, "base64url"))
           )
             throw bad;
         } catch {
@@ -67,18 +75,28 @@ export function decodeRequest(req: Request, now = Math.floor(Date.now() / 1000))
   }
 }
 export type GatewayEnv = { Variables: { access: Access } };
-export async function authenticate(req: Request, orgId: string, pool: Pool) {
-  const { claims, validate } = decodeRequest(req);
+export async function authenticate(
+  req: Request,
+  orgId: string,
+  pool: Pool,
+  verification: ClientVerification,
+  price: number,
+) {
+  const { claims, validate } = decodeRequest(req, undefined, verification);
   const scope = { orgId, clientId: claims.iss, extTenantId: claims.tenant, extUserId: claims.sub };
-  const client = await authenticateClient(pool, scope, claims, validate);
+  const client = await authenticateClient(pool, scope, claims, validate, price);
   const a = { scope, claims, client };
   const path = new URL(req.url).pathname;
   if (path.endsWith("/acl/revoke")) {
     requireScope(claims, "acl:revoke");
     if (claims.role === "enterprise_readonly") throw new ExternalError(403, "READ_ONLY");
-  } else if (!path.endsWith("/health")) {
-    online(a);
+  } else if (path.endsWith("/health")) {
+    requireScope(claims, "external:health:read");
+    if (claims.role !== "enterprise_readonly" || claims.scope.length !== 1)
+      throw new ExternalError(403, "ROLE_NOT_ALLOWED_EXTERNAL");
+  } else {
     requireScope(claims, "companion:chat");
+    online(a);
   }
   return a;
 }

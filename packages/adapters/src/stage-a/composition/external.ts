@@ -194,6 +194,7 @@ export async function runStrictTurn(input: {
   throw new ExternalError(400, "SCHEMA_VALIDATION_FAILED");
 }
 export { requestWorkDecision } from "../../runs/tools/run-tools-work-decision.js";
+export * from "../external-gates/keys.js";
 export * from "../external-gates/microgrid-tools.js";
 export { externalReviewInstructions } from "./external.prompt.js";
 export * from "./external-https.js";

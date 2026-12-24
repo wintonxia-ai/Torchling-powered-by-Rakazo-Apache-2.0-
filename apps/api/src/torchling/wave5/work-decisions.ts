@@ -236,7 +236,8 @@ export async function authorizeExternalAnswer(
       Date.parse(wb.gate.expiresAt) <= Date.now()
     )
       throw new DecisionError(400, "MICROGRID_GATE_INCOMPLETE");
-    return issueRollback(auth.signer(), d.decisionId);
+    auth.signer(); // Require an available delivery signer before queueing a deployment.
+    return issueRollback(d.decisionId);
   }
 }
 

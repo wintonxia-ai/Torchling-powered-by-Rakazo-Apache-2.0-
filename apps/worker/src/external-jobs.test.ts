@@ -1,7 +1,8 @@
 import { createHash, generateKeyPairSync, randomUUID, verify } from "node:crypto";
 import { publicAddress } from "@rakazo/adapters/external-ai-org";
-import type { Pool } from "@rakazo/db";
+import type { Pool, PoolClient } from "@rakazo/db";
 import type { Delivery, LeasedJob } from "@rakazo/db/external-ai-org";
+import { callbackDrain, claimDelivery, settleDelivery } from "@rakazo/db/external-ai-org";
 import { expect, it, vi } from "vitest";
 import { executeJob } from "./external-async-jobs.js";
 import {
@@ -205,4 +206,36 @@ it("accepts a complete multi-page document only for the authorized attachment", 
   expect(await executeJob(pdf, signer, signal, send)).toEqual(value);
   value.attachmentId = "wrong";
   await expect(executeJob(pdf, signer, signal, send)).rejects.toThrow("SCHEMA_VALIDATION_FAILED");
+});
+
+it("marks leases and retries by kid and prevents a false drain on unknown deliveries", async () => {
+  const stamps: string[] = [];
+  const stats = { pending: 1, delivering: 0, unclassified: 0, unsigned: 2, microgrid: 0 };
+  const db = {
+    release: vi.fn(),
+    query: async (sql: string, args: unknown[] = []) => {
+      if (sql.startsWith("WITH due")) stamps.push(String(args[0]));
+      if (sql.startsWith("UPDATE")) stamps.push(String(args[4]));
+      if (sql.startsWith("WITH outstanding")) {
+        expect(args).toEqual(["org", "old"]);
+        expect(sql).toContain("transaction_read_only");
+        return { rows: [stats] };
+      }
+      return { rowCount: 1, rows: [] };
+    },
+  };
+  const pool = { connect: async () => db } as unknown as Pool;
+  await claimDelivery(pool, "org", "old");
+  await settleDelivery(pool, entry, deliveryResult(1, 503), "old");
+  expect(stamps).toEqual(["kid=old", "HTTP_503|kid=old"]);
+  const read = () => callbackDrain(db as unknown as PoolClient, "org", "old");
+  expect((await read()).drained).toBe(false);
+  stats.pending = 0;
+  stats.unclassified = 1;
+  expect((await read()).drained).toBe(false);
+  stats.unclassified = 0;
+  stats.microgrid = 1;
+  expect(await read()).toMatchObject({ drained: true, firstSwitchReady: false });
+  stats.microgrid = 0;
+  expect((await read()).firstSwitchReady).toBe(true);
 });

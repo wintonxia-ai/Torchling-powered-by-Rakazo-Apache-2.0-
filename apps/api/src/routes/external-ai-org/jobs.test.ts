@@ -1,20 +1,32 @@
 import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
-import { inboundEventType } from "@rakazo/contracts/external-ai-org";
+import { clientVerification } from "@rakazo/adapters/external-ai-org";
+import { inboundEventType, noticeDetail } from "@rakazo/contracts/external-ai-org";
 import type { Pool } from "@rakazo/db";
 import { expect, it, vi } from "vitest";
 import { StreamSignals } from "./acl.js";
 import { externalRoutes } from "./sessions.js";
 
 const keys = generateKeyPairSync("ed25519");
-const sig = (data: string) => sign(null, Buffer.from(data), keys.privateKey).toString("base64url");
+const next = generateKeyPairSync("ed25519");
+const proposed = {
+  clientId: "client",
+  activeKid: "nx",
+  nextKid: "next",
+  keys: [keys, next].map((pair, index) => ({
+    kid: index ? "next" : "nx",
+    publicKey: pair.publicKey.export({ type: "spki", format: "pem" }).toString(),
+  })),
+};
+const sig = (data: string, pair = keys) =>
+  sign(null, Buffer.from(data), pair.privateKey).toString("base64url");
 const encode = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
 const url = "https://torchling.example/api/v1/external-ai-org";
 const jobId = randomUUID(),
   sessionId = randomUUID();
 const submission = { sessionId, jobType: "simulation", projectId: "p", baseVersion: "DS06@R2" };
-function bearer(changes: object) {
+function bearer(changes: object, kid = "nx", pair = keys, alg = "EdDSA") {
   const iat = Math.floor(Date.now() / 1000);
-  const header = encode({ alg: "EdDSA", typ: "JWT", kid: "nx" });
+  const header = encode({ alg, typ: "JWT", kid });
   const payload = encode({
     iss: "client",
     sub: "user_A",
@@ -30,9 +42,9 @@ function bearer(changes: object) {
     ...changes,
   });
   const raw = `${header}.${payload}`;
-  return `Bearer ${raw}.${sig(raw)}`;
+  return `Bearer ${raw}.${sig(raw, pair)}`;
 }
-function fixture() {
+function fixture(overrides: object = {}, rings?: object[]) {
   const dispatch = vi.fn(async () => undefined);
   const client = {
     clientId: "client",
@@ -43,6 +55,7 @@ function fixture() {
     version: 1,
     edition: 1,
     canaryPercent: 100,
+    ...overrides,
   };
   let self = false,
     stored = false,
@@ -112,6 +125,7 @@ function fixture() {
       key: randomBytes(32),
       signer: { key: keys.privateKey, kid: "torch" },
       price: 1,
+      verification: clientVerification(JSON.stringify(rings)),
     },
     dispatch,
   );
@@ -165,7 +179,7 @@ it("checks the epoch, role, resource scope and UTF-8 context before queuing", as
   });
   expect(await res.json()).toEqual({ code: "PAGE_CONTEXT_TOO_LARGE" });
 });
-function webhook(type: string, age = 0) {
+function webhook(type: string, age = 0, kid = "nx", pair = keys) {
   const eventId = randomUUID(),
     timestamp = String(Math.floor(Date.now() / 1000) - age);
   const body = JSON.stringify({
@@ -189,9 +203,9 @@ function webhook(type: string, age = 0) {
   ].join("\n");
   const headers = {
     "Idempotency-Key": eventId,
-    "X-Nexus-Key-Id": "nx",
+    "X-Nexus-Key-Id": kid,
     "X-Nexus-Timestamp": timestamp,
-    "X-Nexus-Signature": `ed25519=${sig(data)}`,
+    "X-Nexus-Signature": `ed25519=${sig(data, pair)}`,
   };
   return { path, body, headers, method: "POST", eventId };
 }
@@ -245,4 +259,182 @@ it("rejects altered bytes, changed paths, expired signatures, internal credentia
     ).status,
   ).toBe(401);
   expect(dispatch).not.toHaveBeenCalled();
+});
+
+const probe = { role: "enterprise_readonly", scope: ["external:health:read"], allowed_objects: {} };
+const detail = {
+  reason: "maintenance",
+  displayMessage: "计划维护，请稍后再试。",
+  contactHint: "请联系值班人员",
+  retryAfterSeconds: 120,
+};
+it("preserves both offline codes and projects the same public detail on health", async () => {
+  const { request } = fixture({ status: "offline", offlineNotice: JSON.stringify(detail) }, [
+    proposed,
+  ]);
+  const response = await request("/jobs", submission);
+  expect(response.status).toBe(503);
+  expect(response.headers.get("Retry-After")).toBe("120");
+  expect(await response.json()).toEqual({
+    code: "SERVICE_OFFLINE",
+    error: { code: "SERVICE_OFFLINE", message: detail.displayMessage, offlineNotice: detail },
+  });
+  const health = await request("/health", undefined, probe);
+  expect(health.status).toBe(200);
+  expect(await health.json()).toEqual({
+    status: "offline",
+    publishedEdition: "1",
+    canaryEnabled: false,
+    offlineNotice: detail.displayMessage,
+    offlineNoticeDetail: detail,
+    contractVersion: "1.1",
+    clientId: "client",
+    activeKids: ["nx", "next"],
+  });
+});
+it("rejects markup, platform names and invalid text on both fields and sanitizes old notices", async () => {
+  for (const unsafe of [
+    "<b>pause</b>",
+    "**down**",
+    "[help](https://example.invalid)",
+    "1. item",
+    "Torchling",
+    "Ｒａｋａｚｏ",
+    "yan sheng",
+    "炬灵",
+    "焱盛",
+    "a\u0000b",
+    "\ud800",
+  ]) {
+    for (const field of ["displayMessage", "contactHint"])
+      expect(noticeDetail.safeParse({ ...detail, [field]: unsafe }).success).toBe(false);
+  }
+  expect(noticeDetail.safeParse({ ...detail, contactHint: "x".repeat(121) }).success).toBe(false);
+  expect(noticeDetail.safeParse({ ...detail, displayMessage: "x".repeat(201) }).success).toBe(
+    false,
+  );
+  const { request } = fixture({ status: "offline", offlineNotice: "<b>Torchling</b>" });
+  const res = await request("/jobs", submission);
+  expect(res.headers.get("Retry-After")).toBe("60");
+  expect(await res.json()).toMatchObject({
+    error: { offlineNotice: { reason: "paused", displayMessage: "服务已暂停，请稍后再试。" } },
+  });
+  expect(await (await request("/health", undefined, probe)).text()).not.toMatch(/<b>|Torchling/);
+});
+it("returns online on the legacy single-key registration and reports explicit revocation on webhooks", async () => {
+  const online = await fixture().request("/health", undefined, probe);
+  expect(await online.json()).toEqual({
+    status: "online",
+    publishedEdition: "1",
+    canaryEnabled: false,
+    offlineNotice: null,
+    contractVersion: "1.1",
+    clientId: "client",
+    activeKids: ["nx"],
+  });
+  const revoked = { reason: "revoked", displayMessage: "授权已撤销。" };
+  const { app } = fixture({ status: "offline", offlineNotice: JSON.stringify(revoked) });
+  const event = webhook("microgrid.control.requested");
+  const result = await app.request(event.path, event);
+  expect(result.status).toBe(503);
+  expect(await result.json()).toMatchObject({
+    code: "SERVICE_OFFLINE",
+    error: { offlineNotice: revoked },
+  });
+});
+it("reports exhausted budgets separately from per-user throttling", async () => {
+  const { request } = fixture({ dailyBudgetMicros: 0 });
+  const res = await request("/jobs", submission);
+  expect(res.status).toBe(503);
+  expect(await res.json()).toMatchObject({
+    error: { offlineNotice: { reason: "quota_exhausted" } },
+  });
+  expect(await (await request("/health", undefined, probe)).json()).toMatchObject({
+    status: "offline",
+    offlineNoticeDetail: { reason: "quota_exhausted" },
+  });
+});
+it("exposes only the public allowlist to a 60 second probe, never granting chat", async () => {
+  const { request } = fixture({
+    canaryPercent: 25,
+    orgId: "private",
+    spaceId: "private",
+    nodes: [{ botId: "private" }],
+  });
+  const iat = Math.floor(Date.now() / 1000);
+  const res = await request("/health", undefined, { ...probe, iat, exp: iat + 60 });
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({
+    status: "degraded",
+    publishedEdition: "1",
+    canaryEnabled: true,
+    offlineNotice: null,
+    contractVersion: "1.1",
+    clientId: "client",
+    activeKids: ["nx"],
+  });
+  for (const bad of [
+    { role: "platform_super_admin" },
+    { role: "enterprise_admin" },
+    { scope: ["companion:chat"] },
+    { scope: [...probe.scope, "companion:chat"] },
+  ])
+    expect((await request("/health", undefined, { ...probe, ...bad })).status).toBe(403);
+  for (const bad of [
+    { scope: "external:health:read" },
+    { iat, exp: iat + 61 },
+    { iat: iat - 60, exp: iat },
+  ])
+    expect((await request("/health", undefined, { ...probe, ...bad })).status).toBe(401);
+  expect((await request("/jobs", submission, probe)).status).toBe(403);
+});
+it("uses the key id and client binding on JWT and inbound events through promotion and retirement", async () => {
+  for (const config of [proposed, { ...proposed, activeKid: "next", nextKid: undefined }]) {
+    const { app } = fixture({}, [config]);
+    for (const [kid, pair] of [
+      ["nx", keys],
+      ["next", next],
+    ] as const) {
+      const jwt = bearer({}, kid, pair);
+      expect(
+        (
+          await app.request("https://test.invalid/jobs", {
+            method: "POST",
+            body: JSON.stringify(submission),
+            headers: { authorization: jwt },
+          })
+        ).status,
+      ).toBe(202);
+      const event = webhook("asset.pack.submitted", 0, kid, pair);
+      expect((await app.request(event.path, event)).status).toBe(202);
+    }
+    expect(
+      (
+        await app.request("https://test.invalid/health", {
+          headers: { authorization: bearer(probe, "next", keys) },
+        })
+      ).status,
+    ).toBe(401);
+  }
+  const { request, app } = fixture({}, [
+    { clientId: "client", activeKid: "next", keys: proposed.keys.slice(1) },
+  ]);
+  expect((await request("/health", undefined, probe)).status).toBe(401);
+  const event = webhook("asset.pack.submitted");
+  expect((await app.request(event.path, event)).status).toBe(401);
+  expect(() =>
+    clientVerification(JSON.stringify([proposed, { ...proposed, clientId: "other" }])),
+  ).toThrow();
+});
+it("refuses algorithm downgrades even when the Ed25519 signature bytes are genuine", async () => {
+  const { app } = fixture();
+  for (const alg of ["none", "HS256", "HMAC-SHA256"]) {
+    const authorization = bearer(probe, "nx", keys, alg);
+    expect(
+      (await app.request("https://test.invalid/health", { headers: { authorization } })).status,
+    ).toBe(401);
+    const event = webhook("asset.pack.submitted");
+    event.headers["X-Nexus-Signature"] = event.headers["X-Nexus-Signature"].replace("ed25519", alg);
+    expect((await app.request(event.path, event)).status).toBe(401);
+  }
 });

@@ -1,5 +1,7 @@
-import { createPublicKey, verify } from "node:crypto";
+import { verify } from "node:crypto";
+import type { ClientVerification } from "@rakazo/adapters/external-ai-org";
 import { signatureBytes } from "@rakazo/adapters/external-ai-org";
+import type { ExternalClient } from "@rakazo/contracts/external-ai-org";
 import {
   ExternalError,
   inboundEvent,
@@ -14,7 +16,7 @@ import { readBoundedBytes } from "../../http/http-body.js";
 import type { GatewayEnv } from "./auth.js";
 import { checkTransport } from "./auth.js";
 
-export async function signedEvent(req: Request) {
+export async function signedEvent(req: Request, verification: ClientVerification) {
   checkTransport(req);
   const url = new URL(req.url);
   const invalid = new ExternalError(401, "INVALID_SIGNATURE");
@@ -44,14 +46,23 @@ export async function signedEvent(req: Request) {
   if (!parsed.success) throw new ExternalError(400, "INVALID_BODY");
   if (parsed.data.eventId !== key) throw invalid;
   const data = signatureBytes(url.pathname, timestamp, key, bytes);
+  const keyId = h.data["X-Nexus-Key-Id"];
+  let clientId: string | undefined;
+  try {
+    clientId = verification.eventClient(keyId);
+  } catch {
+    throw invalid;
+  }
   return {
-    keyId: h.data["X-Nexus-Key-Id"],
+    keyId,
+    clientId,
     event: parsed.data,
-    validate(pem: string) {
+    validate(client: ExternalClient) {
       try {
-        const publicKey = createPublicKey(pem);
+        const publicKey = verification.key(client, keyId);
         if (
           !timely() ||
+          !publicKey ||
           publicKey.asymmetricKeyType !== "ed25519" ||
           !verify(
             null,
@@ -71,11 +82,12 @@ export function mountInbound(
   api: Hono<GatewayEnv>,
   org: string,
   pool: Pool,
+  verification: ClientVerification,
   dispatch?: ReviewDispatch,
 ) {
   api.post("/events/inbound", async (c) => {
     c.header("Cache-Control", "no-store");
-    const { keyId, event, validate } = await signedEvent(c.req.raw);
+    const { keyId, clientId, event, validate } = await signedEvent(c.req.raw, verification);
     const { dispatchId, deduplicated } = await receiveEvent(
       pool,
       org,
@@ -83,6 +95,7 @@ export function mountInbound(
       event,
       validate,
       dispatch,
+      clientId,
     );
     return c.json(
       { accepted: true, deduped: deduplicated, deduplicated, eventId: event.eventId, dispatchId },

@@ -4,7 +4,7 @@ import type {
   ExternalClient,
   ExternalScope,
 } from "@rakazo/contracts/external-ai-org";
-import { ExternalError, externalScope } from "@rakazo/contracts/external-ai-org";
+import { ExternalError, externalScope, publicNotice } from "@rakazo/contracts/external-ai-org";
 import type { PoolClient } from "pg";
 import { Pool } from "pg";
 
@@ -96,11 +96,19 @@ export async function watermark(db: PoolClient, inFlight = false) {
     ).rows[0]?.min_acl_epoch ?? 1,
   );
 }
+function usageAt(runtime: Usage, date: string) {
+  return {
+    day: runtime.date === date ? (runtime.day ?? 0) : 0,
+    month: runtime.date?.slice(0, 7) === date.slice(0, 7) ? (runtime.month ?? 0) : 0,
+  };
+}
+
 export async function authenticateClient(
   pool: Pool,
   s: ExternalScope,
   jwt: ExternalClaims,
   verify: (client: ExternalClient) => void,
+  price = 1,
 ) {
   return scoped(pool, s, async (db) => {
     const { runtime, ...client } = await loadClient(db, true);
@@ -114,13 +122,22 @@ export async function authenticateClient(
     if (seen[key]) throw new ExternalError(401, "REPLAY_DETECTED");
     seen[key] = jwt.exp + 11;
     await save(db, { ...runtime, seen });
-    return client;
+    const usage = usageAt(runtime, new Date().toISOString().slice(0, 10));
+    return {
+      ...client,
+      quotaExhausted:
+        usage.day + price > client.dailyBudgetMicros ||
+        usage.month + price > client.monthlyBudgetMicros,
+    };
   });
 }
 export type Access = { scope: ExternalScope; claims: ExternalClaims; client: ExternalClient };
 export function online({ client, scope }: Access) {
+  if (client.status !== "published")
+    throw new ExternalError(503, "SERVICE_OFFLINE", publicNotice(client.offlineNotice));
+  if (client.quotaExhausted)
+    throw new ExternalError(503, "SERVICE_OFFLINE", publicNotice(undefined, "quota_exhausted"));
   if (
-    client.status !== "published" ||
     !client.edition ||
     Number.parseInt(hash(tuple(scope)).slice(0, 8), 16) % 100 >= client.canaryPercent
   )
@@ -170,13 +187,14 @@ export async function admit(pool: Pool, a: Access, requestId: string, price: num
     const holds = Object.fromEntries(
       Object.entries(r.holds ?? {}).filter(([, hold]) => hold.until > now),
     );
-    const day = (date === r.date ? (r.day ?? 0) : 0) + price;
-    const month = (date.slice(0, 7) === r.date?.slice(0, 7) ? (r.month ?? 0) : 0) + price;
+    const usage = usageAt(r, date);
+    const day = usage.day + price,
+      month = usage.month + price;
+    if (day > c.dailyBudgetMicros || month > c.monthlyBudgetMicros)
+      throw new ExternalError(503, "SERVICE_OFFLINE", publicNotice(undefined, "quota_exhausted"));
     if (
       !Number.isSafeInteger(price) ||
       price < 1 ||
-      day > c.dailyBudgetMicros ||
-      month > c.monthlyBudgetMicros ||
       requests.filter((q) => q.user === user).length >= c.perUserRpm ||
       Object.keys(holds).length >= c.concurrency
     )

@@ -1,4 +1,3 @@
-import { createPrivateKey } from "node:crypto";
 import type { JobPublisher, JobQueueOrder, JobWorkerHost } from "@rakazo/adapter-kit";
 import {
   apnsVoipConfig,
@@ -57,6 +56,7 @@ import {
 } from "@rakazo/adapters";
 import {
   externalReviewInstructions,
+  externalSigner,
   jsonCompletion,
   runExternalReviews,
 } from "@rakazo/adapters/external-ai-org";
@@ -485,15 +485,10 @@ export async function start(
     const torchLink = configuration(source);
     const org = source.TORCHLING_COMPANY_WORKSPACE_ORG?.trim();
     if (org && source.EXTERNAL_AI_JOBS_ENABLED === "1") {
-      const {
-        EXTERNAL_AI_WORKER_DATABASE_URL: connection,
-        EXTERNAL_AI_SIGNING_KEY: pem,
-        EXTERNAL_AI_SIGNING_KID: kid,
-      } = source;
+      const connection = source.EXTERNAL_AI_WORKER_DATABASE_URL;
       try {
-        if (!connection || !pem || !kid || poolMax < 6) throw Error("external configuration");
-        const signer = { key: createPrivateKey(pem), kid };
-        if (signer.key.asymmetricKeyType !== "ed25519") throw Error("external key");
+        const signer = externalSigner(source);
+        if (!connection || !signer || poolMax < 6) throw Error("external configuration");
         // One listener plus one shared transaction slot. Never borrow the internal application login.
         const external = createPool(connection, {
           poolMax: 2,

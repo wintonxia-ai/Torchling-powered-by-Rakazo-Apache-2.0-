@@ -120,7 +120,7 @@ export async function processDelivery(
   const result = d.exhausted
     ? deliveryResult(8, null, "LEASE_EXPIRED")
     : await deliver(d, signer, stop, send);
-  if (!d.exhausted && !(await settleDelivery(pool, d, result))) return;
+  if (!d.exhausted && !(await settleDelivery(pool, d, result, signer.kid))) return;
   if (result.status === "conflict_412" || result.status === "dead_letter")
     await alert({
       key: d.key,
@@ -141,7 +141,7 @@ export async function runExternalCallbacks(
 ) {
   while (!stop.aborted) {
     try {
-      const d = await claimDelivery(pool, org);
+      const d = await claimDelivery(pool, org, signer.kid);
       if (d) await processDelivery(pool, d, signer, stop, alert);
       else await abortableDelay(1000, stop);
     } catch {

@@ -1,4 +1,6 @@
 import { z } from "zod";
+import type { OfflineNotice } from "./offline.js";
+import { noticeText } from "./offline.js";
 
 export const externalId = z.string().regex(/^[a-zA-Z0-9_.:@-]{1,160}$/);
 export const digestSchema = z.string().regex(/^[a-f0-9]{64}$/i);
@@ -13,7 +15,7 @@ export const externalRoles = z.enum([
 ]);
 export type ExternalRole = z.infer<typeof externalRoles>;
 export const jwtHeader = z.strictObject({
-  alg: z.literal("EdDSA"),
+  alg: z.enum(["EdDSA", "Ed25519"]),
   typ: z.literal("JWT"),
   kid: externalId,
 });
@@ -215,19 +217,21 @@ export const externalClient = z.strictObject({
   allowedToolHosts: z.array(z.hostname()).max(32),
   tools: z.array(toolRegistration).max(2),
   callbackBase: z.url({ protocol: /^https$/ }).optional(),
-  offlineNotice: z.string().max(500).default(""),
+  offlineNotice: z.union([noticeText, z.literal("")]).default(""),
   retentionDays: z.union([z.literal(30), z.literal(90)]).default(30),
 });
 export type ExternalClient = z.infer<typeof externalClient> & {
   version: number;
   status: "draft" | "published" | "offline";
   edition: number | null;
+  quotaExhausted?: boolean;
   nodes: ExternalNode[];
 };
 export class ExternalError extends Error {
   constructor(
     readonly status: 400 | 401 | 403 | 404 | 409 | 413 | 429 | 502 | 503,
     readonly code: string,
+    readonly offlineNotice?: OfflineNotice,
   ) {
     super(code);
   }

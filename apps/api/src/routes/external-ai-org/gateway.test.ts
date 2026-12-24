@@ -19,6 +19,7 @@ import { expect, it, vi } from "vitest";
 import { StreamSignals } from "./acl.js";
 import { mountExternalAdmin } from "./admin.js";
 import { decodeRequest, jsonBody } from "./auth.js";
+import { mountGateway } from "./mount.js";
 import { externalRoutes } from "./sessions.js";
 import { allowedUrl, checkMedia, publicAddress, toolHeaders } from "./tools-proxy.js";
 
@@ -245,6 +246,19 @@ it("permits exactly one schema repair and never exposes malformed JSON", async (
   expect(complete).toHaveBeenCalledTimes(2);
 });
 
+it("keeps the maintenance envelope when the gateway is unconfigured", async () => {
+  vi.stubEnv("EXTERNAL_AI_SIGNING_KEY", undefined);
+  const app = new Hono();
+  mountGateway(app, "org");
+  const res = await app.request("https://test.invalid/api/v1/external-ai-org/health");
+  expect(res.status).toBe(503);
+  expect(res.headers.get("Retry-After")).toBe("60");
+  expect(await res.json()).toMatchObject({
+    code: "SERVICE_OFFLINE",
+    error: { code: "SERVICE_OFFLINE", offlineNotice: { reason: "maintenance" } },
+  });
+});
+
 // Optional integration against disposable loopback fixtures only.
 const fixture = process.env.EXTERNAL_AI_TEST_DB;
 if (fixture && /^step1[0-9]*$/.test(fixture) && process.env.EXTERNAL_AI_TEST_PASSWORD) {
@@ -351,7 +365,7 @@ if (fixture && /^step1[0-9]*$/.test(fixture) && process.env.EXTERNAL_AI_TEST_PAS
         canaryPercent: 100,
       });
       expect(await publish.json()).toMatchObject({ status: "published", version: 2 });
-      const token = bearer();
+      const token = bearer({ role: "enterprise_readonly", scope: ["external:health:read"] });
       expect(
         (await invoke("/gateway/health", undefined, {}, { authorization: token })).status,
       ).toBe(200);
@@ -541,7 +555,10 @@ if (fixture && /^step1[0-9]*$/.test(fixture) && process.env.EXTERNAL_AI_TEST_PAS
       await expect(two.body).resolves.toContain("SERVICE_OFFLINE");
       const stopped = await invoke("/gateway/sessions", { businessRef: "x" }, { acl_epoch: 2 });
       expect(stopped.status).toBe(503);
-      expect(await stopped.json()).toEqual({ code: "SERVICE_OFFLINE" });
+      expect(await stopped.json()).toMatchObject({
+        code: "SERVICE_OFFLINE",
+        error: { offlineNotice: { reason: "paused" } },
+      });
       expect(await (await admin({ action: "audit", clientId: "client" })).json()).toMatchObject({
         turns: 2,
         tokens: 74,
@@ -574,7 +591,9 @@ if (fixture && /^step1[0-9]*$/.test(fixture) && process.env.EXTERNAL_AI_TEST_PAS
           return invoke("/gateway/sessions/" + saved.sessionId + "/messages", message, identity);
         };
         expect(await (await issue("one", "alice")).text()).toContain("event: done");
-        expect((await issue("two", clientId === "rpm" ? "alice" : "bob")).status).toBe(429);
+        expect((await issue("two", clientId === "rpm" ? "alice" : "bob")).status).toBe(
+          clientId === "rpm" ? 429 : 503,
+        );
         if (clientId === "rpm")
           expect(await (await issue("three", "bob")).text()).toContain("event: done");
       }

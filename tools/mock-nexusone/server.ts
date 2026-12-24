@@ -16,6 +16,7 @@ import { setTimeout as delay } from "node:timers/promises";
 type Data = Record<string, unknown>;
 type Options = {
   torchlingKey?: KeyObject;
+  torchlingKeys?: ReadonlyMap<string, KeyObject>;
   torchlingKid?: string;
   issuer?: string;
   kid?: string;
@@ -49,24 +50,19 @@ function respond(res: ServerResponse, status: number, data: unknown) {
   });
   res.end(JSON.stringify(data));
 }
-function verifyTool(req: IncomingMessage, key: KeyObject, kid: string) {
+function verifyTool(req: IncomingMessage, keys: ReadonlyMap<string, KeyObject>) {
   const [head, body, sig, extra] =
     req.headers.authorization?.match(/^Bearer ([\w.-]+)$/)?.[1]?.split(".") ?? [];
-  if (
-    !head ||
-    !body ||
-    !sig ||
-    extra !== undefined ||
-    !verify(null, Buffer.from(head + "." + body), key, Buffer.from(sig, "base64url"))
-  )
-    return;
+  if (!head || !body || !sig || extra !== undefined) return;
   const header = JSON.parse(Buffer.from(head, "base64url").toString());
+  const key = keys.get(header.kid);
+  if (!key || !verify(null, Buffer.from(head + "." + body), key, Buffer.from(sig, "base64url")))
+    return;
   const claims = JSON.parse(Buffer.from(body, "base64url").toString());
   const { iat, exp, sub, tenant, role, acl_epoch: epoch, jti } = claims;
   if (
     header.alg !== "EdDSA" ||
     header.typ !== "JWT" ||
-    header.kid !== kid ||
     claims.iss !== "torchling" ||
     claims.aud !== "nexusone:tools" ||
     !Number.isInteger(iat) ||
@@ -100,22 +96,23 @@ function verifyTool(req: IncomingMessage, key: KeyObject, kid: string) {
 }
 function verifyCallback(
   req: IncomingMessage,
-  key: KeyObject,
-  kid: string,
+  keys: ReadonlyMap<string, KeyObject>,
   path: string,
   raw: Buffer,
 ) {
   const h = req.headers,
     k = h["idempotency-key"],
     ts = h["x-torchling-timestamp"],
-    sig = h["x-torchling-signature"];
+    sig = h["x-torchling-signature"],
+    kid = h["x-torchling-key-id"],
+    key = typeof kid === "string" ? keys.get(kid) : undefined;
   if (
     typeof k !== "string" ||
     !k.trim() ||
     typeof ts !== "string" ||
     !/^\d+$/.test(ts) ||
     Math.abs(Number(ts) - seconds()) > 60 ||
-    h["x-torchling-key-id"] !== kid ||
+    !key ||
     typeof sig !== "string" ||
     !/^ed25519=[\w-]{86}$/.test(sig)
   )
@@ -156,7 +153,11 @@ export function mockNexusOne(options: Options = {}) {
   const nexus = options.nexusKey ?? generateKeyPairSync("ed25519").privateKey;
   const key = options.torchlingKey,
     kid = options.torchlingKid ?? "torchling-test";
-  if (nexus.asymmetricKeyType !== "ed25519" || (key && key.asymmetricKeyType !== "ed25519"))
+  const keys = new Map(options.torchlingKeys ?? (key ? [[kid, key]] : []));
+  if (
+    nexus.asymmetricKeyType !== "ed25519" ||
+    [...keys.values()].some((k) => k.type !== "public" || k.asymmetricKeyType !== "ed25519")
+  )
     throw Error("Ed25519 keys required");
   const epochs = new Map<string, number>(),
     versions = new Map<string, string>(),
@@ -238,9 +239,9 @@ export function mockNexusOne(options: Options = {}) {
           policies: Object.fromEntries(policies),
           versions: Object.fromEntries(versions),
         });
-      if (!key) return fail(503, "TORCHLING_PUBLIC_KEY_REQUIRED");
+      if (!keys.size) return fail(503, "TORCHLING_PUBLIC_KEY_REQUIRED");
       if (path.startsWith("/api/callbacks/") && post) {
-        const k = verifyCallback(req, key, kid, path, raw);
+        const k = verifyCallback(req, keys, path, raw);
         if (!k) return fail(401, "INVALID_SIGNATURE");
         const tag = req.headers["if-match"];
         const hash = digest(JSON.stringify([path, tag, digest(raw)]));
@@ -341,7 +342,7 @@ export function mockNexusOne(options: Options = {}) {
         return ack({ applied: true, resourceVersion });
       }
 
-      const claims = verifyTool(req, key, kid);
+      const claims = verifyTool(req, keys);
       if (!claims) return fail(401, "INVALID_SIGNATURE");
       const { tenant, sub, role, epoch, jti, exp } = claims;
       for (const [token, expiry] of seen) if (expiry <= seconds()) seen.delete(token);
