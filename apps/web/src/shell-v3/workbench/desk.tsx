@@ -16,7 +16,7 @@ import { useServiceStatus } from "../service-status";
 import { deniedAssignments } from "../space-selection";
 import { useWorkspace } from "../workspace-context";
 import { AvatarGrid } from "./avatar-grid";
-import { Divider, directoryStyle, PaneLayout } from "./columns";
+import { Divider, drawerDirectoryStyle, PaneLayout } from "./columns";
 import { usePrivateBotCreation } from "./private-bot";
 import { SpaceTasks } from "./space-tasks";
 import { Supervision } from "./supervision";
@@ -57,7 +57,7 @@ function Directory({
       <aside
         aria-label="工作台会话"
         data-testid="workbench-directory"
-        className={`${directoryStyle} min-h-0 max-w-full border-t-2 border-t-tone-gold/50 bg-sidebar bg-linear-to-b from-tone-gold/10 via-transparent to-tone-jade/5 md:relative md:flex md:[&+hr]:z-30 ${open ? "absolute inset-y-0 start-0 z-50 flex" : "hidden"}`}
+        className={`${drawerDirectoryStyle} min-h-0 max-w-full border-t-2 border-t-tone-gold/50 bg-sidebar bg-linear-to-b from-tone-gold/10 via-transparent to-tone-jade/5 max-md:shadow-lg md:relative md:flex md:[&+hr]:z-30 ${open ? "absolute inset-y-0 start-0 z-50 flex" : "hidden"}`}
       >
         <div className="flex shrink-0 items-center gap-2 px-2.5 pt-2.5 pb-1.5">
           <div className="relative min-w-0 flex-1">

@@ -2,6 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Rakazo computer</title>
     <style>
       html,
@@ -151,12 +152,15 @@
       }
       #desktop-ime {
         position: fixed;
-        top: 10px;
-        right: 12px;
-        z-index: 3;
+        top: max(12px, env(safe-area-inset-top, 0px));
+        right: max(12px, env(safe-area-inset-right, 0px));
+        max-width: calc(100vw - 24px);
+        z-index: 20;
         display: flex;
-        align-items: center;
+        flex-direction: column;
+        align-items: flex-end;
         gap: 6px;
+        box-sizing: border-box;
         font: 500 13px/1.2 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
       }
       #desktop-ime-toggle,
@@ -170,6 +174,7 @@
         color: #f4f4f5;
         cursor: pointer;
         backdrop-filter: blur(6px);
+        flex-shrink: 0;
       }
       #desktop-ime-toggle:hover,
       #desktop-ime-send:hover,
@@ -180,9 +185,15 @@
         border-color: rgba(250, 204, 21, 0.75);
       }
       #desktop-ime-panel {
+        position: fixed;
+        top: calc(max(12px, env(safe-area-inset-top, 0px)) + 36px);
+        right: max(12px, env(safe-area-inset-right, 0px));
+        z-index: 20;
         display: flex;
         align-items: center;
         gap: 6px;
+        max-width: calc(100vw - 24px);
+        box-sizing: border-box;
         padding: 4px 6px;
         border: 1px solid rgba(255, 255, 255, 0.2);
         border-radius: 10px;
@@ -194,8 +205,10 @@
         display: none;
       }
       #desktop-ime-input {
-        width: 220px;
+        width: min(220px, calc(100vw - 140px));
+        min-width: 100px;
         height: 28px;
+        box-sizing: border-box;
         padding: 0 8px;
         border: 1px solid rgba(255, 255, 255, 0.2);
         border-radius: 6px;

@@ -74,6 +74,9 @@ it.each([
   ["/w/calendar", "calendar"],
   ["/w/drive", "space/drive"],
   ["/w/drive/missing-doc", "space/drive"],
+  ["/w/docs", "space/docs"],
+  ["/w/docs/nonexistent-qa-948", "space/docs"],
+  ["/torchling/docs/nonexistent-qa-948", "space/docs"],
 ])("resolves %s without adding another navigation root", (path, target) => {
   const url = new URL(path, "http://localhost");
   expect(workspaceRoute(url.pathname, url.searchParams)).toBe(target);

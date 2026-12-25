@@ -30,7 +30,7 @@ import { GoalPrompt } from "../../pages/torchling/goals/GoalPrompt";
 import { cancelHighlight, useHistoryAction } from "../../pages/torchling/history-jump";
 import { ThreadMeetingCard } from "../../pages/torchling/meetings/MeetingPreFlightCard";
 import { EvolutionProposalInbox } from "../../stage-a/evolution/EvolutionProposalInbox";
-import { ManagedDesktop } from "../../stage-a/runtime/ManagedDesktop";
+import { DesktopScreen, ManagedDesktop } from "../../stage-a/runtime/ManagedDesktop";
 import { sameSession, WaitingForTarget } from "../access-retry";
 import { MailContext } from "../MailKeepAlive";
 import { navigationAccess } from "../navigation-cache";
@@ -255,7 +255,41 @@ export function WorkbenchChatArea({
       : undefined;
   const [reading, readTopic] = useState<string>();
   const [newTopicPending, setNewTopicPending] = useState(false);
+  const [inlineDesktopBotId, setInlineDesktopBotId] = useState<string | null>(null);
   const newTopicLock = useRef(false);
+  useEffect(() => {
+    setInlineDesktopBotId(null);
+  }, [active?.id, active?.spaceId]);
+  const handleOpenInlineDesktop = useCallback((botId: string) => {
+    setInlineDesktopBotId(botId);
+  }, []);
+  const inlineComputerEnabled = Boolean(
+    embedded &&
+      userId &&
+      active &&
+      !inGroup &&
+      !groupId &&
+      !isSharedOrPublicBot &&
+      space &&
+      "personalMainBotId" in space &&
+      space.personalMainBotId &&
+      space.id === active.spaceId &&
+      activeSnapshot?.threadId === active.threadId &&
+      !activeSnapshot.groupId &&
+      (!activeSnapshot.botId || activeSnapshot.botId === active.id),
+  );
+  const inlineComputerScope = useMemo(
+    () =>
+      inlineComputerEnabled && active
+        ? {
+            uid: userId,
+            spaceId: active.spaceId,
+            botId: active.id,
+            onOpenDesktop: handleOpenInlineDesktop,
+          }
+        : null,
+    [active?.id, active?.spaceId, handleOpenInlineDesktop, inlineComputerEnabled, userId],
+  );
   const applySmoothTopicReset = useCallback(() => {
     composer.clearReply?.();
     composer.setSendError?.(null);
@@ -814,6 +848,7 @@ export function WorkbenchChatArea({
                   onSpeak={speakMessage}
                   onOpenComputer={computerControls.onOpenComputer}
                   onReleaseComputer={computerControls.onReleaseComputer}
+                  inlineComputer={inlineComputerScope}
                   onOpenImportSetup={openImportSetup}
                   onOpenAgentImport={openAgentImport}
                   rpc={rpc}
@@ -822,6 +857,16 @@ export function WorkbenchChatArea({
             )}
           </ChatColumn>
         </DeskFiles>
+      )}
+      {inlineDesktopBotId && active && inlineComputerEnabled && (
+        <DesktopScreen
+          key={`inline-desktop-${inlineDesktopBotId}`}
+          spaceId={active.spaceId}
+          botId={inlineDesktopBotId}
+          preview
+          canControl
+          close={() => setInlineDesktopBotId(null)}
+        />
       )}
     </>
   );

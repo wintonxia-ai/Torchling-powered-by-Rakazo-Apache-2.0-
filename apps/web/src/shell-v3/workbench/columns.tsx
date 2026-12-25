@@ -92,6 +92,8 @@ export function PaneLayout({ children }: { children: ReactNode }) {
   );
 }
 export const directoryStyle = "w-full shrink-0 flex-col border-e md:w-(--desk-left)";
+export const drawerDirectoryStyle =
+  "w-[min(calc(100%-48px),20rem)] shrink-0 flex-col border-e md:w-(--desk-left)";
 export const detailStyle =
   "hidden min-h-0 w-(--desk-right) shrink-0 overflow-y-auto overscroll-contain border-s bg-dialog p-4 xl:block";
 export function Divider({ side }: { side: Side }) {

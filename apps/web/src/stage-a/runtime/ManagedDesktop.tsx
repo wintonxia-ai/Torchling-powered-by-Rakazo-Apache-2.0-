@@ -1,6 +1,6 @@
 import { Badge, Button, SectionHeading } from "@rakazo/ui-web";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Hand, Maximize2, Minimize2, Monitor, Undo2 } from "lucide-react";
+import { Hand, Languages, Maximize2, Minimize2, Monitor, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Notice } from "../../components/Notice";
 import { TorchlingModal } from "../../components/TorchlingModal";
@@ -8,6 +8,7 @@ import { embeddableScreenUrl, screenIframeSandbox } from "../../lib/computers/co
 import { mainBotKey } from "../../lib/query/main-bot";
 import { spaceQueries } from "../../lib/query/query";
 import { rpcForSpace } from "../../lib/query/rpc";
+import { useEventListener } from "../../lib/use-event-listener";
 import { usePersonalBotKind } from "../../shell-v3/workspace-context";
 import type { Bot } from "./harness-schemas";
 
@@ -209,6 +210,23 @@ export function ManagedDesktop({
 }
 
 const CONTROL_HEARTBEAT_INTERVAL_MS = 30_000;
+export const DESKTOP_IME_TOGGLE_MESSAGE = "torchling:desktop-ime-toggle";
+export const DESKTOP_IME_STATE_MESSAGE = "torchling:desktop-ime-state";
+
+function isOpaqueSandboxedFrame(iframe: HTMLIFrameElement): boolean {
+  const tokens = (iframe.getAttribute("sandbox") ?? "").split(/\s+/).filter(Boolean);
+  return tokens.length > 0 && !tokens.includes("allow-same-origin");
+}
+
+function parseDesktopImeStateMessage(
+  data: unknown,
+): { type: typeof DESKTOP_IME_STATE_MESSAGE; open: boolean } | null {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const record = data as Record<string, unknown>;
+  if (record.type !== DESKTOP_IME_STATE_MESSAGE || typeof record.open !== "boolean") return null;
+  if (!Object.keys(record).every((key) => key === "type" || key === "open")) return null;
+  return { type: DESKTOP_IME_STATE_MESSAGE, open: record.open };
+}
 
 export function DesktopScreen({
   spaceId,
@@ -240,6 +258,7 @@ export function DesktopScreen({
   onControlChange?: (controlling: boolean) => void;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
   const leaseIdRef = useRef<string | undefined>(undefined);
   const controllingRef = useRef(false);
   const loadScreenUrlRef = useRef(loadScreenUrl);
@@ -256,6 +275,7 @@ export function DesktopScreen({
   const [controlBusy, setControlBusy] = useState(false);
   const [controlError, setControlError] = useState<string | null>(null);
   const [isFullScreen, setIsFullScreen] = useState(false);
+  const [imeOpen, setImeOpen] = useState(false);
   const [frame, setFrame] = useState<string | null>();
 
   controllingRef.current = controlling;
@@ -329,6 +349,60 @@ export function DesktopScreen({
       }
     };
   }, []);
+
+  // Reset IME bar state whenever control ends or a new noVNC frame loads.
+  useEffect(() => {
+    if (!controlling || !frame) setImeOpen(false);
+  }, [controlling, frame]);
+
+  // Receive bidirectional IME open/close state from the controlled same-origin noVNC iframe.
+  useEventListener(controlling && frame ? window : null, "message", (event) => {
+    const iframe = iframeRef.current;
+    if (!iframe?.contentWindow || event.source !== iframe.contentWindow) return;
+    if (!frame) return;
+    let parsedFrame: URL;
+    try {
+      parsedFrame = new URL(frame, window.location.origin);
+    } catch {
+      return;
+    }
+    if (parsedFrame.origin !== window.location.origin) return;
+    const opaqueSandbox = isOpaqueSandboxedFrame(iframe);
+    const originAllowed =
+      event.origin === window.location.origin || (opaqueSandbox && event.origin === "null");
+    if (!originAllowed) return;
+    const message = parseDesktopImeStateMessage(event.data);
+    if (!message) return;
+    setImeOpen(message.open);
+  });
+
+  function toggleDesktopIme() {
+    if (!controlling || !frame) return;
+    const iframe = iframeRef.current;
+    if (!iframe?.contentWindow) return;
+    let parsedFrame: URL;
+    try {
+      parsedFrame = new URL(frame, window.location.origin);
+    } catch {
+      return;
+    }
+    if (
+      parsedFrame.origin !== window.location.origin ||
+      !parsedFrame.pathname.startsWith("/novnc/session/")
+    ) {
+      return;
+    }
+    const nextOpen = !imeOpen;
+    setImeOpen(nextOpen);
+    // Opaque-origin sandboxed noVNC frames ("allow-scripts allow-pointer-lock") cannot receive
+    // postMessage with a concrete targetOrigin; desktop-ime.js still strictly enforces
+    // event.origin === window.location.origin and event.source === window.parent.
+    const targetOrigin = isOpaqueSandboxedFrame(iframe) ? "*" : parsedFrame.origin;
+    iframe.contentWindow.postMessage(
+      { type: DESKTOP_IME_TOGGLE_MESSAGE, open: nextOpen },
+      targetOrigin,
+    );
+  }
 
   // Always hand control back to the assistant if the modal unmounts while controlling.
   useEffect(() => {
@@ -448,6 +522,23 @@ export function DesktopScreen({
               )}
             </Button>
           )}
+          {canControl && controlling && (
+            <Button
+              type="button"
+              size="sm"
+              variant={imeOpen ? "default" : "outline"}
+              data-testid="desktop-ime-toggle-btn"
+              aria-pressed={imeOpen}
+              aria-label="中文输入"
+              title="切换云电脑中文输入条 (Alt+I)"
+              disabled={!frame}
+              onClick={toggleDesktopIme}
+              className="shrink-0"
+            >
+              <Languages aria-hidden className="size-3.5" />
+              中文输入
+            </Button>
+          )}
           <Button
             type="button"
             size="sm"
@@ -496,6 +587,7 @@ export function DesktopScreen({
       {frame ? (
         <div className="relative flex min-h-0 w-full flex-1 bg-black">
           <iframe
+            ref={iframeRef}
             title={controlling ? "实时桌面（人工接管中）" : "只读实时桌面"}
             data-testid="managed-desktop-iframe"
             className="h-full min-h-0 w-full flex-1 border-0"

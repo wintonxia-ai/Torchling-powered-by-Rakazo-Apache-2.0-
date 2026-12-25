@@ -1143,3 +1143,22 @@ it.each(["/w/workbench?privateBot=part", "/w/workbench?bot=part", "/w/workbench/
     expect(host.querySelector("[data-private-chat]")).toBeNull();
   },
 );
+
+it("shows a gentle Chinese empty state instead of falling back to messages for /w/docs/nonexistent-qa-948", async () => {
+  await start("/w/docs/nonexistent-qa-948");
+  await ready('a[href="/w/space/all"]', "找不到该文档，可能已被删除或您暂无访问权限");
+  expect(router.state.location.pathname).toBe("/w/docs/nonexistent-qa-948");
+  expect(host.querySelector('a[href="/w/space/all"]')?.textContent).toBe("返回微盘");
+  expect(host.querySelector('a[href="/w/workbench"]:not(nav a)')?.textContent).toBe("返回工作台");
+  expect(host.textContent).not.toContain("正在打开空间");
+  expect(host.querySelector(list)).toBeNull();
+});
+
+it("renders /w/docs XSS-like invalid docId as plain text fallback without executing markup", async () => {
+  const payload = "/w/docs/%3Cimg%20src%3Dx%20onerror%3Dalert(1)%3E";
+  await start(payload);
+  await ready('a[href="/w/space/all"]', "找不到该文档，可能已被删除或您暂无访问权限");
+  expect(router.state.location.pathname).toBe(payload);
+  expect(host.querySelector("img[onerror], script")).toBeNull();
+  expect(host.innerHTML).not.toContain("onerror=");
+});

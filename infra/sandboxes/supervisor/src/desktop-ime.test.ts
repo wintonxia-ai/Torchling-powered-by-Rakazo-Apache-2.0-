@@ -4,8 +4,11 @@ import { describe, expect, it, vi } from "vitest";
 import {
   attachDesktopIme,
   codePointToKeysym,
+  DESKTOP_IME_STATE_MESSAGE,
+  DESKTOP_IME_TOGGLE_MESSAGE,
   encodeTextToKeysyms,
   isDesktopImeShortcut,
+  isTrustedImeOrigin,
   sendUnicodeText,
   UNICODE_KEYSYM_OFFSET,
   XK_RETURN,
@@ -20,6 +23,7 @@ function createFakeDom() {
     textContent = "";
     value = "";
     hidden = false;
+    style: Record<string, string> = {};
     attributes = new Map<string, string>();
     children: FakeElement[] = [];
     parent: FakeElement | null = null;
@@ -91,7 +95,11 @@ function createFakeDom() {
 
   const body = new FakeElement("body");
   const windowListeners = new Map<string, Set<(event: Record<string, unknown>) => void>>();
+  const parentPostMessage = vi.fn();
+  const parentWindow = { postMessage: parentPostMessage };
   const windowTarget = {
+    location: { origin: "https://torchling.example" },
+    parent: parentWindow,
     addEventListener(type: string, listener: (event: Record<string, unknown>) => void) {
       let set = windowListeners.get(type);
       if (!set) {
@@ -114,7 +122,7 @@ function createFakeDom() {
     defaultView: windowTarget,
     createElement: (tag: string) => new FakeElement(tag),
   };
-  return { body, documentTarget, windowTarget };
+  return { body, documentTarget, windowTarget, parentWindow, parentPostMessage };
 }
 
 describe("desktop noVNC IME Unicode keysym encoding", () => {
@@ -294,5 +302,105 @@ describe("desktop noVNC IME UI and event isolation", () => {
     expect(dockerfile).toContain("desktop-ime.js");
     expect(dockerfileI18n).toContain("desktop-ime.js");
     expect(COMPUTER_IMAGE_CONTEXT_FILES).toContain("desktop-ime.js");
+    expect(embed).toContain('name="viewport"');
+    expect(embed).toContain("max-width: calc(100vw - 24px)");
+  });
+
+  it("pins toggle & input panel inside position:fixed safe viewport and enforces strict same-origin postMessage sync", () => {
+    expect(isTrustedImeOrigin("https://torchling.example", "https://torchling.example")).toBe(true);
+    expect(isTrustedImeOrigin("https://evil.example", "https://torchling.example")).toBe(false);
+    expect(isTrustedImeOrigin("null", "https://torchling.example")).toBe(false);
+    expect(isTrustedImeOrigin("*", "https://torchling.example")).toBe(false);
+    expect(isTrustedImeOrigin("https://torchling.example", "null")).toBe(false);
+
+    const { body, documentTarget, windowTarget, parentWindow, parentPostMessage } = createFakeDom();
+    const rfb = {
+      viewOnly: false,
+      _rfbConnectionState: "connected",
+      focus: vi.fn(),
+      sendKey: vi.fn(),
+    };
+
+    const detach = attachDesktopIme(rfb, {
+      mount: body as unknown as HTMLElement,
+      documentTarget: documentTarget as unknown as Document,
+      windowTarget: windowTarget as unknown as Window,
+    });
+
+    const root = body.findById("desktop-ime")!;
+    const panel = body.findById("desktop-ime-panel")!;
+    const input = body.findById("desktop-ime-input")!;
+
+    // Both root container and panel enforce safe-viewport fixed positioning.
+    expect(root.getAttribute("data-safe-viewport")).toBe("true");
+    expect(root.style.position).toBe("fixed");
+    expect(root.style.maxWidth).toBe("calc(100vw - 24px)");
+    expect(panel.getAttribute("data-safe-viewport")).toBe("true");
+    expect(panel.style.position).toBe("fixed");
+    expect(panel.style.maxWidth).toBe("calc(100vw - 24px)");
+
+    // Reject untrusted origins, opaque "null" origin, wrong source, or arbitrary payloads.
+    windowTarget.dispatch("message", {
+      origin: "https://evil.example",
+      source: parentWindow,
+      data: { type: DESKTOP_IME_TOGGLE_MESSAGE, open: true },
+    });
+    windowTarget.dispatch("message", {
+      origin: "null",
+      source: parentWindow,
+      data: { type: DESKTOP_IME_TOGGLE_MESSAGE, open: true },
+    });
+    windowTarget.dispatch("message", {
+      origin: "https://torchling.example",
+      source: {},
+      data: { type: DESKTOP_IME_TOGGLE_MESSAGE, open: true },
+    });
+    windowTarget.dispatch("message", {
+      origin: "https://torchling.example",
+      source: parentWindow,
+      data: "alert(1)",
+    });
+    windowTarget.dispatch("message", {
+      origin: "https://torchling.example",
+      source: parentWindow,
+      data: { type: DESKTOP_IME_TOGGLE_MESSAGE, open: true, malicious: "x" },
+    });
+    expect(panel.hidden).toBe(true);
+    expect(parentPostMessage).not.toHaveBeenCalled();
+
+    // Accept strict same-origin parent toggle message and echo state back to parent origin.
+    windowTarget.dispatch("message", {
+      origin: "https://torchling.example",
+      source: parentWindow,
+      data: { type: DESKTOP_IME_TOGGLE_MESSAGE },
+    });
+    expect(panel.hidden).toBe(false);
+    expect(input.focus).toHaveBeenCalledOnce();
+    expect(parentPostMessage).toHaveBeenLastCalledWith(
+      { type: DESKTOP_IME_STATE_MESSAGE, open: true },
+      "https://torchling.example",
+    );
+
+    // Explicit close message closes panel and echoes open: false.
+    windowTarget.dispatch("message", {
+      origin: "https://torchling.example",
+      source: parentWindow,
+      data: { type: DESKTOP_IME_TOGGLE_MESSAGE, open: false },
+    });
+    expect(panel.hidden).toBe(true);
+    expect(parentPostMessage).toHaveBeenLastCalledWith(
+      { type: DESKTOP_IME_STATE_MESSAGE, open: false },
+      "https://torchling.example",
+    );
+
+    detach();
+    // Detached listener must ignore subsequent messages.
+    parentPostMessage.mockClear();
+    windowTarget.dispatch("message", {
+      origin: "https://torchling.example",
+      source: parentWindow,
+      data: { type: DESKTOP_IME_TOGGLE_MESSAGE, open: true },
+    });
+    expect(parentPostMessage).not.toHaveBeenCalled();
   });
 });

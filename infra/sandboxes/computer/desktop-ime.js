@@ -13,6 +13,42 @@ import { isRfbConnected, releaseModifierKeys } from "./clipboard-bridge.js";
 export const UNICODE_KEYSYM_OFFSET = 0x01000000;
 export const XK_RETURN = 0xff0d;
 export const XK_TAB = 0xff09;
+export const DESKTOP_IME_TOGGLE_MESSAGE = "torchling:desktop-ime-toggle";
+export const DESKTOP_IME_STATE_MESSAGE = "torchling:desktop-ime-state";
+
+/**
+ * Validate that a postMessage origin strictly matches the expected same-origin
+ * http(s) origin. Rejects wildcards, opaque "null" origins, and cross-origin senders.
+ *
+ * @param {unknown} origin
+ * @param {unknown} expectedOrigin
+ * @returns {boolean}
+ */
+export function isTrustedImeOrigin(origin, expectedOrigin) {
+  if (typeof origin !== "string" || typeof expectedOrigin !== "string") return false;
+  if (!origin || !expectedOrigin || origin === "null" || expectedOrigin === "null") return false;
+  if (origin === "*" || expectedOrigin === "*") return false;
+  if (!/^https?:\/\//i.test(expectedOrigin)) return false;
+  return origin === expectedOrigin;
+}
+
+/**
+ * Parse a strict allowlist toggle message from the parent modal top bar.
+ * Rejects arbitrary strings, unknown types, or unexpected fields.
+ *
+ * @param {unknown} data
+ * @returns {{ type: "torchling:desktop-ime-toggle", open?: boolean } | null}
+ */
+function parseImeToggleMessage(data) {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  if (data.type !== DESKTOP_IME_TOGGLE_MESSAGE) return null;
+  const keys = Object.keys(data);
+  if (!keys.every((key) => key === "type" || key === "open")) return null;
+  if ("open" in data && typeof data.open !== "boolean") return null;
+  return typeof data.open === "boolean"
+    ? { type: DESKTOP_IME_TOGGLE_MESSAGE, open: data.open }
+    : { type: DESKTOP_IME_TOGGLE_MESSAGE };
+}
 
 /**
  * Convert a Unicode scalar value to an X11/RFB keysym.
@@ -107,7 +143,7 @@ export function isDesktopImeTarget(target) {
  * createElement and textContent without raw HTML parsing.
  *
  * @param {{ viewOnly?: boolean, sendKey?: Function, focus?: () => void, _rfbConnectionState?: string }} rfb
- * @param {{ mount?: HTMLElement | null, lookupKeysym?: (cp: number) => number | undefined, documentTarget?: Document, windowTarget?: Window }} [options]
+ * @param {{ mount?: HTMLElement | null, lookupKeysym?: (cp: number) => number | undefined, documentTarget?: Document, windowTarget?: Window, expectedOrigin?: string }} [options]
  * @returns {() => void} detach
  */
 export function attachDesktopIme(rfb, options = {}) {
@@ -118,10 +154,20 @@ export function attachDesktopIme(rfb, options = {}) {
   if (!documentTarget || !mount || typeof documentTarget.createElement !== "function") {
     return () => {};
   }
+  const expectedOrigin = options.expectedOrigin ?? windowTarget?.location?.origin;
 
   const root = documentTarget.createElement("div");
   root.id = "desktop-ime";
   root.setAttribute("data-desktop-ime", "true");
+  root.setAttribute("data-safe-viewport", "true");
+  if (root.style && typeof root.style === "object") {
+    root.style.position = "fixed";
+    root.style.top = "12px";
+    root.style.right = "12px";
+    root.style.maxWidth = "calc(100vw - 24px)";
+    root.style.zIndex = "20";
+    root.style.boxSizing = "border-box";
+  }
 
   const toggle = documentTarget.createElement("button");
   toggle.id = "desktop-ime-toggle";
@@ -133,7 +179,16 @@ export function attachDesktopIme(rfb, options = {}) {
 
   const panel = documentTarget.createElement("div");
   panel.id = "desktop-ime-panel";
+  panel.setAttribute("data-safe-viewport", "true");
   panel.hidden = true;
+  if (panel.style && typeof panel.style === "object") {
+    panel.style.position = "fixed";
+    panel.style.top = "48px";
+    panel.style.right = "12px";
+    panel.style.maxWidth = "calc(100vw - 24px)";
+    panel.style.zIndex = "20";
+    panel.style.boxSizing = "border-box";
+  }
 
   const input = documentTarget.createElement("input");
   input.id = "desktop-ime-input";
@@ -157,14 +212,25 @@ export function attachDesktopIme(rfb, options = {}) {
   closeButton.setAttribute("title", "关闭 (Esc)");
 
   panel.append(input, sendButton, closeButton);
-  root.append(panel, toggle);
+  root.append(toggle, panel);
   mount.append(root);
 
   let open = false;
   let composing = false;
 
+  const notifyParentState = (nextOpen) => {
+    const parent = windowTarget?.parent;
+    if (!parent || parent === windowTarget || typeof parent.postMessage !== "function") return;
+    if (!isTrustedImeOrigin(expectedOrigin, expectedOrigin)) return;
+    try {
+      parent.postMessage({ type: DESKTOP_IME_STATE_MESSAGE, open: nextOpen }, expectedOrigin);
+    } catch {
+      // Ignore cross-frame delivery failures.
+    }
+  };
+
   const setOpen = (next) => {
-    open = next;
+    open = Boolean(next);
     panel.hidden = !open;
     toggle.setAttribute("aria-expanded", String(open));
     toggle.classList.toggle("active", open);
@@ -175,6 +241,7 @@ export function attachDesktopIme(rfb, options = {}) {
       input.blur?.();
       rfb.focus?.();
     }
+    notifyParentState(open);
   };
 
   const commit = () => {
@@ -236,6 +303,15 @@ export function attachDesktopIme(rfb, options = {}) {
     setOpen(!open);
   };
 
+  const onWindowMessage = (event) => {
+    if (!isTrustedImeOrigin(event?.origin, expectedOrigin)) return;
+    const parent = windowTarget?.parent;
+    if (parent && parent !== windowTarget && event?.source !== parent) return;
+    const msg = parseImeToggleMessage(event?.data);
+    if (!msg) return;
+    setOpen(typeof msg.open === "boolean" ? msg.open : !open);
+  };
+
   const bubbleEvents = ["keydown", "keyup", "keypress", "mousedown", "pointerdown"];
   for (const type of bubbleEvents) {
     root.addEventListener(type, stopBubble);
@@ -247,6 +323,7 @@ export function attachDesktopIme(rfb, options = {}) {
   input.addEventListener("compositionend", onCompositionEnd);
   input.addEventListener("keydown", onInputKeyDown);
   windowTarget?.addEventListener?.("keydown", onWindowKeyDown, true);
+  windowTarget?.addEventListener?.("message", onWindowMessage);
 
   return () => {
     for (const type of bubbleEvents) {
@@ -259,6 +336,7 @@ export function attachDesktopIme(rfb, options = {}) {
     input.removeEventListener("compositionend", onCompositionEnd);
     input.removeEventListener("keydown", onInputKeyDown);
     windowTarget?.removeEventListener?.("keydown", onWindowKeyDown, true);
+    windowTarget?.removeEventListener?.("message", onWindowMessage);
     root.remove?.();
   };
 }

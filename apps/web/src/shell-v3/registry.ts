@@ -104,6 +104,7 @@ export function skillsRedirect(pathname: string) {
 export function workspaceRoute(pathname: string, params: URLSearchParams) {
   if (retiredSpaceTarget(pathname)) return "space/board";
   if (/^\/(?:w|torchling)\/drive(?:\/|$)/i.test(pathname)) return "space/drive";
+  if (/^\/(?:w|torchling)\/docs(?:\/|$)/i.test(pathname)) return "space/docs";
   const [, base, leaf, part, id] = pathname.replace(/\/+$/, "").split("/");
   if (base === "w" && leaf === "schedule" && !part) return "calendar";
   if (base === "w" && leaf === "settings") return `settings/${part ?? "general"}`;

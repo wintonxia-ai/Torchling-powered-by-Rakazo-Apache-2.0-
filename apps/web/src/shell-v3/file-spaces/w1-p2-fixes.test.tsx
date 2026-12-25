@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ResumableUploadBar } from "../../components/doc-host/ResumableUploadBar";
+import { workspaceRoute } from "../registry";
 import { SpaceMatrix } from "../SpaceMatrix";
 import { FilePane } from "./FilePane";
 
@@ -123,6 +124,24 @@ it("shows a missing-document page for an unknown drive deep link instead of spin
   expect(container.textContent).toContain("找不到该文档，可能已被删除或您暂无访问权限");
   expect(container.textContent).toContain("返回微盘");
   expect(container.textContent).toContain("返回工作台");
+  expect(container.textContent).not.toContain("正在打开空间");
+  expect(request).not.toHaveBeenCalled();
+});
+
+it("routes /w/docs/nonexistent-qa-948 to the missing-document fallback with both return links", async () => {
+  const resolved = workspaceRoute("/w/docs/nonexistent-qa-948", new URLSearchParams());
+  expect(resolved).toBe("space/docs");
+  const [, scope] = resolved.split("/");
+  await act(async () =>
+    root.render(
+      <MemoryRouter initialEntries={["/w/docs/nonexistent-qa-948"]}>
+        <SpaceMatrix scope={scope ?? "all"} />
+      </MemoryRouter>,
+    ),
+  );
+  expect(container.textContent).toContain("找不到该文档，可能已被删除或您暂无访问权限");
+  expect(container.querySelector('a[href="/w/space/all"]')?.textContent).toBe("返回微盘");
+  expect(container.querySelector('a[href="/w/workbench"]')?.textContent).toBe("返回工作台");
   expect(container.textContent).not.toContain("正在打开空间");
   expect(request).not.toHaveBeenCalled();
 });

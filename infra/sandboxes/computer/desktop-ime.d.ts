@@ -3,6 +3,10 @@
 export const UNICODE_KEYSYM_OFFSET: number;
 export const XK_RETURN: number;
 export const XK_TAB: number;
+export const DESKTOP_IME_TOGGLE_MESSAGE: "torchling:desktop-ime-toggle";
+export const DESKTOP_IME_STATE_MESSAGE: "torchling:desktop-ime-state";
+
+export function isTrustedImeOrigin(origin: unknown, expectedOrigin: unknown): boolean;
 
 export function codePointToKeysym(
   codePoint: number,
@@ -52,5 +56,6 @@ export function attachDesktopIme(
     lookupKeysym?: (cp: number) => number | undefined;
     documentTarget?: Document;
     windowTarget?: Window;
+    expectedOrigin?: string;
   },
 ): () => void;

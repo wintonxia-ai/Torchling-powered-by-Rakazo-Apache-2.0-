@@ -4,7 +4,13 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createQueryRoot } from "../../lib/query/query-root.test-support";
 import type { Bot } from "./harness-schemas";
-import { DesktopScreen, ManagedDesktop, ManagedDesktops } from "./ManagedDesktop";
+import {
+  DESKTOP_IME_STATE_MESSAGE,
+  DESKTOP_IME_TOGGLE_MESSAGE,
+  DesktopScreen,
+  ManagedDesktop,
+  ManagedDesktops,
+} from "./ManagedDesktop";
 
 const mockedRpc = vi.hoisted(() => ({
   status: vi.fn(),
@@ -345,6 +351,124 @@ describe("DesktopScreen", () => {
     expect(document.querySelector('[data-testid="desktop-control-status"]')?.textContent).toBe(
       "人工接管中",
     );
+  });
+
+  it("shows top-bar 中文输入 button only in takeover mode, posts toggle message, and strictly validates postMessage origin & source", async () => {
+    const loadScreenUrl = vi.fn(async (input: { viewOnly?: boolean }) => ({
+      url: input.viewOnly
+        ? "/novnc/session/view/ticket-view/embed.html"
+        : "/novnc/session/control/ticket-ctrl/embed.html",
+    }));
+    const takeover = vi.fn(async () => ({
+      leaseId: "lease-ime-1",
+      expiresAt: "2026-12-25T10:30:00Z",
+    }));
+    const release = vi.fn(async () => ({ ok: true as const }));
+
+    await act(async () => {
+      root.render(
+        <DesktopScreen
+          spaceId="home"
+          botId="bot-1"
+          preview
+          canControl
+          loadScreenUrl={loadScreenUrl}
+          takeover={takeover}
+          release={release}
+          close={vi.fn()}
+        />,
+      );
+      await flush();
+    });
+
+    // Read-only watch mode must NOT show the 中文输入 toggle button.
+    expect(document.querySelector('[data-testid="desktop-ime-toggle-btn"]')).toBeNull();
+
+    // Enter interactive takeover mode.
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="desktop-control-toggle"]')!.click();
+      await flush();
+    });
+
+    const header = document.querySelector<HTMLElement>('[data-testid="managed-desktop-header"]')!;
+    const imeBtn = header.querySelector<HTMLButtonElement>(
+      '[data-testid="desktop-ime-toggle-btn"]',
+    )!;
+    expect(imeBtn).toBeTruthy();
+    expect(imeBtn.textContent).toContain("中文输入");
+    expect(imeBtn.getAttribute("aria-pressed")).toBe("false");
+
+    const iframe = document.querySelector<HTMLIFrameElement>(
+      '[data-testid="managed-desktop-iframe"]',
+    )!;
+    const postMessageSpy = vi.fn();
+    const fakeContentWindow = { postMessage: postMessageSpy } as unknown as Window;
+    Object.defineProperty(iframe, "contentWindow", {
+      value: fakeContentWindow,
+      configurable: true,
+    });
+
+    // Clicking 中文输入 posts the allowlisted toggle message to the noVNC iframe.
+    await act(async () => {
+      imeBtn.click();
+    });
+    expect(imeBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(postMessageSpy).toHaveBeenLastCalledWith(
+      { type: DESKTOP_IME_TOGGLE_MESSAGE, open: true },
+      "*",
+    );
+
+    // Malicious cross-origin or wrong-source or arbitrary-string messages MUST be rejected.
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "https://evil.example",
+          source: fakeContentWindow,
+          data: { type: DESKTOP_IME_STATE_MESSAGE, open: false },
+        }),
+      );
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          source: window,
+          data: { type: DESKTOP_IME_STATE_MESSAGE, open: false },
+        }),
+      );
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          source: fakeContentWindow,
+          data: "javascript:alert(1)",
+        }),
+      );
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          source: fakeContentWindow,
+          data: { type: DESKTOP_IME_STATE_MESSAGE, open: false, extra: "injected" },
+        }),
+      );
+    });
+    expect(imeBtn.getAttribute("aria-pressed")).toBe("true");
+
+    // Valid same-origin state sync from the iframe updates the button state cleanly.
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: window.location.origin,
+          source: fakeContentWindow,
+          data: { type: DESKTOP_IME_STATE_MESSAGE, open: false },
+        }),
+      );
+    });
+    expect(imeBtn.getAttribute("aria-pressed")).toBe("false");
+
+    // Returning control hides the 中文输入 button again.
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="desktop-control-toggle"]')!.click();
+      await flush();
+    });
+    expect(document.querySelector('[data-testid="desktop-ime-toggle-btn"]')).toBeNull();
   });
 });
 

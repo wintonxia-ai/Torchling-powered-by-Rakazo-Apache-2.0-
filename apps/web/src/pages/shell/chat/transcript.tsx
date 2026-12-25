@@ -41,6 +41,8 @@ import {
 } from "react";
 import { ActiveBotGlyph } from "../../../components/ai/CollaborationMarker";
 import { VoiceChatCard } from "../../../components/call/VoiceChatCard";
+import type { InlineComputerScope } from "../../../components/messages/InlineComputerCard";
+import { hasComputerToolCall } from "../../../components/messages/InlineComputerCard";
 import {
   isDetachedRange,
   lastSelectedText,
@@ -130,6 +132,7 @@ export const Transcript = memo(function Transcript({
   onSpeak,
   onOpenComputer,
   onReleaseComputer,
+  inlineComputer,
   onOpenImportSetup,
   onOpenAgentImport,
   rpc,
@@ -194,6 +197,7 @@ export const Transcript = memo(function Transcript({
     runId: string | undefined,
     reason: ComputerReleaseReason,
   ) => Promise<void>;
+  inlineComputer?: InlineComputerScope | null;
   onOpenImportSetup?: (target: ImportSetupTarget) => void;
   onOpenAgentImport?: () => void;
   rpc: ReturnType<typeof createSpaceRpc>;
@@ -808,7 +812,13 @@ export const Transcript = memo(function Transcript({
                                       block.kind === "page" ||
                                       block.kind === "computer" ||
                                       block.kind === "routine_event",
-                                  ) || pageView.pages.has(message.id)
+                                  ) ||
+                                  pageView.pages.has(message.id) ||
+                                  (
+                                    Boolean(inlineComputer) &&
+                                      message.role === "bot" &&
+                                      hasComputerToolCall(message.blocks)
+                                  )
                                     ? "w-full"
                                     : "w-fit"
                                 } min-w-0 ${bubbleFrameWidth(message.role)}`
@@ -855,6 +865,7 @@ export const Transcript = memo(function Transcript({
                         onSpeak={onSpeak}
                         onOpenComputer={onOpenComputer}
                         onReleaseComputer={onReleaseComputer}
+                        inlineComputer={inlineComputer}
                         onOpenImportSetup={onOpenImportSetup}
                         onOpenAgentImport={onOpenAgentImport}
                         rpc={rpc}

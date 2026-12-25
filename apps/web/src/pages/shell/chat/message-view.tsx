@@ -28,6 +28,8 @@ import { ComputerCard } from "../../../components/computers/ComputerCard";
 import { ArtifactFileCard } from "../../../components/messages/ArtifactFileCard";
 import { AskCard } from "../../../components/messages/AskCard";
 import { CloudAgentCard } from "../../../components/messages/CloudAgentCard";
+import type { InlineComputerScope } from "../../../components/messages/InlineComputerCard";
+import { InlineComputerCard } from "../../../components/messages/InlineComputerCard";
 import { McpAppCard } from "../../../components/messages/McpAppCard";
 import { OutgoingDraftCard } from "../../../components/messages/OutgoingDraftCard";
 import { SkillReadReceipt } from "../../../components/messages/SkillReadReceipt";
@@ -102,6 +104,7 @@ export const MessageView = memo(function MessageView({
   onSpeak,
   onOpenComputer,
   onReleaseComputer,
+  inlineComputer,
   onOpenImportSetup,
   onOpenAgentImport,
   rpc,
@@ -158,6 +161,8 @@ export const MessageView = memo(function MessageView({
     runId: string | undefined,
     reason: ComputerReleaseReason,
   ) => Promise<void>;
+  /** Opt-in private-space scope for inline cloud computer screen cards on tool messages. */
+  inlineComputer?: InlineComputerScope | null;
   /** Opens where an imported item's setup is finished. */
   onOpenImportSetup?: (target: ImportSetupTarget) => void;
   /** Opens the agent import, for the option a first bot's opening question offers. */
@@ -238,6 +243,17 @@ export const MessageView = memo(function MessageView({
       ))}
     </div>
   ) : null;
+  const hasExplicitComputerBlock = message.blocks.some((block) => block.kind === "computer");
+  const inlineComputerCard =
+    inlineComputer && message.role === "bot" && !hasExplicitComputerBlock ? (
+      <InlineComputerCard
+        blocks={message.blocks}
+        uid={inlineComputer.uid}
+        spaceId={inlineComputer.spaceId}
+        botId={inlineComputer.botId}
+        onOpenDesktop={inlineComputer.onOpenDesktop}
+      />
+    ) : null;
   const visibleNarrationBlocks = renderableMessageBlocks(blocks, showToolActivity);
   const renderMention = useCallback(
     (id: string) => {
@@ -362,6 +378,7 @@ export const MessageView = memo(function MessageView({
             <ToolOnlyNarration blocks={visibleNarrationBlocks} live={isLive} />
             {hoverActions}
           </div>
+          {inlineComputerCard}
         </>
       );
     }
@@ -420,6 +437,7 @@ export const MessageView = memo(function MessageView({
           </div>
           {hoverActions}
         </div>
+        {inlineComputerCard}
         {pageCards}
       </>
     );
@@ -834,6 +852,7 @@ export const MessageView = memo(function MessageView({
         })}
         {hoverAnchorIndex === -1 && !quotesOnly ? hoverActions : null}
       </div>
+      {inlineComputerCard}
       {pageCards}
     </>
   );
