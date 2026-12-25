@@ -1,0 +1,776 @@
+/* Torchling 3.0 Sign-In Visual Unification (Item #1056)
+ * Keeps all sign-in specific colors, glass surfaces, radii, and responsive rules
+ * scoped to [data-rakazo-surface="auth"].torch-signin-surface so no raw hex values
+ * leak into TSX and zero margins appear on any edge of the viewport.
+ */
+
+html:has([data-rakazo-surface="auth"].torch-signin-surface),
+html:has([data-rakazo-surface="auth"].torch-signin-surface) body,
+html:has([data-rakazo-surface="auth"].torch-signin-surface) #root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  min-height: 100dvh;
+  height: auto;
+  overflow-x: hidden;
+}
+
+html:has([data-rakazo-surface="auth"].torch-signin-surface) #root {
+  display: flex;
+  flex-direction: column;
+}
+
+[data-rakazo-surface="auth"].torch-signin-surface,
+[data-torchling-theme] [data-rakazo-surface="auth"].torch-signin-surface {
+  --signin-primary: #ea7317;
+  --signin-primary-hover: #f58529;
+  --signin-primary-fg: #ffffff;
+  --signin-primary-disabled: rgba(234, 115, 23, 0.42);
+  --signin-card-bg: rgba(24, 27, 34, 0.86);
+  --signin-card-blur: 18px;
+  --signin-card-border: rgba(255, 255, 255, 0.1);
+  --signin-card-shadow: 0 24px 60px rgba(0, 0, 0, 0.46), 0 4px 16px rgba(0, 0, 0, 0.24);
+  --signin-ink: #f4f6f9;
+  --signin-ink-muted: #a7b0bc;
+  --signin-brand-ink: #f4f6f9;
+  --signin-brand-slogan: rgba(244, 246, 249, 0.94);
+  --signin-brand-sub: rgba(215, 224, 236, 0.82);
+  --signin-brand-shadow: 0 2px 14px rgba(4, 10, 18, 0.52);
+  --signin-highlight-bg: rgba(18, 22, 30, 0.58);
+  --signin-highlight-border: rgba(255, 255, 255, 0.1);
+  --signin-highlight-icon-bg: rgba(234, 115, 23, 0.18);
+  --signin-highlight-icon-fg: #f58529;
+  --signin-input-bg: rgba(15, 18, 24, 0.68);
+  --signin-input-border: rgba(255, 255, 255, 0.14);
+  --signin-input-border-hover: rgba(255, 255, 255, 0.24);
+  --signin-input-focus-ring: rgba(234, 115, 23, 0.34);
+  --signin-placeholder: rgba(167, 176, 188, 0.72);
+  --signin-link: #f59c4d;
+  --signin-dock-bg: rgba(20, 24, 32, 0.74);
+  --signin-dock-border: rgba(255, 255, 255, 0.12);
+  --signin-dock-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
+  --signin-dock-link: rgba(244, 246, 249, 0.8);
+  --signin-dock-link-hover-bg: rgba(255, 255, 255, 0.1);
+  --signin-dock-link-hover-fg: #ffffff;
+  --signin-dock-active-bg: rgba(234, 115, 23, 0.22);
+  --signin-dock-active-border: rgba(234, 115, 23, 0.44);
+  --signin-dock-active-fg: #f4f6f9;
+  --signin-toggle-bg: rgba(20, 24, 32, 0.7);
+  --signin-toggle-border: rgba(255, 255, 255, 0.16);
+  --signin-toggle-fg: #f4f6f9;
+  --signin-toggle-hover-bg: rgba(34, 40, 52, 0.88);
+  --signin-canvas-bg: #0b111a;
+
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  width: 100%;
+  min-height: 100dvh;
+  margin: 0;
+  padding: 0;
+  overflow-x: hidden;
+  background: transparent;
+  color: var(--signin-ink);
+}
+
+:root[data-theme="light"] [data-rakazo-surface="auth"].torch-signin-surface,
+:root[data-theme="light"][data-torchling-theme] [data-rakazo-surface="auth"].torch-signin-surface {
+  --signin-primary: #d95b16;
+  --signin-primary-hover: #be4b0f;
+  --signin-primary-fg: #ffffff;
+  --signin-primary-disabled: rgba(217, 91, 22, 0.42);
+  --signin-card-bg: rgba(255, 255, 255, 0.92);
+  --signin-card-blur: 16px;
+  --signin-card-border: rgba(23, 25, 28, 0.08);
+  --signin-card-shadow: 0 20px 52px rgba(15, 23, 42, 0.14), 0 4px 16px rgba(15, 23, 42, 0.06);
+  --signin-ink: #17191c;
+  --signin-ink-muted: #525b65;
+  --signin-brand-ink: #17191c;
+  --signin-brand-slogan: #1f242a;
+  --signin-brand-sub: #3c4550;
+  --signin-brand-shadow: 0 1px 12px rgba(255, 252, 246, 0.85);
+  --signin-highlight-bg: rgba(255, 255, 255, 0.72);
+  --signin-highlight-border: rgba(255, 255, 255, 0.76);
+  --signin-highlight-icon-bg: rgba(217, 91, 22, 0.12);
+  --signin-highlight-icon-fg: #d95b16;
+  --signin-input-bg: rgba(255, 255, 255, 0.94);
+  --signin-input-border: rgba(23, 25, 28, 0.14);
+  --signin-input-border-hover: rgba(23, 25, 28, 0.26);
+  --signin-input-focus-ring: rgba(217, 91, 22, 0.24);
+  --signin-placeholder: #7a838e;
+  --signin-link: #c24e10;
+  --signin-dock-bg: rgba(255, 255, 255, 0.82);
+  --signin-dock-border: rgba(23, 25, 28, 0.08);
+  --signin-dock-shadow: 0 10px 28px rgba(15, 23, 42, 0.12);
+  --signin-dock-link: #46505b;
+  --signin-dock-link-hover-bg: rgba(23, 25, 28, 0.06);
+  --signin-dock-link-hover-fg: #17191c;
+  --signin-dock-active-bg: rgba(217, 91, 22, 0.12);
+  --signin-dock-active-border: rgba(217, 91, 22, 0.3);
+  --signin-dock-active-fg: #17191c;
+  --signin-toggle-bg: rgba(255, 255, 255, 0.84);
+  --signin-toggle-border: rgba(23, 25, 28, 0.1);
+  --signin-toggle-fg: #17191c;
+  --signin-toggle-hover-bg: rgba(255, 255, 255, 0.98);
+  --signin-canvas-bg: #e7dfd4;
+}
+
+/* Full-bleed edge-to-edge landscape backdrop (0px margin on all 4 edges) */
+.torch-signin-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  width: 100vw;
+  height: 100dvh;
+  overflow: hidden;
+  pointer-events: none;
+  background-color: var(--signin-canvas-bg);
+}
+
+.torch-signin-backdrop-img {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+  opacity: 0.92;
+  filter: brightness(0.86) saturate(1.08) contrast(1.04);
+  transform: scale(1.01);
+}
+
+.torch-signin-backdrop-veil {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    108deg,
+    rgba(8, 14, 24, 0.64) 0%,
+    rgba(10, 18, 30, 0.36) 50%,
+    rgba(8, 14, 24, 0.24) 100%
+  );
+}
+
+:root[data-theme="light"] .torch-signin-backdrop-img {
+  opacity: 0.96;
+  filter: brightness(1.32) saturate(0.82) contrast(0.9);
+}
+
+:root[data-theme="light"] .torch-signin-backdrop-veil {
+  background: linear-gradient(
+    110deg,
+    rgba(250, 246, 239, 0.72) 0%,
+    rgba(249, 244, 236, 0.46) 48%,
+    rgba(244, 238, 229, 0.26) 100%
+  );
+}
+
+/* Top-right 36x36 circular theme toggle */
+.torch-signin-theme-anchor {
+  position: fixed;
+  top: 20px;
+  right: 20px;
+  z-index: 30;
+}
+
+.torch-signin-theme-anchor--chrome {
+  top: 48px;
+}
+
+.torch-signin-theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 9999px;
+  border: 1px solid var(--signin-toggle-border);
+  background: var(--signin-toggle-bg);
+  color: var(--signin-toggle-fg);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+  cursor: pointer;
+  transition:
+    background-color 150ms ease-out,
+    border-color 150ms ease-out,
+    transform 150ms ease-out;
+}
+
+.torch-signin-theme-toggle:hover {
+  background: var(--signin-toggle-hover-bg);
+}
+
+.torch-signin-theme-toggle:focus-visible {
+  outline: 2px solid var(--signin-primary);
+  outline-offset: 2px;
+}
+
+.torch-signin-theme-toggle svg {
+  width: 17px;
+  height: 17px;
+}
+
+/* Golden dual-column main stage */
+.torch-signin-stage-wrap {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex: 1 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 48px 32px 92px;
+  box-sizing: border-box;
+}
+
+.torch-signin-stage {
+  display: grid;
+  grid-template-columns: minmax(0, 520px) 416px;
+  grid-template-rows: 1fr auto auto 1fr;
+  justify-content: center;
+  column-gap: 56px;
+  row-gap: 0;
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+}
+
+/* Left brand header */
+.torch-signin-brand {
+  grid-column: 1;
+  grid-row: 2;
+  align-self: end;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 520px;
+}
+
+.torch-signin-brand-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.torch-signin-brand-icon {
+  width: 56px;
+  height: 56px;
+  flex: 0 0 56px;
+  object-fit: contain;
+  display: block;
+}
+
+.torch-signin-brand-name {
+  margin: 0;
+  font-size: 36px;
+  line-height: 1.15;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--signin-brand-ink);
+  text-shadow: var(--signin-brand-shadow);
+}
+
+.torch-signin-brand-slogan {
+  margin: 2px 0 0;
+  font-size: 20px;
+  line-height: 1.45;
+  font-weight: 500;
+  color: var(--signin-brand-slogan);
+  text-shadow: var(--signin-brand-shadow);
+  text-wrap: balance;
+}
+
+.torch-signin-brand-subtitle {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  font-weight: 400;
+  color: var(--signin-brand-sub);
+  text-shadow: var(--signin-brand-shadow);
+}
+
+/* Left 3 compact highlight strips */
+.torch-signin-highlights {
+  grid-column: 1;
+  grid-row: 3;
+  align-self: start;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 520px;
+  margin: 22px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.torch-signin-highlight-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--signin-highlight-border);
+  background: var(--signin-highlight-bg);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+
+.torch-signin-highlight-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  flex: 0 0 28px;
+  margin-top: 2px;
+  border-radius: 8px;
+  background: var(--signin-highlight-icon-bg);
+  color: var(--signin-highlight-icon-fg);
+}
+
+.torch-signin-highlight-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.torch-signin-highlight-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.torch-signin-highlight-title {
+  font-size: 14px;
+  line-height: 1.4;
+  font-weight: 600;
+  color: var(--signin-ink);
+}
+
+.torch-signin-highlight-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--signin-ink-muted);
+}
+
+/* Right login card */
+[data-rakazo-surface="auth"].torch-signin-surface form.torch-signin-card,
+[data-torchling-theme] [data-rakazo-surface="auth"].torch-signin-surface form.torch-signin-card {
+  grid-column: 2;
+  grid-row: 1 / 5;
+  align-self: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  width: 416px;
+  max-width: 100%;
+  padding: 32px 30px;
+  border-radius: 20px;
+  border: 1px solid var(--signin-card-border);
+  background: var(--signin-card-bg);
+  color: var(--signin-ink);
+  backdrop-filter: blur(var(--signin-card-blur));
+  -webkit-backdrop-filter: blur(var(--signin-card-blur));
+  box-shadow: var(--signin-card-shadow);
+  box-sizing: border-box;
+}
+
+[data-rakazo-surface="auth"].torch-signin-surface form.torch-signin-card--wide,
+[data-torchling-theme]
+  [data-rakazo-surface="auth"].torch-signin-surface
+  form.torch-signin-card--wide {
+  align-items: stretch;
+}
+
+[data-rakazo-surface="auth"].torch-signin-surface form.torch-signin-card .torch-signin-card-logo,
+[data-torchling-theme]
+  [data-rakazo-surface="auth"].torch-signin-surface
+  form.torch-signin-card
+  img[alt="炬灵 Torchling"] {
+  width: 40px;
+  height: 40px;
+  object-fit: contain;
+  border-radius: 0;
+  box-shadow: none;
+  display: block;
+}
+
+.torch-signin-card-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  margin-bottom: 22px;
+  text-align: center;
+}
+
+[data-rakazo-surface="auth"].torch-signin-surface .torch-signin-card h1,
+[data-torchling-theme] [data-rakazo-surface="auth"].torch-signin-surface .torch-signin-card h1 {
+  margin: 4px 0 0;
+  font-size: 20px;
+  line-height: 1.35;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--signin-ink);
+}
+
+.torch-signin-card-subtitle {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--signin-ink-muted);
+}
+
+/* Labels, 44px inputs, and burning-orange primary submit button inside sign-in card */
+[data-rakazo-surface="auth"].torch-signin-surface .torch-signin-card label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--signin-ink-muted);
+}
+
+[data-rakazo-surface="auth"].torch-signin-surface .torch-signin-card [data-slot="input"],
+[data-torchling-theme]
+  [data-rakazo-surface="auth"].torch-signin-surface
+  .torch-signin-card
+  [data-slot="input"] {
+  height: 44px;
+  border-radius: 12px;
+  border: 1px solid var(--signin-input-border);
+  background-color: var(--signin-input-bg);
+  color: var(--signin-ink);
+  font-size: 14px;
+  transition:
+    border-color 150ms ease-out,
+    box-shadow 150ms ease-out,
+    background-color 150ms ease-out;
+}
+
+[data-rakazo-surface="auth"].torch-signin-surface .torch-signin-card [data-slot="input"]:hover {
+  border-color: var(--signin-input-border-hover);
+}
+
+[data-rakazo-surface="auth"].torch-signin-surface
+  .torch-signin-card
+  [data-slot="input"]:focus-visible {
+  border-color: var(--signin-primary);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--signin-input-focus-ring);
+}
+
+[data-rakazo-surface="auth"].torch-signin-surface .torch-signin-card input::placeholder {
+  color: var(--signin-placeholder);
+  opacity: 1;
+}
+
+[data-rakazo-surface="auth"].torch-signin-surface
+  .torch-signin-card
+  [data-slot="input-reveal"]
+  [data-slot="button"] {
+  color: var(--signin-ink-muted);
+}
+
+[data-rakazo-surface="auth"].torch-signin-surface
+  .torch-signin-card
+  [data-slot="button"].torch-btn-gold:not([data-variant="outline"]),
+[data-torchling-theme]
+  [data-rakazo-surface="auth"].torch-signin-surface
+  .torch-signin-card
+  [data-slot="button"].torch-btn-gold:not([data-variant="outline"]) {
+  height: 44px;
+  border-radius: 12px;
+  border-color: transparent;
+  background: var(--signin-primary);
+  color: var(--signin-primary-fg);
+  font-size: 15px;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+[data-rakazo-surface="auth"].torch-signin-surface
+  .torch-signin-card
+  [data-slot="button"].torch-btn-gold:not([data-variant="outline"]):not(
+    :disabled,
+    [data-disabled],
+    [aria-disabled="true"]
+  ):hover,
+[data-torchling-theme]
+  [data-rakazo-surface="auth"].torch-signin-surface
+  .torch-signin-card
+  [data-slot="button"].torch-btn-gold:not([data-variant="outline"]):not(
+    :disabled,
+    [data-disabled],
+    [aria-disabled="true"]
+  ):hover {
+  background: var(--signin-primary-hover);
+}
+
+[data-rakazo-surface="auth"].torch-signin-surface
+  .torch-signin-card
+  [data-slot="button"].torch-btn-gold:not([data-variant="outline"]):is(
+    :disabled,
+    [data-disabled],
+    [aria-disabled="true"]
+  ) {
+  background: var(--signin-primary-disabled);
+  color: var(--signin-primary-fg);
+}
+
+[data-rakazo-surface="auth"].torch-signin-surface
+  .torch-signin-card
+  a:not(.torch-signin-footer-link) {
+  color: var(--signin-link);
+}
+
+/* Card bottom quiet line */
+.torch-signin-card-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--signin-card-border);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--signin-ink-muted);
+  text-align: center;
+}
+
+.torch-signin-footer-item {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+}
+
+.torch-signin-footer-item + .torch-signin-footer-item::before {
+  content: "\00b7";
+  margin-inline: 0.45em;
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.torch-signin-footer-link {
+  color: var(--signin-ink-muted);
+  text-decoration: none;
+  transition: color 150ms ease-out;
+}
+
+.torch-signin-footer-link:hover {
+  color: var(--signin-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.torch-signin-footer-link:focus-visible {
+  outline: 2px solid var(--signin-primary);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* Bottom centered single-row 4-button frosted dock */
+.torch-signin-dock {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  z-index: 20;
+  transform: translateX(-50%);
+  max-width: calc(100vw - 24px);
+}
+
+.torch-signin-dock-list {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  margin: 0;
+  padding: 5px 6px;
+  list-style: none;
+  border-radius: 9999px;
+  border: 1px solid var(--signin-dock-border);
+  background: var(--signin-dock-bg);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  box-shadow: var(--signin-dock-shadow);
+}
+
+.torch-signin-dock-item {
+  flex: 0 0 auto;
+}
+
+.torch-signin-dock-link,
+.torch-signin-dock-current {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 9999px;
+  font-size: 13px;
+  line-height: 1.35;
+  white-space: nowrap;
+  text-decoration: none;
+}
+
+.torch-signin-dock-link {
+  color: var(--signin-dock-link);
+  transition:
+    background-color 150ms ease-out,
+    color 150ms ease-out;
+}
+
+.torch-signin-dock-link:hover {
+  background: var(--signin-dock-link-hover-bg);
+  color: var(--signin-dock-link-hover-fg);
+}
+
+.torch-signin-dock-link:focus-visible {
+  outline: 2px solid var(--signin-primary);
+  outline-offset: 2px;
+}
+
+.torch-signin-dock-current {
+  user-select: none;
+  font-weight: 600;
+  color: var(--signin-dock-active-fg);
+  background: var(--signin-dock-active-bg);
+  box-shadow: inset 0 0 0 1px var(--signin-dock-active-border);
+}
+
+.torch-signin-dock-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--signin-primary);
+  flex: 0 0 6px;
+}
+
+.torch-signin-server-switch {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  justify-content: center;
+  padding-bottom: 16px;
+}
+
+/* Medium screens: tighter 36px column gap */
+@media (max-width: 1120px) and (min-width: 900px) {
+  .torch-signin-stage-wrap {
+    padding: 40px 24px 88px;
+  }
+
+  .torch-signin-stage {
+    column-gap: 36px;
+  }
+}
+
+/* Short viewports (<= 740px, including 1280x720): switch dock to flow layout so it never overlaps */
+@media (max-height: 740px) and (min-width: 900px) {
+  .torch-signin-stage-wrap {
+    padding: 28px 32px 16px;
+  }
+
+  .torch-signin-dock {
+    position: relative;
+    left: auto;
+    bottom: auto;
+    transform: none;
+    margin: 0 auto 20px;
+  }
+}
+
+/* Narrow screens / mobile (<= 899px, including 390x844): stacked column + bottom flow dock */
+@media (max-width: 899px) {
+  .torch-signin-stage-wrap {
+    align-items: flex-start;
+    padding: 64px 16px 12px;
+  }
+
+  .torch-signin-stage {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+    column-gap: 0;
+    row-gap: 20px;
+    max-width: 440px;
+  }
+
+  .torch-signin-brand {
+    grid-column: 1;
+    grid-row: 1;
+    align-self: auto;
+    gap: 8px;
+    max-width: 100%;
+  }
+
+  .torch-signin-brand-icon {
+    width: 42px;
+    height: 42px;
+    flex-basis: 42px;
+  }
+
+  .torch-signin-brand-name {
+    font-size: 26px;
+  }
+
+  .torch-signin-brand-slogan {
+    font-size: 16px;
+  }
+
+  .torch-signin-brand-subtitle {
+    font-size: 13px;
+  }
+
+  [data-rakazo-surface="auth"].torch-signin-surface form.torch-signin-card,
+  [data-torchling-theme] [data-rakazo-surface="auth"].torch-signin-surface form.torch-signin-card {
+    grid-column: 1;
+    grid-row: 2;
+    align-self: auto;
+    width: 100%;
+    padding: 24px 20px;
+  }
+
+  .torch-signin-highlights {
+    grid-column: 1;
+    grid-row: 3;
+    align-self: auto;
+    max-width: 100%;
+    margin-top: 4px;
+    gap: 10px;
+  }
+
+  .torch-signin-dock {
+    position: relative;
+    left: auto;
+    bottom: auto;
+    transform: none;
+    margin: 12px auto 24px;
+    max-width: calc(100vw - 24px);
+  }
+
+  .torch-signin-dock-list {
+    gap: 2px;
+    padding: 4px;
+  }
+
+  .torch-signin-dock-link,
+  .torch-signin-dock-current {
+    padding: 6px 10px;
+    font-size: 12px;
+    gap: 5px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .torch-signin-theme-toggle,
+  .torch-signin-dock-link,
+  .torch-signin-footer-link,
+  [data-rakazo-surface="auth"].torch-signin-surface .torch-signin-card [data-slot="input"] {
+    transition: none;
+  }
+}

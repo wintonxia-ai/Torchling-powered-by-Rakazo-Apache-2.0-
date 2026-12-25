@@ -30,24 +30,27 @@ import {
   readFirstAccountSetupToken,
   storeFirstAccountSetupToken,
 } from "../../lib/auth/first-account-token";
-import {
-  newAccountDestination,
-  signedInHome,
-  signInNext,
-  torchlingV3,
-} from "../../lib/auth/sign-in-next";
+import { newAccountDestination, signedInHome, signInNext } from "../../lib/auth/sign-in-next";
 import { holdSsoAutoStart, ssoAutoStartAllowed } from "../../lib/auth/sso-auto-start";
 import { runSsoFlow } from "../../lib/auth/sso-flow";
 import { desktopBridge, windowChromeKind } from "../../lib/platform/desktop";
 import { clearSpaceSelection } from "../../lib/query/rpc";
 import { FirstAccountFields, SetupInstructions } from "./FirstAccountSetup";
-import { AuthBrand, PublicAppearance, PublicLandscape } from "./PublicBrand";
+import {
+  AuthBrandHeader,
+  AuthBrandHighlights,
+  PublicAppearance,
+  PublicLandscape,
+  torchlingFlameIconSrc,
+} from "./PublicBrand";
 import { SignInCrossLinks } from "./SignInCrossLinks";
 import { useAuthAction } from "./use-auth-action";
 
 type AuthMode = "in" | "up" | "forgot";
 
-const fieldClass = "mt-2 bg-background/65 focus-visible:ring-2 focus-visible:ring-tone-jade/40";
+const TORCHLING_GITHUB_URL =
+  "https://github.com/wintonxia-ai/Torchling-powered-by-Rakazo-Apache-2.0-";
+const fieldClass = "mt-2";
 export const submitClass = "torch-btn-gold mt-4 w-full";
 
 export function AuthPage({
@@ -144,7 +147,7 @@ export function AuthPage({
   ) : sent ? (
     <Trans>请查收邮件</Trans>
   ) : mode === "in" ? (
-    "炬灵 Torchling"
+    "登录 Torchling 炬灵"
   ) : mode === "up" ? (
     <Trans>注册炬灵账号</Trans>
   ) : (
@@ -862,60 +865,76 @@ export function AuthFrame({
   const server = desktop?.server;
   const hasWindowChrome = windowChromeKind(desktop) !== "none";
   return (
-    <div
-      className="relative isolate flex min-h-full flex-col bg-background text-foreground [&_a:focus-visible]:ring-2 [&_a:focus-visible]:ring-tone-jade"
-      data-rakazo-surface="auth"
-    >
-      <PublicLandscape />
+    <div className="torch-signin-surface" data-rakazo-surface="auth" data-testid="sign-in-surface">
+      <PublicLandscape fullBleed />
       {hasWindowChrome ? (
-        <div className="app-drag flex items-center gap-2 px-5 py-[18px]">
+        <div className="app-drag relative z-10 flex items-center gap-2 px-5 py-[18px]">
           <WindowChrome />
         </div>
       ) : null}
-      <div className="mx-auto grid w-full max-w-5xl flex-1 place-items-center gap-10 px-4 py-16 lg:grid-cols-2">
-        <AuthBrand />
-        <form
-          onSubmit={onSubmit}
-          onInvalidCapture={showCredentialHint}
-          onInputCapture={clearCredentialHint}
-          className={`flex w-full flex-col rounded-3xl bg-card/85! backdrop-blur-xl ${surface ? "max-w-[520px]" : "max-w-[460px] items-center"}`}
-        >
-          {leading ? <div className="mb-4 self-start">{leading}</div> : null}
-          <div className={surface ? "flex w-full flex-col items-center" : "contents"}>
-            <img
-              src={
-                torchlingV3
-                  ? "/yansheng/torchling/torchling-logo.png"
-                  : "/yansheng/torchling-flame-v1.png"
-              }
-              alt="炬灵 Torchling"
-              width={84}
-              height={84}
-              className="size-14 rounded-full object-contain shadow-lg shadow-tone-gold/15 ring-4 ring-tone-gold/10"
-            />
-            <div className={yanshengSignIn ? "mt-4 text-center lg:mb-5" : "my-5 text-center"}>
+      <div className="torch-signin-stage-wrap">
+        <main className="torch-signin-stage">
+          <AuthBrandHeader />
+          <AuthBrandHighlights />
+          <form
+            onSubmit={onSubmit}
+            onInvalidCapture={showCredentialHint}
+            onInputCapture={clearCredentialHint}
+            className={surface ? "torch-signin-card torch-signin-card--wide" : "torch-signin-card"}
+          >
+            {leading ? <div className="mb-4 self-start">{leading}</div> : null}
+            <div className="torch-signin-card-head">
+              <img
+                src={torchlingFlameIconSrc()}
+                alt="炬灵 Torchling"
+                width={40}
+                height={40}
+                className="torch-signin-card-logo"
+                data-testid="sign-in-card-flame"
+              />
               <h1 aria-live="polite">{title}</h1>
+              {yanshengSignIn ? (
+                <p className="torch-signin-card-subtitle" lang="zh-CN">
+                  请使用企业账号凭据登录私有部署工作区
+                </p>
+              ) : null}
             </div>
+            <InputRevealLabelsProvider show={t`显示密码`} hide={t`隐藏密码`}>
+              {children}
+            </InputRevealLabelsProvider>
             {yanshengSignIn ? (
-              <p
+              <footer
+                className="torch-signin-card-footer"
                 lang="zh-CN"
-                className="mt-2 mb-4 max-w-prose text-center text-body text-muted-foreground lg:hidden"
+                data-testid="sign-in-card-footer"
               >
-                让智慧成为组织的力量
-              </p>
+                <span className="torch-signin-footer-item">企业私有化自部署</span>
+                <span className="torch-signin-footer-item">Apache-2.0 开源</span>
+                <a
+                  className="torch-signin-footer-item torch-signin-footer-link"
+                  href={TORCHLING_GITHUB_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  GitHub 源码 ↗
+                </a>
+              </footer>
             ) : null}
-          </div>
-          <InputRevealLabelsProvider show={t`显示密码`} hide={t`隐藏密码`}>
-            {children}
-          </InputRevealLabelsProvider>
-        </form>
+          </form>
+        </main>
       </div>
-      <div className={hasWindowChrome ? "absolute end-4 top-12" : "absolute end-4 top-4"}>
-        <PublicAppearance />
+      <div
+        className={
+          hasWindowChrome
+            ? "torch-signin-theme-anchor torch-signin-theme-anchor--chrome"
+            : "torch-signin-theme-anchor"
+        }
+      >
+        <PublicAppearance variant="signin" />
       </div>
       {yanshengSignIn ? <SignInCrossLinks /> : null}
       {server ? (
-        <div className="flex justify-center pb-6">
+        <div className="torch-signin-server-switch">
           <Button type="button" variant="text" size="sm" onClick={() => void server.change()}>
             <Trans>更换服务器</Trans>
           </Button>

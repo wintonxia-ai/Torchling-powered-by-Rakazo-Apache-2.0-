@@ -234,8 +234,9 @@ it("shows a configured provider beside the password form and hides the rest", as
   expect(apple.querySelector("svg")).not.toBeNull();
   expect(emailChoice.dataset.variant).toBe("outline");
   expect(emailChoice.className).toContain("w-full");
-  expect(host.querySelector("h1")?.textContent).toBe("炬灵 Torchling");
-  expect(host.textContent).toContain("让智慧成为组织的力量");
+  expect(host.querySelector("h1")?.textContent).toBe("登录 Torchling 炬灵");
+  expect(host.textContent).toContain("让每个人、每家企业，都能拥有自己的 AI 组织");
+  expect(host.textContent).not.toContain("让智慧成为组织的力量");
   expect(host.querySelector('img[alt="炬灵 Torchling"]')?.getAttribute("src")).toBe(logo);
   await act(async () => google.click());
   expect(authClient.signIn.social).toHaveBeenCalledWith(
@@ -764,7 +765,7 @@ it("preserves sign-in on deployments without invitation signup", async () => {
   expect(host.querySelector("[data-testid=location]")?.textContent).toBe("/sign-in");
 });
 
-it("renders the five equal cross-links on sign-in with current-page state and unaffected form submission", async () => {
+it("renders the four unified cross-links on sign-in with current-page state and unaffected form submission", async () => {
   vi.mocked(fetchAuthCapabilities).mockResolvedValue(passwordOnly);
   vi.mocked(authClient.signIn.email).mockResolvedValue({ data: {}, error: null } as never);
   await render("in", "/sign-in");
@@ -778,8 +779,7 @@ it("renders the five equal cross-links on sign-in with current-page state and un
     "炬灵主页",
     "进入炬灵",
     "进入炬联",
-    "了解炬灵",
-    "公开文档",
+    "产品文档",
   ]);
 
   const links = [...nav!.querySelectorAll("a")];
@@ -804,13 +804,7 @@ it("renders the five equal cross-links on sign-in with current-page state and un
       rel: "noopener noreferrer",
     },
     {
-      label: "了解炬灵",
-      href: "https://www.torchling.com/explore/",
-      target: "_blank",
-      rel: "noopener noreferrer",
-    },
-    {
-      label: "公开文档",
+      label: "产品文档",
       href: "https://www.torchling.com/docs/",
       target: "_blank",
       rel: "noopener noreferrer",
