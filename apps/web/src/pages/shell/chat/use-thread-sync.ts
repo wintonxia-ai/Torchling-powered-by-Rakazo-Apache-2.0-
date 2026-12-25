@@ -50,6 +50,21 @@ import type { ComputerState } from "../computers/use-computer";
 import type { useBrowserNotifications } from "../use-browser-notifications";
 import type { ThreadState } from "./use-thread-state";
 
+function syncComputerCaches(next: ComputerStatus | null) {
+  if (!next?.botId) return;
+  for (const prefix of ["workbench-computer-status", "managed-desktop"] as const) {
+    queryClient.setQueriesData<ComputerStatus | undefined>({ queryKey: [prefix] }, (prev) =>
+      prev && prev.botId === next.botId
+        ? {
+            ...prev,
+            ...next,
+            managedDesktop: next.managedDesktop ?? prev.managedDesktop,
+          }
+        : prev,
+    );
+  }
+}
+
 function applyThreadEvent(
   event: ProductEvent,
   commitSnapshot: (next: ThreadSnapshot | null) => void,
@@ -64,6 +79,7 @@ function applyThreadEvent(
   if (isComputerStatusEvent(event)) {
     const next = reduceComputerStatus(computerRef.current, event);
     commitComputer(next);
+    syncComputerCaches(next);
   }
 }
 
@@ -564,6 +580,9 @@ export function useThreadSync({
           // waiting_input: reconcile ask cards if a stale post-send refresh raced SSE.
           void bestEffort("refresh thread snapshot", snapshotRefresh.invalidate());
         } else if (isComputerStatusEvent(event)) {
+          // Keep right-rail ComputerCard and top-bar ManagedDesktop caches aligned with live SSE events.
+          void queryClient.invalidateQueries({ queryKey: ["workbench-computer-status"] });
+          void queryClient.invalidateQueries({ queryKey: ["managed-desktop"] });
           // This tab's own take or release already reads the new screen.
           const own = readControlEventScreen(active.id, event);
           // In a shared Space the event does not say who took control; the snapshot does. An own
@@ -679,6 +698,8 @@ export function useThreadSync({
         // The initiating tab already reads the screen; request answers do not change it.
         const computerBotId = computerBotIdRef.current;
         if (isComputerStatusEvent(event) && computerBotId && event.botId === computerBotId) {
+          void queryClient.invalidateQueries({ queryKey: ["workbench-computer-status"] });
+          void queryClient.invalidateQueries({ queryKey: ["managed-desktop"] });
           readControlEventScreen(computerBotId, event);
         }
         if (isRunTerminalEvent(event)) refreshRoutineHistory(event.runId);

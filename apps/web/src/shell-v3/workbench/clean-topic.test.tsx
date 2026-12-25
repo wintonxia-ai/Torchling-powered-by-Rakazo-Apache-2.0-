@@ -15,25 +15,49 @@ import {
 import { queryClient as appQueryClient } from "../../lib/query/query";
 import { SpaceRpcProvider } from "../../lib/query/space-rpc";
 import { WorkbenchChatArea } from "./chat-area";
-import { TOPIC_RESET_EVENT } from "./clean-topic";
+import {
+  applyTopicBoundaryToSnapshot,
+  readStoredTopicBoundary,
+  TOPIC_RESET_EVENT,
+} from "./clean-topic";
 import { PrivateTopics } from "./insight-panels";
 import type { WorkbenchController } from "./use-workbench-controller";
+
+const mockContextInsight = vi.hoisted(() => ({
+  value: {
+    data: { data: { spaceId: "home", available: true } } as Record<string, unknown>,
+    isError: false,
+    isFetching: false,
+    revoked: false,
+  },
+}));
+const mockTranscriptCalls = vi.hoisted(() => ({
+  lastProps: null as null | Record<string, unknown>,
+}));
 
 vi.mock("./use-insight", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./use-insight")>();
   return {
     ...actual,
-    useInsight: () => ({
-      data: { data: { spaceId: "home", available: true } },
-      isError: false,
-      revoked: false,
-    }),
+    useInsight: () => mockContextInsight.value,
   };
 });
 vi.mock("../workspace-context", () => ({
   useWorkspace: () => ({ lastMessages: "/w/messages" }),
 }));
-vi.mock("../../pages/shell/chat/transcript", () => ({ Transcript: () => <div>消息列表</div> }));
+vi.mock("../../pages/shell/chat/transcript", () => ({
+  Transcript: (props: Record<string, unknown>) => {
+    mockTranscriptCalls.lastProps = props;
+    const messages =
+      (props.transcript as { messages?: Array<{ id: string; seq?: number }> } | undefined)
+        ?.messages ?? [];
+    return (
+      <div data-testid="mock-transcript">
+        消息列表:{messages.map((m) => `${m.id}@${m.seq ?? "?"}`).join(",")}
+      </div>
+    );
+  },
+}));
 vi.mock("../../pages/shell/chat/CompanyPrivateChat", () => ({ CompanyPrivateChat: () => null }));
 vi.mock("../../pages/shell/composer/chat-composer-area", () => ({ ChatComposerArea: () => null }));
 vi.mock("../../components/billing/SubscriptionGate", () => ({
@@ -55,6 +79,13 @@ describe("private primary Bot clean topic flow", () => {
   let client: QueryClient;
 
   beforeEach(() => {
+    mockContextInsight.value = {
+      data: { data: { spaceId: "home", available: true } },
+      isError: false,
+      isFetching: false,
+      revoked: false,
+    };
+    mockTranscriptCalls.lastProps = null;
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.stubGlobal("matchMedia", () => ({
       matches: true,
@@ -401,5 +432,201 @@ describe("private primary Bot clean topic flow", () => {
     } finally {
       window.removeEventListener(TOPIC_RESET_EVENT, listener);
     }
+  });
+
+  it("clears old thread history immediately on 新开干净会话 and stays clean across F5 reload", async () => {
+    const oldMessages = [
+      { id: "m1", threadId: "thread-1", seq: 1, role: "user", blocks: [] },
+      { id: "m2", threadId: "thread-1", seq: 6, role: "bot", blocks: [] },
+    ];
+    const staleSnapshot = {
+      threadId: "thread-1",
+      botId: "main-bot",
+      messages: oldMessages,
+      olderCursor: 1,
+      cursor: 6,
+      run: { id: "failed-old-run", status: "failed", error: "旧话题失败" },
+    } as unknown as WorkbenchController["activeSnapshot"];
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes("/insights/context")) {
+          return Response.json({
+            uid: "u1",
+            botId: "main-bot",
+            spaceId: "home",
+            data: { boundary: { generation: 2, startSeq: 1, nextMessageSeq: 7 } },
+          });
+        }
+        if (url.includes("/threads/thread-1/new-topic")) {
+          return Response.json({ generation: 3, startSeq: 7 });
+        }
+        throw new Error(`Unexpected fetch: ${url}`);
+      }),
+    );
+
+    const { controller, refreshActiveThread } = makeController({
+      activeSnapshot: staleSnapshot,
+      view: {
+        transcriptProps: {
+          transcript: { messages: oldMessages },
+          olderCursor: 1,
+        },
+      } as unknown as WorkbenchController["view"],
+    });
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <WorkbenchChatArea {...controller} embedded />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+    });
+
+    // Before clicking, old messages are rendered in the transcript.
+    expect(host.querySelector('[data-testid="mock-transcript"]')?.textContent).toContain(
+      "m1@1,m2@6",
+    );
+
+    const btn = host.querySelector<HTMLButtonElement>('[data-testid="new-topic-trigger"]')!;
+    await act(async () => {
+      btn.click();
+      await flush();
+    });
+
+    expect(refreshActiveThread).toHaveBeenCalled();
+    expect(readStoredTopicBoundary("u1", "home", "main-bot", "thread-1")).toEqual({
+      generation: 3,
+      startSeq: 7,
+    });
+    // Even though threads.get snapshot still contains pre-boundary messages and old failed run,
+    // the chat view immediately switches to the blank clean session welcome state.
+    expect(host.querySelector('[data-testid="mock-transcript"]')).toBeNull();
+    expect(host.textContent).toContain("和私人主助手开始对话");
+
+    // Simulate F5 reload (unmount + fresh mount) where threads.get still returns pre-boundary history.
+    await act(async () => root.unmount());
+    root = createRoot(host);
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <WorkbenchChatArea {...controller} embedded />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+    });
+    expect(host.querySelector('[data-testid="mock-transcript"]')).toBeNull();
+    expect(host.textContent).toContain("和私人主助手开始对话");
+
+    // Once new messages arrive in the clean topic (seq >= 7), only the new messages appear and
+    // olderCursor <= 7 stays hidden.
+    const mixedMessages = [
+      ...oldMessages,
+      { id: "m7", threadId: "thread-1", seq: 7, role: "user", blocks: [] },
+      { id: "m8", threadId: "thread-1", seq: 8, role: "bot", blocks: [] },
+    ];
+    const afterSend = makeController({
+      activeSnapshot: {
+        threadId: "thread-1",
+        botId: "main-bot",
+        messages: mixedMessages,
+        olderCursor: 7,
+        cursor: 8,
+        run: null,
+      } as unknown as WorkbenchController["activeSnapshot"],
+      view: {
+        transcriptProps: {
+          transcript: { messages: mixedMessages },
+          olderCursor: 7,
+        },
+      } as unknown as WorkbenchController["view"],
+    }).controller;
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <WorkbenchChatArea {...afterSend} embedded />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+    });
+    expect(host.querySelector('[data-testid="mock-transcript"]')?.textContent).toBe(
+      "消息列表:m7@7,m8@8",
+    );
+    expect(mockTranscriptCalls.lastProps?.olderCursor).toBeNull();
+  });
+
+  it("hides pre-boundary history after F5 in a fresh browser using server context boundary", async () => {
+    localStorage.clear();
+    mockContextInsight.value = {
+      data: {
+        uid: "u1",
+        botId: "main-bot",
+        spaceId: "home",
+        data: {
+          conversationId: "thread-1",
+          boundary: { generation: 4, startSeq: 10, nextMessageSeq: 10 },
+        },
+      },
+      isError: false,
+      isFetching: false,
+      revoked: false,
+    };
+
+    const { controller } = makeController({
+      activeSnapshot: {
+        threadId: "thread-1",
+        botId: "main-bot",
+        messages: [
+          { id: "old-a", threadId: "thread-1", seq: 2, role: "user", blocks: [] },
+          { id: "old-b", threadId: "thread-1", seq: 9, role: "bot", blocks: [] },
+        ],
+        olderCursor: 2,
+        cursor: 9,
+        run: null,
+      } as unknown as WorkbenchController["activeSnapshot"],
+    });
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={client}>
+          <MemoryRouter>
+            <WorkbenchChatArea {...controller} embedded />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+    });
+
+    expect(host.querySelector('[data-testid="mock-transcript"]')).toBeNull();
+    expect(host.textContent).toContain("和私人主助手开始对话");
+  });
+
+  it("preserves pending/live rows and active runs while slicing pre-boundary messages", () => {
+    const sliced = applyTopicBoundaryToSnapshot(
+      {
+        threadId: "thread-1",
+        botId: "main-bot",
+        cursor: 12,
+        olderCursor: 11,
+        run: { id: "run-live", status: "running" },
+        activeRuns: [{ id: "run-live", status: "running" }],
+        messages: [
+          { id: "m5", threadId: "thread-1", seq: 5, role: "user", blocks: [] },
+          { id: "m10", threadId: "thread-1", seq: 10, role: "user", blocks: [] },
+          { id: "pending:n1", threadId: "thread-1", seq: 0, role: "user", blocks: [] },
+          { id: "progress:run-live", threadId: "thread-1", seq: 0, role: "bot", blocks: [] },
+        ],
+      } as unknown as NonNullable<WorkbenchController["activeSnapshot"]>,
+      10,
+    );
+    expect(sliced?.messages.map((m) => m.id)).toEqual(["m10", "pending:n1", "progress:run-live"]);
+    expect(sliced?.olderCursor).toBe(11);
+    expect(sliced?.run?.id).toBe("run-live");
   });
 });

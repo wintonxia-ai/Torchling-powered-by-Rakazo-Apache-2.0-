@@ -160,6 +160,33 @@ it("names the history dialog after its trigger", async () => {
   expect(dialog.getAttribute("aria-label")).toBe("Instruction history");
 });
 
+it("W3B2-JIA-02: renders the save hint in independent vertical flex flow below the textarea without sticky or overlay overlap", async () => {
+  const longInstructions = Array.from({ length: 24 }, (_, i) => `第 ${i + 1} 条长期指令内容`).join(
+    "\n",
+  );
+  const fixture = { ...bot, instructions: longInstructions };
+  api.get.mockResolvedValue({ ...detail, instructions: longInstructions });
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={new QueryClient()}>
+        <InstructionSettings key="profile-layout" bot={fixture} profile />
+      </QueryClientProvider>,
+    ),
+  );
+  const textarea = host.querySelector("textarea")!;
+  const hint = host.querySelector<HTMLParagraphElement>('[data-testid="instruction-save-hint"]')!;
+  expect(hint).toBeTruthy();
+  expect(hint.textContent).toBe("离开输入框时保存到此 Bot。");
+  // Wrapper must be a vertical flex column so hint sits strictly after the textarea in normal flow.
+  const wrapper = textarea.parentElement!;
+  expect(wrapper.className).toContain("flex-col");
+  expect(textarea.compareDocumentPosition(hint) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(textarea.className).toContain("overflow-y-auto");
+  // Hint must NEVER use sticky/absolute/fixed/negative margin that could overlap textarea content.
+  expect(hint.className).not.toMatch(/\b(?:sticky|absolute|fixed)\b/);
+  expect(hint.className).not.toMatch(/(?:^|\s)-m[tbxy]?-/);
+});
+
 it("dates the history in the app language, not the system one", async () => {
   appLocale.current = "fr";
   await act(async () =>

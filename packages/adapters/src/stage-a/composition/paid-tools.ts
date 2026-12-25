@@ -56,9 +56,23 @@ export const MANAGED_DESKTOP_TOOL_NAMES: ReadonlySet<string> = new Set([
 ]);
 
 const WEDRIVE_READ_RE =
-  /(?:微盘|空间微盘|空间文档|企业微盘|文档中心|space_list|space_read|\.(?:docx|xlsx|pptx|torchdoc|tldoc|md)\b)/iu;
+  /(?:微盘|空间微盘|空间文档|企业微盘|文档中心|共享空间|项目空间|项目文档|合同|报价|文档|文件列表|查文件|读文件|space_list|space_read|\.(?:docx|xlsx|pptx|pdf|torchdoc|tldoc|md)\b)/iu;
+const NEGATED_DESKTOP_CLAUSE_RE =
+  /(?:不要|别|勿|无需|不用|不需要|禁止|严禁|免于|不必)[^，。；！？\n]{0,16}(?:云电脑|云端桌面|托管桌面|桌面端|桌面|浏览器|终端|命令行|打开网页|进电脑)/giu;
 const DESKTOP_INTENT_RE =
-  /(?:云电脑|云端桌面|打开桌面|操作桌面|桌面端|浏览器|打开网页|访问网页|网页登录|自动登录|登录页|登录网站|fill_secret|fill_code|接管|takeover|终端|命令行|执行命令|运行命令|运行脚本|执行脚本|截屏|截图|点击页面|点击按钮|操作页面|\bshell\b|\bterminal\b|\bbrowser\b|\bdesktop\b|computer_observe|computer_act|sandbox)/iu;
+  /(?:云电脑|云端桌面|托管桌面|打开桌面|操作桌面|桌面端|桌面应用|浏览器|打开网页|访问网页|打开网站|访问网站|爬网站|爬取|抓取网页|网页登录|自动登录|登录页|登录网站|登录门户|登录系统|fill_secret|fill_code|接管|takeover|终端|命令行|执行命令|运行命令|运行脚本|执行脚本|截屏|截图|点击页面|点击按钮|操作页面|https?:\/\/|(?:打开|访问|查看|进入|登录|浏览|检查|爬|抓取)[^，。；！？\n]{0,16}\b[a-z0-9-]+(?:\.[a-z0-9-]+)+\b|\bshell\b|\bterminal\b|\bbrowser\b|\bdesktop\b|computer_observe|computer_act|sandbox)/iu;
+
+/**
+ * True only when the user affirmatively asks to operate the cloud computer,
+ * desktop, browser, terminal, or live web pages (ignoring negated clauses such
+ * as "不要唤醒云电脑").
+ */
+export function hasExplicitDesktopWakeIntent(prompt: string): boolean {
+  const text = prompt.trim();
+  if (!text) return false;
+  const affirmative = text.replace(NEGATED_DESKTOP_CLAUSE_RE, " ");
+  return DESKTOP_INTENT_RE.test(affirmative);
+}
 
 /**
  * True when the user prompt solely asks to inspect WeDrive / space documents
@@ -68,7 +82,7 @@ const DESKTOP_INTENT_RE =
 export function isPureWeDriveReadRequest(prompt: string): boolean {
   const text = prompt.trim();
   if (!text) return false;
-  return WEDRIVE_READ_RE.test(text) && !DESKTOP_INTENT_RE.test(text);
+  return WEDRIVE_READ_RE.test(text) && !hasExplicitDesktopWakeIntent(text);
 }
 
 type Tool = AgentRunRequest["tools"][number];
@@ -132,11 +146,12 @@ export function paidTurn(ctx: RunContext, request: AgentRunRequest) {
     };
     const desktopEnabled = await desktop();
     const desktopRunning = desktopEnabled && ctx.computer.stored.state === "running";
-    // When the managed desktop is dormant and the user is solely asking to read
-    // WeDrive documents, keep desktop-waking tools off this turn so the model
-    // stays on space_list / space_read and never auto-wakes the container.
+    // When the managed desktop is dormant (stopped/suspended), require explicit
+    // affirmative desktop/browser/terminal/web intent before mounting any
+    // container-waking tools (enter_computer_mode or desktopMain shell/file tools).
+    // This guarantees reading WeDrive/project docs or general chat never wakes it.
     const suppressDormantDesktop =
-      desktopEnabled && !desktopRunning && isPureWeDriveReadRequest(request.prompt);
+      desktopEnabled && !desktopRunning && !hasExplicitDesktopWakeIntent(request.prompt);
     const computer = desktopEnabled && !suppressDormantDesktop ? model : undefined;
     const offered = available.filter((t) =>
       media.has(t.name)

@@ -42,7 +42,12 @@ export function revokeInsight(focus: Focus) {
     }),
   );
 }
-export function useInsight<T>(focus: Focus, section: string, extra?: Record<string, string>) {
+export function useInsight<T>(
+  focus: Focus,
+  section: string,
+  extra?: Record<string, string>,
+  enabled = true,
+) {
   const desk = useContext(DeskContext);
   const space = focus.project ?? desk?.spaceId ?? null;
   const path = route(focus, section, extra);
@@ -53,7 +58,7 @@ export function useInsight<T>(focus: Focus, section: string, extra?: Record<stri
   const revoked = lost === key;
   const prefix = ["torchling", "insights", focus.uid, focus.bot, path];
   useEventListener(window as EventTarget, "torchling:context-denied", (event) => {
-    if ((event as CustomEvent<string>).detail !== key) return;
+    if (!enabled || (event as CustomEvent<string>).detail !== key) return;
     deny(key);
     void client.cancelQueries({ queryKey: prefix });
     client.removeQueries({ queryKey: prefix });
@@ -63,7 +68,7 @@ export function useInsight<T>(focus: Focus, section: string, extra?: Record<stri
     () => deny(key),
   );
   const query = useQuery<Envelope<T>>({
-    enabled: !revoked,
+    enabled: enabled && !revoked,
     queryKey: [...prefix, focus.version, navigationKey(focus.uid, space)],
     ...(section === "tasks" && !focus.assignment && !focus.restricted && !focus.service
       ? authorizedList
@@ -90,6 +95,7 @@ export function useInsight<T>(focus: Focus, section: string, extra?: Record<stri
   useEventListener(window as EventTarget, "torchling:context-updated", (event) => {
     const detail = (event as CustomEvent<{ conversationId: string; botId: string }>).detail;
     if (
+      enabled &&
       section === "context" &&
       conversation &&
       detail?.botId === focus.bot &&
@@ -99,7 +105,8 @@ export function useInsight<T>(focus: Focus, section: string, extra?: Record<stri
       void client.invalidateQueries({ queryKey: prefix });
   });
   const live = useContext(LiveSlots);
-  const watch = !live.Provide && guarded && query.data && !revoked ? route(focus, "access") : null;
+  const watch =
+    enabled && !live.Provide && guarded && query.data && !revoked ? route(focus, "access") : null;
   const uid = focus.uid;
   useLayoutEffect(() => {
     if (!watch) return;
@@ -116,6 +123,7 @@ export function useInsight<T>(focus: Focus, section: string, extra?: Record<stri
     return () => abort.abort();
   }, [watch, key, uid]);
   useEventListener(window, "focus", () => {
+    if (!enabled) return;
     if (guarded && !revoked) void query.refetch();
     else if (revoked) deny(undefined);
   });

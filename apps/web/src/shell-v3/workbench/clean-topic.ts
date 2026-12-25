@@ -1,12 +1,20 @@
+import type { ThreadMessage, ThreadSnapshot } from "@rakazo/contracts";
 import type { QueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { replaceComposerDraft, writeComposerRetryNonce } from "../../lib/composer/composer-draft";
+import { useEventListener } from "../../lib/use-event-listener";
 import { readWorkbench } from "./target";
-import { route } from "./use-insight";
+import { useInsight } from "./use-insight";
 
 export type CleanTopicBoundary = {
   generation: number;
   startSeq: number;
   nextMessageSeq: number;
+};
+
+export type StoredTopicBoundary = {
+  generation: number;
+  startSeq: number;
 };
 
 export type TopicResetDetail = {
@@ -19,6 +27,287 @@ export type TopicResetDetail = {
 };
 
 export const TOPIC_RESET_EVENT = "torchling:topic-reset";
+
+const TOPIC_BOUNDARY_STORAGE_PREFIX = "torchling:topic-boundary:v1:";
+const LIVE_ROW_PREFIXES = ["progress:", "subagent:", "pending:"];
+
+function contextBoundaryPath(botId: string, threadId: string): string {
+  const params = new URLSearchParams({ bot: botId, thread: threadId });
+  return `/insights/context?${params}`;
+}
+
+function boundaryStorageKey(uid: string, spaceId: string, botId: string, threadId: string): string {
+  return `${TOPIC_BOUNDARY_STORAGE_PREFIX}${encodeURIComponent(uid)}:${encodeURIComponent(spaceId)}:${encodeURIComponent(botId)}:${encodeURIComponent(threadId)}`;
+}
+
+export function readStoredTopicBoundary(
+  uid: string,
+  spaceId: string,
+  botId: string,
+  threadId: string,
+): StoredTopicBoundary | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(boundaryStorageKey(uid, spaceId, botId, threadId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredTopicBoundary> | null;
+    if (
+      !parsed ||
+      typeof parsed.startSeq !== "number" ||
+      !Number.isSafeInteger(parsed.startSeq) ||
+      parsed.startSeq <= 0
+    ) {
+      return null;
+    }
+    const generation =
+      typeof parsed.generation === "number" &&
+      Number.isSafeInteger(parsed.generation) &&
+      parsed.generation >= 0
+        ? parsed.generation
+        : 1;
+    return { generation, startSeq: parsed.startSeq };
+  } catch {
+    return null;
+  }
+}
+
+export function writeStoredTopicBoundary(
+  uid: string,
+  spaceId: string,
+  botId: string,
+  threadId: string,
+  boundary: StoredTopicBoundary | null,
+): void {
+  if (typeof window === "undefined") return;
+  const key = boundaryStorageKey(uid, spaceId, botId, threadId);
+  try {
+    if (boundary && Number.isSafeInteger(boundary.startSeq) && boundary.startSeq > 0) {
+      window.localStorage.setItem(
+        key,
+        JSON.stringify({
+          generation:
+            Number.isSafeInteger(boundary.generation) && boundary.generation >= 0
+              ? boundary.generation
+              : 1,
+          startSeq: boundary.startSeq,
+        }),
+      );
+    } else {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    /* Storage may be unavailable in restricted contexts. */
+  }
+}
+
+export function isMessageWithinTopicBoundary(
+  message: Pick<ThreadMessage, "id" | "seq">,
+  startSeq: number,
+): boolean {
+  if (startSeq <= 0) return true;
+  if (LIVE_ROW_PREFIXES.some((prefix) => message.id.startsWith(prefix))) return true;
+  return !Number.isFinite(message.seq) || message.seq >= startSeq;
+}
+
+/**
+ * Slices a thread snapshot to the active clean topic (`seq >= startSeq`) so messages from earlier
+ * topics stay archived in the right-hand Context review modal instead of leaking into the main
+ * chat transcript after a clean-topic reset or a full page reload.
+ */
+export function applyTopicBoundaryToSnapshot(
+  snapshot: ThreadSnapshot | null,
+  startSeq: number | null | undefined,
+): ThreadSnapshot | null {
+  if (!snapshot || !startSeq || startSeq <= 0) return snapshot;
+  const messages = snapshot.messages.filter((message) =>
+    isMessageWithinTopicBoundary(message, startSeq),
+  );
+  const olderCursor =
+    snapshot.olderCursor != null && snapshot.olderCursor <= startSeq ? null : snapshot.olderCursor;
+  const hasCurrentMessages = messages.some(
+    (message) => !LIVE_ROW_PREFIXES.some((prefix) => message.id.startsWith(prefix)),
+  );
+  const staleFailedRun =
+    snapshot.run?.status === "failed" && !hasCurrentMessages && !(snapshot.activeRuns?.length ?? 0);
+  const run = staleFailedRun ? null : snapshot.run;
+  if (
+    messages.length === snapshot.messages.length &&
+    olderCursor === snapshot.olderCursor &&
+    run === snapshot.run
+  ) {
+    return snapshot;
+  }
+  return {
+    ...snapshot,
+    messages,
+    olderCursor,
+    run,
+  };
+}
+
+/**
+ * Tracks the active clean-topic `startSeq` for a personal primary Bot thread, combining:
+ * 1) synchronous localStorage state (prevents old-message flash on F5 reload),
+ * 2) live `TOPIC_RESET_EVENT` notifications (instant switch on button click), and
+ * 3) authoritative server boundary from `/insights/context` (shared with the Context panel).
+ */
+export function useTopicBoundaryStartSeq({
+  enabled,
+  uid,
+  spaceId,
+  botId,
+  threadId,
+}: {
+  enabled: boolean;
+  uid: string | undefined;
+  spaceId: string | undefined;
+  botId: string | undefined;
+  threadId: string | undefined;
+}): number {
+  const scope =
+    enabled && uid && spaceId && botId && threadId ? { uid, spaceId, botId, threadId } : null;
+  const scopeKey = scope
+    ? boundaryStorageKey(scope.uid, scope.spaceId, scope.botId, scope.threadId)
+    : null;
+  const [localBoundary, setLocalBoundary] = useState<{
+    key: string;
+    generation: number;
+    startSeq: number;
+    fromEvent: boolean;
+  } | null>(() => {
+    if (!scope || !scopeKey) return null;
+    const stored = readStoredTopicBoundary(scope.uid, scope.spaceId, scope.botId, scope.threadId);
+    return stored ? { key: scopeKey, ...stored, fromEvent: false } : null;
+  });
+
+  useEventListener(
+    typeof window !== "undefined" ? (window as EventTarget) : null,
+    TOPIC_RESET_EVENT,
+    (event) => {
+      if (!scope || !scopeKey) return;
+      const detail = (event as CustomEvent<TopicResetDetail>).detail;
+      if (
+        detail.uid !== scope.uid ||
+        detail.botId !== scope.botId ||
+        detail.threadId !== scope.threadId ||
+        (detail.spaceId && detail.spaceId !== scope.spaceId)
+      ) {
+        return;
+      }
+      const nextStartSeq =
+        typeof detail.startSeq === "number" && detail.startSeq > 0 ? detail.startSeq : 0;
+      const nextGeneration =
+        typeof detail.generation === "number" && detail.generation >= 0
+          ? detail.generation
+          : nextStartSeq > 0
+            ? 1
+            : 0;
+      setLocalBoundary({
+        key: scopeKey,
+        generation: nextGeneration,
+        startSeq: nextStartSeq,
+        fromEvent: true,
+      });
+    },
+  );
+
+  const insight = useInsight<{
+    conversationId?: string;
+    boundary?: CleanTopicBoundary;
+  }>(
+    {
+      uid: scope?.uid ?? "",
+      bot: scope?.botId ?? "",
+      thread: scope?.threadId,
+    },
+    "context",
+    undefined,
+    Boolean(scope),
+  );
+
+  const envelope = insight.data;
+  const serverBoundary =
+    scope &&
+    envelope &&
+    (!envelope.uid || envelope.uid === scope.uid) &&
+    (!envelope.botId || envelope.botId === scope.botId) &&
+    (!envelope.data?.conversationId || envelope.data.conversationId === scope.threadId) &&
+    envelope.data?.boundary &&
+    typeof envelope.data.boundary.startSeq === "number"
+      ? envelope.data.boundary
+      : null;
+
+  const isFetching = Boolean((insight as { isFetching?: boolean }).isFetching);
+  const localForScope =
+    scope && scopeKey
+      ? localBoundary?.key === scopeKey
+        ? localBoundary
+        : (() => {
+            const stored = readStoredTopicBoundary(
+              scope.uid,
+              scope.spaceId,
+              scope.botId,
+              scope.threadId,
+            );
+            return stored ? { key: scopeKey, ...stored, fromEvent: false } : null;
+          })()
+      : null;
+
+  useEffect(() => {
+    if (!scope || !scopeKey || !serverBoundary || isFetching) return;
+    if (serverBoundary.startSeq > 0) {
+      if (
+        !localForScope ||
+        serverBoundary.generation > localForScope.generation ||
+        (serverBoundary.generation === localForScope.generation &&
+          serverBoundary.startSeq >= localForScope.startSeq)
+      ) {
+        writeStoredTopicBoundary(scope.uid, scope.spaceId, scope.botId, scope.threadId, {
+          generation: serverBoundary.generation,
+          startSeq: serverBoundary.startSeq,
+        });
+        setLocalBoundary((prev) =>
+          prev?.key === scopeKey &&
+          prev.generation === serverBoundary.generation &&
+          prev.startSeq === serverBoundary.startSeq &&
+          !prev.fromEvent
+            ? prev
+            : {
+                key: scopeKey,
+                generation: serverBoundary.generation,
+                startSeq: serverBoundary.startSeq,
+                fromEvent: false,
+              },
+        );
+      }
+    } else if (serverBoundary.generation === 0 && !localForScope?.fromEvent) {
+      writeStoredTopicBoundary(scope.uid, scope.spaceId, scope.botId, scope.threadId, null);
+      setLocalBoundary((prev) => (prev?.key === scopeKey ? null : prev));
+    }
+  }, [isFetching, localForScope, scope, scopeKey, serverBoundary]);
+
+  if (!scope) return 0;
+  if (localForScope && serverBoundary) {
+    if (isFetching) return Math.max(localForScope.startSeq, serverBoundary.startSeq);
+    if (serverBoundary.generation > localForScope.generation) {
+      return Math.max(0, serverBoundary.startSeq);
+    }
+    if (serverBoundary.generation === localForScope.generation) {
+      return Math.max(localForScope.startSeq, serverBoundary.startSeq);
+    }
+    if (
+      serverBoundary.generation === 0 &&
+      serverBoundary.startSeq === 0 &&
+      !localForScope.fromEvent
+    ) {
+      return 0;
+    }
+    return localForScope.startSeq;
+  }
+  if (serverBoundary) return Math.max(0, serverBoundary.startSeq);
+  if (localForScope) return localForScope.startSeq;
+  return 0;
+}
 
 export function dispatchTopicReset(detail: TopicResetDetail): void {
   if (typeof window === "undefined") return;
@@ -33,7 +322,7 @@ async function readBoundary(
   const envelope = await readWorkbench<{
     uid: string;
     data?: { boundary?: CleanTopicBoundary };
-  }>(uid, route({ uid, bot: botId, thread: threadId }, "context"));
+  }>(uid, contextBoundaryPath(botId, threadId));
   const boundary = envelope?.data?.boundary;
   if (!boundary) throw new Error("当前会话不支持新开干净会话");
   return boundary;
@@ -75,6 +364,14 @@ export async function openCleanTopic({
 
   let current = !stopped && initialBoundary ? initialBoundary : await loadBoundary();
 
+  // Already at a clean empty topic boundary: avoid a guaranteed 409 from `open_topic`.
+  if (current.nextMessageSeq <= current.startSeq) {
+    return {
+      generation: current.generation,
+      startSeq: current.startSeq,
+    };
+  }
+
   const post = (target: CleanTopicBoundary, id: string) =>
     fetch(`/api/v1/torchling/workbench/threads/${encodeURIComponent(threadId)}/new-topic`, {
       method: "POST",
@@ -98,6 +395,12 @@ export async function openCleanTopic({
       stopped = true;
     }
     const latest = await loadBoundary().catch(() => current);
+    if (latest.nextMessageSeq <= latest.startSeq) {
+      return {
+        generation: latest.generation,
+        startSeq: latest.startSeq,
+      };
+    }
     const changed =
       latest.generation !== current.generation || latest.nextMessageSeq !== current.nextMessageSeq;
     current = latest;
@@ -118,8 +421,8 @@ export async function openCleanTopic({
 }
 
 /**
- * Smoothly resets local draft, delivery/insights/workbench query caches, and notifies the active
- * chat area to refresh its thread snapshot without any full-page `window.location.reload()`.
+ * Smoothly resets local draft, delivery/insights/workbench query caches, persists the active topic
+ * boundary so F5 reloads stay clean, and notifies the active chat area without `location.reload()`.
  */
 export function finishCleanTopicReset({
   client,
@@ -138,10 +441,52 @@ export function finishCleanTopicReset({
   generation?: number;
   startSeq?: number;
 }): void {
+  const nextBoundary =
+    typeof startSeq === "number" && startSeq > 0 ? { generation: generation ?? 1, startSeq } : null;
+  writeStoredTopicBoundary(uid, spaceId, botId, threadId, nextBoundary);
   replaceComposerDraft(`bot:${botId}`, "", []);
   writeComposerRetryNonce(`bot:${botId}`, null);
   client.removeQueries({
     queryKey: ["torchling", "thread-delivery", uid, spaceId, botId, threadId],
+  });
+  client.setQueriesData({ queryKey: ["torchling", "insights", uid, botId] }, (old: unknown) => {
+    if (!old || typeof old !== "object" || !("data" in old)) return old;
+    const envelope = old as {
+      data?: {
+        conversationId?: string;
+        boundary?: CleanTopicBoundary;
+        topics?: unknown[];
+      };
+    };
+    if (
+      !envelope.data?.boundary ||
+      (envelope.data.conversationId && envelope.data.conversationId !== threadId)
+    ) {
+      return old;
+    }
+    return {
+      ...envelope,
+      data: {
+        ...envelope.data,
+        boundary: nextBoundary
+          ? {
+              ...envelope.data.boundary,
+              generation: nextBoundary.generation,
+              startSeq: nextBoundary.startSeq,
+              nextMessageSeq: Math.max(
+                envelope.data.boundary.nextMessageSeq,
+                nextBoundary.startSeq,
+              ),
+            }
+          : {
+              ...envelope.data.boundary,
+              generation: 0,
+              startSeq: 0,
+              nextMessageSeq: 0,
+            },
+        topics: [],
+      },
+    };
   });
   void client.invalidateQueries({ queryKey: ["torchling", "insights", uid, botId] });
   void client.invalidateQueries({ queryKey: ["torchling", "workbench", uid] });

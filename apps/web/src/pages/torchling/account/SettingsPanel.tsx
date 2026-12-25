@@ -116,9 +116,10 @@ export function SettingsPanel({ page, user, onEditAccount, onBusyChange, onClose
   const access = workspaceControls(spaces.data.spaces);
   if (
     page !== "general" &&
+    page !== "vault" &&
     page !== "voice" &&
     page !== "memory" &&
-    (!admin || (page !== "vault" && !access.showsSection(page)))
+    (!admin || !access.showsSection(page))
   ) {
     return (
       <p

@@ -22,6 +22,7 @@ import type { PhaseOneServices } from "./mount.js";
 import { mountPhaseOne } from "./mount.js";
 import { checkBody } from "./outbound.js";
 import {
+  hasExplicitDesktopWakeIntent,
   isPureWeDriveReadRequest,
   MANAGED_DESKTOP_ACTION_TOOLS,
   MANAGED_DESKTOP_READ_ONLY_TOOLS,
@@ -267,10 +268,198 @@ describe("M-11 & M-25: managed desktop tools, WeDrive auto-wake suppression, and
       true,
     );
     expect(isPureWeDriveReadRequest("查看项目微盘文件列表并核对条款")).toBe(true);
+    expect(isPureWeDriveReadRequest("帮我读取 500kW 项目的两份文档，不要唤醒云电脑")).toBe(true);
     expect(isPureWeDriveReadRequest("打开云电脑浏览器自动登录并 fill_secret")).toBe(false);
     expect(isPureWeDriveReadRequest("帮我用云电脑终端执行 ls 检查文件")).toBe(false);
     expect(isPureWeDriveReadRequest("打开网页并请求人工接管处理验证码")).toBe(false);
     expect(isPureWeDriveReadRequest("帮我把微盘里的合同在云电脑里打开")).toBe(false);
+    expect(hasExplicitDesktopWakeIntent("帮我读 500kW 项目的两份文档")).toBe(false);
+    expect(hasExplicitDesktopWakeIntent("查看 500kW 合同和报价，不要打开云电脑")).toBe(false);
+    expect(hasExplicitDesktopWakeIntent("帮我打开 yansheng99.com 检查首页标题")).toBe(true);
+    expect(hasExplicitDesktopWakeIntent("打开浏览器访问 https://yansheng99.com")).toBe(true);
+  });
+
+  it("W3B2-JIA-01: never wakes dormant cloud desktop for project/WeDrive document prompts without explicit desktop intent, and injects space-boundary guidance", async () => {
+    vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+    vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org");
+    vi.spyOn(dbModule, "managedDesktop").mockResolvedValue({ enabled: true });
+    vi.spyOn(dbModule, "enterpriseFundsAvailable").mockResolvedValue(true);
+    vi.spyOn(modelRolesModule, "enterpriseComputerChoice").mockResolvedValue({
+      role: "computer",
+      supportsImages: true,
+      provider: computerModel.provider,
+      modelId: computerModel.id,
+      credentialId: computerModel.connectionId,
+    } as never);
+    const offeredDesktopTools = builtinAgentTools.filter((t) =>
+      MANAGED_DESKTOP_TOOL_NAMES.has(t.name),
+    );
+    const scope: Scope = {
+      orgId: "org",
+      userId: "u-1",
+      spaceId: "space-private",
+      botId: "bot-main",
+      threadId: "t-1",
+      channel: "native",
+    };
+
+    // Reproduces runId=cmy2xbufk000n0h2266emu2sy: private main bot with dormant desktop
+    // and NO project space WeDrive tools asked to read 500kW project documents.
+    for (const prompt of [
+      "帮我读取 500kW 项目的两份文档并核对核心参数",
+      "查一下 500kW 合同和报价，不要打开云电脑",
+      "今天帮我整理一下项目进度",
+    ]) {
+      const dormantCtx = makePaidRunContext("stopped");
+      const paid = await paidTurn(dormantCtx.ctx as never, {
+        runId: "cmy2xbufk000n0h2266emu2sy",
+        threadId: "t-1",
+        botId: "bot-main",
+        model: { provider: "xiaomi", id: "mimo-v2.6-flash" },
+        computerModel,
+        instructions: "",
+        prompt,
+        history: [],
+        tools: [...offeredDesktopTools],
+      })?.(scope, fakePool);
+      expect(paid).toBeUndefined();
+    }
+
+    // End-to-end turn on private main bot without project space tools mounts zero desktop tools
+    // and instructs the model to clearly explain space authorization boundaries instead of waking desktop.
+    const { ctx: runCtx, prisma } = makePaidRunContext("stopped");
+    const sent: AgentRunRequest[] = [];
+    const deps = {
+      prisma,
+      runtime: {
+        describe: () => ({ capabilities: { scripted: true } }),
+        async *run(request: AgentRunRequest) {
+          sent.push(request);
+          yield { type: "done", text: "当前私人主助手无 500kW 项目空间微盘权限。" };
+        },
+      },
+    } as unknown as Deps;
+    const request: AgentRunRequest = {
+      runId: "cmy2xbufk000n0h2266emu2sy",
+      threadId: "t-1",
+      botId: "bot-main",
+      model: { provider: "xiaomi", id: "mimo-v2.6-flash", contextWindow: 1048576, maxTokens: 4096 },
+      computerModel,
+      prompt: "请读取 500kW 项目的两份文档，不要唤醒云电脑",
+      history: [],
+      instructions: "",
+      tools: [...offeredDesktopTools],
+      executeTool: vi.fn(),
+    };
+    const paid = paidTurn(runCtx as never, request);
+    await runWithServices(async () => {
+      for await (const _event of runTorchlingTurn(
+        deps,
+        {
+          userId: "u-1",
+          spaceId: "space-private",
+          botId: "bot-main",
+          taskId: request.runId,
+          messageRef: "msg-87",
+          paidTurn: paid,
+        },
+        request,
+        request.prompt,
+        { signal },
+      )) {
+        // consume stream
+      }
+    });
+    expect(sent).toHaveLength(1);
+    const names = sent[0]!.tools.map((t) => t.name);
+    expect(names).not.toContain("enter_computer_mode");
+    expect(names).not.toContain("shell");
+    expect(names).not.toContain("list_files");
+    expect(names).not.toContain("read_file");
+    expect(sent[0]!.instructions).toContain("严禁为此唤醒托管云电脑");
+  });
+
+  it("W3B2-BING-01: validates non-vision return after computer_observe image and empty tool output in outbound checkBody", () => {
+    const step = buildStepRequest(
+      StepLayersSchema.parse([
+        "平台",
+        "身份",
+        null,
+        { goal: "浏览网页", procedure: "", constraints: [], evidence: [] },
+        [],
+        [],
+        [],
+        [{ source: "conversation", trust: "untrusted", body: "打开 yansheng99.com" }],
+      ]),
+      [
+        {
+          name: "computer_observe",
+          description: "Observe the screen",
+          inputSchema: { type: "object", properties: {} },
+        },
+      ],
+    );
+    const b64 = "iVBORw0KGgo=";
+    const attempt = {
+      api: "openai-completions",
+      acceptsImages: false,
+      tail: [
+        {
+          role: "assistant" as const,
+          content: [
+            {
+              type: "toolCall" as const,
+              id: "call_obs_2",
+              name: "computer_observe",
+              arguments: {},
+            },
+          ],
+        },
+        {
+          role: "toolResult" as const,
+          toolCallId: "call_obs_2",
+          toolName: "computer_observe",
+          content: [
+            { type: "text" as const, text: '{"url":"https://yansheng99.com"}' },
+            { type: "image" as const, mimeType: "image/png", data: b64 },
+          ],
+        },
+      ],
+    };
+    const downgradedRaw = JSON.stringify({
+      tools: [
+        {
+          type: "function",
+          function: {
+            name: "computer_observe",
+            description: "Observe the screen",
+            parameters: { type: "object", properties: {} },
+          },
+        },
+      ],
+      messages: [
+        { role: "system", content: "sys" },
+        { role: "user", content: "打开 yansheng99.com" },
+        {
+          role: "assistant",
+          content: null,
+          tool_calls: [
+            {
+              id: "call_obs_2",
+              type: "function",
+              function: { name: "computer_observe", arguments: "{}" },
+            },
+          ],
+        },
+        {
+          role: "tool",
+          tool_call_id: "call_obs_2",
+          content:
+            '{"url":"https://yansheng99.com"}\n(tool image omitted: model does not support images)',
+        },
+      ],
+    });
+    expect(() => checkBody(downgradedRaw, step, attempt as never)).not.toThrow();
   });
 
   it("suppresses computer mode on dormant desktop for pure WeDrive read, while mounting full desktop/browser/secret/takeover tools when running or requested", async () => {

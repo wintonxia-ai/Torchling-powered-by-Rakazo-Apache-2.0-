@@ -278,6 +278,74 @@ describe("DesktopScreen", () => {
       leaseId: "lease-99",
     });
   });
+
+  it("W3B2-BING-04: keeps noVNC iframe connected and preserves takeover lease when RPC callback identities change across re-renders", async () => {
+    const loadSpy = vi.fn(async (input: { viewOnly?: boolean }) => ({
+      url: input.viewOnly
+        ? "/novnc/session/view/ticket-view/vnc.html"
+        : "/novnc/session/control/ticket-ctrl/vnc.html",
+    }));
+    const takeoverSpy = vi.fn(async () => ({
+      leaseId: "lease-keep",
+      expiresAt: "2026-12-25T10:30:00Z",
+    }));
+    const releaseSpy = vi.fn(async () => ({ ok: true as const }));
+
+    const renderScreen = (rev: number) =>
+      root.render(
+        <DesktopScreen
+          spaceId="home"
+          botId="bot-1"
+          preview
+          canControl
+          loadScreenUrl={(input) => {
+            void rev;
+            return loadSpy(input);
+          }}
+          takeover={() => {
+            void rev;
+            return takeoverSpy();
+          }}
+          release={() => {
+            void rev;
+            return releaseSpy();
+          }}
+          close={vi.fn()}
+        />,
+      );
+
+    await act(async () => {
+      renderScreen(1);
+      await flush();
+    });
+    expect(loadSpy).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-testid="managed-desktop-iframe"]')).toBeTruthy();
+
+    // Parent re-render with fresh Proxy-style callbacks must NOT reset frame back to "正在连接桌面…".
+    await act(async () => {
+      renderScreen(2);
+      await flush();
+    });
+    expect(loadSpy).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-testid="managed-desktop-iframe"]')).toBeTruthy();
+
+    // Takeover lease must NOT be prematurely released by a subsequent parent re-render.
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="desktop-control-toggle"]')!.click();
+      await flush();
+    });
+    expect(takeoverSpy).toHaveBeenCalledTimes(1);
+    expect(loadSpy).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      renderScreen(3);
+      await flush();
+    });
+    expect(releaseSpy).not.toHaveBeenCalled();
+    expect(loadSpy).toHaveBeenCalledTimes(2);
+    expect(document.querySelector('[data-testid="desktop-control-status"]')?.textContent).toBe(
+      "人工接管中",
+    );
+  });
 });
 
 function makeHarnessBot(overrides: Partial<Bot> = {}): Bot {

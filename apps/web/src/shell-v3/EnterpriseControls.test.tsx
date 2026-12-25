@@ -114,7 +114,8 @@ it.each(["owner", "admin", "member"])(
     expect(manage.includes("无权打开")).toBe(!admin);
     expect(manage).not.toMatch(/Grok|API Key/i);
     const palette = render(<Palette />);
-    for (const id of ["settings-vault", "settings-usage"]) expect(palette.includes(id)).toBe(admin);
+    expect(palette.includes("settings-vault")).toBe(true);
+    expect(palette.includes("settings-usage")).toBe(admin);
     expect(palette).not.toMatch(/settings-(models|computer|billing)|import-agent/);
     const tabs = render(
       <ModuleTabs root="/w/capability" label="能力" active="apps" items={[["apps", "应用"]]}>

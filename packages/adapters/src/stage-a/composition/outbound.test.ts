@@ -56,7 +56,11 @@ const tool = {
   inputSchema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] },
 };
 
-async function loopback(useTool = false, mimo?: "plain" | "thinking", preamble?: string) {
+async function loopback(
+  useTool = false,
+  mimo?: "plain" | "thinking" | "compat-thinking",
+  preamble?: string,
+) {
   const requests: string[] = [];
   const server = createServer(async (req, res) => {
     if (req.url !== "/v1/chat/completions" || req.method !== "POST")
@@ -69,7 +73,9 @@ async function loopback(useTool = false, mimo?: "plain" | "thinking", preamble?:
       ? {
           role: "assistant",
           ...(preamble !== undefined ? { content: preamble } : {}),
-          ...(mimo === "thinking" ? { reasoning_content: "fixture thought" } : {}),
+          ...(mimo === "thinking" || mimo === "compat-thinking"
+            ? { reasoning_content: "fixture thought" }
+            : {}),
           tool_calls: [
             {
               index: 0,
@@ -111,7 +117,10 @@ async function loopback(useTool = false, mimo?: "plain" | "thinking", preamble?:
       limit,
       async (r) => body(r.id),
     );
-    const model = ref(mimo ? "mimo-v2.6-flash" : "deepseek-chat");
+    const isMimo = mimo === "plain" || mimo === "thinking";
+    const model = ref(
+      isMimo ? "mimo-v2.6-flash" : mimo === "compat-thinking" ? "qwen4-35b-a3b" : "deepseek-chat",
+    );
     const { actorMode, ...base } = subject;
     const actor = { ...base, actorMode, position, eligibleModels: [model] };
     const read = action("read");
@@ -154,7 +163,7 @@ async function loopback(useTool = false, mimo?: "plain" | "thinking", preamble?:
       ...encodeConversation(step),
       tools,
       executeTool,
-      model: mimo
+      model: isMimo
         ? { provider: "xiaomi", id: model.id, apiKey: "local-fixture" }
         : {
             provider: "openai-compatible",
@@ -187,7 +196,7 @@ async function loopback(useTool = false, mimo?: "plain" | "thinking", preamble?:
         const events = [];
         for await (const event of new PiAgentRuntime({
           stageA: stageAHooks,
-          modelFetch: mimo
+          modelFetch: isMimo
             ? async (_url, init) =>
                 fetch("http://127.0.0.1:" + port + "/v1/chat/completions", {
                   method: "POST",
@@ -542,6 +551,32 @@ it("accepts only the declared empty assistant reasoning placeholder on a subsequ
   ])
     expect(() => checkBody(body(extra), step, attempt)).toThrow("出站历史");
 });
+
+it("W3B2-BING-01: openai-compatible model emitting reasoning_content alongside a tool call passes checkBody on follow-up turn", async () => {
+  const l = await loopback(true, "compat-thinking");
+  try {
+    await l.run([...prior]);
+    expect(l.requests).toHaveLength(2);
+    expect(l.executeTool).toHaveBeenCalledOnce();
+    expect(JSON.parse(l.requests[1]!)).toMatchObject({ model: "qwen4-35b-a3b" });
+    expect(received(l.requests[1]!).slice(-2)).toEqual([
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [
+          {
+            id: "call_A",
+            type: "function",
+            function: { name: "skill_read", arguments: JSON.stringify({ name: "a" }) },
+          },
+        ],
+      },
+      { role: "tool", tool_call_id: "call_A", content: JSON.stringify({ content: "技能资料" }) },
+    ]);
+  } finally {
+    l.close();
+  }
+}, 30000);
 
 it.each(["plain", "thinking"] as const)(
   "MiMo 2.6 Flash validates both requests after a %s tool call",

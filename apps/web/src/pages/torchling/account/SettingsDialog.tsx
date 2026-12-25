@@ -78,10 +78,10 @@ function AccountSettings({
     ([id]) =>
       id === "account" ||
       id === "general" ||
+      id === "vault" ||
       id === "voice" ||
       id === "memory" ||
-      (admin &&
-        (id === "vault" || (id !== "models" && id !== "computer" && access?.showsSection(id)))),
+      (admin && id !== "models" && id !== "computer" && access?.showsSection(id)),
   );
   const [selected, select] = useState(initialPage);
   const page = onNavigate ? initialPage : selected;
@@ -91,7 +91,14 @@ function AccountSettings({
   if (page === "computer") return <Navigate replace to="/w/capability/harness" />;
   if (page === "models")
     return <Navigate replace to={admin ? "/w/manage/permissions" : "/w/settings/general"} />;
-  if (!admin && page !== "voice" && page !== "memory" && page !== "general" && page !== "account")
+  if (
+    !admin &&
+    page !== "vault" &&
+    page !== "voice" &&
+    page !== "memory" &&
+    page !== "general" &&
+    page !== "account"
+  )
     return <Navigate replace to="/w/settings/general" />;
   const members = page === "members";
   const contentWidth = page === "memory" ? "" : `mx-auto ${SETTINGS_CONTENT_WIDTH}`;

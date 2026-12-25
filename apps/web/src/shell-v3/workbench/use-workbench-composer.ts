@@ -10,6 +10,7 @@ import { useRoutineList } from "../../pages/shell/use-routine-list";
 import { useShellReadyMarks } from "../../pages/shell/use-shell-ready-marks";
 import { MailContext } from "../MailKeepAlive";
 import { useArtifactActivity } from "../workspace-context";
+import { applyTopicBoundaryToSnapshot, useTopicBoundaryStartSeq } from "./clean-topic";
 import { DeskContext } from "./target";
 import type { WorkbenchConversation } from "./use-workbench-conversation";
 import type { WorkbenchSession } from "./use-workbench-session";
@@ -56,8 +57,40 @@ export function useWorkbenchComposer(
     resetRoutineTarget,
     leaveRoutine,
   } = conversation.sync;
+  const desk = useContext(DeskContext);
+  const activeSpace = spaces.find((s) => s.id === active?.spaceId);
+  const personalPrimary = Boolean(
+    desk &&
+      !inGroup &&
+      !groupId &&
+      userId &&
+      active?.id &&
+      active.spaceId &&
+      active.threadId &&
+      activeSpace &&
+      "personalMainBotId" in activeSpace &&
+      activeSpace.personalMainBotId === active.id,
+  );
+  const topicStartSeq = useTopicBoundaryStartSeq({
+    enabled: personalPrimary,
+    uid: userId,
+    spaceId: active?.spaceId,
+    botId: active?.id,
+    threadId: active?.threadId,
+  });
+  const visibleSnapshot = useMemo(
+    () =>
+      personalPrimary &&
+      snapshot &&
+      !snapshot.groupId &&
+      snapshot.threadId === active?.threadId &&
+      (!snapshot.botId || snapshot.botId === active?.id)
+        ? applyTopicBoundaryToSnapshot(snapshot, topicStartSeq)
+        : snapshot,
+    [active?.id, active?.threadId, personalPrimary, snapshot, topicStartSeq],
+  );
   const view = useTranscriptView({
-    snapshot,
+    snapshot: visibleSnapshot,
     inGroup,
     groupId,
     active,
@@ -138,7 +171,6 @@ export function useWorkbenchComposer(
   });
   const { computerBot, openComputer } = computerControls;
   const activity = useArtifactActivity();
-  const desk = useContext(DeskContext);
   const mail = useContext(MailContext);
   const scopedRpc = useMemo(() => {
     const ref = mail?.reference;

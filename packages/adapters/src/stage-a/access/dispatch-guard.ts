@@ -49,7 +49,12 @@ export type AuthorizedTurn = {
     body: string,
     target: Target,
     signal: AbortSignal,
-    attempt?: { api: string; tail: Context["messages"]; emptyReasoning?: boolean },
+    attempt?: {
+      api: string;
+      tail: Context["messages"];
+      emptyReasoning?: boolean;
+      acceptsImages?: boolean;
+    },
   ) => Promise<Wire>;
   // A2 returns a classification over the actual arguments. Binding to A4's transaction is server-only.
   bindClaimTransaction?: (client: Prisma.TransactionClient) => StageATx;
@@ -150,6 +155,7 @@ export function wireGuard(
   api?: string,
   messages?: Context["messages"],
   emptyReasoning = false,
+  acceptsImages = true,
 ) {
   const a = currentAccess();
   if (!a) return undefined;
@@ -159,6 +165,7 @@ export function wireGuard(
       ? {
           api,
           emptyReasoning,
+          acceptsImages,
           tail: structuredClone(
             messages.slice(messages.findLastIndex((m) => m.role === "user") + 1),
           ),

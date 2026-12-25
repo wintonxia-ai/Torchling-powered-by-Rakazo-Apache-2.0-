@@ -265,7 +265,7 @@ it("binds the V3 vault to the member's private space", async () => {
   );
 });
 
-it("blocks invitation and vault for an ordinary member with a personal home", async () => {
+it("allows personal vault while keeping invitation and admin settings blocked for an ordinary member", async () => {
   await act(async () =>
     root.render(
       <MemoryRouter>
@@ -280,9 +280,13 @@ it("blocks invitation and vault for an ordinary member with a personal home", as
   expect(document.body.textContent).not.toContain("邀请成员");
   await open("设置");
   const nav = document.querySelector("[role=dialog] nav")!;
-  expect(nav.textContent).not.toContain("保管库");
+  expect(nav.textContent).toContain("保管库");
   expect(nav.textContent).not.toContain("模型");
-  expect(nav.textContent).toBe("通用账户记忆语音");
+  expect(nav.textContent).toBe("通用账户保管库记忆语音");
+  await open("保管库");
+  expect(document.querySelector('[data-vault-scope="space"]')?.getAttribute("data-space")).toBe(
+    "home",
+  );
   await open("账户");
   expect(document.body.textContent).not.toContain("邀请成员");
 });
@@ -314,7 +318,7 @@ it.each(["owner", "admin", "member"])(
     const dialog = document.querySelector('[role="dialog"]')!;
     const nav = dialog.querySelector("nav")!;
     expect(nav.textContent).not.toMatch(/模型|电脑/);
-    expect(nav.textContent?.includes("保管库")).toBe(admin);
+    expect(nav.textContent?.includes("保管库")).toBe(true);
     expect(dialog.textContent?.includes("智能权限")).toBe(admin);
     expect(dialog.textContent).not.toMatch(
       /API keys|Trusted|Delete account|Import an agent|Export account|ZIP|Bot style|Sidebar density|Model picker in chat/,
@@ -331,7 +335,6 @@ it.each(["owner", "admin", "member"])(
 );
 it.each([
   ["members", false, "/w/settings/general"],
-  ["vault", false, "/w/settings/general"],
   ["models", false, "/w/settings/general"],
   ["models", true, "/w/manage/permissions"],
   ["computer", true, "/w/capability/harness"],
@@ -356,3 +359,31 @@ it.each([
     expect(fetch).not.toHaveBeenCalled();
   },
 );
+
+it("lets an ordinary member open /w/settings/vault in their own space without redirecting", async () => {
+  await act(async () =>
+    root.render(
+      <MemoryRouter key="vault-route" initialEntries={["/w/settings/vault"]}>
+        <QueryUserProvider value="member">
+          <EnterpriseAccess.Provider value={{ uid: "member", admin: false }}>
+            <SettingsRoute page="vault" uid="member" />
+            <Location />
+          </EnterpriseAccess.Provider>
+        </QueryUserProvider>
+      </MemoryRouter>,
+    ),
+  );
+  expect(host.querySelector("output")?.textContent).toBe("/w/settings/vault");
+  const nav = host.querySelector("nav")!;
+  expect(Array.from(nav.querySelectorAll("button"), (item) => item.textContent)).toEqual([
+    "通用",
+    "账户",
+    "保管库",
+    "记忆",
+    "语音",
+  ]);
+  expect(nav.querySelector("[aria-current=page]")?.textContent).toBe("保管库");
+  expect(host.querySelector('[data-vault-scope="space"]')?.getAttribute("data-space")).toBe("home");
+  expect(host.textContent).not.toContain("智能权限");
+  expect(host.textContent).not.toContain("邀请成员");
+});

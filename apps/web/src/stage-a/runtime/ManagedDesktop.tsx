@@ -62,6 +62,28 @@ export function ManagedDesktop({
     gcTime: 0,
     refetchInterval: (q) => (q.state.data?.managedDesktop?.enabled ? 15000 : false),
   });
+  // Mirror fresh top-bar status reads into the right-rail ComputerCard cache
+  // so top-bar "查看实时桌面" and right-rail ComputerCard stay 100% single-source.
+  useEffect(() => {
+    const data = status.data;
+    if (!data || data.botId !== botId) return;
+    qc.setQueryData<typeof data | undefined>(
+      ["workbench-computer-status", uid, spaceId, botId],
+      (prev) => {
+        if (
+          prev &&
+          prev.botId === data.botId &&
+          prev.state === data.state &&
+          prev.managedDesktop?.enabled === data.managedDesktop?.enabled &&
+          prev.controlHolder === data.controlHolder &&
+          prev.takeoverRequested === data.takeoverRequested
+        ) {
+          return prev;
+        }
+        return data;
+      },
+    );
+  }, [botId, qc, spaceId, status.data, uid]);
   const change = useMutation({
     mutationFn: async (op: "enable" | "disable" | "boot") => {
       if (op !== "boot") {
@@ -193,6 +215,16 @@ export function DesktopScreen({
   const panelRef = useRef<HTMLDivElement>(null);
   const leaseIdRef = useRef<string | undefined>(undefined);
   const controllingRef = useRef(false);
+  const loadScreenUrlRef = useRef(loadScreenUrl);
+  loadScreenUrlRef.current = loadScreenUrl;
+  const takeoverRef = useRef(takeover);
+  takeoverRef.current = takeover;
+  const releaseRef = useRef(release);
+  releaseRef.current = release;
+  const heartbeatRef = useRef(heartbeat);
+  heartbeatRef.current = heartbeat;
+  const onControlChangeRef = useRef(onControlChange);
+  onControlChangeRef.current = onControlChange;
   const [controlling, setControlling] = useState(false);
   const [controlBusy, setControlBusy] = useState(false);
   const [controlError, setControlError] = useState<string | null>(null);
@@ -203,19 +235,21 @@ export function DesktopScreen({
 
   const releaseControl = useCallback(
     async (leaseId?: string) => {
-      const releaseFn = release ?? ((input) => rpcForSpace(spaceId).computer.release(input));
+      const releaseFn =
+        releaseRef.current ?? ((input) => rpcForSpace(spaceId).computer.release(input));
       await releaseFn({ botId, reason: "done", ...(leaseId ? { leaseId } : {}) });
     },
-    [botId, release, spaceId],
+    [botId, spaceId],
   );
 
   // One view-only or control ticket per mode switch. No navigation, query cache, storage or diagnostics.
+  // Keep RPC callbacks in refs so Proxy method identity changes on parent re-renders never abort or reset the iframe.
   useEffect(() => {
     const request = new AbortController();
     const signal = request.signal;
     setFrame(undefined);
     const readScreen =
-      loadScreenUrl ??
+      loadScreenUrlRef.current ??
       ((input, options) => rpcForSpace(spaceId).computer.screenUrl(input, options));
     const viewOnly = !controlling;
     void readScreen({ botId, viewOnly, preview: viewOnly ? preview : false }, { signal })
@@ -237,17 +271,18 @@ export function DesktopScreen({
         if (!signal.aborted) setFrame(null);
       });
     return () => request.abort();
-  }, [spaceId, botId, preview, controlling, loadScreenUrl]);
+  }, [spaceId, botId, preview, controlling]);
 
   // Keep the active human control lease alive while controlling.
   useEffect(() => {
     if (!controlling) return;
-    const beat = heartbeat ?? ((input) => rpcForSpace(spaceId).computer.heartbeat(input));
     const timer = window.setInterval(() => {
+      const beat =
+        heartbeatRef.current ?? ((input) => rpcForSpace(spaceId).computer.heartbeat(input));
       void beat({ botId }).catch(() => undefined);
     }, CONTROL_HEARTBEAT_INTERVAL_MS);
     return () => window.clearInterval(timer);
-  }, [botId, controlling, heartbeat, spaceId]);
+  }, [botId, controlling, spaceId]);
 
   // Keep browser Fullscreen API state synchronized when user exits via Escape.
   useEffect(() => {
@@ -286,17 +321,18 @@ export function DesktopScreen({
     setControlError(null);
     try {
       if (!controlling) {
-        const takeoverFn = takeover ?? ((input) => rpcForSpace(spaceId).computer.takeover(input));
+        const takeoverFn =
+          takeoverRef.current ?? ((input) => rpcForSpace(spaceId).computer.takeover(input));
         const lease = await takeoverFn({ botId });
         leaseIdRef.current = lease?.leaseId;
         setControlling(true);
-        onControlChange?.(true);
+        onControlChangeRef.current?.(true);
       } else {
         const leaseId = leaseIdRef.current;
         await releaseControl(leaseId);
         leaseIdRef.current = undefined;
         setControlling(false);
-        onControlChange?.(false);
+        onControlChangeRef.current?.(false);
       }
     } catch {
       setControlError(
@@ -331,7 +367,7 @@ export function DesktopScreen({
       leaseIdRef.current = undefined;
       controllingRef.current = false;
       void releaseControl(leaseId).catch(() => undefined);
-      onControlChange?.(false);
+      onControlChangeRef.current?.(false);
     }
     close();
   }

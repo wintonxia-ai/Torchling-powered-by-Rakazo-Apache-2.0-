@@ -1,8 +1,8 @@
 import type { ComputerMode, ComputerStatus } from "@rakazo/contracts";
 import { Badge, Button, Spinner } from "@rakazo/ui-web";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Laptop, Link2, Maximize2, Monitor, Moon, Play, Power, PowerOff } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useInRouterContext } from "react-router-dom";
 import { runsOnUserMachine } from "../../lib/computers/computer-sandbox";
 import { rpcForSpace } from "../../lib/query/rpc";
@@ -67,6 +67,7 @@ export function WorkbenchComputerCard({
   onOpenComputer?: (botId?: string, takeControl?: boolean) => void;
 }) {
   const inRouter = useInRouterContext();
+  const queryClient = useQueryClient();
   const hidden = useDocumentHidden();
   const [screenOpen, setScreenOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -106,13 +107,85 @@ export function WorkbenchComputerCard({
     },
   });
 
+  // Synchronize live status transitions delivered via SSE / thread snapshot (initialComputer)
+  // without clobbering the initial fresh mount fetch when initialComputer was stale.
+  const initialComputerSig = seeded
+    ? `${seeded.botId}|${seeded.state}|${seeded.managedDesktop?.enabled ?? ""}|${seeded.controlHolder}|${seeded.takeoverRequested}|${seeded.screenAvailable}`
+    : "";
+  const prevInitialSigRef = useRef<string | null>(null);
+  const seededRef = useRef(seeded);
+  seededRef.current = seeded;
+  const refetchStatusRef = useRef(statusQuery.refetch);
+  refetchStatusRef.current = statusQuery.refetch;
+  useEffect(() => {
+    if (supervision) return;
+    if (prevInitialSigRef.current === null) {
+      prevInitialSigRef.current = initialComputerSig;
+      return;
+    }
+    if (prevInitialSigRef.current === initialComputerSig) return;
+    prevInitialSigRef.current = initialComputerSig;
+    const live = seededRef.current;
+    if (!live) return;
+    queryClient.setQueryData<ComputerStatus | undefined>(
+      ["workbench-computer-status", uid ?? "", spaceId, botId],
+      (prev) =>
+        prev && prev.botId === botId
+          ? {
+              ...prev,
+              ...live,
+              managedDesktop: live.managedDesktop ?? prev.managedDesktop,
+            }
+          : live,
+    );
+    if (uid) {
+      queryClient.setQueryData<ComputerStatus | undefined>(
+        ["managed-desktop", uid, spaceId, botId],
+        (prev) =>
+          prev && prev.botId === botId
+            ? {
+                ...prev,
+                ...live,
+                managedDesktop: live.managedDesktop ?? prev.managedDesktop,
+              }
+            : live,
+      );
+    }
+    void refetchStatusRef.current();
+  }, [botId, initialComputerSig, queryClient, spaceId, supervision, uid]);
+
+  // Keep the top-bar ManagedDesktop query synchronized with fresh card status reads.
+  useEffect(() => {
+    if (supervision || !uid) return;
+    const data = statusQuery.data;
+    if (!data || data.botId !== botId || statusQuery.dataUpdatedAt === 0) return;
+    queryClient.setQueryData<ComputerStatus | undefined>(
+      ["managed-desktop", uid, spaceId, botId],
+      (prev) => {
+        if (
+          prev &&
+          prev.botId === data.botId &&
+          prev.state === data.state &&
+          prev.managedDesktop?.enabled === data.managedDesktop?.enabled &&
+          prev.controlHolder === data.controlHolder &&
+          prev.takeoverRequested === data.takeoverRequested
+        ) {
+          return prev;
+        }
+        return data;
+      },
+    );
+  }, [botId, queryClient, spaceId, statusQuery.data, statusQuery.dataUpdatedAt, supervision, uid]);
+
   const computer = statusQuery.isError ? null : (statusQuery.data ?? null);
   const isUserMachine = runsOnUserMachine(computer);
   const isManagedDisabled = computer?.managedDesktop?.enabled === false;
   const isRunning = Boolean(
     computer && !isManagedDisabled && !isUserMachine && computer.state === "running",
   );
-  const canPollPreview = pollActive && isRunning;
+  // Pause thumbnail preview polling while the large noVNC desktop modal is open
+  // so screenshot captures and re-renders never contend with the live session.
+  const canPollPreview = pollActive && isRunning && !screenOpen;
 
   const previewQuery = useQuery({
     queryKey: ["workbench-computer-preview", uid ?? "", spaceId, botId],
@@ -139,7 +212,11 @@ export function WorkbenchComputerCard({
       setActionError(null);
     },
     onSuccess: async (next) => {
-      await statusQuery.refetch();
+      await Promise.allSettled([
+        statusQuery.refetch(),
+        queryClient.invalidateQueries({ queryKey: ["managed-desktop"] }),
+        queryClient.invalidateQueries({ queryKey: ["thread-snapshot"] }),
+      ]);
       if (next.state === "running" && next.managedDesktop?.enabled !== false) {
         if (next.managedDesktop?.enabled || !onOpenComputer) setScreenOpen(true);
         else onOpenComputer(botId);
@@ -157,7 +234,11 @@ export function WorkbenchComputerCard({
     },
     onSuccess: async () => {
       setScreenOpen(false);
-      await statusQuery.refetch();
+      await Promise.allSettled([
+        statusQuery.refetch(),
+        queryClient.invalidateQueries({ queryKey: ["managed-desktop"] }),
+        queryClient.invalidateQueries({ queryKey: ["thread-snapshot"] }),
+      ]);
     },
     onError: () => {
       setActionError("休眠操作未完成，请确认当前无进行中任务后重试。");
@@ -173,7 +254,11 @@ export function WorkbenchComputerCard({
       setActionError(null);
     },
     onSuccess: async () => {
-      await statusQuery.refetch();
+      await Promise.allSettled([
+        statusQuery.refetch(),
+        queryClient.invalidateQueries({ queryKey: ["managed-desktop"] }),
+        queryClient.invalidateQueries({ queryKey: ["thread-snapshot"] }),
+      ]);
     },
     onError: () => {
       setActionError("开启托管云电脑失败，请稍后重试或前往能力中心检查配置。");
@@ -309,7 +394,15 @@ export function WorkbenchComputerCard({
             onClick={openDesktop}
             className="group relative block aspect-[16/10] w-full cursor-pointer overflow-hidden rounded-lg border bg-muted/50 text-left focus-visible:outline-2 focus-visible:outline-tone-jade"
           >
-            {previewImage ? (
+            {screenOpen ? (
+              <div
+                data-testid="workbench-computer-open-placeholder"
+                className="flex h-full w-full flex-col items-center justify-center gap-1.5 px-4 text-center text-label text-muted-foreground"
+              >
+                <Monitor aria-hidden className="size-6 text-tone-jade/80" />
+                <span>桌面已在大屏窗口打开</span>
+              </div>
+            ) : previewImage ? (
               <img
                 src={previewImage}
                 alt="云电脑桌面缩略图"

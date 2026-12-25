@@ -191,16 +191,10 @@ export function preparePiTurn(setup: PiTurnSetup) {
         throw error;
       }
     // Stage A authorizes tool calls and results, never the model's private reasoning.
-    // Project only the send copy: Pi then generates its declared empty placeholder.
-    // Leave signed/opaque blocks alone so an unsupported wire format still fails closed.
-    if (
-      stageA?.beforeOutbound &&
-      m.api === "openai-completions" &&
-      m.reasoning &&
-      m.compat &&
-      "requiresReasoningContentOnAssistantMessages" in m.compat &&
-      m.compat.requiresReasoningContentOnAssistantMessages === true
-    ) {
+    // Project only the send copy: Pi omits unsigned reasoning fields (or generates its
+    // declared empty placeholder when requiresReasoningContentOnAssistantMessages is set).
+    // Leave redacted/signed/opaque blocks alone so an unsupported wire format still fails closed.
+    if (stageA?.beforeOutbound && m.api === "openai-completions") {
       const from = outbound.messages.findLastIndex((message) => message.role === "user");
       return {
         ...outbound,
@@ -217,7 +211,12 @@ export function preparePiTurn(setup: PiTurnSetup) {
             return message;
           const content = message.content.filter(
             (p) =>
-              p.type !== "thinking" || p.redacted || p.thinkingSignature !== "reasoning_content",
+              p.type !== "thinking" ||
+              p.redacted ||
+              (p.thinkingSignature !== undefined &&
+                p.thinkingSignature !== "reasoning_content" &&
+                p.thinkingSignature !== "reasoning" &&
+                p.thinkingSignature !== "reasoning_text"),
           );
           return content.length === message.content.length ? message : { ...message, content };
         }),

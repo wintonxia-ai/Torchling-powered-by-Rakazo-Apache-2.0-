@@ -576,8 +576,10 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                   procedure: [
                     choice.workflow,
                     tools.has("space_list") || tools.has("space_read")
-                      ? "查询或阅读当前授权微盘文件时，必须调用已挂载的只读工具 space_list / space_read 获取目录与内容：先无参调用 space_list() 获取授权空间 UUID，再传入该 space UUID 调用 space_list（支持 q 按文件名检索，parent 仅传目录条目的 UUID，勿传路径或文件夹名），最后用文件条目的 id 调用 space_read 读取正文；严禁为此唤醒或进入托管云电脑，严禁编造本地文件路径，严禁在正文中输出原始 <tool_call> XML 标签。"
-                      : "",
+                      ? "查询或阅读当前授权微盘文件时，必须调用已挂载的只读工具 space_list / space_read 获取目录与内容：先无参调用 space_list() 获取授权空间 UUID，再传入该 space UUID 调用 space_list（支持 q 按文件名检索，parent 仅传目录条目的 UUID，勿传路径或文件夹名），最后用文件条目的 id 调用 space_read 读取正文；若目标项目/共享空间不在授权目录中，直接用大白话说明权限边界，严禁为此唤醒或进入托管云电脑，严禁编造本地文件路径，严禁在正文中输出原始 <tool_call> XML 标签。"
+                      : s.channel === "native" && !greeting && !order
+                        ? "当前助手未挂载共享空间或项目空间的只读微盘工具（无对应空间微盘授权）。若用户要求查阅某项目或共享空间文档，请直接用大白话说明当前私人助手无该空间微盘权限（建议切换至对应项目 Bot 或联系管理员补充授权），严禁为此唤醒托管云电脑或翻找本地磁盘，严禁编造本地文件路径。"
+                        : "",
                     tools.has("work_request_decision") ? STRUCTURED_DECISION_DISCIPLINE : "",
                     !greeting && s.channel === "native" && mounted.length > 0
                       ? skillProcedure(

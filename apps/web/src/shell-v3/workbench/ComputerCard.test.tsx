@@ -383,4 +383,118 @@ describe("WorkbenchComputerCard", () => {
       );
     });
   });
+
+  it("W3B2-JIA-01: syncs ComputerCard immediately from stopped to running when live initialComputer or ManagedDesktop cache updates", async () => {
+    let liveState: ComputerStatus["state"] = "stopped";
+    const rpc = createRpc(async () =>
+      makeStatus({ state: liveState, managedDesktop: { enabled: true } }),
+    );
+    const stoppedStatus = makeStatus({ state: "stopped", managedDesktop: { enabled: true } });
+    const runningStatus = makeStatus({ state: "running", managedDesktop: { enabled: true } });
+
+    await act(async () => {
+      root.render(
+        <WorkbenchComputerCard
+          uid="u1"
+          botId="bot-1"
+          spaceId="home"
+          active
+          initialComputer={stoppedStatus}
+          rpc={rpc}
+        />,
+      );
+      await flush();
+    });
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="workbench-computer-status"]')?.textContent).toBe(
+        "休眠中",
+      );
+    });
+
+    // Live SSE / thread snapshot transitions state from stopped -> running.
+    liveState = "running";
+    await act(async () => {
+      root.render(
+        <WorkbenchComputerCard
+          uid="u1"
+          botId="bot-1"
+          spaceId="home"
+          active
+          initialComputer={runningStatus}
+          rpc={rpc}
+        />,
+      );
+      await flush();
+    });
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="workbench-computer-status"]')?.textContent).toBe(
+        "运行中",
+      );
+    });
+    expect(
+      root.queryClient.getQueryData<ComputerStatus>(["managed-desktop", "u1", "home", "bot-1"])
+        ?.state,
+    ).toBe("running");
+  });
+
+  it("W3B2-BING-04: pauses thumbnail preview while DesktopScreen modal is open and keeps noVNC iframe mounted across re-renders", async () => {
+    const screenUrlSpy = vi.fn(
+      async (
+        _input: { botId: string; viewOnly?: boolean; preview?: boolean },
+        _options?: { signal?: AbortSignal },
+      ) => ({ url: "/novnc/session/view/ticket-1/vnc.html" }),
+    );
+    const baseRpc = createRpc(
+      async () => makeStatus({ state: "running", managedDesktop: { enabled: true } }),
+      { screenUrl: screenUrlSpy },
+    );
+
+    const renderWithFreshRpcProxy = (version: number) =>
+      root.render(
+        <WorkbenchComputerCard
+          uid="u1"
+          botId="bot-1"
+          spaceId="home"
+          active
+          rpc={{
+            ...baseRpc,
+            // Simulate @orpc/client Proxy returning a fresh function identity every render.
+            screenUrl: (input, options) => {
+              void version;
+              return screenUrlSpy(input, options);
+            },
+          }}
+        />,
+      );
+
+    await act(async () => {
+      renderWithFreshRpcProxy(1);
+      await flush();
+    });
+    await vi.waitFor(() => {
+      expect(host.querySelector("img")).toBeTruthy();
+    });
+
+    await act(async () => {
+      host
+        .querySelector<HTMLButtonElement>('[data-testid="workbench-computer-thumbnail"]')!
+        .click();
+      await flush();
+    });
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-testid="managed-desktop-iframe"]')).toBeTruthy();
+    });
+    expect(host.querySelector("img")).toBeNull();
+    expect(host.querySelector('[data-testid="workbench-computer-open-placeholder"]')).toBeTruthy();
+    expect(screenUrlSpy).toHaveBeenCalledTimes(1);
+
+    // Re-render parent with fresh RPC function identities: modal iframe MUST stay connected and never reset.
+    await act(async () => {
+      renderWithFreshRpcProxy(2);
+      await flush();
+    });
+    expect(screenUrlSpy).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[data-testid="managed-desktop-iframe"]')).toBeTruthy();
+    expect(document.body.textContent).not.toContain("正在连接桌面…");
+  });
 });

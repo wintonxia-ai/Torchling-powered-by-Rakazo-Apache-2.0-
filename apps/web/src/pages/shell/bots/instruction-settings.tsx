@@ -123,7 +123,7 @@ export function InstructionSettings({
     ? history?.find((version) => version.instructions !== baseline)
     : undefined;
   return (
-    <div className="space-y-2">
+    <div className="flex flex-col gap-2">
       <div className="flex items-center justify-between pe-1">
         <label
           htmlFor={`${id}-instructions`}
@@ -180,7 +180,7 @@ export function InstructionSettings({
       </div>
       <Textarea
         id={`${id}-instructions`}
-        className="min-h-20 shrink-0 resize-none field-sizing-content"
+        className="min-h-20 max-h-60 w-full shrink-0 resize-none overflow-y-auto field-sizing-content"
         value={instructions}
         maxLength={BOT_INSTRUCTIONS_MAX_LENGTH}
         disabled={pending}
@@ -197,7 +197,8 @@ export function InstructionSettings({
         <p
           id={`${id}-instruction-feedback`}
           role="status"
-          className="sticky bottom-0 border-t bg-card py-2 text-body-sm text-muted-foreground"
+          data-testid="instruction-save-hint"
+          className="border-t border-border/60 pt-2 text-body-sm leading-relaxed text-muted-foreground"
         >
           {pending
             ? "正在读取或保存…"

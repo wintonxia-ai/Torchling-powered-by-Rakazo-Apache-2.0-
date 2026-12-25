@@ -360,6 +360,7 @@ export function reliableModelStream(
       !!model.compat &&
       "requiresReasoningContentOnAssistantMessages" in model.compat &&
       model.compat.requiresReasoningContentOnAssistantMessages === true,
+    model.input.includes("image"),
   );
   let probeFailure: Error | undefined;
   const watchdog = modelStreamIdleWatchdog(options?.signal, undefined, () => probeFailure);

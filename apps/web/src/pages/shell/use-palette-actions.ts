@@ -141,7 +141,7 @@ export function usePaletteActions({
         )
       )
         return false;
-      if (!admin && ["settings-vault", "settings-usage"].includes(action.id)) return false;
+      if (!admin && action.id === "settings-usage") return false;
     }
     if (!controls?.governed) return true;
     if (action.id === "new-space") return false;

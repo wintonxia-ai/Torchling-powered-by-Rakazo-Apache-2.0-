@@ -333,8 +333,8 @@ function userComputerInstruction(state: UserComputerState): string | undefined {
 export function managedDesktopTurnInstruction(running: boolean, hasSpaceTools = false): string {
   const status = running ? "，运行中" : "（当前休眠中，未运行）";
   const wedriveRule = hasSpaceTools
-    ? "查询或阅读空间微盘文档（如 .docx/.xlsx/.pptx/.md/.torchdoc）时，必须优先使用只读工具 space_list / space_read，严禁为此唤醒或进入托管云电脑。"
-    : "如用户仅要求查阅空间微盘文档而当前未挂载微盘工具或无权访问，请直接如实说明授权情况，严禁为此唤醒或进入托管云电脑。";
+    ? "查询或阅读空间微盘文档（如 .docx/.xlsx/.pptx/.md/.torchdoc）时，必须优先使用只读工具 space_list / space_read；若目标项目或共享空间未在授权目录内，请直接用大白话告知当前助手无权访问该空间，严禁为此唤醒或进入托管云电脑，也严禁调用 shell / list_files / read_file 去翻本地磁盘。"
+    : "如用户要求查阅空间微盘或项目空间文档而当前未挂载微盘工具或无权访问，请直接用大白话说明当前私人助手无该项目/共享空间微盘权限（建议切换至对应项目 Bot 或补充空间授权），严禁为此唤醒或进入托管云电脑，也严禁调用 shell / list_files / read_file 去翻本地磁盘。";
   return `托管云电脑已启用${status}。${wedriveRule}仅当用户明确要求操作云端桌面、浏览器、自动登录（browser_act 的 fill_secret / fill_code）、人工接管（request_takeover）或桌面应用时，第一步单独调用 enter_computer_mode（goal 填写目标），等待返回后再使用新一轮提供的桌面与浏览器工具；终端与文件工具（shell / list_files / read_file / write_file / attach_file）以及凭据工具（request_secret / list_secrets）也可在云电脑任务中直接配合使用。无需打开用户本机的桌面端。仅按实际工具结果报告操作进度。`;
 }
 

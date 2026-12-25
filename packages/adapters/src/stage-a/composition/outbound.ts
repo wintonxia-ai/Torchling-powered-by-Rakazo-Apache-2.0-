@@ -101,6 +101,7 @@ function afterTools(
   expected: Row[],
   chat: boolean,
   sentTools?: readonly StepRequest["tools"][],
+  acceptsImages = true,
 ) {
   let round = 0;
   if (!tail.length) return step;
@@ -186,26 +187,40 @@ function afterTools(
         invalid("result-id", index);
       const textParts: string[] = [];
       let hasImages = false;
+      let previousWasImageOmitted = false;
+      const omittedImageText = "(tool image omitted: model does not support images)";
       for (const part of message.content) {
         if (part.type === "text") {
           textParts.push(part.text);
+          previousWasImageOmitted = part.text === omittedImageText;
         } else if (
           part.type === "image" &&
           typeof part.mimeType === "string" &&
           typeof part.data === "string"
         ) {
-          hasImages = true;
-          toolImages.push({
-            type: "image_url",
-            image_url: { url: `data:${part.mimeType};base64,${part.data}` },
-          });
+          if (acceptsImages) {
+            hasImages = true;
+            toolImages.push({
+              type: "image_url",
+              image_url: { url: `data:${part.mimeType};base64,${part.data}` },
+            });
+          } else if (!previousWasImageOmitted) {
+            textParts.push(omittedImageText);
+            previousWasImageOmitted = true;
+          }
         } else {
           invalid("result-part", index);
         }
       }
       const joined = textParts.join("\n");
       const content =
-        joined.trim().length > 0 ? joined : hasImages ? "(see attached image)" : joined;
+        joined.trim().length > 0
+          ? joined
+          : hasImages
+            ? "(see attached image)"
+            : chat
+              ? "(no tool output)"
+              : joined;
       next.push({ role: "tool", toolCallId: message.toolCallId, fragments: result(content) });
       expected.push({ role: "tool", content, tool_call_id: message.toolCallId });
     } else invalid("tail-role", index);
@@ -218,7 +233,12 @@ function afterTools(
 export function checkBody(
   body: string,
   step: StepRequest,
-  attempt?: { api: string; tail: Context["messages"]; emptyReasoning?: boolean },
+  attempt?: {
+    api: string;
+    tail: Context["messages"];
+    emptyReasoning?: boolean;
+    acceptsImages?: boolean;
+  },
   sentTools?: readonly StepRequest["tools"][],
 ) {
   const data = JSON.parse(body);
@@ -234,7 +254,14 @@ export function checkBody(
   const { history, prompt } = encodeConversation(step);
   const rows: Row[] = [...history, { role: "user", content: prompt }];
   if (history[0]?.role === "assistant") rows.unshift({ role: "user", content: CONVERSATION_START });
-  const projected = afterTools(step, attempt?.tail ?? [], rows, chat, sentTools);
+  const projected = afterTools(
+    step,
+    attempt?.tail ?? [],
+    rows,
+    chat,
+    sentTools,
+    attempt?.acceptsImages ?? true,
+  );
   // Pi serializes required placeholders before the compatibility pass. They
   // prevent adjacent assistant messages from being merged as plain text.
   const serialized =

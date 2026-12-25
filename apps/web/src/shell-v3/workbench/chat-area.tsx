@@ -2,7 +2,15 @@ import { Trans } from "@lingui/react/macro";
 import { bestEffort } from "@rakazo/logging/best-effort";
 import { BotAvatar, Button, buttonVariants, toast } from "@rakazo/ui-web";
 import { ClipboardPlus, History, Plus, UsersRound } from "lucide-react";
-import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Link } from "react-router-dom";
 import { SkillReadScope } from "../../components/messages/SkillReadReceipt";
 import { DeskFiles } from "../../components/rich-preview/ChatFileZone";
@@ -26,7 +34,14 @@ import { sameSession, WaitingForTarget } from "../access-retry";
 import { MailContext } from "../MailKeepAlive";
 import { navigationAccess } from "../navigation-cache";
 import type { TopicResetDetail } from "./clean-topic";
-import { finishCleanTopicReset, openCleanTopic, TOPIC_RESET_EVENT } from "./clean-topic";
+import {
+  applyTopicBoundaryToSnapshot,
+  finishCleanTopicReset,
+  isMessageWithinTopicBoundary,
+  openCleanTopic,
+  TOPIC_RESET_EVENT,
+  useTopicBoundaryStartSeq,
+} from "./clean-topic";
 import { MailReference, mailMentionTarget } from "./MailReference";
 import { withOrgCreator } from "./OrgCreator";
 import type { Card } from "./target";
@@ -154,14 +169,64 @@ export function WorkbenchChatArea({
       !activeSnapshot ||
       activeSnapshot.botId !== active.id ||
       activeSnapshot.threadId !== active.threadId);
+  const personalTarget = Boolean(
+    embedded &&
+      userId &&
+      active &&
+      !inGroup &&
+      !groupId &&
+      space &&
+      "personalMainBotId" in space &&
+      space.personalMainBotId === active.id,
+  );
+  const topicStartSeq = useTopicBoundaryStartSeq({
+    enabled: personalTarget,
+    uid: userId,
+    spaceId: active?.spaceId,
+    botId: active?.id,
+    threadId: active?.threadId,
+  });
+  const visibleSnapshot = useMemo(
+    () =>
+      personalTarget &&
+      activeSnapshot &&
+      !activeSnapshot.groupId &&
+      activeSnapshot.threadId === active?.threadId &&
+      (!activeSnapshot.botId || activeSnapshot.botId === active?.id)
+        ? applyTopicBoundaryToSnapshot(activeSnapshot, topicStartSeq)
+        : activeSnapshot,
+    [active?.id, active?.threadId, activeSnapshot, personalTarget, topicStartSeq],
+  );
+  const visibleTranscriptProps = useMemo(() => {
+    const base = view?.transcriptProps;
+    if (!base || !personalTarget || topicStartSeq <= 0) return base;
+    const filteredMessages = base.transcript?.messages.filter((message) =>
+      isMessageWithinTopicBoundary(message, topicStartSeq),
+    );
+    const nextOlderCursor =
+      base.olderCursor != null && base.olderCursor <= topicStartSeq ? null : base.olderCursor;
+    if (
+      filteredMessages?.length === base.transcript?.messages.length &&
+      nextOlderCursor === base.olderCursor
+    ) {
+      return base;
+    }
+    return {
+      ...base,
+      olderCursor: nextOlderCursor,
+      ...(base.transcript && filteredMessages
+        ? { transcript: { ...base.transcript, messages: filteredMessages } }
+        : {}),
+    };
+  }, [personalTarget, topicStartSeq, view?.transcriptProps]);
   const personal =
     userId &&
     active &&
     !inGroup &&
     !groupId &&
-    activeSnapshot?.threadId === active.threadId &&
-    !activeSnapshot.groupId &&
-    (!activeSnapshot.botId || activeSnapshot.botId === active.id) &&
+    visibleSnapshot?.threadId === active.threadId &&
+    !visibleSnapshot.groupId &&
+    (!visibleSnapshot.botId || visibleSnapshot.botId === active.id) &&
     space &&
     "personalMainBotId" in space &&
     space.personalMainBotId === active.id;
@@ -182,6 +247,12 @@ export function WorkbenchChatArea({
     composer.clearReply?.();
     composer.setSendError?.(null);
     if (active?.id) composer.discardThreadAttachments?.(active.id);
+    if (active?.id && queries?.threads?.get) {
+      queryClient.removeQueries({
+        queryKey: queries.threads.get.queryKey({ input: { botId: active.id } }),
+        exact: true,
+      });
+    }
     thread.clearOpenThread?.();
     clearScrollRequest();
     cancelHighlight(thread.messageScroll?.current ?? null);
@@ -190,7 +261,15 @@ export function WorkbenchChatArea({
       bestEffort("refresh thread after clean topic", refreshActiveThread());
     }
     focusComposer();
-  }, [active?.id, clearScrollRequest, composer, focusComposer, refreshActiveThread, thread]);
+  }, [
+    active?.id,
+    clearScrollRequest,
+    composer,
+    focusComposer,
+    queries,
+    refreshActiveThread,
+    thread,
+  ]);
   useEventListener(window as EventTarget, TOPIC_RESET_EVENT, (event) => {
     const detail = (event as CustomEvent<TopicResetDetail>).detail;
     if (
@@ -335,14 +414,14 @@ export function WorkbenchChatArea({
           {embedded &&
             active &&
             !inGroup &&
-            activeSnapshot?.threadId === active.threadId &&
+            visibleSnapshot?.threadId === active.threadId &&
             userId &&
-            activeSnapshot.messages.length > 0 && (
+            visibleSnapshot.messages.length > 0 && (
               <ThreadMeetingCard
                 key={active.threadId}
                 scope={{ uid: userId, space: active.spaceId }}
                 thread={active.threadId}
-                message={activeSnapshot.messages.at(-1)?.id}
+                message={visibleSnapshot.messages.at(-1)?.id}
               />
             )}
           {embedded && active && !inGroup && (
@@ -409,7 +488,7 @@ export function WorkbenchChatArea({
                 inGroup={inGroup}
                 active={active}
                 activeGroup={activeGroup}
-                activeSnapshot={activeSnapshot}
+                activeSnapshot={visibleSnapshot}
                 phoneCallsEnabled={Boolean(bootstrapMe?.phoneCallsEnabled)}
                 meetingsEnabled={Boolean(bootstrapMe?.meetingsEnabled)}
                 voiceReady={Boolean(voiceStatus?.ready)}
@@ -538,7 +617,7 @@ export function WorkbenchChatArea({
                       groupId={groupId}
                       active={active}
                       activeGroup={activeGroup}
-                      activeSnapshot={activeSnapshot}
+                      activeSnapshot={visibleSnapshot}
                       meId={userId}
                       memberName={view.resolveMemberName}
                       recordingSkill={Boolean(recordingSkill)}
@@ -603,9 +682,9 @@ export function WorkbenchChatArea({
             {embedded &&
             !inGroup &&
             active &&
-            activeSnapshot?.threadId === active.threadId &&
-            activeSnapshot?.messages.length === 0 &&
-            !activeSnapshot.run &&
+            visibleSnapshot?.threadId === active.threadId &&
+            visibleSnapshot?.messages.length === 0 &&
+            !visibleSnapshot.run &&
             !composer.sending &&
             !composerRunning &&
             !composer.transcriptProps.transcript ? (
@@ -661,22 +740,23 @@ export function WorkbenchChatArea({
               <SkillReadScope
                 user={userId}
                 bot={inGroup ? null : active}
-                thread={activeSnapshot?.threadId}
-                messages={activeSnapshot?.messages ?? []}
+                thread={visibleSnapshot?.threadId}
+                messages={visibleSnapshot?.messages ?? []}
               >
                 <Transcript
                   key={JSON.stringify([
                     userId,
                     active?.spaceId,
                     active?.id,
-                    activeSnapshot?.threadId,
+                    visibleSnapshot?.threadId,
+                    topicStartSeq,
                   ])}
                   meId={userId}
                   spaceId={active?.spaceId ?? desk?.spaceId ?? bootstrapMe?.spaceId}
                   scrollRef={thread.messageScroll}
                   scrollRequest={scrollRequest}
                   onScrollRequestHandled={clearScrollRequest}
-                  {...view.transcriptProps}
+                  {...visibleTranscriptProps}
                   {...composer.transcriptProps}
                   markedUnreadMessageId={read.markedUnreadMessageId}
                   showToolActivity={showToolActivity}
