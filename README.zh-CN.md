@@ -155,6 +155,10 @@ pnpm dev
 | 企业与开发者常见问题（FAQ） | [docs/public/faq.md](./docs/public/faq.md) |
 | 开源许可、上游致谢与数据隐私边界 | [docs/public/attribution-and-privacy.md](./docs/public/attribution-and-privacy.md) |
 | TorchLink 炬联：企业 Bot 身份与邮件平台 | [docs/public/torchlink.md](./docs/public/torchlink.md) |
+| 内置能力中心总览：规范、岗位、偏好、技能与组织如何分工 | [docs/public/capabilities-overview.md](./docs/public/capabilities-overview.md) |
+| 官方内置技能库（5 大类 × 18 核心技能） | [docs/public/skills-library.md](./docs/public/skills-library.md) |
+| 标准岗位模板库（20 个开箱即用标准岗位） | [docs/public/position-templates.md](./docs/public/position-templates.md) |
+| 默认内置 AI 组织模板库（9 套开箱团队） | [docs/public/org-templates.md](./docs/public/org-templates.md) |
 | 14 章在线图解操作手册 | [www.torchling.com/explore/](https://www.torchling.com/explore/) |
 
 ---

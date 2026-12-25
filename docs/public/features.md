@@ -34,7 +34,7 @@ Own Your AI Organization.
 - **D1 企业规范**：企业规范以 AI-Native 方式作为单一默认规范生效；管理员使用专属企业规范设计技能维护规范，并支持版本回滚。
 - **D2 岗位职责**：岗位以六栏写清定位、职责、边界、验收、技能索引与负责人补充口径，使数字员工的工作可检查、可交接。
 - **D3 Bot 人设**：支持 Bot 人设配置，以及全类型头像与名称的自定义。
-- **D4 技能**：内置技能、企业技能与个人“教它做任务”构成三级技能，按授权装备到对应 Bot。
+- **D4 技能**：内置技能、企业技能与个人“教它做任务”构成三级技能，按授权装备到对应 Bot。官方技能、标准岗位与默认 AI 组织模板的分工、清单与状态说明，见[内置能力中心总览](./capabilities-overview.md)、[官方内置技能库](./skills-library.md)、[标准岗位模板库](./position-templates.md)与[默认内置 AI 组织模板库](./org-templates.md)。
 
 ### 3.3 模型、检索与语音
 
@@ -84,3 +84,7 @@ Roadmap 随版本调整。以本仓库文档与官方站点当期说明为准。
 - [常见问题](./faq.md)
 - [开源许可、致谢与隐私边界](./attribution-and-privacy.md)
 - [TorchLink 炬联：企业 Bot 身份与邮件平台](./torchlink.md)
+- [内置能力中心总览](./capabilities-overview.md)
+- [官方内置技能库](./skills-library.md)
+- [标准岗位模板库](./position-templates.md)
+- [默认内置 AI 组织模板库](./org-templates.md)
