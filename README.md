@@ -1,425 +1,198 @@
-# 炬灵
+# Torchling 炬灵
 
-炬灵（Torchling）由焱盛科技发起，基于开源 Rakazo（Apache-2.0）建设，面向希望组织自己的智能团队、让数字员工参与日常工作的个人和企业。岗位约定数字员工负责什么，技能和工作流留下可以复核的做法。跨组织可信协作是长期方向。完整的项目介绍和功能介绍见 [炬灵项目介绍与功能介绍](docs/torchling/intro/README.md)。
+[English](./README.md) | [简体中文](./README.zh-CN.md)
 
-[焱盛开发与升级说明](yansheng/README.md)
+[![Website](https://img.shields.io/badge/Website-www.torchling.com-0f2d38?labelColor=black&style=for-the-badge)](https://www.torchling.com)
+[![Docs & Guide](https://img.shields.io/badge/User%20Guide-14%20Chapters-9c5010?labelColor=black&style=for-the-badge)](https://www.torchling.com/explore/)
+[![GitHub stars](https://img.shields.io/github/stars/wintonxia-ai/Torchling-powered-by-Rakazo-Apache-2.0-?labelColor=black&style=for-the-badge&color=d97706)](https://github.com/wintonxia-ai/Torchling-powered-by-Rakazo-Apache-2.0-/stargazers)
+[![License](https://img.shields.io/badge/License-Apache%202.0-1c5b50?labelColor=black&style=for-the-badge)](./LICENSE)
+[![Self-Hosted](https://img.shields.io/badge/Deployment-Self--Hosted-1d2b29?labelColor=black&style=for-the-badge)](./docs/public/self-hosting-security.md)
 
-## 上游 Rakazo 项目说明
+![Torchling — Open-Source Infrastructure for AI Organizations](./docs/public/assets/torchling-hero.png)
 
-[English](./README.md) | [简体中文](./README.zh-CN.md) | [日本語](./README.ja.md)
+**Torchling — Open-Source Infrastructure for AI Organizations.**
 
-[![GitHub stars](https://img.shields.io/github/stars/elie222/rakazo?labelColor=black&style=for-the-badge&color=2563EB)](https://github.com/elie222/rakazo/stargazers)
-[![Discord](https://img.shields.io/badge/Discord-Join%20the%20community-5865F2?labelColor=black&style=for-the-badge&logo=discord&logoColor=white)](https://discord.gg/RWwKa2Sn7h)
-[![Download on the App Store](https://img.shields.io/badge/App%20Store-Download%20for%20iPhone-black?labelColor=black&style=for-the-badge&logo=apple&logoColor=white)](https://apps.apple.com/app/rakazo/id6801531099)
-[![Get Android on Google Play](https://img.shields.io/badge/Google%20Play-Get%20the%20app-black?labelColor=black&style=for-the-badge&logo=googleplay&logoColor=white)](https://play.google.com/store/apps/details?id=com.rakazo.app)
+**Own Your AI Organization.**
 
-![Rakazo — AI teammates you actually own](./docs/readme-hero.png)
+Torchling (炬灵) is an open-source, self-hosted, continuously evolving infrastructure for individuals and enterprises to build and operate their own AI organizations. Instead of treating AI as isolated chat windows, Torchling gives every AI teammate a clear role, workspace isolation, reusable skills, verifiable execution environments, and auditable governance — running on infrastructure you control.
 
-Rakazo is an open source, self-hosted alternative to Grok Bot.
+Explore the [official website](https://www.torchling.com), launch the [web workspace](https://torchling.com/sign-in), or read the [14-chapter interactive guide](https://www.torchling.com/explore/).
 
-Persistent AI teammates with their own memory, routines, apps, and computer. Run it on your own
-machine, with your own model.
+---
 
-Use it on the [web](https://app.rakazo.com), [desktop](https://rakazo.com/download/), [iPhone](https://apps.apple.com/app/rakazo/id6801531099), and
-[Android](https://play.google.com/store/apps/details?id=com.rakazo.app).
+## Four Core Pillars
 
-It is also an alternative to Meta Muse, OpenAI Dots, Instinct, OpenClaw, Hermes Agent, and Claude
-Duet.
+| Pillar | What Torchling Provides |
+| --- | --- |
+| **Unified Organization** | Human colleagues and AI teammates collaborate inside four isolated workspace tiers (Private, Project, Public Service, and AI Evolution Organization) with shared tasks, workflows, native mail, calendar, and real-time collaborative documents. |
+| **Organizational Capability** | Structured four-dimensional online governance (**D1** AI-native enterprise norms, **D2** role charters, **D3** bot profiles, **D4** three-tier skills), local vector retrieval (`bge-small-zh-v1.5`), MCP integrations, and encrypted credential vaults. |
+| **Continuous Evolution** | Teach-by-demonstration skills, immutable execution receipts, red/blue evolution governance (Evolution Officer + independent Evolution Evaluator), and user-sovereign lifecycle controls. |
+| **Open Execution** | Dual execution runtime combining container-isolated **Managed Cloud Computers** (with idle hibernation) and **Local Computer Runtime (CLI)**, plus secure external host integration via Ed25519-signed APIs. |
 
-Learn more at [rakazo.com](https://rakazo.com).
+---
 
-## Features
+## Key Capabilities
 
-- Routines
-- Memory
-- Computer and browser use
-- Private or shared team computers
-- Sandboxes in Docker, the cloud, or on your own machine
-- Group chats
-- Delegation and subagents
-- Builds dashboards and docs you can share by link
-- Voice chat and calls
-- Any model, with your own keys
-- Thousands of app integrations, plus MCP
+- **Four-Tier Workspace Isolation & RBAC** — Private, Project, Public Service, and AI Evolution spaces enforced by fine-grained RBAC and PostgreSQL `FORCE RLS` row-level security.
+- **Four-Dimensional Online Governance (D1–D4)** — Every enterprise starts with a clean default norm refined conversationally via the built-in Enterprise Norm Designer with version rollback, paired with structured role charters, bot profiles, and built-in / enterprise / personal skills.
+- **Dual-Track Real-Time Collaborative Office** — Native `.torchdoc` collaborative editing (TipTap + Yjs with offline-resilient reconnect merge) alongside isolated-origin stock ONLYOFFICE Docs Community Edition 10.0.0 for `.docx`, `.xlsx`, and `.pptx`, plus 7-format lightweight preview (`.dxf` CAD, `.obj`/`.glb` 3D models, `.eml`, PDF, spreadsheets, and documents).
+- **Managed Cloud Computers, Local Runtime & Encrypted Vault** — Isolated Docker cloud computers with automatic idle hibernation, local machine binding via the Torchling CLI (supporting Codex, MiMo, DSH, and Cursor), and an encrypted vault for blind credential filling, TOTP codes, and human-in-the-loop takeover.
+- **Unified Enterprise Model Pool & Cost Control** — Connect mainstream cloud models centrally under a monthly RMB budget hard cap with per-member usage accounting, while keeping vector search and voice STT/TTS strictly local with zero outbound knowledge leakage.
+- **Native Workspace Efficiency** — Slash commands (`/compact`, `/goal`, `/teach`, `/plan`), long-conversation context compression, text-selection `Ctrl+L` quote-to-chat, native mail & calendar integration, and structured AI meetings.
+- **Red/Blue AI Evolution Organization** — Proposal review separated between Evolution Officer and independent Evolution Evaluator, complete with pause/dissolve sovereignty and immutable audit logs.
+
+---
+
+## Inside Torchling
 
 <table>
 <tr>
 <td width="50%" valign="top">
 
-### Every bot gets a computer
+### Unified Bot Identity & Multi-Dimensional Governance
 
-A browser, terminal, files, and a full desktop. Watch it work, take control to sign in, and hand it back.
+Configure every AI teammate's workspace boundary, role charter, persona, skills, workflows, app permissions, memory, and computer binding from one structured profile shell.
 
-<img src="./docs/screenshots/readme/computer.png" alt="A bot's Team Computer with a browser open" width="100%">
-
-</td>
-<td width="50%" valign="top">
-
-### Bots that work together
-
-Put bots in a group and @mention them. They split the work, check each other, and report back.
-
-<img src="./docs/screenshots/readme/groups.png" alt="A group chat where three bots answer a request together" width="100%">
-
-</td>
-</tr>
-<tr>
-<td width="50%" valign="top">
-
-### Routines
-
-Run a bot on a schedule, from an email, or from a webhook, and see every run.
-
-<img src="./docs/screenshots/readme/routines.png" alt="An active weekday routine with its run history beside the bot's chat" width="100%">
+<img src="./docs/public/screenshots/01-bot-profile.png" alt="Torchling unified bot detail configuration shell" width="100%">
 
 </td>
 <td width="50%" valign="top">
 
-### Pages
+### Governance & Built-in Skill Center
 
-Bots build live dashboards and documents you can open full screen, share, and ask about.
+Ship out of the box with read-only organizational governance skills (creating AI organizations, drafting norms, defining six-section roles, structured decisions) alongside office workflows and custom skills.
 
-<img src="./docs/screenshots/readme/pages.png" alt="A full-screen growth dashboard a bot built" width="100%">
+<img src="./docs/public/screenshots/02-skills-governance.png" alt="Torchling governance and built-in skill center" width="100%">
 
 </td>
 </tr>
 <tr>
 <td width="50%" valign="top">
 
-### Connected apps
+### AI Organization Blueprints & Red/Blue Evolution
 
-Gmail, Slack, GitHub, Notion, Linear and thousands more, plus your own MCP servers and OpenAPI tools.
+Launch multi-role AI teams from structured templates (R&D, Growth, Delivery, Finance, Executive Advisory) or custom charters, backed by independent evaluation and auditable change control.
 
-<img src="./docs/screenshots/readme/integrations.png" alt="The integrations catalog" width="100%">
+<img src="./docs/public/screenshots/03-ai-organizations.png" alt="Torchling AI organization blueprints" width="100%">
 
 </td>
 <td width="50%" valign="top">
 
-### On every device
+### Self-Hosted Workspace Drive & Collaborative Docs
 
-Web, desktop, iPhone, iPad, and Android, all talking to the same server.
+Manage space-isolated files with inline editing, real-time `.torchdoc` and isolated-origin ONLYOFFICE `.docx/.xlsx/.pptx` co-editing, plus lightweight CAD/3D/email/PDF previews.
 
-<img src="./docs/screenshots/readme/mobile.png" alt="The bot list and a chat on iPhone" width="100%">
+<img src="./docs/public/screenshots/04-workspace-docs.png" alt="Torchling workspace spreadsheet editing and collaboration" width="100%">
+
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+
+### Enterprise Unified Cloud Model Pool & Budget Cap
+
+Centralize cloud model providers (Alibaba Bailian, Volcengine Ark, Xiaomi MiMo, DeepSeek, OpenAI-compatible endpoints) with role-based routing and a hard monthly RMB spending cap.
+
+<img src="./docs/public/screenshots/05-enterprise-models.png" alt="Torchling enterprise cloud model pool and monthly RMB budget cap" width="100%">
+
+</td>
+<td width="50%" valign="top">
+
+### Transparent Usage Accounting & Auditability
+
+Track calls, token consumption, and direct RMB cost snapshots across the organization while keeping local embeddings (`bge-small-zh-v1.5`) and voice processing fully on-premise.
+
+<img src="./docs/public/screenshots/06-enterprise-usage.png" alt="Torchling enterprise model usage accounting" width="100%">
 
 </td>
 </tr>
 </table>
 
-## Quick start (published images)
+---
 
-You need Docker Engine, the Compose plugin, curl, and OpenSSL. No clone or Node install. On Linux,
-the installer installs Docker for you when run as root.
+## Quick Start
 
-```bash
-mkdir -p rakazo && cd rakazo &&
-curl -fsSLO https://raw.githubusercontent.com/elie222/rakazo/main/infra/compose/install-images.sh &&
-bash install-images.sh
-```
+### 1. Try the Web Workspace or Read the Guide
 
-The installer downloads the Compose files, creates `.env` with random secrets, and starts Rakazo.
-It preserves an existing `.env` when rerun.
+- **Official Website**: [www.torchling.com](https://www.torchling.com)
+- **Web Workspace**: [torchling.com/sign-in](https://torchling.com/sign-in)
+- **Interactive 14-Chapter User Guide**: [www.torchling.com/explore/](https://www.torchling.com/explore/)
 
-Open [http://127.0.0.1:5173](http://127.0.0.1:5173), create an account, and connect a model.
-Local Docker computers are on by default. Optional remote providers: `e2b`, `novita`, `daytona`, `createos`, `boat`, `boxd`, `instabox`, `digitalocean`, or `railway`
-with the matching API key.
+### 2. Connect Your Local Machine (Torchling CLI)
 
-New installs default to `latest` (stable releases, `linux/amd64` + `linux/arm64`). A stable
-release must exist; setup does not fall back to main builds. Details and tags:
-[self-hosting guide](./docs/self-host.md#published-images-no-checkout).
+Bind your local workstation to Torchling as a controlled execution node (supports Codex, Xiaomi MiMo, DSH, and Cursor; requires Node.js 24+):
 
-On restricted networks, override the installer download base (`RAKAZO_DOWNLOAD_BASE`), skip
-existing Compose files (`--local` / `RAKAZO_DOWNLOAD_SKIP_EXISTING`), or mirror the bootstrap
-script URL — see
-[Restricted networks / mirror downloads](./docs/self-host.md#restricted-networks--mirror-downloads).
+- **Windows x64 Release (v3.0.7)**: [torchling-cli-v3.0.7-win-x64.zip](https://www.torchling.com/downloads/torchling-cli-v3.0.7-win-x64.zip)
+- **Checksum Verification**: [SHA256SUMS.txt](https://www.torchling.com/downloads/SHA256SUMS.txt)
 
-For an agent-assisted install, use [SETUP_PROMPT.md](./SETUP_PROMPT.md).
+See [Quick Start & CLI Guide](./docs/public/quickstart.md) for pairing, permission boundaries, and verification steps.
 
-## Run on a server
+### 3. Local Development (From Source)
 
-Bots stay on when the backend runs on a server. Use the same installer on a VPS with 2 vCPUs and
-4 GB of RAM, then connect from the desktop app, the mobile app, or a browser.
+Requirements: **Node.js 24+**, **pnpm 12**, **PostgreSQL 15+**, and **Docker** (for container sandboxes / managed cloud computers).
 
 ```bash
-bash install-images.sh --prepare-only
-# edit .env: SANDBOX_PROVIDER=boat (or e2b / daytona / createos) with its API key, RAKAZO_HOST=your.domain
-bash install-images.sh
-```
-
-Put HTTPS in front of port 5173; [docs/self-host-production.md](./docs/self-host-production.md#public-single-vm-deployment)
-covers the Caddy setup and host hardening. In the desktop app choose **Existing instance** and enter
-the `https://` address.
-
-Or [deploy on Railway](https://railway.com/new/template/rakazo-template) ([setup guide](./infra/railway/README.md))
-or [deploy to Render](https://render.com/deploy?repo=https://github.com/elie222/rakazo) ([setup guide](./infra/render/README.md)).
-
-## Local development (source checkout)
-
-You need Node.js 24.15.0 or newer in the 24.x line, or Node.js 26+; pnpm 12;
-and Docker. Node.js 25.x is not supported.
-
-```bash
-git clone https://github.com/elie222/rakazo.git
-cd rakazo
+git clone https://github.com/wintonxia-ai/Torchling-powered-by-Rakazo-Apache-2.0-.git
+cd Torchling-powered-by-Rakazo-Apache-2.0-
 cp .env.example .env
-```
-
-Set `POSTGRES_PASSWORD` and `POSTGRES_APP_PASSWORD` to two values from `openssl rand -hex 16`,
-then put them in `DATABASE_MIGRATION_URL` and `DATABASE_URL`. The app connects as its own
-`rakazo_app` login, which row-level security applies to; migrations run as the owner
-([database roles](docs/self-host-configuration.md#database-roles)). Set `BETTER_AUTH_SECRET`, `ENCRYPTION_KEY`, and `SCREEN_PROXY_SECRET` to
-independent long random values. Docker sandboxes also need a dedicated
-`SANDBOX_SUPERVISOR_TOKEN`. You can also set `OPENROUTER_API_KEY`, or connect a supported
-model provider during onboarding.
-
-For host-side development with Docker Desktop, set `SANDBOX_CONTROL_VIA_LOOPBACK=true`
-in `.env`. The supervisor discovers Docker Desktop's user socket automatically;
-`DOCKER_HOST` or `DOCKER_SOCKET` can override it for another Docker runtime.
-
-Managed app catalogs are optional. Set `COMPOSIO_API_KEY` for Composio, or the
-`PIPEDREAM_CLIENT_ID`, `PIPEDREAM_CLIENT_SECRET`, and `PIPEDREAM_PROJECT_ID` trio for Pipedream
-Connect, or `DIGITALOCEAN_ACTION_GATEWAY_TOKEN` for DigitalOcean Action Gateway. Users can add an
-HTTPS MCP server or OpenAPI JSON document from **Integrations** without enabling a managed catalog. Local (stdio) MCP servers are off until you set
-`MCP_STDIO_ENABLED=true` and list their commands in `MCP_STDIO_ALLOWED_COMMANDS`; see
-[Tools and integrations](./docs/self-host-integrations.md). Connector credentials are encrypted on the server and are never
-returned by the API.
-
-Paid data services (map places, search results, work emails, profiles, SEO data) are optional too.
-Set `PAID_SERVICES_PROVIDER=treg` and `PAID_SERVICES_API_KEY` to an org-scoped
-[Treg](https://treg.to) token, and bots can find and call them on the deployment's account. When
-model credits are on, each call is charged to the organization's credits at the provider's cost
-plus 20%.
-
-```bash
+# Configure DATABASE_URL, DATABASE_MIGRATION_URL, BETTER_AUTH_SECRET, ENCRYPTION_KEY, and SCREEN_PROXY_SECRET
 pnpm install
-pnpm sandbox:build
 pnpm dev
 ```
 
-`pnpm dev` uses the Postgres in `DATABASE_URL` when it accepts a connection. Otherwise it starts a
-local `rakazo-dev-postgres` container with Docker, and every checkout reuses that one. Without
-Docker, it runs a local Postgres cluster with your installed Postgres (on `PATH` or from Homebrew)
-instead, also shared by every checkout. It applies
-migrations and generates the Prisma client before starting. A branch that adds migrations main
-doesn't have gets its own database on the same server, copied from the shared one when possible,
-so unmerged schema changes stay out of it. When the default ports are taken, for example by
-another git worktree, it moves to the next free block and prints the URL. Set `WEB_PORT` and
-`API_PORT` to choose ports yourself.
+For full single-host private deployment, row-level security isolation, local embedding/voice setup, and isolated-origin ONLYOFFICE configuration, see the [Self-Hosting & Security Architecture Guide](./docs/public/self-hosting-security.md).
 
-To try a checkout from your phone or another computer, install [Tailscale](https://tailscale.com)
-on each device and set `RAKAZO_DEV_TAILNET=1` in `.env`. `pnpm dev` then serves the web app over
-HTTPS at `https://<machine>.<tailnet>.ts.net:<web port>`, reachable only from devices on your
-tailnet, and stops serving it when you quit. Sign in at that URL on every device, including the
-one running it. The first run may ask you to turn on HTTPS certificates for your tailnet.
-
-To keep keys in a secrets manager instead of `.env`, set `RAKAZO_DEV_RUN_WITH` to the command
-that runs another with your secrets added, for example `op run --env-file=dev.env --` or
-`infisical run --env=dev --projectId=<project> --`. `pnpm dev` then starts inside it, and the
-values it adds win over `.env`.
-
-To run Postgres from the Compose file instead, start it with the `postgres-host` overlay, which
-publishes loopback `127.0.0.1:5433`, and point `DATABASE_URL` and `DATABASE_MIGRATION_URL` at it:
-
-```bash
-docker compose --env-file .env \
-  -f infra/compose/docker-compose.yml \
-  -f infra/compose/docker-compose.postgres-host.yml \
-  up postgres -d
-```
-
-Use a URI-safe `POSTGRES_PASSWORD` (`openssl rand -hex 16`). An existing `pgdata` volume keeps the
-user, password, and database from first init, so keep those values in `.env`, or change them in
-place with `ALTER ROLE` / rename. Recreate the volume only after a backup (or when the data is
-disposable); `docker compose down -v` deletes all Postgres state.
-
-Open the printed URL ([http://127.0.0.1:5173](http://127.0.0.1:5173) by default), create an account, connect a model, and create
-your first bot.
-
-For deployment, provider selection, backups, and upgrades, see the
-[self-hosting guide](./docs/self-host.md), [production deployment](./docs/self-host-production.md),
-[backup and restore](./docs/self-host-backups.md), and [upgrading](./docs/self-host-upgrading.md).
-
-To use CreateOS, set `SANDBOX_PROVIDER=createos` and `CREATEOS_SANDBOX_API_KEY`.
-Optional `CREATEOS_SANDBOX_BASE_URL`, `CREATEOS_SANDBOX_SHAPE`, and
-`CREATEOS_SANDBOX_ROOTFS` default to `https://api.sb.createos.sh`, `s-2vcpu-2gb`,
-and `desktop:1`.
-
-To use Railway computers, set `SANDBOX_PROVIDER=railway`, `RAILWAY_API_TOKEN`
-and `RAILWAY_ENVIRONMENT_ID` on the API and worker. Choose the sandbox environment
-explicitly; Railway's automatic environment ID identifies the hosted app's environment.
-Use the narrowest Railway API token that works: prefer a project token if sufficient
-for sandbox operations and supported by the client's authentication. This provider
-currently uses bearer authentication, so use a team/workspace token rather than a
-personal account token.
-The live screen and desktop require `PRIVATE` networking so Railway's public domain
-can serve the screen. Computers use this mode and can reach other services in the
-same Railway project/environment, as well as the public internet. We recommend a
-dedicated Railway project (or at least a separate environment) for sandboxes,
-separate from the app and database. Recreate existing `ISOLATED` computers before use.
-The desktop is installed on first start. Stopping a computer saves its portable
-home and destroys the sandbox; the next start restores that home in a new sandbox.
-Railway sandbox usage is metered.
-New computers start in Railway's default region. Set `RAILWAY_SANDBOX_REGION` (for example
-`asia-southeast1-eqsg3a`) to keep them near the API; a running computer moves on its next start.
-Workspace exports reject files above 64 MiB without truncating them. Set `RAILWAY_MAX_WORKSPACE_FILE_BYTES` to change this limit.
-
-## Desktop and mobile
-
-The Electron and Expo apps are clients of the same Rakazo API used by the web app.
-
-Rakazo Exact, a client built with [Exact](https://github.com/expo/exact), is in **alpha** for macOS,
-iOS and web.
-See [macOS alpha packaging](./apps/exact/README.md#build-a-macos-alpha-download) or
-[run the Exact client from source](./apps/exact/README.md#run-the-macos-alpha).
-
-With the development stack running, launch Electron with:
-
-```bash
-pnpm --filter @rakazo/desktop dev
-```
-
-On first run the desktop app asks whether to run Rakazo on this computer or connect to an existing
-server. **This computer** can run without Docker on Apple silicon Macs with macOS 26 or later
-when the build includes a server bundle. Fresh setups use this path: the app downloads the server
-and computer runtime as needed. Existing Docker setups are offered a move while Docker is running;
-choosing **Keep Docker** leaves them on Docker.
-
-Other builds and platforms use Docker Compose to install and start the published images (the same
-files as `infra/compose/install-images.sh`) under the app's data directory. This path needs Docker
-Desktop, OrbStack, or Docker Engine. Without one, setup offers the Docker Desktop download, opens
-an installed Docker app that is not running, and continues on its own once Docker answers. Installed
-builds pin the image tag to their own version; unpackaged builds pull `edge`. Developers running
-`pnpm dev` should pick **Existing instance** with `http://127.0.0.1:5173` instead. Public servers
-must use HTTPS; HTTP is accepted only for loopback and private LAN addresses (not link-local). The
-app verifies Rakazo's health endpoint before saving, and later launches go straight to that
-instance. The Docker stack keeps running after the app quits; the Docker-free server stops with the app.
-**Quit and Stop Bots** in the application menu stops the managed stack and quits; switching to
-another server also stops it.
-
-On Linux the desktop app ships as an AppImage, which needs FUSE 2 (`libfuse.so.2`). Distributions
-that only include FUSE 3, such as Fedora Silverblue or Ubuntu 24.04, show
-`dlopen(): error loading libfuse.so.2`. Install the FUSE 2 library (`fuse-libs` on Fedora,
-`libfuse2t64` on Ubuntu 24.04, `libfuse2` on older Ubuntu and Debian), or run the AppImage without
-FUSE:
-
-```bash
-chmod +x Rakazo-*.AppImage
-./Rakazo-*.AppImage --appimage-extract-and-run
-```
-
-The Docker path of **This computer** looks for the `docker` CLI and does not detect Podman. To try another
-Docker-compatible CLI that supports the `compose` commands, set `RAKAZO_DOCKER_BINARY` to its path
-before starting the app.
-
-Use **Change Rakazo Server…** in the application menu to reconnect. Closing that window without
-saving returns to the previous instance. For development automation, set `RAKAZO_WEB_URL` to point
-the shell somewhere else without changing the saved instance, or `RAKAZO_FORCE_SETUP=1` to run
-setup again.
-
-Mobile build and release instructions live in [docs/mobile-release.md](./docs/mobile-release.md).
-
-## UI language
-
-The web (and Electron-hosted) UI supports English, Deutsch, 한국어, Türkçe, हिन्दी,
-Português (Brasil), 简体中文, 繁體中文, Español, Русский, Français, עברית, Nederlands, 日本語, Polski, ไทย, and Tiếng Việt under
-**Settings → Language**. The Expo app ships the same 17 languages under
-**Account → Language**. A device language or
-`EXPO_PUBLIC_DEFAULT_UI_LOCALE` still selects the starting catalog before a saved choice.
-Native Electron setup and menus also support the web UI's languages, following the saved app
-choice or, on first launch, the system language. The marketing homepage (`apps/www`) offers
-15 languages through footer links, including `/zh/` and `/zh-tw/`; other marketing pages remain
-primarily English.
-
-## Development
-
-```text
-apps/       web, api, worker, desktop, mobile, and public website
-packages/   domain, contracts, persistence, adapters, UI, and test tooling
-infra/      local services and computer images
-docs/       architecture, operations, and release guides
-```
-
-Common checks:
-
-```bash
-pnpm lint
-pnpm check
-pnpm test
-pnpm test:integration
-pnpm test:e2e
-```
-
-See [CONTRIBUTING.md](./CONTRIBUTING.md) for the development workflow and test matrix.
+---
 
 ## Documentation
 
-Chinese guides cover [self-hosting](./docs/zh-CN/self-host.md), [models](./docs/zh-CN/self-host-models.md),
-[backups](./docs/zh-CN/self-host-backups.md), [upgrading](./docs/zh-CN/self-host-upgrading.md), and
-[restricted networks](./docs/zh-CN/self-host-restricted-network.md).
+| Topic | Document |
+| --- | --- |
+| Product Capabilities Overview | [docs/public/features.md](./docs/public/features.md) |
+| Quick Start & Local CLI Setup | [docs/public/quickstart.md](./docs/public/quickstart.md) |
+| Self-Hosting, Isolation & Security | [docs/public/self-hosting-security.md](./docs/public/self-hosting-security.md) |
+| Frequently Asked Questions | [docs/public/faq.md](./docs/public/faq.md) |
+| Open-Source License, Attribution & Privacy | [docs/public/attribution-and-privacy.md](./docs/public/attribution-and-privacy.md) |
+| 14-Chapter Interactive User Manual | [www.torchling.com/explore/](https://www.torchling.com/explore/) |
 
-- [Self-hosting](./docs/self-host.md)
-- [Self-host configuration](./docs/self-host-configuration.md)
-- [Self-host secrets](./docs/self-host-secrets.md)
-- [Sign-in and accounts](./docs/self-host-accounts.md)
-- [Models](./docs/self-host-models.md)
-- [Tools and integrations](./docs/self-host-integrations.md)
-- [Computer providers](./docs/self-host-sandbox-providers.md)
-- [Docker computers](./docs/self-host-docker-computers.md)
-- [Kubernetes / k3s installation](./docs/self-host-kubernetes.md) ([한국어](./docs/ko-KR/self-host-kubernetes.md))
-- [Storage and encryption](./docs/self-host-storage.md)
-- [Production deployment](./docs/self-host-production.md)
-- [Backup and restore](./docs/self-host-backups.md)
-- [Upgrading](./docs/self-host-upgrading.md)
-- [Logs and monitoring](./docs/self-host-observability.md)
-- [Audit log](./docs/self-host-audit-log.md)
-- [Apps and clients](./docs/self-host-clients.md)
-- [Billing](./docs/self-host-billing.md)
-- [Computer runtime and isolation](./docs/computer-runtime.md)
-- [Desktop releases](./docs/desktop-release.md)
-- [Mobile releases](./docs/mobile-release.md)
-- [Performance testing](./docs/performance.md)
-- [Bots that manage bots](./docs/fleet-management.md)
+---
 
-## How Rakazo compares
+## Roadmap
 
-- [Grok Bot](https://rakazo.com/grok-bot-alternative/)
-- [Claude Duet](https://rakazo.com/claude-duet-alternative/)
-- [Muse](https://rakazo.com/muse-alternative/)
-- [Dots](https://rakazo.com/dots-alternative/)
-- [Instinct](https://rakazo.com/instinct-alternative/)
-- [OpenClaw](https://rakazo.com/openclaw-alternative/)
-- [Hermes Agent](https://rakazo.com/hermes-alternative/)
-- [All comparisons](https://rakazo.com/alternatives/)
+We clearly separate live production capabilities from upcoming work. Planned milestones include:
 
-## Thanks
+1. **Skill Ecosystem, UX Polish & Execution Reliability** — Expanding reusable organizational skills, refining daily workflows, and hardening zero-drop task execution.
+2. **Dedicated Native Clients** — Standalone **Desktop App** and native **Mobile Apps (HarmonyOS & iOS)** connected directly to your self-hosted Torchling server.
+3. **Inline Live Cloud Computer Cards & Local Chrome Extension** — Live desktop cards embedded inside chat streams and a companion local browser extension.
+4. **Role-Scoped Local 2D / 3D Generation Skills** — On-premise 2D image and 3D model generation skills scoped to designated bot roles.
+5. **Expanded Local Voice & Engineering Rendering** — Direct integration with additional domestic real-time voice providers and server-side heavy CAD/BIM rendering.
 
-- [Inbox Zero](https://getinboxzero.com/?utm_source=github&utm_medium=referral&utm_campaign=rakazo_readme)
-- [ConnectorMap](https://connectormap.luinbytes.dev/?utm_source=github&utm_medium=referral&utm_campaign=rakazo_readme)
-- [CodeRabbit](https://www.coderabbit.ai/?utm_source=github&utm_medium=referral&utm_campaign=rakazo_readme)
-- [Greptile](https://www.greptile.com/?utm_source=github&utm_medium=referral&utm_campaign=rakazo_readme)
-- [Snyk](https://snyk.io/?utm_source=github&utm_medium=referral&utm_campaign=rakazo_readme)
-- [Incredibuild](https://www.incredibuild.com/?utm_source=github&utm_medium=referral&utm_campaign=rakazo_readme)
-- [OpenSourceAlternatives.to](https://www.opensourcealternatives.to/?utm_source=github&utm_medium=referral&utm_campaign=rakazo_readme)
-- [Enclave](https://enclave.ai/?utm_source=github&utm_medium=referral&utm_campaign=rakazo_readme)
+---
 
-## Stack
+## Technology Stack
 
-- TypeScript
-- React 19, Vite, and Tailwind CSS
-- Electron and Expo
-- Hono and oRPC
-- PostgreSQL and Prisma
-- Better Auth
-- Graphile Worker
-- Pi
-- Docker, E2B, Daytona, CreateOS, and Boat
-- Composio, Pipedream Connect, MCP, and OpenAPI integrations
+- **Frontend**: TypeScript, React 19, Vite, Tailwind CSS, TipTap + Yjs
+- **Backend & API**: Hono, oRPC, Better Auth, Graphile Worker
+- **Data & Isolation**: PostgreSQL 15 (`FORCE RLS`), Prisma
+- **Local AI & Execution**: Local `bge-small-zh-v1.5` embeddings, local STT/TTS, Docker container computers, Torchling Local Runtime CLI, MCP & OpenAPI tools
+- **Document Collaboration**: Native `.torchdoc` (Yjs) + isolated-origin stock ONLYOFFICE Docs Community Edition 10.0.0
 
-## Contributing
+---
 
-Contributions are welcome. Please read [CONTRIBUTING.md](./CONTRIBUTING.md) before opening a pull
-request. For security vulnerabilities, follow [SECURITY.md](./SECURITY.md) instead of filing a public
-issue.
+## Contributing & Security
 
-Rakazo is licensed under the [Apache License 2.0](./LICENSE).
+Issues, documentation improvements, and pull requests are welcome via [GitHub Issues](https://github.com/wintonxia-ai/Torchling-powered-by-Rakazo-Apache-2.0-/issues) and pull requests. To report security vulnerabilities privately, please use [GitHub Security Advisories](https://github.com/wintonxia-ai/Torchling-powered-by-Rakazo-Apache-2.0-/security/advisories) or reach the maintainers through [www.torchling.com](https://www.torchling.com) rather than opening a public issue. For deployment data sovereignty and license details, see [Open-Source Attribution & Privacy](./docs/public/attribution-and-privacy.md).
 
-Questions and ideas are welcome in the [Rakazo Discord community](https://discord.gg/RWwKa2Sn7h).
+---
+
+## License & Attribution
+
+Torchling is released under the **[Apache License 2.0](./LICENSE)**. Third-party legal notices are preserved in full in [NOTICE](./NOTICE).
+
+Torchling builds upon and extends open-source infrastructure from the community. We gratefully acknowledge:
+
+- **[Rakazo](https://github.com/elie222/rakazo)** (Apache License 2.0) — upstream open-source AI teammate project upon which Torchling was originally derived.
+- **ONLYOFFICE Docs Community Edition** — integrated strictly as an unmodified, process- and origin-isolated external document service.
+- **TipTap, Yjs, PostgreSQL, Hono, oRPC, Better Auth**, and the broader open-source ecosystem.
+
+See [Open-Source Attribution & Privacy](./docs/public/attribution-and-privacy.md) for full compliance details.
