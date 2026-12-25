@@ -202,6 +202,8 @@ it("wires Daqing-style internal server + public document origin and keeps /offic
   expect(csp).not.toContain("script-src 'unsafe-inline'");
   expect(csp).toContain("form-action 'none'");
   expect(csp).toContain("object-src 'none'");
+  expect(hostRes.headers.get("permissions-policy") ?? "").toContain("camera=()");
+  expect(hostRes.headers.get("permissions-policy") ?? "").not.toContain("unload");
   const html = await hostRes.text();
   expect(html).not.toMatch(/\son[a-z]+\s*=/i);
   expect(html).toContain('addEventListener("pagehide"');

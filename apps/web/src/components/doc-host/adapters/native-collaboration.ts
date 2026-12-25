@@ -7,7 +7,7 @@ import { CollaborationCursor } from "@tiptap/extension-collaboration-cursor";
 import { Plugin } from "@tiptap/pm/state";
 import { ySyncPluginKey } from "y-prosemirror";
 import * as Y from "yjs";
-import { requestCollab } from "../api";
+import { DocumentError, requestCollab } from "../api";
 import type { EditorProps } from "../types";
 
 const blockIds = Extension.create({
@@ -44,6 +44,7 @@ export async function startNative(
   descriptor: CollabDescriptor,
   signal: AbortSignal,
   render: (live: LiveEditor | null) => void,
+  onLink?: (state: "live" | "reconnecting") => void,
 ) {
   const { ticket, callbacks, controls, fail } = props;
   const path = `/api/v1/torchling/documents/${ticket.docId}/collab/session`;
@@ -86,6 +87,10 @@ export async function startNative(
   let pending = 0,
     lastSeq = -1;
   const expired = setTimeout(() => end("expired"), expires - Date.now());
+  function lockWrite() {
+    canWrite = false;
+    if (editor && !editor.isDestroyed) editor.setEditable(false, false);
+  }
   function end(reason: string, event?: AclRevokedEvent) {
     if (stopped) return;
     stopped = true;
@@ -122,8 +127,51 @@ export async function startNative(
   signal.addEventListener("abort", abort, { once: true });
   controls.freeze = () => end("host");
   doc.on("update", (_update, _origin, _doc, tr) => {
-    if (!stopped && ready && tr.local) pending++;
+    if (stopped) return;
+    if (tr.local && ready && !canWrite) {
+      lockWrite();
+      return;
+    }
+    if (ready && tr.local) pending++;
   });
+  const writable = () =>
+    canWrite &&
+    ticket.derivedPerm === "edit" &&
+    descriptor.mode === "edit" &&
+    descriptor.capabilities.includes("edit");
+  let fresh = token;
+  const nextToken = async () => {
+    if (stopped) throw new Error("INVALID_SESSION");
+    if (fresh) {
+      const value = fresh;
+      fresh = "";
+      return value;
+    }
+    try {
+      const next = await requestCollab(ticket, path, signal);
+      const until = Math.min(
+        Date.parse(next.expiresAt),
+        Date.parse(descriptor.expiresAt),
+        Date.parse(ticket.expiresAt),
+      );
+      if (
+        next.roomId !== roomId ||
+        typeof next.token !== "string" ||
+        !next.token ||
+        next.token.length > 2048 ||
+        next.token === ticket.scopeToken ||
+        !(until > Date.now())
+      ) {
+        end("authentication");
+        throw new Error("INVALID_SESSION");
+      }
+      return next.token as string;
+    } catch (error) {
+      if (error instanceof DocumentError && [401, 403].includes(error.status))
+        end("authentication");
+      throw error;
+    }
+  };
   try {
     const ws = new URL("/api/v1/torchling/documents/collab/yjs", window.location.origin);
     ws.protocol = ws.protocol === "https:" ? "wss:" : "ws:";
@@ -131,22 +179,39 @@ export async function startNative(
       name: roomId,
       url: ws.href,
       document: doc,
-      token,
+      token: nextToken,
       flushDelay: 0,
       onAuthenticated: ({ scope }) => {
+        if (stopped) return;
         canWrite = scope === "read-write";
+        if (!canWrite) lockWrite();
+        else if (editor && !editor.isDestroyed) editor.setEditable(writable(), false);
+        onLink?.("live");
       },
       onSynced: ({ state }) => {
-        if (stopped || !state || ready || !provider) return;
+        if (stopped || !state || !provider) return;
+        if (ready) {
+          onLink?.("live");
+          return;
+        }
         ready = true;
         render({
-          editable:
-            canWrite &&
-            ticket.derivedPerm === "edit" &&
-            descriptor.mode === "edit" &&
-            descriptor.capabilities.includes("edit"),
+          editable: writable(),
           extensions: [
             blockIds,
+            Extension.create({
+              name: "nativeWriteGuard",
+              addProseMirrorPlugins() {
+                return [
+                  new Plugin({
+                    filterTransaction(tr) {
+                      if (writable() || !tr.docChanged) return true;
+                      return Boolean(tr.getMeta(ySyncPluginKey));
+                    },
+                  }),
+                ];
+              },
+            }),
             // yUndoPlugin tracks only ySyncPluginKey, never provider or bot transactions.
             Collaboration.configure({
               document: doc,
@@ -175,9 +240,13 @@ export async function startNative(
           ],
           attach(value) {
             if (stopped) value.destroy();
-            else editor = value;
+            else {
+              editor = value;
+              if (!writable()) value.setEditable(false, false);
+            }
           },
         });
+        onLink?.("live");
       },
       onStateless: ({ payload }) => {
         if (stopped) return;
@@ -198,8 +267,12 @@ export async function startNative(
         else end("invalid");
       },
       onAuthenticationFailed: () => end("authentication"),
-      onDisconnect: () => end("disconnect"),
-      onClose: () => end("disconnect"),
+      onDisconnect: () => {
+        if (!stopped) onLink?.("reconnecting");
+      },
+      onClose: () => {
+        if (!stopped) onLink?.("reconnecting");
+      },
     });
   } catch (error) {
     end("dispose");

@@ -11,12 +11,14 @@ import {
   lazy,
   Suspense,
   useCallback,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
 } from "react";
 import { useNavigate } from "react-router-dom";
 import { TorchlingModal } from "../components/TorchlingModal";
+import { titleIssue } from "../lib/title-guard";
 import { isoDay } from "../pages/torchling/connected/model";
 import {
   capabilities,
@@ -26,8 +28,16 @@ import {
   safeDraft,
   validMailRequest,
 } from "../pages/torchling/torchlink/mail-bridge";
+import {
+  clearAllComposeSnaps,
+  clearComposeSnap,
+  readComposeDom,
+  readComposeSnap,
+  splitAddr,
+  writeComposeSnap,
+} from "../pages/torchling/torchlink/mail-compose-keep";
 import { MailSlot } from "../pages/torchling/torchlink/slots";
-import { useNavigationAccess } from "./navigation-cache";
+import { onNavigationReset, useNavigationAccess } from "./navigation-cache";
 import { useWorkspace } from "./workspace-context";
 
 const reminderNote = "已开启：开始前 15 分钟站内提醒";
@@ -68,10 +78,10 @@ export function MailKeepAlive({ children }: { children: ReactNode }) {
     (held.current.space && !data.spaces.some((s) => s.id === held.current.space))
   ) {
     held.current = { scopeKey, space: live };
-  } else if (live && (route !== "workbench" || !held.current.space)) {
+  } else if (live && (route === "mail" || !held.current.space)) {
     held.current.space = live;
   }
-  const space = route === "workbench" ? held.current.space || live : live;
+  const space = held.current.space || live;
   const id = mailKey(
     data.uid,
     access.org ?? location.origin,
@@ -82,6 +92,15 @@ export function MailKeepAlive({ children }: { children: ReactNode }) {
   );
   const [commands, setCommands] = useState<{ id: string; value: Commands }>();
   const enabled = allowed && !!space;
+  const seenScope = useRef(scopeKey);
+  useEffect(() => onNavigationReset(() => clearAllComposeSnaps()), []);
+  useEffect(() => {
+    if (!allowed) clearAllComposeSnaps();
+    if (seenScope.current !== scopeKey) {
+      clearAllComposeSnaps();
+      seenScope.current = scopeKey;
+    }
+  }, [allowed, scopeKey]);
   return (
     <MailContext.Provider value={enabled && commands?.id === id ? commands.value : null}>
       {enabled && (
@@ -113,6 +132,9 @@ function Panel({
   const access = useNavigationAccess();
   const [identity, setIdentity] = useState("");
   const [ready, setReady] = useState(false);
+  const [subjectIssue, setSubjectIssue] = useState("");
+  const restored = useRef("");
+  const composeOpen = useRef(false);
   const [invalid, lock] = useState(false);
   const [pending, setPending] = useState<Pending>();
   const pendingRef = useRef<Pending | undefined>(undefined);
@@ -126,13 +148,14 @@ function Panel({
     setIdentity("");
     target.current = undefined;
     mailbox.current = "";
+    if (identity) clearComposeSnap(identity);
     setPending(undefined);
     setDisplay(undefined);
     pendingRef.current?.finish(result(pendingRef.current.req.requestId, "denied"));
     pendingRef.current = undefined;
     bind(undefined);
     cache.removeQueries({ queryKey: ["torchling", data.uid, "torchlink", space] });
-  }, [cache, data.uid, space, bind]);
+  }, [cache, data.uid, space, bind, identity]);
   useLayoutEffect(() => {
     const current = new AbortController();
     controller.current = current;
@@ -285,6 +308,89 @@ function Panel({
       setPending(entry);
     });
   };
+  useLayoutEffect(() => {
+    if (!identity) return;
+    const snap = readComposeDom();
+    if (snap) {
+      writeComposeSnap(identity, snap);
+      composeOpen.current = true;
+    }
+    if (!visible) {
+      restored.current = "";
+      return;
+    }
+    if (snap) return;
+    const held = readComposeSnap(identity);
+    if (!held) return;
+    const mount = handle.current;
+    if (!mount || restored.current === identity) return;
+    restored.current = identity;
+    mount.openDraft({
+      mode: "new",
+      senderMode: "human",
+      to: splitAddr(held.to),
+      cc: splitAddr(held.cc),
+      subject: held.subject,
+      body: held.body,
+    });
+  }, [visible, identity, ready]);
+  useEffect(() => {
+    if (!visible || !identity) return;
+    const persist = () => {
+      const snap = readComposeDom();
+      if (!snap) return;
+      writeComposeSnap(identity, snap);
+      composeOpen.current = true;
+    };
+    const check = () => {
+      const subject = document.querySelector<HTMLInputElement>("#compose-subject")?.value ?? "";
+      setSubjectIssue(subject ? titleIssue(subject, 200, "主题") : "");
+    };
+    const onClick = (event: MouseEvent) => {
+      if (!(event.target as Element | null)?.closest("[data-mail-workspace]")) return;
+      const button = (event.target as Element | null)?.closest("button");
+      if (!button || !/发送邮件|分别发送/.test(button.textContent ?? "")) return;
+      const subject = document.querySelector<HTMLInputElement>("#compose-subject")?.value ?? "";
+      const issue = subject.trim() ? titleIssue(subject, 200, "主题") : "";
+      if (!issue) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setSubjectIssue(issue);
+    };
+    const onInput = (event: Event) => {
+      const id = (event.target as HTMLElement | null)?.id;
+      if (id === "compose-subject") check();
+      if (
+        id === "compose-subject" ||
+        id === "compose-body" ||
+        id === "compose-to" ||
+        id === "compose-cc"
+      )
+        persist();
+    };
+    const watch = new MutationObserver(() => {
+      if (!visible) return;
+      const open = !!document.querySelector("#compose-subject");
+      if (open) {
+        persist();
+        return;
+      }
+      if (composeOpen.current) {
+        clearComposeSnap(identity);
+        composeOpen.current = false;
+        restored.current = "";
+      }
+    });
+    persist();
+    watch.observe(document.body, { childList: true, subtree: true });
+    document.addEventListener("click", onClick, true);
+    document.addEventListener("input", onInput, true);
+    return () => {
+      watch.disconnect();
+      document.removeEventListener("click", onClick, true);
+      document.removeEventListener("input", onInput, true);
+    };
+  }, [visible, identity]);
   if (invalid)
     return visible ? (
       <Button
@@ -300,6 +406,7 @@ function Panel({
   return (
     <>
       <div
+        data-mail-workspace=""
         inert={!active}
         hidden={!active}
         className={
@@ -314,6 +421,11 @@ function Panel({
           <Button className="self-end" variant="ghost" onClick={() => setDisplay(undefined)}>
             返回工作台
           </Button>
+        )}
+        {subjectIssue && visible && (
+          <p role="alert" className="px-4 py-2 text-body-sm text-destructive">
+            {subjectIssue}
+          </p>
         )}
         <MailSlot
           key={id}

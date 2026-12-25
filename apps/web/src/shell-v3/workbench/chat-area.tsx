@@ -324,7 +324,7 @@ export function WorkbenchChatArea({
                     <Link
                       aria-label="治理提案与审计记录"
                       title="治理提案与审计记录"
-                      className="shrink-0 rounded-lg p-2 text-muted-foreground hover:bg-accent hover:text-foreground"
+                      className="grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground sm:size-9"
                       state={{ userId, leader: active.id, threadId: active.threadId }}
                       to={
                         "/w/org/ai-workflow?" +

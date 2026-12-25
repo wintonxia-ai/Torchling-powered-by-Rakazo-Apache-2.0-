@@ -1078,3 +1078,147 @@ it("shows a Chinese message when no authorized bot can receive an internal forwa
   expect(forward.disabled).toBe(true);
   expect(document.body.textContent).not.toContain("Fwd:");
 });
+
+it("PECR-LOG-001 completes internal forward to a deputy bot with 200 and keeps Mail healthy on 403 denial", async () => {
+  const thread = {
+    id: "t1",
+    folder: "inbox",
+    unread: false,
+    pending: false,
+    starred: false,
+    labels: [],
+    fromName: "供应商",
+    fromEmail: "vendor@example.invalid",
+    participants: ["me@example.invalid"],
+    timeLabel: "09:00",
+    subject: "报价",
+    snippet: "请核对",
+    verificationLevel: "E2",
+    verifyLabel: "外部",
+    botHandling: false,
+    botQueuedAutoReplies: 0,
+    humanTakenOver: true,
+    noticeType: "none",
+    noticeText: "",
+    messages: [
+      {
+        id: "m1",
+        outgoing: false,
+        senderDisplay: "供应商",
+        senderEmail: "vendor@example.invalid",
+        timeLabel: "09:00",
+        sentAtIso: "2026-12-15T01:00:00Z",
+        bodyText: "请核对报价",
+        attachments: [],
+      },
+    ],
+    securityDetails: {
+      atSendTime: "now",
+      currentStatus: "ok",
+      coverageGap: "",
+      inboundDomainCheck: {
+        level: "E2",
+        spf: "pass",
+        dkim: "pass",
+        dmarc: "pass",
+        summary: "ok",
+      },
+    },
+  };
+  let denyForward = false;
+  const serve = request.getMockImplementation()!;
+  request.mockImplementation(async (input, init) => {
+    const url = String(input);
+    if (url === "/api/v1/torchling/workbench")
+      return Response.json({
+        uid: "u",
+        personal: [{ botId: "deputy-bot", name: "副 Bot", spaceId: "home", label: "副 Bot" }],
+        organizations: [],
+        supervision: [],
+      });
+    if (url === `${base}/mail/actions/internal-forward`) {
+      if (denyForward)
+        return Response.json({ error: "BOT_INTERNAL_FORWARD_FORBIDDEN" }, { status: 403 });
+      return Response.json({
+        thread: {
+          ...thread,
+          botHandling: true,
+          botId: "deputy-bot",
+          botName: "副 Bot",
+          internalForwardMeta: {
+            isInternalOnly: true,
+            sourceThreadId: "t1",
+            targetBotId: "deputy-bot",
+            targetBotName: "副 Bot",
+            targetBotMailbox: "deputy-bot@torchling.local",
+            hopCount: 1,
+            maxHops: 3,
+            visitedBotIds: ["deputy-bot"],
+            externalRecipientsStripped: true,
+          },
+        },
+        hopCount: 1,
+        maxHops: 3,
+        visitedBotIds: ["deputy-bot"],
+        externalRecipientsIsolated: true,
+        message:
+          "已内部转发给「副 Bot」，已写入该 Bot 内部会话（无需对外邮件域名，外部收件人已隔离）。",
+      });
+    }
+    if (url.startsWith(`${base}/mail/threads/t1`)) return Response.json(thread);
+    if (url.startsWith(`${base}/mail/threads`)) return Response.json([thread]);
+    if (url === `${base}/bots`) return Response.json([]);
+    if (url.startsWith(`${base}/mail/drafts`)) return Response.json([]);
+    return serve(input, init);
+  });
+
+  await show(mail);
+  await ready("报价");
+  await act(async () =>
+    [...host.querySelectorAll("button, [role='button'], div")]
+      .find((node) => node.textContent?.includes("报价"))
+      ?.dispatchEvent(new MouseEvent("click", { bubbles: true })),
+  );
+  await ready("内部转发给 Bot");
+  const forward = [...host.querySelectorAll("button")].find(
+    (button) => button.textContent === "内部转发给 Bot",
+  )!;
+  await act(async () => forward.click());
+  await vi.waitFor(() => expect(document.body.textContent).toContain("副 Bot"));
+  const deputy = [...document.body.querySelectorAll("button")].find((button) =>
+    button.textContent?.includes("副 Bot"),
+  )!;
+  await act(async () => deputy.click());
+  const confirm = [...document.body.querySelectorAll("button")].find(
+    (button) => button.textContent === "确认内部转发",
+  )!;
+  await act(async () => confirm.click());
+
+  await vi.waitFor(() => {
+    const handoff = host.querySelector('[data-testid="internal-forward-handoff"]');
+    expect(handoff?.textContent).toContain("已内部转发给「副 Bot」");
+    expect(handoff?.textContent).toContain("前往与 副 Bot 对话");
+  });
+
+  // Negative check: a 403 on internal-forward displays Chinese denial without bricking Mail view.
+  denyForward = true;
+  await act(async () => forward.click());
+  await vi.waitFor(() =>
+    expect(
+      document.body.querySelector('[data-testid="internal-forward-bot-deputy-bot"]'),
+    ).toBeTruthy(),
+  );
+  await act(async () =>
+    document.body
+      .querySelector<HTMLButtonElement>('[data-testid="internal-forward-bot-deputy-bot"]')!
+      .click(),
+  );
+  const confirmDenied = [...document.body.querySelectorAll("button")].find(
+    (button) => button.textContent === "确认内部转发",
+  )!;
+  await act(async () => confirmDenied.click());
+  await vi.waitFor(() => {
+    expect(document.body.textContent).toContain("无权向该 Bot 内部转发");
+  });
+  expect(host.textContent).not.toContain("无权访问企业邮箱");
+});

@@ -26,7 +26,8 @@ export function useDocumentMentions(draftKey: string, inline?: string) {
     draftKey === `bot:${card.botId}`;
   const [input, search] = useState("");
   const [offset, page] = useState(0);
-  const query = inline ?? "";
+  // Typing `@文`, `@文档`, or `@文件` opens the full readable file list instead of filtering by the literal trigger word.
+  const query = (inline ?? "").replace(/^(?:文档|文件|文)(?:\s+)?/u, "");
   useEffect(() => {
     search(query);
     page(0);

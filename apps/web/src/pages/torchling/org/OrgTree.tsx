@@ -49,7 +49,7 @@ export function OrgTree({
   return (
     <nav
       aria-label={searchLabel}
-      className="flex max-h-72 shrink-0 flex-col gap-3 border-e bg-dialog p-3 md:max-h-[76vh] md:w-[280px]"
+      className="flex max-h-72 w-full min-w-0 shrink-0 flex-col gap-3 border-e bg-dialog p-3 md:max-h-[76vh] md:w-[300px] lg:w-[320px]"
     >
       <Input
         value={query}
@@ -99,15 +99,21 @@ export function OrgTree({
                   toggle(node.id);
                 }
               }}
-              className="min-w-0 flex-1 gap-2 rounded-xl px-2 text-body-sm hover:bg-accent aria-pressed:bg-tone-jade/15 aria-pressed:text-tone-jade aria-pressed:ring-1 aria-pressed:ring-tone-jade/25"
+              title={node.name}
+              className="h-auto min-h-9 min-w-0 flex-1 gap-2 whitespace-normal rounded-xl px-2 py-1.5 text-body-sm hover:bg-accent aria-pressed:bg-tone-jade/15 aria-pressed:text-tone-jade aria-pressed:ring-1 aria-pressed:ring-tone-jade/25"
             >
-              <span className="min-w-0 flex-1 truncate text-start">{node.name}</span>
+              <span
+                className="line-clamp-2 min-w-0 flex-1 break-words text-start leading-snug"
+                title={node.name}
+              >
+                {node.name}
+              </span>
               {(node.kind === "bot" || node.kind === "human" || node.composition) && (
                 <Badge
                   variant={
                     node.kind === "bot" ? "violet" : node.kind === "human" ? "sky" : "outline"
                   }
-                  className="text-caption"
+                  className="shrink-0 text-caption"
                 >
                   {node.kind === "human" || node.kind === "bot"
                     ? memberKindLabel(node.kind)

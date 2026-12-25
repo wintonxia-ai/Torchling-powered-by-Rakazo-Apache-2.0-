@@ -88,6 +88,11 @@ let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 
 beforeEach(() => {
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   addedFiles.length = 0;
   uploadCallback = undefined;
@@ -145,6 +150,11 @@ it("offers 原生协作文档 (.torchdoc) in micro-disk 新建文档, creates va
       { value: "txt", label: "纯文本" },
     ]),
   );
+  expect(document.body.textContent).toContain("轻量极速多人实时共编");
+  expect(document.body.textContent).toContain("适合对外正式文稿和复杂排版");
+  expect(document.body.textContent).toContain("适合数字、清单和公式计算");
+  expect(document.body.textContent).toContain("适合路演和汇报幻灯片");
+  expect(document.body.textContent).toContain("适合写带标题和列表的说明");
 
   await act(async () => {
     const input = document.querySelector<HTMLInputElement>('input[aria-label="名称"]')!;
@@ -238,4 +248,57 @@ it("avoids duplicating the .torchdoc extension when user already typed it", asyn
   expect(addedFiles[0]!.name).toBe("已含后缀.torchdoc");
   const json = JSON.parse(await addedFiles[0]!.text());
   expect(json.content[0].content[0].text).toBe("已含后缀");
+});
+
+it("shows a Chinese error for oversized or script document names", async () => {
+  await act(async () =>
+    root.render(
+      <FilePane
+        space={{
+          id: "677e5ea9-9302-4177-9dc8-35675ba1c47c",
+          native: "b553fb46-1ee1-4af7-9e8f-c16dd6855254",
+          name: "500kW项目空间",
+          kind: "project",
+          permission: "manage",
+          authority: false,
+          owner_access: false,
+          quota: 1024 * 1024,
+          used: 0,
+        }}
+        page={{ rows: [], folders: [] }}
+        view=""
+        parent={null}
+        request={vi.fn()}
+        open={vi.fn()}
+        refresh={vi.fn()}
+        denied={vi.fn()}
+      />,
+    ),
+  );
+  const createBtn = [...document.querySelectorAll("button")].find(
+    (b) => b.textContent?.trim() === "新建文档",
+  );
+  await act(async () => createBtn!.click());
+  const input = document.querySelector<HTMLInputElement>('input[aria-label="名称"]')!;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  await act(async () => {
+    setter.call(input, "a".repeat(201));
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () =>
+    [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "确定")!.click(),
+  );
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe("名称不能超过 200 个字符。");
+  expect(addedFiles).toHaveLength(0);
+  await act(async () => {
+    setter.call(input, "<script>alert(1)</script>");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () =>
+    [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "确定")!.click(),
+  );
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    "名称不能包含脚本标签或尖括号。",
+  );
+  expect(document.querySelector("script")).toBeNull();
 });

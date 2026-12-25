@@ -13,6 +13,7 @@ import { useEffect, useRef, useState } from "react";
 import { TorchlingModal } from "../../../components/TorchlingModal";
 import { useSave } from "../../../lib/query/query";
 import { SpaceRpcProvider } from "../../../lib/query/space-rpc";
+import { titleIssue } from "../../../lib/title-guard";
 import { useLiveRefresh } from "../../../stage-a/live/transport";
 import type { Scope, Slot } from "./EventGrid";
 import { changeBody, key, localInput, path, writeEvent } from "./EventGrid";
@@ -84,6 +85,7 @@ export function NativeForm({
   };
   const [title, setTitle] = useState(""),
     [notes, setNotes] = useState("");
+  const [titleError, setTitleError] = useState("");
   const [zone, setZone] = useState(() => Intl.DateTimeFormat().resolvedOptions().timeZone);
   const [allDay, toggle] = useState(slot.allDay);
   const [start, setStart] = useState(localInput(slot.start)),
@@ -178,6 +180,12 @@ export function NativeForm({
               disabled={save.pending || !title.trim() || !start || !end || invalid || !zone.trim()}
               onClick={() => {
                 if (creating.current || save.pending) return;
+                const issue = titleIssue(title, 200, "标题");
+                if (issue) {
+                  setTitleError(issue);
+                  return;
+                }
+                setTitleError("");
                 if (!title.trim() || !start || !end || invalid || !zone.trim()) return;
                 creating.current = true;
                 save.run();
@@ -195,10 +203,13 @@ export function NativeForm({
               id="event-title"
               required
               value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              maxLength={200}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                setTitleError("");
+              }}
             />
           </Field>
+          {titleError && <p role="alert">{titleError}</p>}
           <FieldLabel className="flex items-center gap-2">
             <Checkbox checked={allDay} onCheckedChange={(v) => toggle(!!v)} />
             全天

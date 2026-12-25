@@ -119,37 +119,58 @@ function Branch({
         </Button>
         <Link
           className="flex min-w-0 flex-1 items-center gap-2 py-2 pe-2 text-body-sm font-medium"
+          title={name}
           to={path}
         >
-          <span className="flex-1 truncate">{name}</span>
+          <span
+            className="line-clamp-2 min-w-0 flex-1 break-words text-start leading-snug"
+            title={name}
+          >
+            {name}
+          </span>
           {paused && (
-            <span className="rounded-full bg-muted px-2 py-0.5 text-caption text-muted-foreground">
+            <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-caption text-muted-foreground">
               已暂停
             </span>
           )}
-          <Badge variant="outline">{items.length}</Badge>
+          <Badge className="shrink-0" variant="outline">
+            {items.length}
+          </Badge>
         </Link>
       </div>
       {expanded && (
         <div className="ms-4 border-s ps-2">
-          {items.map((b) => (
-            <Button
-              key={b.id}
-              variant="ghost"
-              title={`${b.name}　${roleName(b)}`}
-              className="w-full justify-start gap-1 px-1"
-              onClick={() => openBot(b.id)}
-            >
-              <BotAvatar size={22} identity={b.id} color={b.color} />
-              <span className="min-w-0 flex-1 truncate text-start">{b.name}</span>
-              <span
-                className="max-w-24 truncate rounded-full bg-muted px-2 py-0.5 text-caption text-muted-foreground"
-                title={roleName(b)}
+          {items.map((b) => {
+            const roleLabel =
+              b.main && !b.pending ? (b.kind === "private" ? "主 Bot" : "负责人") : roleName(b);
+            return (
+              <Button
+                key={b.id}
+                variant="ghost"
+                title={`${b.name}　${roleName(b)}`}
+                className="h-auto min-h-9 w-full items-start justify-start gap-2 whitespace-normal px-1.5 py-1.5"
+                onClick={() => openBot(b.id)}
               >
-                {b.main && !b.pending ? (b.kind === "private" ? "主 Bot" : "负责人") : roleName(b)}
-              </span>
-            </Button>
-          ))}
+                <span className="mt-0.5 shrink-0">
+                  <BotAvatar size={22} identity={b.id} color={b.color} />
+                </span>
+                <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5 text-start">
+                  <span
+                    className="line-clamp-2 w-full break-words text-body-sm leading-snug"
+                    title={b.name}
+                  >
+                    {b.name}
+                  </span>
+                  <span
+                    className="max-w-full truncate rounded-full bg-muted px-2 py-0.5 text-caption text-muted-foreground"
+                    title={roleName(b)}
+                  >
+                    {roleLabel}
+                  </span>
+                </span>
+              </Button>
+            );
+          })}
           {!items.length && <p className="p-2 text-body-sm text-muted-foreground">暂无可见 Bot</p>}
         </div>
       )}
@@ -644,7 +665,7 @@ function Directory({
       {creation.dialog}
       <nav
         aria-label="独立 Bot 目录"
-        className="min-w-0 shrink-0 space-y-2 border-b bg-dialog p-3 md:w-[260px] md:overflow-y-auto md:border-e md:border-b-0"
+        className="w-full min-w-0 shrink-0 space-y-2 border-b bg-dialog p-3 md:w-[300px] md:overflow-y-auto md:border-e md:border-b-0 lg:w-[320px] xl:w-[340px]"
       >
         <Branch
           id="private"

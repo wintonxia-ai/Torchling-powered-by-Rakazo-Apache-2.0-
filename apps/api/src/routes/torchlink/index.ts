@@ -1,10 +1,11 @@
-import type { Pool, PoolClient } from "@rakazo/db";
+import type { Pool, PoolClient, PrismaClient } from "@rakazo/db";
 import { enqueueBotTorchLinkLifecycleOnClient, runAsTenant } from "@rakazo/db";
 import type { Context, Hono } from "hono";
 import type { requestSessions } from "../../auth/request-session.js";
 import type { Scope } from "./assertion.js";
 import { configuration, issueAssertion } from "./assertion.js";
 import { attachmentPreview } from "./attachment-preview.js";
+import { handleInternalForwardToBot } from "./internal-forward.js";
 
 type Sessions = Pick<ReturnType<typeof requestSessions>, "readSession" | "requestSession">;
 const prefix = "/api/v1/torchlink/";
@@ -172,6 +173,7 @@ export function mountTorchLink(
   pool: Pool | undefined,
   org: string | null | undefined,
   origin: string,
+  prisma?: PrismaClient,
 ) {
   async function mailbox(c: Context, write: boolean) {
     c.header("Cache-Control", "private, no-store");
@@ -279,10 +281,32 @@ export function mountTorchLink(
     if (!validTarget(url.pathname) || (raw !== undefined && !validTarget(raw)))
       return c.json({ error: "INVALID_PATH" }, 400);
     // Only the native schedule routes may attest an event or disclose its delivery record.
-    if (
-      /^calendar\/invitations(?:\/|$)/i.test(decodeURIComponent(url.pathname.slice(prefix.length)))
-    )
+    const subpath = decodeURIComponent(url.pathname.slice(prefix.length));
+    if (/^calendar\/invitations(?:\/|$)/i.test(subpath))
       return c.json({ error: "USE_NATIVE_SCHEDULE" }, 403);
+    // Internal Bot forwarding decouples same-enterprise/same-space Bots from external mail domains.
+    if (req.method === "POST" && subpath === "mail/actions/internal-forward" && pool) {
+      const result = await handleInternalForwardToBot({
+        req,
+        scope,
+        pool,
+        prisma,
+      });
+      c.header("Access-Control-Expose-Headers", "X-CSRF-Token");
+      const outgoing = new Headers({
+        "Cache-Control": "private, no-store",
+        "Access-Control-Expose-Headers": "X-CSRF-Token",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+        "content-type": "application/json; charset=utf-8",
+      });
+      const csrf = result.headers?.get("x-csrf-token");
+      if (csrf) outgoing.set("x-csrf-token", csrf);
+      return new Response(JSON.stringify(result.body), {
+        status: result.status,
+        headers: outgoing,
+      });
+    }
     const upstream = config.base;
     upstream.pathname += "/" + url.pathname.slice(prefix.length);
     upstream.search = url.search;

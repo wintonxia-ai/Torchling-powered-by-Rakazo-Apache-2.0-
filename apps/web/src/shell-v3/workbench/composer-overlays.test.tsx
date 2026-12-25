@@ -316,3 +316,84 @@ it("lifts the /torch slash overlay at least 8px above the shortcut capsules", as
     HTMLElement.prototype.getBoundingClientRect = original;
   }
 });
+
+it("UX-2026-B2-05 hides internal English skill slugs in / overlay, shows Chinese summary, and keeps dispatch compatible", async () => {
+  const versionHash = "a".repeat(64);
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/composer"))
+        return Response.json({
+          kind: "private",
+          spaceId: "home",
+          threadId: "thread-1",
+          canEdit: true,
+          connectors: [],
+          policy: { mode: "ask_first", ask: [], never: [], connectors: [], revision: 1 },
+          terminal: null,
+          mentions: [{ id: "bot-2", name: "同事乙", kind: "Bot" }],
+          skills: [
+            {
+              id: "platform:gov:org-creator",
+              version: versionHash,
+              name: "torchling-org-creator",
+              key: "torchling-org-creator",
+            },
+            {
+              id: "builtin:enterprise-norm-designer",
+              version: versionHash,
+              name: "企业规范设计技能",
+              key: "torchling-enterprise-norm-designer",
+            },
+          ],
+        });
+      return Response.json({});
+    }),
+  );
+  await mountComposer();
+  const textarea = host.querySelector("textarea")!;
+  textarea.focus();
+  type(textarea, "/");
+  await vi.waitFor(() => {
+    const overlay = host.querySelector('section[aria-label="快捷操作"]');
+    expect(overlay?.textContent).toContain("AI 组织起草");
+  });
+  const overlay = host.querySelector('section[aria-label="快捷操作"]')!;
+  expect(overlay.textContent).toContain("在私人主 Bot 起草 AI 组织");
+  expect(overlay.textContent).toContain("企业规范设计技能");
+  expect(overlay.textContent).toContain("管理员在私人主 Bot 设计企业规范并提交确认卡");
+  expect(overlay.textContent).not.toContain("torchling-org-creator");
+  expect(overlay.textContent).not.toContain("torchling-enterprise-norm-designer");
+
+  // Picking the Chinese-labeled skill still inserts the canonical skill reference for dispatch.
+  const creatorBtn = [...overlay.querySelectorAll("button")].find((b) =>
+    b.textContent?.includes("AI 组织起草"),
+  )!;
+  await act(async () => creatorBtn.click());
+  expect(textarea.value).toContain("platform%3Agov%3Aorg-creator");
+  expect(textarea.value).toContain(versionHash);
+});
+
+it("UX-2026-B2-05 exposes @文档 micro-drive entry in @ overlay and inserts canonical document reference", async () => {
+  await mountComposer();
+  const textarea = host.querySelector("textarea")!;
+  textarea.focus();
+  type(textarea, "@");
+  await vi.waitFor(() => {
+    expect(host.querySelector('[data-testid="mention-document-entry"]')).toBeTruthy();
+    expect(host.textContent).toContain("周报.md");
+  });
+  const entry = host.querySelector<HTMLButtonElement>('[data-testid="mention-document-entry"]')!;
+  expect(entry.textContent).toContain("@文档");
+  expect(entry.textContent).toContain("引用微盘文件");
+
+  // Typing `@文档` keeps readable files visible instead of filtering for literal "文档".
+  type(textarea, "@文档");
+  await vi.waitFor(() => {
+    expect(host.textContent).toContain("周报.md");
+  });
+  const fileBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "周报.md")!;
+  await act(async () => fileBtn.click());
+  expect(textarea.value).toMatch(/^\[@文档 周报\.md\]\(\/w\/space\/private\?/u);
+});

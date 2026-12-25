@@ -28,11 +28,13 @@ import {
 } from "../../components/doc-host/ResumableUploadBar";
 import { visibleLabel } from "../../components/doc-host/types";
 import { Notice } from "../../components/Notice";
-
 import { TorchlingModal } from "../../components/TorchlingModal";
+import { useMedia } from "../../lib/pages/pages";
+import { titleIssue } from "../../lib/title-guard";
 import { SpaceMembers } from "./BotDriveAccess";
 import type { Item, Page, RequestFiles, Space } from "./client";
 import { ancestors, client, failure, fileParams, formatSize } from "./client";
+import { createDocHints, fileKind, middleEllipsis, officeDocScenes } from "./file-kind";
 
 type Props = {
   searching?: boolean;
@@ -78,8 +80,20 @@ function Thumbnail({ item, space }: { item: Item; space: Space }) {
   return url ? (
     <img src={url} alt="" className="size-full object-contain" />
   ) : (
-    <FileText className="size-12" />
+    <FileKindIcon item={item} className="size-12" />
   );
+}
+function FileKindIcon({
+  item,
+  className,
+}: {
+  item: Pick<Item, "name" | "media" | "folder">;
+  className: string;
+}) {
+  if (item.folder) return <Folder className={`${className} text-amber-600`} />;
+  const kind = fileKind(item.name, item.media);
+  const Icon = kind.Icon;
+  return <Icon className={`${className} ${kind.color}`} data-file-kind={kind.id} />;
 }
 function FileOperation({
   panel,
@@ -107,9 +121,12 @@ function FileOperation({
   const save = async () => {
     try {
       disable(true);
+      if (mode === "doc" || mode === "rename" || mode === "mkdir") {
+        const issue = titleIssue(name, 200, "名称");
+        if (issue) throw Error(issue);
+      }
       if (mode === "doc") {
         const trimmed = name.trim();
-        if (!trimmed) throw Error("请输入文件名");
         const title = trimmed.replace(/\.torchdoc$/i, "").trim() || trimmed;
         const body =
           type === "md"
@@ -127,11 +144,13 @@ function FileOperation({
                   ],
                 })
               : "\n";
-        const file = new File(
-          [body],
-          trimmed.toLowerCase().endsWith(`.${type}`) ? trimmed : `${trimmed}.${type}`,
-          { type: type === "md" ? "text/markdown" : "text/plain" },
-        );
+        const fileName = trimmed.toLowerCase().endsWith(`.${type}`)
+          ? trimmed
+          : `${trimmed}.${type}`;
+        if (fileName.length > 200) throw Error("名称不能超过 200 个字符。");
+        const file = new File([body], fileName, {
+          type: type === "md" ? "text/markdown" : "text/plain",
+        });
         picker?.add([file]);
       } else
         await perform(mode, {
@@ -188,16 +207,32 @@ function FileOperation({
             />
           )}
           {mode === "doc" && (
-            <OptionSelect
-              aria-label="文档格式"
-              value={type}
-              options={[
-                { value: "torchdoc", label: "原生协作文档 (.torchdoc)" },
-                { value: "md", label: "Markdown" },
-                { value: "txt", label: "纯文本" },
-              ]}
-              onValueChange={format}
-            />
+            <>
+              <OptionSelect
+                aria-label="文档格式"
+                value={type}
+                options={createDocHints.map(({ value, label }) => ({ value, label }))}
+                onValueChange={format}
+              />
+              <ul className="grid gap-2 text-body-sm text-muted-foreground">
+                {createDocHints.map((item) => (
+                  <li key={item.value}>
+                    <span className="font-medium text-foreground">{item.label}</span>
+                    {" · "}
+                    {item.hint}
+                  </li>
+                ))}
+              </ul>
+              <ul className="grid gap-2 text-body-sm text-muted-foreground">
+                {officeDocScenes.map((item) => (
+                  <li key={item.label}>
+                    <span className="font-medium text-foreground">{item.label}</span>
+                    {" · "}
+                    {item.hint}
+                  </li>
+                ))}
+              </ul>
+            </>
           )}
           {mode === "move" && (
             <OptionSelect
@@ -295,6 +330,7 @@ function FirstUpload({ create }: { create: () => void }) {
 }
 
 function Disk({ space, page, view, parent, request, open, refresh, denied, searching }: Props) {
+  const narrow = useMedia("(max-width: 639px)");
   const [grid, toggle] = useState(false);
   const [panel, show] = useState<Panel>();
   const [preview, inspect] = useState<Partial<Entry> & Pick<Entry, "name" | "size">>();
@@ -452,10 +488,11 @@ function Disk({ space, page, view, parent, request, open, refresh, denied, searc
           </SpaceGuide>
         ) : (
           <div
+            data-file-pane-list=""
             className={
               grid
-                ? "grid grid-cols-2 gap-3 py-4 lg:grid-cols-3 xl:grid-cols-4"
-                : "w-full max-w-3xl"
+                ? "grid w-full min-w-0 grid-cols-2 gap-3 py-4 lg:grid-cols-3 xl:grid-cols-4"
+                : "w-full min-w-0"
             }
           >
             {!grid && (
@@ -467,7 +504,8 @@ function Disk({ space, page, view, parent, request, open, refresh, denied, searc
               </div>
             )}
             {page.rows.map((item) => {
-              const Icon = item.folder ? Folder : FileText;
+              const label = visibleLabel(item.name);
+              const shown = narrow ? middleEllipsis(label) : label;
               return (
                 <article
                   key={item.id}
@@ -491,14 +529,19 @@ function Disk({ space, page, view, parent, request, open, refresh, denied, searc
                         {/^image\/(png|jpeg|gif|webp)$/i.test(item.media) && view !== "trash" ? (
                           <Thumbnail item={item} space={space} />
                         ) : (
-                          <Icon className="size-12" />
+                          <FileKindIcon item={item} className="size-12" />
                         )}
                       </div>
                     ) : (
-                      <Icon className="size-5 shrink-0 text-muted-foreground" />
+                      <FileKindIcon item={item} className="size-5 shrink-0" />
                     )}
-                    <span className="min-w-0 max-w-full truncate" title={visibleLabel(item.name)}>
-                      {visibleLabel(item.name)}
+                    <span
+                      className={
+                        narrow ? "min-w-0 max-w-full break-all" : "min-w-0 max-w-full truncate"
+                      }
+                      title={label}
+                    >
+                      {shown}
                     </span>
                   </button>
                   {!grid && (

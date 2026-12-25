@@ -43,7 +43,7 @@ export type Catalog = {
   policy: Policy;
   terminal: Terminal | null;
   mentions: { id: string; name: string; kind: string }[];
-  skills: { id: string; version: string; name: string; key: string }[];
+  skills: { id: string; version: string; name: string; key: string; description?: string }[];
 };
 export const modeName: Record<string, string> = {
   ask_first: "帮我批准",

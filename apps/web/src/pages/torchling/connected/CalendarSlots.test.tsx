@@ -481,3 +481,23 @@ it("does not close an open create dialog when the calendar account preview arriv
   );
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain("新建日程");
 });
+
+it("shows a Chinese error for oversized or script schedule titles", async () => {
+  await show([], false, true);
+  await act(async () =>
+    [...host.querySelectorAll("button")].find((b) => b.textContent === "新建日程")!.click(),
+  );
+  await fillTitle("a".repeat(201));
+  await act(async () =>
+    [...document.querySelectorAll("button")].find((b) => b.textContent === "创建日程")!.click(),
+  );
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe("标题不能超过 200 个字符。");
+  await fillTitle("<script>alert(1)</script>");
+  await act(async () =>
+    [...document.querySelectorAll("button")].find((b) => b.textContent === "创建日程")!.click(),
+  );
+  expect(document.querySelector('[role="alert"]')?.textContent).toBe(
+    "标题不能包含脚本标签或尖括号。",
+  );
+  expect(document.querySelector("#event-title script")).toBeNull();
+});

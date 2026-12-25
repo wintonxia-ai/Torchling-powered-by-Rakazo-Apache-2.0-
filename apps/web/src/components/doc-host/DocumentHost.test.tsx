@@ -6,6 +6,8 @@ import { PDFDict, PDFDocument, PDFHexString, PDFName } from "pdf-lib";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { Awareness } from "y-protocols/awareness";
+import * as Y from "yjs";
 import { createQueryRoot } from "../../lib/query/query-root.test-support";
 import { ChatFileZone } from "../rich-preview/ChatFileZone";
 import { annotatedCopy, region, rotateRect } from "./adapters/pdf-annotator-adapter";
@@ -29,6 +31,28 @@ import type { Callbacks, Conflict, Suggestion, Ticket } from "./types";
 import { annotationKey, annotationText, base, canComment, canEdit, visibleLabel } from "./types";
 
 vi.mock("pdfjs-dist", () => ({ GlobalWorkerOptions: {} }));
+type CollabOptions = {
+  document: Y.Doc;
+  onAuthenticated: (arg: { scope: string }) => void;
+  onSynced: (arg: { state: boolean }) => void;
+  onStateless: (arg: { payload: string }) => void;
+  onDisconnect: () => void;
+  onAuthenticationFailed: () => void;
+  onClose: () => void;
+};
+let collabSocket: CollabOptions | undefined;
+vi.mock("@hocuspocus/provider", () => ({
+  HocuspocusProvider: class {
+    awareness: Awareness;
+    constructor(options: CollabOptions) {
+      this.awareness = new Awareness(options.document);
+      collabSocket = options;
+    }
+    destroy() {
+      this.awareness.destroy();
+    }
+  },
+}));
 const prefix = "/api/v1/torchling/doc-stream/doc/";
 const file = { url: "/api/files/sample", name: "规范.md", size: 42, space: "demo" };
 function ticket(derivedPerm: Ticket["derivedPerm"] = "edit"): Ticket {
@@ -71,32 +95,34 @@ const callbacks: Callbacks = {
 };
 class Socket extends EventTarget {
   static last: Socket;
+  static auto = true;
   send = vi.fn();
   close = vi.fn();
   onopen?: () => void;
   onmessage?: (e: { data: string }) => void;
-  onclose?: () => void;
+  onclose?: (ev?: CloseEvent) => void;
   constructor() {
     super();
     Socket.last = this;
+    if (!Socket.auto) return;
     queueMicrotask(() => {
       this.onopen?.();
       this.dispatchEvent(new Event("open"));
       this.onmessage?.({
         data: JSON.stringify({
           type: "subscribed",
-          docId: "doc",
-          topic: ticket().wsRevokeChannel.topic,
+          docId: liveDoc,
+          topic: `doc.acl:org:${liveDoc}:member:session`,
         }),
       });
     });
   }
-  event(kind: string, topic = ticket().wsRevokeChannel.topic) {
+  event(kind: string, topic = `doc.acl:org:${liveDoc}:member:session`) {
     this.onmessage?.({
       data: JSON.stringify({
         kind,
         topic,
-        docId: "doc",
+        docId: liveDoc,
         newGlobalAclEpoch: 2,
         newUserAclEpoch: kind === "refresh" ? undefined : 5,
       }),
@@ -105,7 +131,11 @@ class Socket extends EventTarget {
 }
 const fetcher = vi.fn<typeof fetch>();
 let cleanup: (() => void) | undefined;
+let liveDoc = "doc";
 beforeEach(() => {
+  liveDoc = "doc";
+  Socket.auto = true;
+  collabSocket = undefined;
   vi.stubGlobal("fetch", fetcher.mockReset());
   vi.stubGlobal("WebSocket", Socket);
   vi.stubGlobal("matchMedia", () => ({
@@ -590,6 +620,162 @@ it("stops the active editor after losing the ACL socket", async () => {
   expect(document.querySelector(".ProseMirror")).toBeNull();
   expect(document.body.textContent).toContain("已停止写入");
 });
+it("stops a markdown editor on window offline", async () => {
+  await host("edit");
+  await act(async () => window.dispatchEvent(new Event("offline")));
+  expect(document.querySelector(".ProseMirror")).toBeNull();
+  expect(document.body.textContent).toContain("已停止写入");
+});
+async function torchHost() {
+  liveDoc = "44431122-f91e-4f93-a7aa-9350c1698329";
+  const expiresAt = new Date(Date.now() + 60000).toISOString();
+  const collab = {
+    engine: "yjs" as const,
+    mode: "edit" as const,
+    capabilities: ["view", "edit", "presence"],
+    expiresAt,
+    sessionUrl: `/api/v1/torchling/documents/${liveDoc}/collab/session`,
+    limits: { maxDocumentBytes: 8388608 },
+  };
+  fetcher.mockImplementation(async (input) => {
+    const path = String(input);
+    if (path.endsWith("tickets"))
+      return Response.json({
+        ok: true,
+        ticket: {
+          ...ticket("edit"),
+          docId: liveDoc,
+          fileName: "纪要.torchdoc",
+          ext: "torchdoc",
+          detectedMime: "text/plain",
+          saveUrl: undefined,
+          contentUrl: `/api/v1/torchling/doc-stream/${liveDoc}/content?rev=rev3`,
+          annotationsUrl: `/api/v1/torchling/doc-stream/${liveDoc}/annotations`,
+          wsRevokeChannel: {
+            topic: `doc.acl:org:${liveDoc}:member:session`,
+            subscriptionToken: "B".repeat(43),
+          },
+          collab,
+          ticketId: `ticket-${fetcher.mock.calls.length}`,
+        },
+      });
+    if (path.endsWith("/collab/session"))
+      return Response.json({
+        ok: true,
+        roomId: "fa018122-f91e-4f93-a7aa-9350c1698329",
+        token: "C".repeat(43),
+        expiresAt,
+        collab,
+      });
+    if (path.endsWith("annotations")) return Response.json({ annotations: [] });
+    return new Response("");
+  });
+  const root = createRoot(document.body.appendChild(document.createElement("div")));
+  cleanup = () => root.unmount();
+  await act(async () =>
+    root.render(
+      <DocumentHostModal
+        file={{
+          url: "/api/files/torchdoc",
+          name: "纪要.torchdoc",
+          size: 42,
+          space: "demo",
+          docId: liveDoc,
+        }}
+        close={vi.fn()}
+      />,
+    ),
+  );
+  await vi.waitFor(() => expect(collabSocket).toBeDefined());
+  const other = new Y.Doc();
+  const paragraph = new Y.XmlElement("paragraph");
+  const text = new Y.XmlText();
+  other.getXmlFragment("default").insert(0, [paragraph]);
+  paragraph.setAttribute("blockId", "p");
+  paragraph.insert(0, [text]);
+  text.insert(0, "原文");
+  await act(async () => {
+    Y.applyUpdate(collabSocket!.document, Y.encodeStateAsUpdate(other), "provider");
+    collabSocket!.onAuthenticated({ scope: "read-write" });
+    collabSocket!.onSynced({ state: true });
+  });
+  await vi.waitFor(() => expect(document.querySelector(".ProseMirror")).toBeTruthy());
+  return { other, text };
+}
+it("keeps a torchdoc editor mounted through window offline and ACL socket retry", async () => {
+  await torchHost();
+  await act(async () => window.dispatchEvent(new Event("offline")));
+  expect(document.querySelector(".ProseMirror")).toBeTruthy();
+  expect(document.body.textContent).toContain("原文");
+  await act(async () => Socket.last.onclose?.());
+  expect(document.querySelector(".ProseMirror")).toBeTruthy();
+  expect(document.body.textContent).not.toContain("已停止写入");
+});
+it("still blanks a torchdoc editor when read access is revoked", async () => {
+  await torchHost();
+  await act(async () => Socket.last.event("revoke_read"));
+  expect(document.querySelector(".ProseMirror")).toBeNull();
+  expect(document.body.textContent).toContain("已撤销");
+});
+it("retries a dropped torchdoc ACL socket without calling disconnect", async () => {
+  const disconnect = vi.fn();
+  const op = beginOpen();
+  liveDoc = "doc";
+  subscribe(ticket(), op.signal, vi.fn(), disconnect, undefined, true);
+  Socket.last.onopen?.();
+  Socket.last.onmessage?.({
+    data: JSON.stringify({
+      type: "subscribed",
+      topic: ticket().wsRevokeChannel.topic,
+      docId: "doc",
+    }),
+  });
+  const first = Socket.last;
+  await act(async () => first.onclose?.());
+  expect(disconnect).not.toHaveBeenCalled();
+  await vi.waitFor(() => expect(Socket.last).not.toBe(first), { timeout: 4000 });
+  op.cancel();
+});
+it.each([1008, 4000, 4999])("disconnects immediately on ACL socket close %s", async (code) => {
+  const disconnect = vi.fn();
+  const op = beginOpen();
+  liveDoc = "doc";
+  subscribe(ticket(), op.signal, vi.fn(), disconnect, undefined, true);
+  Socket.last.onopen?.();
+  Socket.last.onmessage?.({
+    data: JSON.stringify({
+      type: "subscribed",
+      topic: ticket().wsRevokeChannel.topic,
+      docId: "doc",
+    }),
+  });
+  const first = Socket.last;
+  await act(async () => first.onclose?.({ code } as CloseEvent));
+  expect(disconnect).toHaveBeenCalledOnce();
+  await new Promise((resolve) => setTimeout(resolve, 1200));
+  expect(Socket.last).toBe(first);
+  op.cancel();
+});
+it("disconnects a persist ACL socket after the retry window expires", async () => {
+  const disconnect = vi.fn();
+  const op = beginOpen();
+  liveDoc = "doc";
+  const soon = { ...ticket(), expiresAt: new Date(Date.now() + 1500).toISOString() };
+  subscribe(soon, op.signal, vi.fn(), disconnect, undefined, true);
+  Socket.last.onopen?.();
+  Socket.last.onmessage?.({
+    data: JSON.stringify({
+      type: "subscribed",
+      topic: soon.wsRevokeChannel.topic,
+      docId: "doc",
+    }),
+  });
+  await act(async () => Socket.last.onclose?.());
+  expect(disconnect).not.toHaveBeenCalled();
+  Socket.auto = false;
+  await vi.waitFor(() => expect(disconnect).toHaveBeenCalled(), { timeout: 4000 });
+  op.cancel();
+});
 it("prevents redisplay when a downgrade returns an obsolete user epoch", async () => {
   await host("edit");
   fetcher.mockResolvedValueOnce(Response.json({ docId: "doc" })).mockResolvedValueOnce(
@@ -945,4 +1131,26 @@ it("mounts Office from a single authenticated session without streaming the sour
   expect(JSON.parse(String(init?.body))).toEqual({ botId: "bot", conversationId: "chat" });
   expect(new Headers(init?.headers).get("authorization")).toBe(`Bearer ${t.scopeToken}`);
   expect(JSON.stringify(launch.ticket.collab)).not.toContain(token);
+});
+it("folds secondary preview actions into 更多工具 on a 390-wide viewport", async () => {
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    matches: String(query).includes("max-width: 700px"),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
+  await host("edit", true);
+  expect(document.querySelector('[aria-label="更多工具"]')).toBeTruthy();
+  expect(document.querySelector('[aria-label="下载原件"]')).toBeNull();
+  expect(document.querySelector('[aria-label="AI 协作"]')).toBeNull();
+  expect(document.querySelector("header")?.textContent).toContain("规范.md");
+  expect(document.querySelector('[aria-label="关闭预览"]')).toBeTruthy();
+  await act(async () =>
+    document.querySelector<HTMLButtonElement>('[aria-label="更多工具"]')!.click(),
+  );
+  const menu = document.querySelector('[role="menu"][aria-label="更多工具"]');
+  expect(menu).toBeTruthy();
+  expect(menu?.querySelector('[aria-label="下载原件"]')).toBeTruthy();
+  expect(menu?.querySelector('[aria-label="AI 协作"]')).toBeTruthy();
+  expect(menu?.querySelector('[aria-label="版本历史"]')).toBeTruthy();
+  expect(menu?.querySelector('[aria-label="更多"]')).toBeTruthy();
 });

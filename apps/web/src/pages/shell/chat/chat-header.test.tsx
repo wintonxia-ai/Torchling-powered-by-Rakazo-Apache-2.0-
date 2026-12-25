@@ -246,3 +246,60 @@ it("exposes group settings directly in the embedded workbench", () => {
   act(() => open.click());
   expect(toggle).toHaveBeenCalledOnce();
 });
+
+it("UX-2026-B2-09 preserves readable main bot title width and >=32px controls on 390px narrow screens", () => {
+  act(() =>
+    root.render(
+      <MemoryRouter>
+        <EnterpriseAccess.Provider value={{ uid: "u1", admin: true, evolutionEnabled: true }}>
+          <ChatHeader
+            embeddedActions={
+              <Link
+                to="/w/org/ai-workflow?scope=personal_home"
+                aria-label="治理提案与审计记录"
+                className="grid size-8 shrink-0 place-items-center"
+              >
+                历史
+              </Link>
+            }
+            inGroup={false}
+            active={
+              {
+                id: "main-bot",
+                spaceId: "home",
+                name: "Torchling 主助手",
+                color: BOT_COLORS[0],
+              } as Bot
+            }
+            activeGroup={undefined}
+            activeSnapshot={null}
+            phoneCallsEnabled
+            meetingsEnabled={false}
+            voiceReady
+            inCall={false}
+            panelOpen={false}
+            onOpenNavigation={vi.fn()}
+            onTogglePanel={vi.fn()}
+            onCall={vi.fn()}
+          />
+        </EnterpriseAccess.Provider>
+      </MemoryRouter>,
+    ),
+  );
+  const identity = container.querySelector<HTMLElement>('[data-testid="workbench-bot-identity"]')!;
+  expect(identity.getAttribute("title")).toBe("Torchling 主助手");
+  expect(identity.className).toContain("flex-1");
+  expect(identity.className).toContain("min-w-0");
+  expect(identity.textContent).toContain("Torchling 主助手");
+
+  const routines = container.querySelector<HTMLButtonElement>('[data-testid="routines-trigger"]')!;
+  expect(routines.className).toContain("h-8");
+  expect(routines.className).toContain("min-w-8");
+  expect(routines.querySelector("span")?.className).toContain("sr-only");
+  expect(routines.querySelector("span")?.className).toContain("sm:not-sr-only");
+
+  const navBtn = container.querySelector<HTMLButtonElement>("[data-navigation-trigger]")!;
+  expect(navBtn.className).toContain("size-8");
+  const callBtn = container.querySelector<HTMLButtonElement>('[data-testid="call-button"]')!;
+  expect(callBtn.className).toContain("size-8");
+});

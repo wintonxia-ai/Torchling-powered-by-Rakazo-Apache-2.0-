@@ -228,6 +228,7 @@ export function mountComposer(
                       version: row.version,
                       name: row.item.name,
                       key: `torchling-role-${row.item.slug}`,
+                      ...(row.item.description ? { description: row.item.description } : {}),
                     },
                   ]),
               ).values(),

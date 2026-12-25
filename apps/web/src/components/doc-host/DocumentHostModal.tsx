@@ -53,7 +53,7 @@ const diskLabels = new Map([
 const style = `
 [data-testid=doc-host] [data-modal-body]{overflow:hidden}
 [data-testid=doc-host] header{background:var(--card);border-bottom:1px solid var(--border)}
-[data-testid=doc-host] button{min-height:36px}
+[data-testid=doc-host] button{min-height:36px;min-width:32px}
 [data-testid=doc-host] :focus-visible{outline:2px solid var(--ring);outline-offset:-2px}
 [data-testid=doc-host] button[aria-pressed=true]{color:var(--sidebar-accent-foreground);background:var(--sidebar-accent)}
 .doc-prose{width:100%;min-width:0;max-width:none;box-sizing:border-box}
@@ -81,7 +81,9 @@ const style = `
 .doc-prose ::selection{background:var(--primary);color:var(--primary-foreground)}
 @media(max-width:700px){
 [data-testid=doc-host][data-full-screen=true]{border-radius:0}
-[data-testid=doc-host] header{padding:10px;gap:4px}
+[data-testid=doc-host] header{padding:10px;gap:4px;flex-wrap:nowrap;overflow:visible}
+[data-testid=doc-host] header [role=menu]{max-width:min(18rem,calc(100vw-1.5rem))}
+[data-testid=doc-host] header [role=menu] button{min-height:32px;min-width:32px}
 [data-testid=doc-host] header>div:first-of-type p,[data-testid=doc-host] .doc-wide{display:none}
 [data-testid=doc-host] .doc-tools{padding:4px;max-height:30dvh;overflow:auto}
 [data-testid=doc-host] .doc-drawer{position:absolute;inset:0;width:100%}
@@ -119,6 +121,7 @@ function DocumentHost({ file, close }: Props) {
   useTimeout(() => setTransfer(undefined), transfer?.done ? 4000 : null, transfer);
   const [full, toggle] = useState(false);
   const compact = useMedia("(max-width: 700px)");
+  const [tools, openTools] = useState(false);
   const [api, connect] = useState<Client>();
   const [source, sourceText] = useState<string>();
   const [copied, copy, copyFailed, clearCopy] = useCopyText();
@@ -153,6 +156,8 @@ function DocumentHost({ file, close }: Props) {
     opener?.closest<HTMLElement>("[role=list],ul,main,[data-file-list]"),
   );
   const t = api?.t;
+  const ticketRef = useRef(t);
+  ticketRef.current = t;
   const [output, setOutput] = useState<PreviewResult>();
   const [target, choose] = useState("");
   const destinations = usePreviewTargets(t, file.space);
@@ -241,9 +246,13 @@ function DocumentHost({ file, close }: Props) {
     },
     [deny, revoked],
   );
-  const offline = useCallback(() => deny("权限连接已断开，已停止写入。请重新连接后重试。"), [deny]);
+  const drop = useCallback(() => deny("权限连接已断开，已停止写入。请重新连接后重试。"), [deny]);
+  const offline = useCallback(() => {
+    if (ticketRef.current?.collab?.engine === "yjs") return;
+    drop();
+  }, [drop]);
   useEventListener(window, "offline", offline);
-  useTimeout(offline, !t && !failure ? 15000 : null, attempt);
+  useTimeout(drop, !t && !failure ? 15000 : null, attempt);
   useEventListener(window, "online", () => {
     if (failure) reopen(attempt.revisionId, attempt.mode);
   });
@@ -303,7 +312,7 @@ function DocumentHost({ file, close }: Props) {
       };
       await new Promise<void>((resolve, reject) => {
         signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-        subscribe(ticket, signal, revoked, offline, resolve);
+        subscribe(ticket, signal, revoked, drop, resolve, ticket.collab?.engine === "yjs");
       });
       requireActive(ticket, signal);
       const launch = await enterCollab(ref, ticket, signal);
@@ -390,7 +399,7 @@ function DocumentHost({ file, close }: Props) {
         },
         onAuthRevoked: revoked,
         onCollabFreeze: () => {
-          if (alive()) offline();
+          if (alive()) drop();
         },
         onCollabRevoked: (e) => {
           if (alive()) revoked({ ...e, reason: "权限变更" });
@@ -452,7 +461,7 @@ function DocumentHost({ file, close }: Props) {
     space,
     botId,
     conversationId,
-    offline,
+    drop,
     handleError,
     reopen,
     revoked,
@@ -472,6 +481,10 @@ function DocumentHost({ file, close }: Props) {
     if (merge) {
       compare(undefined);
       trigger.current?.focus();
+      return;
+    }
+    if (tools) {
+      openTools(false);
       return;
     }
     if (panel) {
@@ -623,6 +636,7 @@ function DocumentHost({ file, close }: Props) {
       aria-pressed={panel === key}
       size={key === "ai" || key === "history" ? "default" : "icon"}
       onClick={(e) => {
+        openTools(false);
         if (panel === key) {
           hide();
           return;
@@ -660,53 +674,94 @@ function DocumentHost({ file, close }: Props) {
       ))}
     </fieldset>
   );
-  const actions = t && (
+  const copyAction = source !== undefined && api && t?.canDownload && !dirty && (
+    <Button
+      variant="ghost"
+      size="icon"
+      className={compact ? "min-h-8 min-w-8" : ""}
+      aria-label={copied ? "已复制" : "复制原文"}
+      title="复制原文"
+      onClick={() => {
+        openTools(false);
+        try {
+          requireActive(t, api.signal);
+          void copy(source);
+        } catch (e) {
+          handleError(e);
+        }
+      }}
+    >
+      <Copy />
+    </Button>
+  );
+  const downloadAction = t?.canDownload && (
+    <Button
+      title="下载原件"
+      aria-label="下载原件"
+      variant="ghost"
+      size="icon"
+      className={compact ? "min-h-8 min-w-8" : ""}
+      disabled={pending}
+      onClick={() => {
+        openTools(false);
+        download();
+      }}
+    >
+      <Download />
+    </Button>
+  );
+  const fullscreenAction = (
+    <Button
+      variant="ghost"
+      size="icon"
+      aria-label={full ? "退出全屏" : "全屏"}
+      className={compact ? "min-h-8 min-w-8" : "doc-wide"}
+      onClick={() => {
+        openTools(false);
+        toggle(!full);
+      }}
+    >
+      {full ? <Minimize2 /> : <Maximize2 />}
+    </Button>
+  );
+  const secondaryTools = t && (
     <>
-      {source !== undefined && api && t.canDownload && !dirty && (
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label={copied ? "已复制" : "复制原文"}
-          title="复制原文"
-          onClick={() => {
-            try {
-              requireActive(t, api.signal);
-              void copy(source);
-            } catch (e) {
-              handleError(e);
-            }
-          }}
-        >
-          <Copy />
-        </Button>
-      )}
-      {nav("ai", Sparkles, true)}
-      {!compact && lineWidth}
-      {!compact && nav("history", History)}
-      {t.canDownload && (
-        <Button
-          title="下载原件"
-          aria-label="下载原件"
-          variant="ghost"
-          size="icon"
-          disabled={pending}
-          onClick={download}
-        >
-          <Download />
-        </Button>
-      )}
-      <Button
-        variant="ghost"
-        size="icon"
-        aria-label={full ? "退出全屏" : "全屏"}
-        className="doc-wide"
-        onClick={() => toggle(!full)}
-      >
-        {full ? <Minimize2 /> : <Maximize2 />}
-      </Button>
+      {copyAction}
+      {nav("ai", Sparkles, !compact)}
+      {lineWidth}
+      {nav("history", History)}
+      {downloadAction}
+      {fullscreenAction}
       {nav("details", MoreHorizontal)}
     </>
   );
+  const actions =
+    t &&
+    (compact ? (
+      <div className="relative">
+        <Button
+          variant="ghost"
+          className="min-h-8 min-w-8"
+          aria-label="更多工具"
+          aria-expanded={tools}
+          onClick={() => openTools(!tools)}
+        >
+          <MoreHorizontal />
+          更多工具
+        </Button>
+        {tools && (
+          <div
+            role="menu"
+            aria-label="更多工具"
+            className="absolute end-0 z-20 mt-1 grid min-w-44 gap-1 rounded-lg border bg-card p-2 shadow-md"
+          >
+            {secondaryTools}
+          </div>
+        )}
+      </div>
+    ) : (
+      secondaryTools
+    ));
   return (
     <TorchlingModal
       testId="doc-host"
@@ -789,12 +844,6 @@ function DocumentHost({ file, close }: Props) {
       }
     >
       <style>{style}</style>
-      {compact && t && !merge && (
-        <div className="flex flex-wrap items-center justify-between gap-1 border-b px-3 py-1">
-          {lineWidth}
-          {nav("history", History)}
-        </div>
-      )}
       {copyFailed && source !== undefined && t?.canDownload && !dirty && (
         <Textarea
           aria-label="手动复制原文"

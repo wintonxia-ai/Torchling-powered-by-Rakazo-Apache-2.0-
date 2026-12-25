@@ -32,6 +32,7 @@ import {
   HarnessControls,
   PermissionDialog,
 } from "../../torchling/permissions/GrokOrgPermissionsPanel";
+import { presentSlashSkill } from "../composer/slash-skill-display";
 import { useContextRing } from "./ContextRing";
 import { useGoalTarget } from "./GoalTarget";
 import type { Proposal } from "./PlanCard";
@@ -53,7 +54,15 @@ const modes = {
   },
 };
 type Mode = keyof typeof modes;
-type Item = { label: string; icon: ReactNode; run: () => void; hint?: string; group?: string };
+type Item = {
+  label: string;
+  icon: ReactNode;
+  run: () => void;
+  hint?: string;
+  description?: string;
+  group?: string;
+  searchText?: string;
+};
 type Props = {
   botId?: string;
   bindBot?: (id: string, name: string, start: number, end: number) => void;
@@ -263,6 +272,7 @@ function useActiveBar({
           ...(mailMention
             ? [
                 {
+                  group: "邮件与成员",
                   label: "邮件",
                   hint: "引用只读邮件",
                   icon: <AtSign size={16} />,
@@ -281,6 +291,7 @@ function useActiveBar({
             "run" in m
               ? m
               : {
+                  group: "邮件与成员",
                   label: m.name,
                   hint: m.kind,
                   icon: m.kind === "文件" ? <FileText size={16} /> : <AtSign size={16} />,
@@ -305,20 +316,26 @@ function useActiveBar({
             modeItem("goal"),
             { ...modeItem("teach"), label: "教它做任务" },
             modeItem("plan"),
-            ...(data?.skills ?? []).map((s) => ({
-              group: "已装备技能",
-              icon: <BookOpen size={16} />,
-              label: s.name,
-
-              run: () => {
-                setMode(undefined);
-                const prefix =
-                  typed && !popup ? text.slice(0, text.length - (typed[2]?.length ?? 0) - 1) : text;
-                change(skillReference(botId, s) + prefix);
-                close();
-                focus();
-              },
-            })),
+            ...(data?.skills ?? []).map((s) => {
+              const display = presentSlashSkill(s);
+              return {
+                group: "已装备技能",
+                icon: <BookOpen size={16} />,
+                label: display.title,
+                description: display.summary,
+                searchText: display.searchText,
+                run: () => {
+                  setMode(undefined);
+                  const prefix =
+                    typed && !popup
+                      ? text.slice(0, text.length - (typed[2]?.length ?? 0) - 1)
+                      : text;
+                  change(skillReference(botId, s) + prefix);
+                  close();
+                  focus();
+                },
+              } satisfies Item;
+            }),
             ...(data?.connectors ?? []).map((c) => ({
               group: "插件 / 连接器",
               label: c,
@@ -337,6 +354,7 @@ function useActiveBar({
   const rows = items.filter(
     (item) =>
       item.label.toLowerCase().includes(needle) ||
+      (item.searchText?.includes(needle) ?? false) ||
       (item.label === "压缩上下文" && "compact".startsWith(needle)),
   );
   function keyDown(e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) {
@@ -593,7 +611,7 @@ function useActiveBar({
                   onValueChange={setPlan}
                   options={plans.map((s) => ({
                     value: skillReference(botId, s),
-                    label: s.name,
+                    label: presentSlashSkill(s).title,
                   }))}
                 />
               </div>
@@ -743,16 +761,31 @@ function useActiveBar({
                   type="button"
                   variant="ghost"
                   className={
-                    "w-full justify-start gap-3 rounded-xl px-2.5 " +
+                    "h-auto w-full justify-start gap-3 rounded-xl px-2.5 py-2 " +
+                    (item.description ? "items-start " : "items-center ") +
                     (i === index ? "bg-muted" : "")
                   }
                   onPointerMove={() => setIndex(i)}
                   onClick={item.run}
                 >
-                  <span className="grid size-5 place-items-center">{item.icon}</span>
-                  <span className="flex-1 truncate text-left">{item.label}</span>
+                  <span
+                    className={
+                      "grid size-5 shrink-0 place-items-center " +
+                      (item.description ? "mt-0.5" : "")
+                    }
+                  >
+                    {item.icon}
+                  </span>
+                  <span className="min-w-0 flex-1 text-left">
+                    <span className="block truncate">{item.label}</span>
+                    {item.description && (
+                      <span className="block truncate text-caption font-normal text-muted-foreground">
+                        {item.description}
+                      </span>
+                    )}
+                  </span>
                   {item.hint && (
-                    <span className="text-caption font-normal text-muted-foreground">
+                    <span className="shrink-0 text-caption font-normal text-muted-foreground">
                       {item.hint}
                     </span>
                   )}

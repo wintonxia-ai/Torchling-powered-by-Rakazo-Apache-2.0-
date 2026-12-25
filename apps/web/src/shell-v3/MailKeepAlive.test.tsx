@@ -2,7 +2,7 @@
 import { toast } from "@rakazo/ui-web";
 import { act, useLayoutEffect, useState } from "react";
 import { MemoryRouter } from "react-router-dom";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createQueryRoot } from "../lib/query/query-root.test-support";
 import type { MailBridge } from "../pages/torchling/torchlink/mail-bridge";
 import { MailKeepAlive } from "./MailKeepAlive";
@@ -31,6 +31,7 @@ vi.mock("./workspace-context", () => ({
     denied: state.denied,
   }),
 }));
+const resets = vi.hoisted(() => new Set<() => void>());
 vi.mock("./navigation-cache", () => ({
   useNavigationAccess: () => ({
     uid: state.user,
@@ -39,6 +40,10 @@ vi.mock("./navigation-cache", () => ({
     permissionEpoch: state.permissionEpoch,
     blocked: state.blocked,
   }),
+  onNavigationReset: (listener: () => void) => {
+    resets.add(listener);
+    return () => resets.delete(listener);
+  },
 }));
 vi.mock("../pages/torchling/torchlink/slots", () => ({
   MailSlot: ({ bridge, uid, spaceId }: { bridge: MailBridge; uid: string; spaceId: string }) => {
@@ -74,6 +79,11 @@ beforeEach(() => {
     bridge: undefined,
   });
   state.probes.mockClear();
+  sessionStorage.clear();
+});
+afterEach(() => {
+  document.querySelector("#compose-subject")?.closest("form")?.remove();
+  sessionStorage.clear();
 });
 
 it("prewarms once, keeps the same instance hidden, and destroys it on changed scope, invalidation or revoked access", async () => {
@@ -128,7 +138,7 @@ it("prewarms once, keeps the same instance hidden, and destroys it on changed sc
     await render();
     state.epoch++;
     await render();
-    expect(state.disposed).toBe(4);
+    expect(state.disposed).toBe(3);
     expect(host.querySelector("[data-visibility]")?.textContent).toBe("v");
     await act(async () => {
       await state.bridge?.action({
@@ -139,7 +149,7 @@ it("prewarms once, keeps the same instance hidden, and destroys it on changed sc
         issuedAt: new Date().toISOString(),
       });
     });
-    expect(state.disposed).toBe(5);
+    expect(state.disposed).toBe(4);
     expect(host.querySelector("[data-visibility]")).toBeNull();
     state.epoch++;
     await render();
@@ -149,13 +159,13 @@ it("prewarms once, keeps the same instance hidden, and destroys it on changed sc
     await act(async () => {
       await state.bridge?.action({ ...ready, mailboxId: "other" });
     });
-    expect(state.disposed).toBe(6);
+    expect(state.disposed).toBe(5);
     expect(host.querySelector("[data-visibility]")).toBeNull();
     state.epoch++;
     await render();
     state.denied = true;
     await render();
-    expect(state.disposed).toBe(7);
+    expect(state.disposed).toBe(6);
   } finally {
     await act(async () => root.unmount());
   }
@@ -361,6 +371,141 @@ it("recovers a direct /w/workbench visit with no initial space, then enables @�
     expect(state.bridge?.visible).toBe(true);
     expect(state.mounts).toBe(1);
     expect(state.disposed).toBe(0);
+  } finally {
+    await close();
+  }
+});
+
+function composeForm() {
+  const form = document.createElement("form");
+  form.innerHTML =
+    '<input id="compose-to"><input id="compose-cc"><input id="compose-subject"><textarea id="compose-body"></textarea><button type="button">发送邮件</button>';
+  document.body.append(form);
+  return form;
+}
+
+it("restores a long unsent draft after leaving /w/mail and keeps it scoped to the current user", async () => {
+  state.route = "mail";
+  const openDraft = vi.fn();
+  const { host, render, close } = mailbox();
+  try {
+    await render();
+    await act(async () => {
+      await state.bridge?.action({
+        v: 1,
+        type: "mail.ready",
+        requestId: "start",
+        nonce: "n",
+        issuedAt: new Date().toISOString(),
+        mailboxId: "box",
+      });
+    });
+    state.bridge!.handle.current = { openDraft } as never;
+    const form = composeForm();
+    const body = "长草稿".repeat(3000);
+    await act(async () => {
+      form.querySelector<HTMLInputElement>("#compose-to")!.value = "a@example.test";
+      form.querySelector<HTMLInputElement>("#compose-subject")!.value = "季度方案";
+      form.querySelector<HTMLTextAreaElement>("#compose-body")!.value = body;
+      form.querySelector("#compose-body")!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    state.route = "calendar";
+    await render();
+    form.remove();
+    expect(
+      sessionStorage.getItem(
+        Object.keys(sessionStorage).find((key) => key.includes("mail.compose"))!,
+      ),
+    ).toContain("季度方案");
+    state.route = "mail";
+    await render();
+    expect(openDraft).toHaveBeenCalledWith(
+      expect.objectContaining({ subject: "季度方案", body, to: ["a@example.test"] }),
+    );
+    state.user = "v";
+    await render();
+    await act(async () => {
+      await state.bridge?.action({
+        v: 1,
+        type: "mail.ready",
+        requestId: "start",
+        nonce: "n",
+        issuedAt: new Date().toISOString(),
+        mailboxId: "box",
+      });
+    });
+    expect(openDraft).toHaveBeenCalledTimes(1);
+    expect(host.textContent).toContain("v");
+    expect(Object.keys(sessionStorage).filter((key) => key.includes("mail.compose"))).toEqual([]);
+  } finally {
+    await close();
+  }
+});
+
+it("shows a Chinese error when a mail subject is oversized or contains script markup", async () => {
+  state.route = "mail";
+  const { host, render, close } = mailbox();
+  try {
+    await render();
+    await act(async () => {
+      await state.bridge?.action({
+        v: 1,
+        type: "mail.ready",
+        requestId: "start",
+        nonce: "n",
+        issuedAt: new Date().toISOString(),
+        mailboxId: "box",
+      });
+    });
+    const form = composeForm();
+    const subject = form.querySelector<HTMLInputElement>("#compose-subject")!;
+    await act(async () => {
+      subject.value = "a".repeat(201);
+      subject.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe("主题不能超过 200 个字符。");
+    await act(async () => {
+      subject.value = "<script>alert(1)</script>";
+      subject.dispatchEvent(new Event("input", { bubbles: true }));
+      form.querySelector("button")!.click();
+    });
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe(
+      "主题不能包含脚本标签或尖括号。",
+    );
+    expect(document.querySelector("script")).toBeNull();
+  } finally {
+    await close();
+  }
+});
+
+it("clears compose drafts on logout navigation reset and ignores send clicks outside mail", async () => {
+  state.route = "mail";
+  const { host, render, close } = mailbox();
+  try {
+    await render();
+    await act(async () => {
+      await state.bridge?.action({
+        v: 1,
+        type: "mail.ready",
+        requestId: "start",
+        nonce: "n",
+        issuedAt: new Date().toISOString(),
+        mailboxId: "box",
+      });
+    });
+    const form = composeForm();
+    await act(async () => {
+      form.querySelector<HTMLInputElement>("#compose-subject")!.value = "季度方案";
+      form.querySelector<HTMLTextAreaElement>("#compose-body")!.value = "未发送正文";
+      form.querySelector("#compose-body")!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(Object.keys(sessionStorage).some((key) => key.includes("mail.compose"))).toBe(true);
+    form.querySelector("button")!.click();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    await act(async () => {
+      for (const listener of resets) listener();
+    });
+    expect(Object.keys(sessionStorage).filter((key) => key.includes("mail.compose"))).toEqual([]);
   } finally {
     await close();
   }

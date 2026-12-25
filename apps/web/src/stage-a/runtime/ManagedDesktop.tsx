@@ -68,6 +68,7 @@ export function ManagedDesktop({
         size="sm"
         aria-label="查看实时桌面"
         title="查看实时桌面"
+        className={chat ? "h-8 min-w-8 shrink-0 px-1.5 sm:h-9 sm:px-2.5" : undefined}
         onClick={() => show(true)}
       >
         <Monitor aria-hidden />

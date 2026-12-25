@@ -97,6 +97,10 @@ export function collabInternal(d: Docs, services: CollabServices, keys: Internal
           `default-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors ${parentOrigin}; script-src 'nonce-${nonce}' 'self'; connect-src 'self'; style-src 'unsafe-inline'; frame-src 'self'`,
         );
         c.header("Referrer-Policy", "no-referrer");
+        c.header(
+          "Permissions-Policy",
+          "camera=(), microphone=(), geolocation=(), payment=(), usb=(), accelerometer=(), gyroscope=(), magnetometer=(), display-capture=()",
+        );
         return c.html(`<!doctype html><html><head><meta charset="utf-8"><title>协作文档</title>
           <style>html,body,#editor{height:100%;margin:0}</style></head><body><div id="editor"></div>
           <script src="/web-apps/apps/api/documents/api.js"></script>

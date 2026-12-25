@@ -9,6 +9,7 @@ import type { PendingAttachment } from "../chat/chat-shared";
 import { MentionOptionIcon, slashActionLabel } from "./composer-mentions";
 import type { useHoldToTalk } from "./hold-to-talk";
 import { HoldToTalkControls } from "./hold-to-talk";
+import { isInternalSkillSlug, presentSlashSkill } from "./slash-skill-display";
 
 /** The files waiting to go with the next message, each with its remove button. */
 export function PendingAttachmentChips({
@@ -152,32 +153,41 @@ export function SlashPicker({
       data-testid="slash-picker"
       className="mb-2 overflow-hidden rounded-[14px] border border-border bg-muted"
     >
-      {skills.map((skill, index) => (
-        <button
-          id={`${listboxId}-option-${index}`}
-          key={skill.id}
-          type="button"
-          role="option"
-          aria-selected={index === activeIndex}
-          aria-label={t`Skill ${skill.name}`}
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => onSkill(skill)}
-          onMouseMove={() => onHighlight(`skill:${skill.id}`)}
-          className={`flex w-full items-center gap-3 px-4 py-2.5 text-start hover:bg-accent ${
-            index === activeIndex ? "bg-accent" : ""
-          }`}
-        >
-          <Box size={16} strokeWidth={1.7} className="shrink-0 text-muted-foreground" />
-          <span className="min-w-0">
-            <span dir="auto" className="block text-body text-foreground">
-              {skill.name}
+      {skills.map((skill, index) => {
+        const hideSlug =
+          isInternalSkillSlug(skill.name) ||
+          skill.id.startsWith("platform:") ||
+          skill.id.startsWith("builtin:");
+        const presented = hideSlug ? presentSlashSkill(skill) : null;
+        const label = presented?.title ?? skill.name;
+        const description = presented?.summary ?? truncateSlashDescription(skill.description);
+        return (
+          <button
+            id={`${listboxId}-option-${index}`}
+            key={skill.id}
+            type="button"
+            role="option"
+            aria-selected={index === activeIndex}
+            aria-label={t`Skill ${label}`}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => onSkill(skill)}
+            onMouseMove={() => onHighlight(`skill:${skill.id}`)}
+            className={`flex w-full items-center gap-3 px-4 py-2.5 text-start hover:bg-accent ${
+              index === activeIndex ? "bg-accent" : ""
+            }`}
+          >
+            <Box size={16} strokeWidth={1.7} className="shrink-0 text-muted-foreground" />
+            <span className="min-w-0">
+              <span dir="auto" className="block text-body text-foreground">
+                {label}
+              </span>
+              <span dir="auto" className="block truncate text-body-sm text-muted-foreground">
+                {description}
+              </span>
             </span>
-            <span dir="auto" className="block truncate text-body-sm text-muted-foreground">
-              {truncateSlashDescription(skill.description)}
-            </span>
-          </span>
-        </button>
-      ))}
+          </button>
+        );
+      })}
       {actions.map((action, actionIndex) => {
         const label = slashActionLabel(action.id);
         const index = skills.length + actionIndex;

@@ -83,7 +83,9 @@ async function send<T>(
           ? "文件校验失败"
           : response.status === 413
             ? "文件过大"
-            : "传输中断",
+            : response.status === 400
+              ? "文件名称无效或超过长度限制，请修改后重试。"
+              : "传输中断",
     );
   const result = response.status === 204 ? {} : await response.json();
   signal.throwIfAborted();

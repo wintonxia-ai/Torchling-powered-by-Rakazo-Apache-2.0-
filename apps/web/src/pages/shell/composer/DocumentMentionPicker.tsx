@@ -1,6 +1,7 @@
 import { Button, FieldError, Input } from "@rakazo/ui-web";
+import { FileText } from "lucide-react";
 import type { ReactNode } from "react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { DocumentMentionAction } from "../../../stage-a/live/Experience";
 import type { Choice } from "./document-mentions";
 import { documentText } from "./document-mentions";
@@ -29,6 +30,7 @@ export function DocumentMentionPicker({
   mention?: Mention;
 }) {
   const picker = useDocumentMentions(draftKey, disabled ? undefined : mention?.query);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const [index, select] = useState(0);
   const open = picker.enabled && !disabled && !!mention;
   const data = picker.list.data;
@@ -46,7 +48,22 @@ export function DocumentMentionPicker({
   if (!open) return toolbar ?? null;
   const action = (
     <section aria-label="可引用文档" className="grid min-w-0 gap-1 border-b p-1.5 text-body-sm">
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        data-testid="mention-document-entry"
+        className="w-full justify-start gap-2 rounded-xl px-2 font-medium"
+        onClick={() => searchInputRef.current?.focus()}
+      >
+        <FileText size={16} className="shrink-0 text-muted-foreground" aria-hidden="true" />
+        <span className="truncate">@文档</span>
+        <span className="ms-auto shrink-0 text-caption font-normal text-muted-foreground">
+          引用微盘文件
+        </span>
+      </Button>
       <Input
+        ref={searchInputRef}
         value={picker.query}
         aria-label="搜索文档"
         placeholder="搜索企业、项目和私人文档"

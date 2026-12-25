@@ -513,48 +513,123 @@ export function subscribe(
   onEvent: (event: HostEvent) => void,
   disconnect: () => void,
   subscribed?: () => void,
+  persist = false,
 ) {
-  const url = new URL(`${root}/documents/ws`, location.origin);
-  url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
-  const ws = new WebSocket(url);
   const { topic, subscriptionToken, chat } = t.wsRevokeChannel;
-  signal.addEventListener("abort", () => ws.close(), { once: true });
-  ws.onopen = () => {
-    if (!signal.aborted)
-      ws.send(
-        JSON.stringify({ type: "subscribe", ticketId: t.ticketId, topic, subscriptionToken, chat }),
-      );
+  let ws: WebSocket | undefined;
+  let opened = false;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let persistUntil = 0;
+  let persistWatch: ReturnType<typeof setTimeout> | undefined;
+  const policyClose = (code?: number) =>
+    code === 1008 || (typeof code === "number" && code >= 4000 && code <= 4999);
+  const stopPersist = () => {
+    persistUntil = 0;
+    if (persistWatch) clearTimeout(persistWatch);
+    persistWatch = undefined;
   };
-  ws.onmessage = ({ data }) => {
+  const open = () => {
     if (signal.aborted) return;
-    try {
-      const payload = JSON.parse(data);
-      const event = payload.wsEvent ?? payload;
-      if (event.type === "subscribed" && event.topic === topic && event.docId === t.docId) {
-        subscribed?.();
+    const url = new URL(`${root}/documents/ws`, location.origin);
+    url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
+    ws = new WebSocket(url);
+    let closed = false;
+    ws.onopen = () => {
+      if (!signal.aborted && !closed)
+        ws?.send(
+          JSON.stringify({
+            type: "subscribe",
+            ticketId: t.ticketId,
+            topic,
+            subscriptionToken,
+            chat,
+          }),
+        );
+    };
+    ws.onmessage = ({ data }) => {
+      if (signal.aborted || closed) return;
+      try {
+        const payload = JSON.parse(data);
+        const event = payload.wsEvent ?? payload;
+        if (event.type === "subscribed" && event.topic === topic && event.docId === t.docId) {
+          opened = true;
+          stopPersist();
+          subscribed?.();
+          return;
+        }
+        const kind =
+          event.clientDirective === "purge_and_blank_immediately" ? "revoke_read" : event.kind;
+        if (
+          event.topic !== topic ||
+          event.docId !== t.docId ||
+          !["revoke_read", "downgrade_readonly", "downgrade_comment", "refresh"].includes(kind)
+        )
+          return;
+        onEvent({
+          kind,
+          reason: "权限已变更",
+          newGlobalAclEpoch: event.newGlobalAclEpoch,
+          newUserAclEpoch: event.newUserAclEpoch,
+        });
+      } catch {
+        disconnect();
+      }
+    };
+    const lost = (ev?: CloseEvent) => {
+      if (signal.aborted) return;
+      if (policyClose(ev?.code)) {
+        closed = true;
+        if (retry) clearTimeout(retry);
+        retry = undefined;
+        disconnect();
         return;
       }
-      const kind =
-        event.clientDirective === "purge_and_blank_immediately" ? "revoke_read" : event.kind;
-      if (
-        event.topic !== topic ||
-        event.docId !== t.docId ||
-        !["revoke_read", "downgrade_readonly", "downgrade_comment", "refresh"].includes(kind)
-      )
+      if (closed) return;
+      closed = true;
+      if (persist && opened) {
+        if (!persistUntil) {
+          persistUntil = Math.min(Date.now() + 45000, Date.parse(t.expiresAt) || Date.now());
+          persistWatch = setTimeout(
+            () => {
+              persistWatch = undefined;
+              if (retry) clearTimeout(retry);
+              retry = undefined;
+              disconnect();
+            },
+            Math.max(0, persistUntil - Date.now()),
+          );
+        }
+        if (Date.now() >= persistUntil) {
+          stopPersist();
+          disconnect();
+          return;
+        }
+        retry ??= setTimeout(() => {
+          retry = undefined;
+          if (Date.now() >= persistUntil) {
+            stopPersist();
+            disconnect();
+            return;
+          }
+          open();
+        }, 1000);
         return;
-      onEvent({
-        kind,
-        reason: "权限已变更",
-        newGlobalAclEpoch: event.newGlobalAclEpoch,
-        newUserAclEpoch: event.newUserAclEpoch,
-      });
-    } catch {
+      }
       disconnect();
-    }
+    };
+    ws.onerror = () => lost();
+    ws.onclose = (ev) => lost(ev);
   };
-  ws.onclose = ws.onerror = () => {
-    if (!signal.aborted) disconnect();
-  };
+  signal.addEventListener(
+    "abort",
+    () => {
+      if (retry) clearTimeout(retry);
+      stopPersist();
+      ws?.close();
+    },
+    { once: true },
+  );
+  open();
   return ws;
 }
 

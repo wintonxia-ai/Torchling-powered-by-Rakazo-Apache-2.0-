@@ -516,6 +516,30 @@ body[data-torchling-workspace],
   }
 }
 
+/* Empty inbox: stretch the frozen TorchLink reading pane across the host canvas. */
+[data-mail-workspace] {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+[data-mail-workspace] .torchlink-mount-root,
+[data-mail-workspace] .torchlink-mount-root > .flex-1,
+[data-mail-workspace] .torchlink-mount-root .grid.h-full {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+}
+[data-mail-workspace] .torchlink-mount-root .flex.h-full.flex-col.items-center.justify-center {
+  align-items: stretch;
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 100%;
+  padding: 1.5rem;
+  text-align: start;
+  box-sizing: border-box;
+}
+
 /* Keep the transcript continuous from its floating header through the input. */
 .torch-main-canvas {
   & form.torch-card-elevated:has(textarea[data-slot="textarea"]) {

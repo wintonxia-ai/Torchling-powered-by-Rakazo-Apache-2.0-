@@ -258,6 +258,7 @@ export default function TipTapDoc(props: EditorProps) {
 }
 function NativeSession(props: EditorProps) {
   const [session, setSession] = useState<LiveEditor | null>(null);
+  const [reconnecting, setReconnecting] = useState(false);
   const initial = useRef(props);
   useLayoutEffect(() => {
     const current = initial.current;
@@ -269,7 +270,11 @@ function NativeSession(props: EditorProps) {
     if (signal.aborted) return;
     signal.addEventListener("abort", stop, { once: true });
     void import("./native-collaboration")
-      .then(({ startNative }) => startNative(current, current.collab!, abort.signal, setSession))
+      .then(({ startNative }) =>
+        startNative(current, current.collab!, abort.signal, setSession, (state) =>
+          setReconnecting(state === "reconnecting"),
+        ),
+      )
       .catch((error) => {
         if (!abort.signal.aborted) {
           current.callbacks.onCollabFreeze?.("session");
@@ -281,7 +286,17 @@ function NativeSession(props: EditorProps) {
       stop();
     };
   }, []);
-  return session ? <DocEditor {...props} editable={session.editable} live={session} /> : null;
+  if (!session) return null;
+  return (
+    <>
+      {reconnecting && (
+        <p role="status" className="bg-muted px-5 py-2 text-body-sm">
+          连接中断，正在重连，本地编辑将在恢复后自动同步
+        </p>
+      )}
+      <DocEditor {...props} editable={session.editable} live={session} />
+    </>
+  );
 }
 
 function DocEditor({

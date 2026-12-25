@@ -129,7 +129,7 @@ export function ChatHeader({
       data-testid="chat-header"
       className={
         embeddedActions
-          ? "absolute inset-x-0 top-0 z-10 flex min-w-0 items-center gap-1 border-b bg-dialog/95 px-2 py-2 backdrop-blur-md sm:gap-2 sm:px-4 [&>div:last-child]:ms-auto [&>div:last-child]:min-w-0 [&>div:last-child]:overflow-x-auto [&~div_[data-testid=message-bot-bubble]]:rounded-tl-sm [&~div_[data-testid=message-bot-bubble]]:border [&~div_[data-testid=message-bot-bubble]]:bg-card [&~div_[data-testid=message-user-bubble]]:rounded-tr-sm [&~div_[data-testid=message-user-bubble]]:border [&~div_[data-testid=message-user-bubble]]:border-tone-jade/25"
+          ? "absolute inset-x-0 top-0 z-10 flex min-w-0 items-center gap-0.5 border-b bg-dialog/95 px-1.5 py-1.5 backdrop-blur-md sm:gap-2 sm:px-4 sm:py-2 [&>div:last-child]:ms-auto [&>div:last-child]:min-w-0 [&>div:last-child]:overflow-x-auto [&~div_[data-testid=message-bot-bubble]]:rounded-tl-sm [&~div_[data-testid=message-bot-bubble]]:border [&~div_[data-testid=message-bot-bubble]]:bg-card [&~div_[data-testid=message-user-bubble]]:rounded-tr-sm [&~div_[data-testid=message-user-bubble]]:border [&~div_[data-testid=message-user-bubble]]:border-tone-jade/25"
           : "pointer-events-none absolute inset-x-0 top-0 z-10 grid max-md:bg-background grid-cols-[1fr_minmax(0,auto)_1fr] items-center gap-2 px-3 pt-2 pb-3 md:px-[22px] [&_button]:pointer-events-auto"
       }
     >
@@ -141,7 +141,7 @@ export function ChatHeader({
           data-navigation-trigger=""
           aria-label={t`Open navigation`}
           onClick={onOpenNavigation}
-          className="app-no-drag md:hidden"
+          className="app-no-drag size-8 shrink-0 sm:size-10 md:hidden"
         >
           <Menu strokeWidth={1.75} className="size-4.5" />
         </Button>
@@ -150,16 +150,19 @@ export function ChatHeader({
       {embeddedBot ? (
         <div
           data-testid="workbench-bot-identity"
-          className="flex min-w-0 items-center gap-2 rounded-full bg-card px-2 py-1"
+          title={active.name}
+          className="flex min-w-0 flex-1 items-center gap-1.5 rounded-full bg-card px-1 py-1 sm:flex-initial sm:gap-2 sm:px-2"
         >
-          <BotAvatar
-            avatarSet={active.avatarSet}
-            color={active.color}
-            identity={active.id}
-            size={26}
-            status={active.status}
-          />
-          <span className="truncate text-body-lg font-medium" dir="auto">
+          <span className="shrink-0">
+            <BotAvatar
+              avatarSet={active.avatarSet}
+              color={active.color}
+              identity={active.id}
+              size={26}
+              status={active.status}
+            />
+          </span>
+          <span className="min-w-0 truncate text-body font-medium sm:text-body-lg" dir="auto">
             {active.name}
           </span>
         </div>
@@ -215,7 +218,7 @@ export function ChatHeader({
       <div
         className={
           embeddedBot
-            ? "flex max-w-3/5 shrink-0 items-center gap-1 sm:gap-2"
+            ? "flex max-w-[46%] shrink-0 items-center gap-0.5 sm:max-w-3/5 sm:gap-2"
             : "flex items-center justify-self-end gap-2"
         }
       >
@@ -224,8 +227,10 @@ export function ChatHeader({
             variant="ghost"
             size="sm"
             data-testid="routines-trigger"
+            aria-label={t`Routines`}
+            title={t`Routines`}
             aria-expanded={panelOpen}
-            className="app-no-drag shrink-0 text-muted-foreground aria-expanded:bg-accent aria-expanded:text-foreground"
+            className="app-no-drag h-8 min-w-8 shrink-0 px-1.5 text-muted-foreground aria-expanded:bg-accent aria-expanded:text-foreground sm:h-9 sm:px-2.5"
             onClick={() => {
               // Only the editor's own Back and Close controls can discard a draft.
               const drawer = openDrawer.current;
@@ -237,9 +242,9 @@ export function ChatHeader({
               aria-hidden
               data-icon="inline-start"
               strokeWidth={1.75}
-              className="@max-xs/workbench:hidden"
+              className="size-4 shrink-0"
             />
-            {t`Routines`}
+            <span className="sr-only sm:not-sr-only">{t`Routines`}</span>
           </Button>
         ) : null}
         {embeddedBot && desktopAction}
@@ -262,7 +267,7 @@ export function ChatHeader({
               onClick={() => onCall(active)}
               data-active={inCall ? "" : undefined}
               data-voice-ready={voiceReady ? "" : undefined}
-              className="app-no-drag"
+              className="app-no-drag size-8 shrink-0 sm:size-10"
             >
               <Phone strokeWidth={1.75} className="size-4.5" />
             </Button>
@@ -299,7 +304,7 @@ function MeetingsControl({ botId }: { botId: string }) {
           size="icon-lg"
           aria-label={t`Meetings`}
           onClick={() => setView("meetings")}
-          className="app-no-drag"
+          className="app-no-drag size-8 shrink-0 sm:size-10"
         >
           <Video strokeWidth={1.75} className="size-4.5" />
         </Button>

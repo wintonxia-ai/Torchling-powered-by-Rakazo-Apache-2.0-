@@ -11,12 +11,14 @@ import type { EditorProps, Ticket } from "./types";
 type Options = {
   name: string;
   url: string;
-  token: string;
+  token: string | (() => string | Promise<string>);
   document: Y.Doc;
   onAuthenticated: (arg: { scope: string }) => void;
   onSynced: (arg: { state: boolean }) => void;
   onStateless: (arg: { payload: string }) => void;
   onDisconnect: () => void;
+  onAuthenticationFailed: () => void;
+  onClose: () => void;
 };
 let socket: Options | undefined;
 const destroyed = vi.fn();
@@ -166,7 +168,8 @@ it("uses a credential-free WSS path, shared fragment and a personal undo stack",
   expect(headers.get("content-type")).toBe("application/json");
   expect(new URL(s.url).pathname).toBe("/api/v1/torchling/documents/collab/yjs");
   expect(new URL(s.url).search).toBe("");
-  expect(s.token).toBe("short");
+  expect(typeof s.token).toBe("function");
+  expect(await (s.token as () => Promise<string>)()).toBe("short");
   expect(editor().getText()).toBe("original");
   const names = editor().extensionManager.extensions.map((e) => e.name);
   expect(names).toContain("collaborationCursor");
@@ -204,15 +207,72 @@ it.each(["refresh", "downgrade_readonly", "downgrade_comment", "revoke_read"])(
     else expect(p.callbacks.onCollabRefresh).toHaveBeenCalledWith(event);
   },
 );
-it.each([true, false])("disconnect checks durable receipt, received=%s", async (received) => {
-  const { p, s } = await open();
+it("keeps the editor mounted across a transient disconnect and merges offline edits", async () => {
+  const { p, s, other, text } = await open();
   await act(async () => {
-    editor().commands.insertContent("me");
-    s.onSynced({ state: true });
-    if (received) s.onStateless({ payload: JSON.stringify({ type: "persisted", stateSeq: 1 }) });
+    editor().commands.insertContentAt(1, "me");
     s.onDisconnect();
   });
-  expect(p.callbacks.onCollabFreeze).toHaveBeenCalledWith("disconnect");
+  expect(host.querySelector(".ProseMirror")).toBeTruthy();
+  expect(s.document.isDestroyed).toBe(false);
+  expect(destroyed).not.toHaveBeenCalled();
+  expect(p.callbacks.onCollabFreeze).not.toHaveBeenCalled();
+  expect(host.textContent).toContain("连接中断，正在重连，本地编辑将在恢复后自动同步");
+  await act(async () => {
+    editor().commands.insertContent("离线续打");
+    text.insert(text.length, "远端");
+    Y.applyUpdate(s.document, Y.encodeStateAsUpdate(other), "provider");
+    s.onAuthenticated({ scope: "read-write" });
+    s.onSynced({ state: true });
+  });
+  expect(editor().getText()).toContain("离线续打");
+  expect(editor().getText()).toContain("远端");
+  expect(host.querySelector(".ProseMirror")).toBeTruthy();
+});
+it("mints a fresh one-time token on reconnect and ends on 401, 403 or room mismatch", async () => {
+  const { p, s } = await open();
+  const first = await (s.token as () => Promise<string>)();
+  expect(first).toBe("short");
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ roomId, token: "next-token", expiresAt }));
+  expect(await (s.token as () => Promise<string>)()).toBe("next-token");
+  expect(fetch).toHaveBeenCalledTimes(2);
+  vi.mocked(fetch).mockResolvedValueOnce(new Response("no", { status: 401 }));
+  await expect((s.token as () => Promise<string>)()).rejects.toBeTruthy();
+  expect(p.callbacks.onCollabFreeze).toHaveBeenCalledWith("authentication");
   expect(s.document.isDestroyed).toBe(true);
-  expect(p.fail).toHaveBeenCalledTimes(received ? 0 : 1);
+});
+it("ends immediately when a reconnect session returns 403 or a different room", async () => {
+  const first = await open();
+  await (first.s.token as () => Promise<string>)();
+  vi.mocked(fetch).mockResolvedValueOnce(new Response("no", { status: 403 }));
+  await expect((first.s.token as () => Promise<string>)()).rejects.toBeTruthy();
+  expect(first.p.callbacks.onCollabFreeze).toHaveBeenCalledWith("authentication");
+  await act(async () => root.unmount());
+  root = createRoot(host);
+  socket = undefined;
+  const second = await open();
+  await (second.s.token as () => Promise<string>)();
+  vi.mocked(fetch).mockResolvedValueOnce(
+    Response.json({
+      roomId: "aaaaaaaa-f91e-4f93-a7aa-9350c1698329",
+      token: "other",
+      expiresAt,
+    }),
+  );
+  await expect((second.s.token as () => Promise<string>)()).rejects.toBeTruthy();
+  expect(second.p.callbacks.onCollabFreeze).toHaveBeenCalledWith("authentication");
+  expect(second.s.document.isDestroyed).toBe(true);
+});
+it("locks writing immediately after a hot permission downgrade or auth failure", async () => {
+  const { p, s } = await open();
+  await act(async () => s.onAuthenticated({ scope: "readonly" }));
+  expect(editor().isEditable).toBe(false);
+  await act(async () => {
+    editor().commands.insertContent("脏写");
+  });
+  expect(editor().getText()).toBe("original");
+  await act(async () => s.onAuthenticationFailed());
+  expect(p.callbacks.onCollabFreeze).toHaveBeenCalledWith("authentication");
+  expect(s.document.isDestroyed).toBe(true);
+  expect(host.querySelector(".ProseMirror")).toBeNull();
 });

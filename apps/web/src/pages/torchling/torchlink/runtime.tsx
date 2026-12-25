@@ -37,14 +37,19 @@ function mailOptions(
       // The embedded client prints upstream messages verbatim, even after startup.
       const path = new URL(input instanceof Request ? input.url : String(input), location.origin)
         .pathname;
-      if (response.status === 401 || response.status === 403)
+      const isInternalForward = path === `${apiBaseUrl}/mail/actions/internal-forward`;
+      if (response.status === 401 || (response.status === 403 && !isInternalForward))
         settle(response.status === 401 ? "authorization" : "forbidden");
       return Response.json(
         {
           message:
             path === apiBaseUrl + "/mail/drafts"
               ? "草稿未保存，请重试。"
-              : "企业邮箱暂时不可用，请稍后重试。",
+              : isInternalForward
+                ? response.status === 403
+                  ? "无权向该 Bot 内部转发，请确认其属于当前企业与空间。"
+                  : "内部转发失败，请稍后重试。"
+                : "企业邮箱暂时不可用，请稍后重试。",
         },
         { status: response.status },
       );
@@ -134,6 +139,8 @@ async function listHostBots(uid: string, spaceId: string, signal?: AbortSignal) 
   }
 }
 
+type ForwardedNotice = { botId: string; botName: string; message: string };
+
 class MailAdapter extends HttpDataAdapter {
   private mailboxId?: string;
   private readonly pending = new Set(["session", "control", "sync"]);
@@ -143,7 +150,7 @@ class MailAdapter extends HttpDataAdapter {
     private readonly settle: Startup,
     private readonly uid: string,
     private readonly reads = { current: new AbortController() },
-    private readonly openHostBot?: (botId: string) => void,
+    private readonly onForwardedToBot?: (notice: ForwardedNotice) => void,
   ) {
     super(mailOptions(spaceId, signal, settle, reads));
     this.spaceId = spaceId;
@@ -163,12 +170,22 @@ class MailAdapter extends HttpDataAdapter {
   override async internalForwardToBot(
     input: Parameters<HttpDataAdapter["internalForwardToBot"]>[0],
   ) {
-    try {
-      return await super.internalForwardToBot(input);
-    } catch (error) {
-      this.openHostBot?.(input.targetBotId);
-      throw error;
-    }
+    const result = await super.internalForwardToBot(input);
+    const payload =
+      result && typeof result === "object"
+        ? (result as {
+            message?: string;
+            thread?: { botName?: string; internalForwardMeta?: { targetBotName?: string } };
+          })
+        : undefined;
+    const botName =
+      payload?.thread?.internalForwardMeta?.targetBotName ?? payload?.thread?.botName ?? "目标 Bot";
+    this.onForwardedToBot?.({
+      botId: input.targetBotId,
+      botName,
+      message: payload?.message || `已内部转发给「${botName}」，已写入该 Bot 内部会话。`,
+    });
+    return result;
   }
   stopReads() {
     this.reads.current.abort();
@@ -231,10 +248,12 @@ export function Mail({
   const navigate = useNavigate();
   const [adapter, setAdapter] = useState<MailAdapter>();
   const [emptyBots, setEmptyBots] = useState(false);
+  const [forwardedNotice, setForwardedNotice] = useState<ForwardedNotice | null>(null);
   const startup = useRef(onStartup);
   startup.current = onStartup;
   useEffect(() => {
     const controller = new AbortController();
+    setForwardedNotice(null);
     setAdapter(
       new MailAdapter(
         spaceId,
@@ -244,16 +263,13 @@ export function Mail({
         },
         uid,
         undefined,
-        (botId) =>
-          navigate(
-            botId && botId !== "." && botId !== ".."
-              ? `/app/${encodeURIComponent(botId)}?${new URLSearchParams({ spaceId })}`
-              : "/w/workbench",
-          ),
+        (notice) => {
+          if (!controller.signal.aborted) setForwardedNotice(notice);
+        },
       ),
     );
     return () => controller.abort();
-  }, [navigate, spaceId, uid]);
+  }, [spaceId, uid]);
   const visible = bridge?.visible ?? true;
   useLayoutEffect(() => {
     if (!visible) adapter?.stopReads();
@@ -289,6 +305,39 @@ export function Mail({
         <p role="status" className="px-4 py-2 text-body-sm text-muted-foreground">
           当前没有可内部转发的授权 Bot。请确认主 Bot 或副 Bot 已开通后再试。
         </p>
+      ) : null}
+      {forwardedNotice && visible ? (
+        <div
+          role="status"
+          data-testid="internal-forward-handoff"
+          className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/50 px-4 py-2 text-body-sm"
+        >
+          <span>{forwardedNotice.message}</span>
+          <div className="flex items-center gap-2">
+            {forwardedNotice.botId &&
+            forwardedNotice.botId !== "." &&
+            forwardedNotice.botId !== ".." ? (
+              <button
+                type="button"
+                className="font-medium text-action-fill underline-offset-4 hover:underline"
+                onClick={() =>
+                  navigate(
+                    `/app/${encodeURIComponent(forwardedNotice.botId)}?${new URLSearchParams({ spaceId })}`,
+                  )
+                }
+              >
+                前往与 {forwardedNotice.botName} 对话
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="text-caption text-muted-foreground hover:text-foreground"
+              onClick={() => setForwardedNotice(null)}
+            >
+              关闭
+            </button>
+          </div>
+        </div>
       ) : null}
       <TorchlingMount
         ref={bridge?.handle}

@@ -880,7 +880,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     key: env.encryptionKey,
     policies: stagePolicies?.policies,
   });
-  mountTorchLink(app, sessions, jobPool, companyWorkspaceOrg(), env.webOrigin);
+  mountTorchLink(app, sessions, jobPool, companyWorkspaceOrg(), env.webOrigin, prisma);
   mountRpcRoute(app, router, requestSession, env);
   const workbench = { runtime, resolveModel: executor.resolveModel };
   mountTorchlingPlatform(

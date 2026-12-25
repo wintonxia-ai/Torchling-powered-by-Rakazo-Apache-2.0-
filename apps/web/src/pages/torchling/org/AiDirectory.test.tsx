@@ -107,6 +107,7 @@ let host: HTMLDivElement, root: ReturnType<typeof createQueryRoot>;
 let pausedAt: string | null;
 let evolutionInitState: "active" | "paused" | "dissolved" | undefined;
 let teams: Team[];
+let extraBots: Instance[];
 const posts: object[] = [];
 
 function hrefOf(url: RequestInfo | URL) {
@@ -131,6 +132,7 @@ beforeEach(() => {
   pausedAt = null;
   evolutionInitState = "active";
   teams = [{ ...team }];
+  extraBots = [];
   posts.length = 0;
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("matchMedia", () => ({
@@ -168,12 +170,15 @@ beforeEach(() => {
     switch (request.action) {
       case "roster":
         return Response.json({
-          bots: teams.map((item) => ({
-            ...leader,
-            id: item.leader,
-            team: item.id,
-            name: item.leader === leader.id ? leader.name : "负责人",
-          })),
+          bots: [
+            ...teams.map((item) => ({
+              ...leader,
+              id: item.leader,
+              team: item.id,
+              name: item.leader === leader.id ? leader.name : "负责人",
+            })),
+            ...extraBots,
+          ],
           teams,
           evolutionInitState,
         });
@@ -464,4 +469,42 @@ it("does not expose another user's private organization in the member directory"
   expect(host.querySelector('[aria-label="更多分组操作"]')).toBeNull();
   expect(menuButton("暂停组织")).toBeUndefined();
   expect(menuButton("重新建立我的 AI 进化组织")).toBeUndefined();
+});
+
+it("UX-2026-W2-0001 renders 8 distinct NexusOne public service bots with 2-line wrapping, full title tooltips, and responsive widened sidebar", async () => {
+  const services = [
+    "NexusOne 财务合规审计助手",
+    "NexusOne 客户工单分诊助手",
+    "NexusOne 合同条款初审助手",
+    "NexusOne 采购比价核验助手",
+    "NexusOne 研发发布值班助手",
+    "NexusOne 行政资产台账助手",
+    "NexusOne 差旅报销核对助手",
+    "NexusOne 人力入职指引助手",
+  ];
+  extraBots = services.map((name, index) => ({
+    ...blank,
+    id: `nexus-pub-${index + 1}`,
+    kind: "public",
+    name,
+    space: "shared",
+    edit: false,
+    roleNames: ["公共服务专员"],
+  }));
+  await mount("/w/org/ai-orgs?group=public");
+  await until(() => expect(host.textContent).toContain(services[7]!));
+
+  const nav = host.querySelector<HTMLElement>('nav[aria-label="独立 Bot 目录"]')!;
+  expect(nav.className).toContain("w-full");
+  expect(nav.className).toContain("md:w-[300px]");
+  expect(nav.className).toContain("lg:w-[320px]");
+
+  for (const serviceName of services) {
+    const nameSpan = nav.querySelector<HTMLElement>(`span[title="${serviceName}"]`);
+    expect(nameSpan).toBeTruthy();
+    expect(nameSpan!.textContent).toBe(serviceName);
+    expect(nameSpan!.className).toContain("line-clamp-2");
+    expect(nameSpan!.className).toContain("break-words");
+    expect(nameSpan!.className).not.toContain("truncate");
+  }
 });
