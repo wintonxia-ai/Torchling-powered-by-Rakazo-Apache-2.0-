@@ -2,7 +2,7 @@ import { Button, Input } from "@rakazo/ui-web";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Building2, Menu, Search, X } from "lucide-react";
 import type { ReactNode } from "react";
-import { Suspense, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { ErrorBoundary, SectionLoadFailed } from "../../components/ErrorBoundary";
 import { WorkbenchLoading } from "../../components/PageLoading";
@@ -234,7 +234,22 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
     );
     for (const k of drafts.keys()) if (!available.has(k)) drafts.delete(k);
   }, [drafts, roster]);
-  const openMenu = () => setOpen(true);
+  const openMenu = useCallback(() => setOpen(true), []);
+  const openCreatedBot = creation.home === spaceId ? creation.created : undefined;
+  const deskContextValue = useMemo(
+    () =>
+      spaceId
+        ? {
+            uid,
+            card,
+            spaceId,
+            rpc,
+            open: openMenu,
+            openCreatedBot,
+          }
+        : null,
+    [uid, card, spaceId, rpc, openMenu, openCreatedBot],
+  );
   const loading = <WorkbenchLoading />;
   return (
     <div
@@ -284,16 +299,7 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
                     revoke={revoke}
                   />
                 ) : (
-                  <DeskContext.Provider
-                    value={{
-                      uid,
-                      card,
-                      spaceId,
-                      rpc,
-                      open: openMenu,
-                      openCreatedBot: creation.home === spaceId ? creation.created : undefined,
-                    }}
-                  >
+                  <DeskContext.Provider value={deskContextValue}>
                     <SpaceRpcProvider spaceId={spaceId}>{renderChat()}</SpaceRpcProvider>
                   </DeskContext.Provider>
                 )

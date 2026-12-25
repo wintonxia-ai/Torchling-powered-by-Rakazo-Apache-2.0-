@@ -3,7 +3,7 @@ import { useNow, useTimeout } from "@rakazo/chat-ui/hooks";
 import { Button, cn } from "@rakazo/ui-web";
 import { ArrowUp, ChevronUp, Lock, Mic, Trash2 } from "lucide-react";
 import type { PointerEvent } from "react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { IconTooltip } from "../../../components/IconTooltip";
 import { dictation } from "../../../lib/calls/dictation";
 
@@ -127,18 +127,17 @@ export function useHoldToTalk({
     start(true);
   }, [disabled, start]);
 
-  return {
-    recording,
-    transcribing,
-    transcript,
-    lift,
-    notice: notice?.text ?? null,
-    submit,
-    cancel,
-    startHandsFree,
-    buttonProps: {
+  const disabledRef = useRef(disabled);
+  disabledRef.current = disabled;
+  const showNoticeRef = useRef(showNotice);
+  showNoticeRef.current = showNotice;
+  const tapHintRef = useRef("");
+  tapHintRef.current = t`Hold to talk, release to send`;
+
+  const buttonProps = useMemo(
+    () => ({
       onPointerDown: (event: PointerEvent<HTMLButtonElement>) => {
-        if (disabled || event.button !== 0 || recordingRef.current) return;
+        if (disabledRef.current || event.button !== 0 || recordingRef.current) return;
         event.preventDefault();
         event.currentTarget.setPointerCapture?.(event.pointerId);
         gesture.current = { startY: event.clientY, startedAt: Date.now() };
@@ -161,7 +160,7 @@ export function useHoldToTalk({
         if (!hold || !recordingRef.current || recordingRef.current.locked) return;
         if (Date.now() - hold.startedAt < TAP_MS) {
           cancel();
-          showNotice(t`Hold to talk, release to send`);
+          showNoticeRef.current(tapHintRef.current);
           return;
         }
         submit();
@@ -176,8 +175,35 @@ export function useHoldToTalk({
         if (event.detail === 0) startHandsFree();
       },
       onContextMenu: (event: { preventDefault: () => void }) => event.preventDefault(),
-    },
-  };
+    }),
+    [cancel, lock, start, startHandsFree, submit],
+  );
+
+  const noticeText = notice?.text ?? null;
+  return useMemo(
+    () => ({
+      recording,
+      transcribing,
+      transcript,
+      lift,
+      notice: noticeText,
+      submit,
+      cancel,
+      startHandsFree,
+      buttonProps,
+    }),
+    [
+      recording,
+      transcribing,
+      transcript,
+      lift,
+      noticeText,
+      submit,
+      cancel,
+      startHandsFree,
+      buttonProps,
+    ],
+  );
 }
 
 function useSeconds(since: number): number {
@@ -185,15 +211,20 @@ function useSeconds(since: number): number {
   return Math.max(0, Math.floor((now - since) / 1000));
 }
 
-/** Takes the text field's place while recording: a live dot, the time, and what was heard. */
-export function HoldToTalkStrip({ talk }: { talk: ReturnType<typeof useHoldToTalk> }) {
+function ActiveHoldToTalkStrip({
+  recording,
+  transcribing,
+  transcript,
+}: {
+  recording: NonNullable<Recording>;
+  transcribing: boolean;
+  transcript: string;
+}) {
   const { t } = useLingui();
-  const startedAt = talk.recording?.startedAt ?? Date.now();
-  const seconds = useSeconds(startedAt);
-  if (!talk.recording) return null;
-  const hint = talk.transcribing
+  const seconds = useSeconds(recording.startedAt);
+  const hint = transcribing
     ? t`Transcribing…`
-    : talk.recording.locked
+    : recording.locked
       ? t`Listening…`
       : t`Slide up to lock`;
   return (
@@ -209,18 +240,34 @@ export function HoldToTalkStrip({ talk }: { talk: ReturnType<typeof useHoldToTal
         {Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, "0")}
       </span>
       <span
-        className={cn("truncate", talk.transcript ? "text-foreground" : "text-muted-foreground")}
+        className={cn("truncate", transcript ? "text-foreground" : "text-muted-foreground")}
         dir="auto"
         aria-live="polite"
       >
-        {talk.transcript || hint}
+        {transcript || hint}
       </span>
     </div>
   );
 }
 
+/** Takes the text field's place while recording: a live dot, the time, and what was heard. */
+export const HoldToTalkStrip = memo(function HoldToTalkStrip({
+  talk,
+}: {
+  talk: ReturnType<typeof useHoldToTalk>;
+}) {
+  if (!talk.recording) return null;
+  return (
+    <ActiveHoldToTalkStrip
+      recording={talk.recording}
+      transcribing={talk.transcribing}
+      transcript={talk.transcript}
+    />
+  );
+});
+
 /** The microphone button, plus the lock target above it and Cancel/Send once locked. */
-export function HoldToTalkControls({
+export const HoldToTalkControls = memo(function HoldToTalkControls({
   talk,
   disabled,
   unavailableReason,
@@ -307,4 +354,4 @@ export function HoldToTalkControls({
       </IconTooltip>
     </span>
   );
-}
+});

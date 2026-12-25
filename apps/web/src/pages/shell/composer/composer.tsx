@@ -22,6 +22,7 @@ import { Box, Plus } from "lucide-react";
 import type { ClipboardEvent, ReactNode } from "react";
 import {
   memo,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -312,6 +313,8 @@ const ComposerBody = memo(function Composer({
     queuedDictation.current = null;
     if (editRevision.current === dictationSendDue) void send();
   }, [dictationSendDue, sending]);
+  const quickBotId = !standalone && draftKey.startsWith("bot:") ? draftKey.slice(4) : undefined;
+  const quickAlwaysExpanded = Boolean(quickBotId) && import.meta.env.VITE_TORCHLING_V3 === "1";
   const {
     textareaRef,
     onTextareaScroll,
@@ -321,7 +324,7 @@ const ComposerBody = memo(function Composer({
     composerBarRef,
     composerFieldRef,
     expanded: measured,
-  } = useComposerLayout(draft, selectedSkill !== null);
+  } = useComposerLayout(draft, selectedSkill !== null, quickAlwaysExpanded);
   function takeMailMention() {
     if (!onMailMention) return false;
     const field = textareaRef.current;
@@ -362,7 +365,7 @@ const ComposerBody = memo(function Composer({
   const quick = useQuickBar({
     caret,
     composing: imeComposing,
-    botId: !standalone && draftKey.startsWith("bot:") ? draftKey.slice(4) : undefined,
+    botId: quickBotId,
     name: activeName,
     execute: async (text, nonce) => {
       if (
@@ -683,6 +686,24 @@ const ComposerBody = memo(function Composer({
     textareaRef.current?.focus();
   };
 
+  const updateDraftRef = useRef(updateDraft);
+  updateDraftRef.current = updateDraft;
+  const handleDocumentMentionChange = useCallback((text: string, at: number) => {
+    pendingCaret.current = { start: at, end: at };
+    updateDraftRef.current(text, at);
+  }, []);
+  const sendRef = useRef(send);
+  sendRef.current = send;
+  const handleSendAction = useCallback(() => {
+    void sendRef.current();
+  }, []);
+  const onStopRef = useRef(onStop);
+  onStopRef.current = onStop;
+  const handleStopAction = useCallback(() => {
+    void onStopRef.current();
+  }, []);
+  const showMentionOverlay = mentionBindings.length > 0;
+
   return (
     <fieldset
       ref={setFieldset}
@@ -813,11 +834,8 @@ const ComposerBody = memo(function Composer({
             toolbar={quick.toolbar}
             mention={quick.documentMention}
             draftKey={draftKey}
-            draft={draft}
-            change={(text, at) => {
-              pendingCaret.current = { start: at, end: at };
-              updateDraft(text, at);
-            }}
+            draft={quick.documentMention ? draft : ""}
+            change={handleDocumentMentionChange}
             disabled={disabled || quick.busy}
           />
         )}
@@ -1008,15 +1026,17 @@ const ComposerBody = memo(function Composer({
               autoComplete="off"
               dir="auto"
               rows={1}
-              className={`${COMPOSER_TEXT} block max-h-25 min-h-[24px] w-full resize-none overflow-y-auto bg-transparent caret-foreground outline-none focus-visible:ring-2 focus-visible:ring-focus-accent placeholder:text-muted-foreground selection:bg-ring/30 disabled:opacity-40 forced-colors:text-[CanvasText] ${imeComposing ? "text-foreground" : "text-transparent selection:text-transparent"}`}
+              className={`${COMPOSER_TEXT} block max-h-25 min-h-[24px] w-full resize-none overflow-y-auto bg-transparent caret-foreground outline-none focus-visible:ring-2 focus-visible:ring-focus-accent placeholder:text-muted-foreground selection:bg-ring/30 disabled:opacity-40 forced-colors:text-[CanvasText] ${!showMentionOverlay || imeComposing ? "text-foreground" : "text-transparent selection:text-transparent"}`}
             />
-            <ComposerMentionHighlights
-              ref={mirrorRef}
-              text={draft}
-              bindings={mentionBindings}
-              targets={mentionTargets ?? []}
-              className={`${COMPOSER_TEXT} pointer-events-none absolute inset-0 overflow-y-hidden text-foreground [unicode-bidi:plaintext] forced-colors:hidden ${disabled ? "opacity-40" : ""} ${imeComposing ? "invisible" : ""}`}
-            />
+            {showMentionOverlay ? (
+              <ComposerMentionHighlights
+                ref={mirrorRef}
+                text={draft}
+                bindings={mentionBindings}
+                targets={mentionTargets ?? []}
+                className={`${COMPOSER_TEXT} pointer-events-none absolute inset-0 overflow-y-hidden text-foreground [unicode-bidi:plaintext] forced-colors:hidden ${disabled ? "opacity-40" : ""} ${imeComposing ? "invisible" : ""}`}
+              />
+            ) : null}
           </div>
         </div>
         {!talk.recording?.locked && harnessPicker && (
@@ -1043,9 +1063,10 @@ const ComposerBody = memo(function Composer({
           sendDisabled={quick.busy || sending || !canSend || disabled}
           stopDisabled={sending}
           sendColors={sendColors}
-          modelPicker={quick.withRing(modelPicker)}
-          onSend={() => void send()}
-          onStop={() => void onStop()}
+          modelPicker={modelPicker}
+          contextRing={quick.ring}
+          onSend={handleSendAction}
+          onStop={handleStopAction}
         />
       </div>
     </fieldset>

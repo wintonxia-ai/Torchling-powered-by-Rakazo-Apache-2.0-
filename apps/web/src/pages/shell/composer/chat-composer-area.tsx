@@ -10,6 +10,7 @@ import { messageAuthorName } from "@rakazo/core";
 import { toast } from "@rakazo/ui-web";
 import { useIsMutating } from "@tanstack/react-query";
 import type { ComponentProps } from "react";
+import { memo, useCallback, useMemo } from "react";
 import { Notice } from "../../../components/Notice";
 import { usePreviewTarget } from "../../../components/rich-preview/preview-ai";
 import { enterpriseUI } from "../../../lib/enterprise";
@@ -26,7 +27,7 @@ import type { useComposerActions } from "./use-composer-actions";
 type ComposerProps = ComponentProps<typeof Composer>;
 
 /** The open chat's composer, under the transcript, with the teaching notice above it. */
-export function ChatComposerArea({
+export const ChatComposerArea = memo(function ChatComposerArea({
   composer,
   inGroup,
   groupId,
@@ -89,7 +90,10 @@ export function ChatComposerArea({
   const enterprise = enterpriseUI();
   const admin = useEnterpriseAdmin(meId ?? null);
   const switching = useIsMutating({ mutationKey: ["save-bot-model", active?.id] }) > 0;
-  const explain = () => toast.info("请联系企业管理员在「管理 → 智能权限」中核查模型配置。");
+  const explain = useCallback(
+    () => toast.info("请联系企业管理员在「管理 → 智能权限」中核查模型配置。"),
+    [],
+  );
   usePreviewTarget(
     meId,
     active?.spaceId,
@@ -97,13 +101,108 @@ export function ChatComposerArea({
     active?.name,
     (file) => composer.onAttachmentPick([file]),
   );
+  const authorOf = useCallback(
+    (message: ThreadMessage) =>
+      messageAuthorName(message, meId, (botId) => memberName(botId) ?? active?.name, {
+        you: t`You`,
+        bot: t`Bot`,
+      }),
+    [active?.name, meId, memberName, t],
+  );
+  const quoteActions = useMemo(
+    () => ({
+      authorOf,
+      remove: composer.removeQuote,
+      comment: composer.setQuoteComment,
+    }),
+    [authorOf, composer.removeQuote, composer.setQuoteComment],
+  );
+  const handleOpenModels = useCallback(() => {
+    if (enterprise) return explain();
+    // A group's failed run belongs to one member; change that bot's model.
+    const failedBotId = inGroup && composer.displayedRunError ? activeSnapshot?.run?.botId : null;
+    if (active && !inGroup) {
+      setPanel("settings");
+      setModelFocusRequest(Date.now());
+    } else if (failedBotId) {
+      openChatSettings("bot", failedBotId);
+      setModelFocusRequest(Date.now());
+    } else openSettings("models");
+  }, [
+    active,
+    activeSnapshot?.run?.botId,
+    composer.displayedRunError,
+    enterprise,
+    explain,
+    inGroup,
+    openChatSettings,
+    openSettings,
+    setModelFocusRequest,
+    setPanel,
+  ]);
+  const handleOpenConnections = useCallback(() => {
+    if (enterprise) explain();
+    else openSettings("models");
+  }, [enterprise, explain, openSettings]);
+  const handleSlashAction = useCallback(
+    (action: "chat-settings" | "settings-general" | "settings-usage") => {
+      if (action === "chat-settings") {
+        setPanel(inGroup ? "group-settings" : "settings");
+        return;
+      }
+      if (action === "settings-general") {
+        openSettings("general");
+        return;
+      }
+      if (action === "settings-usage") {
+        openSettings("usage");
+      }
+    },
+    [inGroup, openSettings, setPanel],
+  );
+  const modelPickerNode = useMemo(
+    () =>
+      enterprise && admin && active && !inGroup ? (
+        <EnterpriseModelPicker
+          disabled={recordingSkill || composer.sending}
+          key={active.id}
+          bot={active.id}
+        />
+      ) : !enterprise && modelPicker && active && !inGroup ? (
+        <ComposerModelPicker
+          bot={active}
+          disabled={recordingSkill}
+          {...modelPicker}
+          onConnect={() => openSettings("models")}
+          onSaved={onBotSaved}
+        />
+      ) : undefined,
+    [
+      active,
+      admin,
+      composer.sending,
+      enterprise,
+      inGroup,
+      modelPicker,
+      onBotSaved,
+      openSettings,
+      recordingSkill,
+    ],
+  );
+  const harnessPickerNode = useMemo(
+    () =>
+      active && !inGroup && meId ? (
+        <ComposerHarnessPicker
+          uid={meId}
+          botId={active.id}
+          spaceId={active.spaceId}
+          disabled={recordingSkill || composer.sending || switching}
+        />
+      ) : undefined,
+    [active?.id, active?.spaceId, composer.sending, inGroup, meId, recordingSkill, switching],
+  );
   if (!active && !activeGroup) return null;
   const { replyTarget } = composer;
-  const authorOf = (message: ThreadMessage) =>
-    messageAuthorName(message, meId, (botId) => memberName(botId) ?? active?.name, {
-      you: t`You`,
-      bot: t`Bot`,
-    });
   const replyTargetName = replyTarget ? authorOf(replyTarget) : undefined;
   const chatKey = inGroup ? `group:${groupId}` : `bot:${active?.id}`;
   return (
@@ -122,33 +221,8 @@ export function ChatComposerArea({
         draftKey={chatKey}
         enterToSend={enterToSend}
         sendColors={enterprise ? undefined : sendColors}
-        modelPicker={
-          enterprise && admin && active && !inGroup ? (
-            <EnterpriseModelPicker
-              disabled={recordingSkill || composer.sending}
-              key={active.id}
-              bot={active.id}
-            />
-          ) : !enterprise && modelPicker && active && !inGroup ? (
-            <ComposerModelPicker
-              bot={active}
-              disabled={recordingSkill}
-              {...modelPicker}
-              onConnect={() => openSettings("models")}
-              onSaved={onBotSaved}
-            />
-          ) : undefined
-        }
-        harnessPicker={
-          active && !inGroup && meId ? (
-            <ComposerHarnessPicker
-              uid={meId}
-              botId={active.id}
-              spaceId={active.spaceId}
-              disabled={recordingSkill || composer.sending || switching}
-            />
-          ) : undefined
-        }
+        modelPicker={modelPickerNode}
+        harnessPicker={harnessPickerNode}
         activeName={inGroup ? (activeGroup?.name ?? activeSnapshot?.groupName) : active?.name}
         running={running}
         disabled={recordingSkill || switching}
@@ -157,20 +231,8 @@ export function ChatComposerArea({
         sendError={composer.sendError}
         imageConfirmation={composer.imageConfirmation}
         onDraftEdited={composer.clearImageConfirmation}
-        onOpenModels={() => {
-          if (enterprise) return explain();
-          // A group's failed run belongs to one member; change that bot's model.
-          const failedBotId =
-            inGroup && composer.displayedRunError ? activeSnapshot?.run?.botId : null;
-          if (active && !inGroup) {
-            setPanel("settings");
-            setModelFocusRequest(Date.now());
-          } else if (failedBotId) {
-            openChatSettings("bot", failedBotId);
-            setModelFocusRequest(Date.now());
-          } else openSettings("models");
-        }}
-        onOpenConnections={enterprise ? explain : () => openSettings("models")}
+        onOpenModels={handleOpenModels}
+        onOpenConnections={handleOpenConnections}
         runError={composer.displayedRunError}
         runErrorId={composer.displayedRunErrorId}
         onRunErrorPresented={composer.handleRunErrorPresented}
@@ -188,31 +250,15 @@ export function ChatComposerArea({
         artifactTarget={artifactTarget}
         replyTarget={replyTarget}
         replyQuotes={composer.replyQuotes}
-        quoteActions={{
-          authorOf,
-          remove: composer.removeQuote,
-          comment: composer.setQuoteComment,
-        }}
+        quoteActions={quoteActions}
         replyTargetName={replyTargetName}
         onClearReply={composer.clearReply}
         mentionTargets={mentionTargets}
         onMailMention={onMailMention}
         agentSkills={agentSkills}
         onSlashOpen={onSlashOpen}
-        onSlashAction={(action) => {
-          if (action === "chat-settings") {
-            setPanel(inGroup ? "group-settings" : "settings");
-            return;
-          }
-          if (action === "settings-general") {
-            openSettings("general");
-            return;
-          }
-          if (action === "settings-usage") {
-            openSettings("usage");
-          }
-        }}
+        onSlashAction={handleSlashAction}
       />
     </div>
   );
-}
+});

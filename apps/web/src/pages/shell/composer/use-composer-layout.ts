@@ -50,59 +50,70 @@ function syncMirror(textarea: HTMLTextAreaElement, mirror: HTMLElement | null) {
   mirror.scrollTop = textarea.scrollTop;
 }
 
-export function useComposerLayout(draft: string, hasChips: boolean) {
+export function useComposerLayout(draft: string, hasChips: boolean, alwaysExpanded = false) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const mirrorRef = useRef<HTMLDivElement>(null);
-  const [composerExpanded, setComposerExpanded] = useState(false);
+  const [composerExpanded, setComposerExpanded] = useState(alwaysExpanded);
   const attachButtonRef = useRef<HTMLButtonElement>(null);
   const composerActionsRef = useRef<HTMLDivElement>(null);
   const composerBarRef = useRef<HTMLDivElement>(null);
   const composerFieldRef = useRef<HTMLDivElement>(null);
   const composerLayoutRef = useRef<ComposerLayout | null>(null);
-  const previousExpandedRef = useRef(false);
+  const previousExpandedRef = useRef(alwaysExpanded || hasChips);
   const composerAnimationsRef = useRef<Animation[]>([]);
-  const expanded = composerExpanded || hasChips;
+  const expanded = alwaysExpanded || composerExpanded || hasChips;
+
+  const syncHeightRef = useRef<() => void>(() => {});
+  syncHeightRef.current = () => {
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+    const prevScrollTop = textarea.scrollTop;
+    const bar = composerBarRef.current;
+    // A chip can switch the grid in this commit; keep the previous box as the animation start.
+    if (!alwaysExpanded && (bar?.dataset.expanded === "true") === previousExpandedRef.current) {
+      const layout = readComposerLayout(bar, composerFieldRef.current);
+      if (layout) composerLayoutRef.current = layout;
+    }
+    const contentHeight = measureTextareaHeight(textarea);
+    textarea.style.height = `${contentHeight}px`;
+    if (prevScrollTop > 0 && textarea.scrollTop !== prevScrollTop) {
+      textarea.scrollTop = prevScrollTop;
+    }
+    syncMirror(textarea, mirrorRef.current);
+    if (alwaysExpanded) return;
+    if (draft.length === 0) {
+      setComposerExpanded(false);
+      return;
+    }
+    if (contentHeight > COMPOSER_SINGLE_LINE_MAX_PX) {
+      setComposerExpanded(true);
+      return;
+    }
+    const attach = attachButtonRef.current;
+    const actions = composerActionsRef.current;
+    if (!attach || !actions) return;
+    const besideControls =
+      spaceBetween(attach.getBoundingClientRect(), actions.getBoundingClientRect()) -
+      2 * COMPOSER_ONE_LINE_GAP_PX;
+    const heightBeside = measureTextareaHeight(
+      textarea,
+      besideControls - COMPOSER_COLLAPSE_SLACK_PX,
+    );
+    textarea.style.height = `${contentHeight}px`;
+    if (prevScrollTop > 0 && textarea.scrollTop !== prevScrollTop) {
+      textarea.scrollTop = prevScrollTop;
+    }
+    syncMirror(textarea, mirrorRef.current);
+    if (heightBeside <= COMPOSER_SINGLE_LINE_MAX_PX) setComposerExpanded(false);
+  };
+
+  useLayoutEffect(() => {
+    syncHeightRef.current();
+  }, [draft, alwaysExpanded]);
 
   useLayoutEffect(() => {
     const el = textareaRef.current;
-    if (!el) return;
-
-    function syncHeight() {
-      const textarea = textareaRef.current;
-      if (!textarea) return;
-      const bar = composerBarRef.current;
-      // A chip can switch the grid in this commit; keep the previous box as the animation start.
-      if ((bar?.dataset.expanded === "true") === previousExpandedRef.current) {
-        const layout = readComposerLayout(bar, composerFieldRef.current);
-        if (layout) composerLayoutRef.current = layout;
-      }
-      const contentHeight = measureTextareaHeight(textarea);
-      textarea.style.height = `${contentHeight}px`;
-      syncMirror(textarea, mirrorRef.current);
-      if (draft.length === 0) {
-        setComposerExpanded(false);
-        return;
-      }
-      if (contentHeight > COMPOSER_SINGLE_LINE_MAX_PX) {
-        setComposerExpanded(true);
-        return;
-      }
-      const attach = attachButtonRef.current;
-      const actions = composerActionsRef.current;
-      if (!attach || !actions) return;
-      const besideControls =
-        spaceBetween(attach.getBoundingClientRect(), actions.getBoundingClientRect()) -
-        2 * COMPOSER_ONE_LINE_GAP_PX;
-      const heightBeside = measureTextareaHeight(
-        textarea,
-        besideControls - COMPOSER_COLLAPSE_SLACK_PX,
-      );
-      textarea.style.height = `${contentHeight}px`;
-      syncMirror(textarea, mirrorRef.current);
-      if (heightBeside <= COMPOSER_SINGLE_LINE_MAX_PX) setComposerExpanded(false);
-    }
-
-    syncHeight();
+    if (!el || typeof ResizeObserver === "undefined") return;
     let lastWidth = el.getBoundingClientRect().width;
     const observer = new ResizeObserver(() => {
       const textarea = textareaRef.current;
@@ -110,13 +121,17 @@ export function useComposerLayout(draft: string, hasChips: boolean) {
       const width = textarea.getBoundingClientRect().width;
       if (width === lastWidth) return;
       lastWidth = width;
-      syncHeight();
+      syncHeightRef.current();
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [draft]);
+  }, []);
 
   useLayoutEffect(() => {
+    if (alwaysExpanded) {
+      previousExpandedRef.current = true;
+      return;
+    }
     if (previousExpandedRef.current === expanded) return;
     previousExpandedRef.current = expanded;
     const bar = composerBarRef.current;
@@ -124,7 +139,11 @@ export function useComposerLayout(draft: string, hasChips: boolean) {
     const textarea = textareaRef.current;
     const start = composerLayoutRef.current;
     if (!bar || !field || !textarea) return;
+    const prevScrollTop = textarea.scrollTop;
     textarea.style.height = `${measureTextareaHeight(textarea)}px`;
+    if (prevScrollTop > 0 && textarea.scrollTop !== prevScrollTop) {
+      textarea.scrollTop = prevScrollTop;
+    }
     syncMirror(textarea, mirrorRef.current);
     const resting = readComposerLayout(bar, field);
     // A send or a cleared draft snaps back; nothing is left to follow.
@@ -168,7 +187,7 @@ export function useComposerLayout(draft: string, hasChips: boolean) {
       for (const animation of animations) animation.cancel();
       composerAnimationsRef.current = [];
     };
-  }, [expanded]);
+  }, [alwaysExpanded, expanded]);
   return {
     textareaRef,
     onTextareaScroll: (event: UIEvent<HTMLTextAreaElement>) =>

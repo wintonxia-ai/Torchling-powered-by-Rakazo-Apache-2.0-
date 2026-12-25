@@ -1,7 +1,7 @@
 import { Button, FieldError, Input } from "@rakazo/ui-web";
 import { FileText } from "lucide-react";
 import type { ReactNode } from "react";
-import { useRef, useState } from "react";
+import { memo, useRef, useState } from "react";
 import { DocumentMentionAction } from "../../../stage-a/live/Experience";
 import type { Choice, DocumentTarget } from "./document-mentions";
 import { documentText } from "./document-mentions";
@@ -14,7 +14,7 @@ type Mention = {
   close?: () => void;
   focus?: () => void;
 };
-export function DocumentMentionPicker({
+export const DocumentMentionPicker = memo(function DocumentMentionPicker({
   draft,
   toolbar,
   draftKey,
@@ -153,4 +153,4 @@ export function DocumentMentionPicker({
   ) : (
     action
   );
-}
+});

@@ -21,7 +21,7 @@ import {
   TabsTrigger,
 } from "@rakazo/ui-web";
 import { PanelRight, Settings } from "lucide-react";
-import { useContext, useState } from "react";
+import { memo, useContext, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import type { BotVoicePatch, BotVoiceRpc } from "../../components/voice/BotVoiceCard";
 import { BotVoiceCard } from "../../components/voice/BotVoiceCard";
@@ -58,7 +58,7 @@ export type Supervision = Target & {
   kind: "public" | "project";
   channel: "supervision";
 };
-export function WorkbenchDetails({
+export const WorkbenchDetails = memo(function WorkbenchDetails({
   bot,
   read,
   supervision,
@@ -222,14 +222,17 @@ export function WorkbenchDetails({
       ? desk.rpc.bots.setComputer
       : undefined;
   const resolvedSetComputer = computerSetRpc ?? computerRpc?.setComputer ?? deskSetComputer;
-  const resolvedComputerRpc: Partial<WorkbenchComputerRpc> | undefined =
-    computerRpc || deskComputerRpc || resolvedSetComputer
-      ? {
-          ...(deskComputerRpc ?? {}),
-          ...(computerRpc ?? {}),
-          ...(resolvedSetComputer ? { setComputer: resolvedSetComputer } : {}),
-        }
-      : undefined;
+  const resolvedComputerRpc: Partial<WorkbenchComputerRpc> | undefined = useMemo(
+    () =>
+      computerRpc || deskComputerRpc || resolvedSetComputer
+        ? {
+            ...(deskComputerRpc ?? {}),
+            ...(computerRpc ?? {}),
+            ...(resolvedSetComputer ? { setComputer: resolvedSetComputer } : {}),
+          }
+        : undefined,
+    [computerRpc, deskComputerRpc, resolvedSetComputer],
+  );
   const resolvedVoiceRpc =
     voiceRpc ??
     (desk?.rpc && typeof desk.rpc === "object" && "voice" in desk.rpc && desk.rpc.voice
@@ -510,9 +513,9 @@ export function WorkbenchDetails({
         </SheetTrigger>
         <SheetContent className="overflow-y-auto p-4">
           <SheetTitle>工作台详情</SheetTitle>
-          {tabs}
+          {drawer ? tabs : null}
         </SheetContent>
       </Sheet>
     </Slot>
   );
-}
+});

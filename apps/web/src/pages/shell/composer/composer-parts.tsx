@@ -5,6 +5,7 @@ import { mentionChipKey, truncateSlashDescription } from "@rakazo/core";
 import { Button } from "@rakazo/ui-web";
 import { ArrowUp, Box, Paperclip, Settings, Square, X } from "lucide-react";
 import type { CSSProperties, ReactNode, RefObject } from "react";
+import { memo } from "react";
 import type { PendingAttachment } from "../chat/chat-shared";
 import { MentionOptionIcon, slashActionLabel } from "./composer-mentions";
 import type { useHoldToTalk } from "./hold-to-talk";
@@ -216,7 +217,7 @@ export function SlashPicker({
 }
 
 /** Hold-to-talk, Send, and while a reply runs, Stop. */
-export function ComposerActions({
+export const ComposerActions = memo(function ComposerActions({
   actionsRef,
   expanded,
   talk,
@@ -229,6 +230,7 @@ export function ComposerActions({
   stopDisabled,
   sendColors,
   modelPicker,
+  contextRing,
   onSend,
   onStop,
 }: {
@@ -247,6 +249,7 @@ export function ComposerActions({
   /** The bot's color, as your messages to it wear it; the send button matches them. */
   sendColors?: { background: string; foreground: string };
   modelPicker?: ReactNode;
+  contextRing?: ReactNode;
   onSend: () => void;
   onStop: () => void;
 }) {
@@ -267,7 +270,12 @@ export function ComposerActions({
         expanded ? "row-start-2" : ""
       }`}
     >
-      {talk.recording?.locked ? null : modelPicker}
+      {talk.recording?.locked ? null : (
+        <>
+          {modelPicker}
+          {contextRing}
+        </>
+      )}
       {talk.recording?.locked ? (
         <HoldToTalkControls talk={talk} hasDraft={hasDraft} />
       ) : running ? (
@@ -325,4 +333,4 @@ export function ComposerActions({
       )}
     </div>
   );
-}
+});

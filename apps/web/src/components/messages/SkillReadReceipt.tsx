@@ -50,8 +50,30 @@ type Read = z.infer<typeof receipt>;
 type Batch = { reads: Read[]; statuses: z.infer<typeof status>[] };
 type Session = { key: (runId: string) => string; wasVerifiedInSession: Set<string> };
 type Status = Batch & Session & { thread: string };
-type Result = Batch & { key: string; checking: boolean };
+type Result = Batch & { key: string; checking: boolean; tick: number };
 const Verified = createContext<Status | null>(null);
+const EMPTY_READS: Read[] = [];
+const EMPTY_STATUSES: z.infer<typeof status>[] = [];
+
+function sameBatch(prev: Batch | undefined, reads: Read[], statuses: z.infer<typeof status>[]) {
+  if (!prev) return false;
+  if (prev.reads.length !== reads.length || prev.statuses.length !== statuses.length) return false;
+  for (let i = 0; i < reads.length; i++) {
+    const a = prev.reads[i];
+    const b = reads[i];
+    if (
+      !a ||
+      !b ||
+      a.runId !== b.runId ||
+      a.skillId !== b.skillId ||
+      a.callId !== b.callId ||
+      a.digest !== b.digest ||
+      a.skillLabel !== b.skillLabel
+    )
+      return false;
+  }
+  return JSON.stringify(prev.statuses) === JSON.stringify(statuses);
+}
 
 async function readBatch(
   space: string,
@@ -101,24 +123,46 @@ function useSkillReads(
     current.current?.abort();
     set(undefined);
   }, []);
-  const check = useCallback(() => {
-    if (!key || blocked.current || document.hidden || !navigator.onLine) return clear();
-    current.current?.abort();
-    const request = new AbortController();
-    current.current = request;
-    set({ key, reads: [], statuses: [], checking: true });
-    const runs: string[] = JSON.parse(ids);
-    const batches: Promise<Batch>[] = [];
-    for (let i = 0; i < runs.length; i += 128)
-      batches.push(readBatch(space, thread, bot, runs.slice(i, i + 128), request.signal));
-    void Promise.allSettled(batches).then((results) => {
-      if (request.signal.aborted) return;
-      const data = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
-      const reads = disabled ? [] : data.flatMap((b) => b.reads);
-      for (const r of reads) session.wasVerifiedInSession.add(session.key(r.runId));
-      set({ key, reads, statuses: data.flatMap((b) => b.statuses), checking: false });
-    });
-  }, [key, space, thread, bot, ids, disabled, session, clear]);
+  const check = useCallback(
+    (preserveWhileChecking = false) => {
+      if (!key || blocked.current || document.hidden || !navigator.onLine) return clear();
+      current.current?.abort();
+      const request = new AbortController();
+      current.current = request;
+      set((prev) =>
+        preserveWhileChecking && prev?.key === key
+          ? { ...prev, checking: true }
+          : {
+              key,
+              reads: EMPTY_READS,
+              statuses: EMPTY_STATUSES,
+              checking: true,
+              tick: (prev?.tick ?? 0) + 1,
+            },
+      );
+      const runs: string[] = JSON.parse(ids);
+      const batches: Promise<Batch>[] = [];
+      for (let i = 0; i < runs.length; i += 128)
+        batches.push(readBatch(space, thread, bot, runs.slice(i, i + 128), request.signal));
+      void Promise.allSettled(batches).then((results) => {
+        if (request.signal.aborted) return;
+        const data = results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+        const reads = disabled ? EMPTY_READS : data.flatMap((b) => b.reads);
+        const statuses = data.flatMap((b) => b.statuses);
+        for (const r of reads) session.wasVerifiedInSession.add(session.key(r.runId));
+        set((prev) => {
+          const tick = (prev?.tick ?? 0) + 1;
+          if (prev?.key === key && sameBatch(prev, reads, statuses)) {
+            return { key, reads: prev.reads, statuses: prev.statuses, checking: false, tick };
+          }
+          return { key, reads, statuses, checking: false, tick };
+        });
+      });
+    },
+    [key, space, thread, bot, ids, disabled, session, clear],
+  );
+  const recheckInBackground = useCallback(() => check(true), [check]);
+  const recheckImmediate = useCallback(() => check(false), [check]);
   useLayoutEffect(() => {
     blocked.current = false;
   }, [session]);
@@ -126,22 +170,22 @@ function useSkillReads(
     const off = watch((action, domain) => {
       if (action !== "refresh" && domain !== "conversation" && domain !== "execution") return;
       blocked.current = action !== "refresh";
-      check();
+      recheckImmediate();
     });
-    check();
+    recheckImmediate();
     return () => {
       current.current?.abort();
       off();
     };
-  }, [check]);
-  useEventListener(document, "visibilitychange", check);
-  useEventListener(window, "focus", check);
-  useEventListener(window, "pageshow", check);
-  useEventListener(window, "online", check);
+  }, [recheckImmediate]);
+  useEventListener(document, "visibilitychange", recheckImmediate);
+  useEventListener(window, "focus", recheckImmediate);
+  useEventListener(window, "pageshow", recheckImmediate);
+  useEventListener(window, "online", recheckImmediate);
   useEventListener(window, "offline", clear);
   // Expire only live positive results. No polling for empty or hidden conversations.
-  useTimeout(check, value?.reads.length ? 2000 : null, value);
-  useTimeout(clear, value?.checking ? 5000 : null, value);
+  useTimeout(recheckInBackground, value?.reads.length ? 2000 : null, value?.tick);
+  useTimeout(clear, value?.checking ? 5000 : null, value?.tick);
   return value?.key === key ? value : undefined;
 }
 
@@ -191,17 +235,13 @@ export function SkillReadScope({
     disabled,
     session,
   );
-  return (
-    <Verified.Provider
-      value={
-        active
-          ? { thread, ...session, reads: result?.reads ?? [], statuses: result?.statuses ?? [] }
-          : null
-      }
-    >
-      {children}
-    </Verified.Provider>
+  const reads = result?.reads ?? EMPTY_READS;
+  const statuses = result?.statuses ?? EMPTY_STATUSES;
+  const contextValue = useMemo<Status | null>(
+    () => (active && thread ? { thread, ...session, reads, statuses } : null),
+    [active, thread, session, reads, statuses],
   );
+  return <Verified.Provider value={contextValue}>{children}</Verified.Provider>;
 }
 export function SkillReadReceipt({ message }: { message: ThreadMessage }) {
   const scope = useContext(Verified);

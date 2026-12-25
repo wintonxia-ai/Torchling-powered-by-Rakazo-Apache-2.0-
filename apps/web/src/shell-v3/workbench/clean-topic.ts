@@ -253,38 +253,71 @@ export function useTopicBoundaryStartSeq({
           })()
       : null;
 
+  const scopeUid = scope?.uid;
+  const scopeSpaceId = scope?.spaceId;
+  const scopeBotId = scope?.botId;
+  const scopeThreadId = scope?.threadId;
+  const serverGen = serverBoundary?.generation;
+  const serverStartSeq = serverBoundary?.startSeq;
+  const localGen = localForScope?.generation;
+  const localStartSeq = localForScope?.startSeq;
+  const localFromEvent = localForScope?.fromEvent;
+
   useEffect(() => {
-    if (!scope || !scopeKey || !serverBoundary || isFetching) return;
-    if (serverBoundary.startSeq > 0) {
+    if (
+      !scopeUid ||
+      !scopeSpaceId ||
+      !scopeBotId ||
+      !scopeThreadId ||
+      !scopeKey ||
+      serverGen === undefined ||
+      serverStartSeq === undefined ||
+      isFetching
+    ) {
+      return;
+    }
+    if (serverStartSeq > 0) {
       if (
-        !localForScope ||
-        serverBoundary.generation > localForScope.generation ||
-        (serverBoundary.generation === localForScope.generation &&
-          serverBoundary.startSeq >= localForScope.startSeq)
+        localGen === undefined ||
+        localStartSeq === undefined ||
+        serverGen > localGen ||
+        (serverGen === localGen && serverStartSeq >= localStartSeq)
       ) {
-        writeStoredTopicBoundary(scope.uid, scope.spaceId, scope.botId, scope.threadId, {
-          generation: serverBoundary.generation,
-          startSeq: serverBoundary.startSeq,
+        writeStoredTopicBoundary(scopeUid, scopeSpaceId, scopeBotId, scopeThreadId, {
+          generation: serverGen,
+          startSeq: serverStartSeq,
         });
         setLocalBoundary((prev) =>
           prev?.key === scopeKey &&
-          prev.generation === serverBoundary.generation &&
-          prev.startSeq === serverBoundary.startSeq &&
+          prev.generation === serverGen &&
+          prev.startSeq === serverStartSeq &&
           !prev.fromEvent
             ? prev
             : {
                 key: scopeKey,
-                generation: serverBoundary.generation,
-                startSeq: serverBoundary.startSeq,
+                generation: serverGen,
+                startSeq: serverStartSeq,
                 fromEvent: false,
               },
         );
       }
-    } else if (serverBoundary.generation === 0 && !localForScope?.fromEvent) {
-      writeStoredTopicBoundary(scope.uid, scope.spaceId, scope.botId, scope.threadId, null);
+    } else if (serverGen === 0 && !localFromEvent) {
+      writeStoredTopicBoundary(scopeUid, scopeSpaceId, scopeBotId, scopeThreadId, null);
       setLocalBoundary((prev) => (prev?.key === scopeKey ? null : prev));
     }
-  }, [isFetching, localForScope, scope, scopeKey, serverBoundary]);
+  }, [
+    isFetching,
+    localFromEvent,
+    localGen,
+    localStartSeq,
+    scopeBotId,
+    scopeKey,
+    scopeSpaceId,
+    scopeThreadId,
+    scopeUid,
+    serverGen,
+    serverStartSeq,
+  ]);
 
   if (!scope) return 0;
   if (localForScope && serverBoundary) {

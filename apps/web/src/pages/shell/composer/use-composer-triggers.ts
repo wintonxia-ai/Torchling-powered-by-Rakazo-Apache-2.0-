@@ -90,7 +90,11 @@ export function useComposerTriggers({
     const next = selectedSkill ? null : composerSlashQuery(value, start, end, bindings);
     // Only a menu opened at the start refreshes skills, so a path typed mid-sentence never refetches.
     if (next?.start === 0 && slashQuery?.start !== 0) onSlashOpen?.();
-    setSlashQuery(next);
+    setSlashQuery((prev) =>
+      prev?.start === next?.start && prev?.end === next?.end && prev?.query === next?.query
+        ? prev
+        : next,
+    );
   }
 
   function insertMention(mention: ComposerMention) {

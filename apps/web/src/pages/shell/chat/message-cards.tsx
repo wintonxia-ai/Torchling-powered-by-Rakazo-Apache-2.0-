@@ -76,7 +76,14 @@ function ThreadReceipts({ uid, spaceId, botId, assignmentId }: Desk & { uid: str
           : { threadId, rows },
       );
     }
-    const observer = new MutationObserver(scan);
+    const observer = new MutationObserver((mutations) => {
+      const relevant = mutations.some((mutation) => {
+        const el =
+          mutation.target instanceof Element ? mutation.target : mutation.target.parentElement;
+        return !el?.closest('[data-testid="composer-bar"], [data-composer-stack]');
+      });
+      if (relevant) scan();
+    });
     observer.observe(document.body, {
       subtree: true,
       childList: true,

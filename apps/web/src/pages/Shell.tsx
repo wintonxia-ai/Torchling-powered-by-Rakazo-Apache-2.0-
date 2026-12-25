@@ -1,7 +1,7 @@
 import { DEFAULT_NEW_BOT_AVATAR_SET } from "@rakazo/contracts";
 import { bestEffort } from "@rakazo/logging/best-effort";
 import type { Ref } from "react";
-import { Suspense, useContext, useEffect, useState } from "react";
+import { Suspense, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { CallCard } from "../components/call/CallCard";
 import { IncomingCall } from "../components/call/IncomingCall";
@@ -159,6 +159,36 @@ function SpaceShell({
       setRoutinesFor(undefined);
     }
   }, [embeddedBot?.id, params, thread.routinesBotId, panel]);
+  const detailsRoutineList = useMemo(
+    () =>
+      embeddedBot
+        ? {
+            ...routineList,
+            onCreate: () => {
+              setRoutinesFor(embeddedBot.id);
+              routineList.onCreate();
+            },
+            onEdit: (routine: (typeof routineList.routines)[number]) => {
+              setRoutinesFor(embeddedBot.id);
+              routineList.onEdit(routine);
+            },
+            onOpenAll: () => {
+              setRoutinesFor(embeddedBot.id);
+              setPanel("routines");
+            },
+          }
+        : undefined,
+    [embeddedBot?.id, routineList, setPanel],
+  );
+  const handleDetailsProfileSaved = useCallback(
+    (updated: (typeof bots)[number]) =>
+      setBots((current) =>
+        current.map((bot) =>
+          bot.id === updated.id && bot.spaceId === updated.spaceId ? updated : bot,
+        ),
+      ),
+    [setBots],
+  );
   // The legacy editor returns to settings on Back or a stale link.
   const routinesOpen = Boolean(
     embeddedBot &&
@@ -232,31 +262,11 @@ function SpaceShell({
           voiceRpc={rpc.voice}
           memoryRpc={rpc.memory}
           routinesRpc={rpc.routines}
-          routineList={{
-            ...routineList,
-            onCreate: () => {
-              setRoutinesFor(embeddedBot.id);
-              routineList.onCreate();
-            },
-            onEdit: (routine) => {
-              setRoutinesFor(embeddedBot.id);
-              routineList.onEdit(routine);
-            },
-            onOpenAll: () => {
-              setRoutinesFor(embeddedBot.id);
-              setPanel("routines");
-            },
-          }}
+          routineList={detailsRoutineList}
           onOpenComputer={computerControls?.onOpenComputer}
           peers={bots}
           openPeer={openPeerMessages}
-          onProfileSaved={(updated) =>
-            setBots((current) =>
-              current.map((bot) =>
-                bot.id === updated.id && bot.spaceId === updated.spaceId ? updated : bot,
-              ),
-            )
-          }
+          onProfileSaved={handleDetailsProfileSaved}
         />
       ) : null}
       <PageViewHost />

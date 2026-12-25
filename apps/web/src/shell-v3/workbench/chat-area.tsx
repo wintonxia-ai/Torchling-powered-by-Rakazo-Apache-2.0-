@@ -1,4 +1,5 @@
 import { Trans } from "@lingui/react/macro";
+import type { Bot } from "@rakazo/contracts";
 import { bestEffort } from "@rakazo/logging/best-effort";
 import { BotAvatar, Button, buttonVariants, toast } from "@rakazo/ui-web";
 import { ClipboardPlus, History, Plus, UsersRound } from "lucide-react";
@@ -387,6 +388,38 @@ export function WorkbenchChatArea({
       jumpToReplyMessage(action.id);
     },
   );
+  const handleBotSaved = useCallback(
+    (updated: Bot) =>
+      setBots((current) => current.map((bot) => (bot.id === updated.id ? updated : bot))),
+    [setBots],
+  );
+  const composerMentionList = useMemo(
+    () =>
+      mail && active && mail.space === active.spaceId
+        ? [...composerMentionTargets, mailMentionTarget()]
+        : composerMentionTargets,
+    [active, composerMentionTargets, mail],
+  );
+  const composerAgentSkills = useMemo(
+    () => (personal ? withOrgCreator(agentSkills) : agentSkills),
+    [agentSkills, personal],
+  );
+  const canMentionMail = Boolean(
+    mail &&
+      active &&
+      (inGroup ? !!activeSnapshot?.threadId : activeSnapshot?.threadId === active.threadId) &&
+      mail.space === active.spaceId,
+  );
+  const mailMentionThreadId = inGroup
+    ? (activeSnapshot?.threadId ?? active?.threadId)
+    : active?.threadId;
+  const handleMailMention = useMemo(
+    () =>
+      canMentionMail && mail && mailMentionThreadId
+        ? () => void mail.pick(mailMentionThreadId)
+        : undefined,
+    [canMentionMail, mail, mailMentionThreadId],
+  );
   return (
     <>
       {!embedded &&
@@ -627,11 +660,7 @@ export function WorkbenchChatArea({
                       modelPicker={
                         chatPreferences.composerModelPicker ? modelShortcuts.pickerProps : null
                       }
-                      onBotSaved={(updated) =>
-                        setBots((current) =>
-                          current.map((bot) => (bot.id === updated.id ? updated : bot)),
-                        )
-                      }
+                      onBotSaved={handleBotSaved}
                       phoneCallsEnabled={
                         voiceStatus?.enterprise
                           ? voiceStatus.transcribe === true
@@ -647,27 +676,9 @@ export function WorkbenchChatArea({
                           : undefined
                       }
                       artifactTarget={view.artifactTarget}
-                      mentionTargets={
-                        mail && active && mail.space === active.spaceId
-                          ? [...composerMentionTargets, mailMentionTarget()]
-                          : composerMentionTargets
-                      }
-                      onMailMention={
-                        mail &&
-                        active &&
-                        (inGroup
-                          ? !!activeSnapshot?.threadId
-                          : activeSnapshot?.threadId === active.threadId) &&
-                        mail.space === active.spaceId
-                          ? () =>
-                              void mail.pick(
-                                inGroup
-                                  ? (activeSnapshot?.threadId ?? active.threadId)
-                                  : active.threadId,
-                              )
-                          : undefined
-                      }
-                      agentSkills={personal ? withOrgCreator(agentSkills) : agentSkills}
+                      mentionTargets={composerMentionList}
+                      onMailMention={handleMailMention}
+                      agentSkills={composerAgentSkills}
                       onSlashOpen={refreshAgentSkills}
                       openSettings={openSettings}
                       openChatSettings={openChatSettings}

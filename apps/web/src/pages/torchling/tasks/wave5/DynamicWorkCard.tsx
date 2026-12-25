@@ -134,6 +134,15 @@ export function useAuthorizedAnchors(scope: Scope, ids: string[]) {
   }, [key]);
   return state?.key === key ? state.cards : [];
 }
+function isComposerMutationTarget(target: Node): boolean {
+  const el = target instanceof Element ? target : target.parentElement;
+  return Boolean(el?.closest('[data-testid="composer-bar"], [data-composer-stack]'));
+}
+
+function shouldScanTranscriptMutations(mutations: MutationRecord[]): boolean {
+  return mutations.some((mutation) => !isComposerMutationTarget(mutation.target));
+}
+
 export function useDeskTranscript(
   uid: string,
   spaceId: string,
@@ -183,7 +192,9 @@ export function useDeskTranscript(
           : { key, threadId, ids },
       );
     }
-    const observer = new MutationObserver(scan);
+    const observer = new MutationObserver((mutations) => {
+      if (shouldScanTranscriptMutations(mutations)) scan();
+    });
     observer.observe(document.body, {
       subtree: true,
       childList: true,
@@ -320,7 +331,9 @@ export function TranscriptWorkCard({
       );
       attach(element ?? null);
     };
-    const observer = new MutationObserver(find);
+    const observer = new MutationObserver((mutations) => {
+      if (shouldScanTranscriptMutations(mutations)) find();
+    });
     observer.observe(document.body, {
       childList: true,
       subtree: true,

@@ -239,16 +239,18 @@ function useActiveBar({
     setNotice("");
     insert("");
   }
+  const menuOpenRef = useRef(false);
+  menuOpenRef.current = Boolean(menu);
   useEffect(() => {
     if (previous.current !== text) {
       previous.current = text;
-      setDismissed(undefined);
-      setPopup(undefined);
-      setIndex(0);
+      setDismissed((current) => (current === undefined ? current : undefined));
+      setPopup((current) => (current === undefined ? current : undefined));
+      setIndex((current) => (current === 0 ? current : 0));
     }
   }, [text]);
   useEventListener(enabled ? document : null, "pointerdown", (e) => {
-    if (!(e.target instanceof Node)) return;
+    if (!menuOpenRef.current || !(e.target instanceof Node)) return;
     if (
       root.current?.contains(e.target) ||
       overlayRef.current?.contains(e.target) ||
