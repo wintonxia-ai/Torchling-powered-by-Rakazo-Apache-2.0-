@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type { Bot } from "@rakazo/contracts";
+import { findBotTemplate } from "@rakazo/core";
 import { deferred } from "@rakazo/core/test-async";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -231,4 +232,46 @@ it("says why an edit was not saved, keeps it and offers the field again", async 
   expect(field().disabled).toBe(false);
   expect(field().value).toBe("Edited");
   expect(api.list).toHaveBeenCalledTimes(1);
+});
+
+it("blanks unmodified legacy BOT-001 template in profile mode, shows plain-Chinese placeholder, and saves first preference with empty expectedInstructions", async () => {
+  const legacy = findBotTemplate("BOT-001")!.instructions;
+  const legacyBot = { ...bot, instructions: legacy };
+  api.get.mockResolvedValue({ ...detail, instructions: legacy, instructionHistory: [] });
+  const onSaved = vi.fn();
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={new QueryClient()}>
+        <InstructionSettings key="legacy-profile" bot={legacyBot} profile onSaved={onSaved} />
+      </QueryClientProvider>,
+    ),
+  );
+
+  const label = host.querySelector("label")!;
+  expect(label.textContent).toBe("我对它的专属要求与沟通偏好（选填）");
+  expect(field().value).toBe("");
+  expect(field().placeholder).toContain("汇报先说结论再说原因");
+  expect(host.querySelector('[data-testid="instruction-save-hint"]')?.textContent).toBe(
+    "离开输入框时保存到此 Bot。",
+  );
+
+  // Blurring without typing must not trigger a write.
+  await leave();
+  expect(api.update).not.toHaveBeenCalled();
+
+  const updated = { ...legacyBot, instructions: "汇报先说结论再说原因" } as Bot;
+  api.update.mockResolvedValue(updated);
+  await edit("汇报先说结论再说原因");
+  await leave();
+  expect(api.update).toHaveBeenCalledExactlyOnceWith({
+    botId: "fixture",
+    instructions: "汇报先说结论再说原因",
+    expectedInstructions: "",
+  });
+  await vi.waitFor(() =>
+    expect(host.querySelector('[data-testid="instruction-save-hint"]')?.textContent).toBe(
+      "长期指令已保存",
+    ),
+  );
+  expect(onSaved).toHaveBeenCalledWith(updated);
 });

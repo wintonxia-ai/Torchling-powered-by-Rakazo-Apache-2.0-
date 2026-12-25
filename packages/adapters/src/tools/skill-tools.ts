@@ -1,9 +1,10 @@
 import { createHash, randomUUID } from "node:crypto";
-import type { SkillRecord, SkillSource } from "@rakazo/core";
+import type { SkillPlaybook, SkillRecord, SkillSource } from "@rakazo/core";
 import {
   buildSkillMd,
   ClientError,
   findSkillByName,
+  formatTaughtSkillMd,
   isSkillReadOnly,
   mergeBuiltinSkills,
   parseSkillMd,
@@ -391,13 +392,46 @@ export async function skillReadFromTool(
     activeKeys,
   );
   const key = matchSkill(catalog, input);
-  if (!key)
+  if (!key) {
+    // Fallback for personal taught skills confirmed before native agent_skills sync.
+    if (prisma.taughtSkill?.findMany && !input.file) {
+      const taught = await prisma.taughtSkill.findMany({
+        where: {
+          spaceId: owner.spaceId,
+          userId: owner.userId,
+          status: "saved",
+          ...(trace?.botId ? { botId: trace.botId } : {}),
+        },
+        orderBy: { updatedAt: "desc" },
+        select: { id: true, name: true, goal: true, playbook: true },
+      });
+      const activeTaught = taught.filter((row) => !inactive.has(row.id));
+      const matchedTaught = matchSkill(
+        activeTaught.map((row) => ({ id: row.id, name: row.name || row.goal.slice(0, 80) })),
+        input,
+      );
+      const found = matchedTaught && activeTaught.find((row) => row.id === matchedTaught.id);
+      if (found) {
+        const playbook = found.playbook as SkillPlaybook;
+        const formatted = formatTaughtSkillMd(found.name || found.goal.slice(0, 80), playbook);
+        if (hasLocalSkillCode([formatted.name, formatted.content].join("\n")))
+          return { error: "当前对话没有所需的执行能力。" };
+        return {
+          name: formatted.name,
+          description: formatted.description,
+          source: "user",
+          readOnly: false,
+          content: formatted.content,
+        };
+      }
+    }
     return {
       error: "未找到该技能。",
       ...((org || trace || keys.length) && {
         availableSkills: catalog.slice(0, 20).map(({ id, name }) => ({ id, name })),
       }),
     };
+  }
 
   const builtin = "readOnly" in key ? key : undefined;
   const row = builtin

@@ -586,6 +586,17 @@ export function createTaughtSkillsService(deps: TaughtSkillsDeps) {
         throw new ORPCError("CONFLICT", { message: "Someone else is teaching this skill" });
       }
       await deps.prisma.taughtSkill.delete({ where: { id: skill.id } });
+      if (skill.userId === actor.userId && deps.prisma.agentSkill?.deleteMany) {
+        await deps.prisma.agentSkill.deleteMany({
+          where: {
+            id: skill.id,
+            userId: actor.userId,
+            spaceId: actor.spaceId,
+            organizationId: null,
+            source: "user",
+          },
+        });
+      }
       if (skill.status === "recording") {
         await deps.jobs.cancel(skillTeachingExpireJobKey(skill.id));
         // Deleted first, so ending control finds no recording to post a draft card for.

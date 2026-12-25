@@ -5,6 +5,7 @@ import type { Pool } from "@rakazo/db";
 import { startPrivateWorkflow } from "@rakazo/db";
 import type { Handler, Context as HttpContext } from "hono";
 import { Hono } from "hono";
+import { z } from "zod";
 import type { Wave5GoalCommand } from "../../../../../packages/contracts/src/torchling-wave5-goals.js";
 import { wave5GoalCommand } from "../../../../../packages/contracts/src/torchling-wave5-goals.js";
 import { requestBodyLimit } from "../../http/request-body-limit.js";
@@ -16,7 +17,7 @@ import {
 } from "../../torchling/wave5/goal-criteria.js";
 import { refreshReminders } from "../../torchling/wave5/reminder-scheduler.js";
 import { lockSerial } from "../../torchling/wave5/serial-allocator.js";
-import { candidates, ref } from "../torchling-work/access.js";
+import { candidates, isWave5, ref } from "../torchling-work/access.js";
 import { createOrder, prepare } from "../torchling-work/creation.js";
 import type { Context, State } from "../torchling-work/model.js";
 import { check, parse, uuid, WorkError } from "../torchling-work/model.js";
@@ -43,6 +44,9 @@ type Round = {
   state: State;
   lead_bot_name: string;
 };
+const goalDeleteBody = z.strictObject({
+  spaceId: z.string().trim().min(1).max(160).optional(),
+});
 const scope = "org=$1 AND space_id=$2 AND owner_id=$3";
 function keys(ctx: Context) {
   return [ctx.org, ctx.spaceId, ctx.userId];
@@ -144,7 +148,7 @@ async function readGoals(ctx: Context, id?: string, personal = false) {
  CROSS JOIN LATERAL (SELECT count(*)::int total,count(*) FILTER(WHERE w.state='approved')::int completed,
   (array_agg(w.id ORDER BY r.round_no DESC))[1] latest_id ${visibleRounds} AND r.goal_id=g.id) a
  LEFT JOIN torchling_governance.work_orders w ON (w.org,w.space_id,w.id)=(g.org,g.space_id,a.latest_id)
- WHERE g.org=$1 AND g.space_id=$2 AND ($4::uuid IS NULL OR g.id=$4)
+ WHERE g.org=$1 AND g.space_id=$2 AND coalesce(ge.goal_status,g.status)<>'archived' AND ($4::uuid IS NULL OR g.id=$4)
  ORDER BY g.updated_at DESC,g.id`,
     [...keys(ctx), id ?? null],
   );
@@ -241,10 +245,10 @@ async function apply(ctx: Context, input: Wave5GoalCommand) {
     await lockSerial(ctx, "task");
     const {
       rows: [row],
-    } = await tx.query<Row>(`SELECT * FROM torchling_governance.goals WHERE ${scope} AND id=$4`, [
-      ...keys(ctx),
-      input.id,
-    ]);
+    } = await tx.query<Row>(
+      `SELECT * FROM torchling_governance.goals WHERE ${scope} AND id=$4 AND NOT EXISTS (SELECT 1 FROM torchling_governance.a_w5_goal_extensions ge WHERE ge.goal_id=goals.id AND ge.goal_status='archived')`,
+      [...keys(ctx), input.id],
+    );
     check(
       row &&
         row.revision === input.revision &&
@@ -289,7 +293,7 @@ async function apply(ctx: Context, input: Wave5GoalCommand) {
   const {
     rows: [row],
   } = await tx.query<Row>(
-    `SELECT * FROM torchling_governance.goals WHERE ${scope} AND id=$4 FOR UPDATE`,
+    `SELECT * FROM torchling_governance.goals WHERE ${scope} AND id=$4 AND NOT EXISTS (SELECT 1 FROM torchling_governance.a_w5_goal_extensions ge WHERE ge.goal_id=goals.id AND ge.goal_status='archived') FOR UPDATE`,
     identity,
   );
   check(row, 404);
@@ -376,6 +380,43 @@ async function apply(ctx: Context, input: Wave5GoalCommand) {
   return result;
 }
 
+async function deleteGoal(ctx: Context, id: string, personal = false) {
+  await goalGate(ctx, id);
+  const options = await directory(ctx);
+  if (personal) check(options.kind === "private", 403);
+  const {
+    rows: [row],
+  } = await ctx.tx.query<Row>(
+    `SELECT * FROM torchling_governance.goals WHERE org=$1 AND space_id=$2 AND id=$3 FOR UPDATE`,
+    [ctx.org, ctx.spaceId, id],
+  );
+  check(row, 404);
+  check(row.owner_id === ctx.userId, 403);
+  const {
+    rows: [ext],
+  } = await ctx.tx.query<{ goal_status: string; owner_id: string }>(
+    `SELECT goal_status,owner_id FROM torchling_governance.a_w5_goal_extensions WHERE goal_id=$1 AND org=$2 AND space_id=$3 FOR UPDATE`,
+    [id, ctx.org, ctx.spaceId],
+  );
+  check(ext && ext.goal_status !== "archived", 404);
+  check(ext.owner_id === ctx.userId, 403);
+  if (row.status !== "achieved") {
+    const paused = await ctx.tx.query(
+      `UPDATE torchling_governance.goals SET status='paused',revision=revision+1,updated_at=clock_timestamp() WHERE ${scope} AND id=$4`,
+      [...keys(ctx), id],
+    );
+    check(paused.rowCount === 1, 403);
+  }
+  const archived = await ctx.tx.query(
+    `UPDATE torchling_governance.a_w5_goal_extensions SET goal_status='archived',updated_at=now() WHERE goal_id=$1 AND org=$2 AND space_id=$3 AND owner_id=$4 AND goal_status<>'archived'`,
+    [id, ctx.org, ctx.spaceId, ctx.userId],
+  );
+  check(archived.rowCount === 1, 403);
+  if (isWave5(ctx))
+    await refreshReminders(ctx, [{ objectType: "goal", objectId: id }], "goal_status");
+  return { ok: true, id, goalId: id, deleted: true, archived: true };
+}
+
 type Authorized = (
   handler: (c: HttpContext, body: unknown) => (ctx: Context) => Promise<unknown>,
   connectionPool?: Pool,
@@ -390,10 +431,8 @@ export function mountTorchlingGoals(
   if (!personal) goalHosts.set(app, handle);
   const api = new Hono();
   api.use("*", requestBodyLimit(64 * 1024));
-  api.get(
-    "/",
-    handle(() => (ctx) => readGoals(ctx, undefined, personal)),
-  );
+  const listGoals = handle(() => (ctx) => readGoals(ctx, undefined, personal));
+  api.get("/", listGoals);
   api.get(
     "/:id",
     handle((c) => {
@@ -416,7 +455,25 @@ export function mountTorchlingGoals(
       };
     }),
   );
+  api.delete(
+    "/:id",
+    handle((c, body) => {
+      check(
+        c.req.header("x-rakazo-space-id") && !c.req.header("x-rakazo-space-id")?.includes(","),
+        403,
+      );
+      const payload = parse(goalDeleteBody, body);
+      const id = parse(uuid, c.req.param("id"));
+      return async (ctx) => {
+        if (payload.spaceId !== undefined) check(payload.spaceId === ctx.spaceId, 403);
+        return deleteGoal(ctx, id, personal);
+      };
+    }),
+  );
   app.route("/api/torchling/goals", api);
+  app.get("/api/torchling/goals/", listGoals);
+  app.route("/api/v1/torchling/goals", api);
+  app.get("/api/v1/torchling/goals/", listGoals);
   if (personal) return;
   const budget = new Hono();
   budget.use("*", requestBodyLimit(1024));

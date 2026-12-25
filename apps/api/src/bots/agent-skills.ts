@@ -591,13 +591,19 @@ export function createAgentSkillsService(
         const managedId = existing.organizationId
           ? await requireManagedOrganizationId(tx, actor)
           : null;
-        return tx.agentSkill.deleteMany({
+        const removed = await tx.agentSkill.deleteMany({
           where: {
             id: existing.id,
             ...personalOrManagedOrganizationItemIn(actor, managedId),
             source: "user",
           },
         });
+        if (removed.count === 1 && !existing.organizationId && tx.taughtSkill?.deleteMany) {
+          await tx.taughtSkill.deleteMany({
+            where: { id: existing.id, userId: actor.userId, spaceId: actor.spaceId },
+          });
+        }
+        return removed;
       });
       if (deleted.count !== 1) throw new IsolationError();
       await signalOrganizationCapabilities(prisma, events, existing.organizationId);

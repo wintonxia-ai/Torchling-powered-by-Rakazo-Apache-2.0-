@@ -1,3 +1,4 @@
+import { findBotTemplate } from "@rakazo/core";
 import { describe, expect, it, vi } from "vitest";
 import { InstructionConflictError, writeBotInstructions } from "./bot-instructions.js";
 
@@ -161,5 +162,32 @@ describe("instruction history", () => {
         reason: "Undo",
       }),
     ).rejects.toThrow("changed");
+  });
+  it("accepts an empty expectedInstructions baseline when DB still holds an unmodified legacy template snapshot", async () => {
+    const legacy = findBotTemplate("BOT-001")!.instructions;
+    const { bot, tx } = fixture();
+    bot.instructions = legacy;
+    const versionId = await writeBotInstructions(tx as never, {
+      botId: bot.id,
+      instructions: "汇报先说结论再说原因",
+      expectedInstructions: "",
+      reason: "Manual edit",
+    });
+    expect(versionId).toBeTruthy();
+    expect(bot.instructions).toBe("汇报先说结论再说原因");
+    expect(bot.instructionHistory[0]).toMatchObject({
+      instructions: legacy,
+      reason: "Manual edit",
+    });
+    // Subsequent stale empty expectedInstructions must still conflict once user instructions exist.
+    await expect(
+      writeBotInstructions(tx as never, {
+        botId: bot.id,
+        instructions: "覆盖写入",
+        expectedInstructions: "",
+        reason: "Manual edit",
+      }),
+    ).rejects.toBeInstanceOf(InstructionConflictError);
+    expect(bot.instructions).toBe("汇报先说结论再说原因");
   });
 });

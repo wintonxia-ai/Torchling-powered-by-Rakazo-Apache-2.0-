@@ -16,13 +16,14 @@ import {
   TableHeader,
   TableRow,
 } from "@rakazo/ui-web/components/ui/table";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
-import { useQueryUserId, useSave } from "../../lib/query/query";
+import { useQueryUserId, useSave, useSpaceQueries } from "../../lib/query/query";
 import { selectedSpaceId } from "../../lib/query/rpc";
 import { useBoundSpaceId } from "../../lib/query/space-rpc";
 import { AgentSkills } from "../../pages/space/KnowledgeSection";
 import { useBotOptions } from "../../shell-v3/workspace-context";
+import { ConfirmDialog } from "../ConfirmDialog";
 import { Notice } from "../Notice";
 
 type Trial = {
@@ -77,6 +78,18 @@ async function request<T>(
   if (!response.ok || !result) throw Error(result?.error || "无法读取训练记录，请重试");
   return result;
 }
+async function deletePersonalSkill(space: string, skillId: string) {
+  const response = await fetch(`/api/v1/torchling/personal-skills/${encodeURIComponent(skillId)}`, {
+    method: "DELETE",
+    cache: "no-store",
+    headers: {
+      ...(space ? { "x-rakazo-space-id": space } : {}),
+    },
+  });
+  const result = await response.json().catch(() => null);
+  if (!response.ok || !result) throw Error(result?.error || "删除个人技能失败，请重试");
+  return result as { ok: true; skillId: string; deleted: boolean };
+}
 type Index = { items: { skill: string; name: string; bot: string; author: string | null }[] };
 function useTrainingIndex(space: string) {
   const user = useQueryUserId();
@@ -114,15 +127,40 @@ export function BotTrainingIndex({
   activeBotId?: string;
   openChat?: (bot: Bot) => void;
 }) {
+  const user = useQueryUserId();
   const space = useTrainingSpace();
+  const queries = useSpaceQueries();
+  const queryClient = useQueryClient();
   const botNames = new Map(useBotOptions(bots).map((o) => [o.value, o.label]));
   const list = useTrainingIndex(space);
+  const [deleting, setDeleting] = useState<{ skill: string; name: string } | null>(null);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const items = list.data?.items ?? [];
   const groups = new Map<string, typeof items>();
   for (const item of items) {
     const group = groups.get(item.bot);
     if (group) group.push(item);
     else groups.set(item.bot, [item]);
+  }
+  async function confirmDeleteSkill() {
+    if (!deleting || deleteBusy) return;
+    setDeleteBusy(true);
+    setDeleteError(null);
+    try {
+      await deletePersonalSkill(space, deleting.skill);
+      setDeleting(null);
+      toast.success("个人技能已删除");
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["native-training", user, space] }),
+        queryClient.invalidateQueries({ queryKey: queries.agentSkills.key() }),
+      ]);
+      void list.refetch();
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : "删除个人技能失败，请重试");
+    } finally {
+      setDeleteBusy(false);
+    }
   }
   return (
     <section className="space-y-5">
@@ -207,6 +245,29 @@ export function BotTrainingIndex({
                     </Button>
                   )}
                 </div>
+                <ul className="mb-2 flex flex-wrap gap-2">
+                  {entries.map((entry) => (
+                    <li
+                      key={entry.skill}
+                      className="flex items-center gap-2 rounded-lg border px-2.5 py-1 text-body-sm"
+                    >
+                      <span className="max-w-56 truncate">{entry.name}</span>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        className="text-destructive"
+                        aria-label={`删除个人技能：${entry.name}`}
+                        disabled={deleteBusy}
+                        onClick={() => {
+                          setDeleteError(null);
+                          setDeleting({ skill: entry.skill, name: entry.name });
+                        }}
+                      >
+                        删除
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
                 <AgentSkills
                   key={space + id}
                   sourceFilter="user"
@@ -217,6 +278,24 @@ export function BotTrainingIndex({
           })
         )}
       </div>
+      {deleting && (
+        <ConfirmDialog
+          open
+          title="删除个人技能？"
+          description="删除后该个人技能将从个人技能库与本 Bot 运行时中移除，无法恢复。"
+          confirmLabel="确认删除"
+          busy={deleteBusy}
+          error={deleteError}
+          onCancel={() => {
+            if (deleteBusy) return;
+            setDeleting(null);
+            setDeleteError(null);
+          }}
+          onConfirm={() => void confirmDeleteSkill()}
+        >
+          <p className="break-words text-body-sm font-medium">{deleting.name}</p>
+        </ConfirmDialog>
+      )}
     </section>
   );
 }

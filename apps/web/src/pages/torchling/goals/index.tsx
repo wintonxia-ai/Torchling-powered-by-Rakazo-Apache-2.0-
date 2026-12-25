@@ -8,6 +8,7 @@ import {
   FieldLabel,
   SectionHeading,
   Textarea,
+  toast,
 } from "@rakazo/ui-web";
 import {
   Table,
@@ -17,9 +18,11 @@ import {
   TableHeader,
   TableRow,
 } from "@rakazo/ui-web/components/ui/table";
-import { ArrowLeft, MessagesSquare, Plus } from "lucide-react";
+import { useQueryClient } from "@tanstack/react-query";
+import { ArrowLeft, MessagesSquare, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { TargetDocuments } from "../../../components/doc-host/DocumentReferencesDrawer";
 import { Notice } from "../../../components/Notice";
 import { TorchlingModal } from "../../../components/TorchlingModal";
@@ -30,7 +33,7 @@ import { displayCode, displayText } from "../connected/wave5/schedule-work-api";
 import { stateLabels } from "../tasks/TaskList";
 import { focusConversation } from "../tasks/wave5/WorkSupplementDrawer";
 import type { GoalWrite } from "./client";
-import { requestGoal, useGoals } from "./client";
+import { deleteGoal, requestGoal, useGoals } from "./client";
 import type { DetailProps } from "./forms";
 import { Attach, cadenceLabels, GoalForm, labels, Split } from "./forms";
 import { GoalCriteriaPanel } from "./wave5/GoalCriteriaPanel";
@@ -81,10 +84,12 @@ function GoalView({
   props,
   mode,
   open,
+  onDelete,
 }: {
   props: DetailProps;
   mode: string;
   open: (mode: string) => void;
+  onDelete: () => void;
 }) {
   const { goal, page, pending, run } = props;
   const [body, edit] = useState("");
@@ -258,12 +263,34 @@ function GoalView({
               >
                 {active ? "暂停" : "恢复"}
               </Button>
+              <Button
+                variant="outline"
+                className="text-destructive"
+                disabled={pending}
+                onClick={onDelete}
+              >
+                <Trash2 className="size-4" />
+                删除目标
+              </Button>
             </div>
           )
         ) : (
-          <p className="text-body-sm text-muted-foreground">
-            已归档 {goal.achievedAt && new Date(goal.achievedAt).toLocaleDateString()}
-          </p>
+          <div className="space-y-3 border-t pt-4">
+            <p className="text-body-sm text-muted-foreground">
+              已归档 {goal.achievedAt && new Date(goal.achievedAt).toLocaleDateString()}
+            </p>
+            {owner && (
+              <Button
+                variant="outline"
+                className="text-destructive"
+                disabled={pending}
+                onClick={onDelete}
+              >
+                <Trash2 className="size-4" />
+                删除目标
+              </Button>
+            )}
+          </div>
         )}
       </aside>
     </div>
@@ -280,8 +307,14 @@ function GoalPageView() {
   const [params, set] = useSearchParams();
   const id = params.get("goalId") || undefined;
   const { key, space, list, detail } = useGoals(id);
+  const queryClient = useQueryClient();
   const [filter, choose] = useState<GoalStatus | "all">("active");
   const [mode, open] = useState("");
+  const [deleting, setDeleting] = useState<{ id: string; title: string; goalNo?: string } | null>(
+    null,
+  );
+  const [deletePending, setDeletePending] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const save = useSave({
     save: (command: GoalWrite) => requestGoal<{ id: string }>(space, null, command),
     stale: [key],
@@ -296,6 +329,27 @@ function GoalPageView() {
       if (id) void detail.refetch();
     },
   });
+  async function confirmDeleteGoal() {
+    if (!deleting || deletePending) return;
+    setDeletePending(true);
+    setDeleteError(null);
+    const targetId = deleting.id;
+    try {
+      await deleteGoal(space, targetId);
+      setDeleting(null);
+      toast.success("目标已删除。");
+      if (id === targetId) set({ spaceId: space });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: key }),
+        queryClient.invalidateQueries({ queryKey: ["torchling", "schedule"] }),
+      ]);
+      void list.refetch();
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : "删除目标失败，请稍后重试。");
+    } finally {
+      setDeletePending(false);
+    }
+  }
   const page = list.data;
   const goal = detail.data;
   if (list.isError || detail.isError)
@@ -417,9 +471,13 @@ function GoalPageView() {
         ) : goal ? (
           <GoalView
             key={goal.id + goal.revision}
-            props={{ ...props, goal }}
+            props={{ ...props, pending: save.pending || deletePending, goal }}
             mode={mode}
             open={open}
+            onDelete={() => {
+              setDeleteError(null);
+              setDeleting({ id: goal.id, title: goal.title, goalNo: goal.goalNo });
+            }}
           />
         ) : (
           <>
@@ -444,42 +502,65 @@ function GoalPageView() {
                 <Table>
                   <TableHeader>
                     <TableRow>
-                      {["长期目标", "跟进 Bot", "工作单进度", "最近一轮", "状态"].map((h) => (
-                        <TableHead key={h}>{h}</TableHead>
-                      ))}
+                      {["长期目标", "跟进 Bot", "工作单进度", "最近一轮", "状态", "操作"].map(
+                        (h) => (
+                          <TableHead key={h}>{h}</TableHead>
+                        ),
+                      )}
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {visible.map((g) => (
-                      <TableRow key={g.id}>
-                        <TableCell>
-                          <Link
-                            className="block max-w-64 truncate font-medium hover:underline"
-                            to={`?${new URLSearchParams({ spaceId: space, goalId: g.id })}`}
-                          >
-                            {displayCode(g.goalNo)} {displayText(g.title)}
-                          </Link>
-                          <span className="block max-w-64 truncate text-label text-muted-foreground">
-                            {displayText(g.criteriaSummary ?? g.metric)}
-                            {g.missingCount
-                              ? ` · 缺 ${g.missingCount} 项证据`
-                              : g.restrictedCount
-                                ? " · 证据受限"
-                                : ""}
-                          </span>
-                        </TableCell>
-                        <TableCell>{follower(page, g)}</TableCell>
-                        <TableCell>
-                          <Progress goal={g} />
-                        </TableCell>
-                        <TableCell className="max-w-48 truncate">
-                          {displayText(g.latest) || "尚未开始"}
-                        </TableCell>
-                        <TableCell>
-                          <Status status={g.status} />
-                        </TableCell>
-                      </TableRow>
-                    ))}
+                    {visible.map((g) => {
+                      const canDelete = g.canEdit ?? g.isOwner ?? !g.allowedActions;
+                      return (
+                        <TableRow key={g.id}>
+                          <TableCell>
+                            <Link
+                              className="block max-w-64 truncate font-medium hover:underline"
+                              to={`?${new URLSearchParams({ spaceId: space, goalId: g.id })}`}
+                            >
+                              {displayCode(g.goalNo)} {displayText(g.title)}
+                            </Link>
+                            <span className="block max-w-64 truncate text-label text-muted-foreground">
+                              {displayText(g.criteriaSummary ?? g.metric)}
+                              {g.missingCount
+                                ? ` · 缺 ${g.missingCount} 项证据`
+                                : g.restrictedCount
+                                  ? " · 证据受限"
+                                  : ""}
+                            </span>
+                          </TableCell>
+                          <TableCell>{follower(page, g)}</TableCell>
+                          <TableCell>
+                            <Progress goal={g} />
+                          </TableCell>
+                          <TableCell className="max-w-48 truncate">
+                            {displayText(g.latest) || "尚未开始"}
+                          </TableCell>
+                          <TableCell>
+                            <Status status={g.status} />
+                          </TableCell>
+                          <TableCell>
+                            {canDelete ? (
+                              <Button
+                                size="xs"
+                                variant="ghost"
+                                className="text-destructive"
+                                aria-label={`删除目标：${displayText(g.title)}`}
+                                disabled={save.pending || deletePending}
+                                onClick={() => {
+                                  setDeleteError(null);
+                                  setDeleting({ id: g.id, title: g.title, goalNo: g.goalNo });
+                                }}
+                              >
+                                <Trash2 className="size-3.5" />
+                                删除目标
+                              </Button>
+                            ) : null}
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
                   </TableBody>
                 </Table>
               </div>
@@ -494,6 +575,28 @@ function GoalPageView() {
               </p>
             )}
           </>
+        )}
+        {deleting && (
+          <ConfirmDialog
+            open
+            title="删除目标？"
+            description="确认删除后，该目标将从列表移除并停止相关提醒，无法继续推进。"
+            confirmLabel="确认删除"
+            busy={deletePending}
+            error={deleteError}
+            onCancel={() => {
+              if (deletePending) return;
+              setDeleting(null);
+              setDeleteError(null);
+            }}
+            onConfirm={() => void confirmDeleteGoal()}
+          >
+            <p className="break-words text-body-sm font-medium">
+              {[displayCode(deleting.goalNo), displayText(deleting.title)]
+                .filter(Boolean)
+                .join(" ")}
+            </p>
+          </ConfirmDialog>
         )}
       </div>
     </main>

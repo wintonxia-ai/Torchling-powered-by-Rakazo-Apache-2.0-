@@ -240,6 +240,7 @@ export async function workItems(
     }
   }
   for (const g of goals) {
+    if (g.goal_status === "archived") continue;
     const info = {
       goalId: g.goal_id,
       goalNo: g.goal_no,

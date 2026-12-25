@@ -66,7 +66,7 @@ describeIntegration("bot templates", () => {
     expect([bot.name, bot.description, bot.instructions]).toEqual([
       briefing.name,
       briefing.description,
-      briefing.instructions,
+      "",
     ]);
     expect(await db.routine.count({ where: { botId: bot.id } })).toBe(0);
     expect(await db.agentSkill.count({ where: owner })).toBe(0);

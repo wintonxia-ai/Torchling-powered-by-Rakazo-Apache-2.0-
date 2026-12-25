@@ -160,6 +160,7 @@ export async function supplementGoal(ctx: Context, id: string, s: Wave5GoalSuppl
   );
   check(lock.rowCount === 1);
   const ext = await lockGoalExtension(ctx, id);
+  check(ext.goal_status !== "archived", 404);
   check(ext.criteria_version === s.expectedCriteriaVersion);
   const next = s.expectedCriteriaVersion + 1,
     sid = randomUUID();

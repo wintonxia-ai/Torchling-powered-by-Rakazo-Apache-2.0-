@@ -6,16 +6,31 @@ export const LEGACY_BOT_001_HASHES = [
 ] as const;
 export const legacyNeutral = "仅在已获授权的范围内处理当前请求。";
 
+const LEGACY_TEMPLATE_SNAPSHOTS = new Set(
+  BOT_TEMPLATES.map((template) => template.instructions.trim().replace(/\r\n?/g, "\n")),
+);
+
+export function isLegacyTemplateInstructions(
+  value: string | null | undefined,
+  sha256?: (value: string) => string,
+): boolean {
+  const text = (value ?? "").trim();
+  if (!text) return false;
+  if (LEGACY_TEMPLATE_SNAPSHOTS.has(text.replace(/\r\n?/g, "\n"))) return true;
+  if (!sha256) return false;
+  const digest = sha256(text);
+  return LEGACY_BOT_001_HASHES.some((hash) => hash === digest);
+}
+
 export function supplementalInstructions(
   value: string | null | undefined,
-  sha256: (value: string) => string,
+  sha256?: (value: string) => string,
   verifiedLibrary = false,
 ) {
   const raw = value ?? "";
   const text = raw.trim();
   if (!text || (verifiedLibrary && raw === legacyNeutral)) return "";
-  const digest = sha256(text);
-  return LEGACY_BOT_001_HASHES.some((hash) => hash === digest) ? "" : raw;
+  return isLegacyTemplateInstructions(raw, sha256) ? "" : raw;
 }
 
 export const generalAssistance = {

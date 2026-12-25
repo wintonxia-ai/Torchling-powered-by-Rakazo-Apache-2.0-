@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
-import { findBotTemplate } from "./bot-templates.js";
+import { BOT_TEMPLATES, findBotTemplate } from "./bot-templates.js";
 import {
   dayZeroMode,
   defaultPosition,
   generalAssistance,
+  isLegacyTemplateInstructions,
   LEGACY_BOT_001_HASHES,
   legacyNeutral,
   supplementalInstructions,
@@ -20,6 +21,16 @@ it("only suppresses the exact historical template and provenance-checked placeho
   expect(supplementalInstructions(legacyNeutral, hash)).toBe(legacyNeutral);
   expect(supplementalInstructions(legacyNeutral, hash, true)).toBe("");
   expect(supplementalInstructions(legacyNeutral + "!", hash, true)).toBe(legacyNeutral + "!");
+});
+it("suppresses unmodified built-in template snapshots with or without a sha256 callback", () => {
+  for (const template of BOT_TEMPLATES) {
+    expect(isLegacyTemplateInstructions(template.instructions)).toBe(true);
+    expect(supplementalInstructions(template.instructions)).toBe("");
+    expect(supplementalInstructions(template.instructions.replaceAll("\n", "\r\n"))).toBe("");
+    const customized = `${template.instructions}\n汇报先说结论`;
+    expect(isLegacyTemplateInstructions(customized, hash)).toBe(false);
+    expect(supplementalInstructions(customized)).toBe(customized);
+  }
 });
 it("hydrates the six-field defaults without a synthetic blank role", () => {
   expect(Object.values(generalAssistance).flat().join("")).toHaveLength(114);

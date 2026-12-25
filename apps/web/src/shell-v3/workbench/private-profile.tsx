@@ -1,5 +1,6 @@
 import type { Bot, BotAvatarSet } from "@rakazo/contracts";
 import { BOT_NAME_MAX_LENGTH, parseBotAvatarValue } from "@rakazo/contracts";
+import { defaultPosition, supplementalInstructions } from "@rakazo/core";
 import {
   Badge,
   Button,
@@ -13,7 +14,15 @@ import {
   Input,
 } from "@rakazo/ui-web";
 import { useQueryClient } from "@tanstack/react-query";
-import { Archive, ChevronRight, Pencil, Sparkles } from "lucide-react";
+import {
+  Archive,
+  Briefcase,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  Pencil,
+  Sparkles,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { useEffect, useId, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -27,6 +36,8 @@ import { archivePrivateBot } from "../navigation-cache";
 import { useWorkspace } from "../workspace-context";
 import type { Card, Roster } from "./target";
 import { readWorkbench } from "./target";
+import type { Focus } from "./use-insight";
+import { useInsight } from "./use-insight";
 
 type Look = { color: string; avatarSet?: BotAvatarSet };
 type Identity = Pick<Bot, "spaceId" | "id" | "name" | "color" | "avatarSet">;
@@ -179,17 +190,24 @@ export function ProfileIdentity({
         variant="ghost"
         className={
           layout === "inline"
-            ? "-ms-2 h-auto max-w-full justify-start px-2 py-0.5 text-heading3 font-semibold"
-            : "max-w-full text-heading3 font-semibold"
+            ? "-ms-1.5 h-auto min-w-0 max-w-full shrink justify-start gap-1.5 px-1.5 py-0.5 text-left text-heading3 font-semibold leading-snug whitespace-normal"
+            : "h-auto min-w-0 max-w-full shrink text-heading3 font-semibold leading-snug whitespace-normal"
         }
         aria-label={`修改 Bot 名称，当前为${bot.name}`}
         disabled={save.pending}
         onClick={() => setDraft(bot.name)}
       >
-        <span className="truncate" title={bot.name}>
+        <span
+          data-testid="living-card-bot-name"
+          className="min-w-0 line-clamp-2 break-words text-left"
+          title={bot.name}
+        >
           {bot.name}
         </span>
-        <Pencil aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+        <Pencil
+          aria-hidden="true"
+          className="mt-0.5 size-3.5 shrink-0 self-start text-muted-foreground"
+        />
       </Button>
     ) : (
       <div className="w-full min-w-0">
@@ -226,11 +244,15 @@ export function ProfileIdentity({
     return (
       <div className="flex w-full items-start gap-3">
         <div className="shrink-0">{avatar}</div>
-        <div className="min-w-0 flex-1 space-y-1 text-left">
-          {nameControl}
-          {meta}
+        <div className="min-w-0 flex-1 space-y-1.5 text-left">
+          <div className="min-w-0">{nameControl}</div>
+          {(meta || actions) && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              {meta ? <div className="min-w-0">{meta}</div> : null}
+              {actions ? <div className="ms-auto shrink-0 whitespace-nowrap">{actions}</div> : null}
+            </div>
+          )}
         </div>
-        {actions ? <div className="shrink-0">{actions}</div> : null}
       </div>
     );
   }
@@ -308,7 +330,8 @@ export function BotPersonaCard({
   editable: boolean;
   onOpenSettings?: () => void;
 }) {
-  const summarySource = bot.instructions?.trim() || bot.description?.trim() || "";
+  const customInstructions = supplementalInstructions(bot.instructions).trim();
+  const summarySource = customInstructions || bot.description?.trim() || "";
   const updatedLabel = bot.updatedAt
     ? `更新于 ${new Date(bot.updatedAt).toLocaleDateString("zh-CN")}`
     : null;
@@ -329,7 +352,7 @@ export function BotPersonaCard({
           </div>
           <p className="mt-0.5 line-clamp-2 text-caption text-muted-foreground">
             {summarySource ||
-              (editable ? "点击补充职责说明、沟通偏好与对外简介" : "暂未设置额外工作人设")}
+              (editable ? "点击查看所属岗位、补充个人偏好与对外简介" : "暂未设置额外工作人设")}
           </p>
           {updatedLabel && (
             <p className="mt-1 text-caption text-muted-foreground/80">{updatedLabel}</p>
@@ -366,20 +389,187 @@ export function BotPersonaCard({
   );
 }
 
+type PositionInsight = {
+  roles?: {
+    name: string;
+    roleId?: string;
+    revision?: number;
+    fields: (string | null)[];
+  }[];
+};
+
+const D2_POSITION_SECTIONS = [
+  { index: 0, label: "岗位定位" },
+  { index: 1, label: "核心职责" },
+  { index: 2, label: "边界与禁区" },
+  { index: 3, label: "交付与验收标准" },
+] as const;
+
+function fallbackPositionRole(bot: Bot, isMain: boolean) {
+  const position = defaultPosition(isMain ? "ROLE-001" : undefined);
+  return {
+    name: isMain ? "私人主助手 · 标准岗位" : `${bot.name} · 通用协助岗位`,
+    fields: [
+      isMain ? position.positioning : `${bot.name} · ${position.positioning}`,
+      position.responsibilities.join("\n"),
+      position.boundaries.join("\n"),
+      position.acceptanceCriteria.join("\n"),
+    ],
+  };
+}
+
+function plainDutySummary(
+  positioning: string | null | undefined,
+  responsibilities: string | null | undefined,
+  fallback?: string,
+) {
+  const text = positioning?.trim() ?? "";
+  if (text) {
+    const parts = text.split(/\s*·\s*/u);
+    if (parts.length > 1) {
+      const rest = parts.slice(1).join(" · ").trim();
+      if (rest) return rest;
+    }
+    return text;
+  }
+  const firstDuty = responsibilities
+    ?.split(/\r?\n/u)
+    .map((line) => line.replace(/^[-•]\s*/u, "").trim())
+    .find(Boolean);
+  return firstDuty || fallback?.trim() || "按所属岗位职责与安全边界协助处理工作。";
+}
+
+function BotPositionSection({
+  bot,
+  focus,
+  isMain,
+  canManagePosition,
+  onCloseDialog,
+}: {
+  bot: Bot;
+  focus?: Focus;
+  isMain: boolean;
+  canManagePosition: boolean;
+  onCloseDialog: () => void;
+}) {
+  const navigate = useNavigate();
+  const [expanded, setExpanded] = useState(false);
+  const insight = useInsight<PositionInsight>(
+    focus ?? { uid: "", bot: bot.id },
+    "context",
+    undefined,
+    Boolean(focus),
+  );
+  const liveRole = insight.data?.data?.roles?.[0];
+  const role =
+    liveRole && Array.isArray(liveRole.fields) && liveRole.fields.some((field) => field?.trim())
+      ? liveRole
+      : fallbackPositionRole(bot, isMain);
+  const summary = plainDutySummary(role.fields[0], role.fields[1], bot.description);
+
+  return (
+    <section
+      aria-label="所属岗位"
+      data-testid="bot-settings-position-card"
+      className="space-y-3 rounded-xl border bg-muted/35 p-4"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="flex min-w-0 items-start gap-2.5">
+          <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-xl bg-tone-jade/15 text-tone-jade">
+            <Briefcase aria-hidden className="size-4" />
+          </span>
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <h3 className="text-body-sm font-semibold text-foreground">所属岗位</h3>
+              <Badge variant="outline" className="text-caption">
+                只读
+              </Badge>
+            </div>
+            <p data-testid="bot-position-name" className="text-body-sm font-medium text-foreground">
+              {role.name}
+            </p>
+            <p
+              data-testid="bot-position-summary"
+              className="text-caption leading-relaxed text-muted-foreground"
+            >
+              {summary}
+            </p>
+          </div>
+        </div>
+        {canManagePosition && (
+          <Button
+            type="button"
+            variant="outline"
+            size="xs"
+            data-testid="bot-position-manage-button"
+            className="shrink-0 gap-1 whitespace-nowrap"
+            onClick={() => {
+              onCloseDialog();
+              navigate(`/w/org/ai-orgs/bots/${encodeURIComponent(bot.id)}?panel=positions`);
+            }}
+          >
+            去岗位管理调整
+            <ExternalLink aria-hidden className="size-3" />
+          </Button>
+        )}
+      </div>
+
+      <div className="border-t border-border/60 pt-2">
+        <button
+          type="button"
+          data-testid="bot-position-toggle"
+          aria-expanded={expanded}
+          onClick={() => setExpanded((current) => !current)}
+          className="flex w-full cursor-pointer items-center justify-between gap-2 rounded-md py-1 text-left text-label font-medium text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <span>{expanded ? "收起岗位职责" : "查看完整岗位职责"}</span>
+          <ChevronDown
+            aria-hidden
+            className={`size-4 shrink-0 transition-transform ${expanded ? "rotate-180" : ""}`}
+          />
+        </button>
+        {expanded && (
+          <div className="mt-2.5 space-y-3 border-t border-border/50 pt-2.5">
+            <dl data-testid="bot-position-details" className="space-y-2.5 text-label">
+              {D2_POSITION_SECTIONS.map(({ index, label }) => (
+                <div key={label} className="space-y-0.5">
+                  <dt className="font-medium text-foreground">{label}</dt>
+                  <dd className="whitespace-pre-wrap wrap-anywhere leading-relaxed text-muted-foreground">
+                    {role.fields[index]?.trim() || "暂未配置"}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+            <p className="text-caption text-muted-foreground/85">
+              岗位职责与安全红线由所属岗位层统一生效，个人设置中仅支持查看，不可删改。
+            </p>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
 /**
- * Clean modal dialog housing low-frequency Bot settings (instructions & external bio),
- * moved out of the right-rail accordions while preserving all existing RPCs and guards.
+ * Clean modal dialog splitting read-only D2 position duties (upper) from personal D3
+ * communication preferences (lower, blank by default) and external bio, preserving all RPC guards.
  */
 export function BotSettingsDialog({
   bot,
   open,
   editable,
+  focus,
+  isMain = false,
+  canManagePosition = false,
   onOpenChange,
   onSaved,
 }: {
   bot: Bot;
   open: boolean;
   editable: boolean;
+  focus?: Focus;
+  isMain?: boolean;
+  canManagePosition?: boolean;
   onOpenChange: (open: boolean) => void;
   onSaved: (updated: Bot) => void;
 }) {
@@ -402,18 +592,32 @@ export function BotSettingsDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
         data-testid="bot-settings-dialog"
-        className="max-h-[85dvh] w-[min(92vw,560px)] overflow-y-auto rounded-2xl p-6 sm:max-w-[560px]"
+        className="max-h-[85dvh] w-[min(92vw,580px)] overflow-y-auto rounded-2xl p-6 sm:max-w-[580px]"
       >
         <DialogHeader>
           <DialogTitle>「{bot.name}」工作人设与设置</DialogTitle>
           <DialogDescription>
-            调整这位同事的长期工作指令、沟通偏好与对外简介，修改会自动同步保存。
+            上方展示所属岗位职责（只读），下方可按需补充你对它的专属沟通偏好与对外简介，修改会自动同步保存。
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-5 py-2">
-          <section className="space-y-2 rounded-xl border bg-card/70 p-4">
-            <h3 className="text-body-sm font-semibold text-foreground">工作指令与沟通偏好</h3>
-            <InstructionSettings bot={bot} profile />
+          {open && (
+            <BotPositionSection
+              bot={bot}
+              focus={focus}
+              isMain={isMain}
+              canManagePosition={canManagePosition}
+              onCloseDialog={() => onOpenChange(false)}
+            />
+          )}
+          <section
+            data-testid="bot-settings-preference-section"
+            className="space-y-2 rounded-xl border bg-card/70 p-4"
+          >
+            <p className="text-caption text-muted-foreground">
+              仅作为你对这位同事的个人补充偏好生效，不会覆盖企业规范或岗位安全边界。
+            </p>
+            <InstructionSettings bot={bot} profile onSaved={onSaved} />
           </section>
           <section className="space-y-2 rounded-xl border bg-card/70 p-4">
             <h3 className="text-body-sm font-semibold text-foreground">对外邮箱与简介</h3>

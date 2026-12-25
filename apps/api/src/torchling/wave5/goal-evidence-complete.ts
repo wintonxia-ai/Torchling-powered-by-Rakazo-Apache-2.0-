@@ -55,7 +55,7 @@ async function goal(ctx: Context, id: string) {
     `SELECT g.revision,g.status,e.criteria_version,e.goal_no,e.date_version,g.owner_id,
  (SELECT t.id FROM public.threads t WHERE t."spaceId"=g.space_id AND t."botId"=g.bot_id AND t."userId"=$4 AND g.owner_id=$4) thread_id,
  ARRAY(SELECT permission FROM torchling_governance.a_w5_object_grants WHERE object_type='goal' AND object_id=g.id AND grantee_user_id=$4 AND revoked_at IS NULL) permissions
- FROM torchling_governance.goals g JOIN torchling_governance.a_w5_goal_extensions e ON e.goal_id=g.id WHERE g.org=$1 AND g.space_id=$2 AND g.id=$3`,
+ FROM torchling_governance.goals g JOIN torchling_governance.a_w5_goal_extensions e ON e.goal_id=g.id WHERE g.org=$1 AND g.space_id=$2 AND g.id=$3 AND e.goal_status<>'archived'`,
     [ctx.org, ctx.spaceId, id, ctx.userId],
   );
   check(row, 404);

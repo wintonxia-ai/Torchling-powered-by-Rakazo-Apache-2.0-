@@ -110,16 +110,8 @@ export function templatePlan(template: BotTemplate, timezone: string): Built {
     source: "template",
     suggestedName: template.name,
     suggestedDescription: template.description,
-    instructions: [
-      {
-        id: "instructions",
-        title: template.name,
-        content: template.instructions,
-        role: "working",
-        stock: false,
-        mentions: [],
-      },
-    ],
+    // Keep personal supplemental instructions (D3) blank; official role duties come from the D2 position layer.
+    instructions: [],
     memory: [],
     skills: template.skills.map((skill) => ({
       id: skill.name,
@@ -181,7 +173,7 @@ export async function createBotFromTemplate<PreparedKey>(
     description: template.description,
     templateOrigin: botTemplateOrigin(template),
     selection: {
-      instructions: ["instructions"],
+      instructions: [],
       memory: [],
       skills: template.skills.map((skill) => skill.name),
       model: false,

@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Scope } from "@rakazo/contracts/stage-a";
+import type { SkillPlaybook } from "@rakazo/core";
+import { formatTaughtSkillMd } from "@rakazo/core";
 import type { PoolClient } from "pg";
 import {
   evolutionSkillRole,
@@ -19,7 +21,32 @@ import type { SkillContext } from "./skill-projection.js";
 import { hasLocalSkillCode, projectSkills, readableProjection } from "./skill-projection.js";
 
 type DB = Pick<PoolClient, "query">;
-type Skill = { revision: string; skill: string; version: string; name: string; body: string };
+type Skill = {
+  revision: string;
+  skill: string;
+  version: string;
+  name: string;
+  body: string;
+  description?: string;
+  sourceKind?: string;
+  orgId?: string;
+  spaceId?: string;
+  ownerId?: string;
+  botId?: string;
+};
+type RawEquippedRow = {
+  revision: string;
+  skill: string;
+  version: string | null;
+  name: string;
+  body: string;
+  description?: string | null;
+  source_kind?: string | null;
+  org_id?: string | null;
+  space_id?: string | null;
+  owner_id?: string | null;
+  bot_id?: string | null;
+};
 type Entry = Skill & {
   sourceKind: string;
   state: string;
@@ -86,16 +113,112 @@ async function shared(db: DB, s: Scope) {
   });
   return { revision, items, catalog };
 }
+function parseTaughtPlaybook(raw: string, fallbackGoal: string): SkillPlaybook | null {
+  try {
+    const parsed = JSON.parse(raw) as Partial<SkillPlaybook> | null;
+    if (!parsed || typeof parsed !== "object") return null;
+    return {
+      whenToUse: typeof parsed.whenToUse === "string" ? parsed.whenToUse : fallbackGoal,
+      inputs: Array.isArray(parsed.inputs)
+        ? parsed.inputs.filter((item): item is string => typeof item === "string")
+        : [],
+      steps: Array.isArray(parsed.steps)
+        ? parsed.steps.filter((item): item is string => typeof item === "string")
+        : [],
+      howToCheck: typeof parsed.howToCheck === "string" ? parsed.howToCheck : "",
+      whatToReturn: typeof parsed.whatToReturn === "string" ? parsed.whatToReturn : "",
+      approvalBoundaries:
+        typeof parsed.approvalBoundaries === "string" ? parsed.approvalBoundaries : "",
+      failureHandling: typeof parsed.failureHandling === "string" ? parsed.failureHandling : "",
+    };
+  } catch {
+    return null;
+  }
+}
+
+function normalizeEquippedRow(row: RawEquippedRow): Skill | null {
+  if (!row.skill || !row.name || !row.body) return null;
+  let name = row.name;
+  let description = row.description ?? undefined;
+  let body = row.body;
+  let version = row.version;
+  if (version === null) {
+    const playbook = parseTaughtPlaybook(row.body, row.description ?? row.name);
+    if (!playbook) return null;
+    const formatted = formatTaughtSkillMd(row.name, playbook);
+    name = formatted.name;
+    description = formatted.description;
+    body = formatted.content;
+    version = createHash("sha256").update(body, "utf8").digest("hex");
+  }
+  return {
+    revision: row.revision ?? "1",
+    skill: row.skill,
+    version,
+    name: name.replace(/[\r\n]+/g, " ").trim(),
+    body,
+    ...(description ? { description: description.replace(/[\r\n]+/g, " ").trim() } : {}),
+    ...(row.source_kind ? { sourceKind: row.source_kind } : {}),
+    ...(row.org_id ? { orgId: row.org_id } : {}),
+    ...(row.space_id ? { spaceId: row.space_id } : {}),
+    ...(row.owner_id ? { ownerId: row.owner_id } : {}),
+    ...(row.bot_id ? { botId: row.bot_id } : {}),
+  };
+}
+
 export async function equipped(db: DB, s: Scope) {
   if (s.channel !== "native") return [];
-  const direct = (
-    await db.query<Skill>(
-      `SELECT revision::text,skill,version,item->>'name' AS name,item#>>'{files,SKILL.md}' AS body
- FROM torchling_governance.bot_skill_rows($1,$2,$3,$4)
- WHERE active AND state='enabled' AND source_kind IN ('custom','trained') ORDER BY skill`,
+  const rawDirect = (
+    await db.query<RawEquippedRow>(
+      `SELECT revision,skill,version,name,body,description,source_kind,org_id,space_id,owner_id,bot_id
+ FROM (
+   SELECT revision::text AS revision,skill,version,item->>'name' AS name,item#>>'{files,SKILL.md}' AS body,
+     item->>'description' AS description,source_kind,NULL::text AS org_id,NULL::text AS space_id,NULL::text AS owner_id,NULL::text AS bot_id,
+     0 AS ord,skill AS tie
+   FROM torchling_governance.bot_skill_rows($1,$2,$3,$4)
+   WHERE active AND state='enabled' AND source_kind IN ('custom','trained')
+   UNION ALL
+   SELECT greatest(t.revision,1)::text,n.id,encode(sha256(convert_to(n.content,'UTF8')),'hex'),n.name,n.content,
+     n.description,'trained'::text,h.org,h.space,h.uid,b.id,
+     1 AS ord,to_char(t.created_at,'YYYYMMDDHH24MISSUS')||':'||n.id
+   FROM torchling_governance.private_skill_workspaces h
+   JOIN public.spaces w ON w.id=h.space AND w."organizationId"=h.org AND w."pausedAt" IS NULL AND w."deletingAt" IS NULL
+   JOIN public.member m ON m."organizationId"=h.org AND m."userId"=h.uid AND m.role IN ('owner','admin','member')
+   JOIN public."user" u ON u.id=h.uid AND u."deactivatedAt" IS NULL
+   JOIN public.bots b ON b.id=$4 AND b."spaceId"=h.space AND b."userId"=h.uid AND b."archivedAt" IS NULL
+   JOIN torchling_governance.personal_skill_training t
+     ON t.org=h.org AND t.uid=h.uid AND t.space=h.space AND t.author_bot=b.id
+   JOIN public.agent_skills n
+     ON n.id=t.skill AND n."userId"=h.uid AND n."spaceId"=h.space AND n.source='user' AND n."organizationId" IS NULL
+   WHERE h.org=$1 AND h.uid=$2 AND h.space=$3
+     AND NOT EXISTS (SELECT 1 FROM torchling_governance.public_bot_catalog c WHERE c.bot=b.id)
+     AND NOT EXISTS (SELECT 1 FROM torchling_governance.representative_posts p WHERE p.bot=b.id)
+     AND NOT EXISTS (SELECT 1 FROM torchling_governance.a_skill_lifecycle l WHERE l.org_id=h.org AND l.skill_id=n.id AND l.status IN ('disabled','archived'))
+   UNION ALL
+   SELECT '1'::text,k.id,NULL::text,k.name,k.playbook::text,
+     k.goal,'trained'::text,h.org,h.space,h.uid,b.id,
+     2 AS ord,to_char(k."updatedAt",'YYYYMMDDHH24MISSUS')||':'||k.id
+   FROM torchling_governance.private_skill_workspaces h
+   JOIN public.spaces w ON w.id=h.space AND w."organizationId"=h.org AND w."pausedAt" IS NULL AND w."deletingAt" IS NULL
+   JOIN public.member m ON m."organizationId"=h.org AND m."userId"=h.uid AND m.role IN ('owner','admin','member')
+   JOIN public."user" u ON u.id=h.uid AND u."deactivatedAt" IS NULL
+   JOIN public.bots b ON b.id=$4 AND b."spaceId"=h.space AND b."userId"=h.uid AND b."archivedAt" IS NULL
+   JOIN public.taught_skills k
+     ON k."spaceId"=h.space AND k."userId"=h.uid AND k."botId"=b.id AND k.status='saved' AND k.personal_scope
+   WHERE h.org=$1 AND h.uid=$2 AND h.space=$3
+     AND NOT EXISTS (SELECT 1 FROM torchling_governance.public_bot_catalog c WHERE c.bot=b.id)
+     AND NOT EXISTS (SELECT 1 FROM torchling_governance.representative_posts p WHERE p.bot=b.id)
+     AND NOT EXISTS (SELECT 1 FROM public.agent_skills n WHERE n.id=k.id AND n."userId"=h.uid AND n."spaceId"=h.space)
+     AND NOT EXISTS (SELECT 1 FROM torchling_governance.a_skill_lifecycle l WHERE l.org_id=h.org AND l.skill_id=k.id AND l.status IN ('disabled','archived'))
+ ) q
+ ORDER BY ord, tie DESC`,
       args(s),
     )
   ).rows;
+  const direct = rawDirect.flatMap((row) => {
+    const normalized = normalizeEquippedRow(row);
+    return normalized ? [normalized] : [];
+  });
   const { catalog, items } = await shared(db, s);
   const mounted = catalog.flatMap((c) => {
     const item = items.find(

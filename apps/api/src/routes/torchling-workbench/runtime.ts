@@ -1,16 +1,38 @@
 import { createHash } from "node:crypto";
 import templates from "@rakazo/contracts/role-templates.v1.json" with { type: "json" };
+import { lookupPreset, supplementalInstructions } from "@rakazo/core";
 import type { Pool, PrismaClient } from "@rakazo/db";
 import {
   boundTorchSkills,
   companyChatModel,
   effectiveTaskRoles,
   enterAccessScope,
+  privatePosition,
   taskRoleStandards,
 } from "@rakazo/db";
+import type { EffectivePosition } from "@rakazo/db/stage-a";
 import { loadEffectivePositionSix, positionFields } from "@rakazo/db/stage-a";
 import { transact } from "../../torchling/stage-a-composition/status.js";
 import type { Lens, Subject } from "./insights.js";
+
+const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
+
+function positionLabel(
+  botName: string,
+  effective: EffectivePosition,
+  appointed?: Awaited<ReturnType<typeof privatePosition>>,
+) {
+  if (appointed?.job.name) return `${appointed.job.name} · 个人已任岗位`;
+  const roleId = effective.role ?? (effective.main ? "ROLE-001" : undefined);
+  if (roleId) {
+    const preset = lookupPreset(roleId);
+    const template = templates.roles.find((item) => item.id === roleId);
+    const base = preset?.profile?.role.name ?? template?.name ?? botName;
+    return effective.post?.profile ? `${base} · 组织岗位` : `${base} · 标准岗位`;
+  }
+  if (effective.post?.profile) return `${botName} · 组织岗位`;
+  return `${botName} · 通用协助岗位`;
+}
 
 export async function cognition(
   db: PrismaClient,
@@ -30,7 +52,7 @@ export async function cognition(
       disabledBuiltinTools: owned,
     },
   });
-  const personal = owned ? bot.instructions?.trim() : "";
+  const personal = owned ? supplementalInstructions(bot.instructions, sha256).trim() : "";
   const roles = await effectiveTaskRoles(db, org, scope);
   const { standard, charter } = await taskRoleStandards(db, org, scope);
   const docs =
@@ -87,13 +109,20 @@ export async function cognition(
       threadId: native.threadId ?? botId,
       channel: "native" as const,
     };
-    return transact(native.pool, current, async (tx) =>
-      loadEffectivePositionSix(tx, current, {
+    return transact(native.pool, current, async (tx) => {
+      const effective = await loadEffectivePositionSix(tx, current, {
         fallback: { ...bot, skill_disabled: bot.disabledBuiltinTools?.includes("skill_read") },
-      }),
-    );
+        runtime: true,
+      });
+      const appointed = effective.post
+        ? undefined
+        : await privatePosition(tx, current, effective.before.six[4]);
+      return { effective, appointed };
+    });
   }
-  const effective = await nextPosition();
+  const position = await nextPosition();
+  const effective = position?.effective ?? null;
+  const appointed = position?.appointed;
   const choice = owned ? await companyChatModel(db, org, scope) : null;
   const summary = roles.map((role) => {
     const template = templates.roles.find((item) => item.id === role.id);
@@ -133,14 +162,16 @@ export async function cognition(
     roles: effective
       ? [
           {
-            name: bot.name + " · 会话岗位",
-            fields: positionFields(effective.before.six),
-            revision: effective.revision || 1,
-            digest: effective.before.contentDigest,
+            name: positionLabel(bot.name, effective, appointed),
+            roleId:
+              appointed?.job.id ?? effective.role ?? (effective.main ? "ROLE-001" : undefined),
+            fields: positionFields((appointed?.content ?? effective.before).six),
+            revision: appointed?.revision ?? (effective.revision || 1),
+            digest: (appointed?.content ?? effective.before).contentDigest,
           },
         ]
       : summary,
-    positionRevision: effective?.revision || undefined,
+    positionRevision: appointed?.revision ?? (effective?.revision || undefined),
     dynamicSkills: effective?.skills.length ?? null,
     rules,
     active,

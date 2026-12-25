@@ -1,7 +1,8 @@
 import { Trans, useLingui } from "@lingui/react/macro";
 import { ORPCError } from "@orpc/client";
-import type { ListedBot } from "@rakazo/contracts";
+import type { Bot, ListedBot } from "@rakazo/contracts";
 import { BOT_INSTRUCTIONS_MAX_LENGTH } from "@rakazo/contracts";
+import { supplementalInstructions } from "@rakazo/core";
 import { Button, Disclosure, Textarea } from "@rakazo/ui-web";
 import { Popover, PopoverContent, PopoverTrigger } from "@rakazo/ui-web/components/ui/popover";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -47,13 +48,16 @@ function InstructionComparison({ before, after }: { before: string; after: strin
 export function InstructionSettings({
   bot,
   profile = false,
+  onSaved,
 }: {
   bot: ListedBot;
   profile?: boolean;
+  onSaved?: (updated: Bot) => void;
 }) {
   const { i18n, t } = useLingui();
   const queries = useSpaceQueries();
   const queryClient = useQueryClient();
+  const visible = (value: string) => (profile ? supplementalInstructions(value) : value);
   const detailOptions = queries.bots.get.queryOptions({ input: { botId: bot.id } });
   const { data: detail, refetch } = useQuery(detailOptions);
   const history = detail?.instructionHistory;
@@ -66,8 +70,8 @@ export function InstructionSettings({
   const id = useId();
   const [previousBot, setPreviousBot] = useState(bot);
   const [current, setCurrent] = useState(bot);
-  const [baseline, setBaseline] = useState(bot.instructions);
-  const [instructions, setInstructions] = useState(bot.instructions);
+  const [baseline, setBaseline] = useState(() => visible(bot.instructions));
+  const [instructions, setInstructions] = useState(() => visible(bot.instructions));
   const [conflict, setConflict] = useState(false);
   const [saved, setSaved] = useState(false);
   // Another open profile may save this Bot while our roster is unchanged.
@@ -80,16 +84,18 @@ export function InstructionSettings({
       instructions === baseline &&
       bot === previousBot
     ) {
-      setInstructions(detail.instructions);
-      setBaseline(detail.instructions);
+      const next = visible(detail.instructions);
+      setInstructions(next);
+      setBaseline(next);
       setCurrent(detail);
     }
   }
   if (bot !== previousBot) {
     setPreviousBot(bot);
     if (instructions === baseline) {
-      setInstructions(bot.instructions);
-      setBaseline(bot.instructions);
+      const next = visible(bot.instructions);
+      setInstructions(next);
+      setBaseline(next);
     }
     setCurrent(bot);
   }
@@ -111,8 +117,10 @@ export function InstructionSettings({
       queryClient.setQueryData(detailOptions.queryKey, updated);
       setConflict(false);
       setCurrent(updated);
-      setInstructions(updated.instructions);
-      setBaseline(updated.instructions);
+      const next = visible(updated.instructions);
+      setInstructions(next);
+      setBaseline(next);
+      if (input.kind !== "reload") onSaved?.(updated);
     },
     onFailed: (error) => {
       if (error instanceof ORPCError && error.code === "CONFLICT") setConflict(true);
@@ -120,7 +128,7 @@ export function InstructionSettings({
   });
   const pending = change.pending;
   const previousVersion = profile
-    ? history?.find((version) => version.instructions !== baseline)
+    ? history?.find((version) => visible(version.instructions) !== baseline)
     : undefined;
   return (
     <div className="flex flex-col gap-2">
@@ -129,7 +137,7 @@ export function InstructionSettings({
           htmlFor={`${id}-instructions`}
           className="text-label font-medium text-muted-foreground"
         >
-          {profile ? "长期指令" : <Trans>Instructions</Trans>}
+          {profile ? "我对它的专属要求与沟通偏好（选填）" : <Trans>Instructions</Trans>}
         </label>
         {history?.length ? (
           <Popover>
@@ -182,6 +190,9 @@ export function InstructionSettings({
         id={`${id}-instructions`}
         className="min-h-20 max-h-60 w-full shrink-0 resize-none overflow-y-auto field-sizing-content"
         value={instructions}
+        placeholder={
+          profile ? "例如：汇报先说结论再说原因、用大白话、重要审批先列三个选项给我选……" : undefined
+        }
         maxLength={BOT_INSTRUCTIONS_MAX_LENGTH}
         disabled={pending}
         aria-describedby={profile ? `${id}-instruction-feedback` : undefined}
@@ -190,7 +201,8 @@ export function InstructionSettings({
           setSaved(false);
         }}
         onBlur={() => {
-          if (!conflict && instructions !== current.instructions) change.run({ kind: "edit" });
+          if (!conflict && instructions !== visible(current.instructions))
+            change.run({ kind: "edit" });
         }}
       />
       {profile ? (

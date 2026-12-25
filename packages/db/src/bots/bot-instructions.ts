@@ -1,7 +1,9 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { BOT_INSTRUCTIONS_MAX_LENGTH, InstructionVersionSchema } from "@rakazo/contracts";
-import { ClientError } from "@rakazo/core";
+import { ClientError, supplementalInstructions } from "@rakazo/core";
 import type { Prisma } from "../database/client.js";
+
+const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
 
 export class InstructionConflictError extends ClientError {
   constructor(message: string) {
@@ -27,7 +29,13 @@ export async function writeBotInstructions(
   if (input.versionId && input.expectedInstructions === undefined) {
     throw new InstructionConflictError("Review the current instructions before restoring.");
   }
-  if (input.expectedInstructions !== undefined && bot.instructions !== input.expectedInstructions) {
+  const expectedMatches =
+    input.expectedInstructions === undefined ||
+    bot.instructions === input.expectedInstructions ||
+    (input.expectedInstructions === "" &&
+      !input.versionId &&
+      supplementalInstructions(bot.instructions, sha256) === "");
+  if (!expectedMatches) {
     throw new InstructionConflictError(
       "Instructions changed; review the current instructions first.",
     );

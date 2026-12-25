@@ -6,6 +6,7 @@ import type {
   Routine,
   ThreadSnapshot,
 } from "@rakazo/contracts";
+import { defaultPosition, findBotTemplate } from "@rakazo/core";
 import { flush } from "@rakazo/core/test-async";
 import type { ReactNode } from "react";
 import { act } from "react";
@@ -16,6 +17,7 @@ import { QueryUserProvider } from "../../lib/query/query";
 import { createQueryRoot } from "../../lib/query/query-root.test-support";
 import { SpaceRpcProvider } from "../../lib/query/space-rpc";
 import { supervisionMessageCount } from "./loaded-messages";
+import { BotSettingsDialog } from "./private-profile";
 import type { DetailRead, Supervision } from "./read-only-details";
 import { WorkbenchDetails } from "./read-only-details";
 import { Supervision as SupervisedConversation } from "./supervision";
@@ -902,4 +904,217 @@ it("renders the 3 living cards (routines, disabled computer quick-enable, voice)
     mode: "dedicated",
     managedDesktop: true,
   });
+});
+
+it("splits BotSettingsDialog into read-only D2 position card (collapsible) and blank D3 preferences for legacy BOT-001 accounts, and renders full Bot name without tight truncation", async () => {
+  workspace.activeSpaceId = "home";
+  const legacy = findBotTemplate("BOT-001")!.instructions;
+  const pos = defaultPosition("ROLE-001");
+  const writes = vi.fn();
+  const saved = vi.fn();
+  const mainCard = {
+    ...personal,
+    botId: "personal",
+    name: "Torchling · xwt",
+    leader: true,
+  } as Card;
+  const mainBot = {
+    id: "personal",
+    color: "gray",
+    spaceId: "home",
+    threadId: "t",
+    name: "Torchling · xwt",
+    description: "",
+    instructions: legacy,
+    updatedAt: "2026-12-25T00:00:00Z",
+    createdAt: "2026-12-14T00:00:00Z",
+  } as Bot;
+
+  vi.stubGlobal("fetch", async (url: Request | string) => {
+    if (typeof url === "string") {
+      if (url.includes("/insights/context")) {
+        return Response.json({
+          uid: "u",
+          botId: "personal",
+          assignmentId: null,
+          spaceId: "home",
+          data: {
+            roles: [
+              {
+                name: "私人主助手 · 标准岗位",
+                roleId: "ROLE-001",
+                revision: 1,
+                fields: [
+                  pos.positioning,
+                  pos.responsibilities.join("\n"),
+                  pos.boundaries.join("\n"),
+                  pos.acceptanceCriteria.join("\n"),
+                  "",
+                  "",
+                ],
+              },
+            ],
+          },
+        });
+      }
+      return Response.json({ models: [], selected: null });
+    }
+    const path = new URL(url.url).pathname;
+    const input = (await url.json()).json;
+    writes(path, input);
+    if (path.endsWith("/bots/get")) {
+      return Response.json({ json: { ...mainBot, instructionHistory: [] } });
+    }
+    return Response.json({
+      json: { ...mainBot, ...input },
+    });
+  });
+
+  await act(async () =>
+    root.render(
+      <QueryUserProvider value="u">
+        <MemoryRouter>
+          <SpaceRpcProvider spaceId="home">
+            <Location />
+            <DeskContext.Provider
+              value={{
+                card: mainCard,
+                spaceId: "home",
+                uid: "u",
+                open: vi.fn(),
+                rpc: {} as never,
+              }}
+            >
+              <WorkbenchDetails
+                bot={mainBot}
+                read={{ botId: "personal", threadId: "t", spaceId: "home", status: "ready" }}
+                snapshot={{ ...snapshot, botId: "personal" }}
+                peers={[mainBot]}
+                openPeer={vi.fn()}
+                onProfileSaved={saved}
+              />
+            </DeskContext.Provider>
+          </SpaceRpcProvider>
+        </MemoryRouter>
+      </QueryUserProvider>,
+    ),
+  );
+  await act(flush);
+
+  // 1) Top living-card Bot name uses 2-line wrap + full title instead of tight single-line truncate
+  const nameEl = host.querySelector<HTMLElement>('aside [data-testid="living-card-bot-name"]')!;
+  expect(nameEl.textContent).toBe("Torchling · xwt");
+  expect(nameEl.getAttribute("title")).toBe("Torchling · xwt");
+  expect(nameEl.className).toContain("line-clamp-2");
+  expect(nameEl.className).not.toContain("truncate");
+  const settingsBtn = host.querySelector<HTMLButtonElement>(
+    'aside [data-testid="bot-settings-button"]',
+  )!;
+  expect(settingsBtn.className).toContain("whitespace-nowrap");
+
+  // 2) Right-rail BotPersonaCard must NOT echo legacy 6-section template text
+  const personaCard = host.querySelector<HTMLElement>('aside [data-testid="bot-persona-card"]')!;
+  expect(personaCard.textContent).not.toContain("岗位定位");
+  expect(personaCard.textContent).not.toContain("边界与禁区");
+
+  // 3) Open BotSettingsDialog: upper read-only D2 position card (collapsed by default) + lower blank D3 preference
+  await clickButton(settingsBtn);
+  const dialog = document.querySelector<HTMLElement>('[data-testid="bot-settings-dialog"]')!;
+  expect(dialog).toBeTruthy();
+
+  const positionCard = dialog.querySelector<HTMLElement>(
+    '[data-testid="bot-settings-position-card"]',
+  )!;
+  expect(positionCard.textContent).toContain("所属岗位");
+  expect(positionCard.textContent).toContain("只读");
+  expect(positionCard.querySelector('[data-testid="bot-position-name"]')?.textContent).toBe(
+    "私人主助手 · 标准岗位",
+  );
+  expect(positionCard.querySelector("textarea")).toBeNull();
+  expect(positionCard.querySelector('[data-testid="bot-position-details"]')).toBeNull();
+
+  // Expand full read-only D2 duties
+  const toggle = positionCard.querySelector<HTMLButtonElement>(
+    '[data-testid="bot-position-toggle"]',
+  )!;
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  await clickButton(toggle);
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  const details = positionCard.querySelector<HTMLElement>('[data-testid="bot-position-details"]')!;
+  expect(details.textContent).toContain("岗位定位");
+  expect(details.textContent).toContain("核心职责");
+  expect(details.textContent).toContain("边界与禁区");
+  expect(details.textContent).toContain("交付与验收标准");
+  expect(details.textContent).toContain("不得替用户批准高风险操作");
+
+  // Lower D3 textarea starts blank with plain-Chinese placeholder and saves with expectedInstructions: ""
+  const d3Textarea = dialog.querySelector<HTMLTextAreaElement>('textarea[id$="-instructions"]')!;
+  expect(d3Textarea.value).toBe("");
+  expect(d3Textarea.placeholder).toContain("汇报先说结论再说原因");
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
+      d3Textarea,
+      "重要审批先列三个选项给我选",
+    );
+    d3Textarea.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => {
+    d3Textarea.dispatchEvent(new FocusEvent("focusout", { bubbles: true }));
+    await flush();
+  });
+  expect(writes).toHaveBeenCalledWith("/rpc/bots/update", {
+    botId: "personal",
+    instructions: "重要审批先列三个选项给我选",
+    expectedInstructions: "",
+  });
+  expect(saved).toHaveBeenCalledWith(
+    expect.objectContaining({ id: "personal", instructions: "重要审批先列三个选项给我选" }),
+  );
+
+  // Clicking「去岗位管理调整」navigates to the bot's position management panel
+  const manageBtn = positionCard.querySelector<HTMLButtonElement>(
+    '[data-testid="bot-position-manage-button"]',
+  )!;
+  expect(manageBtn.textContent).toContain("去岗位管理调整");
+  await clickButton(manageBtn);
+  expect(host.querySelector("output")?.textContent).toBe(
+    "/w/org/ai-orgs/bots/personal?panel=positions",
+  );
+});
+
+it("hides「去岗位管理调整」in BotSettingsDialog when the user lacks position management permission", async () => {
+  const bot = {
+    id: "b",
+    color: "gray",
+    spaceId: "home",
+    threadId: "t",
+    name: "协作助手",
+    description: "",
+    instructions: "",
+    updatedAt: "2026-12-25T00:00:00Z",
+    createdAt: "2026-12-14T00:00:00Z",
+  } as Bot;
+  vi.stubGlobal("fetch", async () => Response.json({ json: { ...bot, instructionHistory: [] } }));
+  await act(async () =>
+    root.render(
+      <QueryUserProvider value="u">
+        <MemoryRouter>
+          <SpaceRpcProvider spaceId="home">
+            <BotSettingsDialog
+              bot={bot}
+              open
+              editable
+              canManagePosition={false}
+              onOpenChange={vi.fn()}
+              onSaved={vi.fn()}
+            />
+          </SpaceRpcProvider>
+        </MemoryRouter>
+      </QueryUserProvider>,
+    ),
+  );
+  await act(flush);
+  const dialog = document.querySelector<HTMLElement>('[data-testid="bot-settings-dialog"]')!;
+  expect(dialog.querySelector('[data-testid="bot-settings-position-card"]')).toBeTruthy();
+  expect(dialog.querySelector('[data-testid="bot-position-manage-button"]')).toBeNull();
 });

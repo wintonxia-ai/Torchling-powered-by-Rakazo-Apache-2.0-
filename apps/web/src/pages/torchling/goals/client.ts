@@ -87,6 +87,36 @@ export async function requestGoal<T>(
     );
   return readBoundedJsonResponse<T>(response, 4 * 1024 * 1024, limit);
 }
+export async function deleteGoal(space: string, id: string, signal?: AbortSignal) {
+  assertSpace(space);
+  const limit = deadlineSignal(20000, signal);
+  const response = await fetch(`/api/torchling/goals/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    body: JSON.stringify({ spaceId: space }),
+    cache: "no-store",
+    mode: "same-origin",
+    redirect: "error",
+    signal: limit,
+    headers: { "content-type": "application/json", "x-rakazo-space-id": space },
+  });
+  if (response.status === 401) recheckSessionOnUnauthorized(401);
+  if (!response.ok) {
+    const detail = await response.json().catch(() => null);
+    throw Error(
+      detail?.error ||
+        (response.status === 403
+          ? "只有目标创建者可以删除该目标。"
+          : response.status === 404
+            ? "目标不存在或已删除。"
+            : "删除目标失败，请稍后重试。"),
+    );
+  }
+  return readBoundedJsonResponse<{ ok: true; id: string; deleted: boolean }>(
+    response,
+    1024 * 1024,
+    limit,
+  );
+}
 export function useGoals(id?: string) {
   const { data, activeSpaceId } = useWorkspace();
   const space = activeSpaceId ?? "";

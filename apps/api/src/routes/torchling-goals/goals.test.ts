@@ -1,10 +1,12 @@
+import type { Actor } from "@rakazo/contracts";
 import { goalCommand } from "@rakazo/contracts";
-import type { Pool } from "@rakazo/db";
+import type { Pool, PrismaClient } from "@rakazo/db";
 import { Hono } from "hono";
 import { afterEach, expect, it, vi } from "vitest";
 import { wave5GoalCommand } from "../../../../../packages/contracts/src/torchling-wave5-goals.js";
 import { mountTorchlingPlatform } from "../../torchling/mount.js";
 import { attachLive } from "../../torchling/stage-a-composition/registry.js";
+import { mountTorchlingWork } from "../torchling-work/index.js";
 import { canTransition, goalReviewData } from "./index.js";
 
 afterEach(() => {
@@ -145,4 +147,296 @@ it("does not downgrade invalid non-null policies (false) to default personal goa
   });
   const routes = app.routes.map((r) => `${r.method} ${r.path}`);
   expect(routes).not.toContain("POST /api/torchling/goals");
+});
+
+it("YI-W3B2-GOAL-DELETE serves GET list on both /api/torchling/goals and /api/v1/torchling/goals, archives creator goal on DELETE, and blocks non-owner/cross-user/bad-origin", async () => {
+  const origin = "https://tenant.example.test";
+  const org = "org-goals";
+  vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+  vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", org);
+
+  const creator: Actor = {
+    userId: "user-yi",
+    spaceId: "space-yi",
+    email: "yi@example.test",
+    isDeploymentOwner: false,
+  };
+  const grantee: Actor = {
+    userId: "user-grantee",
+    spaceId: "space-yi",
+    email: "grantee@example.test",
+    isDeploymentOwner: false,
+  };
+  const outsider: Actor = {
+    userId: "user-bing",
+    spaceId: "space-bing",
+    email: "bing@example.test",
+    isDeploymentOwner: false,
+  };
+
+  let activeActor: Actor | null = creator;
+  const goalId = "d2ea5f44-1111-4111-8111-111111111111";
+  const goals = new Map<
+    string,
+    {
+      id: string;
+      org: string;
+      space_id: string;
+      owner_id: string;
+      bot_id: string;
+      title: string;
+      vision: string;
+      metric: string;
+      cadence: "weekly";
+      status: "active" | "paused" | "achieved";
+      goal_status: "active" | "paused" | "achieved" | "archived";
+      goal_no: string;
+      criteria_version: number;
+      revision: number;
+      updated_at: Date;
+      achieved_at: Date | null;
+    }
+  >([
+    [
+      goalId,
+      {
+        id: goalId,
+        org,
+        space_id: creator.spaceId,
+        owner_id: creator.userId,
+        bot_id: "bot-main",
+        title: "测试目标 G-002",
+        vision: "验证目标清理链路",
+        metric: "完成 1 项清理",
+        cadence: "weekly",
+        status: "active",
+        goal_status: "active",
+        goal_no: "G-002",
+        criteria_version: 1,
+        revision: 1,
+        updated_at: new Date("2026-12-25T10:00:00Z"),
+        achieved_at: null,
+      },
+    ],
+  ]);
+
+  let dbQueries = 0;
+  const tx = {
+    query: vi.fn(async (sql: string, params: unknown[] = []) => {
+      dbQueries += 1;
+      if (sql === "BEGIN" || sql === "COMMIT" || sql === "ROLLBACK")
+        return { rows: [], rowCount: 0 };
+      if (sql.includes("set_config") || sql.includes("pg_advisory_xact_lock"))
+        return { rows: [], rowCount: 1 };
+      if (sql.includes("torchling_governance.work_people")) {
+        const [, spaceId, uid] = params as [string, string, string];
+        return { rows: [{ id: uid, name: uid, space_name: spaceId }], rowCount: 1 };
+      }
+      if (sql.includes("torchling_governance.work_bots")) {
+        return {
+          rows: [
+            {
+              id: "bot-main",
+              name: "乙主助手",
+              authority: "private",
+              ai_org_id: null,
+              leader_revision: null,
+            },
+          ],
+          rowCount: 1,
+        };
+      }
+      if (sql.includes("FROM torchling_governance.visible_workspaces")) {
+        return { rows: [{ kind: "private" }], rowCount: 1 };
+      }
+      if (sql.includes("FROM torchling_governance.personal_workspaces")) {
+        return { rows: [{ main_bot: "bot-main" }], rowCount: 1 };
+      }
+      if (sql.includes("FROM public.bots")) {
+        return { rows: [{ id: "bot-main", name: "乙主助手", authority: "private" }], rowCount: 1 };
+      }
+      if (sql.includes("FROM torchling_governance.goals g LEFT JOIN")) {
+        const [, spaceId, userId, targetId] = params as [string, string, string, string | null];
+        const rows = [...goals.values()]
+          .filter(
+            (g) =>
+              g.space_id === spaceId &&
+              g.goal_status !== "archived" &&
+              (g.owner_id === userId || userId === grantee.userId) &&
+              (!targetId || g.id === targetId),
+          )
+          .map((g) => ({
+            ...g,
+            can_complete: false,
+            total: 0,
+            completed: 0,
+            latest_id: null,
+            latest_title: null,
+          }));
+        return { rows, rowCount: rows.length };
+      }
+      if (
+        sql.includes(
+          "FROM torchling_governance.goals WHERE org=$1 AND space_id=$2 AND id=$3 FOR UPDATE",
+        )
+      ) {
+        const [, spaceId, targetId] = params as [string, string, string];
+        const row = goals.get(targetId);
+        if (!row || row.space_id !== spaceId) return { rows: [], rowCount: 0 };
+        if (activeActor?.userId !== row.owner_id && activeActor?.userId !== grantee.userId)
+          return { rows: [], rowCount: 0 };
+        return { rows: [row], rowCount: 1 };
+      }
+      if (sql.includes("FROM torchling_governance.a_w5_goal_extensions WHERE goal_id=$1")) {
+        const [targetId, , spaceId] = params as [string, string | undefined, string | undefined];
+        const row = goals.get(targetId);
+        if (!row || (spaceId && row.space_id !== spaceId)) return { rows: [], rowCount: 0 };
+        return {
+          rows: [
+            {
+              goal_status: row.goal_status,
+              owner_id: row.owner_id,
+              owner: row.owner_id,
+              recipient: row.owner_id,
+              version: 1,
+              assignment: 1,
+              due: null,
+              zone: null,
+              active: row.goal_status === "active",
+            },
+          ],
+          rowCount: 1,
+        };
+      }
+      if (sql.includes("UPDATE torchling_governance.goals SET status='paused'")) {
+        const [, spaceId, userId, targetId] = params as [string, string, string, string];
+        const row = goals.get(targetId);
+        if (!row || row.space_id !== spaceId || row.owner_id !== userId)
+          return { rows: [], rowCount: 0 };
+        row.status = "paused";
+        row.revision += 1;
+        return { rows: [], rowCount: 1 };
+      }
+      if (
+        sql.includes("UPDATE torchling_governance.a_w5_goal_extensions SET goal_status='archived'")
+      ) {
+        const [targetId, , spaceId, userId] = params as [string, string, string, string];
+        const row = goals.get(targetId);
+        if (
+          !row ||
+          row.space_id !== spaceId ||
+          row.owner_id !== userId ||
+          row.goal_status === "archived"
+        )
+          return { rows: [], rowCount: 0 };
+        row.goal_status = "archived";
+        return { rows: [], rowCount: 1 };
+      }
+      if (sql.includes("a_w5_reminder_schedules")) {
+        return { rows: [], rowCount: 0 };
+      }
+      return { rows: [], rowCount: 0 };
+    }),
+    release: vi.fn(),
+  };
+
+  const pool = {
+    connect: vi.fn(async () => tx),
+    query: tx.query,
+  } as unknown as Pool;
+  const prisma = {} as PrismaClient;
+
+  const app = new Hono();
+  mountTorchlingWork(app, pool, origin, prisma, async () =>
+    activeActor ? { actor: activeActor } : null,
+  );
+
+  // 1. Both unversioned and v1 GET goal list endpoints (with or without trailing slash) return 200 (never 404).
+  for (const url of [
+    "/api/torchling/goals",
+    "/api/torchling/goals/",
+    "/api/v1/torchling/goals",
+    "/api/v1/torchling/goals/",
+  ]) {
+    const res = await app.request(url, { headers: { "x-rakazo-space-id": creator.spaceId } });
+    expect(res.status, url).toBe(200);
+    const body = (await res.json()) as { goals: { id: string; goalNo: string }[] };
+    expect(body.goals).toHaveLength(1);
+    expect(body.goals[0]).toMatchObject({ id: goalId, goalNo: "G-002" });
+  }
+
+  // 2. Auth/Origin-before-Parse: unauthenticated DELETE -> 401 before parsing malformed JSON or hitting DB.
+  activeActor = null;
+  dbQueries = 0;
+  const unauthed = await app.request(`/api/torchling/goals/${goalId}`, {
+    method: "DELETE",
+    headers: { origin, "content-type": "application/json", "x-rakazo-space-id": creator.spaceId },
+    body: "{invalid-json",
+  });
+  expect(unauthed.status).toBe(401);
+  expect(dbQueries).toBe(0);
+
+  // 3. Invalid Origin -> 403 before parsing malformed JSON or hitting DB.
+  activeActor = creator;
+  dbQueries = 0;
+  const badOrigin = await app.request(`/api/torchling/goals/${goalId}`, {
+    method: "DELETE",
+    headers: {
+      origin: "https://evil.example.test",
+      "content-type": "application/json",
+      "x-rakazo-space-id": creator.spaceId,
+    },
+    body: "{invalid-json",
+  });
+  expect(badOrigin.status).toBe(403);
+  expect(dbQueries).toBe(0);
+
+  // 4. Same-space non-owner grantee cannot delete -> 403, goal remains active.
+  activeActor = grantee;
+  const nonOwner = await app.request(`/api/torchling/goals/${goalId}`, {
+    method: "DELETE",
+    headers: { origin, "content-type": "application/json", "x-rakazo-space-id": grantee.spaceId },
+    body: JSON.stringify({ spaceId: grantee.spaceId }),
+  });
+  expect(nonOwner.status).toBe(403);
+  expect(goals.get(goalId)?.goal_status).toBe("active");
+
+  // 5. Cross-user / cross-space cannot delete -> 404, goal remains active.
+  activeActor = outsider;
+  const crossSpace = await app.request(`/api/torchling/goals/${goalId}`, {
+    method: "DELETE",
+    headers: { origin, "content-type": "application/json", "x-rakazo-space-id": outsider.spaceId },
+    body: JSON.stringify({ spaceId: outsider.spaceId }),
+  });
+  expect(crossSpace.status).toBe(404);
+  expect(goals.get(goalId)?.goal_status).toBe("active");
+
+  // 6. Creator deletes own goal -> 200, archived, excluded from list, detail returns 404.
+  activeActor = creator;
+  const deleted = await app.request(`/api/torchling/goals/${goalId}`, {
+    method: "DELETE",
+    headers: { origin, "content-type": "application/json", "x-rakazo-space-id": creator.spaceId },
+    body: JSON.stringify({ spaceId: creator.spaceId }),
+  });
+  expect(deleted.status).toBe(200);
+  expect(await deleted.json()).toEqual({
+    ok: true,
+    id: goalId,
+    goalId,
+    deleted: true,
+    archived: true,
+  });
+  expect(goals.get(goalId)?.goal_status).toBe("archived");
+  expect(goals.get(goalId)?.status).toBe("paused");
+
+  const afterList = await app.request("/api/torchling/goals", {
+    headers: { "x-rakazo-space-id": creator.spaceId },
+  });
+  expect(afterList.status).toBe(200);
+  expect(((await afterList.json()) as { goals: unknown[] }).goals).toEqual([]);
+
+  const afterDetail = await app.request(`/api/torchling/goals/${goalId}`, {
+    headers: { "x-rakazo-space-id": creator.spaceId },
+  });
+  expect(afterDetail.status).toBe(404);
 });

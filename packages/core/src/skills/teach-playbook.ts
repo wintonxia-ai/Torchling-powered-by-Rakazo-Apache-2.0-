@@ -1,3 +1,4 @@
+import { buildSkillMd } from "./agent-skill.js";
 import {
   DEFAULT_APPROVAL,
   DEFAULT_FAILURE,
@@ -250,4 +251,41 @@ export function formatSkillRunPrompt(name: string, playbook: SkillPlaybook, test
   ]
     .filter(Boolean)
     .join("\n");
+}
+
+function singleLineSkillField(value: string, fallback: string, maxChars: number): string {
+  const cleaned = value.replace(/[\r\n\0]+/g, " ").trim();
+  const text = cleaned || fallback;
+  return Array.from(text).slice(0, maxChars).join("").trim() || fallback;
+}
+
+/**
+ * Deterministically renders a personal taught skill playbook as a SKILL.md
+ * document suitable for storage in `agent_skills` and runtime `skill_read`.
+ */
+export function formatTaughtSkillMd(
+  name: string,
+  playbook: SkillPlaybook,
+): { name: string; description: string; content: string } {
+  const cleanName = singleLineSkillField(name, "个人技能", 80);
+  const cleanDescription = singleLineSkillField(playbook.whenToUse, cleanName, 2000);
+  const inputs = playbook.inputs.map((item) => item.trim()).filter(Boolean);
+  const steps = playbook.steps.map((item) => item.trim()).filter(Boolean);
+  const sections = [
+    `## 何时使用\n${playbook.whenToUse.trim() || cleanDescription}`,
+    inputs.length ? `## 所需输入\n${inputs.map((item) => `- ${item}`).join("\n")}` : "",
+    steps.length
+      ? `## 操作步骤\n${steps.map((step, index) => `${index + 1}. ${step}`).join("\n")}`
+      : "",
+    playbook.howToCheck.trim() ? `## 如何检查\n${playbook.howToCheck.trim()}` : "",
+    playbook.whatToReturn.trim() ? `## 交付内容\n${playbook.whatToReturn.trim()}` : "",
+    playbook.approvalBoundaries.trim() ? `## 审批边界\n${playbook.approvalBoundaries.trim()}` : "",
+    playbook.failureHandling.trim() ? `## 失败处理\n${playbook.failureHandling.trim()}` : "",
+  ].filter(Boolean);
+  const content = buildSkillMd({
+    name: cleanName,
+    description: cleanDescription,
+    body: sections.join("\n\n"),
+  });
+  return { name: cleanName, description: cleanDescription, content };
 }

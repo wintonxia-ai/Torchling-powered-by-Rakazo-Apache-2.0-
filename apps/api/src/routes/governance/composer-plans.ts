@@ -1,7 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
-import { redactSensitiveText } from "@rakazo/core";
+import { formatTaughtSkillMd, redactSensitiveText } from "@rakazo/core";
 import type { Prisma, PrismaClient } from "@rakazo/db";
-import { ciphertextKeyId, contentEncryptionOf, decryptText, encryptText } from "@rakazo/db";
+import {
+  ciphertextKeyId,
+  contentEncryptionOf,
+  decryptText,
+  encryptText,
+  registerBotSkill,
+} from "@rakazo/db";
 import { z } from "zod";
 import {
   approvedPlanPrompt,
@@ -335,6 +341,42 @@ export async function composerAction(db: PrismaClient, p: Params) {
         },
       });
       await tx.$executeRaw`INSERT INTO torchling_governance.personal_skill_owners(org,space_id,actor,bot,source,skill_id,draft_id) VALUES(${org},${spaceId},${userId},${botId},'chat_teach',${skill.id},${id}::uuid)`;
+      const formatted = formatTaughtSkillMd(draft.name, draft.playbook);
+      let nativeName = formatted.name;
+      const clash = await tx.$queryRaw<{ id: string }[]>`
+        SELECT id FROM public.agent_skills
+        WHERE "spaceId"=${spaceId} AND "userId"=${userId} AND "organizationId" IS NULL AND lower(name)=lower(${nativeName})
+        LIMIT 1`;
+      if (clash.length) {
+        const suffix = ` (${id.slice(0, 6)})`;
+        nativeName =
+          Array.from(nativeName)
+            .slice(0, Math.max(1, 80 - suffix.length))
+            .join("")
+            .trim() + suffix;
+      }
+      const nativeSkill =
+        nativeName === formatted.name ? formatted : formatTaughtSkillMd(nativeName, draft.playbook);
+      await tx.agentSkill.create({
+        data: {
+          id: skill.id,
+          spaceId,
+          userId,
+          organizationId: null,
+          name: nativeSkill.name,
+          description: nativeSkill.description,
+          content: nativeSkill.content,
+          source: "user",
+          allSpaces: false,
+        },
+      });
+      const chatTeachRun = `chat_teach:${id}`;
+      await registerBotSkill(
+        tx,
+        org,
+        { spaceId, userId, botId, taskId: chatTeachRun, id: chatTeachRun },
+        skill.id,
+      );
       await tx.$executeRaw`UPDATE torchling_governance.personal_skill_drafts SET confirmed_at=now() WHERE id=${id}::uuid`;
     }
     return { skillId: id, scope: "personal" };

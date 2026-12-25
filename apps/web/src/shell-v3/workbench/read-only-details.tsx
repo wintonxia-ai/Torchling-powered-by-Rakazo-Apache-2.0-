@@ -250,6 +250,12 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
       : undefined);
   const isReadOnlySupervision = Boolean(supervision || supervised);
   const canEditPersonal = Boolean(personal && edit && !isReadOnlySupervision);
+  const canManagePosition = Boolean(
+    !isReadOnlySupervision &&
+      status === "ready" &&
+      !bot.archivedAt &&
+      (canEditPersonal || (team && data.admin)),
+  );
   const canEditVoiceAndRoutines = Boolean(edit && !isReadOnlySupervision);
   const effectiveComputer = computer ?? snapshot?.computer ?? null;
   const showComputerCard =
@@ -291,7 +297,7 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
       size="sm"
       data-testid="bot-settings-button"
       onClick={() => setSettingsOpen(true)}
-      className="h-8 gap-1.5 rounded-full px-3 text-label font-medium"
+      className="h-7 shrink-0 gap-1.5 rounded-full px-2.5 text-label font-medium whitespace-nowrap"
     >
       <Settings aria-hidden className="size-3.5" />
       设置
@@ -341,8 +347,14 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
                       avatarSet={bot.avatarSet}
                     />
                   </div>
-                  <div className="min-w-0 flex-1 space-y-1 text-left">
-                    <p className="max-w-full truncate text-heading3 font-semibold">{bot.name}</p>
+                  <div className="min-w-0 flex-1 space-y-1.5 text-left">
+                    <p
+                      data-testid="living-card-bot-name"
+                      className="max-w-full line-clamp-2 break-words text-heading3 font-semibold leading-snug"
+                      title={bot.name}
+                    >
+                      {bot.name}
+                    </p>
                     {roleMeta}
                   </div>
                 </div>
@@ -362,6 +374,9 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
                 bot={bot}
                 open={settingsOpen}
                 editable={canEditPersonal}
+                focus={focus}
+                isMain={Boolean(mine?.isMain)}
+                canManagePosition={canManagePosition}
                 onOpenChange={setSettingsOpen}
                 onSaved={edit}
               />

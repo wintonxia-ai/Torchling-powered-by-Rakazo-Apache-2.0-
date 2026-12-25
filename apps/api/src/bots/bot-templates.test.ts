@@ -1,9 +1,9 @@
 import type { ConnectionCatalogItem } from "@rakazo/contracts";
 import { AgentImportCreateInput } from "@rakazo/contracts";
-import { findBotTemplate } from "@rakazo/core";
-import { describe, expect, it } from "vitest";
+import { BOT_TEMPLATES, findBotTemplate } from "@rakazo/core";
+import { describe, expect, it, vi } from "vitest";
 import { managedAppCatalog } from "../account/onboarding.js";
-import { templateAppCards } from "./bot-templates.js";
+import { createBotFromTemplate, templateAppCards, templatePlan } from "./bot-templates.js";
 
 const entry = (connectorId: string, slug: string, name: string, connected: boolean) =>
   ({ connectorId, slug, name, logo: null, connected, noAuth: false }) as ConnectionCatalogItem;
@@ -52,4 +52,70 @@ it("leaves out a managed provider whose catalog never answers", async () => {
   await expect(managedAppCatalog(connectors, actor, "test", undefined, 20)).resolves.toEqual([
     gmail,
   ]);
+});
+
+it("keeps templatePlan and createBotFromTemplate instructions blank instead of copying 6-section template text", async () => {
+  for (const template of BOT_TEMPLATES) {
+    const built = templatePlan(template, "Asia/Shanghai");
+    expect(built.plan.instructions).toEqual([]);
+  }
+  const createBot = vi.fn(async (_actor: unknown, request: { instructions?: string }) => ({
+    id: "bot-new",
+    instructions: request.instructions ?? "",
+  }));
+  const tx = {
+    agentImport: { updateMany: vi.fn(), create: vi.fn() },
+    memoryDocument: { findMany: vi.fn(async () => []) },
+    agentSkill: { findMany: vi.fn(async () => []) },
+    mcpServer: { findMany: vi.fn(async () => []) },
+    thread: { findFirstOrThrow: vi.fn(async () => ({ id: "thread-new" })) },
+  };
+  const services = {
+    prisma: {
+      agentImport: { findFirst: vi.fn(async () => null) },
+      bot: { findMany: vi.fn(async () => []) },
+      agentSkill: { findMany: vi.fn(async () => []) },
+      mcpServer: { findMany: vi.fn(async () => []) },
+    },
+    createBot: vi.fn(
+      async (
+        actor: unknown,
+        request: {
+          instructions?: string;
+          seed?: (tx: unknown, botId: string) => Promise<void>;
+        },
+      ) => {
+        const bot = await createBot(actor, request);
+        await request.seed?.(tx, bot.id);
+        return bot;
+      },
+    ),
+    findBot: vi.fn(),
+    notify: vi.fn(async () => {}),
+    hasModelConnection: vi.fn(async () => false),
+    prepareModelKey: vi.fn(),
+    writeModelKey: vi.fn(),
+    prepareMcpServer: vi.fn(),
+    insertMcpServer: vi.fn(),
+    assertRoutineSchedule: vi.fn(),
+    routineNextRunAt: vi.fn(),
+    routineRowData: vi.fn(),
+  } as unknown as Parameters<typeof createBotFromTemplate>[0];
+  const actor = { spaceId: "space-1", userId: "user-1" } as Parameters<
+    typeof createBotFromTemplate
+  >[2];
+  const briefing = findBotTemplate("BOT-001")!;
+  const result = await createBotFromTemplate(services, async () => [], actor, {
+    templateId: briefing.id,
+    version: briefing.version,
+  });
+  expect(result.created).toBe(true);
+  expect(createBot).toHaveBeenCalledWith(
+    actor,
+    expect.objectContaining({
+      name: briefing.name,
+      description: briefing.description,
+      instructions: "",
+    }),
+  );
 });
