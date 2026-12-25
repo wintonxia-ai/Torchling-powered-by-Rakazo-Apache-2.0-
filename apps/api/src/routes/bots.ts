@@ -8,6 +8,7 @@ import {
   forgetPageShareSecrets,
   groupsRemovedByDeletingBot,
   importedLoginValue,
+  isPersonalVaultScope,
   isSecretAlreadySaved,
   LoginAlreadySavedError,
   listVaultItems,
@@ -119,7 +120,9 @@ async function saveVaultCredential(
   >,
 ) {
   const { name } = input.destination;
-  const bots = { allBots: input.allBots, botIds: input.botIds };
+  const bots = companyWorkspaceOrg()
+    ? { allBots: true }
+    : { allBots: input.allBots, botIds: input.botIds };
   if (input.value === undefined) {
     if (!name) throw new ORPCError("BAD_REQUEST", { message: "A new item needs its value" });
     const labels = {
@@ -961,12 +964,28 @@ export function botsRoutes(ctx: RouterContext) {
         );
       }),
       put: authed.vault.put.handler(({ context, input }) =>
-        saveVaultCredential(deps, vaultScope(context.actor, input.scope, input.everySpace), input),
+        saveVaultCredential(
+          deps,
+          vaultScope(
+            context.actor,
+            companyWorkspaceOrg() ? "space" : input.scope,
+            companyWorkspaceOrg() ? false : input.everySpace,
+          ),
+          companyWorkspaceOrg() ? { ...input, allBots: true, botIds: undefined } : input,
+        ),
       ),
       reveal: authed.vault.reveal.handler(async ({ context, input }) => {
         await requireIdentityConfirmation(deps.auth, context);
+        const enterprise = Boolean(companyWorkspaceOrg());
+        if (enterprise && !(await isPersonalVaultScope(deps.prisma, context.actor))) {
+          throw new ORPCError("FORBIDDEN", {
+            message: "Vault is only available in your personal space",
+          });
+        }
         // Resolved here, so the event names the vault that was read even when scope is omitted.
-        const scope = await settingsTarget(deps.prisma, context.actor, "credentials", input.scope);
+        const scope = enterprise
+          ? "space"
+          : await settingsTarget(deps.prisma, context.actor, "credentials", input.scope);
         const revealed = await revealBotSecret({
           prisma: deps.prisma,
           secretStore: deps.secrets,

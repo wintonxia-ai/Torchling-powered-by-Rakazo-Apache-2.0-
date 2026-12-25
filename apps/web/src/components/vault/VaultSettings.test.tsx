@@ -152,11 +152,11 @@ let container: HTMLDivElement;
 let root: Root;
 let queryClient: QueryClient;
 
-async function render(scope: SettingsScope = "account") {
+async function render(scope: SettingsScope = "account", personalShared = false) {
   await act(async () => {
     root.render(
       <QueryClientProvider client={queryClient}>
-        <VaultSettings scope={scope} />
+        <VaultSettings scope={scope} personalShared={personalShared} />
       </QueryClientProvider>,
     );
   });
@@ -1713,5 +1713,58 @@ describe("VaultSettings item details", () => {
       root = createRoot(container);
       await render();
     }
+  });
+});
+
+describe("enterprise personal-space shared vault & custom title mapping (P3)", () => {
+  it("maps custom title on new login and api_key forms to title instead of falling back to domain", async () => {
+    await render("space", true);
+    await startNew("login");
+    await type(byTestId<HTMLInputElement>("vault-editor-title"), "企业内网门户");
+    await type(field("Site"), "https://example.com");
+    const values = editor()!.querySelectorAll<HTMLInputElement>(
+      '[data-testid="login-field"] input:not([aria-label="Label"])',
+    );
+    await type(values[0]!, "alice@example.com");
+    await type(values[1]!, FAKE_VALUE);
+    await click(buttonIn(editor(), "Save")!);
+    expect(vault.put).toHaveBeenCalledWith(
+      expect.objectContaining({
+        scope: "space",
+        title: "企业内网门户",
+        destination: { name: undefined, origin: "https://example.com", auth: { type: "login" } },
+      }),
+    );
+    // Must not send per-bot selection fields in personal-space shared mode.
+    expect(vault.put.mock.lastCall?.[0]).not.toHaveProperty("botIds");
+    expect(vault.put.mock.lastCall?.[0]).not.toHaveProperty("allBots");
+  });
+
+  it("hides per-bot AgentAccessControl in personalShared mode while keeping policy toggles and shared copy", async () => {
+    vault.list.mockResolvedValue([]);
+    await render("space", true);
+    expect(container.textContent).toContain("由我私人空间下所有个人助手共享");
+
+    await startNew("login");
+    expect(find("agent-access")).toBeNull();
+    expect(byTestId("vault-personal-shared-note").textContent).toBe(
+      "由我私人空间下所有个人助手共享",
+    );
+    expect(buttonIn(byTestId("vault-item-access"), "Allow")).toBeDefined();
+    expect(buttonIn(byTestId("vault-item-access"), "Ask first")).toBeDefined();
+    expect(buttonIn(byTestId("vault-item-access"), "Block")).toBeDefined();
+    expect(bots.list).not.toHaveBeenCalled();
+
+    // Detail view also shows shared copy instead of per-bot list.
+    await click("settings-back");
+    vault.list.mockResolvedValue([{ ...rows[0]!, policy: "ask", allBots: true, botIds: [] }]);
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    queryClient.clear();
+    await render("space", true);
+    await click(rowNamed("github"));
+    expect(byTestId("vault-item-access-detail").textContent).toContain(
+      "Ask first · 由我私人空间下所有个人助手共享",
+    );
   });
 });

@@ -69,9 +69,12 @@ type Editing = { kind: VaultKind; mode: "new" | "edit"; initial?: VaultEditorIni
  */
 export function VaultSettings({
   scope,
+  personalShared = false,
   onBusyChange,
 }: {
   scope: SettingsScope;
+  /** Enterprise personal-space mode: shared across all personal assistants, no per-bot picker. */
+  personalShared?: boolean;
   onBusyChange?: (busy: boolean) => void;
 }) {
   const { t } = useLingui();
@@ -128,8 +131,8 @@ export function VaultSettings({
       ...(result.value !== undefined ? { value: result.value } : {}),
       ...(result.title !== undefined ? { title: result.title } : {}),
       ...(result.note !== undefined ? { note: result.note } : {}),
-      ...(result.allBots !== undefined ? { allBots: result.allBots } : {}),
-      ...(result.botIds ? { botIds: result.botIds } : {}),
+      ...(!personalShared && result.allBots !== undefined ? { allBots: result.allBots } : {}),
+      ...(!personalShared && result.botIds ? { botIds: result.botIds } : {}),
       ...(result.policy ? { policy: result.policy } : {}),
       ...(result.alsoOn ? { alsoOn: result.alsoOn } : {}),
     };
@@ -251,7 +254,7 @@ export function VaultSettings({
         ...(revealed && "card" in revealed ? { card: revealed.card } : {}),
         ...(item.preview?.contact ? { contact: item.preview.contact } : {}),
         ...(item.policy ? { policy: item.policy } : {}),
-        ...(item.allBots !== undefined
+        ...(!personalShared && item.allBots !== undefined
           ? { access: { allBots: item.allBots, botIds: item.botIds ?? [] } }
           : {}),
         ...(item.alsoOn ? { alsoOn: item.alsoOn } : {}),
@@ -263,7 +266,9 @@ export function VaultSettings({
   const newItem = (kind: VaultKind): Editing => ({
     kind,
     mode: "new",
-    ...(vaultBotsChoosable(items) ? { initial: { access: { allBots: true, botIds: [] } } } : {}),
+    ...(!personalShared && vaultBotsChoosable(items)
+      ? { initial: { access: { allBots: true, botIds: [] } } }
+      : {}),
   });
 
   const contacts = (items ?? []).flatMap((item) =>
@@ -323,6 +328,7 @@ export function VaultSettings({
           }
           initial={editingInitial}
           contacts={contacts}
+          personalShared={personalShared}
           onSave={save}
           failureText={(err) => errorText(err, t`Could not save the credential`)}
         />
@@ -359,6 +365,7 @@ export function VaultSettings({
           scope={scope}
           item={openedItem}
           contactTitles={new Map(contacts.map((contact) => [contact.name, contact.title]))}
+          personalShared={personalShared}
           busy={busy}
           notice={detailError}
           onClose={closeItem}
@@ -475,7 +482,9 @@ export function VaultSettings({
       ) : null}
       {items?.length === 0 && (
         <p className="px-4 py-6 text-center text-body-sm text-muted-foreground">
-          保管库还是空的。点击「新建条目」保存登录信息或凭据，再选择可使用它的 Bot。
+          {personalShared
+            ? "保管库还是空的。点击「新建条目」保存登录信息或凭据，由我私人空间下所有个人助手共享。"
+            : "保管库还是空的。点击「新建条目」保存登录信息或凭据，再选择可使用它的 Bot。"}
         </p>
       )}
       {shown.length ? (

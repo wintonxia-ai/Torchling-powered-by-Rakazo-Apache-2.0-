@@ -310,6 +310,7 @@ export {
   forgetBotSecret,
   getBotSecretMetadata,
   importedLoginValue,
+  isPersonalVaultScope,
   isSecretAlreadySaved,
   LOGIN_ALREADY_SAVED,
   LOGIN_CODE_REPEAT_WINDOW_MS,

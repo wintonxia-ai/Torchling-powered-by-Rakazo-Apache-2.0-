@@ -16,7 +16,7 @@ import {
 } from "@rakazo/contracts";
 import { mapConcurrent } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
-import { runAsSystem } from "@rakazo/db";
+import { companyWorkspaceOrg, runAsSystem } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import { providerLoginListing } from "../../credential-providers/external-login-value.js";
 import {
@@ -231,8 +231,9 @@ export async function listVaultItems(
     orderBy: { name: "asc" },
   });
   const ids = rows.map((row) => row.id);
-  const choices =
-    scope.everySpace && !scope.botId && (await vaultFields(prisma, scope)).spaceId === null
+  const choices = companyWorkspaceOrg()
+    ? new Map<string, { allBots: boolean; botIds: string[] }>()
+    : scope.everySpace && !scope.botId && (await vaultFields(prisma, scope)).spaceId === null
       ? await runAsSystem("an account item's bots in every Space that uses it", () =>
           itemBotsInEverySpace(prisma, scope.userId, ids),
         )

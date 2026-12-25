@@ -198,6 +198,8 @@ type EditorFormProps = {
   initial?: VaultEditorInitial;
   /** Saved contacts a card can bill to; none hides the choice. */
   contacts?: BillingContact[];
+  /** Enterprise personal-space shared mode: hides per-bot selection. */
+  personalShared?: boolean;
   /** Turns down a chat card instead of answering it. */
   onDismiss?: () => Promise<void>;
   onSave: (result: VaultEditorResult) => Promise<void>;
@@ -212,6 +214,7 @@ function EditorForm({
   mode,
   initial,
   contacts,
+  personalShared = false,
   onDismiss,
   onSave,
   failureText,
@@ -348,7 +351,7 @@ function EditorForm({
           ...(titleChanged ? { title: title.trim() } : {}),
           ...(noteShown || editing ? { note: note.trim() } : {}),
           ...(policy !== (initial?.policy ?? "allow") ? { policy } : {}),
-          ...(access && access !== initial?.access ? access : {}),
+          ...(!personalShared && access && access !== initial?.access ? access : {}),
         };
     const name = initial?.name;
     if (kind === "login") {
@@ -496,11 +499,25 @@ function EditorForm({
       }}
     >
       {header}
-      {kind === "contact" && !asking
-        ? text("title", t`Label`, title, setTitle, { placeholder: t`Home` })
-        : editing
-          ? text("title", t`Name`, title, setTitle)
-          : null}
+      {!asking
+        ? kind === "contact"
+          ? text("title", t`Label`, title, setTitle, {
+              placeholder: t`Home`,
+              "data-testid": "vault-editor-title",
+            })
+          : text("title", t`Name`, title, setTitle, {
+              placeholder: editing
+                ? undefined
+                : kind === "login"
+                  ? t`例如：公司邮箱登录`
+                  : kind === "api_key"
+                    ? t`例如：OpenAI API Key`
+                    : kind === "card"
+                      ? t`例如：差旅信用卡`
+                      : undefined,
+              "data-testid": "vault-editor-title",
+            })
+        : null}
       {kind === "login" ? (
         <>
           {siteField("https://www.example.com")}
@@ -726,9 +743,10 @@ function EditorForm({
         <VaultItemAccess
           kind={kind}
           policy={policy}
-          access={access}
+          access={personalShared ? undefined : access}
           note={initial?.botsNote}
           everySpace={initial?.everySpace}
+          personalShared={personalShared}
           disabled={busy}
           onChange={setPolicy}
           onAccessChange={setAccess}

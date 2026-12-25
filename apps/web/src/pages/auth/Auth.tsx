@@ -7,7 +7,7 @@ import {
   signupRequiresEmailVerification,
   suggestEmailCorrection,
 } from "@rakazo/core";
-import { Button, buttonVariants, Input, InputRevealLabelsProvider, Label } from "@rakazo/ui-web";
+import { Button, Input, InputRevealLabelsProvider, Label } from "@rakazo/ui-web";
 import { ChevronLeft } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
@@ -40,9 +40,9 @@ import { holdSsoAutoStart, ssoAutoStartAllowed } from "../../lib/auth/sso-auto-s
 import { runSsoFlow } from "../../lib/auth/sso-flow";
 import { desktopBridge, windowChromeKind } from "../../lib/platform/desktop";
 import { clearSpaceSelection } from "../../lib/query/rpc";
-import { torchlingServiceLinks } from "../../lib/torchling-service-links";
 import { FirstAccountFields, SetupInstructions } from "./FirstAccountSetup";
 import { AuthBrand, PublicAppearance, PublicLandscape } from "./PublicBrand";
+import { SignInCrossLinks } from "./SignInCrossLinks";
 import { useAuthAction } from "./use-auth-action";
 
 type AuthMode = "in" | "up" | "forgot";
@@ -913,18 +913,7 @@ export function AuthFrame({
       <div className={hasWindowChrome ? "absolute end-4 top-12" : "absolute end-4 top-4"}>
         <PublicAppearance />
       </div>
-      {yanshengSignIn ? (
-        <div lang="zh-CN" className="mx-auto pb-2 text-center">
-          <a
-            href={torchlingServiceLinks.explore}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={buttonVariants({ variant: "text", size: "sm" })}
-          >
-            了解炬灵
-          </a>
-        </div>
-      ) : null}
+      {yanshengSignIn ? <SignInCrossLinks /> : null}
       {server ? (
         <div className="flex justify-center pb-6">
           <Button type="button" variant="text" size="sm" onClick={() => void server.change()}>

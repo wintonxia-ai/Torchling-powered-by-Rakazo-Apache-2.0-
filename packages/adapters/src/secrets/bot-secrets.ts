@@ -20,6 +20,7 @@ export type { BotSecretScope, VaultItemBots, VaultItemUse } from "./vault/vault-
 export {
   getBotSecretMetadata,
   HIDDEN_ITEM,
+  isPersonalVaultScope,
   isSecretAlreadySaved,
   LOGIN_ALREADY_SAVED,
   LoginAlreadySavedError,

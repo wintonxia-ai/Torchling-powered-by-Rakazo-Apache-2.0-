@@ -248,6 +248,10 @@ describe("WorkbenchComputerCard", () => {
     await vi.waitFor(() => {
       expect(host.querySelector('[data-testid="workbench-computer-enable"]')).toBeTruthy();
     });
+    expect(
+      host.querySelector('[data-testid="workbench-computer-disabled"]')?.textContent,
+    ).toContain("私人空间");
+    const invalidateSpy = vi.spyOn(root.queryClient, "invalidateQueries");
     const harnessLink = host.querySelector<HTMLAnchorElement>(
       '[data-testid="workbench-computer-harness-link"]',
     )!;
@@ -260,8 +264,14 @@ describe("WorkbenchComputerCard", () => {
     });
     expect(setComputer).toHaveBeenCalledExactlyOnceWith({
       botId: "bot-1",
-      mode: "dedicated",
+      mode: "team",
       managedDesktop: true,
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["managed-desktop", "u1", "home"],
+    });
+    expect(invalidateSpy).toHaveBeenCalledWith({
+      queryKey: ["workbench-computer-status", "u1", "home"],
     });
     await vi.waitFor(() => {
       expect(host.querySelector('[data-testid="workbench-computer-status"]')?.textContent).toBe(

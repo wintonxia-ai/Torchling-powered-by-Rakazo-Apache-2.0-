@@ -56,19 +56,22 @@ export async function ensureTeamComputers(
   const missing =
     workspace === "private"
       ? await tx.$queryRaw<
-          { id: string }[]
-        >`SELECT b.id FROM torchling_governance.personal_workspaces h
+          { id: string; computerId?: string | null }[]
+        >`SELECT b.id, b."computerId" FROM torchling_governance.personal_workspaces h
       JOIN public.bots b ON b."spaceId"=h.space AND b."userId"=h.uid
       JOIN public.member m ON m."organizationId"=h.org AND m."userId"=h.uid AND m.role IN ('owner','admin','member')
       JOIN public.spaces s ON s.id=h.space AND s."organizationId"=h.org
       JOIN public."user" u ON u.id=h.uid AND u."deactivatedAt" IS NULL
       WHERE h.org=${org} AND h.uid=${uid} AND h.space=${space}
         AND s."pausedAt" IS NULL AND s."deletingAt" IS NULL AND b."archivedAt" IS NULL
-        AND b."computerId" IS NULL AND NOT b."computerSwitching"
+        AND (b."computerId" IS NULL OR (${newlyCreated ?? null}::text IS NOT NULL AND b.id=${newlyCreated ?? ""}))
+        AND NOT b."computerSwitching"
         AND EXISTS (SELECT FROM public.space_members sm WHERE sm."spaceId"=h.space AND sm."userId"=h.uid AND sm."organizationId"=h.org AND sm.role IN ('owner','admin','member'))
         AND NOT EXISTS (SELECT FROM public.space_members sm WHERE sm."spaceId"=h.space AND sm."userId"<>h.uid)
       ORDER BY b.id FOR UPDATE OF b FOR SHARE OF h,m,u,s`
-      : await tx.$queryRaw<{ id: string }[]>`SELECT b.id FROM public.bots b
+      : await tx.$queryRaw<
+          { id: string; computerId?: string | null }[]
+        >`SELECT b.id FROM public.bots b
     JOIN torchling_governance.ai_org_members m ON m.bot=b.id
     JOIN torchling_governance.ai_organizations a ON a.id=m.ai_org AND a.owner_id=b."userId" AND a.space_id=b."spaceId"
     WHERE a.org=${org} AND a.owner_id=${uid} AND a.space_id=${space} AND b."archivedAt" IS NULL
@@ -81,8 +84,8 @@ export async function ensureTeamComputers(
     select: { computerHost: true },
   });
   const kind = newComputerKind(process.env.SANDBOX_PROVIDER ?? "docker", settings?.computerHost);
-  const mode = resolveDefaultComputerMode();
-  for (const { id } of missing) {
+  const mode = workspace === "private" ? "team" : resolveDefaultComputerMode();
+  for (const { id, computerId } of missing) {
     const input = { mode, kind, spaceId: space, userId: uid, botId: id };
     const computer = await ensureComputerRecord(tx, input);
     if (
@@ -93,7 +96,9 @@ export async function ensureTeamComputers(
         computer.scopeKey !== computerScopeKey(input))
     )
       throw new ClientError("CONFLICT", "私人 Bot 的电脑归属不匹配");
-    await tx.bot.update({ where: { id }, data: { computerId: computer.id } });
+    if (computerId !== computer.id) {
+      await tx.bot.update({ where: { id }, data: { computerId: computer.id } });
+    }
   }
 }
 
@@ -108,10 +113,24 @@ export async function createAiMemberBot(
   if (!template?.profile || template.id === "BOT-001")
     throw new ClientError("BAD_REQUEST", "请选择适用于组织的成员模板");
   const role = template.profile.role.id;
+  const settings = await tx.deploymentSettings?.findUnique({
+    where: { id: "default" },
+    select: { computerHost: true },
+  });
+  const kind = newComputerKind(process.env.SANDBOX_PROVIDER ?? "docker", settings?.computerHost);
+  const computer = tx.computer
+    ? await ensureComputerRecord(tx, {
+        mode: "team",
+        spaceId: space,
+        userId: uid,
+        kind,
+      })
+    : undefined;
   const bot = await tx.bot.create({
     data: {
       spaceId: space,
       userId: uid,
+      ...(computer ? { computerId: computer.id } : {}),
       name: member.name?.trim() || template.name,
       instructions: "",
       description: member.initialDuties?.trim() || template.description,

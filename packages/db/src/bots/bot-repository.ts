@@ -24,7 +24,7 @@ import {
   resolveDefaultComputerMode,
   teamComputerUserId,
 } from "../computers/computers.js";
-import { desktopSetting } from "../computers/managed-desktop.js";
+import { desktopSetting, legacyDesktopSetting } from "../computers/managed-desktop.js";
 import type { Prisma, PrismaClient } from "../database/client.js";
 import { isUniqueViolation } from "../database/prisma-errors.js";
 import { BotSectionNameConflictError, IsolationError } from "../database/scope.js";
@@ -711,7 +711,66 @@ export function createRepos(
         where: { id: botId, spaceId: actor.spaceId },
         include: { computer: true },
       });
-      if (!bot?.computer) throw new IsolationError();
+      if (!bot) throw new IsolationError();
+      if (managed !== undefined) {
+        if (mode !== "team" || bot.userId !== actor.userId) throw new IsolationError();
+        const kind = bot.computer?.kind ?? "docker";
+        if (kind !== "docker") throw new IsolationError();
+        const updated = await withTransactionRetry(() =>
+          prisma.$transaction(async (tx) => {
+            const computer = await ensureComputerRecord(tx, {
+              mode: "team",
+              spaceId: actor.spaceId,
+              userId: actor.userId,
+              kind: "docker",
+            });
+            if (computer.kind !== "docker" || computer.scope !== "team") throw new IsolationError();
+            // Bind every active personal assistant in this private space to the single team VM.
+            await tx.bot.updateMany({
+              where: {
+                spaceId: actor.spaceId,
+                userId: actor.userId,
+                archivedAt: null,
+                parentBotId: null,
+                spawnKey: null,
+              },
+              data: { computerId: computer.id },
+            });
+            if (managed === true) {
+              const marker = desktopSetting(actor, computer.id);
+              await tx.spaceSettingOverride.deleteMany({
+                where: {
+                  spaceId: actor.spaceId,
+                  userId: actor.userId,
+                  setting: { startsWith: "managed-desktop:", not: marker.setting },
+                },
+              });
+              await tx.spaceSettingOverride.upsert({
+                where: { spaceId_userId_setting: marker },
+                create: marker,
+                update: {},
+              });
+            } else {
+              await tx.spaceSettingOverride.deleteMany({
+                where: {
+                  spaceId: actor.spaceId,
+                  userId: actor.userId,
+                  setting: { startsWith: "managed-desktop:" },
+                },
+              });
+            }
+            return tx.bot.findFirstOrThrow({
+              where: { id: botId },
+              include: {
+                thread: { include: { reads: readStateFor(actor.userId) } },
+                computer: true,
+              },
+            });
+          }),
+        );
+        return { ...mapBot(updated), ...botHistory(updated) };
+      }
+      if (!bot.computer) throw new IsolationError();
       const kind = bot.computer.kind;
       // Keep ensure + bot link in one transaction so a capped quota lock covers
       // both steps (a computer row alone does not count until a live bot refs it).
@@ -729,24 +788,11 @@ export function createRepos(
             botId,
             kind,
           });
-          if (
-            managed !== undefined ||
-            (companyWorkspaceOrg() && bot.computer?.scope === "dedicated")
-          ) {
-            if (bot.computer && bot.computer.id !== computer.id)
+          if (companyWorkspaceOrg() && bot.computer?.scope === "dedicated") {
+            if (bot.computer.id !== computer.id)
               await tx.spaceSettingOverride.deleteMany({
-                where: desktopSetting(actor, botId, bot.computer.id),
+                where: legacyDesktopSetting(actor, botId, bot.computer.id),
               });
-            if (managed === true) {
-              if (mode !== "dedicated" || computer.kind !== "docker" || bot.userId !== actor.userId)
-                throw new IsolationError();
-              const marker = desktopSetting(actor, botId, computer.id);
-              await tx.spaceSettingOverride.upsert({
-                where: { spaceId_userId_setting: marker },
-                create: marker,
-                update: {},
-              });
-            }
           }
           return tx.bot.update({
             where: { id: botId },

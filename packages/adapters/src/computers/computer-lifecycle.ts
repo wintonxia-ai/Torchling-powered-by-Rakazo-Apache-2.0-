@@ -31,6 +31,7 @@ import {
 import { parseScreenLeaseId, screenLeaseId } from "@rakazo/core/node/screen-lease";
 import type { Prisma, PrismaClient, ThreadEvents } from "@rakazo/db";
 import {
+  companyWorkspaceOrg,
   computerLeaseTopic,
   expireComputerExecutionLeases,
   isUniqueViolation,
@@ -1100,6 +1101,12 @@ export async function acquireComputerExecutionLease(
           AND "computerId" = ${input.computerId} AND "computerSwitching" = false
         FOR UPDATE SKIP LOCKED`;
         if (assigned.length !== 1) throw new ComputerBusyError();
+      }
+      // Serialize concurrent execution lease acquisitions on the shared computer row.
+      const lockedComputer = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT id FROM computers WHERE id = ${input.computerId} FOR UPDATE`;
+      if (lockedComputer.length !== 1) throw new ComputerBusyError();
+      if (ownsRun) {
         await lockOwnedRun(tx, input);
         await tx.run.update({
           where: { id: input.runId },
@@ -1107,6 +1114,17 @@ export async function acquireComputerExecutionLease(
         });
       }
       const now = new Date();
+      if (companyWorkspaceOrg()) {
+        const foreign = await tx.computerExecutionLease.findFirst({
+          where: {
+            computerId: input.computerId,
+            botId: { not: input.botId },
+            expiresAt: { gt: now },
+          },
+          select: { id: true },
+        });
+        if (foreign) throw new ComputerBusyError();
+      }
       const expiresAt = new Date(now.getTime() + EXECUTION_LEASE_MS);
       const [reclaimed] = await tx.computerExecutionLease.updateManyAndReturn({
         where: {

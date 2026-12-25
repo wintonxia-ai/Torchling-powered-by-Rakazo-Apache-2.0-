@@ -70,7 +70,12 @@ function Single({ botId, center }: { botId: string; center: Center }) {
   return (
     <>
       <BotSummary bot={bot} />
-      <ManagedDesktops uid={data.uid} bots={[bot]} />
+      {bot.spaceKind === "private" && (
+        <ManagedDesktops
+          uid={data.uid}
+          bots={data.bots.filter((b) => b.spaceKind === "private" && b.spaceId === bot.spaceId)}
+        />
+      )}
       <p className="text-body-sm font-medium">本机配对电脑</p>
       {bot.binding?.health !== "legacy_binding" &&
         (data.nodes.length ? (

@@ -3,6 +3,7 @@ import type { Context } from "@earendil-works/pi-ai";
 import type { AgentRunRequest } from "@rakazo/adapter-kit";
 import type { HistoryItem, StepRequest } from "@rakazo/contracts/stage-a";
 import { businessHistoryText } from "@rakazo/core";
+import { TOOL_IMAGES_LABEL, TOOL_IMAGES_TEXT } from "../../messaging/automated-messages.prompt.js";
 import { normalizeMessages } from "../../runtime/chat-completions-compat.js";
 import { CONVERSATION_START } from "../../runtime/context/history-replay.prompt.js";
 import { speakerText } from "../../runtime/pi/pi-runtime-history.js";
@@ -116,7 +117,7 @@ function afterTools(
     if (chat) {
       expected.push({
         role: "user",
-        content: [{ type: "text", text: "Attached image(s) from tool result:" }, ...toolImages],
+        content: [{ type: "text", text: TOOL_IMAGES_TEXT }, ...toolImages],
       });
     }
     toolImages = [];
@@ -230,6 +231,22 @@ function afterTools(
   return buildStepRequest([a, b, c, d, e, f, next, []], step.tools);
 }
 
+function matchesToolImageMessage(message: Row, item: Row): boolean {
+  if (isDeepStrictEqual(message, item)) return true;
+  if (
+    item.role !== "user" ||
+    !Array.isArray(item.content) ||
+    item.content.length < 2 ||
+    !isDeepStrictEqual(item.content[0], { type: "text", text: TOOL_IMAGES_TEXT })
+  ) {
+    return false;
+  }
+  return isDeepStrictEqual(message, {
+    ...item,
+    content: [{ type: "text", text: TOOL_IMAGES_LABEL }, ...item.content.slice(1)],
+  });
+}
+
 export function checkBody(
   body: string,
   step: StepRequest,
@@ -273,7 +290,8 @@ export function checkBody(
   for (const [i, item] of expected.entries()) {
     const message = visible[i];
     if (Array.isArray(item.content)) {
-      if (item.role !== message.role || !isDeepStrictEqual(message, item)) invalid("content", i);
+      if (item.role !== message.role || !matchesToolImageMessage(message, item))
+        invalid("content", i);
       continue;
     }
     const content = message.content === null ? null : text(message.content, i);

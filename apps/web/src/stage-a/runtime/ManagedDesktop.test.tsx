@@ -418,8 +418,14 @@ describe("ManagedDesktop cache sync and main bot badge", () => {
     await vi.waitFor(() => {
       expect(mockedRpc.setComputer).toHaveBeenCalledWith({
         botId: "bot-1",
-        mode: "dedicated",
+        mode: "team",
         managedDesktop: true,
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["managed-desktop", "u1", "home"],
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["workbench-computer-status", "u1", "home"],
       });
       expect(invalidateSpy).toHaveBeenCalledWith({
         queryKey: ["workbench-computer-status"],
@@ -445,6 +451,12 @@ describe("ManagedDesktop cache sync and main bot badge", () => {
         managedDesktop: false,
       });
       expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["managed-desktop", "u1", "home"],
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
+        queryKey: ["workbench-computer-status", "u1", "home"],
+      });
+      expect(invalidateSpy).toHaveBeenCalledWith({
         queryKey: ["workbench-computer-status"],
       });
       expect(invalidateSpy).toHaveBeenCalledWith({
@@ -453,7 +465,7 @@ describe("ManagedDesktop cache sync and main bot badge", () => {
     });
   });
 
-  it("displays a plain-text 主 Bot badge only on the main private bot card when multiple bots exist", async () => {
+  it("converges multiple personal bots in /w/capability/harness into 1 shared managed-desktop card anchored on the main bot", async () => {
     mockedRpc.status.mockImplementation(async ({ botId }: { botId: string }) => ({
       botId,
       state: "stopped",
@@ -463,13 +475,15 @@ describe("ManagedDesktop cache sync and main bot badge", () => {
       uid: "u1",
       bots: [
         { id: "bot-main", isMain: true },
-        { id: "bot-sub", isMain: false },
+        { id: "bot-sub-1", isMain: false },
+        { id: "bot-sub-2", isMain: false },
       ],
     });
 
     const bots = [
+      makeHarnessBot({ botId: "bot-sub-1", name: "文档专员" }),
       makeHarnessBot({ botId: "bot-main", name: "总管助手" }),
-      makeHarnessBot({ botId: "bot-sub", name: "文档专员" }),
+      makeHarnessBot({ botId: "bot-sub-2", name: "数据分析助手" }),
     ];
 
     await act(async () => {
@@ -478,17 +492,16 @@ describe("ManagedDesktop cache sync and main bot badge", () => {
     });
 
     await vi.waitFor(() => {
-      expect(host.querySelectorAll('section[aria-label="托管云电脑"]')).toHaveLength(2);
+      expect(host.querySelectorAll('section[aria-label="托管云电脑"]')).toHaveLength(1);
     });
 
-    const cards = Array.from(
-      host.querySelectorAll<HTMLElement>('section[aria-label="托管云电脑"]'),
-    );
-    const mainCard = cards.find((card) => card.textContent?.includes("总管助手"))!;
-    const subCard = cards.find((card) => card.textContent?.includes("文档专员"))!;
-    expect(mainCard.querySelector('[data-testid="managed-desktop-main-badge"]')?.textContent).toBe(
+    const card = host.querySelector<HTMLElement>('section[aria-label="托管云电脑"]')!;
+    expect(card.textContent).toContain("我的个人托管云电脑（私人空间全助手共享）");
+    expect(card.textContent).toContain("私人空间 3 个个人助手共享");
+    expect(card.querySelector('[data-testid="managed-desktop-main-badge"]')?.textContent).toBe(
       "主 Bot",
     );
-    expect(subCard.querySelector('[data-testid="managed-desktop-main-badge"]')).toBeNull();
+    expect(mockedRpc.status).toHaveBeenCalledWith({ botId: "bot-main" }, expect.anything());
+    expect(mockedRpc.status).not.toHaveBeenCalledWith({ botId: "bot-sub-1" }, expect.anything());
   });
 });

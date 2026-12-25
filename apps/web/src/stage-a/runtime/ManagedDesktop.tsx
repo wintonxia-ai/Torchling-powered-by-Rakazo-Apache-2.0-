@@ -14,21 +14,33 @@ import type { Bot } from "./harness-schemas";
 type ManagedBot = Bot & { isMain?: boolean };
 type Target = Pick<Bot, "botId" | "spaceId">;
 export function ManagedDesktops({ bots, uid }: { bots: readonly ManagedBot[]; uid: string }) {
+  const qc = useQueryClient();
+  const privateBots = bots.filter((b) => b.spaceKind === "private");
+  if (!privateBots.length) return null;
+  const directory = qc.getQueryData<{
+    uid?: string;
+    bots?: ReadonlyArray<{ id: string; isMain?: boolean }>;
+  }>(["torchling", "directory", uid]);
+  const cachedMainBotId = qc.getQueryData<string | null>(mainBotKey(uid));
+  const anchor =
+    privateBots.find((b) => b.isMain === true) ??
+    privateBots.find(
+      (b) =>
+        directory?.uid === uid &&
+        directory.bots?.some((item) => item.id === b.botId && item.isMain === true) === true,
+    ) ??
+    privateBots.find((b) => cachedMainBotId !== null && b.botId === cachedMainBotId) ??
+    privateBots[0]!;
   return (
-    <>
-      {bots
-        .filter((b) => b.spaceKind === "private")
-        .map((b) => (
-          <ManagedDesktop
-            key={b.botId}
-            uid={uid}
-            botId={b.botId}
-            spaceId={b.spaceId}
-            name={b.name}
-            isMain={b.isMain}
-          />
-        ))}
-    </>
+    <ManagedDesktop
+      key={anchor.spaceId}
+      uid={uid}
+      botId={anchor.botId}
+      spaceId={anchor.spaceId}
+      name={anchor.name}
+      isMain={anchor.isMain}
+      sharedCount={privateBots.length}
+    />
   );
 }
 
@@ -38,8 +50,15 @@ export function ManagedDesktop({
   spaceId,
   name,
   isMain,
+  sharedCount,
   chat = false,
-}: Target & { uid: string; name?: string; isMain?: boolean; chat?: boolean }) {
+}: Target & {
+  uid: string;
+  name?: string;
+  isMain?: boolean;
+  sharedCount?: number;
+  chat?: boolean;
+}) {
   const api = rpcForSpace(spaceId);
   const qc = useQueryClient();
   const personalKind = usePersonalBotKind(spaceId, botId);
@@ -90,7 +109,7 @@ export function ManagedDesktop({
         const enable = op === "enable";
         await api.bots.setComputer({
           botId,
-          mode: enable ? "dedicated" : "team",
+          mode: "team",
           managedDesktop: enable,
         });
       } else await api.computer.boot({ botId });
@@ -101,6 +120,8 @@ export function ManagedDesktop({
       const seedQueryKey = queries.bootstrap?.queryKey?.({ input: {} });
       await Promise.allSettled([
         status.refetch(),
+        qc.invalidateQueries({ queryKey: ["managed-desktop", uid, spaceId] }),
+        qc.invalidateQueries({ queryKey: ["workbench-computer-status", uid, spaceId] }),
         qc.invalidateQueries({ queryKey: ["workbench-computer-status"] }),
         qc.invalidateQueries({ queryKey: ["thread-snapshot"] }),
         ...(threadQueryKey ? [qc.invalidateQueries({ queryKey: threadQueryKey })] : []),
@@ -137,7 +158,9 @@ export function ManagedDesktop({
     >
       <div className="min-w-0">
         <div className="flex flex-wrap items-center gap-2">
-          <SectionHeading variant="heading">托管云电脑（企业隔离桌面）</SectionHeading>
+          <SectionHeading variant="heading">
+            我的个人托管云电脑（私人空间全助手共享）
+          </SectionHeading>
           {resolvedIsMain && (
             <Badge variant="secondary" data-testid="managed-desktop-main-badge">
               主 Bot
@@ -145,7 +168,11 @@ export function ManagedDesktop({
           )}
         </div>
         <p className="break-words text-body-sm text-muted-foreground">
-          {name && name + " · "}
+          {sharedCount && sharedCount > 1
+            ? `私人空间 ${sharedCount} 个个人助手共享 · `
+            : name
+              ? `${name} · 私人空间全助手共享 · `
+              : "私人空间全助手共享 · "}
           {!managed.enabled
             ? "未开启"
             : running

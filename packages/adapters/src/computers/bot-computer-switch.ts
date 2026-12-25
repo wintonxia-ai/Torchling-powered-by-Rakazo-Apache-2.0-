@@ -36,21 +36,122 @@ export async function switchBotComputer(
   managed?: boolean,
 ): Promise<{ bot: Bot; switched: boolean }> {
   const bot = await deps.repos.getBot(actor, botId);
+  if (managed !== undefined) {
+    if (mode !== "team" || !(await managedDesktop(deps.prisma, actor, botId))) {
+      throw new IsolationError();
+    }
+    const personalBots = await deps.prisma.bot.findMany({
+      where: {
+        spaceId: actor.spaceId,
+        userId: actor.userId,
+        archivedAt: null,
+        parentBotId: null,
+        spawnKey: null,
+      },
+      include: { computer: true },
+    });
+    if (!personalBots.some((entry) => entry.id === bot.id)) throw new IsolationError();
+    const personalBotIds = personalBots.map((entry) => entry.id);
+    const spaceTeamComputer =
+      personalBots.find(
+        (entry) => entry.computer?.scope === "team" && entry.computer.kind === "docker",
+      )?.computer ??
+      (await deps.prisma.computer.findFirst({
+        where: { spaceId: actor.spaceId, userId: actor.userId, scope: "team", kind: "docker" },
+      }));
+    const lockComputerIds = [
+      ...new Set([
+        ...personalBots.flatMap((entry) => (entry.computerId ? [entry.computerId] : [])),
+        ...(spaceTeamComputer ? [spaceTeamComputer.id] : []),
+      ]),
+    ].sort();
+    const claimed = await deps.prisma.$transaction(async (tx) => {
+      for (const cid of lockComputerIds) {
+        const rows = await tx.$queryRaw<Array<{ id: string; maintenanceId: string | null }>>`
+          SELECT id, "maintenanceId" FROM computers WHERE id = ${cid} FOR UPDATE`;
+        if (rows[0]?.maintenanceId) return { count: 0 };
+      }
+      return tx.bot.updateMany({
+        where: { id: { in: personalBotIds }, computerSwitching: false },
+        data: { computerSwitching: true },
+      });
+    });
+    if (claimed.count !== personalBotIds.length) {
+      throw new ClientError("CONFLICT", "The computer is busy; try again in a moment.");
+    }
+    const stopAndReleaseComputer = async (
+      comp: NonNullable<typeof spaceTeamComputer>,
+      ownerBotId: string,
+    ) => {
+      const active = await deps.prisma.run.findFirst({
+        where: {
+          bot: { computerId: comp.id },
+          status: { in: [...ACTIVE_RUN_STATUSES] },
+          ...computerUsingRuns(),
+        },
+        select: { id: true },
+      });
+      if (active) throw new ClientError("BAD_REQUEST", "Stop the bot first");
+      if (hasActiveComputerControl(comp)) {
+        throw new ClientError("BAD_REQUEST", "Release the computer first");
+      }
+      if (comp.providerRef) {
+        const context = createAdapterContext(actor, ownerBotId, "computer.switch");
+        const ref = toComputerRef(comp);
+        if (comp.state === "running") {
+          await checkpointAndStopComputer(deps, comp, ref, context);
+        }
+        await expireComputerExecutionLeases(deps.prisma, { computerId: comp.id });
+        await deps.prisma.computer.update({
+          where: { id: comp.id },
+          data: {
+            state: "stopped",
+            controlHolder: "none",
+            controlLeaseId: null,
+            controlUserId: null,
+            controlLeaseExpiresAt: null,
+            controlBotId: null,
+          },
+        });
+        await recordComputerRunEnd(deps.prisma, comp, "stopped");
+        await endTeachingWithLease(deps, actor.spaceId, comp.controlLeaseId);
+      }
+    };
+    try {
+      const targets = new Map<
+        string,
+        { comp: NonNullable<typeof spaceTeamComputer>; ownerBotId: string }
+      >();
+      for (const entry of personalBots) {
+        if (entry.computer?.scope === "dedicated") {
+          targets.set(entry.computer.id, { comp: entry.computer, ownerBotId: entry.id });
+        }
+      }
+      if (managed === false && spaceTeamComputer) {
+        targets.set(spaceTeamComputer.id, { comp: spaceTeamComputer, ownerBotId: bot.id });
+      }
+      for (const { comp, ownerBotId } of targets.values()) {
+        await stopAndReleaseComputer(comp, ownerBotId);
+      }
+      return {
+        bot: await deps.repos.setBotComputer(actor, bot.id, "team", managed),
+        switched: true,
+      };
+    } catch (error) {
+      if (isRecordNotFound(error)) throw new ClientError("NOT_FOUND", "Not Found");
+      throw error;
+    } finally {
+      await deps.prisma.bot.updateMany({
+        where: { id: { in: personalBotIds } },
+        data: { computerSwitching: false },
+      });
+    }
+  }
   if (!bot.computer) throw new IsolationError();
-  if (
-    managed !== undefined &&
-    (managed !== (mode === "dedicated") || !(await managedDesktop(deps.prisma, actor, botId)))
-  )
-    throw new IsolationError();
   const currentMode = bot.computer.scope === "dedicated" ? "dedicated" : "team";
   if (currentMode === mode) {
     return {
-      bot: await deps.repos.setBotComputer(
-        actor,
-        bot.id,
-        mode,
-        ...(managed === undefined ? [] : ([managed] as const)),
-      ),
+      bot: await deps.repos.setBotComputer(actor, bot.id, mode),
       switched: false,
     };
   }
@@ -97,12 +198,7 @@ export async function switchBotComputer(
       await endTeachingWithLease(deps, actor.spaceId, bot.computer.controlLeaseId);
     }
     return {
-      bot: await deps.repos.setBotComputer(
-        actor,
-        bot.id,
-        mode,
-        ...(managed === undefined ? [] : ([managed] as const)),
-      ),
+      bot: await deps.repos.setBotComputer(actor, bot.id, mode),
       switched: true,
     };
   } catch (error) {

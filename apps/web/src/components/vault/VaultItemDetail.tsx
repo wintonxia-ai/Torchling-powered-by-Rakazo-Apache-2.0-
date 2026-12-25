@@ -10,7 +10,7 @@ import {
   vaultKind,
 } from "@rakazo/contracts";
 import { siteHost } from "@rakazo/core";
-import { vaultBotsLine } from "@rakazo/i18n/vault";
+import { vaultBotsLine, vaultPolicyLabels } from "@rakazo/i18n/vault";
 import { Button } from "@rakazo/ui-web";
 import { Check, Copy, Eye, EyeOff, Trash2 } from "lucide-react";
 import type { ReactNode } from "react";
@@ -20,7 +20,7 @@ import { Notice } from "../Notice";
 import { SettingsPageHeader } from "../settings/SettingsPageHeader";
 import type { VaultAuth } from "./kinds";
 import { useVaultKindLabels, VaultTile } from "./kinds";
-import { useVaultBots } from "./VaultItemAccess";
+import { PERSONAL_VAULT_SHARED_COPY, useVaultBots } from "./VaultItemAccess";
 import { VaultItemActivity, VaultItemUses } from "./VaultItemActivity";
 
 /** How long a shown value stays on screen. */
@@ -91,6 +91,7 @@ export function VaultItemDetail({
   scope,
   item,
   contactTitles,
+  personalShared = false,
   busy,
   notice,
   onClose,
@@ -102,6 +103,8 @@ export function VaultItemDetail({
   item: BotSecretMetadata;
   /** Saved contacts' titles by name, for a card's billing address. */
   contactTitles: ReadonlyMap<string, string>;
+  /** Enterprise personal-space shared mode. */
+  personalShared?: boolean;
   busy: boolean;
   /** What a save left out, shown until the item closes. */
   notice: string | null;
@@ -115,7 +118,11 @@ export function VaultItemDetail({
 }) {
   const { t } = useLingui();
   const { one } = useVaultKindLabels();
-  const bots = useVaultBots(item.allBots === false, item.botIds, scope === "account");
+  const bots = useVaultBots(
+    !personalShared && item.allBots === false,
+    item.botIds,
+    scope === "account",
+  );
   // An item saved under a name the current rules refuse can only be removed.
   const auth: VaultAuth | null =
     item.auth && BotSecretName.safeParse(item.name).success ? item.auth : null;
@@ -347,14 +354,20 @@ export function VaultItemDetail({
   // every bot when it can't be read.
   const chosen = (bots ?? []).filter((bot) => item.botIds?.includes(bot.id)).map((bot) => bot.name);
   const access = kind
-    ? vaultBotsLine({
-        blockable: hasVaultAccess(kind),
-        policy: item.policy,
-        allBots: item.allBots,
-        botIds: item.botIds,
-        unusedHere: false,
-        chosen: bots === null ? "failed" : bots ? chosen : "loading",
-      })
+    ? personalShared
+      ? item.policy === "off"
+        ? vaultPolicyLabels().off
+        : item.policy === "ask"
+          ? `${vaultPolicyLabels().ask} · ${PERSONAL_VAULT_SHARED_COPY}`
+          : PERSONAL_VAULT_SHARED_COPY
+      : vaultBotsLine({
+          blockable: hasVaultAccess(kind),
+          policy: item.policy,
+          allBots: item.allBots,
+          botIds: item.botIds,
+          unusedHere: false,
+          chosen: bots === null ? "failed" : bots ? chosen : "loading",
+        })
     : "";
   if (access)
     rows.push(

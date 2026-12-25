@@ -9,11 +9,11 @@ import {
 import { ClientError } from "@rakazo/core";
 import type { Prisma, PrismaClient } from "@rakazo/db";
 import {
+  companyWorkspaceOrg,
   currentDbContext,
   lockSpaceSettings,
   runAsSystemInTransaction,
   settingsTarget,
-  companyWorkspaceOrg,
 } from "@rakazo/db";
 import { accountVaultSpaces } from "./vault-spaces.js";
 
@@ -37,12 +37,89 @@ type VaultClient = Pick<PrismaClient, "spaceSettingOverride" | "$queryRaw">;
 
 async function vaultTarget(client: VaultClient, scope: BotSecretScope, requested?: SettingsScope) {
   if (companyWorkspaceOrg()) {
-    const [row] = await client.$queryRaw<{isolated:boolean}[]>`SELECT EXISTS(
-      SELECT 1 FROM torchling_governance.public_bot_resource_spaces WHERE space=${scope.spaceId}
-    ) AS isolated`;
-    if (row?.isolated) return "space";
+    // Enterprise workspaces strictly isolate credentials per space and never fall back to spaceId = null.
+    return "space" as const;
   }
   return settingsTarget(client, scope, "credentials", requested);
+}
+
+/**
+ * Verifies that `scope` targets the member's own zero-peer personal workspace in company mode.
+ * When `scope.botId` is present, the bot must also be an active non-public bot in that space.
+ */
+export async function isPersonalVaultScope(
+  client: VaultClient,
+  scope: Pick<BotSecretScope, "userId" | "spaceId" | "botId">,
+): Promise<boolean> {
+  const org = companyWorkspaceOrg();
+  if (!org) return true;
+  const [row] = scope.botId
+    ? await client.$queryRaw<{ allowed: boolean }[]>`SELECT EXISTS(
+        SELECT 1
+        FROM torchling_governance.personal_workspaces h
+        JOIN public.bots b
+          ON b.id = ${scope.botId}
+         AND b."spaceId" = h.space
+         AND b."userId" = h.uid
+         AND b."archivedAt" IS NULL
+        JOIN public.spaces s
+          ON s.id = h.space
+         AND s."organizationId" = h.org
+         AND s."pausedAt" IS NULL
+         AND s."deletingAt" IS NULL
+        JOIN public.space_members sm
+          ON sm."spaceId" = h.space
+         AND sm."organizationId" = h.org
+         AND sm."userId" = h.uid
+         AND sm.role = 'owner'
+        JOIN public.member m
+          ON m."organizationId" = h.org
+         AND m."userId" = h.uid
+         AND m.role IN ('owner', 'admin', 'member')
+        JOIN public."user" u
+          ON u.id = m."userId"
+         AND u."deactivatedAt" IS NULL
+        WHERE h.org = ${org}
+          AND h.uid = ${scope.userId}
+          AND h.space = ${scope.spaceId}
+          AND NOT EXISTS (
+            SELECT 1 FROM public.space_members peer
+            WHERE peer."spaceId" = h.space AND peer."userId" <> h.uid
+          )
+          AND NOT EXISTS (
+            SELECT 1 FROM torchling_governance.public_bot_catalog pub
+            WHERE pub.org = h.org AND pub.bot = b.id
+          )
+      ) AS allowed`
+    : await client.$queryRaw<{ allowed: boolean }[]>`SELECT EXISTS(
+        SELECT 1
+        FROM torchling_governance.personal_workspaces h
+        JOIN public.spaces s
+          ON s.id = h.space
+         AND s."organizationId" = h.org
+         AND s."pausedAt" IS NULL
+         AND s."deletingAt" IS NULL
+        JOIN public.space_members sm
+          ON sm."spaceId" = h.space
+         AND sm."organizationId" = h.org
+         AND sm."userId" = h.uid
+         AND sm.role = 'owner'
+        JOIN public.member m
+          ON m."organizationId" = h.org
+         AND m."userId" = h.uid
+         AND m.role IN ('owner', 'admin', 'member')
+        JOIN public."user" u
+          ON u.id = m."userId"
+         AND u."deactivatedAt" IS NULL
+        WHERE h.org = ${org}
+          AND h.uid = ${scope.userId}
+          AND h.space = ${scope.spaceId}
+          AND NOT EXISTS (
+            SELECT 1 FROM public.space_members peer
+            WHERE peer."spaceId" = h.space AND peer."userId" <> h.uid
+          )
+      ) AS allowed`;
+  return Boolean(row?.allowed);
 }
 
 /**
@@ -138,6 +215,15 @@ export async function usableVaultFields(client: VaultClient, scope: BotSecretSco
     (context.spaceId !== scope.spaceId || context.userId !== scope.userId)
   )
     return { ...vault, id: { in: [] } };
+  if (companyWorkspaceOrg()) {
+    if (!(await isPersonalVaultScope(client, scope))) return { ...vault, id: { in: [] } };
+    // Every active personal assistant in the owner's zero-peer personal space shares the vault.
+    return {
+      userId: scope.userId,
+      spaceId: scope.spaceId,
+      policy: { not: "off" },
+    };
+  }
   return {
     ...vault,
     policy: { not: "off" },
@@ -171,7 +257,14 @@ export async function saveItemBots(
   credentialId: string,
   bots: VaultItemBots | undefined,
 ) {
-  if (!bots || scope.botId) return;
+  if (scope.botId) return;
+  if (companyWorkspaceOrg()) {
+    const owner = { userId: scope.userId, spaceId: scope.spaceId };
+    await tx.vaultCredentialLimit.deleteMany({ where: { ...owner, credentialId } });
+    await tx.vaultCredentialBot.deleteMany({ where: { ...owner, credentialId } });
+    return;
+  }
+  if (!bots) return;
   if (scope.everySpace && (await vaultFields(tx, scope)).spaceId === null)
     return saveItemBotsInEverySpace(tx, scope, credentialId, bots);
   const owner = { userId: scope.userId, spaceId: scope.spaceId };

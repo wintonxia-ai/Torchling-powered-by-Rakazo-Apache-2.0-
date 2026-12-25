@@ -814,11 +814,11 @@ it.each([true, false])(
     });
     await show(data, directory, single);
     await settle();
-    expect(document.body.textContent).toContain("托管云电脑（企业隔离桌面）");
+    expect(document.body.textContent).toContain("我的个人托管云电脑（私人空间全助手共享）");
     await click("开启托管云电脑");
     expect(managed.setComputer).toHaveBeenCalledWith({
       botId: "test",
-      mode: "dedicated",
+      mode: "team",
       managedDesktop: true,
     });
     expect(button("查看实时桌面")).toBeTruthy();

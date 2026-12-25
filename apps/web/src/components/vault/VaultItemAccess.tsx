@@ -64,12 +64,15 @@ export function useVaultBots(enabled: boolean, chosen: string[] = [], everySpace
   return data && vaultBotChoices(data, archived.data ?? [], chosen, archivedName);
 }
 
+export const PERSONAL_VAULT_SHARED_COPY = "由我私人空间下所有个人助手共享";
+
 export function VaultItemAccess({
   kind,
   policy,
   access,
   note,
   everySpace,
+  personalShared = false,
   disabled,
   onChange,
   onAccessChange,
@@ -81,6 +84,8 @@ export function VaultItemAccess({
   /** Said under the bots when only some may use it, or when this Space's can't be chosen. */
   note?: string;
   everySpace?: boolean;
+  /** When true, hide per-bot selection and display the personal-space sharing notice. */
+  personalShared?: boolean;
   disabled?: boolean;
   onChange: (next: VaultPolicy) => void;
   onAccessChange: (next: AgentAccess) => void;
@@ -91,9 +96,12 @@ export function VaultItemAccess({
   // when the bots are first offered, which may be after this opened.
   const [saved, setSaved] = useState(access && (access.allBots ? [] : access.botIds));
   if (!saved && access) setSaved(access.allBots ? [] : access.botIds);
-  const bots = useVaultBots(Boolean(access), saved, everySpace) ?? [];
+  const bots = useVaultBots(Boolean(access) && !personalShared, saved, everySpace) ?? [];
   const controls = vaultAccessControls({ kind, policy, access, bots, note });
-  if (!controls.policies.length && !controls.picker && !controls.note) return null;
+  const showPicker = !personalShared && controls.picker && Boolean(access);
+  const sharedNote = personalShared && policy !== "off" ? PERSONAL_VAULT_SHARED_COPY : undefined;
+  const displayNote = sharedNote ?? controls.note;
+  if (!controls.policies.length && !showPicker && !displayNote) return null;
   return (
     <div data-testid="vault-item-access" className="flex flex-wrap items-center gap-2">
       <span className="text-body-sm text-muted-foreground">{t`Bots`}</span>
@@ -117,7 +125,7 @@ export function VaultItemAccess({
           ))}
         </ToggleGroup>
       ) : null}
-      {controls.picker && access ? (
+      {showPicker && access ? (
         <AgentAccessControl
           bots={bots}
           access={access}
@@ -126,8 +134,13 @@ export function VaultItemAccess({
           onChange={onAccessChange}
         />
       ) : null}
-      {controls.note ? (
-        <p className="w-full text-body-sm text-muted-foreground">{controls.note}</p>
+      {displayNote ? (
+        <p
+          data-testid={sharedNote ? "vault-personal-shared-note" : undefined}
+          className="w-full text-body-sm text-muted-foreground"
+        >
+          {displayNote}
+        </p>
       ) : null}
     </div>
   );

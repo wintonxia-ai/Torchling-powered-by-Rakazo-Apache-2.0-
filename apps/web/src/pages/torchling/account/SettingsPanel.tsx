@@ -133,7 +133,11 @@ export function SettingsPanel({ page, user, onEditAccount, onBusyChange, onClose
       if (!access.home) return <ReadError retry={() => void spaces.refetch()} />;
       return (
         <SpaceRpcProvider spaceId={access.home?.id ?? null}>
-          <VaultSettings scope={access.home ? "space" : "account"} onBusyChange={onBusyChange} />
+          <VaultSettings
+            scope={access.home ? "space" : "account"}
+            personalShared={access.governed || Boolean(access.home)}
+            onBusyChange={onBusyChange}
+          />
         </SpaceRpcProvider>
       );
     case "memory":

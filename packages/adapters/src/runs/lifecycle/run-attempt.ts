@@ -222,7 +222,6 @@ async function startClaimedAttempt(
     const heldByAnotherRun = await deps.prisma.computerExecutionLease.findFirst({
       where: {
         computerId: leaseTarget.computerId,
-        botId: run.botId,
         runId: { not: runId },
         expiresAt: { gt: new Date() },
       },

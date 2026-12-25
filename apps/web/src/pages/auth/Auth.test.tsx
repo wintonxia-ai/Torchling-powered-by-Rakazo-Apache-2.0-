@@ -763,3 +763,87 @@ it("preserves sign-in on deployments without invitation signup", async () => {
   await renderInvitation(new Response(null, { status: 404 }));
   expect(host.querySelector("[data-testid=location]")?.textContent).toBe("/sign-in");
 });
+
+it("renders the five equal cross-links on sign-in with current-page state and unaffected form submission", async () => {
+  vi.mocked(fetchAuthCapabilities).mockResolvedValue(passwordOnly);
+  vi.mocked(authClient.signIn.email).mockResolvedValue({ data: {}, error: null } as never);
+  await render("in", "/sign-in");
+
+  const nav = host.querySelector<HTMLElement>('nav[data-testid="sign-in-cross-links"]');
+  expect(nav).not.toBeNull();
+  expect(host.querySelector("form")?.contains(nav!)).toBe(false);
+
+  const items = [...nav!.querySelectorAll("li")];
+  expect(items.map((item) => item.textContent?.trim())).toEqual([
+    "炬灵主页",
+    "进入炬灵",
+    "进入炬联",
+    "了解炬灵",
+    "公开文档",
+  ]);
+
+  const links = [...nav!.querySelectorAll("a")];
+  expect(
+    links.map((anchor) => ({
+      label: anchor.textContent?.trim(),
+      href: anchor.getAttribute("href"),
+      target: anchor.getAttribute("target"),
+      rel: anchor.getAttribute("rel"),
+    })),
+  ).toEqual([
+    {
+      label: "炬灵主页",
+      href: "https://www.torchling.com/",
+      target: "_blank",
+      rel: "noopener noreferrer",
+    },
+    {
+      label: "进入炬联",
+      href: "https://link.torchling.com/",
+      target: "_blank",
+      rel: "noopener noreferrer",
+    },
+    {
+      label: "了解炬灵",
+      href: "https://www.torchling.com/explore/",
+      target: "_blank",
+      rel: "noopener noreferrer",
+    },
+    {
+      label: "公开文档",
+      href: "https://www.torchling.com/docs/",
+      target: "_blank",
+      rel: "noopener noreferrer",
+    },
+  ]);
+
+  const current = nav!.querySelector<HTMLElement>('[aria-current="page"]');
+  expect(current).not.toBeNull();
+  expect(current!.tagName).toBe("SPAN");
+  expect(current!.textContent?.trim()).toBe("进入炬灵");
+  expect(current!.getAttribute("href")).toBeNull();
+
+  const emailInput = host.querySelector<HTMLInputElement>("#email")!;
+  const passwordInput = host.querySelector<HTMLInputElement>("#current-password")!;
+  await enter(emailInput, "person@example.test");
+  await enter(passwordInput, "example-password");
+  await act(async () => current!.click());
+  expect(emailInput.value).toBe("person@example.test");
+  expect(passwordInput.value).toBe("example-password");
+
+  await submit();
+  expect(authClient.signIn.email).toHaveBeenCalledWith({
+    email: "person@example.test",
+    password: "example-password",
+  });
+  expect(clearSpaceSelection).toHaveBeenCalled();
+});
+
+it.each(["up", "forgot"] as const)(
+  "omits the sign-in current-page cross-links bar on %s",
+  async (mode) => {
+    vi.mocked(fetchAuthCapabilities).mockResolvedValue(passwordOnly);
+    await render(mode, mode === "up" ? "/sign-up" : "/forgot-password");
+    expect(host.querySelector('nav[data-testid="sign-in-cross-links"]')).toBeNull();
+  },
+);

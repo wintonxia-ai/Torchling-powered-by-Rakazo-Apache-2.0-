@@ -214,6 +214,14 @@ export function WorkbenchComputerCard({
     onSuccess: async (next) => {
       await Promise.allSettled([
         statusQuery.refetch(),
+        ...(uid
+          ? [
+              queryClient.invalidateQueries({ queryKey: ["managed-desktop", uid, spaceId] }),
+              queryClient.invalidateQueries({
+                queryKey: ["workbench-computer-status", uid, spaceId],
+              }),
+            ]
+          : []),
         queryClient.invalidateQueries({ queryKey: ["managed-desktop"] }),
         queryClient.invalidateQueries({ queryKey: ["thread-snapshot"] }),
       ]);
@@ -236,6 +244,14 @@ export function WorkbenchComputerCard({
       setScreenOpen(false);
       await Promise.allSettled([
         statusQuery.refetch(),
+        ...(uid
+          ? [
+              queryClient.invalidateQueries({ queryKey: ["managed-desktop", uid, spaceId] }),
+              queryClient.invalidateQueries({
+                queryKey: ["workbench-computer-status", uid, spaceId],
+              }),
+            ]
+          : []),
         queryClient.invalidateQueries({ queryKey: ["managed-desktop"] }),
         queryClient.invalidateQueries({ queryKey: ["thread-snapshot"] }),
       ]);
@@ -248,7 +264,7 @@ export function WorkbenchComputerCard({
   const enableMutation = useMutation({
     mutationFn: () => {
       if (!canManage || supervision) throw new Error("无权开启托管云电脑");
-      return setComputerCall({ botId, mode: "dedicated", managedDesktop: true });
+      return setComputerCall({ botId, mode: "team", managedDesktop: true });
     },
     onMutate: () => {
       setActionError(null);
@@ -256,7 +272,16 @@ export function WorkbenchComputerCard({
     onSuccess: async () => {
       await Promise.allSettled([
         statusQuery.refetch(),
+        ...(uid
+          ? [
+              queryClient.invalidateQueries({ queryKey: ["managed-desktop", uid, spaceId] }),
+              queryClient.invalidateQueries({
+                queryKey: ["workbench-computer-status", uid, spaceId],
+              }),
+            ]
+          : []),
         queryClient.invalidateQueries({ queryKey: ["managed-desktop"] }),
+        queryClient.invalidateQueries({ queryKey: ["workbench-computer-status"] }),
         queryClient.invalidateQueries({ queryKey: ["thread-snapshot"] }),
       ]);
     },
@@ -347,7 +372,9 @@ export function WorkbenchComputerCard({
           data-testid="workbench-computer-disabled"
           className="space-y-2.5 rounded-lg border border-dashed bg-muted/40 px-3 py-3 text-center text-label text-muted-foreground"
         >
-          <p>托管云电脑已停用，开启后即可查看实时桌面。</p>
+          <p>
+            我的个人托管云电脑已停用，开启后私人空间下所有个人助手将共享同一台云电脑，可随时查看实时桌面。
+          </p>
           {canManage && !supervision && (
             <div className="flex flex-col gap-1.5 pt-0.5">
               <Button
@@ -360,7 +387,7 @@ export function WorkbenchComputerCard({
                 className="w-full"
               >
                 <Power aria-hidden className="size-3.5" />
-                {enableMutation.isPending ? "开启中…" : "一键开启托管云电脑"}
+                {enableMutation.isPending ? "开启中…" : "一键开启托管云电脑（私人空间共享）"}
               </Button>
               {inRouter ? (
                 <Link
