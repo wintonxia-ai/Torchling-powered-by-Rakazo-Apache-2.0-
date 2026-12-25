@@ -46,7 +46,7 @@ TorchLink 炬联是开源的企业 Bot 身份与邮件平台，面向企业内�
 
 企业内部私有化自部署支持 Docker Compose、PostgreSQL 与 Stalwart。数据库、邮件存储与网关密钥由部署方保管，不写入公开文档示例。
 
-独立全栈公开仓的拟公开地址为 `github.com/wintonxia-ai/TorchLink`。该仓库正在完成脱敏与单机一键部署整理，**公开仓即将开放**。开放前请勿按该地址克隆或引用；开放后以仓库当期 README 与许可证文件为准。
+独立全栈公开仓（Apache-2.0，包含全栈源码、许可证文件与单机一键 Docker Compose 部署指南）已正式开放：[https://github.com/wintonxia-ai/TorchLink](https://github.com/wintonxia-ai/TorchLink)。实际部署与许可条款以仓库当期 `README.md`、`LICENSE` 与 `NOTICE` 为准。
 
 ## 六、相关文档
 

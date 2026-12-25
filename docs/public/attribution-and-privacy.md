@@ -47,7 +47,7 @@ Apache-2.0 按“现状”提供软件，不附带适销性或特定用途适用
 
 ### 3.5 TorchLink 炬联（Apache-2.0）与 Stalwart 社区版（AGPLv3）
 
-**TorchLink 炬联**是开源的企业 Bot 身份与邮件平台，自身以 Apache License 2.0 授权。其自建邮局内核采用 **Stalwart 社区版**，适用 AGPLv3。部署时以官方未修改的独立容器运行 Stalwart，炬联主程序与该容器跨进程通信，不把 AGPL 内核并入 Apache-2.0 作品。能力说明见 [TorchLink 炬联](./torchlink.md)。
+**[TorchLink 炬联](https://github.com/wintonxia-ai/TorchLink)**是开源的企业 Bot 身份与邮件平台，自身以 Apache License 2.0 授权。其自建邮局内核采用 **Stalwart 社区版**，适用 AGPLv3。部署时以官方未修改的独立容器运行 Stalwart，炬联主程序与该容器跨进程通信，不把 AGPL 内核并入 Apache-2.0 作品。能力说明见 [TorchLink 炬联](./torchlink.md)。
 
 分发或自托管炬联时，须分别保留炬联的 Apache-2.0 文本与 Stalwart 的 AGPLv3 文本及对应源码提供义务。不得把 Stalwart 的许可义务写成已被 Apache-2.0 覆盖。
 

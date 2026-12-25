@@ -39,7 +39,7 @@ Explore the [official website](https://www.torchling.com), launch the [web works
 - **Managed Cloud Computers, Local Runtime & Encrypted Vault** — Isolated Docker cloud computers with automatic idle hibernation, local machine binding via the Torchling CLI (supporting Codex, MiMo, DSH, and Cursor), and an encrypted vault for blind credential filling, TOTP codes, and human-in-the-loop takeover.
 - **Unified Enterprise Model Pool & Cost Control** — Connect mainstream cloud models centrally under a monthly RMB budget hard cap with per-member usage accounting, while keeping vector search and voice STT/TTS strictly local with zero outbound knowledge leakage.
 - **Native Workspace Efficiency** — Slash commands (`/compact`, `/goal`, `/teach`, `/plan`), long-conversation context compression, text-selection `Ctrl+L` quote-to-chat, native mail & calendar integration, and structured AI meetings.
-- **TorchLink (炬联)** — Open-source enterprise Bot identity and mail platform for private deployment: mail, calendar, contacts, and “My Bots”. It can run standalone at [https://link.torchling.com/](https://link.torchling.com/) or mount inside Torchling through `@torchlink/torchling-mount` without an iframe. See [docs/public/torchlink.md](./docs/public/torchlink.md).
+- **TorchLink (炬联)** — Open-source (Apache-2.0) enterprise Bot identity and mail platform for private deployment: mail, calendar, contacts, and “My Bots”. Run standalone at [https://link.torchling.com/](https://link.torchling.com/), self-host from [github.com/wintonxia-ai/TorchLink](https://github.com/wintonxia-ai/TorchLink), or mount inside Torchling through `@torchlink/torchling-mount` without an iframe. See [docs/public/torchlink.md](./docs/public/torchlink.md).
 - **Red/Blue AI Evolution Organization** — Proposal review separated between Evolution Officer and independent Evolution Evaluator, complete with pause/dissolve sovereignty and immutable audit logs.
 
 ---
@@ -199,7 +199,7 @@ Torchling builds upon and extends open-source infrastructure from the community.
 
 - **[Rakazo](https://github.com/elie222/rakazo)** (Apache License 2.0) — upstream open-source AI teammate project upon which Torchling was originally derived.
 - **ONLYOFFICE Docs Community Edition** — integrated strictly as an unmodified, process- and origin-isolated external document service.
-- **TorchLink (炬联)** (Apache License 2.0) — enterprise Bot identity and mail platform. Its mail kernel uses unmodified Stalwart Community Edition containers under AGPLv3, isolated across process boundaries.
+- **[TorchLink (炬联)](https://github.com/wintonxia-ai/TorchLink)** (Apache License 2.0) — enterprise Bot identity and mail platform. Its mail kernel uses unmodified Stalwart Community Edition containers under AGPLv3, isolated across process boundaries.
 - **TipTap, Yjs, PostgreSQL, Hono, oRPC, Better Auth**, and the broader open-source ecosystem.
 
 See [Open-Source Attribution & Privacy](./docs/public/attribution-and-privacy.md) for full compliance details.
