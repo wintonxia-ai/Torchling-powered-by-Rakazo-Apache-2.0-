@@ -1,14 +1,20 @@
 import type { CSSProperties, ReactNode } from "react";
-import { createContext, useContext, useLayoutEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useLayoutEffect, useRef, useState } from "react";
 
 type Widths = { left: number; right: number };
 type Side = keyof Widths;
+export type RightColumnMode = "detail" | "doc";
 const minimum = { left: 240, right: 280 };
 const maximum = { left: 460, right: 540 };
 const defaults = { left: 300, right: 336 };
+export const DOC_PANE_MIN_CENTER = 380;
+export const DOC_PANE_DEFAULT_MAX = 560;
 const pref = "torchling.workspace.columns.v1";
 export function resetColumn(wanted: Widths, side: Side) {
   return { ...wanted, [side]: defaults[side] };
+}
+export function defaultDocRightWidth(width: number, left: number) {
+  return Math.max(minimum.right, Math.min(DOC_PANE_DEFAULT_MAX, Math.floor((width - left) * 0.5)));
 }
 function stored() {
   try {
@@ -20,7 +26,25 @@ function stored() {
   }
   return defaults;
 }
-export function fitColumns(value: Widths, width: number, rightVisible: boolean) {
+export function fitColumns(
+  value: Widths,
+  width: number,
+  rightVisible: boolean,
+  rightMode: RightColumnMode = "detail",
+) {
+  if (rightMode === "doc") {
+    const left = Math.max(
+      minimum.left,
+      Math.min(
+        maximum.left,
+        value.left,
+        width - DOC_PANE_MIN_CENTER - (rightVisible ? minimum.right : 0),
+      ),
+    );
+    const maxRight = Math.max(minimum.right, width - left - DOC_PANE_MIN_CENTER);
+    const right = Math.max(minimum.right, Math.min(maxRight, value.right));
+    return { left, right };
+  }
   const left = Math.max(
     240,
     Math.min(maximum.left, value.left, width - 420 - (rightVisible ? minimum.right : 0)),
@@ -33,11 +57,26 @@ const Columns = createContext<{
   limits: Widths;
   set: (side: Side, value: number, save?: boolean) => void;
   reset: (side: Side) => void;
+  setRightMode: (mode: RightColumnMode) => void;
 } | null>(null);
+export function useColumnRightMode(mode: RightColumnMode) {
+  const layout = useContext(Columns);
+  const setRightMode = layout?.setRightMode;
+  useLayoutEffect(() => {
+    if (!setRightMode || mode === "detail") return;
+    setRightMode(mode);
+    return () => setRightMode("detail");
+  }, [setRightMode, mode]);
+}
 export function PaneLayout({ children }: { children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const [wanted, change] = useState<Widths>(stored);
+  const [rightMode, setRightModeState] = useState<RightColumnMode>("detail");
+  const [docRight, setDocRight] = useState<number | null>(null);
   const [width, measure] = useState(() => window.innerWidth);
+  const setRightMode = useCallback((mode: RightColumnMode) => {
+    setRightModeState((prev) => (prev === mode ? prev : mode));
+  }, []);
   useLayoutEffect(() => {
     const root = ref.current;
     if (!root || typeof ResizeObserver === "undefined") return;
@@ -46,10 +85,24 @@ export function PaneLayout({ children }: { children: ReactNode }) {
     return () => observer.disconnect();
   }, []);
   const rightVisible = window.innerWidth >= 1280;
-  const widths = fitColumns(wanted, width, rightVisible);
+  const effectiveWanted =
+    rightMode === "doc"
+      ? {
+          left: wanted.left,
+          right: docRight ?? defaultDocRightWidth(width, Math.min(maximum.left, wanted.left)),
+        }
+      : wanted;
+  const widths = fitColumns(effectiveWanted, width, rightVisible, rightMode);
+  const minCenter = rightMode === "doc" ? DOC_PANE_MIN_CENTER : 420;
   const limits = {
-    left: Math.max(240, Math.min(maximum.left, width - 420 - (rightVisible ? widths.right : 0))),
-    right: Math.max(280, Math.min(maximum.right, width - widths.left - 420)),
+    left: Math.max(
+      minimum.left,
+      Math.min(maximum.left, width - minCenter - (rightVisible ? widths.right : 0)),
+    ),
+    right:
+      rightMode === "doc"
+        ? Math.max(minimum.right, width - widths.left - DOC_PANE_MIN_CENTER)
+        : Math.max(minimum.right, Math.min(maximum.right, width - widths.left - 420)),
   };
   const update = (next: Widths, save: boolean) => {
     change(next);
@@ -65,15 +118,22 @@ export function PaneLayout({ children }: { children: ReactNode }) {
       value={{
         widths,
         limits,
-        set: (side, value, save = true) =>
-          update(
-            {
-              ...wanted,
-              [side]: Math.round(Math.max(minimum[side], Math.min(limits[side], value))),
-            },
-            save,
-          ),
-        reset: (side) => update(resetColumn(wanted, side), true),
+        set: (side, value, save = true) => {
+          const clamped = Math.round(Math.max(minimum[side], Math.min(limits[side], value)));
+          if (rightMode === "doc" && side === "right") {
+            setDocRight(clamped);
+            return;
+          }
+          update({ ...wanted, [side]: clamped }, save);
+        },
+        reset: (side) => {
+          if (rightMode === "doc" && side === "right") {
+            setDocRight(null);
+            return;
+          }
+          update(resetColumn(wanted, side), true);
+        },
+        setRightMode,
       }}
     >
       <div
@@ -96,6 +156,8 @@ export const drawerDirectoryStyle =
   "w-[min(calc(100%-48px),20rem)] shrink-0 flex-col border-e md:w-(--desk-left)";
 export const detailStyle =
   "hidden min-h-0 w-(--desk-right) shrink-0 overflow-y-auto overscroll-contain border-s bg-dialog p-4 xl:block";
+export const docPaneStyle =
+  "hidden h-full min-h-0 w-(--desk-right) shrink-0 flex-col overflow-hidden border-s bg-dialog xl:flex";
 export function Divider({ side }: { side: Side }) {
   const layout = useContext(Columns);
   const [drag, setDrag] = useState<{ id: number; x: number; size: number } | null>(null);

@@ -16,6 +16,10 @@ import { SpaceRpcProvider } from "../lib/query/space-rpc";
 import { InboundOriginProvider } from "../lib/routines/inbound-url";
 import { WorkbenchChatArea } from "../shell-v3/workbench/chat-area";
 import { Workbench } from "../shell-v3/workbench/desk";
+import {
+  WorkbenchDocPaneProvider,
+  WorkbenchRightPaneHost,
+} from "../shell-v3/workbench/doc-pane-context";
 import { LegacySidebar } from "../shell-v3/workbench/legacy-sidebar";
 import { WorkbenchDetails } from "../shell-v3/workbench/read-only-details";
 import { DeskContext } from "../shell-v3/workbench/target";
@@ -209,6 +213,7 @@ function SpaceShell({
         当前会话已不可用
       </p>
     );
+  const docPaneScopeKey = JSON.stringify([shellSpaceId, embeddedBot?.id ?? null]);
   const shell = (
     <BotsSidebarLayout
       userId={userId}
@@ -250,24 +255,26 @@ function SpaceShell({
         }}
       />
       {embeddedBot && !routinesOpen ? (
-        <WorkbenchDetails
-          key={embeddedBot.id}
-          bot={embeddedBot}
-          read={state.threadRead}
-          snapshot={state.activeSnapshot}
-          computer={computerState?.computer}
-          computerRpc={rpc.computer}
-          computerSetRpc={rpc.bots.setComputer}
-          voiceStatus={voiceStatus}
-          voiceRpc={rpc.voice}
-          memoryRpc={rpc.memory}
-          routinesRpc={rpc.routines}
-          routineList={detailsRoutineList}
-          onOpenComputer={computerControls?.onOpenComputer}
-          peers={bots}
-          openPeer={openPeerMessages}
-          onProfileSaved={handleDetailsProfileSaved}
-        />
+        <WorkbenchRightPaneHost>
+          <WorkbenchDetails
+            key={embeddedBot.id}
+            bot={embeddedBot}
+            read={state.threadRead}
+            snapshot={state.activeSnapshot}
+            computer={computerState?.computer}
+            computerRpc={rpc.computer}
+            computerSetRpc={rpc.bots.setComputer}
+            voiceStatus={voiceStatus}
+            voiceRpc={rpc.voice}
+            memoryRpc={rpc.memory}
+            routinesRpc={rpc.routines}
+            routineList={detailsRoutineList}
+            onOpenComputer={computerControls?.onOpenComputer}
+            peers={bots}
+            openPeer={openPeerMessages}
+            onProfileSaved={handleDetailsProfileSaved}
+          />
+        </WorkbenchRightPaneHost>
       ) : null}
       <PageViewHost />
       <CallCard onSettings={() => openSettings("voice")} />
@@ -431,31 +438,36 @@ function SpaceShell({
             value={controls.canManage && import.meta.env.VITE_TORCHLING_ISOLATED_GOVERNANCE === "1"}
           >
             <PagesProvider value={pages}>
-              {activeProject && !embedded ? (
-                <div className="flex h-full min-h-0 flex-col">
-                  <header
-                    data-testid="project-identity"
-                    className="flex items-center justify-between border-b px-5 py-2"
-                  >
-                    <span>
-                      {activeProject.name}{" "}
-                      <span className="text-muted-foreground">
-                        {activeProject.canRename ? "空间管理者" : "空间成员"}
-                      </span>
-                    </span>
-                    <button
-                      type="button"
-                      className="text-body-sm hover:underline"
-                      onClick={() => navigate("/app")}
+              <WorkbenchDocPaneProvider
+                enabled={Boolean(embeddedBot && !routinesOpen)}
+                scopeKey={docPaneScopeKey}
+              >
+                {activeProject && !embedded ? (
+                  <div className="flex h-full min-h-0 flex-col">
+                    <header
+                      data-testid="project-identity"
+                      className="flex items-center justify-between border-b px-5 py-2"
                     >
-                      返回私人工作台
-                    </button>
-                  </header>
-                  <div className="min-h-0 flex-1">{shell}</div>
-                </div>
-              ) : (
-                shell
-              )}
+                      <span>
+                        {activeProject.name}{" "}
+                        <span className="text-muted-foreground">
+                          {activeProject.canRename ? "空间管理者" : "空间成员"}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        className="text-body-sm hover:underline"
+                        onClick={() => navigate("/app")}
+                      >
+                        返回私人工作台
+                      </button>
+                    </header>
+                    <div className="min-h-0 flex-1">{shell}</div>
+                  </div>
+                ) : (
+                  shell
+                )}
+              </WorkbenchDocPaneProvider>
             </PagesProvider>
           </MessageSharing.Provider>
         </InboundOriginProvider>

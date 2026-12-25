@@ -1,7 +1,9 @@
+import { aiRecipient, NO_VISION_BRIDGE_MESSAGE } from "@rakazo/adapters";
 import type { Actor, MessageBlock } from "@rakazo/contracts";
-import { MODEL_IMAGE_INPUT_UNKNOWN } from "@rakazo/core";
+import { MODEL_IMAGE_INPUT_ERROR, MODEL_IMAGE_INPUT_UNKNOWN } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
-import { describe, expect, it, vi } from "vitest";
+import { runAsTenant } from "@rakazo/db";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { assertThreadImageInput } from "./thread-image-admission.js";
 import type { ThreadTarget } from "./thread-target.js";
 import { sendThreadMessage } from "./thread-target.js";
@@ -687,5 +689,165 @@ it("reports unknown image capability when the selected organization key cannot b
   ).rejects.toMatchObject({
     code: "CONFLICT",
     message: MODEL_IMAGE_INPUT_UNKNOWN,
+  });
+});
+
+describe("enterprise image admission with vision bridge", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  function enterprisePrisma(options: {
+    manual: boolean;
+    visionModels: Array<{
+      id: string;
+      label: string;
+      provider: string;
+      modelId: string;
+      supportsImages: boolean;
+    }>;
+    consented?: boolean;
+  }) {
+    const allowedRecipient = aiRecipient({
+      provider: "openai-compatible",
+      baseUrl: "https://vision.example.test/v1",
+      use: "model",
+    });
+    const tx = {
+      bot: {
+        findFirst: vi.fn(async () => ({
+          modelProvider: null,
+          modelId: null,
+          modelCredentialId: null,
+          thinkingLevel: null,
+        })),
+      },
+      deploymentSettings: { findUnique: vi.fn(async () => null) },
+      organization: { findFirst: vi.fn(async () => ({ id: "org-enterprise" })) },
+      aiDataConsent: {
+        findFirst: vi.fn(async ({ where }: { where: { recipientKey: string } }) =>
+          options.consented !== false && where.recipientKey === allowedRecipient?.key
+            ? { recipientKey: where.recipientKey }
+            : null,
+        ),
+      },
+      $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const sql = strings.join("?");
+        if (sql.includes("platform_reply_models")) {
+          return [
+            {
+              id: "conn-text-only",
+              provider: "openai-compatible",
+              modelId: "deepseek-v3",
+              manual: options.manual,
+            },
+          ];
+        }
+        if (sql.includes("available_router_models")) {
+          return options.visionModels;
+        }
+        if (sql.includes("bot_access_workspace")) {
+          return [{ space: "space" }];
+        }
+        if (sql.includes("enterprise_role_models_with_access")) {
+          const modelId = values.find((v) => v === "deepseek-v3" || v === "qwen3.5-plus");
+          if (modelId === "qwen3.5-plus") {
+            return [{ ciphertext: "cipher-vision", secretId: "sec-vision", supportsImages: true }];
+          }
+          return [{ ciphertext: "cipher-text", secretId: "sec-text", supportsImages: false }];
+        }
+        return [];
+      }),
+    };
+    return tx as unknown as PrismaClient;
+  }
+
+  const enterpriseConfig = {
+    deployment: null,
+    secrets: {
+      load: vi.fn(async (_cipher: string, secretId: string) =>
+        JSON.stringify({
+          kind: "openai_compatible",
+          baseUrl: "https://vision.example.test/v1",
+          apiKey: "sk-enterprise-key-1234567890",
+          models:
+            secretId === "sec-vision"
+              ? { "qwen3.5-plus": { images: true } }
+              : { "deepseek-v3": { images: false } },
+        }),
+      ),
+    },
+  };
+
+  it.each([true, false])(
+    "admits image send for text-only main model (manual=%s) when enterprise vision bridge is authorized",
+    async (manual) => {
+      vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+      vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org-enterprise");
+      const prisma = enterprisePrisma({
+        manual,
+        visionModels: [
+          {
+            id: "conn-vision",
+            label: "Qwen Vision",
+            provider: "openai-compatible",
+            modelId: "qwen3.5-plus",
+            supportsImages: true,
+          },
+        ],
+      });
+      await expect(
+        runAsTenant(actor, () =>
+          assertThreadImageInput(prisma, actor, "bot", image, undefined, enterpriseConfig),
+        ),
+      ).resolves.toBeUndefined();
+    },
+  );
+
+  it("returns gentle Chinese 409 conflict (not English MODEL_IMAGE_INPUT_ERROR, not 500) when pool has no vision model", async () => {
+    vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+    vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org-enterprise");
+    const prisma = enterprisePrisma({ manual: true, visionModels: [] });
+    let caught: unknown;
+    try {
+      await runAsTenant(actor, () =>
+        assertThreadImageInput(prisma, actor, "bot", image, undefined, enterpriseConfig),
+      );
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toMatchObject({
+      code: "CONFLICT",
+      status: 409,
+      message: NO_VISION_BRIDGE_MESSAGE,
+    });
+    expect((caught as Error).message).not.toBe(MODEL_IMAGE_INPUT_ERROR);
+  });
+
+  it("returns gentle Chinese 409 conflict when enterprise vision model lacks member consent", async () => {
+    vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+    vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org-enterprise");
+    const prisma = enterprisePrisma({
+      manual: false,
+      consented: false,
+      visionModels: [
+        {
+          id: "conn-vision",
+          label: "Qwen Vision",
+          provider: "openai-compatible",
+          modelId: "qwen3.5-plus",
+          supportsImages: true,
+        },
+      ],
+    });
+    await expect(
+      runAsTenant(actor, () =>
+        assertThreadImageInput(prisma, actor, "bot", image, undefined, enterpriseConfig),
+      ),
+    ).rejects.toMatchObject({
+      code: "CONFLICT",
+      status: 409,
+      message: NO_VISION_BRIDGE_MESSAGE,
+    });
   });
 });

@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { fitColumns, resetColumn } from "./columns";
+import { defaultDocRightWidth, fitColumns, resetColumn } from "./columns";
 import { fitTaskHeight } from "./task-split";
 import { route } from "./use-insight";
 
@@ -39,4 +39,18 @@ it("reserves just the task header when dragged to the bottom and clamps the uppe
   expect(fitTaskHeight(260, 720)).toBe(260);
   expect(fitTaskHeight(1200, 720)).toBe(720);
   expect(fitTaskHeight(450, 110)).toBe(44);
+});
+
+it("supports a wider right split-doc column while preserving at least 380px center chat width", () => {
+  expect(defaultDocRightWidth(1280, 300)).toBe(490);
+  expect(defaultDocRightWidth(1440, 300)).toBe(560);
+  expect(defaultDocRightWidth(1920, 300)).toBe(560);
+  for (const w of [1280, 1366, 1440, 1680, 1920]) {
+    const def = fitColumns({ left: 300, right: defaultDocRightWidth(w, 300) }, w, true, "doc");
+    expect(w - def.left - def.right).toBeGreaterThanOrEqual(380);
+    const draggedMax = fitColumns({ left: 460, right: 1400 }, w, true, "doc");
+    expect(draggedMax.left).toBeGreaterThanOrEqual(240);
+    expect(draggedMax.right).toBeGreaterThanOrEqual(280);
+    expect(w - draggedMax.left - draggedMax.right).toBeGreaterThanOrEqual(380);
+  }
 });

@@ -164,6 +164,53 @@ function permitted(c: SkillContext, b: SkillBinding) {
   );
 }
 
+export type SlotSummary = {
+  used: number;
+  limit: number;
+  remaining: number;
+};
+
+export function roleDefaultSkillIds(context: SkillContext): string[] {
+  const { role, service, project, enabled } = profile(context);
+  if (!enabled) return [];
+  const slots = service
+    ? [research, task]
+    : project
+      ? [minutes, task, status]
+      : (defaults[role] ?? [task, minutes]);
+  return slots.flatMap((slot) => {
+    const recipe = officeSkillCatalog.find(
+      (s) => s.slot_family === slot || s.id.endsWith(`:${slot}`),
+    );
+    return recipe ? [recipe.id] : [];
+  });
+}
+
+export function computeSlotSummary(projection: {
+  active: readonly { skill: string }[];
+  governance?: readonly { skill: string }[];
+  suspended?: readonly { skill: string }[];
+  limit: number;
+}): SlotSummary {
+  const suspendedIds = new Set((projection.suspended ?? []).map((s) => s.skill));
+  const occupied = new Set(
+    projection.active
+      .filter((row) => !isPlatformSkill(row.skill) && !suspendedIds.has(row.skill))
+      .map((row) => row.skill),
+  );
+  for (const row of [
+    ...(projection.governance ?? []),
+    ...projection.active.filter((x) => isPlatformSkill(x.skill)),
+  ]) {
+    if (row.skill !== governanceRouter.skill && !suspendedIds.has(row.skill)) {
+      occupied.add(row.skill);
+    }
+  }
+  const used = occupied.size;
+  const limit = Math.max(0, projection.limit);
+  return { used, limit, remaining: Math.max(0, limit - used) };
+}
+
 /** Read-only projection. Bindings are already ACL-filtered rows, never tool arguments. */
 export function projectSkills(context: SkillContext, bindings: readonly SkillBinding[]) {
   const c = context;
@@ -274,7 +321,7 @@ export function projectSkills(context: SkillContext, bindings: readonly SkillBin
     const id = canonicalSkillId(b.skill);
     const recipe = officeSkillCatalog.find((x) => x.id === id);
     const v = projected(recipe ?? b, b.priority === 3 ? 3 : 2, mode);
-    if (loaded.has(id)) continue;
+    if (loaded.has(id) || (inactive.has(id) && suspended.some((x) => x.skill === id))) continue;
     // Public service bots may project bound enterprise official skills into the same 5-slot
     // budget as runtime. Personal custom/trained bindings and platform governance stay out.
     if (

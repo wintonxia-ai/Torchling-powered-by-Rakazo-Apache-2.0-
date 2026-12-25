@@ -1,5 +1,6 @@
 import { FileSpreadsheet, FileText, Presentation, Video } from "lucide-react";
 import { lazy, Suspense, useState } from "react";
+import { useWorkbenchDocPane } from "../../shell-v3/workbench/doc-pane-context";
 import type { FileReference } from "../doc-host/types";
 import { visibleLabel } from "../doc-host/types";
 import { fileSize } from "./FileDropOverlay";
@@ -20,6 +21,7 @@ function ext(name: string) {
 }
 export function FileCard({ compact = false, ...file }: FileInfo & { compact?: boolean }) {
   const [open, show] = useState(false);
+  const docPane = useWorkbenchDocPane();
   const type = ext(visibleLabel(file.name));
   const Icon = /^ppt/.test(type)
     ? Presentation
@@ -41,7 +43,10 @@ export function FileCard({ compact = false, ...file }: FileInfo & { compact?: bo
         title={visibleLabel(file.name)}
         aria-label={`预览 ${visibleLabel(file.name)}`}
         className="flex min-w-0 max-w-full items-center gap-2 rounded-lg p-1 text-left text-body-sm hover:bg-accent"
-        onClick={() => show(true)}
+        onClick={() => {
+          if (docPane?.openDoc(file)) return;
+          show(true);
+        }}
       >
         <Icon className="size-8 shrink-0 rounded-lg bg-sidebar-accent p-1.5 text-primary" />
         <span className="min-w-0">

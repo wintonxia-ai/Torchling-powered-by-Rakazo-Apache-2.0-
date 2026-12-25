@@ -18,8 +18,14 @@ import {
   platformSkills,
 } from "./platform-default-skills.js";
 import { privatePosition } from "./public-position.js";
-import type { SkillContext } from "./skill-projection.js";
-import { hasLocalSkillCode, projectSkills, readableProjection } from "./skill-projection.js";
+import type { SkillContext, SlotSummary } from "./skill-projection.js";
+import {
+  computeSlotSummary,
+  hasLocalSkillCode,
+  projectSkills,
+  readableProjection,
+  roleDefaultSkillIds,
+} from "./skill-projection.js";
 
 type DB = Pick<PoolClient, "query">;
 type Skill = {
@@ -52,17 +58,71 @@ type RawEquippedRow = {
 type Entry = Skill & {
   sourceKind: string;
   state: string;
+  role?: string;
+  kind?: string;
+  active?: boolean;
+  canToggle?: boolean;
+  lockReason?: string;
+  reason?: string;
+  botParams?: Record<string, unknown>;
   paramOverrides?: Record<string, unknown>;
+  lifecycleState?: LifecycleState;
+  canEvict?: boolean;
 };
-type Command = {
+type LifecycleState = "active" | "paused" | "overflow_suspended";
+type BuiltinItem = {
+  revision: string;
+  skill: string;
+  version: string;
+  name: string;
+  sourceKind: "official";
+  kind: "direct" | "role_optional";
+  role: string;
+  state: string;
+  active: boolean;
+  canToggle: boolean;
+  botParams?: Record<string, unknown>;
+  paramOverrides?: Record<string, unknown>;
+  roleDefault?: boolean;
+};
+type SingleCommand = {
   action: string;
   skill: string;
   version: string;
   sourceKind: string;
   expectedRevision: number;
+  initialState?: "enabled" | "paused";
   paramOverrides?: Record<string, unknown>;
+  reason?: string;
 };
-type Listing = { revision: number; items: Entry[]; catalog: Skill[] };
+type SwapCommand = {
+  action: "swap";
+  expectedRevision: number;
+  reason?: string;
+  evict: {
+    skill: string;
+    version: string;
+    sourceKind: string;
+  };
+  target: {
+    skill: string;
+    version: string;
+    sourceKind: string;
+    mode: "mount" | "resume";
+    paramOverrides?: Record<string, unknown>;
+  };
+};
+type Command = SingleCommand | SwapCommand;
+type Listing = {
+  revision: number;
+  items: Entry[];
+  catalog: Skill[];
+  affectedTasks?: number;
+  slotSummary?: SlotSummary;
+};
+function isSwapCommand(cmd: Command): cmd is SwapCommand {
+  return cmd.action === "swap" && "evict" in cmd && "target" in cmd;
+}
 const stream = (s: Scope) => `shared-skills:${s.botId}`;
 const builtinStream = (s: Scope) => `builtin-skills:${s.botId}`;
 const args = (s: Scope) => [s.orgId, s.userId, s.spaceId, s.botId];
@@ -83,14 +143,18 @@ async function builtinMounts(db: DB, s: Scope) {
       typeof c?.detail === "string",
   );
   const revision = Math.max(0, ...changes.map((c) => Number(c.revision) || 0));
-  const items = changes.flatMap((c) => {
-    let parsed: { state?: string; paramOverrides?: Record<string, unknown> };
+  const items: BuiltinItem[] = changes.flatMap((c) => {
+    let parsed: {
+      state?: string;
+      paramOverrides?: Record<string, unknown>;
+      roleDefault?: boolean;
+    };
     try {
       parsed = JSON.parse(c.detail);
     } catch {
       return [];
     }
-    const { state, paramOverrides } = parsed;
+    const { state, paramOverrides, roleDefault } = parsed;
     if (!state || state === "unbound") return [];
     const live = catalog.find((v) => v.id === c.skill && v.version === c.version);
     const matched = live ?? catalog.find((v) => v.id === c.skill);
@@ -100,14 +164,15 @@ async function builtinMounts(db: DB, s: Scope) {
         skill: c.skill,
         version: c.version,
         name: matched?.name ?? "内置技能版本已变化",
-        sourceKind: "official",
-        kind: "direct",
-        role: "单 Bot 挂载",
+        sourceKind: "official" as const,
+        kind: roleDefault ? ("role_optional" as const) : ("direct" as const),
+        role: roleDefault ? "岗位默认" : "单 Bot 挂载",
         state,
         active: !!live,
         canToggle: true,
         botParams: paramOverrides,
         paramOverrides,
+        ...(roleDefault ? { roleDefault: true } : {}),
       },
     ];
   });
@@ -324,9 +389,19 @@ export async function equipped(db: DB, s: Scope) {
 /** Re-read appointment and bindings inside the existing authorized transaction.
  * memberFacts reads team.id only. A NULL team with attach restricts it to an
  * unassigned, owned Bot. Never use an input name or client supplied role. */
-export async function liveSkillProjection(db: DB, s: Scope) {
+async function liveSkillProjectionWithMeta(
+  db: DB,
+  s: Scope,
+  preloadedBuiltinExtra?: Awaited<ReturnType<typeof builtinMounts>>,
+) {
   if (s.channel !== "native")
-    return { projection: projectSkills(s, []), readable: readableProjection(s, []) };
+    return {
+      projection: projectSkills(s, []),
+      readable: readableProjection(s, []),
+      roleId: undefined as string | undefined,
+      roleDefaults: [] as string[],
+      spaceKind: "service" as const,
+    };
   const effective = await loadEffectivePositionSix(db, s, { fallback: { name: "当前助手" } });
   const teamId = effective.post?.team;
   const facts = await memberFacts(
@@ -358,6 +433,22 @@ export async function liveSkillProjection(db: DB, s: Scope) {
   const enterpriseEvolutionEnabled = enterpriseAdmin
     ? await isEnterpriseStandardEvolutionEnabled(db, s)
     : false;
+  const spaceKind = actor ? (teamId ? "organization" : "private") : "service";
+  const allowBuiltinPause = spaceKind !== "service" && roleId !== "ROLE-012";
+  const builtinExtra = allowBuiltinPause
+    ? (preloadedBuiltinExtra ?? (await builtinMounts(db, s)))
+    : undefined;
+  const inactiveIds = allowBuiltinPause
+    ? (builtinExtra?.items ?? [])
+        .filter(
+          (item) =>
+            item.state === "paused" &&
+            item.active &&
+            isMountableBuiltinSkill(item.skill) &&
+            !isPlatformSkill(item.skill, item.sourceKind),
+        )
+        .map((item) => item.skill)
+    : [];
   const context: SkillContext = {
     ...s,
     roleId,
@@ -366,12 +457,364 @@ export async function liveSkillProjection(db: DB, s: Scope) {
     enterpriseAdmin,
     enterpriseEvolutionEnabled,
     disabled: actor?.disabledBuiltinTools.includes("skill_read"),
-    spaceKind: actor ? (teamId ? "organization" : "private") : "service",
+    spaceKind,
+    ...(inactiveIds.length ? { inactiveIds } : {}),
   };
   return {
     projection: projectSkills(context, mounted),
     readable: readableProjection({ ...context, governanceIntent: true }, mounted),
+    roleId,
+    roleDefaults: roleDefaultSkillIds(context),
+    spaceKind,
   };
+}
+
+export async function liveSkillProjection(db: DB, s: Scope) {
+  const { projection, readable } = await liveSkillProjectionWithMeta(db, s);
+  return { projection, readable };
+}
+
+type MutationState = {
+  baseRev: number;
+  baseItems: Entry[];
+  extra: Awaited<ReturnType<typeof shared>>;
+  builtinExtra: Awaited<ReturnType<typeof builtinMounts>>;
+  projection: ReturnType<typeof projectSkills>;
+  roleDefaults: Set<string>;
+  canManageBuiltins: boolean;
+};
+
+async function withSavepoint<T>(
+  db: DB,
+  name: string,
+  fn: () => Promise<{ ok: true; value: T } | { ok: false; value: T }>,
+): Promise<T> {
+  await db.query(`SAVEPOINT ${name}`);
+  try {
+    const res = await fn();
+    if (!res.ok) {
+      await db.query(`ROLLBACK TO SAVEPOINT ${name}`);
+      await db.query(`RELEASE SAVEPOINT ${name}`);
+      return res.value;
+    }
+    await db.query(`RELEASE SAVEPOINT ${name}`);
+    return res.value;
+  } catch (err) {
+    await db.query(`ROLLBACK TO SAVEPOINT ${name}`).catch(() => {});
+    throw err;
+  }
+}
+
+function totalRevision(state: MutationState) {
+  return state.baseRev + state.extra.revision + state.builtinExtra.revision;
+}
+
+async function applySingleStep(
+  db: DB,
+  s: Scope,
+  run: (action: object) => Promise<Record<string, unknown> | undefined>,
+  state: MutationState,
+  cmd: SingleCommand,
+  options: { allowOverflowResume?: boolean } = {},
+): Promise<Record<string, unknown> | undefined> {
+  if (isPlatformSkill(cmd.skill, cmd.sourceKind)) return platformReadonly;
+  const trimmedSkill = cmd.skill.trim();
+  const isBuiltinTarget = /^builtin:/i.test(trimmedSkill);
+  if (isBuiltinTarget && !isMountableBuiltinSkill(trimmedSkill))
+    return { code: "SKILL_UNAVAILABLE", error: "岗位默认技能暂不支持持久化变更。" };
+
+  if (isBuiltinTarget) {
+    if (!state.canManageBuiltins) return { code: "SKILL_UNAVAILABLE" };
+    const current = state.builtinExtra.items.find((i) => i.skill === trimmedSkill);
+    const candidate = state.builtinExtra.catalog.find((c) => c.id === trimmedSkill);
+    const isRoleDefault = state.roleDefaults.has(trimmedSkill);
+
+    if (isRoleDefault) {
+      if (
+        cmd.sourceKind !== "official" ||
+        candidate?.version !== cmd.version ||
+        cmd.action === "mount"
+      )
+        return { code: "SKILL_UNAVAILABLE" };
+      if (cmd.action === "pause") {
+        if (current?.state === "paused") return { code: "INVALID_TRANSITION" };
+        const nextBuiltinRev = state.builtinExtra.revision + 1;
+        await append(
+          db,
+          s,
+          builtinStream(s),
+          randomUUID(),
+          "builtin-skill",
+          { id: trimmedSkill, rev: String(nextBuiltinRev), digest: cmd.version },
+          JSON.stringify({ state: "paused", paramOverrides: {}, roleDefault: true }),
+        );
+        state.builtinExtra.revision = nextBuiltinRev;
+        state.builtinExtra.items = [
+          ...state.builtinExtra.items.filter((i) => i.skill !== trimmedSkill),
+          {
+            revision: String(nextBuiltinRev),
+            skill: trimmedSkill,
+            version: cmd.version,
+            name: candidate.name,
+            sourceKind: "official",
+            kind: "role_optional",
+            role: "岗位默认",
+            state: "paused",
+            active: true,
+            canToggle: true,
+            botParams: {},
+            paramOverrides: {},
+            roleDefault: true,
+          },
+        ];
+        return { revision: totalRevision(state), state: "paused" };
+      }
+      if (cmd.action === "resume") {
+        if (current?.state === "paused" && current.version === cmd.version) {
+          const nextBuiltinRev = state.builtinExtra.revision + 1;
+          await append(
+            db,
+            s,
+            builtinStream(s),
+            randomUUID(),
+            "builtin-skill",
+            { id: trimmedSkill, rev: String(nextBuiltinRev), digest: cmd.version },
+            JSON.stringify({ state: "unbound", paramOverrides: {}, roleDefault: true }),
+          );
+          state.builtinExtra.revision = nextBuiltinRev;
+          state.builtinExtra.items = state.builtinExtra.items.filter(
+            (i) => i.skill !== trimmedSkill,
+          );
+          return { revision: totalRevision(state), state: "enabled" };
+        }
+        if (
+          options.allowOverflowResume &&
+          !current &&
+          state.projection.suspended.some((x) => x.skill === trimmedSkill)
+        ) {
+          return { revision: totalRevision(state), state: "enabled" };
+        }
+        return { code: "INVALID_TRANSITION" };
+      }
+      return { code: "INVALID_TRANSITION" };
+    }
+
+    if (
+      cmd.sourceKind !== "official" ||
+      (cmd.action !== "unbind" && candidate?.version !== cmd.version)
+    )
+      return { code: "SKILL_UNAVAILABLE" };
+
+    if (
+      cmd.action === "resume" &&
+      options.allowOverflowResume &&
+      current &&
+      current.version === cmd.version &&
+      current.state === "enabled" &&
+      current.active &&
+      state.projection.suspended.some((x) => x.skill === trimmedSkill)
+    ) {
+      return { revision: totalRevision(state), state: "enabled" };
+    }
+
+    if (
+      (cmd.action === "mount" ? !!current : !current || current.version !== cmd.version) ||
+      (cmd.action === "pause" && current?.state !== "enabled") ||
+      (cmd.action === "resume" && current?.state !== "paused")
+    )
+      return { code: "INVALID_TRANSITION" };
+
+    const nextState =
+      cmd.action === "unbind"
+        ? "unbound"
+        : cmd.action === "pause"
+          ? "paused"
+          : cmd.action === "update_params"
+            ? current?.state
+            : cmd.action === "mount" && cmd.initialState === "paused"
+              ? "paused"
+              : "enabled";
+    const nextBuiltinRev = state.builtinExtra.revision + 1;
+    const nextParams = cmd.paramOverrides ?? current?.paramOverrides ?? {};
+    await append(
+      db,
+      s,
+      builtinStream(s),
+      randomUUID(),
+      "builtin-skill",
+      { id: trimmedSkill, rev: String(nextBuiltinRev), digest: cmd.version },
+      JSON.stringify({
+        state: nextState,
+        paramOverrides: nextParams,
+      }),
+    );
+    state.builtinExtra.revision = nextBuiltinRev;
+    if (nextState === "unbound") {
+      state.builtinExtra.items = state.builtinExtra.items.filter((i) => i.skill !== trimmedSkill);
+    } else if (nextState) {
+      state.builtinExtra.items = [
+        ...state.builtinExtra.items.filter((i) => i.skill !== trimmedSkill),
+        {
+          revision: String(nextBuiltinRev),
+          skill: trimmedSkill,
+          version: cmd.version,
+          name: candidate?.name ?? current?.name ?? "内置技能版本已变化",
+          sourceKind: "official",
+          kind: "direct",
+          role: "单 Bot 挂载",
+          state: nextState,
+          active: !!candidate && candidate.version === cmd.version,
+          canToggle: true,
+          botParams: nextParams,
+          paramOverrides: nextParams,
+        },
+      ];
+    }
+    return { revision: totalRevision(state), state: nextState };
+  }
+
+  const current = state.extra.items.find((i) => i.skill === cmd.skill);
+  const candidate = state.extra.catalog.find((c) => c.skill === cmd.skill);
+  if (
+    candidate &&
+    cmd.action !== "unbind" &&
+    cmd.action !== "pause" &&
+    hasLocalSkillCode(candidate.body)
+  )
+    return { code: "SKILL_UNAVAILABLE" };
+
+  if (!candidate && !current) {
+    if (cmd.action === "resume" && options.allowOverflowResume) {
+      const baseItem = state.baseItems.find(
+        (i) =>
+          i.skill === cmd.skill && i.version === cmd.version && i.sourceKind === cmd.sourceKind,
+      );
+      if (
+        baseItem &&
+        baseItem.state === "enabled" &&
+        baseItem.active !== false &&
+        state.projection.suspended.some((x) => x.skill === cmd.skill)
+      ) {
+        return { revision: totalRevision(state), state: "enabled" };
+      }
+    }
+    const { initialState, ...sqlCmd } = cmd;
+    if (cmd.action === "mount" && initialState === "paused") {
+      return await withSavepoint(db, "bot_skill_mount_paused", async () => {
+        const mounted = await run({ ...sqlCmd, action: "mount", expectedRevision: state.baseRev });
+        if (!mounted || typeof mounted.revision !== "number") {
+          return { ok: false, value: mounted };
+        }
+        const paused = await run({
+          action: "pause",
+          skill: cmd.skill,
+          version: cmd.version,
+          sourceKind: cmd.sourceKind,
+          expectedRevision: mounted.revision,
+          ...(cmd.reason ? { reason: cmd.reason } : {}),
+        });
+        if (!paused || typeof paused.revision !== "number") {
+          return { ok: false, value: paused };
+        }
+        state.baseRev = paused.revision;
+        if (cmd.sourceKind === "custom" || cmd.sourceKind === "trained") {
+          await append(db, s, `skill-bindings:${s.botId}`, randomUUID(), "skill-binding-changed", {
+            id: s.botId,
+            rev: String(paused.revision),
+            digest: createHash("sha256")
+              .update(JSON.stringify(["mount", "pause", cmd.skill, cmd.version]))
+              .digest("hex"),
+          });
+        }
+        return { ok: true, value: { ...paused, revision: totalRevision(state) } };
+      });
+    }
+    const result = await run({ ...sqlCmd, expectedRevision: state.baseRev });
+    if (!result || typeof result.revision !== "number") return result;
+    state.baseRev = result.revision;
+    // Direct bindings use a separate ledger. Publish a scoped, post-commit status
+    // notification for native reads just as shared binding changes already do.
+    if (cmd.sourceKind === "custom" || cmd.sourceKind === "trained") {
+      await append(db, s, `skill-bindings:${s.botId}`, randomUUID(), "skill-binding-changed", {
+        id: s.botId,
+        rev: String(result.revision),
+        digest: createHash("sha256")
+          .update(JSON.stringify([cmd.action, cmd.skill, cmd.version]))
+          .digest("hex"),
+      });
+    }
+    return { ...result, revision: totalRevision(state) };
+  }
+
+  if (
+    cmd.sourceKind !== "custom" ||
+    (cmd.action !== "unbind" && candidate?.version !== cmd.version)
+  )
+    return { code: "SKILL_UNAVAILABLE" };
+
+  if (
+    cmd.action === "resume" &&
+    options.allowOverflowResume &&
+    current &&
+    current.version === cmd.version &&
+    current.state === "enabled" &&
+    current.active &&
+    state.projection.suspended.some((x) => x.skill === cmd.skill)
+  ) {
+    return { revision: totalRevision(state), state: "enabled" };
+  }
+
+  if (
+    (cmd.action === "mount" ? !!current : !current || current.version !== cmd.version) ||
+    (cmd.action === "pause" && current?.state !== "enabled") ||
+    (cmd.action === "resume" && current?.state !== "paused")
+  )
+    return { code: "INVALID_TRANSITION" };
+
+  const nextState =
+    cmd.action === "unbind"
+      ? "unbound"
+      : cmd.action === "pause"
+        ? "paused"
+        : cmd.action === "update_params"
+          ? current?.state
+          : cmd.action === "mount" && cmd.initialState === "paused"
+            ? "paused"
+            : "enabled";
+  const nextExtraRev = state.extra.revision + 1;
+  const nextParams = cmd.paramOverrides ?? current?.paramOverrides ?? {};
+  await append(
+    db,
+    s,
+    stream(s),
+    randomUUID(),
+    "shared-skill",
+    { id: cmd.skill, rev: String(nextExtraRev), digest: cmd.version },
+    JSON.stringify({ state: nextState, paramOverrides: nextParams }),
+  );
+  state.extra.revision = nextExtraRev;
+  if (nextState === "unbound") {
+    state.extra.items = state.extra.items.filter((i) => i.skill !== cmd.skill);
+  } else if (nextState) {
+    state.extra.items = [
+      ...state.extra.items.filter((i) => i.skill !== cmd.skill),
+      {
+        revision: String(nextExtraRev),
+        skill: cmd.skill,
+        version: cmd.version,
+        name: candidate?.name ?? current?.name ?? "共享已撤回或版本已变化",
+        sourceKind: "custom",
+        kind: "direct",
+        role: "单 Bot 挂载",
+        state: nextState,
+        active: !!candidate && candidate.version === cmd.version,
+        canToggle: true,
+        botParams: nextParams,
+        paramOverrides: nextParams,
+      },
+    ];
+  }
+  return { revision: totalRevision(state), state: nextState };
 }
 
 export async function botSkillCommand(db: DB, s: Scope, sid: string, cmd: Command | null) {
@@ -387,29 +830,128 @@ export async function botSkillCommand(db: DB, s: Scope, sid: string, cmd: Comman
   // The guarded list locks the live Bot and verifies employee, workspace and management rights.
   const base: Listing | undefined = await run({ action: "list" });
   if (!base) return null;
-  if (cmd && isPlatformSkill(cmd.skill, cmd.sourceKind)) return platformReadonly;
-  const trimmedSkill = cmd?.skill.trim() ?? "";
-  const isBuiltinTarget = !!cmd && /^builtin:/i.test(trimmedSkill);
-  if (isBuiltinTarget && !isMountableBuiltinSkill(trimmedSkill))
-    return { code: "SKILL_UNAVAILABLE", error: "岗位默认技能暂不支持持久化变更。" };
+
+  if (cmd) {
+    if (isSwapCommand(cmd)) {
+      if (
+        isPlatformSkill(cmd.evict.skill, cmd.evict.sourceKind) ||
+        isPlatformSkill(cmd.target.skill, cmd.target.sourceKind)
+      )
+        return platformReadonly;
+      const evictSkill = cmd.evict.skill.trim();
+      const targetSkill = cmd.target.skill.trim();
+      if (
+        (/^builtin:/i.test(evictSkill) && !isMountableBuiltinSkill(evictSkill)) ||
+        (/^builtin:/i.test(targetSkill) && !isMountableBuiltinSkill(targetSkill))
+      )
+        return { code: "SKILL_UNAVAILABLE", error: "岗位默认技能暂不支持持久化变更。" };
+      if (evictSkill === targetSkill) return { code: "INVALID_TRANSITION" };
+    } else if (cmd.action === "swap") {
+      return { code: "INVALID_TRANSITION" };
+    } else {
+      if (isPlatformSkill(cmd.skill, cmd.sourceKind)) return platformReadonly;
+      const trimmedSkill = cmd.skill.trim();
+      if (/^builtin:/i.test(trimmedSkill) && !isMountableBuiltinSkill(trimmedSkill))
+        return { code: "SKILL_UNAVAILABLE", error: "岗位默认技能暂不支持持久化变更。" };
+    }
+  }
+
   const extra = await shared(db, s);
   const builtinExtra = await builtinMounts(db, s);
   const revision = base.revision + extra.revision + builtinExtra.revision;
+
   if (!cmd) {
-    const { projection } = await liveSkillProjection(db, s);
+    const { projection, roleDefaults, roleId } = await liveSkillProjectionWithMeta(
+      db,
+      s,
+      builtinExtra,
+    );
     const summary = ({ skill, name, version, revision }: Skill) => ({
       skill,
       name,
       version,
       revision,
     });
-    const canMountBuiltins = projection.reason !== "公共服务" && projection.limit !== 3;
+    const canManageBuiltins =
+      projection.reason !== "公共服务" && projection.limit !== 3 && roleId !== "ROLE-012";
+    const roleDefaultSet = new Set(roleDefaults);
+    const activeIds = new Set(projection.active.map((x) => x.skill));
+    const suspendedById = new Map(projection.suspended.map((x) => [x.skill, x]));
+    const slotSummary = computeSlotSummary(projection);
+
+    const builtinItems: Omit<BuiltinItem, "roleDefault">[] = [];
+    const seenBuiltin = new Set<string>();
+    for (const item of builtinExtra.items) {
+      const isDefault = roleDefaultSet.has(item.skill);
+      if (!isDefault && item.roleDefault) continue;
+      seenBuiltin.add(item.skill);
+      const { roleDefault: _ignored, ...rest } = item;
+      builtinItems.push({
+        ...rest,
+        kind: isDefault ? "role_optional" : "direct",
+        role: isDefault ? "岗位默认" : "单 Bot 挂载",
+        canToggle: canManageBuiltins && isMountableBuiltinSkill(item.skill),
+      });
+    }
+    if (canManageBuiltins) {
+      const baseAndExtraIds = new Set([
+        ...base.items.map((i) => i.skill),
+        ...extra.items.map((i) => i.skill),
+        ...seenBuiltin,
+      ]);
+      for (const defaultId of roleDefaults) {
+        if (
+          baseAndExtraIds.has(defaultId) ||
+          !isMountableBuiltinSkill(defaultId) ||
+          isPlatformSkill(defaultId)
+        )
+          continue;
+        const recipe = builtinExtra.catalog.find((c) => c.id === defaultId);
+        if (!recipe) continue;
+        builtinItems.push({
+          revision: "1",
+          skill: recipe.id,
+          version: recipe.version,
+          name: recipe.name,
+          sourceKind: "official",
+          kind: "role_optional",
+          role: "岗位默认",
+          state: "enabled",
+          active: activeIds.has(recipe.id),
+          canToggle: true,
+        });
+      }
+    }
+
+    const combinedItems = [...base.items, ...extra.items, ...builtinItems].map((item) => {
+      const isPlatform = isPlatformSkill(item.skill, item.sourceKind);
+      const isBuiltin = /^builtin:/i.test(item.skill.trim());
+      const suspended = suspendedById.get(item.skill);
+      const isLiveActive =
+        item.state !== "paused" && item.active !== false && activeIds.has(item.skill) && !suspended;
+      const lifecycleState: LifecycleState =
+        item.state === "paused" ? "paused" : isLiveActive ? "active" : "overflow_suspended";
+      const canToggle =
+        item.canToggle === true &&
+        !isPlatform &&
+        (!isBuiltin || (canManageBuiltins && isMountableBuiltinSkill(item.skill)));
+      const canEvict =
+        lifecycleState === "active" && canToggle && roleId !== "ROLE-012" && projection.limit !== 3;
+      return {
+        ...item,
+        active: isLiveActive,
+        canToggle,
+        lifecycleState,
+        canEvict,
+        ...(suspended?.reason ? { reason: suspended.reason } : {}),
+      };
+    });
+
     const existingSkills = new Set([
-      ...base.items.map((i) => i.skill),
-      ...extra.items.map((i) => i.skill),
-      ...builtinExtra.items.map((i) => i.skill),
+      ...combinedItems.map((i) => i.skill),
       ...projection.active.map((i) => i.skill),
       ...projection.suspended.map((i) => i.skill),
+      ...roleDefaults,
     ]);
     return {
       projection: {
@@ -419,15 +961,16 @@ export async function botSkillCommand(db: DB, s: Scope, sid: string, cmd: Comman
         limit: projection.limit,
         reason: projection.reason,
       },
+      slotSummary,
       ...base,
       revision,
-      items: [...base.items, ...extra.items, ...builtinExtra.items],
+      items: combinedItems,
       catalog: [
         ...base.catalog,
         ...extra.catalog
           .filter((c) => !extra.items.some((i) => i.skill === c.skill))
           .map(({ skill, version, name }) => ({ skill, version, name, sourceKind: "custom" })),
-        ...(canMountBuiltins
+        ...(canManageBuiltins
           ? builtinExtra.catalog
               .filter((c) => !existingSkills.has(c.id))
               .map(({ id, version, name }) => ({
@@ -440,104 +983,81 @@ export async function botSkillCommand(db: DB, s: Scope, sid: string, cmd: Comman
       ],
     };
   }
+
   if (cmd.expectedRevision !== revision) return { code: "VERSION_CONFLICT" };
-  if (isBuiltinTarget) {
-    const { projection } = await liveSkillProjection(db, s);
-    if (projection.reason === "公共服务" || projection.limit === 3)
-      return { code: "SKILL_UNAVAILABLE" };
-    const current = builtinExtra.items.find((i) => i.skill === trimmedSkill);
-    const candidate = builtinExtra.catalog.find((c) => c.id === trimmedSkill);
-    const roleDefault =
-      !current &&
-      [...projection.active, ...projection.suspended].some((x) => x.skill === trimmedSkill);
-    if (
-      cmd.sourceKind !== "official" ||
-      (cmd.action !== "unbind" && candidate?.version !== cmd.version) ||
-      (cmd.action === "mount" && roleDefault)
-    )
-      return { code: "SKILL_UNAVAILABLE" };
-    if (
-      (cmd.action === "mount" ? !!current : !current || current.version !== cmd.version) ||
-      (cmd.action === "pause" && current?.state !== "enabled") ||
-      (cmd.action === "resume" && current?.state !== "paused")
-    )
-      return { code: "INVALID_TRANSITION" };
-    const state =
-      cmd.action === "unbind"
-        ? "unbound"
-        : cmd.action === "pause"
-          ? "paused"
-          : cmd.action === "update_params"
-            ? current?.state
-            : "enabled";
-    await append(
-      db,
-      s,
-      builtinStream(s),
-      randomUUID(),
-      "builtin-skill",
-      { id: trimmedSkill, rev: String(builtinExtra.revision + 1), digest: cmd.version },
-      JSON.stringify({
-        state,
-        paramOverrides: cmd.paramOverrides ?? current?.paramOverrides ?? {},
-      }),
-    );
-    return { revision: revision + 1, state };
-  }
-  const current = extra.items.find((i) => i.skill === cmd.skill);
-  const candidate = extra.catalog.find((c) => c.skill === cmd.skill);
-  if (
-    candidate &&
-    cmd.action !== "unbind" &&
-    cmd.action !== "pause" &&
-    hasLocalSkillCode(candidate.body)
-  )
-    return { code: "SKILL_UNAVAILABLE" };
-  if (!candidate && !current) {
-    const result = await run({ ...cmd, expectedRevision: base.revision });
-    if (!result?.revision) return result;
-    // Direct bindings use a separate ledger. Publish a scoped, post-commit status
-    // notification for native reads just as shared binding changes already do.
-    if (cmd.sourceKind === "custom" || cmd.sourceKind === "trained") {
-      await append(db, s, `skill-bindings:${s.botId}`, randomUUID(), "skill-binding-changed", {
-        id: s.botId,
-        rev: String(result.revision),
-        digest: createHash("sha256")
-          .update(JSON.stringify([cmd.action, cmd.skill, cmd.version]))
-          .digest("hex"),
-      });
-    }
-    return { ...result, revision: result.revision + extra.revision + builtinExtra.revision };
-  }
-  if (
-    cmd.sourceKind !== "custom" ||
-    (cmd.action !== "unbind" && candidate?.version !== cmd.version)
-  )
-    return { code: "SKILL_UNAVAILABLE" };
-  if (
-    (cmd.action === "mount" ? !!current : !current || current.version !== cmd.version) ||
-    (cmd.action === "pause" && current?.state !== "enabled") ||
-    (cmd.action === "resume" && current?.state !== "paused")
-  )
-    return { code: "INVALID_TRANSITION" };
-  const state =
-    cmd.action === "unbind"
-      ? "unbound"
-      : cmd.action === "pause"
-        ? "paused"
-        : cmd.action === "update_params"
-          ? current?.state
-          : "enabled";
-  await append(
+
+  const { projection, roleDefaults, roleId } = await liveSkillProjectionWithMeta(
     db,
     s,
-    stream(s),
-    randomUUID(),
-    "shared-skill",
-    { id: cmd.skill, rev: String(extra.revision + 1), digest: cmd.version },
-    JSON.stringify({ state, paramOverrides: cmd.paramOverrides ?? current?.paramOverrides ?? {} }),
+    builtinExtra,
   );
-  return { revision: revision + 1, state };
+  const canManageBuiltins =
+    projection.reason !== "公共服务" && projection.limit !== 3 && roleId !== "ROLE-012";
+  const mutationState: MutationState = {
+    baseRev: base.revision,
+    baseItems: base.items,
+    extra,
+    builtinExtra,
+    projection,
+    roleDefaults: new Set(roleDefaults),
+    canManageBuiltins,
+  };
+
+  if (isSwapCommand(cmd)) {
+    if (roleId === "ROLE-012" || projection.limit === 3) return { code: "SKILL_UNAVAILABLE" };
+    const evictSkill = cmd.evict.skill.trim();
+    const targetSkill = cmd.target.skill.trim();
+    if (!projection.active.some((x) => x.skill === evictSkill))
+      return { code: "INVALID_TRANSITION" };
+    if (projection.active.some((x) => x.skill === targetSkill))
+      return { code: "INVALID_TRANSITION" };
+
+    return await withSavepoint(db, "bot_skill_atomic", async () => {
+      const evicted = await applySingleStep(db, s, run, mutationState, {
+        action: "pause",
+        skill: evictSkill,
+        version: cmd.evict.version,
+        sourceKind: cmd.evict.sourceKind,
+        expectedRevision: totalRevision(mutationState),
+        reason: cmd.reason,
+      });
+      if (!evicted || typeof evicted.revision !== "number") {
+        return { ok: false, value: evicted };
+      }
+      const activated = await applySingleStep(
+        db,
+        s,
+        run,
+        mutationState,
+        {
+          action: cmd.target.mode,
+          skill: targetSkill,
+          version: cmd.target.version,
+          sourceKind: cmd.target.sourceKind,
+          expectedRevision: totalRevision(mutationState),
+          ...(cmd.target.mode === "mount" && cmd.target.paramOverrides !== undefined
+            ? { paramOverrides: cmd.target.paramOverrides }
+            : {}),
+          reason: cmd.reason,
+        },
+        { allowOverflowResume: cmd.target.mode === "resume" },
+      );
+      if (!activated || typeof activated.revision !== "number") {
+        return { ok: false, value: activated };
+      }
+      return {
+        ok: true,
+        value: {
+          revision: totalRevision(mutationState),
+          state: "enabled",
+          evicted: { skill: evictSkill, version: cmd.evict.version, state: "paused" },
+          activated: { skill: targetSkill, version: cmd.target.version, state: "enabled" },
+        },
+      };
+    });
+  }
+
+  return await applySingleStep(db, s, run, mutationState, cmd);
 }
 
 // Never return names or alternatives to this public caller.

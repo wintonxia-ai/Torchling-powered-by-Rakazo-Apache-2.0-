@@ -10,9 +10,11 @@ import {
   Maximize2,
   Minimize2,
   MoreHorizontal,
+  PanelRight,
   Sparkles,
   X,
 } from "lucide-react";
+import type { KeyboardEvent } from "react";
 import { lazy, Suspense, useCallback, useLayoutEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useCopyText } from "../../lib/copy-text";
@@ -89,16 +91,35 @@ const style = `
 [data-testid=doc-host] .doc-drawer{position:absolute;inset:0;width:100%}
 .doc-prose{padding-top:24px;font-size:15px}
 }
+[data-testid=doc-host][data-doc-surface=pane] header{padding:10px 12px;gap:6px;flex-wrap:wrap;overflow:visible}
+[data-testid=doc-host][data-doc-surface=pane] header [role=menu]{max-width:min(18rem,calc(100%-1rem))}
+[data-testid=doc-host][data-doc-surface=pane] header [role=menu] button{min-height:32px;min-width:32px}
+[data-testid=doc-host][data-doc-surface=pane] .doc-tools{padding:6px 8px}
+[data-testid=doc-host][data-doc-surface=pane] .doc-drawer{position:absolute;inset:0;width:100%}
+[data-testid=doc-host][data-doc-surface=pane] .doc-prose{padding:20px 24px 64px;font-size:15px}
 `;
 const labels = { ai: "AI 协作", history: "版本历史", refs: "引用", details: "更多" };
 const ONLINE_RECONNECT_DEBOUNCE_MS = 350;
 const AUTO_RECOVERED_NOTICE = "连接已恢复，已自动重新连接文档。";
 type Panel = keyof typeof labels;
-type Props = { file: FileReference; close: () => void };
+type ConfirmAction = "close" | "expand" | "details";
+type Props = {
+  file: FileReference;
+  close: () => void;
+  surface?: "modal" | "pane";
+  onExpandModal?: () => void;
+  onBackToDetails?: () => void;
+};
 type Attempt = { n: number; mode?: Ticket["derivedPerm"]; revisionId?: string };
 const ShadowReview = lazy(() => import("./adapters/office-shadow-review"));
 
-export function DocumentHostModal({ file, close }: Props) {
+export function DocumentHostModal({
+  file,
+  close,
+  surface = "modal",
+  onExpandModal,
+  onBackToDetails,
+}: Props) {
   return (
     <DocumentHost
       key={JSON.stringify([
@@ -113,10 +134,14 @@ export function DocumentHostModal({ file, close }: Props) {
       ])}
       file={file}
       close={close}
+      surface={surface}
+      onExpandModal={onExpandModal}
+      onBackToDetails={onBackToDetails}
     />
   );
 }
-function DocumentHost({ file, close }: Props) {
+function DocumentHost({ file, close, surface = "modal", onExpandModal, onBackToDetails }: Props) {
+  const isPane = surface === "pane";
   const [attempt, retry] = useState<Attempt>({ n: 0, revisionId: file.revisionId });
   const [wide, setWide] = useState(false);
   const [transfer, setTransfer] = useState<{ text: string; done?: boolean; failed?: boolean }>();
@@ -146,13 +171,14 @@ function DocumentHost({ file, close }: Props) {
   const [dirty, change] = useState(false);
   const [fallback, readOnly] = useState(false);
   const [panel, show] = useState<Panel>();
-  const [confirm, ask] = useState(false);
+  const [confirm, ask] = useState<ConfirmAction | null>(null);
   const [shadow, review] = useState<
     import("./adapters/office-shadow-review").ShadowReviewProps & { id: string }
   >();
   const [merge, compare] = useState<Merge>();
   const [selection, select] = useState<Selection>();
   const [annotations, setNotes] = useState<Annotation[]>([]);
+  const paneRef = useRef<HTMLElement>(null);
   const slot = useRef<HTMLDivElement>(null);
   const session = useRef<EditorSessionHandle>(null);
   const trigger = useRef<HTMLElement>(null);
@@ -200,7 +226,7 @@ function DocumentHost({ file, close }: Props) {
     setReconnecting(false);
     notify("");
     wait(false);
-    ask(false);
+    ask(null);
     lock.current = false;
   }, [clearOnlineTimer]);
   const reopen = useCallback(
@@ -513,7 +539,7 @@ function DocumentHost({ file, close }: Props) {
   }
   function dismiss() {
     if (confirm) {
-      ask(false);
+      ask(null);
       return;
     }
     if (merge) {
@@ -530,7 +556,7 @@ function DocumentHost({ file, close }: Props) {
       return;
     }
     if (dirty) {
-      ask(true);
+      ask("close");
       return;
     }
     finish();
@@ -538,10 +564,44 @@ function DocumentHost({ file, close }: Props) {
   function finish() {
     reset();
     close();
-    if (!opener?.isConnected && list?.isConnected) {
+    if (!isPane && !opener?.isConnected && list?.isConnected) {
       list.tabIndex = -1;
       list.focus();
     }
+  }
+  function requestExpandModal() {
+    if (!onExpandModal) return;
+    openTools(false);
+    if (dirty) {
+      ask("expand");
+      return;
+    }
+    reset();
+    onExpandModal();
+  }
+  function requestBackToDetails() {
+    const handler = onBackToDetails ?? close;
+    openTools(false);
+    if (dirty) {
+      ask("details");
+      return;
+    }
+    reset();
+    handler();
+  }
+  function confirmDiscard() {
+    const action = confirm;
+    if (action === "expand" && onExpandModal) {
+      reset();
+      onExpandModal();
+      return;
+    }
+    if (action === "details" && onBackToDetails) {
+      reset();
+      onBackToDetails();
+      return;
+    }
+    finish();
   }
   async function run(job: () => Promise<void>, reload = false, local?: SavePayload) {
     if (!api || !t || lock.current || api.signal.aborted) return;
@@ -712,11 +772,12 @@ function DocumentHost({ file, close }: Props) {
       ))}
     </fieldset>
   );
+  const compactTools = compact || isPane;
   const copyAction = source !== undefined && api && t?.canDownload && !dirty && (
     <Button
       variant="ghost"
       size="icon"
-      className={compact ? "min-h-8 min-w-8" : ""}
+      className={compactTools ? "min-h-8 min-w-8" : ""}
       aria-label={copied ? "已复制" : "复制原文"}
       title="复制原文"
       onClick={() => {
@@ -738,7 +799,7 @@ function DocumentHost({ file, close }: Props) {
       aria-label="下载原件"
       variant="ghost"
       size="icon"
-      className={compact ? "min-h-8 min-w-8" : ""}
+      className={compactTools ? "min-h-8 min-w-8" : ""}
       disabled={pending}
       onClick={() => {
         openTools(false);
@@ -748,7 +809,7 @@ function DocumentHost({ file, close }: Props) {
       <Download />
     </Button>
   );
-  const fullscreenAction = (
+  const fullscreenAction = !isPane && (
     <Button
       variant="ghost"
       size="icon"
@@ -765,7 +826,7 @@ function DocumentHost({ file, close }: Props) {
   const secondaryTools = t && (
     <>
       {copyAction}
-      {nav("ai", Sparkles, !compact)}
+      {nav("ai", Sparkles, !compactTools)}
       {lineWidth}
       {nav("history", History)}
       {downloadAction}
@@ -775,7 +836,7 @@ function DocumentHost({ file, close }: Props) {
   );
   const actions =
     t &&
-    (compact ? (
+    (compactTools ? (
       <div className="relative">
         <Button
           variant="ghost"
@@ -800,87 +861,78 @@ function DocumentHost({ file, close }: Props) {
     ) : (
       secondaryTools
     ));
-  return (
-    <TorchlingModal
-      testId="doc-host"
-      layout="reader"
-      size={wide ? "wide" : "xl"}
-      fullScreen={compact || full}
-      returnFocus={returnFocus}
-      title={t ? visibleLabel(t.fileName) : "文档预览"}
-      icon={<FileText className="doc-wide text-primary" />}
-      badge={
-        t && (
-          <span className="shrink-0 rounded-md bg-sidebar-accent px-2 py-1 text-label font-medium text-sidebar-accent-foreground">
-            {permission}
-          </span>
-        )
+  const titleText = t ? visibleLabel(t.fileName) : "文档预览";
+  const badgeNode = t && (
+    <span className="shrink-0 rounded-md bg-sidebar-accent px-2 py-1 text-label font-medium text-sidebar-accent-foreground">
+      {permission}
+    </span>
+  );
+  const subtitleText =
+    t &&
+    [
+      sourceLabel,
+      status,
+      merge ? "版本冲突" : pending && !transfer ? "处理中…" : dirty ? "未保存" : null,
+    ]
+      .filter(Boolean)
+      .join("　·　");
+  const headerStatusNode = !merge && (
+    <DownloadStatus
+      testId="doc-host-download-status"
+      text={transfer?.text}
+      busy={pending}
+      retry={transfer?.failed ? download : undefined}
+      className="order-last flex basis-full justify-end lg:order-none lg:basis-auto"
+    />
+  );
+  const actionControls = !merge && (
+    <>
+      {actions}
+      {writable && dirty && (
+        <Button
+          disabled={pending}
+          onClick={(e) => {
+            trigger.current = e.currentTarget;
+            void save();
+          }}
+        >
+          {pending && !transfer ? "保存中…" : "保存新版本"}
+        </Button>
+      )}
+    </>
+  );
+  const handleKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    if (
+      isPane &&
+      paneRef.current &&
+      e.target instanceof Node &&
+      !paneRef.current.contains(e.target)
+    )
+      return;
+    if (
+      (e.ctrlKey || e.metaKey) &&
+      e.key.toLowerCase() === "a" &&
+      e.target instanceof Element &&
+      !e.target.closest("input,textarea,[contenteditable=true],aside")
+    ) {
+      const body = slot.current?.querySelector(".ProseMirror,.cm-content,article,pre");
+      if (body && t && api && !api.signal.aborted) {
+        e.preventDefault();
+        window.getSelection()?.selectAllChildren(body);
       }
-      subtitle={
-        t &&
-        [
-          sourceLabel,
-          status,
-          merge ? "版本冲突" : pending && !transfer ? "处理中…" : dirty ? "未保存" : null,
-        ]
-          .filter(Boolean)
-          .join("　·　")
-      }
-      closeLabel="关闭预览"
-      onClose={dismiss}
-      onKeyDown={(e) => {
-        if (
-          (e.ctrlKey || e.metaKey) &&
-          e.key.toLowerCase() === "a" &&
-          e.target instanceof Element &&
-          !e.target.closest("input,textarea,[contenteditable=true],aside")
-        ) {
-          const body = slot.current?.querySelector(".ProseMirror,.cm-content,article,pre");
-          if (body && t && api && !api.signal.aborted) {
-            e.preventDefault();
-            window.getSelection()?.selectAllChildren(body);
-          }
-        }
-        if (e.key === "Escape") {
-          e.preventDefault();
-          e.stopPropagation();
-          dismiss();
-        }
-        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
-          e.preventDefault();
-          void save();
-        }
-      }}
-      headerStatus={
-        !merge && (
-          <DownloadStatus
-            testId="doc-host-download-status"
-            text={transfer?.text}
-            busy={pending}
-            retry={transfer?.failed ? download : undefined}
-            className="order-last flex basis-full justify-end lg:order-none lg:basis-auto"
-          />
-        )
-      }
-      actions={
-        !merge && (
-          <>
-            {actions}
-            {writable && dirty && (
-              <Button
-                disabled={pending}
-                onClick={(e) => {
-                  trigger.current = e.currentTarget;
-                  void save();
-                }}
-              >
-                {pending && !transfer ? "保存中…" : "保存新版本"}
-              </Button>
-            )}
-          </>
-        )
-      }
-    >
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      dismiss();
+    }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      void save();
+    }
+  };
+  const bodyContent = (
+    <>
       <style>{style}</style>
       {copyFailed && source !== undefined && t?.canDownload && !dirty && (
         <Textarea
@@ -952,10 +1004,16 @@ function DocumentHost({ file, close }: Props) {
       {confirm && (
         <div role="alert" className="flex flex-wrap items-center gap-3 bg-muted px-5 py-3">
           有未保存的修改，确定放弃吗？
-          <Button variant="secondary" onClick={() => ask(false)}>
+          <Button variant="secondary" onClick={() => ask(null)}>
             继续编辑
           </Button>
-          <Button onClick={finish}>放弃并关闭</Button>
+          <Button onClick={confirmDiscard}>
+            {confirm === "expand"
+              ? "放弃并全屏查看"
+              : confirm === "details"
+                ? "放弃并返回详情"
+                : "放弃并关闭"}
+          </Button>
         </div>
       )}
       {failure && (
@@ -1022,7 +1080,7 @@ function DocumentHost({ file, close }: Props) {
           data-doc-reader=""
           data-line-width={wide ? "wide" : "standard"}
           style={{ "--doc-line-width": wide ? "none" : "920px" } as React.CSSProperties}
-          inert={pending || !!merge || confirm}
+          inert={pending || !!merge || Boolean(confirm)}
           className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
         />
         {panel && api && t && (
@@ -1054,7 +1112,7 @@ function DocumentHost({ file, close }: Props) {
                   }}
                   highlight={(a) => {
                     session.current?.highlightAnchor(a);
-                    if (window.innerWidth <= 700) hide();
+                    if (window.innerWidth <= 700 || isPane) hide();
                   }}
                   run={run}
                   pending={pending}
@@ -1091,6 +1149,103 @@ function DocumentHost({ file, close }: Props) {
           </aside>
         )}
       </div>
+    </>
+  );
+  if (isPane) {
+    return (
+      <section
+        ref={paneRef}
+        data-testid="doc-host"
+        data-doc-surface="pane"
+        aria-label={titleText}
+        onKeyDown={handleKeyDown}
+        className="relative flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-dialog text-foreground"
+      >
+        <header className="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 py-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <FileText className="size-4 shrink-0 text-primary" />
+            <div className="min-w-0 flex-1">
+              <div className="flex min-w-0 items-center gap-1.5 text-body font-semibold">
+                <span className="min-w-0 truncate" title={titleText}>
+                  {titleText}
+                </span>
+                {badgeNode}
+              </div>
+              {subtitleText && (
+                <p className="mt-0.5 truncate text-caption text-muted-foreground">{subtitleText}</p>
+              )}
+            </div>
+          </div>
+          {headerStatusNode}
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+            {actionControls}
+            {onBackToDetails && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-testid="doc-pane-back-details"
+                aria-label="切回助手详情"
+                title="切回助手详情"
+                onClick={requestBackToDetails}
+              >
+                <PanelRight className="size-4" />
+                切回助手详情
+              </Button>
+            )}
+            {onExpandModal && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                data-testid="doc-pane-expand-modal"
+                aria-label="全屏查看"
+                title="全屏查看"
+                onClick={requestExpandModal}
+              >
+                <Maximize2 />
+              </Button>
+            )}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              data-testid="doc-pane-close"
+              aria-label="关闭分屏"
+              title="关闭分屏"
+              onClick={dismiss}
+            >
+              <X />
+            </Button>
+          </div>
+        </header>
+        <div
+          data-modal-body=""
+          className="relative flex min-h-0 w-full min-w-0 flex-1 flex-col overflow-hidden"
+        >
+          {bodyContent}
+        </div>
+      </section>
+    );
+  }
+  return (
+    <TorchlingModal
+      testId="doc-host"
+      layout="reader"
+      size={wide ? "wide" : "xl"}
+      fullScreen={compact || full}
+      returnFocus={returnFocus}
+      title={titleText}
+      icon={<FileText className="doc-wide text-primary" />}
+      badge={badgeNode}
+      subtitle={subtitleText}
+      closeLabel="关闭预览"
+      onClose={dismiss}
+      onKeyDown={handleKeyDown}
+      headerStatus={headerStatusNode}
+      actions={actionControls}
+    >
+      {bodyContent}
     </TorchlingModal>
   );
 }

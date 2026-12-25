@@ -23,6 +23,8 @@ import {
 import { PanelRight, Settings } from "lucide-react";
 import { memo, useContext, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
+import { DocumentHostModal } from "../../components/doc-host/DocumentReferencesDrawer";
+import type { FileReference } from "../../components/doc-host/types";
 import type { BotVoicePatch, BotVoiceRpc } from "../../components/voice/BotVoiceCard";
 import { BotVoiceCard } from "../../components/voice/BotVoiceCard";
 import { useReplyProfile } from "../../lib/models/reply-model";
@@ -38,6 +40,7 @@ import { BotRoutineCard } from "./BotRoutineCard";
 import type { WorkbenchComputerRpc } from "./ComputerCard";
 import { WorkbenchComputerCard } from "./ComputerCard";
 import { Divider, detailStyle } from "./columns";
+import { useWorkbenchDocPane } from "./doc-pane-context";
 import { ContextPanel, PeerPanel } from "./insight-panels";
 import type { ReadStatus } from "./loaded-messages";
 import { readNotice, sessionFiles } from "./loaded-messages";
@@ -102,7 +105,9 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
   const { data, activeSpaceId } = useWorkspace();
   const desk = useContext(DeskContext);
   const queries = useSpaceQueries();
+  const docPane = useWorkbenchDocPane();
   const [drawer, showDrawer] = useState(false);
+  const [previewFile, setPreviewFile] = useState<FileReference | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState("profile");
   const matches = (t: Target) =>
@@ -188,20 +193,38 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
         {supervised ? (
           <p className="text-muted-foreground">督导附件请在授权会话中查看</p>
         ) : files.length ? (
-          files.map((file) => (
-            <Link
-              className="block truncate text-link"
-              key={file.artifactId}
-              to={
-                "/app/artifacts/" +
-                encodeURIComponent(file.artifactId) +
-                "?spaceId=" +
-                encodeURIComponent(activeSpaceId ?? "")
-              }
-            >
-              {file.name}
-            </Link>
-          ))
+          files.map((file) => {
+            const fileRef: FileReference = {
+              url: `/api/v1/torchling/artifacts/${encodeURIComponent(file.artifactId)}`,
+              name: file.name,
+              size: file.kind === "file" ? file.size : 0,
+              mime: file.mimeType,
+              space: bot.spaceId || activeSpaceId || undefined,
+              botId: bot.id,
+              conversationId: bot.threadId,
+            };
+            return (
+              <Link
+                className="block truncate text-link"
+                key={file.artifactId}
+                to={
+                  "/app/artifacts/" +
+                  encodeURIComponent(file.artifactId) +
+                  "?spaceId=" +
+                  encodeURIComponent(activeSpaceId ?? "")
+                }
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                  e.preventDefault();
+                  showDrawer(false);
+                  if (docPane?.openDoc(fileRef)) return;
+                  setPreviewFile(fileRef);
+                }}
+              >
+                {file.name}
+              </Link>
+            );
+          })
         ) : (
           <p className="text-muted-foreground">已加载的消息中暂无文件</p>
         )}
@@ -531,6 +554,9 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
           {drawer ? tabs : null}
         </SheetContent>
       </Sheet>
+      {previewFile ? (
+        <DocumentHostModal file={previewFile} close={() => setPreviewFile(null)} />
+      ) : null}
     </Slot>
   );
 });

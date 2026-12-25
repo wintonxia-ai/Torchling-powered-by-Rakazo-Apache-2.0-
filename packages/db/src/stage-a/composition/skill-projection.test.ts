@@ -8,7 +8,13 @@ import {
 } from "./office-skills.prompt.js";
 import { PLATFORM_DEFAULT_GOVERNANCE_SKILLS as originals } from "./platform-default-skills.js";
 import type { SkillBinding, SkillContext } from "./skill-projection.js";
-import { projectSkills, readableProjection, skillIndex } from "./skill-projection.js";
+import {
+  computeSlotSummary,
+  projectSkills,
+  readableProjection,
+  roleDefaultSkillIds,
+  skillIndex,
+} from "./skill-projection.js";
 
 const cloud = {
   channel: "native",
@@ -327,4 +333,38 @@ it("exposes all 8 enterprise built-in skills without crowding ROLE-001 and enfor
   expect(mounted.active).toHaveLength(5);
   expect(mounted.active.at(-1)?.skill).toBe(first.id);
   expect(mounted.suspended.find((x) => x.skill === second.id)?.reason).toContain("5 槽上限");
+});
+
+it("computes slotSummary accurately across roles, router exclusion, and paused default builtins", () => {
+  const main = forRole("ROLE-001");
+  expect(computeSlotSummary(main)).toEqual({ used: 4, limit: 5, remaining: 1 });
+  expect(roleDefaultSkillIds({ ...cloud, roleId: "ROLE-001" })).toEqual([
+    "builtin:torchling:guide",
+    "builtin:office:task-breakdown",
+    "builtin:office:meeting-minutes",
+    "builtin:office:status-report",
+  ]);
+
+  // Pausing one default frees a slot without duplicating suspended entries
+  const guide = officeSkillCatalog.find((s) => s.id === "builtin:torchling:guide")!;
+  const pausedGuide = forRole("ROLE-001", { inactiveIds: [guide.id] }, [
+    {
+      ...guide,
+      sourceKind: "official",
+      state: "paused",
+      orgId: "tenant-a",
+      spaceId: "home",
+      ownerId: "owner",
+    },
+  ]);
+  expect(computeSlotSummary(pausedGuide)).toEqual({ used: 3, limit: 5, remaining: 2 });
+  expect(pausedGuide.suspended.filter((s) => s.skill === guide.id)).toHaveLength(1);
+
+  // ROLE-011 counts non-router governance docs against its 4-slot cap
+  const evolution = forRole("ROLE-011");
+  expect(computeSlotSummary(evolution)).toEqual({ used: 4, limit: 4, remaining: 0 });
+
+  // ROLE-012 has a fixed 3-slot cap
+  const evaluator = forRole("ROLE-012");
+  expect(computeSlotSummary(evaluator)).toEqual({ used: 3, limit: 3, remaining: 0 });
 });

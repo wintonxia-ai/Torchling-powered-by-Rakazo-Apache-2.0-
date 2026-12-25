@@ -8,6 +8,7 @@ import type {
   StageATx,
   StepLayers,
   StepRequest,
+  VisionBridgeAudit,
 } from "@rakazo/contracts/stage-a";
 import {
   ExecutionContextSchema,
@@ -23,6 +24,12 @@ import { creatorGuide, enterpriseNormDesignerGuide } from "@rakazo/db/stage-a";
 import type { DmVerifier } from "../../models/torchling-router/route-plan.js";
 import { verifyDmTurn } from "../../models/torchling-router/route-plan.js";
 import type { Deps, Scope } from "../../models/torchling-router/turn-routing.js";
+import { reply } from "../../models/torchling-router/turn-routing.js";
+import {
+  bridgeTurnImages,
+  hasTurnImageInput,
+  modelSupportsVision,
+} from "../../models/vision-bridge.js";
 import { withdrawTool } from "../../runtime/pi/stage-a-bridge/hooks.js";
 import {
   isReadOnlySpaceTool,
@@ -49,6 +56,8 @@ type Binding = {
   ) => AsyncIterable<AgentRuntimeEvent>;
   ctx: ExecutionContext;
   tx: StageATx;
+  mainAcceptsVision?: boolean;
+  recordVisionBridge?: (audit: VisionBridgeAudit) => void | Promise<void>;
   required: readonly Ref[];
   named?: Ref;
   model: (ref: Ref, signal: AbortSignal) => Promise<AgentRunRequest["model"]>;
@@ -144,11 +153,20 @@ export async function* dispatch(
       throw Error("所选技能已更新、停用或不属于当前 Bot，请从 / 重新选择");
     const manual = scope.directModel || scope.modelPinned;
     if (manual && !ctx.selectedModel) throw Error("手选模型缺少当前版本");
-    const vision = !!(
-      request.currentTurnImages?.length ||
-      request.currentRunRequiresImageInput ||
-      request.history.at(-1)?.images?.length
-    );
+    let bridgedBlock: string | undefined;
+    const hasImages = hasTurnImageInput(request);
+    const mainAcceptsVision = binding.mainAcceptsVision ?? modelSupportsVision(request.model);
+    if (hasImages && !mainAcceptsVision) {
+      const bridged = await bridgeTurnImages(deps, org, scope, request, signal);
+      await binding.recordVisionBridge?.(bridged.audit);
+      if (bridged.status !== "bridged") {
+        yield* reply(bridged.reply);
+        return;
+      }
+      bridgedBlock = bridged.block;
+      request = bridged.request;
+    }
+    const vision = hasTurnImageInput(request);
     const route = await installed.ports.selectModel(
       ctx,
       vision ? "vision" : "text",
@@ -264,7 +282,11 @@ export async function* dispatch(
           : selected.skills.length && selected.scope.channel === "native"
             ? [...allowedTools.filter((t) => t.name !== "skill_read"), skillReadTool]
             : allowedTools,
-      prompt: scope.peerMessage?.text ?? request.prompt,
+      prompt: scope.peerMessage
+        ? bridgedBlock
+          ? `${scope.peerMessage.text}\n\n${bridgedBlock}`
+          : scope.peerMessage.text
+        : request.prompt,
       history: discussion || isWorkOrder || scope.peerMessage ? [] : request.history,
       fallbackModels: [],
       resolveFallbackModel: undefined,

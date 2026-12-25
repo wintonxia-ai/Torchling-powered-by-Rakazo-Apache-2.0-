@@ -100,6 +100,12 @@ export function useManagement<T>(
   return { query, mutation };
 }
 
+type LifecycleState = "active" | "paused" | "overflow_suspended";
+type SlotSummary = {
+  used: number;
+  limit: number;
+  remaining: number;
+};
 type Item = {
   skill: string;
   name: string;
@@ -112,10 +118,16 @@ type Row = Item & {
   state: string;
   active: boolean;
   canToggle: boolean;
+  lifecycleState?: LifecycleState;
+  canEvict?: boolean;
   lockReason?: string;
   reason?: string;
   paramOverrides?: Record<string, unknown>;
   botParams?: Record<string, unknown>;
+};
+type GroupedRow = Row & {
+  lifecycleState: LifecycleState;
+  canEvict: boolean;
 };
 const source = {
   platform_builtin: "岗位默认",
@@ -148,7 +160,7 @@ const protectedSkill = (item: Item) =>
   item.sourceKind === "platform_builtin" ||
   (/^(?:platform|builtin):/i.test(item.skill.trim()) && !isMountableBuiltin(item.skill));
 
-export function groupSkills(items: Row[], projection?: Projection) {
+export function groupSkills(items: Row[], projection?: Projection, slotSummary?: SlotSummary) {
   const active = projection?.active ?? items.filter((row) => row.active && row.state === "enabled");
   const suspended = projection?.suspended ?? items.filter((row) => row.state === "suspended");
   const activeKeys = new Set(active.filter((row) => !governance(row)).map((row) => row.skill));
@@ -169,18 +181,43 @@ export function groupSkills(items: Row[], projection?: Projection) {
     if (row.skill !== "platform:gov:router" && !suspendedById.has(row.skill))
       occupied.add(row.skill);
   }
+  const limit = slotSummary?.limit ?? projection?.limit ?? 5;
+  const count = slotSummary?.used ?? occupied.size;
+  const remaining = slotSummary?.remaining ?? Math.max(0, limit - count);
+  const evaluator = limit === 3;
   // A projection grants visibility, never write access. Only management rows may carry controls.
-  const rows = items
+  const rows: GroupedRow[] = items
     .filter((row) => !governance(row))
-    .map((row) => ({
-      ...row,
-      active: row.active && activeKeys.has(row.skill) && !suspendedById.has(row.skill),
-      reason: suspendedById.get(row.skill)?.reason ?? row.reason,
-      state: row.state !== "paused" && suspendedById.has(row.skill) ? "suspended" : row.state,
-      canToggle: row.canToggle === true && !protectedSkill(row),
-    }));
+    .map((row) => {
+      const isLiveActive =
+        row.state !== "paused" &&
+        row.active &&
+        activeKeys.has(row.skill) &&
+        !suspendedById.has(row.skill);
+      const nextState =
+        row.state !== "paused" && suspendedById.has(row.skill) ? "suspended" : row.state;
+      const lifecycleState: LifecycleState =
+        row.lifecycleState ??
+        (nextState === "paused" ? "paused" : isLiveActive ? "active" : "overflow_suspended");
+      const canToggle = row.canToggle === true && !protectedSkill(row);
+      const canEvict =
+        typeof row.canEvict === "boolean"
+          ? row.canEvict && lifecycleState === "active" && !protectedSkill(row) && !evaluator
+          : lifecycleState === "active" && canToggle && !evaluator;
+      return {
+        ...row,
+        active: isLiveActive,
+        reason: suspendedById.get(row.skill)?.reason ?? row.reason,
+        state: nextState,
+        canToggle,
+        lifecycleState,
+        canEvict,
+      };
+    });
   for (const projected of [...active, ...suspended]) {
     if (governance(projected) || bySkill.has(projected.skill)) continue;
+    const isSuspended = suspendedById.has(projected.skill);
+    const isActive = activeKeys.has(projected.skill) && !isSuspended;
     rows.push({
       skill: projected.skill,
       name: projected.name ?? "岗位技能",
@@ -188,27 +225,64 @@ export function groupSkills(items: Row[], projection?: Projection) {
       role: "岗位默认",
       kind: projected.kind ?? "role_required",
       sourceKind: "official",
-      state: suspendedById.has(projected.skill) ? "suspended" : "enabled",
-      active: activeKeys.has(projected.skill),
+      state: isSuspended ? "suspended" : "enabled",
+      active: isActive,
       canToggle: false,
+      lifecycleState: isActive ? "active" : "overflow_suspended",
+      canEvict: false,
       reason: projected.reason,
     });
   }
-  return { count: occupied.size, governanceRows, rows };
+  const activeRows = rows.filter((row) => row.lifecycleState === "active");
+  const inactiveRows = rows.filter((row) => row.lifecycleState !== "active");
+  const evictableRows = activeRows.filter((row) => row.canEvict);
+  return {
+    count,
+    limit,
+    remaining,
+    governanceRows,
+    rows,
+    activeRows,
+    inactiveRows,
+    evictableRows,
+  };
 }
+
+type DialogState =
+  | {
+      action: "mount";
+      item: Item;
+      revision: number;
+      strategy: "mount_active" | "swap" | "mount_paused";
+      evictSkill: string;
+    }
+  | {
+      action: "swap_resume";
+      item: GroupedRow;
+      revision: number;
+      evictSkill: string;
+    }
+  | {
+      action: "update_params";
+      item: GroupedRow;
+      revision: number;
+    }
+  | {
+      action: "unbind";
+      item: GroupedRow;
+      revision: number;
+    };
+
 export function BotSkillControlPanel({ space, botId }: { space: string; botId: string }) {
   const { query, mutation } = useManagement<{
     items: Row[];
     projection?: Projection;
+    slotSummary?: SlotSummary;
     catalog: Item[];
     revision: number;
     affectedTasks: number;
   }>("bot-skills", space, botId);
-  const [dialog, setDialog] = useState<{
-    item: Item;
-    revision: number;
-    action: "mount" | "unbind" | "update_params";
-  }>();
+  const [dialog, setDialog] = useState<DialogState>();
   const [params, setParams] = useState("");
   const { data } = query;
   if (query.isError) {
@@ -218,7 +292,9 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
     return <p role="status">当前 Bot 无可管理的技能</p>;
   }
   if (!data) return <p role="status">读取技能中…</p>;
-  const { count, governanceRows, rows } = groupSkills(data.items, data.projection);
+  const { count, limit, remaining, governanceRows, rows, activeRows, inactiveRows, evictableRows } =
+    groupSkills(data.items, data.projection, data.slotSummary);
+  const isFull = remaining === 0;
   const catalog = data.catalog.filter((row) => !protectedSkill(row));
   const busy = mutation.isPending || query.isFetching;
 
@@ -227,6 +303,7 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
     action: string,
     expectedRevision: number,
     paramOverrides?: unknown,
+    initialState?: "enabled" | "paused",
   ) => {
     if (busy || protectedSkill(item) || expectedRevision !== data.revision) return;
     const { skill, version, sourceKind } = item;
@@ -237,44 +314,185 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
     )
       return;
     mutation.mutate(
-      { botId, action, skill, version, sourceKind, expectedRevision, paramOverrides },
+      {
+        botId,
+        action,
+        skill,
+        version,
+        sourceKind,
+        expectedRevision,
+        ...(paramOverrides !== undefined ? { paramOverrides } : {}),
+        ...(action === "mount" && initialState ? { initialState } : {}),
+      },
       { onSuccess: () => setDialog(undefined) },
     );
   };
+
+  const applySwap = (
+    evict: GroupedRow,
+    target: Item,
+    mode: "mount" | "resume",
+    expectedRevision: number,
+    paramOverrides?: unknown,
+  ) => {
+    if (
+      busy ||
+      protectedSkill(evict) ||
+      protectedSkill(target) ||
+      !evict.canEvict ||
+      expectedRevision !== data.revision
+    )
+      return;
+    if (
+      mode === "mount"
+        ? !catalog.some((c) => c.skill === target.skill && c.version === target.version)
+        : !rows.some((r) => r.skill === target.skill && r.version === target.version && r.canToggle)
+    )
+      return;
+    mutation.mutate(
+      {
+        botId,
+        action: "swap",
+        expectedRevision,
+        evict: {
+          skill: evict.skill,
+          version: evict.version,
+          sourceKind: evict.sourceKind,
+        },
+        target: {
+          skill: target.skill,
+          version: target.version,
+          sourceKind: target.sourceKind,
+          mode,
+          ...(mode === "mount" && paramOverrides !== undefined ? { paramOverrides } : {}),
+        },
+      },
+      { onSuccess: () => setDialog(undefined) },
+    );
+  };
+
+  const openMountDialog = (item: Item) => {
+    mutation.reset();
+    setParams("");
+    const defaultEvict = evictableRows[0]?.skill ?? "";
+    const strategy = isFull ? (defaultEvict ? "swap" : "mount_paused") : "mount_active";
+    setDialog({
+      action: "mount",
+      item,
+      revision: data.revision,
+      strategy,
+      evictSkill: defaultEvict,
+    });
+  };
+
   let parsed: unknown;
   try {
     parsed = JSON.parse(params.trim() || "{}");
   } catch {
     parsed = null;
   }
+  const validParams = !!parsed && typeof parsed === "object" && !Array.isArray(parsed);
   const options = catalog.map((x) => ({
     label: `${x.name} · ${version(x)}`,
     value: x.skill,
   }));
   const adding = dialog?.action === "mount";
   const editing = dialog?.action === "update_params";
+  const swappingResume = dialog?.action === "swap_resume";
+  const selectedEvict =
+    dialog && (dialog.action === "mount" || dialog.action === "swap_resume")
+      ? evictableRows.find((r) => r.skill === dialog.evictSkill)
+      : undefined;
+  const needsEvict =
+    swappingResume || (adding && dialog.action === "mount" && dialog.strategy === "swap");
+
   const emptyCatalogHint =
     data.projection?.reason === "公共服务"
       ? "暂无可添加的企业官方技能，请先在技能中心启用"
       : "当前暂无可添加的新技能";
+
+  const dialogTitle = editing
+    ? "当前 Bot 参数"
+    : adding
+      ? "为当前助手添加技能"
+      : swappingResume
+        ? `替换进槽 · 启用 ${dialog.item.name}`
+        : dialog
+          ? `卸载 ${dialog.item.name}`
+          : "";
+
+  const dialogDescription = editing
+    ? "同版本同名参数优先使用当前 Bot 的值，重置后恢复岗位设置。"
+    : adding
+      ? isFull
+        ? `常驻激活槽已满（${count} / ${limit} 槽），请选择替换一项活跃技能进槽，或仅安装并保持停用（不占槽）。`
+        : `仅影响当前 Bot。当前剩余 ${remaining} 个槽位可用。`
+      : swappingResume
+        ? `常驻激活槽已满（${count} / ${limit} 槽），请选择要移出槽位的活跃技能（移出后保留参数、不会卸载），再将「${dialog.item.name}」启用进槽。`
+        : `影响关联任务 ${data.affectedTasks} 条。不会删除原技能。`;
+
+  const dialogConfirmLabel = editing
+    ? "保存参数"
+    : swappingResume
+      ? "确认替换并启用"
+      : adding
+        ? dialog.strategy === "swap"
+          ? "替换并启用进槽"
+          : dialog.strategy === "mount_paused"
+            ? "仅安装并保持停用"
+            : "确认添加"
+        : "确认卸载";
+
+  const confirmDialogAction = () => {
+    if (!dialog) return;
+    if (dialog.action === "update_params") {
+      apply(dialog.item, "update_params", dialog.revision, parsed);
+      return;
+    }
+    if (dialog.action === "unbind") {
+      apply(dialog.item, "unbind", dialog.revision);
+      return;
+    }
+    if (dialog.action === "swap_resume") {
+      if (!selectedEvict) return;
+      applySwap(selectedEvict, dialog.item, "resume", dialog.revision);
+      return;
+    }
+    if (dialog.strategy === "swap") {
+      if (!selectedEvict) return;
+      applySwap(selectedEvict, dialog.item, "mount", dialog.revision, parsed);
+      return;
+    }
+    apply(
+      dialog.item,
+      "mount",
+      dialog.revision,
+      parsed,
+      dialog.strategy === "mount_paused" ? "paused" : "enabled",
+    );
+  };
+
   return (
-    <section className="space-y-3">
+    <section className="space-y-4">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0 space-y-1">
-          <SectionHeading>已激活 {count} / 5 槽</SectionHeading>
+          <SectionHeading>
+            常驻激活槽（{count} / {limit} 槽）
+          </SectionHeading>
           <p className="text-body-sm text-muted-foreground">
-            岗位默认技能自动配备，另可按需手动添加单 Bot 技能，最多同时生效 5 项
+            岗位默认技能自动配备，另可按需手动添加单 Bot 技能，最多同时生效 {limit} 项
+          </p>
+          <p className="text-body-sm text-muted-foreground">
+            {remaining > 0
+              ? `剩余 ${remaining} 槽可用`
+              : "槽位已满，新增或启用技能时可替换现有活跃项或先停用备选"}
           </p>
         </div>
         <div className="flex min-w-0 flex-col items-end gap-1">
           <Button
             size="sm"
             disabled={busy || !catalog.length}
-            onClick={() => {
-              mutation.reset();
-              setParams("");
-              setDialog({ item: catalog[0]!, action: "mount", revision: data.revision });
-            }}
+            onClick={() => openMountDialog(catalog[0]!)}
           >
             添加技能
           </Button>
@@ -286,151 +504,228 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
         </div>
       </div>
       {!dialog && mutation.error && <Notice tone="error">{mutation.error.message}</Notice>}
-      <Progress className="w-full" aria-label="已激活技能槽位" value={count} max={5} />
-      {count > 5 && <Notice tone="warning">技能数量超过五项，请核对生效列表。</Notice>}
-      {(["岗位技能", "平台治理", "单 Bot 技能"] as const).map((group) => {
-        if (group === "平台治理")
-          return (
-            <section key={group} className="space-y-2">
-              <SectionHeading>平台治理 · 只读</SectionHeading>
-              {governanceRows.length ? (
-                <ul>
-                  {governanceRows.map((row) => (
-                    <li key={row.skill}>
-                      {row.skill === "platform:gov:router" ? "治理路由" : row.name || "治理技能"}
-                      {row.reason && (
-                        <p className="text-body-sm text-muted-foreground">暂挂 · {row.reason}</p>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-body-sm text-muted-foreground">暂无治理技能</p>
+      <Progress
+        className="w-full"
+        aria-label="已激活技能槽位"
+        value={Math.min(count, limit)}
+        max={limit}
+      />
+      {count > limit && <Notice tone="warning">技能数量超过 {limit} 项，请核对生效列表。</Notice>}
+
+      <section className="space-y-3" aria-label="常驻激活槽技能列表">
+        <SectionHeading>常驻激活槽 · 生效中（{activeRows.length}）</SectionHeading>
+        {!activeRows.length && (
+          <p className="text-body-sm text-muted-foreground">暂无生效中的常驻技能</p>
+        )}
+        {activeRows.map((row) => (
+          <article
+            key={[row.skill, row.role, row.version].join("/")}
+            className="flex flex-wrap items-center justify-between gap-3 border-b pb-3"
+          >
+            <div>
+              <strong>{row.name}</strong> <Badge variant="secondary">生效中</Badge>
+              <p className="text-body-sm text-muted-foreground" title={row.version || undefined}>
+                {row.role}
+                {row.sourceKind && ` · ${version(row)}`}
+              </p>
+              {row.lockReason && <p className="text-body-sm">{row.lockReason}</p>}
+              {row.paramOverrides && Object.keys(row.paramOverrides).length > 0 && (
+                <details>
+                  <summary>生效参数</summary>
+                  <code className="break-all">{JSON.stringify(row.paramOverrides)}</code>
+                </details>
               )}
-            </section>
-          );
-        const entries = rows.filter((row) =>
-          group === "单 Bot 技能" ? row.kind === "direct" : row.kind !== "direct",
-        );
-        return (
-          <section key={group} className="space-y-3">
-            <SectionHeading>{group}</SectionHeading>
-            {!entries.length && <p className="text-body-sm text-muted-foreground">暂无{group}</p>}
-            {entries.map((row) => (
+            </div>
+            {row.canToggle && (
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  title="移出槽位、保留参数"
+                  disabled={busy || !row.canToggle}
+                  onClick={() => apply(row, "pause", data.revision)}
+                >
+                  停用
+                </Button>
+                {(row.kind === "direct" || row.botParams !== undefined) && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => {
+                      mutation.reset();
+                      setParams(JSON.stringify(row.botParams ?? {}));
+                      setDialog({
+                        item: row,
+                        action: "update_params",
+                        revision: data.revision,
+                      });
+                    }}
+                  >
+                    修改参数
+                  </Button>
+                )}
+                {row.kind === "direct" && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy || !row.canToggle}
+                    onClick={() => {
+                      mutation.reset();
+                      setDialog({ item: row, action: "unbind", revision: data.revision });
+                    }}
+                  >
+                    卸载
+                  </Button>
+                )}
+              </div>
+            )}
+          </article>
+        ))}
+      </section>
+
+      <section className="space-y-3" aria-label="已装按需停用技能列表">
+        <SectionHeading>已装 · 按需停用（不占槽）</SectionHeading>
+        {!inactiveRows.length && (
+          <p className="text-body-sm text-muted-foreground">暂无已停用或超槽暂挂技能</p>
+        )}
+        {inactiveRows.map((row) => (
+          <article
+            key={[row.skill, row.role, row.version].join("/")}
+            className="flex flex-wrap items-center justify-between gap-3 border-b pb-3"
+          >
+            <div>
+              <strong>{row.name}</strong>{" "}
+              <Badge variant="secondary">
+                {row.lifecycleState === "overflow_suspended" ? "超槽暂挂" : "已停用 · 不占槽"}
+              </Badge>
+              <p className="text-body-sm text-muted-foreground" title={row.version || undefined}>
+                {row.role}
+                {row.sourceKind && ` · ${version(row)}`}
+              </p>
+              {row.reason && <p className="text-body-sm text-muted-foreground">{row.reason}</p>}
+              {row.lockReason && <p className="text-body-sm">{row.lockReason}</p>}
+              {row.paramOverrides && Object.keys(row.paramOverrides).length > 0 && (
+                <details>
+                  <summary>已保留参数</summary>
+                  <code className="break-all">{JSON.stringify(row.paramOverrides)}</code>
+                </details>
+              )}
+            </div>
+            {row.canToggle && (
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={
+                    busy ||
+                    !row.canToggle ||
+                    (!isFull && row.lifecycleState === "overflow_suspended")
+                  }
+                  onClick={() => {
+                    if (!isFull && row.lifecycleState === "paused") {
+                      apply(row, "resume", data.revision);
+                      return;
+                    }
+                    mutation.reset();
+                    setDialog({
+                      action: "swap_resume",
+                      item: row,
+                      revision: data.revision,
+                      evictSkill: evictableRows[0]?.skill ?? "",
+                    });
+                  }}
+                >
+                  启用进槽
+                </Button>
+                {row.kind === "direct" && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy || !row.canToggle}
+                    onClick={() => {
+                      mutation.reset();
+                      setDialog({ item: row, action: "unbind", revision: data.revision });
+                    }}
+                  >
+                    卸载
+                  </Button>
+                )}
+              </div>
+            )}
+          </article>
+        ))}
+      </section>
+
+      <section className="space-y-3" aria-label="添加技能候选目录">
+        <SectionHeading>添加技能候选目录</SectionHeading>
+        {!catalog.length ? (
+          <p className="text-body-sm text-muted-foreground">{emptyCatalogHint}</p>
+        ) : (
+          <div className="space-y-2">
+            {catalog.map((item) => (
               <article
-                key={[row.skill, row.role, row.version].join("/")}
-                className="flex flex-wrap items-center justify-between gap-3 border-b pb-3"
+                key={[item.skill, item.version].join("/")}
+                className="flex flex-wrap items-center justify-between gap-3 border-b pb-2"
               >
                 <div>
-                  <strong>{row.name}</strong>{" "}
-                  <Badge variant="secondary">
-                    {row.state === "suspended"
-                      ? "暂挂"
-                      : row.state === "paused"
-                        ? "已停用"
-                        : row.active
-                          ? "已启用"
-                          : "不可用"}
-                  </Badge>
-                  <p
-                    className="text-body-sm text-muted-foreground"
-                    title={row.version || undefined}
-                  >
-                    {row.role}
-                    {row.sourceKind && ` · ${version(row)}`}
+                  <strong>{item.name}</strong>
+                  <p className="text-body-sm text-muted-foreground" title={item.version}>
+                    {version(item)}
                   </p>
-                  {row.reason && <p className="text-body-sm text-muted-foreground">{row.reason}</p>}
-                  {row.lockReason && <p className="text-body-sm">{row.lockReason}</p>}
-                  {row.paramOverrides && Object.keys(row.paramOverrides).length > 0 && (
-                    <details>
-                      <summary>生效参数</summary>
-                      <code className="break-all">{JSON.stringify(row.paramOverrides)}</code>
-                    </details>
-                  )}
                 </div>
-                {row.canToggle && (
-                  <div className="flex flex-wrap gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={busy || !row.canToggle}
-                      onClick={() =>
-                        apply(row, row.state === "paused" ? "resume" : "pause", data.revision)
-                      }
-                    >
-                      {row.state === "paused" ? "启用" : "停用"}
-                    </Button>
-                    {row.canToggle && row.state === "enabled" && row.active && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={busy}
-                        onClick={() => {
-                          mutation.reset();
-                          setParams(JSON.stringify(row.botParams ?? {}));
-                          setDialog({
-                            item: row,
-                            action: "update_params",
-                            revision: data.revision,
-                          });
-                        }}
-                      >
-                        修改参数
-                      </Button>
-                    )}
-                    {row.kind === "direct" && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        disabled={busy || !row.canToggle}
-                        onClick={() => {
-                          mutation.reset();
-                          setDialog({ item: row, action: "unbind", revision: data.revision });
-                        }}
-                      >
-                        卸载
-                      </Button>
-                    )}
-                  </div>
-                )}
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  onClick={() => openMountDialog(item)}
+                >
+                  {isFull ? "替换或停用安装" : "安装"}
+                </Button>
               </article>
             ))}
-          </section>
-        );
-      })}
+          </div>
+        )}
+      </section>
+
+      <details className="space-y-2 rounded-md border p-3">
+        <summary className="cursor-pointer font-medium">
+          平台治理 · 只读（{governanceRows.length}）
+        </summary>
+        {governanceRows.length ? (
+          <ul className="mt-2 space-y-1">
+            {governanceRows.map((row) => (
+              <li key={row.skill} className="text-body-sm">
+                {row.skill === "platform:gov:router" ? "治理路由" : row.name || "治理技能"}
+                {row.reason && (
+                  <p className="text-body-sm text-muted-foreground">暂挂 · {row.reason}</p>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-2 text-body-sm text-muted-foreground">暂无治理技能</p>
+        )}
+      </details>
+
       {dialog && (
         <ConfirmDialog
-          title={
-            editing ? "当前 Bot 参数" : adding ? "为当前助手添加技能" : `卸载 ${dialog.item.name}`
-          }
-          variant={adding || editing ? "default" : "destructive"}
-          description={
-            editing
-              ? "同版本同名参数优先使用当前 Bot 的值，重置后恢复岗位设置。"
-              : adding
-                ? "仅影响当前 Bot。"
-                : `影响关联任务 ${data.affectedTasks} 条。不会删除原技能。`
-          }
+          title={dialogTitle}
+          variant={dialog.action === "unbind" ? "destructive" : "default"}
+          description={dialogDescription}
           busy={busy}
           error={mutation.error?.message}
           confirmDisabled={
             dialog.revision !== data.revision ||
-            ((adding || editing) &&
-              (!parsed || typeof parsed !== "object" || Array.isArray(parsed)))
+            ((adding || editing) && !validParams) ||
+            (needsEvict && !selectedEvict)
           }
-          confirmLabel={editing ? "保存参数" : adding ? "确认添加" : "确认卸载"}
+          confirmLabel={dialogConfirmLabel}
           onCancel={() => {
             mutation.reset();
             setDialog(undefined);
           }}
-          onConfirm={() =>
-            apply(
-              dialog.item,
-              dialog.action,
-              dialog.revision,
-              adding || editing ? parsed : undefined,
-            )
-          }
+          onConfirm={confirmDialogAction}
         >
           {dialog.revision !== data.revision && (
             <Notice tone="warning">技能列表已更新，请关闭后重新选择。</Notice>
@@ -443,14 +738,14 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
                 value={params}
                 onChange={(e) => setParams(e.target.value)}
               />
-              {!parsed && <p role="alert">请填写有效 JSON 对象</p>}
+              {!validParams && <p role="alert">请填写有效 JSON 对象</p>}
               <Button variant="outline" size="sm" disabled={busy} onClick={() => setParams("{}")}>
                 重置 Bot 参数
               </Button>
             </div>
           )}
           {adding && (
-            <>
+            <div className="space-y-3">
               <div title={dialog.item.version}>
                 <OptionSelect
                   aria-label="可用技能"
@@ -464,6 +759,110 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
                   }
                 />
               </div>
+              {isFull ? (
+                <fieldset className="space-y-2 rounded-md border p-3">
+                  <legend className="px-1 text-body-sm font-medium">满槽处理方式</legend>
+                  <label className="flex items-start gap-2 text-body-sm">
+                    <input
+                      type="radio"
+                      name="torch-mount-strategy"
+                      value="swap"
+                      disabled={busy || evictableRows.length === 0}
+                      checked={dialog.strategy === "swap"}
+                      onChange={() =>
+                        setDialog({
+                          ...dialog,
+                          strategy: "swap",
+                          evictSkill: dialog.evictSkill || (evictableRows[0]?.skill ?? ""),
+                        })
+                      }
+                    />
+                    <span>
+                      <strong>替换某项进槽</strong>
+                      <span className="block text-muted-foreground">
+                        将选中的活跃技能移出槽位（保留参数、不卸载），同时启用当前新技能
+                      </span>
+                    </span>
+                  </label>
+                  <label className="flex items-start gap-2 text-body-sm">
+                    <input
+                      type="radio"
+                      name="torch-mount-strategy"
+                      value="mount_paused"
+                      disabled={busy}
+                      checked={dialog.strategy === "mount_paused"}
+                      onChange={() => setDialog({ ...dialog, strategy: "mount_paused" })}
+                    />
+                    <span>
+                      <strong>仅安装并保持停用（不占槽）</strong>
+                      <span className="block text-muted-foreground">
+                        归入「已装 · 按需停用」区，不影响当前生效的 {limit} 项技能
+                      </span>
+                    </span>
+                  </label>
+                </fieldset>
+              ) : (
+                <fieldset className="space-y-2 rounded-md border p-3">
+                  <legend className="px-1 text-body-sm font-medium">安装后状态</legend>
+                  <label className="flex items-center gap-2 text-body-sm">
+                    <input
+                      type="radio"
+                      name="torch-mount-strategy"
+                      value="mount_active"
+                      disabled={busy}
+                      checked={dialog.strategy === "mount_active"}
+                      onChange={() => setDialog({ ...dialog, strategy: "mount_active" })}
+                    />
+                    <span>立即启用进槽（剩余 {remaining} 槽）</span>
+                  </label>
+                  <label className="flex items-center gap-2 text-body-sm">
+                    <input
+                      type="radio"
+                      name="torch-mount-strategy"
+                      value="mount_paused"
+                      disabled={busy}
+                      checked={dialog.strategy === "mount_paused"}
+                      onChange={() => setDialog({ ...dialog, strategy: "mount_paused" })}
+                    />
+                    <span>仅安装并保持停用（不占槽）</span>
+                  </label>
+                </fieldset>
+              )}
+              {dialog.strategy === "swap" && (
+                <fieldset className="space-y-2 rounded-md border p-3">
+                  <legend className="px-1 text-body-sm font-medium">
+                    选择要移出槽位的活跃技能
+                  </legend>
+                  {evictableRows.length === 0 ? (
+                    <Notice tone="warning">
+                      当前活跃槽位均为不可替换项，请选择「仅安装并保持停用（不占槽）」。
+                    </Notice>
+                  ) : (
+                    evictableRows.map((ev) => (
+                      <label
+                        key={ev.skill}
+                        className="flex items-start gap-2 text-body-sm"
+                        title={ev.version || undefined}
+                      >
+                        <input
+                          type="radio"
+                          name="torch-evict-skill"
+                          value={ev.skill}
+                          disabled={busy}
+                          checked={dialog.evictSkill === ev.skill}
+                          onChange={() => setDialog({ ...dialog, evictSkill: ev.skill })}
+                        />
+                        <span>
+                          <strong>{ev.name}</strong>
+                          <span className="block text-muted-foreground">
+                            {ev.role} · {version(ev)}（移出槽位、保留参数）
+                          </span>
+                        </span>
+                      </label>
+                    ))
+                  )}
+                </fieldset>
+              )}
               <details>
                 <summary>可选参数</summary>
                 <label htmlFor="torch-ctl-1">
@@ -475,9 +874,40 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
                     placeholder='{"language":"zh"}'
                   />
                 </label>
-                {!parsed && <p role="alert">请填写有效 JSON 对象</p>}
+                {!validParams && <p role="alert">请填写有效 JSON 对象</p>}
               </details>
-            </>
+            </div>
+          )}
+          {swappingResume && (
+            <fieldset className="space-y-2 rounded-md border p-3">
+              <legend className="px-1 text-body-sm font-medium">选择要移出槽位的活跃技能</legend>
+              {evictableRows.length === 0 ? (
+                <Notice tone="warning">当前活跃槽位均为不可替换项，无法替出进槽。</Notice>
+              ) : (
+                evictableRows.map((ev) => (
+                  <label
+                    key={ev.skill}
+                    className="flex items-start gap-2 text-body-sm"
+                    title={ev.version || undefined}
+                  >
+                    <input
+                      type="radio"
+                      name="torch-evict-skill"
+                      value={ev.skill}
+                      disabled={busy}
+                      checked={dialog.evictSkill === ev.skill}
+                      onChange={() => setDialog({ ...dialog, evictSkill: ev.skill })}
+                    />
+                    <span>
+                      <strong>{ev.name}</strong>
+                      <span className="block text-muted-foreground">
+                        {ev.role} · {version(ev)}（移出槽位、保留参数）
+                      </span>
+                    </span>
+                  </label>
+                ))
+              )}
+            </fieldset>
           )}
         </ConfirmDialog>
       )}

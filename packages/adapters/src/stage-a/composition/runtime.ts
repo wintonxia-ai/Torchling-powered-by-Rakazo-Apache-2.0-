@@ -4,6 +4,7 @@ import type {
   ExecutionContext,
   StepRequest,
   ToolDefinition,
+  VisionBridgeAudit,
 } from "@rakazo/contracts/stage-a";
 import {
   ExecutionContextSchema,
@@ -52,7 +53,7 @@ import { windowParts, windowPort } from "../intent/window.js";
 import { buildStepRequest } from "../schedule/step-request.js";
 import type { State } from "./billing.js";
 import { account, handle } from "./billing.js";
-import { observer } from "./evidence.js";
+import { observer, recordVisionBridgeFailure } from "./evidence.js";
 import type { PhaseOneServices } from "./mount.js";
 import { withStageAServices } from "./mount.js";
 import type { PaidTools } from "./paid-tools.js";
@@ -89,6 +90,7 @@ type RecordState = {
   persona: Awaited<ReturnType<typeof context>>["choice"]["persona"];
   model: AgentRunModel;
   vision: boolean;
+  visionBridge?: VisionBridgeAudit;
   greeting?: boolean;
   usage?: (cost: string) => void;
   denyDepth?: () => never;
@@ -503,6 +505,18 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
           paid,
           evolution,
           tx: handle(),
+          mainAcceptsVision: choice.vision,
+          async recordVisionBridge(audit) {
+            const current = active.get(ctx.trace.inferenceId);
+            if (current) current.visionBridge = audit;
+            if (audit.status !== "bridged" && !signal.aborted) {
+              try {
+                await recordVisionBridgeFailure(r, ctx, current?.persona ?? null, audit);
+              } catch {
+                // Keep graceful vision-bridge fallback resilient even if trace persistence fails.
+              }
+            }
+          },
           required: [],
           named,
           async failedRead(call, args, denied) {
@@ -872,7 +886,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
           if (!sameRef(proof, hold)) throw Error("派发预留不匹配");
         }
         await item.pin?.();
-        const trace = observer(r, ctx, item.persona, step.layers[1]);
+        const trace = observer(r, ctx, item.persona, step.layers[1], item.visionBridge);
         const paid = item.paid;
         const sentTools: StepRequest["tools"][] = [];
         const currentStep = () => {

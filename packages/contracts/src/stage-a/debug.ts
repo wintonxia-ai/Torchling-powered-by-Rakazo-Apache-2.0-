@@ -45,6 +45,18 @@ export const DebugPersonaSchema = z
     layer1Injected: z.boolean(),
   })
   .readonly();
+export const VisionBridgeAuditSchema = z
+  .object({
+    status: z.enum(["bridged", "no_vision_model", "failed"]),
+    bridgeProvider: TextSchema.optional(),
+    bridgeModel: TextSchema.optional(),
+    imageCount: CountSchema,
+    outputChars: CountSchema.optional(),
+    wireDigest: DigestSchema.optional(),
+  })
+  .strict()
+  .readonly();
+export type VisionBridgeAudit = z.infer<typeof VisionBridgeAuditSchema>;
 export const DebugRecordSchema = z
   .object({
     v: StageAVersionSchema,
@@ -59,6 +71,7 @@ export const DebugRecordSchema = z
     reason: TextSchema.nullable(),
     metrics: PositionDebugMetricsSchema,
     persona: DebugPersonaSchema.nullable().optional(),
+    visionBridge: VisionBridgeAuditSchema.optional(),
   })
   .strict()
   .readonly();

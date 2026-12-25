@@ -244,3 +244,241 @@ it("shows a friendly plain-text Chinese message instead of Unexpected token on H
   expect(host.textContent).not.toContain("Unexpected token");
   expect(host.textContent).not.toContain("<html>");
 });
+
+it("renders three-state sections, direct resume when slots remain, and swap modal when full", async () => {
+  const pausedSkill = {
+    skill: "paused-skill-1",
+    name: "备选调研技能",
+    version: hash,
+    sourceKind: "official" as const,
+    role: "单 Bot 挂载",
+    kind: "direct" as const,
+    state: "paused",
+    active: false,
+    canToggle: true,
+    lifecycleState: "paused" as const,
+    canEvict: false,
+    paramOverrides: { depth: "deep" },
+  };
+  const overflowSkill = {
+    skill: "overflow-skill-1",
+    name: "历史超槽技能",
+    version: hash,
+    sourceKind: "custom" as const,
+    role: "单 Bot 挂载",
+    kind: "direct" as const,
+    state: "enabled",
+    active: false,
+    canToggle: true,
+    lifecycleState: "overflow_suspended" as const,
+    canEvict: false,
+    reason: "因 5 槽上限暂挂",
+  };
+  const candidate = {
+    skill: "builtin:torchling:expert-panel-debate",
+    name: "专家开会 · 多视角论证会",
+    version: hash,
+    sourceKind: "official" as const,
+  };
+  const activeDefaults = [
+    {
+      skill: "builtin:torchling:guide",
+      name: "炬灵使用指南",
+      version: hash,
+      sourceKind: "official" as const,
+      role: "岗位默认",
+      kind: "role_optional" as const,
+      state: "enabled",
+      active: true,
+      canToggle: true,
+      lifecycleState: "active" as const,
+      canEvict: true,
+    },
+    {
+      skill: "ent-active-2",
+      name: "表格核对技能",
+      version: hash,
+      sourceKind: "official" as const,
+      role: "单 Bot 挂载",
+      kind: "direct" as const,
+      state: "enabled",
+      active: true,
+      canToggle: true,
+      lifecycleState: "active" as const,
+      canEvict: true,
+      botParams: { strict: true },
+    },
+  ];
+  const fullPayload = {
+    items: [...activeDefaults, pausedSkill, overflowSkill],
+    catalog: [candidate],
+    revision: 7,
+    affectedTasks: 0,
+    slotSummary: { used: 5, limit: 5, remaining: 0 },
+    projection: {
+      active: activeDefaults.map((x) => ({ skill: x.skill, name: x.name, version: x.version })),
+      suspended: [
+        { skill: overflowSkill.skill, name: overflowSkill.name, reason: overflowSkill.reason },
+      ],
+      governance: [{ skill: "platform:gov:router", name: "治理导航" }],
+      limit: 5,
+      reason: "云端",
+    },
+  };
+
+  const sentBodies: Record<string, unknown>[] = [];
+  request.mockReset().mockImplementation(async (_url, init) => {
+    if (init?.method === "POST" && typeof init.body === "string") {
+      sentBodies.push(JSON.parse(init.body) as Record<string, unknown>);
+      return Response.json({ revision: 8, state: "enabled" });
+    }
+    return Response.json(fullPayload);
+  });
+
+  await renderPanel();
+
+  // Verify three-state headings + collapsed governance
+  expect(host.textContent).toContain("常驻激活槽（5 / 5 槽）");
+  expect(host.textContent).toContain("已装 · 按需停用（不占槽）");
+  expect(host.textContent).toContain("添加技能候选目录");
+  expect(host.textContent).toContain("平台治理 · 只读（1）");
+  expect(host.textContent).toContain("已停用 · 不占槽");
+  expect(host.textContent).toContain("超槽暂挂");
+
+  // 1. Full slot -> click "启用进槽" on pausedSkill -> opens swap modal -> pick 2nd evictable -> submits atomic swap
+  const enableButtons = [...host.querySelectorAll("button")].filter(
+    (b) => b.textContent === "启用进槽",
+  );
+  expect(enableButtons).toHaveLength(2);
+  await act(async () => enableButtons[0]!.click());
+  await vi.waitFor(() =>
+    expect(document.body.textContent).toContain("替换进槽 · 启用 备选调研技能"),
+  );
+
+  const secondEvictRadio = document.body.querySelector<HTMLInputElement>(
+    'input[name="torch-evict-skill"][value="ent-active-2"]',
+  )!;
+  expect(secondEvictRadio).toBeTruthy();
+  await act(async () => secondEvictRadio.click());
+
+  const confirmSwapBtn = [...document.body.querySelectorAll("button")].find(
+    (b) => b.textContent === "确认替换并启用",
+  )!;
+  await act(async () => confirmSwapBtn.click());
+  await vi.waitFor(() => expect(sentBodies).toHaveLength(1));
+  expect(sentBodies[0]).toEqual({
+    botId: "bot-1",
+    action: "swap",
+    expectedRevision: 7,
+    evict: { skill: "ent-active-2", version: hash, sourceKind: "official" },
+    target: { skill: "paused-skill-1", version: hash, sourceKind: "official", mode: "resume" },
+  });
+
+  // 2. Full slot -> click "添加技能" -> two-branch guide -> pick "替换某项进槽" -> submits atomic swap (mode: "mount")
+  const addBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "添加技能")!;
+  await act(async () => addBtn.click());
+  await vi.waitFor(() => expect(document.body.textContent).toContain("替换某项进槽"));
+  expect(document.body.textContent).toContain("仅安装并保持停用（不占槽）");
+
+  const confirmMountSwapBtn = [...document.body.querySelectorAll("button")].find(
+    (b) => b.textContent === "替换并启用进槽",
+  )!;
+  await act(async () => confirmMountSwapBtn.click());
+  await vi.waitFor(() => expect(sentBodies).toHaveLength(2));
+  expect(sentBodies[1]).toMatchObject({
+    botId: "bot-1",
+    action: "swap",
+    expectedRevision: 7,
+    evict: { skill: "builtin:torchling:guide", version: hash, sourceKind: "official" },
+    target: {
+      skill: candidate.skill,
+      version: candidate.version,
+      sourceKind: "official",
+      mode: "mount",
+    },
+  });
+
+  // 3. Full slot -> click candidate "替换或停用安装" -> choose "仅安装并保持停用（不占槽）" -> submits mount with initialState="paused"
+  const candidateBtn = [...host.querySelectorAll("button")].find(
+    (b) => b.textContent === "替换或停用安装",
+  )!;
+  await act(async () => candidateBtn.click());
+  await vi.waitFor(() => expect(document.body.textContent).toContain("满槽处理方式"));
+  const pausedRadio = document.body.querySelector<HTMLInputElement>(
+    'input[name="torch-mount-strategy"][value="mount_paused"]',
+  )!;
+  await act(async () => pausedRadio.click());
+  const confirmPausedBtn = [...document.body.querySelectorAll("button")].find(
+    (b) => b.textContent === "仅安装并保持停用",
+  )!;
+  await act(async () => confirmPausedBtn.click());
+  await vi.waitFor(() => expect(sentBodies).toHaveLength(3));
+  expect(sentBodies[2]).toMatchObject({
+    botId: "bot-1",
+    action: "mount",
+    skill: candidate.skill,
+    version: candidate.version,
+    sourceKind: "official",
+    expectedRevision: 7,
+    initialState: "paused",
+  });
+
+  // 4. Non-full slot (remaining > 0) -> clicking "启用进槽" on paused skill directly submits action: "resume"
+  await act(async () => root.unmount());
+  root.queryClient.clear();
+  root = createQueryRoot(host);
+  sentBodies.length = 0;
+  request.mockReset().mockImplementation(async (_url, init) => {
+    if (init?.method === "POST" && typeof init.body === "string") {
+      sentBodies.push(JSON.parse(init.body) as Record<string, unknown>);
+      return Response.json({ revision: 8, state: "enabled" });
+    }
+    return Response.json({
+      ...fullPayload,
+      items: [activeDefaults[0]!, pausedSkill],
+      slotSummary: { used: 4, limit: 5, remaining: 1 },
+      projection: {
+        active: [activeDefaults[0]!],
+        suspended: [],
+        governance: [],
+        limit: 5,
+        reason: "云端",
+      },
+    });
+  });
+  await renderPanel();
+  const directResumeBtn = [...host.querySelectorAll("button")].find(
+    (b) => b.textContent === "启用进槽",
+  )!;
+  await act(async () => directResumeBtn.click());
+  await vi.waitFor(() => expect(sentBodies).toHaveLength(1));
+  expect(sentBodies[0]).toMatchObject({
+    botId: "bot-1",
+    action: "resume",
+    skill: "paused-skill-1",
+    expectedRevision: 7,
+  });
+
+  // 5. XSS safety: HTML tags in skill name/reason render strictly as plain React text
+  await act(async () => root.unmount());
+  root.queryClient.clear();
+  root = createQueryRoot(host);
+  request.mockReset().mockResolvedValue(
+    Response.json({
+      ...fullPayload,
+      items: [
+        {
+          ...pausedSkill,
+          name: '<img src=x onerror="alert(1)">安全测试',
+          reason: "<script>alert(2)</script>暂挂说明",
+        },
+      ],
+      slotSummary: { used: 0, limit: 5, remaining: 5 },
+      projection: { active: [], suspended: [], governance: [], limit: 5, reason: "云端" },
+    }),
+  );
+  await renderPanel();
+  expect(host.querySelector("img")).toBeNull();
+  expect(host.querySelector("script")).toBeNull();
+  expect(host.textContent).toContain('<img src=x onerror="alert(1)">安全测试');
+});

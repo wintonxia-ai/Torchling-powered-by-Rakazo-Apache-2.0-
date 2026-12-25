@@ -11,12 +11,13 @@ import {
   modelAcceptsImageInput,
   modelProviderAllowed,
   modelProviderAllowlist,
+  NO_VISION_BRIDGE_MESSAGE,
   ORGANIZATION_MODEL_CONNECTION_PREFIX,
   parseModelSecret,
   resolveMemberMainModel,
+  routerVisionConnection,
   runModelChoice,
   runtimeModelAcceptsImages,
-  routerVisionConnection,
   selectConfiguredModel,
   selectedOrganizationModelConnection,
 } from "@rakazo/adapters";
@@ -24,7 +25,12 @@ import type { Actor, MessageBlock } from "@rakazo/contracts";
 import { OPENAI_COMPATIBLE_PROVIDER_ID } from "@rakazo/contracts";
 import { MODEL_IMAGE_INPUT_ERROR, MODEL_IMAGE_INPUT_UNKNOWN } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
-import { companyChatModel, companyWorkspaceOrg, appliedModelRole, findModelCredential, findModelCredentialById } from "@rakazo/db";
+import {
+  appliedModelRole,
+  companyWorkspaceOrg,
+  findModelCredential,
+  findModelCredentialById,
+} from "@rakazo/db";
 
 type ModelChoice = {
   modelProvider: string | null;
@@ -79,7 +85,10 @@ export async function assertThreadImageInput(
     override,
     overrideCredential,
     main: configuration
-      ? await resolveMemberMainModel({ prisma, secretStore: configuration.secrets }, { ...actor, botId })
+      ? await resolveMemberMainModel(
+          { prisma, secretStore: configuration.secrets },
+          { ...actor, botId },
+        )
       : await mainModelWithoutSecrets(prisma, actor),
     defaults: {
       settings: await prisma.deploymentSettings.findUnique({ where: { id: "default" } }),
@@ -153,10 +162,22 @@ export async function assertThreadImageInput(
     (supportsImages === undefined && !runtimeModelAcceptsImages(provider, id));
   if (supportsImages === false || unknownInput) {
     const org = companyWorkspaceOrg();
-    if (org && !running && configuration) {
-      const scope = {...actor,botId};
-      const route = await companyChatModel(prisma,org,scope);
-      if (route && !route.manual && await routerVisionConnection(prisma,org,scope)) return;
+    if (org) {
+      if (
+        !running &&
+        (await routerVisionConnection(
+          prisma,
+          org,
+          { ...actor, botId },
+          { secretStore: configuration?.secrets },
+        ))
+      ) {
+        return;
+      }
+      throw new ORPCError("CONFLICT", {
+        message: NO_VISION_BRIDGE_MESSAGE,
+        data: { reason: "model_image_input_unsupported" },
+      });
     }
     throw new ORPCError("CONFLICT", {
       message: unknownInput ? MODEL_IMAGE_INPUT_UNKNOWN : MODEL_IMAGE_INPUT_ERROR,

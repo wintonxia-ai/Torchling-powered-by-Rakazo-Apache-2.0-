@@ -6,8 +6,19 @@ import {
   randomBytes,
   randomUUID,
 } from "node:crypto";
-import type { DebugRecord, ExecutionContext, Ref, UsageReceipt } from "@rakazo/contracts/stage-a";
-import { DebugPersonaSchema, PositionSixFieldsSchema } from "@rakazo/contracts/stage-a";
+import type {
+  DebugRecord,
+  ExecutionContext,
+  Ref,
+  UsageReceipt,
+  VisionBridgeAudit,
+} from "@rakazo/contracts/stage-a";
+import {
+  DebugPersonaSchema,
+  DebugRecordSchema,
+  PositionSixFieldsSchema,
+  VisionBridgeAuditSchema,
+} from "@rakazo/contracts/stage-a";
 import type { PoolClient } from "@rakazo/db";
 import { measurePosition } from "@rakazo/db";
 import { append, bindSchedule } from "@rakazo/db/stage-a";
@@ -42,12 +53,78 @@ export async function readEvidence(db: PoolClient, key: string, ref: Ref) {
   const six = PositionSixFieldsSchema.parse(JSON.parse(body));
   return measurePosition(six, 8192).text;
 }
+export async function recordVisionBridgeFailure(
+  r: Runtime,
+  ctx: ExecutionContext,
+  frozen: Omit<NonNullable<DebugRecord["persona"]>, "layer1Injected"> | null,
+  visionBridge: VisionBridgeAudit,
+) {
+  const parsed = VisionBridgeAuditSchema.parse(visionBridge);
+  const persona =
+    frozen &&
+    DebugPersonaSchema.parse({
+      ...frozen,
+      layer1Injected: false,
+    });
+  const record = DebugRecordSchema.parse({
+    v: 1,
+    entry: "management",
+    replyId: ctx.trace.turnId,
+    turnId: ctx.trace.turnId,
+    inferenceId: ctx.trace.inferenceId,
+    ordinal: 0,
+    observation: "blocked",
+    missingPosition: false,
+    reason:
+      parsed.status === "no_vision_model" ? "企业模型池无可用视觉桥接模型" : "视觉桥接解析失败",
+    metrics: {
+      active: null,
+      activationReason: "none",
+      injectedText: null,
+      positionTokens: null,
+      duplicateCount: null,
+      cacheHitTokens: null,
+      compression: "notRun",
+      usedLockedVersion: null,
+    },
+    visionBridge: parsed,
+  });
+  await transaction(r.pool, ctx.scope, async (db) => {
+    const repo = await bindSchedule(db, ctx.scope);
+    await append(
+      db,
+      ctx.scope,
+      ctx.trace.runId,
+      ctx.trace.inferenceId,
+      "vision-bridge",
+      reference(ctx.trace.inferenceId, "1", parsed),
+      JSON.stringify(parsed),
+    );
+    await repo.appendTrace(
+      ctx.trace,
+      record,
+      { phase: "blocked", wireDigest: null },
+      {
+        pin: ctx.position?.primary ?? null,
+        text: null,
+        snapshot: {
+          ...reference(ctx.trace.runId, "1", [ctx.basis, ctx.authEpoch, ctx.selectedModel]),
+          persona,
+        },
+        attempt: randomUUID(),
+      },
+    );
+  });
+}
+
 export function observer(
   r: Runtime,
   ctx: ExecutionContext,
   frozen: Omit<NonNullable<DebugRecord["persona"]>, "layer1Injected"> | null,
   identity: string,
+  visionBridge?: VisionBridgeAudit,
 ) {
+  const parsedVisionBridge = visionBridge ? VisionBridgeAuditSchema.parse(visionBridge) : undefined;
   // The system slot guard binds the final Layer 1 to the verified outbound bytes.
   const persona =
     frozen &&
@@ -64,7 +141,7 @@ export function observer(
     const phase = receipt ? "usage" : "sent";
     const trace = { ...ctx.trace, inferenceId: a.inferenceId };
     const observed = serializedEvidence(a.body);
-    const record = observeAttempt(
+    const observedRecord = observeAttempt(
       { ...ctx, trace },
       a.body,
       {
@@ -88,6 +165,9 @@ export function observer(
       phase,
       receipt,
     );
+    const record = parsedVisionBridge
+      ? DebugRecordSchema.parse({ ...observedRecord, visionBridge: parsedVisionBridge })
+      : observedRecord;
     await transaction(r.pool, ctx.scope, async (db) => {
       const repo = await bindSchedule(db, ctx.scope);
       const text = record.metrics.injectedText;
@@ -107,6 +187,16 @@ export function observer(
           "position-text",
           ref,
           seal(r.key, ref.id, JSON.stringify(ctx.position?.six)),
+        );
+      if (parsedVisionBridge && !receipt && a.ordinal === 1)
+        await append(
+          db,
+          ctx.scope,
+          ctx.trace.runId,
+          a.inferenceId,
+          "vision-bridge",
+          reference(a.inferenceId, "1", parsedVisionBridge),
+          JSON.stringify(parsedVisionBridge),
         );
       await repo.appendTrace(
         trace,

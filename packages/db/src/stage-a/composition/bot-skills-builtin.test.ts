@@ -362,4 +362,486 @@ describe("0-SQL on-demand compliant builtin skill mounting", () => {
     expect(projection.active.some((x) => x.skill === trainedId)).toBe(true);
     expect(projection.suspended.some((x) => x.skill === debate.id)).toBe(true);
   });
+
+  it("supports three-state slotSummary, mount with initialState='paused', default builtin pause/resume, and atomic swap with rollback", async () => {
+    const debate = officeSkillCatalog.find(
+      (s) => s.id === "builtin:torchling:expert-panel-debate",
+    )!;
+    const briefing = officeSkillCatalog.find(
+      (s) => s.id === "builtin:torchling:owner-plain-briefing",
+    )!;
+    const audit = officeSkillCatalog.find(
+      (s) => s.id === "builtin:torchling:security-compliance-audit",
+    )!;
+    const guide = officeSkillCatalog.find((s) => s.id === "builtin:torchling:guide")!;
+
+    type SavepointSnapshot = {
+      events: EventRow[];
+      sqlRev: number;
+      sqlState: Map<string, { state: string; version: string; sourceKind: string; name: string }>;
+    };
+
+    function createTransactionalFakeDb(
+      options: { role?: string; service?: boolean; failSqlPause?: boolean } = {},
+    ) {
+      const role = options.role ?? "ROLE-001";
+      const service = options.service ?? false;
+      let events: EventRow[] = [];
+      let sqlRev = 1;
+      let sqlState = new Map<
+        string,
+        { state: string; version: string; sourceKind: string; name: string }
+      >();
+      const sqlCatalog = [
+        {
+          skill: "ent-sql-skill-1",
+          version: "b".repeat(64),
+          sourceKind: "official",
+          name: "企业官方测试技能",
+        },
+      ];
+      const savepoints = new Map<string, SavepointSnapshot>();
+
+      const query = async (sql: string, params: unknown[] = []) => {
+        const trimmed = sql.trim();
+        if (trimmed.startsWith("SAVEPOINT ")) {
+          const name = trimmed.slice("SAVEPOINT ".length).trim();
+          savepoints.set(name, {
+            events: structuredClone(events),
+            sqlRev,
+            sqlState: structuredClone(sqlState),
+          });
+          return { rows: [] };
+        }
+        if (trimmed.startsWith("ROLLBACK TO SAVEPOINT ")) {
+          const name = trimmed.slice("ROLLBACK TO SAVEPOINT ".length).trim();
+          const snap = savepoints.get(name);
+          if (snap) {
+            events = structuredClone(snap.events);
+            sqlRev = snap.sqlRev;
+            sqlState = structuredClone(snap.sqlState);
+          }
+          return { rows: [] };
+        }
+        if (trimmed.startsWith("RELEASE SAVEPOINT ")) {
+          const name = trimmed.slice("RELEASE SAVEPOINT ".length).trim();
+          savepoints.delete(name);
+          return { rows: [] };
+        }
+        if (sql.includes("torchling_governance.bot_skill_command")) {
+          const action = JSON.parse(String(params[2] ?? "{}")) as {
+            action: string;
+            skill?: string;
+            version?: string;
+            sourceKind?: string;
+            expectedRevision?: number;
+          };
+          const items = [...sqlState.entries()]
+            .filter(([, v]) => v.state !== "unbound")
+            .map(([skill, v]) => ({
+              skill,
+              version: v.version,
+              sourceKind: v.sourceKind,
+              name: v.name,
+              role: "单 Bot 挂载",
+              kind: "direct",
+              state: v.state,
+              active: true,
+              canToggle: true,
+              paramOverrides: {},
+              botParams: {},
+            }));
+          if (action.action === "list") {
+            return {
+              rows: [
+                {
+                  value: {
+                    revision: sqlRev,
+                    items,
+                    catalog: sqlCatalog.filter((c) => !sqlState.has(c.skill)),
+                    affectedTasks: 0,
+                  },
+                },
+              ],
+            };
+          }
+          if (action.expectedRevision !== sqlRev) {
+            return { rows: [{ value: { code: "VERSION_CONFLICT" } }] };
+          }
+          if (action.action === "mount") {
+            const found = sqlCatalog.find(
+              (c) =>
+                c.skill === action.skill &&
+                c.version === action.version &&
+                c.sourceKind === action.sourceKind,
+            );
+            if (!found) return { rows: [{ value: { code: "SKILL_UNAVAILABLE" } }] };
+            sqlRev += 1;
+            sqlState.set(found.skill, {
+              state: "enabled",
+              version: found.version,
+              sourceKind: found.sourceKind,
+              name: found.name,
+            });
+            return { rows: [{ value: { revision: sqlRev, state: "enabled" } }] };
+          }
+          if (action.action === "pause") {
+            if (options.failSqlPause) {
+              return { rows: [{ value: { code: "INVALID_TRANSITION" } }] };
+            }
+            const cur = action.skill ? sqlState.get(action.skill) : undefined;
+            if (cur?.state !== "enabled") {
+              return { rows: [{ value: { code: "INVALID_TRANSITION" } }] };
+            }
+            sqlRev += 1;
+            cur.state = "paused";
+            return { rows: [{ value: { revision: sqlRev, state: "paused" } }] };
+          }
+          if (action.action === "resume") {
+            const cur = action.skill ? sqlState.get(action.skill) : undefined;
+            if (cur?.state !== "paused") {
+              return { rows: [{ value: { code: "INVALID_TRANSITION" } }] };
+            }
+            sqlRev += 1;
+            cur.state = "enabled";
+            return { rows: [{ value: { revision: sqlRev, state: "enabled" } }] };
+          }
+          return { rows: [{ value: { code: "INVALID_TRANSITION" } }] };
+        }
+        if (sql.includes("INSERT INTO torchling_governance.a_event")) {
+          const org = String(params[0] ?? "");
+          const space_id = String(params[1] ?? "");
+          const stream_id = String(params[2] ?? "");
+          const kind = String(params[5] ?? "");
+          const actor = String(params[6] ?? "");
+          const object_ref = String(params[7] ?? "");
+          const rev_after = String(params[8] ?? "");
+          const digest = String(params[9] ?? "");
+          const detail_ref = String(params[10] ?? "");
+          const seq =
+            events.filter(
+              (e) => e.org === org && e.space_id === space_id && e.stream_id === stream_id,
+            ).length + 1;
+          events.push({
+            org,
+            space_id,
+            stream_id,
+            seq,
+            kind,
+            actor,
+            object_ref,
+            rev_after,
+            digest,
+            detail_ref,
+          });
+          return { rows: [{ event_id: `ev-${seq}`, seq: String(seq) }] };
+        }
+        if (sql.includes("kind='builtin-skill'")) {
+          const [org, actor, space_id, stream_id] = params as string[];
+          const latest = new Map<string, EventRow>();
+          for (const row of events) {
+            if (
+              row.org === org &&
+              row.actor === actor &&
+              row.space_id === space_id &&
+              row.stream_id === stream_id &&
+              row.kind === "builtin-skill"
+            ) {
+              latest.set(row.object_ref, row);
+            }
+          }
+          return {
+            rows: [...latest.values()].map((row) => ({
+              skill: row.object_ref,
+              version: row.digest,
+              detail: row.detail_ref,
+              revision: row.rev_after,
+            })),
+          };
+        }
+        if (sql.includes(" AS ready")) return { rows: [{ ready: true }] };
+        if (sql.includes("membership_kind") && role !== "ROLE-001" && !service) {
+          return { rows: [{ team: "team-1", name: "专员", disabled: false }] };
+        }
+        if (sql.includes(" AS eligible")) {
+          return { rows: [{ eligible: !service && (role === "ROLE-001" || role === "ROLE-011") }] };
+        }
+        if (sql.includes("position_revision")) {
+          return service
+            ? { rows: [] }
+            : { rows: [{ bot: scope.botId, roles: [role], disabledBuiltinTools: [] }] };
+        }
+        return { rows: [] };
+      };
+      return {
+        query,
+        getEvents: () => events,
+        getSqlState: () => sqlState,
+      } as unknown as EvolutionDB & {
+        getEvents: () => EventRow[];
+        getSqlState: () => Map<string, { state: string }>;
+      };
+    }
+
+    const db = createTransactionalFakeDb();
+
+    // 1. Initial GET returns slotSummary + role defaults with lifecycleState/canEvict
+    const init = (await botSkillCommand(db, scope, "sid-1", null)) as {
+      revision: number;
+      slotSummary: { used: number; limit: number; remaining: number };
+      items: { skill: string; lifecycleState: string; canEvict: boolean; canToggle: boolean }[];
+    };
+    expect(init.slotSummary).toEqual({ used: 4, limit: 5, remaining: 1 });
+    expect(init.items.find((i) => i.skill === guide.id)).toMatchObject({
+      lifecycleState: "active",
+      canEvict: true,
+      canToggle: true,
+    });
+
+    // 2. Mount builtin with initialState="paused" -> does not consume the 5th slot
+    const mPaused = await botSkillCommand(db, scope, "sid-1", {
+      action: "mount",
+      skill: briefing.id,
+      version: briefing.version,
+      sourceKind: "official",
+      expectedRevision: init.revision,
+      initialState: "paused",
+      paramOverrides: { tone: "plain" },
+    });
+    expect(mPaused).toEqual({ revision: 2, state: "paused" });
+    const afterPausedMount = (await botSkillCommand(db, scope, "sid-1", null)) as {
+      revision: number;
+      slotSummary: { used: number; limit: number; remaining: number };
+      items: {
+        skill: string;
+        lifecycleState: string;
+        canEvict: boolean;
+        paramOverrides?: Record<string, unknown>;
+      }[];
+    };
+    expect(afterPausedMount.slotSummary).toEqual({ used: 4, limit: 5, remaining: 1 });
+    expect(afterPausedMount.items.find((i) => i.skill === briefing.id)).toMatchObject({
+      lifecycleState: "paused",
+      canEvict: false,
+      paramOverrides: { tone: "plain" },
+    });
+
+    // 3. Fill the 5th slot with debate (with paramOverrides to verify preservation on eviction)
+    const m5 = await botSkillCommand(db, scope, "sid-1", {
+      action: "mount",
+      skill: debate.id,
+      version: debate.version,
+      sourceKind: "official",
+      expectedRevision: 2,
+      paramOverrides: { rounds: 3 },
+    });
+    expect(m5).toEqual({ revision: 3, state: "enabled" });
+    const fullList = (await botSkillCommand(db, scope, "sid-1", null)) as {
+      slotSummary: { used: number; limit: number; remaining: number };
+    };
+    expect(fullList.slotSummary).toEqual({ used: 5, limit: 5, remaining: 0 });
+
+    // 4. Optimistic lock conflict on swap -> VERSION_CONFLICT, no writes
+    expect(
+      await botSkillCommand(db, scope, "sid-1", {
+        action: "swap",
+        expectedRevision: 999,
+        evict: { skill: debate.id, version: debate.version, sourceKind: "official" },
+        target: { skill: audit.id, version: audit.version, sourceKind: "official", mode: "mount" },
+      }),
+    ).toEqual({ code: "VERSION_CONFLICT" });
+
+    // 5. Swap failure rollback: evict succeeds in step 1, target fails in step 2 -> step 1 rolled back!
+    const eventCountBeforeRollback = db.getEvents().length;
+    const failedSwap = await botSkillCommand(db, scope, "sid-1", {
+      action: "swap",
+      expectedRevision: 3,
+      evict: { skill: debate.id, version: debate.version, sourceKind: "official" },
+      target: {
+        skill: audit.id,
+        version: "0".repeat(64), // wrong digest -> SKILL_UNAVAILABLE in step 2
+        sourceKind: "official",
+        mode: "mount",
+      },
+    });
+    expect(failedSwap).toEqual({ code: "SKILL_UNAVAILABLE" });
+    expect(db.getEvents()).toHaveLength(eventCountBeforeRollback);
+    const projAfterRollback = await liveSkillProjection(db, scope);
+    expect(projAfterRollback.projection.active.some((x) => x.skill === debate.id)).toBe(true);
+
+    // 6. Atomic swap (evict debate -> resume briefing): preserves debate params, activates briefing
+    const swappedResume = await botSkillCommand(db, scope, "sid-1", {
+      action: "swap",
+      expectedRevision: 3,
+      evict: { skill: debate.id, version: debate.version, sourceKind: "official" },
+      target: {
+        skill: briefing.id,
+        version: briefing.version,
+        sourceKind: "official",
+        mode: "resume",
+      },
+    });
+    expect(swappedResume).toMatchObject({
+      revision: 5,
+      state: "enabled",
+      evicted: { skill: debate.id, state: "paused" },
+      activated: { skill: briefing.id, state: "enabled" },
+    });
+    const afterSwapResume = (await botSkillCommand(db, scope, "sid-1", null)) as {
+      slotSummary: { used: number; limit: number; remaining: number };
+      items: {
+        skill: string;
+        lifecycleState: string;
+        canEvict: boolean;
+        paramOverrides?: Record<string, unknown>;
+      }[];
+    };
+    expect(afterSwapResume.slotSummary).toEqual({ used: 5, limit: 5, remaining: 0 });
+    expect(afterSwapResume.items.find((i) => i.skill === debate.id)).toMatchObject({
+      lifecycleState: "paused",
+      canEvict: false,
+      paramOverrides: { rounds: 3 },
+    });
+    expect(afterSwapResume.items.find((i) => i.skill === briefing.id)).toMatchObject({
+      lifecycleState: "active",
+      canEvict: true,
+    });
+
+    // 7. Pause default builtin (guide) via swap (evict guide, mount audit) -> frees default slot via inactiveIds
+    const swappedDefault = await botSkillCommand(db, scope, "sid-1", {
+      action: "swap",
+      expectedRevision: 5,
+      evict: { skill: guide.id, version: guide.version, sourceKind: "official" },
+      target: {
+        skill: audit.id,
+        version: audit.version,
+        sourceKind: "official",
+        mode: "mount",
+      },
+    });
+    expect(swappedDefault).toMatchObject({
+      revision: 7,
+      state: "enabled",
+      evicted: { skill: guide.id, state: "paused" },
+      activated: { skill: audit.id, state: "enabled" },
+    });
+    const projAfterDefaultPause = await liveSkillProjection(db, scope);
+    expect(projAfterDefaultPause.projection.active).toHaveLength(5);
+    expect(projAfterDefaultPause.projection.active.some((x) => x.skill === audit.id)).toBe(true);
+    expect(projAfterDefaultPause.projection.active.some((x) => x.skill === guide.id)).toBe(false);
+    expect(
+      projAfterDefaultPause.projection.suspended.find((x) => x.skill === guide.id)?.reason,
+    ).toBe("技能已停用");
+
+    // Role default cannot be unbound
+    expect(
+      await botSkillCommand(db, scope, "sid-1", {
+        action: "unbind",
+        skill: guide.id,
+        version: guide.version,
+        sourceKind: "official",
+        expectedRevision: 7,
+      }),
+    ).toEqual({ code: "INVALID_TRANSITION" });
+
+    // Pause audit -> remaining becomes 1 -> resume guide restores it into active slots
+    expect(
+      await botSkillCommand(db, scope, "sid-1", {
+        action: "pause",
+        skill: audit.id,
+        version: audit.version,
+        sourceKind: "official",
+        expectedRevision: 7,
+      }),
+    ).toEqual({ revision: 8, state: "paused" });
+    expect(
+      await botSkillCommand(db, scope, "sid-1", {
+        action: "resume",
+        skill: guide.id,
+        version: guide.version,
+        sourceKind: "official",
+        expectedRevision: 8,
+      }),
+    ).toEqual({ revision: 9, state: "enabled" });
+    const projRestored = await liveSkillProjection(db, scope);
+    expect(projRestored.projection.active.some((x) => x.skill === guide.id)).toBe(true);
+
+    // 8. SQL direct binding path: mount + initialState="paused" executes mount+pause atomically
+    const sqlPaused = await botSkillCommand(db, scope, "sid-1", {
+      action: "mount",
+      skill: "ent-sql-skill-1",
+      version: "b".repeat(64),
+      sourceKind: "official",
+      expectedRevision: 9,
+      initialState: "paused",
+    });
+    expect(sqlPaused).toEqual({ revision: 11, state: "paused" });
+    expect(db.getSqlState().get("ent-sql-skill-1")?.state).toBe("paused");
+
+    // SQL mount + initialState="paused" rolls back mount if pause fails
+    const failPauseDb = createTransactionalFakeDb({ failSqlPause: true });
+    const failedSqlPaused = await botSkillCommand(failPauseDb, scope, "sid-1", {
+      action: "mount",
+      skill: "ent-sql-skill-1",
+      version: "b".repeat(64),
+      sourceKind: "official",
+      expectedRevision: 1,
+      initialState: "paused",
+    });
+    expect(failedSqlPaused).toEqual({ code: "INVALID_TRANSITION" });
+    expect(failPauseDb.getSqlState().size).toBe(0);
+
+    // 9. Reject swap on platform:gov:*, ROLE-012 evaluator, and public service builtins
+    expect(
+      await botSkillCommand(db, scope, "sid-1", {
+        action: "swap",
+        expectedRevision: 11,
+        evict: { skill: "platform:gov:router", version: "a".repeat(64), sourceKind: "official" },
+        target: { skill: audit.id, version: audit.version, sourceKind: "official", mode: "resume" },
+      }),
+    ).toMatchObject({ code: "PLATFORM_SKILL_READONLY" });
+
+    const evalDb = createTransactionalFakeDb({ role: "ROLE-012" });
+    const evalList = (await botSkillCommand(evalDb, scope, "sid-1", null)) as {
+      slotSummary: { used: number; limit: number; remaining: number };
+      items: { canEvict: boolean }[];
+    };
+    expect(evalList.slotSummary).toEqual({ used: 3, limit: 3, remaining: 0 });
+    expect(evalList.items.every((i) => !i.canEvict)).toBe(true);
+    const qa = officeSkillCatalog.find((s) => s.id === "builtin:office:qa-checklist")!;
+    expect(
+      await botSkillCommand(evalDb, scope, "sid-1", {
+        action: "pause",
+        skill: qa.id,
+        version: qa.version,
+        sourceKind: "official",
+        expectedRevision: 1,
+      }),
+    ).toEqual({ code: "SKILL_UNAVAILABLE" });
+    expect(
+      await botSkillCommand(evalDb, scope, "sid-1", {
+        action: "swap",
+        expectedRevision: 1,
+        evict: { skill: qa.id, version: qa.version, sourceKind: "official" },
+        target: {
+          skill: debate.id,
+          version: debate.version,
+          sourceKind: "official",
+          mode: "mount",
+        },
+      }),
+    ).toEqual({ code: "SKILL_UNAVAILABLE" });
+
+    const svcDb = createTransactionalFakeDb({ service: true });
+    const task = officeSkillCatalog.find((s) => s.id === "builtin:office:task-breakdown")!;
+    expect(
+      await botSkillCommand(svcDb, scope, "sid-1", {
+        action: "pause",
+        skill: task.id,
+        version: task.version,
+        sourceKind: "official",
+        expectedRevision: 1,
+      }),
+    ).toEqual({ code: "SKILL_UNAVAILABLE" });
+  });
 });

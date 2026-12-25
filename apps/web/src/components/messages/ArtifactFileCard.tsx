@@ -20,8 +20,10 @@ import { AttachmentPlaybackPausedContext } from "../../lib/pages/attachment-play
 import { selectedSpaceId } from "../../lib/query/rpc";
 
 import { useNearViewport } from "../../lib/use-near-viewport";
+import { useWorkbenchDocPane } from "../../shell-v3/workbench/doc-pane-context";
 import { BuiCard } from "../ai/primitives";
 import { DocumentHostModal } from "../doc-host/DocumentReferencesDrawer";
+import type { FileReference } from "../doc-host/types";
 import { visibleLabel } from "../doc-host/types";
 import { IconTooltip } from "../IconTooltip";
 
@@ -41,6 +43,7 @@ export function ArtifactFileCard(props: ArtifactFileCardProps) {
   const { t } = useLingui();
 
   const previewButton = useRef<HTMLButtonElement>(null);
+  const docPane = useWorkbenchDocPane();
 
   const [previewOpen, setPreviewOpen] = useState(false);
   const [downloadError, setDownloadError] = useState<string | null>(null);
@@ -81,6 +84,18 @@ export function ArtifactFileCard(props: ArtifactFileCardProps) {
     );
   }
 
+  const previewFile: FileReference = {
+    docId: props.docId,
+    revisionId: props.revisionId,
+    space: props.space ?? selectedSpaceId() ?? undefined,
+    botId: props.conversationId && "botId" in props.target ? props.target.botId : undefined,
+    conversationId: props.conversationId,
+    url: `/api/v1/torchling/artifacts/${encodeURIComponent(props.artifactId)}`,
+    name: props.name,
+    size: props.size,
+    mime: props.mimeType,
+  };
+
   return (
     <>
       <div>
@@ -89,7 +104,10 @@ export function ArtifactFileCard(props: ArtifactFileCardProps) {
             ref={previewButton}
             type="button"
             aria-label={t`Preview ${visibleLabel(props.name)}`}
-            onClick={() => setPreviewOpen(true)}
+            onClick={() => {
+              if (docPane?.openDoc(previewFile)) return;
+              setPreviewOpen(true);
+            }}
             className="flex min-w-0 flex-1 items-center gap-3 px-4 py-3 text-start hover:bg-accent"
           >
             <span className="grid h-10 w-10 shrink-0 place-items-center rounded-md bg-muted text-foreground">
@@ -125,17 +143,7 @@ export function ArtifactFileCard(props: ArtifactFileCardProps) {
       </div>
       {previewOpen && (
         <DocumentHostModal
-          file={{
-            docId: props.docId,
-            revisionId: props.revisionId,
-            space: props.space ?? selectedSpaceId() ?? undefined,
-            botId: props.conversationId && "botId" in props.target ? props.target.botId : undefined,
-            conversationId: props.conversationId,
-            url: `/api/v1/torchling/artifacts/${encodeURIComponent(props.artifactId)}`,
-            name: props.name,
-            size: props.size,
-            mime: props.mimeType,
-          }}
+          file={previewFile}
           close={() => {
             setPreviewOpen(false);
             previewButton.current?.focus();
