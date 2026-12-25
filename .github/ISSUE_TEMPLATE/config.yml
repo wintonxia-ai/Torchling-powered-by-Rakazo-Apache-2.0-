@@ -1,11 +1,11 @@
 blank_issues_enabled: true
 contact_links:
   - name: Security vulnerabilities
-    url: https://github.com/elie222/rakazo/blob/main/SECURITY.md
-    about: Report security issues to security@rakazo.com — do not open a public issue.
-  - name: User support
-    url: mailto:support@rakazo.com
-    about: Questions about using Rakazo or self-hosting help.
-  - name: Maintainer
-    url: mailto:elie@rakazo.com
-    about: Reach the maintainer directly.
+    url: https://github.com/wintonxia-ai/Torchling-powered-by-Rakazo-Apache-2.0-/blob/main/SECURITY.md
+    about: Follow SECURITY.md to report security issues privately — do not open a public issue.
+  - name: Torchling（炬灵）Official Website
+    url: https://www.torchling.com/
+    about: Product overview, documentation, and community updates for Torchling（炬灵）.
+  - name: Torchling Repository Discussions & Issues
+    url: https://github.com/wintonxia-ai/Torchling-powered-by-Rakazo-Apache-2.0-/issues
+    about: Browse known issues, questions, and self-hosting notes for Torchling（炬灵）.

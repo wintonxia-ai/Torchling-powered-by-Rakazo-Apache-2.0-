@@ -5,7 +5,6 @@ import { test } from "node:test";
 for (const dockerfile of [
   "infra/compose/Dockerfile",
   "infra/compose/Dockerfile.topology",
-  "infra/railway/Dockerfile",
 ]) {
   test(`${dockerfile} installs fonts in its server runtime`, () => {
     const source = readFileSync(new URL(`../../${dockerfile}`, import.meta.url), "utf8");

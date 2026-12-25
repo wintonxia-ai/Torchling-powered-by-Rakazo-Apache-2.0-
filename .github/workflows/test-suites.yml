@@ -1,8 +1,5 @@
 name: Test suites
-# The test jobs for both runner fleets: ci.yml calls this on pushes to main with GitHub's runners,
-# and .depot/workflows/ci.yml calls an identical copy on pull requests with Depot's (Depot loads
-# workflows only from its own folder). Edit this file and copy it there; a repo check fails until
-# the two match.
+# Shared test suites invoked by ci.yml on pull requests and pushes to main.
 on:
   workflow_call:
     inputs:
@@ -31,7 +28,6 @@ jobs:
     outputs:
       compose: ${{ steps.areas.outputs.compose }}
       web: ${{ steps.areas.outputs.web }}
-      www: ${{ steps.areas.outputs.www }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -43,53 +39,45 @@ jobs:
       - id: areas
         run: bash .github/scripts/changed-areas.sh >> "$GITHUB_OUTPUT"
 
-  # A marketing-site or docs change builds only the site.
   build:
     name: Production builds
     needs: changes
     if: >-
       !cancelled() && github.event_name == 'pull_request' &&
-      (needs.changes.outputs.web != 'false' || needs.changes.outputs.www != 'false')
+      needs.changes.outputs.web != 'false'
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 10
-    env:
-      WEB: ${{ needs.changes.outputs.web != 'false' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-workspace
         with:
-          electron: ${{ env.WEB }}
+          electron: "true"
           turbo: build
       - run: pnpm db:generate
         env:
           DATABASE_URL: postgres://rakazo:rakazo@127.0.0.1:5433/rakazo
-      - name: Build the marketing site
-        if: env.WEB != 'true'
-        run: pnpm exec turbo build --filter=@rakazo/www
       # The size budgets read the bundles this step just built, in a fraction of a second.
       - run: pnpm build && node scripts/checks/bundle-size.mjs
-        if: env.WEB == 'true'
         env:
           DATABASE_URL: postgres://rakazo:rakazo@127.0.0.1:5433/rakazo
           BETTER_AUTH_SECRET: ci-build-auth-secret-at-least-32-characters
           ENCRYPTION_KEY: ci-build-encryption-key-at-least-32-characters
           electron_config_cache: ${{ runner.temp }}/electron-cache
       - name: Save turbo build cache
-        if: success() && env.WEB == 'true'
+        if: success()
         continue-on-error: true
         uses: actions/cache/save@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
         with:
           path: .turbo/cache
           key: turbo-build-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
       - name: Electron smoke
-        if: env.WEB == 'true'
         env:
           electron_config_cache: ${{ runner.temp }}/electron-cache
         run: xvfb-run --auto-servernum pnpm --filter @rakazo/desktop exec playwright test --config e2e/playwright.config.ts
       - name: Upload desktop setup screenshots
-        if: always() && env.WEB == 'true'
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: desktop-e2e-screenshots
@@ -140,24 +128,6 @@ jobs:
       - name: Host operations safety tests
         if: steps.areas.outputs.all_packages != 'false'
         run: python3 infra/compose/host-safeguards.test.py
-      - name: Preview startup tests
-        if: steps.areas.outputs.all_packages != 'false'
-        run: python3 infra/preview/start.test.py
-      - name: Codex subscription auth safety tests
-        if: steps.areas.outputs.all_packages != 'false'
-        run: python3 .github/scripts/codex-subscription-auth.test.py && python3 .github/scripts/codex-credential-proxy.test.py
-      - name: Dependency update patch safety tests
-        if: steps.areas.outputs.all_packages != 'false'
-        run: python3 .github/scripts/dependency-update-patch.test.py
-      - name: Issue triage labeling tests
-        if: steps.areas.outputs.all_packages != 'false'
-        run: python3 .github/scripts/apply-issue-triage.test.py
-      - name: PR screenshot section tests
-        if: steps.areas.outputs.all_packages != 'false'
-        run: python3 .github/scripts/pr-screenshots.test.py
-      - name: PR preview cleanup tests
-        if: steps.areas.outputs.all_packages != 'false'
-        run: python3 infra/preview/reclaim-capacity.test.py
       - name: Changed-area classification tests
         if: steps.areas.outputs.all_packages != 'false'
         run: python3 .github/scripts/changed-areas.test.py
@@ -168,7 +138,7 @@ jobs:
         if: steps.areas.outputs.all_packages != 'false'
         run: node --test .github/scripts/app-store-review.test.mjs
       - name: Script tests
-        run: node --test scripts/lazy-vendors.test.mjs scripts/checks/*.test.mjs scripts/release/*.test.mjs scripts/exploratory-qa/*.test.mjs
+        run: node --test scripts/lazy-vendors.test.mjs scripts/checks/*.test.mjs scripts/release/*.test.mjs
 
   # Four runners finish the unit suite before the Web E2E shards, which set the pull request's
   # finish time; more runners only add per-job setup and queue for the account's runner limit. A

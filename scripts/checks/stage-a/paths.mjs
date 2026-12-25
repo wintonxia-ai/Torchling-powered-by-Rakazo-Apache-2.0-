@@ -120,7 +120,6 @@ export function sourcePaths(root, overlay = false) {
   const generated = new Set([
     ".git",
     "packages/db/src/generated",
-    "apps/www/.astro",
     "apps/web/dist",
     "apps/desktop/dist",
     "apps/desktop/out",

@@ -1,9 +1,9 @@
 name: Yansheng branding
 on:
   push:
-    branches: [company/dev, company/main]
+    branches: [main, company/dev, company/main]
   pull_request:
-    branches: [company/dev, company/main]
+    branches: [main, company/dev, company/main]
 permissions:
   contents: read
 jobs:

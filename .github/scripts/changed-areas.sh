@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 # Prints which CI areas a pull request's merge commit can affect, as GitHub step outputs.
-# web: anything beyond the mobile app, the marketing site, docs/ and agent notes. e2e skips
-# Exact, Compose, and the worker, which the E2E harness never launches.
-# www: the marketing site, the docs/ it publishes, the workspace packages it imports
-# (WWW_PACKAGES, kept equal to its dependencies by changed-areas.test.py), root config and CI.
+# web: anything beyond the mobile app, docs/ and agent notes. e2e skips
+# Compose and the worker, which the E2E harness never launches.
 # native: the desktop app, the computer, screen and sandbox adapters its native tests load, and
 # core's desktop runtime. compose: the Compose files the Postgres upgrade drill copies. CI itself,
 # the root manifest and the lockfile count for every area. Any other file, shared packages included, counts
@@ -13,17 +11,13 @@
 # Dockerfile counts too: the host safeguard tests read all of them, so none may skip the gate.
 # So do the test setup and stub files the root Vitest config loads for every package.
 # unit_shards: the unit test shards to run, as a JSON list. Every shard when all_packages is set or
-# a workspace package changed; one shard when only the marketing site or docs/ changed, which a few
+# a workspace package changed; one shard when only docs/ changed, which a few
 # tests in other packages read; none otherwise. Renames count both paths.
 set -euo pipefail
-
-# The workspace packages apps/www depends on, directly or through each other.
-WWW_PACKAGES="contracts core ui-tokens ui-web"
 
 files="$(git diff --no-renames --name-only HEAD^1 HEAD)"
 web=false
 e2e=false
-www=false
 native=false
 compose=false
 all_packages=false
@@ -38,7 +32,7 @@ while IFS= read -r file; do
       packages/testkit/src/lingui-react-macro.ts | \
       packages/chat-ui/src/native-test-stubs.tsx | \
       packages/chat-ui/src/enriched-markdown-test-stub.tsx) all_packages=true ;;
-    apps/www/* | docs/*) unit_site=true ;;
+    docs/*) unit_site=true ;;
     apps/*/* | packages/*/* | infra/sandboxes/supervisor/* | infra/updater/*) unit_packages=true ;;
     .agents/skills/pr-watch/* | .agents/skills/translate/*) all_packages=true ;;
     .agents/* | .claude/*) ;;
@@ -50,10 +44,9 @@ while IFS= read -r file; do
     *) all_packages=true ;;
   esac
   case "$file" in
-    .github/workflows/ci.yml | .github/workflows/test-suites.yml | .github/workflows/playwright.yml | .depot/workflows/* | .github/actions/setup-workspace/* | .github/actions/start-postgres/* | .github/scripts/changed-areas.sh | .github/scripts/restore-postgres-image.sh | pnpm-lock.yaml | package.json)
+    .github/workflows/ci.yml | .github/workflows/test-suites.yml | .github/workflows/playwright.yml | .github/actions/setup-workspace/* | .github/actions/start-postgres/* | .github/scripts/changed-areas.sh | .github/scripts/restore-postgres-image.sh | pnpm-lock.yaml | package.json)
       native=true
       compose=true
-      www=true
       all_packages=true
       ;;
     apps/desktop/* | scripts/pnpm*.mjs | scripts/setup-worktree*.mjs | \
@@ -68,16 +61,6 @@ while IFS= read -r file; do
     infra/compose/*) compose=true ;;
   esac
   case "$file" in
-    apps/www/* | docs/*) www=true ;;
-    packages/*)
-      package="${file#packages/}"
-      if [[ " ${WWW_PACKAGES} " == *" ${package%%/*} "* ]]; then www=true; fi
-      ;;
-    */* | *.md) ;;
-    # Root config every app builds with.
-    *) www=true ;;
-  esac
-  case "$file" in
     apps/*/package.json | packages/*/package.json) ;;
     .agents/* | .claude/* | apps/mobile/*) continue ;;
     # The production build checks the bundle budget; the other repo checks run on every pull request.
@@ -86,13 +69,13 @@ while IFS= read -r file; do
     # Other workflows build or run nothing the product suites test; their own tests run above.
     .github/workflows/ci.yml | .github/workflows/test-suites.yml | .github/workflows/playwright.yml) ;;
     .github/workflows/*) continue ;;
-    apps/www/* | docs/*) continue ;;
+    docs/*) continue ;;
     apps/web/* | apps/desktop/* | packages/ui-web/* | packages/chat-ui/*)
       web=true
       e2e=true
       continue
       ;;
-    apps/exact/* | apps/worker/* | infra/compose/* | packages/testkit/src/infra/*.test.ts | scripts/feature-map/*)
+    apps/worker/* | infra/compose/* | packages/testkit/src/infra/*.test.ts)
       web=true
       continue
       ;;
@@ -112,7 +95,6 @@ else
 fi
 echo "web=$web"
 echo "e2e=$e2e"
-echo "www=$www"
 echo "native=$native"
 echo "compose=$compose"
 echo "all_packages=$all_packages"

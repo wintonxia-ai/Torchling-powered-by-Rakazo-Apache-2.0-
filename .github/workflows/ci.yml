@@ -47,7 +47,6 @@ jobs:
       compose: ${{ steps.areas.outputs.compose }}
       web: ${{ steps.areas.outputs.web }}
       e2e: ${{ steps.areas.outputs.e2e }}
-      www: ${{ steps.areas.outputs.www }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -59,11 +58,8 @@ jobs:
       - id: areas
         run: bash .github/scripts/changed-areas.sh >> "$GITHUB_OUTPUT"
 
-  # Pull requests run these on Depot (.depot/workflows/ci.yml calls the same file), which leaves
-  # GitHub's runners for Web E2E, native computer, publishing and deploys.
   tests:
     name: Tests
-    if: github.event_name == 'push'
     uses: ./.github/workflows/test-suites.yml
     with:
       runner: ubuntu-latest
@@ -143,7 +139,6 @@ jobs:
     with:
       upload_artifacts: true
       e2e: ${{ needs.changes.outputs.e2e }}
-      www: ${{ needs.changes.outputs.www }}
 
   # Publishes sha-<commit> and edge alongside the checks, so the production deploy pulls the
   # image this run built instead of building on the production host.
