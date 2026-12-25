@@ -15,7 +15,13 @@ function enterpriseError(
   image: boolean,
 ) {
   if (send === gatewayRejection) return send;
-  if (image) return "当前模型无法识别图片，可以改为发送文件。";
+  if (image) {
+    const trimmed = send?.trim();
+    if (trimmed && /^[\p{Script=Han}][\p{Script=Han}，。！？、\d\s「」→]+$/u.test(trimmed)) {
+      return trimmed;
+    }
+    return "当前模型不支持直接看图，且企业模型池暂未配置可用的视觉桥接模型，可以改为发送文件。";
+  }
   const error = send ? normalizeRunError(send) : run;
   if (!error) return null;
   if (isInternalRunError(error.details)) return internalServiceMessage;

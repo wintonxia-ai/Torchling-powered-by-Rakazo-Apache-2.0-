@@ -22,6 +22,11 @@ import { shellDescription } from "../../tools/builtin-computer.tool-definition.j
 import { searchHistoryThisChat } from "../../tools/builtin-memory.tool-definition.js";
 import { scheduleCreateWithTeammates } from "../../tools/builtin-work.tool-definition.js";
 import {
+  COMFY_GENERATE_2D_TOOL,
+  COMFY_IMAGE_TO_3D_TOOL,
+  COMFY_SKILL_TOOL_NAMES,
+} from "../../tools/comfy-skill.tool-definition.js";
+import {
   filterBuiltinToolsForRun,
   filterBuiltinToolsForThread,
   ROUTINE_RUN_HIDDEN_TOOLS,
@@ -95,6 +100,7 @@ const PURCHASE_TOOL_NAMES = new Set(["request_purchase", "purchase_status", "pai
 
 export const BUILTIN_AGENT_TOOL_NAMES = new Set([
   ...storageNames,
+  ...COMFY_SKILL_TOOL_NAMES,
   ...builtinAgentTools.map((tool) => tool.name),
 ]);
 const BUILTIN_REASON_TOOL_NAMES: ReadonlySet<string> = new Set([
@@ -150,6 +156,8 @@ const BACKGROUND_DROPPED_TOOL_NAMES: ReadonlySet<string> = new Set([
   "message_agent",
   "generate_image",
   "generate_video",
+  "comfy_generate_2d",
+  "comfy_image_to_3d",
 ]);
 
 /** Delegation stays one level deep; account settings and direct replies remain the parent's. */
@@ -163,6 +171,8 @@ export const SUBAGENT_HIDDEN_TOOLS: ReadonlySet<string> = new Set([
   "update_bot",
   "update_preferences",
   "feedback",
+  "comfy_generate_2d",
+  "comfy_image_to_3d",
 ]);
 
 /** Cross-owner agent connections only exist for chat-linked bots, in turns that can talk. */
@@ -239,6 +249,10 @@ export function selectBuiltinToolsForRun(options: {
   paymentWalletEnabled?: boolean;
   mediaImagesEnabled?: boolean;
   mediaVideoEnabled?: boolean;
+  /** Local Comfy 2D image generation enabled only when gateway is configured and Bot holds active SK-701. */
+  comfyGenerate2dEnabled?: boolean;
+  /** Local Comfy image-to-3D enabled only when gateway is configured and Bot holds active SK-702. */
+  comfyImageTo3dEnabled?: boolean;
   /** The deployment configured paid data services. */
   paidServicesEnabled?: boolean;
   messagingChannelRun: boolean;
@@ -376,7 +390,23 @@ export function selectBuiltinToolsForRun(options: {
           tool.name === "schedule_create" ? scheduleCreateWithTeammates : tool,
         )
       : offered;
-  return withShellScreenTool(routed);
+  const allowComfy =
+    ownerStartedRun &&
+    options.trigger === "user" &&
+    !options.ownPromptOnly &&
+    !options.groupId &&
+    !options.messagingChannelRun;
+  const comfyTools = allowComfy
+    ? [
+        ...(options.comfyGenerate2dEnabled && !disabled.has(COMFY_GENERATE_2D_TOOL.name)
+          ? [COMFY_GENERATE_2D_TOOL]
+          : []),
+        ...(options.comfyImageTo3dEnabled && !disabled.has(COMFY_IMAGE_TO_3D_TOOL.name)
+          ? [COMFY_IMAGE_TO_3D_TOOL]
+          : []),
+      ]
+    : [];
+  return withShellScreenTool([...routed, ...comfyTools]);
 }
 
 /** Tools that open this bot's own screen, in the order the shell names them. */

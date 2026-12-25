@@ -5,13 +5,15 @@ import type { VisionBridgeAudit } from "@rakazo/contracts/stage-a";
 import { deadlineSignal, redactSecrets, sanitizeUtf16ForJson, sliceWellFormed } from "@rakazo/core";
 import { companyWorkspaceOrg } from "@rakazo/db";
 import { resolvedModelRunFields, resolveOrganizationModelKey } from "../runs/turn/run-model.js";
+import { PiAgentRuntime } from "../runtime/pi/pi-runtime.js";
 import { modelProviderAllowed, modelProviderAllowlist } from "./model-provider-allowlist.js";
-import { modelAcceptsImageInput, nativeVision } from "./model-vision.js";
+import { modelAcceptsImageInput } from "./model-vision.js";
 import type { RouterVisionConnection } from "./torchling-router/catalog.js";
 import {
   NO_VISION_BRIDGE_MESSAGE,
   routerVisionConnection,
   VISION_BRIDGE_FAILED_MESSAGE,
+  visionConnectionId,
 } from "./torchling-router/catalog.js";
 import type { Deps, Scope } from "./torchling-router/turn-routing.js";
 import { authorizedModel } from "./torchling-router/turn-routing.js";
@@ -298,7 +300,12 @@ function defaultBridgeInvoker(
     let raw = "";
     let done = false;
     let wireDigest: string | undefined;
-    for await (const event of deps.runtime.run(
+    // Run the read-only vision bridge on an isolated runtime without Stage-A outer-turn hooks
+    // (beforeOutbound would otherwise throw before the main turn enters withAuthorizedTurn) and
+    // never forward the outer turn's onProviderDispatch callback into the bridge sub-call.
+    const bridgeRuntime =
+      deps.runtime instanceof PiAgentRuntime ? deps.runtime.withoutStageA() : deps.runtime;
+    for await (const event of bridgeRuntime.run(
       {
         botId: input.botId,
         threadId: input.threadId,
@@ -315,7 +322,6 @@ function defaultBridgeInvoker(
           if (dispatchEvent.phase === "dispatch" && typeof dispatchEvent.body === "string") {
             wireDigest = createHash("sha256").update(dispatchEvent.body).digest("hex");
           }
-          await request.onProviderDispatch?.(dispatchEvent);
         },
       },
       { signal: input.signal },
@@ -343,7 +349,7 @@ async function resolveDefaultBridgeModel(
   choice: RouterVisionConnection,
   registerSecrets: (values: string[]) => void,
 ): Promise<AgentRunRequest["model"]> {
-  const connectionId = `organization:${choice.id}`;
+  const connectionId = visionConnectionId(choice);
   const data = await resolveOrganizationModelKey(
     deps,
     scope,
@@ -354,7 +360,6 @@ async function resolveDefaultBridgeModel(
   );
   return {
     ...resolvedModelRunFields(data),
-    ...(nativeVision(choice.provider, choice.modelId) ? { acceptsImages: true } : {}),
     acceptsImages: true,
     provider: choice.provider,
     id: choice.modelId,

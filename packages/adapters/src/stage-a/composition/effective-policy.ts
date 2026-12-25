@@ -73,7 +73,12 @@ export function evaluatePolicy(input: PolicyEvaluation) {
     calendarWrite && !input.group && privateCalendarWrite(action, actorId ?? "", calendar);
   // The core gate also bills media tools. A funded internal generation is
   // not an external delivery. Its native funding and authorization checks remain.
-  const media = !input.connector && (action === "generate_image" || action === "generate_video");
+  const media =
+    !input.connector &&
+    (action === "generate_image" ||
+      action === "generate_video" ||
+      action === "comfy_generate_2d" ||
+      action === "comfy_image_to_3d");
   const consequential =
     input.requiresApproval ||
     (input.connector && writes) ||

@@ -201,4 +201,119 @@ describe("routerVisionConnection", () => {
     const picked = await routerVisionConnection(db, "org-1", scope, { deps });
     expect(picked?.id).toBe("conn-chat-vision");
   });
+
+  it("discovers computer-role vision models (e.g. qwen4-35b-a3b) with organization:computer:<id> when main models are non-vision", async () => {
+    const allowedRecipient = aiRecipient({
+      provider: "openai-compatible",
+      baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      use: "model",
+    });
+    const db = {
+      $queryRaw: vi.fn(async (strings: TemplateStringsArray) => {
+        const sql = strings.join("?");
+        expect(sql).toContain("enterprise_role_models_with_access");
+        expect(sql).not.toContain("JOIN public.organization_model_connections");
+        return [
+          {
+            id: "cmy05vmng0000v522d0kjht86",
+            label: "qwen4-35b-a3b",
+            provider: "openai-compatible",
+            modelId: "qwen4-35b-a3b",
+            role: "computer",
+            position: 0,
+            supportsImages: true,
+          },
+          {
+            id: "pool_mimo",
+            label: "mimo-v2.6-flash",
+            provider: "xiaomi",
+            modelId: "mimo-v2.6-flash",
+            role: "main",
+            position: 0,
+            supportsImages: false,
+          },
+        ];
+      }),
+      aiDataConsent: {
+        findFirst: vi.fn(async ({ where }: { where: { recipientKey: string } }) =>
+          where.recipientKey === allowedRecipient?.key
+            ? { recipientKey: where.recipientKey }
+            : null,
+        ),
+      },
+    } as unknown as PrismaClient;
+
+    mockSelectedOrgConn.mockImplementation(async (_db, _scope, connectionId: string) => {
+      if (connectionId === "organization:computer:cmy05vmng0000v522d0kjht86") {
+        return { ciphertext: "cipher-qwen", secretId: "sec-qwen", supportsImages: true };
+      }
+      return null;
+    });
+
+    const secretStore = {
+      load: vi.fn(async () =>
+        JSON.stringify({
+          kind: "openai_compatible",
+          baseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+          apiKey: "sk-dashscope-test",
+          enterprise: { supportsImages: true },
+        }),
+      ),
+    };
+
+    const picked = await routerVisionConnection(db, "org_yansheng_prod", scope, { secretStore });
+    expect(picked).toMatchObject({
+      id: "cmy05vmng0000v522d0kjht86",
+      provider: "openai-compatible",
+      modelId: "qwen4-35b-a3b",
+      role: "computer",
+      connectionId: "organization:computer:cmy05vmng0000v522d0kjht86",
+      supportsImages: true,
+    });
+    expect(mockSelectedOrgConn).toHaveBeenCalledWith(
+      db,
+      scope,
+      "organization:computer:cmy05vmng0000v522d0kjht86",
+      "openai-compatible",
+      "qwen4-35b-a3b",
+    );
+  });
+
+  it("prefers main-role vision models ahead of computer-role vision models", async () => {
+    const db = {
+      $queryRaw: vi.fn(async () => [
+        {
+          id: "comp-1",
+          label: "Computer Vision",
+          provider: "openai-compatible",
+          modelId: "qwen4-35b-a3b",
+          role: "computer",
+          position: 0,
+          supportsImages: true,
+        },
+        {
+          id: "main-1",
+          label: "Main Vision",
+          provider: "openai-compatible",
+          modelId: "qwen4-max",
+          role: "main",
+          position: 0,
+          supportsImages: true,
+        },
+      ]),
+    } as unknown as PrismaClient;
+
+    mockSelectedOrgConn.mockResolvedValue({
+      ciphertext: "cipher",
+      secretId: "sec",
+      supportsImages: true,
+    });
+
+    const picked = await routerVisionConnection(db, "org-1", scope, { authorize: () => true });
+    expect(picked).toMatchObject({
+      id: "main-1",
+      role: "main",
+      connectionId: "organization:main-1",
+    });
+  });
 });

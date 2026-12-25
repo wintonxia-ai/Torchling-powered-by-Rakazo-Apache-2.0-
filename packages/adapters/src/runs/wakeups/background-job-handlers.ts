@@ -50,6 +50,8 @@ import {
 } from "../../devices/execution/device-invocations.js";
 import { retryConnectionCleanup } from "../../integrations/connection-cleanup.js";
 import type { ConnectorRegistry } from "../../integrations/connector-registry.js";
+import { pollComfySkillJob } from "../../media/comfy-skill-poll.js";
+import { COMFY_JOB_KIND } from "../../media/comfy-skill-tools.js";
 import { pollMediaVideo } from "../../media/media-video-poll.js";
 import {
   abandonRetainedConversation,
@@ -467,6 +469,14 @@ export function createBackgroundJobHandlers(deps: {
       );
     }),
     "media.poll": spaceWork(mediaJob, async (payload) => {
+      const effect = await deps.prisma.externalEffect.findUnique({
+        where: { id: payload.jobId },
+        select: { kind: true },
+      });
+      if (effect?.kind === COMFY_JOB_KIND) {
+        await pollComfySkillJob(deps, payload);
+        return;
+      }
       await pollMediaVideo(deps, payload);
     }),
     // A receipt belongs to a device's push token, not to a Space.

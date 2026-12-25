@@ -18,6 +18,7 @@ import {
 } from "@rakazo/db/stage-a";
 import { z } from "zod";
 import { readOnlyStorageNames } from "../../storage/storage.tool-definition.js";
+import { COMFY_SKILL_TOOL_NAMES } from "../../tools/comfy-skill.tool-definition.js";
 import { checkAction } from "../access/check-action.js";
 import { digest, reference } from "../intent/digest.js";
 import { discussionPosition } from "./discussion.prompt.js";
@@ -163,7 +164,9 @@ export async function resolveModel(
   }
   const selected = (
     await db.query(
-      `select c.id,c.provider,c."modelId" from (select id,provider,"modelId","organizationId" from torchling_governance.available_router_models union select id,provider,"modelId","organizationId" from torchling_governance.platform_reply_models) c where c."organizationId"=$1 and c.id=$2 and c.provider=$3 and c."modelId"=$4
+      `select c.id,c.provider,c."modelId",
+ (select e."supportsImages" from torchling_governance.enterprise_role_models e where e."organizationId"=$1 and e.role='main' and (e.alias=c.id or e.id=c.id) and e.provider=c.provider and e."modelId"=c."modelId" limit 1) as "supportsImages"
+ from (select id,provider,"modelId","organizationId" from torchling_governance.available_router_models union select id,provider,"modelId","organizationId" from torchling_governance.platform_reply_models) c where c."organizationId"=$1 and c.id=$2 and c.provider=$3 and c."modelId"=$4
  and exists(select 1 from public.member m where m."organizationId"=$1 and m."userId"=$5)
  and (exists(select 1 from torchling_governance.platform_reply_models m where m.id=c.id and m."organizationId"=$1)
  or exists(select 1 from public.space_members m where m."spaceId"=$6 and m."userId"=$5 and m."organizationModelConnectionId"=c.id))`,
@@ -171,7 +174,9 @@ export async function resolveModel(
     )
   ).rows[0];
   if (!selected) throw Error("模型未在本企业和工作区获准");
-  return { model: reference(model.id, "1", selected), vision: model.acceptsImages === true };
+  const { supportsImages, ...refData } = selected;
+  const vision = supportsImages === false ? false : model.acceptsImages === true;
+  return { model: reference(model.id, "1", refData), vision };
 }
 // Group authorization never joins the bot's home workspace. Resolve the running
 // mention again for every outbound check, including the serialized wire guard.
@@ -426,6 +431,7 @@ export function facts(
   model: Ref,
   funded = false,
   storageRead = false,
+  comfySkill = false,
 ): AccessFacts {
   const { member, row, identity, position } = b;
   const validUntil = new Date(Date.now() + 60000).toISOString();
@@ -433,9 +439,12 @@ export function facts(
     storageRead &&
     (s.channel === "native" || s.channel === "supervision") &&
     readOnlyStorageNames.has(effect.action);
+  const authorizedComfySkill =
+    comfySkill && s.channel === "native" && COMFY_SKILL_TOOL_NAMES.has(effect.action);
   const permitted =
     (["read", "send"].includes(effect.action) ||
       (funded && s.channel === "native" && !row.owner_id) ||
+      authorizedComfySkill ||
       readOnlyStorage) &&
     sameRef(identity, effect.target);
   const target = {
@@ -464,7 +473,12 @@ export function facts(
     access: permitted
       ? s.channel === "supervision"
         ? ["read", "send", "supervise", ...(readOnlyStorage ? [effect.action] : [])]
-        : ["read", "send", "service", ...(funded || readOnlyStorage ? [effect.action] : [])]
+        : [
+            "read",
+            "send",
+            "service",
+            ...(funded || readOnlyStorage || authorizedComfySkill ? [effect.action] : []),
+          ]
       : [],
     supervisionStore: s.channel === "supervision" ? "separate-encrypted" : undefined,
     domain: "execution",
@@ -609,6 +623,7 @@ export async function checkedFacts(
   model: Ref,
   funded = false,
   storageRead = false,
+  comfySkill = false,
 ) {
   const child = ctx.ancestors.length === 2;
   const assignment =
@@ -647,7 +662,7 @@ and w.thread_id is null and w.message_id is null`,
           ],
         )
       : null;
-  const checked = facts(ctx.scope, fresh, action, model, funded, storageRead);
+  const checked = facts(ctx.scope, fresh, action, model, funded, storageRead, comfySkill);
   if (assignment?.rowCount === 1 && ctx.trace.workId)
     checked.grants = [
       ...checked.grants,

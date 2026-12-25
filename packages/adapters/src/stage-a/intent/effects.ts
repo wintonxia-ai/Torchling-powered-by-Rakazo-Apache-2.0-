@@ -91,6 +91,8 @@ export function classifyEffect(args: Arguments, policy: Policy) {
       [
         "generate_image",
         "generate_video",
+        "comfy_generate_2d",
+        "comfy_image_to_3d",
         "computer_observe",
         "browser_snapshot",
         "list_files",

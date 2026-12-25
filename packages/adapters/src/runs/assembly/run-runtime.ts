@@ -51,6 +51,7 @@ import { IntegrationProviderSettings } from "../../integrations/integration-prov
 import { McpEventClient } from "../../mcp/events/event-client.js";
 import { McpConnector, mcpStdioOptionsFromEnv } from "../../mcp/mcp-connector.js";
 import { McpOAuthBroker } from "../../mcp/mcp-oauth.js";
+import { reconcileComfyJobs } from "../../media/comfy-skill-poll.js";
 import { reconcileMediaVideos } from "../../media/media-video-poll.js";
 import { createMessagingContextLoader } from "../../messaging/messaging-context.js";
 import { MessagingDelivery } from "../../messaging/messaging-delivery.js";
@@ -480,6 +481,7 @@ export function createRunReconciler(
       reconcileCloudAgents({ prisma, jobs, cloudAgent, userCloudAgents: deps.userCloudAgents }),
     reconcilePurchases: () => reconcilePurchases({ prisma, jobs, paymentWallet }),
     reconcileMediaVideos: () => reconcileMediaVideos({ prisma, jobs, mediaGeneration }),
+    reconcileComfyJobs: () => reconcileComfyJobs({ prisma, jobs, events: deps.events }),
     reconcileComputerUpdates: () => reconcileComputerUpdates({ prisma, jobs, events: deps.events }),
     reconcileSecurityEventRetention: createSecurityEventPruner(
       prisma,

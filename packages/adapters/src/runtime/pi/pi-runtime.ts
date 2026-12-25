@@ -122,6 +122,15 @@ export class PiAgentRuntime implements AgentRuntime {
       : undefined;
   }
 
+  /** Clone this runtime without Stage-A outer-turn hooks or session recording (for read-only sub-calls like vision bridge). */
+  withoutStageA(): PiAgentRuntime {
+    if (!this.stageA && !this.sessionRecorder) return this;
+    return new PiAgentRuntime({
+      modelFetch: this.modelFetch,
+      modelCallObserver: this.modelCallObserver,
+    });
+  }
+
   describe() {
     return {
       id: "pi",

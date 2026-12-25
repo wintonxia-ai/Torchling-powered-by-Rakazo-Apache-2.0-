@@ -6,6 +6,7 @@ import {
   storedImageMimeType,
 } from "@rakazo/contracts";
 import { blocksToAgentHistoryText, textWithoutQuoteComments } from "@rakazo/core";
+import { companyWorkspaceOrg } from "@rakazo/db";
 import { MODEL_IMAGE_MAX_RAW_BYTES, prepareImageForModel } from "../../media/tool-result-image.js";
 import { attachmentText } from "../../storage/attachment-text.js";
 import { listCurrentTurnFiles } from "../../storage/thread-artifacts.js";
@@ -46,6 +47,21 @@ export async function settleSteeringAttachmentLoads<TImage, TFile>(
   };
 }
 
+type ImageLikeBlock = Extract<MessageBlock, { kind: "image" | "file" }>;
+
+/**
+ * In enterprise workspaces, image files sent even as plain file attachments (e.g. historical
+ * fallback sends) are still eligible for image loading and automatic vision-bridge OCR.
+ */
+function isLoadableImageBlock(block: MessageBlock): block is ImageLikeBlock {
+  if (block.kind === "image") return true;
+  return (
+    Boolean(companyWorkspaceOrg()) &&
+    block.kind === "file" &&
+    isAttachmentImageMimeType(block.mimeType)
+  );
+}
+
 export async function loadCurrentTurnImages(
   deps: ExecutorDeps,
   blocks: MessageBlock[] | undefined,
@@ -60,9 +76,7 @@ export async function loadCurrentTurnImages(
   },
 ) {
   if (!deps.artifacts || !blocks?.length) return undefined;
-  const imageBlocks = blocks.filter(
-    (block): block is Extract<MessageBlock, { kind: "image" }> => block.kind === "image",
-  );
+  const imageBlocks = blocks.filter(isLoadableImageBlock);
   if (!imageBlocks.length) return undefined;
 
   const rows = await deps.prisma.artifact.findMany({
@@ -129,9 +143,7 @@ async function loadTurnImagesWithinBudget(
   /** Image blocks in attachment order. `unavailable` means the bytes could not be read. */
   outcomes: Array<{ name: string; unavailable: boolean }>;
 }> {
-  const imageBlocks = blocks.filter(
-    (block): block is Extract<MessageBlock, { kind: "image" }> => block.kind === "image",
-  );
+  const imageBlocks = blocks.filter(isLoadableImageBlock);
   const empty = {
     images: [] as NonNullable<AgentRunRequest["currentTurnImages"]>,
     bytes: 0,
@@ -324,7 +336,7 @@ export async function withRecentTurnImages(
     const entry = history[index];
     if (!entry?.id || entry.role !== "user" || entry.id === options.skipMessageId) continue;
     const blocks = blocksByMessageId.get(entry.id);
-    if (!blocks?.some((block) => block.kind === "image")) continue;
+    if (!blocks?.some(isLoadableImageBlock)) continue;
     turns += 1;
     if (remainingImages <= 0 || remainingBytes <= 0) break;
     const loaded = await loadTurnImagesWithinBudget(deps, blocks, context, {

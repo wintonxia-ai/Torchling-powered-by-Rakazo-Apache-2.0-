@@ -108,7 +108,7 @@ export async function assertThreadImageInput(
     selected.connectionId?.startsWith(ORGANIZATION_MODEL_CONNECTION_PREFIX)
       ? await selectedOrganizationModelConnection(
           prisma,
-          actor,
+          { ...actor, botId },
           selected.connectionId,
           provider,
           id,
@@ -122,16 +122,29 @@ export async function assertThreadImageInput(
         : running
           ? overrideCredential
           : selected.credential;
-  if (organizationConnection && supportsImages === undefined) {
-    const secret = configuration
-      ? await readModelSecret(configuration.secrets, organizationConnection)
-      : undefined;
-    supportsImages = secret
-      ? connectionModelSettings(secret, provider, id, {
-          defaultModel: id,
-          supportsImages: organizationConnection.supportsImages,
-        }).images
-      : (organizationConnection.supportsImages ?? undefined);
+  if (organizationConnection) {
+    const enterpriseOrg = Boolean(companyWorkspaceOrg());
+    if (enterpriseOrg || supportsImages === undefined) {
+      const secret = configuration
+        ? await readModelSecret(configuration.secrets, organizationConnection)
+        : undefined;
+      const resolvedOrgImages = secret
+        ? connectionModelSettings(secret, provider, id, {
+            defaultModel: id,
+            supportsImages: organizationConnection.supportsImages,
+            enterprise: enterpriseOrg,
+          }).images
+        : (organizationConnection.supportsImages ?? undefined);
+      if (enterpriseOrg) {
+        if (resolvedOrgImages === false || organizationConnection.supportsImages === false) {
+          supportsImages = false;
+        } else if (supportsImages === undefined) {
+          supportsImages = resolvedOrgImages;
+        }
+      } else {
+        supportsImages = resolvedOrgImages;
+      }
+    }
   }
   if (supportsImages === undefined && configuration && credential) {
     // A model the catalog cannot describe reads images when its settings say so; without

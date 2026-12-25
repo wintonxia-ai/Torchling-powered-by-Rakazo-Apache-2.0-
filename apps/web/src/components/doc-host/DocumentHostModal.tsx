@@ -45,11 +45,20 @@ import { editors } from "./registry";
 import type { Annotation, EditorSessionHandle, FileReference, SavePayload, Ticket } from "./types";
 import { canEdit, visibleLabel } from "./types";
 
-const diskLabels = new Map([
+const sourceLabels = new Map([
   ["private_disk", "私人空间"],
   ["project_disk", "项目空间"],
   ["company_disk", "企业公共空间"],
   ["ai_org_disk", "AI 组织空间"],
+  ["workbench_conversation", "工作台会话"],
+  ["public_bot_conversation", "公共助手会话"],
+  ["group_chat", "群聊会话"],
+  ["direct_dialogue", "私聊对话"],
+  ["bot_knowledge", "智能体知识库"],
+  ["work_order", "工作单"],
+  ["work_delivery", "工作交付"],
+  ["enterprise_standard", "企业规范"],
+  ["ai_org_charter", "AI 组织纲领"],
 ]);
 
 const style = `
@@ -201,7 +210,7 @@ function DocumentHost({ file, close, surface = "modal", onExpandModal, onBackToD
   const [target, choose] = useState("");
   const destinations = usePreviewTargets(t, file.space);
   const selected = destinations.find((d) => d.value === target);
-  const sourceLabel = t && (diskLabels.get(t.sourceLabel) ?? visibleLabel(t.sourceLabel));
+  const sourceLabel = t && (sourceLabels.get(t.sourceLabel) ?? visibleLabel(t.sourceLabel));
   const writable =
     t && canEdit(t) && !fallback && editors.resolve(t)?.capabilities.includes("edit");
   const reset = useCallback(() => {

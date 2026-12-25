@@ -975,7 +975,7 @@ export function mountTorchlingPlatform(
       memberLifecycle(c, org, routerDeps, await sameSession(c.req.raw)),
     );
   const workspaces = new Hono();
-  mountCompanyWorkspaces(workspaces, pool, origin, prisma, sameSession);
+  mountCompanyWorkspaces(workspaces, pool, origin, prisma, sameSession, routerDeps.secrets);
   mountCompany(workspaces);
   const business = isolatedDrafts || Boolean(mounted?.live.policies && v3Modules);
   if (business) mountDialogues(app, pool, origin, sameSession, events);

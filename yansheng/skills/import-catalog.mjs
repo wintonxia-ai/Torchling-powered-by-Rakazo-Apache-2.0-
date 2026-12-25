@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 const dbRequire = createRequire(new URL("../../packages/db/package.json", import.meta.url));
 const { Pool } = dbRequire("pg");
@@ -12,10 +14,30 @@ const org = process.env.TORCHLING_COMPANY_WORKSPACE_ORG,
   connectionString = process.env.DATABASE_URL;
 if (!org || !connectionString)
   throw Error("Set the target DATABASE_URL and TORCHLING_COMPANY_WORKSPACE_ORG explicitly.");
+const args = process.argv.slice(2);
+const extraCatalogUrls = [];
+for (let i = 0; i < args.length; i++) {
+  if (args[i] === "--include-comfy") {
+    extraCatalogUrls.push(new URL("./catalog.comfy.v1.json", import.meta.url));
+  } else if (args[i] === "--extra" && args[i + 1]) {
+    extraCatalogUrls.push(pathToFileURL(path.resolve(args[++i])));
+  }
+}
+if (process.env.TORCHLING_SKILL_EXTRA_CATALOGS) {
+  for (const raw of process.env.TORCHLING_SKILL_EXTRA_CATALOGS.split(",").map((s) => s.trim())) {
+    if (raw) extraCatalogUrls.push(new URL(raw, import.meta.url));
+  }
+}
 const file = new URL("./catalog.v1.json", import.meta.url);
 const source = JSON.parse(await readFile(file, "utf8"));
-const revisions = JSON.parse(await readFile(new URL("./catalog.v1.0.1.json", import.meta.url), "utf8"));
+const revisions = JSON.parse(
+  await readFile(new URL("./catalog.v1.0.1.json", import.meta.url), "utf8"),
+);
 source.packages.push(...revisions.packages);
+for (const extraUrl of extraCatalogUrls) {
+  const extra = JSON.parse(await readFile(extraUrl, "utf8"));
+  if (Array.isArray(extra.packages)) source.packages.push(...extra.packages);
+}
 const sha = (text) => createHash("sha256").update(text).digest("hex");
 const yaml = (text) => {
   const doc = parseDocument(text, { uniqueKeys: true });

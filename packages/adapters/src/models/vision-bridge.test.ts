@@ -2,7 +2,9 @@ import type { AgentInputImage, AgentRunRequest } from "@rakazo/adapter-kit";
 import { ExecutionContextSchema, StepLayersSchema } from "@rakazo/contracts/stage-a";
 import type { PrismaClient } from "@rakazo/db";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { PiAgentRuntime } from "../runtime/pi/pi-runtime.js";
 import { checkAction } from "../stage-a/access/check-action.js";
+import { stageAHooks } from "../stage-a/access/dispatch-guard.js";
 import { action, facts, ref, subject } from "../stage-a/access/fixture.js";
 import { checkBody, conversation, encodeConversation } from "../stage-a/composition/outbound.js";
 import { buildStepRequest, checkModelData } from "../stage-a/schedule/step-request.js";
@@ -404,6 +406,94 @@ describe("bridgeTurnImages", () => {
     expect(result.status).toBe("no_vision_model");
     if (result.status !== "bridged") {
       expect(result.reply).toBe(NO_VISION_BRIDGE_MESSAGE);
+    }
+  });
+
+  it("isolates defaultBridgeInvoker from Stage-A beforeOutbound and does not forward outer onProviderDispatch", async () => {
+    const outerDispatch = vi.fn(() => {
+      throw new Error("outer onProviderDispatch must not run during vision bridge");
+    });
+    const modelFetch = vi.fn(async () => {
+      const sse = [
+        'data: {"id":"cmpl-1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant","content":"### 图片 #1\\n- 关键可见文字逐字 OCR 摘录：YS-W3H-IMG-8842 | 总价 1,286,500 | 有效期 2027-06-30"},"finish_reason":null}]}\n\n',
+        'data: {"id":"cmpl-1","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":20,"total_tokens":30}}\n\n',
+        "data: [DONE]\n\n",
+      ].join("");
+      return new Response(sse, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    });
+    const piRuntime = new PiAgentRuntime({ stageA: stageAHooks, modelFetch });
+    const baseDeps = makeDeps({ scripted: false });
+    const deps: Deps = {
+      ...baseDeps,
+      prisma: {
+        ...baseDeps.prisma,
+        organizationModelConnection: {
+          findFirst: vi.fn(async () => ({
+            ciphertext: "cipher-qwen",
+            secretId: "sec-qwen",
+            supportsImages: true,
+          })),
+        },
+        $transaction: vi.fn(),
+      } as unknown as PrismaClient,
+      secretStore: {
+        load: vi.fn(async () =>
+          JSON.stringify({
+            kind: "openai_compatible",
+            baseUrl: "https://dashscope.example.test/compatible-mode/v1",
+            apiKey: "sk-test-bridge-key",
+            enterprise: { supportsImages: true },
+          }),
+        ),
+      } as unknown as Deps["secretStore"],
+      runtime: piRuntime,
+    };
+    const image: AgentInputImage = {
+      name: "quote-ys-w3h.png",
+      mimeType: "image/png",
+      data: pngBytes(800, 450),
+    };
+    const request: AgentRunRequest = {
+      ...makeRequest([image]),
+      onProviderDispatch: outerDispatch,
+    };
+    const result = await bridgeTurnImages(
+      deps,
+      "org_yansheng_prod",
+      baseScope,
+      request,
+      new AbortController().signal,
+      {
+        selectVisionConnection: async () => ({
+          id: "cmy05vmng0000v522d0kjht86",
+          label: "qwen4-35b-a3b",
+          provider: "openai-compatible",
+          modelId: "qwen4-35b-a3b",
+          role: "computer",
+          connectionId: "organization:computer:cmy05vmng0000v522d0kjht86",
+          supportsImages: true,
+        }),
+        resolveBridgeModel: async (_d, _s, choice) => ({
+          provider: choice.provider,
+          id: choice.modelId,
+          connectionId: choice.connectionId,
+          baseUrl: "https://dashscope.example.test/compatible-mode/v1",
+          apiKey: "sk-test-bridge-key",
+          acceptsImages: true,
+        }),
+      },
+    );
+    expect(result.status).toBe("bridged");
+    expect(outerDispatch).not.toHaveBeenCalled();
+    expect(modelFetch).toHaveBeenCalledOnce();
+    if (result.status === "bridged") {
+      expect(result.summary).toContain("YS-W3H-IMG-8842");
+      expect(result.summary).toContain("1,286,500");
+      expect(result.summary).toContain("2027-06-30");
+      expect(result.audit.bridgeModel).toBe("qwen4-35b-a3b");
     }
   });
 });

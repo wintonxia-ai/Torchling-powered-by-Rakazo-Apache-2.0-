@@ -699,15 +699,25 @@ describe("enterprise image admission with vision bridge", () => {
 
   function enterprisePrisma(options: {
     manual: boolean;
+    mainModel?: { id: string; provider: string; modelId: string; supportsImages?: boolean };
     visionModels: Array<{
       id: string;
       label: string;
       provider: string;
       modelId: string;
+      role?: string;
+      position?: number;
       supportsImages: boolean;
     }>;
     consented?: boolean;
+    onBypassToggle?: (bypass: string) => void;
   }) {
+    const main = options.mainModel ?? {
+      id: "conn-text-only",
+      provider: "openai-compatible",
+      modelId: "deepseek-v3",
+      supportsImages: false,
+    };
     const allowedRecipient = aiRecipient({
       provider: "openai-compatible",
       baseUrl: "https://vision.example.test/v1",
@@ -733,28 +743,51 @@ describe("enterprise image admission with vision bridge", () => {
       },
       $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
         const sql = strings.join("?");
+        if (sql.includes("set_config('app.rls_bypass'")) {
+          if (sql.includes("'on'")) options.onBypassToggle?.("on");
+          else options.onBypassToggle?.(String(values[0] ?? "off"));
+          return [];
+        }
+        if (sql.includes("current_setting('app.rls_bypass'")) {
+          return [{ bypass: "off", key: "", login: "rakazo_app" }];
+        }
         if (sql.includes("platform_reply_models")) {
           return [
             {
-              id: "conn-text-only",
-              provider: "openai-compatible",
-              modelId: "deepseek-v3",
+              id: main.id,
+              provider: main.provider,
+              modelId: main.modelId,
               manual: options.manual,
             },
           ];
         }
-        if (sql.includes("available_router_models")) {
+        if (
+          sql.includes('SELECT r.id, r."organizationId"') ||
+          sql.includes("available_router_models")
+        ) {
           return options.visionModels;
         }
         if (sql.includes("bot_access_workspace")) {
           return [{ space: "space" }];
         }
         if (sql.includes("enterprise_role_models_with_access")) {
-          const modelId = values.find((v) => v === "deepseek-v3" || v === "qwen3.5-plus");
-          if (modelId === "qwen3.5-plus") {
-            return [{ ciphertext: "cipher-vision", secretId: "sec-vision", supportsImages: true }];
+          const visionMatch = options.visionModels.find((m) => values.includes(m.modelId));
+          if (visionMatch) {
+            return [
+              {
+                ciphertext: "cipher-vision",
+                secretId: "sec-vision",
+                supportsImages: visionMatch.supportsImages,
+              },
+            ];
           }
-          return [{ ciphertext: "cipher-text", secretId: "sec-text", supportsImages: false }];
+          return [
+            {
+              ciphertext: "cipher-text",
+              secretId: "sec-text",
+              supportsImages: main.supportsImages ?? false,
+            },
+          ];
         }
         return [];
       }),
@@ -849,5 +882,58 @@ describe("enterprise image admission with vision bridge", () => {
       status: 409,
       message: NO_VISION_BRIDGE_MESSAGE,
     });
+  });
+
+  it("toggles RLS bypass inside interactive tx and admits mimo-v2.6-flash (supportsImages=false) via computer-role vision bridge", async () => {
+    vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+    vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org-enterprise");
+    const toggles: string[] = [];
+    const prisma = enterprisePrisma({
+      manual: false,
+      mainModel: {
+        id: "reply_mimo",
+        provider: "xiaomi",
+        modelId: "mimo-v2.6-flash",
+        supportsImages: false,
+      },
+      visionModels: [
+        {
+          id: "cmy05vmng0000v522d0kjht86",
+          label: "qwen4-35b-a3b",
+          provider: "openai-compatible",
+          modelId: "qwen4-35b-a3b",
+          role: "computer",
+          position: 0,
+          supportsImages: true,
+        },
+      ],
+      onBypassToggle: (state) => toggles.push(state),
+    });
+    const daqingConfig = {
+      deployment: null,
+      secrets: {
+        load: vi.fn(async (_cipher: string, secretId: string) =>
+          secretId === "sec-vision"
+            ? JSON.stringify({
+                kind: "openai_compatible",
+                baseUrl: "https://vision.example.test/v1",
+                apiKey: "sk-dashscope-test",
+                enterprise: { supportsImages: true },
+              })
+            : JSON.stringify({
+                kind: "api_key",
+                key: "sk-xiaomi-test",
+                enterprise: { supportsImages: false },
+              }),
+        ),
+      },
+    };
+    await expect(
+      runAsTenant(actor, () =>
+        assertThreadImageInput(prisma, actor, "bot", image, undefined, daqingConfig),
+      ),
+    ).resolves.toBeUndefined();
+    expect(toggles).toContain("on");
+    expect(toggles.at(-1)).toBe("off");
   });
 });

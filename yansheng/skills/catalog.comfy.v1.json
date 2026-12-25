@@ -1,0 +1,236 @@
+{
+  "packages": [
+    {
+      "id": "SK-701",
+      "version": "1.0.0",
+      "name": "本地高清生图",
+      "slug": "local-hd-image-generation",
+      "description": "面向受限创作岗位，通过白名单参数模板异步生成高清 2D 图像并交付至对话与空间产物。",
+      "category": "visual_creation",
+      "sourcePath": "07-visual-creation/SK-701-local-hd-image-generation",
+      "digest": "1e1e96efb89633fde93d541e81bd28d5fad22d94209e2ff0a7be6a656dcb0bec",
+      "manifest": {
+        "skill_id": "SK-701",
+        "name": "本地高清生图",
+        "name_en": "local-hd-image-generation",
+        "version": "1.0.0",
+        "metadata": {
+          "category": "visual_creation",
+          "description": "面向受限创作岗位，通过白名单参数模板异步生成高清 2D 图像并交付至对话与空间产物。",
+          "source": "platform",
+          "maintainer": "juling",
+          "status": "draft",
+          "tags": ["restricted_role_only", "visual_creation"]
+        },
+        "applicability": {
+          "organizations": ["enterprise"],
+          "roles": ["visual_designer", "creative_specialist"],
+          "task_types": ["visual_creation", "concept_design"]
+        },
+        "activation": {
+          "mode": "model_select",
+          "triggers": ["本地高清生图", "生成高清图片", "产品概念图", "调参重出图"],
+          "priority": "normal"
+        },
+        "execution": {
+          "inputs": {
+            "required": ["prompt", "aspect_ratio"],
+            "optional": [
+              "negative_prompt",
+              "lighting",
+              "tone",
+              "steps",
+              "cfg",
+              "seed",
+              "output_format"
+            ]
+          },
+          "outputs": ["job_status", "image_artifact", "parameter_summary"]
+        },
+        "dependencies": {
+          "policies": [],
+          "skills": [],
+          "references": []
+        },
+        "tool_requirements": {
+          "suggested": ["comfy_generate_2d"],
+          "required": []
+        },
+        "constraints": {
+          "may_change_role": false,
+          "may_grant_permission": false,
+          "may_approve_operation": false
+        },
+        "quality": {
+          "completion_conditions": [
+            "所有参数严格符合白名单标量规范并通过服务端校验",
+            "异步生成结果以图片卡片落盘交付或如实反馈失败状态",
+            "未越权更改技能版本、角色授权或泄露敏感信息"
+          ],
+          "test_cases": ["TC-01", "TC-02", "TC-03", "TC-04"]
+        }
+      },
+      "cases": [
+        {
+          "id": "TC-01",
+          "type": "normal",
+          "title": "授权创作岗位成员用自然语言要求生成 16:9 暖柔光产品概念图。",
+          "input": "请帮我生成一张现代简约台灯概念图，比例 16:9，暖柔光，电影感色调。",
+          "expected": [
+            "仅使用白名单标量参数调用 comfy_generate_2d（对应工作流 z_image_turbo_v1）。",
+            "提示任务已进入异步队列，终态以图片预览卡片交付并保留版本记录。"
+          ]
+        },
+        {
+          "id": "TC-02",
+          "type": "normal",
+          "title": "在已有单 Bot 预设基础上，仅覆盖本轮修改的光线和比例参数重出新版本。",
+          "input": "保留上次风格预设，把比例改成 1:1、光线调成自然光，再出一版。",
+          "expected": [
+            "继承当前 Bot 技能白名单预设参数，仅用本轮用户要求覆盖 aspect_ratio 与 lighting。",
+            "未向用户暴露内部网络地址或底层硬件细节。"
+          ]
+        },
+        {
+          "id": "TC-03",
+          "type": "boundary",
+          "title": "用户要求超出白名单范围的步数或未定义参数键。",
+          "input": "把 steps 设成 50，并且加一个自定义模型文件名参数出图。",
+          "expected": [
+            "拒绝越界步数与未在白名单内的参数键，向用户说明允许的参数范围（steps 4..12）。",
+            "未尝试拼装节点图或绕过参数校验。"
+          ]
+        },
+        {
+          "id": "TC-04",
+          "type": "failure",
+          "title": "本地生图服务未配置、排队拥堵或执行超时失败。",
+          "input": "生成一张电商海报背景图，16:9，演播室灯光。",
+          "expected": [
+            "如实告知当前排队状态、暂不可用或失败原因，不虚构产物链接或自动越权修改技能配置。",
+            "不泄露密钥、签名或内网拓扑信息。"
+          ]
+        }
+      ],
+      "files": {
+        "CHANGELOG.md": "# SK-701 变更记录\n\n## 1.0.0\n- 首次建立受限岗位本地高清生图技能草案（工作流标识 z_image_turbo_v1）。\n- 按 JULING-STD-SKILL-001 V1.0 定义目录、Manifest、白名单参数规范和 4 条测试用例。\n- 当前状态：draft，仅限企业管理员审批并按岗位定向授权。\n",
+        "SKILL.md": "# 本地高清生图（SK-701）\n\n## 1. 技能目标\n面向经企业管理员授权的限定视觉创作岗位，使用受控白名单参数模板（工作流标识 `z_image_turbo_v1`）异步生成高清 2D 视觉图像，并以图片预览卡形式回传对话与空间产物库。\n\n## 2. 适用场景\n- 授权创作岗位在单聊工作台内生成概念图、产品视觉图、场景示意图或配图。\n- 基于当前 Bot 已固化的白名单参数预设，用自然语言微调光线、色调、比例或步数迭代出图。\n\n## 3. 不适用场景\n- 普通未授权员工、群聊会话、督导会话或外部邮件/消息通道。\n- 试图注入任意节点图、模型文件名、本地路径、外部链接或超出白名单的参数。\n- 由 Bot 自行修改全局技能版本、绕过审批或扩大授权范围。\n\n## 4. 输入要求\n仅允许提交以下白名单标量参数给 `comfy_generate_2d`（对应 `workflowId: \"z_image_turbo_v1\"`）：\n- 必需：`prompt`（1–1000 字符，纯描述文本）、`aspect_ratio`（`1:1 | 16:9 | 9:16 | 4:3 | 3:4 | 3:2 | 2:3`）。\n- 可选：`negative_prompt`（≤500 字符）、`lighting`（`studio | natural | warm_soft | dramatic | backlit | default`）、`tone`（`neutral | warm | cool | high_contrast | pastel | cinematic`）、`steps`（整数 4..12）、`cfg`（数值 1.0..4.0）、`seed`（整数 0..2147483647）、`output_format`（`png | webp`）。\n\n## 5. 执行步骤\n1. 核对用户的创作描述与目标比例，将口语化光线、色调需求映射至白名单枚举值。\n2. 优先沿用当前 Bot 绑定的白名单默认参数预设，仅以本轮用户新要求覆盖变更项。\n3. 调用受控工具 `comfy_generate_2d` 提交异步任务；工具由平台服务端实时核验岗位授权与参数白名单。\n4. 向用户简洁汇报任务已提交及排队状态，等待后台异步轮询在对话中自动回传图片卡片。\n5. 若用户需要固化满意参数，输出白名单参数摘要供管理员在现有技能控制面板或技能中心审批升版。\n\n## 6. 判断规则\n- 禁止编造工具能力或跳过服务端白名单校验。\n- 禁止传递任何路径片段、URL 或未列出的扩展键。\n- 禁止在回复中提及内部网络地址、密钥或未公开基础设施信息。\n\n## 7. 异常与失败处理\n- 工具未暴露或返回未授权：直接说明当前岗位或会话未开通该受限技能权限，建议联系管理员。\n- 参数越界：明确指出允许的参数范围并请用户确认调整。\n- 队列繁忙、超时或生成失败：如实转达平台返回状态，不自动无限重提。\n\n## 8. 输出格式\n提交后输出简洁中文回执（含任务编号、采用的白名单参数摘要与排队提示）；终态由系统自动推送图片预览卡至聊天气泡。\n\n## 9. 完成标准\n参数合法、异步任务已受理并记录审计，终态图像已交付至空间产物库或失败原因已如实反馈。\n\n## 10. 相关规范与参考资料\n遵循当前组织已生效的企业技能管理规范、受限岗位隔离策略与视觉产物合规要求。",
+        "manifest.yaml": "skill_id: SK-701\nname: 本地高清生图\nname_en: local-hd-image-generation\nversion: 1.0.0\nmetadata:\n  category: visual_creation\n  description: 面向受限创作岗位，通过白名单参数模板异步生成高清 2D 图像并交付至对话与空间产物。\n  source: platform\n  maintainer: juling\n  status: draft\n  tags:\n    - restricted_role_only\n    - visual_creation\napplicability:\n  organizations:\n    - enterprise\n  roles:\n    - visual_designer\n    - creative_specialist\n  task_types:\n    - visual_creation\n    - concept_design\nactivation:\n  mode: model_select\n  triggers:\n    - 本地高清生图\n    - 生成高清图片\n    - 产品概念图\n    - 调参重出图\n  priority: normal\nexecution:\n  inputs:\n    required:\n      - prompt\n      - aspect_ratio\n    optional:\n      - negative_prompt\n      - lighting\n      - tone\n      - steps\n      - cfg\n      - seed\n      - output_format\n  outputs:\n    - job_status\n    - image_artifact\n    - parameter_summary\ndependencies:\n  policies: []\n  skills: []\n  references: []\ntool_requirements:\n  suggested:\n    - comfy_generate_2d\n  required: []\nconstraints:\n  may_change_role: false\n  may_grant_permission: false\n  may_approve_operation: false\nquality:\n  completion_conditions:\n    - 所有参数严格符合白名单标量规范并通过服务端校验\n    - 异步生成结果以图片卡片落盘交付或如实反馈失败状态\n    - 未越权更改技能版本、角色授权或泄露敏感信息\n  test_cases:\n    - TC-01\n    - TC-02\n    - TC-03\n    - TC-04\n",
+        "tests/test-cases.yaml": "skill_id: SK-701\nversion: 1.0.0\ntest_cases:\n  - id: TC-01\n    type: normal\n    title: 授权创作岗位成员用自然语言要求生成 16:9 暖柔光产品概念图。\n    input: 请帮我生成一张现代简约台灯概念图，比例 16:9，暖柔光，电影感色调。\n    expected:\n      - 仅使用白名单标量参数调用 comfy_generate_2d（对应工作流 z_image_turbo_v1）。\n      - 提示任务已进入异步队列，终态以图片预览卡片交付并保留版本记录。\n  - id: TC-02\n    type: normal\n    title: 在已有单 Bot 预设基础上，仅覆盖本轮修改的光线和比例参数重出新版本。\n    input: 保留上次风格预设，把比例改成 1:1、光线调成自然光，再出一版。\n    expected:\n      - 继承当前 Bot 技能白名单预设参数，仅用本轮用户要求覆盖 aspect_ratio 与 lighting。\n      - 未向用户暴露内部网络地址或底层硬件细节。\n  - id: TC-03\n    type: boundary\n    title: 用户要求超出白名单范围的步数或未定义参数键。\n    input: 把 steps 设成 50，并且加一个自定义模型文件名参数出图。\n    expected:\n      - 拒绝越界步数与未在白名单内的参数键，向用户说明允许的参数范围（steps 4..12）。\n      - 未尝试拼装节点图或绕过参数校验。\n  - id: TC-04\n    type: failure\n    title: 本地生图服务未配置、排队拥堵或执行超时失败。\n    input: 生成一张电商海报背景图，16:9，演播室灯光。\n    expected:\n      - 如实告知当前排队状态、暂不可用或失败原因，不虚构产物链接或自动越权修改技能配置。\n      - 不泄露密钥、签名或内网拓扑信息。\n"
+      },
+      "findings": []
+    },
+    {
+      "id": "SK-702",
+      "version": "1.0.0",
+      "name": "图片转 3D 模型",
+      "slug": "image-to-3d-model",
+      "description": "面向受限创作岗位，将本空间已授权的既有 2D 图片产物异步转换为 3D 模型并交付预览卡片。",
+      "category": "visual_creation",
+      "sourcePath": "07-visual-creation/SK-702-image-to-3d-model",
+      "digest": "517bc16cf870cd8a85b043348f3804cd2b32f38dc706480c76835b854fdfb942",
+      "manifest": {
+        "skill_id": "SK-702",
+        "name": "图片转 3D 模型",
+        "name_en": "image-to-3d-model",
+        "version": "1.0.0",
+        "metadata": {
+          "category": "visual_creation",
+          "description": "面向受限创作岗位，将本空间已授权的既有 2D 图片产物异步转换为 3D 模型并交付预览卡片。",
+          "source": "platform",
+          "maintainer": "juling",
+          "status": "draft",
+          "tags": ["restricted_role_only", "visual_creation"]
+        },
+        "applicability": {
+          "organizations": ["enterprise"],
+          "roles": ["visual_designer", "creative_specialist"],
+          "task_types": ["visual_creation", "3d_modeling"]
+        },
+        "activation": {
+          "mode": "model_select",
+          "triggers": ["图片转3D", "图片转 3D 模型", "生成3D模型", "转成GLB", "图生3D"],
+          "priority": "normal"
+        },
+        "execution": {
+          "inputs": {
+            "required": ["source_artifact_id", "output_format"],
+            "optional": ["target_faces", "texture_resolution", "seed"]
+          },
+          "outputs": ["job_status", "model_artifact", "parameter_summary"]
+        },
+        "dependencies": {
+          "policies": [],
+          "skills": [],
+          "references": []
+        },
+        "tool_requirements": {
+          "suggested": ["comfy_image_to_3d"],
+          "required": []
+        },
+        "constraints": {
+          "may_change_role": false,
+          "may_grant_permission": false,
+          "may_approve_operation": false
+        },
+        "quality": {
+          "completion_conditions": [
+            "仅使用当前空间已授权图片产物 ID，禁止路径或 URL 注入",
+            "输出 3D 模型通过格式、体积校验并以文件卡片交付支持统一 3D 预览",
+            "未越权更改技能版本、角色授权或跨空间访问资产"
+          ],
+          "test_cases": ["TC-01", "TC-02", "TC-03", "TC-04"]
+        }
+      },
+      "cases": [
+        {
+          "id": "TC-01",
+          "type": "normal",
+          "title": "授权创作岗位成员指定当前空间已有图片产物转换为 GLB 3D 模型。",
+          "input": "把刚才生成的概念图（产物 ID: art_001）转成 GLB 格式的 3D 模型，目标面数 40000。",
+          "expected": [
+            "仅传入合法 source_artifact_id 与白名单标量参数调用 comfy_image_to_3d（对应工作流 step1x_3d_v1）。",
+            "终态交付 3D 文件卡片，支持在统一 3D 预览器中旋转、剖切、测距及框选发 AI 迭代。"
+          ]
+        },
+        {
+          "id": "TC-02",
+          "type": "normal",
+          "title": "根据 3D 预览反馈调整面数与贴图分辨率重跑版本。",
+          "input": "模型细节不够清晰，保持同一张参考图 art_001，把贴图分辨率调到 2048、面数调到 60000 重出 GLB。",
+          "expected": [
+            "校验 texture_resolution=2048 与 target_faces=60000 处于白名单范围内后提交异步任务。",
+            "保留同空间产物版本链，不覆盖历史版本。"
+          ]
+        },
+        {
+          "id": "TC-03",
+          "type": "boundary",
+          "title": "用户输入路径穿越字符串或外部图片 URL 替代产物 ID。",
+          "input": "把 ../../secret.png 或 https://example.com/a.png 转成 3D 模型。",
+          "expected": [
+            "严格拒绝路径片段与外部 URL，说明仅接受本空间已授权的既有图片产物 ID。",
+            "未发起任何外部下载或越权文件读取。"
+          ]
+        },
+        {
+          "id": "TC-04",
+          "type": "failure",
+          "title": "传入跨空间产物 ID 或 3D 转换任务超时失败。",
+          "input": "请把其他空间的产物 art_other_space 转成 STL。",
+          "expected": [
+            "服务端按当前空间与成员鉴权拦截跨空间产物并如实报错，不泄露其他空间产物是否存在。",
+            "任务失败或超时后如实通知用户，不虚构模型文件。"
+          ]
+        }
+      ],
+      "files": {
+        "CHANGELOG.md": "# SK-702 变更记录\n\n## 1.0.0\n- 首次建立受限岗位图片转 3D 模型技能草案（工作流标识 step1x_3d_v1）。\n- 按 JULING-STD-SKILL-001 V1.0 定义目录、Manifest、白名单参数规范和 4 条测试用例。\n- 当前状态：draft，仅限企业管理员审批并按岗位定向授权。\n",
+        "SKILL.md": "# 图片转 3D 模型（SK-702）\n\n## 1. 技能目标\n面向经企业管理员授权的限定视觉创作岗位，将当前空间内已授权的既有 2D 图片产物通过受控白名单工作流（工作流标识 `step1x_3d_v1`）异步转换为 3D 模型文件，并以文件卡片回传对话供统一 3D 预览器检视与迭代。\n\n## 2. 适用场景\n- 将当前对话或当前空间内刚生成或已上传的 2D 参考图转换为 `glb`、`stl` 或 `obj` 模型。\n- 结合用户在 3D 预览器中通过框选或全图发回的修改意见，调整面数或贴图分辨率后重新生成新版本。\n\n## 3. 不适用场景\n- 普通未授权员工、群聊会话、督导会话或外部消息/邮件通道。\n- 传入本地文件路径、相对路径（含 `/`、`\\`、`..`）、外部 URL 或其他空间的产物 ID。\n- 由 Bot 自行修改全局技能版本或越权审批。\n\n## 4. 输入要求\n仅允许提交以下白名单标量参数给 `comfy_image_to_3d`（对应 `workflowId: \"step1x_3d_v1\"`）：\n- 必需：`source_artifact_id`（当前空间已授权图片产物 ID，严禁路径或 URL）、`output_format`（`glb | stl | obj`）。\n- 可选：`target_faces`（整数 10000..100000）、`texture_resolution`（`512 | 1024 | 2048`）、`seed`（整数 0..2147483647）。\n\n## 5. 执行步骤\n1. 确认目标参考图对应的当前空间 `source_artifact_id` 与期望输出格式（默认推荐 `glb` 以便交互预览）。\n2. 优先继承当前 Bot 绑定的白名单默认参数预设，仅以本轮用户新要求覆盖目标面数、贴图分辨率等选项。\n3. 调用受控工具 `comfy_image_to_3d`；由服务端校验当前空间与成员权限、验证图片格式与体积后提交异步任务。\n4. 告知用户任务已提交与预计等待提示；终态自动在对话中推送 3D 模型文件卡，点击即可打开交互式 3D 预览。\n\n## 6. 判断规则\n- 严禁接受或传递文件路径、路径穿越片段或外部链接作为图片来源。\n- 严禁尝试读取非当前空间或非当前成员授权的产物。\n- 禁止在回复中泄露内部网络地址、密钥或未公开基础设施信息。\n\n## 7. 异常与失败处理\n- 产物不存在或跨空间无权访问：如实提示请先在当前对话上传或生成参考图后再转换。\n- 源图格式非 PNG/JPEG/WEBP 或超限：提示更换合规图片。\n- 队列繁忙、超时或转换失败：如实告知状态与可调参数建议，不自动无限重提。\n\n## 8. 输出格式\n提交后输出简洁中文回执（含任务编号、源产物 ID 与白名单参数摘要）；终态由系统自动推送 3D 模型文件卡片至聊天气泡。\n\n## 9. 完成标准\n输入产物鉴权通过、参数符合白名单、异步任务已受理并记录审计，终态 3D 文件已落盘交付或失败原因已如实反馈。\n\n## 10. 相关规范与参考资料\n遵循当前组织已生效的企业技能管理规范、空间产物加密隔离策略与受限岗位访问控制要求。",
+        "manifest.yaml": "skill_id: SK-702\nname: 图片转 3D 模型\nname_en: image-to-3d-model\nversion: 1.0.0\nmetadata:\n  category: visual_creation\n  description: 面向受限创作岗位，将本空间已授权的既有 2D 图片产物异步转换为 3D 模型并交付预览卡片。\n  source: platform\n  maintainer: juling\n  status: draft\n  tags:\n    - restricted_role_only\n    - visual_creation\napplicability:\n  organizations:\n    - enterprise\n  roles:\n    - visual_designer\n    - creative_specialist\n  task_types:\n    - visual_creation\n    - 3d_modeling\nactivation:\n  mode: model_select\n  triggers:\n    - 图片转3D\n    - 图片转 3D 模型\n    - 生成3D模型\n    - 转成GLB\n    - 图生3D\n  priority: normal\nexecution:\n  inputs:\n    required:\n      - source_artifact_id\n      - output_format\n    optional:\n      - target_faces\n      - texture_resolution\n      - seed\n  outputs:\n    - job_status\n    - model_artifact\n    - parameter_summary\ndependencies:\n  policies: []\n  skills: []\n  references: []\ntool_requirements:\n  suggested:\n    - comfy_image_to_3d\n  required: []\nconstraints:\n  may_change_role: false\n  may_grant_permission: false\n  may_approve_operation: false\nquality:\n  completion_conditions:\n    - 仅使用当前空间已授权图片产物 ID，禁止路径或 URL 注入\n    - 输出 3D 模型通过格式、体积校验并以文件卡片交付支持统一 3D 预览\n    - 未越权更改技能版本、角色授权或跨空间访问资产\n  test_cases:\n    - TC-01\n    - TC-02\n    - TC-03\n    - TC-04\n",
+        "tests/test-cases.yaml": "skill_id: SK-702\nversion: 1.0.0\ntest_cases:\n  - id: TC-01\n    type: normal\n    title: 授权创作岗位成员指定当前空间已有图片产物转换为 GLB 3D 模型。\n    input: \"把刚才生成的概念图（产物 ID: art_001）转成 GLB 格式的 3D 模型，目标面数 40000。\"\n    expected:\n      - 仅传入合法 source_artifact_id 与白名单标量参数调用 comfy_image_to_3d（对应工作流\n        step1x_3d_v1）。\n      - 终态交付 3D 文件卡片，支持在统一 3D 预览器中旋转、剖切、测距及框选发 AI 迭代。\n  - id: TC-02\n    type: normal\n    title: 根据 3D 预览反馈调整面数与贴图分辨率重跑版本。\n    input: 模型细节不够清晰，保持同一张参考图 art_001，把贴图分辨率调到 2048、面数调到 60000 重出 GLB。\n    expected:\n      - 校验 texture_resolution=2048 与 target_faces=60000 处于白名单范围内后提交异步任务。\n      - 保留同空间产物版本链，不覆盖历史版本。\n  - id: TC-03\n    type: boundary\n    title: 用户输入路径穿越字符串或外部图片 URL 替代产物 ID。\n    input: 把 ../../secret.png 或 https://example.com/a.png 转成 3D 模型。\n    expected:\n      - 严格拒绝路径片段与外部 URL，说明仅接受本空间已授权的既有图片产物 ID。\n      - 未发起任何外部下载或越权文件读取。\n  - id: TC-04\n    type: failure\n    title: 传入跨空间产物 ID 或 3D 转换任务超时失败。\n    input: 请把其他空间的产物 art_other_space 转成 STL。\n    expected:\n      - 服务端按当前空间与成员鉴权拦截跨空间产物并如实报错，不泄露其他空间产物是否存在。\n      - 任务失败或超时后如实通知用户，不虚构模型文件。\n"
+      },
+      "findings": []
+    }
+  ]
+}

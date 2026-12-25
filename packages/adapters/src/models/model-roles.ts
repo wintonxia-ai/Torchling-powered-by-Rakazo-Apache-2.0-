@@ -16,6 +16,7 @@ import {
   organizationForMember,
   organizationModelConnectionIn,
   runAsSystem,
+  runAsSystemInTransaction,
 } from "@rakazo/db";
 import { resolveAutoReviewChecker } from "../approvals/auto-review.js";
 import {
@@ -193,7 +194,14 @@ export async function selectedOrganizationModelConnection(
     )
       return null;
   }
-  return runAsSystem("authorize the selected organization model", async () => {
+  const inTransaction =
+    typeof (prisma as { $transaction?: unknown }).$transaction !== "function" &&
+    typeof prisma.$queryRaw === "function";
+  const executeAsSystem = <T>(fn: () => Promise<T>) =>
+    inTransaction
+      ? runAsSystemInTransaction(prisma, "authorize the selected organization model", fn)
+      : runAsSystem("authorize the selected organization model", fn);
+  return executeAsSystem(async () => {
     let membershipScope = scope;
     if (org && scope.botId) {
       const [access] = await prisma.$queryRaw<

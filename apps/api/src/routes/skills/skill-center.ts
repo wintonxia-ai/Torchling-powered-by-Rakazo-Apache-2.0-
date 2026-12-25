@@ -65,6 +65,56 @@ const change = z.discriminatedUnion("action", [
   ),
   z.strictObject({ ...base, action: z.enum(["installed", "removed"]) }),
 ]);
+export const RESTRICTED_ROLE_ONLY_TAG = "restricted_role_only";
+
+export function isRestrictedRoleOnlyPackage(pkg: Pick<TorchSkillPackage, "manifest">): boolean {
+  const tags = pkg.manifest?.metadata?.tags;
+  return Array.isArray(tags) && tags.includes(RESTRICTED_ROLE_ONLY_TAG);
+}
+
+export function filterVisibleSkillCenterItems<
+  T extends TorchSkillSummary & { restrictedRoleOnly?: boolean },
+>(
+  items: readonly T[],
+  options: { canReview: boolean; authorizedRestrictedSkills: ReadonlySet<string> },
+): TorchSkillSummary[] {
+  return items
+    .filter(
+      (item) =>
+        !item.restrictedRoleOnly ||
+        options.canReview ||
+        options.authorizedRestrictedSkills.has(item.id),
+    )
+    .map(({ restrictedRoleOnly: _hidden, ...summary }) => summary);
+}
+
+async function authorizedRestrictedSkillsForActor(
+  tx: Tx,
+  org: string,
+  actor: Actor,
+): Promise<Set<string>> {
+  const rows = await tx.$queryRaw<{ skill: string }[]>`
+    SELECT DISTINCT r.skill
+    FROM public.bots b
+    CROSS JOIN LATERAL torchling_governance.bot_skill_rows(${org}, ${actor.userId}, b."spaceId", b.id) r
+    WHERE b."spaceId"=${actor.spaceId}
+      AND b."archivedAt" IS NULL
+      AND r.state='enabled'`;
+  return new Set(rows.map((r) => r.skill));
+}
+
+async function actorCanAccessRestrictedSkill(
+  tx: Tx,
+  org: string,
+  actor: Actor,
+  skillId: string,
+  canReview: boolean,
+): Promise<boolean> {
+  if (canReview) return true;
+  const authorized = await authorizedRestrictedSkillsForActor(tx, org, actor);
+  return authorized.has(skillId);
+}
+
 type Tx = Prisma.TransactionClient;
 async function actorInfo(tx: Tx, org: string, actor: Actor) {
   const [who] = await tx.$queryRaw<{ name: string; canReview: boolean; privateSpace: boolean }[]>`
@@ -184,6 +234,12 @@ export function mountSkillCenter(
           if (id || version) {
             if (!id || !version) throw new ClientError("BAD_REQUEST", "请指定技能及版本");
             const d = await detail(tx, org, id, version, actor);
+            if (
+              isRestrictedRoleOnlyPackage(d.item) &&
+              !(await actorCanAccessRestrictedSkill(tx, org, actor, id, who.canReview))
+            ) {
+              throw new ClientError("NOT_FOUND", "没有找到这个技能版本");
+            }
             const loads = await tx.$queryRaw<
               { bot: string; run: string; outcome: string; createdAt: string }[]
             >`
@@ -201,15 +257,26 @@ export function mountSkillCenter(
               privateSpace: who.privateSpace,
             };
           }
-          const items = await tx.$queryRaw<TorchSkillSummary[]>`
+          const rawItems = await tx.$queryRaw<
+            (TorchSkillSummary & { restrictedRoleOnly: boolean })[]
+          >`
             SELECT v.skill AS id,v.version,v.digest,v.package->>'name' AS name,v.package->>'description' AS description,v.package->>'category' AS category,v.package->>'slug' AS slug,v.package#>>'{manifest,activation,mode}' AS mode,
               coalesce((SELECT action FROM torchling_governance.skill_center_events e WHERE e.org=v.org AND e.skill=v.skill AND e.version=v.version AND e.action IN ('submitted','approved','rejected') ORDER BY seq DESC LIMIT 1),'draft') AS state,
               coalesce(a.version=v.version,false) AS active, EXISTS(SELECT FROM torchling_governance.skill_center_installs i WHERE i.org=v.org AND i.skill=v.skill AND i.version=v.version AND i.uid=${actor.userId} AND i.space=${actor.spaceId}) AS installed,
-              EXISTS(SELECT FROM jsonb_array_elements(v.package->'findings') f WHERE f->>'level'='block') AS blocked
+              EXISTS(SELECT FROM jsonb_array_elements(v.package->'findings') f WHERE f->>'level'='block') AS blocked,
+              (coalesce(v.package#>'{manifest,metadata,tags}','[]'::jsonb) ? 'restricted_role_only') AS "restrictedRoleOnly"
             FROM torchling_governance.skill_center_versions v LEFT JOIN torchling_governance.skill_center_active a USING(org,skill)
             WHERE v.org=${org}
               AND v.skill NOT IN ('SK-601','SK-603','SK-102','SK-201','SK-202','SK-303','SK-305')
             ORDER BY v.skill,string_to_array(v.version,'.')::int[] DESC`;
+          const authorizedRestrictedSkills =
+            who.canReview || !rawItems.some((item) => item.restrictedRoleOnly)
+              ? new Set<string>()
+              : await authorizedRestrictedSkillsForActor(tx, org, actor);
+          const items = filterVisibleSkillCenterItems(rawItems, {
+            canReview: who.canReview,
+            authorizedRestrictedSkills,
+          });
           return { items, canReview: who.canReview };
         }
         const op = action;
@@ -219,6 +286,14 @@ export function mountSkillCenter(
         await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${JSON.stringify([org, op.id])},0))`;
         const d = await detail(tx, org, op.id, op.version, actor),
           p = d.item;
+        if (isRestrictedRoleOnlyPackage(p)) {
+          if (op.action === "installed") {
+            throw new ClientError("FORBIDDEN", "受限岗位技能仅支持管理员按岗位授权，禁止自助安装");
+          }
+          if (!(await actorCanAccessRestrictedSkill(tx, org, actor, op.id, who.canReview))) {
+            throw new ClientError("FORBIDDEN", "无权访问该受限岗位技能");
+          }
+        }
         if (op.digest !== p.digest || op.revision !== d.revision)
           conflict("版本或记录已经更新，请重新打开详情后重试");
         const last = d.history.find((e) =>

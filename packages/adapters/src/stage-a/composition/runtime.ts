@@ -16,7 +16,8 @@ import {
   ToolDefinitionSchema,
 } from "@rakazo/contracts/stage-a";
 import { skillReferenceNames } from "@rakazo/core";
-import { createPool } from "@rakazo/db";
+import type { BoundTorchSkill } from "@rakazo/db";
+import { createPool, torchRoleSkillIssue } from "@rakazo/db";
 import {
   append,
   previousReads,
@@ -24,6 +25,8 @@ import {
   recordSkillReadFailure,
   recordSkillReadRequired,
 } from "@rakazo/db/stage-a";
+import { isComfyGatewayConfigured } from "../../media/comfy-gateway-client.js";
+import { COMFY_SKILL_IDS } from "../../media/comfy-schemas.js";
 import {
   managedDesktopTurnInstruction,
   STRUCTURED_DECISION_DISCIPLINE,
@@ -44,6 +47,10 @@ import {
   readOnlyStorageNames,
 } from "../../storage/storage.tool-definition.js";
 import { WORK_REQUEST_DECISION_TOOL } from "../../tools/builtin-work.tool-definition.js";
+import {
+  COMFY_SKILL_TOOL_NAMES,
+  isComfySkillTool,
+} from "../../tools/comfy-skill.tool-definition.js";
 import { nativeApprovalId } from "../access/check-action.js";
 import { platformFloor, renderPosition, systemSlot } from "../access/position.prompt.js";
 import { evolutionGate } from "../evolution/evolution-tools.js";
@@ -495,6 +502,40 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
           inputSchema: Record<string, unknown>;
           route?: unknown;
         }) => allowReadOnlyStorage && isReadOnlySpaceTool(def);
+        const allowComfySkillBase =
+          s.channel === "native" &&
+          !greeting &&
+          !order &&
+          !scope.skillCase &&
+          !("ownPromptOnly" in scope && scope.ownPromptOnly) &&
+          isComfyGatewayConfigured();
+        const isAuthorizedComfyTool = async (toolName: string): Promise<boolean> => {
+          if (!allowComfySkillBase || !COMFY_SKILL_TOOL_NAMES.has(toolName)) return false;
+          const skillId = COMFY_SKILL_IDS[toolName as keyof typeof COMFY_SKILL_IDS];
+          if (!skillId) return false;
+          try {
+            return await transaction(r.pool, s, async (db) => {
+              const rows = (
+                await db.query<BoundTorchSkill>(
+                  `SELECT role_key AS role,role_name AS "roleName",skill,version,mode,active,item,revision,source_kind AS "sourceKind",params
+                   FROM torchling_governance.bot_skill_rows($1,$2,$3,$4)
+                   WHERE state='enabled' AND active AND skill=$5`,
+                  [s.orgId, s.userId, s.spaceId, s.botId, skillId],
+                )
+              ).rows;
+              return rows.some(
+                (row) =>
+                  row.skill === skillId &&
+                  row.active &&
+                  !torchRoleSkillIssue(row) &&
+                  Array.isArray(row.item?.manifest?.tool_requirements?.suggested) &&
+                  row.item.manifest.tool_requirements.suggested.includes(toolName),
+              );
+            });
+          } catch {
+            return false;
+          }
+        };
         const evolution = evolutionGate(r, s, runId);
         const mounted = skills.filter(
           ({ ref }) => !ref.id.startsWith("builtin:") || ref.id === enterpriseNormDesigner.id,
@@ -600,6 +641,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
               if (
                 paid?.accepts(def) ||
                 isAllowedReadOnlyStorage(def) ||
+                (isComfySkillTool(def) && (await isAuthorizedComfyTool(def.name))) ||
                 (def.name === "work_request_decision" && canRequest) ||
                 (def.name === "skill_read" && ctx.skills.length) ||
                 isServicePostTool(def.name) ||
@@ -980,6 +1022,37 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
               (ctx.scope.channel === "native" || ctx.scope.channel === "supervision") &&
               readOnlyStorageNames.has(input.name) &&
               currentStep().tools.some((t) => t.name === input.name);
+            const comfySkill =
+              ctx.scope.channel === "native" &&
+              COMFY_SKILL_TOOL_NAMES.has(input.name) &&
+              currentStep().tools.some((t) => t.name === input.name) &&
+              isComfyGatewayConfigured() &&
+              (await transaction(r.pool, ctx.scope, async (db) => {
+                const skillId = COMFY_SKILL_IDS[input.name as keyof typeof COMFY_SKILL_IDS];
+                if (!skillId) return false;
+                const rows = (
+                  await db.query<BoundTorchSkill>(
+                    `SELECT role_key AS role,role_name AS "roleName",skill,version,mode,active,item,revision,source_kind AS "sourceKind",params
+                     FROM torchling_governance.bot_skill_rows($1,$2,$3,$4)
+                     WHERE state='enabled' AND active AND skill=$5`,
+                    [
+                      ctx.scope.orgId,
+                      ctx.scope.userId,
+                      ctx.scope.spaceId,
+                      ctx.scope.botId,
+                      skillId,
+                    ],
+                  )
+                ).rows;
+                return rows.some(
+                  (row) =>
+                    row.skill === skillId &&
+                    row.active &&
+                    !torchRoleSkillIssue(row) &&
+                    Array.isArray(row.item?.manifest?.tool_requirements?.suggested) &&
+                    row.item.manifest.tool_requirements.suggested.includes(input.name),
+                );
+              }).catch(() => false));
             if (bounded && !currentStep().tools.some((t) => t.name === input.name))
               throw Error("工具不属于当前模型");
             return {
@@ -989,7 +1062,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                 batch: rules?.batch ?? 5,
                 largeBytes: Math.min(65536, rules?.largeBytes ?? Infinity),
                 mandatory: ["tool", "commit"],
-                ...(bounded || storageRead ? { [fundedTool]: input.name } : {}),
+                ...(bounded || storageRead || comfySkill ? { [fundedTool]: input.name } : {}),
               },
               args: {
                 scope: ctx.scope,
@@ -1017,8 +1090,41 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
               (ctx.scope.channel === "native" || ctx.scope.channel === "supervision") &&
               readOnlyStorageNames.has(effect.action) &&
               currentStep().tools.some((t) => t.name === effect.action);
-            return transaction(r.pool, ctx.scope, async (db) =>
-              checkedFacts(
+            return transaction(r.pool, ctx.scope, async (db) => {
+              let comfySkill = false;
+              if (
+                ctx.scope.channel === "native" &&
+                COMFY_SKILL_TOOL_NAMES.has(effect.action) &&
+                currentStep().tools.some((t) => t.name === effect.action) &&
+                isComfyGatewayConfigured()
+              ) {
+                const skillId = COMFY_SKILL_IDS[effect.action as keyof typeof COMFY_SKILL_IDS];
+                if (skillId) {
+                  const rows = (
+                    await db.query<BoundTorchSkill>(
+                      `SELECT role_key AS role,role_name AS "roleName",skill,version,mode,active,item,revision,source_kind AS "sourceKind",params
+                       FROM torchling_governance.bot_skill_rows($1,$2,$3,$4)
+                       WHERE state='enabled' AND active AND skill=$5`,
+                      [
+                        ctx.scope.orgId,
+                        ctx.scope.userId,
+                        ctx.scope.spaceId,
+                        ctx.scope.botId,
+                        skillId,
+                      ],
+                    )
+                  ).rows;
+                  comfySkill = rows.some(
+                    (row) =>
+                      row.skill === skillId &&
+                      row.active &&
+                      !torchRoleSkillIssue(row) &&
+                      Array.isArray(row.item?.manifest?.tool_requirements?.suggested) &&
+                      row.item.manifest.tool_requirements.suggested.includes(effect.action),
+                  );
+                }
+              }
+              return checkedFacts(
                 db,
                 ctx,
                 await authority(r, db, ctx.scope, ctx.trace, ctx.skills),
@@ -1026,8 +1132,9 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                 ctx.selectedModel!,
                 funded,
                 storageRead,
-              ),
-            );
+                comfySkill,
+              );
+            });
           },
           async finish(ref) {
             if (!sameRef(ref, hold)) throw Error("计费用量归属变化");

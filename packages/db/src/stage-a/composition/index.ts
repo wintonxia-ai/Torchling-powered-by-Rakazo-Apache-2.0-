@@ -55,7 +55,14 @@ export { append, bindScope, registerTurn } from "../live/ledger.js";
 export { listenLive } from "../live/notifications.js";
 export { type DmRelay, privateLive, verifyDm } from "../live/private.js";
 export { bindSchedule } from "../schedule/repository.js";
-export { botSkillCommand, equipped, liveSkillProjection } from "./bot-skills.js";
+export {
+  botSkillCommand,
+  canMutateRestrictedOfficialSkill,
+  equipped,
+  filterRestrictedOfficialCatalog,
+  liveSkillProjection,
+  RESTRICTED_ROLE_ONLY_TAG,
+} from "./bot-skills.js";
 export {
   baseSkills,
   canonicalSkillId,

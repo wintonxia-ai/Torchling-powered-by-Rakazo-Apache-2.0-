@@ -224,3 +224,52 @@ it("drops an oversized unreadable image on the current turn and marks it unavail
   expect(hydrated[0]?.images).toBeUndefined();
   expect(hydrated[0]?.content).toBe("[image: corrupt.png (unavailable)]");
 });
+
+it("loads image-MIME file blocks in enterprise workspaces so vision-bridge can OCR file-uploaded images", async () => {
+  const data = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+    "base64",
+  );
+  const deps = {
+    prisma: {
+      artifact: {
+        findMany: vi.fn(async () => [
+          { id: "art-file-img", storageKey: "quote.png", size: data.byteLength },
+        ]),
+      },
+    },
+    artifacts: { get: vi.fn(async () => data) },
+  } as unknown as ExecutorDeps;
+  const blocks: MessageBlock[] = [
+    {
+      kind: "file",
+      artifactId: "art-file-img",
+      mimeType: "image/png",
+      name: "quote-ys-w3h.png",
+      size: data.byteLength,
+    },
+  ];
+  try {
+    // Non-enterprise mode preserves file-only fallback without loading images.
+    expect(await loadCurrentTurnImages(deps, blocks, imageContext)).toBeUndefined();
+
+    // Enterprise mode loads image-MIME file blocks so Stage-A vision-bridge can OCR them.
+    vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+    vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org_yansheng_prod");
+    const loaded = await loadCurrentTurnImages(deps, blocks, imageContext);
+    expect(loaded).toEqual([{ name: "quote-ys-w3h.png", mimeType: "image/png", data }]);
+
+    const entry = { id: "m-file-img", role: "user" as const, content: "报价图" };
+    const hydrated = await withRecentTurnImages(
+      deps,
+      [entry],
+      [{ id: entry.id, blocks }],
+      imageContext,
+    );
+    expect(hydrated[0]?.images).toEqual([
+      { name: "quote-ys-w3h.png", mimeType: "image/png", data },
+    ]);
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

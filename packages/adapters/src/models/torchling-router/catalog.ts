@@ -14,7 +14,21 @@ import { authorizedModel } from "./turn-routing.js";
 type Reader = Pick<PrismaClient, "$queryRaw">;
 export type RouterSetting = { base: string | null; version: string; revision: number };
 export type RouterConnection = { id: string; label: string; provider: string; modelId: string };
-export type RouterVisionConnection = RouterConnection & { supportsImages: boolean };
+export type RouterVisionConnection = RouterConnection & {
+  supportsImages: boolean;
+  role?: "main" | "computer" | string;
+  connectionId?: string;
+};
+
+/** Organization connectionId expected by selectedOrganizationModelConnection for a role choice. */
+export function visionConnectionId(
+  choice: Pick<RouterVisionConnection, "id" | "role" | "connectionId">,
+): string {
+  if (choice.connectionId) return choice.connectionId;
+  return choice.role && choice.role !== "main"
+    ? `organization:${choice.role}:${choice.id}`
+    : `organization:${choice.id}`;
+}
 export type RouterVisionScope = {
   spaceId: string;
   userId: string;
@@ -48,7 +62,7 @@ async function isMemberAuthorizedForChoice(
       {
         provider: choice.provider,
         id: choice.modelId,
-        connectionId: `organization:${choice.id}`,
+        connectionId: visionConnectionId(choice),
       },
     );
   }
@@ -87,26 +101,38 @@ export async function routerVisionConnection(
   scope: RouterVisionScope,
   options?: RouterVisionOptions,
 ): Promise<RouterVisionConnection | null> {
-  const candidates = await db.$queryRaw<RouterVisionConnection[]>`
-    SELECT v.*, m."supportsImages"
-    FROM torchling_governance.available_router_models v
-    JOIN public.organization_model_connections m
-      ON m.id = v.id AND m."organizationId" = v."organizationId"
-    WHERE v."organizationId" = ${org}
-    ORDER BY m."supportsImages" DESC, v.id`;
+  // Query the governed role-model view directly (no RLS-locked organization_model_connections join)
+  // and include both main and computer vision roles so enterprise vision pools (e.g. qwen4-35b-a3b
+  // assigned to computer) are discoverable under tenant RLS as well as system contexts.
+  const candidates = await db.$queryRaw<
+    Array<RouterVisionConnection & { position?: number | null }>
+  >`
+    SELECT r.id, r."organizationId", r.provider, r."modelId", r.label, r.role, r."position", r."supportsImages"
+    FROM torchling_governance.enterprise_role_models_with_access r
+    WHERE r."organizationId" = ${org}
+      AND r.role IN ('main', 'computer')
+      AND NOT r.admin_only
+    ORDER BY r."supportsImages" DESC,
+      CASE WHEN r.role = 'main' THEN 0 ELSE 1 END,
+      r."position" ASC,
+      r.id ASC`;
+  const roleRank = (role: string | undefined) => (role === "computer" ? 1 : 0);
   const ordered = [...candidates].sort(
     (a, b) =>
       Number(Boolean(b.supportsImages)) - Number(Boolean(a.supportsImages)) ||
+      roleRank(a.role) - roleRank(b.role) ||
+      (a.position ?? 0) - (b.position ?? 0) ||
       a.id.localeCompare(b.id),
   );
   const allowlist = modelProviderAllowlist();
   const secretStore = options?.deps?.secretStore ?? options?.secretStore;
   for (const choice of ordered) {
     if (!modelProviderAllowed(allowlist, choice.provider)) continue;
+    const connectionId = visionConnectionId(choice);
     const connection = await selectedOrganizationModelConnection(
       db,
       scope,
-      `organization:${choice.id}`,
+      connectionId,
       choice.provider,
       choice.modelId,
     );
@@ -143,7 +169,12 @@ export async function routerVisionConnection(
     )
       continue;
     const resolvedChoice: RouterVisionConnection = {
-      ...choice,
+      id: choice.id,
+      label: choice.label,
+      provider: choice.provider,
+      modelId: choice.modelId,
+      ...(choice.role ? { role: choice.role } : {}),
+      connectionId,
       supportsImages: true,
     };
     if (!(await isMemberAuthorizedForChoice(db, org, scope, resolvedChoice, baseUrl, options)))

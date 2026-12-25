@@ -120,6 +120,7 @@ export function createJobReconciler(
     reconcileCloudAgents?: () => Promise<void>;
     reconcilePurchases?: () => Promise<void>;
     reconcileMediaVideos?: () => Promise<void>;
+    reconcileComfyJobs?: () => Promise<void>;
     reconcileModelCredits?: () => Promise<void>;
     reconcileRoutineRetryNotices?: () => Promise<void>;
     reconcileEndedRoutines?: () => Promise<void>;
@@ -167,6 +168,7 @@ export function createJobReconciler(
     deps.reconcileCloudAgents,
     deps.reconcilePurchases,
     deps.reconcileMediaVideos,
+    deps.reconcileComfyJobs,
     deps.reconcileModelCredits,
     deps.reconcileComputerUpdates,
     deps.reconcileRoutineRetryNotices,

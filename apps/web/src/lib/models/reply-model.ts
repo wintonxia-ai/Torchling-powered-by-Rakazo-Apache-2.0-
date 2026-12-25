@@ -8,6 +8,8 @@ export type ReplyCatalog = {
   selected: string | null;
   editable?: boolean;
   inheritedReason?: string | null;
+  visionBridgeAvailable?: boolean;
+  canSendImages?: boolean;
 };
 export const workspacePath = "/api/v1/torchling/workspaces";
 

@@ -48,6 +48,7 @@ import { readToolRules } from "../../stage-a/composition/policy-read.js";
 import { digest } from "../../stage-a/intent/digest.js";
 import { executeStorageTool } from "../../storage/run-storage.js";
 import { storageNames } from "../../storage/storage.tool-definition.js";
+import { COMFY_SKILL_TOOL_NAMES } from "../../tools/comfy-skill.tool-definition.js";
 import type { RunContext } from "../assembly/run-context.js";
 import {
   isRunTainted,
@@ -549,6 +550,20 @@ async function dispatchTool(
   )
     return refuse(
       Object.assign(refusal("tool_not_offered", "Storage access denied (403)."), { status: 403 }),
+    );
+  if (
+    COMFY_SKILL_TOOL_NAMES.has(name) &&
+    (!ctx.tools.offered.some((tool) => tool.name === name && !tool.route) ||
+      Boolean(ctx.thread.groupId) ||
+      Boolean(ctx.thread.externalConversationId) ||
+      ctx.run.trigger !== "user" ||
+      !ctx.source.ownerStartedRun ||
+      (await isRunTainted(ctx)))
+  )
+    return refuse(
+      Object.assign(refusal("tool_not_offered", "本地视觉创作工具未授权或当前会话不可用。"), {
+        status: 403,
+      }),
     );
   if (
     draftTool &&

@@ -817,6 +817,50 @@ async function applySingleStep(
   return { revision: totalRevision(state), state: nextState };
 }
 
+export const RESTRICTED_ROLE_ONLY_TAG = "restricted_role_only";
+
+export function filterRestrictedOfficialCatalog<T extends { skill: string; sourceKind?: string }>(
+  catalog: readonly T[],
+  restrictedSkillIds: ReadonlySet<string>,
+  authorizedRoleSkillIds: ReadonlySet<string>,
+  isAdmin: boolean,
+): T[] {
+  if (!restrictedSkillIds.size || isAdmin) return [...catalog];
+  return catalog.filter(
+    (entry) =>
+      entry.sourceKind !== "official" ||
+      !restrictedSkillIds.has(entry.skill) ||
+      authorizedRoleSkillIds.has(entry.skill),
+  );
+}
+
+export function canMutateRestrictedOfficialSkill(input: {
+  skill: string;
+  sourceKind?: string;
+  action: string;
+  restrictedSkillIds: ReadonlySet<string>;
+  authorizedRoleSkillIds: ReadonlySet<string>;
+  isAdmin: boolean;
+}): boolean {
+  if (input.sourceKind !== "official" || !input.restrictedSkillIds.has(input.skill)) return true;
+  if (input.isAdmin) return true;
+  if (input.action === "mount") return false;
+  return input.authorizedRoleSkillIds.has(input.skill);
+}
+
+async function loadRestrictedOfficialSkillIds(db: DB, orgId: string): Promise<Set<string>> {
+  const rows = (
+    await db.query<{ skill: string }>(
+      `SELECT DISTINCT v.skill
+ FROM torchling_governance.skill_center_versions v
+ WHERE v.org=$1
+   AND coalesce(v.package#>'{manifest,metadata,tags}','[]'::jsonb) ? 'restricted_role_only'`,
+      [orgId],
+    )
+  ).rows;
+  return new Set(rows.map((r) => r.skill).filter((id): id is string => typeof id === "string"));
+}
+
 export async function botSkillCommand(db: DB, s: Scope, sid: string, cmd: Command | null) {
   await bindScope(db, s);
   const run = async (action: object) =>
@@ -831,6 +875,15 @@ export async function botSkillCommand(db: DB, s: Scope, sid: string, cmd: Comman
   const base: Listing | undefined = await run({ action: "list" });
   if (!base) return null;
 
+  const restrictedOfficialSkills = await loadRestrictedOfficialSkillIds(db, s.orgId);
+  const restrictedAdmin =
+    restrictedOfficialSkills.size > 0 ? await isEnterpriseAdmin(db, s) : false;
+  const roleAuthorizedOfficialSkills = new Set(
+    base.items
+      .filter((i) => i.sourceKind === "official" && i.kind !== "direct")
+      .map((i) => i.skill),
+  );
+
   if (cmd) {
     if (isSwapCommand(cmd)) {
       if (
@@ -840,6 +893,18 @@ export async function botSkillCommand(db: DB, s: Scope, sid: string, cmd: Comman
         return platformReadonly;
       const evictSkill = cmd.evict.skill.trim();
       const targetSkill = cmd.target.skill.trim();
+      if (
+        !canMutateRestrictedOfficialSkill({
+          skill: targetSkill,
+          sourceKind: cmd.target.sourceKind,
+          action: cmd.target.mode,
+          restrictedSkillIds: restrictedOfficialSkills,
+          authorizedRoleSkillIds: roleAuthorizedOfficialSkills,
+          isAdmin: restrictedAdmin,
+        })
+      ) {
+        return { code: "SKILL_UNAVAILABLE", error: "受限岗位技能仅限管理员或指定授权岗位配置。" };
+      }
       if (
         (/^builtin:/i.test(evictSkill) && !isMountableBuiltinSkill(evictSkill)) ||
         (/^builtin:/i.test(targetSkill) && !isMountableBuiltinSkill(targetSkill))
@@ -851,6 +916,18 @@ export async function botSkillCommand(db: DB, s: Scope, sid: string, cmd: Comman
     } else {
       if (isPlatformSkill(cmd.skill, cmd.sourceKind)) return platformReadonly;
       const trimmedSkill = cmd.skill.trim();
+      if (
+        !canMutateRestrictedOfficialSkill({
+          skill: trimmedSkill,
+          sourceKind: cmd.sourceKind,
+          action: cmd.action,
+          restrictedSkillIds: restrictedOfficialSkills,
+          authorizedRoleSkillIds: roleAuthorizedOfficialSkills,
+          isAdmin: restrictedAdmin,
+        })
+      ) {
+        return { code: "SKILL_UNAVAILABLE", error: "受限岗位技能仅限管理员或指定授权岗位配置。" };
+      }
       if (/^builtin:/i.test(trimmedSkill) && !isMountableBuiltinSkill(trimmedSkill))
         return { code: "SKILL_UNAVAILABLE", error: "岗位默认技能暂不支持持久化变更。" };
     }
@@ -966,7 +1043,12 @@ export async function botSkillCommand(db: DB, s: Scope, sid: string, cmd: Comman
       revision,
       items: combinedItems,
       catalog: [
-        ...base.catalog,
+        ...filterRestrictedOfficialCatalog(
+          base.catalog,
+          restrictedOfficialSkills,
+          roleAuthorizedOfficialSkills,
+          restrictedAdmin,
+        ),
         ...extra.catalog
           .filter((c) => !extra.items.some((i) => i.skill === c.skill))
           .map(({ skill, version, name }) => ({ skill, version, name, sourceKind: "custom" })),

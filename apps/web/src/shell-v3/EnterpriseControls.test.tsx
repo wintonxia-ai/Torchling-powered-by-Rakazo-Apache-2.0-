@@ -169,6 +169,22 @@ it.each(["owner", "admin", "member"])(
         /upgrade|billing|unsafe details|缺少核权信息|dispatch-guard|模型提供商|private_schema|<details|<a /i,
       );
     }
+    const noVisionBridge =
+      "当前模型不支持直接看图，且企业模型池暂未配置可用的视觉桥接模型，请切换支持视觉的模型或联系管理员配置后再试。";
+    const imageConfirmHtml = render(
+      <ComposerError
+        {...({
+          sendError: noVisionBridge,
+          imageConfirmation: true,
+          onSendAsFile: () => undefined,
+          runError: null,
+          runErrorId: null,
+          textareaRef: { current: null },
+        } as ComponentProps<typeof ComposerError>)}
+      />,
+    );
+    expect(imageConfirmHtml).toContain(noVisionBridge);
+    expect(imageConfirmHtml).not.toContain("当前模型无法识别图片，可以改为发送文件。");
     client.clear();
   },
 );

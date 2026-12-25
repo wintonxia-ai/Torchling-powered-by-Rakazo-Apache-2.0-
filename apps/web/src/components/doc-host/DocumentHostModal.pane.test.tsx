@@ -318,4 +318,25 @@ describe("DocumentHostModal surface='pane'", () => {
     const dialog = document.querySelector('[data-testid="doc-host"]')!;
     expect(dialog.getAttribute("aria-modal")).toBe("true");
   });
+
+  it.each([
+    ["workbench_conversation", "工作台会话"],
+    ["public_bot_conversation", "公共助手会话"],
+    ["group_chat", "群聊会话"],
+    ["direct_dialogue", "私聊对话"],
+    ["enterprise_standard", "企业规范"],
+  ] as const)(
+    "localizes %s sourceLabel to %s in pane and modal subtitles",
+    async (rawLabel, expectedLabel) => {
+      mockOpen(makeTicket({ sourceLabel: rawLabel }));
+      await act(async () => {
+        root.render(<DocumentHostModal file={sampleFile} surface="pane" close={vi.fn()} />);
+      });
+      await vi.waitFor(async () => {
+        await act(async () => {});
+        expect(host.textContent).toContain(expectedLabel);
+      });
+      expect(host.textContent).not.toContain(rawLabel);
+    },
+  );
 });

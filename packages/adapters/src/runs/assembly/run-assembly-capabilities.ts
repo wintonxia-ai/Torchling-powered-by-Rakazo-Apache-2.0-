@@ -23,6 +23,8 @@ import { resolveBotWorkspacePath } from "../../computers/screens/computer-suppor
 import { teamWorkspaceInstruction } from "../../computers/screens/computer-support.prompt.js";
 import { grantedPhones } from "../../devices/registry/paired-phones.js";
 import { PHONE_APP_USAGE_TOOL } from "../../devices/tools/phone-app-usage.tool-definition.js";
+import { isComfyGatewayConfigured } from "../../media/comfy-gateway-client.js";
+import { resolveAuthorizedComfyTools } from "../../media/comfy-skill-tools.js";
 import type { RunMediaSources } from "../../media/media-sources.js";
 import { approvedModelCreditOffering } from "../../model-credits/offerings.js";
 import { resolveDeploymentModel } from "../../models/deployment-model.js";
@@ -759,6 +761,19 @@ export async function selectRunTools(
   });
   const org = db.companyWorkspaceOrg();
   const workOrderBound = await selection.hasBoundOrder(hold, parts.records, org);
+  const replaysOutsideContent = historyReplaysOutsideContent(history);
+  const comfyAuth =
+    isComfyGatewayConfigured() &&
+    deps.artifacts &&
+    ownerStartedRun &&
+    run.trigger === "user" &&
+    !ownerComputerRoutine &&
+    !conversationThread.groupId &&
+    !conversationThread.externalConversationId &&
+    !nonOwnerChatRun &&
+    !replaysOutsideContent
+      ? await resolveAuthorizedComfyTools(deps.prisma, run)
+      : { generate2d: false, imageTo3d: false, bindings: {} };
   const builtins = [
     ...(ownerStartedRun &&
     !ownerComputerRoutine &&
@@ -794,6 +809,8 @@ export async function selectRunTools(
         semanticMemoryReflects: Boolean(semanticMemory?.reflect),
         mediaImagesEnabled: Boolean(deps.artifacts && parts.media.image),
         mediaVideoEnabled: Boolean(deps.artifacts && parts.media.video),
+        comfyGenerate2dEnabled: comfyAuth.generate2d,
+        comfyImageTo3dEnabled: comfyAuth.imageTo3d,
         paidServicesEnabled: Boolean(paidServices),
         cloudAgentEnabled: Boolean(cloudAgent),
         cloudAgentCleanupEnabled,
@@ -860,7 +877,6 @@ export async function selectRunTools(
   // The task keeps the event note from when the run fired, even if the routine changes later.
   const hasMcpEventInput =
     run.trigger === "routine" && task.prompt.includes(ROUTINE_MCP_EVENT_NOTE_START);
-  const replaysOutsideContent = historyReplaysOutsideContent(history);
   const initiallyTainted =
     run.trigger === core.BACKGROUND_HELPER_TRIGGER ||
     run.trigger === core.HELPER_RESULT_TRIGGER ||

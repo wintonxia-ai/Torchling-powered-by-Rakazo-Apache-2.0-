@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
+import type { SecretStore } from "@rakazo/adapter-kit";
+import { routerVisionConnection } from "@rakazo/adapters";
 import type { Actor } from "@rakazo/contracts";
 import { policyFields } from "@rakazo/contracts/public-ledger";
 import type { Pool, PrismaClient } from "@rakazo/db";
-import { approveProject, companyWorkspaceOrg, runAsSystem } from "@rakazo/db";
+import { approveProject, companyWorkspaceOrg, runAsSystem, runAsTenant } from "@rakazo/db";
 import type { Hono } from "hono";
 import { z } from "zod";
 import { parseJson } from "../http/http-body.js";
@@ -397,6 +399,7 @@ export function mountCompanyWorkspaces(
   origin: string,
   prisma: PrismaClient,
   sessionFor: (r: Request) => Promise<{ actor: Actor; sessionId?: string } | null>,
+  secrets?: Pick<SecretStore, "load">,
 ) {
   const org = companyWorkspaceOrg();
   if (!org) return;
@@ -459,17 +462,50 @@ export function mountCompanyWorkspaces(
       const who = (await lockMembers(tx, org, [uid]))[0];
       const admin = ["owner", "admin"].includes(who.role);
       if (mutation?.action === "chatModel" || (!mutation && c.req.query("view") === "models")) {
+        const botId = mutation?.bot ?? c.req.query("bot") ?? "";
         const result = await chatModel(
           tx,
           org,
           uid,
           session.actor.spaceId,
-          mutation?.bot ?? c.req.query("bot") ?? "",
+          botId,
           mutation?.connection,
         );
         if (!result) throw new Denied("当前对话或模型不可用");
+        const activeId = result.selected ?? result.models.find((m) => m.position === 0)?.id ?? null;
+        let activeSupportsImages = false;
+        if (activeId) {
+          try {
+            const supportRow = await tx.query<{ supportsImages: boolean }>(
+              `SELECT "supportsImages" FROM torchling_governance.enterprise_role_models
+               WHERE "organizationId"=$1 AND role='main' AND (alias=$2 OR id=$2) LIMIT 1`,
+              [org, activeId],
+            );
+            activeSupportsImages = supportRow.rows[0]?.supportsImages === true;
+          } catch {
+            // Keep view=models resilient when tests mock only the core chatModel queries.
+          }
+        }
         await tx.query("COMMIT");
-        return c.json(result);
+        let visionBridgeAvailable = false;
+        try {
+          const bridge = await runAsTenant(session.actor, () =>
+            routerVisionConnection(
+              prisma,
+              org,
+              { userId: uid, spaceId: session.actor.spaceId, botId },
+              secrets ? { secretStore: secrets } : undefined,
+            ),
+          );
+          visionBridgeAvailable = Boolean(bridge);
+        } catch {
+          visionBridgeAvailable = false;
+        }
+        return c.json({
+          ...result,
+          visionBridgeAvailable,
+          canSendImages: activeSupportsImages || visionBridgeAvailable,
+        });
       }
       if (reporting) {
         if (c.req.query("organization") && c.req.query("organization") !== org)

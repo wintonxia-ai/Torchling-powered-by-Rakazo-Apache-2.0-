@@ -91,7 +91,7 @@ import type { ToolRequest } from "./run-tool-request.js";
 import { prepareScheduleUpdateApproval } from "./run-tool-request.js";
 import { reviewToolCall } from "./run-tool-review.js";
 import { BUILTIN_AGENT_TOOL_NAMES, READ_ONLY_AGENT_TOOLS } from "./run-tool-selection.js";
-import { callMediaTool } from "./run-tools-files.js";
+import { callComfySkillTool, callMediaTool } from "./run-tools-files.js";
 import { callPaidService } from "./run-tools-integrations.js";
 import {
   USER_COMPUTER_TOOLS,
@@ -902,6 +902,14 @@ async function settleToolUncertainty(
 ) {
   if (call.name === "generate_image" || call.name === "generate_video") {
     const recovered = await callMediaTool(ctx, call, true);
+    if (
+      recovered !== undefined &&
+      (await completeEffect(ctx.deps, effectId, "executing", recovered))
+    )
+      return recovered;
+  }
+  if (call.name === "comfy_generate_2d" || call.name === "comfy_image_to_3d") {
+    const recovered = await callComfySkillTool(ctx, call, true);
     if (
       recovered !== undefined &&
       (await completeEffect(ctx.deps, effectId, "executing", recovered))

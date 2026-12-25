@@ -20,6 +20,8 @@ import type { Artifact, Prisma } from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import { z } from "zod";
 import { resolveBotWorkspacePath } from "../../computers/screens/computer-support.js";
+import { scheduleComfyPoll } from "../../media/comfy-skill-poll.js";
+import { COMFY_UNAVAILABLE, submitComfySkillFromTool } from "../../media/comfy-skill-tools.js";
 import {
   fixedVideoSubmission,
   generateMediaFromTool,
@@ -186,6 +188,41 @@ async function generateMedia(ctx: RunContext, call: ToolCall) {
   return call.finish(await callMediaTool(ctx, call));
 }
 
+/** Submit a whitelisted Comfy skill job, or with recoverOnly, recover an existing submission. */
+export async function callComfySkillTool(ctx: RunContext, call: ToolCall, recoverOnly = false) {
+  const { deps, run, thread, context } = ctx;
+  const { name, args, executionId, applied } = call;
+  if (
+    (name !== "comfy_generate_2d" && name !== "comfy_image_to_3d") ||
+    run.trigger !== "user" ||
+    !ctx.source.ownerStartedRun ||
+    thread.groupId ||
+    thread.externalConversationId ||
+    isBackgroundRunTrigger(run.trigger) ||
+    !deps.artifacts
+  ) {
+    return { error: COMFY_UNAVAILABLE };
+  }
+  return submitComfySkillFromTool({
+    name,
+    args,
+    executionId: applied?.effect.id ?? executionId,
+    recoverOnly,
+    prisma: deps.prisma,
+    artifacts: deps.artifacts,
+    jobs: deps.jobs,
+    context,
+    run,
+    threadGeneration: thread.historyCompactionGeneration,
+    maxUploadSizeBytes: deps.maxUploadSizeBytes,
+    schedulePoll: (jobId, tool, createdAt) => scheduleComfyPoll(deps.jobs, jobId, tool, createdAt),
+  });
+}
+
+async function runComfySkillTool(ctx: RunContext, call: ToolCall) {
+  return call.finish(await callComfySkillTool(ctx, call));
+}
+
 /**
  * A URL part as written and after each round of percent-decoding (repeated, up to a few rounds).
  * A malformed escape stays as written without stopping the valid ones around it.
@@ -254,6 +291,8 @@ export const fileTools: ToolHandlers = {
   },
   generate_image: generateMedia,
   generate_video: generateMedia,
+  comfy_generate_2d: runComfySkillTool,
+  comfy_image_to_3d: runComfySkillTool,
   async render_plot(ctx, call) {
     const { deps, run } = ctx;
     const { args, executionId } = call;
