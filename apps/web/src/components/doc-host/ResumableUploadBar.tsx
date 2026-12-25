@@ -12,6 +12,10 @@ import { blockedUploadMessage, blockedUploadName } from "./upload-guard";
 
 const MiB = 1048576;
 const endpoint = "/api/v1/torchling/documents/uploads";
+export const UPLOAD_CONCURRENCY = 3;
+const MAX_TRANSIENT_RETRIES = 2;
+const DEFAULT_RETRY_BASE_MS = 400;
+const RETRYABLE_STATUSES = new Set([408, 429, 502, 503, 504]);
 export type UploadTarget = {
   ownerKind:
     | "direct_dialogue"
@@ -53,48 +57,109 @@ export async function digest(data: Blob) {
   const hash = await crypto.subtle.digest("SHA-256", await data.arrayBuffer());
   return Array.from(new Uint8Array(hash), (n) => n.toString(16).padStart(2, "0")).join("");
 }
-class TransferError extends Error {}
+class TransferError extends Error {
+  constructor(
+    message: string,
+    readonly status?: number,
+    readonly retryable = false,
+    readonly retryAfterMs?: number,
+  ) {
+    super(message);
+  }
+}
+function parseRetryAfterMs(header: string | null): number | undefined {
+  if (!header) return undefined;
+  const trimmed = header.trim();
+  if (/^\d+$/.test(trimmed)) return Math.min(10_000, Number(trimmed) * 1000);
+  const dateMs = Date.parse(trimmed);
+  if (!Number.isNaN(dateMs)) return Math.max(0, Math.min(10_000, dateMs - Date.now()));
+  return undefined;
+}
+function waitAbortable(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted)
+    return Promise.reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+    };
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+function isTransientNetworkError(error: unknown, signal: AbortSignal): boolean {
+  if (signal.aborted) return false;
+  if (error instanceof DOMException && error.name === "AbortError") return false;
+  if (error instanceof TypeError) return true;
+  return error instanceof Error && /failed to fetch|networkerror|load failed/i.test(error.message);
+}
 async function send<T>(
   target: UploadTarget,
   signal: AbortSignal,
   path: string,
   body?: object,
   hash?: string,
+  retryBaseMs = DEFAULT_RETRY_BASE_MS,
 ) {
-  signal.throwIfAborted();
-  const headers = new Headers();
-  if (target.space) headers.set("x-rakazo-space-id", target.space);
-  if (hash) headers.set("x-chunk-sha256", hash);
-  if (body) headers.set("content-type", hash ? "application/octet-stream" : "application/json");
-  const response = await fetch(`${endpoint}/${path}`, {
-    signal,
-    headers,
-    cache: "no-store",
-    redirect: "error",
-    credentials: "same-origin",
-    referrerPolicy: "no-referrer",
-    method: body ? "POST" : "GET",
-    body: body instanceof Blob ? body : JSON.stringify(body),
-  });
-  if (!response.ok) {
-    const data = (await response.json().catch(() => null)) as { error?: string } | null;
-    throw new TransferError(
-      data?.error && /\p{Script=Han}/u.test(data.error)
-        ? data.error
-        : [401, 403].includes(response.status)
-          ? "无权上传"
-          : response.status === 422
-            ? "文件校验失败"
-            : response.status === 413
-              ? "文件过大"
-              : response.status === 400
-                ? "文件名称无效或超过长度限制，请修改后重试。"
-                : "传输中断",
-    );
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+    const headers = new Headers();
+    if (target.space) headers.set("x-rakazo-space-id", target.space);
+    if (hash) headers.set("x-chunk-sha256", hash);
+    if (body) headers.set("content-type", hash ? "application/octet-stream" : "application/json");
+    try {
+      const response = await fetch(`${endpoint}/${path}`, {
+        signal,
+        headers,
+        cache: "no-store",
+        redirect: "error",
+        credentials: "same-origin",
+        referrerPolicy: "no-referrer",
+        method: body ? "POST" : "GET",
+        body: body instanceof Blob ? body : JSON.stringify(body),
+      });
+      if (!response.ok) {
+        const data = (await response.json().catch(() => null)) as { error?: string } | null;
+        const retryable = RETRYABLE_STATUSES.has(response.status);
+        const retryAfterMs = parseRetryAfterMs(response.headers.get("retry-after"));
+        const message =
+          data?.error && /\p{Script=Han}/u.test(data.error)
+            ? data.error
+            : [401, 403].includes(response.status)
+              ? "无权上传"
+              : response.status === 422
+                ? "文件校验失败"
+                : response.status === 413
+                  ? "文件过大"
+                  : response.status === 400
+                    ? "文件名称无效或超过长度限制，请修改后重试。"
+                    : response.status === 429
+                      ? "上传请求过于频繁，请稍后重试。"
+                      : "传输中断";
+        const error = new TransferError(message, response.status, retryable, retryAfterMs);
+        if (retryable && attempt < MAX_TRANSIENT_RETRIES && !signal.aborted) {
+          const delay = retryAfterMs !== undefined ? retryAfterMs : retryBaseMs * 2 ** attempt;
+          await waitAbortable(delay, signal);
+          continue;
+        }
+        throw error;
+      }
+      const result = response.status === 204 ? {} : await response.json();
+      signal.throwIfAborted();
+      return result as T;
+    } catch (error) {
+      if (error instanceof TransferError) throw error;
+      if (isTransientNetworkError(error, signal) && attempt < MAX_TRANSIENT_RETRIES) {
+        await waitAbortable(retryBaseMs * 2 ** attempt, signal);
+        continue;
+      }
+      throw error;
+    }
   }
-  const result = response.status === 204 ? {} : await response.json();
-  signal.throwIfAborted();
-  return result as T;
 }
 
 type Phase =
@@ -117,6 +182,7 @@ type Job = {
   phase: Phase;
   progress: number;
   error?: string;
+  blocked?: boolean;
 };
 function sessionPath(job: Job) {
   if (!job.uploadId || !/^[\w-]+$/.test(job.uploadId)) throw new TransferError("上传凭据无效");
@@ -127,6 +193,7 @@ export async function transfer(
   target: UploadTarget,
   signal: AbortSignal,
   update: (phase: Phase, progress: number) => void,
+  retryBaseMs = DEFAULT_RETRY_BASE_MS,
 ): Promise<Receipt> {
   const { file } = job;
   const { chunkSizeBytes: preferredChunkSize } = chunkPlan(file.size);
@@ -135,20 +202,34 @@ export async function transfer(
   signal.throwIfAborted();
   const { ownerKind, ownerObjectId, conversationId, botId, parent } = target;
   const current = job.uploadId
-    ? await send<Session>(target, signal, `${sessionPath(job)}/status`)
-    : await send<Session>(target, signal, "init", {
-        ownerKind,
-        ownerObjectId,
-        conversationId,
-        botId,
-        parent,
-        replyTo: job.reply,
-        fileName: file.name,
-        expectedSizeBytes: file.size,
-        expectedSha256: job.sha,
-        preferredChunkSize,
-        idempotencyKey: job.id,
-      });
+    ? await send<Session>(
+        target,
+        signal,
+        `${sessionPath(job)}/status`,
+        undefined,
+        undefined,
+        retryBaseMs,
+      )
+    : await send<Session>(
+        target,
+        signal,
+        "init",
+        {
+          ownerKind,
+          ownerObjectId,
+          conversationId,
+          botId,
+          parent,
+          replyTo: job.reply,
+          fileName: file.name,
+          expectedSizeBytes: file.size,
+          expectedSha256: job.sha,
+          preferredChunkSize,
+          idempotencyKey: job.id,
+        },
+        undefined,
+        retryBaseMs,
+      );
   if (job.uploadId && job.uploadId !== current.uploadId) throw new TransferError("上传会话已变化");
   job.uploadId = current.uploadId;
   const id = sessionPath(job);
@@ -178,13 +259,13 @@ export async function transfer(
     if (part.size !== (i === count - 1 ? file.size - (count - 1) * size : size))
       throw new TransferError("分片长度不符");
     const hash = await digest(part);
-    await send(target, signal, `${id}/chunks/${i}`, part, hash);
+    await send(target, signal, `${id}/chunks/${i}`, part, hash, retryBaseMs);
     done += part.size;
     update("上传中", done / file.size);
   }
   signal.throwIfAborted();
   update("正在合并", 1);
-  const receipt = await send<Receipt>(target, signal, `${id}/complete`, {});
+  const receipt = await send<Receipt>(target, signal, `${id}/complete`, {}, undefined, retryBaseMs);
   if (!receipt.docId) throw new TransferError("未收到上传回执");
   return receipt;
 }
@@ -216,6 +297,8 @@ export function FileButton({
 export function useResumablePicker() {
   return useContext(UploadContext);
 }
+type UploadMeta = { batchSize: number; remaining: number };
+type BatchSummary = { succeeded: number; failed: number };
 type Props = {
   target: UploadTarget;
   label: string;
@@ -224,7 +307,10 @@ type Props = {
   children?: ReactNode;
   className?: string;
   accept?: string;
-  onUploaded: (receipt: Receipt, file: File, reply?: string) => void;
+  concurrency?: number;
+  retryBaseMs?: number;
+  onUploaded: (receipt: Receipt, file: File, reply?: string, meta?: UploadMeta) => void;
+  onBatchSettled?: (summary: BatchSummary) => void;
   onDenied?: () => void;
   publishSmall?: (file: File, signal: AbortSignal, id: string, reply?: string) => Promise<boolean>;
 };
@@ -238,16 +324,29 @@ function Queue({
   reply,
   children,
   className = "relative flex min-h-0 min-w-0 flex-1 flex-col",
+  concurrency = UPLOAD_CONCURRENCY,
+  retryBaseMs = DEFAULT_RETRY_BASE_MS,
   onUploaded,
+  onBatchSettled,
   onDenied,
   publishSmall,
   accept,
 }: Props) {
+  const maxConcurrency = Math.max(1, Math.min(UPLOAD_CONCURRENCY, concurrency));
   const [items, setItems] = useState<Job[]>([]);
   const input = useRef<HTMLInputElement>(null);
   const jobs = useRef(new Set<Job>());
-  const active = useRef(false);
+  const activeIds = useRef(new Set<string>());
+  const batch = useRef({ size: 0, succeeded: 0, failed: 0 });
   const refresh = () => setItems([...jobs.current]);
+  const maybeSettleBatch = () => {
+    if (batch.current.size === 0) return;
+    if (activeIds.current.size > 0) return;
+    if ([...jobs.current].some((j) => j.phase === "等待")) return;
+    const summary = { succeeded: batch.current.succeeded, failed: batch.current.failed };
+    batch.current = { size: 0, succeeded: 0, failed: 0 };
+    onBatchSettled?.(summary);
+  };
   function abort(job: Job) {
     job.controller?.abort();
     if (job.uploadId && job.phase !== "已完成")
@@ -256,9 +355,11 @@ function Queue({
   }
   useLayoutEffect(() => {
     const queue = jobs.current;
+    const running = activeIds.current;
     return () => {
       for (const job of queue) bestEffort("取消旧目标分片", abort(job));
       queue.clear();
+      running.clear();
     };
   }, [target.ownerKind, target.ownerObjectId]);
   async function cancel(job: Job) {
@@ -267,72 +368,117 @@ function Queue({
     try {
       await abort(job);
       jobs.current.delete(job);
+      activeIds.current.delete(job.id);
     } catch {
       job.phase = "取消失败";
     }
+    maybeSettleBatch();
     refresh();
   }
-  // Keep one whole-file WebCrypto digest in flight, even for a large batch.
+  // Bounded parallel upload queue (max 3 concurrent) with transient retry so large batches never drop.
   useEffect(() => {
-    if (!enabled || active.current) return;
-    const job = items.find((j) => j.phase === "等待");
-    if (!job) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    job.controller = controller;
-    active.current = true;
-    const small = publishSmall && job.file.size > 0 && job.file.size <= MiB / 2;
-    const action = small
-      ? publishSmall(job.file, signal, job.id, job.reply)
-      : transfer(job, target, signal, (phase, progress) => {
-          if (!signal.aborted) {
-            Object.assign(job, { phase, progress });
-            refresh();
+    if (!enabled) return;
+    let startedAny = false;
+    while (activeIds.current.size < maxConcurrency) {
+      const job = [...jobs.current].find(
+        (j) => j.phase === "等待" && !j.blocked && !activeIds.current.has(j.id),
+      );
+      if (!job) break;
+      const controller = new AbortController();
+      const { signal } = controller;
+      job.controller = controller;
+      job.phase = "校验中";
+      job.error = undefined;
+      activeIds.current.add(job.id);
+      startedAny = true;
+      const small = publishSmall && job.file.size > 0 && job.file.size <= MiB / 2;
+      const action = small
+        ? publishSmall(job.file, signal, job.id, job.reply)
+        : transfer(
+            job,
+            target,
+            signal,
+            (phase, progress) => {
+              if (!signal.aborted) {
+                Object.assign(job, { phase, progress });
+                refresh();
+              }
+            },
+            retryBaseMs,
+          );
+      void action
+        .then((result) => {
+          if (signal.aborted) return;
+          job.phase = "已完成";
+          job.progress = 1;
+          job.error = undefined;
+          if (typeof result === "boolean") {
+            if (!result) {
+              job.phase = "失败";
+              job.error = "无权发布";
+              batch.current.failed += 1;
+            } else {
+              batch.current.succeeded += 1;
+              jobs.current.delete(job);
+            }
+          } else {
+            batch.current.succeeded += 1;
+            const remaining = [...jobs.current].filter(
+              (other) =>
+                other.id !== job.id && (other.phase === "等待" || activeIds.current.has(other.id)),
+            ).length;
+            if (target.ownerKind === "direct_dialogue") jobs.current.delete(job);
+            onUploaded(result, job.file, job.reply, {
+              batchSize: Math.max(1, batch.current.size),
+              remaining,
+            });
           }
+        })
+        .catch((error: unknown) => {
+          if (signal.aborted) return;
+          job.phase = "失败";
+          batch.current.failed += 1;
+          job.error =
+            error instanceof TransferError || error instanceof RangeError
+              ? error.message
+              : "上传中断";
+          if (job.error === "无权上传") onDenied?.();
+        })
+        .finally(() => {
+          activeIds.current.delete(job.id);
+          job.controller = undefined;
+          maybeSettleBatch();
+          refresh();
         });
-    void action
-      .then((result) => {
-        if (signal.aborted) return;
-        job.phase = "已完成";
-        job.progress = 1;
-        if (typeof result === "boolean") {
-          if (!result) {
-            job.phase = "失败";
-            job.error = "无权发布";
-          } else jobs.current.delete(job);
-        } else {
-          if (target.ownerKind === "direct_dialogue") jobs.current.delete(job);
-          onUploaded(result, job.file, job.reply);
-        }
-      })
-      .catch((error: unknown) => {
-        if (signal.aborted) return;
-        job.phase = "失败";
-        job.error =
-          error instanceof TransferError || error instanceof RangeError
-            ? error.message
-            : "上传中断";
-        if (job.error === "无权上传") onDenied?.();
-      })
-      .finally(() => {
-        active.current = false;
-        job.controller = undefined;
-        refresh();
-      });
-  }, [items, enabled, target, onUploaded, onDenied]);
+    }
+    if (startedAny) refresh();
+  }, [
+    items,
+    enabled,
+    target,
+    onUploaded,
+    onDenied,
+    onBatchSettled,
+    publishSmall,
+    maxConcurrency,
+    retryBaseMs,
+  ]);
   useEffect(() => {
     if (!enabled)
       for (const job of jobs.current)
         if (job.controller && job.phase !== "正在合并") {
           job.controller.abort();
           job.phase = "已暂停";
+          activeIds.current.delete(job.id);
           refresh();
         }
   }, [enabled]);
   const add = (files: File[]) => {
-    if (!enabled) return;
+    if (!enabled || files.length === 0) return;
+    batch.current.size += files.length;
     for (const file of files) {
       if (blockedUploadName(file.name)) {
+        batch.current.failed += 1;
         jobs.current.add({
           id: crypto.randomUUID(),
           file,
@@ -340,14 +486,53 @@ function Queue({
           progress: 0,
           phase: "失败",
           error: blockedUploadMessage,
+          blocked: true,
         });
         continue;
       }
       jobs.current.add({ id: crypto.randomUUID(), file, reply, progress: 0, phase: "等待" });
     }
+    maybeSettleBatch();
+    refresh();
+  };
+  const retryFailed = () => {
+    if (!enabled) return;
+    let count = 0;
+    for (const job of jobs.current) {
+      if (job.phase === "失败" && !job.blocked && !blockedUploadName(job.file.name)) {
+        job.phase = "等待";
+        job.error = undefined;
+        count += 1;
+      }
+    }
+    if (count > 0) {
+      batch.current.size += count;
+      refresh();
+    }
+  };
+  const clearCompleted = () => {
+    for (const job of [...jobs.current]) {
+      if (job.phase === "已完成") jobs.current.delete(job);
+    }
     refresh();
   };
   const zone = useFileDropZone(add, enabled);
+  const totalCount = items.length;
+  const doneCount = items.filter((job) => job.phase === "已完成").length;
+  const failedCount = items.filter((job) => job.phase === "失败").length;
+  const retryableFailedCount = items.filter((job) => job.phase === "失败" && !job.blocked).length;
+  const hasPending = items.some(
+    (job) =>
+      job.phase === "等待" ||
+      job.phase === "校验中" ||
+      job.phase === "上传中" ||
+      job.phase === "正在合并",
+  );
+  const overallProgress =
+    totalCount > 0
+      ? items.reduce((sum, job) => sum + (job.phase === "已完成" ? 1 : job.progress), 0) /
+        totalCount
+      : 0;
   return (
     <UploadContext.Provider value={{ choose: () => input.current?.click(), enabled, add }}>
       <div className={className} data-upload-target={label} {...zone.bindings}>
@@ -368,81 +553,123 @@ function Queue({
         )}
         {children ?? <FileButton text label="上传文件" />}
         {items.length > 0 && (
-          <ul
-            aria-label="上传进度"
-            className="max-h-56 shrink-0 divide-y divide-border overflow-auto border-t bg-dialog px-4"
-          >
-            {items.map((job) => {
-              const { phase, file, progress } = job;
-              const paused = phase === "已暂停",
-                failed = phase === "失败",
-                done = phase === "已完成",
-                blocked = phase === "正在合并" || phase === "取消中";
-              const action = failed ? "重试" : paused ? "继续上传" : "暂停上传";
-              const Icon = failed ? RotateCw : paused ? Play : Pause;
-              return (
-                <li key={job.id} className="flex items-center gap-3 py-3 text-body-sm">
-                  {done ? (
-                    <Check className="size-4 text-primary" />
-                  ) : (
-                    <FileText className="size-4 text-muted-foreground" />
-                  )}
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center justify-between gap-1">
-                      <span className="min-w-0 truncate font-medium">
-                        {visibleLabel(file.name)}
-                      </span>
-                      <span
-                        className="shrink-0 text-label tabular-nums text-muted-foreground"
-                        role="status"
-                      >
-                        {failed ? job.error : phase} · {fileSize(file.size)} ·{" "}
-                        {Math.floor(progress * 100)}%
-                      </span>
-                    </div>
-                    {!done && (
-                      <progress
-                        className="mt-2 block h-1 w-full appearance-none overflow-hidden rounded-full bg-muted [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary"
-                        aria-label={visibleLabel(file.name)}
-                        value={progress}
-                        max={1}
-                      />
+          <div className="shrink-0 border-t bg-dialog">
+            <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2 text-label">
+              <span role="status" className="font-medium tabular-nums text-foreground">
+                已完成 {doneCount} / 共 {totalCount} 个
+                {failedCount > 0 ? ` · 失败 ${failedCount} 个` : ""}
+              </span>
+              {retryableFailedCount > 0 && (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  disabled={!enabled}
+                  onClick={retryFailed}
+                >
+                  <RotateCw className="size-3.5" />
+                  重试失败项
+                </Button>
+              )}
+              {doneCount > 0 && !hasPending && (
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="ghost"
+                  className="ms-auto"
+                  onClick={clearCompleted}
+                >
+                  清除已完成
+                </Button>
+              )}
+              <progress
+                className="block h-1.5 w-full appearance-none overflow-hidden rounded-full bg-muted [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary"
+                aria-label="批量上传总进度"
+                value={overallProgress}
+                max={1}
+              />
+            </div>
+            <ul
+              aria-label="上传进度"
+              className="max-h-56 divide-y divide-border overflow-auto px-4"
+            >
+              {items.map((job) => {
+                const { phase, file, progress } = job;
+                const paused = phase === "已暂停",
+                  failed = phase === "失败",
+                  done = phase === "已完成",
+                  blocked = phase === "正在合并" || phase === "取消中";
+                const action = failed ? "重试" : paused ? "继续上传" : "暂停上传";
+                const Icon = failed ? RotateCw : paused ? Play : Pause;
+                return (
+                  <li key={job.id} className="flex items-center gap-3 py-3 text-body-sm">
+                    {done ? (
+                      <Check className="size-4 text-primary" />
+                    ) : (
+                      <FileText className="size-4 text-muted-foreground" />
                     )}
-                  </div>
-                  {!done && !blocked && phase !== "取消失败" && (
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center justify-between gap-1">
+                        <span className="min-w-0 truncate font-medium">
+                          {visibleLabel(file.name)}
+                        </span>
+                        <span
+                          className={`shrink-0 text-label tabular-nums ${failed ? "text-destructive" : "text-muted-foreground"}`}
+                          role="status"
+                        >
+                          {failed ? job.error : phase} · {fileSize(file.size)} ·{" "}
+                          {Math.floor(progress * 100)}%
+                        </span>
+                      </div>
+                      {!done && (
+                        <progress
+                          className="mt-2 block h-1 w-full appearance-none overflow-hidden rounded-full bg-muted [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-primary"
+                          aria-label={visibleLabel(file.name)}
+                          value={progress}
+                          max={1}
+                        />
+                      )}
+                    </div>
+                    {!done && !blocked && !job.blocked && phase !== "取消失败" && (
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        disabled={!enabled}
+                        aria-label={action}
+                        title={action}
+                        onClick={() => {
+                          if (paused || failed) {
+                            if (blockedUploadName(job.file.name)) return;
+                            job.phase = "等待";
+                            job.error = undefined;
+                            batch.current.size += 1;
+                          } else {
+                            job.controller?.abort();
+                            job.phase = "已暂停";
+                            activeIds.current.delete(job.id);
+                          }
+                          refresh();
+                        }}
+                      >
+                        <Icon />
+                      </Button>
+                    )}
                     <Button
                       type="button"
                       variant="ghost"
                       size="icon-sm"
-                      disabled={!enabled}
-                      aria-label={action}
-                      title={action}
-                      onClick={() => {
-                        if (paused || failed) job.phase = "等待";
-                        else {
-                          job.controller?.abort();
-                          job.phase = "已暂停";
-                        }
-                        refresh();
-                      }}
+                      disabled={blocked}
+                      aria-label={done ? "移除记录" : "取消上传"}
+                      onClick={() => void cancel(job)}
                     >
-                      <Icon />
+                      <X />
                     </Button>
-                  )}
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-sm"
-                    disabled={blocked}
-                    aria-label={done ? "移除记录" : "取消上传"}
-                    onClick={() => void cancel(job)}
-                  >
-                    <X />
-                  </Button>
-                </li>
-              );
-            })}
-          </ul>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
         )}
         {zone.dragging && <FileDropOverlay target={visibleLabel(label)} />}
       </div>

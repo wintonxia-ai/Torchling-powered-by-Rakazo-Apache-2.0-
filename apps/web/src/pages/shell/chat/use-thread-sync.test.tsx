@@ -19,6 +19,7 @@ vi.mock("../../../lib/query/query", () => ({
     getQueryState: vi.fn(() => undefined),
     getQueryData: vi.fn(() => undefined),
     setQueryData: vi.fn(),
+    setQueriesData: vi.fn(),
     invalidateQueries: vi.fn(async () => {}),
   },
 }));
@@ -884,5 +885,39 @@ it("coalesces focus, connectivity and unknown terminal recovery and rechecks a q
   } finally {
     act(() => root.unmount());
     vi.useRealTimers();
+  }
+});
+
+it("updates external streamStatus store from runThreadSubscription without re-rendering the sync hook", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const input = syncInput({
+    inGroup: false,
+    get: vi.fn(
+      async () =>
+        ({ threadId: "thread-1", cursor: 1, messages: [], run: null }) as unknown as ThreadSnapshot,
+    ),
+    commitSnapshot: vi.fn(),
+  });
+  let renderCount = 0;
+  let capturedStore: ReturnType<typeof useThreadSync>["streamStatus"] | undefined;
+  function Probe() {
+    renderCount += 1;
+    capturedStore = useThreadSync(input).streamStatus;
+    return null;
+  }
+  const root = createRoot(document.createElement("div"));
+  try {
+    await act(async () => root.render(createElement(Probe)));
+    const rendersBefore = renderCount;
+    const sub = vi.mocked(runThreadSubscription).mock.calls[0]![0];
+    expect(capturedStore?.get()).toBe("idle");
+    sub.onStatusChange?.("reconnecting");
+    expect(capturedStore?.get()).toBe("reconnecting");
+    sub.onStatusChange?.("connected");
+    expect(capturedStore?.get()).toBe("connected");
+    // External store updates must NOT cause parent hook re-renders (zero typing flicker).
+    expect(renderCount).toBe(rendersBefore);
+  } finally {
+    act(() => root.unmount());
   }
 });

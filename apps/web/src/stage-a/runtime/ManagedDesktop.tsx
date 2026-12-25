@@ -1,6 +1,7 @@
 import { Badge, Button, SectionHeading } from "@rakazo/ui-web";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Hand, Languages, Maximize2, Minimize2, Monitor, Undo2 } from "lucide-react";
+import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Notice } from "../../components/Notice";
 import { TorchlingModal } from "../../components/TorchlingModal";
@@ -210,12 +211,20 @@ export function ManagedDesktop({
 }
 
 const CONTROL_HEARTBEAT_INTERVAL_MS = 30_000;
+const DESKTOP_IME_COMMIT_TIMEOUT_MS = 1_500;
 export const DESKTOP_IME_TOGGLE_MESSAGE = "torchling:desktop-ime-toggle";
 export const DESKTOP_IME_STATE_MESSAGE = "torchling:desktop-ime-state";
+export const DESKTOP_IME_COMMIT_MESSAGE = "torchling:desktop-ime-commit";
+export const DESKTOP_IME_COMMIT_ACK_MESSAGE = "torchling:desktop-ime-commit-ack";
 
 function isOpaqueSandboxedFrame(iframe: HTMLIFrameElement): boolean {
   const tokens = (iframe.getAttribute("sandbox") ?? "").split(/\s+/).filter(Boolean);
   return tokens.length > 0 && !tokens.includes("allow-same-origin");
+}
+
+function isDesktopImeToggleShortcut(event: KeyboardEvent): boolean {
+  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false;
+  return event.code === "KeyI" || event.key === "i" || event.key === "I";
 }
 
 function parseDesktopImeStateMessage(
@@ -228,6 +237,41 @@ function parseDesktopImeStateMessage(
   return { type: DESKTOP_IME_STATE_MESSAGE, open: record.open };
 }
 
+function parseDesktopImeCommitAckMessage(data: unknown): {
+  type: typeof DESKTOP_IME_COMMIT_ACK_MESSAGE;
+  ok: boolean;
+  count: number;
+  requestId?: string;
+} | null {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const record = data as Record<string, unknown>;
+  if (
+    record.type !== DESKTOP_IME_COMMIT_ACK_MESSAGE ||
+    typeof record.ok !== "boolean" ||
+    typeof record.count !== "number" ||
+    !Number.isInteger(record.count) ||
+    record.count < 0
+  ) {
+    return null;
+  }
+  if (
+    !Object.keys(record).every(
+      (key) => key === "type" || key === "ok" || key === "count" || key === "requestId",
+    )
+  ) {
+    return null;
+  }
+  if ("requestId" in record && typeof record.requestId !== "string") return null;
+  return typeof record.requestId === "string"
+    ? {
+        type: DESKTOP_IME_COMMIT_ACK_MESSAGE,
+        ok: record.ok,
+        count: record.count,
+        requestId: record.requestId,
+      }
+    : { type: DESKTOP_IME_COMMIT_ACK_MESSAGE, ok: record.ok, count: record.count };
+}
+
 export function DesktopScreen({
   spaceId,
   botId,
@@ -238,6 +282,7 @@ export function DesktopScreen({
   takeover,
   release,
   heartbeat,
+  sendInput,
   onControlChange,
 }: Target & {
   close: () => void;
@@ -255,10 +300,23 @@ export function DesktopScreen({
     leaseId?: string;
   }) => Promise<{ ok: true }>;
   heartbeat?: (input: { botId: string }) => Promise<{ ok: true }>;
+  sendInput?: (input: {
+    botId: string;
+    kind: "key" | "pointer" | "clipboard" | "scroll";
+    payload: Record<string, unknown>;
+  }) => Promise<{ ok: true }>;
   onControlChange?: (controlling: boolean) => void;
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
   const iframeRef = useRef<HTMLIFrameElement>(null);
+  const imeInputRef = useRef<HTMLInputElement>(null);
+  const imeComposingRef = useRef(false);
+  const imeRequestSeqRef = useRef(0);
+  const pendingImeCommitRef = useRef<{
+    requestId: string;
+    resolve: (committed: boolean) => void;
+    timer: number;
+  } | null>(null);
   const leaseIdRef = useRef<string | undefined>(undefined);
   const controllingRef = useRef(false);
   const loadScreenUrlRef = useRef(loadScreenUrl);
@@ -269,6 +327,8 @@ export function DesktopScreen({
   releaseRef.current = release;
   const heartbeatRef = useRef(heartbeat);
   heartbeatRef.current = heartbeat;
+  const sendInputRef = useRef(sendInput);
+  sendInputRef.current = sendInput;
   const onControlChangeRef = useRef(onControlChange);
   onControlChangeRef.current = onControlChange;
   const [controlling, setControlling] = useState(false);
@@ -276,6 +336,9 @@ export function DesktopScreen({
   const [controlError, setControlError] = useState<string | null>(null);
   const [isFullScreen, setIsFullScreen] = useState(false);
   const [imeOpen, setImeOpen] = useState(false);
+  const [imeText, setImeText] = useState("");
+  const [imeSending, setImeSending] = useState(false);
+  const [imeError, setImeError] = useState<string | null>(null);
   const [frame, setFrame] = useState<string | null>();
 
   controllingRef.current = controlling;
@@ -350,12 +413,48 @@ export function DesktopScreen({
     };
   }, []);
 
+  const settlePendingImeCommit = useCallback((committed: boolean) => {
+    const pending = pendingImeCommitRef.current;
+    if (!pending) return;
+    pendingImeCommitRef.current = null;
+    window.clearTimeout(pending.timer);
+    pending.resolve(committed);
+  }, []);
+
   // Reset IME bar state whenever control ends or a new noVNC frame loads.
   useEffect(() => {
-    if (!controlling || !frame) setImeOpen(false);
-  }, [controlling, frame]);
+    if (!controlling || !frame) {
+      setImeOpen(false);
+      setImeText("");
+      setImeError(null);
+      setImeSending(false);
+      imeComposingRef.current = false;
+      settlePendingImeCommit(false);
+    }
+  }, [controlling, frame, settlePendingImeCommit]);
 
-  // Receive bidirectional IME open/close state from the controlled same-origin noVNC iframe.
+  // Clear any pending iframe commit timer on unmount.
+  useEffect(() => {
+    return () => {
+      settlePendingImeCommit(false);
+    };
+  }, [settlePendingImeCommit]);
+
+  // Focus the native parent Chinese IME input whenever the bar opens.
+  useEffect(() => {
+    if (!imeOpen) return;
+    imeInputRef.current?.focus();
+  }, [imeOpen]);
+
+  // Support Alt+I shortcut inside the parent desktop modal to toggle the Chinese IME bar.
+  useEventListener(canControl && controlling && frame ? window : null, "keydown", (event) => {
+    if (!isDesktopImeToggleShortcut(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    setImeOpen((prev) => !prev);
+  });
+
+  // Receive strictly validated IME state and commit-ack messages from the controlled noVNC iframe.
   useEventListener(controlling && frame ? window : null, "message", (event) => {
     const iframe = iframeRef.current;
     if (!iframe?.contentWindow || event.source !== iframe.contentWindow) return;
@@ -371,37 +470,146 @@ export function DesktopScreen({
     const originAllowed =
       event.origin === window.location.origin || (opaqueSandbox && event.origin === "null");
     if (!originAllowed) return;
+    const ack = parseDesktopImeCommitAckMessage(event.data);
+    if (ack) {
+      const pending = pendingImeCommitRef.current;
+      if (pending && (!ack.requestId || ack.requestId === pending.requestId)) {
+        settlePendingImeCommit(ack.ok && ack.count > 0);
+      }
+      return;
+    }
     const message = parseDesktopImeStateMessage(event.data);
     if (!message) return;
     setImeOpen(message.open);
   });
 
-  function toggleDesktopIme() {
-    if (!controlling || !frame) return;
+  function resolveValidatedFrameOrigin(): {
+    iframe: HTMLIFrameElement;
+    targetOrigin: string;
+  } | null {
+    if (!controlling || !frame) return null;
     const iframe = iframeRef.current;
-    if (!iframe?.contentWindow) return;
+    if (!iframe?.contentWindow) return null;
     let parsedFrame: URL;
     try {
       parsedFrame = new URL(frame, window.location.origin);
     } catch {
-      return;
+      return null;
     }
     if (
       parsedFrame.origin !== window.location.origin ||
       !parsedFrame.pathname.startsWith("/novnc/session/")
     ) {
-      return;
+      return null;
     }
-    const nextOpen = !imeOpen;
-    setImeOpen(nextOpen);
     // Opaque-origin sandboxed noVNC frames ("allow-scripts allow-pointer-lock") cannot receive
     // postMessage with a concrete targetOrigin; desktop-ime.js still strictly enforces
-    // event.origin === window.location.origin and event.source === window.parent.
+    // trusted host origin + event.source === window.parent.
     const targetOrigin = isOpaqueSandboxedFrame(iframe) ? "*" : parsedFrame.origin;
-    iframe.contentWindow.postMessage(
-      { type: DESKTOP_IME_TOGGLE_MESSAGE, open: nextOpen },
-      targetOrigin,
-    );
+    return { iframe, targetOrigin };
+  }
+
+  function restoreScreenFocus() {
+    const target = resolveValidatedFrameOrigin();
+    if (!target) return;
+    target.iframe.focus?.();
+    try {
+      target.iframe.contentWindow?.postMessage({ rakazoScreenFocus: true }, target.targetOrigin);
+    } catch {
+      // Ignore cross-frame focus handoff errors.
+    }
+  }
+
+  function closeDesktopImeBar() {
+    imeComposingRef.current = false;
+    setImeError(null);
+    setImeOpen(false);
+    restoreScreenFocus();
+  }
+
+  function toggleDesktopIme() {
+    if (!controlling || !frame) return;
+    if (imeOpen) {
+      closeDesktopImeBar();
+    } else {
+      setImeError(null);
+      setImeOpen(true);
+    }
+  }
+
+  function commitTextViaIframe(text: string): Promise<boolean> {
+    const target = resolveValidatedFrameOrigin();
+    if (!target?.iframe.contentWindow) return Promise.resolve(false);
+    settlePendingImeCommit(false);
+    imeRequestSeqRef.current += 1;
+    const requestId = `ime-${imeRequestSeqRef.current}`;
+    return new Promise<boolean>((resolve) => {
+      const timer = window.setTimeout(() => {
+        if (pendingImeCommitRef.current?.requestId === requestId) {
+          pendingImeCommitRef.current = null;
+          resolve(false);
+        }
+      }, DESKTOP_IME_COMMIT_TIMEOUT_MS);
+      pendingImeCommitRef.current = { requestId, resolve, timer };
+      try {
+        target.iframe.contentWindow?.postMessage(
+          { type: DESKTOP_IME_COMMIT_MESSAGE, text, requestId },
+          target.targetOrigin,
+        );
+      } catch {
+        settlePendingImeCommit(false);
+      }
+    });
+  }
+
+  async function submitDesktopImeText() {
+    if (!controlling || !frame || imeSending) return;
+    const text = imeText;
+    if (!text) return;
+    setImeSending(true);
+    setImeError(null);
+    let delivered = false;
+    try {
+      const inputFn =
+        sendInputRef.current ?? ((payload) => rpcForSpace(spaceId).computer.input(payload));
+      await inputFn({
+        botId,
+        kind: "clipboard",
+        payload: { text },
+      });
+      delivered = true;
+    } catch {
+      delivered = await commitTextViaIframe(text);
+    } finally {
+      setImeSending(false);
+    }
+    if (delivered) {
+      setImeText((current) => (current === text ? "" : current));
+      imeInputRef.current?.focus();
+    } else {
+      setImeError("发送失败，请确认云电脑已聚焦输入框后重试。");
+      imeInputRef.current?.focus();
+    }
+  }
+
+  function handleImeInputKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
+    const isImeBusy =
+      imeComposingRef.current || Boolean(event.nativeEvent?.isComposing) || event.keyCode === 229;
+    if (event.key === "Enter") {
+      if (isImeBusy) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void submitDesktopImeText();
+      return;
+    }
+    if (event.key === "Escape") {
+      // Stop Escape from bubbling to TorchlingModal so cancelling IME or closing the bar
+      // never closes the remote desktop window.
+      event.stopPropagation();
+      if (isImeBusy) return;
+      event.preventDefault();
+      closeDesktopImeBar();
+    }
   }
 
   // Always hand control back to the assistant if the modal unmounts while controlling.
@@ -529,6 +737,7 @@ export function DesktopScreen({
               variant={imeOpen ? "default" : "outline"}
               data-testid="desktop-ime-toggle-btn"
               aria-pressed={imeOpen}
+              aria-expanded={imeOpen}
               aria-label="中文输入"
               title="切换云电脑中文输入条 (Alt+I)"
               disabled={!frame}
@@ -575,6 +784,68 @@ export function DesktopScreen({
             你正在操控云电脑，助手已暂停操作并避让；完成后点击「交还助手」即可继续自动执行。
           </span>
         </div>
+      )}
+      {canControl && controlling && imeOpen && (
+        <section
+          data-testid="desktop-ime-bar"
+          aria-label="云电脑中文输入条"
+          className="flex shrink-0 flex-wrap items-center gap-2 border-b bg-amber-50/90 px-4 py-2 dark:bg-amber-950/30"
+        >
+          <input
+            ref={imeInputRef}
+            type="text"
+            data-testid="desktop-ime-input"
+            value={imeText}
+            disabled={imeSending}
+            autoComplete="off"
+            autoCapitalize="off"
+            spellCheck={false}
+            placeholder="输入中文后按 Enter 发送到云电脑当前焦点框…"
+            aria-label="云电脑中文输入内容"
+            className="h-8 min-w-[200px] flex-1 rounded-md border border-input bg-background px-3 text-body-sm text-foreground shadow-xs outline-none focus-visible:border-amber-500 focus-visible:ring-2 focus-visible:ring-amber-500/25"
+            onChange={(event) => {
+              setImeText(event.target.value);
+              if (imeError) setImeError(null);
+            }}
+            onCompositionStart={() => {
+              imeComposingRef.current = true;
+            }}
+            onCompositionEnd={() => {
+              imeComposingRef.current = false;
+            }}
+            onKeyDown={handleImeInputKeyDown}
+          />
+          <Button
+            type="button"
+            size="sm"
+            data-testid="desktop-ime-send-btn"
+            disabled={imeSending || imeText.length === 0}
+            onClick={() => void submitDesktopImeText()}
+            className="shrink-0"
+          >
+            {imeSending ? "发送中…" : "发送到云电脑"}
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            data-testid="desktop-ime-close-btn"
+            aria-label="收起中文输入条"
+            onClick={closeDesktopImeBar}
+            className="shrink-0"
+          >
+            收起
+          </Button>
+          {imeError && (
+            <span
+              role="alert"
+              data-testid="desktop-ime-error"
+              className="w-full text-label text-destructive"
+            >
+              {imeError}
+            </span>
+          )}
+        </section>
       )}
       {controlError && (
         <div

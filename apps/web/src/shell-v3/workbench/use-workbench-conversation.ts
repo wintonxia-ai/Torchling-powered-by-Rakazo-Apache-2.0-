@@ -166,6 +166,7 @@ export function useWorkbenchConversation(sessionState: WorkbenchSession) {
   }, [openChatWoke]);
   const {
     threadRead,
+    streamStatus,
     refreshThread,
     refreshGroupThread,
     refreshThreadRef,
@@ -336,6 +337,7 @@ export function useWorkbenchConversation(sessionState: WorkbenchSession) {
       callHoldsSpeaker,
       read,
       threadRead,
+      streamStatus,
       refreshThread,
       refreshGroupThread,
       refreshActiveThread,

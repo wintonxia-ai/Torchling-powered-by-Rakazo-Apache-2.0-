@@ -441,7 +441,7 @@ export function computerRoutes(ctx: RouterContext) {
       }),
       input: authed.computer.input.handler(async ({ context, input }) => {
         const bot = await repos.getBot(context.actor, input.botId);
-        const computer = bot.computer;
+        const computer = await effectiveBotComputer(deps.prisma, context.actor, bot);
         if (!computer || !holdsComputerControl(computer, bot.id, context.actor)) {
           await expireStaleComputerControl(deps, computer);
           throw new ORPCError("FORBIDDEN");

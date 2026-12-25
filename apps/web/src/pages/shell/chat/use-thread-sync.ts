@@ -46,6 +46,7 @@ import {
   reduceComputerStatus,
 } from "../../../lib/query/thread-events";
 import { useEventListener } from "../../../lib/use-event-listener";
+import { createStreamStatusStore } from "../../../shell-v3/workbench/StreamConnectionBanner";
 import type { ComputerState } from "../computers/use-computer";
 import type { useBrowserNotifications } from "../use-browser-notifications";
 import type { ThreadState } from "./use-thread-state";
@@ -162,6 +163,7 @@ export function useThreadSync({
 
   // All recovery hints share the open thread's event refresh queue. Timers only
   // read the committed snapshot, even when the feed has stopped completely.
+  const streamStatus = useRef(createStreamStatusStore()).current;
   const recovery = useRef<{ id: string; read: () => Promise<void> } | null>(null);
   const recover = () => {
     const target = recovery.current;
@@ -502,8 +504,10 @@ export function useThreadSync({
     recovery.current = { id: active.id, read: snapshotRefresh.invalidate };
     let subscribed = false;
     const avatarSource = newLogoAvatarActivitySource();
+    streamStatus.set("idle");
     void runThreadSubscription({
       signal: abort.signal,
+      onStatusChange: (status) => streamStatus.set(status),
       loadInitial: async () => {
         const primed = bootstrappedThread.current;
         bootstrappedThread.current = null;
@@ -637,8 +641,10 @@ export function useThreadSync({
     const snapshotRefresh = createRefreshCoalescer(() => refreshGroupThread(groupId));
     const abort = new AbortController();
     const avatarSource = newLogoAvatarActivitySource();
+    streamStatus.set("idle");
     void runThreadSubscription({
       signal: abort.signal,
+      onStatusChange: (status) => streamStatus.set(status),
       loadInitial: () =>
         pendingJump
           ? rpc.threads.get({ groupId }, { signal: abort.signal })
@@ -737,6 +743,7 @@ export function useThreadSync({
 
   return {
     threadRead,
+    streamStatus,
     refreshThread,
     refreshGroupThread,
     refreshThreadRef,

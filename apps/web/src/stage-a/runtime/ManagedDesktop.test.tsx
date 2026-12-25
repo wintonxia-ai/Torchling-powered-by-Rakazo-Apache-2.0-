@@ -5,8 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createQueryRoot } from "../../lib/query/query-root.test-support";
 import type { Bot } from "./harness-schemas";
 import {
+  DESKTOP_IME_COMMIT_ACK_MESSAGE,
+  DESKTOP_IME_COMMIT_MESSAGE,
   DESKTOP_IME_STATE_MESSAGE,
-  DESKTOP_IME_TOGGLE_MESSAGE,
   DesktopScreen,
   ManagedDesktop,
   ManagedDesktops,
@@ -353,7 +354,7 @@ describe("DesktopScreen", () => {
     );
   });
 
-  it("shows top-bar 中文输入 button only in takeover mode, posts toggle message, and strictly validates postMessage origin & source", async () => {
+  it("opens parent-native Chinese IME bar in takeover mode, respects IME composition, sends via computer.input, and never resets iframe or closes modal on Esc", async () => {
     const loadScreenUrl = vi.fn(async (input: { viewOnly?: boolean }) => ({
       url: input.viewOnly
         ? "/novnc/session/view/ticket-view/embed.html"
@@ -364,6 +365,14 @@ describe("DesktopScreen", () => {
       expiresAt: "2026-12-25T10:30:00Z",
     }));
     const release = vi.fn(async () => ({ ok: true as const }));
+    const sendInput = vi.fn(async () => ({ ok: true as const }));
+    const close = vi.fn();
+
+    const setNativeInputValue = (el: HTMLInputElement, value: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(el, value);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    };
 
     await act(async () => {
       root.render(
@@ -375,20 +384,23 @@ describe("DesktopScreen", () => {
           loadScreenUrl={loadScreenUrl}
           takeover={takeover}
           release={release}
-          close={vi.fn()}
+          sendInput={sendInput}
+          close={close}
         />,
       );
       await flush();
     });
 
-    // Read-only watch mode must NOT show the 中文输入 toggle button.
+    // Read-only watch mode must NOT show the 中文输入 toggle button or IME bar.
     expect(document.querySelector('[data-testid="desktop-ime-toggle-btn"]')).toBeNull();
+    expect(document.querySelector('[data-testid="desktop-ime-bar"]')).toBeNull();
 
     // Enter interactive takeover mode.
     await act(async () => {
       document.querySelector<HTMLButtonElement>('[data-testid="desktop-control-toggle"]')!.click();
       await flush();
     });
+    expect(loadScreenUrl).toHaveBeenCalledTimes(2);
 
     const header = document.querySelector<HTMLElement>('[data-testid="managed-desktop-header"]')!;
     const imeBtn = header.querySelector<HTMLButtonElement>(
@@ -397,7 +409,143 @@ describe("DesktopScreen", () => {
     expect(imeBtn).toBeTruthy();
     expect(imeBtn.textContent).toContain("中文输入");
     expect(imeBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(document.querySelector('[data-testid="desktop-ime-bar"]')).toBeNull();
 
+    const iframeBefore = document.querySelector<HTMLIFrameElement>(
+      '[data-testid="managed-desktop-iframe"]',
+    )!;
+
+    // Clicking 中文输入 immediately reveals the parent-native IME bar right inside the modal
+    // (above the noVNC iframe, never clipped or gated by opaque sandbox postMessage).
+    await act(async () => {
+      imeBtn.click();
+      await flush();
+    });
+    expect(imeBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(imeBtn.getAttribute("aria-expanded")).toBe("true");
+
+    const imeBar = document.querySelector<HTMLElement>('[data-testid="desktop-ime-bar"]')!;
+    const imeInput = document.querySelector<HTMLInputElement>('[data-testid="desktop-ime-input"]')!;
+    const imeSendBtn = document.querySelector<HTMLButtonElement>(
+      '[data-testid="desktop-ime-send-btn"]',
+    )!;
+    expect(imeBar).toBeTruthy();
+    expect(imeInput).toBeTruthy();
+    expect(document.activeElement).toBe(imeInput);
+    expect(imeSendBtn.disabled).toBe(true);
+
+    // Enter during IME composition (e.g. Sogou / WeChat / Pinyin) must NOT prematurely submit.
+    await act(async () => {
+      imeInput.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      setNativeInputValue(imeInput, "nihao");
+      imeInput.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+      await flush();
+    });
+    expect(sendInput).not.toHaveBeenCalled();
+    expect(imeInput.value).toBe("nihao");
+
+    // Enter after compositionend sends Chinese text via controlled computer.input RPC and clears input.
+    await act(async () => {
+      imeInput.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+      setNativeInputValue(imeInput, "你好，云电脑！");
+      imeInput.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }),
+      );
+      await flush();
+    });
+    expect(sendInput).toHaveBeenCalledWith({
+      botId: "bot-1",
+      kind: "clipboard",
+      payload: { text: "你好，云电脑！" },
+    });
+    expect(imeInput.value).toBe("");
+
+    // Anti-flicker regression: typing & sending MUST NOT reload screenUrl, remount iframe, or release lease.
+    expect(loadScreenUrl).toHaveBeenCalledTimes(2);
+    expect(release).not.toHaveBeenCalled();
+    expect(document.querySelector('[data-testid="managed-desktop-iframe"]')).toBe(iframeBefore);
+
+    // Pressing Escape inside the IME input closes only the IME bar and MUST NOT close the desktop modal.
+    await act(async () => {
+      imeInput.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+      );
+      await flush();
+    });
+    expect(document.querySelector('[data-testid="desktop-ime-bar"]')).toBeNull();
+    expect(imeBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(close).not.toHaveBeenCalled();
+
+    // Alt+I toggles the parent IME bar back open.
+    await act(async () => {
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          altKey: true,
+          code: "KeyI",
+          key: "i",
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+      await flush();
+    });
+    expect(document.querySelector('[data-testid="desktop-ime-bar"]')).toBeTruthy();
+
+    // Returning control hides both the button and the IME bar.
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="desktop-control-toggle"]')!.click();
+      await flush();
+    });
+    expect(document.querySelector('[data-testid="desktop-ime-toggle-btn"]')).toBeNull();
+    expect(document.querySelector('[data-testid="desktop-ime-bar"]')).toBeNull();
+  });
+
+  it("falls back to iframe desktop-ime commit postMessage when computer.input fails and strictly validates origin, source & ack schema", async () => {
+    const loadScreenUrl = vi.fn(async (input: { viewOnly?: boolean }) => ({
+      url: input.viewOnly
+        ? "/novnc/session/view/ticket-view/embed.html"
+        : "/novnc/session/control/ticket-ctrl/embed.html",
+    }));
+    const takeover = vi.fn(async () => ({
+      leaseId: "lease-ime-2",
+      expiresAt: "2026-12-25T10:30:00Z",
+    }));
+    const sendInput = vi.fn(async () => {
+      throw new Error("RPC input unavailable");
+    });
+
+    const setNativeInputValue = (el: HTMLInputElement, value: string) => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(el, value);
+      el.dispatchEvent(new Event("input", { bubbles: true }));
+    };
+
+    await act(async () => {
+      root.render(
+        <DesktopScreen
+          spaceId="home"
+          botId="bot-1"
+          preview
+          canControl
+          loadScreenUrl={loadScreenUrl}
+          takeover={takeover}
+          sendInput={sendInput}
+          close={vi.fn()}
+        />,
+      );
+      await flush();
+    });
+
+    await act(async () => {
+      document.querySelector<HTMLButtonElement>('[data-testid="desktop-control-toggle"]')!.click();
+      await flush();
+    });
+
+    const imeBtn = document.querySelector<HTMLButtonElement>(
+      '[data-testid="desktop-ime-toggle-btn"]',
+    )!;
     const iframe = document.querySelector<HTMLIFrameElement>(
       '[data-testid="managed-desktop-iframe"]',
     )!;
@@ -408,17 +556,12 @@ describe("DesktopScreen", () => {
       configurable: true,
     });
 
-    // Clicking 中文输入 posts the allowlisted toggle message to the noVNC iframe.
     await act(async () => {
       imeBtn.click();
+      await flush();
     });
-    expect(imeBtn.getAttribute("aria-pressed")).toBe("true");
-    expect(postMessageSpy).toHaveBeenLastCalledWith(
-      { type: DESKTOP_IME_TOGGLE_MESSAGE, open: true },
-      "*",
-    );
 
-    // Malicious cross-origin or wrong-source or arbitrary-string messages MUST be rejected.
+    // Malicious cross-origin, wrong-source, arbitrary-string, or extra-key state messages MUST be rejected.
     await act(async () => {
       window.dispatchEvent(
         new MessageEvent("message", {
@@ -451,24 +594,66 @@ describe("DesktopScreen", () => {
     });
     expect(imeBtn.getAttribute("aria-pressed")).toBe("true");
 
-    // Valid same-origin state sync from the iframe updates the button state cleanly.
+    // Type Chinese and click "发送到云电脑": backend input rejects -> falls back to iframe postMessage commit.
+    const imeInput = document.querySelector<HTMLInputElement>('[data-testid="desktop-ime-input"]')!;
+    const imeSendBtn = document.querySelector<HTMLButtonElement>(
+      '[data-testid="desktop-ime-send-btn"]',
+    )!;
+    await act(async () => {
+      setNativeInputValue(imeInput, "炬灵中文测试");
+      imeSendBtn.click();
+      await flush();
+    });
+
+    expect(sendInput).toHaveBeenCalledOnce();
+    const commitCall = postMessageSpy.mock.calls.find(
+      (call) => (call[0] as { type?: string })?.type === DESKTOP_IME_COMMIT_MESSAGE,
+    );
+    expect(commitCall).toBeTruthy();
+    const commitPayload = commitCall![0] as {
+      type: string;
+      text: string;
+      requestId: string;
+    };
+    expect(commitPayload.text).toBe("炬灵中文测试");
+    expect(commitCall![1]).toBe("*");
+
+    // Evil origin or wrong-source commit ack MUST be ignored.
     await act(async () => {
       window.dispatchEvent(
         new MessageEvent("message", {
-          origin: window.location.origin,
+          origin: "https://evil.example",
           source: fakeContentWindow,
-          data: { type: DESKTOP_IME_STATE_MESSAGE, open: false },
+          data: {
+            type: DESKTOP_IME_COMMIT_ACK_MESSAGE,
+            ok: true,
+            count: 6,
+            requestId: commitPayload.requestId,
+          },
         }),
       );
-    });
-    expect(imeBtn.getAttribute("aria-pressed")).toBe("false");
-
-    // Returning control hides the 中文输入 button again.
-    await act(async () => {
-      document.querySelector<HTMLButtonElement>('[data-testid="desktop-control-toggle"]')!.click();
       await flush();
     });
-    expect(document.querySelector('[data-testid="desktop-ime-toggle-btn"]')).toBeNull();
+    expect(imeInput.value).toBe("炬灵中文测试");
+
+    // Valid opaque-sandbox ("null" origin) commit ack from iframe.contentWindow clears input cleanly.
+    await act(async () => {
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          origin: "null",
+          source: fakeContentWindow,
+          data: {
+            type: DESKTOP_IME_COMMIT_ACK_MESSAGE,
+            ok: true,
+            count: 6,
+            requestId: commitPayload.requestId,
+          },
+        }),
+      );
+      await flush();
+    });
+    expect(imeInput.value).toBe("");
+    expect(document.querySelector('[data-testid="desktop-ime-error"]')).toBeNull();
   });
 });
 

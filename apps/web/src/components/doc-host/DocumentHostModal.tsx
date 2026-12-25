@@ -91,6 +91,8 @@ const style = `
 }
 `;
 const labels = { ai: "AI 协作", history: "版本历史", refs: "引用", details: "更多" };
+const ONLINE_RECONNECT_DEBOUNCE_MS = 350;
+const AUTO_RECOVERED_NOTICE = "连接已恢复，已自动重新连接文档。";
 type Panel = keyof typeof labels;
 type Props = { file: FileReference; close: () => void };
 type Attempt = { n: number; mode?: Ticket["derivedPerm"]; revisionId?: string };
@@ -128,7 +130,18 @@ function DocumentHost({ file, close }: Props) {
   const resetCopy = useRef(clearCopy);
   resetCopy.current = clearCopy;
   const [failure, fail] = useState("");
+  const [reconnecting, setReconnecting] = useState(false);
   const [message, notify] = useState("");
+  useTimeout(() => notify(""), message === AUTO_RECOVERED_NOTICE ? 4000 : null, message);
+  const freezeKindRef = useRef<"network" | "other" | null>(null);
+  const onlineTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const autoRecoveringRef = useRef(false);
+  const clearOnlineTimer = useCallback(() => {
+    if (onlineTimerRef.current !== null) {
+      clearTimeout(onlineTimerRef.current);
+      onlineTimerRef.current = null;
+    }
+  }, []);
   const [pending, wait] = useState(false);
   const [dirty, change] = useState(false);
   const [fallback, readOnly] = useState(false);
@@ -166,6 +179,7 @@ function DocumentHost({ file, close }: Props) {
   const writable =
     t && canEdit(t) && !fallback && editors.resolve(t)?.capabilities.includes("edit");
   const reset = useCallback(() => {
+    clearOnlineTimer();
     current.current?.cancel();
     session.current?.purgeAndBlank("结束当前会话");
     session.current = null;
@@ -183,13 +197,15 @@ function DocumentHost({ file, close }: Props) {
     change(false);
     readOnly(false);
     setTransfer(undefined);
+    setReconnecting(false);
     notify("");
     wait(false);
     ask(false);
     lock.current = false;
-  }, []);
+  }, [clearOnlineTimer]);
   const reopen = useCallback(
     (revisionId?: string, mode?: Attempt["mode"]) => {
+      freezeKindRef.current = null;
       reset();
       fail("");
       retry((prev) => ({ n: prev.n + 1, revisionId, mode }));
@@ -197,8 +213,10 @@ function DocumentHost({ file, close }: Props) {
     [reset],
   );
   const deny = useCallback(
-    (msg: string) => {
+    (msg: string, kind: "network" | "other" = "other") => {
       flushSync(() => {
+        freezeKindRef.current = kind;
+        autoRecoveringRef.current = false;
         reset();
         fail(msg);
       });
@@ -209,7 +227,7 @@ function DocumentHost({ file, close }: Props) {
     ({ kind, newGlobalAclEpoch, newUserAclEpoch }: HostEvent) => {
       if (kind === "revoke_read") {
         previous.current = undefined;
-        deny("文档访问权限已撤销，内容已清空。");
+        deny("文档访问权限已撤销，内容已清空。", "other");
         return;
       }
       if (previous.current) {
@@ -242,11 +260,18 @@ function DocumentHost({ file, close }: Props) {
         revoked({ kind: "downgrade_comment", reason: "写权限已调整" });
         return;
       }
-      deny(e instanceof DocumentError ? e.message : "文件加载失败，请检查网络或文件格式。");
+      const isAuthOrPolicy = e instanceof DocumentError && [401, 403, 404, 422].includes(e.status);
+      deny(
+        e instanceof DocumentError ? e.message : "文件加载失败，请检查网络或文件格式。",
+        isAuthOrPolicy ? "other" : "network",
+      );
     },
     [deny, revoked],
   );
-  const drop = useCallback(() => deny("权限连接已断开，已停止写入。请重新连接后重试。"), [deny]);
+  const drop = useCallback(
+    () => deny("权限连接已断开，已停止写入。请重新连接后重试。", "network"),
+    [deny],
+  );
   const offline = useCallback(() => {
     if (ticketRef.current?.collab?.engine === "yjs") return;
     drop();
@@ -254,7 +279,14 @@ function DocumentHost({ file, close }: Props) {
   useEventListener(window, "offline", offline);
   useTimeout(drop, !t && !failure ? 15000 : null, attempt);
   useEventListener(window, "online", () => {
-    if (failure) reopen(attempt.revisionId, attempt.mode);
+    if (!failure || freezeKindRef.current !== "network") return;
+    clearOnlineTimer();
+    setReconnecting(true);
+    onlineTimerRef.current = setTimeout(() => {
+      onlineTimerRef.current = null;
+      autoRecoveringRef.current = true;
+      reopen(attempt.revisionId, attempt.mode);
+    }, ONLINE_RECONNECT_DEBOUNCE_MS);
   });
   useTimeout(
     () => deny("文档授权已失效，请重新打开。"),
@@ -431,6 +463,10 @@ function DocumentHost({ file, close }: Props) {
         return;
       }
       session.current = handle;
+      if (autoRecoveringRef.current) {
+        autoRecoveringRef.current = false;
+        notify(AUTO_RECOVERED_NOTICE);
+      }
       if (editors.resolve(ticket)?.capabilities.includes("comment")) {
         try {
           const { annotations: notes } = await clientApi.annotations<{
@@ -448,6 +484,7 @@ function DocumentHost({ file, close }: Props) {
     }
     void start().catch(error);
     return () => {
+      clearOnlineTimer();
       op.cancel();
       session.current?.dispose();
       session.current = null;
@@ -461,6 +498,7 @@ function DocumentHost({ file, close }: Props) {
     space,
     botId,
     conversationId,
+    clearOnlineTimer,
     drop,
     handleError,
     reopen,
@@ -923,8 +961,20 @@ function DocumentHost({ file, close }: Props) {
       {failure && (
         <div role="alert" className="m-auto space-y-4 p-5 text-center">
           <p>{failure}</p>
+          {reconnecting && (
+            <p role="status" className="text-body-sm text-muted-foreground">
+              网络已恢复，正在自动重新连接…
+            </p>
+          )}
           <div className="flex flex-wrap justify-center gap-2">
-            <Button variant="secondary" onClick={() => reopen(attempt.revisionId, attempt.mode)}>
+            <Button
+              variant="secondary"
+              onClick={() => {
+                clearOnlineTimer();
+                autoRecoveringRef.current = false;
+                reopen(attempt.revisionId, attempt.mode);
+              }}
+            >
               重试
             </Button>
             <a

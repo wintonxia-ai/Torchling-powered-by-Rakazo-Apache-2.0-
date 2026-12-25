@@ -14,6 +14,8 @@ type SnapshotRecovery =
  */
 export const IDLE_TIMEOUT_MS = 45_000;
 
+export type ThreadSubscriptionStatus = "connected" | "reconnecting" | "disconnected";
+
 /**
  * Recover a durable stream while its caller owns snapshot commits and UI effects.
  * Missing snapshot state is replayed from storage without retaining delivered payloads.
@@ -28,6 +30,7 @@ export async function runThreadSubscription(options: {
   beforeEvent?: (event: ProductEvent) => void;
   applyEvent: (event: ProductEvent) => void;
   onEvent: (event: ProductEvent, initial: ThreadHead) => void;
+  onStatusChange?: (status: ThreadSubscriptionStatus) => void;
   random?: () => number;
 }): Promise<void> {
   const { signal, random = Math.random } = options;
@@ -36,6 +39,12 @@ export async function runThreadSubscription(options: {
   // cannot succeed and only polls the server. A 429 may ask for a longer wait.
   let refused = false;
   let lastFailure: unknown;
+  let lastStatus: ThreadSubscriptionStatus | undefined;
+  const emitStatus = (next: ThreadSubscriptionStatus) => {
+    if (signal.aborted || lastStatus === next) return;
+    lastStatus = next;
+    options.onStatusChange?.(next);
+  };
   const isStopped = () => signal.aborted || refused;
   const snapshotAbort = new AbortController();
   let activeAttempt: AbortController | undefined;
@@ -65,6 +74,7 @@ export async function runThreadSubscription(options: {
     if (retryDelayMs(error, 0) >= retryDelayMs(lastFailure, 0)) lastFailure = error;
     if (!isRetryableError(error)) {
       refused = true;
+      emitStatus("disconnected");
       onAbort();
     }
     return null;
@@ -84,6 +94,7 @@ export async function runThreadSubscription(options: {
     if (initial === stopped || isStopped()) return;
     let headRetryMs = 250;
     while (!initial && !isStopped()) {
+      emitStatus("reconnecting");
       initial = await untilAborted(options.loadHead().catch(noteFailure), signal);
       if (initial === stopped || isStopped()) return;
       if (initial) break;
@@ -144,6 +155,7 @@ export async function runThreadSubscription(options: {
         );
         if (events === stopped || isStopped() || generation !== attemptGeneration) continue;
         opened = true;
+        emitStatus("connected");
         const iterator = events[Symbol.asyncIterator]();
         try {
           let pending: Promise<IteratorResult<ProductEvent>> | undefined;
@@ -212,6 +224,7 @@ export async function runThreadSubscription(options: {
       }
       if (isStopped()) return;
       if (generation !== attemptGeneration) continue;
+      emitStatus("reconnecting");
       const reconnect = new AbortController();
       activeAttempt = reconnect;
       try {

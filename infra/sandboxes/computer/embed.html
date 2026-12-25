@@ -282,10 +282,11 @@
           accepts: (event) => !isDesktopImeTarget(event?.target),
         });
       }
-      if (!rfb.viewOnly && !isTouchBrowser() && !window.__rakazoNativeKeys) {
+      if (!rfb.viewOnly && !window.__rakazoNativeKeys) {
         attachDesktopIme(rfb, {
           mount: document.body,
           lookupKeysym: keysyms.lookup,
+          showOverlay: !isTouchBrowser(),
         });
       }
       if (!rfb.viewOnly && (isTouchBrowser() || window.__rakazoNativeKeys)) {

@@ -45,6 +45,7 @@ import {
 } from "./clean-topic";
 import { MailReference, mailMentionTarget } from "./MailReference";
 import { withOrgCreator } from "./OrgCreator";
+import { StreamConnectionBanner } from "./StreamConnectionBanner";
 import type { Card } from "./target";
 import { DeskContext } from "./target";
 import { useInsight } from "./use-insight";
@@ -118,6 +119,7 @@ export function WorkbenchChatArea({
   speakMessage,
   callHoldsSpeaker,
   read,
+  streamStatus,
   refreshActiveThread,
   loadOlder,
   loadingOlder,
@@ -512,6 +514,7 @@ export function WorkbenchChatArea({
               }}
             />
           )}
+          <StreamConnectionBanner store={streamStatus} onReload={refreshActiveThread} />
           <ChatColumn
             drawerOpen={mobileSidebarOpen}
             covered={panelCoversChat}

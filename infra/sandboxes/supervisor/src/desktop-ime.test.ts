@@ -4,11 +4,14 @@ import { describe, expect, it, vi } from "vitest";
 import {
   attachDesktopIme,
   codePointToKeysym,
+  DESKTOP_IME_COMMIT_ACK_MESSAGE,
+  DESKTOP_IME_COMMIT_MESSAGE,
   DESKTOP_IME_STATE_MESSAGE,
   DESKTOP_IME_TOGGLE_MESSAGE,
   encodeTextToKeysyms,
   isDesktopImeShortcut,
   isTrustedImeOrigin,
+  resolveTrustedImeOrigin,
   sendUnicodeText,
   UNICODE_KEYSYM_OFFSET,
   XK_RETURN,
@@ -402,5 +405,90 @@ describe("desktop noVNC IME UI and event isolation", () => {
       data: { type: DESKTOP_IME_TOGGLE_MESSAGE, open: true },
     });
     expect(parentPostMessage).not.toHaveBeenCalled();
+  });
+
+  it("recovers trusted host origin from location.href inside opaque sandboxed iframes and handles commit messages", () => {
+    expect(
+      resolveTrustedImeOrigin({
+        location: {
+          origin: "null",
+          href: "https://daqing.torchling.example/novnc/session/control/t/embed.html",
+        },
+      }),
+    ).toBe("https://daqing.torchling.example");
+    expect(
+      resolveTrustedImeOrigin({
+        location: { origin: "null", href: "about:blank" },
+      }),
+    ).toBeNull();
+
+    const { body, documentTarget, windowTarget, parentWindow, parentPostMessage } = createFakeDom();
+    // Simulate opaque sandbox iframe: location.origin === "null", location.href carries proxied URL.
+    Object.assign(windowTarget.location, {
+      origin: "null",
+      href: "https://daqing.torchling.example/novnc/session/control/t/embed.html?view_only=false",
+    });
+    const sentKeys: Array<[number, string | undefined, boolean | undefined]> = [];
+    const rfb = {
+      viewOnly: false,
+      _rfbConnectionState: "connected",
+      focus: vi.fn(),
+      sendKey: (keysym: number, code?: string, down?: boolean) => {
+        sentKeys.push([keysym, code, down]);
+      },
+    };
+
+    const detach = attachDesktopIme(rfb, {
+      mount: body as unknown as HTMLElement,
+      documentTarget: documentTarget as unknown as Document,
+      windowTarget: windowTarget as unknown as Window,
+      showOverlay: false,
+    });
+
+    // showOverlay: false mounts no duplicate corner widget, yet wires the commit bridge.
+    expect(body.findById("desktop-ime")).toBeNull();
+
+    // Untrusted origin, opaque "null" sender, wrong source, or extra fields MUST be rejected.
+    windowTarget.dispatch("message", {
+      origin: "https://evil.example",
+      source: parentWindow,
+      data: { type: DESKTOP_IME_COMMIT_MESSAGE, text: "恶意", requestId: "r-evil" },
+    });
+    windowTarget.dispatch("message", {
+      origin: "null",
+      source: parentWindow,
+      data: { type: DESKTOP_IME_COMMIT_MESSAGE, text: "空源", requestId: "r-null" },
+    });
+    windowTarget.dispatch("message", {
+      origin: "https://daqing.torchling.example",
+      source: parentWindow,
+      data: { type: DESKTOP_IME_COMMIT_MESSAGE, text: "注入", extra: true },
+    });
+    expect(sentKeys).toHaveLength(0);
+    expect(parentPostMessage).not.toHaveBeenCalled();
+
+    // Trusted parent commit message dispatches RFB Unicode keysyms and echoes ack to concrete origin.
+    windowTarget.dispatch("message", {
+      origin: "https://daqing.torchling.example",
+      source: parentWindow,
+      data: { type: DESKTOP_IME_COMMIT_MESSAGE, text: "中文", requestId: "ime-1" },
+    });
+    expect(sentKeys.slice(-4)).toEqual([
+      [UNICODE_KEYSYM_OFFSET | 0x4e2d, undefined, true],
+      [UNICODE_KEYSYM_OFFSET | 0x4e2d, undefined, false],
+      [UNICODE_KEYSYM_OFFSET | 0x6587, undefined, true],
+      [UNICODE_KEYSYM_OFFSET | 0x6587, undefined, false],
+    ]);
+    expect(parentPostMessage).toHaveBeenLastCalledWith(
+      {
+        type: DESKTOP_IME_COMMIT_ACK_MESSAGE,
+        ok: true,
+        count: 2,
+        requestId: "ime-1",
+      },
+      "https://daqing.torchling.example",
+    );
+
+    detach();
   });
 });

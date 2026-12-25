@@ -1079,4 +1079,35 @@ describe("thread subscription recovery", () => {
     await expect(running).resolves.toBeUndefined();
     expect(add.mock.calls.length).toBe(remove.mock.calls.length);
   });
+
+  it("emits deduplicated connection status transitions on drop, recovery, and refusal", async () => {
+    vi.useFakeTimers();
+    const { abort, channel, callbacks } = setup();
+    const nextChannel = stream();
+    const statuses: string[] = [];
+    callbacks.subscribe
+      .mockResolvedValueOnce(channel.events)
+      .mockResolvedValueOnce(nextChannel.events)
+      .mockRejectedValueOnce(Object.assign(new Error("Unauthorized"), { status: 401 }));
+    const running = runThreadSubscription({
+      ...callbacks,
+      onStatusChange: (status) => statuses.push(status),
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(statuses).toEqual(["connected"]);
+    channel.end();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(statuses).toEqual(["connected", "reconnecting", "connected"]);
+    nextChannel.end();
+    await vi.advanceTimersByTimeAsync(500);
+    await expect(running).resolves.toBeUndefined();
+    expect(statuses).toEqual([
+      "connected",
+      "reconnecting",
+      "connected",
+      "reconnecting",
+      "disconnected",
+    ]);
+    abort.abort();
+  });
 });

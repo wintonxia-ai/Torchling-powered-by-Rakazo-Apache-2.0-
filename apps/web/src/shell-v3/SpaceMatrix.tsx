@@ -43,6 +43,7 @@ import {
   formatSize,
   spaceLink,
 } from "./file-spaces/client";
+import { DirectoryBreadcrumb } from "./file-spaces/DirectoryBreadcrumb";
 import { FilePane, SpaceGuide } from "./file-spaces/FilePane";
 import { MissingTarget } from "./file-spaces/MissingTarget";
 import {
@@ -405,9 +406,16 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
   const [name, rename] = useState("");
   const [version, bump] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
+  const prevTargetRef = useRef<string | null>(null);
   const refresh = useCallback(() => {
     show("");
     queryClient.removeQueries({ queryKey: ["torchling", "disk-list", uid] });
+    bump((i) => i + 1);
+  }, [uid]);
+  const hardRefresh = useCallback(() => {
+    show("");
+    queryClient.removeQueries({ queryKey: ["torchling", "disk-list", uid] });
+    prevTargetRef.current = null;
     set(undefined);
     bump((i) => i + 1);
   }, [uid]);
@@ -497,8 +505,14 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
     };
     fail("");
     show("");
-    set(undefined);
-    setRefreshing(false);
+    const sameTarget = prevTargetRef.current === target;
+    prevTargetRef.current = target;
+    if (sameTarget) {
+      setRefreshing(true);
+    } else {
+      set(undefined);
+      setRefreshing(false);
+    }
     void load().catch((e) => {
       if (!controller.signal.aborted) {
         setRefreshing(false);
@@ -611,31 +625,13 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
               <Button variant="ghost" size="sm" aria-label="前进" onClick={() => navigate(1)}>
                 <ArrowRight />
               </Button>
-              <nav
-                className="flex min-w-0 flex-1 items-center overflow-auto whitespace-nowrap max-md:order-last max-md:basis-full [&_a]:shrink-0 [&_span]:shrink-0"
-                aria-label="文件路径"
-              >
-                {active ? (
-                  <>
-                    <Link className={link + " font-medium"} to={spaceLink(active)}>
-                      {active.name}
-                    </Link>
-                    {trail.map((f) => (
-                      <span className="flex items-center" key={f.id}>
-                        {" "}
-                        /{" "}
-                        <Link className={link} to={spaceLink(active, f.id)}>
-                          {f.name}
-                        </Link>
-                      </span>
-                    ))}
-                    {view && <span> / {view === "trash" ? "回收站" : "最近查看"}</span>}
-                    {q && <span> / 搜索 “{q}”</span>}
-                  </>
-                ) : (
-                  groups.find((g) => g[0] === scope)?.[1]
-                )}
-              </nav>
+              <DirectoryBreadcrumb
+                active={active}
+                trail={trail}
+                view={view}
+                q={q}
+                fallbackTitle={groups.find((g) => g[0] === scope)?.[1]}
+              />
               {active?.permission === "access" && (
                 <span className="text-label text-muted-foreground">只读</span>
               )}
@@ -695,7 +691,7 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
                 parent={parent}
                 view={view}
                 refresh={refresh}
-                denied={refresh}
+                denied={hardRefresh}
                 open={(id) => navigate(spaceLink(active, id))}
                 clearSearch={() => navigate(spaceLink(active, parent, view))}
                 documentId={documentId}

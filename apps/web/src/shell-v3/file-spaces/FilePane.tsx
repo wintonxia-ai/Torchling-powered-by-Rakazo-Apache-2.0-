@@ -3,6 +3,8 @@ import { Button, Input, OptionSelect, SectionHeading } from "@rakazo/ui-web";
 import type { LucideIcon } from "lucide-react";
 import {
   ArrowDownToLine,
+  ArrowDownWideNarrow,
+  ArrowUpNarrowWide,
   FileText,
   Folder,
   FolderPlus,
@@ -13,7 +15,7 @@ import {
   Upload,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { downloadBlob } from "../../components/doc-host/api";
 import {
@@ -61,6 +63,37 @@ const actions = {
 type Mode = keyof typeof actions;
 type Entry = Item & { docId?: string; revisionId?: string };
 type Panel = { mode: Mode; item?: Entry };
+type SortKey = "default" | "name" | "modified" | "size";
+type SortDir = "asc" | "desc";
+
+const sortOptions: { value: SortKey; label: string }[] = [
+  { value: "default", label: "默认排序" },
+  { value: "name", label: "按名称" },
+  { value: "modified", label: "更新时间" },
+  { value: "size", label: "文件大小" },
+];
+
+function sortRows(rows: Item[], sortKey: SortKey, sortDir: SortDir): Item[] {
+  if (sortKey === "default") return rows;
+  const factor = sortDir === "asc" ? 1 : -1;
+  return [...rows].sort((a, b) => {
+    if (a.folder !== b.folder) return a.folder ? -1 : 1;
+    let cmp = 0;
+    if (sortKey === "name") {
+      cmp = a.name.localeCompare(b.name, "zh-Hans-CN", { numeric: true, sensitivity: "base" });
+    } else if (sortKey === "modified") {
+      cmp = (a.modified ?? "").localeCompare(b.modified ?? "");
+    } else {
+      cmp = (a.size ?? 0) - (b.size ?? 0);
+    }
+    if (cmp !== 0) return cmp * factor;
+    const nameCmp = a.name.localeCompare(b.name, "zh-Hans-CN", {
+      numeric: true,
+      sensitivity: "base",
+    });
+    return nameCmp !== 0 ? nameCmp : a.id.localeCompare(b.id);
+  });
+}
 function Thumbnail({ item, space }: { item: Item; space: Space }) {
   const [url, set] = useState("");
   useEffect(() => {
@@ -346,11 +379,39 @@ function Disk({
 }: Props) {
   const narrow = useMedia("(max-width: 639px)");
   const [grid, toggle] = useState(false);
+  const [sortKey, setSortKey] = useState<SortKey>("default");
+  const [sortDir, setSortDir] = useState<SortDir>("asc");
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+  const [batchConfirmOpen, setBatchConfirmOpen] = useState(false);
+  const [batchDeleting, setBatchDeleting] = useState(false);
+  const [batchNotice, setBatchNotice] = useState<{ tone: "success" | "error"; text: string }>();
+  const selectAllRef = useRef<HTMLInputElement>(null);
   const [panel, show] = useState<Panel>();
   const [preview, inspect] = useState<Partial<Entry> & Pick<Entry, "name" | "size">>();
   const [refs, references] = useState<Entry>();
   const [error, fail] = useState("");
   const [busy, hold] = useState(false);
+  const sortedRows = useMemo(
+    () => sortRows(page.rows, sortKey, sortDir),
+    [page.rows, sortKey, sortDir],
+  );
+  const visibleSelectedIds = useMemo(() => {
+    const existing = new Set(page.rows.map((row) => row.id));
+    const next = new Set<string>();
+    for (const id of selectedIds) {
+      if (existing.has(id)) next.add(id);
+    }
+    return next;
+  }, [page.rows, selectedIds]);
+  const selectedItems = useMemo(
+    () => sortedRows.filter((row) => visibleSelectedIds.has(row.id)),
+    [sortedRows, visibleSelectedIds],
+  );
+  const allSelected = sortedRows.length > 0 && visibleSelectedIds.size === sortedRows.length;
+  const someSelected = visibleSelectedIds.size > 0 && !allSelected;
+  useEffect(() => {
+    if (selectAllRef.current) selectAllRef.current.indeterminate = someSelected;
+  }, [someSelected]);
   useEffect(() => {
     if (!documentId) return;
     const hit = page.rows.find(
@@ -370,6 +431,69 @@ function Disk({
   const change = async (op: string, data: object) => {
     await send(op, { parent, ...data });
     refresh();
+  };
+  const toggleSelect = (id: string) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+  const toggleSelectAll = () => {
+    if (allSelected) setSelectedIds(new Set());
+    else setSelectedIds(new Set(sortedRows.map((row) => row.id)));
+  };
+  const toggleSortHeader = (key: SortKey) => {
+    if (sortKey === key) setSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
+    else {
+      setSortKey(key);
+      setSortDir(key === "name" ? "asc" : "desc");
+    }
+  };
+  const executeBatchTrash = async () => {
+    if (!manage || !selectedItems.length || batchDeleting) return;
+    setBatchDeleting(true);
+    setBatchNotice(undefined);
+    fail("");
+    const targets = [...selectedItems];
+    const failed: { id: string; name: string; reason: string }[] = [];
+    let succeeded = 0;
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < targets.length) {
+        const item = targets[cursor++];
+        if (!item) break;
+        try {
+          await send("trash", { parent, id: item.id });
+          succeeded += 1;
+        } catch (err) {
+          failed.push({ id: item.id, name: item.name, reason: failure(err) });
+        }
+      }
+    };
+    const concurrency = Math.min(3, targets.length);
+    await Promise.all(Array.from({ length: concurrency }, () => worker()));
+    setBatchDeleting(false);
+    setBatchConfirmOpen(false);
+    setSelectedIds(new Set(failed.map((f) => f.id)));
+    if (failed.length === 0) {
+      setBatchNotice({ tone: "success", text: `已移入回收站 ${succeeded} 项。` });
+    } else {
+      const details = failed
+        .slice(0, 5)
+        .map((f) => `${visibleLabel(f.name)}（${f.reason}）`)
+        .join("；");
+      const suffix = failed.length > 5 ? `等 ${failed.length} 项` : "";
+      setBatchNotice({
+        tone: "error",
+        text:
+          succeeded > 0
+            ? `已移入回收站 ${succeeded} 项，${failed.length} 项失败：${details}${suffix}`
+            : `批量删除失败（${failed.length} 项）：${details}${suffix}`,
+      });
+    }
+    if (succeeded > 0) refresh();
   };
   const run = async (work: () => Promise<void>) => {
     try {
@@ -447,16 +571,89 @@ function Disk({
             )}
           </>
         )}
-        <span className="ms-auto text-label text-muted-foreground">{page.rows.length} 项</span>
-        <Button
-          variant="ghost"
-          size="sm"
-          aria-label={grid ? "列表" : "大缩略图"}
-          onClick={() => toggle(!grid)}
-        >
-          {grid ? <List /> : <LayoutGrid />}
-        </Button>
+        <div className="ms-auto flex min-w-0 flex-wrap items-center gap-1.5">
+          {page.rows.length > 0 && (
+            <>
+              <select
+                aria-label="排序方式"
+                value={sortKey}
+                onChange={(e) => setSortKey(e.target.value as SortKey)}
+                className="h-8 rounded-md border border-input bg-background px-2 text-label text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                {sortOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                data-testid="file-sort-dir"
+                aria-label={sortDir === "asc" ? "当前升序，点击切换降序" : "当前降序，点击切换升序"}
+                title={sortDir === "asc" ? "升序" : "降序"}
+                onClick={() => {
+                  if (sortKey === "default") {
+                    setSortKey("name");
+                    setSortDir("desc");
+                  } else {
+                    setSortDir((prev) => (prev === "asc" ? "desc" : "asc"));
+                  }
+                }}
+              >
+                {sortDir === "asc" ? (
+                  <ArrowUpNarrowWide className="size-4" />
+                ) : (
+                  <ArrowDownWideNarrow className="size-4" />
+                )}
+                <span className="hidden sm:inline">{sortDir === "asc" ? "升序" : "降序"}</span>
+              </Button>
+            </>
+          )}
+          <span className="text-label text-muted-foreground">{page.rows.length} 项</span>
+          <Button
+            variant="ghost"
+            size="sm"
+            aria-label={grid ? "列表" : "大缩略图"}
+            onClick={() => toggle(!grid)}
+          >
+            {grid ? <List /> : <LayoutGrid />}
+          </Button>
+        </div>
       </div>
+      {manage && selectedItems.length > 0 && (
+        <div
+          data-testid="file-pane-batch-bar"
+          className="flex flex-wrap items-center gap-2 border-b bg-muted/50 px-4 py-2 text-body-sm"
+        >
+          <span className="font-medium tabular-nums">已选 {selectedItems.length} 项</span>
+          {grid && (
+            <Button type="button" size="sm" variant="ghost" onClick={toggleSelectAll}>
+              {allSelected ? "取消全选" : "全选"}
+            </Button>
+          )}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={batchDeleting}
+            onClick={() => setBatchConfirmOpen(true)}
+          >
+            <Trash2 className="size-4" />
+            批量删除
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            disabled={batchDeleting}
+            onClick={() => setSelectedIds(new Set())}
+          >
+            取消选择
+          </Button>
+        </div>
+      )}
       <DownloadStatus
         testId="file-pane-download-status"
         text={transfer?.text}
@@ -465,6 +662,11 @@ function Disk({
         className="self-end px-4 py-2"
       />
       {busy && !transfer && <span role="status">正在传输文件…</span>}
+      {batchNotice && (
+        <div className="px-4 pt-2">
+          <Notice tone={batchNotice.tone}>{batchNotice.text}</Notice>
+        </div>
+      )}
       {error && <Notice tone="error">{visibleLabel(error)}</Notice>}
       <section
         className="min-h-0 flex-1 overflow-auto px-4"
@@ -525,25 +727,67 @@ function Disk({
             }
           >
             {!grid && (
-              <div className="flex gap-3 border-b px-2 py-3 text-label text-muted-foreground">
-                <span className="flex-1">名称</span>
-                <span className="hidden w-32 lg:block">修改时间</span>
-                <span className="hidden w-20 md:block">大小</span>
+              <div className="flex items-center gap-3 border-b px-2 py-3 text-label text-muted-foreground">
+                {manage && (
+                  <input
+                    ref={selectAllRef}
+                    type="checkbox"
+                    aria-label="全选当前目录"
+                    checked={allSelected}
+                    onChange={toggleSelectAll}
+                    className="size-4 shrink-0 cursor-pointer accent-primary"
+                  />
+                )}
+                <button
+                  type="button"
+                  className="flex-1 text-start hover:text-foreground"
+                  onClick={() => toggleSortHeader("name")}
+                >
+                  名称{sortKey === "name" ? (sortDir === "asc" ? " ↑" : " ↓") : ""}
+                </button>
+                <button
+                  type="button"
+                  className="hidden w-32 text-start hover:text-foreground lg:block"
+                  onClick={() => toggleSortHeader("modified")}
+                >
+                  修改时间{sortKey === "modified" ? (sortDir === "asc" ? " ↑" : " ↓") : ""}
+                </button>
+                <button
+                  type="button"
+                  className="hidden w-20 text-start hover:text-foreground md:block"
+                  onClick={() => toggleSortHeader("size")}
+                >
+                  大小{sortKey === "size" ? (sortDir === "asc" ? " ↑" : " ↓") : ""}
+                </button>
                 <span className="w-24 shrink-0 text-end">操作</span>
               </div>
             )}
-            {page.rows.map((item) => {
+            {sortedRows.map((item) => {
               const label = visibleLabel(item.name);
               const shown = narrow ? middleEllipsis(label) : label;
+              const isSelected = visibleSelectedIds.has(item.id);
               return (
                 <article
                   key={item.id}
                   className={
                     grid
-                      ? "flex min-w-0 flex-col rounded-xl border bg-card p-3"
-                      : "flex items-center gap-3 border-b px-2 py-2 hover:bg-muted"
+                      ? `relative flex min-w-0 flex-col rounded-xl border bg-card p-3 ${isSelected ? "border-primary bg-primary/5" : ""}`
+                      : `flex items-center gap-3 border-b px-2 py-2 hover:bg-muted ${isSelected ? "bg-primary/5" : ""}`
                   }
                 >
+                  {manage && (
+                    <input
+                      type="checkbox"
+                      aria-label={`选择 ${label}`}
+                      checked={isSelected}
+                      onChange={() => toggleSelect(item.id)}
+                      className={
+                        grid
+                          ? "mb-1 size-4 shrink-0 cursor-pointer self-start accent-primary"
+                          : "size-4 shrink-0 cursor-pointer accent-primary"
+                      }
+                    />
+                  )}
                   <button
                     type="button"
                     disabled={view === "trash"}
@@ -631,6 +875,34 @@ function Disk({
           </div>
         )}
       </section>
+      {batchConfirmOpen && (
+        <TorchlingModal
+          title="批量移入回收站"
+          size="sm"
+          busy={batchDeleting}
+          onClose={() => {
+            if (!batchDeleting) setBatchConfirmOpen(false);
+          }}
+          footer={
+            <>
+              <Button
+                variant="outline"
+                disabled={batchDeleting}
+                onClick={() => setBatchConfirmOpen(false)}
+              >
+                取消
+              </Button>
+              <Button disabled={batchDeleting} onClick={() => void executeBatchTrash()}>
+                {batchDeleting ? "正在处理…" : "确认移入回收站"}
+              </Button>
+            </>
+          }
+        >
+          <p className="text-body-sm text-muted-foreground">
+            确认将选中的 {selectedItems.length} 项移入回收站？移入后可在回收站恢复。
+          </p>
+        </TorchlingModal>
+      )}
       {panel && (
         <FileOperation
           key={panel.mode}
@@ -657,11 +929,15 @@ function Disk({
       label={space.name}
       target={{ ownerKind, ownerObjectId: space.id, parent }}
       enabled={manage}
-      onUploaded={({ docId }, file) => {
-        // Refresh unmounts this pane. For text and native collab files the modal refreshes on close.
-        if (/\.(md|txt|torchdoc)$/i.test(file.name))
+      onUploaded={({ docId }, file, _reply, meta) => {
+        if ((!meta || meta.batchSize === 1) && /\.(md|txt|torchdoc)$/i.test(file.name)) {
           inspect({ docId, name: file.name, size: file.size });
-        else refresh();
+        } else if (!meta) {
+          refresh();
+        }
+      }}
+      onBatchSettled={({ succeeded }) => {
+        if (succeeded > 0) refresh();
       }}
     >
       {contents}

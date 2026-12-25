@@ -15,6 +15,10 @@ export const XK_RETURN = 0xff0d;
 export const XK_TAB = 0xff09;
 export const DESKTOP_IME_TOGGLE_MESSAGE = "torchling:desktop-ime-toggle";
 export const DESKTOP_IME_STATE_MESSAGE = "torchling:desktop-ime-state";
+export const DESKTOP_IME_COMMIT_MESSAGE = "torchling:desktop-ime-commit";
+export const DESKTOP_IME_COMMIT_ACK_MESSAGE = "torchling:desktop-ime-commit-ack";
+const MAX_COMMIT_TEXT_LENGTH = 16_384;
+const MAX_REQUEST_ID_LENGTH = 128;
 
 /**
  * Validate that a postMessage origin strictly matches the expected same-origin
@@ -33,6 +37,33 @@ export function isTrustedImeOrigin(origin, expectedOrigin) {
 }
 
 /**
+ * Resolve the trusted host http(s) origin for postMessage validation.
+ * In opaque-origin sandboxed iframes ("allow-scripts allow-pointer-lock" without
+ * "allow-same-origin"), window.location.origin can be "null" while location.href
+ * still carries the concrete proxied URL. Fails closed (returns null) if no valid
+ * http(s) origin can be derived.
+ *
+ * @param {{ location?: { origin?: unknown, href?: unknown } } | null | undefined} windowTarget
+ * @param {unknown} [explicitOrigin]
+ * @returns {string | null}
+ */
+export function resolveTrustedImeOrigin(windowTarget, explicitOrigin) {
+  if (isTrustedImeOrigin(explicitOrigin, explicitOrigin)) return explicitOrigin;
+  const locOrigin = windowTarget?.location?.origin;
+  if (isTrustedImeOrigin(locOrigin, locOrigin)) return locOrigin;
+  const href = windowTarget?.location?.href;
+  if (typeof href === "string" && href) {
+    try {
+      const parsed = new URL(href);
+      if (isTrustedImeOrigin(parsed.origin, parsed.origin)) return parsed.origin;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
  * Parse a strict allowlist toggle message from the parent modal top bar.
  * Rejects arbitrary strings, unknown types, or unexpected fields.
  *
@@ -48,6 +79,37 @@ function parseImeToggleMessage(data) {
   return typeof data.open === "boolean"
     ? { type: DESKTOP_IME_TOGGLE_MESSAGE, open: data.open }
     : { type: DESKTOP_IME_TOGGLE_MESSAGE };
+}
+
+/**
+ * Parse a strict allowlist text-commit message from the parent modal Chinese IME bar.
+ *
+ * @param {unknown} data
+ * @returns {{ type: "torchling:desktop-ime-commit", text: string, requestId?: string } | null}
+ */
+function parseImeCommitMessage(data) {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  if (data.type !== DESKTOP_IME_COMMIT_MESSAGE) return null;
+  const keys = Object.keys(data);
+  if (!keys.every((key) => key === "type" || key === "text" || key === "requestId")) return null;
+  if (
+    typeof data.text !== "string" ||
+    data.text.length === 0 ||
+    data.text.length > MAX_COMMIT_TEXT_LENGTH
+  ) {
+    return null;
+  }
+  if (
+    "requestId" in data &&
+    (typeof data.requestId !== "string" ||
+      data.requestId.length === 0 ||
+      data.requestId.length > MAX_REQUEST_ID_LENGTH)
+  ) {
+    return null;
+  }
+  return typeof data.requestId === "string"
+    ? { type: DESKTOP_IME_COMMIT_MESSAGE, text: data.text, requestId: data.requestId }
+    : { type: DESKTOP_IME_COMMIT_MESSAGE, text: data.text };
 }
 
 /**
@@ -139,22 +201,59 @@ export function isDesktopImeTarget(target) {
 
 /**
  * Mount a compact, collapsible desktop Chinese IME input bar in the corner of
- * the noVNC viewport. All DOM nodes are constructed exclusively with
- * createElement and textContent without raw HTML parsing.
+ * the noVNC viewport and wire the controlled parent-frame postMessage bridge.
+ * All DOM nodes are constructed exclusively with createElement and textContent
+ * without raw HTML parsing.
  *
  * @param {{ viewOnly?: boolean, sendKey?: Function, focus?: () => void, _rfbConnectionState?: string }} rfb
- * @param {{ mount?: HTMLElement | null, lookupKeysym?: (cp: number) => number | undefined, documentTarget?: Document, windowTarget?: Window, expectedOrigin?: string }} [options]
+ * @param {{ mount?: HTMLElement | null, lookupKeysym?: (cp: number) => number | undefined, documentTarget?: Document, windowTarget?: Window, expectedOrigin?: string, showOverlay?: boolean }} [options]
  * @returns {() => void} detach
  */
 export function attachDesktopIme(rfb, options = {}) {
   if (!rfb || rfb.viewOnly) return () => {};
   const documentTarget = options.documentTarget ?? globalThis.document;
   const windowTarget = options.windowTarget ?? documentTarget?.defaultView ?? globalThis;
+  const showOverlay = options.showOverlay !== false;
   const mount = options.mount ?? documentTarget?.body;
-  if (!documentTarget || !mount || typeof documentTarget.createElement !== "function") {
+  if (
+    showOverlay &&
+    (!documentTarget || !mount || typeof documentTarget.createElement !== "function")
+  ) {
     return () => {};
   }
-  const expectedOrigin = options.expectedOrigin ?? windowTarget?.location?.origin;
+  const expectedOrigin = resolveTrustedImeOrigin(windowTarget, options.expectedOrigin);
+
+  const postToParent = (payload) => {
+    const parent = windowTarget?.parent;
+    if (!parent || parent === windowTarget || typeof parent.postMessage !== "function") return;
+    if (!expectedOrigin || !isTrustedImeOrigin(expectedOrigin, expectedOrigin)) return;
+    try {
+      parent.postMessage(payload, expectedOrigin);
+    } catch {
+      // Ignore cross-frame delivery failures.
+    }
+  };
+
+  if (!showOverlay) {
+    const onCommitOnlyMessage = (event) => {
+      if (!expectedOrigin || !isTrustedImeOrigin(event?.origin, expectedOrigin)) return;
+      const parent = windowTarget?.parent;
+      if (parent && parent !== windowTarget && event?.source !== parent) return;
+      const commitMsg = parseImeCommitMessage(event?.data);
+      if (!commitMsg) return;
+      const sent = sendUnicodeText(rfb, commitMsg.text, { lookupKeysym: options.lookupKeysym });
+      postToParent({
+        type: DESKTOP_IME_COMMIT_ACK_MESSAGE,
+        ok: sent > 0,
+        count: sent,
+        ...(commitMsg.requestId ? { requestId: commitMsg.requestId } : {}),
+      });
+    };
+    windowTarget?.addEventListener?.("message", onCommitOnlyMessage);
+    return () => {
+      windowTarget?.removeEventListener?.("message", onCommitOnlyMessage);
+    };
+  }
 
   const root = documentTarget.createElement("div");
   root.id = "desktop-ime";
@@ -219,14 +318,7 @@ export function attachDesktopIme(rfb, options = {}) {
   let composing = false;
 
   const notifyParentState = (nextOpen) => {
-    const parent = windowTarget?.parent;
-    if (!parent || parent === windowTarget || typeof parent.postMessage !== "function") return;
-    if (!isTrustedImeOrigin(expectedOrigin, expectedOrigin)) return;
-    try {
-      parent.postMessage({ type: DESKTOP_IME_STATE_MESSAGE, open: nextOpen }, expectedOrigin);
-    } catch {
-      // Ignore cross-frame delivery failures.
-    }
+    postToParent({ type: DESKTOP_IME_STATE_MESSAGE, open: nextOpen });
   };
 
   const setOpen = (next) => {
@@ -304,9 +396,20 @@ export function attachDesktopIme(rfb, options = {}) {
   };
 
   const onWindowMessage = (event) => {
-    if (!isTrustedImeOrigin(event?.origin, expectedOrigin)) return;
+    if (!expectedOrigin || !isTrustedImeOrigin(event?.origin, expectedOrigin)) return;
     const parent = windowTarget?.parent;
     if (parent && parent !== windowTarget && event?.source !== parent) return;
+    const commitMsg = parseImeCommitMessage(event?.data);
+    if (commitMsg) {
+      const sent = sendUnicodeText(rfb, commitMsg.text, { lookupKeysym: options.lookupKeysym });
+      postToParent({
+        type: DESKTOP_IME_COMMIT_ACK_MESSAGE,
+        ok: sent > 0,
+        count: sent,
+        ...(commitMsg.requestId ? { requestId: commitMsg.requestId } : {}),
+      });
+      return;
+    }
     const msg = parseImeToggleMessage(event?.data);
     if (!msg) return;
     setOpen(typeof msg.open === "boolean" ? msg.open : !open);

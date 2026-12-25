@@ -5,8 +5,14 @@ export const XK_RETURN: number;
 export const XK_TAB: number;
 export const DESKTOP_IME_TOGGLE_MESSAGE: "torchling:desktop-ime-toggle";
 export const DESKTOP_IME_STATE_MESSAGE: "torchling:desktop-ime-state";
+export const DESKTOP_IME_COMMIT_MESSAGE: "torchling:desktop-ime-commit";
+export const DESKTOP_IME_COMMIT_ACK_MESSAGE: "torchling:desktop-ime-commit-ack";
 
 export function isTrustedImeOrigin(origin: unknown, expectedOrigin: unknown): boolean;
+export function resolveTrustedImeOrigin(
+  windowTarget: { location?: { origin?: unknown; href?: unknown } } | null | undefined,
+  explicitOrigin?: unknown,
+): string | null;
 
 export function codePointToKeysym(
   codePoint: number,
@@ -57,5 +63,6 @@ export function attachDesktopIme(
     documentTarget?: Document;
     windowTarget?: Window;
     expectedOrigin?: string;
+    showOverlay?: boolean;
   },
 ): () => void;
