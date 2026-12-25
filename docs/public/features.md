@@ -45,7 +45,7 @@ Own Your AI Organization.
 - 原生协作文档：TipTap + Yjs 驱动的 `.torchdoc`，断网重连后合并编辑结果。
 - 办公套件：独立文档域部署原版 ONLYOFFICE Docs Community Edition 10.0.0，支持 `.docx` / `.xlsx` / `.pptx` 多人共编。许可与隔离说明见[开源许可与隐私](./attribution-and-privacy.md)与[私有化与安全](./self-hosting-security.md)。
 - 安全轻预览共 7 路，覆盖 `.dxf` CAD、`.obj` / `.glb` 三维、`.eml`、PDF、表格与文档等类型。
-- 同时提供原生邮件、日程、任务、AI 会议与空间微盘。空间微盘中的成员身份与文件权限分开核对。
+- 同时提供原生邮件、日程、任务、AI 会议与空间微盘。空间微盘中的成员身份与文件权限分开核对。企业邮箱身份、人机同域收发、Bot 独立邮箱前缀与受控网关由 **TorchLink 炬联** 提供，可独立运行，也可嵌入炬灵。说明见 [TorchLink 炬联](./torchlink.md)。
 
 ### 3.5 执行环境与凭证
 
@@ -83,3 +83,4 @@ Roadmap 随版本调整。以本仓库文档与官方站点当期说明为准。
 - [私有化部署与安全架构](./self-hosting-security.md)
 - [常见问题](./faq.md)
 - [开源许可、致谢与隐私边界](./attribution-and-privacy.md)
+- [TorchLink 炬联：企业 Bot 身份与邮件平台](./torchlink.md)
