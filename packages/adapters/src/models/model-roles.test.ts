@@ -1,4 +1,5 @@
 import type { PrismaClient } from "@rakazo/db";
+import { runAsTenant } from "@rakazo/db";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DeploymentModelDefaults, MemberMainModel } from "./model-roles.js";
 import {
@@ -6,6 +7,7 @@ import {
   effectiveModelRole,
   resolveMemberMainModel,
   selectConfiguredModel,
+  selectedOrganizationModelConnection,
 } from "./model-roles.js";
 
 type SelectionInput = Parameters<typeof selectConfiguredModel>[0];
@@ -357,20 +359,32 @@ describe("Torchling reply model", () => {
     vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "company");
     const roles = vi.fn();
     const prisma = {
-      $queryRaw: vi.fn().mockResolvedValueOnce(selected), userModelRoleChoice: { findMany: roles },
+      $queryRaw: vi.fn().mockResolvedValueOnce(selected),
+      userModelRoleChoice: { findMany: roles },
     } as unknown as PrismaClient;
-    return { roles, resolve: () => resolveMemberMainModel({ prisma, secretStore: { load: vi.fn() } }, scope) };
+    return {
+      roles,
+      resolve: () => resolveMemberMainModel({ prisma, secretStore: { load: vi.fn() } }, scope),
+    };
   }
   it("does not fall back to personal connections when a platform reply is unavailable", async () => {
     const f = fixture([]);
     expect(await f.resolve()).toBeNull();
     expect(f.roles).not.toHaveBeenCalled();
   });
-  it.each([true, false])("keeps published selections ahead of personal settings, manual=%s", async manual => {
-    const f = fixture([{ id: "published", provider: "deepseek", modelId: "deepseek-flash", manual }]);
-    expect(await f.resolve()).toMatchObject({ organizationConnectionId: "published", manualChatSelection: manual });
-    expect(f.roles).not.toHaveBeenCalled();
-  });
+  it.each([true, false])(
+    "keeps published selections ahead of personal settings, manual=%s",
+    async (manual) => {
+      const f = fixture([
+        { id: "published", provider: "deepseek", modelId: "deepseek-flash", manual },
+      ]);
+      expect(await f.resolve()).toMatchObject({
+        organizationConnectionId: "published",
+        manualChatSelection: manual,
+      });
+      expect(f.roles).not.toHaveBeenCalled();
+    },
+  );
 });
 it("falls back from an unapproved bot override even on an approved provider", () => {
   vi.stubEnv(
@@ -565,4 +579,171 @@ it("skips a cheaper offering whose provider the deployment does not allow", () =
   expect(
     deploymentModelRole("main", { ...deploymentDefaults, env, unspentCreditGrant: true }).primary,
   ).toEqual({ provider: "allowed-provider", modelId: "mid-model" });
+});
+
+describe("selectedOrganizationModelConnection in Prisma 7 interactive transactions", () => {
+  const PRISMA_TRANSACTION_SCOPE = Symbol.for("prisma.client.transaction.scope_context");
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  function makePrisma7InteractiveTx(options: { enforceRls: boolean; includeScopeSymbol: boolean }) {
+    let rlsBypass = "off";
+    const toggles: string[] = [];
+    const tx: Record<string | symbol, unknown> = {
+      // Prisma 7 interactive transaction clients retain `$transaction` for nested savepoints
+      // and omit `$connect`/`$disconnect`/`$extends`.
+      $transaction: vi.fn(),
+      $executeRaw: vi.fn(async () => 0),
+      organization: {
+        findFirst: vi.fn(async () => ({ id: "org_yansheng_prod" })),
+      },
+      $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const sql = strings.join("?");
+        if (sql.includes("current_setting('app.rls_bypass'")) {
+          return [{ bypass: rlsBypass, key: "", login: "rakazo_app" }];
+        }
+        if (sql.includes("set_config('app.rls_bypass'")) {
+          rlsBypass = sql.includes("'on'") ? "on" : String(values[0] ?? "off");
+          toggles.push(rlsBypass);
+          return [];
+        }
+        if (sql.includes("bot_access_workspace")) {
+          return [{ space: "space-private" }];
+        }
+        if (sql.includes("public.organization_model_connections")) {
+          if (options.enforceRls && rlsBypass !== "on") return [];
+          if (
+            values.includes("org_yansheng_prod") &&
+            values.includes("openai-compatible") &&
+            values.includes("qwen4-35b-a3b") &&
+            values.includes("computer:cmy05vmng0000v522d0kjht86")
+          ) {
+            return [
+              {
+                ciphertext: "cipher-qwen",
+                secretId: "sec-qwen",
+                supportsImages: true,
+              },
+            ];
+          }
+          return [];
+        }
+        return [];
+      }),
+    };
+    if (options.includeScopeSymbol) {
+      tx[PRISMA_TRANSACTION_SCOPE] = {
+        kind: "nested",
+        txId: "tx-daqing-1",
+        scopeId: "scope-1",
+        scopeState: { stack: [] },
+      };
+    }
+    return { tx: tx as unknown as PrismaClient, toggles };
+  }
+
+  it.each([true, false])(
+    "activates runAsSystemInTransaction when Prisma 7 tx exposes $transaction (scopeSymbol=%s) so RLS-gated computer vision connection hits",
+    async (includeScopeSymbol) => {
+      vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+      vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org_yansheng_prod");
+      const { tx, toggles } = makePrisma7InteractiveTx({
+        enforceRls: true,
+        includeScopeSymbol,
+      });
+      const memberScope = {
+        userId: "b3baa00e-4c26-44f5-a785-154069d33727",
+        spaceId: "space-private",
+        botId: "bot-yi",
+      };
+
+      const row = await runAsTenant(memberScope, () =>
+        selectedOrganizationModelConnection(
+          tx,
+          memberScope,
+          "organization:computer:cmy05vmng0000v522d0kjht86",
+          "openai-compatible",
+          "qwen4-35b-a3b",
+        ),
+      );
+
+      expect(row).toEqual({
+        ciphertext: "cipher-qwen",
+        secretId: "sec-qwen",
+        supportsImages: true,
+      });
+      expect(toggles).toEqual(["on", "off"]);
+    },
+  );
+
+  it("keeps top-level Prisma 7 client on runAsSystem without toggling transaction-local bypass", async () => {
+    vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+    vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org_yansheng_prod");
+    const toggles: string[] = [];
+    const topLevelClient = {
+      $transaction: vi.fn(),
+      $executeRaw: vi.fn(),
+      $connect: vi.fn(),
+      $disconnect: vi.fn(),
+      organization: { findFirst: vi.fn(async () => ({ id: "org_yansheng_prod" })) },
+      $queryRaw: vi.fn(async (strings: TemplateStringsArray) => {
+        const sql = strings.join("?");
+        if (sql.includes("set_config('app.rls_bypass'")) {
+          toggles.push("called");
+          return [];
+        }
+        if (sql.includes("bot_access_workspace")) return [{ space: "space-private" }];
+        if (sql.includes("public.organization_model_connections")) {
+          return [{ ciphertext: "cipher-qwen", secretId: "sec-qwen", supportsImages: true }];
+        }
+        return [];
+      }),
+    } as unknown as PrismaClient;
+    const memberScope = {
+      userId: "b3baa00e-4c26-44f5-a785-154069d33727",
+      spaceId: "space-private",
+      botId: "bot-yi",
+    };
+
+    const row = await runAsTenant(memberScope, () =>
+      selectedOrganizationModelConnection(
+        topLevelClient,
+        memberScope,
+        "organization:computer:cmy05vmng0000v522d0kjht86",
+        "openai-compatible",
+        "qwen4-35b-a3b",
+      ),
+    );
+
+    expect(row?.supportsImages).toBe(true);
+    expect(toggles).toEqual([]);
+  });
+
+  it("still rejects cross-tenant actor mismatches inside a Prisma 7 interactive transaction", async () => {
+    vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+    vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org_yansheng_prod");
+    const { tx, toggles } = makePrisma7InteractiveTx({
+      enforceRls: true,
+      includeScopeSymbol: true,
+    });
+
+    const row = await runAsTenant({ userId: "other-user", spaceId: "space-private" }, () =>
+      selectedOrganizationModelConnection(
+        tx,
+        {
+          userId: "b3baa00e-4c26-44f5-a785-154069d33727",
+          spaceId: "space-private",
+          botId: "bot-yi",
+        },
+        "organization:computer:cmy05vmng0000v522d0kjht86",
+        "openai-compatible",
+        "qwen4-35b-a3b",
+      ),
+    );
+
+    expect(row).toBeNull();
+    expect(toggles).toEqual([]);
+  });
 });

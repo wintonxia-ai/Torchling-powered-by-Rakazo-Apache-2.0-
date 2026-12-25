@@ -936,4 +936,251 @@ describe("enterprise image admission with vision bridge", () => {
     expect(toggles).toContain("on");
     expect(toggles.at(-1)).toBe("off");
   });
+
+  it("admits Daqing org_yansheng_prod image send inside a real Prisma 7 interactive tx (where tx.$transaction is a function) and still blocks unauthorized/non-vision pools", async () => {
+    vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+    vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org_yansheng_prod");
+
+    const PRISMA_TRANSACTION_SCOPE = Symbol.for("prisma.client.transaction.scope_context");
+    const daqingActor = {
+      userId: "b3baa00e-4c26-44f5-a785-154069d33727",
+      spaceId: "c0d4e62c-8f63-4b38-ab98-aea1949fae3c",
+      email: "yi@yansheng.test",
+      isDeploymentOwner: false,
+    };
+    const dashscopeBaseUrl = "https://dashscope.aliyuncs.com/compatible-mode/v1";
+    const dashscopeRecipient = aiRecipient({
+      provider: "openai-compatible",
+      baseUrl: dashscopeBaseUrl,
+      use: "model",
+    });
+
+    const makeDaqingPrisma7Tx = (opts: {
+      consented: boolean;
+      computerSupportsImages: boolean;
+      computerEnabled?: boolean;
+      crossTenantBotAccess?: boolean;
+    }) => {
+      let rlsBypass = "off";
+      const toggles: string[] = [];
+      const tx: Record<string | symbol, unknown> = {
+        // Real Prisma 7 interactive tx client keeps $transaction for nested savepoints
+        // and carries the nested scope symbol while omitting $connect/$disconnect.
+        $transaction: vi.fn(),
+        $executeRaw: vi.fn(async () => 0),
+        [PRISMA_TRANSACTION_SCOPE]: {
+          kind: "nested",
+          txId: "tx-daqing-w3i",
+          scopeId: "scope-w3i",
+          scopeState: { stack: [] },
+        },
+        bot: {
+          findFirst: vi.fn(async () => ({
+            modelProvider: null,
+            modelId: null,
+            modelCredentialId: null,
+            thinkingLevel: null,
+          })),
+        },
+        deploymentSettings: { findUnique: vi.fn(async () => null) },
+        organization: { findFirst: vi.fn(async () => ({ id: "org_yansheng_prod" })) },
+        aiDataConsent: {
+          findFirst: vi.fn(async ({ where }: { where: { recipientKey: string } }) =>
+            opts.consented && where.recipientKey === dashscopeRecipient?.key
+              ? { recipientKey: where.recipientKey }
+              : null,
+          ),
+        },
+        $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+          const sql = strings.join("?");
+          if (sql.includes("current_setting('app.rls_bypass'")) {
+            return [{ bypass: rlsBypass, key: "", login: "rakazo_app" }];
+          }
+          if (sql.includes("set_config('app.rls_bypass'")) {
+            rlsBypass = sql.includes("'on'") ? "on" : String(values[0] ?? "off");
+            toggles.push(rlsBypass);
+            return [];
+          }
+          if (sql.includes("platform_reply_models")) {
+            return [
+              {
+                id: "reply_mimo_prod",
+                provider: "xiaomi",
+                modelId: "mimo-v2.6-flash",
+                manual: false,
+              },
+            ];
+          }
+          if (sql.includes('SELECT r.id, r."organizationId"')) {
+            return [
+              ...(opts.computerEnabled === false
+                ? []
+                : [
+                    {
+                      id: "cmy05vmng0000v522d0kjht86",
+                      organizationId: "org_yansheng_prod",
+                      label: "qwen4-35b-a3b",
+                      provider: "openai-compatible",
+                      modelId: "qwen4-35b-a3b",
+                      role: "computer",
+                      position: 0,
+                      supportsImages: opts.computerSupportsImages,
+                    },
+                  ]),
+              {
+                id: "pool_32cd86e5-8845-4ebd-bf29-152afac1bdda",
+                organizationId: "org_yansheng_prod",
+                label: "mimo-v2.6-flash",
+                provider: "xiaomi",
+                modelId: "mimo-v2.6-flash",
+                role: "main",
+                position: 0,
+                supportsImages: false,
+              },
+            ];
+          }
+          if (sql.includes("bot_access_workspace")) {
+            return opts.crossTenantBotAccess ? [{ space: null }] : [{ space: daqingActor.spaceId }];
+          }
+          if (sql.includes("public.organization_model_connections")) {
+            // Mirror Daqing PostgreSQL RLS policy `organization_model_connections_system`:
+            // without app.rls_bypass='on', the join yields 0 rows!
+            if (rlsBypass !== "on") return [];
+            if (
+              values.includes("openai-compatible") &&
+              values.includes("qwen4-35b-a3b") &&
+              values.includes("computer:cmy05vmng0000v522d0kjht86")
+            ) {
+              return [
+                {
+                  ciphertext: "cipher-qwen",
+                  secretId: "sec-qwen",
+                  supportsImages: opts.computerSupportsImages,
+                },
+              ];
+            }
+            if (values.includes("xiaomi") && values.includes("mimo-v2.6-flash")) {
+              return [
+                {
+                  ciphertext: "cipher-mimo",
+                  secretId: "sec-mimo",
+                  supportsImages: false,
+                },
+              ];
+            }
+            return [];
+          }
+          return [];
+        }),
+      };
+      return { tx: tx as unknown as PrismaClient, toggles };
+    };
+
+    const daqingConfig = {
+      deployment: null,
+      secrets: {
+        load: vi.fn(async (_cipher: string, secretId: string) =>
+          secretId === "sec-qwen"
+            ? JSON.stringify({
+                kind: "openai_compatible",
+                baseUrl: dashscopeBaseUrl,
+                apiKey: "sk-dashscope-test-key",
+                visionModelIds: ["qwen4-35b-a3b"],
+                enabledModelIds: ["qwen4-35b-a3b"],
+                enterprise: {
+                  supportsImages: true,
+                  sku: "qwen4-35b-a3b",
+                  priceCny: { inputPerMillion: 0.4, outputPerMillion: 2.4 },
+                  priceVersion: "5",
+                },
+              })
+            : "sk-xiaomi-raw-key",
+        ),
+      },
+    };
+
+    // 1. Authorized Daqing pool: must toggle RLS bypass inside Prisma 7 tx and admit image (0 409)
+    const happy = makeDaqingPrisma7Tx({ consented: true, computerSupportsImages: true });
+    await expect(
+      runAsTenant(daqingActor, () =>
+        assertThreadImageInput(
+          happy.tx,
+          daqingActor,
+          "c187a5f1-0220-41f2-a564-3f547d33e23c",
+          image,
+          undefined,
+          daqingConfig,
+        ),
+      ),
+    ).resolves.toBeUndefined();
+    expect(happy.toggles).toEqual(["on", "off", "on", "off"]);
+
+    // 2. Unconsented member: still rejected with 409
+    const noConsent = makeDaqingPrisma7Tx({ consented: false, computerSupportsImages: true });
+    await expect(
+      runAsTenant(daqingActor, () =>
+        assertThreadImageInput(
+          noConsent.tx,
+          daqingActor,
+          "c187a5f1-0220-41f2-a564-3f547d33e23c",
+          image,
+          undefined,
+          daqingConfig,
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT", status: 409, message: NO_VISION_BRIDGE_MESSAGE });
+
+    // 3. Disabled computer vision model: still rejected with 409
+    const disabled = makeDaqingPrisma7Tx({
+      consented: true,
+      computerSupportsImages: true,
+      computerEnabled: false,
+    });
+    await expect(
+      runAsTenant(daqingActor, () =>
+        assertThreadImageInput(
+          disabled.tx,
+          daqingActor,
+          "c187a5f1-0220-41f2-a564-3f547d33e23c",
+          image,
+          undefined,
+          daqingConfig,
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT", status: 409, message: NO_VISION_BRIDGE_MESSAGE });
+
+    // 4. Non-vision computer connection: still rejected with 409
+    const nonVision = makeDaqingPrisma7Tx({ consented: true, computerSupportsImages: false });
+    await expect(
+      runAsTenant(daqingActor, () =>
+        assertThreadImageInput(
+          nonVision.tx,
+          daqingActor,
+          "c187a5f1-0220-41f2-a564-3f547d33e23c",
+          image,
+          undefined,
+          daqingConfig,
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT", status: 409, message: NO_VISION_BRIDGE_MESSAGE });
+
+    // 5. Cross-tenant / unauthorized bot workspace: still rejected with 409
+    const crossTenant = makeDaqingPrisma7Tx({
+      consented: true,
+      computerSupportsImages: true,
+      crossTenantBotAccess: true,
+    });
+    await expect(
+      runAsTenant(daqingActor, () =>
+        assertThreadImageInput(
+          crossTenant.tx,
+          daqingActor,
+          "c187a5f1-0220-41f2-a564-3f547d33e23c",
+          image,
+          undefined,
+          daqingConfig,
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "CONFLICT", status: 409, message: NO_VISION_BRIDGE_MESSAGE });
+  });
 });

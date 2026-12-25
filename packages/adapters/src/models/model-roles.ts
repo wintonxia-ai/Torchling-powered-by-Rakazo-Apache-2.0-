@@ -175,6 +175,38 @@ export async function enterpriseComputerChoice(
   );
 }
 
+const PRISMA_TRANSACTION_SCOPE = Symbol.for("prisma.client.transaction.scope_context");
+
+/**
+ * Prisma 7 interactive transaction clients (`tx`) retain `$transaction` for nested savepoints,
+ * so checking `typeof prisma.$transaction !== "function"` alone misclassifies real `tx` clients
+ * as top-level clients and skips `runAsSystemInTransaction` (leaving `app.rls_bypass = 'off'`
+ * on the checked-out connection and hiding RLS-protected `organization_model_connections`).
+ */
+export function isInteractiveTransactionClient(prisma: unknown): boolean {
+  if (!prisma || typeof prisma !== "object") return false;
+  const candidate = prisma as {
+    $queryRaw?: unknown;
+    $queryRawUnsafe?: unknown;
+    $executeRaw?: unknown;
+    $transaction?: unknown;
+    $connect?: unknown;
+    $disconnect?: unknown;
+    [PRISMA_TRANSACTION_SCOPE]?: { kind?: unknown };
+  };
+  if (typeof candidate.$queryRaw !== "function") return false;
+  if (candidate[PRISMA_TRANSACTION_SCOPE]?.kind === "nested") return true;
+  if (typeof candidate.$transaction !== "function") return true;
+  // Real Prisma 7 interactive transaction clients strip top-level lifecycle methods
+  // (`$connect` / `$disconnect` / `$extends`) via `itxClientDenyList`.
+  return (
+    (typeof candidate.$executeRaw === "function" ||
+      typeof candidate.$queryRawUnsafe === "function") &&
+    typeof candidate.$connect !== "function" &&
+    typeof candidate.$disconnect !== "function"
+  );
+}
+
 export async function selectedOrganizationModelConnection(
   prisma: PrismaClient,
   scope: { userId: string; spaceId: string; botId?: string },
@@ -194,9 +226,7 @@ export async function selectedOrganizationModelConnection(
     )
       return null;
   }
-  const inTransaction =
-    typeof (prisma as { $transaction?: unknown }).$transaction !== "function" &&
-    typeof prisma.$queryRaw === "function";
+  const inTransaction = isInteractiveTransactionClient(prisma);
   const executeAsSystem = <T>(fn: () => Promise<T>) =>
     inTransaction
       ? runAsSystemInTransaction(prisma, "authorize the selected organization model", fn)

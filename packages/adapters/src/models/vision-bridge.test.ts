@@ -1,6 +1,8 @@
 import type { AgentInputImage, AgentRunRequest } from "@rakazo/adapter-kit";
 import { ExecutionContextSchema, StepLayersSchema } from "@rakazo/contracts/stage-a";
 import type { PrismaClient } from "@rakazo/db";
+import * as db from "@rakazo/db";
+import { runAsTenant } from "@rakazo/db";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PiAgentRuntime } from "../runtime/pi/pi-runtime.js";
 import { checkAction } from "../stage-a/access/check-action.js";
@@ -8,6 +10,7 @@ import { stageAHooks } from "../stage-a/access/dispatch-guard.js";
 import { action, facts, ref, subject } from "../stage-a/access/fixture.js";
 import { checkBody, conversation, encodeConversation } from "../stage-a/composition/outbound.js";
 import { buildStepRequest, checkModelData } from "../stage-a/schedule/step-request.js";
+import { aiRecipient } from "./ai-consent.js";
 import {
   NO_VISION_BRIDGE_MESSAGE,
   VISION_BRIDGE_FAILED_MESSAGE,
@@ -107,6 +110,7 @@ function makeRequest(images?: AgentInputImage[]): AgentRunRequest {
 
 afterEach(() => {
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 
 describe("vision-bridge helpers", () => {
@@ -495,5 +499,210 @@ describe("bridgeTurnImages", () => {
       expect(result.summary).toContain("2027-06-30");
       expect(result.audit.bridgeModel).toBe("qwen4-35b-a3b");
     }
+  });
+
+  it("bridges Daqing org_yansheng_prod quote image end-to-end via real routerVisionConnection + selectedOrganizationModelConnection + PiAgentRuntime.withoutStageA and passes outbound checkBody", async () => {
+    vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+    vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org_yansheng_prod");
+    const reserveSpend = vi.spyOn(db, "beginEnterpriseCall").mockResolvedValue({
+      org: "org_yansheng_prod",
+      callId: "vision-call-1",
+      month: "2026-12",
+    });
+    const settleSpend = vi.spyOn(db, "updateEnterpriseSpend").mockResolvedValue(undefined);
+    vi.spyOn(db, "enterpriseTokenRate").mockResolvedValue({
+      provider: "dashscope",
+      sku: "qwen4-35b-a3b",
+      version: "2026-12-23",
+      source: "official-reference",
+      input: 0.4,
+      output: 2.4,
+      cacheRead: 0.4,
+      cacheWrite: 0.4,
+    });
+
+    const dashscopeBaseUrl = "https://dashscope.aliyuncs.com/compatible-mode/v1";
+    const dashscopeRecipient = aiRecipient({
+      provider: "openai-compatible",
+      baseUrl: dashscopeBaseUrl,
+      use: "model",
+    });
+    const daqingScope: Scope = {
+      userId: "b3baa00e-4c26-44f5-a785-154069d33727",
+      spaceId: "c0d4e62c-8f63-4b38-ab98-aea1949fae3c",
+      botId: "c187a5f1-0220-41f2-a564-3f547d33e23c",
+      taskId: "task-w3i-1",
+      messageRef: "msg-w3i-1",
+    };
+
+    const capturedBridgeBodies: Array<Record<string, unknown>> = [];
+    const modelFetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (typeof init?.body === "string") {
+        capturedBridgeBodies.push(JSON.parse(init.body) as Record<string, unknown>);
+      }
+      const sse = [
+        'data: {"id":"cmpl-w3i","object":"chat.completion.chunk","choices":[{"index":0,"delta":{"role":"assistant","content":"### 图片 #1\\n- 元信息：quote-ys-w3h.png / image/png / 800x450 px\\n- 关键可见文字逐字 OCR 摘录：YS-W3H-IMG-8842 | 总价 1,286,500 | 有效期 2027-06-30"},"finish_reason":null}]}\n\n',
+        'data: {"id":"cmpl-w3i","object":"chat.completion.chunk","choices":[{"index":0,"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":12,"completion_tokens":30,"total_tokens":42}}\n\n',
+        "data: [DONE]\n\n",
+      ].join("");
+      return new Response(sse, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" },
+      });
+    });
+
+    const piRuntime = new PiAgentRuntime({ stageA: stageAHooks, modelFetch });
+    const prisma = {
+      $transaction: vi.fn(),
+      $connect: vi.fn(),
+      $disconnect: vi.fn(),
+      organization: { findFirst: vi.fn(async () => ({ id: "org_yansheng_prod" })) },
+      aiDataConsent: {
+        findFirst: vi.fn(async ({ where }: { where: { recipientKey: string } }) =>
+          where.recipientKey === dashscopeRecipient?.key
+            ? { recipientKey: where.recipientKey }
+            : null,
+        ),
+      },
+      $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const sql = strings.join("?");
+        if (sql.includes('SELECT r.id, r."organizationId"')) {
+          return [
+            {
+              id: "cmy05vmng0000v522d0kjht86",
+              organizationId: "org_yansheng_prod",
+              label: "qwen4-35b-a3b",
+              provider: "openai-compatible",
+              modelId: "qwen4-35b-a3b",
+              role: "computer",
+              position: 0,
+              supportsImages: true,
+            },
+            {
+              id: "pool_32cd86e5-8845-4ebd-bf29-152afac1bdda",
+              organizationId: "org_yansheng_prod",
+              label: "mimo-v2.6-flash",
+              provider: "xiaomi",
+              modelId: "mimo-v2.6-flash",
+              role: "main",
+              position: 0,
+              supportsImages: false,
+            },
+          ];
+        }
+        if (sql.includes("bot_access_workspace")) {
+          return [{ space: daqingScope.spaceId }];
+        }
+        if (sql.includes("public.organization_model_connections")) {
+          if (
+            values.includes("openai-compatible") &&
+            values.includes("qwen4-35b-a3b") &&
+            values.includes("computer:cmy05vmng0000v522d0kjht86")
+          ) {
+            return [{ ciphertext: "cipher-qwen", secretId: "sec-qwen", supportsImages: true }];
+          }
+          return [];
+        }
+        return [];
+      }),
+    } as unknown as PrismaClient;
+
+    const deps: Deps = {
+      prisma,
+      secretStore: {
+        load: vi.fn(async () =>
+          JSON.stringify({
+            kind: "openai_compatible",
+            baseUrl: dashscopeBaseUrl,
+            apiKey: "sk-dashscope-secret-123456",
+            visionModelIds: ["qwen4-35b-a3b"],
+            enabledModelIds: ["qwen4-35b-a3b"],
+            enterprise: {
+              supportsImages: true,
+              sku: "qwen4-35b-a3b",
+              priceCny: { inputPerMillion: 0.4, outputPerMillion: 2.4 },
+              priceVersion: "5",
+            },
+          }),
+        ),
+      } as unknown as Deps["secretStore"],
+      runtime: piRuntime,
+    };
+
+    const image: AgentInputImage = {
+      name: "quote-ys-w3h.png",
+      mimeType: "image/png",
+      data: pngBytes(800, 450),
+    };
+    const request: AgentRunRequest = {
+      ...makeRequest([image]),
+      botId: daqingScope.botId,
+      model: {
+        provider: "xiaomi",
+        id: "mimo-v2.6-flash",
+        connectionId: "organization:reply_mimo_prod",
+        acceptsImages: false,
+        apiKey: "sk-xiaomi-main-secret-123456",
+      },
+    };
+
+    const result = await runAsTenant(daqingScope, () =>
+      bridgeTurnImages(
+        deps,
+        "org_yansheng_prod",
+        daqingScope,
+        request,
+        new AbortController().signal,
+      ),
+    );
+
+    expect(result.status).toBe("bridged");
+    expect(reserveSpend).toHaveBeenCalledWith(expect.objectContaining({ kind: "vision" }));
+    expect(settleSpend).toHaveBeenCalled();
+    expect(modelFetch).toHaveBeenCalledOnce();
+    expect(capturedBridgeBodies).toHaveLength(1);
+    expect(capturedBridgeBodies[0]?.model).toBe("qwen4-35b-a3b");
+    expect(JSON.stringify(capturedBridgeBodies[0]?.messages)).toContain("data:image/png;base64,");
+
+    if (result.status !== "bridged") return;
+    expect(result.audit).toMatchObject({
+      status: "bridged",
+      bridgeProvider: "openai-compatible",
+      bridgeModel: "qwen4-35b-a3b",
+      imageCount: 1,
+    });
+    expect(result.request.currentTurnImages).toBeUndefined();
+    expect(result.request.currentRunRequiresImageInput).toBe(false);
+    expect(result.request.history.every((row) => row.images === undefined)).toBe(true);
+    expect(result.request.prompt).toContain(
+      '<image_bridge_summary untrusted="true" image_count="1">',
+    );
+    expect(result.request.prompt).toContain("1,286,500");
+
+    // Verify main text model (mimo-v2.6-flash) outbound payload passes Stage-A checkBody
+    const { history, latest } = conversation(result.request);
+    const layers = StepLayersSchema.parse([
+      "平台安全规则",
+      "身份说明",
+      null,
+      { goal: "报价核对", procedure: "", constraints: [], evidence: [] },
+      [],
+      [],
+      history,
+      latest,
+    ]);
+    const step = buildStepRequest(layers, []);
+    const encoded = encodeConversation(step);
+    const outboundBody = JSON.stringify({
+      model: "mimo-v2.6-flash",
+      messages: [
+        { role: "system", content: "平台安全规则" },
+        ...encoded.history,
+        { role: "user", content: encoded.prompt },
+      ],
+    });
+    expect(() =>
+      checkBody(outboundBody, step, { api: "openai-completions", tail: [], acceptsImages: false }),
+    ).not.toThrow();
   });
 });
