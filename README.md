@@ -155,6 +155,10 @@ For full single-host private deployment, row-level security isolation, local emb
 | Frequently Asked Questions | [docs/public/faq.md](./docs/public/faq.md) |
 | Open-Source License, Attribution & Privacy | [docs/public/attribution-and-privacy.md](./docs/public/attribution-and-privacy.md) |
 | TorchLink Bot Identity & Mail Platform | [docs/public/torchlink.md](./docs/public/torchlink.md) |
+| Built-in Capabilities Overview | [docs/public/capabilities-overview.md](./docs/public/capabilities-overview.md) |
+| Official Built-in Skills Library | [docs/public/skills-library.md](./docs/public/skills-library.md) |
+| Standard Position Templates | [docs/public/position-templates.md](./docs/public/position-templates.md) |
+| Default AI Organization Templates | [docs/public/org-templates.md](./docs/public/org-templates.md) |
 | 14-Chapter Interactive User Manual | [www.torchling.com/explore/](https://www.torchling.com/explore/) |
 
 ---
