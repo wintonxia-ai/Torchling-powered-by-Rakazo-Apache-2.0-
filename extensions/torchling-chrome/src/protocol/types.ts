@@ -275,6 +275,11 @@ export interface ChromeWindowLike {
   focused?: boolean;
 }
 
+export interface ChromeMessageSenderLike {
+  id?: string;
+  tab?: ChromeTabLike;
+}
+
 export interface ChromeApiLike {
   runtime: {
     id: string;
@@ -283,7 +288,7 @@ export interface ChromeApiLike {
       addListener(
         listener: (
           message: unknown,
-          sender: { tab?: ChromeTabLike },
+          sender: ChromeMessageSenderLike,
           sendResponse: (response?: unknown) => void,
         ) => boolean | undefined,
       ): void;

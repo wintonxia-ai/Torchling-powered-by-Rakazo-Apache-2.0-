@@ -161,6 +161,12 @@ export function WorkbenchChatArea({
     space && "kind" in space && typeof (space as { kind?: unknown }).kind === "string"
       ? (space as { kind: string }).kind
       : undefined;
+  const hasSpacePeers = Boolean(
+    space &&
+      "peers" in space &&
+      Array.isArray((space as { peers?: unknown }).peers) &&
+      (space as { peers: unknown[] }).peers.length > 0,
+  );
   const isSharedOrPublicBot = Boolean(
     active &&
       (spaces?.some((s) => s.privateBotChats && s.bots?.some((b) => b.id === active.id)) ||
@@ -553,7 +559,7 @@ export function WorkbenchChatArea({
                         key={`local-browser:${active.spaceId}`}
                         uid={userId}
                         spaceId={active.spaceId}
-                        isPersonalSpace={!isSharedOrPublicBot}
+                        isPersonalSpace={!isSharedOrPublicBot && !hasSpacePeers}
                       />
                     </>
                   ) : null

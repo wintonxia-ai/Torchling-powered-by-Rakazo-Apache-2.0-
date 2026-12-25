@@ -369,7 +369,8 @@ describe("LocalBrowser Phase 1 Web E3", () => {
         "utf8",
       );
       expect(chatAreaSource).toContain("LocalBrowserTopBarControl");
-      expect(chatAreaSource).toContain("isPersonalSpace={!isSharedOrPublicBot}");
+      expect(chatAreaSource).toContain("isPersonalSpace={!isSharedOrPublicBot && !hasSpacePeers}");
+      expect(chatAreaSource).toContain('"peers" in space');
       expect(chatAreaSource).toContain("!inGroup");
       expect(chatAreaSource).toContain("!groupId");
       expect(chatAreaSource).toContain("space.personalMainBotId");

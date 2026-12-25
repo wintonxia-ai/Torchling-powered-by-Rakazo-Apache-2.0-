@@ -25,6 +25,7 @@ vi.mock("../../lib/query/rpc", async (original) => ({
 }));
 const request = vi.fn<typeof fetch>();
 const endpoint = "/api/v1/torchling/stage-a/runtime";
+const localBrowserStatusPath = "/api/v1/torchling/local-browser/status";
 const directory = { uid: "member", spaces: [{ id: "home", kind: "private" }] };
 let root: ReturnType<typeof createQueryRoot>;
 let host: HTMLDivElement;
@@ -45,7 +46,18 @@ beforeEach(() => {
       disconnect() {}
     },
   );
-  vi.stubGlobal("fetch", request.mockReset().mockRejectedValue(Error("unexpected")));
+  request.mockReset().mockRejectedValue(Error("unexpected"));
+  vi.stubGlobal("fetch", (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const url =
+      typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    if (url === localBrowserStatusPath && (!init?.method || init.method === "GET")) {
+      expect(new Headers(init?.headers).get("x-rakazo-space-id")).toBe("home");
+      expect(init?.cache).toBe("no-store");
+      expect(init?.signal).toBeTruthy();
+      return Promise.resolve(Response.json({ connected: false, allowedOrigins: [] }));
+    }
+    return request(input, init);
+  });
   host = document.body.appendChild(document.createElement("div"));
   root = createQueryRoot(host);
 });
@@ -57,7 +69,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
   expect(old).toBeNull();
   for (const [url, init] of request.mock.calls) {
-    if (url === "/api/v1/torchling/workspaces") continue;
+    if (url === "/api/v1/torchling/workspaces" || url === localBrowserStatusPath) continue;
     expect(String(url).startsWith(endpoint)).toBe(true);
     expect(new Headers(init?.headers).get("x-rakazo-space-id")).toBe("home");
     expect(init?.cache).toBe("no-store");

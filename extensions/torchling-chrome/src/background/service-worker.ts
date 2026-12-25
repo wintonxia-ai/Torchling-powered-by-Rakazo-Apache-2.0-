@@ -12,6 +12,7 @@ import type {
   ActPayload,
   BlindFillPayload,
   ChromeApiLike,
+  ChromeMessageSenderLike,
   LocalBrowserError,
   PairExchangeRequest,
   PairExchangeResponse,
@@ -120,12 +121,12 @@ export class LocalBrowserServiceWorker {
       }
     });
 
-    this.chromeApi.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    this.chromeApi.runtime.onMessage.addListener((message, sender, sendResponse) => {
       const msg = message as PopupToSwMessage | null;
       if (!msg || typeof msg !== "object" || typeof msg.type !== "string") {
         return undefined;
       }
-      void this.handleRuntimeMessage(msg)
+      void this.handleRuntimeMessage(msg, sender)
         .then((res) => sendResponse(res))
         .catch((err) => {
           sendResponse({
@@ -137,7 +138,20 @@ export class LocalBrowserServiceWorker {
     });
   }
 
-  async handleRuntimeMessage(msg: PopupToSwMessage): Promise<unknown> {
+  async handleRuntimeMessage(
+    msg: PopupToSwMessage,
+    sender?: ChromeMessageSenderLike,
+  ): Promise<unknown> {
+    if (msg.type.startsWith("POPUP_")) {
+      if (!sender || sender.id !== this.chromeApi.runtime.id || sender.tab) {
+        return {
+          ok: false,
+          code: LOCAL_BROWSER_ERROR_CODES.SPACE_FORBIDDEN,
+          message: "Unauthorized runtime message sender",
+        };
+      }
+    }
+
     switch (msg.type) {
       case "POPUP_GET_STATUS":
         return { ok: true, status: this.store.getPopupStatus() };
@@ -236,12 +250,17 @@ export class LocalBrowserServiceWorker {
       let codeOut: string = LOCAL_BROWSER_ERROR_CODES.PAIR_INVALID_OR_EXPIRED;
       let messageOut = `配对失败（HTTP ${response.status}）`;
       try {
-        const errJson = (await response.json()) as { code?: string; message?: string };
+        const errJson = (await response.json()) as {
+          code?: string;
+          message?: string;
+          error?: string;
+        };
         if (typeof errJson.code === "string") {
           codeOut = errJson.code;
         }
-        if (typeof errJson.message === "string") {
-          messageOut = errJson.message;
+        const parsedMessage = errJson.message ?? errJson.error;
+        if (typeof parsedMessage === "string" && parsedMessage.trim().length > 0) {
+          messageOut = parsedMessage;
         }
       } catch {
         // Ignore non-JSON error body

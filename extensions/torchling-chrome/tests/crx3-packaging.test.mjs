@@ -6,7 +6,13 @@ import path from "node:path";
 import { after, describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
 import { buildExtension } from "../scripts/build.mjs";
-import { packCrx3, verifyCrx3Buffer } from "../scripts/pack-crx3.mjs";
+import {
+  escapeXml,
+  generateMacosPlistPolicy,
+  generateUpdatesXml,
+  packCrx3,
+  verifyCrx3Buffer,
+} from "../scripts/pack-crx3.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -147,5 +153,32 @@ describe("MV3 Build & Zero-Dependency CRX3 Enterprise Packager", () => {
         process.env[envKey] = origEnv;
       }
     }
+  });
+
+  it("P2-2: XML-escapes special characters (&, <, >, quotes) in updates.xml and macOS plist policy", () => {
+    assert.equal(escapeXml(`a&b<c>d"e'f`), "a&amp;b&lt;c&gt;d&quot;e&apos;f");
+
+    const unsafeUrl = "https://intranet.corp.local/ext?ch=stable&tag=<beta>\"'1";
+    const escapedUrl =
+      "https://intranet.corp.local/ext?ch=stable&amp;tag=&lt;beta&gt;&quot;&apos;1";
+
+    const updatesXml = generateUpdatesXml({
+      extensionId: "abc&<id>",
+      version: '0.1.0"beta<1>',
+      crxUrl: `${unsafeUrl}/torchling.crx`,
+    });
+    assert.ok(updatesXml.includes('appid="abc&amp;&lt;id&gt;"'));
+    assert.ok(updatesXml.includes(`codebase="${escapedUrl}/torchling.crx"`));
+    assert.ok(updatesXml.includes('version="0.1.0&quot;beta&lt;1&gt;"'));
+    assert.equal(updatesXml.includes("<beta>"), false);
+
+    const macPlist = generateMacosPlistPolicy({
+      extensionId: "abc&<id>",
+      updatesXmlUrl: `${unsafeUrl}/updates.xml`,
+    });
+    assert.ok(macPlist.includes(`<string>abc&amp;&lt;id&gt;;${escapedUrl}/updates.xml</string>`));
+    assert.ok(macPlist.includes(`<key>abc&amp;&lt;id&gt;</key>`));
+    assert.ok(macPlist.includes(`<string>${escapedUrl}/updates.xml</string>`));
+    assert.equal(macPlist.includes("<beta>"), false);
   });
 });

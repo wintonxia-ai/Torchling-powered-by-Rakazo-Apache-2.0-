@@ -287,6 +287,14 @@ export const localBrowserBlindFillTool: ToolHandler = async (ctx, call) => {
     userId: ctx.run.userId,
     spaceId: ctx.run.spaceId,
   });
+  if (!status.connected) {
+    return call.finish(
+      errorPayload(
+        LOCAL_BROWSER_ERROR_CODES.EXTENSION_OFFLINE,
+        "本机 Chrome 扩展当前未连接。请先在个人空间顶栏点击「连接本机 Chrome」完成配对。",
+      ),
+    );
+  }
   const activeOrigin = status.activeOrigin ?? undefined;
 
   const resolved = await resolveLoginFill({
@@ -313,7 +321,7 @@ export const localBrowserBlindFillTool: ToolHandler = async (ctx, call) => {
 
   // Server-side origin lock: if the connected tab reports an activeOrigin that does not match
   // the Vault credential's authorized origin, reject before transmitting ciphertext.
-  if (status.connected && activeOrigin && activeOrigin !== resolved.origin) {
+  if (activeOrigin && activeOrigin !== resolved.origin) {
     return call.finish(
       redactBrowserResult(
         errorPayload(

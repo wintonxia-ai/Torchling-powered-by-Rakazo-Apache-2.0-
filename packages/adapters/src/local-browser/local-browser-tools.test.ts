@@ -441,6 +441,65 @@ describe("local-browser tools execution isolation, zero cloud coupling, and RT-1
     expect(browserAct).not.toHaveBeenCalled();
   });
 
+  it("E2 P2-2: local_browser_blind_fill short-circuits with E_EXTENSION_OFFLINE before decrypting Vault credentials when offline", async () => {
+    const dispatch = vi.fn();
+    const offlineGateway: LocalBrowserGateway = {
+      getStatus: () => ({
+        connected: false,
+        activeOrigin: null,
+        allowedOrigins: [],
+        pendingWriteConfirm: false,
+      }),
+      dispatch,
+    };
+    const secretLoad = vi.fn(async () => {
+      throw new Error("secretStore.load MUST NOT be called when extension is offline");
+    });
+    const secretStore = {
+      describe: () => ({ id: "memory-test", capabilities: { degraded: false } }),
+      store: async (value: string) => value,
+      load: secretLoad,
+      delete: async () => undefined,
+    } as unknown as SecretStore;
+
+    const { ctx, prisma, computerGet } = makeRunContext({
+      localBrowser: offlineGateway,
+      secretStore,
+      vaultCredential: {
+        id: "cred-oa-offline",
+        userId: "user-1",
+        spaceId: "space-personal-1",
+        name: "corp-oa",
+        title: "Corp OA",
+        origin: "https://oa.example.com",
+        alsoOn: [],
+        auth: { type: "login" },
+        policy: "allow",
+        ciphertext: "enc-cred-oa-offline",
+        updatedAt: new Date("2026-12-26T00:00:00.000Z"),
+      },
+    });
+
+    const res = await localBrowserBlindFillTool(
+      ctx,
+      makeCall(LOCAL_BROWSER_BLIND_FILL_TOOL, {
+        ref: "e12",
+        secret: "corp-oa",
+        field: "password",
+      }),
+    );
+
+    expect(res).toMatchObject({
+      ok: false,
+      code: LOCAL_BROWSER_ERROR_CODES.EXTENSION_OFFLINE,
+    });
+    expect(prisma.vaultCredential.findFirst).not.toHaveBeenCalled();
+    expect(secretLoad).not.toHaveBeenCalled();
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(computerGet).not.toHaveBeenCalled();
+    expect(ctx.secrets).toHaveLength(0);
+  });
+
   it("RT-10: local_browser_blind_fill enforces origin lock, registers addRunSecrets, and scrubs plaintext from results", async () => {
     vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
     vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org-company");

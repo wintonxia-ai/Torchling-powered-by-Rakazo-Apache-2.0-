@@ -282,6 +282,7 @@ async function createPairedHarness(initialUrl = "https://a.example.com/workspace
   const createdSockets = [];
   const commandListeners = [];
   const tabUpdatedListeners = [];
+  const runtimeMessageListeners = [];
 
   const doc = new FakeDocument();
   const win = new FakeWindow(initialUrl);
@@ -299,7 +300,7 @@ async function createPairedHarness(initialUrl = "https://a.example.com/workspace
     runtime: {
       id: "abcdefghijklmnopabcdefghijklmnop",
       getManifest: () => ({ version: "0.1.0" }),
-      onMessage: { addListener: () => {} },
+      onMessage: { addListener: (fn) => runtimeMessageListeners.push(fn) },
       sendMessage: async () => ({ ok: true }),
     },
     storage: {
@@ -498,6 +499,12 @@ async function createPairedHarness(initialUrl = "https://a.example.com/workspace
         fn(command);
       }
     },
+    dispatchRuntimeMessage: (message, sender) =>
+      new Promise((resolve) => {
+        for (const fn of runtimeMessageListeners) {
+          fn(message, sender, resolve);
+        }
+      }),
     makeSignedCommand,
     cleanup: async () => {
       await sw.triggerEmergencyStop("test_cleanup");
@@ -1079,5 +1086,96 @@ describe("Red-Team Security Suite (RT-01 ~ RT-12)", () => {
       buildWsUrl("http://localhost:3100"),
       "ws://localhost:3100/api/v1/torchling/local-browser/ws",
     );
+  });
+
+  it("P2-1: enforces sender.id === runtime.id && !sender.tab on all POPUP_* messages", async () => {
+    const h = await createPairedHarness("https://a.example.com/work");
+    activeHarness = h;
+    const extId = "abcdefghijklmnopabcdefghijklmnop";
+
+    // Content script sender (has sender.tab) must be rejected for POPUP_*
+    const fromTab = await h.dispatchRuntimeMessage(
+      { type: "POPUP_ALLOW_ORIGIN", origin: "https://a.example.com" },
+      { id: extId, tab: { id: 101, url: "https://a.example.com/work" } },
+    );
+    assert.equal(fromTab.ok, false);
+    assert.equal(fromTab.code, LOCAL_BROWSER_ERROR_CODES.SPACE_FORBIDDEN);
+    assert.deepEqual(h.sw.store.getAllowedOrigins(), []);
+
+    // Foreign extension sender.id must be rejected for POPUP_*
+    const fromForeignExt = await h.sw.handleRuntimeMessage(
+      { type: "POPUP_GET_STATUS" },
+      { id: "ponmlkjihgfedcbaponmlkjihgfedcba" },
+    );
+    assert.equal(fromForeignExt.ok, false);
+    assert.equal(fromForeignExt.code, LOCAL_BROWSER_ERROR_CODES.SPACE_FORBIDDEN);
+
+    // Missing sender must be rejected for POPUP_*
+    const withoutSender = await h.sw.handleRuntimeMessage({ type: "POPUP_GET_STATUS" });
+    assert.equal(withoutSender.ok, false);
+    assert.equal(withoutSender.code, LOCAL_BROWSER_ERROR_CODES.SPACE_FORBIDDEN);
+
+    // Legitimate extension popup sender (matching runtime.id & no tab) succeeds
+    const fromPopup = await h.dispatchRuntimeMessage(
+      { type: "POPUP_ALLOW_ORIGIN", origin: "https://a.example.com" },
+      { id: extId },
+    );
+    assert.equal(fromPopup.ok, true);
+    assert.deepEqual(h.sw.store.getAllowedOrigins(), ["https://a.example.com"]);
+  });
+
+  it("E2 P2-1: surfaces server errJson.error (Chinese rate-limit/error message) on /pair/exchange failure", async () => {
+    const sessionStorageMap = new Map();
+    const chromeApi = {
+      runtime: {
+        id: "abcdefghijklmnopabcdefghijklmnop",
+        getManifest: () => ({ version: "0.1.0" }),
+        onMessage: { addListener: () => {} },
+        sendMessage: async () => ({ ok: true }),
+      },
+      storage: {
+        session: {
+          get: async () => Object.fromEntries(sessionStorageMap.entries()),
+          set: async (items) => {
+            for (const [k, v] of Object.entries(items)) sessionStorageMap.set(k, v);
+          },
+          clear: async () => sessionStorageMap.clear(),
+        },
+      },
+      tabs: {
+        query: async () => [],
+        get: async () => ({}),
+        sendMessage: async () => ({}),
+        onUpdated: { addListener: () => {} },
+      },
+      scripting: { executeScript: async () => [] },
+      permissions: { request: async () => true, remove: async () => true },
+      action: {
+        setBadgeText: async () => {},
+        setBadgeBackgroundColor: async () => {},
+        setTitle: async () => {},
+      },
+      commands: { onCommand: { addListener: () => {} } },
+    };
+
+    const sw = new LocalBrowserServiceWorker({
+      chromeApi,
+      fetchFn: async () =>
+        new Response(
+          JSON.stringify({
+            code: LOCAL_BROWSER_ERROR_CODES.PAIR_RATE_LIMITED,
+            error: "操作过于频繁，请 60 秒后再试。",
+            retryAfterSeconds: 60,
+          }),
+          { status: 429, headers: { "Content-Type": "application/json" } },
+        ),
+    });
+    await sw.init();
+
+    const pairRes = await sw.pairWithCode("https://torchling.com", "123456");
+    assert.equal(pairRes.ok, false);
+    assert.equal(pairRes.code, LOCAL_BROWSER_ERROR_CODES.PAIR_RATE_LIMITED);
+    assert.equal(pairRes.message, "操作过于频繁，请 60 秒后再试。");
+    assert.equal(sw.store.getPopupStatus().lastError, "操作过于频繁，请 60 秒后再试。");
   });
 });

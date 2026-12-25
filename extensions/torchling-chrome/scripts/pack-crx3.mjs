@@ -261,12 +261,24 @@ export function deriveExtensionIdFromPublicKeyDer(pubKeyDer) {
   return { crxId, extensionId };
 }
 
+export function escapeXml(value) {
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;");
+}
+
 export function generateUpdatesXml({ extensionId, version, crxUrl }) {
+  const safeExtensionId = escapeXml(extensionId);
+  const safeCrxUrl = escapeXml(crxUrl);
+  const safeVersion = escapeXml(version);
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<gupdate xmlns="http://www.google.com/update2/response" protocol="2.0">',
-    `  <app appid="${extensionId}">`,
-    `    <updatecheck codebase="${crxUrl}" version="${version}" />`,
+    `  <app appid="${safeExtensionId}">`,
+    `    <updatecheck codebase="${safeCrxUrl}" version="${safeVersion}" />`,
     "  </app>",
     "</gupdate>",
     "",
@@ -290,6 +302,8 @@ export function generateWindowsRegPolicy({ extensionId, updatesXmlUrl }) {
 }
 
 export function generateMacosPlistPolicy({ extensionId, updatesXmlUrl }) {
+  const safeExtensionId = escapeXml(extensionId);
+  const safeUpdatesXmlUrl = escapeXml(updatesXmlUrl);
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">',
@@ -297,16 +311,16 @@ export function generateMacosPlistPolicy({ extensionId, updatesXmlUrl }) {
     "<dict>",
     "  <key>ExtensionInstallForcelist</key>",
     "  <array>",
-    `    <string>${extensionId};${updatesXmlUrl}</string>`,
+    `    <string>${safeExtensionId};${safeUpdatesXmlUrl}</string>`,
     "  </array>",
     "  <key>ExtensionSettings</key>",
     "  <dict>",
-    `    <key>${extensionId}</key>`,
+    `    <key>${safeExtensionId}</key>`,
     "    <dict>",
     "      <key>installation_mode</key>",
     "      <string>force_installed</string>",
     "      <key>update_url</key>",
-    `      <string>${updatesXmlUrl}</string>`,
+    `      <string>${safeUpdatesXmlUrl}</string>`,
     "    </dict>",
     "  </dict>",
     "</dict>",
