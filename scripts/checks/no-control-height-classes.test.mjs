@@ -35,7 +35,6 @@ const sources = {
   ].join("\n"),
   "packages/ui-web/src/components/ui/picker.tsx": '<SelectTrigger className="h-10" />\n',
   "apps/web/src/pages/Settings.test.tsx": '<Button className="h-9" />\n',
-  "apps/mobile/app/settings.tsx": '<Button className="h-9" />\n',
 };
 for (const [file, text] of Object.entries(sources)) {
   mkdirSync(path.dirname(path.join(fixture, file)), { recursive: true });

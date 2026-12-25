@@ -1,6 +1,5 @@
 """Classify pull-request merge commits in disposable repositories, without network access."""
 
-import json
 import pathlib
 import re
 import subprocess
@@ -8,7 +7,7 @@ import tempfile
 import unittest
 
 SCRIPT = pathlib.Path(__file__).with_name("changed-areas.sh").resolve()
-BASE_FILES = ("apps/web/src/logo.svg", "apps/mobile/app/index.tsx", "README.md")
+BASE_FILES = ("apps/web/src/logo.svg", "docs/index.md", "README.md")
 
 
 def git(root, *args):
@@ -63,7 +62,7 @@ def vitest_config_files(config):
     return sorted(paths)
 
 
-AREAS = ("web", "e2e", "native", "compose", "all_packages")
+AREAS = ("web", "e2e", "compose", "all_packages")
 EVERY_SHARD = "[1,2,3,4]"
 
 
@@ -77,7 +76,6 @@ PRODUCT = ("web", "e2e")
 class ChangedAreasTests(unittest.TestCase):
     def test_classifies_what_the_pull_request_changed(self):
         cases = [
-            ("apps/mobile/app/screen.tsx", expect()),
             (".agents/skills/x/SKILL.md", expect(unit="[]")),
             (".claude/settings.json", expect(unit="[]")),
             ("CHANGELOG.md", expect(unit="[]")),
@@ -85,11 +83,11 @@ class ChangedAreasTests(unittest.TestCase):
             ("apps/worker/src/index.ts", expect("web")),
             ("packages/adapters/src/slack.ts", expect("web", "e2e")),
             ("packages/adapters/src/runtime/scripted-runtime.ts", expect("web", "e2e")),
-            ("packages/adapters/src/computers/host/host-computer-runner.ts", expect("web", "e2e", "native")),
-            ("packages/adapters/src/computers/computer-workspace.ts", expect("web", "e2e", "native")),
-            ("packages/adapters/src/storage/file-handle-path.ts", expect("web", "e2e", "native")),
-            ("packages/adapters/src/storage/workspace-save-policy.ts", expect("web", "e2e", "native")),
-            ("packages/core/src/node/desktop-runtime.ts", expect(*PRODUCT, "native")),
+            ("packages/adapters/src/computers/host/host-computer-runner.ts", expect("web", "e2e")),
+            ("packages/adapters/src/computers/computer-workspace.ts", expect("web", "e2e")),
+            ("packages/adapters/src/storage/file-handle-path.ts", expect("web", "e2e")),
+            ("packages/adapters/src/storage/workspace-save-policy.ts", expect("web", "e2e")),
+            ("packages/core/src/node/desktop-runtime.ts", expect(*PRODUCT)),
             (
                 "infra/compose/docker-compose.prod.yml",
                 expect("web", "compose", "all_packages"),
@@ -100,17 +98,10 @@ class ChangedAreasTests(unittest.TestCase):
             ("infra/sandboxes/supervisor/Dockerfile", expect(*PRODUCT, "all_packages")),
             ("infra/updater/Dockerfile", expect(*PRODUCT, "all_packages")),
             ("infra/updater/src/compose-env.ts", expect(*PRODUCT)),
-            ("apps/mobile/package.json", expect(*PRODUCT, "all_packages")),
             ("tsconfig.base.json", expect(*PRODUCT, "all_packages")),
             ("scripts/build-server.mjs", expect(*PRODUCT, "all_packages")),
-            (
-                "scripts/setup-worktree.mjs",
-                expect(*PRODUCT, "native", "all_packages"),
-            ),
-            (
-                "scripts/setup-worktree.test.mjs",
-                expect(*PRODUCT, "native", "all_packages"),
-            ),
+            ("scripts/setup-worktree.mjs", expect(*PRODUCT, "all_packages")),
+            ("scripts/setup-worktree.test.mjs", expect(*PRODUCT, "all_packages")),
             (".agents/skills/pr-watch/pr-digest", expect("all_packages")),
             (".agents/skills/translate/catalog-gaps.ts", expect("all_packages")),
             ("packages/core/README.md", expect(*PRODUCT)),
@@ -156,8 +147,7 @@ class ChangedAreasTests(unittest.TestCase):
 
     def test_a_rename_out_of_the_web_app_counts_its_old_path(self):
         def move(root):
-            (root / "apps/mobile/assets").mkdir()
-            git(root, "mv", "apps/web/src/logo.svg", "apps/mobile/assets/logo.svg")
+            git(root, "mv", "apps/web/src/logo.svg", "docs/logo.svg")
 
         self.assertEqual(areas(move), expect("web", "e2e"))
 
@@ -166,7 +156,6 @@ class ChangedAreasTests(unittest.TestCase):
             ("apps/web/src/app.ts", expect("web", "e2e")),
             ("packages/ui-web/src/button.tsx", expect("web", "e2e")),
             ("packages/chat-ui/src/thread.tsx", expect("web", "e2e")),
-            ("apps/desktop/src/main/main.ts", expect("web", "e2e", "native")),
             ("apps/web/package.json", expect(*PRODUCT, "all_packages")),
             ("packages/ui-tokens/src/tokens.ts", expect(*PRODUCT)),
         ]
@@ -179,8 +168,8 @@ class ChangedAreasTests(unittest.TestCase):
         cases = [
             ("scripts/checks/import-boundaries.test.mjs", expect(unit="[]")),
             ("scripts/checks/bundle-size.budgets.json", expect("web", unit="[]")),
-            # Unit and script tests read the release workflows, but no product suite builds them.
-            (".github/workflows/release-mobile.yml", expect("all_packages")),
+            # Unit and script tests read the publish workflow, but no product suite builds it.
+            (".github/workflows/publish-server-image.yml", expect("all_packages")),
         ]
         for path, expected in cases:
             with self.subTest(path=path):

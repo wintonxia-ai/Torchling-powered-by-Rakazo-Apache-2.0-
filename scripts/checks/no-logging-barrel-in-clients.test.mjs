@@ -14,7 +14,6 @@ after(() => rmSync(fixture, { recursive: true }));
 
 const sources = {
   "apps/web/src/pages/Boot.tsx": 'import { log } from "@rakazo/logging";\n',
-  "apps/mobile/lib/query/query.ts": 'import { log } from "@rakazo/logging";\n',
   "packages/chat-ui/src/markdown.ts": 'import { log } from "@rakazo/logging";\n',
   "packages/ui-web/src/lib/cn.ts": 'import { log } from "@rakazo/logging";\n',
   "packages/chat-ui/src/log.ts": 'export { bestEffort } from "@rakazo/logging/best-effort";\n',
@@ -31,7 +30,6 @@ test("counts the logging root in the app and in every client-compiled package", 
     Object.fromEntries([...found].map(([file, hits]) => [file, hits.map((hit) => hit.line)])),
     {
       "apps/web/src/pages/Boot.tsx": [1],
-      "apps/mobile/lib/query/query.ts": [1],
       "packages/chat-ui/src/markdown.ts": [1],
       "packages/ui-web/src/lib/cn.ts": [1],
     },

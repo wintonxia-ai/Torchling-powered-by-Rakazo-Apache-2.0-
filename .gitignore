@@ -19,19 +19,11 @@ apps/**/data
 .tmp
 .DS_Store
 apps/web/dist
-apps/desktop/dist
-apps/desktop/out
-apps/desktop/e2e/screenshots
-apps/mobile/.expo
-apps/mobile/dist
-apps/mobile/android
-apps/mobile/ios
 packages/db/src/generated
 infra/sandboxes/supervisor/dist
 *.log
 .cache
 artifacts
-!apps/mobile/lib/artifacts
 !packages/contracts/src/artifacts
 backups
 test-report
@@ -41,7 +33,7 @@ verify-report
 design/
 PRODUCT_PLAN.md
 
-# Lingui compiled catalogs — the Vite plugin and Metro compile .po at build time
+# Lingui compiled catalogs — the Vite plugin compiles .po at build time
 packages/i18n/locales/**/*.mjs
 packages/i18n/locales/**/*.js
 # Every string in the source, extracted before each production build

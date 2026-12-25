@@ -38,7 +38,6 @@
     "@better-auth/api-key": "1.7.28",
     "@better-auth/cimd": "1.7.28",
     "@better-auth/core": "1.7.28",
-    "@better-auth/expo": "1.7.28",
     "@better-auth/mcp": "1.7.28",
     "@better-auth/oauth-provider": "1.7.28",
     "@better-auth/passkey": "1.7.28",

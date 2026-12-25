@@ -3,7 +3,6 @@ export const message =
 
 export const include = [
   "apps/web/src/**/*.{ts,tsx}",
-  "apps/mobile/{app,components,lib}/**/*.{ts,tsx}",
   "packages/{ui-web,chat-ui,page-kit}/**/*.{ts,tsx}",
 ];
 

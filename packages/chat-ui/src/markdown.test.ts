@@ -1,5 +1,5 @@
-import { createRequire } from "node:module";
 import { expectLinearTime } from "@rakazo/contracts/test-timing";
+import LinkifyIt from "linkify-it";
 import { describe, expect, it } from "vitest";
 import {
   closeUnterminatedFence,
@@ -19,22 +19,16 @@ import {
   withMentions,
 } from "./markdown";
 
-type Token = { type: string; attrGet(name: string): string | null; children: Token[] | null };
-type Parser = Parameters<typeof linkifyExplicitUrls>[0] & {
-  parseInline(source: string, env: object): Token[];
-};
-
-// The markdown-it the native renderer ships; chat-ui has no direct dependency on it.
-const rendererRequire = createRequire(
-  createRequire(import.meta.url).resolve("@ronradtke/react-native-markdown-display/package.json"),
-);
-const markdownIt = rendererRequire("markdown-it") as (options: { typographer: boolean }) => Parser;
-
 function linkHrefs(text: string) {
-  const parser = linkifyExplicitUrls(markdownIt({ typographer: true }));
-  return (parser.parseInline(text, {})[0]?.children ?? [])
-    .filter((token) => token.type === "link_open")
-    .map((token) => token.attrGet("href"));
+  let linkifyEnabled = false;
+  const parser = linkifyExplicitUrls({
+    linkify: new LinkifyIt(),
+    set(options) {
+      linkifyEnabled = options.linkify;
+    },
+  });
+  expect(linkifyEnabled).toBe(true);
+  return (parser.linkify.match(text) ?? []).map((match) => match.url);
 }
 
 /** The input is sized so a backtracking pattern takes far longer, so a slow runner never trips the limit. */

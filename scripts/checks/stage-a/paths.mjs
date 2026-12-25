@@ -117,14 +117,7 @@ export function checkedFile(root, relative) {
 }
 export function sourcePaths(root, overlay = false) {
   const list = [];
-  const generated = new Set([
-    ".git",
-    "packages/db/src/generated",
-    "apps/web/dist",
-    "apps/desktop/dist",
-    "apps/desktop/out",
-    "apps/mobile/.expo",
-  ]);
+  const generated = new Set([".git", "packages/db/src/generated", "apps/web/dist"]);
   function walk(folder, prefix) {
     const seen = new Set();
     for (const entry of readdirSync(folder, { withFileTypes: true })) {

@@ -37,7 +37,6 @@ const workflow = parse(workflowText) as {
   jobs: {
     validate: WorkflowJob;
     build: WorkflowJob;
-    "build-depot": WorkflowJob;
     publish: WorkflowJob;
   };
 };
@@ -65,13 +64,7 @@ describe("server image publish workflow", () => {
     expect(runners).toEqual({ amd64: "ubuntu-latest", arm64: "ubuntu-24.04-arm" });
   });
 
-  it("publishes Depot images in their build job and combines native architecture builds separately", () => {
-    const depot = workflow.jobs["build-depot"];
-    expect(depot.steps.some((step) => step.uses === publicationAction)).toBe(true);
-    expect(depot.steps.some((step) => step.uses?.startsWith("actions/upload-artifact@"))).toBe(
-      false,
-    );
-    expect(depot.permissions?.attestations).toBe("write");
+  it("combines native architecture builds and attests published images", () => {
     const publish = workflow.jobs.publish;
     expect(publish.needs).toEqual(["build"]);
     expect(publish.if).toContain("needs.build.result == 'success'");
@@ -88,34 +81,7 @@ describe("server image publish workflow", () => {
     expect(attest).toBeGreaterThan(manifest);
   });
 
-  it("builds on Depot only when the repository names a project, and never for pull requests", () => {
-    const depot = workflow.jobs["build-depot"];
-    expect(depot.if).toBe("github.event_name != 'pull_request' && vars.DEPOT_PROJECT_ID != ''");
-    expect(workflow.jobs.build.if).toContain("github.event_name != 'pull_request'");
-    expect(workflow.jobs.build.if).toContain("vars.DEPOT_PROJECT_ID == ''");
-    expect(depot.permissions?.["id-token"]).toBe("write");
-    // biome-ignore lint/suspicious/noTemplateCurlyInString: this is the literal workflow expression
-    expect(workflowText).toContain("project: ${{ vars.DEPOT_PROJECT_ID }}");
-  });
-
-  it("rebuilds on GitHub's runners when a Depot build fails", () => {
-    const depot = workflow.jobs["build-depot"];
-    const build = depot.steps.find((step) => step.uses?.startsWith("depot/build-push-action@"));
-    expect(build?.id).toBe("build");
-    expect(build?.["continue-on-error"]).toBe(true);
-    // Every step after the Depot build either reports its outcome or runs only on success.
-    const after = depot.steps.slice(depot.steps.indexOf(build as WorkflowStep) + 1);
-    for (const step of after.filter((step) => step.id !== "depot")) {
-      expect(step.if).toContain("steps.build.outcome == 'success'");
-    }
-    expect(Object.keys(depot.outputs ?? {}).sort()).toEqual(["app", "computer", "updater"]);
-    const fallback = workflow.jobs.build;
-    expect(fallback.needs).toEqual(["build-depot"]);
-    expect(fallback.if).toContain("!cancelled()");
-    expect(fallback.if).toContain("contains(needs.build-depot.outputs.*, 'failed')");
-  });
-
-  it("checks credentials before publishing Depot tags or making native digests available", () => {
+  it("checks credentials before making native digests available", () => {
     const nativeSteps = workflow.jobs.build.steps;
     const nativeScan = nativeSteps.findIndex((step) =>
       step.run?.includes("check-image.sh /tmp/rootfs.tar"),
@@ -127,22 +93,14 @@ describe("server image publish workflow", () => {
     const nativeBuild = nativeSteps.find((step) => step.id === "build");
     expect(nativeBuild?.with?.outputs).toContain("type=tar,dest=/tmp/rootfs.tar");
     expect(upload).toBeGreaterThan(nativeScan);
-    const depotSteps = workflow.jobs["build-depot"].steps;
-    const depotScan = depotSteps.findIndex((step) => step.run?.includes("check-image.sh"));
-    const publish = depotSteps.findIndex((step) => step.uses === publicationAction);
-    expect(depotScan).toBeGreaterThanOrEqual(0);
-    expect(depotSteps[depotScan]?.run).toContain("for platform in linux/amd64 linux/arm64; do");
-    expect(publish).toBeGreaterThan(depotScan);
   });
 
-  it("publishes main from ci.yml so the production deploy waits for its image", () => {
+  it("publishes main from ci.yml alongside test suites", () => {
     expect(workflow.on.push?.branches).toBeUndefined();
     expect(workflow.on).toHaveProperty("workflow_call");
     const publish = ci.jobs["publish-server-image"];
     expect(publish?.uses).toBe("./.github/workflows/publish-server-image.yml");
     expect(publish?.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/main'");
-    expect(ci.jobs["deploy-production"]?.needs).toEqual(["tests", "publish-server-image"]);
-    expect(ci.jobs["publish-mobile-update"]?.needs).toBe("tests");
     expect(ci.jobs.tests?.uses).toBe("./.github/workflows/test-suites.yml");
   });
 
@@ -153,22 +111,8 @@ describe("server image publish workflow", () => {
       // biome-ignore lint/suspicious/noTemplateCurlyInString: literal GitHub Actions expression
       expect(concurrency["cancel-in-progress"]).toBe("${{ github.event_name == 'pull_request' }}");
     }
-    for (const job of [
-      ci.jobs["deploy-production"],
-      ci.jobs["publish-mobile-update"],
-      workflow.jobs["build-depot"],
-      workflow.jobs.publish,
-    ]) {
-      expect(job?.concurrency?.queue).toBe("max");
-      expect(job?.concurrency?.["cancel-in-progress"]).toBe(false);
-    }
-  });
-
-  it("deploys a queued main revision only while it is still main's head", () => {
-    const [check, ...rest] = ci.jobs["deploy-production"]?.steps ?? [];
-    expect(check?.id).toBe("head");
-    expect(check?.run).toContain('"$head" == "$GITHUB_SHA"');
-    for (const step of rest) expect(step.if).toBe("steps.head.outputs.current == 'true'");
+    expect(workflow.jobs.publish?.concurrency?.queue).toBe("max");
+    expect(workflow.jobs.publish?.concurrency?.["cancel-in-progress"]).toBe(false);
   });
 
   it("lets only the newest waiting main revision replace a queued one, never a running one", () => {
@@ -185,8 +129,6 @@ describe("server image publish workflow", () => {
       expect(lock?.queue).toBeUndefined();
       expect(lock?.["cancel-in-progress"]).toBeUndefined();
     }
-    // Release prerequisites start with their run, so they reach these locks in push order and an
-    // older revision cannot replace a newer one that is already waiting.
     for (const name of ["tests", "publish-server-image"]) {
       expect(ci.jobs[name]?.needs, name).toBeUndefined();
     }

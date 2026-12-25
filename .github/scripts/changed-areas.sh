@@ -1,24 +1,21 @@
 #!/usr/bin/env bash
 # Prints which CI areas a pull request's merge commit can affect, as GitHub step outputs.
-# web: anything beyond the mobile app, docs/ and agent notes. e2e skips
-# Compose and the worker, which the E2E harness never launches.
-# native: the desktop app, the computer, screen and sandbox adapters its native tests load, and
-# core's desktop runtime. compose: the Compose files the Postgres upgrade drill copies. CI itself,
-# the root manifest and the lockfile count for every area. Any other file, shared packages included, counts
-# for web and e2e. all_packages: a change outside the workspace packages (root config, CI,
+# web: anything beyond docs/ and agent notes. e2e skips Compose and the worker, which the E2E
+# harness never launches. compose: the Compose files the Postgres upgrade drill copies. CI itself,
+# the root manifest and the lockfile count for every area. Any other file, shared packages included,
+# counts for web and e2e. all_packages: a change outside the workspace packages (root config, CI,
 # scripts, infra, a package manifest) that typecheck and unit tests cannot trace through the package
 # graph, so they run for every package; docs, agent notes and root markdown do not count. Every
 # Dockerfile counts too: the host safeguard tests read all of them, so none may skip the gate.
-# So do the test setup and stub files the root Vitest config loads for every package.
+# So do the test setup and alias files the root Vitest config loads for every package.
 # unit_shards: the unit test shards to run, as a JSON list. Every shard when all_packages is set or
-# a workspace package changed; one shard when only docs/ changed, which a few
-# tests in other packages read; none otherwise. Renames count both paths.
+# a workspace package changed; one shard when only docs/ changed, which a few tests in other packages
+# read; none otherwise. Renames count both paths.
 set -euo pipefail
 
 files="$(git diff --no-renames --name-only HEAD^1 HEAD)"
 web=false
 e2e=false
-native=false
 compose=false
 all_packages=false
 unit_packages=false
@@ -30,14 +27,15 @@ while IFS= read -r file; do
     # vitest.config.ts loads these into every package's tests, which the package graph misses.
     packages/testkit/src/pin-test-env.ts | packages/testkit/src/lingui-core-macro.ts | \
       packages/testkit/src/lingui-react-macro.ts | \
-      packages/chat-ui/src/native-test-stubs.tsx | \
-      packages/chat-ui/src/enriched-markdown-test-stub.tsx) all_packages=true ;;
+      apps/api/src/torchling/stage-a-gateway/gateway.ts | \
+      packages/local-runtime/src/queue/fixtures.ts | \
+      packages/local-runtime/src/bootstrap/index.ts) all_packages=true ;;
     docs/*) unit_site=true ;;
     apps/*/* | packages/*/* | infra/sandboxes/supervisor/* | infra/updater/*) unit_packages=true ;;
     .agents/skills/pr-watch/* | .agents/skills/translate/*) all_packages=true ;;
     .agents/* | .claude/*) ;;
     # Repo checks run in every Lint and typecheck job. Workflows stay below: unit and script tests
-    # read the release and publish workflows directly.
+    # read the publish workflows directly.
     scripts/checks/*) ;;
     */*) all_packages=true ;;
     *.md) ;;
@@ -45,24 +43,14 @@ while IFS= read -r file; do
   esac
   case "$file" in
     .github/workflows/ci.yml | .github/workflows/test-suites.yml | .github/workflows/playwright.yml | .github/actions/setup-workspace/* | .github/actions/start-postgres/* | .github/scripts/changed-areas.sh | .github/scripts/restore-postgres-image.sh | pnpm-lock.yaml | package.json)
-      native=true
       compose=true
       all_packages=true
-      ;;
-    apps/desktop/* | scripts/pnpm*.mjs | scripts/setup-worktree*.mjs | \
-      packages/adapter-kit/* | packages/core/src/node/* | \
-      packages/adapters/src/*computer* | packages/adapters/src/*desktop* | \
-      packages/adapters/src/*sandbox* | packages/adapters/src/*host-* | \
-      packages/adapters/src/storage/home* | packages/adapters/src/computers/host/native-shell* | \
-      packages/adapters/src/browser/page-browser* | packages/adapters/src/storage/file-handle-path* | \
-      packages/adapters/src/storage/workspace-save-*)
-      native=true
       ;;
     infra/compose/*) compose=true ;;
   esac
   case "$file" in
     apps/*/package.json | packages/*/package.json) ;;
-    .agents/* | .claude/* | apps/mobile/*) continue ;;
+    .agents/* | .claude/*) continue ;;
     # The production build checks the bundle budget; the other repo checks run on every pull request.
     scripts/checks/bundle-size*) web=true; continue ;;
     scripts/checks/*) continue ;;
@@ -70,7 +58,7 @@ while IFS= read -r file; do
     .github/workflows/ci.yml | .github/workflows/test-suites.yml | .github/workflows/playwright.yml) ;;
     .github/workflows/*) continue ;;
     docs/*) continue ;;
-    apps/web/* | apps/desktop/* | packages/ui-web/* | packages/chat-ui/*)
+    apps/web/* | packages/ui-web/* | packages/chat-ui/*)
       web=true
       e2e=true
       continue
@@ -95,7 +83,6 @@ else
 fi
 echo "web=$web"
 echo "e2e=$e2e"
-echo "native=$native"
 echo "compose=$compose"
 echo "all_packages=$all_packages"
 echo "unit_shards=$unit_shards"

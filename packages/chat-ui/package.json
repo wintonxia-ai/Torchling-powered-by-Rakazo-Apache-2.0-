@@ -7,7 +7,6 @@
     "./hooks": "./src/hooks.ts",
     "./mermaid": "./src/mermaid.ts",
     "./model-discovery": "./src/use-compatible-model-discovery.ts",
-    "./native": "./src/markdown.native.tsx",
     "./page-state": "./src/page-state.ts",
     "./web": "./src/markdown.web.tsx"
   },
@@ -33,36 +32,21 @@
     "unified": "11.0.5"
   },
   "peerDependencies": {
-    "@ronradtke/react-native-markdown-display": "9.0.3",
     "react": "19.3.1",
-    "react-dom": "19.3.1",
-    "react-native": ">=0.79",
-    "react-native-enriched-markdown": "1.2.0"
+    "react-dom": "19.3.1"
   },
   "peerDependenciesMeta": {
     "react-dom": {
       "optional": true
-    },
-    "react-native": {
-      "optional": true
-    },
-    "@ronradtke/react-native-markdown-display": {
-      "optional": true
-    },
-    "react-native-enriched-markdown": {
-      "optional": true
     }
   },
   "devDependencies": {
-    "@ronradtke/react-native-markdown-display": "9.0.3",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "mdast-util-from-markdown": "2.0.3",
     "micromark-util-types": "2.0.2",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "react-native": "0.88.1",
-    "react-native-enriched-markdown": "1.2.0",
     "typescript": "7.0.2",
     "vitest": "5.1.0"
   }

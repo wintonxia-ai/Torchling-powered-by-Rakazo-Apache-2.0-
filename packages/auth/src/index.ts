@@ -1,4 +1,3 @@
-import { expo } from "@better-auth/expo";
 import { passkey } from "@better-auth/passkey";
 import type {
   PartnerProgram,
@@ -475,7 +474,6 @@ export function createAuth(prisma: PrismaClient, env: AuthEnv) {
       ...(env.mcpOAuthPlugins ?? []),
       socialCallbackProtection(),
       signedBearer,
-      expo(),
       exactSignIn(),
       accountSecurity(
         env.email,

@@ -2,10 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-for (const dockerfile of [
-  "infra/compose/Dockerfile",
-  "infra/compose/Dockerfile.topology",
-]) {
+for (const dockerfile of ["infra/compose/Dockerfile", "infra/compose/Dockerfile.topology"]) {
   test(`${dockerfile} installs fonts in its server runtime`, () => {
     const source = readFileSync(new URL(`../../${dockerfile}`, import.meta.url), "utf8");
     const runtime = source.split(/^FROM\s/m).at(-1);

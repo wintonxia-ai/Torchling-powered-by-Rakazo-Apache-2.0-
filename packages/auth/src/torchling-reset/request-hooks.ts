@@ -14,7 +14,7 @@ import { emailLocale, passwordResetEmail } from "../email.js";
 import type { AuthEnv } from "../index.js";
 import type { oidcDiscovery } from "../oidc.js";
 import { isCurrentOidcAccount } from "../oidc.js";
-import { isBuiltinAuthorizationURL, requestProviderId } from "../social.js";
+import { requestProviderId } from "../social.js";
 import { openIdToken } from "../token-storage.js";
 
 const SEND_SIGN_IN_CODE_PATH = "/email-otp/send-verification-otp";
@@ -72,7 +72,7 @@ export function requestHooks(
   prisma: PrismaClient,
   env: AuthEnv,
   admission: (headers: Headers | undefined) => ReturnType<typeof signupPolicyFromEnv>,
-  discovery: ReturnType<typeof oidcDiscovery> | undefined,
+  _discovery: ReturnType<typeof oidcDiscovery> | undefined,
 ) {
   return {
     before: createAuthMiddleware(async (ctx) => {
@@ -115,16 +115,6 @@ export function requestHooks(
           reauthAccountIds: accountIds,
           reauthStartedAt: Math.floor(Date.now() / 1_000),
         });
-      }
-      if (ctx.path === "/expo-authorization-proxy") {
-        const authorizationURL = String(ctx.query?.authorizationURL ?? "");
-        const builtin =
-          env.social?.providers.some((provider) =>
-            isBuiltinAuthorizationURL(provider.id, authorizationURL),
-          ) ?? false;
-        if (!(builtin || (await discovery?.isAuthorizationURL(authorizationURL)))) {
-          throw new APIError("BAD_REQUEST", { message: "Invalid authorizationURL" });
-        }
       }
       for (const value of [ctx.body?.email, ctx.body?.newEmail]) {
         if (typeof value === "string" && isMessagingEmail(value)) {
