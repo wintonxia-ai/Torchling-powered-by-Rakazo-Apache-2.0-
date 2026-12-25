@@ -1,0 +1,328 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.nexusone.com.cn/contracts/dual-mode/common.schema.json",
+  "title": "NexusOne Dual-Mode Common Contract v1.0",
+  "description": "Shared identity anchors, display dictionaries, license whitelist, file pointer, draft patch proposal, poison pills, and dual-mode error codes.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "identity_anchors": { "$ref": "#/$defs/identity_anchors" },
+    "file_pointer": { "$ref": "#/$defs/file_pointer" },
+    "draft_patch_proposal": { "$ref": "#/$defs/draft_patch_proposal" },
+    "error": { "$ref": "#/$defs/dual_mode_error" },
+    "error_code": { "$ref": "#/$defs/dual_mode_error_code" }
+  },
+  "$defs": {
+    "uuid_v4": {
+      "type": "string",
+      "pattern": "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$"
+    },
+    "sha256_hex": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$"
+    },
+    "https_url": {
+      "type": "string",
+      "pattern": "^https://[^\\s/$.?#].[^\\s]*$",
+      "minLength": 10
+    },
+    "identity_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "identity_anchors": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "product_id",
+        "object_id",
+        "position_id",
+        "asset_id",
+        "mapping_id",
+        "engineering_element_id"
+      ],
+      "properties": {
+        "product_id": { "$ref": "#/$defs/identity_id" },
+        "object_id": { "$ref": "#/$defs/identity_id" },
+        "position_id": { "$ref": "#/$defs/identity_id" },
+        "asset_id": { "$ref": "#/$defs/identity_id" },
+        "mapping_id": { "$ref": "#/$defs/identity_id" },
+        "engineering_element_id": { "$ref": "#/$defs/identity_id" }
+      }
+    },
+    "maturity_level": {
+      "type": "string",
+      "enum": ["mat_l1", "mat_l2", "mat_l3"]
+    },
+    "display_maturity_label": {
+      "type": "string",
+      "enum": ["概念估算件", "选型定尺件", "制造接线件"]
+    },
+    "doc_level": {
+      "type": "string",
+      "enum": ["doc_draft", "doc_checked", "doc_issued"]
+    },
+    "display_doc_label": {
+      "type": "string",
+      "enum": ["参考草稿", "校核定稿", "正式签发版"]
+    },
+    "gate_kind": {
+      "type": "string",
+      "enum": ["gate_model", "gate_rules", "gate_human"]
+    },
+    "display_gate_label": {
+      "type": "string",
+      "enum": ["图模完整", "规则校核", "人工复核"]
+    },
+    "asset_license": {
+      "type": "string",
+      "enum": ["NEXUSONE_OWNED", "OEM_FACT_ONLY_NO_REDIST", "MIT", "CC0"]
+    },
+    "use_flag": {
+      "type": "string",
+      "enum": ["reference_only", "engineering_preview"]
+    },
+    "file_ref_kind": {
+      "type": "string",
+      "enum": ["image_ref", "xlsx_ref", "pdf_ref"]
+    },
+    "file_pointer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "download_url",
+        "sha256",
+        "mime",
+        "bytes",
+        "expires_at",
+        "allow_redirects",
+        "ref_kind",
+        "issued_at"
+      ],
+      "properties": {
+        "download_url": { "$ref": "#/$defs/https_url" },
+        "sha256": { "$ref": "#/$defs/sha256_hex" },
+        "mime": { "type": "string", "minLength": 3, "maxLength": 128 },
+        "bytes": { "type": "integer", "minimum": 1 },
+        "expires_at": { "type": "string", "format": "date-time" },
+        "issued_at": { "type": "string", "format": "date-time" },
+        "allow_redirects": { "const": false },
+        "ref_kind": { "$ref": "#/$defs/file_ref_kind" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "ref_kind": { "const": "image_ref" } }, "required": ["ref_kind"] },
+          "then": { "properties": { "bytes": { "maximum": 10485760 } } }
+        },
+        {
+          "if": { "properties": { "ref_kind": { "const": "xlsx_ref" } }, "required": ["ref_kind"] },
+          "then": { "properties": { "bytes": { "maximum": 20971520 } } }
+        },
+        {
+          "if": { "properties": { "ref_kind": { "const": "pdf_ref" } }, "required": ["ref_kind"] },
+          "then": { "properties": { "bytes": { "maximum": 52428800 } } }
+        }
+      ]
+    },
+    "metrics_before_after": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["before", "after"],
+      "properties": {
+        "before": { "$ref": "#/$defs/metric_card" },
+        "after": { "$ref": "#/$defs/metric_card" },
+        "delta": { "$ref": "#/$defs/metric_card" }
+      }
+    },
+    "metric_card": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "capacity": { "type": "number" },
+        "block_count": { "type": "integer", "minimum": 0 },
+        "duct_fill_ratio": { "type": "number", "minimum": 0 },
+        "wire_length_mm": { "type": "number", "minimum": 0 },
+        "missing_device_count": { "type": "integer", "minimum": 0 },
+        "conflict_count": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "diff_op": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op", "target_id"],
+      "properties": {
+        "op": { "type": "string", "enum": ["add", "modify", "delete", "dirty"] },
+        "target_id": { "$ref": "#/$defs/identity_id" },
+        "path": { "type": "string" },
+        "before": {},
+        "after": {}
+      }
+    },
+    "poison_pill_code": {
+      "type": "string",
+      "enum": [
+        "POISON_MATURITY_CONCEPT_ESTIMATE",
+        "POISON_UNVERIFIED_TERMINALS",
+        "POISON_UPSTREAM_DIRTY_OR_STALE_CACHE",
+        "POISON_PRECHECKED_CONFIRMATION"
+      ]
+    },
+    "poison_pill": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "blocked", "display_reason_zh"],
+      "properties": {
+        "code": { "$ref": "#/$defs/poison_pill_code" },
+        "blocked": { "type": "boolean" },
+        "display_reason_zh": { "type": "string", "minLength": 1 }
+      }
+    },
+    "draft_patch_proposal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "proposal_id",
+        "sandbox",
+        "diff_ops",
+        "metrics_before_after",
+        "locked_ids",
+        "poison_pills",
+        "markdown_summary"
+      ],
+      "properties": {
+        "proposal_id": { "$ref": "#/$defs/uuid_v4" },
+        "sandbox": { "const": "memory" },
+        "diff_ops": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/diff_op" }
+        },
+        "metrics_before_after": { "$ref": "#/$defs/metrics_before_after" },
+        "locked_ids": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/identity_id" },
+          "uniqueItems": true
+        },
+        "poison_pills": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 4,
+          "items": { "$ref": "#/$defs/poison_pill" }
+        },
+        "markdown_summary": { "type": "string", "minLength": 1 },
+        "preview_locks_commit": { "const": true }
+      }
+    },
+    "dual_mode_error_code": {
+      "type": "string",
+      "enum": [
+        "VERSION_ADVANCED",
+        "ACL_REVOKED",
+        "SCOPE_DENIED",
+        "SERVICE_OFFLINE",
+        "PRECHECKED_DISCLAIMER_FORBIDDEN",
+        "LICENSE_FORBIDDEN",
+        "POISON_PILL_BLOCKED"
+      ]
+    },
+    "version_advanced_error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "http_status", "latest_version", "human_patch_summary"],
+      "properties": {
+        "code": { "const": "VERSION_ADVANCED" },
+        "http_status": { "const": 412 },
+        "latest_version": { "type": "string", "minLength": 1 },
+        "human_patch_summary": { "type": "string", "minLength": 1 },
+        "markdown_summary": { "type": "string", "minLength": 1 }
+      }
+    },
+    "acl_revoked_error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "http_status", "kill_connection"],
+      "properties": {
+        "code": { "const": "ACL_REVOKED" },
+        "http_status": { "type": "integer", "enum": [401, 403] },
+        "kill_connection": { "const": true },
+        "markdown_summary": { "type": "string", "minLength": 1 }
+      }
+    },
+    "scope_denied_error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "http_status", "reject_this_call_only"],
+      "properties": {
+        "code": { "const": "SCOPE_DENIED" },
+        "http_status": { "const": 403 },
+        "reject_this_call_only": { "const": true },
+        "markdown_summary": { "type": "string", "minLength": 1 }
+      }
+    },
+    "service_offline_error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "http_status", "retry_after_sec"],
+      "properties": {
+        "code": { "const": "SERVICE_OFFLINE" },
+        "http_status": { "const": 503 },
+        "retry_after_sec": { "type": "integer", "minimum": 1 },
+        "markdown_summary": { "type": "string", "minLength": 1 }
+      }
+    },
+    "simple_coded_error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "http_status"],
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": ["PRECHECKED_DISCLAIMER_FORBIDDEN", "LICENSE_FORBIDDEN", "POISON_PILL_BLOCKED"]
+        },
+        "http_status": { "type": "integer", "enum": [400, 403, 409, 422] },
+        "markdown_summary": { "type": "string", "minLength": 1 }
+      }
+    },
+    "dual_mode_error": {
+      "oneOf": [
+        { "$ref": "#/$defs/version_advanced_error" },
+        { "$ref": "#/$defs/acl_revoked_error" },
+        { "$ref": "#/$defs/scope_denied_error" },
+        { "$ref": "#/$defs/service_offline_error" },
+        { "$ref": "#/$defs/simple_coded_error" }
+      ]
+    },
+    "gate_item_status": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gate_kind", "display_gate_label", "passed", "display_status_zh"],
+      "properties": {
+        "gate_kind": { "$ref": "#/$defs/gate_kind" },
+        "display_gate_label": { "$ref": "#/$defs/display_gate_label" },
+        "passed": { "type": "boolean" },
+        "display_status_zh": { "type": "string", "minLength": 1 }
+      }
+    },
+    "gate_status": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["gate_model", "gate_rules", "gate_human"],
+      "properties": {
+        "gate_model": { "$ref": "#/$defs/gate_item_status" },
+        "gate_rules": { "$ref": "#/$defs/gate_item_status" },
+        "gate_human": { "$ref": "#/$defs/gate_item_status" }
+      }
+    },
+    "dirty_from_upstream": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dirty", "reason_zh", "snapshot_version"],
+      "properties": {
+        "dirty": { "type": "boolean" },
+        "reason_zh": { "type": "string" },
+        "snapshot_version": { "type": "string", "minLength": 1 },
+        "upstream_ref": { "type": "string" }
+      }
+    }
+  }
+}

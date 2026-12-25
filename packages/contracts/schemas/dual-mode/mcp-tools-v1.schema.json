@@ -1,0 +1,507 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.nexusone.com.cn/contracts/dual-mode/mcp-tools-v1.schema.json",
+  "title": "NexusOne Dual-Mode Remote MCP Tools v1.0",
+  "description": "Eleven Remote MCP atomic tools with input, output, and guard schemas. Non-read-only tools require top-level idempotency_key.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "nx_catalog_search",
+    "nx_engineering_check_and_bom",
+    "nx_job_status",
+    "nx_upload_ticket_create",
+    "nx_device_ingest_draft",
+    "nx_device_commit",
+    "nx_device_contribute_public",
+    "nx_public_review_action",
+    "nx_engineering_propose",
+    "nx_open_canvas_session",
+    "nx_cad_export_package"
+  ],
+  "properties": {
+    "nx_catalog_search": { "$ref": "#/$defs/tool_nx_catalog_search" },
+    "nx_engineering_check_and_bom": { "$ref": "#/$defs/tool_nx_engineering_check_and_bom" },
+    "nx_job_status": { "$ref": "#/$defs/tool_nx_job_status" },
+    "nx_upload_ticket_create": { "$ref": "#/$defs/tool_nx_upload_ticket_create" },
+    "nx_device_ingest_draft": { "$ref": "#/$defs/tool_nx_device_ingest_draft" },
+    "nx_device_commit": { "$ref": "#/$defs/tool_nx_device_commit" },
+    "nx_device_contribute_public": { "$ref": "#/$defs/tool_nx_device_contribute_public" },
+    "nx_public_review_action": { "$ref": "#/$defs/tool_nx_public_review_action" },
+    "nx_engineering_propose": { "$ref": "#/$defs/tool_nx_engineering_propose" },
+    "nx_open_canvas_session": { "$ref": "#/$defs/tool_nx_open_canvas_session" },
+    "nx_cad_export_package": { "$ref": "#/$defs/tool_nx_cad_export_package" }
+  },
+  "$defs": {
+    "uuid_v4": { "$ref": "common.schema.json#/$defs/uuid_v4" },
+    "tool_output_base": {
+      "type": "object",
+      "required": ["markdown_summary", "display_status_zh"],
+      "properties": {
+        "markdown_summary": { "type": "string", "minLength": 1 },
+        "display_status_zh": { "type": "string", "minLength": 1 },
+        "display_maturity_label": { "$ref": "common.schema.json#/$defs/display_maturity_label" },
+        "display_doc_label": { "$ref": "common.schema.json#/$defs/display_doc_label" },
+        "display_gate_label": { "$ref": "common.schema.json#/$defs/display_gate_label" }
+      }
+    },
+    "nx_catalog_search_input": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "keyword": { "type": "string" },
+        "category_code": { "type": "string" },
+        "scope": { "type": "string", "enum": ["public", "enterprise", "all"] },
+        "page": { "type": "integer", "minimum": 1 },
+        "page_size": { "type": "integer", "minimum": 1, "maximum": 100 }
+      }
+    },
+    "nx_catalog_search_output": {
+      "allOf": [
+        { "$ref": "#/$defs/tool_output_base" },
+        {
+          "type": "object",
+          "required": ["items", "total", "sealed_pricing_masked"],
+          "properties": {
+            "items": { "type": "array" },
+            "total": { "type": "integer", "minimum": 0 },
+            "sealed_pricing_masked": { "type": "boolean" }
+          }
+        }
+      ]
+    },
+    "nx_engineering_check_and_bom_input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["document_kind", "resource_id"],
+      "properties": {
+        "document_kind": {
+          "type": "string",
+          "enum": ["equipment_intake", "site_cad_layout", "sld_topology", "cabinet_design"]
+        },
+        "resource_id": { "type": "string", "minLength": 1 },
+        "expected_version": { "type": "string" }
+      }
+    },
+    "nx_engineering_check_and_bom_output": {
+      "allOf": [
+        { "$ref": "#/$defs/tool_output_base" },
+        {
+          "type": "object",
+          "required": ["issues", "poison_pills"],
+          "properties": {
+            "issues": { "type": "array" },
+            "poison_pills": {
+              "type": "array",
+              "items": { "$ref": "common.schema.json#/$defs/poison_pill" }
+            }
+          }
+        }
+      ]
+    },
+    "nx_job_status_input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["job_id"],
+      "properties": {
+        "job_id": { "type": "string", "minLength": 1 }
+      }
+    },
+    "nx_job_status_output": {
+      "allOf": [
+        { "$ref": "#/$defs/tool_output_base" },
+        {
+          "type": "object",
+          "required": ["status", "progress_pct"],
+          "properties": {
+            "status": { "type": "string", "enum": ["queued", "running", "succeeded", "failed"] },
+            "progress_pct": { "type": "number", "minimum": 0, "maximum": 100 },
+            "result_ref": { "type": "string" },
+            "error": { "type": ["object", "null"] }
+          }
+        }
+      ]
+    },
+    "nx_upload_ticket_create_input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["idempotency_key", "mime", "bytes", "ref_kind"],
+      "properties": {
+        "idempotency_key": { "$ref": "#/$defs/uuid_v4" },
+        "mime": { "type": "string", "minLength": 3 },
+        "bytes": { "type": "integer", "minimum": 1 },
+        "ref_kind": { "$ref": "common.schema.json#/$defs/file_ref_kind" },
+        "sha256": { "$ref": "common.schema.json#/$defs/sha256_hex" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "ref_kind": { "const": "image_ref" } }, "required": ["ref_kind"] },
+          "then": { "properties": { "bytes": { "maximum": 10485760 } } }
+        },
+        {
+          "if": { "properties": { "ref_kind": { "const": "xlsx_ref" } }, "required": ["ref_kind"] },
+          "then": { "properties": { "bytes": { "maximum": 20971520 } } }
+        },
+        {
+          "if": { "properties": { "ref_kind": { "const": "pdf_ref" } }, "required": ["ref_kind"] },
+          "then": { "properties": { "bytes": { "maximum": 52428800 } } }
+        }
+      ]
+    },
+    "nx_upload_ticket_create_output": {
+      "allOf": [
+        { "$ref": "#/$defs/tool_output_base" },
+        {
+          "type": "object",
+          "required": ["upload_url", "file_id"],
+          "properties": {
+            "upload_url": { "$ref": "common.schema.json#/$defs/https_url" },
+            "file_id": { "type": "string", "minLength": 1 }
+          }
+        }
+      ]
+    },
+    "nx_device_ingest_draft_input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["idempotency_key"],
+      "properties": {
+        "idempotency_key": { "$ref": "#/$defs/uuid_v4" },
+        "file_id": { "type": "string", "minLength": 1 },
+        "file_pointer": { "$ref": "common.schema.json#/$defs/file_pointer" }
+      },
+      "anyOf": [
+        { "required": ["file_id"] },
+        { "required": ["file_pointer"] }
+      ]
+    },
+    "nx_device_ingest_draft_output": {
+      "allOf": [
+        { "$ref": "#/$defs/tool_output_base" },
+        {
+          "type": "object",
+          "required": ["job_id"],
+          "properties": {
+            "job_id": { "type": "string", "minLength": 1 }
+          }
+        }
+      ]
+    },
+    "nx_device_commit_input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["idempotency_key", "expected_version", "draft_id", "noPrecheckedDisclaimer"],
+      "properties": {
+        "idempotency_key": { "$ref": "#/$defs/uuid_v4" },
+        "expected_version": { "type": "string", "minLength": 1 },
+        "draft_id": { "type": "string", "minLength": 1 },
+        "noPrecheckedDisclaimer": { "const": true }
+      }
+    },
+    "nx_device_commit_output": {
+      "allOf": [
+        { "$ref": "#/$defs/tool_output_base" },
+        {
+          "type": "object",
+          "required": ["committed_version", "job_id"],
+          "properties": {
+            "committed_version": { "type": "string", "minLength": 1 },
+            "job_id": { "type": "string", "minLength": 1 }
+          }
+        }
+      ]
+    },
+    "nx_device_contribute_public_input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["idempotency_key", "device_id", "noPrecheckedDisclaimer"],
+      "properties": {
+        "idempotency_key": { "$ref": "#/$defs/uuid_v4" },
+        "device_id": { "type": "string", "minLength": 1 },
+        "noPrecheckedDisclaimer": { "const": true }
+      }
+    },
+    "nx_device_contribute_public_output": {
+      "allOf": [
+        { "$ref": "#/$defs/tool_output_base" },
+        {
+          "type": "object",
+          "required": ["contribution_id", "sensitive_fields_stripped"],
+          "properties": {
+            "contribution_id": { "type": "string", "minLength": 1 },
+            "sensitive_fields_stripped": {
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          }
+        }
+      ]
+    },
+    "nx_public_review_action_input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "idempotency_key",
+        "rev",
+        "review_id",
+        "action",
+        "noPrecheckedDisclaimer",
+        "item_verifications",
+        "skip_item_by_item_verification"
+      ],
+      "properties": {
+        "idempotency_key": { "$ref": "#/$defs/uuid_v4" },
+        "rev": { "type": "integer", "minimum": 1 },
+        "review_id": { "type": "string", "minLength": 1 },
+        "action": { "type": "string", "enum": ["approve", "return", "reject"] },
+        "noPrecheckedDisclaimer": { "const": true },
+        "return_reason": { "type": "string", "minLength": 1 },
+        "item_verifications": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["item_id", "verified"],
+            "properties": {
+              "item_id": { "type": "string", "minLength": 1 },
+              "verified": { "type": "boolean" }
+            }
+          }
+        },
+        "skip_item_by_item_verification": { "const": false }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "action": { "const": "return" } }, "required": ["action"] },
+          "then": { "required": ["return_reason"] }
+        },
+        {
+          "if": { "properties": { "action": { "const": "approve" } }, "required": ["action"] },
+          "then": {
+            "properties": {
+              "item_verifications": {
+                "items": {
+                  "properties": { "verified": { "const": true } },
+                  "required": ["verified"]
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "nx_public_review_action_output": {
+      "allOf": [
+        { "$ref": "#/$defs/tool_output_base" },
+        {
+          "type": "object",
+          "required": ["review_id", "rev", "terminal"],
+          "properties": {
+            "review_id": { "type": "string", "minLength": 1 },
+            "rev": { "type": "integer", "minimum": 1 },
+            "terminal": { "type": "boolean" }
+          }
+        }
+      ]
+    },
+    "nx_engineering_propose_input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["idempotency_key", "expected_version", "selection_anchor", "resource_id"],
+      "properties": {
+        "idempotency_key": { "$ref": "#/$defs/uuid_v4" },
+        "expected_version": { "type": "string", "minLength": 1 },
+        "selection_anchor": { "type": "object" },
+        "resource_id": { "type": "string", "minLength": 1 },
+        "prompt": { "type": "string" }
+      }
+    },
+    "nx_engineering_propose_output": {
+      "allOf": [
+        { "$ref": "#/$defs/tool_output_base" },
+        {
+          "type": "object",
+          "required": ["proposal"],
+          "properties": {
+            "proposal": { "$ref": "common.schema.json#/$defs/draft_patch_proposal" }
+          }
+        }
+      ]
+    },
+    "nx_open_canvas_session_input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["idempotency_key", "binding_id", "target_origin", "resource_id"],
+      "properties": {
+        "idempotency_key": { "$ref": "#/$defs/uuid_v4" },
+        "binding_id": { "$ref": "#/$defs/uuid_v4" },
+        "target_origin": { "$ref": "common.schema.json#/$defs/https_url" },
+        "resource_id": { "type": "string", "minLength": 1 },
+        "mode": { "const": "scoped-window" }
+      }
+    },
+    "nx_open_canvas_session_output": {
+      "allOf": [
+        { "$ref": "#/$defs/tool_output_base" },
+        {
+          "type": "object",
+          "required": ["exchange_code", "exchange_code_ttl_sec", "canvas_url", "binding_id"],
+          "properties": {
+            "exchange_code": { "type": "string", "minLength": 16 },
+            "exchange_code_ttl_sec": { "const": 30 },
+            "canvas_url": { "$ref": "common.schema.json#/$defs/https_url" },
+            "binding_id": { "$ref": "#/$defs/uuid_v4" }
+          }
+        }
+      ]
+    },
+    "nx_cad_export_package_input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["idempotency_key", "resource_id", "expected_version"],
+      "properties": {
+        "idempotency_key": { "$ref": "#/$defs/uuid_v4" },
+        "resource_id": { "type": "string", "minLength": 1 },
+        "expected_version": { "type": "string", "minLength": 1 },
+        "formats": {
+          "type": "array",
+          "items": { "type": "string", "enum": ["dxf", "step", "glb", "pdf", "xlsx"] }
+        }
+      }
+    },
+    "nx_cad_export_package_output": {
+      "allOf": [
+        { "$ref": "#/$defs/tool_output_base" },
+        {
+          "type": "object",
+          "required": ["job_id", "watermarked_draft_only"],
+          "properties": {
+            "job_id": { "type": "string", "minLength": 1 },
+            "watermarked_draft_only": { "type": "boolean" }
+          }
+        }
+      ]
+    },
+    "tool_nx_catalog_search": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "readOnlyHint", "inputSchema", "outputSchema"],
+      "properties": {
+        "name": { "const": "nx_catalog_search" },
+        "readOnlyHint": { "const": true },
+        "inputSchema": { "$ref": "#/$defs/nx_catalog_search_input" },
+        "outputSchema": { "$ref": "#/$defs/nx_catalog_search_output" }
+      }
+    },
+    "tool_nx_engineering_check_and_bom": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "readOnlyHint", "inputSchema", "outputSchema"],
+      "properties": {
+        "name": { "const": "nx_engineering_check_and_bom" },
+        "readOnlyHint": { "const": true },
+        "inputSchema": { "$ref": "#/$defs/nx_engineering_check_and_bom_input" },
+        "outputSchema": { "$ref": "#/$defs/nx_engineering_check_and_bom_output" }
+      }
+    },
+    "tool_nx_job_status": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "readOnlyHint", "inputSchema", "outputSchema"],
+      "properties": {
+        "name": { "const": "nx_job_status" },
+        "readOnlyHint": { "const": true },
+        "inputSchema": { "$ref": "#/$defs/nx_job_status_input" },
+        "outputSchema": { "$ref": "#/$defs/nx_job_status_output" }
+      }
+    },
+    "tool_nx_upload_ticket_create": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "readOnlyHint", "inputSchema", "outputSchema"],
+      "properties": {
+        "name": { "const": "nx_upload_ticket_create" },
+        "readOnlyHint": { "const": false },
+        "inputSchema": { "$ref": "#/$defs/nx_upload_ticket_create_input" },
+        "outputSchema": { "$ref": "#/$defs/nx_upload_ticket_create_output" }
+      }
+    },
+    "tool_nx_device_ingest_draft": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "readOnlyHint", "inputSchema", "outputSchema"],
+      "properties": {
+        "name": { "const": "nx_device_ingest_draft" },
+        "readOnlyHint": { "const": false },
+        "inputSchema": { "$ref": "#/$defs/nx_device_ingest_draft_input" },
+        "outputSchema": { "$ref": "#/$defs/nx_device_ingest_draft_output" }
+      }
+    },
+    "tool_nx_device_commit": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "readOnlyHint", "inputSchema", "outputSchema"],
+      "properties": {
+        "name": { "const": "nx_device_commit" },
+        "readOnlyHint": { "const": false },
+        "inputSchema": { "$ref": "#/$defs/nx_device_commit_input" },
+        "outputSchema": { "$ref": "#/$defs/nx_device_commit_output" }
+      }
+    },
+    "tool_nx_device_contribute_public": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "readOnlyHint", "inputSchema", "outputSchema"],
+      "properties": {
+        "name": { "const": "nx_device_contribute_public" },
+        "readOnlyHint": { "const": false },
+        "inputSchema": { "$ref": "#/$defs/nx_device_contribute_public_input" },
+        "outputSchema": { "$ref": "#/$defs/nx_device_contribute_public_output" }
+      }
+    },
+    "tool_nx_public_review_action": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "readOnlyHint", "inputSchema", "outputSchema"],
+      "properties": {
+        "name": { "const": "nx_public_review_action" },
+        "readOnlyHint": { "const": false },
+        "inputSchema": { "$ref": "#/$defs/nx_public_review_action_input" },
+        "outputSchema": { "$ref": "#/$defs/nx_public_review_action_output" }
+      }
+    },
+    "tool_nx_engineering_propose": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "readOnlyHint", "inputSchema", "outputSchema"],
+      "properties": {
+        "name": { "const": "nx_engineering_propose" },
+        "readOnlyHint": { "const": false },
+        "inputSchema": { "$ref": "#/$defs/nx_engineering_propose_input" },
+        "outputSchema": { "$ref": "#/$defs/nx_engineering_propose_output" }
+      }
+    },
+    "tool_nx_open_canvas_session": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "readOnlyHint", "inputSchema", "outputSchema"],
+      "properties": {
+        "name": { "const": "nx_open_canvas_session" },
+        "readOnlyHint": { "const": false },
+        "inputSchema": { "$ref": "#/$defs/nx_open_canvas_session_input" },
+        "outputSchema": { "$ref": "#/$defs/nx_open_canvas_session_output" }
+      }
+    },
+    "tool_nx_cad_export_package": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "readOnlyHint", "inputSchema", "outputSchema"],
+      "properties": {
+        "name": { "const": "nx_cad_export_package" },
+        "readOnlyHint": { "const": false },
+        "inputSchema": { "$ref": "#/$defs/nx_cad_export_package_input" },
+        "outputSchema": { "$ref": "#/$defs/nx_cad_export_package_output" }
+      }
+    }
+  }
+}

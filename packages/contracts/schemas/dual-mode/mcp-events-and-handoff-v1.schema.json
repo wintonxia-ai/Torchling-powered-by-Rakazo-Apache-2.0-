@@ -1,0 +1,272 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.nexusone.com.cn/contracts/dual-mode/mcp-events-and-handoff-v1.schema.json",
+  "title": "NexusOne Dual-Mode MCP Events and Canvas Handoff v1.0",
+  "description": "Direction B Ed25519 assertion JWT, four dotted inbound events, domain-agnostic canvas handoff card, and scoped-window lifecycle.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "direction_b_jwt": { "$ref": "#/$defs/direction_b_jwt" },
+    "inbound_event": { "$ref": "#/$defs/inbound_event" },
+    "canvas_handoff": { "$ref": "#/$defs/canvas_handoff" },
+    "scoped_window": { "$ref": "#/$defs/scoped_window_lifecycle" }
+  },
+  "$defs": {
+    "uuid_v4": { "$ref": "common.schema.json#/$defs/uuid_v4" },
+    "direction_b_jwt_header": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["alg", "typ", "kid"],
+      "properties": {
+        "alg": { "const": "EdDSA" },
+        "typ": { "const": "JWT" },
+        "kid": { "type": "string", "minLength": 1 }
+      }
+    },
+    "direction_b_jwt_claims": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "iat",
+        "exp",
+        "iss",
+        "sub",
+        "aud",
+        "bot_id",
+        "org_id",
+        "space_id",
+        "scope",
+        "acl_epoch",
+        "jti"
+      ],
+      "properties": {
+        "iat": { "type": "integer", "minimum": 1 },
+        "exp": { "type": "integer", "minimum": 2 },
+        "iss": { "type": "string", "minLength": 1 },
+        "sub": { "type": "string", "minLength": 1 },
+        "aud": { "const": "nexusone:dual-mode-mcp:v1" },
+        "bot_id": { "type": "string", "minLength": 1 },
+        "org_id": { "type": "string", "minLength": 1 },
+        "space_id": { "type": "string", "minLength": 1 },
+        "scope": { "type": "string", "minLength": 1 },
+        "acl_epoch": { "type": "integer", "minimum": 1 },
+        "jti": { "$ref": "#/$defs/uuid_v4" }
+      }
+    },
+    "direction_b_jwt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["header", "claims"],
+      "properties": {
+        "header": { "$ref": "#/$defs/direction_b_jwt_header" },
+        "claims": { "$ref": "#/$defs/direction_b_jwt_claims" }
+      }
+    },
+    "event_name": {
+      "type": "string",
+      "enum": ["canvas.saved", "job.progress", "job.completed", "job.failed"]
+    },
+    "event_payload_base": {
+      "type": "object",
+      "required": ["binding_id"],
+      "properties": {
+        "binding_id": { "$ref": "#/$defs/uuid_v4" }
+      },
+      "not": {
+        "anyOf": [
+          { "required": ["threadId"] },
+          { "required": ["spaceId"] },
+          { "required": ["thread_id"] },
+          { "required": ["space_id"] }
+        ]
+      }
+    },
+    "canvas_saved_payload": {
+      "allOf": [
+        { "$ref": "#/$defs/event_payload_base" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "binding_id",
+            "resource_id",
+            "base_version",
+            "new_version",
+            "rev",
+            "human_patch_summary",
+            "gate_status",
+            "thumbnail_ref"
+          ],
+          "properties": {
+            "binding_id": { "$ref": "#/$defs/uuid_v4" },
+            "resource_id": { "type": "string", "minLength": 1 },
+            "base_version": { "type": "string", "minLength": 1 },
+            "new_version": { "type": "string", "minLength": 1 },
+            "rev": { "type": "integer", "minimum": 1 },
+            "human_patch_summary": { "type": "string", "minLength": 1 },
+            "gate_status": { "$ref": "common.schema.json#/$defs/gate_status" },
+            "thumbnail_ref": { "type": "string", "minLength": 1 }
+          }
+        }
+      ]
+    },
+    "session_safe_object": {
+      "type": "object",
+      "propertyNames": {
+        "not": {
+          "pattern": "^([Tt][Hh][Rr][Ee][Aa][Dd]([Ii][Dd]|_[Ii][Dd])|[Ss][Pp][Aa][Cc][Ee]([Ii][Dd]|_[Ii][Dd]))$"
+        }
+      },
+      "additionalProperties": { "$ref": "#/$defs/session_safe_value" }
+    },
+    "session_safe_value": {
+      "anyOf": [
+        { "type": ["string", "number", "boolean", "null"] },
+        { "type": "array", "items": { "$ref": "#/$defs/session_safe_value" } },
+        { "$ref": "#/$defs/session_safe_object" }
+      ]
+    },
+    "job_progress_payload": {
+      "allOf": [
+        { "$ref": "#/$defs/event_payload_base" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["binding_id", "job_id", "progress_pct", "status"],
+          "properties": {
+            "binding_id": { "$ref": "#/$defs/uuid_v4" },
+            "job_id": { "type": "string", "minLength": 1 },
+            "progress_pct": { "type": "number", "minimum": 0, "maximum": 100 },
+            "status": { "const": "running" }
+          }
+        }
+      ]
+    },
+    "job_completed_payload": {
+      "allOf": [
+        { "$ref": "#/$defs/event_payload_base" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["binding_id", "job_id", "result_ref"],
+          "properties": {
+            "binding_id": { "$ref": "#/$defs/uuid_v4" },
+            "job_id": { "type": "string", "minLength": 1 },
+            "result_ref": { "type": "string", "minLength": 1 }
+          }
+        }
+      ]
+    },
+    "job_failed_payload": {
+      "allOf": [
+        { "$ref": "#/$defs/event_payload_base" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["binding_id", "job_id", "error"],
+          "properties": {
+            "binding_id": { "$ref": "#/$defs/uuid_v4" },
+            "job_id": { "type": "string", "minLength": 1 },
+            "error": { "$ref": "#/$defs/session_safe_object" }
+          }
+        }
+      ]
+    },
+    "inbound_event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event", "payload"],
+      "properties": {
+        "event": { "$ref": "#/$defs/event_name" },
+        "payload": {
+          "oneOf": [
+            { "$ref": "#/$defs/canvas_saved_payload" },
+            { "$ref": "#/$defs/job_progress_payload" },
+            { "$ref": "#/$defs/job_completed_payload" },
+            { "$ref": "#/$defs/job_failed_payload" }
+          ]
+        }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "event": { "const": "canvas.saved" } }, "required": ["event"] },
+          "then": { "properties": { "payload": { "$ref": "#/$defs/canvas_saved_payload" } } }
+        },
+        {
+          "if": { "properties": { "event": { "const": "job.progress" } }, "required": ["event"] },
+          "then": { "properties": { "payload": { "$ref": "#/$defs/job_progress_payload" } } }
+        },
+        {
+          "if": { "properties": { "event": { "const": "job.completed" } }, "required": ["event"] },
+          "then": { "properties": { "payload": { "$ref": "#/$defs/job_completed_payload" } } }
+        },
+        {
+          "if": { "properties": { "event": { "const": "job.failed" } }, "required": ["event"] },
+          "then": { "properties": { "payload": { "$ref": "#/$defs/job_failed_payload" } } }
+        }
+      ]
+    },
+    "canvas_handoff": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "resourceId",
+        "resourceType",
+        "title",
+        "summary",
+        "rev",
+        "anchorLabel",
+        "thumbnailUrl",
+        "statusBadge",
+        "actionLabel"
+      ],
+      "properties": {
+        "resourceId": { "type": "string", "minLength": 1 },
+        "resourceType": { "type": "string", "minLength": 1 },
+        "title": { "type": "string", "minLength": 1 },
+        "summary": { "type": "string", "minLength": 1 },
+        "rev": { "type": "integer", "minimum": 1 },
+        "anchorLabel": { "type": "string", "minLength": 1 },
+        "thumbnailUrl": {
+          "allOf": [
+            { "$ref": "common.schema.json#/$defs/https_url" },
+            { "not": { "pattern": "\\.svg(\\?.*)?$" } },
+            { "not": { "pattern": "^(data:|javascript:)" } }
+          ]
+        },
+        "statusBadge": { "type": "string", "minLength": 1 },
+        "actionLabel": { "type": "string", "minLength": 1 }
+      }
+    },
+    "scoped_window_lifecycle": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "exchange_code",
+        "exchange_code_ttl_sec",
+        "session_ttl_sec",
+        "sliding",
+        "cookie",
+        "expired_fallback"
+      ],
+      "properties": {
+        "mode": { "const": "scoped-window" },
+        "exchange_code": { "type": "string", "minLength": 16 },
+        "exchange_code_ttl_sec": { "const": 30 },
+        "session_ttl_sec": { "const": 900 },
+        "sliding": { "const": true },
+        "cookie": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["httpOnly", "sameSite"],
+          "properties": {
+            "httpOnly": { "const": true },
+            "sameSite": { "const": "Strict" }
+          }
+        },
+        "expired_fallback": { "const": "readonly_keep_draft" }
+      }
+    }
+  }
+}

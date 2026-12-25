@@ -1,0 +1,161 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.nexusone.com.cn/contracts/dual-mode/site-cad-layout.schema.json",
+  "title": "NexusOne Dual-Mode Site CAD Layout Workbench v1.0",
+  "description": "Neutral engineering schema for the dual-mode site layout and drawing workbench.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "task_id",
+    "revision",
+    "version_etag",
+    "doc_level",
+    "display_doc_label",
+    "coord_calibration",
+    "layout_layers",
+    "local_3d_zones",
+    "single_source_checks",
+    "upstream_refs",
+    "gate_status",
+    "product_id",
+    "object_id",
+    "position_id",
+    "asset_id",
+    "mapping_id",
+    "engineering_element_id"
+  ],
+  "properties": {
+    "task_id": { "type": "string", "minLength": 1 },
+    "revision": { "type": "integer", "minimum": 1 },
+    "version_etag": { "type": "string", "minLength": 1 },
+    "doc_level": { "$ref": "common.schema.json#/$defs/doc_level" },
+    "display_doc_label": { "$ref": "common.schema.json#/$defs/display_doc_label" },
+    "coord_calibration": { "$ref": "#/$defs/coord_calibration" },
+    "layout_layers": { "$ref": "#/$defs/layout_layers" },
+    "local_3d_zones": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/local_3d_zone" }
+    },
+    "single_source_checks": { "$ref": "#/$defs/single_source_checks" },
+    "upstream_refs": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/upstream_ref" }
+    },
+    "gate_status": { "$ref": "common.schema.json#/$defs/gate_status" },
+    "product_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+    "object_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+    "position_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+    "asset_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+    "mapping_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+    "engineering_element_id": { "$ref": "common.schema.json#/$defs/identity_id" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "doc_level": { "const": "doc_draft" } }, "required": ["doc_level"] },
+      "then": { "properties": { "display_doc_label": { "const": "参考草稿" } } }
+    },
+    {
+      "if": { "properties": { "doc_level": { "const": "doc_checked" } }, "required": ["doc_level"] },
+      "then": { "properties": { "display_doc_label": { "const": "校核定稿" } } }
+    },
+    {
+      "if": { "properties": { "doc_level": { "const": "doc_issued" } }, "required": ["doc_level"] },
+      "then": { "properties": { "display_doc_label": { "const": "正式签发版" } } }
+    }
+  ],
+  "$defs": {
+    "coord_calibration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["origin_x_mm", "origin_y_mm", "scale_mm_per_px", "crs", "calibrated"],
+      "properties": {
+        "origin_x_mm": { "type": "number" },
+        "origin_y_mm": { "type": "number" },
+        "scale_mm_per_px": { "type": "number", "exclusiveMinimum": 0 },
+        "crs": { "type": "string", "minLength": 1 },
+        "calibrated": { "type": "boolean" },
+        "north_deg": { "type": "number" }
+      }
+    },
+    "layout_object": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["object_id", "x_mm", "y_mm"],
+      "properties": {
+        "object_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+        "engineering_element_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+        "x_mm": { "type": "number" },
+        "y_mm": { "type": "number" },
+        "rotation_deg": { "type": "number" },
+        "locked": { "type": "boolean" }
+      }
+    },
+    "layout_layers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rule_generated_layer", "manual_override_layer", "locked_ids"],
+      "properties": {
+        "rule_generated_layer": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/layout_object" }
+        },
+        "manual_override_layer": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/layout_object" }
+        },
+        "locked_ids": {
+          "type": "array",
+          "items": { "$ref": "common.schema.json#/$defs/identity_id" },
+          "uniqueItems": true
+        }
+      }
+    },
+    "local_3d_zone": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["zone_id", "plane_complete", "enabled_3d"],
+      "properties": {
+        "zone_id": { "type": "string", "minLength": 1 },
+        "plane_complete": { "type": "boolean" },
+        "enabled_3d": { "type": "boolean" },
+        "display_gate_zh": { "type": "string", "minLength": 1 }
+      },
+      "if": { "properties": { "enabled_3d": { "const": true } }, "required": ["enabled_3d"] },
+      "then": { "properties": { "plane_complete": { "const": true } } }
+    },
+    "single_source_checks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["setback_ok", "collision_ok", "capacity_ok", "issues"],
+      "properties": {
+        "setback_ok": { "type": "boolean" },
+        "collision_ok": { "type": "boolean" },
+        "capacity_ok": { "type": "boolean" },
+        "issues": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "display_reason_zh"],
+            "properties": {
+              "code": { "type": "string", "minLength": 1 },
+              "display_reason_zh": { "type": "string", "minLength": 1 },
+              "object_id": { "$ref": "common.schema.json#/$defs/identity_id" }
+            }
+          }
+        }
+      }
+    },
+    "upstream_ref": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["resource_type", "resource_id", "revision"],
+      "properties": {
+        "resource_type": { "type": "string", "minLength": 1 },
+        "resource_id": { "type": "string", "minLength": 1 },
+        "revision": { "type": "integer", "minimum": 1 },
+        "version_etag": { "type": "string" }
+      }
+    }
+  }
+}

@@ -1,0 +1,263 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.nexusone.com.cn/contracts/dual-mode/cabinet-design.schema.json",
+  "title": "NexusOne Dual-Mode Cabinet Design Workbench v1.0",
+  "description": "Neutral cabinet design schema absorbing cabinet84 plus 76 reusable sanitized variants and 22 R3 parametric variants.",
+  "x-nexusone-cabinet-3d-baseline": {
+    "reusableSanitizedVariantCount": 76,
+    "r3MinimumVariantCount": 22,
+    "r3PackageMaxBytes": 1887436,
+    "useFlag": "reference_only",
+    "manufacturingApproved": false
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "source_sld_ref",
+    "switchgear_type",
+    "cabinets",
+    "devices",
+    "wires",
+    "physical_checks",
+    "bom_and_procurement",
+    "dirty_from_upstream",
+    "product_id",
+    "object_id",
+    "position_id",
+    "asset_id",
+    "mapping_id",
+    "engineering_element_id"
+  ],
+  "properties": {
+    "source_sld_ref": { "type": "string", "minLength": 1 },
+    "switchgear_type": {
+      "type": "string",
+      "enum": [
+        "GGD",
+        "GCK",
+        "GCS",
+        "MNS",
+        "KYN28A-12",
+        "RMU",
+        "BOX_SUBSTATION",
+        "CONTROL_CABINET",
+        "WALL_BOX",
+        "OUTDOOR_BOX"
+      ]
+    },
+    "cabinets": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/cabinet" }
+    },
+    "devices": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/device" }
+    },
+    "wires": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/wire" }
+    },
+    "physical_checks": { "$ref": "#/$defs/physical_checks" },
+    "bom_and_procurement": { "$ref": "#/$defs/bom_and_procurement" },
+    "dirty_from_upstream": { "$ref": "common.schema.json#/$defs/dirty_from_upstream" },
+    "product_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+    "object_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+    "position_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+    "asset_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+    "mapping_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+    "engineering_element_id": { "$ref": "common.schema.json#/$defs/identity_id" }
+  },
+  "$defs": {
+    "front_door_node": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["node_id", "transparent_capable", "door_depth_mm"],
+      "properties": {
+        "node_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+        "transparent_capable": { "const": true },
+        "door_depth_mm": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "mounting_plate_zone": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["zone_id", "width_mm", "height_mm"],
+      "properties": {
+        "zone_id": { "type": "string", "minLength": 1 },
+        "width_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "height_mm": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "cabinet": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cabinet_id",
+        "front_door_node",
+        "mounting_plate_zones",
+        "door_depth_ruler_mm",
+        "width_mm",
+        "height_mm",
+        "depth_mm"
+      ],
+      "properties": {
+        "cabinet_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+        "front_door_node": { "$ref": "#/$defs/front_door_node" },
+        "mounting_plate_zones": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/mounting_plate_zone" }
+        },
+        "door_depth_ruler_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "width_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "height_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "depth_mm": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "device": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "device_id",
+        "variant_id",
+        "maturity_level",
+        "locked",
+        "requiresLength",
+        "asset_license",
+        "use_flag",
+        "manufacturingApproved"
+      ],
+      "properties": {
+        "device_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+        "product_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+        "variant_id": { "type": "string", "minLength": 1 },
+        "maturity_level": { "$ref": "common.schema.json#/$defs/maturity_level" },
+        "display_maturity_label": { "$ref": "common.schema.json#/$defs/display_maturity_label" },
+        "locked": { "type": "boolean" },
+        "requiresLength": { "type": "boolean" },
+        "length_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "asset_license": { "$ref": "common.schema.json#/$defs/asset_license" },
+        "use_flag": { "const": "reference_only" },
+        "manufacturingApproved": { "const": false }
+      },
+      "if": { "properties": { "requiresLength": { "const": true } }, "required": ["requiresLength"] },
+      "then": { "required": ["length_mm"] }
+    },
+    "wire": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "wire_net_id",
+        "from_pin",
+        "to_pin",
+        "cross_section_mm2",
+        "color",
+        "length_mm"
+      ],
+      "properties": {
+        "wire_net_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+        "from_pin": { "type": "string", "minLength": 1 },
+        "to_pin": { "type": "string", "minLength": 1 },
+        "cross_section_mm2": { "type": "number", "exclusiveMinimum": 0 },
+        "color": { "type": "string", "minLength": 1 },
+        "length_mm": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "physical_checks": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "collision_2d_ok",
+        "collision_3d_ok",
+        "arc_flash_clearance_ok",
+        "busbar_electrical_clearance_ok",
+        "duct_fill_ratio",
+        "duct_fill_alarm_threshold",
+        "duct_fill_alarm",
+        "door_depth_interference_ok",
+        "busbar_ampacity_ok",
+        "thermal_loss_w"
+      ],
+      "properties": {
+        "collision_2d_ok": { "type": "boolean" },
+        "collision_3d_ok": { "type": "boolean" },
+        "arc_flash_clearance_ok": { "type": "boolean" },
+        "busbar_electrical_clearance_ok": { "type": "boolean" },
+        "duct_fill_ratio": { "type": "number", "minimum": 0, "maximum": 1 },
+        "duct_fill_alarm_threshold": { "const": 0.7 },
+        "duct_fill_alarm": { "type": "boolean" },
+        "door_depth_interference_ok": { "type": "boolean" },
+        "busbar_ampacity_ok": { "type": "boolean" },
+        "thermal_loss_w": { "type": "number", "minimum": 0 }
+      }
+    },
+    "bom_line": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sku", "qty", "unit"],
+      "properties": {
+        "sku": { "type": "string", "minLength": 1 },
+        "name_zh": { "type": "string" },
+        "qty": { "type": "number", "minimum": 0 },
+        "unit": { "type": "string", "minLength": 1 }
+      }
+    },
+    "rail_cut_nesting": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stock_length_mm", "kerf_mm", "pieces"],
+      "properties": {
+        "stock_length_mm": { "const": 2000 },
+        "kerf_mm": { "const": 3 },
+        "pieces": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["sku", "cut_length_mm"],
+            "properties": {
+              "sku": { "type": "string", "minLength": 1 },
+              "cut_length_mm": { "type": "number", "exclusiveMinimum": 0 }
+            }
+          }
+        }
+      }
+    },
+    "bom_and_procurement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "primary_devices",
+        "auxiliary_materials",
+        "rail_and_duct_cut_nesting",
+        "inventory_offset_gap"
+      ],
+      "properties": {
+        "primary_devices": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/bom_line" }
+        },
+        "auxiliary_materials": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/bom_line" }
+        },
+        "rail_and_duct_cut_nesting": { "$ref": "#/$defs/rail_cut_nesting" },
+        "inventory_offset_gap": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["sku", "required_qty", "on_hand_qty", "gap_qty"],
+            "properties": {
+              "sku": { "type": "string", "minLength": 1 },
+              "required_qty": { "type": "number", "minimum": 0 },
+              "on_hand_qty": { "type": "number", "minimum": 0 },
+              "gap_qty": { "type": "number" }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.nexusone.com.cn/contracts/dual-mode/equipment-intake.schema.json",
+  "title": "NexusOne Dual-Mode Equipment Intake Workbench v1.0",
+  "description": "Neutral engineering schema for the dual-mode equipment intake workbench, aligned to M1 public catalog scale.",
+  "x-nexusone-m1-baseline": {
+    "publicEquipmentCount": 3487,
+    "subcategoryCount": 54,
+    "sanitizedGlbCount": 375
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "product_id",
+    "object_id",
+    "position_id",
+    "asset_id",
+    "mapping_id",
+    "engineering_element_id",
+    "maturity_level",
+    "display_maturity_label",
+    "variants",
+    "param_layers",
+    "geometry_mm",
+    "pins",
+    "protocol_points",
+    "asset_license",
+    "sensitive_fields_stripped"
+  ],
+  "properties": {
+    "product_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+    "object_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+    "position_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+    "asset_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+    "mapping_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+    "engineering_element_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+    "maturity_level": { "$ref": "common.schema.json#/$defs/maturity_level" },
+    "display_maturity_label": { "$ref": "common.schema.json#/$defs/display_maturity_label" },
+    "brand": { "type": "string" },
+    "model_code": { "type": "string" },
+    "category_code": { "type": "string" },
+    "variants": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/variant" }
+    },
+    "param_layers": { "$ref": "#/$defs/param_layers" },
+    "geometry_mm": { "$ref": "#/$defs/geometry_mm" },
+    "pins": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/pin" }
+    },
+    "protocol_points": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/protocol_point" }
+    },
+    "asset_license": { "$ref": "common.schema.json#/$defs/asset_license" },
+    "sensitive_fields_stripped": {
+      "type": "array",
+      "items": { "type": "string", "minLength": 1 },
+      "uniqueItems": true
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "maturity_level": { "const": "mat_l1" } }, "required": ["maturity_level"] },
+      "then": { "properties": { "display_maturity_label": { "const": "概念估算件" } } }
+    },
+    {
+      "if": { "properties": { "maturity_level": { "const": "mat_l2" } }, "required": ["maturity_level"] },
+      "then": { "properties": { "display_maturity_label": { "const": "选型定尺件" } } }
+    },
+    {
+      "if": { "properties": { "maturity_level": { "const": "mat_l3" } }, "required": ["maturity_level"] },
+      "then": { "properties": { "display_maturity_label": { "const": "制造接线件" } } }
+    }
+  ],
+  "$defs": {
+    "crop_bbox": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["x", "y", "w", "h"],
+      "properties": {
+        "x": { "type": "number", "minimum": 0 },
+        "y": { "type": "number", "minimum": 0 },
+        "w": { "type": "number", "exclusiveMinimum": 0 },
+        "h": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "oem_nominal_layer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["values", "page_no", "crop_bbox", "evidence_file_id"],
+      "properties": {
+        "values": { "type": "object" },
+        "page_no": { "type": "integer", "minimum": 1 },
+        "crop_bbox": { "$ref": "#/$defs/crop_bbox" },
+        "evidence_file_id": { "type": "string", "minLength": 1 }
+      }
+    },
+    "adopted_or_measured_layer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["values"],
+      "properties": {
+        "values": { "type": "object" },
+        "notes": { "type": "string" }
+      }
+    },
+    "param_layers": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["oem_nominal", "engineering_adopted", "measured_ops"],
+      "properties": {
+        "oem_nominal": { "$ref": "#/$defs/oem_nominal_layer" },
+        "engineering_adopted": { "$ref": "#/$defs/adopted_or_measured_layer" },
+        "measured_ops": { "$ref": "#/$defs/adopted_or_measured_layer" }
+      }
+    },
+    "geometry_mm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["width_mm", "height_mm", "depth_mm", "requiresLength", "use_flag", "manufacturingApproved"],
+      "properties": {
+        "width_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "height_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "depth_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "length_mm": { "type": "number", "exclusiveMinimum": 0 },
+        "requiresLength": { "type": "boolean" },
+        "use_flag": { "const": "reference_only" },
+        "manufacturingApproved": { "const": false }
+      },
+      "if": { "properties": { "requiresLength": { "const": true } }, "required": ["requiresLength"] },
+      "then": { "required": ["length_mm"] }
+    },
+    "pin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pin_id", "x", "y", "verified"],
+      "properties": {
+        "pin_id": { "type": "string", "minLength": 1 },
+        "label": { "type": "string" },
+        "x": { "type": "number", "minimum": 0, "maximum": 1 },
+        "y": { "type": "number", "minimum": 0, "maximum": 1 },
+        "verified": { "type": "boolean" }
+      }
+    },
+    "protocol_point": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["point_id", "name", "access"],
+      "properties": {
+        "point_id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "unit": { "type": "string" },
+        "access": { "type": "string", "enum": ["read", "write", "read_write"] },
+        "address": { "type": "string" }
+      }
+    },
+    "variant": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["variant_id", "maturity_level", "display_maturity_label", "asset_license"],
+      "properties": {
+        "variant_id": { "type": "string", "minLength": 1 },
+        "maturity_level": { "$ref": "common.schema.json#/$defs/maturity_level" },
+        "display_maturity_label": { "$ref": "common.schema.json#/$defs/display_maturity_label" },
+        "requiresLength": { "type": "boolean" },
+        "asset_license": { "$ref": "common.schema.json#/$defs/asset_license" },
+        "use_flag": { "$ref": "common.schema.json#/$defs/use_flag" },
+        "manufacturingApproved": { "type": "boolean" }
+      }
+    }
+  }
+}

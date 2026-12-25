@@ -1,0 +1,133 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://www.nexusone.com.cn/contracts/dual-mode/sld-topology.schema.json",
+  "title": "NexusOne Dual-Mode SLD Topology Workbench v1.0",
+  "description": "Neutral single-line and multi-discipline topology schema reused by simulation, as-built drawings, and cabinet upstream.",
+  "x-nexusone-symbol-baseline": {
+    "builtinPrimitiveCount": 58,
+    "standardSymbolCount": 34
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "diagram_set",
+    "buses",
+    "feeders",
+    "nodes",
+    "ct_metering_links",
+    "drc_issues",
+    "dirty_from_upstream",
+    "product_id",
+    "object_id",
+    "position_id",
+    "asset_id",
+    "mapping_id",
+    "engineering_element_id"
+  ],
+  "properties": {
+    "diagram_set": {
+      "type": "string",
+      "enum": [
+        "electrical_primary",
+        "electrical_secondary",
+        "electrical_grounding",
+        "hvac_flow",
+        "hvac_water",
+        "hvac_control",
+        "comm_topology"
+      ]
+    },
+    "buses": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/bus" }
+    },
+    "feeders": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/feeder" }
+    },
+    "nodes": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/node" }
+    },
+    "ct_metering_links": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/ct_metering_link" }
+    },
+    "drc_issues": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/drc_issue" }
+    },
+    "dirty_from_upstream": { "$ref": "common.schema.json#/$defs/dirty_from_upstream" },
+    "product_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+    "object_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+    "position_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+    "asset_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+    "mapping_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+    "engineering_element_id": { "$ref": "common.schema.json#/$defs/identity_id" }
+  },
+  "$defs": {
+    "bus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bus_id", "voltage_kv"],
+      "properties": {
+        "bus_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+        "name": { "type": "string" },
+        "voltage_kv": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "feeder": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["feeder_id", "from_node_id", "to_node_id"],
+      "properties": {
+        "feeder_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+        "from_node_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+        "to_node_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+        "rated_a": { "type": "number", "exclusiveMinimum": 0 }
+      }
+    },
+    "node": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "node_id",
+        "product_id",
+        "builtin_primitive_index",
+        "standard_symbol_index",
+        "engineering_element_id"
+      ],
+      "properties": {
+        "node_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+        "product_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+        "engineering_element_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+        "builtin_primitive_index": { "type": "integer", "minimum": 1, "maximum": 58 },
+        "standard_symbol_index": { "type": "integer", "minimum": 1, "maximum": 34 },
+        "x": { "type": "number" },
+        "y": { "type": "number" }
+      }
+    },
+    "ct_metering_link": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["link_id", "ct_node_id", "meter_node_id"],
+      "properties": {
+        "link_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+        "ct_node_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+        "meter_node_id": { "$ref": "common.schema.json#/$defs/identity_id" },
+        "ratio": { "type": "string" }
+      }
+    },
+    "drc_issue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "severity", "display_reason_zh"],
+      "properties": {
+        "code": { "type": "string", "minLength": 1 },
+        "severity": { "type": "string", "enum": ["info", "warning", "error"] },
+        "display_reason_zh": { "type": "string", "minLength": 1 },
+        "node_id": { "$ref": "common.schema.json#/$defs/identity_id" }
+      }
+    }
+  }
+}
