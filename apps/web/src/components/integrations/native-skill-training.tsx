@@ -52,6 +52,40 @@ const states: Record<string, string> = {
   ready: "已取得输出",
   failed: "练习失败",
 };
+function friendlyPersonalSkillNonJsonError(status: number): string {
+  if (status === 401) return "登录状态已失效（HTTP 401），请重新登录后重试";
+  if (status === 403) return "服务暂时拒绝了该请求（HTTP 403），请稍后重试或联系管理员";
+  if (status === 404) return "请求的接口或资源不存在（HTTP 404），请刷新页面后重试";
+  if (status === 429) return "请求过于频繁（HTTP 429），请稍后再试";
+  if (status === 502 || status === 503 || status === 504)
+    return `服务暂时不可用（HTTP ${status}），请稍后重试`;
+  if (status >= 400) return `请求未能完成（HTTP ${status}），请稍后重试或联系管理员`;
+  return `服务返回了异常响应（HTTP ${status || "未知"}），请稍后重试或联系管理员`;
+}
+
+async function parsePersonalSkillJson(
+  response: Response,
+  fallbackError: string,
+): Promise<Record<string, unknown>> {
+  const raw = await response.text();
+  let parsed: unknown;
+  try {
+    parsed = raw.trim() ? JSON.parse(raw) : null;
+  } catch {
+    throw Error(friendlyPersonalSkillNonJsonError(response.status));
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw Error(friendlyPersonalSkillNonJsonError(response.status));
+  }
+  const result = parsed as Record<string, unknown>;
+  if (!response.ok) {
+    throw Error(
+      typeof result.error === "string" && result.error.trim() ? result.error : fallbackError,
+    );
+  }
+  return result;
+}
+
 async function request<T>(
   space: string,
   skill?: string,
@@ -71,12 +105,7 @@ async function request<T>(
       body: op ? JSON.stringify(op) : undefined,
     },
   );
-  const result = await response.json().catch((error: unknown) => {
-    if (error instanceof SyntaxError) throw Error("无法读取训练记录，请重试");
-    throw error;
-  });
-  if (!response.ok || !result) throw Error(result?.error || "无法读取训练记录，请重试");
-  return result;
+  return (await parsePersonalSkillJson(response, "无法读取训练记录，请重试")) as T;
 }
 async function deletePersonalSkill(space: string, skillId: string) {
   const response = await fetch(`/api/v1/torchling/personal-skills/${encodeURIComponent(skillId)}`, {
@@ -86,9 +115,11 @@ async function deletePersonalSkill(space: string, skillId: string) {
       ...(space ? { "x-rakazo-space-id": space } : {}),
     },
   });
-  const result = await response.json().catch(() => null);
-  if (!response.ok || !result) throw Error(result?.error || "删除个人技能失败，请重试");
-  return result as { ok: true; skillId: string; deleted: boolean };
+  return (await parsePersonalSkillJson(response, "删除个人技能失败，请重试")) as {
+    ok: true;
+    skillId: string;
+    deleted: boolean;
+  };
 }
 type Index = { items: { skill: string; name: string; bot: string; author: string | null }[] };
 function useTrainingIndex(space: string) {

@@ -304,23 +304,41 @@ export async function listAgentSkillRecords(prisma: PrismaClient, owner: SkillOw
 type SkillKey = Pick<AgentSkillRow, "id" | "name">;
 type SkillLookup = { skillId?: string; name?: string };
 
+const COMPACT_UUID_RE =
+  /^(?:uuid:)?([a-f0-9]{8})([a-f0-9]{4})([a-f0-9]{4})([a-f0-9]{4})([a-f0-9]{12})$/i;
+const HYPHENATED_UUID_RE = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+
+function normalizeSkillLookupId(raw: string): string {
+  const trimmed = raw.trim();
+  if (HYPHENATED_UUID_RE.test(trimmed)) return trimmed.toLowerCase();
+  const compact = COMPACT_UUID_RE.exec(trimmed);
+  if (compact) {
+    return `${compact[1]}-${compact[2]}-${compact[3]}-${compact[4]}-${compact[5]}`.toLowerCase();
+  }
+  return canonicalSkillId(trimmed);
+}
+
 function lookupSkill<T extends SkillKey>(skills: readonly T[], name: string) {
   const alias = name.trim().toLowerCase();
   const key = ["torchling", "rakazo"].includes(alias)
     ? "builtin:torchling:guide"
     : ["interrogate", "~interrogate"].includes(alias)
       ? "builtin:office:plan-review"
-      : canonicalSkillId(name);
+      : normalizeSkillLookupId(name);
   return (
-    findSkillByName(skills, name) ?? skills.find((s) => s.id === key && s.id.startsWith("builtin:"))
+    findSkillByName(skills, name) ??
+    skills.find(
+      (s) => s.id === key && (s.id.startsWith("builtin:") || HYPHENATED_UUID_RE.test(key)),
+    )
   );
 }
 function matchSkill<T extends SkillKey>(skills: readonly T[], input: SkillLookup) {
   const skillId = input.skillId?.trim() || undefined;
   const name = input.name?.trim() || undefined;
+  const normalizedId = skillId ? normalizeSkillLookupId(skillId) : undefined;
   return (
-    (skillId &&
-      (skills.find((s) => s.id === canonicalSkillId(skillId)) ?? lookupSkill(skills, skillId))) ||
+    (normalizedId &&
+      (skills.find((s) => s.id === normalizedId) ?? lookupSkill(skills, skillId!))) ||
     (name ? lookupSkill(skills, name) : undefined)
   );
 }
@@ -328,7 +346,7 @@ function matchSkill<T extends SkillKey>(skills: readonly T[], input: SkillLookup
 async function findOwnedSkill(prisma: PrismaClient, owner: SkillOwner, input: SkillLookup) {
   // A failed explicit ID must never retarget an update or deletion by name.
   const rows = await listVisibleSkillRecords(prisma, owner);
-  if (input.skillId) return rows.find((row) => row.id === canonicalSkillId(input.skillId!));
+  if (input.skillId) return rows.find((row) => row.id === normalizeSkillLookupId(input.skillId!));
   return input.name ? lookupSkill(rows, input.name) : undefined;
 }
 
@@ -448,7 +466,9 @@ export async function skillReadFromTool(
                 availableIn: { none: {} },
               }
             : personalOrOrganizationItemIn(owner)),
-          ...(input.skillId === key.id ? {} : { name: key.name }),
+          ...(input.skillId && normalizeSkillLookupId(input.skillId) === key.id
+            ? {}
+            : { name: key.name }),
         },
         select: {
           id: true,

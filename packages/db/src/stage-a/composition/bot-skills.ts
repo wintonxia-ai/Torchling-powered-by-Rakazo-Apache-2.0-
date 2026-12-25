@@ -30,6 +30,7 @@ type Skill = {
   body: string;
   description?: string;
   sourceKind?: string;
+  priority?: number;
   orgId?: string;
   spaceId?: string;
   ownerId?: string;
@@ -200,13 +201,18 @@ function normalizeEquippedRow(row: RawEquippedRow): Skill | null {
     body = formatted.content;
     version = createHash("sha256").update(body, "utf8").digest("hex");
   }
+  const cleanDescription = description?.replace(/[\r\n]+/g, " ").trim();
+  const indexedDescription =
+    cleanDescription && row.source_kind === "trained"
+      ? Array.from(cleanDescription).slice(0, 240).join("").trim()
+      : cleanDescription;
   return {
     revision: row.revision ?? "1",
     skill: row.skill,
     version,
     name: name.replace(/[\r\n]+/g, " ").trim(),
     body,
-    ...(description ? { description: description.replace(/[\r\n]+/g, " ").trim() } : {}),
+    ...(indexedDescription ? { description: indexedDescription } : {}),
     ...(row.source_kind ? { sourceKind: row.source_kind } : {}),
     ...(row.org_id ? { orgId: row.org_id } : {}),
     ...(row.space_id ? { spaceId: row.space_id } : {}),
@@ -291,6 +297,7 @@ export async function equipped(db: DB, s: Scope) {
         description: recipe.description,
         body: recipe.body,
         sourceKind: "official",
+        priority: recipe.priority,
         orgId: s.orgId,
         spaceId: s.spaceId,
         ownerId: s.userId,

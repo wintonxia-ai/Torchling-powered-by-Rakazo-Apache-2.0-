@@ -42,7 +42,11 @@ export const playbook = z.strictObject({
 export const skillDraft = z.strictObject({ name: value.max(80), playbook });
 // Pure draft generation never runs the example, uses tools or grants approval.
 export function spokenDraft(raw: string) {
-  const text = redactSensitiveText(message.parse(raw));
+  const text = message
+    .parse(raw)
+    .split(/\r?\n/u)
+    .map((line) => (line.trim() ? redactSensitiveText(line) : line))
+    .join("\n");
   const title =
     text.match(/(?:^|\n)标题[：:]\s*([^\n]+)/u)?.[1]?.trim() ||
     text.split(/[。！？\n]/u, 1)[0]?.trim() ||

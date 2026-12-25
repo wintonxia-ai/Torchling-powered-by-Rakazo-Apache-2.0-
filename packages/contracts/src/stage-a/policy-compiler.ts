@@ -169,11 +169,21 @@ const STANDARD_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a
 function indexSkillId(id: string) {
   return STANDARD_UUID_RE.test(id) ? `uuid:${id.replaceAll("-", "").toLowerCase()}` : id;
 }
-function indexText(active: readonly HarnessSkill[], short: boolean, requested?: string) {
+function indexText(
+  active: readonly HarnessSkill[],
+  short: boolean,
+  requested?: string,
+  keepUuidNames = false,
+) {
   return active
     .map((s) =>
       [
-        !short || s.skill === requested || s.name === requested ? stripDisplayHash(s.name) : "",
+        !short ||
+        s.skill === requested ||
+        s.name === requested ||
+        (keepUuidNames && STANDARD_UUID_RE.test(s.skill))
+          ? stripDisplayHash(s.name)
+          : "",
         indexSkillId(s.skill),
         short ? "" : stripDisplayHash(s.description ?? ""),
         s.mode === "readonly_audit" ? "仅审阅" : "",
@@ -275,7 +285,7 @@ export function compileHarness(
   };
   if (overflow || (d4 && over())) {
     cuts.push(2);
-    d4 = indexText(active, true, input.requestedSkill);
+    d4 = indexText(active, true, input.requestedSkill, true);
     if (over()) d4 = indexText(active, true);
   }
   if (over() && style !== input.compactStyle) {

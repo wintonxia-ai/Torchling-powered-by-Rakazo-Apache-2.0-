@@ -331,6 +331,13 @@ export function GeneralSettingsPanels({
         <AppIconPicker />
         <SettingsRow
           label={<Trans>Language</Trans>}
+          description={
+            locale === "zh-CN"
+              ? "云电脑将在下次启动时自动继承当前界面语言"
+              : locale === "zh-TW"
+                ? "雲電腦將在下次啟動時自動繼承目前介面語言"
+                : "Cloud computers inherit this language on their next start."
+          }
           control={<UiLocalePicker value={locale} onChange={chooseLocale} />}
         />
         {onTimezoneChange ? (

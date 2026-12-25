@@ -152,3 +152,95 @@ it("lists compliant built-in skills in the add picker while filtering privileged
   expect(document.body.textContent).not.toContain("工程执行门禁");
   expect(document.body.textContent).not.toContain("治理导航");
 });
+
+it("shows a friendly plain-text Chinese message instead of Unexpected token on HTML 403/502 responses", async () => {
+  // 1. GET returns WAF HTML 403
+  request.mockResolvedValueOnce(
+    new Response("<html><body><h1>403 Forbidden</h1><script>alert(1)</script></body></html>", {
+      status: 403,
+      headers: { "content-type": "text/html" },
+    }),
+  );
+  await act(async () => root.render(<BotSkillControlPanel space="home" botId="bot-1" />));
+  await vi.waitFor(() =>
+    expect(host.textContent).toContain("服务暂时拒绝了该请求（HTTP 403），请稍后重试或联系管理员"),
+  );
+  expect(host.textContent).not.toContain("Unexpected token");
+  expect(host.querySelector("script")).toBeNull();
+
+  // 2. Normal GET, then POST mutation returns gateway HTML 502
+  await act(async () => root.unmount());
+  root.queryClient.clear();
+  root = createQueryRoot(host);
+  request.mockResolvedValueOnce(
+    Response.json({
+      items: [
+        {
+          skill: official.skill,
+          name: official.name,
+          version: official.version,
+          sourceKind: official.sourceKind,
+          role: "单 Bot 技能",
+          kind: "direct",
+          state: "enabled",
+          active: true,
+          canToggle: true,
+        },
+      ],
+      catalog: [official],
+      revision: 1,
+      affectedTasks: 0,
+      projection: {
+        active: [{ skill: official.skill, name: official.name, version: official.version }],
+        suspended: [],
+        governance: [],
+        limit: 5,
+        reason: "云端",
+      },
+    }),
+  );
+  request.mockResolvedValueOnce(
+    new Response("<html><head><title>502 Bad Gateway</title></head></html>", {
+      status: 502,
+      headers: { "content-type": "text/html" },
+    }),
+  );
+  // refetch after onError
+  request.mockResolvedValueOnce(
+    Response.json({
+      items: [
+        {
+          skill: official.skill,
+          name: official.name,
+          version: official.version,
+          sourceKind: official.sourceKind,
+          role: "单 Bot 技能",
+          kind: "direct",
+          state: "enabled",
+          active: true,
+          canToggle: true,
+        },
+      ],
+      catalog: [official],
+      revision: 1,
+      affectedTasks: 0,
+      projection: {
+        active: [{ skill: official.skill, name: official.name, version: official.version }],
+        suspended: [],
+        governance: [],
+        limit: 5,
+        reason: "云端",
+      },
+    }),
+  );
+  await renderPanel();
+  const pauseBtn = [...host.querySelectorAll("button")].find(
+    (button) => button.textContent === "停用",
+  )!;
+  await act(async () => pauseBtn.click());
+  await vi.waitFor(() =>
+    expect(host.textContent).toContain("服务暂时不可用（HTTP 502），请稍后重试"),
+  );
+  expect(host.textContent).not.toContain("Unexpected token");
+  expect(host.textContent).not.toContain("<html>");
+});

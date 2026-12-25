@@ -217,3 +217,25 @@ it("opens Bot 自训练 directly via ?tab=training and jumps there from 自建�
     expect(host.textContent).toContain("在对话中开发技能");
   });
 });
+
+it("renders friendly plain-text Chinese error on HTML 403/502 from /api/v1/torchling/personal-skills", async () => {
+  request.mockResolvedValueOnce(
+    new Response("<html><body>403 Forbidden<script>alert(1)</script></body></html>", {
+      status: 403,
+      headers: { "content-type": "text/html" },
+    }),
+  );
+  await act(async () =>
+    root.render(
+      <QueryUserProvider value="owner">
+        <NativeSkillTraining skill="skill-403" dirty={false} />
+      </QueryUserProvider>,
+    ),
+  );
+  await vi.waitFor(async () => {
+    await act(flush);
+    expect(host.textContent).toContain("服务暂时拒绝了该请求（HTTP 403），请稍后重试或联系管理员");
+  });
+  expect(host.textContent).not.toContain("Unexpected token");
+  expect(host.querySelector("script")).toBeNull();
+});

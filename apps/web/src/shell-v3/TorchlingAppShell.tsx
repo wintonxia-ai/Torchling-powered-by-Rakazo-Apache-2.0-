@@ -2,14 +2,16 @@ import { useLingui } from "@lingui/react/macro";
 import { Button, Spinner, toast } from "@rakazo/ui-web";
 import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Moon, Sun } from "lucide-react";
-import { Suspense, useEffect, useLayoutEffect } from "react";
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { Link, Outlet, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ErrorBoundary, SectionLoadFailed } from "../components/ErrorBoundary";
 import { PageLoading } from "../components/PageLoading";
 import { resolveCrossPageQuoteSelection } from "../lib/chat/quote-selection";
 import { appendComposerDraftQuote, composerDraftKey } from "../lib/composer/composer-draft";
+import { i18n } from "../lib/locale/i18n";
 import { desktopBridge } from "../lib/platform/desktop";
 import { setUiAppearance } from "../lib/preferences/ui-appearance";
+import { createSpaceRpc } from "../lib/query/rpc";
 import { useEventListener } from "../lib/use-event-listener";
 import {
   isApplePlatform,
@@ -17,6 +19,7 @@ import {
   isEditableTarget,
   isQuoteShortcut,
 } from "../pages/shell/shell-shortcuts";
+import { useReportedUiLocale } from "../pages/shell/use-reported-ui-locale";
 import { AccountMenu } from "../pages/torchling/account/AccountMenu";
 import { TitleBar } from "../stage-a/runtime/TitleBar";
 import { Forbidden } from "./Forbidden";
@@ -186,6 +189,17 @@ function Frame() {
   const linked = settingsPage(params.get("settings"));
   const section = route.split("/")[0];
   const manage = data.admin === true || debugView;
+  const localeRpc = useMemo(() => createSpaceRpc(null), []);
+  // Keep /w/* language switches persisted immediately to user.locale without duplicating
+  // useWorkbenchConversation's reporting on /w/workbench or firing extra requests on mount.
+  const localeBaselineRef = useRef<string | null>(i18n.locale || null);
+  if (section === "workbench") {
+    localeBaselineRef.current = i18n.locale || null;
+  }
+  useReportedUiLocale(
+    localeRpc,
+    denied || section === "workbench" ? undefined : localeBaselineRef.current,
+  );
   useEventListener(!denied && section !== "workbench" ? window : null, "keydown", (event) => {
     if (event.defaultPrevented || isComposingKey(event)) return;
     if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return;

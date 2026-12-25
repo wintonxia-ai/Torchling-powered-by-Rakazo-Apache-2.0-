@@ -56,7 +56,8 @@ function fixture(main = true, instructions = "", stored = false, enabled = false
       if (
         q.includes("bot_skill_rows") ||
         q.includes("agent_skill_spaces") ||
-        q.includes("shared-skill")
+        q.includes("shared-skill") ||
+        q.includes("builtin-skill")
       )
         return result();
       if (q.includes("to_regclass") || q.includes("enterprise_standard_versions")) return result();
@@ -610,4 +611,57 @@ it("compacts personal UUID skills in D4 for systemSlot and restores uuid:<32hex>
   expect(resolveSkill({ name: extracted }, mounted)).toBe(mounted[0]);
   expect(resolveSkill({ skillId: extracted, name: "个人周报技能" }, mounted)).toBe(mounted[0]);
   expect(() => resolveSkill({ skillId: "uuid:deadbeef" }, mounted)).toThrow();
+});
+
+it("YI-W3D-SKILL-NOT-MOUNTED: resolves LLM skill_read call shapes for taught UUID skills and blocks unmounted/cross-tenant IDs", () => {
+  const taughtUuid = "6387a6f3-232f-4447-a696-76c14e316601";
+  const compactUuid = "uuid:6387a6f3232f4447a69676c14e316601";
+  const bareHex = "6387a6f3232f4447a69676c14e316601";
+  const foreignUuid = "5086baf9-b19a-4a02-af0d-cdfaade2ddf9";
+  const digestHex = "b".repeat(64);
+  const mounted = [
+    {
+      name: "W3D个人技能",
+      ref: { id: taughtUuid, rev: "1", digest: digestHex },
+    },
+    {
+      name: "炬灵使用指南",
+      ref: { id: "builtin:torchling:guide", rev: "1", digest: digestHex },
+    },
+  ];
+
+  // Empty/null sibling fields, alias keys, bare 32-hex, uppercase UUID, D2/D4 composite lines, case-insensitive name
+  for (const args of [
+    { skillId: compactUuid },
+    { skillId: compactUuid, name: "" },
+    { skillId: compactUuid, name: "   " },
+    { skillId: compactUuid, name: null },
+    { skillId: compactUuid, file: "" },
+    { skillId: "", name: "W3D个人技能" },
+    { skillId: null, name: "W3D个人技能" },
+    { skill: compactUuid },
+    { id: compactUuid },
+    { skillId: bareHex },
+    { skillId: taughtUuid.toUpperCase() },
+    { name: `W3D个人技能 · ${compactUuid}` },
+    { name: `W3D个人技能 · ${compactUuid} · 命中问题时输出 CHECK-W3D-OK` },
+    { name: "w3d个人技能" },
+  ]) {
+    expect(resolveSkill(args, mounted)).toBe(mounted[0]);
+  }
+
+  // Must still reject cross-tenant/unmounted IDs, conflicting pairs, mismatched composite prefix, and file reads
+  for (const invalid of [
+    { skillId: `uuid:${foreignUuid.replaceAll("-", "")}` },
+    { skill: foreignUuid },
+    { skillId: compactUuid, name: "炬灵使用指南" },
+    { skillId: compactUuid, id: "builtin:torchling:guide" },
+    { name: `其他技能 · ${compactUuid}` },
+    { skillId: compactUuid, file: "ref.md" },
+    { skillId: compactUuid, version: null },
+    { skillId: "", name: "" },
+    { skillId: 123 },
+  ]) {
+    expect(() => resolveSkill(invalid, mounted)).toThrow();
+  }
 });

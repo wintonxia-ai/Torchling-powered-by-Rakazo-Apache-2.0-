@@ -773,3 +773,49 @@ it("同一文本校验覆盖创建、更新和真实运行入口，不伪造配�
     }
   }
 });
+
+it("resolves uuid:<32hex> and bare 32-hex IDs in skillReadFromTool only within the owner's space", async () => {
+  const skillUuid = "6387a6f3-232f-4447-a696-76c14e316601";
+  const compactUuid = "uuid:6387a6f3232f4447a69676c14e316601";
+  const bareHex = "6387a6f3232f4447a69676c14e316601";
+  const content = buildSkillMd({
+    name: "W3D个人技能",
+    description: "命中特定问题时输出 CHECK-W3D-OK",
+    body: "## 操作步骤\n1. 回复 CHECK-W3D-OK",
+  });
+  const client = makePrisma([
+    {
+      id: skillUuid,
+      spaceId: owner.spaceId,
+      userId: owner.userId,
+      organizationId: null,
+      name: "W3D个人技能",
+      description: "命中特定问题时输出 CHECK-W3D-OK",
+      content,
+      source: "user",
+      allSpaces: false,
+    },
+  ]);
+
+  for (const input of [
+    { skillId: compactUuid },
+    { skillId: compactUuid.toUpperCase() },
+    { skillId: bareHex },
+    { name: compactUuid },
+    { skillId: skillUuid },
+  ]) {
+    const res = await skillReadFromTool(client as never, owner, input);
+    expect(res).toMatchObject({
+      name: "W3D个人技能",
+      content: expect.stringContaining("CHECK-W3D-OK"),
+    });
+  }
+
+  // Cross-tenant / foreign user must never read this personal skill via uuid:<32hex>
+  const foreign = await skillReadFromTool(
+    client as never,
+    { spaceId: "other-space", userId: "other-user" },
+    { skillId: compactUuid },
+  );
+  expect(foreign).toMatchObject({ error: "未找到该技能。" });
+});

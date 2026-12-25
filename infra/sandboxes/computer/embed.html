@@ -149,6 +149,69 @@
         left: 0;
         height: var(--mobile-visual-height, 100dvh);
       }
+      #desktop-ime {
+        position: fixed;
+        top: 10px;
+        right: 12px;
+        z-index: 3;
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        font: 500 13px/1.2 system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+      }
+      #desktop-ime-toggle,
+      #desktop-ime-send,
+      #desktop-ime-close {
+        height: 30px;
+        padding: 0 10px;
+        border: 1px solid rgba(255, 255, 255, 0.22);
+        border-radius: 8px;
+        background: rgba(24, 24, 27, 0.86);
+        color: #f4f4f5;
+        cursor: pointer;
+        backdrop-filter: blur(6px);
+      }
+      #desktop-ime-toggle:hover,
+      #desktop-ime-send:hover,
+      #desktop-ime-close:hover {
+        background: rgba(39, 39, 42, 0.94);
+      }
+      #desktop-ime-toggle.active {
+        border-color: rgba(250, 204, 21, 0.75);
+      }
+      #desktop-ime-panel {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        padding: 4px 6px;
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        border-radius: 10px;
+        background: rgba(24, 24, 27, 0.92);
+        box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
+        backdrop-filter: blur(8px);
+      }
+      #desktop-ime-panel[hidden] {
+        display: none;
+      }
+      #desktop-ime-input {
+        width: 220px;
+        height: 28px;
+        padding: 0 8px;
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        border-radius: 6px;
+        background: rgba(9, 9, 11, 0.9);
+        color: #fafafa;
+        font: inherit;
+        outline: none;
+      }
+      #desktop-ime-input:focus {
+        border-color: rgba(250, 204, 21, 0.75);
+      }
+      #desktop-ime-close {
+        width: 28px;
+        padding: 0;
+        font-size: 16px;
+      }
     </style>
     <script type="module">
       import {
@@ -161,6 +224,7 @@
       import KeyTable from "./core/input/keysym.js";
       import keysyms from "./core/input/keysymdef.js";
       import RFB from "./core/rfb.js";
+      import { attachDesktopIme, isDesktopImeTarget } from "./desktop-ime.js";
       import { attachMobileKeyboard, attachMobileTrackpad, isTouchBrowser } from "./mobile-keyboard.js";
 
       function query(name, fallback) {
@@ -200,7 +264,17 @@
       rfb.scaleViewport = true;
       rfb.clipViewport = false;
       attachRemoteClipboardCopy(rfb);
-      if (!rfb.viewOnly) attachHostClipboardPaste(rfb);
+      if (!rfb.viewOnly) {
+        attachHostClipboardPaste(rfb, {
+          accepts: (event) => !isDesktopImeTarget(event?.target),
+        });
+      }
+      if (!rfb.viewOnly && !isTouchBrowser() && !window.__rakazoNativeKeys) {
+        attachDesktopIme(rfb, {
+          mount: document.body,
+          lookupKeysym: keysyms.lookup,
+        });
+      }
       if (!rfb.viewOnly && (isTouchBrowser() || window.__rakazoNativeKeys)) {
         const keyboardInput = document.getElementById("mobile-keyboard-input");
         attachMobilePaste(rfb, {

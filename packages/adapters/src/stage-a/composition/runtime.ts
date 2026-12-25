@@ -111,21 +111,83 @@ const currentVersions = new Set([
   "当前最新版",
 ]);
 
+const INDEX_LINE_SKILL_ID_RE =
+  /(?:^|\s·\s)(uuid:[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}|(?:builtin|platform):[^\s·]+)(?:\s·\s|$)/i;
+
+function stripLeadingSkillTags(name: string) {
+  return name.trim().replace(/^(?:(?:\[[^\]]*\]|【[^】]*】)\s*)+/u, "");
+}
+
+function readOptionalSkillArg(record: Record<string, unknown>, key: string) {
+  if (!(key in record)) return { present: false as const, value: undefined };
+  const raw = record[key];
+  if (raw === undefined || raw === null) return { present: false as const, value: undefined };
+  if (typeof raw !== "string")
+    return { present: true as const, invalid: true as const, value: raw };
+  const trimmed = raw.trim();
+  if (!trimmed) return { present: false as const, value: undefined };
+  return { present: true as const, invalid: false as const, value: trimmed };
+}
+
+function resolveCompositeIndexQuery<
+  T extends { name: string; ref: ExecutionContext["skills"][number] },
+>(query: string, skills: readonly T[]) {
+  const embedded = INDEX_LINE_SKILL_ID_RE.exec(query);
+  if (!embedded?.[1]) return [];
+  const targetId = currentSkillId(embedded[1]);
+  const hit = skills.filter((x) => x.ref.id === targetId);
+  if (hit.length !== 1) return [];
+  const prefix = query.slice(0, embedded.index).trim();
+  if (!prefix) return hit;
+  const targetName = hit[0]!.name.trim().toLowerCase();
+  const prefixLower = prefix.toLowerCase();
+  return targetName === prefixLower ||
+    stripLeadingSkillTags(hit[0]!.name).toLowerCase() === prefixLower
+    ? hit
+    : [];
+}
+
 export function resolveSkill(
   args: unknown,
   skills: readonly { name: string; ref: ExecutionContext["skills"][number] }[],
 ) {
-  if (!args || typeof args !== "object" || "file" in args)
+  if (!args || typeof args !== "object") throw Error("请提供已挂载技能的编号或名称");
+  const record = args as Record<string, unknown>;
+  if ("file" in record && record.file !== undefined && record.file !== null && record.file !== "")
     throw Error("请提供已挂载技能的编号或名称");
-  const id = "skillId" in args ? currentSkillId(args.skillId) : undefined;
-  const name = "name" in args ? args.name : undefined;
-  const version = "version" in args ? args.version : undefined;
-  const query = typeof name === "string" ? name.trim() : "";
+  const idArgs = [
+    readOptionalSkillArg(record, "skillId"),
+    readOptionalSkillArg(record, "id"),
+    readOptionalSkillArg(record, "skill"),
+  ];
+  const nameArg = readOptionalSkillArg(record, "name");
+  const version = "version" in record ? record.version : undefined;
+  const invalidArg =
+    idArgs.some((a) => a.present && a.invalid) || (nameArg.present && nameArg.invalid);
+  const suppliedIds = idArgs
+    .filter((a): a is { present: true; invalid: false; value: string } => a.present && !a.invalid)
+    .map((a) => currentSkillId(a.value));
+  const distinctIds = new Set(suppliedIds);
+  if (invalidArg || distinctIds.size > 1) {
+    const candidates = skills.map(({ name, ref }) => ({ skillId: ref.id, name }));
+    throw Error(
+      `技能未挂载或编号与名称不符，请使用 skillId 或完整名称。当前已挂载候选 ${JSON.stringify(candidates)}`,
+    );
+  }
+  const id = suppliedIds[0];
+  const query = nameArg.present && !nameArg.invalid ? nameArg.value : "";
   // A version pin must never disambiguate a name, and an explicit ID is never fuzzy.
-  let matches = skills.filter(
-    (x) => x.ref.id === (name === undefined ? id : currentSkillId(query)),
-  );
+  let matches = query
+    ? skills.filter((x) => x.ref.id === currentSkillId(query))
+    : id !== undefined
+      ? skills.filter((x) => x.ref.id === id)
+      : [];
+  if (query && !matches.length) matches = resolveCompositeIndexQuery(query, skills);
   if (query && !matches.length) matches = skills.filter((x) => x.name.trim() === query);
+  if (query && !matches.length) {
+    const queryLower = query.toLowerCase();
+    matches = skills.filter((x) => x.name.trim().toLowerCase() === queryLower);
+  }
   if (query && !matches.length) {
     matches = skills.filter(
       ({ name, ref }) =>
@@ -136,13 +198,11 @@ export function resolveSkill(
     );
   }
   if (query && !matches.length) {
+    const queryLower = query.toLowerCase();
     matches = skills.filter(
       (x) =>
         !x.ref.id.startsWith("builtin:") &&
-        x.name
-          .trim()
-          .replace(/^(?:(?:\[[^\]]*\]|【[^】]*】)\s*)+/u, "")
-          .includes(query),
+        stripLeadingSkillTags(x.name).toLowerCase().includes(queryLower),
     );
   }
   const item = matches[0];

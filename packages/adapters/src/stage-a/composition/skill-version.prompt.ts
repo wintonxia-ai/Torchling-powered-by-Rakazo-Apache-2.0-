@@ -70,6 +70,7 @@ export function skillProcedure(
   return [
     ...changed,
     ...(changed.length ? [skillReadUsage] : []),
+    "当用户请求命中已挂载技能的名称或适用场景时，先调用 skill_read（传 skillId 或完整名称）读取正文并严格按正文步骤与输出要求执行；无关对话无需读取。",
     "需要核验技能时，仅以本轮 skill_read 对当前挂载版本的实际返回为准。没有返回请说明本轮未验证，禁止模仿工具回执。",
   ].join("\n");
 }

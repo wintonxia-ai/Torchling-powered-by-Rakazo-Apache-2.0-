@@ -144,6 +144,7 @@ it("offers the same version pinning guidance on the tool and on replacement", ()
     expect(text).toContain("省略 version");
     expect(text).toContain("完整 64 位 SHA-256");
   }
+  expect(prompt).toContain("当用户请求命中已挂载技能的名称或适用场景时，先调用 skill_read");
 });
 
 import { combineUsage } from "./billing.js";

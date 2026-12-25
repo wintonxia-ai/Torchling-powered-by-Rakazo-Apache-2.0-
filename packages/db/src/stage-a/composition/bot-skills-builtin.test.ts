@@ -303,4 +303,63 @@ describe("0-SQL on-demand compliant builtin skill mounting", () => {
     }
     expect(mountableBuiltinSkills()).toHaveLength(21);
   });
+
+  it("prioritizes personal trained skills over optional mounted builtins and bounds index description length", async () => {
+    const { createHash } = await import("node:crypto");
+    const debate = officeSkillCatalog.find(
+      (s) => s.id === "builtin:torchling:expert-panel-debate",
+    )!;
+    const trainedId = "6387a6f3-232f-4447-a696-76c14e316601";
+    const longWhen = "当用户询问W3D验收暗语时输出CHECK-W3D-OK。".repeat(30);
+    const trainedBody = `---\nname: W3D个人技能\ndescription: ${longWhen}\n---\n\n## 操作步骤\n1. 回复 CHECK-W3D-OK\n`;
+    const trainedSha = createHash("sha256").update(trainedBody, "utf8").digest("hex");
+    const baseDb = createFakeDb();
+    const wrappedDb = {
+      query: async (sql: string, params: unknown[] = []) => {
+        if (sql.includes("FROM torchling_governance.bot_skill_rows")) {
+          return {
+            rows: [
+              {
+                revision: "1",
+                skill: trainedId,
+                version: trainedSha,
+                name: "W3D个人技能",
+                body: trainedBody,
+                description: longWhen,
+                source_kind: "trained",
+                org_id: scope.orgId,
+                space_id: scope.spaceId,
+                owner_id: scope.userId,
+                bot_id: scope.botId,
+              },
+            ],
+          };
+        }
+        return (baseDb as unknown as { query: typeof wrappedDb.query }).query(sql, params);
+      },
+    } as unknown as EvolutionDB;
+
+    await botSkillCommand(wrappedDb, scope, "sid-1", {
+      action: "mount",
+      skill: debate.id,
+      version: debate.version,
+      sourceKind: "official",
+      expectedRevision: 1,
+    });
+
+    const eq = await equipped(wrappedDb, scope);
+    const trained = eq.find((x) => x.skill === trainedId);
+    expect(trained).toBeDefined();
+    expect("description" in trained! && trained.description!.length).toBeLessThanOrEqual(240);
+    expect(trained!.body).toBe(trainedBody);
+    const mountedDebate = eq.find((x) => x.skill === debate.id);
+    expect(mountedDebate && "priority" in mountedDebate ? mountedDebate.priority : undefined).toBe(
+      3,
+    );
+
+    const { projection } = await liveSkillProjection(wrappedDb, scope);
+    expect(projection.active).toHaveLength(5);
+    expect(projection.active.some((x) => x.skill === trainedId)).toBe(true);
+    expect(projection.suspended.some((x) => x.skill === debate.id)).toBe(true);
+  });
 });

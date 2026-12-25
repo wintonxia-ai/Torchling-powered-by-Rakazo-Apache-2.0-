@@ -9,9 +9,35 @@ export class ManagementError extends Error {
   constructor(
     readonly status: number,
     message: string,
+    readonly nonJson = false,
   ) {
     super(message);
   }
+}
+
+export function friendlyNonJsonErrorMessage(status: number): string {
+  if (status === 401) return "登录状态已失效（HTTP 401），请重新登录后重试";
+  if (status === 403) return "服务暂时拒绝了该请求（HTTP 403），请稍后重试或联系管理员";
+  if (status === 404) return "请求的接口或资源不存在（HTTP 404），请刷新页面后重试";
+  if (status === 429) return "请求过于频繁（HTTP 429），请稍后再试";
+  if (status === 502 || status === 503 || status === 504)
+    return `服务暂时不可用（HTTP ${status}），请稍后重试`;
+  if (status >= 400) return `请求未能完成（HTTP ${status}），请稍后重试或联系管理员`;
+  return `服务返回了异常响应（HTTP ${status || "未知"}），请稍后重试或联系管理员`;
+}
+
+async function parseManagementResponse(response: Response): Promise<Record<string, unknown>> {
+  const raw = await response.text();
+  let parsed: unknown;
+  try {
+    parsed = raw.trim() ? JSON.parse(raw) : null;
+  } catch {
+    throw new ManagementError(response.status, friendlyNonJsonErrorMessage(response.status), true);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new ManagementError(response.status, friendlyNonJsonErrorMessage(response.status), true);
+  }
+  return parsed as Record<string, unknown>;
 }
 
 export function useManagement<T>(
@@ -39,20 +65,24 @@ export function useManagement<T>(
         body: body ? JSON.stringify(body) : undefined,
       },
     );
-    const data = await response.json();
-    if (!response.ok)
+    const data = await parseManagementResponse(response);
+    if (!response.ok) {
+      const inUseBots = Array.isArray(data.inUseBots) ? data.inUseBots : undefined;
+      const openWorks = Array.isArray(data.openWorks) ? data.openWorks : undefined;
+      const workflows = Array.isArray(data.workflows) ? data.workflows : undefined;
       throw new ManagementError(
         response.status,
         [
-          data.error ?? "操作失败",
-          data.inUseBots?.join("、"),
-          data.openWorks?.length ? `未结工作单 ${data.openWorks}` : "",
-          data.workflows?.length ? `引用工作流 ${data.workflows}` : "",
+          typeof data.error === "string" && data.error.trim() ? data.error : "操作失败",
+          inUseBots?.join("、"),
+          openWorks?.length ? `未结工作单 ${openWorks}` : "",
+          workflows?.length ? `引用工作流 ${workflows}` : "",
         ]
           .filter(Boolean)
           .join("， "),
       );
-    return data;
+    }
+    return data as T;
   }
   const query = useQuery<T>({
     queryKey: ["torchling", route, user, space, botId],
@@ -181,8 +211,13 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
   }>();
   const [params, setParams] = useState("");
   const { data } = query;
-  if (!data || query.isError)
-    return <p role="status">{query.isError ? "当前 Bot 无可管理的技能" : "读取技能中…"}</p>;
+  if (query.isError) {
+    if (query.error instanceof ManagementError && query.error.nonJson) {
+      return <Notice tone="error">{query.error.message}</Notice>;
+    }
+    return <p role="status">当前 Bot 无可管理的技能</p>;
+  }
+  if (!data) return <p role="status">读取技能中…</p>;
   const { count, governanceRows, rows } = groupSkills(data.items, data.projection);
   const catalog = data.catalog.filter((row) => !protectedSkill(row));
   const busy = mutation.isPending || query.isFetching;

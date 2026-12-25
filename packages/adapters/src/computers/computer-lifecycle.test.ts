@@ -199,6 +199,31 @@ describe("computer provisioning", () => {
         expect(request).not.toHaveProperty("timezone");
         expect(request).not.toHaveProperty("language");
       }
+
+      // Optional deployment defaults apply when owner fields are empty, never override explicit user settings,
+      // and ignore invalid environment values.
+      vi.stubEnv("RAKAZO_DEFAULT_COMPUTER_LOCALE", "zh-CN");
+      vi.stubEnv("RAKAZO_DEFAULT_COMPUTER_TIMEZONE", "Asia/Shanghai");
+      try {
+        expect(await provisioned(async () => ({ timezone: null, locale: null }))).toMatchObject({
+          timezone: "Asia/Shanghai",
+          language: "zh-CN",
+        });
+        expect(
+          await provisioned(async () => ({ timezone: "America/New_York", locale: "en" })),
+        ).toMatchObject({
+          timezone: "America/New_York",
+          language: "en",
+        });
+
+        vi.stubEnv("RAKAZO_DEFAULT_COMPUTER_LOCALE", "zh-CN; rm -rf /");
+        vi.stubEnv("RAKAZO_DEFAULT_COMPUTER_TIMEZONE", "Mars/Olympus");
+        const invalidEnvRequest = await provisioned(async () => ({ timezone: null, locale: null }));
+        expect(invalidEnvRequest).not.toHaveProperty("timezone");
+        expect(invalidEnvRequest).not.toHaveProperty("language");
+      } finally {
+        vi.unstubAllEnvs();
+      }
     } finally {
       await rm(dataDir, { recursive: true, force: true });
     }

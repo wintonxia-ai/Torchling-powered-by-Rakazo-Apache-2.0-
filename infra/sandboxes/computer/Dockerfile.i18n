@@ -1,0 +1,40 @@
+# syntax=docker/dockerfile:1
+FROM ghcr.io/elie222/rakazo/computer@sha256:924aa77cf4a74fb906b09561feecf191682d83ad10b720182e01824a53e18614
+
+USER root
+
+ARG APT_MIRROR=https://mirrors.tuna.tsinghua.edu.cn
+
+RUN set -eux; \
+  if [ -n "${APT_MIRROR}" ] && [ -f /etc/apt/sources.list.d/debian.sources ]; then \
+    mirror="${APT_MIRROR%/}"; \
+    sed -i "s|https\\?://deb\\.debian\\.org|${mirror}|g; s|https\\?://security\\.debian\\.org|${mirror}|g" \
+      /etc/apt/sources.list.d/debian.sources; \
+  fi; \
+  apt-get update; \
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    chromium-l10n \
+    tzdata; \
+  rm -rf /var/lib/apt/lists/*; \
+  sed -i -E 's/^# *(en_US\.UTF-8 UTF-8)/\1/; s/^# *(zh_CN\.UTF-8 UTF-8)/\1/; s/^# *(zh_TW\.UTF-8 UTF-8)/\1/' /etc/locale.gen; \
+  grep -q '^en_US\.UTF-8 UTF-8' /etc/locale.gen || echo 'en_US.UTF-8 UTF-8' >> /etc/locale.gen; \
+  grep -q '^zh_CN\.UTF-8 UTF-8' /etc/locale.gen || echo 'zh_CN.UTF-8 UTF-8' >> /etc/locale.gen; \
+  grep -q '^zh_TW\.UTF-8 UTF-8' /etc/locale.gen || echo 'zh_TW.UTF-8 UTF-8' >> /etc/locale.gen; \
+  locale-gen; \
+  test -f /usr/lib/chromium/locales/zh-CN.pak; \
+  test -f /usr/share/zoneinfo/Asia/Shanghai; \
+  locale -a | grep -qi 'zh_cn\.utf8'; \
+  locale -a | grep -qi 'zh_tw\.utf8'; \
+  locale -a | grep -qi 'en_us\.utf8'
+
+COPY --chmod=755 rakazo-browser /usr/local/bin/rakazo-browser
+COPY --chmod=644 embed.html /usr/share/novnc/embed.html
+COPY --chmod=644 clipboard-bridge.js /usr/share/novnc/clipboard-bridge.js
+COPY --chmod=644 desktop-ime.js /usr/share/novnc/desktop-ime.js
+RUN sed -i 's/\r$//' \
+  /usr/local/bin/rakazo-browser \
+  /usr/share/novnc/embed.html \
+  /usr/share/novnc/clipboard-bridge.js \
+  /usr/share/novnc/desktop-ime.js
+
+USER 1000:1000

@@ -1171,24 +1171,48 @@ describe("graphical computer spec", () => {
         });
         expect(result.status, result.error?.message ?? result.stderr).toBe(0);
         const [first, ...args] = readFileSync(capture, "utf8").trim().split(/\r?\n/);
-        return { language: first, accept: args.filter((arg) => arg.startsWith("--accept-lang")) };
+        return {
+          language: first,
+          lang: args.filter((arg) => arg.startsWith("--lang=")),
+          accept: args.filter((arg) => arg.startsWith("--accept-lang")),
+        };
       };
       try {
         // Unknown: the browser's own default, as before.
-        expect(run(undefined)).toEqual({ language: "LANGUAGE=unset", accept: [] });
-        // Chrome reads LANGUAGE itself; --accept-lang also reaches a profile saved in English.
+        expect(run(undefined)).toEqual({ language: "LANGUAGE=unset", lang: [], accept: [] });
+        // Pass both --lang and --accept-lang so UI and existing profiles align with LANGUAGE.
+        expect(run("zh_CN:zh")).toEqual({
+          language: "LANGUAGE=zh_CN:zh",
+          lang: ["--lang=zh-CN"],
+          accept: ["--accept-lang=zh-CN,zh,en-US,en"],
+        });
+        expect(run("zh_TW:zh")).toEqual({
+          language: "LANGUAGE=zh_TW:zh",
+          lang: ["--lang=zh-TW"],
+          accept: ["--accept-lang=zh-TW,zh,en-US,en"],
+        });
+        expect(run("en_US:en")).toEqual({
+          language: "LANGUAGE=en_US:en",
+          lang: ["--lang=en-US"],
+          accept: ["--accept-lang=en-US,en"],
+        });
         expect(run("pl")).toEqual({
           language: "LANGUAGE=pl",
+          lang: ["--lang=pl"],
           accept: ["--accept-lang=pl,en-US,en"],
         });
         expect(run("pt_BR:pt").accept).toEqual(["--accept-lang=pt-BR,pt,en-US,en"]);
         expect(run("en-GB").accept).toEqual(["--accept-lang=en-GB,en"]);
         expect(run("en").accept).toEqual(["--accept-lang=en-US,en"]);
+        expect(run("en").lang).toEqual(["--lang=en-US"]);
         expect(run("en:en_US").accept).toEqual(["--accept-lang=en-US,en"]);
         expect(run("EN").accept).toEqual(["--accept-lang=en-US,en"]);
         expect(run("en-US").accept).toEqual(["--accept-lang=en-US,en"]);
         expect(run("en_US").accept).toEqual(["--accept-lang=en-US,en"]);
-        for (const value of ["", "pl;id", "-x", "pl pl"]) expect(run(value).accept).toEqual([]);
+        for (const value of ["", "pl;id", "-x", "pl pl", "zh-CN; rm -rf /"]) {
+          expect(run(value).lang).toEqual([]);
+          expect(run(value).accept).toEqual([]);
+        }
       } finally {
         rmSync(temp, { recursive: true, force: true });
       }

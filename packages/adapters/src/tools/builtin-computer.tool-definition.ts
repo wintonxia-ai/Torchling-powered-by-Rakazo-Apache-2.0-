@@ -142,7 +142,8 @@ export const computerTools: ConnectorTool[] = [
               },
               ref: {
                 type: "string",
-                description: "Element ref from browser_snapshot. Optional for fill_card.",
+                description:
+                  "Element ref from browser_snapshot. Required for click, fill, type, upload, fill_secret, and fill_code; optional for fill_card; omitted for fill_pay_token.",
               },
               text: {
                 type: "string",

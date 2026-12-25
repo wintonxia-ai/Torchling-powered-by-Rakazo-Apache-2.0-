@@ -17,7 +17,11 @@ import {
   SandboxUnresponsiveError,
 } from "@rakazo/adapter-kit";
 import type { ComputerSize, ComputerUpdate } from "@rakazo/contracts";
-import { COMPUTER_BUSY_ERROR, COMPUTER_RECOVERY_REQUIRED_ERROR } from "@rakazo/contracts";
+import {
+  AppLocaleSchema,
+  COMPUTER_BUSY_ERROR,
+  COMPUTER_RECOVERY_REQUIRED_ERROR,
+} from "@rakazo/contracts";
 import {
   ACTIVE_RUN_STATUSES,
   abortableDelay,
@@ -193,27 +197,51 @@ export class ComputerSpaceDeletingError extends ComputerBusyError {}
 
 export { toComputerRef } from "./screens/computer-support.js";
 
+function defaultComputerLocale(): { timezone?: string; language?: string } {
+  const fallback: { timezone?: string; language?: string } = {};
+  const rawTimezone = process.env.RAKAZO_DEFAULT_COMPUTER_TIMEZONE?.trim();
+  if (rawTimezone && !/^[+-]/.test(rawTimezone)) {
+    try {
+      fallback.timezone = new Intl.DateTimeFormat("en", {
+        timeZone: rawTimezone,
+      }).resolvedOptions().timeZone;
+    } catch {
+      // Ignore invalid default timezone values.
+    }
+  }
+  const rawLocale = process.env.RAKAZO_DEFAULT_COMPUTER_LOCALE?.trim();
+  if (rawLocale) {
+    const parsed = AppLocaleSchema.safeParse(rawLocale);
+    if (parsed.success) fallback.language = parsed.data;
+  }
+  return fallback;
+}
+
 /**
  * The owner's time zone and app language for the computer's clock and browser, so pages see the
- * account's instead of the server's. Unknown, or unreadable, leaves the provider's defaults: a
- * computer still starts without them.
+ * account's instead of the server's. When unset on the account, optional deployment defaults
+ * (`RAKAZO_DEFAULT_COMPUTER_TIMEZONE` / `RAKAZO_DEFAULT_COMPUTER_LOCALE`) apply after validation;
+ * otherwise the provider's defaults remain.
  */
 async function computerOwnerLocale(
   prisma: PrismaClient,
   userId: string,
 ): Promise<{ timezone?: string; language?: string }> {
+  const defaults = defaultComputerLocale();
   try {
     const owner = await prisma.user.findUnique({
       where: { id: userId },
       select: { timezone: true, locale: true },
     });
+    const timezone = owner?.timezone || defaults.timezone;
+    const language = owner?.locale || defaults.language;
     return {
-      ...(owner?.timezone ? { timezone: owner.timezone } : {}),
-      ...(owner?.locale ? { language: owner.locale } : {}),
+      ...(timezone ? { timezone } : {}),
+      ...(language ? { language } : {}),
     };
   } catch (error) {
     getLogger().warn("computer.owner_locale_unavailable", { error });
-    return {};
+    return defaults;
   }
 }
 

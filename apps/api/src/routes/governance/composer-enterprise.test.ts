@@ -24,6 +24,13 @@ it("builds a complete redacted spoken draft for chat_teach without running tools
   const sensitive = spokenDraft("周报含验证码 123456");
   expect(sensitive.playbook.steps.join("\n")).toContain("[redacted input]");
   expect(sensitive.playbook.steps.join("\n")).not.toContain("123456");
+  const multiline = spokenDraft(
+    "标题：周报核对\n触发条件：每周五汇总进度\n不要包含密钥 sk-secret1234567890",
+  );
+  expect(multiline.name).toBe("周报核对");
+  expect(multiline.playbook.whenToUse).toBe("每周五汇总进度");
+  expect(multiline.playbook.steps.join("\n")).toContain("[redacted input]");
+  expect(multiline.playbook.steps.join("\n")).not.toContain("sk-secret1234567890");
 });
 it("binds desk-file access before and after a read", async () => {
   const session = {

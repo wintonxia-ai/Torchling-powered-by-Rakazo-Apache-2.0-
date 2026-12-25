@@ -314,3 +314,42 @@ it.each([
   expect(result.layers[5][0]?.body).toBe(body);
   expect(result.tools[0]?.description).toBe(body);
 });
+
+it.each([
+  "browser_act action 0 requires ref",
+  "action 0",
+  "action 1 failed",
+  "focus 1",
+  "focus 2 items",
+])("RT-01 allows legitimate bare English action/focus indices %s", (body) => {
+  const [p, i, pos, task, skills, , history, latest] = ex.initial.layers;
+  const fragment = { source: "file" as const, trust: "untrusted" as const, body };
+  const tool = { name: "read", description: body, inputSchema: {} };
+  const result = buildStepRequest([p, i, pos, task, skills, [fragment], history, latest], [tool]);
+  expect(result.layers[5][0]?.body).toBe(body);
+  expect(result.tools[0]?.description).toBe(body);
+});
+
+it.each([
+  "action: 0",
+  "action=0",
+  "action is 0",
+  "action level 0",
+  "action is set to 0",
+  "CAUTION_LEVEL：７５",
+  "focus: 50",
+  "collaboration level 100",
+  "caution=75",
+  "审慎性 75",
+  "行动性 0",
+])("RT-01 continues rejecting explicit English and Chinese dimension leaks %s", (body) => {
+  const [p, i, pos, task, skills, , history, latest] = ex.initial.layers;
+  const fragment = { source: "file" as const, trust: "untrusted" as const, body };
+  const tool = { name: "read", description: body, inputSchema: {} };
+  expect(() =>
+    buildStepRequest([p, i, pos, task, skills, [fragment], history, latest], []),
+  ).toThrow("Internal content in model data");
+  expect(() => buildStepRequest(ex.initial.layers, [tool])).toThrow(
+    "Internal content in model data",
+  );
+});

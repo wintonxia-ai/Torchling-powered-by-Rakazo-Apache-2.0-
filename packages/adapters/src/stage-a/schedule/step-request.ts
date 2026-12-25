@@ -18,8 +18,15 @@ const internal =
   /(?:(?:runtime|position|persona|personality|policy|state|internal)[\s_-]*snapshot|\bpreset\b|六维(?:性格|人格)|personality|six[\s_-]*(?:levels|dims)|preset[\s_-]*(?:revision|name)|selectedPath|authEpoch|executionContext|debugRecord|wireDigest|规范全文|纲领全文|完整(?:企业规范|组织纲领)|岗位副本|(?:性格|人格)(?:快照|参数|倾向|暗示|值|档位|预设)|(?:更|偏向|保持|偏好)(?:严谨|谨慎|审慎|探索|协作|激进|保守|专注))/iu;
 // Normalize connectors separately from ordinary prose. Keep legitimate tools such as
 // "action" and words such as "transaction" when no dimension level is specified.
-const dimensionLevel =
-  /(?:探索性|专注性|行动性|求证性|审慎性|协作性|(?:^|[^a-z])(?:exploration|focus|action|verification|caution|collaboration))(?:[\s\p{P}\p{S}]|设|成|置|调|整|至|改|配|保持|拉|定|为|到|的|档位?|等级|级别|值|是|等于|当前|分|参数|现在|已|取|数|大|小|高|低|中|is|set|adjust(?:ed)?|tune(?:d)?|to|at|level|value|score|of|equals|has|been|was|now|currently|the)*\p{Nd}+(?![\p{Nd}a-z_])/iu;
+// Chinese six-dimension names stay strict (including bare whitespace before digits);
+// English six-dimension names require an explicit key-value delimiter or assignment/level
+// connector before digits so ordinary phrases like "browser_act action 0 requires ref" pass.
+const zhDimensionLevel =
+  /(?:探索性|专注性|行动性|求证性|审慎性|协作性)(?:[\s\p{P}\p{S}]|设|成|置|调|整|至|改|配|保持|拉|定|为|到|的|档位?|等级|级别|值|是|等于|当前|分|参数|现在|已|取|数|大|小|高|低|中|is|set|adjust(?:ed)?|tune(?:d)?|to|at|level|value|score|of|equals|has|been|was|now|currently|the)*\p{Nd}+(?![\p{Nd}a-z_])/iu;
+const enDimensionLevel =
+  /(?:^|[^a-z])(?:exploration|focus|action|verification|caution|collaboration)(?:(?![:=：])[\s\p{P}\p{S}]|(?<![a-z])(?:has|been|now|currently|of|the)(?![a-z]))*(?:[:=：]|设|成|置|调|整|至|改|配|保持|拉|定|为|到|的|档位?|等级|级别|值|是|等于|当前|分|参数|现在|已|取|数|大|小|高|低|中|(?<![a-z])(?:level|value|score|is|was|set|adjust(?:ed)?|tune(?:d)?|to|at|equals)(?![a-z]))(?:[\s\p{P}\p{S}]|设|成|置|调|整|至|改|配|保持|拉|定|为|到|的|档位?|等级|级别|值|是|等于|当前|分|参数|现在|已|取|数|大|小|高|低|中|(?<![a-z])(?:level|value|score|is|was|set|adjust(?:ed)?|tune(?:d)?|to|at|equals|has|been|now|currently|of|the)(?![a-z]))*\p{Nd}+(?![\p{Nd}a-z_])/iu;
+const hasDimensionLevel = (normalized: string) =>
+  zhDimensionLevel.test(normalized) || enDimensionLevel.test(normalized);
 const normalizeText = (s: string) => s.normalize("NFKC").replace(/\p{Cf}/gu, "");
 export function checkModelData(value: unknown, position: string | null, depth = 0) {
   if (depth > 40) throw Error("Excessive model data nesting");
@@ -29,7 +36,7 @@ export function checkModelData(value: unknown, position: string | null, depth = 
       internal.test(normalized) ||
       looksLikeCredential(normalized) ||
       credential.test(normalized) ||
-      dimensionLevel.test(normalized) ||
+      hasDimensionLevel(normalized) ||
       PresetNameSchema.options.some((name) => normalized.includes(name)) ||
       (position && value.includes(position))
     )
@@ -71,7 +78,7 @@ export function checkModelData(value: unknown, position: string | null, depth = 
         throw Error("Internal model field");
       if (
         (typeof v === "number" || typeof v === "string") &&
-        dimensionLevel.test(normalizeText(`${k}=${v}`))
+        hasDimensionLevel(normalizeText(`${k}=${v}`))
       )
         throw Error("Internal content in model data");
       checkModelData(k, position, depth + 1);

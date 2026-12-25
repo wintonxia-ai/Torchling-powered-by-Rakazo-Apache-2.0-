@@ -352,3 +352,31 @@ it("compacts hyphenated UUID skill IDs in D4 and layers[1] so system prefix stay
     expect(staged[1]).not.toMatch(systemSlotUuidRe);
   }
 });
+it("preserves personal UUID skill names in cut-2 shortened D4 index while staying UUID-free", () => {
+  const rawUuid = "6387a6f3-232f-4447-a696-76c14e316601";
+  const compactUuid = "uuid:6387a6f3232f4447a69676c14e316601";
+  const skills = [
+    ...Array.from({ length: 4 }, (_, i) => ({
+      skill: `builtin:office:s${i}`,
+      name: `默认技能${i}`,
+      description: "说明".repeat(80),
+      priority: 1,
+    })),
+    {
+      skill: rawUuid,
+      name: "W3D个人技能",
+      description: "命中特定问题时输出 CHECK-W3D-OK",
+      priority: 2,
+    },
+    {
+      skill: "extra-overflow-skill",
+      name: "溢出技能",
+      description: "不会被放进五槽",
+      priority: 3,
+    },
+  ];
+  const compiled = compile({ skills });
+  expect(compiled.cutTrace).toContain(2);
+  expect(compiled.slots[4]).toContain(`W3D个人技能 · ${compactUuid}`);
+  expect(compiled.slots[4]).not.toContain(rawUuid);
+});
