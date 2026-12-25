@@ -2,6 +2,7 @@ import type { IncomingMessage } from "node:http";
 import { resolve } from "node:path";
 import type { Duplex } from "node:stream";
 import { localManaged } from "@rakazo/adapters/doc-engine";
+import { LOCAL_BROWSER_WS_PATH } from "@rakazo/adapters/local-browser";
 import { USER_DEVICE_CONNECT_PATH } from "@rakazo/contracts";
 import { docPool } from "@rakazo/db/doc-engine";
 import type { Hono } from "hono";
@@ -21,6 +22,7 @@ import { attachCad, attachCollab, stopCad, yjsPath } from "./collab-runtime.js";
 import type { Mount } from "./status.js";
 
 export const documentPath = "/api/v1/torchling/documents/ws";
+export const localBrowserPath = LOCAL_BROWSER_WS_PATH;
 const subscription = z.strictObject({
   type: z.literal("subscribe"),
   chat: chatBinding.optional(),
@@ -184,8 +186,14 @@ export function upgrade(
   status: Upgrade | undefined,
   hub: { handleUpgrade: Upgrade } | undefined,
   runtime?: Upgrade,
+  localBrowser?: Upgrade,
 ): Upgrade {
   return (req, socket, head) => {
+    if (req.url?.startsWith(`${localBrowserPath}?`)) {
+      socket.once("error", () => socket.destroy());
+      socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+      return;
+    }
     const route =
       req.url === statusPath || req.url === documentPath || req.url === yjsPath
         ? status
@@ -193,12 +201,19 @@ export function upgrade(
           ? runtime
           : req.url === USER_DEVICE_CONNECT_PATH
             ? hub?.handleUpgrade.bind(hub)
-            : undefined;
+            : req.url === localBrowserPath
+              ? localBrowser
+              : undefined;
     if (
       req.method !== "GET" ||
-      ![yjsPath, documentPath, statusPath, connectPath, USER_DEVICE_CONNECT_PATH].includes(
-        req.url ?? "",
-      )
+      ![
+        yjsPath,
+        documentPath,
+        statusPath,
+        connectPath,
+        USER_DEVICE_CONNECT_PATH,
+        localBrowserPath,
+      ].includes(req.url ?? "")
     ) {
       socket.once("error", () => socket.destroy());
       socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
@@ -209,6 +224,7 @@ export function upgrade(
       (req.url !== yjsPath &&
         req.url !== documentPath &&
         req.url !== statusPath &&
+        req.url !== localBrowserPath &&
         !req.headers.authorization)
     )
       return unauthorized(socket);

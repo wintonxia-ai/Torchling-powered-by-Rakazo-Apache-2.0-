@@ -170,6 +170,14 @@ import type { SpaceDeletionDeps } from "./spaces/space-deletion.js";
 import { afterSpaceDeparture } from "./spaces/space-departure.js";
 import { cspReportRoutes } from "./telemetry/csp-report.js";
 import { monitoringRoutes } from "./telemetry/monitoring.js";
+import {
+  createLocalBrowserWsHandler,
+  LOCAL_BROWSER_HTTP_PREFIX,
+  LocalBrowserRelayRegistry,
+  localBrowserForwardSecret,
+  mountLocalBrowserInternalRoutes,
+  resolveAllowedExtensionOrigin,
+} from "./torchling/local-browser/index.js";
 import { mountTorchlingPlatform, torchlingRunHooks } from "./torchling/mount.js";
 import type { Deployment } from "./torchling/stage-a-composition/registry.js";
 import { attachLive, bindRequests } from "./torchling/stage-a-composition/registry.js";
@@ -472,6 +480,16 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   const userDevices = userDeviceHub
     ? new UserDevices({ prisma, forwardSecret: userDeviceSecret, hub: userDeviceHub })
     : undefined;
+  const localBrowserRelay = new LocalBrowserRelayRegistry({
+    verifyWebSession: async (userId, webSessionId) =>
+      Boolean(
+        await prisma.session.findFirst({
+          where: { id: webSessionId, userId, expiresAt: { gt: new Date() } },
+          select: { id: true },
+        }),
+      ),
+  });
+  const localBrowserWs = createLocalBrowserWsHandler({ relay: localBrowserRelay });
   const hooks = runtimeHooks(() => live);
   const deviceSessions = {
     ...hooks,
@@ -480,6 +498,14 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   };
   const directory = await scimDirectory(prisma, env);
   const mcpAuth = await prepareMcpAuthorization(env, prisma);
+  const lifecycleHooks = accountLifecycleHooks({
+    spaceDeletion: workspaceServices,
+    events,
+    billing,
+    pushTokens,
+    workActivities,
+    deviceSessions,
+  });
   const auth = createAuth(prisma, {
     mcpOAuthPlugins: mcpAuth?.plugins,
     directoryProvisioning: Boolean(directory),
@@ -515,14 +541,19 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
         : undefined,
     extraOrigins: [...mobileAuthOrigins(env.nodeEnv), ...env.extraAuthOrigins],
     androidAppCertFingerprints: env.passkeyAndroidCertFingerprints,
-    ...accountLifecycleHooks({
-      spaceDeletion: workspaceServices,
-      events,
-      billing,
-      pushTokens,
-      workActivities,
-      deviceSessions,
-    }),
+    beforeDeleteUser: async (userId) => {
+      localBrowserRelay.revokeByUser(userId, "account_deleted");
+      await lifecycleHooks.beforeDeleteUser?.(userId);
+    },
+    afterDeleteUser: lifecycleHooks.afterDeleteUser,
+    afterDeleteSession: async (session) => {
+      localBrowserRelay.revokeByWebSession(session.userId, session.id, "web_session_deleted");
+      await lifecycleHooks.afterDeleteSession?.(session);
+    },
+    afterReplaceSession: async (previous, session) => {
+      localBrowserRelay.revokeByWebSession(previous.userId, previous.id, "web_session_replaced");
+      await lifecycleHooks.afterReplaceSession?.(previous, session);
+    },
   });
   const oauthTokenUpgrade = auth
     .encryptStoredOAuthTokens()
@@ -595,6 +626,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
         : undefined,
       cloudAgent,
       userDevices: botUserDevices,
+      localBrowser: localBrowserRelay,
       paymentWallet,
       realtime,
       web,
@@ -758,6 +790,14 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     cors({
       origin: (origin, c) => {
         if (isPublicPluginSubmissionPath(c.req.path)) return "*";
+        if (
+          (c.req.path === `${LOCAL_BROWSER_HTTP_PREFIX}/pair/exchange` ||
+            c.req.path === `${LOCAL_BROWSER_HTTP_PREFIX}/revoke-self`) &&
+          origin &&
+          resolveAllowedExtensionOrigin(origin)
+        ) {
+          return origin;
+        }
         if (!origin) return env.webOrigin;
         return isTrustedOrigin(origin, env) ? origin : "";
       },
@@ -856,6 +896,10 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
       trustedOrigin: (origin) => isTrustedOrigin(origin, env),
     });
   }
+  mountLocalBrowserInternalRoutes(app, {
+    relay: localBrowserRelay,
+    forwardSecret: localBrowserForwardSecret(env.encryptionKey),
+  });
   if (messagingInstallations) {
     app.get("/api/v1/messaging/install/slack/callback", (c) => {
       const target = new URL("/messaging/slack/callback", env.webOrigin);
@@ -885,7 +929,14 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   const workbench = { runtime, resolveModel: executor.resolveModel };
   mountTorchlingPlatform(
     app,
-    { pool: jobPool, isolatedDrafts, sessions, routerDeps, workbench },
+    {
+      pool: jobPool,
+      isolatedDrafts,
+      sessions,
+      routerDeps,
+      workbench,
+      localBrowser: localBrowserRelay,
+    },
     { deps: { ...routerDeps, router, encryptionKey: env.encryptionKey }, oauth: mcpAuth },
   );
   mountAccountExportRoute(app, { prisma, auth, artifacts, home });
@@ -977,7 +1028,12 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
     runtime,
     awaitIdle: inMemoryJobs ? () => inMemoryJobs.awaitIdle() : undefined,
     backgroundFailures: inMemoryJobs ? () => inMemoryJobs.failureCounts() : undefined,
-    handleUpgrade: upgrade(live.accept, userDeviceHub, live.native?.accept),
+    handleUpgrade: upgrade(
+      live.accept,
+      userDeviceHub,
+      live.native?.accept,
+      localBrowserWs.handleUpgrade,
+    ),
     stop: (options = {}) => {
       if (!options.letRunsFinish) runDrain.end();
       stopped ??= (async () => {
@@ -993,6 +1049,8 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
         // Handlers still running would otherwise query the pool after it ends.
         const requestsSettled = settleWithTimeout(inFlight.settled(), REQUEST_DRAIN_MS);
         auth.disposeOidcDiscovery();
+        localBrowserWs.close();
+        localBrowserRelay.dispose();
         await userDeviceHub?.close();
         await live.nativeDb?.end();
         await oauthLogins.abortAll();

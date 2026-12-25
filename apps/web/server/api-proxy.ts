@@ -26,6 +26,7 @@ function nativePreviewEnabled() {
 }
 export const API_ROUTES: Readonly<Record<string, boolean>> = {
   "^/api/v1/torchling/documents/ws$": true,
+  "^/api/v1/torchling/local-browser/ws$": true,
   [`^${yjsPath}$`]: true,
   [DEVICE_SOCKET]: true,
   [STATUS_SOCKET]: true,

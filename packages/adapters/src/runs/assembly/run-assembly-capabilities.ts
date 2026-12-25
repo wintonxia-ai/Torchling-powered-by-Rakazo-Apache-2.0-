@@ -23,6 +23,7 @@ import { resolveBotWorkspacePath } from "../../computers/screens/computer-suppor
 import { teamWorkspaceInstruction } from "../../computers/screens/computer-support.prompt.js";
 import { grantedPhones } from "../../devices/registry/paired-phones.js";
 import { PHONE_APP_USAGE_TOOL } from "../../devices/tools/phone-app-usage.tool-definition.js";
+import { isLocalBrowserTriggerAllowed } from "../../local-browser/local-browser-tools.js";
 import { isComfyGatewayConfigured } from "../../media/comfy-gateway-client.js";
 import { resolveAuthorizedComfyTools } from "../../media/comfy-skill-tools.js";
 import type { RunMediaSources } from "../../media/media-sources.js";
@@ -46,6 +47,7 @@ import { backOffRoutineAfterAccountError } from "../../routines/routine-backoff.
 import { pauseRoutineAfterRepeatedFailures } from "../../routines/routine-failure-pause.js";
 import { ROUTINE_MCP_EVENT_NOTE_START } from "../../routines/routine-watch.prompt.js";
 import { filterStrategicInitiativeTools } from "../../routines/strategic-initiative.js";
+import { isPersonalVaultScope } from "../../secrets/vault/vault-access.js";
 import { attachmentText, pdfPages } from "../../storage/attachment-text.js";
 import * as threadFiles from "../../storage/thread-artifacts.js";
 import {
@@ -625,6 +627,25 @@ export async function resolveRunCapabilities(
         )
       )?.length,
   );
+  const localBrowserEnabled = Boolean(
+    deps.localBrowser &&
+      isLocalBrowserTriggerAllowed({
+        trigger: conversationRun.trigger,
+        ownerStartedRun,
+        sourceRole: (origin?.sourceMessage ?? sourceMessage)?.role,
+        runUserId: run.userId,
+        botUserId: bot.userId,
+        groupId: conversationThread.groupId,
+        externalConversationId: conversationThread.externalConversationId,
+        messagingChannelRun: nonOwnerChatRun,
+        ownerComputerRoutine: parts.records.ownerComputerRoutine,
+      }) &&
+      (await isPersonalVaultScope(deps.prisma, {
+        userId: run.userId,
+        spaceId: run.spaceId,
+        botId: bot.id,
+      })),
+  );
   const cloudAgent = await cloudAgentPromise;
   // Revocation blocks new instructions, but existing owned agents still need cleanup.
   const cloudAgentCleanupEnabled = Boolean(
@@ -670,6 +691,7 @@ export async function resolveRunCapabilities(
     userComputerScreen,
     userComputerConnected,
     phoneAppUsage,
+    localBrowserEnabled,
     cloudAgent,
     cloudAgentCleanupEnabled,
   };
@@ -718,6 +740,7 @@ export async function selectRunTools(
     pageBrowserAllowed,
     paymentWalletEnabled,
     phoneAppUsage,
+    localBrowserEnabled,
     sourceMessage,
     userComputerScreen,
     userComputerShell,
@@ -811,6 +834,7 @@ export async function selectRunTools(
         mediaVideoEnabled: Boolean(deps.artifacts && parts.media.video),
         comfyGenerate2dEnabled: comfyAuth.generate2d,
         comfyImageTo3dEnabled: comfyAuth.imageTo3d,
+        localBrowserEnabled,
         paidServicesEnabled: Boolean(paidServices),
         cloudAgentEnabled: Boolean(cloudAgent),
         cloudAgentCleanupEnabled,

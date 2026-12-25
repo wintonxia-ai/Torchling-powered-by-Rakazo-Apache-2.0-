@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Torchling 本机浏览器协同助手</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="container">
+      <header class="header">
+        <div class="title-row">
+          <h1 class="title">Torchling 本机协同</h1>
+          <span id="status-badge" class="badge badge-offline">未连接</span>
+        </div>
+        <p class="subtitle">仅本次会话单域名白名单 · 关闭浏览器自动清零</p>
+      </header>
+
+      <section class="card" aria-label="配对连接">
+        <label class="field-label" for="server-url-input">服务端地址</label>
+        <input
+          id="server-url-input"
+          class="input"
+          type="url"
+          value="https://torchling.com"
+          placeholder="https://torchling.com"
+          autocomplete="off"
+        />
+
+        <label class="field-label" for="pair-code-input">6 位一次性配对码（60 秒有效）</label>
+        <div class="row">
+          <input
+            id="pair-code-input"
+            class="input code-input"
+            type="text"
+            inputmode="numeric"
+            maxlength="6"
+            placeholder="例如 482913"
+            autocomplete="one-time-code"
+          />
+          <button id="pair-btn" class="btn btn-primary" type="button">配对连接</button>
+        </div>
+
+        <p id="session-meta" class="meta"></p>
+      </section>
+
+      <section class="card" aria-label="站点会话授权">
+        <div class="section-head">
+          <span class="section-title">当前标签页站点</span>
+          <span id="current-origin" class="origin-pill">检测中...</span>
+        </div>
+        <button id="allow-origin-btn" class="btn btn-secondary btn-full" type="button">
+          授权当前站点（仅本次会话）
+        </button>
+
+        <div class="list-wrap">
+          <div class="list-title">本次会话已授权站点</div>
+          <ul id="allowed-origins-list" class="origin-list"></ul>
+        </div>
+      </section>
+
+      <p id="feedback-box" class="feedback" role="status" aria-live="polite"></p>
+
+      <footer class="footer">
+        <button id="emergency-stop-btn" class="btn btn-danger btn-full" type="button">
+          立即断连并撤销授权（Alt+Shift+X）
+        </button>
+      </footer>
+    </main>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

@@ -122,7 +122,7 @@ https://{$RAKAZO_HOST:app.example.com} {
 				import socket yjsGet
 			}
 		}
-		@channels path /api/devices/connect /api/v1/torchling/stage-a/status /api/v1/torchling/documents/ws
+		@channels path /api/devices/connect /api/v1/torchling/stage-a/status /api/v1/torchling/documents/ws /api/v1/torchling/local-browser/ws
 		handle @channels {
 			route {
 				header >Cache-Control no-store

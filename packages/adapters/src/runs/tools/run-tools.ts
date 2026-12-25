@@ -28,6 +28,8 @@ import { argumentGiven } from "../../bots/update-bot-patch.js";
 import { phoneAppUsage } from "../../devices/tools/phone-app-usage.js";
 import { PHONE_APP_USAGE_TOOL } from "../../devices/tools/phone-app-usage.tool-definition.js";
 import { docTools } from "../../doc-engine/run-doc-tools.js";
+import { LOCAL_BROWSER_TOOL_NAMES } from "../../local-browser/local-browser.tool-definition.js";
+import { localBrowserToolHandlers } from "../../local-browser/local-browser-tools.js";
 import { listChatTranscripts, readChatMeeting } from "../../meetings/meeting-chat.js";
 import {
   meetingTranscriptArgs,
@@ -145,6 +147,7 @@ const TOOL_HANDLERS = new Map<string, ToolHandler>([
   ...personalCalendarTools.map(({ name }) => [name, calendarTool] as const),
   [PHONE_APP_USAGE_TOOL, phoneAppUsage],
   ...[...PAGE_BROWSER_TOOL_NAMES].map((name) => [name, pageBrowserTool] as const),
+  ...Object.entries(localBrowserToolHandlers),
 ]);
 
 export function toolHandler(name: string): ToolHandler {
@@ -626,6 +629,17 @@ async function dispatchTool(
   if (PAGE_BROWSER_TOOL_NAMES.has(name) && !ctx.computer.pageBrowserAllowed) {
     return refuse(
       refusal("page_browser_unavailable", "Page browser is unavailable on this computer."),
+    );
+  }
+  if (
+    LOCAL_BROWSER_TOOL_NAMES.has(name) &&
+    !ctx.tools.offered.some((tool) => tool.name === name && !tool.route)
+  ) {
+    return refuse(
+      Object.assign(
+        refusal("E_SPACE_FORBIDDEN", "本机 Chrome 协同仅限个人零同行私有空间的本人交互对话使用。"),
+        { code: "E_SPACE_FORBIDDEN" as const },
+      ),
     );
   }
   if (IMAGE_RETURNING_COMPUTER_TOOLS.has(name) && !ctx.computer.acceptsImages) {

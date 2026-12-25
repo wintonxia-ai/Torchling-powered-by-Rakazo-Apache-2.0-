@@ -2,6 +2,7 @@ import type { ConnectorTool } from "@rakazo/adapter-kit";
 import { FLEET_TOOL_NAMES } from "@rakazo/contracts";
 import { phoneAppUsageTool } from "../devices/tools/phone-app-usage.tool-definition.js";
 import { documentTools } from "../doc-engine/doc-tools.tool-definition.js";
+import { localBrowserTools } from "../local-browser/local-browser.tool-definition.js";
 import { meetingTranscriptTool } from "../meetings/meeting-chat.tool-definition.js";
 import { personalCalendarTools } from "../personal-calendar/personal-calendar.tool-definition.js";
 import { computerTools } from "./builtin-computer.tool-definition.js";
@@ -45,6 +46,7 @@ export const builtinAgentTools: ConnectorTool[] = [
   },
   ...documentTools,
   ...computerTools,
+  ...localBrowserTools,
   ...conversationTools,
   meetingTranscriptTool,
   ...serviceTools,

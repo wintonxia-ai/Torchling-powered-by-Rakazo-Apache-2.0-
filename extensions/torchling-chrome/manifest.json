@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "Torchling 本机浏览器协同助手",
+  "short_name": "Torchling",
+  "version": "0.1.0",
+  "description": "受控会话白名单与端到端签名的 Torchling 本机 Chrome 协同扩展。",
+  "minimum_chrome_version": "116",
+  "permissions": ["activeTab", "scripting", "storage", "tabs"],
+  "optional_host_permissions": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],
+  "background": {
+    "service_worker": "service-worker.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "Torchling 本机协同"
+  },
+  "commands": {
+    "emergency-stop": {
+      "suggested_key": {
+        "default": "Alt+Shift+X",
+        "mac": "Alt+Shift+X"
+      },
+      "description": "100ms 立即断连并撤销全部站点授权"
+    }
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none';"
+  }
+}

@@ -13,6 +13,7 @@ import {
   useState,
 } from "react";
 import { Link } from "react-router-dom";
+import { LocalBrowserTopBarControl } from "../../components/local-browser/LocalBrowserTopBarControl";
 import { SkillReadScope } from "../../components/messages/SkillReadReceipt";
 import { DeskFiles } from "../../components/rich-preview/ChatFileZone";
 import { enterpriseDictation } from "../../lib/calls/dictation";
@@ -540,13 +541,21 @@ export function WorkbenchChatArea({
                   activeSnapshot?.threadId === active.threadId &&
                   !activeSnapshot.groupId &&
                   (!activeSnapshot.botId || activeSnapshot.botId === active.id) ? (
-                    <ManagedDesktop
-                      key={active.id}
-                      uid={userId}
-                      botId={active.id}
-                      spaceId={active.spaceId}
-                      chat
-                    />
+                    <>
+                      <ManagedDesktop
+                        key={active.id}
+                        uid={userId}
+                        botId={active.id}
+                        spaceId={active.spaceId}
+                        chat
+                      />
+                      <LocalBrowserTopBarControl
+                        key={`local-browser:${active.spaceId}`}
+                        uid={userId}
+                        spaceId={active.spaceId}
+                        isPersonalSpace={!isSharedOrPublicBot}
+                      />
+                    </>
                   ) : null
                 }
                 embeddedActions={

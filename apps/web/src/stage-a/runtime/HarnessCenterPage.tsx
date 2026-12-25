@@ -1,6 +1,7 @@
 import { Button, SectionHeading } from "@rakazo/ui-web";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { LocalBrowserSettingsCard } from "../../components/local-browser/LocalBrowserSettingsCard";
 import { useEventListener } from "../../lib/use-event-listener";
 import { AgentConfigPanel, controls } from "./AgentConfigPanel";
 import { BotBindingSection } from "./BotBindingSection";
@@ -127,6 +128,7 @@ function Workspace({
               />
             ))}
           <ManagedDesktops uid={data.uid} bots={data.bots} />
+          <LocalBrowserSettingsCard uid={data.uid} spaceId={data.homeSpaceId} />
           <ComputerResourceSection {...{ center, data, selected, select, local, open, setOpen }} />
           <section
             ref={panel}

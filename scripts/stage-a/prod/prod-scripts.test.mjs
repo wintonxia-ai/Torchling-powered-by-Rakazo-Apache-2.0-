@@ -489,6 +489,7 @@ test("compose binds the API to verified TLS and isolates worker credentials", ()
     "/api/devices/connect",
     "/api/v1/torchling/stage-a/status",
     "/api/v1/torchling/documents/ws",
+    "/api/v1/torchling/local-browser/ws",
     "/api/v1/torchling/stage-a/runtime*",
     "/internal/",
     "/health",

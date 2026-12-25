@@ -33,6 +33,11 @@ import {
   phoneAppUsageArgs,
 } from "../../devices/tools/phone-app-usage.tool-definition.js";
 import { sanitizeConnectorError } from "../../integrations/connector-safety.js";
+import {
+  LOCAL_BROWSER_BLIND_FILL_TOOL,
+  LOCAL_BROWSER_TOOL_NAMES,
+} from "../../local-browser/local-browser.tool-definition.js";
+import { verifyLocalBrowserRunAccess } from "../../local-browser/local-browser-tools.js";
 import { paidRequestEffect, restorePaidRequest } from "../../payments/paid-request.js";
 import type { PurchaseApproval, UncheckedPress } from "../../payments/purchase-gate.js";
 import {
@@ -477,6 +482,12 @@ export async function prepareToolRequest(
     const refused = await ownerDeviceRefusal(ctx, "computer");
     if (refused) return refusal("user_computer_unavailable", refused);
   }
+  if (LOCAL_BROWSER_TOOL_NAMES.has(name)) {
+    const access = await verifyLocalBrowserRunAccess(ctx, executionId);
+    if (!access.ok) {
+      return Object.assign(refusal(access.code, access.error), { code: access.code });
+    }
+  }
   if (name === PHONE_APP_USAGE_TOOL) {
     const owner = ctx.source.userComputerOwner;
     if (!owner || isSubagentToolExecution(executionId))
@@ -743,6 +754,29 @@ export async function prepareToolRequest(
       givenLogin !== undefined
     )
       request.effectRequest = args;
+  }
+  if (name === LOCAL_BROWSER_BLIND_FILL_TOOL) {
+    const { loginApproval: givenLogin, ...rest } = args;
+    args = rest;
+    const syntheticActions =
+      typeof rest.secret === "string" && typeof rest.field === "string"
+        ? [{ kind: "fill_secret", secret: rest.secret, field: rest.field }]
+        : [];
+    const loginUse = await askingLoginUse(
+      ctx,
+      syntheticActions,
+      nextApprovedTool === name,
+      givenLogin,
+    );
+    if (loginUse && "error" in loginUse) return loginUse;
+    if (loginUse) {
+      args = { ...args, loginApproval: loginUse };
+      request.loginUse = loginUse;
+      request.fleetSummary = loginUseSummary(loginUse);
+    }
+    if (request.loginUse || givenLogin !== undefined) {
+      request.effectRequest = args;
+    }
   }
   request.args = args;
   if (

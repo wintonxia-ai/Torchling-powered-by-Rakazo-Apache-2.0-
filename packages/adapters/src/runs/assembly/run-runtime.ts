@@ -52,6 +52,7 @@ import { createConnectorStack } from "../../integrations/connector-registry.js";
 import type { RemoteConnectorDependencies } from "../../integrations/installed-connectors.js";
 import { InstalledConnectorProvider } from "../../integrations/installed-connectors.js";
 import { IntegrationProviderSettings } from "../../integrations/integration-provider-settings.js";
+import { createLocalBrowserForwardClientFromEnv } from "../../local-browser/forward-client.js";
 import type { Signer } from "../../mcp/dual-mode-auth.js";
 import { externalSigner } from "../../mcp/dual-mode-auth.js";
 import { McpEventClient } from "../../mcp/events/event-client.js";
@@ -472,6 +473,8 @@ export function createRunRuntime(
       : undefined,
     messagingDelivery,
     web: executorDeps.web ?? createWebProvider(),
+    localBrowser:
+      executorDeps.localBrowser ?? createLocalBrowserForwardClientFromEnv(env.encryptionKey),
   });
   const pageRevisions = createPageRevisions({
     prisma: deps.prisma,

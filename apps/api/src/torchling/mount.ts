@@ -97,6 +97,11 @@ import { mountAiMeetings } from "./ai-meetings.js";
 import { mountTorchlingDirectoryGrants } from "./directory-grants/index.js";
 import { localOrcaHostEnabled } from "./execution/local-orca-policy.js";
 import { mountGovernanceEvidence } from "./governance-evidence.js";
+import {
+  LocalBrowserRelayRegistry,
+  mountLocalBrowserRoutes,
+  resolveAllowedExtensionOrigin,
+} from "./local-browser/index.js";
 import { registerWavePool } from "./wave5/pool-role.js";
 import { mountWave5P1 } from "./wave5/routes-p1.js";
 import { mountWave5P2 } from "./wave5/routes-p2.js";
@@ -150,6 +155,7 @@ import { mountViews } from "./stage-a-composition/views.js";
 
 type Platform = {
   workbench?: WorkbenchRuntime;
+  localBrowser?: LocalBrowserRelayRegistry;
   pool: Pool | undefined;
   isolatedDrafts: boolean;
   flags?: Pick<TorchlingRuntimeFlags, "customerPortal">;
@@ -737,6 +743,7 @@ export function mountTorchlingPlatform(
     sessions,
     routerDeps,
     workbench,
+    localBrowser,
     extensions = [],
   }: Platform,
   botAccess?: {
@@ -864,7 +871,7 @@ export function mountTorchlingPlatform(
           matchedRoutes(c).some(
             ({ method, path }) =>
               method !== "ALL" &&
-              /^\/api\/(?:torchling\/(?:work|work-overview|work-cards|work-intents|object-grants|routines|schedule|reschedules|replans|attempts|goals|space-budget|groups|devices)|v1\/torchling\/(?:dialogues|desk-files|bots|workspaces\/members|workbench|connected|documents|org|customer|file-spaces|storage|public-bots|ai-orgs|bot-access|project-admins|projects|work|work-decisions|bot-skills|stage-a|personal-positions|goals))(?:\/|$)/.test(
+              /^\/api\/(?:torchling\/(?:work|work-overview|work-cards|work-intents|object-grants|routines|schedule|reschedules|replans|attempts|goals|space-budget|groups|devices)|v1\/torchling\/(?:dialogues|desk-files|bots|workspaces\/members|workbench|connected|documents|org|customer|file-spaces|storage|public-bots|ai-orgs|bot-access|project-admins|projects|work|work-decisions|bot-skills|stage-a|personal-positions|goals|local-browser))(?:\/|$)/.test(
                 path,
               ),
           ))
@@ -902,6 +909,24 @@ export function mountTorchlingPlatform(
     const from = c.req.header("origin");
     const media = c.req.header("content-type")?.split(";")[0]?.trim();
     const write = !["GET", "HEAD", "OPTIONS"].includes(method);
+    const localBrowserExt =
+      (route === "local-browser/pair/exchange" || route === "local-browser/revoke-self") &&
+      method === "POST";
+    if (localBrowserExt) {
+      if (c.req.raw.headers.has("cookie"))
+        return c.json(
+          {
+            error: "Cookies are not permitted on extension endpoints",
+            code: "E_PAIR_INVALID_OR_EXPIRED",
+          },
+          400,
+        );
+      if (!resolveAllowedExtensionOrigin(from))
+        return c.json({ error: "请求来源无效", code: "INVALID_ORIGIN" }, 403);
+      if (media !== "application/json")
+        return c.json({ error: "需要 JSON 请求", code: "JSON_REQUIRED" }, 415);
+      return next();
+    }
     // Service credentials and signed webhooks never borrow a browser session.
     const draft =
       draftPool && matchedRoutes(c).some((r) => draftEndpoints.has(`${r.method} ${r.path}`));
@@ -1298,6 +1323,11 @@ export function mountTorchlingPlatform(
             : null;
         },
       },
+    });
+    mountLocalBrowserRoutes(app, {
+      prisma,
+      relay: localBrowser ?? new LocalBrowserRelayRegistry({ disableSweepTimer: true }),
+      session: sameSession,
     });
   }
   mountAiOrganizations(app, prisma, origin, sameSession);

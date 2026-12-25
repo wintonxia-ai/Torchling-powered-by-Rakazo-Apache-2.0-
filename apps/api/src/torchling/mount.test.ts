@@ -740,7 +740,7 @@ it("wires the guarded public API once at its original position in app.ts", () =>
   expect(source).toContain(
     "mountRpcRoute(app,router,requestSession,env);" +
       "constworkbench={runtime,resolveModel:executor.resolveModel};" +
-      "mountTorchlingPlatform(app,{pool:jobPool,isolatedDrafts,sessions,routerDeps,workbench}," +
+      "mountTorchlingPlatform(app,{pool:jobPool,isolatedDrafts,sessions,routerDeps,workbench,localBrowser:localBrowserRelay,}," +
       "{deps:{...routerDeps,router,encryptionKey:env.encryptionKey},oauth:mcpAuth},);" +
       "mountAccountExportRoute(app,",
   );
@@ -794,6 +794,11 @@ it.each([
             "GET /api/v1/dual-mode/file-pointers/:token",
             "POST /api/v1/dual-mode/events/inbound",
             "GET /api/v1/dual-mode/bindings/:bindingId/snapshot",
+            "GET /api/v1/torchling/local-browser/status",
+            "POST /api/v1/torchling/local-browser/pair",
+            "POST /api/v1/torchling/local-browser/pair/exchange",
+            "POST /api/v1/torchling/local-browser/revoke",
+            "POST /api/v1/torchling/local-browser/revoke-self",
           );
           const before = legacy.indexOf("GET /api/v1/torchling/workspaces");
           expect(before).toBeGreaterThanOrEqual(0);
@@ -1234,4 +1239,45 @@ it("checks project signatures over the original body without borrowing an employ
   expect(valid.headers.get("cache-control")).toBe("no-store");
   expect(requestSession).not.toHaveBeenCalled();
   expect(verifyApiKey).not.toHaveBeenCalled();
+});
+
+it("enforces local-browser extension guard rules without borrowing browser cookies", async () => {
+  const { app, auth } = fixture();
+  const extOrigin = "chrome-extension://abcdefghijklmnopabcdefghijklmnop";
+
+  // Web /pair rejects bad Origin
+  const badPairOrigin = await app.request(`${prefix}local-browser/pair`, {
+    method: "POST",
+    headers: { origin: "https://evil.example.test", "content-type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  expect(badPairOrigin.status).toBe(403);
+  expect(await badPairOrigin.json()).toMatchObject({ code: "INVALID_ORIGIN" });
+
+  // Extension /pair/exchange rejects non-extension Origin
+  const badExtOrigin = await app.request(`${prefix}local-browser/pair/exchange`, {
+    method: "POST",
+    headers: { origin: "https://evil.example.test", "content-type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  expect(badExtOrigin.status).toBe(403);
+  expect(await badExtOrigin.json()).toMatchObject({ code: "INVALID_ORIGIN" });
+
+  // Extension /pair/exchange rejects Cookie header
+  const cookieExchange = await app.request(`${prefix}local-browser/pair/exchange`, {
+    method: "POST",
+    headers: { origin: extOrigin, cookie: "session=abc", "content-type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  expect(cookieExchange.status).toBe(400);
+
+  // Extension /pair/exchange with valid chrome-extension:// origin bypasses tenant cookie check
+  const allowedExchange = await app.request(`${prefix}local-browser/pair/exchange`, {
+    method: "POST",
+    headers: { origin: extOrigin, "content-type": "application/json" },
+    body: JSON.stringify({ code: "000000" }),
+  });
+  expect(allowedExchange.status).toBe(400);
+  expect(await allowedExchange.json()).toMatchObject({ code: "E_PAIR_INVALID_OR_EXPIRED" });
+  expect(auth.api.getSession).not.toHaveBeenCalled();
 });

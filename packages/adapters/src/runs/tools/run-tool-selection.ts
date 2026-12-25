@@ -13,6 +13,12 @@ import {
 import { companyWorkspaceOrg } from "@rakazo/db";
 import { selectCloudAgentTools } from "../../cloud-agents/cloud-agent-tools-select.js";
 import { PHONE_APP_USAGE_TOOL } from "../../devices/tools/phone-app-usage.tool-definition.js";
+import {
+  LOCAL_BROWSER_ACT_TOOL,
+  LOCAL_BROWSER_BLIND_FILL_TOOL,
+  LOCAL_BROWSER_SNAPSHOT_TOOL,
+  LOCAL_BROWSER_TOOL_NAMES,
+} from "../../local-browser/local-browser.tool-definition.js";
 import { READ_MEETING_TRANSCRIPT } from "../../meetings/meeting-chat.tool-definition.js";
 import { selectMemoryTools } from "../../memory/memory-tools.js";
 import { filterImageReturningComputerTools } from "../../models/model-vision.js";
@@ -73,6 +79,7 @@ export const READ_ONLY_AGENT_TOOLS = new Set([
   "web_search",
   "web_fetch",
   "browser_snapshot",
+  LOCAL_BROWSER_SNAPSHOT_TOOL,
   "list_secrets",
   "cloud_agent_status",
   "purchase_status",
@@ -158,6 +165,9 @@ const BACKGROUND_DROPPED_TOOL_NAMES: ReadonlySet<string> = new Set([
   "generate_video",
   "comfy_generate_2d",
   "comfy_image_to_3d",
+  LOCAL_BROWSER_SNAPSHOT_TOOL,
+  LOCAL_BROWSER_ACT_TOOL,
+  LOCAL_BROWSER_BLIND_FILL_TOOL,
 ]);
 
 /** Delegation stays one level deep; account settings and direct replies remain the parent's. */
@@ -173,6 +183,9 @@ export const SUBAGENT_HIDDEN_TOOLS: ReadonlySet<string> = new Set([
   "feedback",
   "comfy_generate_2d",
   "comfy_image_to_3d",
+  LOCAL_BROWSER_SNAPSHOT_TOOL,
+  LOCAL_BROWSER_ACT_TOOL,
+  LOCAL_BROWSER_BLIND_FILL_TOOL,
 ]);
 
 /** Cross-owner agent connections only exist for chat-linked bots, in turns that can talk. */
@@ -253,6 +266,8 @@ export function selectBuiltinToolsForRun(options: {
   comfyGenerate2dEnabled?: boolean;
   /** Local Comfy image-to-3D enabled only when gateway is configured and Bot holds active SK-702. */
   comfyImageTo3dEnabled?: boolean;
+  /** Local Chrome extension bridge enabled only in the owner's zero-peer personal workspace. */
+  localBrowserEnabled?: boolean;
   /** The deployment configured paid data services. */
   paidServicesEnabled?: boolean;
   messagingChannelRun: boolean;
@@ -355,6 +370,13 @@ export function selectBuiltinToolsForRun(options: {
       (options.userComputer || tool.name !== "user_computer_shell") &&
       (options.userComputer || options.userComputerScreen || tool.name !== "user_computer_list") &&
       (options.userComputerScreen || !USER_COMPUTER_SCREEN_TOOLS.has(tool.name)) &&
+      (!LOCAL_BROWSER_TOOL_NAMES.has(tool.name) ||
+        (Boolean(options.localBrowserEnabled) &&
+          ownerStartedRun &&
+          (options.trigger === "user" || options.trigger === "follow_up") &&
+          !options.ownPromptOnly &&
+          !options.groupId &&
+          !options.messagingChannelRun)) &&
       (options.phoneAppUsage || tool.name !== PHONE_APP_USAGE_TOOL) &&
       // Already on a call, or reached through a messaging channel that cannot ring.
       ((options.phoneCallsEnabled &&

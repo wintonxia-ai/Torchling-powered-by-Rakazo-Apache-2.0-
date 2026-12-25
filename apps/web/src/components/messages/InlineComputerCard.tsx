@@ -1,11 +1,16 @@
 import type { ComputerStatus, MessageBlock } from "@rakazo/contracts";
-import { Badge, Button, Spinner } from "@rakazo/ui-web";
+import { Badge, Button, Spinner, toast } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
-import { Globe, Maximize2, Monitor, Moon } from "lucide-react";
+import { Globe, Laptop, Maximize2, Monitor, Moon, OctagonX } from "lucide-react";
 import { memo, useState } from "react";
 import { runsOnUserMachine } from "../../lib/computers/computer-sandbox";
 import { rpcForSpace } from "../../lib/query/rpc";
 import { DesktopScreen } from "../../stage-a/runtime/ManagedDesktop";
+import {
+  getFriendlyLocalBrowserError,
+  useLocalBrowserStatus,
+  useRevokeLocalBrowser,
+} from "../local-browser/client";
 
 export type InlineComputerRpc = Pick<
   ReturnType<typeof rpcForSpace>["computer"],
@@ -25,6 +30,8 @@ export interface ComputerToolSummary {
   hasBrowser: boolean;
   hasComputer: boolean;
   callCount: number;
+  hasLocalBrowser: boolean;
+  localBrowserStepCount: number;
 }
 
 const STATUS_STALE_TIME_MS = 10_000;
@@ -45,18 +52,49 @@ function normalizeToolToken(raw: string): string {
     .replace(/[\s-]+/g, "_");
 }
 
-function classifyComputerTool(raw: string): "browser" | "computer" | null {
+function classifyComputerTool(raw: string): "browser" | "computer" | "local_browser" | null {
   if (typeof raw !== "string") return null;
   const token = normalizeToolToken(raw);
   if (!token || token.startsWith("user_computer")) return null;
+  if (token === "local_browser" || token.startsWith("local_browser_")) return "local_browser";
   if (token === "browser" || token.startsWith("browser_")) return "browser";
   if (token === "computer" || token.startsWith("computer_")) return "computer";
   if (EXACT_COMPUTER_TOOLS.has(token)) return "browser";
   return null;
 }
 
+function buildToolSummary(
+  hasBrowser: boolean,
+  hasComputer: boolean,
+  callCount: number,
+  localBrowserStepCount: number,
+): ComputerToolSummary {
+  const matched = hasBrowser || hasComputer;
+  if (localBrowserStepCount > 0) {
+    return {
+      matched,
+      hasBrowser,
+      hasComputer,
+      callCount,
+      hasLocalBrowser: true,
+      localBrowserStepCount,
+    };
+  }
+  const summary = {
+    matched,
+    hasBrowser,
+    hasComputer,
+    callCount,
+  };
+  Object.defineProperties(summary, {
+    hasLocalBrowser: { value: false, enumerable: false },
+    localBrowserStepCount: { value: 0, enumerable: false },
+  });
+  return summary as ComputerToolSummary;
+}
+
 /**
- * Detect whether an assistant message invoked cloud browser or cloud computer tools.
+ * Detect whether an assistant message invoked cloud browser/computer or local Chrome extension tools.
  * Inspects only tool names/labels and step counts; never inspects or returns tool arguments,
  * outputs, or secret payloads.
  */
@@ -64,11 +102,12 @@ export function extractComputerToolSummary(
   blocks: readonly MessageBlock[] | null | undefined,
 ): ComputerToolSummary {
   if (!blocks?.length) {
-    return { matched: false, hasBrowser: false, hasComputer: false, callCount: 0 };
+    return buildToolSummary(false, false, 0, 0);
   }
   let hasBrowser = false;
   let hasComputer = false;
   let callCount = 0;
+  let localBrowserStepCount = 0;
 
   for (const block of blocks) {
     if (block.kind === "steps") {
@@ -77,14 +116,23 @@ export function extractComputerToolSummary(
         const kind =
           classifyComputerTool(rawTool ?? step.label) ?? classifyComputerTool(step.label);
         if (!kind) continue;
+        const stepCount = typeof step.count === "number" && step.count > 0 ? step.count : 1;
+        if (kind === "local_browser") {
+          localBrowserStepCount += stepCount;
+          continue;
+        }
         if (kind === "browser") hasBrowser = true;
         else hasComputer = true;
-        callCount += typeof step.count === "number" && step.count > 0 ? step.count : 1;
+        callCount += stepCount;
       }
     } else if (block.kind === "progress" && Array.isArray(block.pendingToolNames)) {
       for (const name of block.pendingToolNames) {
         const kind = classifyComputerTool(name);
         if (!kind) continue;
+        if (kind === "local_browser") {
+          localBrowserStepCount += 1;
+          continue;
+        }
         if (kind === "browser") hasBrowser = true;
         else hasComputer = true;
         callCount += 1;
@@ -92,12 +140,7 @@ export function extractComputerToolSummary(
     }
   }
 
-  return {
-    matched: hasBrowser || hasComputer,
-    hasBrowser,
-    hasComputer,
-    callCount,
-  };
+  return buildToolSummary(hasBrowser, hasComputer, callCount, localBrowserStepCount);
 }
 
 export function hasComputerToolCall(blocks: readonly MessageBlock[] | null | undefined): boolean {
@@ -132,8 +175,118 @@ export interface InlineComputerCardProps {
 export const InlineComputerCard = memo(function InlineComputerCard(props: InlineComputerCardProps) {
   if (props.enabled === false) return null;
   const summary = extractComputerToolSummary(props.blocks);
-  if (!summary.matched) return null;
-  return <InlineComputerCardBody {...props} summary={summary} />;
+  if (!summary.matched && !summary.hasLocalBrowser) return null;
+  return (
+    <>
+      {summary.hasLocalBrowser && (
+        <InlineLocalBrowserCard
+          uid={props.uid}
+          spaceId={props.spaceId}
+          stepCount={summary.localBrowserStepCount}
+        />
+      )}
+      {summary.matched && <InlineComputerCardBody {...props} summary={summary} />}
+    </>
+  );
+});
+
+const InlineLocalBrowserCard = memo(function InlineLocalBrowserCard({
+  uid,
+  spaceId,
+  stepCount,
+}: {
+  uid?: string | null;
+  spaceId: string;
+  stepCount: number;
+}) {
+  const statusQuery = useLocalBrowserStatus({
+    uid,
+    spaceId,
+    enabled: Boolean(uid && spaceId),
+  });
+  const revokeMutation = useRevokeLocalBrowser({ uid, spaceId });
+
+  const status = statusQuery.data;
+  const connected = Boolean(status?.connected);
+  const unavailable = status?.available === false;
+
+  const statusLabel = connected ? "已连接" : unavailable ? "未启用" : "未连接";
+  const statusBadgeClass = connected ? "border-tone-jade/30 bg-tone-jade/10 text-tone-jade" : "";
+
+  const handleEmergencyStop = () => {
+    revokeMutation.mutate(
+      { sessionId: status?.sessionId, reason: "emergency_stop" },
+      {
+        onSuccess: () => {
+          toast.success("已断连并撤销本机 Chrome 全部站点授权");
+        },
+        onError: (error) => {
+          toast.error(
+            getFriendlyLocalBrowserError(error, "急停请求未完成，请重试或按 Alt+Shift+X"),
+          );
+        },
+      },
+    );
+  };
+
+  return (
+    <section
+      aria-label="本机 Chrome 执行"
+      data-testid="inline-local-browser-card"
+      data-local-browser-state={
+        connected ? "connected" : unavailable ? "unavailable" : "disconnected"
+      }
+      className="mt-2 w-full min-w-0 max-w-full overflow-hidden rounded-xl border border-border bg-card/90 p-3 text-body-sm shadow-xs sm:max-w-[460px]"
+    >
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <Laptop aria-hidden className="size-4 shrink-0 text-tone-jade" />
+          <span className="truncate font-semibold text-foreground">本机 Chrome 执行</span>
+          <Badge
+            variant="secondary"
+            data-testid="inline-local-browser-source-badge"
+            className="shrink-0"
+          >
+            本机 Chrome
+          </Badge>
+        </div>
+        <Badge
+          variant="outline"
+          data-testid="inline-local-browser-status"
+          className={`shrink-0 ${statusBadgeClass}`}
+        >
+          {statusLabel}
+        </Badge>
+      </div>
+
+      <div className="mt-2.5 flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2">
+        <div className="min-w-0 flex-1 space-y-0.5 text-caption text-muted-foreground">
+          <p data-testid="inline-local-browser-steps" className="font-medium text-foreground">
+            本次调用 {stepCount} 步本机浏览器操作
+          </p>
+          <p className="break-all">
+            {connected && status?.activeOrigin
+              ? `当前受控站点：${status.activeOrigin}`
+              : "独立于大庆云电脑，仅在本次会话授权域名运行"}
+          </p>
+        </div>
+        {connected && (
+          <Button
+            type="button"
+            size="sm"
+            variant="destructive"
+            data-testid="inline-local-browser-stop"
+            disabled={revokeMutation.isPending}
+            onClick={handleEmergencyStop}
+            className="shrink-0"
+          >
+            <OctagonX aria-hidden className="size-3.5" />
+            {revokeMutation.isPending ? "断连中…" : "立即断连"}
+          </Button>
+        )}
+      </div>
+    </section>
+  );
 });
 
 const InlineComputerCardBody = memo(function InlineComputerCardBody({
@@ -245,6 +398,13 @@ const InlineComputerCardBody = memo(function InlineComputerCardBody({
             <Monitor aria-hidden className="size-4 shrink-0 text-tone-jade" />
           )}
           <span className="truncate font-semibold text-foreground">云电脑实时画面</span>
+          <Badge
+            variant="secondary"
+            data-testid="inline-computer-source-badge"
+            className="shrink-0"
+          >
+            大庆云电脑
+          </Badge>
           <span className="hidden truncate rounded-md bg-muted px-1.5 py-0.5 text-caption text-muted-foreground sm:inline">
             {toolTagText}
           </span>
