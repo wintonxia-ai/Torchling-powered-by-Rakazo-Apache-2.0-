@@ -39,6 +39,7 @@ Torchling 炬灵面向希望建设自有 AI 组织的个人与企业。系统以
 - **托管云电脑、本机绑定与加密保管库**：为个人 AI 助手分配独立容器化托管云电脑（闲置自动休眠），或通过 Torchling CLI（Windows x64，支持 Codex / 小米 MiMo / DSH / Cursor）连接本机工作站；内置加密保管库支持网站凭证安全盲填、TOTP 验证码与「只读旁观 ↔ 接管控制 ↔ 交还助手」人机切换。
 - **企业统一云模型池与成本管控**：集中接入主流云模型渠道并设置月度人民币（RMB）预算硬顶与用量对账；中文向量检索与语音 STT/TTS 全程本地运行，知识数据不出企业。
 - **原生工作台与日常协作工具**：支持 `/` 四类快捷指令（压缩上下文、目标、教它做任务、计划）、长对话智能上下文压缩、划词「添加到聊天（`Ctrl+L`）」、原生邮件与日程管理及结构化 AI 会议。
+- **TorchLink 炬联**：开源的企业 Bot 身份与邮件平台，覆盖邮件、日历、联系人与「我的 Bot」。可在 [https://link.torchling.com/](https://link.torchling.com/) 独立运行，也可经 `@torchlink/torchling-mount` 以纯 React 方式嵌入炬灵。详见 [docs/public/torchlink.md](./docs/public/torchlink.md)。
 - **红蓝双轨 AI 进化组织**：由进化官提出改进方案、独立进化评测官执行审查，全程留存不可篡改审计日志，用户掌握暂停与解散主权。
 
 ---
@@ -153,6 +154,7 @@ pnpm dev
 | 私有化部署、隔离安全与合规说明 | [docs/public/self-hosting-security.md](./docs/public/self-hosting-security.md) |
 | 企业与开发者常见问题（FAQ） | [docs/public/faq.md](./docs/public/faq.md) |
 | 开源许可、上游致谢与数据隐私边界 | [docs/public/attribution-and-privacy.md](./docs/public/attribution-and-privacy.md) |
+| TorchLink 炬联：企业 Bot 身份与邮件平台 | [docs/public/torchlink.md](./docs/public/torchlink.md) |
 | 14 章在线图解操作手册 | [www.torchling.com/explore/](https://www.torchling.com/explore/) |
 
 ---
@@ -193,6 +195,7 @@ Torchling 炬灵遵循 **[Apache License 2.0](./LICENSE)** 开源发布，第三
 
 - **[Rakazo](https://github.com/elie222/rakazo)**（Apache License 2.0）：本项目最初基于上游开源项目 Rakazo 衍生建设。
 - **ONLYOFFICE Docs Community Edition**：严格遵循其开源许可边界，以未修改原版镜像方式在独立进程与独立文档域运行集成。
+- **TorchLink 炬联**（Apache License 2.0）：企业 Bot 身份与邮件平台。自建邮局内核采用官方未修改的 Stalwart 社区版独立容器（AGPLv3），与炬联主程序跨进程通信。
 - **TipTap、Yjs、PostgreSQL、Hono、oRPC、Better Auth** 及所有相关开源贡献者。
 
 完整开源合规与数据隐私边界见 [开源许可、上游致谢与隐私边界](./docs/public/attribution-and-privacy.md)。
