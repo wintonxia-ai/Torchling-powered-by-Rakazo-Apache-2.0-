@@ -38,6 +38,10 @@ import {
   resolveCompletionMaxTokens,
 } from "../../runtime/pi/pi-runtime-limits.js";
 import { resolveRuntimeModel } from "../../runtime/pi/pi-runtime-models.js";
+import {
+  isReadOnlySpaceTool,
+  readOnlyStorageNames,
+} from "../../storage/storage.tool-definition.js";
 import { WORK_REQUEST_DECISION_TOOL } from "../../tools/builtin-work.tool-definition.js";
 import { nativeApprovalId } from "../access/check-action.js";
 import { platformFloor, renderPosition, systemSlot } from "../access/position.prompt.js";
@@ -418,6 +422,17 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
           (name === "post_space_write_draft" ||
             name === "post_space_append_ledger" ||
             name === "post_space_archive_receipt");
+        const allowReadOnlyStorage =
+          (s.channel === "native" || s.channel === "supervision") &&
+          !greeting &&
+          !order &&
+          !scope.skillCase &&
+          !("ownPromptOnly" in scope && scope.ownPromptOnly);
+        const isAllowedReadOnlyStorage = (def: {
+          name: string;
+          inputSchema: Record<string, unknown>;
+          route?: unknown;
+        }) => allowReadOnlyStorage && isReadOnlySpaceTool(def);
         const evolution = evolutionGate(r, s, runId);
         const mounted = skills.filter(
           ({ ref }) => !ref.id.startsWith("builtin:") || ref.id === enterpriseNormDesigner.id,
@@ -510,6 +525,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
             for (const def of greeting ? [] : step.tools)
               if (
                 paid?.accepts(def) ||
+                isAllowedReadOnlyStorage(def) ||
                 (def.name === "work_request_decision" && canRequest) ||
                 (def.name === "skill_read" && ctx.skills.length) ||
                 isServicePostTool(def.name) ||
@@ -556,6 +572,9 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                   goal: order ? "执行已确认工作单" : "答复当前问题",
                   procedure: [
                     choice.workflow,
+                    tools.has("space_list") || tools.has("space_read")
+                      ? "查询或阅读当前授权微盘文件时，必须调用已挂载的只读工具 space_list / space_read 获取目录与内容；严禁编造本地文件路径，严禁在正文中输出原始 <tool_call> XML 标签。"
+                      : "",
                     tools.has("work_request_decision") ? STRUCTURED_DECISION_DISCIPLINE : "",
                     !greeting && s.channel === "native" && mounted.length > 0
                       ? skillProcedure(
@@ -678,6 +697,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                 (t) =>
                   tools.has(t.name) &&
                   (paid?.accepts(t) ||
+                    isAllowedReadOnlyStorage(t) ||
                     t === policyReadTool ||
                     t.name === "skill_read" ||
                     t.name === "delegate_member" ||
@@ -875,6 +895,10 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
             guardSources(sources, args);
             const rules = currentPolicy(sources);
             const bounded = paid?.permits(input.name) && (await paid.current());
+            const storageRead =
+              (ctx.scope.channel === "native" || ctx.scope.channel === "supervision") &&
+              readOnlyStorageNames.has(input.name) &&
+              currentStep().tools.some((t) => t.name === input.name);
             if (bounded && !currentStep().tools.some((t) => t.name === input.name))
               throw Error("工具不属于当前模型");
             return {
@@ -884,7 +908,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                 batch: rules?.batch ?? 5,
                 largeBytes: Math.min(65536, rules?.largeBytes ?? Infinity),
                 mandatory: ["tool", "commit"],
-                ...(bounded ? { [fundedTool]: input.name } : {}),
+                ...(bounded || storageRead ? { [fundedTool]: input.name } : {}),
               },
               args: {
                 scope: ctx.scope,
@@ -897,7 +921,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                 bytes: Buffer.byteLength(JSON.stringify(args)),
                 contentDigest: digest(args),
                 impact: input.phase,
-                reversible: false,
+                reversible: storageRead,
                 expiresAt: ctx.permission.validUntil,
                 decider: ctx.scope.userId,
               },
@@ -908,6 +932,10 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
               paid?.permits(effect.action) &&
               currentStep().tools.some((t) => t.name === effect.action) &&
               (await paid.current());
+            const storageRead =
+              (ctx.scope.channel === "native" || ctx.scope.channel === "supervision") &&
+              readOnlyStorageNames.has(effect.action) &&
+              currentStep().tools.some((t) => t.name === effect.action);
             return transaction(r.pool, ctx.scope, async (db) =>
               checkedFacts(
                 db,
@@ -916,6 +944,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                 effect,
                 ctx.selectedModel!,
                 funded,
+                storageRead,
               ),
             );
           },

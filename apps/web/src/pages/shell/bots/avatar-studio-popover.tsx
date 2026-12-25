@@ -251,8 +251,8 @@ export function AvatarStudioPopover({
   async function processImageFile(file: File) {
     release();
     fail("");
-    if (!["image/jpeg", "image/png", "image/webp", "image/gif"].includes(file.type))
-      return fail("请选择 JPG、PNG、WebP 或 GIF 图片");
+    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type))
+      return fail("请选择 PNG、JPEG 或 WebP 图片，不支持 SVG 或 GIF");
     if (!file.size || file.size > 5 * 1024 * 1024) return fail("请选择不超过 5 MB 的非空图片");
     const src = URL.createObjectURL(file);
     preview.current = src;
@@ -437,7 +437,7 @@ export function AvatarStudioPopover({
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept="image/png,image/jpeg,image/webp,image/gif"
+                  accept="image/png,image/jpeg,image/webp"
                   className="hidden"
                   onChange={(event) => {
                     const file = event.target.files?.[0];

@@ -1,4 +1,6 @@
+import { sanitizeBotAvatarColor } from "@rakazo/adapters";
 import type { Actor } from "@rakazo/contracts";
+import { BotAvatarSetSchema, BotAvatarValueSchema } from "@rakazo/contracts";
 import type { Pool, PoolClient } from "@rakazo/db";
 import { companyWorkspaceOrg, runAsTenant } from "@rakazo/db";
 import { isPlatformSkill, platformReadonly } from "@rakazo/db/stage-a";
@@ -6,6 +8,10 @@ import type { Hono } from "hono";
 import { z } from "zod";
 import { parseJson } from "../../http/http-body.js";
 import { requestBodyLimit } from "../../http/request-body-limit.js";
+
+class AvatarInvalidError extends Error {
+  readonly status = 400;
+}
 
 export type BrowserSession = (r: Request) => Promise<{ actor: Actor; sessionId: string } | null>;
 export const key = z
@@ -71,10 +77,11 @@ export function mountManagement<T>(
     bot: string,
     cmd: T | null,
   ) => Promise<unknown>,
+  bodyLimit = 96000,
 ) {
   const org = companyWorkspaceOrg();
   if (!org) return;
-  app.use(path, requestBodyLimit(96000));
+  app.use(path, requestBodyLimit(bodyLimit));
   app.on(["GET", "POST"], path, async (c) => {
     c.header("Cache-Control", "private, no-store");
     const r = c.req.raw,
@@ -168,6 +175,7 @@ export function mountManagement<T>(
       return c.json(data);
     } catch (e) {
       const code = e instanceof Error && "code" in e ? String(e.code) : "";
+      if (e instanceof AvatarInvalidError) return c.json({ error: e.message }, 400);
       if (code === "42501") return c.json({ error: "无权修改此任职" }, 403);
       if (["23505", "55P03", "40P01", "40001"].includes(code))
         return c.json({ error: code === "23505" ? "同名岗位已存在" : "请刷新后重试" }, 409);
@@ -221,6 +229,9 @@ export function mountPersonalPositions(
       action: z.literal("card"),
       name: z.string().trim().min(1).max(80),
       description: z.string().trim().max(4000),
+      color: BotAvatarValueSchema.optional(),
+      avatarSet: BotAvatarSetSchema.optional(),
+      voiceId: z.string().max(120).nullable().optional(),
     }),
     z.strictObject({
       ...identity,
@@ -245,6 +256,23 @@ export function mountPersonalPositions(
           }
         : null;
     },
+    async (db, _actor, org, sid, bot, cmd) => {
+      const payload: Record<string, unknown> =
+        cmd && typeof cmd === "object"
+          ? { ...(cmd as Record<string, unknown>) }
+          : { action: "read" };
+      if (typeof payload.color === "string") {
+        const sanitized = await sanitizeBotAvatarColor(payload.color);
+        if ("error" in sanitized) throw new AvatarInvalidError(sanitized.error);
+        payload.color = sanitized.color;
+      }
+      const result = await db.query(
+        "SELECT torchling_governance.enterprise_bot_profile($1,$2,$3::jsonb) AS value WHERE EXISTS(SELECT FROM torchling_governance.gov_employee($1) e WHERE e.org_id=$4)",
+        [sid, bot, JSON.stringify(payload), org],
+      );
+      return result.rows[0]?.value;
+    },
+    240_000,
   );
   mountManagement(
     app,

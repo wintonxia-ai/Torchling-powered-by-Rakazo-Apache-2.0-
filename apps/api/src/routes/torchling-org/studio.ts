@@ -3,6 +3,7 @@ import { getLogger } from "@rakazo/logging";
 
 type BindReview = ReturnType<typeof phaseOneRuntime>;
 
+import { resolveBotAvatarSet } from "@rakazo/contracts";
 import type { AiTeamLifecycle, Prisma, PrismaClient } from "@rakazo/db";
 import {
   appointOnCreate,
@@ -103,6 +104,20 @@ export async function studio(tx: Tx, org: string, session: Session, op: z.infer<
     return result;
   }
   const context = { tx, org, session, invoke };
+  async function attachLooks<T extends { id: string }>(rows: T[]) {
+    if (!rows.length) return rows;
+    const looks = await tx.bot.findMany({
+      where: { id: { in: rows.map((row) => row.id) } },
+      select: { id: true, color: true, avatarSet: true },
+    });
+    const byId = new Map(looks.map((row) => [row.id, row]));
+    return rows.map((row) => {
+      const look = byId.get(row.id);
+      return look
+        ? { ...row, color: look.color, avatarSet: resolveBotAvatarSet(look.avatarSet) }
+        : row;
+    });
+  }
   switch (op.action) {
     case "catalogV2":
     case "previewV2":
@@ -192,17 +207,23 @@ export async function studio(tx: Tx, org: string, session: Session, op: z.infer<
               isDefault: byId.get(t.id)?.is_default,
               pausedAt: byId.get(t.id)?.pausedAt?.toISOString() ?? null,
             })),
-          bots: data.data.bots.map((b) => {
-            const visible = projectBot(b);
-            if (!visible.roles.length && !visible.archived && !b.pending && !b.linked) {
-              if (b.kind === "private" && b.main) visible.roles.push("ROLE-001");
-              if (b.kind === "team" && typeof b.team === "string" && byId.get(b.team)?.is_default) {
-                const role = evolution.get(b.id);
-                if (role && b.space === role.space) visible.roles.push(role.id);
+          bots: await attachLooks(
+            data.data.bots.map((b) => {
+              const visible = projectBot(b);
+              if (!visible.roles.length && !visible.archived && !b.pending && !b.linked) {
+                if (b.kind === "private" && b.main) visible.roles.push("ROLE-001");
+                if (
+                  b.kind === "team" &&
+                  typeof b.team === "string" &&
+                  byId.get(b.team)?.is_default
+                ) {
+                  const role = evolution.get(b.id);
+                  if (role && b.space === role.space) visible.roles.push(role.id);
+                }
               }
-            }
-            return { ...b, ...visible };
-          }),
+              return { ...b, ...visible };
+            }),
+          ),
           retired: row?.value,
         };
       }
@@ -323,8 +344,20 @@ export async function studio(tx: Tx, org: string, session: Session, op: z.infer<
       }
       return result;
     }
-    default:
-      return invoke(op);
+    default: {
+      const result = await invoke(op);
+      if (
+        op.action === "detail" &&
+        result &&
+        typeof result === "object" &&
+        "id" in result &&
+        typeof result.id === "string"
+      ) {
+        const [enriched] = await attachLooks([result as { id: string }]);
+        return enriched ?? result;
+      }
+      return result;
+    }
   }
 }
 export async function executeStudio(

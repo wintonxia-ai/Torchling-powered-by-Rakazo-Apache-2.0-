@@ -4,6 +4,7 @@ import { companyWorkspaceOrg } from "@rakazo/db";
 import { z } from "zod";
 import type { ToolHandler } from "../runs/tools/run-tool-gate.js";
 import { storageInput } from "./contracts.js";
+import { extractSpaceFileExcerpt } from "./extract-space-text.js";
 import { readSpaceDocument } from "./space-document-reader.js";
 import { spaceTools, storageNames } from "./storage.tool-definition.js";
 
@@ -111,16 +112,7 @@ function excerpt(data: unknown, offset = 0) {
     .object({ name: z.string(), content: z.string(), media: z.string() })
     .parse(data);
   const bytes = Buffer.from(content, "base64");
-  let end = Math.min(offset + 12000, bytes.length);
-  while (end > offset && end < bytes.length && ((bytes[end] ?? 0) & 192) === 128) end--;
-  return {
-    name,
-    media,
-    size: bytes.length,
-    excerpt: media.startsWith("text/") ? bytes.subarray(offset, end).toString("utf8") : undefined,
-    truncated: bytes.length > end,
-    ...(media.startsWith("text/") && end < bytes.length ? { nextOffset: end } : {}),
-  };
+  return extractSpaceFileExcerpt(name, media, bytes, offset);
 }
 export const executeStorageTool: ToolHandler = async (ctx, call) => {
   const { run, deps, bot } = ctx;

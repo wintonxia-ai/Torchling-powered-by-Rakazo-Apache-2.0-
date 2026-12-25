@@ -1,12 +1,16 @@
 import { randomUUID } from "node:crypto";
 import type { AgentRunRequest, AgentRuntime, SecretStore } from "@rakazo/adapter-kit";
 import {
+  createToolCallXmlSanitizer,
+  isReadOnlySpaceTool,
+  readOnlyStorageNames,
   resolvedModelRunFields,
   resolveOrganizationModelKey,
   runTorchlingTurn,
   turnHistory,
 } from "@rakazo/adapters";
 import { supervisionModel } from "@rakazo/adapters/stage-a";
+import { redactOutput } from "@rakazo/contracts/node/stream-dlp";
 import { abortableDelay, deadlineSignal } from "@rakazo/core";
 import type { Pool, PrismaClient } from "@rakazo/db";
 import { companyWorkspaceOrg, contentEncryptionOf, recordUsage, runAsTenant } from "@rakazo/db";
@@ -24,6 +28,7 @@ import { content } from "../torchling-work/storage.js";
 import { inspect, lensInput } from "./insights.js";
 import { recordSlices, traceRequest } from "./runtime.js";
 import { servicePreviews } from "./service-previews.js";
+import { createSupervisionStorageExecutor } from "./supervision-storage.js";
 import { newTopic } from "./topic-boundaries.js";
 import { exclusions, management, mutation } from "./topics.js";
 
@@ -111,6 +116,7 @@ export async function reply(
   excluded = 0,
   assignment?: string,
   summary?: string,
+  sessionId?: string,
 ) {
   const runId = `workbench:${id}`;
   const history = turnHistory(turns.filter((t) => t.state === "done").slice(-60), new Set());
@@ -146,14 +152,24 @@ export async function reply(
     });
   };
   if (summary) history.unshift({ role: "user", content: summary });
+  const storage =
+    !scripted && org && org === companyWorkspaceOrg() && assignment && sessionId
+      ? await createSupervisionStorageExecutor({ prisma, org, sessionId, scope })
+      : null;
   let evidence: Awaited<ReturnType<typeof traceRequest>> | undefined;
+  let toolCount = 0;
   // Observe the fitted request after Stage A has selected its model, history and system slot.
   const runtime: AgentRuntime = {
     ...deps.runtime,
     describe: () => deps.runtime.describe(),
     async *run(request, ctx) {
-      if (request.tools.length || request.executeTool || request.searchTools)
+      if (
+        request.searchTools ||
+        request.tools.some((t) => !isReadOnlySpaceTool(t)) ||
+        (request.executeTool && !storage)
+      )
         throw Error("督导通道禁用工具");
+      toolCount = request.tools.length;
       if (org)
         evidence = await traceRequest(
           prisma,
@@ -162,7 +178,7 @@ export async function reply(
           request.prompt,
           request.history,
           [],
-          [],
+          request.tools.map((t) => t.name),
           excluded,
         );
       yield* deps.runtime.run(request, ctx);
@@ -176,7 +192,8 @@ export async function reply(
     instructions,
     prompt,
     history,
-    tools: [],
+    tools: storage ? [...storage.tools] : [],
+    ...(storage ? { executeTool: storage.executeTool } : {}),
     onUsage,
   };
   const adapter = { signal: deadlineSignal(60000, signal) };
@@ -192,21 +209,29 @@ export async function reply(
       adapter,
     );
   };
+  let xml = createToolCallXmlSanitizer();
   let text = "";
   let done = false;
   // Exhaust the iterator so that usage settlement finishes before publishing a slice.
   for await (const event of events()) {
     adapter.signal.throwIfAborted();
-    if (event.type === "text") text += event.text;
+    if (event.type === "turn") {
+      xml = createToolCallXmlSanitizer();
+      text = "";
+    }
+    if (event.type === "text") text += xml.push(event.text);
     if (event.type === "usage" && !event.accounted) await onUsage(event);
     if (event.type === "done") {
-      text = event.text || text;
+      const sanitized = xml.finish(event.text || undefined, { allowFallback: true });
+      text = sanitized.text ?? text + sanitized.delta;
       done = true;
     }
-    if (event.type === "tool" || event.type === "takeover" || event.type === "ask")
+    if (event.type === "takeover" || event.type === "ask") throw Error("督导通道禁用工具");
+    if (event.type === "tool" && (!storage || !readOnlyStorageNames.has(event.name)))
       throw Error("督导通道禁用工具");
   }
-  if (!done || !text.trim()) throw Error("未获得有效答复");
+  const safeText = redactOutput(text);
+  if (!done || !safeText.trim()) throw Error("未获得有效答复");
   if (org && evidence)
     await recordSlices(prisma, { ...scope, org }, runId, {
       model: model.id,
@@ -215,9 +240,9 @@ export async function reply(
       memory: 0,
       rules: 0,
       history: evidence.history.length,
-      tools: 0,
+      tools: toolCount,
     });
-  return text.slice(0, 64000);
+  return safeText.slice(0, 64000);
 }
 
 export function mountWorkbench(
@@ -525,6 +550,7 @@ export function mountWorkbench(
                   ? "历史对话摘要（仅供参考）\n" +
                       (await store(row, mark.through).open("rolling_summary", mark.summary))
                   : undefined,
+                session.sessionId ?? undefined,
               );
               return store(row, id).seal("answer", textOut);
             });

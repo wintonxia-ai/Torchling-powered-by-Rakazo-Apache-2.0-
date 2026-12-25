@@ -1,4 +1,5 @@
 import type { AgentRunRequest } from "@rakazo/adapter-kit";
+import { RAW_TOOL_CALL_FALLBACK_TEXT } from "@rakazo/adapters";
 import type { PrismaClient } from "@rakazo/db";
 import { expect, it, vi } from "vitest";
 import type { Target, WorkbenchRuntime } from "./index.js";
@@ -128,4 +129,53 @@ it("preserves the resolved workspace title, business space and context authority
     );
     expect(actual).toMatchObject({ workspace, business: "business-space", canInspect: false });
   }
+});
+
+it("sanitizes raw <tool_call> XML in supervision replies and returns an honest fallback when emptied", async () => {
+  const leak =
+    "<tool_call><function=search_files><parameter=path>/Users/james/project.docx</parameter></function></tool_call>";
+  const run = vi.fn(async function* () {
+    yield { type: "text" as const, text: "<tool_call><function=search_files>" };
+    yield { type: "text" as const, text: "<parameter=path>/Users/james/project.docx</parameter>" };
+    yield { type: "text" as const, text: "</function></tool_call>" };
+    yield { type: "done" as const, text: leak };
+  });
+  const deps = {
+    runtime: { describe: () => ({ capabilities: { scripted: true } }), run },
+  } as unknown as WorkbenchRuntime;
+  const result = await reply(
+    deps,
+    {} as PrismaClient,
+    { userId: "me", spaceId: "alpha", botId: "b" },
+    "leak-turn",
+    "查项目方案",
+    "岗位",
+    [],
+    new AbortController().signal,
+  );
+  expect(result).toBe(RAW_TOOL_CALL_FALLBACK_TEXT);
+  expect(result).not.toContain("<tool_call");
+  expect(result).not.toContain("/Users/james");
+});
+
+it("preserves fenced code blocks containing <tool_call> examples in supervision replies", async () => {
+  const code = "示例：\n```xml\n<tool_call><function=demo></function></tool_call>\n```";
+  const run = vi.fn(async function* () {
+    yield { type: "text" as const, text: code };
+    yield { type: "done" as const, text: code };
+  });
+  const deps = {
+    runtime: { describe: () => ({ capabilities: { scripted: true } }), run },
+  } as unknown as WorkbenchRuntime;
+  const result = await reply(
+    deps,
+    {} as PrismaClient,
+    { userId: "me", spaceId: "alpha", botId: "b" },
+    "code-turn",
+    "解释格式",
+    "岗位",
+    [],
+    new AbortController().signal,
+  );
+  expect(result).toBe(code);
 });

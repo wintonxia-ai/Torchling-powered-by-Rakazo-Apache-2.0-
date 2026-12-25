@@ -21,6 +21,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Notice } from "../../../components/Notice";
 import { PersonalDemonstration } from "../../../components/teach/TeachComputerOverlay";
+import { attachmentPickerAccept } from "../../../lib/composer/attachment-picker-accept";
 import { runsOnUserMachine } from "../../../lib/computers/computer-sandbox";
 import { useQueryUserId } from "../../../lib/query/query";
 import { rpcForSpace } from "../../../lib/query/rpc";
@@ -134,6 +135,7 @@ function useActiveBar({
   const [notice, setNotice] = useState("");
   const [dismissed, setDismissed] = useState<string>();
   const root = useRef<HTMLDivElement>(null);
+  const overlayRef = useRef<HTMLElement>(null);
   const [overlayHost, setOverlayHost] = useState<HTMLElement | null>(null);
   const [overlayStyle, setOverlayStyle] = useState<CSSProperties>();
   const file = useRef<HTMLInputElement>(null);
@@ -159,10 +161,19 @@ function useActiveBar({
   const [plan, setPlan] = useState("");
   const goal = useGoalTarget(data, botId, mode === "goal", busy, sessionKey);
   const resetGoal = goal.reset;
+  const sessionRef = useRef(sessionKey);
   useLayoutEffect(() => {
+    const previous = sessionRef.current;
+    sessionRef.current = sessionKey;
     active.current = sessionKey;
     binding.current = "";
     lock.current = false;
+    const prev = JSON.parse(previous) as string[];
+    const next = JSON.parse(sessionKey) as string[];
+    const sameSurface = prev[0] === next[0] && prev[1] === next[1] && prev[3] === next[3];
+    const catalogHydration = sameSurface && (!prev[2] || !prev[4]) && !!next[2] && !!next[4];
+    if (previous === sessionKey || catalogHydration) return;
+    generationRef.current++;
     setMode(undefined);
     resetGoal();
     setError("");
@@ -175,11 +186,13 @@ function useActiveBar({
     setGoalId("");
     setTextMode(false);
     planRequest.current = undefined;
+  }, [sessionKey, resetGoal]);
+  useLayoutEffect(() => {
     return () => {
       generationRef.current++;
       active.current = "";
     };
-  }, [sessionKey, resetGoal]);
+  }, []);
 
   const plans = data?.skills ?? [];
   const previous = useRef(text);
@@ -235,8 +248,14 @@ function useActiveBar({
     }
   }, [text]);
   useEventListener(enabled ? document : null, "pointerdown", (e) => {
-    if (e.target instanceof Node && !root.current?.contains(e.target) && e.target !== field.current)
-      close();
+    if (!(e.target instanceof Node)) return;
+    if (
+      root.current?.contains(e.target) ||
+      overlayRef.current?.contains(e.target) ||
+      e.target === field.current
+    )
+      return;
+    close();
   });
   useEventListener(enabled ? window : null, "keydown", (e) => {
     if (
@@ -311,6 +330,9 @@ function useActiveBar({
               run: () => {
                 insert("");
                 ctx.preview();
+                if (!effectiveSessionId)
+                  setNotice("当前会话还没有可压缩的消息，发送至少两轮对话后再试。");
+                else if (!data?.spaceId) setNotice("正在读取会话容量，请稍后再试压缩上下文。");
               },
             },
             modeItem("goal"),
@@ -388,6 +410,8 @@ function useActiveBar({
     if (!mode && ["/compact", "/压缩上下文"].includes(value.trim().toLowerCase())) {
       close();
       ctx.preview();
+      if (!effectiveSessionId) setNotice("当前会话还没有可压缩的消息，发送至少两轮对话后再试。");
+      else if (!data?.spaceId) setNotice("正在读取会话容量，请稍后再试压缩上下文。");
       return "";
     }
     if (!mode && !value.trim().startsWith("使用技能「")) return value;
@@ -719,6 +743,7 @@ function useActiveBar({
   const overlay =
     menu && enabled ? (
       <section
+        ref={overlayRef}
         aria-label="快捷操作"
         data-overlay-lift="12"
         data-overlay-anchor={
@@ -766,6 +791,7 @@ function useActiveBar({
                     (i === index ? "bg-muted" : "")
                   }
                   onPointerMove={() => setIndex(i)}
+                  onMouseDown={(event) => event.preventDefault()}
                   onClick={item.run}
                 >
                   <span
@@ -811,7 +837,7 @@ function useActiveBar({
         ref={file}
         type="file"
         hidden
-        accept=".txt,.md,.csv,.json,text/*"
+        accept={attachmentPickerAccept(typeof navigator === "undefined" ? "" : navigator.userAgent)}
         onChange={async (e) => {
           const example = e.target.files?.[0];
           e.target.value = "";
@@ -825,13 +851,13 @@ function useActiveBar({
       />
       <Button
         aria-label="快捷菜单"
-        aria-expanded={menu === "more"}
         type="button"
         disabled={disabled || busy}
         size="icon"
         variant="outline"
         className="rounded-full"
-        onClick={() => toggle("more")}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => attach()}
       >
         <Plus size={17} />
       </Button>
@@ -857,7 +883,9 @@ function useActiveBar({
             size="icon-sm"
             variant="ghost"
             aria-label="提及同事、Bot 或文件"
+            disabled={disabled || busy}
             className="shrink-0 rounded-full text-muted-foreground"
+            onMouseDown={(event) => event.preventDefault()}
             onClick={() => toggle("mention")}
           >
             <AtSign size={15} />
@@ -867,7 +895,9 @@ function useActiveBar({
             size="icon-sm"
             variant="ghost"
             aria-label="技能与指令"
+            disabled={disabled || busy}
             className="shrink-0 rounded-full text-muted-foreground"
+            onMouseDown={(event) => event.preventDefault()}
             onClick={() => toggle("slash")}
           >
             <Slash size={14} />

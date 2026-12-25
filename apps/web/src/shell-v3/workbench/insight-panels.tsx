@@ -8,11 +8,11 @@ import { useLayoutEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { TorchlingModal } from "../../components/TorchlingModal";
-import { replaceComposerDraft, writeComposerRetryNonce } from "../../lib/composer/composer-draft";
 import { useSave } from "../../lib/query/query";
 import { Timestamp } from "../../pages/torchling/ConversationPanel";
 import type { HistoryAction } from "../../pages/torchling/history-jump";
 import { historyAction } from "../../pages/torchling/history-jump";
+import { finishCleanTopicReset, openCleanTopic } from "./clean-topic";
 import { previewText } from "./service-previews";
 import { AccessLost, readWorkbench } from "./target";
 import type { Focus } from "./use-insight";
@@ -821,40 +821,37 @@ export function PrivateTopics({
   const [typed, type] = useState("");
   const [review, setReview] = useState(false);
   const clear = !!dialog?.clear;
-  const save = useSave({
+  const save = useSave<void, { generation?: number; startSeq?: number } | undefined>({
     save: async (_, rpc) => {
       if (!dialog) throw Error("请选择操作");
       if (clear) {
         if (typed !== "清空") throw Error("请输入清空");
         await rpc.threads.clear({ botId: focus.bot });
-      } else {
-        const res = await fetch(
-          `/api/v1/torchling/workbench/threads/${encodeURIComponent(thread)}/new-topic`,
-          {
-            method: "POST",
-            credentials: "include",
-            headers: { "content-type": "application/json", "x-rakazo-space-id": space },
-            body: JSON.stringify({
-              botId: focus.bot,
-              expectedVersion: boundary.generation,
-              nextMessageSeq: boundary.nextMessageSeq,
-              requestId: dialog.requestId,
-            }),
-          },
-        );
-        if (!res.ok) throw Error(res.status === 409 ? "请先停止运行或刷新会话" : "当前会话不可用");
+        return undefined;
       }
+      return openCleanTopic({
+        uid: focus.uid,
+        spaceId: space,
+        botId: focus.bot,
+        threadId: thread,
+        boundary,
+        requestId: dialog.requestId,
+        stopRun: () => rpc.threads.stop({ botId: focus.bot }),
+      });
     },
     stale: [["torchling", "insights", focus.uid, focus.bot]],
     failed: clear ? "清空未完成，请刷新核实后重试。" : "请先停止运行或刷新会话。",
-    onSaved: () => {
-      replaceComposerDraft("bot:" + focus.bot, "", []);
-      writeComposerRetryNonce("bot:" + focus.bot, null);
-      client.removeQueries({
-        queryKey: ["torchling", "thread-delivery", focus.uid, space, focus.bot, thread],
+    onSaved: (result) => {
+      finishCleanTopicReset({
+        client,
+        uid: focus.uid,
+        spaceId: space,
+        botId: focus.bot,
+        threadId: thread,
+        generation: result?.generation,
+        startSeq: result?.startSeq,
       });
       show(undefined);
-      window.location.reload();
     },
   });
   return (

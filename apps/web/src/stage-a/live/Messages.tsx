@@ -65,6 +65,7 @@ export function Messages({
             {t.replyTo && <ReplyPreview body={t.quote} />}
             <p
               data-history-bubble=""
+              data-quote-message-id={reply ? `${t.id}:user` : undefined}
               className="ml-auto w-fit max-w-[85%] whitespace-pre-wrap break-words rounded-2xl rounded-tr-sm bg-chat-user px-4 py-2.5 text-body text-chat-user-foreground"
             >
               {t.text}
@@ -91,7 +92,10 @@ export function Messages({
             ))}
           {t.state === "done" ? (
             <div className="group/tools space-y-1">
-              <div className="w-fit min-w-0 max-w-full wrap-anywhere rounded-2xl rounded-tl-sm bg-card px-4 py-2.5 text-body leading-6">
+              <div
+                data-quote-message-id={reply && t.answer ? `${t.id}:answer` : undefined}
+                className="w-fit min-w-0 max-w-full wrap-anywhere rounded-2xl rounded-tl-sm bg-card px-4 py-2.5 text-body leading-6"
+              >
                 <ChatMarkdown>{t.answer ?? ""}</ChatMarkdown>
               </div>
               {live && <LiveSlot name="DebugAction" objectId={live.conversation + ":" + t.id} />}

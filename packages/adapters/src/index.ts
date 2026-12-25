@@ -272,6 +272,11 @@ export {
 } from "./runs/lifecycle/torchling-work-completion.js";
 export * from "./runs/lifecycle/work-activity.js";
 export { resolvedModelRunFields, resolveOrganizationModelKey } from "./runs/turn/run-model.js";
+export {
+  createToolCallXmlSanitizer,
+  RAW_TOOL_CALL_FALLBACK_TEXT,
+  sanitizeToolCallXml,
+} from "./runs/turn/tool-call-xml-sanitizer.js";
 export * from "./runs/wakeups/background-job-handlers.js";
 export * from "./runs/wakeups/job-reconciler.js";
 export * from "./runs/wakeups/run-wakeup.js";
@@ -358,9 +363,18 @@ export * from "./storage/artifact-store-factory.js";
 export * from "./storage/artifacts.js";
 export { storageInput } from "./storage/contracts.js";
 export { createObjectStorage } from "./storage/create-object-storage.js";
+export {
+  extractSpaceFileExcerpt,
+  isExtractableSpaceFile,
+} from "./storage/extract-space-text.js";
 export * from "./storage/home.js";
 export * from "./storage/home-object-store.js";
 export { ObjectStorageUnavailableError } from "./storage/object-storage-common.js";
+export {
+  isReadOnlySpaceTool,
+  readOnlySpaceTools,
+  readOnlyStorageNames,
+} from "./storage/storage.tool-definition.js";
 export * from "./storage/storage-migration.js";
 export { workspaceSaveLimits } from "./storage/workspace-save-policy.js";
 export * from "./tasks/api-key-access.js";

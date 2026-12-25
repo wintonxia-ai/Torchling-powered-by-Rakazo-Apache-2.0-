@@ -12,6 +12,7 @@ import type { Pool } from "@rakazo/db";
 import { startPrivateWorkflow } from "@rakazo/db";
 import type { BillingTx } from "@rakazo/db/stage-a";
 import { readable, verifyDm } from "@rakazo/db/stage-a";
+import { createToolCallXmlSanitizer } from "../../runs/turn/tool-call-xml-sanitizer.js";
 import { stageAHooks, withAuthorizedTurn } from "../access/dispatch-guard.js";
 import { systemSlot } from "../access/position.prompt.js";
 import { mountRouter } from "../intent/dispatch.js";
@@ -89,6 +90,8 @@ async function* authorized(
   const source = withAuthorizedTurn(turn, () => run()[Symbol.asyncIterator]());
   const service = ctx.scope.channel === "service";
   const reply = service || bound.replyMarker ? createMarkedReply(bound.replyMarker, service) : null;
+  const xml = createToolCallXmlSanitizer();
+  let sawTool = false;
   let complete = false;
   let failure: Error | undefined;
   try {
@@ -100,15 +103,42 @@ async function* authorized(
         break;
       }
       const value = event.value;
-      if (reply && value.type === "text") {
-        const text = reply.push(value.text);
+      if (
+        value.type === "tool" ||
+        value.type === "ask" ||
+        value.type === "takeover" ||
+        value.type === "turn"
+      ) {
+        if (value.type !== "turn") sawTool = true;
+        const flushed = xml.flush();
+        if (flushed) {
+          const safe = reply ? reply.push(flushed) : flushed;
+          if (safe) yield { type: "text" as const, text: safe };
+        }
+        yield value;
+        continue;
+      }
+      if (value.type === "text") {
+        const clean = xml.push(value.text);
+        if (!clean) continue;
+        const text = reply ? reply.push(clean) : clean;
         if (text) yield { ...value, text };
         continue;
       }
-      if (reply && value.type === "done") {
-        const { delta, text } = reply.finish(value.text);
-        if (delta) yield { type: "text" as const, text: delta };
-        yield { ...value, text };
+      if (value.type === "done") {
+        const sanitized = xml.finish(value.text, { allowFallback: !sawTool });
+        if (reply) {
+          if (sanitized.delta) {
+            const flushed = reply.push(sanitized.delta);
+            if (flushed) yield { type: "text" as const, text: flushed };
+          }
+          const { delta, text } = reply.finish(sanitized.text);
+          if (delta) yield { type: "text" as const, text: delta };
+          yield { ...value, text };
+        } else {
+          if (sanitized.delta) yield { type: "text" as const, text: sanitized.delta };
+          yield { ...value, text: sanitized.text };
+        }
         continue;
       }
       yield value;

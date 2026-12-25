@@ -3,7 +3,7 @@ import { FileText } from "lucide-react";
 import type { ReactNode } from "react";
 import { useRef, useState } from "react";
 import { DocumentMentionAction } from "../../../stage-a/live/Experience";
-import type { Choice } from "./document-mentions";
+import type { Choice, DocumentTarget } from "./document-mentions";
 import { documentText } from "./document-mentions";
 import { useDocumentMentions } from "./use-composer-mentions";
 
@@ -21,6 +21,7 @@ export function DocumentMentionPicker({
   change,
   disabled,
   mention,
+  target,
 }: {
   toolbar?: ReactNode;
   draft: string;
@@ -28,8 +29,9 @@ export function DocumentMentionPicker({
   change: (value: string, caret: number) => void;
   disabled?: boolean;
   mention?: Mention;
+  target?: DocumentTarget;
 }) {
-  const picker = useDocumentMentions(draftKey, disabled ? undefined : mention?.query);
+  const picker = useDocumentMentions(draftKey, disabled ? undefined : mention?.query, target);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const [index, select] = useState(0);
   const open = picker.enabled && !disabled && !!mention;
@@ -45,7 +47,11 @@ export function DocumentMentionPicker({
     change(next + draft.slice(mention.end), next.length);
     close();
   }
-  if (!open) return toolbar ?? null;
+  if (
+    !open ||
+    (target?.assignmentId && !picker.list.isFetching && (picker.list.isError || !data?.hasAccess))
+  )
+    return toolbar ?? null;
   const action = (
     <section aria-label="可引用文档" className="grid min-w-0 gap-1 border-b p-1.5 text-body-sm">
       <Button
@@ -54,6 +60,7 @@ export function DocumentMentionPicker({
         size="sm"
         data-testid="mention-document-entry"
         className="w-full justify-start gap-2 rounded-xl px-2 font-medium"
+        onMouseDown={(event) => event.preventDefault()}
         onClick={() => searchInputRef.current?.focus()}
       >
         <FileText size={16} className="shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -111,6 +118,7 @@ export function DocumentMentionPicker({
               variant={index === i ? "secondary" : "ghost"}
               className="w-full min-w-0 justify-start"
               type="button"
+              onMouseDown={(event) => event.preventDefault()}
               onClick={() => insert(doc)}
             >
               <span className="min-w-0 truncate">{doc.name}</span>

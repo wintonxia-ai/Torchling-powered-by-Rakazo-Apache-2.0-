@@ -24,6 +24,10 @@ import type { DmVerifier } from "../../models/torchling-router/route-plan.js";
 import { verifyDmTurn } from "../../models/torchling-router/route-plan.js";
 import type { Deps, Scope } from "../../models/torchling-router/turn-routing.js";
 import { withdrawTool } from "../../runtime/pi/stage-a-bridge/hooks.js";
+import {
+  isReadOnlySpaceTool,
+  readOnlyStorageNames,
+} from "../../storage/storage.tool-definition.js";
 import type { PaidTools } from "../composition/paid-tools.js";
 import type { EvolutionGate } from "../evolution/evolution-tools.js";
 import { directEvolution } from "../evolution/evolution-tools.js";
@@ -192,11 +196,8 @@ export async function* dispatch(
       (!discussion || !binding.inference || scope.order || scope.publicConversation)
     )
       throw Error("群讨论授权通道不符");
-    const noTools =
-      discussion ||
-      ctx.scope.channel === "supervision" ||
-      !!scope.skillCase ||
-      ctx.scope.channel === "consult";
+    const supervision = ctx.scope.channel === "supervision";
+    const noTools = discussion || !!scope.skillCase || ctx.scope.channel === "consult";
     const skills = await loadStepSkills(
       selected,
       binding.required,
@@ -250,22 +251,35 @@ export async function* dispatch(
       }
       return initial?.(name, args, ...rest);
     };
-    const paid = noTools || isWorkOrder ? undefined : binding.paid;
+    const paid = noTools || supervision || isWorkOrder ? undefined : binding.paid;
     if (paid?.computer) allowedTools.push(paid.enter);
+    const supervisionTools = supervision ? allowedTools.filter((t) => isReadOnlySpaceTool(t)) : [];
     const secured: AgentRunRequest = {
       ...request,
       model,
       tools: noTools
         ? []
-        : selected.skills.length && selected.scope.channel === "native"
-          ? [...allowedTools.filter((t) => t.name !== "skill_read"), skillReadTool]
-          : allowedTools,
+        : supervision
+          ? supervisionTools
+          : selected.skills.length && selected.scope.channel === "native"
+            ? [...allowedTools.filter((t) => t.name !== "skill_read"), skillReadTool]
+            : allowedTools,
       prompt: scope.peerMessage?.text ?? request.prompt,
       history: discussion || isWorkOrder || scope.peerMessage ? [] : request.history,
       fallbackModels: [],
       resolveFallbackModel: undefined,
       searchTools: undefined,
-      executeTool: noTools ? undefined : execute,
+      executeTool: noTools
+        ? undefined
+        : supervision
+          ? supervisionTools.length && initial
+            ? async (name, args, ...rest) => {
+                await live();
+                if (!readOnlyStorageNames.has(name)) throw Error("督导通道禁用工具");
+                return initial(name, args, ...rest);
+              }
+            : undefined
+          : execute,
     };
     const runtime: Deps["runtime"] = {
       ...deps.runtime,
@@ -279,6 +293,8 @@ export async function* dispatch(
           binding.named ? [...binding.required, binding.named] : binding.required,
         );
         if (noTools && toolNames.length) throw Error("该场景禁止工具");
+        if (supervision && toolNames.some((name) => !readOnlyStorageNames.has(name)))
+          throw Error("督导通道禁用工具");
         if (toolNames.some((name) => !step.tools.some((t) => t.name === name)))
           throw Error("工具未获授权");
         const [platform, identity, position, task, , memory, history, latest] = layers;
@@ -337,7 +353,8 @@ export async function* dispatch(
           outbound.model.connectionId !== model.connectionId ||
           outbound.tools.length !== payload.tools.length ||
           outbound.tools.some((t) => !toolNames.includes(t.name)) ||
-          (noTools && outbound.tools.length)
+          (noTools && outbound.tools.length) ||
+          (supervision && outbound.tools.some((t) => !isReadOnlySpaceTool(t)))
         )
           throw Error("发送模型或工具发生变化");
         const hold = RefSchema.parse(await binding.reserve(selected, signal));
@@ -416,7 +433,7 @@ export async function* dispatch(
           : invoke();
       },
     };
-    if (noTools || isWorkOrder) {
+    if (noTools || supervision || isWorkOrder) {
       yield* runtime.run(secured, context);
       return;
     }

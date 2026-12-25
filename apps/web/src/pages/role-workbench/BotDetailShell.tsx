@@ -333,7 +333,7 @@ export function PrivateDetailShell({
 }
 
 export function Portrait({ item }: { item: Instance }) {
-  return <BotAvatar size={42} identity={item.id} color={item.color} />;
+  return <BotAvatar size={42} identity={item.id} color={item.color} avatarSet={item.avatarSet} />;
 }
 
 export function Preferences({ bot, kind }: { bot: Bot; kind?: Instance["kind"] }) {

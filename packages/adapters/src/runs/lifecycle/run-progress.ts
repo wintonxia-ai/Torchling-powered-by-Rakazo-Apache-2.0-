@@ -31,6 +31,7 @@ import {
 } from "../assembly/silent-reply.js";
 import type { ExecutorDeps } from "../executor/executor-deps.js";
 import { PAGE_BROWSER_TOOL_NAMES } from "../tools/run-tool-selection.js";
+import { createToolCallXmlSanitizer } from "../turn/tool-call-xml-sanitizer.js";
 import {
   assistantTurnSeparator,
   clampUserProgressMessage,
@@ -80,6 +81,7 @@ export async function createReplyState(
     hasStreamedText: false,
     assistantTurnBreakPending: false,
     output: createReplyStream(),
+    xmlSanitizer: createToolCallXmlSanitizer(),
     redactor: createStreamingRedactor(secrets),
   };
   const priorProgress = await deps.prisma.message.findMany({
@@ -329,6 +331,8 @@ export async function publishMidTurnNarration(ctx: RunContext, beforeConnectCard
   const { reply } = ctx.state;
   // A runtime tool can execute before its queued tool event arrives. Its
   // narration must move as a whole, including the last inspected word.
+  const xmlFlushed = reply.xmlSanitizer?.flush();
+  if (xmlFlushed) appendReplyText(ctx, reply.output.push(xmlFlushed));
   appendReplyText(ctx, reply.output.flush());
   const extracted = extractNarrationText(reply.messageSegments, reply.currentTextSegment);
   reply.messageSegments = extracted.remaining;

@@ -2,6 +2,7 @@ import type { ExecutionContext, PositionPin, Scope, StepRequest } from "@rakazo/
 import { PositionPinSchema, StepRequestSchema, sameRef } from "@rakazo/contracts/stage-a";
 import type { PositionBody, VersionEntry } from "@rakazo/db";
 import { measurePosition, positionLabels, sixFields } from "@rakazo/db";
+import { isReadOnlySpaceTool } from "../../storage/storage.tool-definition.js";
 
 export type ActivationTask = {
   role?: string;
@@ -174,7 +175,8 @@ export function cleanHistory(step: StepRequest): StepRequest {
 export function systemSlot(ctx: ExecutionContext, raw: StepRequest) {
   const step = StepRequestSchema.parse(raw);
   const [platform, identity, six, task, skills, memory, history, latest] = step.layers;
-  if (ctx.scope.channel === "supervision" && step.tools.length) throw Error("督导通道禁用工具");
+  if (ctx.scope.channel === "supervision" && step.tools.some((t) => !isReadOnlySpaceTool(t)))
+    throw Error("督导通道禁用工具");
   const rendered = ctx.position && renderPosition(ctx.position);
   if (JSON.stringify(six) !== JSON.stringify(rendered?.six ?? null))
     throw Error("岗位缺失或版本不匹配");

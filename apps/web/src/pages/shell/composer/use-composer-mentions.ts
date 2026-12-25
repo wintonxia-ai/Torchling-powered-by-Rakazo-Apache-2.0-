@@ -13,17 +13,26 @@ import type { SpaceQueries } from "../../../lib/query/query";
 import { queryClient } from "../../../lib/query/query";
 import type { createSpaceRpc } from "../../../lib/query/rpc";
 import { DeskContext } from "../../../shell-v3/workbench/target";
+import type { DocumentTarget } from "./document-mentions";
 import { searchDocuments } from "./document-mentions";
 
-export function useDocumentMentions(draftKey: string, inline?: string) {
+export function useDocumentMentions(
+  draftKey: string,
+  inline?: string,
+  explicitTarget?: DocumentTarget,
+) {
   const desk = useContext(DeskContext);
   const card = desk?.card;
-  const enabled =
-    !!desk &&
+  const target: DocumentTarget | undefined =
+    explicitTarget ??
+    (desk &&
     card?.mode === "private" &&
     !card.assignmentId &&
     card.spaceId === desk.spaceId &&
-    draftKey === `bot:${card.botId}`;
+    draftKey === `bot:${card.botId}`
+      ? { uid: desk.uid, spaceId: desk.spaceId, botId: card.botId }
+      : undefined);
+  const enabled = !!target;
   const [input, search] = useState("");
   const [offset, page] = useState(0);
   // Typing `@文`, `@文档`, or `@文件` opens the full readable file list instead of filtering by the literal trigger word.
@@ -31,14 +40,15 @@ export function useDocumentMentions(draftKey: string, inline?: string) {
   useEffect(() => {
     search(query);
     page(0);
-  }, [query, draftKey, inline, desk?.uid, desk?.spaceId]);
+  }, [query, draftKey, inline, target?.uid, target?.spaceId, target?.assignmentId]);
   const list = useQuery({
     queryKey: [
       "torchling",
       "readable-documents",
-      desk?.uid,
-      desk?.spaceId,
-      card?.botId,
+      target?.uid,
+      target?.spaceId,
+      target?.botId,
+      target?.assignmentId ?? "",
       input,
       offset,
     ],
@@ -48,13 +58,8 @@ export function useDocumentMentions(draftKey: string, inline?: string) {
     retry: false,
     refetchOnWindowFocus: "always",
     queryFn: ({ signal }) => {
-      if (!desk || !card || !enabled) throw Error("会话已失效");
-      return searchDocuments(
-        { uid: desk.uid, spaceId: desk.spaceId, botId: card.botId },
-        signal,
-        input,
-        offset,
-      );
+      if (!target || !enabled) throw Error("会话已失效");
+      return searchDocuments(target, signal, input, offset);
     },
   });
   return {

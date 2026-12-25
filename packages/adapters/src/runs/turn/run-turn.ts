@@ -34,6 +34,7 @@ import {
 import { pauseForAnswer, pauseForTakeover } from "./run-turn-pause.js";
 import { onToolCalled } from "./run-turn-tools.js";
 import { takeoverCheckpointOf } from "./takeover-resume.js";
+import { createToolCallXmlSanitizer } from "./tool-call-xml-sanitizer.js";
 
 export type RuntimeEvent<T extends AgentRuntimeEvent["type"]> = Extract<
   AgentRuntimeEvent,
@@ -55,6 +56,8 @@ export async function consumeRunEvents(
   // Filter before assembling any reply state. Failure, pause and checkpoint
   // paths also read that state and must never see an unresolved model tail.
   const { output } = reply;
+  if (!reply.xmlSanitizer) reply.xmlSanitizer = createToolCallXmlSanitizer();
+  const xml = reply.xmlSanitizer;
   let thinking = false;
   const publishThinking = async (active: boolean) => {
     if (thinking === active) return;
@@ -116,6 +119,8 @@ export async function consumeRunEvents(
         event.type === "takeover" ||
         event.type === "yielded"
       ) {
+        const xmlFlushed = xml.flush();
+        if (xmlFlushed) appendReplyText(ctx, output.push(xmlFlushed));
         appendReplyText(ctx, output.flush());
       }
       // Check complete assistant turns so split sentinel chunks are recognized
@@ -125,7 +130,8 @@ export async function consumeRunEvents(
         reply.assistantTurnText = "";
       }
       if (event.type === "text") {
-        appendReplyText(ctx, output.push(event.text));
+        const clean = xml.push(event.text);
+        if (clean) appendReplyText(ctx, output.push(clean));
         if (!ctx.scripted && reply.pendingProgress && Date.now() - reply.lastProgressAt >= 250)
           await flushProgress(ctx);
       } else if (event.type === "turn") {
@@ -163,15 +169,20 @@ export async function consumeRunEvents(
         );
       } else if (event.type === "done") {
         if (deps.shutdownSignal?.aborted) return false;
-        appendReplyText(ctx, output.finish(event.text));
-        recordExplicitNoResponse(reply, event.text ?? "");
-        if (!reply.assembled && event.text) {
+        const sanitized = xml.finish(event.text, {
+          allowFallback:
+            !ctx.state.toolStarted && !ctx.allowSilentEmptyRun && !ctx.groupReplyOptional,
+        });
+        if (sanitized.delta) appendReplyText(ctx, output.push(sanitized.delta));
+        appendReplyText(ctx, output.finish(sanitized.text));
+        recordExplicitNoResponse(reply, sanitized.text ?? "");
+        if (!reply.assembled && sanitized.text) {
           if (reply.publishedMidTurnUserMessage || reply.discardedMidTurnNarration) {
             // Mid-turn narration was already published or discarded (routines).
             // Post-tool finals are streamed into assembled; do not restore
             // cumulative done.text (clamp/redaction make substring stripping brittle).
           } else {
-            reply.assembled = redactOutput(event.text);
+            reply.assembled = redactOutput(sanitized.text);
             reply.currentTextSegment += reply.assembled;
           }
         }

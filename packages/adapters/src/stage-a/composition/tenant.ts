@@ -17,6 +17,7 @@ import {
   readable,
 } from "@rakazo/db/stage-a";
 import { z } from "zod";
+import { readOnlyStorageNames } from "../../storage/storage.tool-definition.js";
 import { checkAction } from "../access/check-action.js";
 import { digest, reference } from "../intent/digest.js";
 import { discussionPosition } from "./discussion.prompt.js";
@@ -423,12 +424,18 @@ export function facts(
   effect: Effect,
   model: Ref,
   funded = false,
+  storageRead = false,
 ): AccessFacts {
   const { member, row, identity, position } = b;
   const validUntil = new Date(Date.now() + 60000).toISOString();
+  const readOnlyStorage =
+    storageRead &&
+    (s.channel === "native" || s.channel === "supervision") &&
+    readOnlyStorageNames.has(effect.action);
   const permitted =
     (["read", "send"].includes(effect.action) ||
-      (funded && s.channel === "native" && !row.owner_id)) &&
+      (funded && s.channel === "native" && !row.owner_id) ||
+      readOnlyStorage) &&
     sameRef(identity, effect.target);
   const target = {
     orgId: s.orgId,
@@ -455,8 +462,8 @@ export function facts(
     participant: row.owner_id === s.userId,
     access: permitted
       ? s.channel === "supervision"
-        ? ["read", "send", "supervise"]
-        : ["read", "send", "service", ...(funded ? [effect.action] : [])]
+        ? ["read", "send", "supervise", ...(readOnlyStorage ? [effect.action] : [])]
+        : ["read", "send", "service", ...(funded || readOnlyStorage ? [effect.action] : [])]
       : [],
     supervisionStore: s.channel === "supervision" ? "separate-encrypted" : undefined,
     domain: "execution",
@@ -600,6 +607,7 @@ export async function checkedFacts(
   action: Effect,
   model: Ref,
   funded = false,
+  storageRead = false,
 ) {
   const child = ctx.ancestors.length === 2;
   const assignment =
@@ -638,7 +646,7 @@ and w.thread_id is null and w.message_id is null`,
           ],
         )
       : null;
-  const checked = facts(ctx.scope, fresh, action, model, funded);
+  const checked = facts(ctx.scope, fresh, action, model, funded, storageRead);
   if (assignment?.rowCount === 1 && ctx.trace.workId)
     checked.grants = [
       ...checked.grants,

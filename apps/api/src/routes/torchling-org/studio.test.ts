@@ -267,6 +267,7 @@ it("accepts empty instructions and derives default roles only from the authorize
   const tx = {
     $queryRaw: raw,
     agentImport: { findMany: async () => rows },
+    bot: { findMany: async () => [] },
   } as unknown as Prisma.TransactionClient;
   const data = await studio(
     tx,

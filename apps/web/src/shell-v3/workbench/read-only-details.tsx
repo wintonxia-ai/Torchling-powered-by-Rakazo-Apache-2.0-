@@ -1,4 +1,4 @@
-import type { Bot, ThreadSnapshot } from "@rakazo/contracts";
+import type { Bot, ComputerStatus, ThreadSnapshot } from "@rakazo/contracts";
 import {
   Badge,
   BotAvatar,
@@ -21,6 +21,8 @@ import { messageCount } from "../../pages/shell/composer/thread-delivery";
 import { WorkflowFocusSummary } from "../../pages/torchling/workflows/AiOrgInternalWorkflowPanel";
 import { Slot } from "../Slot";
 import { useWorkspace } from "../workspace-context";
+import type { WorkbenchComputerRpc } from "./ComputerCard";
+import { WorkbenchComputerCard } from "./ComputerCard";
 import { Divider, detailStyle } from "./columns";
 import { ContextPanel, PeerPanel } from "./insight-panels";
 import type { ReadStatus } from "./loaded-messages";
@@ -42,6 +44,9 @@ export function WorkbenchDetails({
   read,
   supervision,
   snapshot,
+  computer,
+  computerRpc,
+  onOpenComputer,
   peers,
   openPeer,
   onProfileSaved,
@@ -50,6 +55,9 @@ export function WorkbenchDetails({
   read?: DetailRead;
   supervision?: Supervision;
   snapshot?: ThreadSnapshot | null;
+  computer?: ComputerStatus | null;
+  computerRpc?: Partial<WorkbenchComputerRpc>;
+  onOpenComputer?: (botId?: string, takeControl?: boolean) => void;
   peers: Bot[];
   onProfileSaved?: (updated: Bot) => void;
   openPeer: (peer: { peerBotId: string; peerBotName: string }) => void;
@@ -57,6 +65,7 @@ export function WorkbenchDetails({
   const { data, activeSpaceId } = useWorkspace();
   const desk = useContext(DeskContext);
   const [drawer, showDrawer] = useState(false);
+  const [activeTab, setActiveTab] = useState("profile");
   const matches = (t: Target) =>
     t.botId === bot.id && t.spaceId === bot.spaceId && t.threadId === bot.threadId;
   const space = data.spaces.find((s) => s.id === bot.spaceId);
@@ -152,8 +161,19 @@ export function WorkbenchDetails({
       </>
     );
   }
+  const resolvedComputerRpc =
+    computerRpc ??
+    (desk?.rpc && typeof desk.rpc === "object" && "computer" in desk.rpc && desk.rpc.computer
+      ? desk.rpc.computer
+      : undefined);
+  const showComputerCard =
+    !supervision &&
+    !supervised &&
+    status === "ready" &&
+    !bot.archivedAt &&
+    Boolean(resolvedComputerRpc || computer || snapshot?.computer);
   const tabs = (
-    <Tabs defaultValue="profile">
+    <Tabs value={activeTab} onValueChange={setActiveTab}>
       <TabsList variant="line" className="w-full">
         <TabsTrigger value="profile">档案</TabsTrigger>
         <TabsTrigger value="context">上下文</TabsTrigger>
@@ -202,6 +222,19 @@ export function WorkbenchDetails({
               )}
             </div>
             {personal && edit && <PrivateProfile key={bot.id} bot={bot} onSaved={edit} />}
+            {showComputerCard && (
+              <WorkbenchComputerCard
+                key={`computer-${bot.id}`}
+                uid={data.uid}
+                botId={bot.id}
+                spaceId={bot.spaceId}
+                active={activeTab === "profile"}
+                supervision={Boolean(supervision || supervised)}
+                initialComputer={computer ?? snapshot?.computer ?? null}
+                rpc={resolvedComputerRpc}
+                onOpenComputer={onOpenComputer}
+              />
+            )}
             <dl className="divide-y rounded-xl border bg-card/80 px-4 text-body-sm">
               {[
                 ["所在空间", space?.name],

@@ -103,10 +103,12 @@ export function mountFileSpaces(
           )
             return c.json({ error: "会话或空间已变化" }, 403);
           const botId = z.string().trim().min(1).max(200);
+          const assignmentId = z.string().trim().min(1).max(200).optional();
           const parsed = write
             ? z
                 .strictObject({
                   botId,
+                  assignmentId,
                   disk: z.uuid(),
                   documentId: z.uuid(),
                   revision: z.uuid(),
@@ -116,6 +118,7 @@ export function mountFileSpaces(
             : z
                 .strictObject({
                   botId,
+                  assignmentId,
                   q: z.string().max(120).default(""),
                   offset: z.coerce.number().int().min(0).max(10000).default(0),
                 })
@@ -123,6 +126,123 @@ export function mountFileSpaces(
           if (!parsed.success) return c.json({ error: "文档参数有误" }, 400);
           const x = parsed.data;
           const ref = "disk" in x ? x : null;
+          if (x.assignmentId) {
+            const spaceId = session.actor.spaceId;
+            const supervisionResult = await prisma.$transaction(async (tx) => {
+              await tx.$executeRaw`SELECT set_config('app.org_id',${org},true),set_config('app.user_id',${user},true),set_config('app.space_id',${spaceId},true),set_config('app.rls_bypass','off',true)`;
+              const targets = await tx.$queryRaw<
+                { assignment: string | null; bot: string | null; space: string }[]
+              >`SELECT assignment,bot,space FROM torchling_governance.workbench_targets(${org},${sess}) WHERE assignment=${x.assignmentId} AND bot=${x.botId} AND space=${spaceId}`;
+              if (!targets.length) return { status: 403 as const, error: "当前督导授权已失效" };
+              const [diskRow] = await tx.$queryRaw<
+                { disk: string | null }[]
+              >`SELECT torchling_governance.document_disk(${org},${sess},${spaceId},${x.botId},NULL) AS disk`;
+              const disk = diskRow?.disk ?? null;
+              if (!disk) {
+                if (ref)
+                  return { status: 403 as const, error: "当前空间未向该助手授予微盘只读权限" };
+                return {
+                  status: 200 as const,
+                  body: { uid: user, rows: [], hasAccess: false },
+                };
+              }
+              if (
+                ref &&
+                (ref.disk !== disk || (ref.nativeSpaceId && ref.nativeSpaceId !== spaceId))
+              )
+                return { status: 403 as const, error: "跨空间文档引用被拒绝" };
+              const [catRow] = await tx.$queryRaw<
+                { result: unknown }[]
+              >`SELECT torchling_governance.files(${org},${sess},'catalog_existing','{}'::jsonb) AS result`;
+              const diskMeta = z
+                .object({
+                  spaces: z.array(
+                    z.object({
+                      id: z.string(),
+                      kind: z.string(),
+                      name: z.string(),
+                      native: z.string().nullable(),
+                    }),
+                  ),
+                })
+                .parse(catRow?.result)
+                .spaces.find((s) => s.id === disk);
+              if (!diskMeta) {
+                if (ref)
+                  return { status: 403 as const, error: "当前空间未向该助手授予微盘只读权限" };
+                return {
+                  status: 200 as const,
+                  body: { uid: user, rows: [], hasAccess: false },
+                };
+              }
+              const ownerKind = `${diskMeta.kind === "ai-org" ? "ai_org" : diskMeta.kind}_disk`;
+              const needle = "q" in x ? x.q : "";
+              const skipRows = "offset" in x ? x.offset : 0;
+              const [listRow] = await tx.$queryRaw<
+                { result: unknown }[]
+              >`SELECT torchling_governance.files(${org},${sess},'list',${JSON.stringify({ space: disk, q: needle })}::jsonb) AS result`;
+              const liveList = z
+                .object({
+                  folders: z
+                    .array(z.object({ id: z.string(), name: z.string() }).passthrough())
+                    .default([]),
+                  rows: z
+                    .array(
+                      z
+                        .object({
+                          id: z.string(),
+                          parent: z.string().nullable().optional(),
+                          folder: z.boolean().optional(),
+                        })
+                        .passthrough(),
+                    )
+                    .default([]),
+                })
+                .parse(listRow?.result ?? {});
+              const folderNames = new Map(liveList.folders.map((f) => [f.id, f.name]));
+              const liveEntries = new Map(
+                liveList.rows.filter((r) => !r.folder).map((r) => [r.id, r.parent ?? null]),
+              );
+              const assets = await tx.$queryRaw<
+                { docId: string; revisionId: string; name: string; legacyRef: string | null }[]
+              >`SELECT a.id AS "docId",a.current_revision_id AS "revisionId",a.file_name AS name,a.legacy_ref AS "legacyRef"
+                FROM torchling_governance.a_doc_assets a
+                WHERE a.org=${org} AND a.source_file_space_id=${disk} AND a.owner_kind=${ownerKind}
+                  AND a.deleted_at IS NULL AND a.security_state='verified' AND a.current_revision_id IS NOT NULL
+                  AND (${ref?.documentId ?? null}::uuid IS NULL OR (a.id=${ref?.documentId ?? null}::uuid AND a.current_revision_id=${ref?.revision ?? null}::uuid))
+                  AND strpos(lower(a.file_name),lower(${needle}))>0
+                ORDER BY a.file_name,a.id LIMIT 40 OFFSET ${skipRows}`;
+              const rows = assets
+                .filter((a) => !a.legacyRef || liveEntries.has(a.legacyRef))
+                .map((a) => {
+                  const parent = a.legacyRef ? (liveEntries.get(a.legacyRef) ?? null) : null;
+                  return {
+                    disk,
+                    kind: diskMeta.kind,
+                    driveName: diskMeta.name,
+                    native: diskMeta.native,
+                    docId: a.docId,
+                    revisionId: a.revisionId,
+                    name: a.name,
+                    parent,
+                    folder: parent ? (folderNames.get(parent) ?? null) : null,
+                  };
+                });
+              return {
+                status: 200 as const,
+                body: { uid: user, rows, hasAccess: true },
+              };
+            });
+            if (supervisionResult.status === 403)
+              return c.json({ error: supervisionResult.error }, 403);
+            if (
+              ref &&
+              (supervisionResult.body.rows.length !== 1 ||
+                supervisionResult.body.rows[0]?.native !== ref.nativeSpaceId)
+            )
+              return c.json({ error: "文档权限或版本已变化，请重新选择" }, 409);
+            return c.json(supervisionResult.body);
+          }
           const result = await prisma.$transaction(async (tx) => {
             await tx.$queryRaw`SELECT set_config('app.org_id',${org},true)`;
             const disks = await tx.$queryRaw<

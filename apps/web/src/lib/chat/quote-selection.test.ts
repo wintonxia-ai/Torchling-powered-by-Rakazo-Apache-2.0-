@@ -1,7 +1,11 @@
 import type { ThreadMessage } from "@rakazo/contracts";
 import { REPLY_QUOTE_MAX_LENGTH } from "@rakazo/contracts";
 import { describe, expect, it } from "vitest";
-import { quoteDraftForSelection } from "./quote-selection.js";
+import {
+  formatQuotedPrompt,
+  quoteDraftForSelection,
+  sanitizeQuoteText,
+} from "./quote-selection.js";
 
 const message = (id: string) => ({ id, blocks: [{ kind: "text", text: "body" }] }) as ThreadMessage;
 const content = (messageId: string) => ({ dataset: { quoteMessageId: messageId } });
@@ -120,5 +124,13 @@ describe("quoteDraftForSelection", () => {
       messageById,
     );
     expect(draft?.text).toBe("a".repeat(REPLY_QUOTE_MAX_LENGTH - 1));
+  });
+
+  it("strips invisible control and bidi characters while keeping safe plain text", () => {
+    expect(sanitizeQuoteText("  \u200Bhello\u0000\u202E world\r\nline2\uFEFF  ")).toBe(
+      "hello world\nline2",
+    );
+    expect(sanitizeQuoteText("\u200B\u0007\u202E   ")).toBe("");
+    expect(formatQuotedPrompt("第一行\n第二行", "请补充")).toBe("> 第一行\n> 第二行\n\n请补充");
   });
 });

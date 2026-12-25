@@ -3,6 +3,7 @@ import {
   historyCompactJob,
   memoryRetainTurnJob,
 } from "@rakazo/adapter-kit";
+import type { MessageBlock } from "@rakazo/contracts";
 import { redactOutput } from "@rakazo/contracts/node/stream-dlp";
 import {
   BACKGROUND_HELPER_TRIGGER,
@@ -44,6 +45,10 @@ import {
   stripNoResponseReply,
   stripStrayNoResponse,
 } from "../assembly/silent-reply.js";
+import {
+  RAW_TOOL_CALL_FALLBACK_TEXT,
+  sanitizeToolCallXml,
+} from "../turn/tool-call-xml-sanitizer.js";
 import { keptTurnTranscript, saveLatestStepScreenshot } from "../turn/tool-step-calls.js";
 import { enqueueSteeringContinuation, renewRunLease } from "./run-lifecycle.js";
 import {
@@ -306,6 +311,12 @@ async function finalReply(ctx: RunContext) {
     !reply.publishedTerminalSubagent &&
     reply.messageSegments.every((block) => block.kind === "text") &&
     (await groupSilenceStillAllowed(ctx));
+  const assembledCleaned = sanitizeToolCallXml(reply.assembled);
+  let strippedRawToolXml = Boolean(reply.xmlSanitizer?.wasStripped()) || assembledCleaned.stripped;
+  if (assembledCleaned.stripped) {
+    reply.assembled = assembledCleaned.text;
+    reply.currentTextSegment = sanitizeToolCallXml(reply.currentTextSegment).text;
+  }
   const silentReply = groupSilentEnd
     ? { assembled: "", blocks: [] }
     : ctx.allowSilentEmptyRun || ctx.groupReplyOptional
@@ -315,8 +326,33 @@ async function finalReply(ctx: RunContext) {
           !reply.publishedMidTurnUserMessage
         ? peerReplyWithoutSentinel(reply.assembled, reply.messageSegments)
         : stripStrayNoResponse(reply.assembled, reply.messageSegments);
-  let completionBlocks = silentReply.blocks;
-  if (!silentReply.assembled || isBackgroundRunTrigger(run.trigger)) {
+  let completionBlocks: MessageBlock[] = [];
+  for (const block of silentReply.blocks) {
+    if (block.kind === "text") {
+      const cleaned = sanitizeToolCallXml(block.text);
+      strippedRawToolXml ||= cleaned.stripped;
+      if (cleaned.text.trim()) completionBlocks.push({ ...block, text: cleaned.text });
+    } else {
+      completionBlocks.push(block);
+    }
+  }
+  const finalAssembledSanitized = sanitizeToolCallXml(silentReply.assembled);
+  strippedRawToolXml ||= finalAssembledSanitized.stripped;
+  let finalAssembled = finalAssembledSanitized.text;
+  if (
+    strippedRawToolXml &&
+    !finalAssembled.trim() &&
+    !completionBlocks.some((block) => block.kind === "text" && block.text.trim()) &&
+    !ctx.state.handedOff &&
+    !isBackgroundRunTrigger(run.trigger) &&
+    !reply.publishedMidTurnUserMessage &&
+    !reply.publishedTerminalSubagent &&
+    !groupSilentEnd
+  ) {
+    finalAssembled = RAW_TOOL_CALL_FALLBACK_TEXT;
+    completionBlocks = [...completionBlocks, { kind: "text", text: RAW_TOOL_CALL_FALLBACK_TEXT }];
+  }
+  if (!finalAssembled || isBackgroundRunTrigger(run.trigger)) {
     // Mid-turn progress already posted durable chat messages; skip the empty
     // "…" fallback so we do not add a junk final bubble.
     completionBlocks = completionMessageSegments(completionBlocks, {
@@ -335,9 +371,7 @@ async function finalReply(ctx: RunContext) {
       );
   const text = ctx.state.handedOff
     ? ""
-    : redactOutput(
-        redactSecrets(completionNotificationBody(silentReply.assembled, blocks), ctx.secrets),
-      );
+    : redactOutput(redactSecrets(completionNotificationBody(finalAssembled, blocks), ctx.secrets));
   if (containsSecret(text, ctx.secrets)) {
     throw new Error("refusing to persist a secret in the thread");
   }
@@ -346,7 +380,7 @@ async function finalReply(ctx: RunContext) {
   // failure, not a successful delegated summary.
   if (
     !ctx.state.handedOff &&
-    !silentReply.assembled.trim() &&
+    !finalAssembled.trim() &&
     emptyDelegatedToolTurnShouldFail(completionBlocks)
   ) {
     throw new Error(TOOL_STEPS_WITHOUT_RESPONSE);

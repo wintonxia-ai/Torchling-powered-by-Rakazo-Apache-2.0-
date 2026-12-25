@@ -114,6 +114,20 @@ describe("selectable bot icon sets", () => {
     expect(document.querySelector(`img[src="${photo}"]`)).toBeNull();
   });
 
+  it("rejects SVG and GIF uploads with a clear Chinese error", async () => {
+    await render("#10B981");
+    await click("Customize bot avatar");
+    await click("Upload");
+    const input = document.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(input?.accept).toBe("image/png,image/jpeg,image/webp");
+    const svg = new File(["<svg></svg>"], "icon.svg", { type: "image/svg+xml" });
+    await act(async () => {
+      Object.defineProperty(input, "files", { value: [svg] });
+      input?.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("PNG、JPEG 或 WebP");
+  });
+
   it("keeps explicit original shapes and their chosen set while changing colour", async () => {
     await render("#8B5CF6::shape_2", "organic");
     await click("Customize bot avatar");

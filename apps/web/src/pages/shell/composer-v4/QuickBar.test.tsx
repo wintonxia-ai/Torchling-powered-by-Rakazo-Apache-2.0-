@@ -22,21 +22,34 @@ vi.mock("../../torchling/permissions/client", () => ({
   usePolicy: () => ({ query: policy }),
 }));
 let prepare: ReturnType<typeof useQuickBar>["prepare"];
+const pickFile = vi.fn();
 function QuickBar() {
   const bar = useQuickBar({
     botId: "bot",
     text: "",
     change: vi.fn(),
     field: { current: null },
-    pick: vi.fn(),
+    pick: pickFile,
   });
   prepare = bar.prepare;
   return (
     <>
       {bar.toolbar}
       {bar.ring}
+      {bar.info}
     </>
   );
+}
+async function press(el: Element) {
+  const opts = { bubbles: true, cancelable: true, button: 0 };
+  await act(async () => {
+    el.dispatchEvent(new PointerEvent("pointerdown", opts));
+    el.dispatchEvent(new MouseEvent("mousedown", opts));
+  });
+  await act(async () => {
+    el.dispatchEvent(new MouseEvent("mouseup", opts));
+    (el as HTMLElement).click();
+  });
 }
 afterEach(() => vi.unstubAllGlobals());
 it.each(["owner", "admin", "member"])(
@@ -55,23 +68,21 @@ it.each(["owner", "admin", "member"])(
         ),
       );
       expect(host.innerHTML).not.toContain("上下文余量暂不可用");
-      const click = (label: string) =>
-        act(async () =>
-          host.querySelector<HTMLButtonElement>('[aria-label="' + label + '"]')!.click(),
-        );
-      await click("快捷菜单");
+      pickFile.mockClear();
+      await press(host.querySelector<HTMLButtonElement>('[aria-label="快捷菜单"]')!);
+      expect(pickFile).toHaveBeenCalledOnce();
+      expect(host.querySelector('section[aria-label="快捷操作"]')).toBeNull();
       const menu = () => host.querySelector('section[aria-label="快捷操作"]')!;
-      expect(menu().textContent).toContain("上传文件 / 图片");
-      expect(menu().textContent).not.toMatch(/指令|插件|连接器|暂无可用连接|计划|目标/);
-      await click("技能与指令");
+      await press(host.querySelector<HTMLButtonElement>('[aria-label="技能与指令"]')!);
       expect(menu().textContent).toContain("压缩上下文");
-      expect(menu().textContent).not.toMatch(/连接器|暂无可用连接/);
-      await act(async () =>
-        [...menu().querySelectorAll("button")]
-          .find((b) => b.textContent?.includes("压缩上下文"))!
-          .click(),
+      expect(menu().textContent).toContain("目标");
+      expect(menu().textContent).toContain("教它做任务");
+      expect(menu().textContent).toContain("计划");
+      expect(menu().textContent).not.toMatch(/连接器|暂无可用连接|未实现|即将推出/);
+      await press(
+        [...menu().querySelectorAll("button")].find((b) => b.textContent?.includes("压缩上下文"))!,
       );
-      expect(document.body.textContent).toContain("保留摘要继续聊");
+      expect(document.body.textContent).toMatch(/保留摘要继续聊|还没有可压缩/u);
     } finally {
       await act(async () => root.unmount());
       root.queryClient.clear();
@@ -150,6 +161,36 @@ it("does not leave /torch stuck on the loading slash overlay", async () => {
     policy.isLoading = false;
     policy.isError = false;
     policy.isPending = false;
+    await act(async () => root.unmount());
+    root.queryClient.clear();
+    host.remove();
+    vi.unstubAllEnvs();
+  }
+});
+
+it("S4-P1-01 uses V1.12.5 unified safe attachment accept allowlist without html/exe/js", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubEnv("VITE_TORCHLING_V3", "1");
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createQueryRoot(host);
+  try {
+    await act(async () =>
+      root.render(
+        <EnterpriseAccess.Provider value={{ uid: "self", admin: false }}>
+          <QuickBar />
+        </EnterpriseAccess.Provider>,
+      ),
+    );
+    const fileInput = host.querySelector<HTMLInputElement>('input[type="file"]');
+    expect(fileInput).toBeTruthy();
+    const accept = fileInput?.getAttribute("accept") ?? "";
+    for (const allowed of [".docx", ".xlsx", ".pptx", "application/pdf", ".obj", ".svg", ".dxf"]) {
+      expect(accept).toContain(allowed);
+    }
+    for (const blocked of [".html", ".exe", ".js", "text/html"]) {
+      expect(accept).not.toContain(blocked);
+    }
+  } finally {
     await act(async () => root.unmount());
     root.queryClient.clear();
     host.remove();

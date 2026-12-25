@@ -1,14 +1,15 @@
 import { Trans } from "@lingui/react/macro";
 import { bestEffort } from "@rakazo/logging/best-effort";
-import { BotAvatar, Button, buttonVariants } from "@rakazo/ui-web";
+import { BotAvatar, Button, buttonVariants, toast } from "@rakazo/ui-web";
 import { ClipboardPlus, History, Plus, UsersRound } from "lucide-react";
-import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { SkillReadScope } from "../../components/messages/SkillReadReceipt";
 import { DeskFiles } from "../../components/rich-preview/ChatFileZone";
 import { enterpriseDictation } from "../../lib/calls/dictation";
 import { composerDraftKey, offerComposerText } from "../../lib/composer/composer-draft";
 import { queryClient } from "../../lib/query/query";
+import { useEventListener } from "../../lib/use-event-listener";
 import { MemberInbox } from "../../pages/role-workbench/member-confirmation";
 import { CompanyPrivateChat } from "../../pages/shell/chat/CompanyPrivateChat";
 import { ChatColumn } from "../../pages/shell/chat/chat-column";
@@ -24,6 +25,8 @@ import { ManagedDesktop } from "../../stage-a/runtime/ManagedDesktop";
 import { sameSession, WaitingForTarget } from "../access-retry";
 import { MailContext } from "../MailKeepAlive";
 import { navigationAccess } from "../navigation-cache";
+import type { TopicResetDetail } from "./clean-topic";
+import { finishCleanTopicReset, openCleanTopic, TOPIC_RESET_EVENT } from "./clean-topic";
 import { MailReference, mailMentionTarget } from "./MailReference";
 import { withOrgCreator } from "./OrgCreator";
 import type { Card } from "./target";
@@ -173,6 +176,72 @@ export function WorkbenchChatArea({
       ? desk.card
       : undefined;
   const [reading, readTopic] = useState<string>();
+  const [newTopicPending, setNewTopicPending] = useState(false);
+  const newTopicLock = useRef(false);
+  const applySmoothTopicReset = useCallback(() => {
+    composer.clearReply?.();
+    composer.setSendError?.(null);
+    if (active?.id) composer.discardThreadAttachments?.(active.id);
+    thread.clearOpenThread?.();
+    clearScrollRequest();
+    cancelHighlight(thread.messageScroll?.current ?? null);
+    readTopic(undefined);
+    if (refreshActiveThread) {
+      bestEffort("refresh thread after clean topic", refreshActiveThread());
+    }
+    focusComposer();
+  }, [active?.id, clearScrollRequest, composer, focusComposer, refreshActiveThread, thread]);
+  useEventListener(window as EventTarget, TOPIC_RESET_EVENT, (event) => {
+    const detail = (event as CustomEvent<TopicResetDetail>).detail;
+    if (
+      !userId ||
+      !active ||
+      inGroup ||
+      detail.uid !== userId ||
+      detail.botId !== active.id ||
+      detail.threadId !== active.threadId
+    ) {
+      return;
+    }
+    applySmoothTopicReset();
+  });
+  const handleCleanTopic = useCallback(async () => {
+    if (!personal || !userId || !active?.threadId || newTopicLock.current) return;
+    newTopicLock.current = true;
+    setNewTopicPending(true);
+    const hasActiveRun = Boolean(
+      composerRunning ||
+        (activeSnapshot?.run &&
+          (activeSnapshot.run.status === "running" ||
+            activeSnapshot.run.status === "queued" ||
+            activeSnapshot.run.status === "waiting_takeover")),
+    );
+    try {
+      const result = await openCleanTopic({
+        uid: userId,
+        spaceId: active.spaceId,
+        botId: active.id,
+        threadId: active.threadId,
+        running: hasActiveRun,
+        stopRun: () => rpc.threads.stop({ botId: active.id }),
+      });
+      finishCleanTopicReset({
+        client: queryClient,
+        uid: userId,
+        spaceId: active.spaceId,
+        botId: active.id,
+        threadId: active.threadId,
+        generation: result.generation,
+        startSeq: result.startSeq,
+      });
+      toast.success("已新开干净会话，旧话题可在右侧「上下文」中回看");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "新开干净会话失败，请稍后重试");
+    } finally {
+      newTopicLock.current = false;
+      setNewTopicPending(false);
+    }
+  }, [active, activeSnapshot?.run, composerRunning, personal, rpc, userId]);
   const wasComposerRunning = useRef(false);
   useEffect(() => {
     if (wasComposerRunning.current && !composerRunning && userId)
@@ -349,6 +418,8 @@ export function WorkbenchChatArea({
                 onOpenNavigation={desk?.open ?? (() => setMobileSidebarOpen(true))}
                 onTogglePanel={toggleChatPanel}
                 onCall={openCall}
+                onNewTopic={embedded && personal ? () => void handleCleanTopic() : undefined}
+                newTopicPending={newTopicPending}
               />
             }
             composer={
@@ -428,6 +499,24 @@ export function WorkbenchChatArea({
                     </Button>
                   ) : null}
                   <div className="relative shrink-0" data-composer-stack="">
+                    {embedded && personal && (composer.sendError || composer.displayedRunError) && (
+                      <div
+                        data-testid="clean-topic-recovery-bar"
+                        className="mx-5 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card/90 px-3 py-1.5 text-label text-muted-foreground"
+                      >
+                        <span>当前会话可能受阻，可一键新开干净会话继续（旧话题保留回看）。</span>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="xs"
+                          data-testid="error-new-topic-trigger"
+                          disabled={newTopicPending}
+                          onClick={() => void handleCleanTopic()}
+                        >
+                          新开干净会话
+                        </Button>
+                      </div>
+                    )}
                     {!inGroup &&
                       !groupId &&
                       active &&

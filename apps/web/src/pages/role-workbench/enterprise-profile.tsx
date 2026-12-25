@@ -1,3 +1,4 @@
+import type { BotAvatarSet } from "@rakazo/contracts";
 import { BotAvatar, Button, Field, FieldLabel, Textarea } from "@rakazo/ui-web";
 import { useId, useState } from "react";
 import { useSearchParams } from "react-router-dom";
@@ -5,6 +6,7 @@ import { Notice } from "../../components/Notice";
 import { TorchlingModal } from "../../components/TorchlingModal";
 import { useWorkspace } from "../../shell-v3/workspace-context";
 import { CompanyWorkspacesPage } from "../auth/CompanyWorkspacesPage";
+import { AvatarStudioPopover } from "../shell/bots/avatar-studio-popover";
 import { PublicLedger } from "../torchling/ledger/PublicLedger";
 import { CurrentNorm } from "../torchling/org/CurrentNorm";
 import { PassportSlot } from "../torchling/torchlink/slots";
@@ -25,6 +27,9 @@ interface PublicProfile {
   apps: number;
   memory: number;
   bound: boolean;
+  color?: string;
+  avatarSet?: BotAvatarSet;
+  avatarSetPinned?: boolean;
 }
 type ProfileProps = DetailFrame & { botId: string; canEditPassport?: boolean };
 export function EnterpriseProfile({ botId, ...frame }: ProfileProps) {
@@ -101,6 +106,9 @@ function PublicEditor({
   }
   if (!item) return <PublicMessage {...frame}>正在读取企业档案…</PublicMessage>;
   const pending = query.isFetching || mutation.isPending;
+  const editable = frame.instance?.edit !== false;
+  const color = item.color ?? frame.instance?.color ?? "";
+  const avatarSet = item.avatarSet ?? frame.instance?.avatarSet;
   function submit(patch: object) {
     if (!pending && item) mutation.mutate({ botId, baseline: item.baseline, ...patch });
   }
@@ -113,11 +121,37 @@ function PublicEditor({
       canEditPassport={data.admin && canEditPassport}
       bound={item.bound}
       pending={pending}
+      readOnly={!editable}
       onTabChange={() => {
         if (!mutation.isPending) mutation.reset();
       }}
-      portrait={<BotAvatar identity={botId} color={frame.instance?.color ?? ""} size={42} />}
-      rename={(name) => submit({ action: "card", name, description: item.description })}
+      portrait={
+        editable ? (
+          <AvatarStudioPopover
+            value={color}
+            size={42}
+            identity={botId}
+            avatarSet={avatarSet}
+            disabled={pending}
+            onChange={(next, nextSet) =>
+              submit({
+                action: "card",
+                name: item.name,
+                description: item.description,
+                color: next,
+                ...(nextSet ? { avatarSet: nextSet } : {}),
+              })
+            }
+          />
+        ) : (
+          <BotAvatar identity={botId} color={color} avatarSet={avatarSet} size={42} />
+        )
+      }
+      rename={
+        editable
+          ? (name) => submit({ action: "card", name, description: item.description })
+          : undefined
+      }
     >
       {(tab) => (
         <div className="flex min-w-0 flex-col gap-4" key={item.baseline}>

@@ -107,7 +107,35 @@ function mentionOverlays() {
   ];
 }
 
-async function mountComposer(pick = vi.fn()) {
+async function mountComposer(pick = vi.fn(), stack = false) {
+  const composer = (
+    <Composer
+      {...({
+        artifactTarget: { botId: "bot-1" },
+        activeName: "主 Bot",
+        running: false,
+        pendingAttachments: [],
+        attachmentNotice: null,
+        sendError: null,
+        onOpenModels: () => {},
+        onOpenConnections: () => {},
+        runError: null,
+        runErrorId: null,
+        onRunErrorPresented: () => {},
+        onDismissError: () => {},
+        sending: false,
+        fileInputRef: createRef(),
+        onAttachmentPick: () => true,
+        onRemoveAttachment: () => {},
+        onSend: async () => true,
+        onStop: async () => {},
+        draftKey: "bot:bot-1",
+        enterToSend: true,
+        mentionTargets: [{ kind: "bot", id: "bot-2", name: "同事乙" }, mailMentionTarget()],
+        onMailMention: pick,
+      } satisfies ComponentProps<typeof Composer>)}
+    />
+  );
   await act(async () =>
     root.render(
       <DeskContext.Provider
@@ -138,32 +166,14 @@ async function mountComposer(pick = vi.fn()) {
           } as never
         }
       >
-        <Composer
-          {...({
-            artifactTarget: { botId: "bot-1" },
-            activeName: "主 Bot",
-            running: false,
-            pendingAttachments: [],
-            attachmentNotice: null,
-            sendError: null,
-            onOpenModels: () => {},
-            onOpenConnections: () => {},
-            runError: null,
-            runErrorId: null,
-            onRunErrorPresented: () => {},
-            onDismissError: () => {},
-            sending: false,
-            fileInputRef: createRef(),
-            onAttachmentPick: () => true,
-            onRemoveAttachment: () => {},
-            onSend: async () => true,
-            onStop: async () => {},
-            draftKey: "bot:bot-1",
-            enterToSend: true,
-            mentionTargets: [{ kind: "bot", id: "bot-2", name: "同事乙" }, mailMentionTarget()],
-            onMailMention: pick,
-          } satisfies ComponentProps<typeof Composer>)}
-        />
+        {stack ? (
+          <div data-composer-stack="" className="relative">
+            <div data-composer-capsules="">快捷胶囊</div>
+            {composer}
+          </div>
+        ) : (
+          composer
+        )}
       </DeskContext.Provider>,
     ),
   );
@@ -396,4 +406,157 @@ it("UX-2026-B2-05 exposes @文档 micro-drive entry in @ overlay and inserts can
   const fileBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "周报.md")!;
   await act(async () => fileBtn.click());
   expect(textarea.value).toMatch(/^\[@文档 周报\.md\]\(\/w\/space\/private\?/u);
+});
+
+async function press(el: Element) {
+  const opts = { bubbles: true, cancelable: true, button: 0 };
+  await act(async () => {
+    el.dispatchEvent(new PointerEvent("pointerdown", opts));
+    el.dispatchEvent(new MouseEvent("mousedown", opts));
+  });
+  await act(async () => {
+    el.dispatchEvent(new MouseEvent("mouseup", opts));
+    (el as HTMLElement).click();
+  });
+}
+
+function overlay() {
+  return host.querySelector<HTMLElement>('section[aria-label="快捷操作"]');
+}
+
+function overlayButton(label: string) {
+  return [...(overlay()?.querySelectorAll("button") ?? [])].find((b) =>
+    b.textContent?.includes(label),
+  )!;
+}
+
+function toolbarButton(label: string) {
+  return host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
+}
+
+it("opens the file picker from + and keeps @ / overlays usable after real mouseDown clicks", async () => {
+  const pick = await mountComposer(vi.fn(), true);
+  expect(host.querySelector("[data-composer-stack]")).toBeTruthy();
+  const textarea = host.querySelector("textarea")!;
+  expect(textarea.value).toBe("");
+  const fileClicks: HTMLInputElement[] = [];
+  const originalClick = HTMLInputElement.prototype.click;
+  HTMLInputElement.prototype.click = function () {
+    fileClicks.push(this);
+  };
+  try {
+    await vi.waitFor(() => expect(host.querySelector('[aria-label="技能与指令"]')).toBeTruthy());
+    await act(async () => {
+      await Promise.resolve();
+    });
+    await press(toolbarButton("快捷菜单"));
+    expect(fileClicks.some((input) => input.type === "file" && input.multiple)).toBe(true);
+    expect(overlay()).toBeNull();
+
+    await press(toolbarButton("提及同事、Bot 或文件"));
+    await vi.waitFor(() => {
+      expect(overlay()).toBeTruthy();
+      expect(host.querySelector('[data-testid="mention-document-entry"]')).toBeTruthy();
+    });
+    expect(overlay()?.textContent).toContain("@文档");
+    expect(overlay()?.textContent).toContain("邮件");
+    expect(overlay()?.textContent).toContain("同事乙");
+
+    await press(overlayButton("邮件"));
+    expect(pick).toHaveBeenCalledOnce();
+    expect(overlay()).toBeNull();
+
+    await press(toolbarButton("提及同事、Bot 或文件"));
+    await vi.waitFor(() => expect(overlay()?.textContent).toContain("同事乙"));
+    await press(overlayButton("同事乙"));
+    expect(textarea.value + host.textContent).toMatch(/同事乙/u);
+    expect(overlay()).toBeNull();
+
+    type(textarea, "");
+    await press(toolbarButton("提及同事、Bot 或文件"));
+    await vi.waitFor(() => expect(host.textContent).toContain("周报.md"));
+    expect(overlay()?.closest("[data-composer-stack]")).toBe(
+      host.querySelector("[data-composer-stack]"),
+    );
+    const search = host.querySelector<HTMLInputElement>('[aria-label="搜索文档"]')!;
+    await act(async () => {
+      search.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, cancelable: true }));
+      search.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true }));
+    });
+    search.focus();
+    expect(document.activeElement).toBe(search);
+    expect(overlay()).toBeTruthy();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        search,
+        "周报",
+      );
+      search.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await vi.waitFor(() => expect(host.textContent).toContain("周报.md"));
+    const fileBtn = [...host.querySelectorAll("button")].find((b) => b.textContent === "周报.md")!;
+    await press(fileBtn);
+    expect(textarea.value).toMatch(/^\[@文档 周报\.md\]\(\/w\/space\/private\?/u);
+
+    type(textarea, "");
+    await press(toolbarButton("技能与指令"));
+    await vi.waitFor(() => {
+      expect(overlay()?.textContent).toContain("压缩上下文");
+      expect(overlay()?.textContent).toContain("目标");
+      expect(overlay()?.textContent).toContain("教它做任务");
+      expect(overlay()?.textContent).toContain("计划");
+    });
+    expect(overlay()?.textContent).not.toMatch(/未实现|即将推出|占位/);
+
+    await press(overlayButton("压缩上下文"));
+    expect(document.body.textContent).toMatch(/保留摘要继续聊|还没有可压缩/u);
+
+    await press(toolbarButton("技能与指令"));
+    await vi.waitFor(() => expect(overlay()?.textContent).toContain("目标"));
+    await press(overlayButton("目标"));
+    expect(host.textContent).toMatch(/关闭目标模式|跟进目标|目标/u);
+    expect(host.querySelector('[aria-label="关闭目标模式"]')).toBeTruthy();
+
+    await press(host.querySelector<HTMLButtonElement>('[aria-label="关闭目标模式"]')!);
+    await press(toolbarButton("技能与指令"));
+    await vi.waitFor(() => expect(overlay()?.textContent).toContain("教它做任务"));
+    await press(overlayButton("教它做任务"));
+    expect(host.querySelector('[aria-label="关闭教它做一项任务模式"]')).toBeTruthy();
+    expect(host.textContent).toMatch(/口语文字描述规则|在云电脑演示操作/u);
+
+    await press(host.querySelector<HTMLButtonElement>('[aria-label="关闭教它做一项任务模式"]')!);
+    await press(toolbarButton("技能与指令"));
+    await vi.waitFor(() => expect(overlay()?.textContent).toContain("计划"));
+    await press(overlayButton("计划"));
+    expect(host.querySelector('[aria-label="关闭计划模式"]')).toBeTruthy();
+    expect(host.textContent).toMatch(/使用内置计划|可选技能/u);
+
+    await press(host.querySelector<HTMLButtonElement>('[aria-label="关闭计划模式"]')!);
+    await press(toolbarButton("技能与指令"));
+    await vi.waitFor(() => expect(overlay()?.textContent).toContain("torch"));
+    await press(overlayButton("torch"));
+    expect(textarea.value).toMatch(/使用技能「torch」/u);
+    expect(overlay()).toBeNull();
+  } finally {
+    HTMLInputElement.prototype.click = originalClick;
+  }
+});
+
+it("runs slash commands from typed / and mouse picks, including empty composer Enter", async () => {
+  await mountComposer(vi.fn(), true);
+  expect(host.querySelector("[data-composer-stack]")).toBeTruthy();
+  const textarea = host.querySelector("textarea")!;
+  textarea.focus();
+  type(textarea, "/");
+  await vi.waitFor(() => expect(overlay()?.textContent).toContain("计划"));
+  await press(overlayButton("计划"));
+  expect(host.querySelector('[aria-label="关闭计划模式"]')).toBeTruthy();
+
+  await press(host.querySelector<HTMLButtonElement>('[aria-label="关闭计划模式"]')!);
+  type(textarea, "/");
+  await vi.waitFor(() => expect(overlay()?.textContent).toContain("压缩上下文"));
+  act(() => {
+    textarea.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
+  expect(document.body.textContent).toMatch(/保留摘要继续聊|还没有可压缩/u);
 });

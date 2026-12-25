@@ -152,7 +152,7 @@ function Branch({
                 onClick={() => openBot(b.id)}
               >
                 <span className="mt-0.5 shrink-0">
-                  <BotAvatar size={22} identity={b.id} color={b.color} />
+                  <BotAvatar size={22} identity={b.id} color={b.color} avatarSet={b.avatarSet} />
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5 text-start">
                   <span
@@ -1001,7 +1001,7 @@ function Directory({
           {list.map((b) => (
             <Card className="min-w-0 gap-2 p-4" key={b.id}>
               <div className="flex items-center gap-3">
-                <BotAvatar size={40} identity={b.id} color={b.color} />
+                <BotAvatar size={40} identity={b.id} color={b.color} avatarSet={b.avatarSet} />
                 <strong className="me-auto min-w-0 truncate">{b.name}</strong>
                 {admin && b.edit && (
                   <BotActions

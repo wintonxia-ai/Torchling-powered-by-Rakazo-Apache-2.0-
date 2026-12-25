@@ -54,6 +54,7 @@ import { PausedTurnToolsUnavailableError } from "../lifecycle/run-lifecycle.js";
 import { subagentMarksUnread } from "../lifecycle/run-notifications.js";
 import type { ScreenTurn } from "../turn/screen-turn.js";
 import { providerToolCallId, runToolCallIds } from "../turn/tool-call-ids.js";
+import type { ToolCallXmlSanitizer } from "../turn/tool-call-xml-sanitizer.js";
 import type { LoopGuardStreak } from "../turn/tool-loop.js";
 import type { ToolRefusal } from "../turn/tool-refusal.js";
 import {
@@ -165,6 +166,8 @@ export interface ReplyState {
   assistantTurnBreakPending: boolean;
   /** Per-attempt filter. Its undecided tail is never serialized in a reply snapshot. */
   output: ReturnType<typeof createReplyStream>;
+  /** Per-attempt streaming guardrail that strips raw `<tool_call>` XML outside code blocks. */
+  xmlSanitizer?: ToolCallXmlSanitizer;
   /** Replaced whenever a secret is added, so streamed progress hides it too. */
   redactor: ReturnType<typeof createStreamingRedactor>;
   /** The runtime's record of the turn as sent, stored with the final reply. */

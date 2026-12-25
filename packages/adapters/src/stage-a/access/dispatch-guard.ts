@@ -13,6 +13,7 @@ import { StepRequestSchema } from "@rakazo/contracts/stage-a";
 import type { Prisma } from "@rakazo/db";
 import type { StageAPiHooks } from "../../runtime/pi/stage-a-bridge/hooks.js";
 import { serializedEvidence } from "../../runtime/pi/stage-a-bridge/hooks.js";
+import { readOnlyStorageNames } from "../../storage/storage.tool-definition.js";
 import { cleanHistory, guardSystem, hasPositionCopy, systemSlot } from "./position.prompt.js";
 
 export type ActionPhase = "read" | "tool" | "dispatch" | "retry" | "commit";
@@ -189,7 +190,8 @@ export async function toolDecision(
   claimTx?: StageATx,
 ) {
   if (a.initial.ctx.scope.channel === "group") throw Error("群讨论禁用工具");
-  if (a.initial.ctx.scope.channel === "supervision") throw Error("督导通道禁用工具");
+  if (a.initial.ctx.scope.channel === "supervision" && !readOnlyStorageNames.has(name))
+    throw Error("督导通道禁用工具");
   const { ctx, effect, tx } = await a.classify(phase, name, args, id, claimTx);
   if (claimTx && claimTx !== tx) return undefined;
   if (

@@ -2,6 +2,48 @@ import type { ThreadMessage } from "@rakazo/contracts";
 import { truncateReplyQuote } from "@rakazo/contracts";
 import { isPendingSendMessage } from "../composer/pending-send";
 
+function isInvisibleControlCode(code: number): boolean {
+  // ASCII C0 (except \t=0x09, \n=0x0A, \r=0x0D), DEL + C1, zero-width/bidi/BOM formatting chars.
+  if (code <= 0x08 || code === 0x0b || code === 0x0c || (code >= 0x0e && code <= 0x1f)) return true;
+  if (code >= 0x7f && code <= 0x9f) return true;
+  if (code >= 0x200b && code <= 0x200f) return true;
+  if (code >= 0x202a && code <= 0x202e) return true;
+  if (code >= 0x2060 && code <= 0x206f) return true;
+  return code === 0xfeff;
+}
+
+function stripInvisibleControlChars(raw: string): string {
+  const normalized = raw.replace(/\r\n?/g, "\n");
+  let out = "";
+  for (let i = 0; i < normalized.length; i += 1) {
+    if (!isInvisibleControlCode(normalized.charCodeAt(i))) out += normalized[i];
+  }
+  return out;
+}
+
+/**
+ * Normalizes a DOM text selection into safe plain text: strips invisible control/bidi characters,
+ * normalizes line endings, trims surrounding whitespace, and caps length without splitting surrogate pairs.
+ */
+export function sanitizeQuoteText(raw: string): string {
+  const cleaned = stripInvisibleControlChars(raw).trim();
+  return truncateReplyQuote(cleaned);
+}
+
+/**
+ * Formats a quoted excerpt alongside a follow-up prompt as plain Markdown blockquote text.
+ */
+export function formatQuotedPrompt(quote: string, prompt: string, maxLength = 12_000): string {
+  const cleanQuote = sanitizeQuoteText(quote);
+  if (!cleanQuote) return prompt;
+  const quotedBlock = cleanQuote
+    .split("\n")
+    .map((line) => `> ${line}`)
+    .join("\n");
+  const combined = prompt.trim() ? `${quotedBlock}\n\n${prompt}` : quotedBlock;
+  return combined.slice(0, maxLength);
+}
+
 /**
  * Resolves a text selection to the message it quotes. A quote stays scoped to
  * one Markdown text region; selections that cross regions or include message
@@ -21,10 +63,36 @@ export function quoteDraftForSelection(
     startContent && startContent === endContent
       ? messageById.get(startContent.dataset.quoteMessageId ?? "")
       : undefined;
-  const text = truncateReplyQuote(selection.text.trim());
+  const text = sanitizeQuoteText(selection.text);
   // A send not stored yet has no message a reply can point at.
   if (!message || !text || isPendingSendMessage(message)) return null;
   return { message, text };
+}
+
+/**
+ * Resolves a browser Selection inside a single `[data-quote-message-id]` region into a plain-text
+ * quote target. Optionally scoped to a container element.
+ */
+export function resolveQuoteSelection(
+  selection: Selection | null,
+  container?: Element | null,
+): { messageId: string; text: string; range: Range; rangeText: string } | null {
+  if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
+  const range = selection.getRangeAt(0);
+  const contentOf = (node: Node) =>
+    (node instanceof Element ? node : node.parentElement)?.closest<HTMLElement>(
+      "[data-quote-message-id]",
+    ) ?? null;
+  const startContent = contentOf(range.startContainer);
+  if (!startContent) return null;
+  if (container && !container.contains(startContent)) return null;
+  const endContent = contentOf(lastSelectedText(range));
+  if (!endContent || startContent !== endContent) return null;
+  const messageId = startContent.dataset.quoteMessageId?.trim();
+  if (!messageId) return null;
+  const text = sanitizeQuoteText(selection.toString());
+  if (!text) return null;
+  return { messageId, text, range, rangeText: range.toString() };
 }
 
 /**

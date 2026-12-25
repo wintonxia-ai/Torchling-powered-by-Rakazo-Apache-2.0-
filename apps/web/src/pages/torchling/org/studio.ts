@@ -50,6 +50,7 @@ export type Instance = {
   kind: "private" | "public" | "project" | "team";
   name: string;
   color: string;
+  avatarSet?: "organic" | "rakazo";
   main: boolean;
   space: string;
   edit: boolean;

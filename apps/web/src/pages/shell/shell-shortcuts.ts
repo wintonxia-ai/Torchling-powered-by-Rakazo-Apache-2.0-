@@ -40,12 +40,12 @@ export function primaryModifier(event: Pick<KeyboardEvent, "metaKey" | "ctrlKey"
 }
 
 /**
- * Browsers keep the plain chord for their address bar, so on the web the page answers Shift instead.
- * The desktop app has no address bar, so it answers the plain chord. Neither consumes the key on its
- * own: the shell only takes it while a transcript selection is armed.
+ * Uses Ctrl+L / Cmd+L across desktop and web. On the web, this chord is only prevented while a
+ * valid message selection inside `[data-quote-message-id]` is armed; without a selection, the
+ * event passes through untouched so the browser address bar keeps working.
  */
-function quoteChord(host: ShortcutHost) {
-  return { key: "L", shift: !host.desktop };
+function quoteChord(_host: ShortcutHost) {
+  return { key: "L", shift: false };
 }
 
 /** A Cmd/Ctrl chord's keys as the platform writes them. */

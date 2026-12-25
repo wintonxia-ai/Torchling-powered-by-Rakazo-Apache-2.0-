@@ -267,6 +267,23 @@ async function mount(path = `/w/org/ai-orgs?team=${team.id}`) {
   );
 }
 
+it("passes avatarSet through directory avatars", async () => {
+  extraBots = [
+    {
+      ...blank,
+      id: "public-1",
+      kind: "public",
+      name: "蓝幽灵",
+      color: "#00AFA0",
+      avatarSet: "rakazo",
+      space: "catalog",
+    },
+  ];
+  await mount("/w/org/ai-orgs?team=public");
+  await until(() => expect(host.textContent).toContain("蓝幽灵"));
+  expect(host.querySelector(".torchling-avatar[data-avatar-role]")).toBeTruthy();
+});
+
 it("pauses and resumes a managed evolution organization and toggles the paused badge", async () => {
   await mount();
   await until(() => expect(host.textContent).toContain(team.name));

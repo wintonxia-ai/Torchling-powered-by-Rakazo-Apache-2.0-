@@ -19,6 +19,7 @@ import {
   relabelVaultItem,
   revealBotSecret,
   SpaceVaultNotInUseError,
+  sanitizeBotAvatarColor,
   stopCancelledGroupRuns,
   storeBotSecret,
   storeBotWebhookKey,
@@ -453,6 +454,13 @@ export function botsRoutes(ctx: RouterContext) {
       }),
       update: authed.bots.update.handler(async ({ context, input }) => {
         // checkCompanyRpc has already verified the specific project or team Bot and edit fields.
+        let color = input.color;
+        if (color !== undefined) {
+          const sanitized = await sanitizeBotAvatarColor(color);
+          if ("error" in sanitized)
+            throw new ORPCError("BAD_REQUEST", { message: sanitized.error });
+          color = sanitized.color;
+        }
         if (
           input.name !== undefined ||
           input.color !== undefined ||
@@ -541,7 +549,7 @@ export function botsRoutes(ctx: RouterContext) {
             description: input.description,
             instructions: input.instructions,
             notifyOnFinish: input.notifyOnFinish,
-            color: input.color,
+            color,
             avatarSet: input.avatarSet,
             avatarSetPinned,
             pinned: input.pinned,

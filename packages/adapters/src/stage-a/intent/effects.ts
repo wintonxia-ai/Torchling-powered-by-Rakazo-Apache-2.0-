@@ -87,8 +87,11 @@ export function classifyEffect(args: Arguments, policy: Policy) {
   // the native approval gate. Explicit enterprise asks still take precedence.
   const funded =
     policy[fundedTool] === action &&
-    args.scope.channel === "native" &&
-    ["generate_image", "generate_video", "computer_observe"].includes(action);
+    ((args.scope.channel === "native" &&
+      ["generate_image", "generate_video", "computer_observe", "space_list", "space_read"].includes(
+        action,
+      )) ||
+      (args.scope.channel === "supervision" && ["space_list", "space_read"].includes(action)));
   if (
     (!funded && !reversible) ||
     ["B11", "A03-8", "transferOwner", "changeCharter", "changeMembers"].includes(action) ||

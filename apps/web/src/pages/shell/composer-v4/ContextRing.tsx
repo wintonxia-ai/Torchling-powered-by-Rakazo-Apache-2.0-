@@ -222,7 +222,7 @@ export function useContextRing(botId: string, conversationId?: string, spaceId?:
                   ? "无法读取会话容量"
                   : conversationId
                     ? "正在读取…"
-                    : "发送首条消息后显示用量"}
+                    : "当前会话还没有可压缩的消息，发送至少两轮对话后再试。"}
               </p>
             )}
             {delta && data && (

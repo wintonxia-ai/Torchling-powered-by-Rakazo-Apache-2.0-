@@ -52,7 +52,15 @@ export function evaluatePolicy(input: PolicyEvaluation) {
     mandatoryPolicyTools.some((x) => x === action) ||
     mandatoryPolicyActions.some((a) => a === category) ||
     action === "meta_create" ||
-    (input.write ?? !["read", "policy_read", "skill_read", "computer_observe"].includes(action));
+    (input.write ??
+      ![
+        "read",
+        "policy_read",
+        "skill_read",
+        "computer_observe",
+        "space_list",
+        "space_read",
+      ].includes(action));
   const expired =
     !!policy.validUntil && (!Number.isFinite(now) || Date.parse(policy.validUntil) <= now!);
   let decision = policy.decision;

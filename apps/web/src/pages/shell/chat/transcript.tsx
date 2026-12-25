@@ -55,12 +55,18 @@ import {
 } from "../../../lib/chat/transcript-scroll";
 import type { ArtifactTarget } from "../../../lib/pages/artifact-open";
 import { projectPageCards } from "../../../lib/pages/page-cards";
+import { desktopBridge } from "../../../lib/platform/desktop";
 import type { createSpaceRpc } from "../../../lib/query/rpc";
 import type { DirectRunReceipt } from "../../../lib/query/thread-events";
 import { useEventListener } from "../../../lib/use-event-listener";
 import { highlightMessage } from "../../torchling/history-jump";
 import type { ImportSetupTarget } from "../bots/import-setup-card";
-import { isEditableTarget } from "../shell-shortcuts";
+import {
+  isApplePlatform,
+  isComposingKey,
+  isEditableTarget,
+  isQuoteShortcut,
+} from "../shell-shortcuts";
 import { TimeSeparator, UnreadDivider } from "./chat-context";
 import type { GalleryImage } from "./image-gallery";
 import { galleryImageKey, ImageGalleryProvider } from "./image-gallery";
@@ -462,7 +468,24 @@ export const Transcript = memo(function Transcript({
   });
   // On window, so a handler on document (the phone drawer closing) consumes the key first.
   useEventListener(window, "keydown", (event) => {
-    if (event.key === "Escape" && !event.defaultPrevented) setQuoteDraft(null);
+    if (event.defaultPrevented || isComposingKey(event)) return;
+    if (event.key === "Escape") {
+      setQuoteDraft(null);
+      return;
+    }
+    // When Transcript runs without the shell-level shortcut registrar, handle Ctrl+L / Cmd+L
+    // locally only while a valid message selection is armed.
+    if (
+      onQuoteShortcutChange ||
+      isEditableTarget(event.target) ||
+      isEditableTarget(document.activeElement)
+    ) {
+      return;
+    }
+    const host = { desktop: Boolean(desktopBridge()), apple: isApplePlatform() };
+    if (isQuoteShortcut(event, host) && applyQuote()) {
+      event.preventDefault();
+    }
   });
   // A drag that ends outside the window never fires document mouseup; reset
   // the flag on blur so keyboard selections keep working afterwards.

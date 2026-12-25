@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import type { ConnectorTool } from "@rakazo/adapter-kit";
 
 const text = { type: "string", minLength: 1, maxLength: 200 };
@@ -49,3 +50,17 @@ export function offeredStorage(tools: readonly ConnectorTool[]) {
   return tools.filter((t) => !t.route && storageNames.has(t.name)).map((t) => t.name);
 }
 export const storageNames = new Set(spaceTools.map((t) => t.name));
+export const readOnlySpaceTools = spaceTools.filter((t) => t.readOnly);
+export const readOnlyStorageNames = new Set(readOnlySpaceTools.map((t) => t.name));
+export function isReadOnlySpaceTool(tool: {
+  name: string;
+  inputSchema: Record<string, unknown>;
+  route?: unknown;
+}): boolean {
+  return (
+    !tool.route &&
+    readOnlySpaceTools.some(
+      (def) => def.name === tool.name && isDeepStrictEqual(tool.inputSchema, def.inputSchema),
+    )
+  );
+}

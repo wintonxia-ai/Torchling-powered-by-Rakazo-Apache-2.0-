@@ -225,6 +225,9 @@ function SpaceShell({
           bot={embeddedBot}
           read={state.threadRead}
           snapshot={state.activeSnapshot}
+          computer={computerState?.computer}
+          computerRpc={rpc.computer}
+          onOpenComputer={computerControls?.onOpenComputer}
           peers={bots}
           openPeer={openPeerMessages}
           onProfileSaved={(updated) =>

@@ -19,8 +19,13 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Notice } from "../../components/Notice";
 import { ChatFileZone } from "../../components/rich-preview/ChatFileZone";
 import { FileButton } from "../../components/rich-preview/FileDropOverlay";
+import { formatQuotedPrompt } from "../../lib/chat/quote-selection";
 import { useReplyProfile } from "../../lib/models/reply-model";
+import { ReplyPreview } from "../../pages/shell/chat/MessageTools";
 import { useMessageScroll } from "../../pages/shell/chat/private-chat/use-message-scroll";
+import { QuoteSelectionOverlay } from "../../pages/shell/chat/quote-selection-button";
+import { DocumentMentionPicker } from "../../pages/shell/composer/DocumentMentionPicker";
+import { checkDocuments } from "../../pages/shell/composer/document-mentions";
 import { useQuickBar } from "../../pages/shell/composer-v4/useQuickBar";
 import { useTurnJump } from "../../pages/torchling/use-turn-jump";
 import { useLiveRefresh } from "../../stage-a/live/transport";
@@ -76,6 +81,7 @@ export function Supervision({
   const path = `/supervision/${encodeURIComponent(assignment)}`;
   const [lost, setLost] = useState(false);
   const [text, setText] = useState(drafts.get(assignment) ?? "");
+  const [quotedText, setQuotedText] = useState<string | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const quick = useQuickBar({
     botId: card.botId,
@@ -161,6 +167,7 @@ export function Supervision({
       toLatest();
       if (drafts.get(assignment) === value) drafts.delete(assignment);
       setText("");
+      setQuotedText(null);
       void history.refetch();
       refresh();
     },
@@ -309,6 +316,10 @@ export function Supervision({
       </TabsContent>
     </Tabs>
   );
+  const mentionTarget =
+    card.mode === "supervision"
+      ? { uid, spaceId: card.spaceId, botId: card.botId, assignmentId: assignment }
+      : undefined;
   return (
     <div className="flex min-h-0 min-w-0 flex-1">
       <ChatFileZone
@@ -385,11 +396,15 @@ export function Supervision({
                 >
                   <p
                     data-history-bubble=""
+                    data-quote-message-id={`${t.id}:prompt`}
                     className="ms-auto w-fit max-w-4/5 rounded-2xl bg-tone-jade/10 px-4 py-3"
                   >
                     {t.prompt}
                   </p>
-                  <div className="me-auto w-fit rounded-2xl bg-card px-4 py-3">
+                  <div
+                    data-quote-message-id={t.answer ? `${t.id}:answer` : undefined}
+                    className="me-auto w-fit rounded-2xl bg-card px-4 py-3"
+                  >
                     {t.answer ? (
                       <ChatMarkdown>{t.answer}</ChatMarkdown>
                     ) : t.state === "failed" ? (
@@ -402,6 +417,15 @@ export function Supervision({
               ))}
             </div>
           </div>
+          <QuoteSelectionOverlay
+            containerRef={scroll.viewport}
+            enabled={!send.isPending}
+            contentVersion={turns}
+            onQuote={({ text: quote }) => {
+              setQuotedText(quote);
+              field.current?.focus();
+            }}
+          />
           {scroll.paused && (
             <Button size="sm" variant="outline" className="mx-auto" onClick={toLatest}>
               回到最新
@@ -411,7 +435,21 @@ export function Supervision({
             className="shrink-0 p-4"
             onSubmit={(e) => {
               e.preventDefault();
-              if (text.trim() && !busy) void quick.submit((s) => send.mutate(s));
+              if (text.trim() && !busy) {
+                const quote = quotedText;
+                void quick.submit(async (s) => {
+                  const finalText = quote ? formatQuotedPrompt(quote, s, 12000) : s;
+                  if (finalText.includes("[@文档 ")) {
+                    try {
+                      await checkDocuments(finalText, mentionTarget);
+                    } catch (err) {
+                      toast.error(err instanceof Error ? err.message : "文档引用校验失败");
+                      return;
+                    }
+                  }
+                  send.mutate(finalText);
+                });
+              }
             }}
           >
             {(send.isError || history.isError || previous.isError) && (
@@ -424,6 +462,11 @@ export function Supervision({
               data-testid="composer-bar"
               className="mx-auto flex max-w-3xl flex-wrap items-center gap-2 rounded-2xl border bg-card p-2"
             >
+              {quotedText && (
+                <div className="basis-full">
+                  <ReplyPreview body={quotedText} cancel={() => setQuotedText(null)} />
+                </div>
+              )}
               <div
                 className="basis-full px-1 text-caption wrap-anywhere"
                 aria-disabled="true"
@@ -431,7 +474,26 @@ export function Supervision({
               >
                 {model.label} <span className="ms-1 text-muted-foreground">仅管理员可配</span>
               </div>
-              {quick.toolbar}
+              {mentionTarget ? (
+                <DocumentMentionPicker
+                  toolbar={quick.toolbar}
+                  mention={quick.documentMention}
+                  draftKey={`supervision:${assignment}:${card.botId}`}
+                  draft={text}
+                  target={mentionTarget}
+                  change={(next, at) => {
+                    drafts.set(assignment, next);
+                    setText(next);
+                    requestAnimationFrame(() => {
+                      field.current?.focus();
+                      field.current?.setSelectionRange(at, at);
+                    });
+                  }}
+                  disabled={send.isPending || quick.busy}
+                />
+              ) : (
+                quick.toolbar
+              )}
               <FileButton />
               <Textarea
                 ref={field}

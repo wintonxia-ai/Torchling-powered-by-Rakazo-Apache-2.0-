@@ -61,3 +61,47 @@ it("rejects changed accounts and omits inaccessible or foreign drives", async ()
     await checkDocuments(documentText(found[0]!), actor);
   }
 });
+
+it("forwards assignmentId on supervision document search and resolve while rejecting cross-space links", async () => {
+  const supTarget = {
+    uid: "me",
+    spaceId: "space-500kw",
+    botId: "bot-project",
+    assignmentId: "assign-500kw",
+  };
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url.includes("mention-search")) {
+      expect(url).toContain("assignmentId=assign-500kw");
+      expect(url).toContain("botId=bot-project");
+    } else if (url.includes("mention-resolve")) {
+      const payload = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      expect(payload.assignmentId).toBe("assign-500kw");
+      expect(payload.botId).toBe("bot-project");
+    }
+    return Response.json({
+      uid: "me",
+      hasAccess: true,
+      rows: [
+        {
+          ...row,
+          kind: "project",
+          native: "space-500kw",
+          name: "500kW合同.docx",
+          driveName: "500kW项目微盘",
+        },
+      ],
+    });
+  });
+  vi.stubGlobal("fetch", fetch);
+
+  const docs = await readableDocuments(supTarget, new AbortController().signal, "500kW");
+  expect(docs).toHaveLength(1);
+  expect(docs[0]?.name).toBe("500kW合同.docx");
+  const token = documentText(docs[0]!);
+  expect(token).toContain("[@文档 500kW合同.docx]");
+  await checkDocuments(token, supTarget);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  await expect(
+    checkDocuments(token.replace("spaceId=space-500kw", "spaceId=other-space"), supTarget),
+  ).rejects.toThrow("当前空间");
+});

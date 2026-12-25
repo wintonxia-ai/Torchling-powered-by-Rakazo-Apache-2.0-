@@ -124,14 +124,29 @@ export function ManagedDesktop({
   );
 }
 
-function DesktopScreen({ spaceId, botId, close }: Target & { close: () => void }) {
+export function DesktopScreen({
+  spaceId,
+  botId,
+  close,
+  preview = true,
+  loadScreenUrl,
+}: Target & {
+  close: () => void;
+  preview?: boolean;
+  loadScreenUrl?: (
+    input: { botId: string; viewOnly?: boolean; preview?: boolean },
+    options?: { signal?: AbortSignal },
+  ) => Promise<{ url: string | null }>;
+}) {
   const [frame, setFrame] = useState<string | null>();
   // One view-only ticket per open. No navigation, query cache, storage or diagnostics.
   useEffect(() => {
     const request = new AbortController();
     const signal = request.signal;
-    void rpcForSpace(spaceId)
-      .computer.screenUrl({ botId, viewOnly: true }, { signal })
+    const readScreen =
+      loadScreenUrl ??
+      ((input, options) => rpcForSpace(spaceId).computer.screenUrl(input, options));
+    void readScreen({ botId, viewOnly: true, preview }, { signal })
       .then(({ url }) => {
         if (signal.aborted) return;
         const src = embeddableScreenUrl(url);
@@ -148,7 +163,7 @@ function DesktopScreen({ spaceId, botId, close }: Target & { close: () => void }
         if (!signal.aborted) setFrame(null);
       });
     return () => request.abort();
-  }, [spaceId, botId]);
+  }, [spaceId, botId, preview, loadScreenUrl]);
   return (
     <TorchlingModal title="托管云电脑 · 实时桌面" onClose={close}>
       {frame ? (

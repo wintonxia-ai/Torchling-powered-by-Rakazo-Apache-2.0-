@@ -1,10 +1,15 @@
 // @vitest-environment jsdom
 import { flush } from "@rakazo/core/test-async";
+import type { ReactNode } from "react";
 import { act } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createQueryRoot } from "../../lib/query/query-root.test-support";
 import { EnterpriseProfile } from "./enterprise-profile";
+
+vi.mock("@lingui/react/macro", () => ({
+  Trans: ({ children }: { children: ReactNode }) => children,
+}));
 
 vi.mock("../../shell-v3/workspace-context", () => ({
   useWorkspace: () => ({
@@ -26,6 +31,14 @@ beforeEach(() => {
     addEventListener() {},
     removeEventListener() {},
   }));
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
   host = document.body.appendChild(document.createElement("div"));
   root = createQueryRoot(host);
 });
@@ -96,4 +109,94 @@ it("does not present a server failure as a permission denial or conflict", async
   await failRead(500);
   expect(host.textContent).toContain("企业档案读取失败");
   expect(host.querySelector("button")?.textContent).toBe("重新读取");
+});
+
+async function openProfile(instance?: {
+  edit?: boolean;
+  color?: string;
+  avatarSet?: "organic" | "rakazo";
+}) {
+  const request = vi.fn(async (_url: string, options?: RequestInit) => {
+    if (options?.method === "POST") {
+      return Response.json({
+        ok: true,
+        color: "#00AFA0",
+        avatarSet: "rakazo",
+        avatarSetPinned: true,
+      });
+    }
+    return Response.json({
+      name: "公共助手",
+      description: "服务咨询",
+      baseline: "fresh",
+      instructions: "",
+      history: [],
+      color: instance?.color ?? "#10B981",
+      avatarSet: instance?.avatarSet ?? "organic",
+      avatarSetPinned: false,
+    });
+  });
+  vi.stubGlobal("fetch", request);
+  await act(async () =>
+    root.render(
+      <MemoryRouter>
+        <EnterpriseProfile
+          botId="helper"
+          instance={
+            {
+              id: "helper",
+              kind: "public",
+              name: "公共助手",
+              color: instance?.color ?? "#10B981",
+              avatarSet: instance?.avatarSet ?? "rakazo",
+              main: false,
+              space: "catalog",
+              edit: instance?.edit ?? true,
+              team: null,
+              pending: false,
+              roles: [],
+              positionRevision: 0,
+              subject: null,
+            } as never
+          }
+        />
+      </MemoryRouter>,
+    ),
+  );
+  await vi.waitFor(async () => {
+    await act(flush);
+    expect(host.textContent?.length).toBeGreaterThan(0);
+  });
+  return request;
+}
+
+it("lets an editable public bot open Avatar Studio and save a new look", async () => {
+  const request = await openProfile({ edit: true, avatarSet: "rakazo" });
+  const trigger = host.querySelector('[data-testid="avatar-studio-trigger"]');
+  expect(trigger).toBeTruthy();
+  expect(host.textContent).toContain("可编辑");
+  await act(async () => (trigger as HTMLButtonElement).click());
+  await vi.waitFor(() =>
+    expect(document.querySelector('[data-testid="avatar-studio"]')).toBeTruthy(),
+  );
+  const portrait = [...document.querySelectorAll("button")].find(
+    (node) => node.textContent === "工程",
+  );
+  expect(portrait).toBeTruthy();
+  await act(async () => portrait?.click());
+  await vi.waitFor(() =>
+    expect(request.mock.calls.some(([, options]) => options?.method === "POST")).toBe(true),
+  );
+  const posted = request.mock.calls.find(([, options]) => options?.method === "POST");
+  expect(JSON.parse(String(posted?.[1]?.body))).toMatchObject({
+    action: "card",
+    name: "公共助手",
+    color: "#00AFA0",
+  });
+});
+
+it("keeps a read-only public profile from editing the avatar", async () => {
+  await openProfile({ edit: false, avatarSet: "rakazo" });
+  expect(host.querySelector('[data-testid="avatar-studio-trigger"]')).toBeNull();
+  expect(host.textContent).toContain("无权管理");
 });

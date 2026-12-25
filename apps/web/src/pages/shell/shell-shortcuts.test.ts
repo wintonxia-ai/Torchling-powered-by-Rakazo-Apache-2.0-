@@ -36,20 +36,14 @@ const windowsBrowser: ShortcutHost = { desktop: false, apple: false };
 const textarea = document.createElement("textarea");
 
 describe("shellShortcut", () => {
-  it("quotes with the plain chord in the desktop app and Shift on the web", () => {
-    for (const host of [macApp, windowsApp]) {
+  it("quotes with Ctrl+L / Cmd+L across desktop and web hosts", () => {
+    for (const host of [macApp, windowsApp, macBrowser, windowsBrowser]) {
       const chord = { key: "L", metaKey: host.apple, ctrlKey: !host.apple };
       expect(shellShortcut(keyEvent(chord), host)).toEqual({ type: "quote-selection" });
       expect(shellShortcut(keyEvent({ ...chord, shiftKey: true }), host)).toBeNull();
     }
-    for (const host of [macBrowser, windowsBrowser]) {
-      const chord = { key: "L", metaKey: host.apple, ctrlKey: !host.apple, shiftKey: true };
-      expect(shellShortcut(keyEvent(chord), host)).toEqual({ type: "quote-selection" });
-      // The browser keeps the plain chord for its address bar.
-      expect(shellShortcut(keyEvent({ ...chord, shiftKey: false }), host)).toBeNull();
-    }
     for (const host of [macApp, windowsApp, macBrowser, windowsBrowser]) {
-      const chord = { key: "L", metaKey: host.apple, ctrlKey: !host.apple, shiftKey: true };
+      const chord = { key: "L", metaKey: host.apple, ctrlKey: !host.apple };
       for (const extra of [
         { altKey: true },
         { repeat: true },
@@ -65,11 +59,11 @@ describe("shellShortcut", () => {
     }
   });
 
-  it("writes the pill hint for each host", () => {
+  it("writes the pill hint as ⌘L on Apple and Ctrl+L elsewhere", () => {
     expect(quoteShortcutLabel(macApp)).toBe("⌘L");
     expect(quoteShortcutLabel(windowsApp)).toBe("Ctrl+L");
-    expect(quoteShortcutLabel(macBrowser)).toBe("⌘⇧L");
-    expect(quoteShortcutLabel(windowsBrowser)).toBe("Ctrl+Shift+L");
+    expect(quoteShortcutLabel(macBrowser)).toBe("⌘L");
+    expect(quoteShortcutLabel(windowsBrowser)).toBe("Ctrl+L");
   });
   it("opens the command menu and the create menu with Cmd or Ctrl everywhere", () => {
     for (const host of [macApp, windowsApp, macBrowser, windowsBrowser]) {
@@ -289,7 +283,7 @@ describe("cycleBotId", () => {
 });
 
 describe("useShellShortcuts", () => {
-  it("leaves the address-bar chord alone and consumes the web chord only when a quote applied", async () => {
+  it("leaves Ctrl+L alone without a quote selection and consumes it only when a quote applied", async () => {
     vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux");
     const run = vi.fn(() => false);
     const unmount = await mount(run);
@@ -303,11 +297,13 @@ describe("useShellShortcuts", () => {
       window.dispatchEvent(event);
       return event;
     };
+    // Without a valid armed quote selection, Ctrl+L is NOT prevented (address bar works).
     expect(press(false).defaultPrevented).toBe(false);
-    expect(run).not.toHaveBeenCalled();
+    expect(run).toHaveBeenLastCalledWith({ type: "quote-selection" });
     expect(press(true).defaultPrevented).toBe(false);
+    // With a valid armed quote selection, Ctrl+L applies the quote and prevents default.
     run.mockReturnValue(true);
-    expect(press(true).defaultPrevented).toBe(true);
+    expect(press(false).defaultPrevented).toBe(true);
     expect(run).toHaveBeenLastCalledWith({ type: "quote-selection" });
     await unmount();
     vi.restoreAllMocks();

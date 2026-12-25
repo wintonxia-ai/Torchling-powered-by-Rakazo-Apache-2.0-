@@ -43,6 +43,7 @@ import { AccessDenied, ChatUnavailable, history, RoleChanged } from "./private-c
 import { useMessageScroll } from "./private-chat/use-message-scroll";
 import type { Receipt } from "./private-chat/use-private-send";
 import { usePrivateSend } from "./private-chat/use-private-send";
+import { QuoteSelectionOverlay } from "./quote-selection-button";
 
 type ReadGrant = { reviewer: boolean; readOnly: boolean; canSend: boolean };
 type ReviewTarget = ReadGrant & { id: string; name: string };
@@ -957,6 +958,18 @@ function ActiveChat({
               />
             </div>
           </div>
+          <QuoteSelectionOverlay
+            containerRef={viewport}
+            enabled={!restriction && panel === "chat" && !(guide && showGuide)}
+            contentVersion={all}
+            onQuote={({ messageId, text: quote }) => {
+              const isAnswer = messageId.endsWith(":answer");
+              const turnId = messageId.replace(/:(?:answer|user)$/, "");
+              setReply({ id: turnId, body: quote, answer: isAnswer });
+              setNonce(crypto.randomUUID());
+              composer.current?.focus();
+            }}
+          />
           {!restriction && turns.some(delayed) && (
             <Button
               size="sm"

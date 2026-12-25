@@ -2,7 +2,15 @@ import { useLingui } from "@lingui/react/macro";
 import type { Bot, Group, ThreadSnapshot } from "@rakazo/contracts";
 import { MEETING_CALENDAR_RETURN_PARAM } from "@rakazo/contracts";
 import { BotAvatar, Button, GroupAvatar } from "@rakazo/ui-web";
-import { ChevronRight, ClipboardCheck, Menu, Phone, Repeat, Video } from "lucide-react";
+import {
+  ChevronRight,
+  ClipboardCheck,
+  Menu,
+  MessageSquarePlus,
+  Phone,
+  Repeat,
+  Video,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import {
   cloneElement,
@@ -39,6 +47,8 @@ export function ChatHeader({
   onOpenNavigation,
   onTogglePanel,
   onCall,
+  onNewTopic,
+  newTopicPending = false,
   embeddedActions,
   desktopAction,
 }: {
@@ -57,6 +67,9 @@ export function ChatHeader({
   onOpenNavigation: () => void;
   onTogglePanel: () => void;
   onCall: (bot: Bot) => void;
+  /** Shown only for the private primary Bot to open a clean topic boundary without deleting audit history. */
+  onNewTopic?: () => void;
+  newTopicPending?: boolean;
 }) {
   const { t } = useLingui();
   const evolution = useEvolutionAccess(undefined, active?.spaceId);
@@ -222,6 +235,26 @@ export function ChatHeader({
             : "flex items-center justify-self-end gap-2"
         }
       >
+        {embeddedBot && onNewTopic ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            data-testid="new-topic-trigger"
+            aria-label="新开干净会话"
+            title="新开干净会话"
+            disabled={newTopicPending}
+            className="app-no-drag h-8 min-w-8 shrink-0 px-1.5 text-muted-foreground hover:text-foreground sm:h-9 sm:px-2.5"
+            onClick={onNewTopic}
+          >
+            <MessageSquarePlus
+              aria-hidden
+              data-icon="inline-start"
+              strokeWidth={1.75}
+              className="size-4 shrink-0"
+            />
+            <span className="sr-only sm:not-sr-only">新开干净会话</span>
+          </Button>
+        ) : null}
         {embeddedBot ? (
           <Button
             variant="ghost"

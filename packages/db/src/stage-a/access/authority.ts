@@ -144,7 +144,8 @@ export function visible(f: AccessFacts, ctx: AccessSubject, e: Effect) {
     scope.channel === "supervision" &&
     (f.supervisionStore !== "separate-encrypted" ||
       !f.access.includes("supervise") ||
-      (f.domain === "execution" && !["read", "send"].includes(e.action)))
+      (f.domain === "execution" &&
+        !["read", "send", "space_list", "space_read"].includes(e.action)))
   )
     return false;
   if (scope.channel === "service" && !f.access.includes("service")) return false;

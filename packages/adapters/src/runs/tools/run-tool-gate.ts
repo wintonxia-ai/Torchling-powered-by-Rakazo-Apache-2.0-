@@ -61,6 +61,7 @@ import { resolveCompletedSecretLeftover } from "../../secrets/run-secret.js";
 import { scheduleRunSecretsExpiry } from "../../secrets/run-secrets-expiry.js";
 import { currentAccess, toolDecision } from "../../stage-a/access/dispatch-guard.js";
 import { toolCommitGuard } from "../../stage-a/access/tool-claim.js";
+import { readOnlyStorageNames } from "../../storage/storage.tool-definition.js";
 import { RAKAZO_DOCS_URLS } from "../../tools/builtin-skills.prompt.js";
 import { CATALOG_LOAD, CATALOG_SEARCH } from "../../tools/lazy-tool-catalog.js";
 import { watchFromTool } from "../../tools/schedule-tools.js";
@@ -191,7 +192,8 @@ export async function gateToolCall(
   // Shared chat runs may execute under the Bot owner. Never use that owner's
   // credentials to change settings on behalf of another employee in a chat.
   const companyOrg = companyWorkspaceOrg();
-  if (companyOrg) {
+  const readOnlyStorageCall = readOnlyStorageNames.has(name) && !connectorCall.route;
+  if (companyOrg && !readOnlyStorageCall) {
     const restricted = await deps.prisma.$queryRaw<Array<{ locked: boolean }>>`SELECT EXISTS (
       SELECT 1 FROM torchling_governance.company_workspaces WHERE org=${companyOrg} AND shared=${run.spaceId}
       UNION ALL SELECT 1 FROM torchling_governance.workspace_requests WHERE org=${companyOrg} AND kind='project' AND result_id=${run.spaceId}

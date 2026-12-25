@@ -302,4 +302,49 @@ it("UX-2026-B2-09 preserves readable main bot title width and >=32px controls on
   expect(navBtn.className).toContain("size-8");
   const callBtn = container.querySelector<HTMLButtonElement>('[data-testid="call-button"]')!;
   expect(callBtn.className).toContain("size-8");
+  expect(container.querySelector('[data-testid="new-topic-trigger"]')).toBeNull();
+});
+
+it("shows compact 新开干净会话 trigger on private primary Bot header and hides it otherwise", () => {
+  const onNewTopic = vi.fn();
+  act(() =>
+    root.render(
+      <MemoryRouter>
+        <EnterpriseAccess.Provider value={{ uid: "u1", admin: false, evolutionEnabled: false }}>
+          <ChatHeader
+            embeddedActions
+            inGroup={false}
+            active={
+              {
+                id: "main-bot",
+                spaceId: "home",
+                name: "私人主助手",
+                color: BOT_COLORS[0],
+              } as Bot
+            }
+            activeGroup={undefined}
+            activeSnapshot={null}
+            phoneCallsEnabled={false}
+            voiceReady={false}
+            inCall={false}
+            panelOpen={false}
+            onOpenNavigation={vi.fn()}
+            onTogglePanel={vi.fn()}
+            onCall={vi.fn()}
+            onNewTopic={onNewTopic}
+          />
+        </EnterpriseAccess.Provider>
+      </MemoryRouter>,
+    ),
+  );
+  const btn = container.querySelector<HTMLButtonElement>('[data-testid="new-topic-trigger"]')!;
+  expect(btn).toBeTruthy();
+  expect(btn.getAttribute("title")).toBe("新开干净会话");
+  expect(btn.getAttribute("aria-label")).toBe("新开干净会话");
+  expect(btn.className).toContain("h-8");
+  expect(btn.className).toContain("min-w-8");
+  expect(btn.querySelector("span")?.className).toContain("sr-only");
+  expect(btn.querySelector("span")?.className).toContain("sm:not-sr-only");
+  act(() => btn.click());
+  expect(onNewTopic).toHaveBeenCalledOnce();
 });

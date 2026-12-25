@@ -1,4 +1,4 @@
-import { registerSpaceReader } from "@rakazo/adapters";
+import { extractSpaceFileExcerpt, registerSpaceReader } from "@rakazo/adapters";
 import { registerDocRunService, runSandbox } from "@rakazo/adapters/doc-engine";
 import type { DocToolName } from "@rakazo/contracts/doc-engine";
 import { docInputs, documentAnchor } from "@rakazo/contracts/doc-engine";
@@ -329,6 +329,7 @@ export function mountAi(app: Hono, d: Docs) {
   });
   const unbind = registerSpaceReader(async (ctx, ref) => {
     const a = await runActor(ctx);
+    const officeReadable = /^(?:docx|xlsx|pptx)$/i;
     const check = (deliver: boolean) =>
       checkBotDocument(d, a, ctx.run.spaceId, ref.documentId, async (doc) => {
         const asset = doc.asset;
@@ -338,18 +339,35 @@ export function mountAi(app: Hono, d: Docs) {
             "legacy_ref" in asset &&
             asset.legacy_ref === ref.entry &&
             asset.current_revision_id === ref.revisionId &&
-            textFile.test(asset.ext),
+            (textFile.test(asset.ext) || officeReadable.test(asset.ext)),
         );
         const rev = await revisionForAi(doc, ref.revisionId);
         if (deliver) await audit(doc.tx, a, ref.documentId, "ai_read_range", rev.id);
-        return rev;
+        return { asset, rev };
       });
-    const rev = await check(false);
+    const { asset, rev } = await check(false);
     const size = Number(rev.size_bytes);
+    if (officeReadable.test(asset.ext)) {
+      const bytes = await readBytes(d, rev, 0, size);
+      const latest = await check(true);
+      requireDoc(latest.rev.content_sha256 === rev.content_sha256 && !a.recalled?.());
+      const extracted = extractSpaceFileExcerpt(
+        asset.file_name,
+        asset.detected_mime,
+        bytes,
+        ref.offset,
+      );
+      return {
+        excerpt: extracted.excerpt ?? "",
+        size,
+        media: "text/plain",
+        ...(extracted.nextOffset !== undefined ? { nextOffset: extracted.nextOffset } : {}),
+      };
+    }
     requireDoc(ref.offset < size);
     const bytes = await readBytes(d, rev, ref.offset, Math.min(12000, size - ref.offset));
     const latest = await check(true);
-    requireDoc(latest.content_sha256 === rev.content_sha256 && !a.recalled?.());
+    requireDoc(latest.rev.content_sha256 === rev.content_sha256 && !a.recalled?.());
     const excerpt = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes, {
       stream: ref.offset + bytes.length < size,
     });

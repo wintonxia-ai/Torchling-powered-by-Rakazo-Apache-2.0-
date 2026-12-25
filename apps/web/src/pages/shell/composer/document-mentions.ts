@@ -1,7 +1,13 @@
 import { recheckSessionOnUnauthorized } from "../../../lib/query/rpc";
 import { client, spaceLink } from "../../../shell-v3/file-spaces/client";
 
-type Target = { uid: string; spaceId: string; botId: string };
+export type DocumentTarget = {
+  uid: string;
+  spaceId: string;
+  botId: string;
+  assignmentId?: string;
+};
+type Target = DocumentTarget;
 export type DocumentReference = {
   spaceId: string;
   documentId: string;
@@ -59,7 +65,12 @@ function choice(target: Target, row: Row): Choice {
   };
 }
 export async function searchDocuments(target: Target, signal: AbortSignal, q = "", offset = 0) {
-  const params = new URLSearchParams({ botId: target.botId, q, offset: String(offset) });
+  const params = new URLSearchParams({
+    botId: target.botId,
+    q,
+    offset: String(offset),
+    ...(target.assignmentId ? { assignmentId: target.assignmentId } : {}),
+  });
   const response = await fetch(`/api/v1/torchling/file-spaces/mention-search?${params}`, {
     headers: { "x-rakazo-space-id": target.spaceId },
     signal,
@@ -101,6 +112,7 @@ export async function checkDocuments(text: string, target?: Target) {
     if (ref.get("spaceId") !== target.spaceId) throw Error("文档不属于当前空间。");
     const body = {
       botId: target.botId,
+      ...(target.assignmentId ? { assignmentId: target.assignmentId } : {}),
       disk: ref.get("disk"),
       documentId: ref.get("documentId"),
       revision: ref.get("revision"),

@@ -167,9 +167,8 @@ it("shares the armed quote action with the pill and replaces quotes on new selec
   act(() => root.render(<Harness />));
   const press = () => {
     const event = new KeyboardEvent("keydown", {
-      key: "L",
+      key: "l",
       ctrlKey: true,
-      shiftKey: true,
       cancelable: true,
     });
     act(() => {
@@ -280,15 +279,17 @@ it("rejects cleared, outside and composer selections even before selectionchange
 });
 
 it.each([
-  ["MacIntel", "⌘⇧L"],
-  ["Linux", "Ctrl+Shift+L"],
-])("shows the shortcut hint on %s", (platform, hint) => {
+  ["MacIntel", "⌘L"],
+  ["Linux", "Ctrl+L"],
+])("shows 添加到聊天 and the shortcut hint on %s", (platform, hint) => {
   const platformSpy = vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
   Range.prototype.getBoundingClientRect = () =>
     ({ top: 100, bottom: 120, left: 100, width: 40 }) as DOMRect;
   render(baseProps(history()));
   selectText(container.querySelector('[data-message-id="m2"]')!, "cabins near");
-  expect(document.querySelector('[data-testid="quote-selection"]')?.textContent).toContain(hint);
+  const buttonText = document.querySelector('[data-testid="quote-selection"]')?.textContent ?? "";
+  expect(buttonText).toContain("添加到聊天");
+  expect(buttonText).toContain(hint);
   platformSpy.mockRestore();
 });
 
