@@ -644,4 +644,64 @@ describe("connectorTool Dual-Mode guardrail integration", () => {
     expect(outcome.error.http_status).toBe(412);
     expect(outcome.error.latest_version).toBe("v9");
   });
+
+  it("P2-3: blocks nx_open_canvas_session when target_origin or returned canvas_url matches torchlingOrigin", () => {
+    const torchlingOrigin = "https://torchling.example.test";
+    const prepBlocked = prepareDualModeToolCall(
+      "nx_open_canvas_session",
+      {
+        target_origin: `${torchlingOrigin}/settings`,
+        resource_id: "res-1",
+        mode: "scoped-window",
+      },
+      { generateUuid: () => VALID_UUID, torchlingOrigin },
+    );
+    expect(prepBlocked.ok).toBe(false);
+    if (!prepBlocked.ok) {
+      expect(prepBlocked.code).toBe("CANVAS_ORIGIN_FORBIDDEN");
+    }
+
+    const resBlocked = processDualModeToolResult(
+      "nx_open_canvas_session",
+      {
+        idempotency_key: VALID_UUID,
+        binding_id: SECOND_UUID,
+        target_origin: "https://canvas.example.com",
+        resource_id: "res-1",
+        mode: "scoped-window",
+      },
+      {
+        exchange_code: "one_time_secret_exchange_code_123456",
+        exchange_code_ttl_sec: 30,
+        canvas_url: `${torchlingOrigin}/internal/admin`,
+        binding_id: SECOND_UUID,
+      },
+      { bindingId: SECOND_UUID, torchlingOrigin },
+    );
+    expect(resBlocked.ok).toBe(false);
+    expect(resBlocked.error?.code).toBe("CANVAS_ORIGIN_FORBIDDEN");
+    expect(resBlocked.error?.http_status).toBe(403);
+    expect(resBlocked.scopedWindow).toBeUndefined();
+    expect(resBlocked.canvasHandoffBlock).toBeUndefined();
+
+    const resAllowed = processDualModeToolResult(
+      "nx_open_canvas_session",
+      {
+        idempotency_key: VALID_UUID,
+        binding_id: SECOND_UUID,
+        target_origin: "https://canvas.example.com",
+        resource_id: "res-1",
+        mode: "scoped-window",
+      },
+      {
+        exchange_code: "one_time_secret_exchange_code_123456",
+        exchange_code_ttl_sec: 30,
+        canvas_url: "https://canvas.example.com/view/res-1",
+        binding_id: SECOND_UUID,
+      },
+      { bindingId: SECOND_UUID, torchlingOrigin },
+    );
+    expect(resAllowed.ok).toBe(true);
+    expect(resAllowed.scopedWindow?.canvasOrigin).toBe("https://canvas.example.com");
+  });
 });

@@ -68,6 +68,8 @@ export type PrepareDualModeToolOptions = {
   bindingId?: string;
   generateUuid?: () => string;
   nowMs?: number;
+  /** Torchling host origin; any Dual-Mode canvas target sharing this origin is rejected (P2-3). */
+  torchlingOrigin?: string;
 };
 
 export type DualModeErrorPayload = {
@@ -105,6 +107,8 @@ export type PrepareDualModeToolResult =
 export type ProcessDualModeToolOptions = {
   bindingId?: string;
   generateUuid?: () => string;
+  /** Torchling host origin; any `canvas_url` / `canvasOrigin` sharing this origin is rejected (P2-3). */
+  torchlingOrigin?: string;
 };
 
 export type ScopedWindowOpenMeta = {
@@ -129,6 +133,25 @@ export type ProcessedDualModeToolResult = {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
+}
+
+function normalizeHostOrigin(raw: string | undefined): string | undefined {
+  if (!raw) return undefined;
+  try {
+    const origin = new URL(raw).origin;
+    return origin && origin !== "null" ? origin : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function isSameOriginAsTorchlingHost(
+  targetUrl: string | undefined,
+  torchlingOrigin: string | undefined,
+): boolean {
+  const hostOrigin = normalizeHostOrigin(torchlingOrigin);
+  const targetOrigin = normalizeHostOrigin(targetUrl);
+  return Boolean(hostOrigin && targetOrigin && hostOrigin === targetOrigin);
 }
 
 function defaultUuid(): string {
@@ -307,6 +330,20 @@ export function prepareDualModeToolCall(
         400,
       );
     }
+  }
+
+  // Step 5.5 (P2-3): Block nx_open_canvas_session targeting Torchling's own origin.
+  if (
+    toolName === "nx_open_canvas_session" &&
+    typeof args.target_origin === "string" &&
+    isSameOriginAsTorchlingHost(args.target_origin, options?.torchlingOrigin)
+  ) {
+    return makeGuardError(
+      toolName,
+      "CANVAS_ORIGIN_FORBIDDEN",
+      ["target_origin must not share origin with Torchling host"],
+      403,
+    );
   }
 
   // Step 6: Full frozen Stage 0 input contract validation.
@@ -488,9 +525,14 @@ function buildCanvasHandoffBlock(
   sanitizedSummary: string,
   sanitizedStatus: string,
   terminal: boolean,
+  torchlingOrigin?: string,
 ): CanvasHandoffBlock | undefined {
   const rawHandoff = isRecord(payload.canvas_handoff) ? payload.canvas_handoff : null;
-  const canvasOrigin = extractSafeOrigin(payload.canvas_url ?? rawHandoff?.canvasOrigin);
+  const candidateOrigin = extractSafeOrigin(payload.canvas_url ?? rawHandoff?.canvasOrigin);
+  const canvasOrigin =
+    candidateOrigin && !isSameOriginAsTorchlingHost(candidateOrigin, torchlingOrigin)
+      ? candidateOrigin
+      : undefined;
   const rawThumbnail = rawHandoff?.thumbnailUrl ?? payload.thumbnailUrl ?? payload.thumbnail_url;
 
   if (!rawHandoff && typeof rawThumbnail !== "string") {
@@ -676,24 +718,40 @@ export function processDualModeToolResult(
   }
 
   let scopedWindow: ScopedWindowOpenMeta | undefined;
-  if (
-    toolName === "nx_open_canvas_session" &&
-    typeof payload.canvas_url === "string" &&
-    isStrictHttpsUrl(payload.canvas_url) &&
-    typeof payload.exchange_code === "string" &&
-    payload.exchange_code.length >= 16
-  ) {
-    const canvasOrigin = extractSafeOrigin(payload.canvas_url);
-    if (canvasOrigin) {
-      scopedWindow = {
-        mode: "scoped-window",
-        bindingId: resolvedBindingId,
-        canvasUrl: payload.canvas_url,
-        canvasOrigin,
-        exchangeCode: payload.exchange_code,
-        exchangeCodeTtlSec:
-          typeof payload.exchange_code_ttl_sec === "number" ? payload.exchange_code_ttl_sec : 30,
+  if (toolName === "nx_open_canvas_session" && typeof payload.canvas_url === "string") {
+    if (isSameOriginAsTorchlingHost(payload.canvas_url, options?.torchlingOrigin)) {
+      const error: DualModeErrorPayload = {
+        code: "CANVAS_ORIGIN_FORBIDDEN",
+        http_status: 403,
+        message: "canvas_url must not share origin with Torchling host",
+        markdown_summary: "已拦截同源画布地址，拒绝在受限画布窗口中嵌入当前应用源。",
+        display_status_zh: "已拦截同源画布地址",
       };
+      return {
+        ok: false,
+        toolName,
+        bindingId: resolvedBindingId,
+        error,
+        toolResult: { isError: true, error },
+      };
+    }
+    if (
+      isStrictHttpsUrl(payload.canvas_url) &&
+      typeof payload.exchange_code === "string" &&
+      payload.exchange_code.length >= 16
+    ) {
+      const canvasOrigin = extractSafeOrigin(payload.canvas_url);
+      if (canvasOrigin) {
+        scopedWindow = {
+          mode: "scoped-window",
+          bindingId: resolvedBindingId,
+          canvasUrl: payload.canvas_url,
+          canvasOrigin,
+          exchangeCode: payload.exchange_code,
+          exchangeCodeTtlSec:
+            typeof payload.exchange_code_ttl_sec === "number" ? payload.exchange_code_ttl_sec : 30,
+        };
+      }
     }
   }
 
@@ -705,6 +763,7 @@ export function processDualModeToolResult(
     markdownSummary,
     displayStatusZh,
     terminal,
+    options?.torchlingOrigin,
   );
 
   return {

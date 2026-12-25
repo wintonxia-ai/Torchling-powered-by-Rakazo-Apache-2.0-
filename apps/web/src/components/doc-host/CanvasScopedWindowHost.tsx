@@ -91,12 +91,42 @@ export function sanitizeCanvasText(value: unknown, fallback: string): string {
   return cleaned.length > 0 ? cleaned : fallback;
 }
 
+function normalizeOrigin(value?: string): string | null {
+  if (!value) return null;
+  try {
+    const origin = new URL(value).origin;
+    return origin && origin !== "null" ? origin : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Returns true when `targetUrl` resolves to the same origin as the current Torchling host.
+ * Same-origin pages must NEVER be embedded inside an iframe with `allow-same-origin`.
+ */
+export function isSameOriginAsTorchling(targetUrl?: string, currentOrigin?: string): boolean {
+  const targetOrigin = normalizeOrigin(targetUrl);
+  if (!targetOrigin) return false;
+  const hostOrigin = normalizeOrigin(
+    currentOrigin ??
+      (typeof window !== "undefined" && window.location ? window.location.origin : undefined),
+  );
+  if (!hostOrigin) return false;
+  return targetOrigin === hostOrigin;
+}
+
 /**
  * Builds a sanitized `mode=scoped-window` iframe URL that strictly strips any `exchange_code`,
- * `code`, `token`, or hash fragment so one-time secrets never appear in URLs or history.
+ * `code`, `token`, or hash fragment so one-time secrets never appear in URLs or history, and
+ * rejects any URL sharing the Torchling host origin (P2-3 cross-origin conservation).
  */
-export function buildScopedWindowIframeUrl(canvasUrlOrOrigin?: string): string | null {
+export function buildScopedWindowIframeUrl(
+  canvasUrlOrOrigin?: string,
+  currentOrigin?: string,
+): string | null {
   if (!canvasUrlOrOrigin || !isStrictHttpsUrl(canvasUrlOrOrigin)) return null;
+  if (isSameOriginAsTorchling(canvasUrlOrOrigin, currentOrigin)) return null;
   try {
     const parsed = new URL(canvasUrlOrOrigin);
     parsed.hash = "";
@@ -169,6 +199,66 @@ export type CanvasScopedWindowHostProps = {
   onExchangeCode?: CanvasExchangeHandler;
 };
 
+/**
+ * Parses M2 `GET /api/v1/dual-mode/bindings/:bindingId/snapshot` (`{ ok: true, snapshot: { ... } }`)
+ * into a `Partial<CanvasHandoffBlock>` while keeping backward compatibility with `data.handoff ?? data`.
+ */
+export function parseDualModeSnapshotResponse(data: unknown): Partial<CanvasHandoffBlock> | null {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return null;
+  const record = data as Record<string, unknown>;
+  if (record.snapshot && typeof record.snapshot === "object" && !Array.isArray(record.snapshot)) {
+    const snap = record.snapshot as Record<string, unknown>;
+    const rev =
+      typeof snap.latestRev === "number" && Number.isInteger(snap.latestRev)
+        ? snap.latestRev
+        : typeof snap.rev === "number" && Number.isInteger(snap.rev)
+          ? snap.rev
+          : undefined;
+    const summary =
+      typeof snap.humanPatchSummary === "string"
+        ? snap.humanPatchSummary
+        : typeof snap.summary === "string"
+          ? snap.summary
+          : undefined;
+    const rawThumb =
+      typeof snap.thumbnailRef === "string"
+        ? snap.thumbnailRef
+        : typeof snap.thumbnailUrl === "string"
+          ? snap.thumbnailUrl
+          : undefined;
+    const thumbnailUrl = rawThumb && isSafeCanvasThumbnail(rawThumb) ? rawThumb : undefined;
+    const jobStatus =
+      snap.jobStatus === "queued" ||
+      snap.jobStatus === "running" ||
+      snap.jobStatus === "succeeded" ||
+      snap.jobStatus === "failed"
+        ? snap.jobStatus
+        : undefined;
+    const progressPct =
+      typeof snap.progressPct === "number" && snap.progressPct >= 0 && snap.progressPct <= 100
+        ? snap.progressPct
+        : undefined;
+    const terminal = typeof snap.terminal === "boolean" ? snap.terminal : undefined;
+    return {
+      ...(typeof snap.bindingId === "string" ? { bindingId: snap.bindingId } : {}),
+      ...(typeof snap.resourceId === "string" ? { resourceId: snap.resourceId } : {}),
+      ...(typeof snap.resourceType === "string" ? { resourceType: snap.resourceType } : {}),
+      ...(rev !== undefined ? { rev } : {}),
+      ...(summary !== undefined ? { summary } : {}),
+      ...(typeof snap.statusBadge === "string" ? { statusBadge: snap.statusBadge } : {}),
+      ...(thumbnailUrl !== undefined ? { thumbnailUrl } : {}),
+      ...(typeof snap.jobId === "string" ? { jobId: snap.jobId } : {}),
+      ...(jobStatus !== undefined ? { jobStatus } : {}),
+      ...(progressPct !== undefined ? { progressPct } : {}),
+      ...(terminal !== undefined ? { terminal } : {}),
+    };
+  }
+  if (record.handoff && typeof record.handoff === "object" && !Array.isArray(record.handoff)) {
+    return record.handoff as Partial<CanvasHandoffBlock>;
+  }
+  return record as Partial<CanvasHandoffBlock>;
+}
+
 async function defaultFetchSnapshot(
   bindingId: string,
   signal: AbortSignal,
@@ -185,12 +275,8 @@ async function defaultFetchSnapshot(
     throw new Error("ACL_REVOKED");
   }
   if (!response.ok) return null;
-  const data = (await response.json()) as Record<string, unknown>;
-  const snapshot =
-    data && typeof data === "object" && data.handoff && typeof data.handoff === "object"
-      ? (data.handoff as Partial<CanvasHandoffBlock>)
-      : (data as Partial<CanvasHandoffBlock>);
-  return snapshot;
+  const data = (await response.json()) as unknown;
+  return parseDualModeSnapshotResponse(data);
 }
 
 export function CanvasScopedWindowHost({
@@ -244,6 +330,10 @@ export function CanvasScopedWindowHost({
   }, [handoff]);
 
   const effectiveTargetUrl = canvasUrl ?? displayed.canvasOrigin;
+  const sameOriginBlocked = useMemo(
+    () => Boolean(effectiveTargetUrl && isSameOriginAsTorchling(effectiveTargetUrl)),
+    [effectiveTargetUrl],
+  );
   const iframeSrc = useMemo(
     () => buildScopedWindowIframeUrl(effectiveTargetUrl),
     [effectiveTargetUrl],
@@ -466,6 +556,22 @@ export function CanvasScopedWindowHost({
 
   const body = (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background text-foreground">
+      {sameOriginBlocked ? (
+        <div
+          role="alert"
+          data-testid="canvas-same-origin-blocked"
+          className="flex items-start gap-2.5 border-b border-destructive/40 bg-destructive/10 px-4 py-2.5 text-body-sm text-foreground"
+        >
+          <ShieldAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
+          <div className="min-w-0 flex-1">
+            <div className="font-medium">已拦截同源画布嵌入</div>
+            <p className="mt-0.5 text-muted-foreground">
+              画布地址与当前应用同源，出于跨源隔离安全策略已拒绝嵌入，仅展示受保护快照。
+            </p>
+          </div>
+        </div>
+      ) : null}
+
       {isReadonly ? (
         <div
           role="alert"

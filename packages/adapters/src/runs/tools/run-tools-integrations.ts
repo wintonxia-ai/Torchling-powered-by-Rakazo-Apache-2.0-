@@ -60,7 +60,9 @@ export async function connectorTool(ctx: RunContext, call: ToolCall) {
   let effectiveArgs = args;
   let dualModeBindingId: string | undefined;
   if (dualModeTool) {
-    const prepared = prepareDualModeToolCall(dualModeTool, args);
+    const prepared = prepareDualModeToolCall(dualModeTool, args, {
+      torchlingOrigin: deps.torchlingOrigin,
+    });
     if (!prepared.ok) {
       return call.finish(prepared.errorResult);
     }
@@ -128,7 +130,48 @@ export async function connectorTool(ctx: RunContext, call: ToolCall) {
     if (dualModeTool) {
       const processed = processDualModeToolResult(dualModeTool, effectiveArgs, result, {
         bindingId: dualModeBindingId,
+        torchlingOrigin: deps.torchlingOrigin,
       });
+      if (
+        processed.ok &&
+        deps.dualModeBindingStore &&
+        (processed.canvasHandoffBlock ||
+          processed.scopedWindow ||
+          dualModeTool === "nx_open_canvas_session" ||
+          dualModeTool === "nx_device_ingest_draft")
+      ) {
+        try {
+          const existing = await deps.dualModeBindingStore.resolveBinding(processed.bindingId);
+          if (!existing) {
+            await deps.dualModeBindingStore.createBinding({
+              bindingId: processed.bindingId,
+              orgId: context.organizationId ?? run.spaceId,
+              spaceId: run.spaceId,
+              threadId: thread.id,
+              botId: bot.id,
+              userId: run.userId,
+              runId: run.id,
+              resourceId:
+                processed.canvasHandoffBlock?.resourceId ??
+                (typeof effectiveArgs.resource_id === "string"
+                  ? effectiveArgs.resource_id
+                  : processed.bindingId),
+              resourceType: processed.canvasHandoffBlock?.resourceType ?? "canvas_resource",
+              ...(processed.canvasHandoffBlock?.jobId
+                ? { jobId: processed.canvasHandoffBlock.jobId }
+                : {}),
+              ...(processed.canvasHandoffBlock?.jobStatus
+                ? { jobStatus: processed.canvasHandoffBlock.jobStatus }
+                : {}),
+            });
+          }
+        } catch (error) {
+          getLogger().warn("dual_mode.binding_persist_failed", {
+            "tool.name": dualModeTool,
+            error: sanitizeConnectorError(error),
+          });
+        }
+      }
       if (processed.canvasHandoffBlock && !isBackgroundRunTrigger(run.trigger)) {
         try {
           const block = processed.canvasHandoffBlock;

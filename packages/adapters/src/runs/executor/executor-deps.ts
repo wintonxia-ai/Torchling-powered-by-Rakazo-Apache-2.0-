@@ -27,6 +27,7 @@ import type {
   UserCloudAgents,
 } from "../../cloud-agents/cloud-agent-factory.js";
 import type { UserDeviceGateway } from "../../computers/host/user-device-protocol.js";
+import type { createFilePointerIssuer, DualModeBindingStore } from "../../dual-mode/index.js";
 import type { RemoteTransportDependencies } from "../../mcp/remote-mcp.js";
 import type { MemoryProviderResolver } from "../../memory/memory-provider-factory.js";
 import type { MessagingDelivery } from "../../messaging/messaging-delivery.js";
@@ -114,6 +115,12 @@ export interface ExecutorDeps {
   secretHttp?: RemoteTransportDependencies;
   /** Allow RFC1918 / Docker-network MCP URLs when the operator enabled the escape. */
   mcpAllowPrivateEndpoint?: boolean;
+  /** Torchling host origin used to guard against same-origin Dual-Mode canvasUrl embeds. */
+  torchlingOrigin?: string;
+  /** Optional 0-SQL opaque binding store for Dual-Mode canvas/job bindings. */
+  dualModeBindingStore?: DualModeBindingStore;
+  /** Optional Dual-Mode file_pointer issuer (populated only when Ed25519 key & HTTPS origin exist). */
+  dualModeFilePointerIssuer?: ReturnType<typeof createFilePointerIssuer>;
   /** Remote cloud coding agents. Null/omit means tools stay uninjected. */
   cloudAgent?: CloudAgentConnection | null;
   /** Environments users connected themselves; a run uses its user's before the deployment's. */

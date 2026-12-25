@@ -9,6 +9,7 @@ import type {
 import {
   createPublicKeyResolverFromMap,
   createPublicKeyResolverFromVerification,
+  createPublicKeyResolverFromVerifyRings,
   mountDualModeBindingSnapshot,
   mountDualModeInboundEvents,
 } from "./events-inbound.js";
@@ -69,6 +70,7 @@ export type {
 export {
   createPublicKeyResolverFromMap,
   createPublicKeyResolverFromVerification,
+  createPublicKeyResolverFromVerifyRings,
   mountDualModeBindingSnapshot,
   mountDualModeInboundEvents,
   mountFilePointerDownload,

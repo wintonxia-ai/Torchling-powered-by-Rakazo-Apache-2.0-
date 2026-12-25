@@ -24,6 +24,7 @@ import type {
   SecretStore,
   WorkspaceExportLimits,
 } from "@rakazo/adapter-kit";
+import { isStrictHttpsUrl } from "@rakazo/contracts/dual-mode";
 import {
   attachmentCountFromEnv,
   availableChatApps,
@@ -35,6 +36,7 @@ import { resolveEncryptionKey } from "@rakazo/core/node/secrets-guard";
 import type { PrismaClient, ThreadEvents } from "@rakazo/db";
 import {
   chatHistoryRetentionDays,
+  companyWorkspaceOrg,
   createChatHistoryPruner,
   createRetentionPruner,
   createSecurityEventPruner,
@@ -44,10 +46,14 @@ import { cliModelRuntime } from "../../cli-models/runtime.js";
 import { reconcileCloudAgents } from "../../cloud-agents/cloud-agent-service.js";
 import { createIdleComputerSweeper } from "../../computers/computer-idle.js";
 import { reconcileComputerUpdates } from "../../computers/computer-update.js";
+import type { DualModeBindingStore } from "../../dual-mode/index.js";
+import { createFilePointerIssuer, PrismaDualModeBindingStore } from "../../dual-mode/index.js";
 import { createConnectorStack } from "../../integrations/connector-registry.js";
 import type { RemoteConnectorDependencies } from "../../integrations/installed-connectors.js";
 import { InstalledConnectorProvider } from "../../integrations/installed-connectors.js";
 import { IntegrationProviderSettings } from "../../integrations/integration-provider-settings.js";
+import type { Signer } from "../../mcp/dual-mode-auth.js";
+import { externalSigner } from "../../mcp/dual-mode-auth.js";
 import { McpEventClient } from "../../mcp/events/event-client.js";
 import { McpConnector, mcpStdioOptionsFromEnv } from "../../mcp/mcp-connector.js";
 import { McpOAuthBroker } from "../../mcp/mcp-oauth.js";
@@ -174,6 +180,58 @@ export interface ConnectorRuntimeOverrides {
   pipedream?: ManagedConnectorProvider;
   /** Registered beside the configured providers. */
   connectors?: ConnectorProvider[];
+  /** Optional Ed25519 signer for Direction B Dual-Mode MCP assertions (undefined when unconfigured). */
+  dualModeSigner?: Signer | (() => Signer | undefined);
+  /** Optional ACL epoch resolver (defaults to reading `a_doc_revocation_fences`, 0 SQL). */
+  resolveAclEpoch?: (context: {
+    orgId?: string;
+    spaceId: string;
+    userId: string;
+  }) => number | Promise<number>;
+  /** Optional Dual-Mode binding store override (defaults to 0-SQL Prisma external_effects store). */
+  dualModeBindingStore?: DualModeBindingStore;
+  /** Optional Dual-Mode file_pointer issuer override. */
+  dualModeFilePointerIssuer?: ReturnType<typeof createFilePointerIssuer>;
+}
+
+function safeDualModeSigner(source: NodeJS.ProcessEnv = process.env): Signer | undefined {
+  try {
+    return externalSigner(source);
+  } catch {
+    return undefined;
+  }
+}
+
+function resolveDefaultOrgId(): string | undefined {
+  try {
+    return companyWorkspaceOrg()?.trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function createPrismaAclEpochResolver(prisma: PrismaClient) {
+  return async (identity: { orgId?: string; spaceId: string; userId: string }): Promise<number> => {
+    const orgId = identity.orgId?.trim() || resolveDefaultOrgId();
+    if (!orgId || typeof prisma.$transaction !== "function") return 1;
+    try {
+      const rows = await prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT set_config('app.org_id', ${orgId}, true), set_config('app.rls_bypass', 'off', true)`;
+        return tx.$queryRaw<Array<{ epoch: string }>>`
+          SELECT COALESCE(MAX(fence_seq), 1)::text AS epoch
+          FROM torchling_governance.a_doc_revocation_fences
+          WHERE org = ${orgId}
+            AND ((scope_kind = 'user_all' AND scope_key = ${identity.userId})
+              OR (scope_kind = 'space' AND scope_key = ${identity.spaceId}))
+        `;
+      });
+      const parsed = Number(rows[0]?.epoch ?? "1");
+      return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : 1;
+    } catch {
+      // Pre-cutover tenants (42P01) or unit-test Prisma mocks without `a_doc_revocation_fences` default to epoch 1.
+      return 1;
+    }
+  };
 }
 
 /** MCP, installed and integration connectors, in the one registry runs use. */
@@ -189,6 +247,24 @@ export function createConnectorRuntime(
 ) {
   const { prisma, secrets } = deps;
   const { network, composio } = overrides;
+  const dualModeSigner = overrides.dualModeSigner ?? safeDualModeSigner(process.env);
+  const resolveAclEpoch = overrides.resolveAclEpoch ?? createPrismaAclEpochResolver(prisma);
+  const dualModeBindingStore: DualModeBindingStore =
+    overrides.dualModeBindingStore ?? new PrismaDualModeBindingStore(prisma);
+  const activeFilePointerSigner =
+    typeof dualModeSigner === "function" ? dualModeSigner() : dualModeSigner;
+  const dualModeFilePointerIssuer =
+    overrides.dualModeFilePointerIssuer ??
+    (activeFilePointerSigner && isStrictHttpsUrl(env.webOrigin)
+      ? createFilePointerIssuer({
+          signer: {
+            alg: "EdDSA",
+            kid: activeFilePointerSigner.kid,
+            privateKey: activeFilePointerSigner.key,
+          },
+          downloadOrigin: env.webOrigin,
+        })
+      : undefined);
   const mcpOAuth = new McpOAuthBroker(
     prisma,
     secrets,
@@ -206,6 +282,8 @@ export function createConnectorRuntime(
       network,
       events: deps.events,
       allowPrivateEndpoint: env.mcpAllowPrivateEndpoint,
+      dualModeSigner,
+      resolveAclEpoch,
     },
     mcpOAuth,
   );
@@ -229,6 +307,7 @@ export function createConnectorRuntime(
     secrets,
     network,
     env.mcpAllowPrivateEndpoint,
+    { resolveAclEpoch },
   );
   const integrationSettings = new IntegrationProviderSettings(prisma, secrets, env.encryptionKey, {
     composio:
@@ -262,6 +341,10 @@ export function createConnectorRuntime(
     integrationSettings,
     stack,
     userCloudAgents,
+    dualModeSigner,
+    resolveAclEpoch,
+    dualModeBindingStore,
+    dualModeFilePointerIssuer,
   };
 }
 
@@ -366,6 +449,10 @@ export function createRunRuntime(
       process.env.TYPESAFE_API_KEY ?? "",
     ].filter(Boolean),
     mcpAllowPrivateEndpoint: env.mcpAllowPrivateEndpoint,
+    torchlingOrigin: executorDeps.torchlingOrigin ?? env.webOrigin,
+    dualModeBindingStore: executorDeps.dualModeBindingStore ?? connectors.dualModeBindingStore,
+    dualModeFilePointerIssuer:
+      executorDeps.dualModeFilePointerIssuer ?? connectors.dualModeFilePointerIssuer,
     deploymentModelKey: env.deploymentModelKey,
     deploymentModelConfigured: env.deploymentModelConfigured,
     dataDir: env.dataDir,

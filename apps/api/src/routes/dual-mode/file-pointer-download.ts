@@ -1,15 +1,12 @@
-import { FILE_POINTER_BYTE_LIMITS } from "@rakazo/contracts/dual-mode";
-import type { Hono } from "hono";
-import type {
-  FilePointerTokenClaims,
-  FilePointerTokenVerifier,
-} from "../../../../../packages/adapters/src/dual-mode/index.js";
+import type { FilePointerTokenClaims, FilePointerTokenVerifier } from "@rakazo/adapters/dual-mode";
 import {
   DualModeFilePointerError,
   redactFilePointerPath,
   verifyBytesSha256,
   verifyFilePointerToken,
-} from "../../../../../packages/adapters/src/dual-mode/index.js";
+} from "@rakazo/adapters/dual-mode";
+import { FILE_POINTER_BYTE_LIMITS } from "@rakazo/contracts/dual-mode";
+import type { Hono } from "hono";
 
 export interface DualModeFilePointerContent {
   readonly bytes: Uint8Array;

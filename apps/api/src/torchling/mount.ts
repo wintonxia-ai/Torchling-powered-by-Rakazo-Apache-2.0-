@@ -1,6 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createHmac } from "node:crypto";
+import type { KeyObject } from "node:crypto";
+import { createHmac, createPublicKey } from "node:crypto";
 import { wakeRun } from "@rakazo/adapters";
+import type { FilePointerTokenClaims, FilePointerTokenVerifier } from "@rakazo/adapters/dual-mode";
+import { PrismaDualModeBindingStore } from "@rakazo/adapters/dual-mode";
+import { externalSigner } from "@rakazo/adapters/external-ai-org";
 import type { Pool, PrismaClient } from "@rakazo/db";
 import {
   appendEventInTransaction,
@@ -13,6 +17,7 @@ import {
   runAsTenant,
 } from "@rakazo/db";
 import { chatDraftService } from "@rakazo/db/torchling-bot-drafts";
+import { getLogger } from "@rakazo/logging";
 import type { Handler, MiddlewareHandler } from "hono";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -36,6 +41,10 @@ import {
   publicBotThreadSql,
   workspacePosts,
 } from "../routes/company-workspaces.js";
+import {
+  createPublicKeyResolverFromVerifyRings,
+  mountDualModeRoutes,
+} from "../routes/dual-mode/mount.js";
 import { mountEngineeringCallback } from "../routes/engineering/engineering-callback.js";
 import { mountEngineeringCapabilities } from "../routes/engineering/engineering-capabilities.js";
 import { mountEngineeringFiles } from "../routes/engineering/engineering-files.js";
@@ -620,6 +629,104 @@ function companyEndpoint(
   };
 }
 
+function createDualModeFilePointerVerifier(
+  env: NodeJS.ProcessEnv = process.env,
+): FilePointerTokenVerifier {
+  const keys = new Map<string, KeyObject>();
+  try {
+    const active = externalSigner(env);
+    if (active) {
+      keys.set(active.kid, createPublicKey(active.key));
+    }
+  } catch {
+    // Fail-closed: invalid or unconfigured signing key leaves verifier key map empty.
+  }
+  const rawRing = env.EXTERNAL_AI_SIGNING_RING;
+  if (rawRing) {
+    try {
+      const parsed: unknown = JSON.parse(rawRing);
+      const entries =
+        parsed && typeof parsed === "object" && Array.isArray((parsed as { keys?: unknown }).keys)
+          ? ((parsed as { keys: unknown[] }).keys ?? [])
+          : [];
+      for (const item of entries) {
+        if (!item || typeof item !== "object") continue;
+        const { kid, publicKey } = item as { kid?: unknown; publicKey?: unknown };
+        if (
+          typeof kid === "string" &&
+          kid.length > 0 &&
+          typeof publicKey === "string" &&
+          publicKey.startsWith("-----BEGIN PUBLIC KEY-----") &&
+          !keys.has(kid)
+        ) {
+          const keyObj = createPublicKey(publicKey);
+          if (keyObj.asymmetricKeyType === "ed25519") {
+            keys.set(kid, keyObj);
+          }
+        }
+      }
+    } catch {
+      // Fail-closed: ignore malformed ring entries.
+    }
+  }
+  return {
+    alg: "EdDSA",
+    publicKeyForKid: (kid) => keys.get(kid),
+  };
+}
+
+async function resolveDualModeAclEpoch(
+  pool: Pool,
+  defaultOrg: string,
+  identity: { readonly orgId?: string; readonly spaceId: string; readonly userId: string },
+): Promise<number> {
+  const effectiveOrg = identity.orgId || defaultOrg;
+  if (!effectiveOrg) return 1;
+  const sql = `SELECT COALESCE(MAX(fence_seq), 1)::text AS epoch
+       FROM torchling_governance.a_doc_revocation_fences
+       WHERE org = $1
+         AND ((scope_kind = 'user_all' AND scope_key = $2)
+           OR (scope_kind = 'space' AND scope_key = $3))`;
+  const params = [effectiveOrg, identity.userId, identity.spaceId];
+  if (typeof pool.connect === "function") {
+    const client = await pool.connect();
+    let inTx = false;
+    try {
+      await client.query("BEGIN");
+      inTx = true;
+      await client.query(
+        "SELECT set_config('app.org_id', $1, true), set_config('app.rls_bypass', 'off', true)",
+        [effectiveOrg],
+      );
+      const { rows } = await client.query<{ epoch: string }>(sql, params);
+      await client.query("COMMIT");
+      inTx = false;
+      const parsed = Number(rows[0]?.epoch ?? "1");
+      return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : 1;
+    } catch (error) {
+      if (inTx) {
+        try {
+          await client.query("ROLLBACK");
+        } catch {
+          // Ignore rollback failure on a broken connection.
+        }
+      }
+      if ((error as { code?: unknown } | null)?.code === "42P01") return 1;
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+  try {
+    const { rows } = await pool.query<{ epoch: string }>(sql, params);
+    const parsed = Number(rows[0]?.epoch ?? "1");
+    return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : 1;
+  } catch (error) {
+    if ((error as { code?: unknown } | null)?.code === "42P01") return 1;
+    throw error;
+  }
+}
+
 export function mountTorchlingPlatform(
   app: Hono,
   {
@@ -1142,6 +1249,56 @@ export function mountTorchlingPlatform(
   if (org && v3Modules) {
     const signals = mountGateway(app, org, live?.signal);
     mountExternalAdmin(app, pool, org, webOrigin, sameSession, signals);
+    const dualModeBindingStore = new PrismaDualModeBindingStore(prisma);
+    mountDualModeRoutes(app, {
+      filePointerDownload: {
+        verifier: createDualModeFilePointerVerifier(process.env),
+        resolveAclEpoch: (identity) => resolveDualModeAclEpoch(pool, org, identity),
+        readContent: async (claims: FilePointerTokenClaims) => {
+          if (!routerDeps.artifacts || claims.sourceKind !== "artifact") return null;
+          const row = await runAsTenant({ userId: claims.userId, spaceId: claims.spaceId }, () =>
+            prisma.artifact.findFirst({
+              where: { id: claims.resourceId, spaceId: claims.spaceId },
+              select: { id: true, name: true, storageKey: true },
+            }),
+          );
+          if (!row?.storageKey) return null;
+          const bytes = await routerDeps.artifacts.get(row.storageKey, {
+            operationId: `dual-mode:fp:${claims.jti}`,
+            traceId: claims.jti,
+            spaceId: claims.spaceId,
+            userId: claims.userId,
+            signal: AbortSignal.timeout(15_000),
+          });
+          return { bytes, fileName: row.name };
+        },
+        onAccess: (redactedPath) => {
+          getLogger().info("dual_mode.file_pointer.access", { path: redactedPath });
+        },
+      },
+      inboundEvents: {
+        bindingStore: dualModeBindingStore,
+        resolvePublicKey: createPublicKeyResolverFromVerifyRings(
+          process.env.DUAL_MODE_VERIFY_RINGS ?? process.env.EXTERNAL_AI_VERIFY_RINGS,
+        ),
+        onBindingUpdated: (notification) => {
+          getLogger().info("dual_mode.inbound.updated", {
+            bindingId: notification.binding.bindingId,
+            event: notification.event.event,
+            currentRev: notification.currentRev,
+          });
+        },
+      },
+      snapshot: {
+        bindingStore: dualModeBindingStore,
+        sessionFor: async (request) => {
+          const session = await requestSession(request);
+          return session?.actor.userId && session.actor.spaceId
+            ? { actor: { userId: session.actor.userId, spaceId: session.actor.spaceId } }
+            : null;
+        },
+      },
+    });
   }
   mountAiOrganizations(app, prisma, origin, sameSession);
   mountPrivatePositions(app, prisma, origin, sameSession);

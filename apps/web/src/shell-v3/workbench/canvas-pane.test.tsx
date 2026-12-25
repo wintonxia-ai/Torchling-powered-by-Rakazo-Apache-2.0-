@@ -46,6 +46,8 @@ import {
   buildScopedWindowIframeUrl,
   CanvasScopedWindowHost,
   consumeScopedWindowExchangeCode,
+  isSameOriginAsTorchling,
+  parseDualModeSnapshotResponse,
   resetConsumedExchangeCodes,
 } from "../../components/doc-host/CanvasScopedWindowHost";
 import { CanvasHandoffCard } from "../../components/messages/CanvasHandoffCard";
@@ -469,5 +471,118 @@ describe("Workbench Canvas Split Pane & CanvasScopedWindowHost (M3)", () => {
     expect(timeoutBanner).toBeTruthy();
     expect(timeoutBanner?.getAttribute("data-fallback-mode")).toBe("readonly_keep_draft");
     expect(host.querySelector('[data-testid="canvas-snapshot-view"]')).toBeTruthy();
+  });
+
+  it("P2-2: maps M2 { ok: true, snapshot: { latestRev, humanPatchSummary, jobStatus, progressPct, terminal } } on refresh click", async () => {
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes(`/api/v1/dual-mode/bindings/${BINDING_ID}/snapshot`)) {
+        return Response.json({
+          ok: true,
+          snapshot: {
+            bindingId: BINDING_ID,
+            resourceId: "res-canvas-1",
+            resourceType: "canvas_document",
+            latestRev: 5,
+            humanPatchSummary: "人工已完成一次接线校核并保存 v5",
+            jobStatus: "succeeded",
+            progressPct: 100,
+            terminal: true,
+          },
+        });
+      }
+      return Response.json({ ok: false }, { status: 404 });
+    });
+
+    const parsed = parseDualModeSnapshotResponse({
+      ok: true,
+      snapshot: {
+        bindingId: BINDING_ID,
+        latestRev: 7,
+        humanPatchSummary: "测试快照映射",
+        jobStatus: "running",
+        progressPct: 45,
+        terminal: false,
+      },
+    });
+    expect(parsed).toMatchObject({
+      bindingId: BINDING_ID,
+      rev: 7,
+      summary: "测试快照映射",
+      jobStatus: "running",
+      progressPct: 45,
+      terminal: false,
+    });
+
+    const updates: CanvasHandoffBlock[] = [];
+    await act(async () => {
+      root.render(
+        <CanvasScopedWindowHost
+          key="m2-snapshot-case"
+          handoff={makeHandoff({ rev: 2, summary: "初始草稿" })}
+          surface="pane"
+          onHandoffUpdate={(next) => updates.push(next)}
+          onClose={() => {}}
+        />,
+      );
+    });
+    expect(host.querySelector('[data-testid="canvas-host-rev"]')?.textContent).toBe("v2");
+    expect(host.querySelector('[data-testid="canvas-host-terminal"]')).toBeNull();
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="canvas-refresh-snapshot"]')!.click();
+    });
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(host.querySelector('[data-testid="canvas-host-rev"]')?.textContent).toBe("v5");
+    });
+    expect(host.querySelector('[data-testid="canvas-host-terminal"]')?.textContent).toContain(
+      "终态已收口",
+    );
+    expect(updates[0]).toMatchObject({
+      rev: 5,
+      summary: "人工已完成一次接线校核并保存 v5",
+      jobStatus: "succeeded",
+      progressPct: 100,
+      terminal: true,
+    });
+  });
+
+  it("P2-3: strictly blocks canvasUrl sharing Torchling origin from allow-same-origin iframe embedding", async () => {
+    const torchlingHost = "https://torchling.example.test";
+    expect(isSameOriginAsTorchling(`${torchlingHost}/chat/main`, torchlingHost)).toBe(true);
+    expect(isSameOriginAsTorchling("https://canvas.example.com/view/1", torchlingHost)).toBe(false);
+    expect(buildScopedWindowIframeUrl(`${torchlingHost}/chat/main`, torchlingHost)).toBeNull();
+    expect(buildScopedWindowIframeUrl("https://canvas.example.com/view/1", torchlingHost)).toBe(
+      "https://canvas.example.com/view/1?mode=scoped-window",
+    );
+
+    // Simulate Torchling running on https://torchling.example.test in jsdom location
+    const originalLocation = window.location;
+    Object.defineProperty(window, "location", {
+      configurable: true,
+      value: new URL(`${torchlingHost}/workspace`),
+    });
+    try {
+      await act(async () => {
+        root.render(
+          <CanvasScopedWindowHost
+            key="same-origin-block-case"
+            handoff={makeHandoff({ canvasOrigin: torchlingHost })}
+            surface="pane"
+            canvasUrl={`${torchlingHost}/api/v1/secret-page`}
+            onClose={() => {}}
+          />,
+        );
+      });
+      expect(host.querySelector('[data-testid="canvas-scoped-iframe"]')).toBeNull();
+      expect(host.querySelectorAll('[data-testid="canvas-same-origin-blocked"]')).toHaveLength(1);
+      expect(host.querySelector('[data-testid="canvas-snapshot-view"]')).toBeTruthy();
+    } finally {
+      Object.defineProperty(window, "location", {
+        configurable: true,
+        value: originalLocation,
+      });
+    }
   });
 });

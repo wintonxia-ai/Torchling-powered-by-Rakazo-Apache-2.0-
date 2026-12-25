@@ -4,6 +4,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
+    "./dual-mode": "./src/dual-mode/index.ts",
     "./external-ai-org": "./src/stage-a/composition/external.ts",
     "./doc-engine": "./src/doc-engine/index.ts",
     ".": "./src/index.ts",

@@ -791,6 +791,9 @@ it.each([
             0,
             "ALL /api/v1/external-ai-org/*",
             "POST /api/v1/torchling/org/external-services",
+            "GET /api/v1/dual-mode/file-pointers/:token",
+            "POST /api/v1/dual-mode/events/inbound",
+            "GET /api/v1/dual-mode/bindings/:bindingId/snapshot",
           );
           const before = legacy.indexOf("GET /api/v1/torchling/workspaces");
           expect(before).toBeGreaterThanOrEqual(0);

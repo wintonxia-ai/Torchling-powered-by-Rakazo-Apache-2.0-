@@ -1,8 +1,8 @@
 import { createHash, generateKeyPairSync } from "node:crypto";
+import type { FilePointerTokenClaims } from "@rakazo/adapters/dual-mode";
+import { issueFilePointer } from "@rakazo/adapters/dual-mode";
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
-import type { FilePointerTokenClaims } from "../../../../../packages/adapters/src/dual-mode/index.js";
-import { issueFilePointer } from "../../../../../packages/adapters/src/dual-mode/index.js";
 import { mountDualModeRoutes } from "./mount.js";
 
 const edKeys = generateKeyPairSync("ed25519");

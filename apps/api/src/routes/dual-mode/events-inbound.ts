@@ -1,5 +1,7 @@
 import type { KeyObject } from "node:crypto";
-import { verify } from "node:crypto";
+import { createPublicKey, verify } from "node:crypto";
+import type { DualModeBindingRecord, DualModeBindingStore } from "@rakazo/adapters/dual-mode";
+import { DualModeBindingError, toPublicBindingSnapshot } from "@rakazo/adapters/dual-mode";
 import type { ClientVerification } from "@rakazo/adapters/external-ai-org";
 import { signatureBytes } from "@rakazo/adapters/external-ai-org";
 import type { Actor } from "@rakazo/contracts";
@@ -8,14 +10,6 @@ import { validateInboundEvent } from "@rakazo/contracts/dual-mode";
 import type { ExternalClient } from "@rakazo/contracts/external-ai-org";
 import { ExternalError, inboundHeaders } from "@rakazo/contracts/external-ai-org";
 import type { Hono } from "hono";
-import type {
-  DualModeBindingRecord,
-  DualModeBindingStore,
-} from "../../../../../packages/adapters/src/dual-mode/index.js";
-import {
-  DualModeBindingError,
-  toPublicBindingSnapshot,
-} from "../../../../../packages/adapters/src/dual-mode/index.js";
 import { readBoundedBytes } from "../../http/http-body.js";
 import { checkTransport } from "../external-ai-org/auth.js";
 
@@ -89,6 +83,48 @@ export function createPublicKeyResolverFromMap(
   }
   const record = keys as Readonly<Record<string, KeyObject>>;
   return (keyId) => (Object.hasOwn(record, keyId) ? record[keyId] : undefined);
+}
+
+/**
+ * Parses `EXTERNAL_AI_VERIFY_RINGS` / `DUAL_MODE_VERIFY_RINGS` JSON into a fail-closed
+ * `kid -> Ed25519 KeyObject` resolver without requiring database queries.
+ * Returns an always-undefined resolver when unconfigured or invalid.
+ */
+export function createPublicKeyResolverFromVerifyRings(
+  rawRings?: string,
+): DualModePublicKeyResolver {
+  if (!rawRings || rawRings.trim().length === 0) {
+    return () => undefined;
+  }
+  const byKid = new Map<string, KeyObject>();
+  try {
+    const parsed: unknown = JSON.parse(rawRings);
+    if (!Array.isArray(parsed)) return () => undefined;
+    for (const entry of parsed) {
+      if (!entry || typeof entry !== "object") continue;
+      const keys = (entry as { keys?: unknown }).keys;
+      if (!Array.isArray(keys)) continue;
+      for (const item of keys) {
+        if (!item || typeof item !== "object") continue;
+        const { kid, publicKey } = item as { kid?: unknown; publicKey?: unknown };
+        if (
+          typeof kid !== "string" ||
+          kid.length === 0 ||
+          typeof publicKey !== "string" ||
+          !publicKey.startsWith("-----BEGIN PUBLIC KEY-----")
+        ) {
+          continue;
+        }
+        const keyObj = createPublicKey(publicKey);
+        if (keyObj.asymmetricKeyType === "ed25519" && !byKid.has(kid)) {
+          byKid.set(kid, keyObj);
+        }
+      }
+    }
+  } catch {
+    return () => undefined;
+  }
+  return createPublicKeyResolverFromMap(byKid);
 }
 
 interface VerifiedSignedInbound {

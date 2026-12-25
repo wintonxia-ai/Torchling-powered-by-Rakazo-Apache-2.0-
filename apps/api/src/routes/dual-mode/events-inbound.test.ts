@@ -1,10 +1,10 @@
 import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
+import { InMemoryDualModeBindingStore } from "@rakazo/adapters/dual-mode";
 import { clientVerification, signatureBytes } from "@rakazo/adapters/external-ai-org";
 import type { InboundEvent } from "@rakazo/contracts/dual-mode";
 import type { ExternalClient } from "@rakazo/contracts/external-ai-org";
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
-import { InMemoryDualModeBindingStore } from "../../../../../packages/adapters/src/dual-mode/index.js";
 import type { DualModeBindingUpdateNotification, DualModeSessionActor } from "./mount.js";
 import {
   createPublicKeyResolverFromMap,
