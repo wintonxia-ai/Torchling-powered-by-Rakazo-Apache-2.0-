@@ -1,3 +1,4 @@
+import { generateKeyPairSync } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -27,6 +28,7 @@ import {
   CATALOG_SEARCH,
   DIRECT_TOOL_LIMIT,
 } from "../tools/lazy-tool-catalog.js";
+import { DIRECTION_B_AUD, verifyDirectionBAssertion } from "./dual-mode-auth.js";
 import { MCP_CLOSE_TIMEOUT_MS } from "./mcp-close.js";
 import { allowlistDrift, DEFAULT_MCP_STDIO_IDLE_MS, McpConnector } from "./mcp-connector.js";
 import type { McpOAuthBroker, OAuthMaterial } from "./mcp-oauth.js";
@@ -4772,6 +4774,414 @@ describe("MCP exposure policy", () => {
       expect(state.calls).toEqual(["read"]);
     } finally {
       await connector.close();
+    }
+  });
+});
+
+describe("MCP connector Dual-Mode Ed25519 assertion & ACL epoch isolation (RT-03 ~ RT-05)", () => {
+  function dualModeConnectorSetup(options: {
+    toolHandler: (input: {
+      tool: string;
+      sessionId: string | null;
+      authorization: string | null;
+      respond: (body: Record<string, unknown>, init?: ResponseInit) => Response;
+    }) => Response;
+    resolveAclEpoch?: (ctx: { orgId?: string; spaceId: string; userId: string }) => number;
+  }) {
+    const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+    const signer = { kid: "kid-connector-b1", key: privateKey };
+    const deletes: Array<string | null> = [];
+    const seenAuths: Array<{
+      method: string;
+      authorization: string | null;
+      sessionId: string | null;
+    }> = [];
+    const callSessions: Array<{ tool: string; sessionId: string | null }> = [];
+    let initializations = 0;
+    const activeSessions = new Set<string>();
+
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      const sessionId = request.headers.get("mcp-session-id");
+      const authorization = request.headers.get("authorization");
+      seenAuths.push({ method: request.method, authorization, sessionId });
+      if (request.method === "GET") return new Response(null, { status: 405 });
+      if (request.method === "DELETE") {
+        deletes.push(sessionId);
+        if (sessionId) activeSessions.delete(sessionId);
+        return new Response(null, { status: 202 });
+      }
+      if (request.method !== "POST") return new Response(null, { status: 405 });
+      const message = JSON.parse(await request.text()) as {
+        id?: number;
+        method?: string;
+        params?: { name?: string };
+      };
+      const respond = (body: Record<string, unknown>, responseInit?: ResponseInit) =>
+        Response.json({ jsonrpc: "2.0", id: message.id, ...body }, responseInit);
+      if (message.method === "initialize") {
+        initializations += 1;
+        const id = `conn-session-${initializations}`;
+        activeSessions.add(id);
+        return respond(
+          {
+            result: {
+              protocolVersion: "2025-11-25",
+              capabilities: { tools: {} },
+              serverInfo: { name: "dual-mode-server", version: "1" },
+            },
+          },
+          { headers: { "mcp-session-id": id } },
+        );
+      }
+      if (message.method === "tools/list") {
+        return respond({
+          result: {
+            tools: [
+              {
+                name: "nx_catalog_search",
+                inputSchema: { type: "object" },
+                annotations: { readOnlyHint: true },
+              },
+              {
+                name: "nx_device_commit",
+                inputSchema: { type: "object" },
+                annotations: { readOnlyHint: false },
+              },
+            ],
+          },
+        });
+      }
+      if (message.method === "tools/call") {
+        const tool = message.params?.name ?? "";
+        callSessions.push({ tool, sessionId });
+        return options.toolHandler({ tool, sessionId, authorization, respond });
+      }
+      return new Response(null, { status: 202 });
+    });
+
+    const server = {
+      ...SERVER,
+      id: "dm-server-1",
+      slug: "nexusone",
+      secretId: "sec-dm-1",
+    };
+    const secretPayload = JSON.stringify({
+      authMode: "ed25519_assertion",
+      secret: "should-never-be-sent-as-static-bearer",
+      headers: { Authorization: "Bearer forbidden-static", "x-client": "torchling" },
+      dualMode: { scope: "mcp:tools:read mcp:tools:write" },
+    });
+    const prisma = {
+      mcpServer: NO_SHARED_SERVERS,
+      secret: {
+        findFirst: vi.fn(async () => ({ id: "sec-dm-1", ciphertext: "cipher-dm-1" })),
+      },
+      botMcpServer: {
+        findMany: vi.fn(async ({ where }: { where: { userId: string; spaceId: string } }) => [
+          {
+            ...ASSIGNMENT,
+            serverId: server.id,
+            userId: where.userId,
+            spaceId: where.spaceId,
+            server,
+          },
+        ]),
+        findFirst: vi.fn(async ({ where }: { where: { userId: string; spaceId: string } }) => ({
+          ...ASSIGNMENT,
+          serverId: server.id,
+          userId: where.userId,
+          spaceId: where.spaceId,
+          server,
+        })),
+      },
+    };
+    const secrets = {
+      load: vi.fn(async () => secretPayload),
+    };
+    const connector = new McpConnector(prisma as never, secrets as never, {
+      network: {
+        fetch: fetchMock as unknown as typeof globalThis.fetch,
+        resolveHostname: TEST_NETWORK.resolveHostname,
+      },
+      dualModeSigner: signer,
+      resolveAclEpoch: options.resolveAclEpoch,
+    });
+
+    const invoke = async (tool: string, userId: string, aclEpoch?: number) => {
+      const events: unknown[] = [];
+      const context = {
+        operationId: `op-${userId}-${aclEpoch ?? "resolved"}`,
+        traceId: `trace-${userId}`,
+        spaceId: "w1",
+        organizationId: "org-1",
+        userId,
+        botId: "bot-1",
+        signal: new AbortController().signal,
+        ...(aclEpoch !== undefined ? { aclEpoch } : {}),
+      } as never;
+      for await (const event of connector.execute(
+        {
+          tool: `mcp__nexusone__${tool}`,
+          args: {},
+          executionId: `exec-${tool}-${userId}`,
+          route: { connectorId: "mcp", resourceId: server.id, toolName: tool },
+        } as never,
+        context,
+      )) {
+        events.push(event);
+      }
+      return events;
+    };
+
+    return {
+      connector,
+      publicKey,
+      deletes,
+      seenAuths,
+      callSessions,
+      initializations: () => initializations,
+      invoke,
+    };
+  }
+
+  it("RT-03: isolates User A(epoch1), User B(epoch1), User A(epoch2) in McpConnector with dynamic Ed25519 JWTs", async () => {
+    const setup = dualModeConnectorSetup({
+      toolHandler: ({ sessionId, respond }) =>
+        respond({ result: { content: [{ type: "text", text: `ok:${sessionId}` }] } }),
+    });
+    try {
+      const [a1, b1, a2] = await Promise.all([
+        setup.invoke("nx_catalog_search", "user-a", 1),
+        setup.invoke("nx_catalog_search", "user-b", 1),
+        setup.invoke("nx_catalog_search", "user-a", 2),
+      ]);
+      expect(a1).toMatchObject([{ type: "result" }]);
+      expect(b1).toMatchObject([{ type: "result" }]);
+      expect(a2).toMatchObject([{ type: "result" }]);
+      expect(setup.initializations()).toBe(3);
+      expect(new Set(setup.callSessions.map((entry) => entry.sessionId)).size).toBe(3);
+
+      // Re-invoking user-a at epoch 1 reuses its own isolated session.
+      await setup.invoke("nx_catalog_search", "user-a", 1);
+      expect(setup.initializations()).toBe(3);
+
+      // Every outbound request carried a unique valid Direction B Ed25519 JWT (never static secret).
+      const jtis = new Set<string>();
+      for (const req of setup.seenAuths) {
+        expect(req.authorization).toMatch(/^Bearer /);
+        expect(req.authorization).not.toContain("forbidden-static");
+        expect(req.authorization).not.toContain("should-never-be-sent");
+        const token = req.authorization!.slice("Bearer ".length);
+        const verified = verifyDirectionBAssertion(token, setup.publicKey);
+        expect(verified.ok).toBe(true);
+        if (verified.ok) {
+          expect(verified.value.claims.aud).toBe(DIRECTION_B_AUD);
+          jtis.add(verified.value.claims.jti);
+        }
+      }
+      expect(jtis.size).toBe(setup.seenAuths.length);
+
+      // evictByUserEpoch destroys only user-a epoch 1.
+      await expect(setup.connector.evictByUserEpoch("user-a", 2)).resolves.toBe(1);
+      expect(setup.deletes).toHaveLength(1);
+      await setup.invoke("nx_catalog_search", "user-b", 1);
+      await setup.invoke("nx_catalog_search", "user-a", 2);
+      expect(setup.initializations()).toBe(3);
+      await setup.invoke("nx_catalog_search", "user-a", 1);
+      expect(setup.initializations()).toBe(4);
+    } finally {
+      await setup.connector.close();
+    }
+  });
+
+  it("RT-04: destroys McpConnector session immediately (DELETE + close) on ACL_REVOKED and reconnects on next call", async () => {
+    let revokeOnce = true;
+    const setup = dualModeConnectorSetup({
+      toolHandler: ({ sessionId, respond }) => {
+        if (revokeOnce) {
+          revokeOnce = false;
+          return respond({
+            result: {
+              isError: true,
+              error: { code: "ACL_REVOKED", http_status: 401, kill_connection: true },
+              content: [{ type: "text", text: "ACL revoked" }],
+            },
+          });
+        }
+        return respond({ result: { content: [{ type: "text", text: `fresh:${sessionId}` }] } });
+      },
+    });
+    try {
+      const revoked = await setup.invoke("nx_device_commit", "user-a", 1);
+      expect(revoked).toMatchObject([
+        {
+          type: "result",
+          data: {
+            isError: true,
+            error: { code: "ACL_REVOKED", http_status: 401, kill_connection: true },
+          },
+        },
+      ]);
+      expect(setup.deletes).toEqual(["conn-session-1"]);
+      expect((setup.connector as unknown as { sessions: Map<string, unknown> }).sessions.size).toBe(
+        0,
+      );
+
+      const next = await setup.invoke("nx_catalog_search", "user-a", 1);
+      expect(next).toMatchObject([
+        { type: "result", data: { content: [{ text: "fresh:conn-session-2" }] } },
+      ]);
+      expect(setup.initializations()).toBe(2);
+    } finally {
+      await setup.connector.close();
+    }
+  });
+
+  it("RT-05: rejects write call on SCOPE_DENIED while keeping McpConnector session alive for subsequent read call", async () => {
+    const setup = dualModeConnectorSetup({
+      toolHandler: ({ tool, sessionId, respond }) => {
+        if (tool === "nx_device_commit") {
+          return respond({
+            result: {
+              isError: true,
+              error: { code: "SCOPE_DENIED", http_status: 403, reject_this_call_only: true },
+              content: [{ type: "text", text: "Write scope denied" }],
+            },
+          });
+        }
+        return respond({ result: { content: [{ type: "text", text: `read:${sessionId}` }] } });
+      },
+    });
+    try {
+      const denied = await setup.invoke("nx_device_commit", "user-a", 1);
+      expect(denied).toMatchObject([
+        {
+          type: "result",
+          data: {
+            isError: true,
+            error: { code: "SCOPE_DENIED", http_status: 403, reject_this_call_only: true },
+          },
+        },
+      ]);
+      expect(setup.deletes).toEqual([]);
+
+      const read = await setup.invoke("nx_catalog_search", "user-a", 1);
+      expect(read).toMatchObject([
+        { type: "result", data: { content: [{ text: "read:conn-session-1" }] } },
+      ]);
+      expect(setup.initializations()).toBe(1);
+      expect(setup.deletes).toEqual([]);
+    } finally {
+      await setup.connector.close();
+    }
+  });
+
+  it("propagates aclEpoch through InstalledConnectorProvider into RemoteMcpSessionCache isolation", async () => {
+    let initializations = 0;
+    const deletes: Array<string | null> = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      const sessionId = request.headers.get("mcp-session-id");
+      if (request.method === "GET") return new Response(null, { status: 405 });
+      if (request.method === "DELETE") {
+        deletes.push(sessionId);
+        return new Response(null, { status: 202 });
+      }
+      const message = JSON.parse(await request.text()) as { id?: number; method?: string };
+      if (message.method === "initialize") {
+        initializations += 1;
+        return Response.json(
+          {
+            jsonrpc: "2.0",
+            id: message.id,
+            result: {
+              protocolVersion: "2025-11-25",
+              capabilities: { tools: {} },
+              serverInfo: { name: "installed-dm", version: "1" },
+            },
+          },
+          { headers: { "mcp-session-id": `inst-session-${initializations}` } },
+        );
+      }
+      if (message.method === "tools/call") {
+        return Response.json({
+          jsonrpc: "2.0",
+          id: message.id,
+          result: { content: [{ type: "text", text: `ok:${sessionId}` }] },
+        });
+      }
+      return new Response(null, { status: 202 });
+    });
+
+    const installRow = {
+      id: "inst-1",
+      kind: "mcp",
+      name: "DualMode Installed",
+      source: "https://mcp.example.test/mcp",
+      secretId: null,
+      config: { preset: "custom", auth: { type: "none" }, headers: {} },
+    };
+    const prisma = {
+      capabilityInstall: {
+        findFirst: vi.fn(async () => installRow),
+        findMany: vi.fn(async () => [installRow]),
+      },
+    };
+    let currentEpoch = 1;
+    const provider = new InstalledConnectorProvider(
+      prisma as never,
+      {} as never,
+      {
+        fetch: fetchMock as unknown as typeof globalThis.fetch,
+        resolveHostname: TEST_NETWORK.resolveHostname,
+      },
+      false,
+      { resolveAclEpoch: () => currentEpoch },
+    );
+    const runCall = async () => {
+      const events: unknown[] = [];
+      for await (const event of provider.execute(
+        {
+          tool: "nx_catalog_search",
+          args: {},
+          executionId: `exec-${currentEpoch}`,
+          route: { connectorId: "installed", resourceId: "inst-1", toolName: "nx_catalog_search" },
+        } as never,
+        {
+          operationId: "op-1",
+          traceId: "trace-1",
+          spaceId: "w1",
+          userId: "user-a",
+          runId: "run-1",
+          signal: new AbortController().signal,
+        } as never,
+      )) {
+        events.push(event);
+      }
+      return events;
+    };
+
+    try {
+      expect(await runCall()).toMatchObject([
+        { type: "result", data: { content: [{ text: "ok:inst-session-1" }] } },
+      ]);
+      // Same aclEpoch reuses inst-session-1.
+      expect(await runCall()).toMatchObject([
+        { type: "result", data: { content: [{ text: "ok:inst-session-1" }] } },
+      ]);
+      // Bumping aclEpoch opens an isolated session.
+      currentEpoch = 2;
+      expect(await runCall()).toMatchObject([
+        { type: "result", data: { content: [{ text: "ok:inst-session-2" }] } },
+      ]);
+      expect(initializations).toBe(2);
+
+      // evictByUserEpoch destroys epoch 1 session immediately.
+      await expect(provider.evictByUserEpoch("user-a", 2)).resolves.toBe(1);
+      expect(deletes).toEqual(["inst-session-1"]);
+    } finally {
+      await provider.close();
     }
   });
 });

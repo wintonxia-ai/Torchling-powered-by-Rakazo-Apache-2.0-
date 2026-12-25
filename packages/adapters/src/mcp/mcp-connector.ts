@@ -49,6 +49,8 @@ import {
   resolveCatalogCall,
   UnknownCatalogToolError,
 } from "../tools/lazy-tool-catalog.js";
+import type { Signer } from "./dual-mode-auth.js";
+import { classifyDualModeMcpError, createDirectionBAssertionProvider } from "./dual-mode-auth.js";
 import { mcpToolAppResourceUri, readMcpApp } from "./mcp-app.js";
 import { closeMcpResource } from "./mcp-close.js";
 import {
@@ -91,13 +93,30 @@ import { McpSession, mcpStdioRefusal } from "./mcp-transport.js";
 import type { RemoteTransportDependencies } from "./remote-mcp.js";
 import { ConnectorRedirectError, isMcpSessionGoneError, mcpToolFields } from "./remote-mcp.js";
 
+type DualModeMcpMaterial = OAuthMaterial & {
+  authMode?: "ed25519_assertion" | string;
+  dualMode?: {
+    scope?: string;
+    orgId?: string;
+    botId?: string;
+    iss?: string;
+    ttlSeconds?: number;
+  };
+};
+
+type DualModeAdapterContext = AdapterContext & {
+  aclEpoch?: number;
+};
+
 type SessionEntry = {
   session: McpSession;
   revision: number;
-  material: OAuthMaterial;
+  material: DualModeMcpMaterial;
   digest?: string;
   ref?: string;
   recordId?: string;
+  userId: string;
+  aclEpoch: number;
   /** For a process holding a renewable access token: when to replace it. */
   accessTokenExpiresAt?: number;
   /** Private directory holding the process's credential files; removed with the session. */
@@ -232,6 +251,9 @@ function keepsMcpSession(
   signal: AbortSignal,
 ): boolean {
   if (!session?.open) return false;
+  const classified = classifyDualModeMcpError(error);
+  if (classified?.killConnection) return false;
+  if (classified?.rejectThisCallOnly) return true;
   if (signal.aborted) return true;
   return (
     error instanceof McpError &&
@@ -282,6 +304,14 @@ export type McpConnectorOptions = {
   credentialTempRoot?: string;
   /** How long a run waits for one server's tool list; 0 waits for the transport's own timeouts. */
   discoveryTimeoutMs?: number;
+  /** Active B1 Ed25519 signing key for Direction B `ed25519_assertion` MCP servers. */
+  dualModeSigner?: Signer | (() => Signer | undefined);
+  /** Resolves the current user's ACL epoch (e.g. from `a_doc_revocation_fences`). Defaults to `1`. */
+  resolveAclEpoch?: (context: {
+    orgId?: string;
+    spaceId: string;
+    userId: string;
+  }) => number | Promise<number>;
 };
 
 function positiveInteger(value: string | undefined, allowZero = false): number | undefined {
@@ -403,7 +433,10 @@ function credentialContentSecrets(content: string): string[] {
 }
 
 /** Stop the process, then remove the credential files it was launched with. */
-async function closeEntry(entry: { session: McpSession; credentialDir?: string }): Promise<void> {
+async function closeEntry(
+  entry: { session: McpSession; credentialDir?: string },
+  options?: { terminate?: boolean },
+): Promise<void> {
   await closeMcpResource(() =>
     entry.session.close(async () => {
       if (entry.credentialDir)
@@ -411,7 +444,7 @@ async function closeEntry(entry: { session: McpSession; credentialDir?: string }
           // Filesystem errors can include credential paths; report only the failure.
           getLogger().warn("MCP credential file cleanup failed");
         });
-    }),
+    }, options),
   );
 }
 
@@ -583,12 +616,13 @@ export class McpConnector implements ConnectorProvider {
       return [{ assignment, policy, mode }];
     });
     const catalogGroups = mcpCatalogGroups(assignments.map(({ assignment }) => assignment.server));
+    const aclEpoch = await this.resolveAclEpoch(context);
     const groups = await Promise.all(
       assignments.map(async ({ assignment, policy }): Promise<ConnectorTool[]> => {
         const startedAt = Date.now();
         const server = assignment.server;
         const catalogGroup = catalogGroups.get(server.id);
-        const key = this.sessionKey(server, context);
+        const key = this.sessionKey(server, context, aclEpoch);
         const live = this.sessions.get(key)?.revision === server.revision;
         // As an idle connection that is closed and reopened would, a session nobody used for
         // `idleMs` lists again, so tools added without `list_changed` reach the next conversation.
@@ -621,13 +655,18 @@ export class McpConnector implements ConnectorProvider {
         const listing = new AbortController();
         try {
           const listed = await withDeadline(
-            this.withSession(server, context, (session) => {
-              entry = this.sessions.get(key);
-              return session.listTools({
-                signal: AbortSignal.any([context.signal, listing.signal]),
-                refresh: idle || refresh(assignment.serverId, server.slug),
-              });
-            }),
+            this.withSession(
+              server,
+              context,
+              (session) => {
+                entry = this.sessions.get(key);
+                return session.listTools({
+                  signal: AbortSignal.any([context.signal, listing.signal]),
+                  refresh: idle || refresh(assignment.serverId, server.slug),
+                });
+              },
+              { aclEpoch },
+            ),
             this.options.discoveryTimeoutMs ?? DEFAULT_MCP_DISCOVERY_TIMEOUT_MS,
           );
           this.discoveryBackoff.delete(key);
@@ -889,9 +928,10 @@ export class McpConnector implements ConnectorProvider {
       yield { type: "error", message: "MCP pack is not mounted in this conversation" };
       return;
     }
+    const aclEpoch = await this.resolveAclEpoch(context);
     if (call.route.toolName === UNAVAILABLE_TOOL) {
       const reason =
-        this.unavailable.get(this.sessionKey(assignment.server, context)) ??
+        this.unavailable.get(this.sessionKey(assignment.server, context, aclEpoch)) ??
         "it could not be started";
       yield {
         type: "error",
@@ -906,44 +946,49 @@ export class McpConnector implements ConnectorProvider {
     // Capture material before callTool so a concurrent eviction/replace cannot
     // drop this call's OAuth secrets from model-visible redaction. Recompute via
     // oauthMaterialSecrets(material) so in-place token refresh stays covered.
-    let material: OAuthMaterial | undefined;
+    let material: DualModeMcpMaterial | undefined;
     let launchSecrets: string[] = [];
-    const sessionKey = this.sessionKey(assignment.server, context);
+    const sessionKey = this.sessionKey(assignment.server, context, aclEpoch);
     let used: McpSession | undefined;
     try {
       const toolName = call.route.toolName;
-      const result = await this.withSession(assignment.server, context, async (session) => {
-        used = session;
-        material = this.sessions.get(sessionKey)?.material;
-        launchSecrets = this.sessions.get(sessionKey)?.launchSecrets ?? [];
-        // Never trust the model, a stored route, or a hint from a previous connection.
-        // A reconnect repeats this check on the exact session about to receive tools/call.
-        const matches = policy.readOnlyOnly
-          ? (await session.listTools({ signal: context.signal, refresh: true })).tools.filter(
-              (tool) => tool.name === toolName,
+      const result = await this.withSession(
+        assignment.server,
+        context,
+        async (session) => {
+          used = session;
+          material = this.sessions.get(sessionKey)?.material;
+          launchSecrets = this.sessions.get(sessionKey)?.launchSecrets ?? [];
+          // Never trust the model, a stored route, or a hint from a previous connection.
+          // A reconnect repeats this check on the exact session about to receive tools/call.
+          const matches = policy.readOnlyOnly
+            ? (await session.listTools({ signal: context.signal, refresh: true })).tools.filter(
+                (tool) => tool.name === toolName,
+              )
+            : [];
+          if (
+            !mcpToolAllowed(
+              assignment,
+              {
+                name: toolName,
+                readOnly: matches.length === 1 && matches[0]?.annotations?.readOnlyHint === true,
+                ...mcpContinuationApproval(toolName),
+              },
+              policy,
             )
-          : [];
-        if (
-          !mcpToolAllowed(
-            assignment,
-            {
-              name: toolName,
-              readOnly: matches.length === 1 && matches[0]?.annotations?.readOnlyHint === true,
-              ...mcpContinuationApproval(toolName),
-            },
-            policy,
           )
-        )
-          return null;
-        return session.callTool(toolName, call.args, {
-          signal: context.signal,
-          asker: {
-            owner: context.runId ?? context.operationId,
-            source: assignment.server.name,
-            ask: context.askPerson,
-          },
-        });
-      });
+            return null;
+          return session.callTool(toolName, call.args, {
+            signal: context.signal,
+            asker: {
+              owner: context.runId ?? context.operationId,
+              source: assignment.server.name,
+              ask: context.askPerson,
+            },
+          });
+        },
+        { aclEpoch },
+      );
       const secrets = [...(material ? oauthMaterialSecrets(material) : []), ...launchSecrets];
       if (!result) {
         yield { type: "error", message: "MCP tool is not authorized by the read-only policy" };
@@ -961,26 +1006,39 @@ export class McpConnector implements ConnectorProvider {
           deduplicatedContent.length === result.content.length)
           ? result
           : { ...result, content: deduplicatedContent };
+      const classified = classifyDualModeMcpError(modelResult);
+      if (classified?.killConnection) {
+        await this.evictImmediate(sessionKey, used);
+      }
       yield { type: "result", data: redactConnectorPayload(modelResult, secrets) };
+      if (classified?.killConnection) return;
       const app = await readMcpApp(
         assignment.server.name,
         call.withApp ? call.route.appResourceUri : undefined,
         result,
         (uri) =>
-          this.withSession(assignment.server, context, (session) =>
-            session.readResource(uri, { signal: context.signal }),
+          this.withSession(
+            assignment.server,
+            context,
+            (session) => session.readResource(uri, { signal: context.signal }),
+            { aclEpoch },
           ),
         secrets,
       );
       if (app) yield { type: "app", app };
     } catch (error) {
       const secrets = [...(material ? oauthMaterialSecrets(material) : []), ...launchSecrets];
+      const classified = classifyDualModeMcpError(error);
       // Drop a broken, hung or unauthorized connection, so the next call reconnects. A
       // cancelled run or the server's own error leaves a stdio process and the server's
       // session state in place. A session another call already replaced stays replaced:
       // evicting the key then would close the fresh one.
       const replaced = used !== undefined && this.sessions.get(sessionKey)?.session !== used;
-      if (!replaced && !keepsMcpSession(used, error, context.signal)) await this.evict(sessionKey);
+      if (classified?.killConnection) {
+        await this.evictImmediate(sessionKey, used);
+      } else if (!replaced && !keepsMcpSession(used, error, context.signal)) {
+        await this.evict(sessionKey);
+      }
       yield { type: "error", message: sanitizeConnectorError(error, secrets) };
     }
   }
@@ -1010,11 +1068,12 @@ export class McpConnector implements ConnectorProvider {
       signal: combineSignals(context.signal, AbortSignal.timeout(timeoutMs)),
     };
     const recordHealth = context.recordHealth !== false;
-    const key = this.sessionKey(server, adapterContext);
+    const aclEpoch = await this.resolveAclEpoch(adapterContext);
+    const key = this.sessionKey(server, adapterContext, aclEpoch);
     const probeKey = `${key} ${server.revision}`;
     let promise = this.probes.get(probeKey);
     if (!promise) {
-      promise = this.runProbe(server, adapterContext, key, recordHealth).finally(() => {
+      promise = this.runProbe(server, adapterContext, key, recordHealth, aclEpoch).finally(() => {
         if (this.probes.get(probeKey) === promise) this.probes.delete(probeKey);
       });
       this.probes.set(probeKey, promise);
@@ -1035,6 +1094,7 @@ export class McpConnector implements ConnectorProvider {
     context: AdapterContext,
     key: string,
     recordHealth: boolean,
+    aclEpoch: number,
   ): Promise<McpServerHealthUpdate> {
     let secrets: string[] = [];
     let update: McpServerHealthUpdate;
@@ -1057,12 +1117,13 @@ export class McpConnector implements ConnectorProvider {
               ];
               return session.listTools({ signal: context.signal, refresh: true });
             },
-            { recordHealth },
+            { recordHealth, aclEpoch },
           )
         ).tools.length;
       } else {
         const connected = await this.connectSession(server, context, () => undefined, {
           recordHealth,
+          aclEpoch,
         });
         secrets = [...oauthMaterialSecrets(connected.material), ...(connected.launchSecrets ?? [])];
         try {
@@ -1127,10 +1188,55 @@ export class McpConnector implements ConnectorProvider {
     return this.resolvedPackagesRoot;
   }
 
-  private sessionKey(server: McpServer, context: AdapterContext): string {
-    // Identity headers are applied once, at connect time, so a session is only
-    // valid for the identity it connected as. The key has to carry that identity.
-    return `${server.id} ${context.spaceId} ${context.userId}`;
+  private async resolveAclEpoch(context: AdapterContext): Promise<number> {
+    if (this.options.resolveAclEpoch) {
+      const resolved = await this.options.resolveAclEpoch({
+        orgId: context.organizationId,
+        spaceId: context.spaceId,
+        userId: context.userId,
+      });
+      if (Number.isInteger(resolved) && resolved > 0) return resolved;
+    }
+    const explicit = (context as DualModeAdapterContext).aclEpoch;
+    if (typeof explicit === "number" && Number.isInteger(explicit) && explicit > 0) {
+      return explicit;
+    }
+    return 1;
+  }
+
+  private sessionKey(server: McpServer, context: AdapterContext, aclEpoch = 1): string {
+    // Identity headers and ACL epochs isolate each cached session, so userId or aclEpoch
+    // changes always open a separate session instead of reusing another identity's connection.
+    return `${server.id} ${context.spaceId} ${context.userId} ${aclEpoch}`;
+  }
+
+  /** Immediately destroy every cached session for `userId` whose `aclEpoch < minAclEpoch`. */
+  async evictByUserEpoch(userId: string, minAclEpoch: number): Promise<number> {
+    const targets: Array<[string, SessionEntry]> = [];
+    for (const [key, entry] of this.sessions) {
+      if (entry.userId === userId && entry.aclEpoch < minAclEpoch) {
+        targets.push([key, entry]);
+      }
+    }
+    await Promise.allSettled(
+      targets.map(([key, entry]) => this.evictImmediate(key, entry.session)),
+    );
+    return targets.length;
+  }
+
+  /** Immediately terminate (DELETE) and close a session on security revocation (`ACL_REVOKED`). */
+  private async evictImmediate(sessionKey: string, targetSession?: McpSession): Promise<void> {
+    const entry = this.sessions.get(sessionKey);
+    if (entry && (!targetSession || entry.session === targetSession)) {
+      this.sessions.delete(sessionKey);
+      this.expired.delete(entry.session);
+      await closeEntry(entry, { terminate: true });
+      return;
+    }
+    if (targetSession) {
+      this.expired.delete(targetSession);
+      await closeEntry({ session: targetSession }, { terminate: true });
+    }
   }
 
   /** Stop stdio processes nobody used for `idleMs`. Returns how many were stopped. */
@@ -1200,15 +1306,16 @@ export class McpConnector implements ConnectorProvider {
     server: McpServer,
     context: AdapterContext,
     use: (session: McpSession) => Promise<T>,
-    options?: { recordHealth?: boolean },
+    options?: { recordHealth?: boolean; aclEpoch?: number },
   ): Promise<T> {
-    const sessionKey = this.sessionKey(server, context);
+    const aclEpoch = options?.aclEpoch ?? (await this.resolveAclEpoch(context));
+    const sessionKey = this.sessionKey(server, context, aclEpoch);
     let retriedRotation = false;
     let retriedSessionLoss = false;
     for (;;) {
       let session: McpSession;
       try {
-        session = await this.sessionFor(server, context, options);
+        session = await this.sessionFor(server, context, { ...options, aclEpoch });
         if (retriedRotation) {
           // A further rotation may have happened before this connection registered its ref.
           // Verify the adopted record once; a mismatch exhausts the existing retry budget.
@@ -1265,9 +1372,10 @@ export class McpConnector implements ConnectorProvider {
   private async sessionFor(
     server: McpServer,
     context: AdapterContext,
-    options?: { recordHealth?: boolean },
+    options?: { recordHealth?: boolean; aclEpoch?: number },
   ): Promise<McpSession> {
-    const sessionKey = this.sessionKey(server, context);
+    const aclEpoch = options?.aclEpoch ?? (await this.resolveAclEpoch(context));
+    const sessionKey = this.sessionKey(server, context, aclEpoch);
     const existing = this.sessions.get(sessionKey);
     if (existing && existing.revision === server.revision) {
       existing.lastUsedAt = Date.now();
@@ -1350,6 +1458,8 @@ export class McpConnector implements ConnectorProvider {
           ref,
           digest,
           recordId,
+          userId: context.userId,
+          aclEpoch,
           accessTokenExpiresAt,
           credentialDir,
           stdio: server.transport === "stdio",
@@ -1379,10 +1489,10 @@ export class McpConnector implements ConnectorProvider {
     server: McpServer,
     context: AdapterContext,
     onRef: (ref: string, recordId: string, digest?: string) => void,
-    options?: { recordHealth?: boolean },
+    options?: { recordHealth?: boolean; aclEpoch?: number },
   ): Promise<{
     session: McpSession;
-    material: OAuthMaterial;
+    material: DualModeMcpMaterial;
     ref?: string;
     digest?: string;
     recordId?: string;
@@ -1390,11 +1500,12 @@ export class McpConnector implements ConnectorProvider {
     credentialDir?: string;
     launchSecrets?: string[];
   }> {
+    const aclEpoch = options?.aclEpoch ?? (await this.resolveAclEpoch(context));
     let session = new McpSession({ name: `rakazo-${server.slug}`, elicitation: true });
     let credentialDir: string | undefined;
     const launchSecrets: string[] = [];
     // Hoisted so a throw after the secret is decoded can still hand the material out.
-    let material: OAuthMaterial | undefined;
+    let material: DualModeMcpMaterial | undefined;
     // What the process was handed; its stderr can echo any of it.
     try {
       let secret = server.secretId
@@ -1426,7 +1537,7 @@ export class McpConnector implements ConnectorProvider {
           })
         : undefined;
       let digest = plaintext === undefined ? undefined : credentialDigest(plaintext);
-      material = plaintext === undefined ? {} : (JSON.parse(plaintext) as OAuthMaterial);
+      material = plaintext === undefined ? {} : (JSON.parse(plaintext) as DualModeMcpMaterial);
       const loaded = { material, ...(secret ? { secretId: secret.id } : {}) };
       // Rows saved before arguments moved into the secret still hold them in plaintext.
       const args = material.args ?? (Array.isArray(server.args) ? server.args.map(String) : []);
@@ -1457,7 +1568,7 @@ export class McpConnector implements ConnectorProvider {
               ([, value]) => mcpOAuthEnvReferences(value).fields.length === 0,
             ),
           );
-          const installKey = this.sessionKey(server, context);
+          const installKey = this.sessionKey(server, context, aclEpoch);
           const recordInstallHealth = options?.recordHealth !== false;
           let installHealth: { value: string; at: number } | undefined;
           try {
@@ -1577,19 +1688,56 @@ export class McpConnector implements ConnectorProvider {
         const localHttp =
           endpoint.protocol === "http:" && isLocalhostOrLoopbackIp(endpoint.hostname);
         const allowPrivateEndpoint = this.options.allowPrivateEndpoint === true;
+        const isEd25519Assertion = material.authMode === "ed25519_assertion";
         const authProvider =
-          !localHttp && this.oauth
+          !localHttp && !isEd25519Assertion && this.oauth
             ? await this.oauth.providerFor(server, context, loaded, onPersisted)
             : undefined;
-        const staticToken = material.secret
-          ? material.secret.startsWith("Bearer ")
-            ? material.secret
-            : `Bearer ${material.secret}`
-          : undefined;
+        const staticToken =
+          !isEd25519Assertion && material.secret
+            ? material.secret.startsWith("Bearer ")
+              ? material.secret
+              : `Bearer ${material.secret}`
+            : undefined;
+        const baseHeaders = isEd25519Assertion
+          ? Object.fromEntries(
+              Object.entries(material.headers ?? {}).filter(
+                ([name]) => name.toLowerCase() !== "authorization",
+              ),
+            )
+          : { ...(material.headers ?? {}) };
         const headers = {
-          ...(material.headers ?? {}),
+          ...baseHeaders,
           ...(staticToken ? { Authorization: staticToken } : {}),
         };
+        let dynamicHeaders: ((url: URL) => Promise<Record<string, string>>) | undefined;
+        if (isEd25519Assertion) {
+          const activeSigner =
+            typeof this.options.dualModeSigner === "function"
+              ? this.options.dualModeSigner()
+              : this.options.dualModeSigner;
+          if (!activeSigner) {
+            throw new McpConnectFailure(
+              "Dual-Mode Ed25519 signing key is not configured",
+              "reconnect",
+            );
+          }
+          const dualMode = material.dualMode;
+          const resolvedSigner = this.options.dualModeSigner;
+          dynamicHeaders = createDirectionBAssertionProvider(
+            resolvedSigner ?? activeSigner,
+            () => ({
+              sub: context.userId,
+              botId: dualMode?.botId ?? context.botId ?? server.id,
+              orgId: dualMode?.orgId ?? context.organizationId ?? context.spaceId,
+              spaceId: context.spaceId,
+              scope: dualMode?.scope ?? "mcp:tools",
+              aclEpoch,
+              iss: dualMode?.iss,
+              ttlSeconds: dualMode?.ttlSeconds,
+            }),
+          );
+        }
         const connect = () =>
           session.connectRemote({
             url,
@@ -1600,7 +1748,7 @@ export class McpConnector implements ConnectorProvider {
             },
             transport: server.transport === "sse" ? "sse" : "streamable-http",
             allowLegacySse: server.transport === "sse",
-            headerPolicy: { headers },
+            headerPolicy: { headers, ...(dynamicHeaders ? { dynamicHeaders } : {}) },
             fallbackToSse: false,
             authProvider,
             network: this.options.network,

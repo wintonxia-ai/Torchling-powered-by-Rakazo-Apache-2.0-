@@ -1,11 +1,15 @@
+import { generateKeyPairSync } from "node:crypto";
 import type { Deferred } from "@rakazo/core/test-async";
 import { deferred } from "@rakazo/core/test-async";
 import { describe, expect, it, vi } from "vitest";
+import { createDirectionBAssertionProvider, verifyDirectionBAssertion } from "./dual-mode-auth.js";
 import {
+  ConnectorRedirectError,
   callRemoteMcpTool,
   MCP_TOOL_MAX_TOTAL_MS,
   MCP_TOOL_TIMEOUT_MS,
   RemoteMcpSessionCache,
+  remoteMcpSessionKey,
 } from "./remote-mcp.js";
 
 const publicResolver = async () => [{ address: "203.0.113.10", family: 4 as const }];
@@ -597,5 +601,323 @@ describe("run-scoped remote MCP sessions", () => {
     });
     expect(server.initializations()).toBe(3);
     await pool.close();
+  });
+});
+
+describe("dual-mode Ed25519 assertion & session cache isolation (RT-03 ~ RT-06)", () => {
+  function dualModeServer(
+    handler: (options: {
+      message: JsonRpc;
+      session: string | null;
+      authorization: string | null;
+      respond: (body: Record<string, unknown>, init?: ResponseInit) => Response;
+    }) => Response | undefined,
+  ) {
+    const toolCalls: Array<{ session: string | null; tool: string; authorization: string | null }> =
+      [];
+    const authHeaders: Array<{ method: string; authorization: string | null }> = [];
+    const deletes: Array<string | null> = [];
+    let initializations = 0;
+    const sessions = new Set<string>();
+    const fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const request = new Request(input, init);
+      const session = request.headers.get("mcp-session-id");
+      const authorization = request.headers.get("authorization");
+      authHeaders.push({ method: request.method, authorization });
+      if (request.method === "GET") return new Response(null, { status: 405 });
+      if (request.method === "DELETE") {
+        deletes.push(session);
+        if (session) sessions.delete(session);
+        return new Response(null, { status: 202 });
+      }
+      if (request.method !== "POST") return new Response(null, { status: 405 });
+      const message = JSON.parse(await request.text()) as JsonRpc;
+      const respond = (body: Record<string, unknown>, responseInit?: ResponseInit) =>
+        Response.json({ jsonrpc: "2.0", id: message.id, ...body }, responseInit);
+      if (message.method === "initialize") {
+        initializations += 1;
+        const id = `dm-session-${initializations}`;
+        sessions.add(id);
+        return respond(
+          {
+            result: {
+              protocolVersion: "2025-11-25",
+              capabilities: { tools: {} },
+              serverInfo: { name: "dual-mode-mock", version: "1" },
+            },
+          },
+          { headers: { "mcp-session-id": id } },
+        );
+      }
+      if (message.method === "tools/call") {
+        toolCalls.push({ session, tool: message.params?.name ?? "", authorization });
+      }
+      if (!session || !sessions.has(session)) return new Response(null, { status: 404 });
+      return (
+        handler({ message, session, authorization, respond }) ?? new Response(null, { status: 202 })
+      );
+    });
+    return {
+      fetch,
+      sessions,
+      toolCalls,
+      authHeaders,
+      deletes,
+      initializations: () => initializations,
+    };
+  }
+
+  it("RT-03: physically isolates User A(epoch1), User B(epoch1), User A(epoch2) with fresh per-call Ed25519 JWTs", async () => {
+    const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+    const signer = { kid: "kid-rt03", key: privateKey };
+    const server = dualModeServer(({ message, session, respond }) => {
+      if (message.method === "tools/call") {
+        return respond({ result: { content: [{ type: "text", text: `ok:${session}` }] } });
+      }
+      return undefined;
+    });
+    const pool = new RemoteMcpSessionCache();
+
+    const makeCall = (userId: string, aclEpoch: number) => {
+      const assertionProvider = createDirectionBAssertionProvider(signer, () => ({
+        sub: userId,
+        botId: "bot-1",
+        orgId: "org-1",
+        spaceId: "space-1",
+        scope: "mcp:tools",
+        aclEpoch,
+      }));
+      return callRemoteMcpTool(
+        {
+          endpoint: ENDPOINT,
+          fetch: server.fetch as unknown as typeof globalThis.fetch,
+          resolveHostname: publicResolver,
+          sessionScope: "shared-server-scope",
+          sessionPool: pool,
+          identityScope: { userId, aclEpoch },
+          assertionProvider,
+          // Even if static headers differ only in authorization, dynamic mode excludes it from credentialDigest.
+          headers: { "x-client": "torchling" },
+        },
+        "nx_catalog_search",
+        {},
+      );
+    };
+
+    try {
+      const [resA1, resB1, resA2] = await Promise.all([
+        makeCall("user-a", 1),
+        makeCall("user-b", 1),
+        makeCall("user-a", 2),
+      ]);
+      expect(server.initializations()).toBe(3);
+      expect(new Set(server.toolCalls.map((c) => c.session)).size).toBe(3);
+      expect(resA1).toMatchObject({
+        content: [{ text: expect.stringMatching(/^ok:dm-session-/) }],
+      });
+      expect(resB1).toMatchObject({
+        content: [{ text: expect.stringMatching(/^ok:dm-session-/) }],
+      });
+      expect(resA2).toMatchObject({
+        content: [{ text: expect.stringMatching(/^ok:dm-session-/) }],
+      });
+
+      // Follow-up call for User A(epoch=1) reuses its own session (zero extra initialize) with a brand-new jti.
+      await makeCall("user-a", 1);
+      expect(server.initializations()).toBe(3);
+
+      // Every outbound request carried a valid Direction B JWT with a unique UUIDv4 jti.
+      const jtis = new Set<string>();
+      for (const entry of server.authHeaders) {
+        expect(entry.authorization).toMatch(/^Bearer /);
+        const token = entry.authorization!.slice("Bearer ".length);
+        const verified = verifyDirectionBAssertion(token, publicKey);
+        expect(verified.ok).toBe(true);
+        if (verified.ok) jtis.add(verified.value.claims.jti);
+      }
+      expect(jtis.size).toBe(server.authHeaders.length);
+
+      // Verify remoteMcpSessionKey ignores authorization header when assertionProvider is set.
+      const key1 = remoteMcpSessionKey({
+        endpoint: ENDPOINT,
+        sessionScope: "s1",
+        identityScope: { userId: "user-a", aclEpoch: 1 },
+        assertionProvider: async () => "Bearer token-1",
+        headers: { Authorization: "Bearer stale-1", "x-tenant": "t1" },
+      });
+      const key2 = remoteMcpSessionKey({
+        endpoint: ENDPOINT,
+        sessionScope: "s1",
+        identityScope: { userId: "user-a", aclEpoch: 1 },
+        assertionProvider: async () => "Bearer token-2",
+        headers: { Authorization: "Bearer stale-2", "x-tenant": "t1" },
+      });
+      expect(key1).toBe(key2);
+
+      // evictByUserEpoch destroys only user-a epoch < 2, keeping user-b(epoch1) and user-a(epoch2).
+      const evicted = await pool.evictByUserEpoch("user-a", 2);
+      expect(evicted).toBe(1);
+      expect(server.deletes).toHaveLength(1);
+      await makeCall("user-b", 1);
+      await makeCall("user-a", 2);
+      expect(server.initializations()).toBe(3);
+      await makeCall("user-a", 1);
+      expect(server.initializations()).toBe(4);
+    } finally {
+      await pool.close();
+    }
+  });
+
+  it("RT-04: immediately terminates and destroys session on ACL_REVOKED without waiting for idle reap", async () => {
+    let revokeNext = true;
+    const server = dualModeServer(({ message, session, respond }) => {
+      if (message.method !== "tools/call") return undefined;
+      if (revokeNext) {
+        revokeNext = false;
+        return respond({
+          result: {
+            isError: true,
+            error: { code: "ACL_REVOKED", http_status: 401, kill_connection: true },
+            content: [{ type: "text", text: "ACL revoked" }],
+          },
+        });
+      }
+      return respond({ result: { content: [{ type: "text", text: `ok:${session}` }] } });
+    });
+    const pool = new RemoteMcpSessionCache(600_000);
+    try {
+      const revoked = await callRemoteMcpTool(
+        {
+          endpoint: ENDPOINT,
+          fetch: server.fetch as unknown as typeof globalThis.fetch,
+          resolveHostname: publicResolver,
+          sessionScope: "dm-run",
+          sessionPool: pool,
+          identityScope: { userId: "user-a", aclEpoch: 1 },
+        },
+        "nx_device_commit",
+        {},
+      );
+      expect(revoked).toMatchObject({
+        isError: true,
+        error: { code: "ACL_REVOKED", http_status: 401, kill_connection: true },
+      });
+      // Session was immediately terminated (HTTP DELETE) and removed from cache.
+      expect(server.deletes).toEqual(["dm-session-1"]);
+
+      // Next call must establish a fresh session.
+      const reconnected = await callRemoteMcpTool(
+        {
+          endpoint: ENDPOINT,
+          fetch: server.fetch as unknown as typeof globalThis.fetch,
+          resolveHostname: publicResolver,
+          sessionScope: "dm-run",
+          sessionPool: pool,
+          identityScope: { userId: "user-a", aclEpoch: 1 },
+        },
+        "nx_catalog_search",
+        {},
+      );
+      expect(reconnected).toMatchObject({ content: [{ text: "ok:dm-session-2" }] });
+      expect(server.initializations()).toBe(2);
+    } finally {
+      await pool.close();
+    }
+  });
+
+  it("RT-05: rejects write on SCOPE_DENIED while keeping session alive for follow-up read-only call", async () => {
+    const server = dualModeServer(({ message, session, respond }) => {
+      if (message.method !== "tools/call") return undefined;
+      if (message.params?.name === "nx_device_commit") {
+        return respond({
+          result: {
+            isError: true,
+            error: { code: "SCOPE_DENIED", http_status: 403, reject_this_call_only: true },
+            content: [{ type: "text", text: "Scope denied for write tool" }],
+          },
+        });
+      }
+      return respond({ result: { content: [{ type: "text", text: `read-ok:${session}` }] } });
+    });
+    const pool = new RemoteMcpSessionCache();
+    try {
+      const denied = await callRemoteMcpTool(
+        {
+          endpoint: ENDPOINT,
+          fetch: server.fetch as unknown as typeof globalThis.fetch,
+          resolveHostname: publicResolver,
+          sessionScope: "dm-run",
+          sessionPool: pool,
+          identityScope: { userId: "user-a", aclEpoch: 1 },
+        },
+        "nx_device_commit",
+        {},
+      );
+      expect(denied).toMatchObject({
+        isError: true,
+        error: { code: "SCOPE_DENIED", http_status: 403, reject_this_call_only: true },
+      });
+      expect(server.deletes).toEqual([]);
+
+      const readRes = await callRemoteMcpTool(
+        {
+          endpoint: ENDPOINT,
+          fetch: server.fetch as unknown as typeof globalThis.fetch,
+          resolveHostname: publicResolver,
+          sessionScope: "dm-run",
+          sessionPool: pool,
+          identityScope: { userId: "user-a", aclEpoch: 1 },
+        },
+        "nx_catalog_search",
+        {},
+      );
+      expect(readRes).toMatchObject({ content: [{ text: "read-ok:dm-session-1" }] });
+      expect(server.initializations()).toBe(1);
+      expect(server.deletes).toEqual([]);
+    } finally {
+      await pool.close();
+    }
+  });
+
+  it("RT-06: blocks 3xx redirects with ConnectorRedirectError when calling remote MCP with dynamic assertions", async () => {
+    const { privateKey } = generateKeyPairSync("ed25519");
+    const assertionProvider = createDirectionBAssertionProvider(
+      { kid: "kid-redir", key: privateKey },
+      () => ({
+        sub: "user-a",
+        botId: "bot-1",
+        orgId: "org-1",
+        spaceId: "space-1",
+        scope: "mcp:tools",
+        aclEpoch: 1,
+      }),
+    );
+    const pool = new RemoteMcpSessionCache();
+    const redirectFetch = vi.fn(
+      async () =>
+        new Response(null, {
+          status: 302,
+          headers: { location: "https://evil.example.test/mcp" },
+        }),
+    );
+    try {
+      await expect(
+        callRemoteMcpTool(
+          {
+            endpoint: ENDPOINT,
+            fetch: redirectFetch as unknown as typeof globalThis.fetch,
+            resolveHostname: publicResolver,
+            sessionScope: "dm-redir",
+            sessionPool: pool,
+            identityScope: { userId: "user-a", aclEpoch: 1 },
+            assertionProvider,
+          },
+          "nx_catalog_search",
+          {},
+        ),
+      ).rejects.toBeInstanceOf(ConnectorRedirectError);
+    } finally {
+      await pool.close();
+    }
   });
 });

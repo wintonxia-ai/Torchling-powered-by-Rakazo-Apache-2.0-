@@ -36,6 +36,8 @@ import { createCheckedProxyDispatcher } from "../network/proxy-dispatcher.js";
 import { dispatcherFetch, fetchPairedWithDispatcher } from "../network/undici-fetch.js";
 import { composioMcpToolFields } from "../providers/integration/composio/composio-batch.js";
 import { credentialDigest } from "../secrets/credential-digest.js";
+import type { DualModeAssertionProvider } from "./dual-mode-auth.js";
+import { classifyDualModeMcpError, resolveDualModeAssertionHeaders } from "./dual-mode-auth.js";
 import { mcpToolAppResourceUri, mcpToolVisibleToModel } from "./mcp-app.js";
 import type { McpCallAsker } from "./mcp-elicitation.js";
 import {
@@ -80,9 +82,19 @@ export interface RemoteTransportDependencies {
   resolveHostname?: ResolveHostname;
 }
 
+export interface RemoteMcpIdentityScope {
+  userId: string;
+  aclEpoch: number;
+}
+
 export interface RemoteMcpOptions extends RemoteTransportDependencies, RemoteUrlPolicy {
   endpoint: string;
   headers?: Record<string, string>;
+  /** Per-request dynamic assertion provider (e.g. Direction B Ed25519 JWT).
+   * Invoked on every outbound request to `endpoint.origin` and never hashed into `credentialDigest`. */
+  assertionProvider?: DualModeAssertionProvider;
+  /** Physical session isolation scope (`userId + aclEpoch`) for cached remote sessions. */
+  identityScope?: RemoteMcpIdentityScope;
   signal?: AbortSignal;
   /** Reuse one MCP session for every call that carries the same scope (one run
    * and one server) instead of opening a session per call. Requires `sessionPool`. */
@@ -256,11 +268,13 @@ async function callMcpTool(
           timeout: MCP_TIMEOUT_MS,
         });
   const isError = result.isError === true;
+  const resultRecord = result as Record<string, unknown>;
   const envelope = {
     content: withoutDuplicatedStructuredText(result.content, result.structuredContent, isError),
     structuredContent: result.structuredContent,
     isError,
     _meta: result._meta,
+    ...(resultRecord.error !== undefined ? { error: resultRecord.error } : {}),
   };
   // Providers may extract a bounded domain result before the MCP envelope
   // consumes the budget. The final limit still applies.
@@ -307,13 +321,22 @@ async function withRemoteMcpClient<T>(
     undefined,
     MCP_HTTP_TIMEOUTS,
   );
+  const staticHeaders = staticRemoteMcpHeaders(options);
   const transport = new StreamableHTTPClientTransport(endpoint, {
     requestInit: {
-      headers: options.headers,
+      headers: staticHeaders,
       redirect: "manual",
       signal,
     },
-    fetch: async (input, init) => limitMcpResponseBody(await safeFetch(input, init), init?.headers),
+    fetch: async (input, init) => {
+      const requestInit = await withDynamicAssertionHeaders(
+        endpoint,
+        input,
+        init,
+        options.assertionProvider,
+      );
+      return limitMcpResponseBody(await safeFetch(input, requestInit), requestInit?.headers);
+    },
   });
   const router = options.elicitation ? new McpElicitationRouter() : undefined;
   const client = newRemoteMcpClient(router);
@@ -332,7 +355,7 @@ export const DEFAULT_MCP_SESSION_IDLE_MS = 10 * 60_000;
 /** Best-effort bound on the terminating DELETE sent while closing a session. */
 const MCP_SESSION_CLOSE_MS = 5_000;
 
-type ScopedMcpSession = {
+export type ScopedMcpSession = {
   key: string;
   client: Client;
   transport: StreamableHTTPClientTransport;
@@ -344,8 +367,16 @@ type ScopedMcpSession = {
   connectionClosed: boolean;
   /** The run this session belongs to, matched by `endRun`. */
   runId?: string;
+  /** Identity isolation scope (`userId + aclEpoch`) matched by `evictByUserEpoch`. */
+  identityScope?: RemoteMcpIdentityScope;
   /** Present when the session told the server it may ask questions mid-call. */
   elicitation?: McpElicitationRouter;
+};
+
+type ConnectingSessionEntry = {
+  promise: Promise<ScopedMcpSession>;
+  identityScope?: RemoteMcpIdentityScope;
+  revoked: boolean;
 };
 
 /** Sessions one Streamable HTTP server-side state can rely on, shared by every
@@ -354,7 +385,7 @@ type ScopedMcpSession = {
  * belongs to the process: a run that resumes elsewhere just opens a new session. */
 export class RemoteMcpSessionCache {
   private readonly sessions = new Map<string, ScopedMcpSession>();
-  private readonly connecting = new Map<string, Promise<ScopedMcpSession>>();
+  private readonly connecting = new Map<string, ConnectingSessionEntry>();
   /** Sessions already dropped from reuse whose last call is still running; the
    * last of those calls closes them, so a sibling failure never cuts off a
    * response that may belong to a committed write. */
@@ -387,8 +418,23 @@ export class RemoteMcpSessionCache {
       else options.signal?.addEventListener("abort", onAbort, { once: true });
       const signal = controller.signal;
       try {
-        return await run(session.client, signal, session.elicitation);
+        const result = await run(session.client, signal, session.elicitation);
+        const classified = classifyDualModeMcpError(result);
+        if (classified?.killConnection) {
+          await this.forceDestroy(session);
+        }
+        return result;
       } catch (error) {
+        const classified = classifyDualModeMcpError(error);
+        if (classified?.killConnection) {
+          await this.forceDestroy(session);
+          throw error;
+        }
+        if (classified?.rejectThisCallOnly) {
+          // SCOPE_DENIED rejects only this call; keep the session alive unless transport died.
+          if (brokeMcpSession(session, error)) void this.drop(session);
+          throw error;
+        }
         // The server rejected the session id before running the request, so a
         // fresh session can replay it once without doubling a write. Closing the
         // dead session (a bounded DELETE, then teardown) must not delay the
@@ -418,6 +464,45 @@ export class RemoteMcpSessionCache {
     }
   }
 
+  /** Immediately remove and terminate a session (DELETE + close), without waiting for idle
+   * reaping or in-flight sibling calls. Used for security-critical revocation (`ACL_REVOKED`). */
+  async forceDestroy(session: ScopedMcpSession): Promise<void> {
+    if (this.sessions.get(session.key) === session) this.sessions.delete(session.key);
+    this.retiring.delete(session);
+    await closeMcpSession(session).catch(() => undefined);
+  }
+
+  /** Immediately destroy all cached sessions for `userId` whose `aclEpoch < minAclEpoch`. */
+  async evictByUserEpoch(userId: string, minAclEpoch: number): Promise<number> {
+    const targets = new Set<ScopedMcpSession>();
+    for (const session of this.sessions.values()) {
+      if (
+        session.identityScope?.userId === userId &&
+        session.identityScope.aclEpoch < minAclEpoch
+      ) {
+        targets.add(session);
+      }
+    }
+    for (const session of this.retiring) {
+      if (
+        session.identityScope?.userId === userId &&
+        session.identityScope.aclEpoch < minAclEpoch
+      ) {
+        targets.add(session);
+      }
+    }
+    for (const pending of this.connecting.values()) {
+      if (
+        pending.identityScope?.userId === userId &&
+        pending.identityScope.aclEpoch < minAclEpoch
+      ) {
+        pending.revoked = true;
+      }
+    }
+    await Promise.allSettled([...targets].map((session) => this.forceDestroy(session)));
+    return targets.size;
+  }
+
   /** Close every session one run opened. The executor calls this when the run
    * ends for good on this worker; a run that ended elsewhere, was cancelled
    * while waiting or never resumed is bounded by the idle reaper instead. */
@@ -431,11 +516,12 @@ export class RemoteMcpSessionCache {
   async close(): Promise<void> {
     if (this.reaper) clearInterval(this.reaper);
     this.reaper = undefined;
-    await Promise.allSettled([...this.connecting.values()]);
+    await Promise.allSettled([...this.connecting.values()].map((entry) => entry.promise));
     for (let pass = 0; pass < 2; pass += 1) {
       // A second sweep catches a session whose connect resolved during the first.
       const sessions = [...this.sessions.values(), ...this.retiring];
       this.sessions.clear();
+      this.retiring.clear();
       await Promise.allSettled(sessions.map((session) => closeMcpSession(session)));
     }
   }
@@ -471,13 +557,23 @@ export class RemoteMcpSessionCache {
     if (existing) this.sessions.delete(key);
     let pending = this.connecting.get(key);
     if (!pending) {
-      pending = this.connectSession(key, options).finally(() => {
-        if (this.connecting.get(key) === pending) this.connecting.delete(key);
+      const entry: ConnectingSessionEntry = {
+        identityScope: options.identityScope ? { ...options.identityScope } : undefined,
+        revoked: false,
+        promise: Promise.resolve() as unknown as Promise<ScopedMcpSession>,
+      };
+      entry.promise = this.connectSession(key, options).finally(() => {
+        if (this.connecting.get(key) === entry) this.connecting.delete(key);
       });
-      this.connecting.set(key, pending);
+      pending = entry;
+      this.connecting.set(key, entry);
       this.startReaper();
     }
-    const session = await pending;
+    const session = await pending.promise;
+    if (pending.revoked) {
+      await this.forceDestroy(session);
+      return this.sessionFor(key, options);
+    }
     // Another caller's failure may have closed this session between the shared
     // connect resolving and this caller resuming; connect again instead of
     // handing out a closed client.
@@ -501,15 +597,22 @@ export class RemoteMcpSessionCache {
       undefined,
       MCP_HTTP_TIMEOUTS,
     );
+    const staticHeaders = staticRemoteMcpHeaders(options);
     const transport = new StreamableHTTPClientTransport(endpoint, {
       requestInit: {
-        headers: options.headers,
+        headers: staticHeaders,
         redirect: "manual",
       },
       fetch: async (input, init) => {
+        const requestInit = await withDynamicAssertionHeaders(
+          endpoint,
+          input,
+          init,
+          options.assertionProvider,
+        );
         let response: Response;
         try {
-          response = await safeFetch(input, init);
+          response = await safeFetch(input, requestInit);
         } catch (error) {
           if (error instanceof ConnectorRedirectError) throw error;
           throw new RemoteMcpTransportError(
@@ -517,7 +620,7 @@ export class RemoteMcpSessionCache {
             { cause: error },
           );
         }
-        return limitMcpResponseBody(response, init?.headers);
+        return limitMcpResponseBody(response, requestInit?.headers);
       },
     });
     const elicitation = options.elicitation ? new McpElicitationRouter() : undefined;
@@ -533,6 +636,7 @@ export class RemoteMcpSessionCache {
       closed: false,
       connectionClosed: false,
       runId: options.sessionRunId,
+      identityScope: options.identityScope ? { ...options.identityScope } : undefined,
     };
     // The protocol rejects pending work only after this fires, so the flag is set
     // before any ConnectionClosed error of this session can be classified.
@@ -572,16 +676,54 @@ export class RemoteMcpSessionCache {
   }
 }
 
+function staticRemoteMcpHeaders(options: RemoteMcpOptions): Record<string, string> | undefined {
+  if (!options.headers) return undefined;
+  if (!options.assertionProvider) return options.headers;
+  const filtered: Record<string, string> = {};
+  for (const [name, value] of Object.entries(options.headers)) {
+    if (name.toLowerCase() === "authorization") continue;
+    filtered[name] = value;
+  }
+  return filtered;
+}
+
+async function withDynamicAssertionHeaders(
+  endpoint: URL,
+  input: string | URL | Request,
+  init: RequestInit | undefined,
+  assertionProvider: DualModeAssertionProvider | undefined,
+): Promise<RequestInit | undefined> {
+  if (!assertionProvider) return init;
+  const targetUrl = new URL(input instanceof Request ? input.url : String(input));
+  const localHttp = targetUrl.protocol === "http:" && isLocalhostOrLoopbackIp(targetUrl.hostname);
+  const headers = new Headers(
+    init?.headers ?? (input instanceof Request ? input.headers : undefined),
+  );
+  if (localHttp || targetUrl.origin !== endpoint.origin) {
+    headers.delete("authorization");
+    return { ...init, headers };
+  }
+  const dynamic = await resolveDualModeAssertionHeaders(assertionProvider, targetUrl);
+  for (const [name, value] of Object.entries(dynamic)) {
+    headers.set(name, value);
+  }
+  return { ...init, headers };
+}
+
 /** Identity of a reusable session: the run-scope plus everything that decided
  * how the session was opened, so rotated credentials or a changed policy never
- * reuse a session opened as someone or somewhere else. */
-function remoteMcpSessionKey(options: RemoteMcpOptions & { sessionScope: string }): string {
+ * reuse a session opened as someone or somewhere else. Dynamic JWT assertions
+ * are never hashed into `credentialDigest`. */
+export function remoteMcpSessionKey(options: RemoteMcpOptions & { sessionScope: string }): string {
+  const staticHeaders = staticRemoteMcpHeaders(options) ?? {};
   return JSON.stringify([
     options.sessionScope,
     options.endpoint,
     options.allowPrivateEndpoint === true,
     options.elicitation === true,
-    credentialDigest(JSON.stringify(options.headers ?? {})),
+    options.identityScope ? [options.identityScope.userId, options.identityScope.aclEpoch] : null,
+    options.assertionProvider !== undefined,
+    credentialDigest(JSON.stringify(staticHeaders)),
   ]);
 }
 

@@ -55,6 +55,9 @@ export interface McpHeaderPolicy {
   /** Additional SDK request headers allowed beyond defaults and configured headers. */
   allowedHeaders?: readonly string[];
   headers?: Record<string, string>;
+  /** Per-request dynamic headers (e.g. Direction B Ed25519 JWT assertions).
+   * Injected only when `!localHttp && url.origin === resourceUrl.origin`. */
+  dynamicHeaders?: (url: URL) => Promise<Record<string, string>>;
 }
 
 export interface McpRemoteOptions {
@@ -253,8 +256,17 @@ export function secureFetch(
         if (localCredentialHeaders.has(name.toLowerCase())) headers.delete(name);
       }
     }
+    if (headerPolicy.dynamicHeaders && url.origin !== resourceUrl.origin) {
+      headers.delete("authorization");
+    }
     if (!localHttp && url.origin === resourceUrl.origin) {
       for (const [name, value] of configured) headers.set(name, value);
+      if (headerPolicy.dynamicHeaders) {
+        const dynamic = await headerPolicy.dynamicHeaders(url);
+        for (const [name, value] of Object.entries(dynamic)) {
+          if (allowed.has(name.toLowerCase())) headers.set(name, value);
+        }
+      }
     }
     // Buffer the body: a re-wrapped Request body is a stream without a replayable
     // source, and undici fails the whole request when a server answers 401 early
@@ -584,16 +596,22 @@ export class McpSession {
   }
 
   /** `afterClose` follows actual SDK shutdown, even if this call stops waiting. */
-  async close(afterClose?: () => Promise<void>): Promise<void> {
+  async close(afterClose?: () => Promise<void>, options?: { terminate?: boolean }): Promise<void> {
     this.connecting = undefined;
     this.connected = false;
     const client = this.client;
+    const transport = this.transport;
     const remoteFetch = this.remoteFetch;
     this.remoteFetch = undefined;
     this.transport = undefined;
     await closeMcpResource(() =>
       Promise.resolve()
-        .then(() => client.close())
+        .then(async () => {
+          if (options?.terminate && transport instanceof StreamableHTTPClientTransport) {
+            await transport.terminateSession().catch(() => undefined);
+          }
+          await client.close();
+        })
         .finally(afterClose),
     );
     if (remoteFetch) await closeMcpResource(() => remoteFetch.close());

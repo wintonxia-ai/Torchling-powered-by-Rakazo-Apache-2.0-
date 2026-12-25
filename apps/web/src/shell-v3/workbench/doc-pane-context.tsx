@@ -1,3 +1,4 @@
+import type { CanvasHandoffBlock } from "@rakazo/contracts";
 import type { ReactNode } from "react";
 import {
   createContext,
@@ -18,16 +19,45 @@ export const SPLIT_DOC_MIN_WIDTH = 1280;
 
 export type SplitDocMode = "pane" | "modal";
 
-export type SplitDocState = {
-  file: FileReference;
-  mode: SplitDocMode;
-  openedAt: number;
-} | null;
+export type CanvasPaneOpenConfig = {
+  handoff: CanvasHandoffBlock;
+  canvasUrl?: string;
+  exchangeCode?: string;
+  exchangeCodeIssuedAtMs?: number;
+  exchangeCodeTtlSec?: number;
+  sessionTtlSec?: number;
+  threadId?: string;
+};
+
+export type CanvasPaneOpenInput = CanvasHandoffBlock | CanvasPaneOpenConfig;
+
+export type SplitDocState =
+  | {
+      kind: "doc";
+      file: FileReference;
+      mode: SplitDocMode;
+      openedAt: number;
+    }
+  | {
+      kind: "canvas";
+      handoff: CanvasHandoffBlock;
+      canvasUrl?: string;
+      exchangeCode?: string;
+      exchangeCodeIssuedAtMs?: number;
+      exchangeCodeTtlSec?: number;
+      sessionTtlSec?: number;
+      threadId?: string;
+      mode: SplitDocMode;
+      openedAt: number;
+    }
+  | null;
 
 export interface WorkbenchDocPaneStore {
   getSnapshot(): SplitDocState;
   subscribe(listener: () => void): () => void;
   openDoc(file: FileReference): boolean;
+  openCanvas(input: CanvasPaneOpenInput): boolean;
+  updateCanvasHandoff(handoff: CanvasHandoffBlock): void;
   expandToModal(): void;
   closeDoc(): void;
   clear(): void;
@@ -35,6 +65,8 @@ export interface WorkbenchDocPaneStore {
 
 export type WorkbenchDocPaneActions = {
   openDoc: (file: FileReference) => boolean;
+  openCanvas: (input: CanvasPaneOpenInput) => boolean;
+  updateCanvasHandoff: (handoff: CanvasHandoffBlock) => void;
   expandToModal: () => void;
   closeDoc: () => void;
   store: WorkbenchDocPaneStore;
@@ -45,6 +77,19 @@ const LazyDocumentHostModal = lazy(() =>
     default: m.DocumentHostModal,
   })),
 );
+
+const LazyCanvasScopedWindowHost = lazy(() =>
+  import("../../components/doc-host/CanvasScopedWindowHost").then((m) => ({
+    default: m.CanvasScopedWindowHost,
+  })),
+);
+
+function normalizeCanvasInput(input: CanvasPaneOpenInput): CanvasPaneOpenConfig {
+  if ("handoff" in input) {
+    return input;
+  }
+  return { handoff: input };
+}
 
 function viewportWidth(): number {
   return typeof window === "undefined" ? 0 : window.innerWidth;
@@ -75,9 +120,35 @@ export function createWorkbenchDocPaneStore(options?: {
     },
     openDoc(file) {
       if (!isEnabled() || getWidth() < minWidth) return false;
-      state = { file, mode: "pane", openedAt: Date.now() };
+      state = { kind: "doc", file, mode: "pane", openedAt: Date.now() };
       emit();
       return true;
+    },
+    openCanvas(input) {
+      if (!isEnabled() || getWidth() < minWidth) return false;
+      const normalized = normalizeCanvasInput(input);
+      state = {
+        kind: "canvas",
+        handoff: normalized.handoff,
+        canvasUrl: normalized.canvasUrl,
+        exchangeCode: normalized.exchangeCode,
+        exchangeCodeIssuedAtMs: normalized.exchangeCodeIssuedAtMs,
+        exchangeCodeTtlSec: normalized.exchangeCodeTtlSec,
+        sessionTtlSec: normalized.sessionTtlSec,
+        threadId: normalized.threadId,
+        mode: "pane",
+        openedAt: Date.now(),
+      };
+      emit();
+      return true;
+    },
+    updateCanvasHandoff(handoff) {
+      if (state?.kind !== "canvas") return;
+      if (handoff.bindingId === state.handoff.bindingId && handoff.rev <= state.handoff.rev) {
+        return;
+      }
+      state = { ...state, handoff };
+      emit();
     },
     expandToModal() {
       if (!state || state.mode === "modal") return;
@@ -121,6 +192,8 @@ export function WorkbenchDocPaneProvider({
   const actions = useMemo<WorkbenchDocPaneActions>(
     () => ({
       openDoc: (file) => store.openDoc(file),
+      openCanvas: (input) => store.openCanvas(input),
+      updateCanvasHandoff: (handoff) => store.updateCanvasHandoff(handoff),
       expandToModal: () => store.expandToModal(),
       closeDoc: () => store.closeDoc(),
       store,
@@ -197,28 +270,46 @@ export function WorkbenchRightPaneHost({ children }: { children: ReactNode }) {
   useColumnRightMode(showSplitPane ? "doc" : "detail");
 
   if (splitDoc && showSplitPane) {
+    const isCanvas = splitDoc.kind === "canvas";
     return (
       <>
         <Divider side="right" />
         <aside
-          aria-label="文档分屏"
-          data-testid="workbench-split-doc-pane"
+          aria-label={isCanvas ? "画布分屏" : "文档分屏"}
+          data-testid={isCanvas ? "workbench-split-canvas-pane" : "workbench-split-doc-pane"}
           className={docPaneStyle}
         >
           <Suspense
             fallback={
               <div className="flex flex-1 items-center justify-center p-4">
-                <span role="status">正在打开文档…</span>
+                <span role="status">{isCanvas ? "正在打开画布…" : "正在打开文档…"}</span>
               </div>
             }
           >
-            <LazyDocumentHostModal
-              file={splitDoc.file}
-              surface="pane"
-              close={() => actions?.closeDoc()}
-              onExpandModal={() => actions?.expandToModal()}
-              onBackToDetails={() => actions?.closeDoc()}
-            />
+            {splitDoc.kind === "canvas" ? (
+              <LazyCanvasScopedWindowHost
+                handoff={splitDoc.handoff}
+                canvasUrl={splitDoc.canvasUrl}
+                exchangeCode={splitDoc.exchangeCode}
+                exchangeCodeIssuedAtMs={splitDoc.exchangeCodeIssuedAtMs}
+                exchangeCodeTtlSec={splitDoc.exchangeCodeTtlSec}
+                sessionTtlSec={splitDoc.sessionTtlSec}
+                threadId={splitDoc.threadId}
+                surface="pane"
+                onClose={() => actions?.closeDoc()}
+                onExpandModal={() => actions?.expandToModal()}
+                onBackToDetails={() => actions?.closeDoc()}
+                onHandoffUpdate={(next) => actions?.updateCanvasHandoff(next)}
+              />
+            ) : (
+              <LazyDocumentHostModal
+                file={splitDoc.file}
+                surface="pane"
+                close={() => actions?.closeDoc()}
+                onExpandModal={() => actions?.expandToModal()}
+                onBackToDetails={() => actions?.closeDoc()}
+              />
+            )}
           </Suspense>
         </aside>
       </>
@@ -229,12 +320,33 @@ export function WorkbenchRightPaneHost({ children }: { children: ReactNode }) {
     <>
       {children}
       {splitDoc ? (
-        <Suspense fallback={<span role="status">正在打开文档…</span>}>
-          <LazyDocumentHostModal
-            file={splitDoc.file}
-            surface="modal"
-            close={() => actions?.closeDoc()}
-          />
+        <Suspense
+          fallback={
+            <span role="status">
+              {splitDoc.kind === "canvas" ? "正在打开画布…" : "正在打开文档…"}
+            </span>
+          }
+        >
+          {splitDoc.kind === "canvas" ? (
+            <LazyCanvasScopedWindowHost
+              handoff={splitDoc.handoff}
+              canvasUrl={splitDoc.canvasUrl}
+              exchangeCode={splitDoc.exchangeCode}
+              exchangeCodeIssuedAtMs={splitDoc.exchangeCodeIssuedAtMs}
+              exchangeCodeTtlSec={splitDoc.exchangeCodeTtlSec}
+              sessionTtlSec={splitDoc.sessionTtlSec}
+              threadId={splitDoc.threadId}
+              surface="modal"
+              onClose={() => actions?.closeDoc()}
+              onHandoffUpdate={(next) => actions?.updateCanvasHandoff(next)}
+            />
+          ) : (
+            <LazyDocumentHostModal
+              file={splitDoc.file}
+              surface="modal"
+              close={() => actions?.closeDoc()}
+            />
+          )}
         </Suspense>
       ) : null}
     </>

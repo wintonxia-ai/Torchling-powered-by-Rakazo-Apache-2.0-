@@ -139,6 +139,16 @@ type InstalledRow = {
 
 export type RemoteConnectorDependencies = RemoteTransportDependencies;
 type RemoteRequestPolicy = RemoteConnectorDependencies & RemoteUrlPolicy;
+type InstalledAdapterContext = AdapterContext & { aclEpoch?: number };
+
+export interface InstalledConnectorDualModeOptions {
+  /** Resolves the current user's ACL epoch for session isolation. Defaults to `1`. */
+  resolveAclEpoch?: (context: {
+    orgId?: string;
+    spaceId: string;
+    userId: string;
+  }) => number | Promise<number>;
+}
 
 export class InstalledConnectorProvider implements ConnectorProvider {
   /** Run-scoped MCP sessions, so a stateful server sees one session per run. */
@@ -150,7 +160,24 @@ export class InstalledConnectorProvider implements ConnectorProvider {
     private readonly remote: RemoteConnectorDependencies = {},
     /** Instance flag letting every user reach loopback / LAN endpoints. */
     private readonly allowPrivateEndpoint = false,
+    private readonly dualMode?: InstalledConnectorDualModeOptions,
   ) {}
+
+  private async resolveAclEpoch(context: AdapterContext): Promise<number> {
+    if (this.dualMode?.resolveAclEpoch) {
+      const resolved = await this.dualMode.resolveAclEpoch({
+        orgId: context.organizationId,
+        spaceId: context.spaceId,
+        userId: context.userId,
+      });
+      if (Number.isInteger(resolved) && resolved > 0) return resolved;
+    }
+    const explicit = (context as InstalledAdapterContext).aclEpoch;
+    if (typeof explicit === "number" && Number.isInteger(explicit) && explicit > 0) {
+      return explicit;
+    }
+    return 1;
+  }
 
   /** Decided per request from the install owner's current standing, so an install saved
    * before an ownership change cannot keep reaching private endpoints. */
@@ -167,20 +194,29 @@ export class InstalledConnectorProvider implements ConnectorProvider {
   private mcpSessionOptions(
     context: AdapterContext,
     install: Pick<InstalledRow, "id">,
+    aclEpoch: number,
   ): {
     sessionScope?: string;
     sessionPool?: RemoteMcpSessionCache;
     sessionRunId?: string;
+    identityScope: { userId: string; aclEpoch: number };
     elicitation: true;
   } {
+    const identityScope = { userId: context.userId, aclEpoch };
     // Sources people add (tool gateways among them) may stop a tool to ask the person.
-    if (!context.runId) return { elicitation: true };
+    if (!context.runId) return { elicitation: true, identityScope };
     return {
       elicitation: true,
-      sessionScope: `${context.spaceId} ${context.userId} ${context.runId} ${install.id}`,
+      sessionScope: `${context.spaceId} ${context.userId} ${aclEpoch} ${context.runId} ${install.id}`,
       sessionPool: this.mcpSessions,
       sessionRunId: context.runId,
+      identityScope,
     };
+  }
+
+  /** Immediately destroy cached MCP sessions for `userId` with `aclEpoch < minAclEpoch`. */
+  evictByUserEpoch(userId: string, minAclEpoch: number): Promise<number> {
+    return this.mcpSessions.evictByUserEpoch(userId, minAclEpoch);
   }
 
   /** Close the run-scoped MCP sessions of a run that ended on this worker;
@@ -253,12 +289,13 @@ export class InstalledConnectorProvider implements ConnectorProvider {
       if (install.kind === "mcp") {
         const config = McpConfigSchema.parse(install.config);
         credential = await this.loadCredential(install, context);
+        const aclEpoch = await this.resolveAclEpoch(context);
         const tools = await listRemoteMcpTools({
           ...remote,
           endpoint: install.source,
           headers: connectorHeaders(config, credential),
           signal: context.signal,
-          ...this.mcpSessionOptions(context, install),
+          ...this.mcpSessionOptions(context, install, aclEpoch),
         });
         return tools.map((tool) => ({
           ...tool,
@@ -357,6 +394,7 @@ export class InstalledConnectorProvider implements ConnectorProvider {
       const remote = await this.remoteFor(context);
       if (install.kind === "mcp") {
         const config = McpConfigSchema.parse(install.config);
+        const aclEpoch = await this.resolveAclEpoch(context);
         const session = {
           ...remote,
           endpoint: install.source,
@@ -369,7 +407,7 @@ export class InstalledConnectorProvider implements ConnectorProvider {
             source: install.name,
             ask: context.askPerson,
           },
-          ...this.mcpSessionOptions(context, install),
+          ...this.mcpSessionOptions(context, install, aclEpoch),
         };
         const result = await callRemoteMcpTool(
           session,

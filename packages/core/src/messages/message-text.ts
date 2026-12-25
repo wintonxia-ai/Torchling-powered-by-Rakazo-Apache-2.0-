@@ -19,7 +19,12 @@ export function feedbackReceiptText(
 export function isMidTurnCardMessage(blocks: readonly MessageBlock[]): boolean {
   return (
     blocks.length > 0 &&
-    blocks.every((block) => block.kind === "feedback_receipt" || block.kind === "products")
+    blocks.every(
+      (block) =>
+        block.kind === "feedback_receipt" ||
+        block.kind === "products" ||
+        block.kind === "canvas_handoff",
+    )
   );
 }
 
@@ -30,6 +35,9 @@ export function selectableMessageText(message: { blocks: readonly MessageBlock[]
       if (block.kind === "channel_message") return channelMessageLine(block);
       if (block.kind === "feedback_receipt") return feedbackReceiptText(block);
       if (block.kind === "products") return productTextLines(block).join("\n");
+      if (block.kind === "canvas_handoff") {
+        return [block.title, block.summary, block.statusBadge].filter(Boolean).join("\n");
+      }
       if (block.kind === "text" || block.kind === "progress" || block.kind === "ask")
         return block.text;
       return "";

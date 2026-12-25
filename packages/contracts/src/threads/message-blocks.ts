@@ -6,6 +6,7 @@ import {
   OneTimeCodeTarget,
 } from "../bots/bot-secrets.js";
 import { FEEDBACK_KINDS } from "../bots/builtin-tools.js";
+import { CanvasHandoffSchema, isStrictHttpsUrl } from "../dual-mode/index.js";
 import { Id, ThinkingLevelSchema } from "../ids.js";
 import { AgentImportSetupItemSchema } from "../integrations/agent-import-setup.js";
 import { McpTransportSchema } from "../integrations/mcp.js";
@@ -66,6 +67,31 @@ export const ProductsInputSchema = z.strictObject({
 });
 export const ProductsBlock = ProductsInputSchema.extend({ kind: z.literal("products") });
 export type ProductItem = z.infer<typeof ProductItemSchema>;
+
+const CANVAS_BINDING_UUID_V4_RE =
+  /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$/;
+
+export const CanvasHandoffJobStatusSchema = z.enum(["queued", "running", "succeeded", "failed"]);
+export type CanvasHandoffJobStatus = z.infer<typeof CanvasHandoffJobStatusSchema>;
+
+/**
+ * Domain-agnostic canvas handoff card block backed by the frozen Stage 0 CanvasHandoffSchema
+ * plus runtime correlation and asynchronous job tracking fields.
+ */
+export const CanvasHandoffBlockSchema = z.object({
+  kind: z.literal("canvas_handoff"),
+  ...CanvasHandoffSchema.shape,
+  bindingId: z.string().regex(CANVAS_BINDING_UUID_V4_RE),
+  jobId: z.string().min(1).optional(),
+  jobStatus: CanvasHandoffJobStatusSchema.optional(),
+  progressPct: z.number().min(0).max(100).optional(),
+  terminal: z.boolean().optional(),
+  canvasOrigin: z
+    .string()
+    .refine(isStrictHttpsUrl, "canvasOrigin must be https URL with a non-empty hostname")
+    .optional(),
+});
+export type CanvasHandoffBlock = z.infer<typeof CanvasHandoffBlockSchema>;
 
 /** What a routine row in the chat says happened. */
 export const RoutineEventChange = z.enum([
@@ -357,6 +383,7 @@ export const MessageBlock = z.discriminatedUnion("kind", [
   }),
   ChartBlock,
   ProductsBlock,
+  CanvasHandoffBlockSchema,
   z.object({
     /** Approval card for an agent-created MCP server. The user completes the
         OAuth popup (or confirms no authorization is needed) in the UI. The

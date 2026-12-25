@@ -27,6 +27,7 @@ import { BuiCard } from "../../../components/ai/primitives";
 import { ComputerCard } from "../../../components/computers/ComputerCard";
 import { ArtifactFileCard } from "../../../components/messages/ArtifactFileCard";
 import { AskCard } from "../../../components/messages/AskCard";
+import { CanvasHandoffCard } from "../../../components/messages/CanvasHandoffCard";
 import { CloudAgentCard } from "../../../components/messages/CloudAgentCard";
 import type { InlineComputerScope } from "../../../components/messages/InlineComputerCard";
 import { InlineComputerCard } from "../../../components/messages/InlineComputerCard";
@@ -630,6 +631,13 @@ export const MessageView = memo(function MessageView({
             return (
               <div key={i} className="flex justify-start">
                 <McpAppCard block={block} target={artifactTarget} />
+              </div>
+            );
+          }
+          if (block.kind === "canvas_handoff") {
+            return (
+              <div key={i} className="flex justify-start">
+                <CanvasHandoffCard block={block} threadId={message.threadId} />
               </div>
             );
           }

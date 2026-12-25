@@ -28,6 +28,11 @@ import {
   showNarrationStatus,
 } from "../lifecycle/run-progress.js";
 import { modelCreditBillingEnabled } from "../turn/run-model.js";
+import {
+  prepareDualModeToolCall,
+  processDualModeToolResult,
+  resolveDualModeToolName,
+} from "./dual-mode-tool-adapter.js";
 import type { ToolCall, ToolHandlers } from "./run-tool-gate.js";
 import { toolAskFor } from "./run-tool-questions.js";
 import { connectorFileReader } from "./run-tools-files.js";
@@ -51,6 +56,17 @@ export async function connectorTool(ctx: RunContext, call: ToolCall) {
   const { name, args, effectKey, connectorCall } = call;
   if (isRetiredConnectorTool(name, connectorCall.route))
     return call.finish({ error: "Unavailable service" });
+  const dualModeTool = resolveDualModeToolName(name, connectorCall.route?.toolName);
+  let effectiveArgs = args;
+  let dualModeBindingId: string | undefined;
+  if (dualModeTool) {
+    const prepared = prepareDualModeToolCall(dualModeTool, args);
+    if (!prepared.ok) {
+      return call.finish(prepared.errorResult);
+    }
+    effectiveArgs = prepared.args;
+    dualModeBindingId = prepared.bindingId;
+  }
   const connectedConnections = context.connectedConnections?.filter(
     (c) => !isRetiredConnector(c.externalId, c.connectorId),
   );
@@ -60,7 +76,7 @@ export async function connectorTool(ctx: RunContext, call: ToolCall) {
     // Background work posts no cards, so it does not fetch the app either.
     const withApp = Boolean(deps.artifacts) && !isBackgroundRunTrigger(run.trigger);
     for await (const event of deps.connector.execute(
-      { ...connectorCall, tool: name, args, executionId: effectKey, withApp },
+      { ...connectorCall, tool: name, args: effectiveArgs, executionId: effectKey, withApp },
       {
         ...context,
         connectedConnections,
@@ -108,6 +124,32 @@ export async function connectorTool(ctx: RunContext, call: ToolCall) {
           });
         }
       }
+    }
+    if (dualModeTool) {
+      const processed = processDualModeToolResult(dualModeTool, effectiveArgs, result, {
+        bindingId: dualModeBindingId,
+      });
+      if (processed.canvasHandoffBlock && !isBackgroundRunTrigger(run.trigger)) {
+        try {
+          const block = processed.canvasHandoffBlock;
+          await publishMessage(deps, run, "bot", [
+            {
+              ...block,
+              title: redactSecrets(block.title, ctx.secrets),
+              summary: redactSecrets(block.summary, ctx.secrets),
+              anchorLabel: redactSecrets(block.anchorLabel, ctx.secrets),
+              statusBadge: redactSecrets(block.statusBadge, ctx.secrets),
+              actionLabel: redactSecrets(block.actionLabel, ctx.secrets),
+            },
+          ]);
+        } catch (error) {
+          getLogger().warn("dual_mode.canvas_handoff_card_failed", {
+            "tool.name": dualModeTool,
+            error: sanitizeConnectorError(error),
+          });
+        }
+      }
+      return call.finish(processed.toolResult);
     }
     return call.finish(result);
   }
