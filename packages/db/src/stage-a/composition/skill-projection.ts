@@ -94,6 +94,10 @@ const defaults: Record<string, string[]> = {
   J08: admin,
   J09: finance,
   J10: finance,
+  J17: ["expert-panel-debate", "owner-plain-briefing", research],
+  J18: ["dual-bot-red-blue-review", "security-compliance-audit", plan],
+  J19: ["quote-contract-quick-audit", task, table],
+  J20: [human, "help-guide-writer", "copywriting-dual"],
 };
 function profile(c: SkillContext) {
   const key = c.roleId?.replace(/^private\//, "") ?? "";

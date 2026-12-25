@@ -594,6 +594,10 @@ export const publicJobRoles: Readonly<Record<string, string>> = Object.freeze({
   J14: "ROLE-015",
   J15: "ROLE-010",
   J16: "ROLE-012",
+  J17: "ROLE-003",
+  J18: "ROLE-007",
+  J19: "ROLE-002",
+  J20: "ROLE-008",
 });
 
 export function presetRoleName(key: string, savedName: string) {
@@ -633,6 +637,10 @@ export function projectPresetCatalog(admin = false) {
       role("J07", "经营与市场研究员"),
       role("J08", "客户交付与服务专员"),
       role("J11", "财务与合规复核员", "default", ["J09", "J10"]),
+      role("J17", "首席决策参谋官"),
+      role("J18", "红队挑刺与反向审查官"),
+      role("J19", "售前方案与报价风控官"),
+      role("J20", "品牌主笔与用户文档官"),
     ],
     packs: [
       {
@@ -670,6 +678,9 @@ export function projectPresetCatalog(admin = false) {
     organizations: [
       { id: "O06", name: "企业日常办公与运营组" },
       { id: "O03", name: "客户交付与项目服务组" },
+      { id: "O05", name: "个人高管参谋团" },
+      { id: "O07", name: "售前方案与商机风控组" },
+      { id: "O08", name: "企业治理与知识文档组" },
     ],
     norms: ["N00", "N01", "N02"],
   };

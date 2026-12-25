@@ -419,6 +419,20 @@ export function mountCompanyPrivateChat(
           }
           if (post) {
             if (historyOnly || !audience?.can_send || reason) return await refuse();
+            if (
+              body &&
+              typeof body === "object" &&
+              ("model" in body ||
+                "modelOverride" in body ||
+                "modelId" in body ||
+                "modelConnection" in body)
+            ) {
+              await tx.query("ROLLBACK");
+              return c.json(
+                { error: "公共服务与项目空间 Bot 的模型由管理员统一配置，不支持在对话中切换" },
+                403,
+              );
+            }
             const data = send.safeParse(body);
             if (!data.success) {
               await tx.query("ROLLBACK");
@@ -456,18 +470,10 @@ export function mountCompanyPrivateChat(
               await tx.query("ROLLBACK");
               return c.json({ error: "引用已不可读" }, 404);
             }
+            // Public service and shared project Bots always use administrator-configured model routing, never per-user chat_reply_choice overrides.
             await tx.query(
-              "INSERT INTO torchling_governance.bot_dm_turn(conversation,nonce,prompt,reply_to,reply_answer,model_connection) VALUES($1,$2,$3,$7,$8,(SELECT connection FROM torchling_governance.chat_reply_choice WHERE org=$4 AND uid=$5 AND bot=$6)) ON CONFLICT(conversation,nonce) DO NOTHING",
-              [
-                convo,
-                data.data.nonce,
-                data.data.text,
-                org,
-                uid,
-                bot,
-                reply?.id ?? null,
-                reply?.answer ?? false,
-              ],
+              "INSERT INTO torchling_governance.bot_dm_turn(conversation,nonce,prompt,reply_to,reply_answer,model_connection) VALUES($1,$2,$3,$4,$5,NULL) ON CONFLICT(conversation,nonce) DO NOTHING",
+              [convo, data.data.nonce, data.data.text, reply?.id ?? null, reply?.answer ?? false],
             );
             const t = (
               await tx.query(

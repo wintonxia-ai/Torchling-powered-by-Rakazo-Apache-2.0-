@@ -40,6 +40,8 @@ export const ChatComposerArea = memo(function ChatComposerArea({
   running,
   enterToSend,
   sendColors,
+  allowModelPicker = true,
+  allowWorkbenchModes,
   modelPicker,
   onBotSaved,
   phoneCallsEnabled,
@@ -67,6 +69,10 @@ export const ChatComposerArea = memo(function ChatComposerArea({
   running: boolean;
   enterToSend: boolean;
   sendColors: ComposerProps["sendColors"];
+  /** False for public service Bots and shared project space Bots. */
+  allowModelPicker?: boolean;
+  /** False for public service Bots and shared project space Bots. */
+  allowWorkbenchModes?: boolean;
   /** The model picker's keyboard state, or null when the composer shows no model. */
   modelPicker: Omit<
     ComponentProps<typeof ComposerModelPicker>,
@@ -162,7 +168,7 @@ export const ChatComposerArea = memo(function ChatComposerArea({
   );
   const modelPickerNode = useMemo(
     () =>
-      enterprise && admin && active && !inGroup ? (
+      !allowModelPicker ? undefined : enterprise && admin && active && !inGroup ? (
         <EnterpriseModelPicker
           disabled={recordingSkill || composer.sending}
           key={active.id}
@@ -180,6 +186,7 @@ export const ChatComposerArea = memo(function ChatComposerArea({
     [
       active,
       admin,
+      allowModelPicker,
       composer.sending,
       enterprise,
       inGroup,
@@ -221,6 +228,7 @@ export const ChatComposerArea = memo(function ChatComposerArea({
         draftKey={chatKey}
         enterToSend={enterToSend}
         sendColors={enterprise ? undefined : sendColors}
+        allowWorkbenchModes={allowWorkbenchModes}
         modelPicker={modelPickerNode}
         harnessPicker={harnessPickerNode}
         activeName={inGroup ? (activeGroup?.name ?? activeSnapshot?.groupName) : active?.name}

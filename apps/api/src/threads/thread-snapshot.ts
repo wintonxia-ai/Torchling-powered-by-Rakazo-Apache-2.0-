@@ -9,7 +9,12 @@ import {
   TOOL_REPLY_FAILURE,
 } from "@rakazo/core";
 import type { Prisma, PrismaClient } from "@rakazo/db";
-import { botRunStatuses, managedDesktop, spaceIsShared } from "@rakazo/db";
+import {
+  botRunStatuses,
+  managedDesktop,
+  resolveManagedDesktopComputerId,
+  spaceIsShared,
+} from "@rakazo/db";
 import { resolveComputerWork, toComputerStatus } from "../computers/computer-status.js";
 import { THREAD_MESSAGE_PAGE_SIZE } from "../routes/shared.js";
 import { loadMessagePage } from "./thread-message-pages.js";
@@ -27,7 +32,22 @@ export async function threadSnapshot(
   // past thread.message.created while the ask message page still omits it — leaving
   // waiting_input with no AskCard.
   if (target.kind === "bot") {
-    const computerId = target.bot.computer?.id;
+    const managed = viewerId
+      ? await managedDesktop(
+          deps.prisma,
+          { userId: viewerId, spaceId: target.bot.spaceId },
+          target.botId,
+        )
+      : undefined;
+    const computerId =
+      viewerId && managed?.enabled
+        ? await resolveManagedDesktopComputerId(
+            deps.prisma,
+            { userId: viewerId, spaceId: target.bot.spaceId },
+            target.botId,
+            target.bot.computer?.id,
+          )
+        : target.bot.computer?.id;
     const core = await deps.prisma.$transaction(
       async (tx) => {
         await tx.$queryRaw`SELECT id FROM threads WHERE id = ${target.threadId} FOR SHARE`;
@@ -147,13 +167,6 @@ export async function threadSnapshot(
       core.shared,
       viewerId,
     );
-    const managed = viewerId
-      ? await managedDesktop(
-          deps.prisma,
-          { userId: viewerId, spaceId: target.bot.spaceId },
-          target.botId,
-        )
-      : undefined;
     return {
       botId: target.botId,
       threadId: target.threadId,

@@ -33,6 +33,14 @@ describe("内置技能目录", () => {
       ["builtin:office:qa-checklist", "问题复现与质量验收清单"],
       ["builtin:office:plan-review", "方案与变更独立审校"],
       ["builtin:office:help-guide-writer", "操作指南写作"],
+      ["builtin:torchling:expert-panel-debate", "专家开会 · 多视角论证会"],
+      ["builtin:torchling:dual-bot-red-blue-review", "双 Bot 正向执行 × 反向审查"],
+      ["builtin:torchling:owner-plain-briefing", "向老板汇报大白话模板"],
+      ["builtin:torchling:quote-contract-quick-audit", "报价单与合同风险快审"],
+      ["builtin:torchling:engineering-standard", "软件工程开发标准"],
+      ["builtin:torchling:ui-craft-standard", "界面美术与交互设计标准"],
+      ["builtin:torchling:qa-five-gate-testing", "独立质量测试与五关验收"],
+      ["builtin:torchling:security-compliance-audit", "安全与合规边界审计"],
     ]);
     expect(builtinAgentSkillRecords(["sculta"]).at(-1)?.id).toBe(
       "builtin:office:sculta-3d-parametric-cad",
@@ -103,5 +111,8 @@ describe("内置技能目录", () => {
     const content = BUILTIN_AGENT_SKILLS.map((s) => s.content).join("\n");
     expect(content.match(/https?:\/\/\S+/g)).toEqual([docs, TORCHLING_PUBLIC_LINKS.signIn]);
     expect(content).not.toMatch(/rakazo|yansheng99|interrogate/i);
+    expect(content).not.toMatch(
+      /大庆|D6\s*302|shanghai-web|192\.168\.|100\.\d+\.\d+\.\d+|夏总|\bxwt\b|滑台|开发甲|员工甲|测试甲/i,
+    );
   });
 });

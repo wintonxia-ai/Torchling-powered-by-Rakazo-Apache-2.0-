@@ -458,4 +458,132 @@ describe("personal-space managed desktop switch, single-active mutex, and queue 
     });
     expect(requeueSpy).toHaveBeenCalledWith(deps, "run-sub", "worker-2", 2, null, true, true);
   });
+
+  it("W3C-BING-LEGACY-DEDICATED Case B: enforces cross-bot single-active mutex on bridged running legacy dedicated computer", async () => {
+    type LeaseRow = {
+      id: string;
+      computerId: string;
+      botId: string;
+      runId: string;
+      fence: number;
+      expiresAt: Date;
+    };
+    const leases: LeaseRow[] = [];
+    const tx = {
+      $queryRaw: vi.fn(async () => [{ id: "ok" }]),
+      run: {
+        update: vi.fn(async () => ({})),
+        updateMany: vi.fn(async () => ({ count: 1 })),
+      },
+      computer: {
+        findUniqueOrThrow: vi.fn(async () => ({
+          id: "comp-ded-bing",
+          scope: "dedicated",
+          state: "running",
+          maintenanceId: null,
+          updatedAt: new Date(),
+        })),
+      },
+      computerExecutionLease: {
+        findFirst: vi.fn(
+          async ({
+            where,
+          }: {
+            where: { computerId: string; botId?: { not: string }; expiresAt: { gt: Date } };
+          }) =>
+            leases.find(
+              (row) =>
+                row.computerId === where.computerId &&
+                (!where.botId?.not || row.botId !== where.botId.not) &&
+                row.expiresAt > where.expiresAt.gt,
+            ) ?? null,
+        ),
+        updateManyAndReturn: vi.fn(async () => []),
+        create: vi.fn(
+          async ({
+            data,
+          }: {
+            data: {
+              computerId: string;
+              botId: string;
+              runId: string;
+              fence: number;
+              expiresAt: Date;
+            };
+          }) => {
+            const row: LeaseRow = { id: `lease-${leases.length + 1}`, ...data };
+            leases.push(row);
+            return { fence: row.fence };
+          },
+        ),
+        updateMany: vi.fn(
+          async ({
+            where,
+            data,
+          }: {
+            where: { computerId?: string; botId?: string; runId?: string; fence?: number };
+            data: { expiresAt: Date };
+          }) => {
+            let count = 0;
+            for (const row of leases) {
+              if (
+                (!where.computerId || row.computerId === where.computerId) &&
+                (!where.botId || row.botId === where.botId) &&
+                (!where.runId || row.runId === where.runId) &&
+                (where.fence === undefined || row.fence === where.fence)
+              ) {
+                row.expiresAt = data.expiresAt;
+                count += 1;
+              }
+            }
+            return { count };
+          },
+        ),
+      },
+    };
+    const prisma = {
+      ...tx,
+      $transaction: vi.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)),
+    } as unknown as PrismaClient;
+
+    // 1. Legacy dedicated main bot acquires execution lease in enterprise mode.
+    const mainLease = await acquireComputerExecutionLease(prisma, {
+      computerId: "comp-ded-bing",
+      botId: "bot-bing-main",
+      runId: "run-main",
+      workerId: "worker-1",
+      runFence: 1,
+    });
+    expect(mainLease).toMatchObject({
+      computerId: "comp-ded-bing",
+      botId: "bot-bing-main",
+      runId: "run-main",
+    });
+
+    // 2. Bridged personal sub-bot is blocked by single-active mutex until main bot releases.
+    await expect(
+      acquireComputerExecutionLease(prisma, {
+        computerId: "comp-ded-bing",
+        botId: "bot-bing-sub",
+        runId: "run-sub",
+        workerId: "worker-2",
+        runFence: 1,
+      }),
+    ).rejects.toBeInstanceOf(ComputerBusyError);
+
+    // 3. Once main bot releases, bridged sub-bot can acquire the lease on comp-ded-bing.
+    await releaseComputerExecutionLease(prisma, mainLease);
+    const subLease = await acquireComputerExecutionLease(prisma, {
+      computerId: "comp-ded-bing",
+      botId: "bot-bing-sub",
+      runId: "run-sub",
+      workerId: "worker-2",
+      runFence: 1,
+    });
+    expect(subLease).toMatchObject({
+      computerId: "comp-ded-bing",
+      botId: "bot-bing-sub",
+      runId: "run-sub",
+    });
+  });
 });

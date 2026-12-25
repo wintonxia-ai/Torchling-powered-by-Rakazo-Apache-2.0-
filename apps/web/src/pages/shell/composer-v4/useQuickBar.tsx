@@ -81,6 +81,8 @@ type Props = {
   clearFiles?: () => void;
   disabled?: boolean;
   mailMention?: () => void;
+  /** False for public service Bots and shared project space Bots. */
+  allowWorkbenchModes?: boolean;
 };
 function useActiveBar({
   bindBot,
@@ -99,6 +101,7 @@ function useActiveBar({
   clearFiles,
   disabled,
   mailMention,
+  allowWorkbenchModes: allowWorkbenchModesProp,
 }: Props) {
   const enabled = !!botId && import.meta.env.VITE_TORCHLING_V3 === "1";
 
@@ -195,6 +198,12 @@ function useActiveBar({
   }, []);
 
   const plans = data?.skills ?? [];
+  const allowWorkbenchModes =
+    allowWorkbenchModesProp !== false &&
+    channel !== "service" &&
+    channel !== "supervision" &&
+    data?.kind !== "shared" &&
+    data?.kind !== "project";
   const previous = useRef(text);
   const terminal = data?.terminal;
   const end = Math.min(caret ?? text.length, text.length);
@@ -225,6 +234,7 @@ function useActiveBar({
     focus();
   }
   function select(next: Mode) {
+    if (!allowWorkbenchModes) return;
     generationRef.current++;
     binding.current = sessionKey;
     goal.reset();
@@ -241,6 +251,9 @@ function useActiveBar({
   }
   const menuOpenRef = useRef(false);
   menuOpenRef.current = Boolean(menu);
+  useEffect(() => {
+    if (!allowWorkbenchModes && mode) setMode(undefined);
+  }, [allowWorkbenchModes, mode]);
   useEffect(() => {
     if (previous.current !== text) {
       previous.current = text;
@@ -337,9 +350,9 @@ function useActiveBar({
                 else if (!data?.spaceId) setNotice("正在读取会话容量，请稍后再试压缩上下文。");
               },
             },
-            modeItem("goal"),
-            { ...modeItem("teach"), label: "教它做任务" },
-            modeItem("plan"),
+            ...(allowWorkbenchModes
+              ? [modeItem("goal"), { ...modeItem("teach"), label: "教它做任务" }, modeItem("plan")]
+              : []),
             ...(data?.skills ?? []).map((s) => {
               const display = presentSlashSkill(s);
               return {
@@ -431,6 +444,8 @@ function useActiveBar({
   async function processMode({ value, generation }: { value: string; generation: number }) {
     const current = () => valid(generation);
     if (!current()) return null;
+    if (!allowWorkbenchModes && (mode === "teach" || mode === "goal" || mode === "plan"))
+      throw Error("公共服务或项目空间 Bot 不支持此快捷指令，请在私人工作台操作");
     if (mode === "teach") {
       if (!data?.spaceId || !effectiveSessionId || channel || data.kind !== "private")
         throw Error("请在本人私人 Bot 会话中带教");

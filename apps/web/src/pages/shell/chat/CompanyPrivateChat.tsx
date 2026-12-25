@@ -11,7 +11,7 @@ import {
   Textarea,
   toast,
 } from "@rakazo/ui-web";
-import { replaceEqualDeep, useIsMutating, useQueryClient } from "@tanstack/react-query";
+import { replaceEqualDeep, useQueryClient } from "@tanstack/react-query";
 import { FolderOpen, MessageCircle } from "lucide-react";
 import type { ReactNode } from "react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -24,7 +24,6 @@ import { selectedSpaceId, withSpaceHeaders } from "../../../lib/query/rpc";
 import { useBoundSpaceId } from "../../../lib/query/space-rpc";
 import { errorText } from "../../../lib/query/user-error";
 import { useEventListener } from "../../../lib/use-event-listener";
-import { useEnterpriseAdmin } from "../../../shell-v3/enterprise-access";
 import { useWorkspaceHome } from "../../../shell-v3/workspace-context";
 import { delayed, Messages } from "../../../stage-a/live/Messages";
 import { useLiveRefresh, useTurnText } from "../../../stage-a/live/transport";
@@ -33,7 +32,6 @@ import { PublicLedger } from "../../torchling/ledger/PublicLedger";
 import { useTurnJump } from "../../torchling/use-turn-jump";
 import { useQuickBar } from "../composer-v4/useQuickBar";
 import { BotSharedFiles } from "./BotSharedFiles";
-import { EnterpriseModelPicker } from "./EnterpriseModelPicker";
 import type { ReplyTarget } from "./MessageTools";
 import { Dictate, ReplyPreview } from "./MessageTools";
 import type { PublicGuide } from "./PublicBotGuide";
@@ -189,6 +187,7 @@ type ChatProps = {
   hasPreview?: boolean;
   retired?: boolean;
   onAccess?: (bot: string, allowed: boolean, retiredHistory?: boolean) => void;
+  onMeta?: (meta: { bot: string; guide: PublicGuide | null; turns: Turn[] }) => void;
   projectId?: string;
   goalContext?: boolean;
   headerActions?: ReactNode;
@@ -482,6 +481,7 @@ function ActiveChat({
   name,
   openMenu,
   headerActions,
+  onMeta,
   url,
   page,
   refresh,
@@ -500,7 +500,6 @@ function ActiveChat({
   const { turns, reviewer, representative } = page;
   const insights = useQueryClient();
   const actor = useQueryUserId();
-  const admin = useEnterpriseAdmin(actor);
   const last = turns.at(-1);
   const latestState = last?.state;
   useEffect(() => {
@@ -548,6 +547,9 @@ function ActiveChat({
     [older, turns, removed],
   );
   const scroll = useMessageScroll(all, panel === "chat" && !(guide && showGuide));
+  useEffect(() => {
+    onMeta?.({ bot, guide: guide ?? null, turns: all });
+  }, [all, bot, guide, onMeta]);
   const { viewport, content, onScroll, paused, beforePrepend } = scroll;
   const latest = useTurnJump<Turn>({
     uid: actor,
@@ -669,8 +671,7 @@ function ActiveChat({
       void sync();
     },
   });
-  const switching = useIsMutating({ mutationKey: ["save-bot-model", bot] }) > 0;
-  const busy = uploading || earlier.pending || send.pending || switching;
+  const busy = uploading || earlier.pending || send.pending;
   const bound = useBoundSpaceId();
   const draftSpace = projectId ?? bound ?? selectedSpaceId();
   usePreviewTarget(
@@ -1098,15 +1099,6 @@ function ActiveChat({
                   setNonce(crypto.randomUUID());
                 }}
               />
-              {admin && (
-                <EnterpriseModelPicker
-                  publicChat
-                  projectId={projectId}
-                  disabled={busy}
-                  key={bot}
-                  bot={bot}
-                />
-              )}
               {quick.ring}
               <Button
                 className="torch-btn-gold rounded-full px-5"

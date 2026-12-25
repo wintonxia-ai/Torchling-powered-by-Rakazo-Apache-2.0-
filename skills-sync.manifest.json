@@ -3,6 +3,32 @@
   "transform": 1,
   "skills": [
     {
+      "canonicalId": "builtin:evolution:diagnose-propose",
+      "scope": "L0",
+      "source": "packages/db/src/stage-a/composition/office-skills.prompt.ts",
+      "license": "Apache-2.0",
+      "revision": "1",
+      "sourceSha256": "8503f05c8d992e9a11b1ed65b0d7ef24902913828652661d86f51f12edb950bd",
+      "runtime_capability": "prompt-only",
+      "slot_family": "diagnose-propose",
+      "priority": 3,
+      "cloudSha256": "36415de3c722cc8d5c88e9d9e6f77364e3b0a954a7f4bd12832179a25075f01c",
+      "harnessSha256": "36415de3c722cc8d5c88e9d9e6f77364e3b0a954a7f4bd12832179a25075f01c"
+    },
+    {
+      "canonicalId": "builtin:evolution:independent-eval",
+      "scope": "L0",
+      "source": "packages/db/src/stage-a/composition/office-skills.prompt.ts",
+      "license": "Apache-2.0",
+      "revision": "1",
+      "sourceSha256": "34e84554af1650427172b793045052e0b187aceb3b2e95d781377ad0981cbe14",
+      "runtime_capability": "prompt-only",
+      "slot_family": "independent-eval",
+      "priority": 3,
+      "cloudSha256": "8d91a5c729c583e532f89a42ff122ab598d1b65f63cf07e0c357119b244abbf6",
+      "harnessSha256": "8d91a5c729c583e532f89a42ff122ab598d1b65f63cf07e0c357119b244abbf6"
+    },
+    {
       "canonicalId": "builtin:harness:engineering-gate",
       "scope": "L0",
       "source": "packages/db/src/stage-a/composition/office-skills.prompt.ts",
@@ -198,6 +224,45 @@
       "harnessSha256": "6e2d703e1415074ee7c8a6374174382aeb22c595853ec5b59bc21a4da61e94f3"
     },
     {
+      "canonicalId": "builtin:torchling:dual-bot-red-blue-review",
+      "scope": "L0",
+      "source": "packages/db/src/stage-a/composition/office-skills.prompt.ts",
+      "license": "Apache-2.0",
+      "revision": "1",
+      "sourceSha256": "e9835f79d9048e4ce19642a6abc9f8c82268d41e995448dfbc2594a73e5148e5",
+      "runtime_capability": "prompt-only",
+      "slot_family": "dual-bot-red-blue-review",
+      "priority": 3,
+      "cloudSha256": "3ca785c6a338c30d8d31ba5523ce5ce9cb4eefa9656b30b2cbe9e040f669a9d4",
+      "harnessSha256": "3ca785c6a338c30d8d31ba5523ce5ce9cb4eefa9656b30b2cbe9e040f669a9d4"
+    },
+    {
+      "canonicalId": "builtin:torchling:engineering-standard",
+      "scope": "L0",
+      "source": "packages/db/src/stage-a/composition/office-skills.prompt.ts",
+      "license": "Apache-2.0",
+      "revision": "1",
+      "sourceSha256": "c970f013f29843ffc1713e5cabb31ea4c8650fce730f8719347490df70562ca5",
+      "runtime_capability": "prompt-only",
+      "slot_family": "engineering-standard",
+      "priority": 3,
+      "cloudSha256": "901373d265f6f9b6d6bf7fe1429e58ab20f4f4484e63c8d805819771c842f30e",
+      "harnessSha256": "901373d265f6f9b6d6bf7fe1429e58ab20f4f4484e63c8d805819771c842f30e"
+    },
+    {
+      "canonicalId": "builtin:torchling:expert-panel-debate",
+      "scope": "L0",
+      "source": "packages/db/src/stage-a/composition/office-skills.prompt.ts",
+      "license": "Apache-2.0",
+      "revision": "1",
+      "sourceSha256": "a6af637ba096f162420b8de146a75285befae772aedb313f866264a1a6658682",
+      "runtime_capability": "prompt-only",
+      "slot_family": "expert-panel-debate",
+      "priority": 3,
+      "cloudSha256": "d94adf46a7ea3637d385686ccc9dd706c70a7f111849721aa47f476c1c6fb169",
+      "harnessSha256": "d94adf46a7ea3637d385686ccc9dd706c70a7f111849721aa47f476c1c6fb169"
+    },
+    {
       "canonicalId": "builtin:torchling:guide",
       "scope": "L0",
       "source": "packages/db/src/stage-a/composition/office-skills.prompt.ts",
@@ -222,6 +287,71 @@
       "priority": 3,
       "cloudSha256": "9365f23e527a5bd62b613b41583af1e87b8a6d1b64d8fec95ca68ff7ea910460",
       "harnessSha256": "9365f23e527a5bd62b613b41583af1e87b8a6d1b64d8fec95ca68ff7ea910460"
+    },
+    {
+      "canonicalId": "builtin:torchling:owner-plain-briefing",
+      "scope": "L0",
+      "source": "packages/db/src/stage-a/composition/office-skills.prompt.ts",
+      "license": "Apache-2.0",
+      "revision": "1",
+      "sourceSha256": "ba1a4b62d2a2273cb8d4fabb82d5ec0fd22639f54ac0a141848c3330e1a8b242",
+      "runtime_capability": "prompt-only",
+      "slot_family": "owner-plain-briefing",
+      "priority": 3,
+      "cloudSha256": "930e4ce10bbb13d07f4af0fd58084a07b19bae767ebe756aa7f88b4c7536a643",
+      "harnessSha256": "930e4ce10bbb13d07f4af0fd58084a07b19bae767ebe756aa7f88b4c7536a643"
+    },
+    {
+      "canonicalId": "builtin:torchling:qa-five-gate-testing",
+      "scope": "L0",
+      "source": "packages/db/src/stage-a/composition/office-skills.prompt.ts",
+      "license": "Apache-2.0",
+      "revision": "1",
+      "sourceSha256": "210f45235cedee015fb0a9fbcf72036f7b7c182879b075cd7e5dffc305eea1de",
+      "runtime_capability": "prompt-only",
+      "slot_family": "qa-five-gate-testing",
+      "priority": 3,
+      "cloudSha256": "accae80a19eec0dbcd2ca31e9b81f9c4527c092eda9063bb4720a9441172e89c",
+      "harnessSha256": "accae80a19eec0dbcd2ca31e9b81f9c4527c092eda9063bb4720a9441172e89c"
+    },
+    {
+      "canonicalId": "builtin:torchling:quote-contract-quick-audit",
+      "scope": "L0",
+      "source": "packages/db/src/stage-a/composition/office-skills.prompt.ts",
+      "license": "Apache-2.0",
+      "revision": "1",
+      "sourceSha256": "321ae5e4263fc962ad800c6e943ee1c0ef70bed20fe83bd273cc0d0314d804d1",
+      "runtime_capability": "prompt-only",
+      "slot_family": "quote-contract-quick-audit",
+      "priority": 3,
+      "cloudSha256": "47b71d1749537b24c6c7b21381495239a01d9a9981b281445c5cdd457145cdef",
+      "harnessSha256": "47b71d1749537b24c6c7b21381495239a01d9a9981b281445c5cdd457145cdef"
+    },
+    {
+      "canonicalId": "builtin:torchling:security-compliance-audit",
+      "scope": "L0",
+      "source": "packages/db/src/stage-a/composition/office-skills.prompt.ts",
+      "license": "Apache-2.0",
+      "revision": "1",
+      "sourceSha256": "23e695c35aee162f68a05f30864359282056b1e4e96151a7bb58dab23ee50595",
+      "runtime_capability": "prompt-only",
+      "slot_family": "security-compliance-audit",
+      "priority": 3,
+      "cloudSha256": "ba978867f71395e24505b32a965ee3d99b60b0d86caac2e7920e2f58a862a0b4",
+      "harnessSha256": "ba978867f71395e24505b32a965ee3d99b60b0d86caac2e7920e2f58a862a0b4"
+    },
+    {
+      "canonicalId": "builtin:torchling:ui-craft-standard",
+      "scope": "L0",
+      "source": "packages/db/src/stage-a/composition/office-skills.prompt.ts",
+      "license": "Apache-2.0",
+      "revision": "1",
+      "sourceSha256": "610dca6e5e4aadee3a39e3dc6edc6bd4423bcc46fbea749b807d32eeb9a663fe",
+      "runtime_capability": "prompt-only",
+      "slot_family": "ui-craft-standard",
+      "priority": 3,
+      "cloudSha256": "e9bbc1e5e757c65126ebcdf9870bc19e6b6b016f17f5590b67e67a1fb17f50cf",
+      "harnessSha256": "e9bbc1e5e757c65126ebcdf9870bc19e6b6b016f17f5590b67e67a1fb17f50cf"
     },
     {
       "canonicalId": "platform:gov:charter-and-standards",
@@ -346,12 +476,12 @@
       "source": "packages/adapters/src/tools/meta-creation.prompt.ts",
       "license": "Apache-2.0",
       "revision": "1",
-      "sourceSha256": "011b576f0fecf77874caa5d3e397cf6cff83da944bb94a398df2006fe3295abf",
+      "sourceSha256": "175975304767c461136546e720a87dfc4f069cac41b92fb0794a3cb768e26214",
       "runtime_capability": "prompt-only",
       "slot_family": "meta",
       "priority": 1,
-      "cloudSha256": "42808465cc3c1f1d55d65586ccc3ea6752ffb34e38d90dc3883ee69f601ce10b",
-      "harnessSha256": "42808465cc3c1f1d55d65586ccc3ea6752ffb34e38d90dc3883ee69f601ce10b"
+      "cloudSha256": "23dd934d3f45313f24219cfbdd5a006ce94e01a404350b0a590da221b8110980",
+      "harnessSha256": "23dd934d3f45313f24219cfbdd5a006ce94e01a404350b0a590da221b8110980"
     },
     {
       "canonicalId": "torchling-routine-orchestrator",

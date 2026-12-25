@@ -228,6 +228,7 @@ it("YI-W3B2-GOAL-DELETE serves GET list on both /api/torchling/goals and /api/v1
         return { rows: [], rowCount: 0 };
       if (sql.includes("set_config") || sql.includes("pg_advisory_xact_lock"))
         return { rows: [], rowCount: 1 };
+      if (sql.includes("a_w5_serial_counters")) return { rows: [{ next_serial: 1 }], rowCount: 1 };
       if (sql.includes("torchling_governance.work_people")) {
         const [, spaceId, uid] = params as [string, string, string];
         return { rows: [{ id: uid, name: uid, space_name: spaceId }], rowCount: 1 };
@@ -439,4 +440,100 @@ it("YI-W3B2-GOAL-DELETE serves GET list on both /api/torchling/goals and /api/v1
     headers: { "x-rakazo-space-id": creator.spaceId },
   });
   expect(afterDetail.status).toBe(404);
+});
+
+it("rejects creating personal goals against a public shared space or public Bot with 403", async () => {
+  const origin = "https://tenant.example.test";
+  const org = "org-goals";
+  vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+  vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", org);
+
+  let spaceKind: "shared" | "private" = "shared";
+  const actor: Actor = {
+    userId: "user-emp",
+    spaceId: "space-shared",
+    email: "emp@example.test",
+    isDeploymentOwner: false,
+  };
+  const tx = {
+    query: vi.fn(async (sql: string) => {
+      if (sql === "BEGIN" || sql === "COMMIT" || sql === "ROLLBACK")
+        return { rows: [], rowCount: 0 };
+      if (sql.includes("set_config") || sql.includes("pg_advisory_xact_lock"))
+        return { rows: [], rowCount: 1 };
+      if (sql.includes("a_w5_serial_counters")) return { rows: [{ next_serial: 1 }], rowCount: 1 };
+      if (sql.includes("torchling_governance.work_people"))
+        return { rows: [{ id: actor.userId, name: "员工", space_name: "空间" }], rowCount: 1 };
+      if (sql.includes("FROM torchling_governance.visible_workspaces")) {
+        return spaceKind === "shared"
+          ? { rows: [], rowCount: 0 }
+          : { rows: [{ kind: "private" }], rowCount: 1 };
+      }
+      if (sql.includes("torchling_governance.work_bots")) {
+        return {
+          rows: [
+            {
+              id: "bot-main",
+              name: "私人主助手",
+              authority: "private",
+              ai_org_id: null,
+              leader_revision: null,
+            },
+          ],
+          rowCount: 1,
+        };
+      }
+      if (sql.includes("torchling_governance.personal_workspaces")) {
+        return { rows: [{ main_bot: "bot-main" }], rowCount: 1 };
+      }
+      return { rows: [], rowCount: 0 };
+    }),
+    release: vi.fn(),
+  };
+  const pool = {
+    connect: vi.fn(async () => tx),
+    query: tx.query,
+  } as unknown as Pool;
+  const app = new Hono();
+  mountTorchlingWork(app, pool, origin, {} as PrismaClient, async () => ({ actor }));
+
+  const payload = {
+    action: "create",
+    id: "d2ea5f44-2222-4222-8222-222222222222",
+    draft: {
+      title: "在公共 Bot 建个人目标",
+      vision: "尝试绕过前端限制",
+      metric: "每周完成 3 项",
+      cadence: "weekly",
+      botId: "pub-bot-1",
+    },
+  };
+
+  // 1. Public shared space is rejected with 403.
+  const sharedRes = await app.request("/api/v1/torchling/goals", {
+    method: "POST",
+    headers: {
+      origin,
+      "content-type": "application/json",
+      "x-rakazo-space-id": "space-shared",
+    },
+    body: JSON.stringify(payload),
+  });
+  expect(sharedRes.status).toBe(403);
+  expect((await sharedRes.json()).error).toContain("无权");
+
+  // 2. Private space with a public Bot ID in draft.botId is also rejected with 403.
+  spaceKind = "private";
+  actor.spaceId = "space-private";
+  const wrongBotRes = await app.request("/api/v1/torchling/goals", {
+    method: "POST",
+    headers: {
+      origin,
+      "content-type": "application/json",
+      "x-rakazo-space-id": "space-private",
+    },
+    body: JSON.stringify(payload),
+  });
+  expect(wrongBotRes.status).toBe(403);
+  expect((await wrongBotRes.json()).error).toContain("无权");
 });

@@ -938,7 +938,15 @@ export function botsRoutes(ctx: RouterContext) {
     },
     vault: {
       list: authed.vault.list.handler(async ({ context, input }) => {
-        const scope = vaultScope(context.actor, input?.scope, input?.everySpace);
+        const enterprise = Boolean(companyWorkspaceOrg());
+        if (enterprise && !(await isPersonalVaultScope(deps.prisma, context.actor))) {
+          return [];
+        }
+        const scope = vaultScope(
+          context.actor,
+          enterprise ? "space" : input?.scope,
+          enterprise ? false : input?.everySpace,
+        );
         // The providers' items are mirrored as logins before the vault is shown.
         await bestEffort(
           "refresh provider logins",
@@ -951,6 +959,61 @@ export function botsRoutes(ctx: RouterContext) {
         return rows.map(botSecretMetadataDto);
       }),
       bots: authed.vault.bots.handler(async ({ context }) => {
+        const org = companyWorkspaceOrg();
+        if (org) {
+          if (!(await isPersonalVaultScope(deps.prisma, context.actor))) {
+            return [];
+          }
+          const rows = await deps.prisma.$queryRaw<
+            Array<{
+              id: string;
+              name: string;
+              color: string;
+              avatarSet: string;
+              spaceId: string;
+              spaceName: string;
+            }>
+          >`SELECT
+              b.id,
+              b.name,
+              b.color,
+              b."avatarSet" AS "avatarSet",
+              b."spaceId" AS "spaceId",
+              s.name AS "spaceName"
+            FROM torchling_governance.personal_workspaces h
+            JOIN public.spaces s
+              ON s.id = h.space
+             AND s."organizationId" = h.org
+             AND s."pausedAt" IS NULL
+             AND s."deletingAt" IS NULL
+            JOIN public.bots b
+              ON b."spaceId" = h.space
+             AND b."userId" = h.uid
+             AND b."archivedAt" IS NULL
+             AND b."parentBotId" IS NULL
+             AND b."spawnKey" IS NULL
+            WHERE h.org = ${org}
+              AND h.uid = ${context.actor.userId}
+              AND h.space = ${context.actor.spaceId}
+              AND NOT EXISTS (
+                SELECT 1 FROM public.space_members peer
+                WHERE peer."spaceId" = h.space AND peer."userId" <> h.uid
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM torchling_governance.public_bot_catalog pub
+                WHERE pub.org = h.org AND pub.bot = b.id
+              )
+            ORDER BY b.pinned DESC, b.position ASC, b."createdAt" ASC`;
+          return rows.map((bot) => ({
+            id: bot.id,
+            name: bot.name,
+            color: bot.color,
+            avatarSet: BotAvatarSetSchema.safeParse(bot.avatarSet).data,
+            spaceId: bot.spaceId,
+            archived: false,
+            spaceName: bot.spaceName,
+          }));
+        }
         // Limited to the Spaces the caller belongs to that use their account vault.
         const spaces = await runAsSystem("the bots an account vault item can be limited to", () =>
           accountVaultSpaces(deps.prisma, context.actor.userId),
@@ -963,17 +1026,34 @@ export function botsRoutes(ctx: RouterContext) {
           })),
         );
       }),
-      put: authed.vault.put.handler(({ context, input }) =>
-        saveVaultCredential(
+      put: authed.vault.put.handler(async ({ context, input }) => {
+        const enterprise = Boolean(companyWorkspaceOrg());
+        if (enterprise) {
+          if (!(await isPersonalVaultScope(deps.prisma, context.actor))) {
+            throw new ORPCError("FORBIDDEN", {
+              message: "Vault is only available in your personal space",
+            });
+          }
+          if (input.botIds?.length) {
+            for (const botId of input.botIds) {
+              if (!(await isPersonalVaultScope(deps.prisma, { ...context.actor, botId }))) {
+                throw new ORPCError("FORBIDDEN", {
+                  message: "Vault is only available in your personal space",
+                });
+              }
+            }
+          }
+        }
+        return saveVaultCredential(
           deps,
           vaultScope(
             context.actor,
-            companyWorkspaceOrg() ? "space" : input.scope,
-            companyWorkspaceOrg() ? false : input.everySpace,
+            enterprise ? "space" : input.scope,
+            enterprise ? false : input.everySpace,
           ),
-          companyWorkspaceOrg() ? { ...input, allBots: true, botIds: undefined } : input,
-        ),
-      ),
+          enterprise ? { ...input, allBots: true, botIds: undefined } : input,
+        );
+      }),
       reveal: authed.vault.reveal.handler(async ({ context, input }) => {
         await requireIdentityConfirmation(deps.auth, context);
         const enterprise = Boolean(companyWorkspaceOrg());
@@ -1006,22 +1086,39 @@ export function botsRoutes(ctx: RouterContext) {
         });
         return revealed;
       }),
-      import: authed.vault.import.handler(({ context, input }) =>
-        importVaultLogins(deps, context.actor, input),
-      ),
+      import: authed.vault.import.handler(async ({ context, input }) => {
+        if (companyWorkspaceOrg() && !(await isPersonalVaultScope(deps.prisma, context.actor))) {
+          throw new ORPCError("FORBIDDEN", {
+            message: "Vault is only available in your personal space",
+          });
+        }
+        return importVaultLogins(deps, context.actor, input);
+      }),
       activity: authed.vault.activity.handler(async ({ context, input }) => {
+        const enterprise = Boolean(companyWorkspaceOrg());
+        if (enterprise && !(await isPersonalVaultScope(deps.prisma, context.actor))) {
+          throw new ORPCError("FORBIDDEN", {
+            message: "Vault is only available in your personal space",
+          });
+        }
         const uses = await listVaultItemUses(
           deps.prisma,
-          vaultScope(context.actor, input.scope),
+          vaultScope(context.actor, enterprise ? "space" : input.scope),
           input.name,
         );
         if (!uses) throw new ORPCError("NOT_FOUND", { message: "Credential not found" });
         return uses;
       }),
       remove: authed.vault.remove.handler(async ({ context, input }) => {
+        const enterprise = Boolean(companyWorkspaceOrg());
+        if (enterprise && !(await isPersonalVaultScope(deps.prisma, context.actor))) {
+          throw new ORPCError("FORBIDDEN", {
+            message: "Vault is only available in your personal space",
+          });
+        }
         const { removed } = await forgetBotSecret(
           deps.prisma,
-          vaultScope(context.actor, input.scope),
+          vaultScope(context.actor, enterprise ? "space" : input.scope),
           input.name,
         );
         return { ok: true as const, removed };
@@ -1030,15 +1127,37 @@ export function botsRoutes(ctx: RouterContext) {
     botSecrets: {
       list: authed.botSecrets.list.handler(async ({ context, input }) => {
         await repos.getBot(context.actor, input.botId);
+        if (
+          companyWorkspaceOrg() &&
+          !(await isPersonalVaultScope(deps.prisma, { ...context.actor, botId: input.botId }))
+        ) {
+          return [];
+        }
         const rows = await listVaultItems(deps.prisma, deps.secrets, vaultScope(context.actor));
         return rows.map(botSecretMetadataDto);
       }),
       put: authed.botSecrets.put.handler(async ({ context, input }) => {
         await repos.getBot(context.actor, input.botId);
+        if (
+          companyWorkspaceOrg() &&
+          !(await isPersonalVaultScope(deps.prisma, { ...context.actor, botId: input.botId }))
+        ) {
+          throw new ORPCError("FORBIDDEN", {
+            message: "Vault is only available in your personal space",
+          });
+        }
         return saveVaultCredential(deps, vaultScope(context.actor), input);
       }),
       remove: authed.botSecrets.remove.handler(async ({ context, input }) => {
         await repos.getBot(context.actor, input.botId);
+        if (
+          companyWorkspaceOrg() &&
+          !(await isPersonalVaultScope(deps.prisma, { ...context.actor, botId: input.botId }))
+        ) {
+          throw new ORPCError("FORBIDDEN", {
+            message: "Vault is only available in your personal space",
+          });
+        }
         const { removed } = await forgetBotSecret(
           deps.prisma,
           vaultScope(context.actor),

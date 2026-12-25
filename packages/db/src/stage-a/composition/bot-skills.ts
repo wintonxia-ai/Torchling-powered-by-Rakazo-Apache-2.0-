@@ -9,6 +9,7 @@ import {
   memberFacts,
 } from "../evolution/position-profile.js";
 import { append, bindScope } from "../live/ledger.js";
+import { isMountableBuiltinSkill, mountableBuiltinSkills } from "./office-skills.prompt.js";
 import {
   isEnterpriseAdmin,
   isEnterpriseStandardEvolutionEnabled,
@@ -62,7 +63,55 @@ type Command = {
 };
 type Listing = { revision: number; items: Entry[]; catalog: Skill[] };
 const stream = (s: Scope) => `shared-skills:${s.botId}`;
+const builtinStream = (s: Scope) => `builtin-skills:${s.botId}`;
 const args = (s: Scope) => [s.orgId, s.userId, s.spaceId, s.botId];
+async function builtinMounts(db: DB, s: Scope) {
+  const catalog = mountableBuiltinSkills();
+  const rows = (
+    await db.query<{ skill: string; version: string; detail: string; revision: string }>(
+      `SELECT DISTINCT ON(object_ref) object_ref skill,digest version,detail_ref detail,rev_after::text revision
+ FROM torchling_governance.a_event WHERE org=$1 AND actor=$2 AND space_id=$3 AND stream_id=$4 AND kind='builtin-skill'
+ ORDER BY object_ref,seq DESC`,
+      [s.orgId, s.userId, s.spaceId, builtinStream(s)],
+    )
+  ).rows;
+  const changes = rows.filter(
+    (c) =>
+      typeof c?.skill === "string" &&
+      typeof c?.version === "string" &&
+      typeof c?.detail === "string",
+  );
+  const revision = Math.max(0, ...changes.map((c) => Number(c.revision) || 0));
+  const items = changes.flatMap((c) => {
+    let parsed: { state?: string; paramOverrides?: Record<string, unknown> };
+    try {
+      parsed = JSON.parse(c.detail);
+    } catch {
+      return [];
+    }
+    const { state, paramOverrides } = parsed;
+    if (!state || state === "unbound") return [];
+    const live = catalog.find((v) => v.id === c.skill && v.version === c.version);
+    const matched = live ?? catalog.find((v) => v.id === c.skill);
+    return [
+      {
+        revision: c.revision,
+        skill: c.skill,
+        version: c.version,
+        name: matched?.name ?? "内置技能版本已变化",
+        sourceKind: "official",
+        kind: "direct",
+        role: "单 Bot 挂载",
+        state,
+        active: !!live,
+        canToggle: true,
+        botParams: paramOverrides,
+        paramOverrides,
+      },
+    ];
+  });
+  return { revision, items, catalog };
+}
 // An all-spaces default is not consent to bind a private skill to an AI organization.
 async function shared(db: DB, s: Scope) {
   const values = args(s);
@@ -226,18 +275,42 @@ export async function equipped(db: DB, s: Scope) {
     );
     return item ? [{ ...c, revision: item.revision }] : [];
   });
+  const builtinExtra = await builtinMounts(db, s);
+  const mountedBuiltins: Skill[] = builtinExtra.items.flatMap((item) => {
+    if (!item.active || item.state !== "enabled") return [];
+    const recipe = builtinExtra.catalog.find(
+      (v) => v.id === item.skill && v.version === item.version,
+    );
+    if (!recipe) return [];
+    return [
+      {
+        revision: item.revision,
+        skill: recipe.id,
+        version: recipe.version,
+        name: recipe.name,
+        description: recipe.description,
+        body: recipe.body,
+        sourceKind: "official",
+        orgId: s.orgId,
+        spaceId: s.spaceId,
+        ownerId: s.userId,
+        botId: s.botId,
+      },
+    ];
+  });
   return [
     ...(await platformSkills(db, s)),
     ...new Map(
-      [...direct, ...mounted]
-        .filter(
+      [
+        ...[...direct, ...mounted].filter(
           (v) =>
             !isPlatformSkill(v.skill) &&
             !/^builtin:/i.test(v.skill) &&
             v.body?.trim() &&
             createHash("sha256").update(v.body).digest("hex") === v.version,
-        )
-        .map((v) => [v.skill, v]),
+        ),
+        ...mountedBuiltins,
+      ].map((v) => [v.skill, v]),
     ).values(),
   ];
 }
@@ -308,10 +381,13 @@ export async function botSkillCommand(db: DB, s: Scope, sid: string, cmd: Comman
   const base: Listing | undefined = await run({ action: "list" });
   if (!base) return null;
   if (cmd && isPlatformSkill(cmd.skill, cmd.sourceKind)) return platformReadonly;
-  if (cmd && /^builtin:/i.test(cmd.skill.trim()))
+  const trimmedSkill = cmd?.skill.trim() ?? "";
+  const isBuiltinTarget = !!cmd && /^builtin:/i.test(trimmedSkill);
+  if (isBuiltinTarget && !isMountableBuiltinSkill(trimmedSkill))
     return { code: "SKILL_UNAVAILABLE", error: "岗位默认技能暂不支持持久化变更。" };
   const extra = await shared(db, s);
-  const revision = base.revision + extra.revision;
+  const builtinExtra = await builtinMounts(db, s);
+  const revision = base.revision + extra.revision + builtinExtra.revision;
   if (!cmd) {
     const { projection } = await liveSkillProjection(db, s);
     const summary = ({ skill, name, version, revision }: Skill) => ({
@@ -320,6 +396,14 @@ export async function botSkillCommand(db: DB, s: Scope, sid: string, cmd: Comman
       version,
       revision,
     });
+    const canMountBuiltins = projection.reason !== "公共服务" && projection.limit !== 3;
+    const existingSkills = new Set([
+      ...base.items.map((i) => i.skill),
+      ...extra.items.map((i) => i.skill),
+      ...builtinExtra.items.map((i) => i.skill),
+      ...projection.active.map((i) => i.skill),
+      ...projection.suspended.map((i) => i.skill),
+    ]);
     return {
       projection: {
         active: projection.active.map(summary),
@@ -330,16 +414,69 @@ export async function botSkillCommand(db: DB, s: Scope, sid: string, cmd: Comman
       },
       ...base,
       revision,
-      items: [...base.items, ...extra.items],
+      items: [...base.items, ...extra.items, ...builtinExtra.items],
       catalog: [
         ...base.catalog,
         ...extra.catalog
           .filter((c) => !extra.items.some((i) => i.skill === c.skill))
           .map(({ skill, version, name }) => ({ skill, version, name, sourceKind: "custom" })),
+        ...(canMountBuiltins
+          ? builtinExtra.catalog
+              .filter((c) => !existingSkills.has(c.id))
+              .map(({ id, version, name }) => ({
+                skill: id,
+                version,
+                name,
+                sourceKind: "official",
+              }))
+          : []),
       ],
     };
   }
   if (cmd.expectedRevision !== revision) return { code: "VERSION_CONFLICT" };
+  if (isBuiltinTarget) {
+    const { projection } = await liveSkillProjection(db, s);
+    if (projection.reason === "公共服务" || projection.limit === 3)
+      return { code: "SKILL_UNAVAILABLE" };
+    const current = builtinExtra.items.find((i) => i.skill === trimmedSkill);
+    const candidate = builtinExtra.catalog.find((c) => c.id === trimmedSkill);
+    const roleDefault =
+      !current &&
+      [...projection.active, ...projection.suspended].some((x) => x.skill === trimmedSkill);
+    if (
+      cmd.sourceKind !== "official" ||
+      (cmd.action !== "unbind" && candidate?.version !== cmd.version) ||
+      (cmd.action === "mount" && roleDefault)
+    )
+      return { code: "SKILL_UNAVAILABLE" };
+    if (
+      (cmd.action === "mount" ? !!current : !current || current.version !== cmd.version) ||
+      (cmd.action === "pause" && current?.state !== "enabled") ||
+      (cmd.action === "resume" && current?.state !== "paused")
+    )
+      return { code: "INVALID_TRANSITION" };
+    const state =
+      cmd.action === "unbind"
+        ? "unbound"
+        : cmd.action === "pause"
+          ? "paused"
+          : cmd.action === "update_params"
+            ? current?.state
+            : "enabled";
+    await append(
+      db,
+      s,
+      builtinStream(s),
+      randomUUID(),
+      "builtin-skill",
+      { id: trimmedSkill, rev: String(builtinExtra.revision + 1), digest: cmd.version },
+      JSON.stringify({
+        state,
+        paramOverrides: cmd.paramOverrides ?? current?.paramOverrides ?? {},
+      }),
+    );
+    return { revision: revision + 1, state };
+  }
   const current = extra.items.find((i) => i.skill === cmd.skill);
   const candidate = extra.catalog.find((c) => c.skill === cmd.skill);
   if (
@@ -363,7 +500,7 @@ export async function botSkillCommand(db: DB, s: Scope, sid: string, cmd: Comman
           .digest("hex"),
       });
     }
-    return { ...result, revision: result.revision + extra.revision };
+    return { ...result, revision: result.revision + extra.revision + builtinExtra.revision };
   }
   if (
     cmd.sourceKind !== "custom" ||

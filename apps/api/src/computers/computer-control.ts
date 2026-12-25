@@ -24,7 +24,14 @@ import {
 import type { Actor, ComputerStatus } from "@rakazo/contracts";
 import { ACTIVE_RUN_STATUSES } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
-import { createRepos, IsolationError, recordComputerRunEnd, spaceIsShared } from "@rakazo/db";
+import {
+  createRepos,
+  IsolationError,
+  managedDesktop,
+  recordComputerRunEnd,
+  resolveManagedDesktopComputer,
+  spaceIsShared,
+} from "@rakazo/db";
 import { getLogger } from "@rakazo/logging";
 import type { RouterDeps } from "../router.js";
 import { computerContext } from "../routes/shared.js";
@@ -88,27 +95,39 @@ async function liveBotLeaseHolder(
   };
 }
 
-import { managedDesktop } from "@rakazo/db";
+export async function effectiveBotComputer<T extends { id: string }>(
+  prisma: PrismaClient,
+  actor: Actor,
+  bot: { id: string; computer: T | null },
+  managed?: { enabled: boolean } | undefined,
+): Promise<T | null> {
+  const state = managed === undefined ? await managedDesktop(prisma, actor, bot.id) : managed;
+  if (!state?.enabled) return bot.computer;
+  return resolveManagedDesktopComputer(prisma, actor, bot.id, bot.computer);
+}
+
 export async function computerStatus(
   deps: RouterDeps,
   actor: Actor,
   botId: string,
 ): Promise<ComputerStatus> {
   const repos = createRepos(deps.prisma);
+  const managed = await managedDesktop(deps.prisma, actor, botId);
   let bot = await repos.getBot(actor, botId);
-  if (await expireStaleComputerControl(deps, bot.computer)) {
+  let computer = await effectiveBotComputer(deps.prisma, actor, bot, managed);
+  if (await expireStaleComputerControl(deps, computer)) {
     bot = await repos.getBot(actor, botId);
+    computer = await effectiveBotComputer(deps.prisma, actor, bot, managed);
   }
   const [work, shared] = await Promise.all([
     resolveComputerWork(deps.prisma, {
-      computerId: bot.computer?.id,
+      computerId: computer?.id,
       botId,
       botName: bot.name,
     }),
     spaceIsShared(deps.prisma, actor.spaceId),
   ]);
-  const status = toComputerStatus(botId, bot.computer, work, shared, actor.userId);
-  const managed = await managedDesktop(deps.prisma, actor, botId);
+  const status = toComputerStatus(botId, computer, work, shared, actor.userId);
   return managed ? { ...status, managedDesktop: managed } : status;
 }
 
@@ -388,31 +407,34 @@ export async function takeComputerControl(
 ): Promise<{ leaseId: string; expiresAt: string }> {
   const repos = createRepos(deps.prisma);
   let bot = await repos.getBot(actor, botId);
-  if (!bot.computer?.providerRef || bot.computer.state !== "running") {
+  let computer = await effectiveBotComputer(deps.prisma, actor, bot);
+  if (!computer?.providerRef || computer.state !== "running") {
     throw new ORPCError("BAD_REQUEST", { message: "computer must be running" });
   }
-  assertNotAnotherPersonsControl(bot.computer, actor);
-  if (holdsComputerControl(bot.computer, bot.id, actor)) {
+  assertNotAnotherPersonsControl(computer, actor);
+  if (holdsComputerControl(computer, bot.id, actor)) {
     const expiresAt = controlLeaseExpiresAt();
-    const leaseId = bot.computer.controlLeaseId!;
-    if (await renewComputerControl(deps, bot.computer.id, leaseId, expiresAt)) {
+    const leaseId = computer.controlLeaseId!;
+    if (await renewComputerControl(deps, computer.id, leaseId, expiresAt)) {
       return { leaseId, expiresAt: expiresAt.toISOString() };
     }
     // The lease lapsed or was handed back meanwhile: take control afresh.
     bot = await repos.getBot(actor, botId);
-    if (!bot.computer) throw new IsolationError();
+    computer = await effectiveBotComputer(deps.prisma, actor, bot);
+    if (!computer) throw new IsolationError();
   }
   // This person's control of another bot's screen on a shared computer ends first.
-  if (hasActiveComputerControl(bot.computer) && bot.computer.controlBotId) {
-    await releaseComputerControl(deps, actor, bot.computer, bot.computer.controlBotId);
-  } else if (bot.computer.controlLeaseId) {
-    await expireComputerControl(deps, bot.computer.id, bot.computer.controlLeaseId);
+  if (hasActiveComputerControl(computer) && computer.controlBotId) {
+    await releaseComputerControl(deps, actor, computer, computer.controlBotId);
+  } else if (computer.controlLeaseId) {
+    await expireComputerControl(deps, computer.id, computer.controlLeaseId);
   }
   bot = await repos.getBot(actor, botId);
-  if (!bot.computer?.providerRef || bot.computer.state !== "running") {
+  computer = await effectiveBotComputer(deps.prisma, actor, bot);
+  if (!computer?.providerRef || computer.state !== "running") {
     throw new ORPCError("BAD_REQUEST", { message: "computer must be running" });
   }
-  const computerId = bot.computer.id;
+  const computerId = computer.id;
   const leaseId = randomUUID();
   const expiresAt = controlLeaseExpiresAt();
   // Granted at once: a bot action already running may finish, since it was based on what the

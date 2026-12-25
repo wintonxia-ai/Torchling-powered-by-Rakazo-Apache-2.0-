@@ -242,8 +242,20 @@ export async function prepareRunComputer(
   const { context, runAbortController } = parts.connected;
   const { currentTurnMessage, history, historyMessages, turnBlocks } = parts.turnContext;
   const { resolved, runModelId, runModelProvider } = parts.model;
-  if (!bot.computer) throw new Error("Bot has no computer");
-  const storedComputer = bot.computer;
+  let storedComputer = bot.computer;
+  if (
+    db.companyWorkspaceOrg() &&
+    run.userId === bot.userId &&
+    typeof deps.prisma.spaceSettingOverride?.findUnique === "function"
+  ) {
+    const managed = await db.managedDesktop(deps.prisma, run, bot.id);
+    if (managed?.enabled) {
+      storedComputer =
+        (await db.resolveManagedDesktopComputer(deps.prisma, run, bot.id, bot.computer)) ??
+        bot.computer;
+    }
+  }
+  if (!storedComputer) throw new Error("Bot has no computer");
   const computerMode = db.parseComputerMode(storedComputer.scope);
   const artifacts = deps.artifacts;
   const recentFilesInput = {

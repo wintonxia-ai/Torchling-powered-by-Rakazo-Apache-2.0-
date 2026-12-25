@@ -112,3 +112,43 @@ it("asks public service bots to enable official skills first", async () => {
   expect(host.textContent).toContain("暂无可添加的企业官方技能，请先在技能中心启用");
   expect(host.textContent).not.toContain("当前暂无可添加的新技能");
 });
+
+it("lists compliant built-in skills in the add picker while filtering privileged built-ins", async () => {
+  catalog = [
+    {
+      skill: "builtin:torchling:expert-panel-debate",
+      name: "专家开会 · 多视角论证会",
+      version: hash,
+      sourceKind: "official",
+    },
+    {
+      skill: "builtin:evolution:diagnose-propose",
+      name: "进化官 · 归因与改进提案",
+      version: hash,
+      sourceKind: "official",
+    },
+    {
+      skill: "builtin:harness:engineering-gate",
+      name: "工程执行门禁",
+      version: hash,
+      sourceKind: "official",
+    },
+    {
+      skill: "platform:gov:router",
+      name: "治理导航",
+      version: hash,
+      sourceKind: "official",
+    },
+  ];
+  await renderPanel();
+  await act(async () =>
+    [...host.querySelectorAll("button")]
+      .find((button) => button.textContent === "添加技能")!
+      .click(),
+  );
+  await vi.waitFor(() => expect(document.body.textContent).toContain("为当前助手添加技能"));
+  expect(document.body.textContent).toContain("专家开会 · 多视角论证会 · 官方内置");
+  expect(document.body.textContent).not.toContain("进化官 · 归因与改进提案");
+  expect(document.body.textContent).not.toContain("工程执行门禁");
+  expect(document.body.textContent).not.toContain("治理导航");
+});

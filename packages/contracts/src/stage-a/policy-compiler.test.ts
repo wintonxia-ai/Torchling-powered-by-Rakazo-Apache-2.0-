@@ -14,6 +14,7 @@ import {
   policyLimits,
   policySha256,
   StepRequestSchema,
+  stageHarnessLayers,
 } from "./index.js";
 
 const hash = (s: string) => createHash("sha256").update(s).digest("hex");
@@ -312,5 +313,42 @@ it("enforces immutable L0, D1 and D2 boundaries at save and at dispatch", () => 
         }),
       );
     }
+  }
+});
+it("compacts hyphenated UUID skill IDs in D4 and layers[1] so system prefix stays UUID-free", () => {
+  const rawUuid = "3a7544a2-5a32-4949-8be4-db1e4421293b";
+  const upperUuid = "3A7544A2-5A32-4949-8BE4-DB1E4421293B";
+  const compactUuid = "uuid:3a7544a25a3249498be4db1e4421293b";
+  const systemSlotUuidRe = /[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12}/i;
+  const dynamic = {
+    task: { goal: "答复", procedure: "流程", constraints: [], evidence: [] },
+    untrusted: [],
+    history: [],
+    latest: [{ source: "conversation" as const, trust: "untrusted" as const, body: "你好" }],
+  };
+  for (const skillId of [rawUuid, upperUuid]) {
+    const compiled = compile({
+      skills: [
+        { skill: skillId, name: "个人周报技能", description: "整理每周工作重点" },
+        { skill: "builtin:office:meeting-minutes", name: "会议纪要" },
+      ],
+      dynamic,
+    });
+    expect(compiled.slots[4]).toContain(compactUuid);
+    expect(compiled.slots[4]).toContain("builtin:office:meeting-minutes");
+    expect(compiled.slots[4]).not.toMatch(systemSlotUuidRe);
+    expect(compiled.layers?.[1]).toContain(compactUuid);
+    expect(compiled.layers?.[1]).not.toMatch(systemSlotUuidRe);
+    const staged = stageHarnessLayers(
+      {
+        platform: compiled.platform,
+        identity: compiled.slots[3],
+        six: compiled.six,
+        index: compiled.slots[4],
+      },
+      dynamic,
+    );
+    expect(staged[1]).toContain(compactUuid);
+    expect(staged[1]).not.toMatch(systemSlotUuidRe);
   }
 });

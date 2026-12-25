@@ -37,7 +37,7 @@ export async function switchBotComputer(
 ): Promise<{ bot: Bot; switched: boolean }> {
   const bot = await deps.repos.getBot(actor, botId);
   if (managed !== undefined) {
-    if (mode !== "team" || !(await managedDesktop(deps.prisma, actor, botId))) {
+    if (mode !== "team" || !(await managedDesktop(deps.prisma, actor, botId, { migrate: false }))) {
       throw new IsolationError();
     }
     const personalBots = await deps.prisma.bot.findMany({

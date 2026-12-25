@@ -14,7 +14,13 @@ import {
 import { estimateTokens } from "../intent/window.js";
 import { buildStepRequest } from "../schedule/step-request.js";
 import { defaultExpression, renderPersonaIdentity } from "./persona-prompt.js";
-import { fitDefaults, resolveRuntimeDefaults, virtualMode } from "./runtime-defaults.js";
+import {
+  compileDefaults,
+  currentSkillId,
+  fitDefaults,
+  resolveRuntimeDefaults,
+  virtualMode,
+} from "./runtime-defaults.js";
 import { skillProcedure, skillTimeTail } from "./skill-version.prompt.js";
 
 function fixture(main = true, instructions = "", stored = false, enabled = false) {
@@ -424,7 +430,7 @@ import { vi } from "vitest";
 import { digest } from "../intent/digest.js";
 import * as mount from "./mount.js";
 import { policyReadTool } from "./policy-read.js";
-import { phaseOneRuntime } from "./runtime.js";
+import { phaseOneRuntime, resolveSkill } from "./runtime.js";
 import { activeSources, sourceBasis } from "./source-guard.js";
 import * as tenant from "./tenant.js";
 
@@ -547,4 +553,61 @@ it("applies the published auto floor only to consequential calls and keeps stric
     expect(check("write_file", { layers: { ...layers, enterprise: { approvalFloor } } })).toBe(
       approvalFloor,
     );
+});
+
+it("compacts personal UUID skills in D4 for systemSlot and restores uuid:<32hex> in currentSkillId and resolveSkill", () => {
+  const rawUuid = "3a7544a2-5a32-4949-8be4-db1e4421293b";
+  const compactUuid = "uuid:3a7544a25a3249498be4db1e4421293b";
+  const digestHex = "a".repeat(64);
+  const [, identity, six, task, , untrusted, history, latest] = ex.initial.layers;
+  const { text: _, ...measure } = measurePosition(six!, 8192);
+  const ctx = { ...ex.before, position: { ...ex.before.position!, ...measure } };
+  const { compiled, projection } = compileDefaults({
+    d1: baselinePolicy,
+    six: six!,
+    style: identity,
+    compactStyle: identity,
+    skills: [
+      {
+        skill: rawUuid,
+        name: "个人周报技能",
+        description: "按固定模板整理周报",
+        revision: "1",
+        version: digestHex,
+        body: "# 个人周报技能\n按三段式输出周报。",
+      },
+    ],
+    basis: [ref("basis")],
+    terminal: false,
+    stage: true,
+    dynamic: { task, untrusted, history, latest },
+  });
+  expect(projection.d4).toContain(compactUuid);
+  expect(projection.d4).not.toContain(rawUuid);
+  expect(compiled.layers?.[1]).toContain(compactUuid);
+  expect(compiled.layers?.[1]).not.toContain(rawUuid);
+  const system = systemSlot(ctx, buildStepRequest(compiled.layers!, []));
+  expect(system).toContain(compactUuid);
+  expect(system).not.toContain(rawUuid);
+
+  const extracted = projection.d4.match(/uuid:[a-f0-9]{32}/i)?.[0];
+  expect(extracted).toBe(compactUuid);
+  expect(currentSkillId(extracted)).toBe(rawUuid);
+  expect(currentSkillId(extracted!.toUpperCase())).toBe(rawUuid);
+  expect(currentSkillId(`  ${extracted}  `)).toBe(rawUuid);
+  expect(currentSkillId(rawUuid)).toBe(rawUuid);
+  expect(currentSkillId("uuid:not-valid")).toBe("uuid:not-valid");
+
+  const mounted = [
+    {
+      name: "个人周报技能",
+      ref: { id: rawUuid, rev: "1", digest: digestHex },
+      body: "# 个人周报技能\n按三段式输出周报。",
+    },
+  ];
+  expect(resolveSkill({ skillId: extracted }, mounted)).toBe(mounted[0]);
+  expect(resolveSkill({ skillId: extracted!.toUpperCase() }, mounted)).toBe(mounted[0]);
+  expect(resolveSkill({ name: extracted }, mounted)).toBe(mounted[0]);
+  expect(resolveSkill({ skillId: extracted, name: "个人周报技能" }, mounted)).toBe(mounted[0]);
+  expect(() => resolveSkill({ skillId: "uuid:deadbeef" }, mounted)).toThrow();
 });

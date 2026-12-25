@@ -396,3 +396,42 @@ it("checks the fresh projection after the Bot lock for each send, including a re
     expect(f.calls.some((sql) => sql.includes("bot_dm"))).toBe(false);
   }
 });
+
+describe("public and project bot chat model lock", () => {
+  it.each(["model", "modelOverride", "modelId", "modelConnection"] as const)(
+    "rejects client-supplied %s with 403 on public and project bot private-chat sends",
+    async (field) => {
+      for (const isProject of [false, true]) {
+        const f = fixture();
+        if (isProject) {
+          f.state.live = false;
+          f.state.project = true;
+        }
+        const res = await f.post({
+          ...note,
+          nonce: randomUUID(),
+          [field]: "gpt-4o-tampered",
+        });
+        expect(res.status).toBe(403);
+        expect(await res.json()).toMatchObject({
+          error: expect.stringContaining("管理员统一配置"),
+        });
+        expect(
+          f.calls.some((sql) => sql.startsWith("INSERT INTO torchling_governance.bot_dm_turn")),
+        ).toBe(false);
+      }
+    },
+  );
+
+  it("writes NULL model_connection on public/project sends and never reads per-user chat_reply_choice", async () => {
+    const f = fixture();
+    const res = await f.post({ nonce: randomUUID(), text: "常规咨询" });
+    expect(res.status).toBe(202);
+    const insertSql = f.calls.find((sql) =>
+      sql.startsWith("INSERT INTO torchling_governance.bot_dm_turn"),
+    );
+    expect(insertSql).toBeTruthy();
+    expect(insertSql).toContain("NULL");
+    expect(insertSql).not.toContain("chat_reply_choice");
+  });
+});

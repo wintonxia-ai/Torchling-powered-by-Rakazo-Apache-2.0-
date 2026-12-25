@@ -102,7 +102,18 @@ describe("Torchling platform Bot templates", () => {
 
 it("groups new presets without turning old display aliases into grant keys", () => {
   const general = projectPresetCatalog();
-  expect(general.roles.map((x) => x.id)).toEqual(["J12", "J01", "J05", "J07", "J08", "J11"]);
+  expect(general.roles.map((x) => x.id)).toEqual([
+    "J12",
+    "J01",
+    "J05",
+    "J07",
+    "J08",
+    "J11",
+    "J17",
+    "J18",
+    "J19",
+    "J20",
+  ]);
   expect(general.anchor.roleId).toBe("ROLE-001");
   expect(general.styles.map((x) => x.name)).toEqual([
     "务实执行",
@@ -110,7 +121,7 @@ it("groups new presets without turning old display aliases into grant keys", () 
     "深度分析",
     "创意沟通",
   ]);
-  expect(general.organizations).toHaveLength(2);
+  expect(general.organizations.map((x) => x.id)).toEqual(["O06", "O03", "O05", "O07", "O08"]);
   expect(general.norms).toEqual(["N00", "N01", "N02"]);
   expect(JSON.stringify(general)).not.toMatch(/ROLE-01[0-4]/);
   const admin = projectPresetCatalog(true);

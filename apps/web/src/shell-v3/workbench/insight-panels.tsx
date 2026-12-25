@@ -8,11 +8,21 @@ import { useLayoutEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { TorchlingModal } from "../../components/TorchlingModal";
+import { useReplyProfile } from "../../lib/models/reply-model";
 import { useSave } from "../../lib/query/query";
+import type { PublicGuide } from "../../pages/shell/chat/PublicBotGuide";
+import type { Turn } from "../../pages/shell/chat/private-chat/history";
 import { Timestamp } from "../../pages/torchling/ConversationPanel";
 import type { HistoryAction } from "../../pages/torchling/history-jump";
 import { historyAction } from "../../pages/torchling/history-jump";
 import { finishCleanTopicReset, openCleanTopic } from "./clean-topic";
+import {
+  extractPublicBotSkills,
+  formatPublicModelPolicy,
+  PublicBotHistoryList,
+  PublicBotReadOnlyCards,
+  usePublicBotComposerSkills,
+} from "./public-bot-details";
 import { previewText } from "./service-previews";
 import { AccessLost, readWorkbench } from "./target";
 import type { Focus } from "./use-insight";
@@ -605,14 +615,90 @@ export function ServiceContext({
   uid,
   bot,
   projectId,
+  admin = false,
+  guide,
+  turns,
+  summary,
   onJump,
 }: {
   onJump?: () => void;
   uid: string;
   bot: string;
   projectId?: string;
+  admin?: boolean;
+  guide?: PublicGuide | null;
+  turns?: readonly Turn[];
+  summary?: string;
 }) {
-  return <ContextPanel onJump={onJump} focus={{ uid, bot, project: projectId, service: true }} />;
+  const focus: Focus = { uid, bot, project: projectId, service: true };
+  const query = useInsight<Runtime>(focus, "context");
+  const model = useReplyProfile(bot, projectId ?? null);
+  const composerSkills = usePublicBotComposerSkills(bot, !query.revoked);
+  const denied = query.revoked || query.error instanceof AccessLost;
+  if (denied) return null;
+  const runtime = query.data?.data;
+  const spaceId = query.data?.spaceId ?? "";
+  const duties = [
+    guide?.responsibilities,
+    guide?.description,
+    guide?.collaboration,
+    ...(runtime?.roles ?? []).flatMap((role) => [role.fields[1], role.fields[0]]),
+    runtime?.persona,
+  ].filter((value): value is string => Boolean(value?.trim()));
+  const uniqueDuties = [...new Set(duties)];
+  const skills = extractPublicBotSkills({
+    composerSkills,
+    roleSkillFields: (runtime?.roles ?? []).map((role) => role.fields[4]),
+  });
+  const standardVersion = runtime?.rules.find((rule) => rule.source === "企业规范")?.version;
+  return (
+    <div className="space-y-3 wrap-anywhere text-body-sm">
+      <PublicBotReadOnlyCards
+        duties={uniqueDuties}
+        skills={skills}
+        modelLabel={formatPublicModelPolicy(model.label, runtime?.audit.model)}
+        standardVersion={standardVersion}
+      />
+      {runtime ? (
+        <section aria-label="历史话题" data-testid="public-bot-history" className="space-y-2 pt-1">
+          <div className="flex items-center gap-1.5">
+            <History aria-hidden className="size-4 text-tone-gold" />
+            <SectionHeading variant="title">历史话题</SectionHeading>
+          </div>
+          {runtime.topics.length ? (
+            <div className="ms-1 border-s ps-3">
+              {runtime.topics.map((t) => (
+                <TopicCard
+                  key={t.id}
+                  item={t}
+                  focus={focus}
+                  conversation={runtime.conversationId ?? ""}
+                  onJump={onJump}
+                />
+              ))}
+            </div>
+          ) : (
+            <p className="text-label text-muted-foreground">首轮问答完成后会在这里归纳话题。</p>
+          )}
+        </section>
+      ) : (
+        <PublicBotHistoryList turns={turns} summary={summary} />
+      )}
+      {admin && runtime && (
+        <details
+          data-testid="admin-tech-diagnostics"
+          className="rounded-xl border border-dashed bg-muted/30 p-3"
+        >
+          <summary className="cursor-pointer text-label font-medium text-muted-foreground">
+            技术诊断（仅管理员）
+          </summary>
+          <div className="mt-3">
+            <CognitiveSummary data={runtime} space={spaceId} focus={focus} />
+          </div>
+        </details>
+      )}
+    </div>
+  );
 }
 export function ContextPanel({
   focus,

@@ -38,6 +38,9 @@ import {
   sourceBasis,
 } from "./source-guard.js";
 
+const COMPACT_UUID_SKILL_ID_RE =
+  /^uuid:([a-f0-9]{8})([a-f0-9]{4})([a-f0-9]{4})([a-f0-9]{4})([a-f0-9]{12})$/i;
+
 export function currentSkillId(value: unknown) {
   if (value === organizationCreator.name) return organizationCreator.id;
   if (
@@ -46,6 +49,12 @@ export function currentSkillId(value: unknown) {
     value === enterpriseNormDesigner.name
   )
     return enterpriseNormDesigner.id;
+  if (typeof value === "string") {
+    const compactUuid = COMPACT_UUID_SKILL_ID_RE.exec(value.trim());
+    if (compactUuid) {
+      return `${compactUuid[1]}-${compactUuid[2]}-${compactUuid[3]}-${compactUuid[4]}-${compactUuid[5]}`.toLowerCase();
+    }
+  }
   const canonical = Reflect.get(stageDb, "canonicalSkillId");
   return typeof value === "string" && typeof canonical === "function"
     ? (canonical(value) as string)

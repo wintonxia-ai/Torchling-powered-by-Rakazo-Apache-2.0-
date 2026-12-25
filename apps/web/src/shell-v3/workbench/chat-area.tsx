@@ -154,6 +154,18 @@ export function WorkbenchChatArea({
   const desk = useContext(DeskContext);
   const mail = useContext(MailContext);
   const space = spaces?.find((s) => s.id === active?.spaceId);
+  const spaceKind =
+    space && "kind" in space && typeof (space as { kind?: unknown }).kind === "string"
+      ? (space as { kind: string }).kind
+      : undefined;
+  const isSharedOrPublicBot = Boolean(
+    active &&
+      (spaces?.some((s) => s.privateBotChats && s.bots?.some((b) => b.id === active.id)) ||
+        space?.privateBotChats ||
+        space?.shared ||
+        spaceKind === "project" ||
+        spaceKind === "shared"),
+  );
 
   const epoch = navigationAccess().sessionEpoch;
   const waitingForTarget =
@@ -657,8 +669,12 @@ export function WorkbenchChatArea({
                       running={composerRunning}
                       enterToSend={enterToSend}
                       sendColors={userBubble}
+                      allowModelPicker={!isSharedOrPublicBot}
+                      allowWorkbenchModes={!isSharedOrPublicBot}
                       modelPicker={
-                        chatPreferences.composerModelPicker ? modelShortcuts.pickerProps : null
+                        !isSharedOrPublicBot && chatPreferences.composerModelPicker
+                          ? modelShortcuts.pickerProps
+                          : null
                       }
                       onBotSaved={handleBotSaved}
                       phoneCallsEnabled={

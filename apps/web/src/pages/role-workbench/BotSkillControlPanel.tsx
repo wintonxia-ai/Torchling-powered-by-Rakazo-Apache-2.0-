@@ -93,7 +93,11 @@ const source = {
   trained: "自建",
   custom: "自建",
 };
-const version = (item: Item) => source[item.sourceKind];
+const isMountableBuiltin = (skill: string) => /^builtin:(?:torchling|office):/i.test(skill.trim());
+const version = (item: Item) =>
+  isMountableBuiltin(item.skill) && item.sourceKind === "official"
+    ? "官方内置"
+    : source[item.sourceKind];
 
 type ProjectedSkill = {
   skill: string;
@@ -111,7 +115,8 @@ type Projection = {
 };
 const governance = (item: ProjectedSkill) => item.skill.trim().startsWith("platform:gov:");
 const protectedSkill = (item: Item) =>
-  /^(?:platform|builtin):/i.test(item.skill.trim()) || item.sourceKind === "platform_builtin";
+  item.sourceKind === "platform_builtin" ||
+  (/^(?:platform|builtin):/i.test(item.skill.trim()) && !isMountableBuiltin(item.skill));
 
 export function groupSkills(items: Row[], projection?: Projection) {
   const active = projection?.active ?? items.filter((row) => row.active && row.state === "enabled");

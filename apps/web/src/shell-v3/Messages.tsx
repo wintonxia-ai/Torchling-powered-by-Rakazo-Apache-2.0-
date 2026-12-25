@@ -1,5 +1,5 @@
 import { useTimeout } from "@rakazo/chat-ui/hooks";
-import { Badge, Button, Input, SectionHeading } from "@rakazo/ui-web";
+import { Badge, BotAvatar, Button, Input, SectionHeading } from "@rakazo/ui-web";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Bell,
@@ -16,12 +16,13 @@ import {
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Navigate, useSearchParams } from "react-router-dom";
 import { TorchlingModal } from "../components/TorchlingModal";
-import { useReplyProfile } from "../lib/models/reply-model";
 import { useSave } from "../lib/query/query";
 import { withSpaceHeaders } from "../lib/query/rpc";
 import { useEventListener } from "../lib/use-event-listener";
 import { MemberAvatar } from "../pages/settings/MemberAvatar";
 import { CompanyPrivateChat } from "../pages/shell/chat/CompanyPrivateChat";
+import type { PublicGuide } from "../pages/shell/chat/PublicBotGuide";
+import type { Turn } from "../pages/shell/chat/private-chat/history";
 import type { ConversationEntry, MessageFilter } from "../pages/torchling/bot-entries";
 import { ConversationPanel, useConversationPanel } from "../pages/torchling/ConversationPanel";
 import { Dialogue } from "../pages/torchling/Dialogue";
@@ -38,19 +39,11 @@ import { SpaceSwitcher } from "./Embedded";
 import { historyReason, useAccountHistory, useServiceStatus } from "./service-status";
 import { Divider, directoryStyle, PaneLayout } from "./workbench/columns";
 import { ServiceContext } from "./workbench/insight-panels";
+import { PublicBotServiceSummary } from "./workbench/public-bot-details";
 import { useServicePreviews } from "./workbench/service-previews";
 import type { Person, PublicBot } from "./workspace-context";
 import { useWorkspace } from "./workspace-context";
 
-function MessageModel({ bot, projectId }: { bot: string; projectId?: string }) {
-  const model = useReplyProfile(bot, projectId ?? null);
-  return (
-    <div className="flex justify-between gap-3 text-body-sm">
-      <span className="shrink-0 text-muted-foreground">模型</span>
-      <span className="wrap-anywhere text-end">{model.label}</span>
-    </div>
-  );
-}
 const filters = [
   ["all", "全部"],
   ["human", "同事"],
@@ -292,6 +285,17 @@ export function Messages() {
   const history = useAccountHistory(uid, activeSpaceId ? [] : [...bots.keys()].filter(inactive));
   // A revoked chat wins over a late preview until history explicitly reauthorizes it.
   const [blocked, setBlocked] = useState<ReadonlySet<string>>(() => new Set());
+  const [botMeta, setBotMeta] = useState<{
+    bot: string;
+    guide: PublicGuide | null;
+    turns: Turn[];
+  } | null>(null);
+  const onBotMeta = useCallback(
+    (meta: { bot: string; guide: PublicGuide | null; turns: Turn[] }) => {
+      setBotMeta(meta);
+    },
+    [],
+  );
   const onAccess = useCallback(
     (bot: string, allowed: boolean, retiredHistory?: boolean) => {
       const key = accessKey(bot);
@@ -718,6 +722,7 @@ export function Messages() {
                   hasPreview={!!active.summary}
                   retired={active.retired}
                   onAccess={onAccess}
+                  onMeta={onBotMeta}
                   projectId={active.projectId}
                   name={active.name}
                   headerActions={actions}
@@ -782,99 +787,157 @@ export function Messages() {
                 className="min-h-0 w-full shrink-0 space-y-3 overflow-y-auto border-s bg-dialog p-4 xl:w-(--desk-right)"
               >
                 <SectionHeading variant="title">会话详情</SectionHeading>
-                <div className="torch-card-elevated flex items-center gap-3 rounded-xl p-4">
-                  <MemberAvatar name={active.name} image={active.image ?? null} />
-                  <div>
-                    <p className="mb-1 break-words font-medium">{active.name}</p>
-                    <Badge variant={active.kind === "human" ? "sky" : "violet"}>
-                      {active.kind === "human"
-                        ? "同事"
-                        : active.projectId
-                          ? "项目 Bot"
-                          : "公共 Bot"}
-                    </Badge>
-                  </div>
-                </div>
-                {active.kind === "bot" && (
-                  <MessageModel bot={active.id} projectId={active.projectId} />
-                )}
-                {recent.isError && (
-                  <Button variant="ghost" size="sm" onClick={() => void recent.refetch()}>
-                    重新读取会话设置
-                  </Button>
-                )}
-                <Button
-                  variant="secondary"
-                  className="w-full"
-                  disabled={
-                    preference.pending || recent.isPending || recent.isFetching || recent.isError
-                  }
-                  onClick={() =>
-                    preference.run({
-                      target: active.id,
-                      kind: active.kind,
-                      field: "pinned",
-                      value: !active.pinned,
-                    })
-                  }
-                >
-                  <Pin />
-                  {active.pinned ? "取消置顶" : "置顶"}
-                </Button>
-                <Button
-                  variant="secondary"
-                  className="w-full"
-                  disabled={
-                    preference.pending || recent.isPending || recent.isFetching || recent.isError
-                  }
-                  onClick={() =>
-                    preference.run({
-                      target: active.id,
-                      kind: active.kind,
-                      field: "muted",
-                      value: !active.muted,
-                    })
-                  }
-                >
-                  {active.muted ? <Bell /> : <BellOff />}
-                  {active.muted ? "恢复通知" : "静音"}
-                </Button>
-                {active.kind === "human" ? (
-                  <DialogueDetails
-                    key={JSON.stringify([uid, activeSpaceId, active.id])}
-                    uid={uid}
-                    peer={active.id}
-                    onJump={() => {
-                      if (panel.compact) panel.setOpen(false);
-                    }}
-                  />
-                ) : (
-                  active.summary && (
-                    <div className="border-t pt-4">
-                      <SectionHeading variant="label">最近消息</SectionHeading>
-                      <p className="mt-2 break-words text-body-sm text-muted-foreground">
-                        {active.summary}
-                      </p>
-                    </div>
-                  )
-                )}
-                {active.kind === "bot" &&
-                  (data.admin ||
-                    (active.projectId &&
-                      data.spaces.some(
-                        (s) => s.id === active.projectId && s.kind === "project" && s.manager,
-                      ))) &&
-                  !blocked.has(accessKey(active.id)) && (
-                    <ServiceContext
-                      onJump={() => {
-                        if (panel.compact) panel.setOpen(false);
-                      }}
-                      key={active.id}
-                      uid={uid}
-                      bot={active.id}
-                      projectId={active.projectId}
-                    />
-                  )}
+                {(() => {
+                  const activeGuide =
+                    active.kind === "bot" && botMeta?.bot === active.id ? botMeta.guide : null;
+                  const activeTurns =
+                    active.kind === "bot" && botMeta?.bot === active.id ? botMeta.turns : undefined;
+                  const canInspectService = Boolean(
+                    active.kind === "bot" &&
+                      (data.admin ||
+                        (active.projectId &&
+                          data.spaces.some(
+                            (s) => s.id === active.projectId && s.kind === "project" && s.manager,
+                          ))),
+                  );
+                  return (
+                    <>
+                      <section
+                        aria-label="会话名片"
+                        className="torch-card-elevated space-y-3 rounded-2xl p-4"
+                      >
+                        <div className="flex items-start gap-3">
+                          <div className="shrink-0">
+                            {active.kind === "bot" && activeGuide ? (
+                              <BotAvatar
+                                size={44}
+                                identity={active.id}
+                                color={activeGuide.color}
+                                avatarSet={activeGuide.avatarSet}
+                              />
+                            ) : (
+                              <MemberAvatar name={active.name} image={active.image ?? null} />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1 space-y-1.5">
+                            <p
+                              data-testid="session-detail-name"
+                              className="break-words text-body-md font-semibold leading-snug"
+                            >
+                              {active.name}
+                            </p>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Badge variant={active.kind === "human" ? "sky" : "violet"}>
+                                {active.kind === "human"
+                                  ? "同事"
+                                  : active.projectId
+                                    ? "项目 Bot"
+                                    : "公共 Bot"}
+                              </Badge>
+                              {active.kind === "bot" && (
+                                <span className="inline-flex items-center gap-1 text-caption text-muted-foreground">
+                                  <span aria-hidden className="size-2 rounded-full bg-tone-jade" />
+                                  在线
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                        {recent.isError && (
+                          <Button variant="ghost" size="sm" onClick={() => void recent.refetch()}>
+                            重新读取会话设置
+                          </Button>
+                        )}
+                        <div data-testid="session-quick-actions" className="grid grid-cols-2 gap-2">
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            className="w-full"
+                            disabled={
+                              preference.pending ||
+                              recent.isPending ||
+                              recent.isFetching ||
+                              recent.isError
+                            }
+                            onClick={() =>
+                              preference.run({
+                                target: active.id,
+                                kind: active.kind,
+                                field: "pinned",
+                                value: !active.pinned,
+                              })
+                            }
+                          >
+                            <Pin className="size-3.5" />
+                            {active.pinned ? "取消置顶" : "置顶"}
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            className="w-full"
+                            disabled={
+                              preference.pending ||
+                              recent.isPending ||
+                              recent.isFetching ||
+                              recent.isError
+                            }
+                            onClick={() =>
+                              preference.run({
+                                target: active.id,
+                                kind: active.kind,
+                                field: "muted",
+                                value: !active.muted,
+                              })
+                            }
+                          >
+                            {active.muted ? (
+                              <Bell className="size-3.5" />
+                            ) : (
+                              <BellOff className="size-3.5" />
+                            )}
+                            {active.muted ? "恢复通知" : "静音"}
+                          </Button>
+                        </div>
+                      </section>
+                      {active.kind === "human" ? (
+                        <DialogueDetails
+                          key={JSON.stringify([uid, activeSpaceId, active.id])}
+                          uid={uid}
+                          peer={active.id}
+                          onJump={() => {
+                            if (panel.compact) panel.setOpen(false);
+                          }}
+                        />
+                      ) : (
+                        !blocked.has(accessKey(active.id)) &&
+                        (canInspectService ? (
+                          <ServiceContext
+                            onJump={() => {
+                              if (panel.compact) panel.setOpen(false);
+                            }}
+                            key={active.id}
+                            uid={uid}
+                            bot={active.id}
+                            projectId={active.projectId}
+                            admin={data.admin}
+                            guide={activeGuide}
+                            turns={activeTurns}
+                            summary={active.summary}
+                          />
+                        ) : (
+                          <PublicBotServiceSummary
+                            key={active.id}
+                            bot={active.id}
+                            projectId={active.projectId}
+                            guide={activeGuide}
+                            turns={activeTurns}
+                            summary={active.summary}
+                          />
+                        ))
+                      )}
+                    </>
+                  );
+                })()}
               </aside>
             </ConversationPanel>
           )}

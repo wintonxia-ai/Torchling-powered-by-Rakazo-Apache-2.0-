@@ -26,7 +26,7 @@ import { transactionAdapter } from "../stage-a/evolution/schemas.js";
 import type { WorkbenchRuntime } from "../torchling-workbench/index.js";
 import type { Channel } from "./composer-context.js";
 import { composerTopic, contextStatus } from "./composer-context.js";
-import { ComposerFailure, composerAction, publicPlan, spokenTeaching } from "./composer-plans.js";
+import { ComposerFailure, composerAction, spokenTeaching } from "./composer-plans.js";
 import { reviewDetails } from "./terminal-review.js";
 
 type Session = { actor: { userId: string; spaceId: string }; sessionId?: string | null };
@@ -307,11 +307,15 @@ export function mountComposer(
           if (!owner) throw new Denied();
         };
         if (interactive) {
-          if (c.req.header("x-rakazo-space-id") !== meta.spaceId) throw new Denied();
-          if (channel === "service" && action === "plan") {
-            await recheck();
-            return c.json(publicPlan(input));
+          if (channel === "service" || meta.kind === "shared" || meta.kind === "project") {
+            throw new ComposerFailure(
+              403,
+              action === "teach" || action === "confirm"
+                ? "公共服务或项目空间 Bot 不支持「教它做任务」，请在私人工作台操作"
+                : "公共服务或项目空间 Bot 不支持创建个人计划，请在私人工作台操作",
+            );
           }
+          if (c.req.header("x-rakazo-space-id") !== meta.spaceId) throw new Denied();
           if (channel !== "thread" || meta.kind !== "private" || !meta.canEdit) throw new Denied();
         }
         if (action === "compact" || interactive) await authorizeThread();

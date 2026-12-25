@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { flush } from "@rakazo/core/test-async";
 import { act } from "react";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { NativeSkillTraining } from "../components/integrations/native-skill-training";
 import { OfficialSkills } from "../components/integrations/official-skills";
@@ -145,4 +146,74 @@ it("retries only the missing engineering guide and renders the returned document
     "/api/v1/torchling/skill-center?guide=1",
     "/api/v1/torchling/skill-center?guide=1",
   ]);
+});
+
+it("opens Bot 自训练 directly via ?tab=training and jumps there from 自建技能 guidance", async () => {
+  let currentSearch = "";
+  function SearchProbe() {
+    currentSearch = useLocation().search;
+    return null;
+  }
+  request.mockImplementation(async (input) => {
+    const url =
+      typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    if (url.includes("/api/v1/torchling/personal-skills")) {
+      return Response.json({ items: [] });
+    }
+    return Response.json({ items: [] });
+  });
+
+  await act(async () =>
+    root.render(
+      <MemoryRouter initialEntries={["/w/capability/skills?tab=training"]}>
+        <SearchProbe />
+        <QueryUserProvider value="owner">
+          <SkillCenter bots={[]} openChat={vi.fn()} />
+        </QueryUserProvider>
+      </MemoryRouter>,
+    ),
+  );
+  await vi.waitFor(async () => {
+    await act(flush);
+    const trainingTab = [...host.querySelectorAll('[role="tab"]')].find(
+      (tab) => tab.textContent === "Bot 自训练",
+    );
+    expect(trainingTab?.getAttribute("aria-selected")).toBe("true");
+    expect(host.textContent).toContain("在对话中开发技能");
+  });
+
+  await act(async () => root.unmount());
+  root = createQueryRoot(host);
+  await act(async () =>
+    root.render(
+      <MemoryRouter initialEntries={["/w/capability/skills?tab=custom"]}>
+        <SearchProbe />
+        <QueryUserProvider value="owner">
+          <SkillCenter bots={[]} openChat={vi.fn()} />
+        </QueryUserProvider>
+      </MemoryRouter>,
+    ),
+  );
+  await vi.waitFor(async () => {
+    await act(flush);
+    const customTab = [...host.querySelectorAll('[role="tab"]')].find(
+      (tab) => tab.textContent === "自建技能",
+    );
+    expect(customTab?.getAttribute("aria-selected")).toBe("true");
+    expect(host.textContent).toContain("教它做任务");
+  });
+  const jumpButton = [...host.querySelectorAll("button")].find((button) =>
+    button.textContent?.includes("去「Bot 自训练」管理与删除"),
+  )!;
+  expect(jumpButton).toBeTruthy();
+  await act(async () => jumpButton.click());
+  await vi.waitFor(async () => {
+    await act(flush);
+    const trainingTab = [...host.querySelectorAll('[role="tab"]')].find(
+      (tab) => tab.textContent === "Bot 自训练",
+    );
+    expect(trainingTab?.getAttribute("aria-selected")).toBe("true");
+    expect(currentSearch).toBe("?tab=training");
+    expect(host.textContent).toContain("在对话中开发技能");
+  });
 });

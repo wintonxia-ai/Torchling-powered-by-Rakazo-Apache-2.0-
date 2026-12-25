@@ -12,7 +12,7 @@ export const mode = z.enum(["极速出稿", "日常均衡", "严谨复核", "团
 const level = z.literal([0, 25, 50, 75, 100]);
 const lines = z.array(text(400)).min(1).max(20);
 const keys = z.enum(["A", "B", "C", "D"]);
-const jobId = z.string().regex(/^J(?:0[1-9]|1[0-6])$/);
+const jobId = z.string().regex(/^J(?:0[1-9]|[1-9]\d)$/);
 const styleId = z.string().regex(/^P0[1-7]$/);
 const unique = (a: string[]) => new Set(a).size === a.length;
 export const persona = z.strictObject({
@@ -58,7 +58,7 @@ export const job = z.strictObject({
 });
 export const organization = z
   .strictObject({
-    id: z.string().regex(/^O0[1-6]$/),
+    id: z.string().regex(/^O(?:0[1-9]|1[0-9])$/),
     name: text(60),
     purpose: text(400),
     charter: text(4000),

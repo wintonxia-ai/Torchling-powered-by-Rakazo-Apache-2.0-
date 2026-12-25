@@ -559,6 +559,10 @@ it("separates defaults, optional packs and owner-only governance from precise hi
     "经营与市场研究员",
     "客户交付与服务专员",
     "财务与合规复核员",
+    "首席决策参谋官",
+    "红队挑刺与反向审查官",
+    "售前方案与报价风控官",
+    "品牌主笔与用户文档官",
   ]);
   expect(employee.filter((t) => t.family === "norms").map((t) => t.id)).toEqual([
     "N00",
@@ -574,7 +578,13 @@ it("separates defaults, optional packs and owner-only governance from precise hi
   ]);
   expect(
     employee.filter((t) => t.family === "ai-org-templates" && !t.pack).map((t) => t.design.name),
-  ).toEqual(["企业日常办公与运营组", "客户交付与项目服务组"]);
+  ).toEqual([
+    "企业日常办公与运营组",
+    "客户交付与项目服务组",
+    "个人高管参谋团",
+    "售前方案与商机风控组",
+    "企业治理与知识文档组",
+  ]);
   expect([...new Set(admin.flatMap((t) => (t.pack ? [t.pack] : [])))]).toEqual([
     "研发与工程",
     "增长与财法",
@@ -585,10 +595,189 @@ it("separates defaults, optional packs and owner-only governance from precise hi
     pack: "研发与工程",
     design: { name: "自动化执行工程师" },
   });
-  expect(JSON.stringify(admin)).not.toMatch(/P01|P05|P07|O05|OpenHands|SK-303/);
+  expect(JSON.stringify(admin)).not.toMatch(/P01|P05|P07|OpenHands|SK-303/);
   for (const row of [...admin, ...publicCatalog, ...platformCatalog]) {
     const ref = { kind: "platform", id: row.id, revision: row.revision } as const;
     expect(validPlatform(ref, row.family, row.design.base)).toBe(true);
     expect(validPlatform({ ...ref, revision: 99 }, row.family)).toBe(false);
   }
+});
+
+it("validates J17-J20 and O05/O07/O08 through catalogV2, previewV2 and workflow inputs without altering data.json", async () => {
+  const employee = publicPresetCatalog(false).platform;
+  const newRoles = ["J17", "J18", "J19", "J20"].map((id) => {
+    const found = employee.find((t) => t.family === "role-templates" && t.id === id);
+    expect(found).toBeDefined();
+    return found!;
+  });
+  expect(newRoles.map((r) => [r.id, r.design.name, r.design.base])).toEqual([
+    ["J17", "首席决策参谋官", "ROLE-003"],
+    ["J18", "红队挑刺与反向审查官", "ROLE-007"],
+    ["J19", "售前方案与报价风控官", "ROLE-002"],
+    ["J20", "品牌主笔与用户文档官", "ROLE-008"],
+  ]);
+
+  const newOrgs = ["O05", "O07", "O08"].map((id) => {
+    const found = employee.find((t) => t.family === "ai-org-templates" && t.id === id);
+    expect(found).toBeDefined();
+    return found!;
+  });
+  expect(newOrgs.map((o) => [o.id, o.design.name])).toEqual([
+    ["O05", "个人高管参谋团"],
+    ["O07", "售前方案与商机风控组"],
+    ["O08", "企业治理与知识文档组"],
+  ]);
+
+  // Sanitization check & workflow/seat invariants for O07/O08/O05 and J17-J20
+  const serialized = JSON.stringify([...newRoles, ...newOrgs]);
+  expect(serialized).not.toMatch(
+    /大庆|D6\s*302|shanghai-web|192\.168\.|100\.\d+\.\d+\.\d+|夏总|\bxwt\b|滑台|yansheng|rakazo/i,
+  );
+
+  const c = {
+    org: "org",
+    session: { sessionId: "sid", actor: { userId: "owner", spaceId: "home" } } as Session,
+    tx: {
+      $queryRaw: vi.fn().mockResolvedValue([{ ok: "org" }]),
+    } as unknown as Prisma.TransactionClient,
+    invoke: async () => ({ editable: false, items: [] }),
+  };
+
+  // catalogV2 exposes all 4 new jobs and 3 orgs
+  const listed = (await libraryCommand(c, { action: "catalogV2" })) as {
+    platform: { id: string; family: string }[];
+  };
+  for (const id of ["J17", "J18", "J19", "J20"]) {
+    expect(listed.platform.some((x) => x.family === "role-templates" && x.id === id)).toBe(true);
+  }
+  for (const id of ["O05", "O07", "O08"]) {
+    expect(listed.platform.some((x) => x.family === "ai-org-templates" && x.id === id)).toBe(true);
+  }
+
+  // previewV2 succeeds for J17-J20 (attached to a persona) and for O05/O07/O08 teams
+  const personaRef = exactRef(employee.find((t) => t.family === "bot-templates")!);
+  for (const roleItem of newRoles) {
+    const preview = await libraryCommand(
+      c,
+      v2.parse({
+        action: "previewV2",
+        ref: personaRef,
+        target: {
+          type: "bot",
+          name: roleItem.design.name,
+          mode: "日常均衡",
+          position: exactRef(roleItem),
+        },
+      }),
+    );
+    expect(preview).toMatchObject({
+      preview: { stage: "assigned", job: { id: roleItem.id } },
+    });
+  }
+  for (const orgItem of newOrgs) {
+    const p = orgItem.payload;
+    if (!("seats" in p)) throw Error("missing seats");
+    expect(new Set(p.seats.map((s) => s.positionId)).size).toBe(4);
+    expect(p.nodes.map((n) => n.seat).join("")).toBe("ABCDA");
+    const preview = await libraryCommand(
+      c,
+      v2.parse({
+        action: "previewV2",
+        ref: exactRef(orgItem),
+        target: {
+          type: "team",
+          name: p.name,
+          members: ["A", "B", "C", "D"].map((key) => ({
+            key,
+            name: `成员${key}`,
+            mode: "日常均衡",
+          })),
+        },
+      }),
+    );
+    expect(preview).toHaveProperty("previewDigest");
+    const members = p.seats.map(({ key }) => ({
+      key,
+      name: `成员${key}`,
+      mode: "日常均衡" as const,
+      bot: `bot-${key}`,
+      link: 0,
+      membership: randomUUID(),
+    }));
+    const group = teamInput(p, { type: "team", name: p.name, members }, randomUUID());
+    expect(group.members).toHaveLength(4);
+    const plan = workflowInput(p, members, randomUUID(), p.name, 1, true);
+    expect(plan.nodes).toHaveLength(5);
+  }
+
+  // Verify applyV2 works end-to-end for J17 (首席决策参谋官)
+  vi.stubEnv("TORCHLING_PUBLIC_LIBRARY_WRITE", "1");
+  try {
+    const j17Ref = exactRef(newRoles[0]!);
+    const applyTarget = {
+      type: "bot" as const,
+      name: "参谋长",
+      mode: "日常均衡" as const,
+      position: j17Ref,
+    };
+    const applyTx = {
+      $queryRaw: async (parts: TemplateStringsArray) => {
+        const q = parts.join(" ");
+        if (q.includes("set_config")) return [{ ok: "org" }];
+        if (q.includes("public_library_receipts")) return [];
+        if (q.includes("workspace_private_bot"))
+          return [{ main: false, name: applyTarget.name, instructions: "", skill_disabled: true }];
+        if (q.includes("computerSwitching")) return [{ id: "bot-j17" }];
+        if (q.includes("current_setting")) return [{ bot: "", thread: "" }];
+        if (q.includes("personal_command")) return [{ value: { id: "pos-j17", revision: 1 } }];
+        if (q.includes("gov_save_roles")) return [{ revision: 1 }];
+        if (q.includes("ai_organizations") || q.includes("gov_private_roles")) return [];
+        throw Error(`unexpected fixture call: ${q}`);
+      },
+      $queryRawUnsafe: async (q: string) => {
+        if (q.includes("set_config")) return [{}];
+        if (q.includes("RETURNING personality_revision")) return [{ rev: "1" }];
+        if (q.includes("current_setting")) return [{ bot: "", thread: "" }];
+        if (q.includes("six_levels") || q.includes("to_regclass")) return [];
+        throw Error(`unexpected schedule call: ${q}`);
+      },
+      $executeRaw: async () => 1,
+      deploymentSettings: { findUnique: async () => null },
+      computer: {
+        findUnique: async () => null,
+        upsert: async ({ create }: { create: object }) => ({ id: "computer", ...create }),
+      },
+      bot: { create: async () => ({ id: "bot-j17" }), update: async () => ({}) },
+    } as unknown as Prisma.TransactionClient;
+    const applyCtx = {
+      org: "org",
+      session: { sessionId: "sid", actor: { userId: "owner", spaceId: "home" } } as Session,
+      tx: applyTx,
+      invoke: async (op: object) =>
+        Reflect.get(op, "action") === "catalog" ? { editable: false, items: [] } : { team: null },
+    };
+    const preview17 = await libraryCommand(
+      applyCtx,
+      v2.parse({ action: "previewV2", ref: personaRef, target: applyTarget }),
+    );
+    const applied17 = await libraryCommand(
+      applyCtx,
+      v2.parse({
+        action: "applyV2",
+        ref: personaRef,
+        target: applyTarget,
+        requestId: randomUUID(),
+        previewDigest: Reflect.get(preview17, "previewDigest"),
+        confirm: true,
+      }),
+    );
+    expect(applied17).toMatchObject({ stage: "assigned", bot: "bot-j17", revision: 1 });
+  } finally {
+    vi.unstubAllEnvs();
+  }
+
+  // Verify the original 24 snapshots in data.json remain completely intact
+  expect(publicCatalog).toHaveLength(24);
+  expect(source.families["role-templates"]).toHaveLength(10);
+  expect(source.families["ai-org-templates"]).toHaveLength(5);
 });

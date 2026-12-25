@@ -281,3 +281,74 @@ it.each(["project", "service", "interrupted"])(
     expect(complete).toHaveBeenCalledWith(expect.anything(), saved, frames.length + 1);
   },
 );
+
+it("ignores stale model_connection on public service turns and keeps platform policy routing", async () => {
+  const stop = new AbortController();
+  const modelQueryParams: unknown[][] = [];
+  const turn = {
+    seq: "1",
+    conversation: "dm",
+    prompt: "hello",
+    model_connection: "tampered-user-choice",
+    bot: "pub-bot",
+    member_id: "member",
+    org: "org",
+    space: "space",
+  };
+  const connection = {
+    id: "default-org-model",
+    provider: "openai-compatible",
+    modelId: "deepseek-chat",
+  };
+  const query = async (sql: string, params: unknown[] = []) => {
+    if (sql.includes("FOR UPDATE OF t")) return { rows: [turn] };
+    if (sql.includes("platform_reply_models")) {
+      modelQueryParams.push(params);
+      return { rows: [connection] };
+    }
+    if (sql.includes("public_chat_state"))
+      return { rows: [{ space: turn.space, project: false }], rowCount: 1 };
+    return { rows: [] };
+  };
+  const pool = { query, connect: async () => ({ query, release: vi.fn() }) } as unknown as Pool;
+  const complete = vi.fn(async () => stop.abort());
+  const live: PrivateLive = {
+    claim: async () => ({
+      runRef: "run",
+      epoch: "1",
+      signal: stop.signal,
+      authorize: async () => true,
+      emit: vi.fn(),
+      release: vi.fn(),
+      finish: async () => true,
+      complete,
+    }),
+  };
+  vi.spyOn(db, "boundTorchSkills").mockResolvedValue([]);
+  vi.spyOn(adapters, "resolveOrganizationModelKey").mockResolvedValue({
+    connectionId: `organization:${connection.id}`,
+    billing: "organization",
+    redact: [],
+  });
+  vi.spyOn(db, "recordUsage").mockResolvedValue(undefined);
+  const dispatch = vi.spyOn(adapters, "runTorchlingTurn").mockImplementation(async function* () {
+    yield { type: "done" as const, text: "ok" };
+  });
+  await runPrivateChats(
+    pool,
+    { describe: () => ({ capabilities: { scripted: true } }) } as unknown as AgentRuntime,
+    {
+      prisma: {} as PrismaClient,
+      secretStore: {} as SecretStore,
+      mcpAllowPrivateEndpoint: false,
+      live,
+      leasePool: pool,
+    },
+    stop.signal,
+    () => {
+      throw Error("unexpected worker failure");
+    },
+  );
+  expect(modelQueryParams).toEqual([["org", null]]);
+  expect(dispatch.mock.calls[0]?.[1]).toMatchObject({ directModel: false });
+});

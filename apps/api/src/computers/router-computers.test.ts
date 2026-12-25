@@ -1157,4 +1157,500 @@ describe("M-25 managed desktop boot and thread snapshot consistency", () => {
       managedSpy.mockRestore();
     }
   });
+
+  it("W3C-BING-LEGACY-DEDICATED: personal sub-bot inherits running legacy dedicated status and thread snapshot without starting a second container, and stopped legacy converges cleanly", async () => {
+    vi.stubEnv("NODE_ENV", "test");
+    vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+    vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "acme-org");
+    vi.stubEnv("SANDBOX_PROVIDER", "docker");
+    const db = await import("@rakazo/db");
+    const { threadSnapshot } = await import("../threads/thread-snapshot.js");
+    const actor = {
+      userId: "user-bing",
+      spaceId: "space-private-bing",
+      email: "bing@rakazo.test",
+      isDeploymentOwner: false,
+    };
+    const legacyKey = db.legacyDesktopSetting(actor, "bot-bing-main", "comp-ded-bing").setting;
+    const overrides = new Set<string>([legacyKey]);
+    const dedComp = {
+      id: "comp-ded-bing",
+      spaceId: "space-private-bing",
+      userId: "user-bing",
+      kind: "docker",
+      scope: "dedicated",
+      scopeKey: "bot:bot-bing-main",
+      homeKey: "bot-bing-main",
+      homeRevision: "rev-1",
+      state: "running",
+      providerRef: "ctr-ded-live" as string | null,
+      controlHolder: "none",
+      controlLeaseId: null,
+      controlLeaseExpiresAt: null,
+      controlBotId: null,
+      maintenanceId: null,
+      screenGeneration: 1,
+    };
+    const teamComp = {
+      id: "comp-team-bing",
+      spaceId: "space-private-bing",
+      userId: "user-bing",
+      kind: "docker",
+      scope: "team",
+      scopeKey: "team:space-private-bing:user-bing",
+      homeKey: "team-bing",
+      homeRevision: "empty",
+      state: "stopped",
+      providerRef: null as string | null,
+      controlHolder: "none",
+      controlLeaseId: null,
+      controlLeaseExpiresAt: null,
+      controlBotId: null,
+      maintenanceId: null,
+      screenGeneration: 1,
+    };
+    const botRows = new Map([
+      [
+        "bot-bing-main",
+        {
+          id: "bot-bing-main",
+          name: "Torchling · 丙",
+          spaceId: "space-private-bing",
+          userId: "user-bing",
+          screenGeneration: 1,
+          thread: { id: "thread-main" },
+          computerId: dedComp.id,
+        },
+      ],
+      [
+        "bot-bing-sub",
+        {
+          id: "bot-bing-sub",
+          name: "个人副助手",
+          spaceId: "space-private-bing",
+          userId: "user-bing",
+          screenGeneration: 1,
+          thread: { id: "thread-sub" },
+          computerId: teamComp.id,
+        },
+      ],
+    ]);
+    const computers = new Map([
+      [dedComp.id, dedComp],
+      [teamComp.id, teamComp],
+    ]);
+    const startSpy = vi.fn();
+    const ensureLayoutSpy = vi.fn(async () => undefined);
+
+    const tx = {
+      $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const sql = strings.join("?");
+        if (sql.includes("FROM threads")) return [{ id: String(values[0]) }];
+        if (sql.includes("FOR UPDATE")) {
+          const comp = computers.get(String(values[0]));
+          return comp ? [comp] : [];
+        }
+        return [];
+      }),
+      message: { findMany: vi.fn(async () => []) },
+      event: { findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      run: { findFirst: vi.fn(async () => null), findMany: vi.fn(async () => []) },
+      spaceMember: { count: vi.fn(async () => 1) },
+      computer: {
+        findUnique: vi.fn(async ({ where }: { where: { id?: string; scopeKey?: string } }) => {
+          for (const c of computers.values()) {
+            if (
+              (where.id && c.id === where.id) ||
+              (where.scopeKey && c.scopeKey === where.scopeKey)
+            )
+              return c;
+          }
+          return null;
+        }),
+        upsert: vi.fn(async () => teamComp),
+      },
+      computerExecutionLease: {
+        findUnique: vi.fn(async () => null),
+        findFirst: vi.fn(async () => null),
+      },
+      bot: {
+        findFirst: vi.fn(
+          async ({ where }: { where: { id?: string; computerSwitching?: boolean } }) => {
+            if (where.computerSwitching) return null;
+            const row = where.id ? botRows.get(where.id) : undefined;
+            if (!row) return null;
+            return { ...row, computer: computers.get(row.computerId) ?? null };
+          },
+        ),
+        findMany: vi.fn(async () => []),
+        updateMany: vi.fn(async ({ data }: { data: { computerId: string } }) => {
+          for (const b of botRows.values()) b.computerId = data.computerId;
+          return { count: botRows.size };
+        }),
+      },
+      spaceSettingOverride: {
+        findUnique: vi.fn(
+          async ({ where }: { where: { spaceId_userId_setting: { setting: string } } }) =>
+            overrides.has(where.spaceId_userId_setting.setting)
+              ? { setting: where.spaceId_userId_setting.setting }
+              : null,
+        ),
+        findMany: vi.fn(async () => [...overrides].map((setting) => ({ setting }))),
+        deleteMany: vi.fn(
+          async ({ where }: { where: { setting?: { startsWith?: string; not?: string } } }) => {
+            for (const key of [...overrides]) {
+              if (
+                (!where.setting?.startsWith || key.startsWith(where.setting.startsWith)) &&
+                (!where.setting?.not || key !== where.setting.not)
+              ) {
+                overrides.delete(key);
+              }
+            }
+            return { count: 1 };
+          },
+        ),
+        upsert: vi.fn(async ({ create }: { create: { setting: string } }) => {
+          overrides.add(create.setting);
+          return create;
+        }),
+      },
+    };
+    const prisma = {
+      ...tx,
+      $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const sql = strings.join("?");
+        if (sql.includes("visible_workspaces")) {
+          return [{ id: "space-private-bing", kind: "private", manager: true }];
+        }
+        const [org, spaceId, userId, botId] = values.map(String);
+        if (org !== "acme-org" || spaceId !== "space-private-bing" || userId !== "user-bing")
+          return [];
+        if (sql.includes("legacyBotId")) {
+          const out = [];
+          for (const b of botRows.values()) {
+            const comp = computers.get(b.computerId);
+            if (comp?.scope === "dedicated") {
+              out.push({
+                legacyBotId: b.id,
+                legacyComputerId: comp.id,
+                legacyState: comp.state,
+                legacyMaintenanceId: comp.maintenanceId,
+                legacyControlHolder: comp.controlHolder,
+                legacyControlLeaseId: comp.controlLeaseId,
+                legacyControlLeaseExpiresAt: comp.controlLeaseExpiresAt,
+                legacySwitching: false,
+              });
+            }
+          }
+          return out;
+        }
+        const bot = botRows.get(botId!);
+        if (!bot) return [];
+        const botComp = computers.get(bot.computerId)!;
+        return [
+          {
+            teamId: teamComp.id,
+            botComputerId: botComp.id,
+            botComputerScope: botComp.scope,
+          },
+        ];
+      }),
+      $transaction: vi.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)),
+    } as unknown as PrismaClient;
+
+    const handler = new RPCHandler(
+      createRouter({
+        prisma,
+        sandbox: {
+          start: startSpy,
+          exec: vi.fn(async () => ({ stdout: "", stderr: "", exitCode: 0 })),
+          ensureWorkspaceLayout: ensureLayoutSpy,
+        },
+        jobs: { enqueue: vi.fn(), cancel: vi.fn() },
+        env: {
+          defaultProvider: "fake",
+          defaultModel: "fake-model",
+          sandboxProvider: "docker",
+          webOrigin: "http://127.0.0.1:5173",
+          screenProxySecret: "test-secret",
+        },
+      } as unknown as RouterDeps),
+      {
+        clientInterceptors: [onError((error, { path }) => handleRpcError(error, path))],
+      },
+    );
+
+    try {
+      // 1. Running legacy dedicated main bot -> sub-bot status and snapshot immediately reflect enabled=true & running.
+      const statusRes = await handle(
+        handler,
+        new Request("http://127.0.0.1/rpc/computer/status", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ json: { botId: "bot-bing-sub" } }),
+        }),
+        { prefix: "/rpc", context: { actor } },
+      );
+      expect(statusRes.status).toBe(200);
+      await expect(statusRes.json()).resolves.toMatchObject({
+        json: {
+          botId: "bot-bing-sub",
+          state: "running",
+          screenAvailable: true,
+          managedDesktop: { enabled: true },
+        },
+      });
+
+      const liveSnapshot = await threadSnapshot(
+        { prisma },
+        {
+          kind: "bot",
+          botId: "bot-bing-sub",
+          threadId: "thread-sub",
+          bot: {
+            id: "bot-bing-sub",
+            name: "个人副助手",
+            spaceId: "space-private-bing",
+            computer: { id: teamComp.id },
+          },
+        } as never,
+        actor.userId,
+      );
+      expect(liveSnapshot.computer).toMatchObject({
+        state: "running",
+        screenAvailable: true,
+        managedDesktop: { enabled: true },
+      });
+      expect(startSpy).not.toHaveBeenCalled();
+
+      // 2. Once legacy dedicated stops -> sub-bot status lazily converges both bots to team without starting container.
+      dedComp.state = "stopped";
+      dedComp.providerRef = null;
+      const stoppedRes = await handle(
+        handler,
+        new Request("http://127.0.0.1/rpc/computer/status", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ json: { botId: "bot-bing-sub" } }),
+        }),
+        { prefix: "/rpc", context: { actor } },
+      );
+      expect(stoppedRes.status).toBe(200);
+      await expect(stoppedRes.json()).resolves.toMatchObject({
+        json: {
+          botId: "bot-bing-sub",
+          mode: "team",
+          state: "stopped",
+          managedDesktop: { enabled: true },
+        },
+      });
+      expect(botRows.get("bot-bing-main")?.computerId).toBe(teamComp.id);
+      expect(botRows.get("bot-bing-sub")?.computerId).toBe(teamComp.id);
+      expect([...overrides]).toEqual([`managed-desktop:${JSON.stringify([teamComp.id])}`]);
+      expect(startSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("W3C-DING-VAULT-BOTS: restricts vault.bots, vault.list, and vault.put strictly to zero-peer personal space bots in enterprise mode", async () => {
+    vi.stubEnv("NODE_ENV", "test");
+    vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+    vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "acme-org");
+
+    const personalActor = {
+      userId: "user-ding",
+      spaceId: "space-home-ding",
+      email: "ding@rakazo.test",
+      isDeploymentOwner: false,
+    };
+    const projectActor = {
+      userId: "user-ding",
+      spaceId: "space-project-500kw",
+      email: "ding@rakazo.test",
+      isDeploymentOwner: false,
+    };
+
+    const vaultCredentialFindMany = vi.fn(async () => []);
+    const prisma = {
+      $queryRaw: vi.fn(async (strings: TemplateStringsArray, ...values: unknown[]) => {
+        const sql = strings.join("?");
+        if (sql.includes("visible_workspaces")) {
+          return [
+            { id: "space-home-ding", kind: "private", manager: true },
+            { id: "space-project-500kw", kind: "project", manager: true },
+          ];
+        }
+        // isPersonalVaultScope checks
+        if (sql.includes("AS allowed")) {
+          const vals = values.map(String);
+          const hasProjectSpace = vals.includes("space-project-500kw");
+          const hasNonPersonalBot =
+            vals.includes("bot-project-500kw") || vals.includes("bot-public-svc");
+          return [{ allowed: !hasProjectSpace && !hasNonPersonalBot }];
+        }
+        // vault.bots enterprise personal space query
+        if (sql.includes('s.name AS "spaceName"')) {
+          const vals = values.map(String);
+          if (!vals.includes("space-home-ding")) return [];
+          return [
+            {
+              id: "bot-ding-main",
+              name: "Torchling · 丁",
+              color: "#3b82f6",
+              avatarSet: "classic",
+              spaceId: "space-home-ding",
+              spaceName: "丁的私人空间",
+            },
+            {
+              id: "bot-ding-sub",
+              name: "个人副助手",
+              color: "#10b981",
+              avatarSet: "classic",
+              spaceId: "space-home-ding",
+              spaceName: "丁的私人空间",
+            },
+          ];
+        }
+        return [];
+      }),
+      member: { findFirst: vi.fn(async () => ({ id: "member-ding-admin" })) },
+      spaceMember: { findMany: vi.fn(async () => []) },
+      spaceSettingOverride: {
+        findMany: vi.fn(async () => []),
+        findUnique: vi.fn(async () => null),
+      },
+      vaultCredential: { findMany: vaultCredentialFindMany },
+      bot: {
+        findFirst: vi.fn(async ({ where }: { where: { id: string; spaceId: string } }) => ({
+          id: where.id,
+          spaceId: where.spaceId,
+          userId: "user-ding",
+          thread: { id: "t-1" },
+          computer: null,
+        })),
+      },
+    } as unknown as PrismaClient;
+
+    const handler = new RPCHandler(
+      createRouter({
+        prisma,
+        sandbox: {},
+        jobs: { enqueue: vi.fn(), cancel: vi.fn() },
+        secrets: { get: vi.fn(), put: vi.fn(), delete: vi.fn() },
+        events: {},
+        env: {
+          defaultProvider: "fake",
+          defaultModel: "fake-model",
+          sandboxProvider: "docker",
+          webOrigin: "http://127.0.0.1:5173",
+          screenProxySecret: "test-secret",
+        },
+      } as unknown as RouterDeps),
+      {
+        clientInterceptors: [onError((error, { path }) => handleRpcError(error, path))],
+      },
+    );
+
+    try {
+      // 1. Personal space vault.bots returns ONLY personal space active personal bots (zero project / public bots).
+      const personalBotsRes = await handle(
+        handler,
+        new Request("http://127.0.0.1/rpc/vault/bots", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ json: {} }),
+        }),
+        { prefix: "/rpc", context: { actor: personalActor } },
+      );
+      expect(personalBotsRes.status).toBe(200);
+      const personalBotsJson = (await personalBotsRes.json()) as {
+        json: Array<{ id: string; spaceId: string }>;
+      };
+      expect(personalBotsJson.json.map((b) => b.id)).toEqual(["bot-ding-main", "bot-ding-sub"]);
+      expect(personalBotsJson.json.every((b) => b.spaceId === "space-home-ding")).toBe(true);
+
+      // 2. Multi-person project space (500kW): vault.bots -> [], vault.list -> [], vault.put -> 403 FORBIDDEN.
+      const projectBotsRes = await handle(
+        handler,
+        new Request("http://127.0.0.1/rpc/vault/bots", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ json: {} }),
+        }),
+        { prefix: "/rpc", context: { actor: projectActor } },
+      );
+      expect(projectBotsRes.status).toBe(200);
+      await expect(projectBotsRes.json()).resolves.toEqual({ json: [] });
+
+      const projectListRes = await handle(
+        handler,
+        new Request("http://127.0.0.1/rpc/vault/list", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ json: {} }),
+        }),
+        { prefix: "/rpc", context: { actor: projectActor } },
+      );
+      expect(projectListRes.status).toBe(200);
+      await expect(projectListRes.json()).resolves.toEqual({ json: [] });
+      expect(vaultCredentialFindMany).not.toHaveBeenCalled();
+
+      const projectPutRes = await handle(
+        handler,
+        new Request("http://127.0.0.1/rpc/vault/put", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            json: {
+              destination: {
+                origin: "https://portal.example.com",
+                auth: { type: "login", username: "ding@example.com" },
+              },
+              value: "secret-pass",
+              title: "门户登录",
+            },
+          }),
+        }),
+        { prefix: "/rpc", context: { actor: projectActor } },
+      );
+      expect(projectPutRes.status).toBe(403);
+
+      // 3. Passing a non-personal/public botId to vault.put or botSecrets.list is also blocked.
+      const publicBotPutRes = await handle(
+        handler,
+        new Request("http://127.0.0.1/rpc/vault/put", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            json: {
+              destination: {
+                origin: "https://portal.example.com",
+                auth: { type: "login", username: "ding@example.com" },
+              },
+              value: "secret-pass",
+              title: "门户登录",
+              botIds: ["bot-public-svc"],
+            },
+          }),
+        }),
+        { prefix: "/rpc", context: { actor: personalActor } },
+      );
+      expect(publicBotPutRes.status).toBe(403);
+
+      const publicBotSecretsListRes = await handle(
+        handler,
+        new Request("http://127.0.0.1/rpc/botSecrets/list", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ json: { botId: "bot-public-svc" } }),
+        }),
+        { prefix: "/rpc", context: { actor: personalActor } },
+      );
+      expect(publicBotSecretsListRes.status).toBe(200);
+      await expect(publicBotSecretsListRes.json()).resolves.toEqual({ json: [] });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
 });

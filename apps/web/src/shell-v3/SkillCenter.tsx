@@ -1,8 +1,10 @@
 import type { Bot } from "@rakazo/contracts";
 import { refreshQueriesAfterSignal } from "@rakazo/core";
+import { Button } from "@rakazo/ui-web";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@rakazo/ui-web/components/ui/tabs";
 import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect } from "react";
+import { useCallback, useEffect, useState } from "react";
+import { useInRouterContext, useSearchParams } from "react-router-dom";
 import { BotTrainingIndex } from "../components/integrations/native-skill-training";
 import { OfficialSkills } from "../components/integrations/official-skills";
 import { enterpriseUI } from "../lib/enterprise";
@@ -15,14 +17,27 @@ import { useEnterpriseAdmin } from "./enterprise-access";
 import { OrgCreator } from "./workbench/OrgCreator";
 import { usePersonalBotKind } from "./workspace-context";
 
-export function SkillCenter({
-  bots,
-  activeBotId,
-  openChat,
-}: {
+type SkillCenterTab = "official" | "custom" | "training";
+
+type SkillCenterProps = {
   bots: Bot[];
   activeBotId?: string;
   openChat: (bot: Bot) => void;
+};
+
+function parseSkillCenterTab(value: string | null): SkillCenterTab {
+  return value === "official" || value === "custom" || value === "training" ? value : "official";
+}
+
+function SkillCenterView({
+  bots,
+  activeBotId,
+  openChat,
+  activeTab,
+  onTabChange,
+}: SkillCenterProps & {
+  activeTab: SkillCenterTab;
+  onTabChange: (tab: SkillCenterTab) => void;
 }) {
   const queries = useSpaceQueries();
   const user = useQueryUserId();
@@ -57,7 +72,10 @@ export function SkillCenter({
   return (
     <Tabs
       key={JSON.stringify([user, space, admin])}
-      defaultValue="official"
+      value={activeTab}
+      onValueChange={(value) =>
+        onTabChange(parseSkillCenterTab(typeof value === "string" ? value : null))
+      }
       className="mx-auto w-full min-w-0 max-w-6xl gap-5 p-4 md:p-6"
     >
       <TabsList aria-label="技能来源">
@@ -71,7 +89,13 @@ export function SkillCenter({
         )}
         <OfficialSkills defaultExpandBuiltins />
       </TabsContent>
-      <TabsContent value="custom">
+      <TabsContent value="custom" className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/40 px-3.5 py-2 text-body-sm text-muted-foreground">
+          <span>在对话中通过「教它做任务」保存的个人技能统一收纳在「Bot 自训练」中。</span>
+          <Button type="button" variant="outline" size="sm" onClick={() => onTabChange("training")}>
+            去「Bot 自训练」管理与删除
+          </Button>
+        </div>
         <AgentSkills sourceFilter="user" canCreate={!enterpriseUI() || admin} />
       </TabsContent>
       <TabsContent value="training">
@@ -79,4 +103,33 @@ export function SkillCenter({
       </TabsContent>
     </Tabs>
   );
+}
+
+function RoutedSkillCenter(props: SkillCenterProps) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab = parseSkillCenterTab(searchParams.get("tab"));
+  const handleTabChange = useCallback(
+    (nextTab: SkillCenterTab) => {
+      const next = new URLSearchParams(searchParams);
+      if (nextTab === "official") next.delete("tab");
+      else next.set("tab", nextTab);
+      setSearchParams(next, { replace: true });
+    },
+    [searchParams, setSearchParams],
+  );
+  return <SkillCenterView {...props} activeTab={activeTab} onTabChange={handleTabChange} />;
+}
+
+function StandaloneSkillCenter(props: SkillCenterProps) {
+  const [activeTab, setActiveTab] = useState<SkillCenterTab>(() =>
+    parseSkillCenterTab(
+      typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("tab") : null,
+    ),
+  );
+  return <SkillCenterView {...props} activeTab={activeTab} onTabChange={setActiveTab} />;
+}
+
+export function SkillCenter(props: SkillCenterProps) {
+  const inRouter = useInRouterContext();
+  return inRouter ? <RoutedSkillCenter {...props} /> : <StandaloneSkillCenter {...props} />;
 }

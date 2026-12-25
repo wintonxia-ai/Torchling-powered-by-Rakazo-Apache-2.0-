@@ -79,6 +79,8 @@ export const LARGE_PASTE_THRESHOLD = 4_000;
 const ATTACHMENT_ACCEPT = attachmentPickerAccept(navigator.userAgent);
 const COMPOSER_TEXT = "rk-scroll whitespace-pre-wrap break-words px-0.5 py-0.5 text-body-lg";
 type ComposerProps = ComposerInputProps & {
+  /** False for public service Bots and shared project space Bots. */
+  allowWorkbenchModes?: boolean;
   /** The chat's model, shown beside Send when the person turned that on. */
   modelPicker?: ReactNode;
   /** Execution preferences are independent of the chat model and its shortcuts. */
@@ -124,6 +126,7 @@ const ComposerBody = memo(function Composer({
   draftKey,
   enterToSend,
   sendColors,
+  allowWorkbenchModes,
   modelPicker,
   harnessPicker,
   standalone,
@@ -367,6 +370,7 @@ const ComposerBody = memo(function Composer({
     composing: imeComposing,
     botId: quickBotId,
     name: activeName,
+    allowWorkbenchModes,
     execute: async (text, nonce) => {
       if (
         sending ||

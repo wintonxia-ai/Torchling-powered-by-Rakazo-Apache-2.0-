@@ -6,6 +6,8 @@ import type { RouterModel } from "./torchling-router";
 export type ReplyCatalog = {
   models: (RouterModel & { position: number })[];
   selected: string | null;
+  editable?: boolean;
+  inheritedReason?: string | null;
 };
 export const workspacePath = "/api/v1/torchling/workspaces";
 

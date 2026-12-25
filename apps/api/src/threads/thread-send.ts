@@ -30,6 +30,31 @@ export type UserSendInput = Parameters<typeof sendThreadMessage>[3] & {
   nativeCalendarDeviceKey?: string;
 };
 
+const CLIENT_MODEL_OVERRIDE_KEYS = [
+  "model",
+  "modelOverride",
+  "modelId",
+  "modelProvider",
+  "modelConnection",
+] as const;
+
+export function stripClientModelOverrides<T extends object>(
+  input: T,
+): { sanitized: T; stripped: boolean } {
+  let stripped = false;
+  const record = input as Record<string, unknown>;
+  for (const key of CLIENT_MODEL_OVERRIDE_KEYS) {
+    if (key in record && record[key] !== undefined) {
+      stripped = true;
+      break;
+    }
+  }
+  if (!stripped) return { sanitized: input, stripped: false };
+  const copy: Record<string, unknown> = { ...record };
+  for (const key of CLIENT_MODEL_OVERRIDE_KEYS) delete copy[key];
+  return { sanitized: copy as T, stripped: true };
+}
+
 /**
  * A message the signed-in person sends into a chat, from the composer or on their behalf: the
  * model and teaching checks every such send passes before the message is saved and routed.
@@ -37,18 +62,42 @@ export type UserSendInput = Parameters<typeof sendThreadMessage>[3] & {
 export async function sendAsUser(
   deps: RouterDeps & { codexCatalog?: CodexLiveCatalog },
   actor: Actor,
-  input: UserSendInput,
+  rawInput: UserSendInput,
   startRoutines?: Parameters<typeof sendThreadMessage>[5],
   nativeSessionId?: string,
   workTicketDigest?: string,
   runtimeSessionId?: string,
 ) {
+  const { sanitized: strippedInput, stripped } = stripClientModelOverrides(rawInput);
+  let input = strippedInput;
   // Reserved instructions must never create a model run, message or optimistic receipt.
   if (/^确认组织成员(?:\s|$)/u.test(input.text?.trim() ?? "") && companyWorkspaceOrg()) {
     throw new ClientError("BAD_REQUEST", "请在当前负责人的单独会话中使用成员提案的确认按钮");
   }
   if (workTicketDigest) parse(manualSend, input);
   const target = await resolveThreadTarget(deps.prisma, actor, input);
+  if (stripped && target.kind === "bot" && companyWorkspaceOrg()) {
+    const ownedPrivate = await deps.prisma.$queryRaw<{ ok: boolean }[]>`
+      SELECT EXISTS(
+        SELECT 1 FROM public.bots b
+        JOIN torchling_governance.visible_workspaces(${companyWorkspaceOrg()}, ${actor.userId}) v
+          ON v.id = b."spaceId"
+        WHERE b.id = ${target.botId}
+          AND b."spaceId" = ${actor.spaceId}
+          AND b."userId" = ${actor.userId}
+          AND v.kind IN ('private', 'ai-organization')
+          AND NOT EXISTS (
+            SELECT 1 FROM torchling_governance.public_bot_catalog pub
+            WHERE pub.org = ${companyWorkspaceOrg()} AND pub.bot = b.id
+          )
+      ) AS ok`;
+    if (!ownedPrivate[0]?.ok) {
+      throw new ClientError(
+        "FORBIDDEN",
+        "公共服务与项目空间 Bot 的模型由管理员统一配置，不支持在对话中切换",
+      );
+    }
+  }
   if (input.text?.includes("[[external_mail:"))
     throw new ClientError("BAD_REQUEST", "请使用邮件选择器");
   if (input.mailRefId) {

@@ -2,7 +2,11 @@ import { isDeepStrictEqual } from "node:util";
 import type { AgentRunRequest } from "@rakazo/adapter-kit";
 import type { Scope } from "@rakazo/contracts/stage-a";
 import type { Pool } from "@rakazo/db";
-import { enterpriseFundsAvailable, managedDesktop } from "@rakazo/db";
+import {
+  enterpriseFundsAvailable,
+  managedDesktop,
+  resolveManagedDesktopComputer,
+} from "@rakazo/db";
 import { enterpriseComputerChoice } from "../../models/model-roles.js";
 import type { RunContext } from "../../runs/assembly/run-context.js";
 import { isRunTainted } from "../../runs/assembly/run-context.js";
@@ -145,7 +149,12 @@ export function paidTurn(ctx: RunContext, request: AgentRunRequest) {
       );
     };
     const desktopEnabled = await desktop();
-    const desktopRunning = desktopEnabled && ctx.computer.stored.state === "running";
+    const effectiveComputer =
+      desktopEnabled && ctx.computer.stored.state !== "running"
+        ? await resolveManagedDesktopComputer(prisma, run, run.botId, ctx.computer.stored)
+        : ctx.computer.stored;
+    const desktopRunning =
+      desktopEnabled && (effectiveComputer?.state ?? ctx.computer.stored.state) === "running";
     // When the managed desktop is dormant (stopped/suspended), require explicit
     // affirmative desktop/browser/terminal/web intent before mounting any
     // container-waking tools (enter_computer_mode or desktopMain shell/file tools).

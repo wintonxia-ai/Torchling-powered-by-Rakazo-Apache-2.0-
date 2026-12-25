@@ -335,11 +335,13 @@ export async function runPrivateChats(
                     id: "scripted",
                     billing: "deployment",
                   };
+                  // Public service and shared project Bots ignore any per-turn model_connection override
+                  // and always resolve the organization's configured reply policy (position=0).
                   const connection = (
                     await pool.query(
                       `SELECT id,provider,"modelId" FROM torchling_governance.platform_reply_models
                 WHERE "organizationId"=$1 AND (CASE WHEN $2::text IS NULL THEN position=0 ELSE id=$2 END)`,
-                      [row.org, row.model_connection],
+                      [row.org, null],
                     )
                   ).rows[0];
                   if (!connection && !runtime.describe().capabilities.scripted)
@@ -431,7 +433,7 @@ export async function runPrivateChats(
                     {
                       ...turn,
                       ...{ dmTurnId: turnId, dmHolder: holder.runRef, dmFence: holder.epoch },
-                      directModel: bot.project || !!row.model_connection,
+                      directModel: Boolean(bot.project),
                       allowHandoff: !bot.project,
                       publicConversation: row.conversation,
                       messageRef: String(row.seq),

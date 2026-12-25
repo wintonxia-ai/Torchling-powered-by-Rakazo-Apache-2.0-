@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { TORCHLING_PUBLIC_LINKS } from "@rakazo/contracts";
 import type { Scope } from "@rakazo/contracts/stage-a";
 import { buildSkillMd } from "@rakazo/core";
+import { enterpriseStandardSkills } from "./enterprise-skills.prompt.js";
 import { parametricCadSkill } from "./sculta-3d-parametric-cad.prompt.js";
 
 // IDs are durable references. Only name and description enter the compact catalog.
@@ -115,6 +116,7 @@ const SKILLS = [
     description: "将复杂流程改写成用户可逐步核对的说明",
     body: "1. 写清目标、前提和权限。沿用界面原词，一步一个动作，给每步可见结果。\n2. 把术语换成人话，如将鉴权改为验证身份。说明出错时如何返回、如何联系负责人，不编造入口。",
   },
+  ...enterpriseStandardSkills,
   parametricCadSkill,
   {
     id: "builtin:evolution:diagnose-propose",
@@ -190,6 +192,18 @@ export function officeCatalogFor(mcp: readonly string[] = []) {
     (s) =>
       !s.id.startsWith("builtin:evolution:") && s.requires_mcp.every((key) => mcp.includes(key)),
   );
+}
+const mountableBuiltinCatalog = Object.freeze(
+  officeCatalogFor().filter(
+    (s) => s.id.startsWith("builtin:torchling:") || s.id.startsWith("builtin:office:"),
+  ),
+);
+export function mountableBuiltinSkills() {
+  return mountableBuiltinCatalog;
+}
+export function isMountableBuiltinSkill(id: string) {
+  const normalized = id.trim();
+  return mountableBuiltinCatalog.some((s) => s.id === normalized);
 }
 
 /** Compatibility path for older composers without verified role facts. */

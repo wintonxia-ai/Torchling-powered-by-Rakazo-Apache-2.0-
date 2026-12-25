@@ -1089,4 +1089,139 @@ describe("M-11 & M-25: managed desktop tools, WeDrive auto-wake suppression, and
     expect(names).toContain("shell");
     expect(names).toContain("space_list");
   });
+
+  it("W3C-BING-LEGACY-DEDICATED: personal sub-bot inherits running legacy dedicated desktop in paidTurn and mounts desktop/browser/fill_secret tools", async () => {
+    vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+    vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org");
+    vi.stubEnv("SANDBOX_PROVIDER", "docker");
+    vi.spyOn(dbModule, "enterpriseFundsAvailable").mockResolvedValue(true);
+    vi.spyOn(modelRolesModule, "enterpriseComputerChoice").mockResolvedValue({
+      role: "computer",
+      supportsImages: true,
+      provider: computerModel.provider,
+      modelId: computerModel.id,
+      credentialId: computerModel.connectionId,
+    } as never);
+
+    const legacyKey = dbModule.legacyDesktopSetting(
+      { userId: "u-bing", spaceId: "home-bing" },
+      "bot-bing-main",
+      "comp-ded-bing",
+    ).setting;
+    const dedComp = {
+      id: "comp-ded-bing",
+      scope: "dedicated",
+      kind: "docker",
+      state: "running" as const,
+    };
+    const teamComp = {
+      id: "comp-team-bing",
+      scope: "team",
+      kind: "docker",
+      state: "stopped" as const,
+    };
+
+    const prisma = {
+      $queryRaw: vi.fn(async (strings: TemplateStringsArray) => {
+        const sql = strings.join("?");
+        if (sql.includes("legacyBotId")) {
+          return [
+            {
+              legacyBotId: "bot-bing-main",
+              legacyComputerId: "comp-ded-bing",
+              legacyState: "running",
+              legacyMaintenanceId: null,
+              legacyControlHolder: "none",
+              legacyControlLeaseId: null,
+              legacyControlLeaseExpiresAt: null,
+              legacySwitching: false,
+            },
+          ];
+        }
+        if (sql.includes("SELECT TRUE AS ok")) return [{ ok: true }];
+        return [
+          {
+            teamId: "comp-team-bing",
+            botComputerId: "comp-team-bing",
+            botComputerScope: "team",
+          },
+        ];
+      }),
+      spaceSettingOverride: {
+        findUnique: vi.fn(
+          async ({ where }: { where: { spaceId_userId_setting: { setting: string } } }) =>
+            where.spaceId_userId_setting.setting === legacyKey ? { setting: legacyKey } : null,
+        ),
+        findMany: vi.fn(async () => [{ setting: legacyKey }]),
+      },
+      computer: {
+        findUnique: vi.fn(async ({ where }: { where: { id: string } }) =>
+          where.id === "comp-ded-bing" ? dedComp : teamComp,
+        ),
+      },
+    } as unknown as PrismaClient;
+
+    const offeredDesktopTools = builtinAgentTools.filter((t) =>
+      MANAGED_DESKTOP_TOOL_NAMES.has(t.name),
+    );
+    const scope: Scope = {
+      orgId: "org",
+      userId: "u-bing",
+      spaceId: "home-bing",
+      botId: "bot-bing-sub",
+      threadId: "t-sub",
+      channel: "native",
+    };
+    const subCtx = {
+      deps: { prisma },
+      run: {
+        id: "run-sub-1",
+        userId: "u-bing",
+        spaceId: "home-bing",
+        botId: "bot-bing-sub",
+        threadId: "t-sub",
+        trigger: "user",
+        delegatedFromRunId: null,
+      },
+      bot: { id: "bot-bing-sub", userId: "u-bing" },
+      thread: {
+        id: "t-sub",
+        userId: "u-bing",
+        spaceId: "home-bing",
+        botId: "bot-bing-sub",
+        groupId: null,
+        externalConversationId: null,
+        helperBotId: null,
+      },
+      source: { ownerStartedRun: true },
+      computer: { stored: teamComp },
+      providers: { media: { image: false, video: false } },
+      state: { tainted: false, earlierAttempt: Promise.resolve(false) },
+      trust: { receivedOutsideMessage: async () => false },
+    };
+
+    const paid = await paidTurn(subCtx as never, {
+      runId: "run-sub-1",
+      threadId: "t-sub",
+      botId: "bot-bing-sub",
+      model: { provider: "xiaomi", id: "mimo-v2.6-flash" },
+      computerModel,
+      instructions: "",
+      prompt: "帮我检查一下今天的页面状态",
+      history: [],
+      tools: [...readOnlySpaceTools, ...offeredDesktopTools],
+    })?.(scope, fakePool);
+
+    expect(paid).toBeDefined();
+    expect(paid?.desktopRunning).toBe(true);
+    const mountedNames = new Set([
+      ...(paid?.main.map((t) => t.name) ?? []),
+      ...(paid?.gui.map((t) => t.name) ?? []),
+      ...(paid?.enter ? [paid.enter.name] : []),
+    ]);
+    expect(mountedNames.has("enter_computer_mode")).toBe(true);
+    expect(mountedNames.has("browser_act")).toBe(true);
+    expect(mountedNames.has("request_secret")).toBe(true);
+    expect(mountedNames.has("shell")).toBe(true);
+  });
 });

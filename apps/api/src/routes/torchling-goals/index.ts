@@ -16,7 +16,7 @@ import {
   writeGoalDraft,
 } from "../../torchling/wave5/goal-criteria.js";
 import { refreshReminders } from "../../torchling/wave5/reminder-scheduler.js";
-import { lockSerial } from "../../torchling/wave5/serial-allocator.js";
+import { gate, lockSerial } from "../../torchling/wave5/serial-allocator.js";
 import { candidates, isWave5, ref } from "../torchling-work/access.js";
 import { createOrder, prepare } from "../torchling-work/creation.js";
 import type { Context, State } from "../torchling-work/model.js";
@@ -412,8 +412,16 @@ async function deleteGoal(ctx: Context, id: string, personal = false) {
     [id, ctx.org, ctx.spaceId, ctx.userId],
   );
   check(archived.rowCount === 1, 403);
-  if (isWave5(ctx))
-    await refreshReminders(ctx, [{ objectType: "goal", objectId: id }], "goal_status");
+  if (isWave5(ctx)) {
+    // deleteGoal runs on the rakazo_app application pool, which cannot SET LOCAL ROLE
+    // rakazo_w5_reminder_worker (42501 -> 403). Invalidate pending goal reminders directly
+    // within rakazo_app's w5_rem_update RLS & column privileges.
+    await gate(ctx, `w5:remind:${ctx.org}:goal:${id}`);
+    await ctx.tx.query(
+      `UPDATE torchling_governance.a_w5_reminder_schedules SET state='invalidated',invalidation_reason='goal_status',updated_at=now() WHERE org=$1 AND space_id=$2 AND object_type='goal' AND object_id=$3 AND owner_user_id=$4 AND state IN ('scheduled','blocked_no_recipient') AND NOT EXISTS (SELECT 1 FROM torchling_governance.a_w5_reminder_dispatch_intents i WHERE i.org=a_w5_reminder_schedules.org AND i.space_id=a_w5_reminder_schedules.space_id AND i.current_schedule_id=a_w5_reminder_schedules.id AND i.delivery_commit_state='dispatched_unknown')`,
+      [ctx.org, ctx.spaceId, id, ctx.userId],
+    );
+  }
   return { ok: true, id, goalId: id, deleted: true, archived: true };
 }
 

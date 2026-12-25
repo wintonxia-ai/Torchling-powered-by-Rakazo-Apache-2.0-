@@ -4,6 +4,7 @@ import { canonicalHash, measurePosition } from "@rakazo/db";
 import type { Design } from "../catalog.js";
 import { design, presetCatalog } from "../catalog.js";
 import raw from "./data.json" with { type: "json" };
+import { EXTENDED_JOBS, EXTENDED_ORGANIZATIONS } from "./extended-presets.js";
 import type { Job, Organization, Payload, Ref } from "./schema.js";
 import { job, library, organization, persona, snapshot } from "./schema.js";
 
@@ -215,6 +216,8 @@ function currentJob({ id, roleId, name }: Directory["roles"][number]): Job {
       supplement: "对账差异和合规风险分别列出，标明依据、责任人和待核事项。不得代替人工审批。",
     });
   }
+  const extended = EXTENDED_JOBS[id];
+  if (extended) return job.parse({ ...extended, name, base: roleId });
   const r = roles.roles.find((r) => r.id === roleId)!;
   return job.parse({
     id,
@@ -281,7 +284,11 @@ function buildPresets(admin: boolean) {
     ...positions.map(current),
     ...styles.map(current),
     ...teams.map((id) =>
-      blueprint([office, ...source.families["ai-org-templates"]].find((o) => o.id === id)!),
+      blueprint(
+        [office, ...EXTENDED_ORGANIZATIONS, ...source.families["ai-org-templates"]].find(
+          (o) => o.id === id,
+        )!,
+      ),
     ),
   ].map((t) => {
     const group = directory.packs.find(

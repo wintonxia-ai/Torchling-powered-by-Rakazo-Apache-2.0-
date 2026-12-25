@@ -23,8 +23,9 @@ export function EnterpriseModelPicker({
   disabled?: boolean;
 }) {
   const bound = useBoundSpaceId();
+  if (publicChat || projectId) return null;
   // A public chat uses the caller's home, never the public Bot's storage space.
-  const target = publicChat ? (projectId ?? null) : bound === undefined ? selectedSpaceId() : bound;
+  const target = bound === undefined ? selectedSpaceId() : bound;
   return (
     <ScopedPicker
       key={JSON.stringify([bot, target])}
@@ -77,6 +78,7 @@ function ScopedPicker({
       void list.refetch();
     },
   });
+  if (list.data?.editable === false) return null;
   const empty = !list.isError && !!list.data && !models.length;
   const reason = empty
     ? "暂无可选模型，需企业管理员配置"

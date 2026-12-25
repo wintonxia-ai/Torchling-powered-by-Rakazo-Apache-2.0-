@@ -105,12 +105,12 @@ async function click(text: string) {
   });
 }
 it.each(["member", "admin", "owner"])(
-  "ADM-01 %s private chat mounts only the authorized picker",
+  "ADM-01 %s public/project private chat never mounts the bottom model picker",
   async (role) => {
     request.mockResolvedValueOnce(Response.json(allowed));
     await show("bot", role);
     expect(host.querySelector('textarea[aria-label="私聊消息"]')).toBeTruthy();
-    expect(!!host.querySelector('[data-testid="enterprise-picker"]')).toBe(role !== "member");
+    expect(host.querySelector('[data-testid="enterprise-picker"]')).toBeNull();
   },
 );
 it.each(["suspended", "retired"] as const)(

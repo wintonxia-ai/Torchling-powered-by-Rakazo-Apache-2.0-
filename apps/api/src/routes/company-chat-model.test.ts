@@ -83,3 +83,35 @@ it("keeps each Bot's selection independent across reload, reset and unavailable 
   expect((await select("a", null))?.selected).toBeNull();
   expect((await select("b"))?.selected).toBe("beta");
 });
+
+it("locks public service and shared project Bots as read-only and rejects chatModel writes", async () => {
+  const query = vi.fn(async (sql: string, params: unknown[]) => {
+    if (sql.includes("visible_workspaces")) {
+      const readOnly = params[4] === true;
+      return readOnly
+        ? { rowCount: 1, rows: [{ id: "pub-bot", editable: false }] }
+        : { rowCount: 0, rows: [] };
+    }
+    if (sql.includes("platform_reply_models")) {
+      return {
+        rows: [{ id: "reply_primary", position: 0, provider: "first", modelId: "primary" }],
+      };
+    }
+    if (sql.includes("SELECT connection")) {
+      expect(params[3]).toBe(false);
+      return { rows: [] };
+    }
+    throw Error("Unexpected write on locked public/project bot");
+  });
+  const db = { query } as unknown as Pick<Pool, "query">;
+  const read = await chatModel(db, "org", "member", "space", "pub-bot");
+  expect(read).toMatchObject({
+    editable: false,
+    inheritedReason: "service_policy",
+    selected: null,
+  });
+  expect(await chatModel(db, "org", "member", "space", "pub-bot", "reply_primary")).toBeNull();
+  expect(query.mock.calls[0]?.[0]).toContain(
+    "pub.bot IS NULL AND v.kind IN ('private','ai-organization')",
+  );
+});

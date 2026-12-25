@@ -165,12 +165,16 @@ function indexRows(input: HarnessCompilerInput) {
   if (requested && !active.includes(requested)) active[active.length - 1] = requested;
   return { active, overflow: sorted.length > active.length };
 }
+const STANDARD_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function indexSkillId(id: string) {
+  return STANDARD_UUID_RE.test(id) ? `uuid:${id.replaceAll("-", "").toLowerCase()}` : id;
+}
 function indexText(active: readonly HarnessSkill[], short: boolean, requested?: string) {
   return active
     .map((s) =>
       [
         !short || s.skill === requested || s.name === requested ? stripDisplayHash(s.name) : "",
-        s.skill,
+        indexSkillId(s.skill),
         short ? "" : stripDisplayHash(s.description ?? ""),
         s.mode === "readonly_audit" ? "仅审阅" : "",
       ]

@@ -122,6 +122,92 @@ it("includes the immutable creator command on an eligible private main bot with 
     vi.unstubAllEnvs();
   }
 });
+
+it.each([
+  { label: "public service bot", kind: "shared", channel: "service" },
+  { label: "shared project bot", kind: "project", channel: "service" },
+])(
+  "rejects teach-task and personal plans with 403 Chinese errors for $label",
+  async ({ kind, channel }) => {
+    vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+    vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "acme");
+    try {
+      const actor = { userId: "member", spaceId: "home" };
+      const pool = {
+        query: async (_sql: string, params: unknown[]) => {
+          const cmd = JSON.parse(String(params[3])) as { action?: string };
+          if (cmd.action === "resolve") {
+            return { rows: [{ data: { botId: "pub-bot", channel } }] };
+          }
+          return {
+            rows: [
+              {
+                data: {
+                  kind,
+                  storage: "shared-space",
+                  spaceId: "home",
+                  canEdit: false,
+                },
+              },
+            ],
+          };
+        },
+      };
+      const app = new Hono();
+      mountComposer(
+        app,
+        pool as never,
+        "acme",
+        {} as never,
+        async () => ({ actor, sessionId: "session" }),
+        { runtime: { describe: () => ({ capabilities: { scripted: false } }) } } as never,
+      );
+      const post = (path: string, body: object) =>
+        app.request(`/api/v1/torchling/bots/pub-bot/${path}`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-rakazo-space-id": "home",
+          },
+          body: JSON.stringify(body),
+        });
+
+      const teachRes = await post("teach-task", {
+        threadId: "conv-1",
+        text: "教它做周报",
+        captureSource: "chat_teach",
+      });
+      expect(teachRes.status).toBe(403);
+      expect((await teachRes.json()).error).toContain("不支持「教它做任务」");
+
+      const confirmRes = await post(`teach-task/${randomUUID()}/confirm`, {
+        threadId: "conv-1",
+        revision: 1,
+        digest: "a".repeat(64),
+      });
+      expect(confirmRes.status).toBe(403);
+      expect((await confirmRes.json()).error).toContain("不支持「教它做任务」");
+
+      const planRes = await post("plans", {
+        threadId: "conv-1",
+        text: "帮我建一个个人计划",
+        requestId: randomUUID(),
+      });
+      expect(planRes.status).toBe(403);
+      expect((await planRes.json()).error).toContain("不支持创建个人计划");
+
+      const approveRes = await post(`plans/${randomUUID()}/approve`, {
+        threadId: "conv-1",
+        revision: 1,
+        digest: "a".repeat(64),
+      });
+      expect(approveRes.status).toBe(403);
+      expect((await approveRes.json()).error).toContain("不支持创建个人计划");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  },
+);
 const url = process.env.TORCHLING_COMPOSER_TEST_DATABASE;
 if (url)
   it("checks a private plan and preview, fences stale versions and serializes duplicate approval", async () => {

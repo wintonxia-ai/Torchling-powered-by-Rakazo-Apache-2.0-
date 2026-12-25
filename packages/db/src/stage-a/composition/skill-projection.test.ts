@@ -55,6 +55,10 @@ it.each([
   ["J08", "meeting-minutes,email-draft,status-report,table-reconcile"],
   ["J09", "compliance-review,email-draft,status-report,table-reconcile"],
   ["J10", "compliance-review,email-draft,status-report,table-reconcile"],
+  ["J17", "expert-panel-debate,owner-plain-briefing,research-verify"],
+  ["J18", "dual-bot-red-blue-review,security-compliance-audit,plan-review"],
+  ["J19", "quote-contract-quick-audit,task-breakdown,table-reconcile"],
+  ["J20", "humanizer-zh,help-guide-writer,copywriting-dual"],
   ["ROLE-011", "diagnose-propose,research-verify"],
   ["ROLE-012", "independent-eval,qa-checklist,table-reconcile"],
   ["private/ROLE-015", "task-breakdown,plan-review,qa-checklist"],
@@ -290,4 +294,37 @@ it("still rejects personal and platform governance skills on public service bots
   );
   expect(names(p.active)).toBe("research-verify,task-breakdown");
   expect(p.governance).toHaveLength(0);
+});
+
+it("exposes all 8 enterprise built-in skills without crowding ROLE-001 and enforces 5-slot cap", () => {
+  const addedIds = [
+    "builtin:torchling:expert-panel-debate",
+    "builtin:torchling:dual-bot-red-blue-review",
+    "builtin:torchling:owner-plain-briefing",
+    "builtin:torchling:quote-contract-quick-audit",
+    "builtin:torchling:engineering-standard",
+    "builtin:torchling:ui-craft-standard",
+    "builtin:torchling:qa-five-gate-testing",
+    "builtin:torchling:security-compliance-audit",
+  ];
+  for (const id of addedIds) {
+    const entry = officeSkillCatalog.find((x) => x.id === id);
+    expect(entry).toBeDefined();
+    expect(entry!.body).not.toMatch(
+      /大庆|D6\s*302|shanghai-web|192\.168\.|100\.\d+\.\d+\.\d+|夏总|\bxwt\b|滑台|yansheng|rakazo/i,
+    );
+  }
+  const main = forRole("ROLE-001");
+  expect(main.active).toHaveLength(4);
+  expect(main.active.some((x) => addedIds.includes(x.skill))).toBe(false);
+
+  const first = officeSkillCatalog.find((x) => x.id === addedIds[0])!;
+  const second = officeSkillCatalog.find((x) => x.id === addedIds[2])!;
+  const mounted = forRole("ROLE-001", {}, [
+    { ...first, sourceKind: "official", orgId: "tenant-a", spaceId: "home", ownerId: "owner" },
+    { ...second, sourceKind: "official", orgId: "tenant-a", spaceId: "home", ownerId: "owner" },
+  ]);
+  expect(mounted.active).toHaveLength(5);
+  expect(mounted.active.at(-1)?.skill).toBe(first.id);
+  expect(mounted.suspended.find((x) => x.skill === second.id)?.reason).toContain("5 槽上限");
 });

@@ -56,6 +56,7 @@ import {
   clearGoneSandbox,
   computerScreenContext,
   computerStatus,
+  effectiveBotComputer,
   expireStaleComputerControl,
   holdsComputerControl,
   keepComputerAwake,
@@ -111,35 +112,36 @@ export function computerRoutes(ctx: RouterContext) {
         computerStatus(deps, context.actor, input.botId),
       ),
       boot: authed.computer.boot.handler(async ({ context, input }) => {
-        const bot = await repos.getBot(context.actor, input.botId);
-        if (!bot.computer) throw new IsolationError();
         const managed = await managedDesktop(deps.prisma, context.actor, input.botId);
+        const bot = await repos.getBot(context.actor, input.botId);
         if (managed && !managed.enabled) {
           throw new ClientError("BAD_REQUEST", "托管云电脑未开启，请先开启托管云电脑后再启动");
         }
-        if (bot.computer.state === "running" && bot.computer.providerRef) {
+        const computer = await effectiveBotComputer(deps.prisma, context.actor, bot, managed);
+        if (!computer) throw new IsolationError();
+        if (computer.state === "running" && computer.providerRef) {
           try {
             await ensureComputerWorkspaceLayout(
               deps.sandbox,
-              await wakeableComputerRef(deps.prisma, bot.computer),
-              parseComputerMode(bot.computer.scope),
+              await wakeableComputerRef(deps.prisma, computer),
+              parseComputerMode(computer.scope),
               bot.id,
               computerContext(context.actor, bot.id, "boot"),
             );
-            scheduleComputerSleep(deps.jobs, bot.computer.id);
+            scheduleComputerSleep(deps.jobs, computer.id);
             return computerStatus(deps, context.actor, input.botId);
           } catch (error) {
-            await clearGoneSandbox(deps, bot.computer, error);
+            await clearGoneSandbox(deps, computer, error);
           }
         }
         const ctx = computerContext(context.actor, bot.id, "boot");
         const manualRunId = `boot:${randomUUID()}`;
         const { lease, owned } = await acquireBootLease(deps.prisma, {
-          computerId: bot.computer.id,
+          computerId: computer.id,
           runId: manualRunId,
           botId: bot.id,
         });
-        const computerId = bot.computer.id;
+        const computerId = computer.id;
         try {
           await getLogger().withContext({ reason: "manual" }, () =>
             provisionComputer(deps, computerId, {
@@ -147,7 +149,7 @@ export function computerRoutes(ctx: RouterContext) {
               screenLeaseId: screenLeaseIdForRun(lease, manualRunId),
             }),
           );
-          scheduleComputerSleep(deps.jobs, bot.computer.id);
+          scheduleComputerSleep(deps.jobs, computer.id);
         } catch (error) {
           // The bot was deleted or moved to another computer while this boot waited.
           if (isRecordNotFound(error)) {
@@ -162,27 +164,28 @@ export function computerRoutes(ctx: RouterContext) {
       }),
       stop: authed.computer.stop.handler(async ({ context, input }) => {
         const bot = await repos.getBot(context.actor, input.botId);
-        if (!bot.computer) throw new IsolationError();
-        assertNotAnotherPersonsControl(bot.computer, context.actor);
+        const computer = await effectiveBotComputer(deps.prisma, context.actor, bot);
+        if (!computer) throw new IsolationError();
+        assertNotAnotherPersonsControl(computer, context.actor);
         // A repeated Stop must not turn an unsafe guest back into an auto-startable one.
-        if (bot.computer.state === "quarantined") {
-          if (bot.computer.providerRef)
+        if (computer.state === "quarantined") {
+          if (computer.providerRef)
             await deps.sandbox.stop(
-              toComputerRef(bot.computer),
+              toComputerRef(computer),
               computerContext(context.actor, bot.id, "stop"),
             );
           return computerStatus(deps, context.actor, input.botId);
         }
-        const controlLeaseId = bot.computer.controlLeaseId;
+        const controlLeaseId = computer.controlLeaseId;
         const now = new Date();
         const claimed = await deps.prisma.computer.updateMany({
           where: {
-            id: bot.computer.id,
+            id: computer.id,
             // Provision may resume the sandbox after Stop returns; let the boot finish first. Stop
             // acts on the state it read, so one that changed since is busy too.
-            state: { equals: bot.computer.state, notIn: ["booting", "suspending", "quarantined"] },
-            providerRef: bot.computer.providerRef,
-            kind: bot.computer.kind,
+            state: { equals: computer.state, notIn: ["booting", "suspending", "quarantined"] },
+            providerRef: computer.providerRef,
+            kind: computer.kind,
             maintenanceId: null,
             executionLeases: {
               none: { botId: { not: bot.id }, expiresAt: { gt: now } },
@@ -199,38 +202,38 @@ export function computerRoutes(ctx: RouterContext) {
           where: {
             botId: { not: bot.id },
             status: { in: [...ACTIVE_RUN_STATUSES] },
-            bot: { computerId: bot.computer.id },
+            bot: { computerId: computer.id },
             ...computerUsingRuns(),
           },
           select: { id: true },
         });
         if (otherRun) {
           await deps.prisma.computer.updateMany({
-            where: { id: bot.computer.id, state: "suspending" },
-            data: { state: bot.computer.state },
+            where: { id: computer.id, state: "suspending" },
+            data: { state: computer.state },
           });
           throw new ORPCError("CONFLICT", {
             message: "Other Team bots are still using this computer",
           });
         }
         await expireComputerExecutionLeases(deps.prisma, {
-          computerId: bot.computer.id,
+          computerId: computer.id,
           botId: bot.id,
         });
         let stopping = false;
         try {
           let end: ComputerRunEnd = "stopped";
-          if (bot.computer.providerRef) {
+          if (computer.providerRef) {
             const ctx = computerContext(context.actor, bot.id, "stop");
-            const ref = toComputerRef(bot.computer);
+            const ref = toComputerRef(computer);
             try {
-              if (bot.computer.state === "stopped" || bot.computer.state === "suspended") {
+              if (computer.state === "stopped" || computer.state === "suspended") {
                 // It was saved when it went down and its provider keeps the disk, so a save would
                 // only wake it.
                 stopping = true;
                 await deps.sandbox.stop(ref, ctx);
               } else {
-                await checkpointAndStopComputer(deps, bot.computer, ref, ctx, () => {
+                await checkpointAndStopComputer(deps, computer, ref, ctx, () => {
                   stopping = true;
                 });
               }
@@ -242,10 +245,10 @@ export function computerRoutes(ctx: RouterContext) {
           }
           const stopped = await deps.prisma.computer.updateMany({
             where: {
-              id: bot.computer.id,
+              id: computer.id,
               state: "suspending",
-              providerRef: bot.computer.providerRef,
-              kind: bot.computer.kind,
+              providerRef: computer.providerRef,
+              kind: computer.kind,
             },
             data: {
               state: "stopped",
@@ -257,7 +260,7 @@ export function computerRoutes(ctx: RouterContext) {
             },
           });
           if (stopped.count !== 1) return computerStatus(deps, context.actor, input.botId);
-          await recordComputerRunEnd(deps.prisma, bot.computer, end);
+          await recordComputerRunEnd(deps.prisma, computer, end);
           await endTeachingWithLease(deps, context.actor.spaceId, controlLeaseId);
         } catch (error) {
           // A failed save, or a stop the provider put off, leaves the computer up: hand it back
@@ -265,16 +268,16 @@ export function computerRoutes(ctx: RouterContext) {
           const stillUp = !stopping || sleepDeferReason(error) !== undefined;
           await deps.prisma.computer
             .updateMany({
-              where: { id: bot.computer.id, state: "suspending" },
-              data: { state: stillUp ? bot.computer.state : "error" },
+              where: { id: computer.id, state: "suspending" },
+              data: { state: stillUp ? computer.state : "error" },
             })
             .catch(() => undefined);
           if (stillUp)
-            scheduleComputerSleep(deps.jobs, bot.computer.id, undefined, rateLimitEnds(error));
+            scheduleComputerSleep(deps.jobs, computer.id, undefined, rateLimitEnds(error));
           throw error;
         }
         await deps.jobs.cancel(
-          computerControlExpireJobKey(bot.computer.id, controlLeaseId ?? undefined),
+          computerControlExpireJobKey(computer.id, controlLeaseId ?? undefined),
         );
         return computerStatus(deps, context.actor, input.botId);
       }),
@@ -710,16 +713,17 @@ export function computerRoutes(ctx: RouterContext) {
       }),
       screenUrl: authed.computer.screenUrl.handler(async ({ context, input }) => {
         let bot = await repos.getBot(context.actor, input.botId);
-        if (await expireStaleComputerControl(deps, bot.computer)) {
+        let computer = await effectiveBotComputer(deps.prisma, context.actor, bot);
+        if (await expireStaleComputerControl(deps, computer)) {
           bot = await repos.getBot(context.actor, input.botId);
+          computer = await effectiveBotComputer(deps.prisma, context.actor, bot);
         }
         if (
-          !bot.computer?.providerRef ||
-          (bot.computer.state !== "running" && bot.computer.state !== "booting")
+          !computer?.providerRef ||
+          (computer.state !== "running" && computer.state !== "booting")
         ) {
           return { url: null };
         }
-        const computer = bot.computer;
         // Everyone in the Space can watch; only the person holding control can drive it.
         const holder = !input.viewOnly && holdsComputerControl(computer, bot.id, context.actor);
         const session = await deps.sandbox
@@ -739,7 +743,7 @@ export function computerRoutes(ctx: RouterContext) {
             return clearGoneSandbox(deps, computer, error);
           });
         if (!session?.url) return { url: null };
-        if (!input.preview) scheduleComputerSleep(deps.jobs, bot.computer.id);
+        if (!input.preview) scheduleComputerSleep(deps.jobs, computer.id);
         const viewUrl = withViewOnly(session.url, !holder);
         const url = addScreenProxyCapability(
           viewUrl,
@@ -782,7 +786,7 @@ export function computerRoutes(ctx: RouterContext) {
       }),
       preview: authed.computer.preview.handler(async ({ context, input }) => {
         const bot = await repos.getBot(context.actor, input.botId);
-        const computer = bot.computer;
+        const computer = await effectiveBotComputer(deps.prisma, context.actor, bot);
         if (!computer?.providerRef || computer.state !== "running") return { image: null };
         // A card shows the screen only while its run waits, before and after the capture.
         const stillWaiting = async () =>

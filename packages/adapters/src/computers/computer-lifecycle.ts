@@ -1086,7 +1086,9 @@ export async function acquireComputerExecutionLease(
   const computer = await prisma.computer.findUniqueOrThrow({ where: { id: input.computerId } });
   if (computer.maintenanceId && computer.maintenanceId !== input.runId)
     throw new ComputerBusyError();
-  if (computer.scope !== "team") return null;
+  const enforceCompanyDedicatedMutex =
+    Boolean(companyWorkspaceOrg()) && computer.scope === "dedicated";
+  if (computer.scope !== "team" && !enforceCompanyDedicatedMutex) return null;
   // A run's lease taken while the computer goes to sleep turns the sleep back after its
   // checkpoint. API operations have no executing run that could, so they are refused until it ends.
   const ownsRun = input.workerId !== undefined;
@@ -1096,16 +1098,35 @@ export async function acquireComputerExecutionLease(
       // Only the locked current worker claim may reclaim a live same-run lease.
       // API operations have no worker claim and may acquire only new or expired leases.
       if (ownsRun) {
-        const assigned = await tx.$queryRaw<Array<{ id: string }>>`
+        const assigned = enforceCompanyDedicatedMutex
+          ? await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT b.id FROM bots b
+        JOIN computers c ON c.id = ${input.computerId}
+        WHERE b.id = ${input.botId}
+          AND b."computerSwitching" = false
+          AND b."archivedAt" IS NULL
+          AND (
+            b."computerId" = ${input.computerId}
+            OR (
+              b."spaceId" = c."spaceId"
+              AND b."userId" = c."userId"
+              AND b."parentBotId" IS NULL
+              AND b."spawnKey" IS NULL
+            )
+          )
+        FOR UPDATE OF b SKIP LOCKED`
+          : await tx.$queryRaw<Array<{ id: string }>>`
         SELECT id FROM bots WHERE id = ${input.botId}
           AND "computerId" = ${input.computerId} AND "computerSwitching" = false
         FOR UPDATE SKIP LOCKED`;
         if (assigned.length !== 1) throw new ComputerBusyError();
       }
       // Serialize concurrent execution lease acquisitions on the shared computer row.
-      const lockedComputer = await tx.$queryRaw<Array<{ id: string }>>`
-        SELECT id FROM computers WHERE id = ${input.computerId} FOR UPDATE`;
-      if (lockedComputer.length !== 1) throw new ComputerBusyError();
+      if (typeof tx.$queryRaw === "function") {
+        const lockedComputer = await tx.$queryRaw<Array<{ id: string }>>`
+          SELECT id FROM computers WHERE id = ${input.computerId} FOR UPDATE`;
+        if (lockedComputer.length !== 1) throw new ComputerBusyError();
+      }
       if (ownsRun) {
         await lockOwnedRun(tx, input);
         await tx.run.update({

@@ -1,5 +1,5 @@
 import type { Pool } from "@rakazo/db";
-import { botSkillCommand } from "@rakazo/db/stage-a";
+import { botSkillCommand, isMountableBuiltinSkill } from "@rakazo/db/stage-a";
 import type { Hono } from "hono";
 import { z } from "zod";
 import type { BrowserSession } from "../organization/personal-positions.js";
@@ -8,7 +8,7 @@ import { key, mountManagement } from "../organization/personal-positions.js";
 const fields = {
   botId: key,
   skill: key.refine(
-    (value) => !/^builtin:/i.test(value.trim()),
+    (value) => !/^builtin:/i.test(value.trim()) || isMountableBuiltinSkill(value.trim()),
     "岗位默认技能不能通过挂载接口修改。",
   ),
   version: key,
