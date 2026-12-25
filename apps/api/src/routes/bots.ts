@@ -464,7 +464,9 @@ export function botsRoutes(ctx: RouterContext) {
         if (
           input.name !== undefined ||
           input.color !== undefined ||
-          input.avatarSet !== undefined
+          input.avatarSet !== undefined ||
+          input.voiceId !== undefined ||
+          input.autoSpeak !== undefined
         ) {
           const org = companyWorkspaceOrg();
           if (org) {
@@ -541,7 +543,9 @@ export function botsRoutes(ctx: RouterContext) {
             botProfileLabelsChanged(input) ||
             input.expectedSettings !== undefined ||
             input.dailyCheckIns !== undefined ||
-            input.replyMode !== undefined,
+            input.replyMode !== undefined ||
+            input.voiceId !== undefined ||
+            input.autoSpeak !== undefined,
           expectedInstructions: input.expectedInstructions,
           expectedSettings: input.expectedSettings,
           data: {

@@ -14,6 +14,7 @@ const conversation = new Set([
   "messaging.status",
   "notifications.subscribe",
   "voice.status",
+  "voice.voices",
   "approvalRules.effective",
   "approvalRules.list",
   "autoReview.get",
@@ -93,11 +94,13 @@ function profileChange(fields: Record<string, unknown>, project = false) {
     return true;
   return (
     edits.length > 0 &&
-    edits.every(
-      (key) =>
-        ["name", "description", "color", "avatarSet"].includes(key) &&
-        typeof fields[key] === "string",
-    )
+    edits.every((key) => {
+      if (["name", "description", "color", "avatarSet"].includes(key))
+        return typeof fields[key] === "string";
+      if (key === "voiceId") return fields[key] === null || typeof fields[key] === "string";
+      if (key === "autoSpeak") return typeof fields[key] === "boolean";
+      return false;
+    })
   );
 }
 
@@ -212,7 +215,12 @@ export async function checkCompanyRpc(
       "voice.setVoice",
       "voice.setSpeechModel",
       "voice.credentials",
-    ].includes(op)
+    ].includes(op) ||
+    (op === "voice.voices" &&
+      input &&
+      typeof input === "object" &&
+      "provider" in input &&
+      Boolean(input.provider))
   ) {
     const admin = await db.member.findFirst({
       where: {
@@ -229,7 +237,7 @@ export async function checkCompanyRpc(
     op === "bots.update" &&
     input &&
     typeof input === "object" &&
-    ["modelProvider", "modelId", "modelCredentialId", "voiceId"].some((k) => k in input)
+    ["modelProvider", "modelId", "modelCredentialId"].some((k) => k in input)
   )
     return refuse("BOT_MODEL_OVERRIDE");
   if (

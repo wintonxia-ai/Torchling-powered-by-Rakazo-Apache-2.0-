@@ -37,6 +37,8 @@ export type ComposerInputProps = {
   phoneCallsEnabled?: boolean;
   /** Hold-to-talk falls back to the voice provider's transcription; undefined while unknown. */
   dictationTranscribe?: boolean;
+  /** Shown as a disabled tooltip when voice input is unavailable in enterprise mode. */
+  talkUnavailableReason?: string;
   artifactTarget: ArtifactTarget;
   replyTarget?: ThreadMessage | null;
   replyQuotes?: readonly ArmedQuote[];

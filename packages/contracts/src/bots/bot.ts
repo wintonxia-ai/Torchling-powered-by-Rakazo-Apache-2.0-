@@ -1,6 +1,7 @@
 import * as z from "zod";
 import { ComputerModeSchema } from "../computers/computer.js";
 import { Id, ReplyModeSchema, ThinkingLevelSchema } from "../ids.js";
+import { BotVoiceIdSchema } from "../models/voice.js";
 import { TEAM_CHAT_RULES_MAX_LENGTH } from "../threads/external-conversations.js";
 import { BotSettingsValuesSchema } from "../threads/message-blocks.js";
 import { AGENT_SECRET_NAME_PATTERN } from "./agent-secret-name.js";
@@ -170,7 +171,7 @@ export const UpdateBotInput = z
     pinned: z.boolean().optional(),
     memoryScope: MemoryScopeSchema.nullable().optional(),
     sectionId: Id.nullable().optional(),
-    voiceId: z.string().max(120).nullable().optional(),
+    voiceId: BotVoiceIdSchema.nullable().optional(),
     autoSpeak: z.boolean().optional(),
     modelProvider: z.string().trim().min(1).max(80).nullable().optional(),
     modelId: z.string().trim().min(1).max(200).nullable().optional(),

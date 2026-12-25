@@ -268,7 +268,8 @@ export type AllowedAction =
   | "reschedule"
   | "claim"
   | "unseal"
-  | "seal";
+  | "seal"
+  | "delete";
 export interface ConversationTarget {
   hostKind: "workbench" | "service_message" | "managed_group" | "native_group" | "supervision";
   threadId: string;
@@ -338,6 +339,7 @@ export interface WorkProjection {
 export interface OverviewItem extends WorkProjection {
   quick?: boolean;
   needsMe?: boolean;
+  creator?: Ref;
   assignee?: Ref;
   dueAt?: string;
   workId: string;

@@ -3,7 +3,6 @@ import type { VoiceProvider } from "@rakazo/adapter-kit";
 import { VoiceCatalogEntrySchema } from "@rakazo/contracts";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CartesiaVoiceProvider } from "../providers/voice/cartesia/cartesia-voice.js";
-import { ElevenLabsVoiceProvider } from "../providers/voice/elevenlabs/elevenlabs-voice.js";
 import { FishAudioVoiceProvider } from "../providers/voice/fish-audio/fish-audio-voice.js";
 import type { SayRunner } from "../providers/voice/macos/macos-voice.js";
 import { MacOsVoiceProvider } from "../providers/voice/macos/macos-voice.js";
@@ -118,24 +117,6 @@ const fakeSay: SayRunner = async (args) => {
 const fixtures: Record<VoiceProviderId, VoiceConformanceFixture> = {
   macos: { provider: () => new MacOsVoiceProvider(fakeSay, {}), apiKey: "macos" },
   scripted: { provider: () => new ScriptedVoiceProvider(), apiKey: TEST_KEY },
-  elevenlabs: {
-    provider: () => new ElevenLabsVoiceProvider(),
-    apiKey: TEST_KEY,
-    auth: { "xi-api-key": TEST_KEY },
-    routes: {
-      "GET https://api.elevenlabs.io/v1/voices": () =>
-        Response.json({ voices: [{ voice_id: "voice-1", name: "Rachel" }] }),
-      "POST https://api.elevenlabs.io/v1/text-to-speech/voice-1": {
-        answer: audio,
-        query: ["output_format"],
-        json: ["text", "model_id"],
-      },
-      "POST https://api.elevenlabs.io/v1/speech-to-text": {
-        answer: transcript,
-        form: ["model_id", "file"],
-      },
-    },
-  },
   openai: {
     provider: () => new OpenAIVoiceProvider(),
     apiKey: TEST_KEY,

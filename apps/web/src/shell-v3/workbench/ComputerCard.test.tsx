@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import type { ComputerStatus } from "@rakazo/contracts";
 import { flush } from "@rakazo/core/test-async";
+import { QueryClient } from "@tanstack/react-query";
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createQueryRoot } from "../../lib/query/query-root.test-support";
@@ -218,7 +219,55 @@ describe("WorkbenchComputerCard", () => {
       );
     });
     expect(host.querySelector('[data-testid="workbench-computer-wake"]')).toBeNull();
+    // Without canManage (non-owner / unauthorized), enable & harness shortcuts stay strictly hidden.
+    expect(host.querySelector('[data-testid="workbench-computer-enable"]')).toBeNull();
+    expect(host.querySelector('[data-testid="workbench-computer-harness-link"]')).toBeNull();
     expect(rpc.preview).not.toHaveBeenCalled();
+  });
+
+  it("shows explicit quick-enable and harness link in 已停用 state only when canManage is true", async () => {
+    let enabled = false;
+    const setComputer = vi.fn(async () => {
+      enabled = true;
+      return { ok: true };
+    });
+    const rpc = createRpc(
+      async () =>
+        makeStatus({
+          state: enabled ? "stopped" : "stopped",
+          managedDesktop: { enabled },
+        }),
+      { setComputer },
+    );
+    await act(async () => {
+      root.render(
+        <WorkbenchComputerCard uid="u1" botId="bot-1" spaceId="home" active canManage rpc={rpc} />,
+      );
+      await flush();
+    });
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="workbench-computer-enable"]')).toBeTruthy();
+    });
+    const harnessLink = host.querySelector<HTMLAnchorElement>(
+      '[data-testid="workbench-computer-harness-link"]',
+    )!;
+    expect(harnessLink.getAttribute("href")).toBe("/w/capability/harness");
+    expect(harnessLink.textContent).toContain("去开启 / 绑定本机电脑");
+
+    await act(async () => {
+      host.querySelector<HTMLButtonElement>('[data-testid="workbench-computer-enable"]')!.click();
+      await flush();
+    });
+    expect(setComputer).toHaveBeenCalledExactlyOnceWith({
+      botId: "bot-1",
+      mode: "dedicated",
+      managedDesktop: true,
+    });
+    await vi.waitFor(() => {
+      expect(host.querySelector('[data-testid="workbench-computer-status"]')?.textContent).toBe(
+        "休眠中",
+      );
+    });
   });
 
   it("strictly hides the card in supervision mode or when computer status permission is denied", async () => {
@@ -292,5 +341,46 @@ describe("WorkbenchComputerCard", () => {
       expect(rpc.preview).toHaveBeenCalledOnce();
     });
     expect(host.querySelector("img")).toBeNull();
+  });
+
+  it("refetches live computer status immediately on mount even when stale initialComputer is provided under non-zero staleTime", async () => {
+    await act(async () => root.unmount());
+    root.queryClient.clear();
+    const staleQueryClient = new QueryClient({
+      defaultOptions: { queries: { staleTime: 60_000 } },
+    });
+    root = createQueryRoot(host, staleQueryClient);
+
+    const staleSeeded = makeStatus({
+      state: "stopped",
+      managedDesktop: { enabled: false },
+    });
+    const rpc = createRpc(async () =>
+      makeStatus({
+        state: "running",
+        managedDesktop: { enabled: true },
+      }),
+    );
+
+    await act(async () => {
+      root.render(
+        <WorkbenchComputerCard
+          uid="u1"
+          botId="bot-1"
+          spaceId="home"
+          active
+          initialComputer={staleSeeded}
+          rpc={rpc}
+        />,
+      );
+      await flush();
+    });
+
+    await vi.waitFor(() => {
+      expect(rpc.status).toHaveBeenCalledWith({ botId: "bot-1" }, expect.anything());
+      expect(host.querySelector('[data-testid="workbench-computer-status"]')?.textContent).toBe(
+        "运行中",
+      );
+    });
   });
 });

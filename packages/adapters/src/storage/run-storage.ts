@@ -101,6 +101,17 @@ export async function selectStorageTools(db: PrismaClient, run: Caller) {
     return [];
   }
 }
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function normalizeOptionalStorageArgs(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const next: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
+  for (const key of ["space", "parent", "q"] as const) {
+    if (typeof next[key] === "string" && next[key].trim() === "") {
+      delete next[key];
+    }
+  }
+  return next;
+}
 const input = storageInput.omit({ media: true, content: true, view: true }).extend({
   space: z.uuid().optional(),
   offset: z.int().nonnegative().optional(),
@@ -127,7 +138,25 @@ export const executeStorageTool: ToolHandler = async (ctx, call) => {
       !ctx.tools.offered.some((t) => !t.route && t.name === call.name)
     )
       return denied;
-    const { space, text, action, offset, ...fields } = input.parse(call.args);
+    const normalized = normalizeOptionalStorageArgs(call.args);
+    if (typeof normalized.space === "string" && !UUID_RE.test(normalized.space)) {
+      return {
+        error:
+          "Invalid space id: call space_list() with no arguments to get the authorized space UUID",
+        status: 400,
+      };
+    }
+    if (typeof normalized.parent === "string" && !UUID_RE.test(normalized.parent)) {
+      return {
+        error:
+          "Invalid parent folder id: pass a folder UUID returned by space_list, or omit parent and use q to search by filename",
+        status: 400,
+      };
+    }
+    if (typeof normalized.space === "string" && normalized.parent === normalized.space) {
+      delete normalized.parent;
+    }
+    const { space, text, action, offset, ...fields } = input.parse(normalized);
     const args = {
       ...fields,
       ...(text !== undefined

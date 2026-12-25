@@ -223,9 +223,15 @@ export function HoldToTalkStrip({ talk }: { talk: ReturnType<typeof useHoldToTal
 export function HoldToTalkControls({
   talk,
   disabled,
+  unavailableReason,
+  hasDraft = false,
 }: {
   talk: ReturnType<typeof useHoldToTalk>;
   disabled?: boolean;
+  /** When set, shows a restrained disabled mic button with a clear Chinese tooltip. */
+  unavailableReason?: string;
+  /** When true, voice input appends transcribed words to the existing draft. */
+  hasDraft?: boolean;
 }) {
   const { t } = useLingui();
   const { recording } = talk;
@@ -253,8 +259,14 @@ export function HoldToTalkControls({
       </>
     );
   }
+  const effectiveDisabled = Boolean(disabled || unavailableReason);
+  const tooltipLabel = unavailableReason
+    ? unavailableReason
+    : hasDraft
+      ? "按住说话追加文字"
+      : t`Hold to talk, release to send`;
   return (
-    <span className="relative inline-flex">
+    <span className="relative inline-flex shrink-0">
       {recording ? (
         <span
           aria-hidden="true"
@@ -273,15 +285,17 @@ export function HoldToTalkControls({
           {talk.notice}
         </span>
       ) : null}
-      <IconTooltip label={t`Hold to talk, release to send`}>
+      <IconTooltip label={tooltipLabel}>
         <Button
           variant="outline"
           size="icon"
           aria-label={t`Hold to talk`}
-          disabled={disabled}
-          {...talk.buttonProps}
+          title={unavailableReason ?? undefined}
+          data-unavailable={unavailableReason ? "" : undefined}
+          disabled={effectiveDisabled}
+          {...(unavailableReason ? {} : talk.buttonProps)}
           className={cn(
-            "shrink-0 touch-none select-none rounded-full text-foreground/75 [-webkit-touch-callout:none]",
+            "shrink-0 touch-none select-none rounded-full text-foreground/75 [-webkit-touch-callout:none] disabled:cursor-not-allowed disabled:opacity-45",
             // The pointer is over the button while holding, so the outline variant's hover
             // colours (a grey fill in dark, dark text) must not win over the recording red.
             recording &&

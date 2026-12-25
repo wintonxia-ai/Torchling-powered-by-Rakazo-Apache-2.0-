@@ -86,8 +86,8 @@ export function bindRequests(
       signal,
       key,
       policies: requestPolicies(org, stage.policies),
-      // Keep invalid policies distinguishable from absence for review only.
-      reviewPolicies: stage.policies,
+      // Keep invalid policies distinguishable from absence (undefined or JSON null) for review only.
+      reviewPolicies: stage.policies ?? undefined,
     },
     stage.billingUrl,
   );

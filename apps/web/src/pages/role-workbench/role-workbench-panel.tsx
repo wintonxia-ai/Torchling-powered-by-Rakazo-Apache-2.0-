@@ -1,6 +1,7 @@
 import type { Bot } from "@rakazo/contracts";
 import { Button, Empty, OptionSelect } from "@rakazo/ui-web";
-import { useQueryUserId } from "../../lib/query/query";
+import { BotVoiceCard } from "../../components/voice/BotVoiceCard";
+import { useQueryUserId, useSave, useSpaceQueries } from "../../lib/query/query";
 import { SpaceRpcProvider } from "../../lib/query/space-rpc";
 import { useBotOptions } from "../../shell-v3/workspace-context";
 import { LiveSlot } from "../../stage-a/live/slots";
@@ -141,13 +142,25 @@ export function RoleWorkbenchPanel({
       >
         {(tab) =>
           readOnly ? (
-            <p>{bot.name} · 只读</p>
+            <div className="space-y-4">
+              <p>{bot.name} · 只读</p>
+              {tab === "persona" && (
+                <BotVoiceCard
+                  botId={bot.id}
+                  spaceId={bot.spaceId}
+                  voiceId={bot.voiceId}
+                  autoSpeak={bot.autoSpeak}
+                  editable={false}
+                />
+              )}
+            </div>
           ) : (
             <>
               {tab === "persona" && (
                 <>
                   <LiveSlot name="ModeEditor" objectId={bot.id} spaceId={bot.spaceId} />
                   <Preferences bot={bot} kind={positionKind} />
+                  <ProfileVoiceSection bot={bot} editable={!readOnly} refresh={refresh} />
                 </>
               )}
               {tab === "positions" && (
@@ -210,5 +223,37 @@ export function RoleWorkbenchPanel({
         }
       </PrivateDetailShell>
     </SpaceRpcProvider>
+  );
+}
+
+function ProfileVoiceSection({
+  bot,
+  editable,
+  refresh,
+}: {
+  bot: Bot;
+  editable: boolean;
+  refresh?: () => Promise<void>;
+}) {
+  const queries = useSpaceQueries();
+  const saveVoice = useSave({
+    save: (patch: { voiceId?: string | null; autoSpeak?: boolean }, rpc) =>
+      rpc.bots.update({ botId: bot.id, ...patch }),
+    stale: [queries.bots.list.key(), queries.bots.get.key()],
+    onSaved: async () => {
+      await refresh?.();
+    },
+    failed: "对话声音保存失败，请稍后重试。",
+  });
+  return (
+    <BotVoiceCard
+      botId={bot.id}
+      spaceId={bot.spaceId}
+      voiceId={bot.voiceId}
+      autoSpeak={bot.autoSpeak}
+      editable={editable}
+      saving={saveVoice.pending}
+      onSave={(patch) => saveVoice.run(patch)}
+    />
   );
 }

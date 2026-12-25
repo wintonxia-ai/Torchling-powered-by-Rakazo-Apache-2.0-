@@ -88,9 +88,18 @@ export function classifyEffect(args: Arguments, policy: Policy) {
   const funded =
     policy[fundedTool] === action &&
     ((args.scope.channel === "native" &&
-      ["generate_image", "generate_video", "computer_observe", "space_list", "space_read"].includes(
-        action,
-      )) ||
+      [
+        "generate_image",
+        "generate_video",
+        "computer_observe",
+        "browser_snapshot",
+        "list_files",
+        "read_file",
+        "list_secrets",
+        "request_takeover",
+        "space_list",
+        "space_read",
+      ].includes(action)) ||
       (args.scope.channel === "supervision" && ["space_list", "space_read"].includes(action)));
   if (
     (!funded && !reversible) ||

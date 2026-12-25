@@ -923,9 +923,23 @@ function DocumentHost({ file, close }: Props) {
       {failure && (
         <div role="alert" className="m-auto space-y-4 p-5 text-center">
           <p>{failure}</p>
-          <Button variant="secondary" onClick={() => reopen(attempt.revisionId, attempt.mode)}>
-            重试
-          </Button>
+          <div className="flex flex-wrap justify-center gap-2">
+            <Button variant="secondary" onClick={() => reopen(attempt.revisionId, attempt.mode)}>
+              重试
+            </Button>
+            <a
+              href="/w/space/all"
+              className="inline-flex items-center rounded-lg bg-secondary px-3 py-2 text-body-sm"
+            >
+              返回微盘
+            </a>
+            <a
+              href="/w/workbench"
+              className="inline-flex items-center rounded-lg px-3 py-2 text-body-sm hover:bg-muted"
+            >
+              返回工作台
+            </a>
+          </div>
         </div>
       )}
       {!t && !failure && (

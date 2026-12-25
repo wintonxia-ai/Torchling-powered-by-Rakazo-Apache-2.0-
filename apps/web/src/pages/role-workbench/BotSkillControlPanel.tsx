@@ -87,8 +87,13 @@ type Row = Item & {
   paramOverrides?: Record<string, unknown>;
   botParams?: Record<string, unknown>;
 };
-const source = { platform_builtin: "平台", official: "官方", trained: "训练", custom: "自建" };
-const version = (item: Item) => `${source[item.sourceKind]}， ${item.version.slice(0, 12)}`;
+const source = {
+  platform_builtin: "岗位默认",
+  official: "企业官方",
+  trained: "自建",
+  custom: "自建",
+};
+const version = (item: Item) => source[item.sourceKind];
 
 type ProjectedSkill = {
   skill: string;
@@ -102,6 +107,7 @@ type Projection = {
   suspended: ProjectedSkill[];
   governance: ProjectedSkill[];
   limit: number;
+  reason?: string;
 };
 const governance = (item: ProjectedSkill) => item.skill.trim().startsWith("platform:gov:");
 const protectedSkill = (item: Item) =>
@@ -201,24 +207,43 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
   } catch {
     parsed = null;
   }
-  const options = catalog.map((x) => ({ label: `${x.name}， ${version(x)}`, value: x.skill }));
+  const options = catalog.map((x) => ({
+    label: `${x.name} · ${version(x)}`,
+    value: x.skill,
+  }));
   const adding = dialog?.action === "mount";
   const editing = dialog?.action === "update_params";
+  const emptyCatalogHint =
+    data.projection?.reason === "公共服务"
+      ? "暂无可添加的企业官方技能，请先在技能中心启用"
+      : "当前暂无可添加的新技能";
   return (
     <section className="space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <SectionHeading>已激活 {count} / 5 槽</SectionHeading>
-        <Button
-          size="sm"
-          disabled={busy || !catalog.length}
-          onClick={() => {
-            mutation.reset();
-            setParams("");
-            setDialog({ item: catalog[0]!, action: "mount", revision: data.revision });
-          }}
-        >
-          挂载技能
-        </Button>
+      <div className="flex items-start justify-between gap-2">
+        <div className="min-w-0 space-y-1">
+          <SectionHeading>已激活 {count} / 5 槽</SectionHeading>
+          <p className="text-body-sm text-muted-foreground">
+            岗位默认技能自动配备，另可按需手动添加单 Bot 技能，最多同时生效 5 项
+          </p>
+        </div>
+        <div className="flex min-w-0 flex-col items-end gap-1">
+          <Button
+            size="sm"
+            disabled={busy || !catalog.length}
+            onClick={() => {
+              mutation.reset();
+              setParams("");
+              setDialog({ item: catalog[0]!, action: "mount", revision: data.revision });
+            }}
+          >
+            添加技能
+          </Button>
+          {!catalog.length && (
+            <p className="max-w-xs text-right text-body-sm text-muted-foreground">
+              {emptyCatalogHint}
+            </p>
+          )}
+        </div>
       </div>
       {!dialog && mutation.error && <Notice tone="error">{mutation.error.message}</Notice>}
       <Progress className="w-full" aria-label="已激活技能槽位" value={count} max={5} />
@@ -267,9 +292,12 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
                           ? "已启用"
                           : "不可用"}
                   </Badge>
-                  <p className="text-body-sm text-muted-foreground" title={row.version}>
+                  <p
+                    className="text-body-sm text-muted-foreground"
+                    title={row.version || undefined}
+                  >
                     {row.role}
-                    {row.version && ` · ${version(row)}`}
+                    {row.sourceKind && ` · ${version(row)}`}
                   </p>
                   {row.reason && <p className="text-body-sm text-muted-foreground">{row.reason}</p>}
                   {row.lockReason && <p className="text-body-sm">{row.lockReason}</p>}
@@ -332,7 +360,9 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
       })}
       {dialog && (
         <ConfirmDialog
-          title={editing ? "当前 Bot 参数" : adding ? "挂载到当前 Bot" : `卸载 ${dialog.item.name}`}
+          title={
+            editing ? "当前 Bot 参数" : adding ? "为当前助手添加技能" : `卸载 ${dialog.item.name}`
+          }
           variant={adding || editing ? "default" : "destructive"}
           description={
             editing
@@ -348,7 +378,7 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
             ((adding || editing) &&
               (!parsed || typeof parsed !== "object" || Array.isArray(parsed)))
           }
-          confirmLabel={editing ? "保存参数" : adding ? "确认挂载" : "确认卸载"}
+          confirmLabel={editing ? "保存参数" : adding ? "确认添加" : "确认卸载"}
           onCancel={() => {
             mutation.reset();
             setDialog(undefined);
@@ -381,17 +411,19 @@ export function BotSkillControlPanel({ space, botId }: { space: string; botId: s
           )}
           {adding && (
             <>
-              <OptionSelect
-                aria-label="可用技能"
-                options={options}
-                value={dialog.item.skill}
-                onValueChange={(v) =>
-                  setDialog({
-                    ...dialog,
-                    item: catalog.find((x) => x.skill === v) ?? dialog.item,
-                  })
-                }
-              />
+              <div title={dialog.item.version}>
+                <OptionSelect
+                  aria-label="可用技能"
+                  options={options}
+                  value={dialog.item.skill}
+                  onValueChange={(v) =>
+                    setDialog({
+                      ...dialog,
+                      item: catalog.find((x) => x.skill === v) ?? dialog.item,
+                    })
+                  }
+                />
+              </div>
               <details>
                 <summary>可选参数</summary>
                 <label htmlFor="torch-ctl-1">

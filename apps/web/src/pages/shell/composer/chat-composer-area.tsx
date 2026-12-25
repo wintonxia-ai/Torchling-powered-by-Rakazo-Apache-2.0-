@@ -43,6 +43,7 @@ export function ChatComposerArea({
   onBotSaved,
   phoneCallsEnabled,
   dictationTranscribe,
+  talkUnavailableReason,
   artifactTarget,
   mentionTargets,
   onMailMention,
@@ -73,6 +74,7 @@ export function ChatComposerArea({
   onBotSaved: (bot: Bot) => void;
   phoneCallsEnabled: boolean;
   dictationTranscribe: boolean | undefined;
+  talkUnavailableReason?: string;
   artifactTarget: ArtifactTarget;
   mentionTargets: ComposerProps["mentionTargets"];
   onMailMention?: ComposerProps["onMailMention"];
@@ -182,6 +184,7 @@ export function ChatComposerArea({
         onStop={composer.stopRun}
         phoneCallsEnabled={phoneCallsEnabled}
         dictationTranscribe={dictationTranscribe}
+        talkUnavailableReason={talkUnavailableReason}
         artifactTarget={artifactTarget}
         replyTarget={replyTarget}
         replyQuotes={composer.replyQuotes}

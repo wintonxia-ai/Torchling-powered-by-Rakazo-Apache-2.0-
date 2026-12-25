@@ -1,10 +1,17 @@
 // @vitest-environment jsdom
-import type { Bot, ThreadSnapshot } from "@rakazo/contracts";
+import type {
+  Bot,
+  ComputerStatus,
+  MemoryDocument,
+  Routine,
+  ThreadSnapshot,
+} from "@rakazo/contracts";
 import { flush } from "@rakazo/core/test-async";
 import type { ReactNode } from "react";
 import { act } from "react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { speaker } from "../../lib/calls/tts";
 import { QueryUserProvider } from "../../lib/query/query";
 import { createQueryRoot } from "../../lib/query/query-root.test-support";
 import { SpaceRpcProvider } from "../../lib/query/space-rpc";
@@ -377,44 +384,52 @@ it.each(["公共岗", "项目岗"])(
   },
 );
 
-it("TLP2-0004 saves the private instructions, card and bot memory through their own RPCs", async () => {
+it("TLP2-0004 moves low-frequency settings into the Settings dialog and de-geekifies right-rail memory", async () => {
   vi.stubEnv("VITE_TORCHLING_V3", "1");
   workspace.activeSpaceId = "home";
   const writes = vi.fn();
-  const doc = { id: "note", path: "meetings.md", content: "原文", revision: 3 };
+  let memoryDoc: MemoryDocument = {
+    id: "note",
+    scope: "bot",
+    botId: "b",
+    path: "MEMORY.md",
+    content: "# 实例\n\n- 原有记忆条目\n",
+    revision: 3,
+    updatedAt: "2026-12-25T08:00:00Z",
+  };
   vi.stubGlobal("fetch", async (url: Request | string, init?: RequestInit) => {
     if (typeof url === "string") return Response.json({ models: [], selected: null });
     const path = new URL(url.url).pathname;
-    if (path.endsWith("/memory/budget"))
-      return Response.json({ json: { documents: [], omitted: [] } });
-    if (path.endsWith("/memory/list")) return Response.json({ json: [doc] });
+    if (path.endsWith("/memory/list")) return Response.json({ json: [memoryDoc] });
     const input = (await url.json()).json;
-    if (path.endsWith("/update"))
+    if (path.endsWith("/update")) {
       writes(path, new Headers(init?.headers).get("x-rakazo-space-id"), input);
+    }
+    if (path.endsWith("/memory/update")) {
+      memoryDoc = { ...memoryDoc, content: input.content, revision: memoryDoc.revision + 1 };
+      return Response.json({ json: memoryDoc });
+    }
     return Response.json({
-      json: path.endsWith("/memory/update")
-        ? { ...doc, ...input }
-        : { id: "b", instructions: "起草", ...input },
+      json: { id: "b", instructions: "起草", ...input },
     });
   });
   const read = { ...target, spaceId: "home", status: "ready" as const };
   const text = await render(read, snapshot, undefined, "u");
-  expect(text).not.toMatch(/API Key|模型覆写|外部密钥/);
-  const open = async (title: string, selector: string) => {
-    const summary = [...host.querySelectorAll("aside summary")].find((x) =>
-      x.textContent?.includes(title),
-    ) as HTMLElement;
-    await act(async () => {
-      summary.click();
-      await flush();
-    });
-    await vi.waitFor(async () => {
-      await act(flush);
-      expect(host.querySelector(selector)).toBeTruthy();
-    });
-  };
-  const change = async (selector: string, value: string) => {
-    const field = host.querySelector<HTMLTextAreaElement>(selector)!;
+  expect(text).not.toMatch(/API Key|模型覆写|外部密钥|补充指令与沟通偏好（选填）/);
+  expect(host.querySelector("aside summary")).toBeNull();
+  expect(host.querySelector('aside [data-testid="avatar-edit-badge"]')).toBeTruthy();
+
+  // Open BotSettingsDialog via prominent「设置」button in the living colleague card
+  const settingsBtn = host.querySelector<HTMLButtonElement>(
+    'aside [data-testid="bot-settings-button"]',
+  )!;
+  expect(settingsBtn.textContent).toContain("设置");
+  await clickButton(settingsBtn);
+  const dialog = document.querySelector<HTMLElement>('[data-testid="bot-settings-dialog"]')!;
+  expect(dialog).toBeTruthy();
+
+  const changeTextarea = async (selector: string, value: string) => {
+    const field = dialog.querySelector<HTMLTextAreaElement>(selector)!;
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")?.set?.call(
         field,
@@ -427,48 +442,71 @@ it("TLP2-0004 saves the private instructions, card and bot memory through their 
       await flush();
     });
   };
-  const instructions = 'textarea[id$="-instructions"]';
-  await open("补充指令与沟通偏好（选填）", instructions);
-  await change(instructions, "撰写会议纪要");
+
+  await changeTextarea('textarea[id$="-instructions"]', "撰写会议纪要");
   expect(writes).toHaveBeenCalledWith("/rpc/bots/update", "home", {
     botId: "b",
     instructions: "撰写会议纪要",
     expectedInstructions: "起草",
   });
-  const card = 'textarea[aria-label="介绍给其他 Bot"]';
-  await open("对外邮箱与简介", card);
-  await change(card, "可以协助排期");
+
+  await changeTextarea('textarea[aria-label="介绍给其他 Bot"]', "可以协助排期");
   expect(writes).toHaveBeenCalledWith("/rpc/bots/update", "home", {
     botId: "b",
     description: "可以协助排期",
   });
-  await import("../../pages/space/KnowledgeSection");
-  const memory = '[data-testid="bot-knowledge-memory"]';
-  await open("长期记忆", `${memory} button`);
-  expect(host.querySelector('input[aria-label="搜索知识库"]')).toBeTruthy();
-  expect(host.textContent).toContain("新建文档");
-  expect(host.textContent).toContain("从本机导入文档");
-  await act(async () => host.querySelector<HTMLButtonElement>(`${memory} button`)!.click());
-  await change(`${memory} textarea`, "每周一开例会");
-  const save = [...host.querySelectorAll<HTMLButtonElement>(`${memory} button`)].find(
-    (b) => b.textContent === "Save",
+
+  // Close dialog and verify de-geekified long-term memory card in the right rail
+  const doneBtn = [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(
+    (b) => b.textContent === "完成",
+  )!;
+  await clickButton(doneBtn);
+
+  const memToggle = host.querySelector<HTMLButtonElement>(
+    'aside [data-testid="bot-memory-toggle"]',
+  )!;
+  expect(memToggle.getAttribute("aria-expanded")).toBe("false");
+  await clickButton(memToggle);
+  await vi.waitFor(async () => {
+    await act(flush);
+    expect(host.textContent).toContain("原有记忆条目");
+  });
+  expect(host.textContent).not.toMatch(/搜索知识库|新建文档|从本机导入文档|导入 Markdown|200 KB/);
+
+  const addInput = host.querySelector<HTMLInputElement>(
+    'aside [data-testid="bot-memory-add-input"]',
+  )!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+      addInput,
+      "每周一开例会",
+    );
+    addInput.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await clickButton(
+    host.querySelector<HTMLButtonElement>('aside [data-testid="bot-memory-add-submit"]')!,
   );
-  await act(async () => save!.click());
   expect(writes).toHaveBeenCalledWith("/rpc/memory/update", "home", {
     documentId: "note",
     botId: "b",
-    content: "每周一开例会",
+    content: "# 实例\n\n- 原有记忆条目\n- 每周一开例会\n",
     expectedRevision: 3,
   });
 });
 
-it("keeps the organization and denied profiles read-only", async () => {
-  expect(await render({ ...target, status: "ready" })).not.toMatch(
-    /补充指令与沟通偏好（选填）|对外邮箱与简介|长期记忆/,
-  );
+it("keeps the organization and denied profiles read-only without edit badges or write controls", async () => {
+  const orgText = await render({ ...target, status: "ready" });
+  expect(orgText).not.toMatch(/补充指令与沟通偏好（选填）|搜索知识库|新建文档|导入 Markdown/);
+  expect(host.querySelector('aside [data-testid="bot-settings-button"]')).toBeNull();
+  expect(host.querySelector('aside [data-testid="avatar-edit-badge"]')).toBeNull();
+  expect(host.querySelector('aside [data-testid="bot-persona-open"]')).toBeNull();
+  expect(host.querySelector('aside [data-testid="workbench-routine-create"]')).toBeNull();
+  expect(
+    host.querySelector('aside [data-testid="workbench-routine-card"] [role="switch"]'),
+  ).toBeNull();
   workspace.activeSpaceId = "home";
   expect(await render({ ...target, spaceId: "home", status: "denied" })).not.toMatch(
-    /补充指令与沟通偏好（选填）|对外邮箱与简介|长期记忆/,
+    /补充指令与沟通偏好（选填）|工作人设|长期记忆|例行任务/,
   );
 });
 
@@ -532,4 +570,336 @@ it("counts the authenticated supervisor's loaded messages separately from servic
   expect(supervisionMessageCount("u", { ...card, mode: "service" }, "ready", data)).toBe(
     "无权查看",
   );
+});
+
+it("lets an editable personal Bot switch voice, toggle autoSpeak, and preview in the right rail", async () => {
+  workspace.activeSpaceId = "home";
+  const writes = vi.fn();
+  const saved = vi.fn();
+  const speakSpy = vi.spyOn(speaker, "speak").mockResolvedValue(undefined);
+  vi.stubGlobal("fetch", async (url: Request | string) => {
+    if (typeof url === "string") return Response.json({ models: [], selected: null });
+    const path = new URL(url.url).pathname;
+    const input = (await url.json()).json;
+    writes(path, input);
+    return Response.json({
+      json: { id: "b", spaceId: "home", voiceId: "zf_xiaoxiao", autoSpeak: false, ...input },
+    });
+  });
+  const bot = {
+    id: "b",
+    color: "gray",
+    spaceId: "home",
+    threadId: "t",
+    name: "实例",
+    description: "受限名片",
+    instructions: "起草",
+    voiceId: "zf_xiaoxiao",
+    autoSpeak: false,
+    updatedAt: "2026-12-14T00:00:00Z",
+    createdAt: "2026-12-14T00:00:00Z",
+  } as Bot;
+  try {
+    await act(async () =>
+      root.render(
+        <QueryUserProvider value="u">
+          <MemoryRouter>
+            <SpaceRpcProvider spaceId="home">
+              <DeskContext.Provider
+                value={{
+                  card: personal,
+                  spaceId: "home",
+                  uid: "u",
+                  open: vi.fn(),
+                  rpc: {} as never,
+                }}
+              >
+                <WorkbenchDetails
+                  bot={bot}
+                  read={readyHome}
+                  snapshot={snapshot}
+                  peers={[bot]}
+                  openPeer={vi.fn()}
+                  onProfileSaved={saved}
+                  voiceStatus={{
+                    configured: true,
+                    ready: true,
+                    transcribe: true,
+                    enterprise: true,
+                    provider: "openai-compatible",
+                    voiceId: "zf_xiaoxiao",
+                  }}
+                  voiceRpc={{
+                    voices: vi.fn(async () => [
+                      { id: "zf_xiaoxiao", label: "晓晓" },
+                      { id: "zm_yunxi", label: "云希" },
+                    ]),
+                  }}
+                />
+              </DeskContext.Provider>
+            </SpaceRpcProvider>
+          </MemoryRouter>
+        </QueryUserProvider>,
+      ),
+    );
+    await act(flush);
+
+    const card = host.querySelector('aside [data-testid="bot-voice-card"]')!;
+    expect(card.textContent).toContain("对话声音");
+    expect(card.textContent).toContain("晓晓");
+
+    await clickButton(card.querySelector('[data-testid="bot-voice-preview"]')!);
+    expect(speakSpy).toHaveBeenCalledWith("你好，这是我回复时的对话声音。", {
+      spaceId: "home",
+      voiceId: "zf_xiaoxiao",
+    });
+
+    const trigger = card.querySelector<HTMLElement>('[role="combobox"]')!;
+    await act(async () => trigger.click());
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((node) =>
+      node.textContent?.includes("云希"),
+    );
+    expect(option).toBeTruthy();
+    await act(async () => {
+      option!.click();
+      await flush();
+    });
+    expect(writes).toHaveBeenCalledWith("/rpc/bots/update", { botId: "b", voiceId: "zm_yunxi" });
+    expect(saved).toHaveBeenCalledWith(expect.objectContaining({ id: "b", voiceId: "zm_yunxi" }));
+
+    const toggle = card.querySelector<HTMLElement>('[role="switch"]')!;
+    await act(async () => {
+      toggle.click();
+      await flush();
+    });
+    expect(writes).toHaveBeenCalledWith("/rpc/bots/update", { botId: "b", autoSpeak: true });
+  } finally {
+    speakSpy.mockRestore();
+  }
+});
+
+it("keeps BotVoiceCard strictly read-only in supervision mode without writes", async () => {
+  workspace.activeSpaceId = "public";
+  const writes = vi.fn();
+  vi.stubGlobal("fetch", async (url: Request | string) => {
+    if (typeof url === "string") return Response.json({ models: [], selected: null });
+    writes(new URL(url.url).pathname);
+    return Response.json({ json: {} });
+  });
+  const read = { ...target, spaceId: "public", status: "ready" as const };
+  const bound = { ...read, userId: "u", kind: "public" as const, channel: "supervision" as const };
+  const bot = {
+    id: "b",
+    color: "gray",
+    spaceId: "public",
+    threadId: "t",
+    name: "公共服务Bot",
+    description: "",
+    instructions: "",
+    voiceId: "zf_xiaoxiao",
+    autoSpeak: true,
+    updatedAt: "2026-12-14T00:00:00Z",
+    createdAt: "2026-12-14T00:00:00Z",
+  } as Bot;
+  await act(async () =>
+    root.render(
+      <QueryUserProvider value="u">
+        <MemoryRouter>
+          <SpaceRpcProvider spaceId="public">
+            <WorkbenchDetails
+              bot={bot}
+              read={read}
+              snapshot={snapshot}
+              peers={[bot]}
+              openPeer={vi.fn()}
+              supervision={bound}
+              onProfileSaved={vi.fn()}
+              voiceStatus={{
+                configured: true,
+                ready: true,
+                transcribe: true,
+                enterprise: true,
+                provider: "openai-compatible",
+                voiceId: "zf_xiaoxiao",
+              }}
+              voiceRpc={{
+                voices: vi.fn(async () => [{ id: "zf_xiaoxiao", label: "晓晓" }]),
+              }}
+            />
+          </SpaceRpcProvider>
+        </MemoryRouter>
+      </QueryUserProvider>,
+    ),
+  );
+  await act(flush);
+
+  const card = host.querySelector('aside [data-testid="bot-voice-card"]')!;
+  expect(card.textContent).toContain("只读");
+  expect(card.textContent).toContain("晓晓");
+  expect(card.querySelector('[role="combobox"]')).toBeNull();
+  expect(card.querySelector('[role="switch"]')).toBeNull();
+  expect(card.querySelector('[data-testid="bot-voice-preview"]')).toBeNull();
+  expect(host.querySelector('aside [data-testid="avatar-edit-badge"]')).toBeNull();
+  expect(host.querySelector('aside [data-testid="bot-settings-button"]')).toBeNull();
+  expect(host.querySelector('aside [data-testid="workbench-computer-card"]')).toBeNull();
+  expect(writes).not.toHaveBeenCalled();
+});
+
+it("renders the 3 living cards (routines, disabled computer quick-enable, voice) and Persona/Memory cards for personal owner", async () => {
+  workspace.activeSpaceId = "home";
+  vi.stubGlobal("fetch", async () => Response.json({ models: [], selected: null }));
+  const onToggle = vi.fn();
+  const onCreate = vi.fn();
+  const onEdit = vi.fn();
+  const setComputer = vi.fn(async () => ({ ok: true }));
+  const routine = {
+    id: "r1",
+    botId: "b",
+    name: "每日早报汇总",
+    prompt: "汇总今日待办",
+    crons: ["0 9 * * *"],
+    timezone: "Asia/Shanghai",
+    active: true,
+    notify: true,
+    inChat: false,
+    webhookEnabled: false,
+    githubEnabled: false,
+    messageProvider: null,
+    emailSenders: null,
+    modelProvider: null,
+    modelId: null,
+    thinkingLevel: null,
+    watch: null,
+    watchState: null,
+    lastRunAt: null,
+    nextRunAt: "2026-12-26T01:00:00Z",
+    endsAt: null,
+    createdAt: "2026-12-14T00:00:00Z",
+  } as Routine;
+  const disabledComputer = {
+    botId: "b",
+    mode: "dedicated",
+    kind: "docker",
+    state: "stopped",
+    controlHolder: "none",
+    controlBotId: null,
+    takeoverRequested: false,
+    screenAvailable: false,
+    screenWidth: 1280,
+    screenHeight: 800,
+    homeRevision: null,
+    busyBotName: null,
+    canUpdate: false,
+    terminalAvailable: false,
+    managedDesktop: { enabled: false },
+  } as ComputerStatus;
+  const bot = {
+    id: "b",
+    color: "gray",
+    spaceId: "home",
+    threadId: "t",
+    name: "周报助手",
+    description: "帮你自动整理团队周报与待办",
+    instructions: "使用要点式中文输出",
+    voiceId: "zf_xiaoxiao",
+    autoSpeak: false,
+    updatedAt: "2026-12-25T00:00:00Z",
+    createdAt: "2026-12-14T00:00:00Z",
+  } as Bot;
+  await act(async () =>
+    root.render(
+      <QueryUserProvider value="u">
+        <MemoryRouter>
+          <SpaceRpcProvider spaceId="home">
+            <DeskContext.Provider
+              value={{
+                card: personal,
+                spaceId: "home",
+                uid: "u",
+                open: vi.fn(),
+                rpc: {} as never,
+              }}
+            >
+              <WorkbenchDetails
+                bot={bot}
+                read={readyHome}
+                snapshot={snapshot}
+                peers={[bot]}
+                openPeer={vi.fn()}
+                onProfileSaved={vi.fn()}
+                computer={disabledComputer}
+                computerRpc={{
+                  status: vi.fn(async () => disabledComputer),
+                  preview: vi.fn(async () => ({ image: null })),
+                  boot: vi.fn(),
+                  stop: vi.fn(),
+                  screenUrl: vi.fn(async () => ({ url: null })),
+                }}
+                computerSetRpc={setComputer}
+                routineList={{
+                  routines: [routine],
+                  loaded: true,
+                  onToggle,
+                  onCreate,
+                  onEdit,
+                  onOpenAll: vi.fn(),
+                }}
+                initialMemoryDocuments={[
+                  {
+                    id: "m1",
+                    scope: "bot",
+                    botId: "b",
+                    path: "MEMORY.md",
+                    content: "# 周报助手\n\n- 偏好简洁中文\n",
+                    revision: 1,
+                    updatedAt: "2026-12-25T00:00:00Z",
+                  },
+                ]}
+              />
+            </DeskContext.Provider>
+          </SpaceRpcProvider>
+        </MemoryRouter>
+      </QueryUserProvider>,
+    ),
+  );
+  await act(flush);
+
+  // Living card header & Persona / Memory rounded cards
+  expect(host.querySelector('aside [data-testid="living-colleague-card"]')?.textContent).toContain(
+    "周报助手",
+  );
+  expect(host.querySelector('aside [data-testid="living-card-status"]')?.textContent).toContain(
+    "休眠中",
+  );
+  expect(host.querySelector('aside [data-testid="bot-persona-card"]')?.textContent).toContain(
+    "工作人设",
+  );
+  expect(host.querySelector('aside [data-testid="bot-memory-summary"]')?.textContent).toContain(
+    "长期记忆 · 已记住 1 条偏好",
+  );
+
+  // ① Routine card toggle & create
+  const routineCard = host.querySelector('aside [data-testid="workbench-routine-card"]')!;
+  expect(routineCard.textContent).toContain("每日早报汇总");
+  await clickButton(routineCard.querySelector<HTMLElement>('[role="switch"]')!);
+  expect(onToggle).toHaveBeenCalledWith(routine, false);
+  await clickButton(
+    routineCard.querySelector<HTMLButtonElement>('[data-testid="workbench-routine-create"]')!,
+  );
+  expect(onCreate).toHaveBeenCalledOnce();
+
+  // ② Disabled computer card quick-enable & harness link
+  expect(
+    host
+      .querySelector('aside [data-testid="workbench-computer-harness-link"]')
+      ?.getAttribute("href"),
+  ).toBe("/w/capability/harness");
+  await clickButton(
+    host.querySelector<HTMLButtonElement>('aside [data-testid="workbench-computer-enable"]')!,
+  );
+  expect(setComputer).toHaveBeenCalledWith({
+    botId: "b",
+    mode: "dedicated",
+    managedDesktop: true,
+  });
 });

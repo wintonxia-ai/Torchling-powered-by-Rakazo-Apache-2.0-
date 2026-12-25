@@ -1,0 +1,720 @@
+import type { AgentRunRequest, AgentRuntimeEvent } from "@rakazo/adapter-kit";
+import type { Scope, StepRequest } from "@rakazo/contracts/stage-a";
+import { StepLayersSchema, ToolDefinitionSchema } from "@rakazo/contracts/stage-a";
+import { multiPositionAfterTool as fixture } from "@rakazo/contracts/stage-a/fixtures";
+import type { Pool, PrismaClient } from "@rakazo/db";
+import * as dbModule from "@rakazo/db";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as modelRolesModule from "../../models/model-roles.js";
+import { runTorchlingTurn } from "../../models/torchling-router/route.js";
+import type { Deps } from "../../models/torchling-router/turn-routing.js";
+import { managedDesktopTurnInstruction } from "../../runs/assembly/run-instructions.prompt.js";
+import { readOnlySpaceTools } from "../../storage/storage.tool-definition.js";
+import { builtinAgentTools } from "../../tools/builtin.tool-definition.js";
+import { checkAction } from "../access/check-action.js";
+import { subject } from "../access/fixture.js";
+import { systemSlot } from "../access/position.prompt.js";
+import { digest, reference } from "../intent/digest.js";
+import { classifyEffect, fundedTool } from "../intent/effects.js";
+import { buildStepRequest } from "../schedule/step-request.js";
+import { evaluatePolicy } from "./effective-policy.js";
+import type { PhaseOneServices } from "./mount.js";
+import { mountPhaseOne } from "./mount.js";
+import { checkBody } from "./outbound.js";
+import {
+  isPureWeDriveReadRequest,
+  MANAGED_DESKTOP_ACTION_TOOLS,
+  MANAGED_DESKTOP_READ_ONLY_TOOLS,
+  MANAGED_DESKTOP_TOOL_NAMES,
+  paidTurn,
+} from "./paid-tools.js";
+import { phaseOneRuntime } from "./runtime.js";
+import { facts as tenantFacts } from "./tenant.js";
+
+const model = reference("mimo-v2.6-flash", "1", "mimo-v2.6-flash");
+const computerModelRef = reference("qwen4-35b-a3b", "1", "qwen4-35b-a3b");
+const permission = { ...fixture.before.permission, validUntil: "2099-01-01T00:00:00Z" };
+const bounds = { ...fixture.snapshot.ceilings, currency: "USD" };
+const signal = new AbortController().signal;
+const verified = vi.fn(async (_ctx: unknown, _step: StepRequest) => permission);
+
+vi.mock("@rakazo/db", async (original) => {
+  const actual = await original<typeof import("@rakazo/db")>();
+  return {
+    ...actual,
+    startPrivateWorkflow: Object.assign(
+      (...args: Parameters<typeof actual.startPrivateWorkflow>) =>
+        actual.startPrivateWorkflow(...args),
+      {
+        ...actual.startPrivateWorkflow,
+        intent: {
+          ...actual.startPrivateWorkflow.intent,
+          billingPorts: () => ({
+            reserve: async () => reference("hold", "1", "hold"),
+            settle: async () => reference("receipt", "1", "receipt"),
+          }),
+        },
+      },
+    ),
+  };
+});
+
+vi.mock("./tenant.js", async (original) => ({
+  ...(await original()),
+  context: async (_runtime: unknown, scope: Scope, runId: string) => ({
+    ctx: {
+      ...fixture.before,
+      scope,
+      trace: { ...fixture.before.trace, runId },
+      position: null,
+      purpose: "chat",
+      skills: [],
+      permission,
+      eligibleModels: [model, computerModelRef],
+      selectedModel: model,
+    },
+    choice: { model, vision: false },
+    skills: [],
+  }),
+  resolveModel: async () => ({ model: computerModelRef, vision: true }),
+  verify: async () => permission,
+  transaction: async (_pool: unknown, _scope: unknown, work?: (db: unknown) => Promise<unknown>) =>
+    work ? [] : [],
+}));
+
+vi.mock("./mount.js", async (original) => {
+  const actual = await original<typeof import("./mount.js")>();
+  return {
+    ...actual,
+    withStageAServices(services: PhaseOneServices, work: () => Promise<unknown>) {
+      const wrapped: PhaseOneServices = {
+        ...services,
+        verifyOutbound: verified,
+        route: [
+          async () => ({
+            vision: false,
+            candidates: [
+              {
+                model,
+                access: true,
+                outbound: true,
+                capabilities: ["text"],
+                paths: ["conversation"],
+                purposes: ["chat"],
+                tier: "default",
+                main: true,
+              },
+            ],
+            current: async () => true,
+          }),
+          async () => {},
+        ],
+        estimate: async (ctx) => ({
+          operation: {
+            orgId: ctx.scope.orgId,
+            actor: ctx.scope.userId,
+            rootId: ctx.rootId,
+            operationId: ctx.trace.inferenceId,
+            action: "inference",
+            digest: digest(ctx.trace.inferenceId),
+          },
+          bounds,
+          tx: {} as never,
+        }),
+        billing: async (_tx, fn) =>
+          fn({
+            reserve: async () => reference("hold", "1", "hold"),
+            settle: async () => ({ settled: true }),
+          } as never),
+        attempt: async (ctx, step) => ({
+          tx: {} as never,
+          ports: {
+            verifyOutbound: verified,
+            resolveExecutionContext: async () => ctx,
+            checkAction: async () => permission,
+            renderPosition: async () => ({ six: [], digest: "" }) as never,
+          },
+          decode: async () => ({ ctx, step, system: systemSlot(ctx, step) }),
+          resolve: async () => {
+            throw Error("unexpected");
+          },
+          facts: async () => {
+            throw Error("unexpected");
+          },
+          finish: async () => ({
+            tx: {} as never,
+            receipt: {
+              v: 1 as const,
+              operationId: ctx.trace.inferenceId,
+              rootId: ctx.rootId,
+              receiptRef: reference("receipt", "1", "receipt"),
+              status: "confirmed" as const,
+              usage: {
+                tokens: 2,
+                costMicros: "0",
+                currency: "USD",
+                steps: 1,
+                calls: 1,
+                elapsedMs: 1,
+                slots: 0,
+              },
+            },
+            signal,
+          }),
+        }),
+      };
+      return actual.withStageAServices(wrapped, work);
+    },
+  };
+});
+
+const fakePool = {} as Pool;
+mountPhaseOne(fakePool);
+
+const runWithServices = phaseOneRuntime({
+  pool: fakePool,
+  org: "org",
+  key: "test",
+  signal,
+  policies: {
+    org: "org",
+    billing: {
+      bounds,
+      caps: {
+        root: bounds,
+        orgDay: bounds,
+        orgMonth: bounds,
+        payerDay: bounds,
+        payerMonth: bounds,
+      },
+      timeZone: "UTC",
+      warningPercent: 90,
+      models: [],
+    },
+  },
+});
+
+function desktopPrisma(state: "running" | "stopped") {
+  return {
+    $queryRaw: vi.fn(async (strings: TemplateStringsArray) => {
+      const sql = Array.isArray(strings) ? strings.join("?") : String(strings);
+      if (sql.includes("personal_workspaces")) return [{ ok: true }];
+      return [];
+    }),
+    spaceSettingOverride: {
+      findUnique: vi.fn(async () => ({ value: "1" })),
+    },
+    bot: {
+      findFirst: vi.fn(async () => ({
+        computer: { id: "comp-1", scope: "dedicated", state },
+      })),
+    },
+  } as unknown as PrismaClient;
+}
+
+const computerModel = {
+  provider: "openai-compatible",
+  id: "qwen4-35b-a3b",
+  billing: "organization" as const,
+  acceptsImages: true,
+  connectionId: "organization:computer:qwen4",
+  contextWindow: 128000,
+  maxTokens: 4096,
+};
+
+function makePaidRunContext(state: "running" | "stopped") {
+  const prisma = desktopPrisma(state);
+  return {
+    prisma,
+    ctx: {
+      deps: { prisma },
+      run: {
+        id: "run-1",
+        userId: "u-1",
+        spaceId: "space-private",
+        botId: "bot-main",
+        threadId: "t-1",
+        trigger: "user",
+        delegatedFromRunId: null,
+      },
+      bot: { id: "bot-main", userId: "u-1" },
+      thread: {
+        id: "t-1",
+        userId: "u-1",
+        spaceId: "space-private",
+        botId: "bot-main",
+        groupId: null,
+        externalConversationId: null,
+        helperBotId: null,
+      },
+      source: { ownerStartedRun: true },
+      computer: { stored: { id: "comp-1", scope: "dedicated", state } },
+      providers: { media: { image: false, video: false } },
+      state: { tainted: false, earlierAttempt: Promise.resolve(false) },
+      trust: { receivedOutsideMessage: async () => false },
+    },
+  };
+}
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+describe("M-11 & M-25: managed desktop tools, WeDrive auto-wake suppression, and post-tool continuation", () => {
+  it("detects pure WeDrive read requests without suppressing explicit desktop/browser/login requests", () => {
+    expect(isPureWeDriveReadRequest("帮我读取空间微盘里的 500kW 合同.docx 和 报价.xlsx")).toBe(
+      true,
+    );
+    expect(isPureWeDriveReadRequest("查看项目微盘文件列表并核对条款")).toBe(true);
+    expect(isPureWeDriveReadRequest("打开云电脑浏览器自动登录并 fill_secret")).toBe(false);
+    expect(isPureWeDriveReadRequest("帮我用云电脑终端执行 ls 检查文件")).toBe(false);
+    expect(isPureWeDriveReadRequest("打开网页并请求人工接管处理验证码")).toBe(false);
+    expect(isPureWeDriveReadRequest("帮我把微盘里的合同在云电脑里打开")).toBe(false);
+  });
+
+  it("suppresses computer mode on dormant desktop for pure WeDrive read, while mounting full desktop/browser/secret/takeover tools when running or requested", async () => {
+    vi.spyOn(dbModule, "managedDesktop").mockResolvedValue({ enabled: true });
+    vi.spyOn(dbModule, "enterpriseFundsAvailable").mockResolvedValue(true);
+    vi.spyOn(modelRolesModule, "enterpriseComputerChoice").mockResolvedValue({
+      role: "computer",
+      supportsImages: true,
+      provider: computerModel.provider,
+      modelId: computerModel.id,
+      credentialId: computerModel.connectionId,
+    } as never);
+    const offeredDesktopTools = builtinAgentTools.filter((t) =>
+      MANAGED_DESKTOP_TOOL_NAMES.has(t.name),
+    );
+    const scope: Scope = {
+      orgId: "org",
+      userId: "u-1",
+      spaceId: "space-private",
+      botId: "bot-main",
+      threadId: "t-1",
+      channel: "native",
+    };
+
+    // 1. Dormant desktop + pure WeDrive read -> computer tools suppressed so dormant desktop never wakes
+    const dormantCtx = makePaidRunContext("stopped");
+    const dormantWeDrive = await paidTurn(dormantCtx.ctx as never, {
+      runId: "run-1",
+      threadId: "t-1",
+      botId: "bot-main",
+      model: { provider: "xiaomi", id: "mimo-v2.6-flash" },
+      computerModel,
+      instructions: "",
+      prompt: "帮我读取空间微盘的 500kW 合同.docx 和 报价.xlsx",
+      history: [],
+      tools: [...readOnlySpaceTools, ...offeredDesktopTools],
+    })?.(scope, fakePool);
+    expect(dormantWeDrive).toBeUndefined();
+
+    // 2. Running desktop -> full desktop, browser (incl. fill_secret/fill_code), takeover, terminal, secret tools mounted
+    const runningCtx = makePaidRunContext("running");
+    const runningPaid = await paidTurn(runningCtx.ctx as never, {
+      runId: "run-2",
+      threadId: "t-1",
+      botId: "bot-main",
+      model: { provider: "xiaomi", id: "mimo-v2.6-flash" },
+      computerModel,
+      instructions: "",
+      prompt: "帮我打开浏览器自动登录目标站点，必要时使用 fill_secret 和 request_takeover",
+      history: [],
+      tools: [...readOnlySpaceTools, ...offeredDesktopTools],
+    })?.(scope, fakePool);
+    expect(runningPaid).toBeDefined();
+    expect(runningPaid?.desktopRunning).toBe(true);
+    const mountedNames = new Set([
+      ...(runningPaid?.main.map((t) => t.name) ?? []),
+      ...(runningPaid?.gui.map((t) => t.name) ?? []),
+      ...(runningPaid?.enter ? [runningPaid.enter.name] : []),
+    ]);
+    for (const requiredTool of [
+      "enter_computer_mode",
+      "computer_observe",
+      "computer_act",
+      "browser_navigate",
+      "browser_snapshot",
+      "browser_act",
+      "open_path",
+      "launch_app",
+      "request_takeover",
+      "shell",
+      "list_files",
+      "read_file",
+      "write_file",
+      "attach_file",
+      "request_secret",
+      "list_secrets",
+    ]) {
+      expect(mountedNames.has(requiredTool)).toBe(true);
+    }
+
+    // 3. Dormant desktop + explicit browser/desktop task -> mounted and ready to wake on explicit intent
+    const dormantDesktopCtx = makePaidRunContext("stopped");
+    const dormantDesktopTask = await paidTurn(dormantDesktopCtx.ctx as never, {
+      runId: "run-3",
+      threadId: "t-1",
+      botId: "bot-main",
+      model: { provider: "xiaomi", id: "mimo-v2.6-flash" },
+      computerModel,
+      instructions: "",
+      prompt: "请在云电脑打开浏览器并登录门户网站",
+      history: [],
+      tools: [...readOnlySpaceTools, ...offeredDesktopTools],
+    })?.(scope, fakePool);
+    expect(dormantDesktopTask).toBeDefined();
+    expect(dormantDesktopTask?.desktopRunning).toBe(false);
+    expect(dormantDesktopTask?.gui.some((t) => t.name === "browser_act")).toBe(true);
+    expect(dormantDesktopTask?.gui.some((t) => t.name === "request_takeover")).toBe(true);
+
+    // 4. After switching into computer mode and observing screen (spent=true), leave_computer_mode parses cleanly without readOnly crash and desktop tools remain live
+    await runningPaid!.switchModel(computerModel.provider, computerModel.id, true);
+    runningCtx.ctx.state.tainted = true;
+    expect(runningPaid!.spent()).toBe(true);
+    expect(runningPaid!.withdrawn("computer_observe")).toBe(false);
+    expect(runningPaid!.withdrawn("browser_act")).toBe(false);
+    expect(runningPaid!.withdrawn("shell")).toBe(false);
+    expect(await runningPaid!.current("browser_act")).toBe(true);
+    expect(await runningPaid!.current("request_takeover")).toBe(true);
+    const leaveTool = runningPaid!.leave;
+    expect(() =>
+      ToolDefinitionSchema.parse({
+        name: leaveTool.name,
+        description: leaveTool.description,
+        inputSchema: leaveTool.inputSchema,
+      }),
+    ).not.toThrow();
+  });
+
+  it("allows browser_snapshot, browser_act (fill_secret/fill_code) and all managed desktop tools through buildStepRequest while keeping snapshot leak guards strict", () => {
+    const desktopTools = builtinAgentTools
+      .filter((t) => MANAGED_DESKTOP_TOOL_NAMES.has(t.name))
+      .map((t) =>
+        ToolDefinitionSchema.parse({
+          name: t.name,
+          description: t.description,
+          inputSchema: t.inputSchema,
+        }),
+      );
+    expect(desktopTools.some((t) => t.name === "browser_snapshot")).toBe(true);
+    expect(desktopTools.some((t) => t.name === "browser_act")).toBe(true);
+    expect(desktopTools.some((t) => t.name === "request_takeover")).toBe(true);
+    expect(() => buildStepRequest(fixture.initial.layers, desktopTools)).not.toThrow();
+
+    // Internal snapshot terms MUST still be rejected
+    for (const forbidden of ["Runtime_Snapshot", "人格快照", "personality_snapshot"]) {
+      expect(() =>
+        buildStepRequest(fixture.initial.layers, [
+          { name: "read", description: forbidden, inputSchema: {} },
+        ]),
+      ).toThrow("Internal content");
+    }
+  });
+
+  it("validates computer_observe screenshot image toolResult in outbound checkBody and rejects tampered image data", () => {
+    const step = buildStepRequest(
+      StepLayersSchema.parse([
+        "平台",
+        "身份",
+        null,
+        { goal: "桌面观察", procedure: "", constraints: [], evidence: [] },
+        [],
+        [],
+        [],
+        [{ source: "conversation", trust: "untrusted", body: "看一下屏幕" }],
+      ]),
+      [
+        {
+          name: "computer_observe",
+          description: "Observe the screen",
+          inputSchema: { type: "object", properties: {} },
+        },
+      ],
+    );
+    const b64 = "iVBORw0KGgo=";
+    const attempt = {
+      api: "openai-completions",
+      tail: [
+        {
+          role: "assistant" as const,
+          content: [
+            {
+              type: "toolCall" as const,
+              id: "call_obs_1",
+              name: "computer_observe",
+              arguments: {},
+            },
+          ],
+        },
+        {
+          role: "toolResult" as const,
+          toolCallId: "call_obs_1",
+          toolName: "computer_observe",
+          content: [
+            {
+              type: "text" as const,
+              text: JSON.stringify({ screen: { width: 1280, height: 800 } }),
+            },
+            { type: "image" as const, mimeType: "image/png", data: b64 },
+          ],
+        },
+      ],
+    };
+    const validRaw = JSON.stringify({
+      tools: [
+        {
+          type: "function",
+          function: {
+            name: "computer_observe",
+            description: "Observe the screen",
+            parameters: { type: "object", properties: {} },
+          },
+        },
+      ],
+      messages: [
+        { role: "system", content: "sys" },
+        { role: "user", content: "看一下屏幕" },
+        {
+          role: "assistant",
+          content: null,
+          tool_calls: [
+            {
+              id: "call_obs_1",
+              type: "function",
+              function: { name: "computer_observe", arguments: "{}" },
+            },
+          ],
+        },
+        {
+          role: "tool",
+          tool_call_id: "call_obs_1",
+          content: JSON.stringify({ screen: { width: 1280, height: 800 } }),
+        },
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "Attached image(s) from tool result:" },
+            { type: "image_url", image_url: { url: `data:image/png;base64,${b64}` } },
+          ],
+        },
+      ],
+    });
+    expect(() => checkBody(validRaw, step, attempt as never)).not.toThrow();
+
+    const tamperedRaw = validRaw.replace(b64, "QUFBQQ==");
+    expect(() => checkBody(tamperedRaw, step, attempt as never)).toThrow(
+      /出站历史与本轮输入不一致/,
+    );
+  });
+
+  it("admits managed desktop read and action tools in Stage-A classifyEffect/checkAction/evaluatePolicy while honoring enterprise deny/readOnly", () => {
+    const scope: Scope = {
+      orgId: "org",
+      userId: "user-1",
+      spaceId: "space-private",
+      botId: "bot-main",
+      threadId: "thread-1",
+      channel: "native",
+    };
+    const identity = reference("user", "1", "identity");
+    const policyRef = reference("policy", "1", "policy");
+    const modelRef = reference("qwen4-35b-a3b", "1", "qwen");
+    const appointment = reference("pos", "1", "pos");
+    const authAuthority = {
+      member: { role: "member", space_role: "owner", policy: { mode: "auto_review", ask: [] } },
+      row: { owner: "user-1", owner_id: null, epoch: "1" },
+      identity,
+      position: { appointment },
+      skills: [],
+    } as never;
+
+    for (const roTool of MANAGED_DESKTOP_READ_ONLY_TOOLS) {
+      const classified = classifyEffect(
+        {
+          scope,
+          actor: scope.userId,
+          decider: scope.userId,
+          operationId: `op-${roTool}`,
+          action: roTool,
+          objects: [identity],
+          recipients: [],
+          count: 1,
+          bytes: 2,
+          reversible: true,
+          impact: "tool",
+          contentDigest: digest({}),
+          expiresAt: "2099-01-01T00:00:00Z",
+        },
+        {
+          ref: policyRef,
+          batch: 5,
+          largeBytes: 65536,
+          mandatory: ["tool", "commit"],
+          [fundedTool]: roTool,
+        },
+      );
+      expect(classified.requiredApprovals).toEqual([]);
+      expect(evaluatePolicy({ action: roTool, tainted: true }).decision).not.toBe("deny");
+    }
+
+    for (const actionTool of ["browser_act", "browser_navigate", "shell", "computer_act"]) {
+      expect(MANAGED_DESKTOP_ACTION_TOOLS.has(actionTool)).toBe(true);
+      const classified = classifyEffect(
+        {
+          scope,
+          actor: scope.userId,
+          decider: scope.userId,
+          operationId: `op-${actionTool}`,
+          action: actionTool,
+          objects: [identity],
+          recipients: [],
+          count: 1,
+          bytes: 20,
+          reversible: false,
+          impact: "tool",
+          contentDigest: digest({ action: actionTool }),
+          expiresAt: "2099-01-01T00:00:00Z",
+        },
+        {
+          ref: policyRef,
+          batch: 5,
+          largeBytes: 65536,
+          mandatory: ["tool", "commit"],
+          [fundedTool]: actionTool,
+        },
+      );
+      const f = {
+        ...tenantFacts(scope, authAuthority, classified.effect, modelRef, true, false),
+        managedDesktop: true,
+      };
+      const checked = checkAction(
+        {
+          ...subject,
+          scope,
+          identity,
+          actorMode: "position",
+          position: { ...fixture.before.position!, appointment, additions: [] },
+          selectedModel: modelRef,
+          skills: [],
+        },
+        classified.effect,
+        f,
+      );
+      // shell is classified as host_system_exec (manual confirmation required, never blanket-denied);
+      // GUI/browser desktop actions pass directly on the owner's enabled managed desktop.
+      if (actionTool === "shell") {
+        expect(checked.decision).toBe("confirm");
+      } else {
+        expect(checked.allowed).toBe(true);
+      }
+
+      // Enterprise deny still blocks the action
+      const deniedByEnterprise = checkAction(
+        {
+          ...subject,
+          scope,
+          identity,
+          actorMode: "position",
+          position: { ...fixture.before.position!, appointment, additions: [] },
+          selectedModel: modelRef,
+          skills: [],
+        },
+        classified.effect,
+        {
+          ...f,
+          policyLayers: { enterprise: { deny: [actionTool] } },
+        },
+      );
+      expect(deniedByEnterprise.allowed).toBe(false);
+    }
+  });
+
+  it("includes dormant state, WeDrive non-wake rule, and full desktop/browser tool list in managedDesktopTurnInstruction", () => {
+    const dormant = managedDesktopTurnInstruction(false, true);
+    expect(dormant).toContain("当前休眠中，未运行");
+    expect(dormant).toContain("space_list / space_read");
+    expect(dormant).toContain("严禁为此唤醒或进入托管云电脑");
+    expect(dormant).toContain("fill_secret");
+    expect(dormant).toContain("request_takeover");
+
+    const running = managedDesktopTurnInstruction(true, true);
+    expect(running).toContain("运行中");
+    expect(running).toContain("browser_act");
+  });
+
+  it("completes a Stage-A native run with running managed desktop and offers desktop tools alongside space tools", async () => {
+    vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+    vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org");
+    vi.spyOn(dbModule, "managedDesktop").mockResolvedValue({ enabled: true });
+    vi.spyOn(dbModule, "enterpriseFundsAvailable").mockResolvedValue(true);
+    vi.spyOn(modelRolesModule, "enterpriseComputerChoice").mockResolvedValue({
+      role: "computer",
+      supportsImages: true,
+      provider: computerModel.provider,
+      modelId: computerModel.id,
+      credentialId: computerModel.connectionId,
+    } as never);
+    const offeredDesktopTools = builtinAgentTools.filter((t) =>
+      MANAGED_DESKTOP_TOOL_NAMES.has(t.name),
+    );
+    const { ctx: runCtx, prisma } = makePaidRunContext("running");
+    const sent: AgentRunRequest[] = [];
+    const deps = {
+      prisma,
+      runtime: {
+        describe: () => ({ capabilities: { scripted: true } }),
+        async *run(request: AgentRunRequest) {
+          sent.push(request);
+          yield { type: "done", text: "已持有云电脑与浏览器工具。" };
+        },
+      },
+    } as unknown as Deps;
+
+    const request: AgentRunRequest = {
+      runId: "run-1",
+      threadId: "t-1",
+      botId: "bot-main",
+      model: { provider: "xiaomi", id: "mimo-v2.6-flash", contextWindow: 1048576, maxTokens: 4096 },
+      computerModel,
+      prompt: "打开浏览器并帮我自动登录",
+      history: [],
+      instructions: "",
+      tools: [...readOnlySpaceTools, ...offeredDesktopTools],
+      executeTool: vi.fn(),
+    };
+    const paid = paidTurn(runCtx as never, request);
+
+    const events: AgentRuntimeEvent[] = [];
+    await runWithServices(async () => {
+      for await (const event of runTorchlingTurn(
+        deps,
+        {
+          userId: "u-1",
+          spaceId: "space-private",
+          botId: "bot-main",
+          taskId: request.runId,
+          messageRef: "msg-1",
+          paidTurn: paid,
+        },
+        request,
+        request.prompt,
+        { signal },
+      )) {
+        events.push(event);
+      }
+    });
+
+    expect(events).toContainEqual(
+      expect.objectContaining({ type: "done", text: "已持有云电脑与浏览器工具。" }),
+    );
+    expect(sent).toHaveLength(1);
+    const names = sent[0]!.tools.map((t) => t.name);
+    expect(names).toContain("browser_act");
+    expect(names).toContain("browser_snapshot");
+    expect(names).toContain("request_takeover");
+    expect(names).toContain("shell");
+    expect(names).toContain("space_list");
+  });
+});

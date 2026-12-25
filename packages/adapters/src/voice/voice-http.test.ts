@@ -106,11 +106,11 @@ describe("verifyVoiceHttpGet", () => {
         url: "https://api.example/voices",
         headers: {},
         signal: new AbortController().signal,
-        provider: "ElevenLabs",
+        provider: "VoiceProvider",
       }),
     ).resolves.toEqual({
       ok: false,
-      message: "ElevenLabs rejected that key. Check the key and that it has speech permissions.",
+      message: "VoiceProvider rejected that key. Check the key and that it has speech permissions.",
       code: "VOICE_KEY_REJECTED",
     });
   });
@@ -206,7 +206,7 @@ describe("voiceAccountIssue", () => {
         },
       },
     ],
-    ["ElevenLabs spent quota", 401, { detail: { status: "quota_exceeded", message: "Over" } }],
+    ["provider spent quota", 401, { detail: { status: "quota_exceeded", message: "Over" } }],
   ])("reads %s as out of credit", (_name, status, body) => {
     expect(voiceAccountIssue(status, body)).toBe("VOICE_OUT_OF_CREDIT");
   });
@@ -219,7 +219,7 @@ describe("voiceAccountIssue", () => {
       403,
       { error: "The caller does not have permission to execute the specified operation" },
     ],
-    ["ElevenLabs invalid key", 401, { detail: { status: "invalid_api_key", message: "Bad" } }],
+    ["provider invalid key", 401, { detail: { status: "invalid_api_key", message: "Bad" } }],
   ])("reads %s as a rejected key", (_name, status, body) => {
     expect(voiceAccountIssue(status, body)).toBe("VOICE_KEY_REJECTED");
   });
@@ -249,7 +249,7 @@ describe("voiceAccountIssue", () => {
     ["a different provider invalid key response", 400, { error: "Incorrect API key" }],
     ["an outage", 503, { message: "Service unavailable" }],
     [
-      "a missing ElevenLabs permission",
+      "a missing provider permission",
       401,
       { detail: { status: "missing_permissions", message: "Needs text_to_speech" } },
     ],
@@ -271,18 +271,18 @@ describe("voiceAccountIssue", () => {
 
   it("raises other refusals of the account without a code and keeps the provider message", () => {
     const permission = "The API key you used is missing the permission text_to_speech.";
-    const error = voiceRequestError(401, "ElevenLabs", "speaking", {
+    const error = voiceRequestError(401, "VoiceProvider", "speaking", {
       detail: { status: "missing_permissions", message: permission },
     });
     expect(error).toBeInstanceOf(VoiceAccountError);
     expect(error).toMatchObject({ code: undefined, message: permission });
-    expect(voiceRequestError(400, "ElevenLabs", "speaking", null)).not.toBeInstanceOf(
+    expect(voiceRequestError(400, "VoiceProvider", "speaking", null)).not.toBeInstanceOf(
       VoiceAccountError,
     );
   });
 
   it("keeps the status and reason code of other refusals for the logs", () => {
-    const error = voiceRequestError(400, "ElevenLabs", "speaking", {
+    const error = voiceRequestError(400, "VoiceProvider", "speaking", {
       detail: { status: "voice_not_found", message: "A voice with that id was not found." },
     });
     expect(error).toBeInstanceOf(VoiceProviderRefusedError);

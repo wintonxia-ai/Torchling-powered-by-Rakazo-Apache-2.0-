@@ -178,6 +178,13 @@ export function NativeForm({
             <Button
               type="button"
               disabled={save.pending || !title.trim() || !start || !end || invalid || !zone.trim()}
+              title={
+                save.pending
+                  ? "正在创建日程，请稍候"
+                  : !title.trim() || !start || !end || invalid || !zone.trim()
+                    ? "请填写日程标题与有效时间"
+                    : "创建日程"
+              }
               onClick={() => {
                 if (creating.current || save.pending) return;
                 const issue = titleIssue(title, 200, "标题");
@@ -210,6 +217,9 @@ export function NativeForm({
             />
           </Field>
           {titleError && <p role="alert">{titleError}</p>}
+          {(!title.trim() || !start || !end || invalid || !zone.trim()) && (
+            <p className="text-label text-muted-foreground">请填写日程标题与有效时间</p>
+          )}
           <FieldLabel className="flex items-center gap-2">
             <Checkbox checked={allDay} onCheckedChange={(v) => toggle(!!v)} />
             全天

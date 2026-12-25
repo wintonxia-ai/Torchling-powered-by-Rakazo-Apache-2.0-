@@ -108,13 +108,19 @@ export async function studio(tx: Tx, org: string, session: Session, op: z.infer<
     if (!rows.length) return rows;
     const looks = await tx.bot.findMany({
       where: { id: { in: rows.map((row) => row.id) } },
-      select: { id: true, color: true, avatarSet: true },
+      select: { id: true, color: true, avatarSet: true, voiceId: true, autoSpeak: true },
     });
     const byId = new Map(looks.map((row) => [row.id, row]));
     return rows.map((row) => {
       const look = byId.get(row.id);
       return look
-        ? { ...row, color: look.color, avatarSet: resolveBotAvatarSet(look.avatarSet) }
+        ? {
+            ...row,
+            color: look.color,
+            avatarSet: resolveBotAvatarSet(look.avatarSet),
+            voiceId: look.voiceId ?? null,
+            autoSpeak: look.autoSpeak ?? false,
+          }
         : row;
     });
   }

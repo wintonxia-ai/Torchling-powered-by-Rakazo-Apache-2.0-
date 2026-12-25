@@ -196,7 +196,7 @@ export async function reply(
     ...(storage ? { executeTool: storage.executeTool } : {}),
     onUsage,
   };
-  const adapter = { signal: deadlineSignal(60000, signal) };
+  const adapter = { signal: deadlineSignal(storage ? 180000 : 120000, signal) };
   const events = () => {
     if (scripted) return runtime.run(request, adapter);
     if (!org || org !== companyWorkspaceOrg() || !assignment || !deps.secretStore)

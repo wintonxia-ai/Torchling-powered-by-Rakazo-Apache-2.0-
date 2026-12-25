@@ -45,6 +45,33 @@ export function formatQuotedPrompt(quote: string, prompt: string, maxLength = 12
 }
 
 /**
+ * Safely appends a plain-text blockquote excerpt to an existing composer draft without ever
+ * overwriting or discarding existing draft text (preserving leading text offsets for mention
+ * bindings). Returns the original draft unchanged if the cleaned quote is empty.
+ */
+export function appendQuotedDraft(
+  existingDraft: string,
+  quote: string,
+  maxLength = 12_000,
+): string {
+  const cleanQuote = sanitizeQuoteText(quote);
+  if (!cleanQuote) return existingDraft;
+  const quotedBlock = cleanQuote
+    .split("\n")
+    .map((line) => `> ${line}`)
+    .join("\n");
+  if (!existingDraft) return `${quotedBlock}\n\n`.slice(0, maxLength);
+  const separator = existingDraft.endsWith("\n\n")
+    ? ""
+    : existingDraft.endsWith("\n")
+      ? "\n"
+      : "\n\n";
+  const remaining = maxLength - existingDraft.length - separator.length;
+  if (remaining <= 0) return existingDraft;
+  return `${existingDraft}${separator}${quotedBlock.slice(0, remaining)}`;
+}
+
+/**
  * Resolves a text selection to the message it quotes. A quote stays scoped to
  * one Markdown text region; selections that cross regions or include message
  * chrome and structured cards get no affordance. The excerpt is capped at
@@ -127,4 +154,41 @@ export function lastSelectedText(range: Range): Node {
 /** A range the page no longer shows: collapsed by an edit, or left outside the document. */
 export function isDetachedRange(range: Range): boolean {
   return range.collapsed || !document.contains(range.commonAncestorContainer);
+}
+
+function nearestElement(node: Node): Element | null {
+  return node instanceof Element ? node : node.parentElement;
+}
+
+function isHiddenOrInertElement(el: Element | null): boolean {
+  return Boolean(el?.closest("[inert], [hidden], [aria-hidden='true']"));
+}
+
+function isEditableElement(el: Element | null): boolean {
+  return Boolean(el?.closest("input, textarea, select, [contenteditable='true']"));
+}
+
+/**
+ * Resolves a non-empty visible plain-text selection outside chat message regions (`[data-quote-message-id]`)
+ * for cross-page Ctrl+L / Cmd+L quoting (e.g. from /w/mail or /w/space back to /w/workbench).
+ * Returns null for empty/collapsed/whitespace-only, detached, hidden/inert, editable, or message-scoped
+ * selections so the caller never intercepts the browser address bar or in-page message quote overlays.
+ */
+export function resolveCrossPageQuoteSelection(
+  selection: Selection | null,
+): { text: string; range: Range } | null {
+  if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
+  const range = selection.getRangeAt(0);
+  if (isDetachedRange(range)) return null;
+  const startEl = nearestElement(range.startContainer);
+  const endEl = nearestElement(lastSelectedText(range));
+  if (!startEl || !endEl) return null;
+  if (isHiddenOrInertElement(startEl) || isHiddenOrInertElement(endEl)) return null;
+  if (isEditableElement(startEl) || isEditableElement(endEl)) return null;
+  if (startEl.closest("[data-quote-message-id]") || endEl.closest("[data-quote-message-id]")) {
+    return null;
+  }
+  const text = sanitizeQuoteText(selection.toString());
+  if (!text) return null;
+  return { text, range };
 }

@@ -2875,3 +2875,42 @@ it("preserves mixed file and text paste without offering to attach the text agai
   expect(textarea.value).toBe(text);
   expect(container!.querySelector('[aria-label="Large paste"]')).toBeNull();
 });
+
+it("keeps voice input accessible on a non-empty draft and appends transcribed words without auto-sending", async () => {
+  const onSend = vi.fn(async () => true);
+  let onFinal!: (text: string) => void;
+  const listen = vi.spyOn(dictation, "listen").mockImplementation(async (options) => {
+    onFinal = options.onFinal;
+  });
+  try {
+    const textarea = renderComposer(onSend, { phoneCallsEnabled: true });
+    type(textarea, "现有草稿内容");
+    const mic = container?.querySelector<HTMLButtonElement>('button[aria-label="Hold to talk"]');
+    expect(mic).not.toBeNull();
+    expect(mic?.disabled).toBe(false);
+    act(() => mic?.dispatchEvent(new MouseEvent("click", { bubbles: true, detail: 0 })));
+    expect(listen).toHaveBeenCalledTimes(1);
+    act(() => onFinal("补充语音内容"));
+    await act(async () => {});
+    expect(textarea.value).toBe("现有草稿内容 补充语音内容");
+    expect(onSend).not.toHaveBeenCalled();
+  } finally {
+    listen.mockRestore();
+  }
+});
+
+it("shows a restrained disabled mic button with Chinese tooltip when enterprise transcription is unavailable", () => {
+  const reason = "企业暂未启用语音转写服务，请联系管理员在语音设置中开启";
+  const textarea = renderComposer(
+    vi.fn(async () => true),
+    {
+      phoneCallsEnabled: false,
+      talkUnavailableReason: reason,
+    },
+  );
+  type(textarea, "测试输入");
+  const mic = container?.querySelector<HTMLButtonElement>('button[aria-label="Hold to talk"]');
+  expect(mic).not.toBeNull();
+  expect(mic?.disabled).toBe(true);
+  expect(mic?.getAttribute("title")).toBe(reason);
+});

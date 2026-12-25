@@ -3,7 +3,14 @@ import { X } from "lucide-react";
 import type { ComponentProps, KeyboardEventHandler, ReactNode, RefObject } from "react";
 import { useState } from "react";
 
-const widths = { sm: 460, md: 660, lg: 960, xl: "min(90vw, 1280px)", wide: "94vw" };
+const widths = {
+  sm: 460,
+  md: 660,
+  lg: 960,
+  xl: "min(90vw, 1280px)",
+  wide: "94vw",
+  desktop: "min(92vw, 1600px)",
+};
 export type TorchlingModalProps = {
   open?: boolean;
   urgent?: boolean;
@@ -95,23 +102,33 @@ export function TorchlingModal({
         showCloseButton={false}
         overlayClassName="backdrop-blur-sm"
         size="md"
-        className="flex flex-col gap-0 overflow-hidden bg-dialog p-0"
+        className={`flex flex-col gap-0 overflow-hidden bg-dialog p-0 ${fullScreen ? "rounded-none border-0" : ""}`}
         style={{
           width: fullScreen ? "100vw" : widths[size],
-          maxWidth: fullScreen ? "100vw" : "calc(100vw - 2rem)",
-          maxHeight: fullScreen ? "100dvh" : "calc(100dvh - 2rem)",
+          maxWidth: fullScreen
+            ? "100vw"
+            : size === "desktop"
+              ? "calc(100vw - 1.5rem)"
+              : "calc(100vw - 2rem)",
+          maxHeight: fullScreen
+            ? "100dvh"
+            : size === "desktop"
+              ? "calc(100dvh - 1.5rem)"
+              : "calc(100dvh - 2rem)",
           height: fullScreen
             ? "100dvh"
-            : size === "wide"
-              ? "92dvh"
-              : layout === "form"
-                ? undefined
-                : "min(840px, 88dvh)",
+            : size === "desktop"
+              ? "88vh"
+              : size === "wide"
+                ? "92dvh"
+                : layout === "form"
+                  ? undefined
+                  : "min(840px, 88dvh)",
         }}
       >
         <header
           data-testid={headerTestId}
-          className={`flex shrink-0 items-center gap-3 px-5 pt-5 pb-3 ${headerStatus ? "flex-wrap" : ""}`}
+          className={`flex shrink-0 items-center gap-3 ${size === "desktop" || fullScreen ? "border-b px-4 py-2.5" : "px-5 pt-5 pb-3"} ${headerStatus ? "flex-wrap" : ""}`}
         >
           {icon && <span className="shrink-0 text-muted-foreground [&_svg]:size-5">{icon}</span>}
           <div className="min-w-0 flex-1">

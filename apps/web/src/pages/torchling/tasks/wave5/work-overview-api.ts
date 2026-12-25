@@ -35,9 +35,18 @@ export function writeWork<T>(
   spaceId: string,
   path: string,
   input: object,
-  method: "POST" | "PATCH" = "POST",
+  method: "POST" | "PATCH" | "DELETE" = "POST",
 ) {
   return request<T>(path, { method, body: JSON.stringify(input) }, { spaceId });
+}
+
+export function deleteQuickWork(spaceId: string, workId: string) {
+  return writeWork<{ ok: true; workId: string; deleted: true }>(
+    spaceId,
+    "/quick/" + encodeURIComponent(workId),
+    { spaceId },
+    "DELETE",
+  );
 }
 
 export function startIntent(draft: Draft, idempotencyKey: string, collabMechanism: Mechanism) {

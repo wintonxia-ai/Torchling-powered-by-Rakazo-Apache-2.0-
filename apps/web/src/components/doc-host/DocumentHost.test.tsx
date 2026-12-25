@@ -795,7 +795,9 @@ it("purges the host if an open drawer encounters a permission denial", async () 
     document.querySelector<HTMLButtonElement>('[aria-label="版本历史"]')!.click(),
   );
   expect(document.querySelector(".ProseMirror,aside")).toBeNull();
-  expect(document.body.textContent).toContain("无权访问");
+  expect(document.body.textContent).toContain("找不到该文档");
+  expect(document.body.textContent).toContain("返回微盘");
+  expect(document.body.textContent).toContain("返回工作台");
 });
 it("posts bodyMd and reads current and legacy annotations", async () => {
   const t = ticket("comment"),
@@ -1003,7 +1005,9 @@ it("waits for a chat card click and keeps the native version and conversation th
   await act(async () => button.click());
   await vi.waitFor(async () => {
     await act(async () => {});
-    expect(document.body.textContent).toContain("无权访问");
+    expect(document.body.textContent).toContain("找不到该文档");
+    expect(document.body.textContent).toContain("返回微盘");
+    expect(document.body.textContent).toContain("返回工作台");
   });
   expect(fetcher).toHaveBeenCalledTimes(2);
   const [path, init] = fetcher.mock.calls[1]!;

@@ -1006,7 +1006,7 @@ export function mountTorchlingPlatform(
     );
   if (runtime.workBinding) mountTorchlingWorkBinding(app, pool, origin, prisma, sameSession);
   // A deployment without a policy document still has the scoped personal goal ledger.
-  if (!business && mounted && v3Modules && mounted.live.policies === undefined) {
+  if (!business && v3Modules && org && mounted?.live.policies == null) {
     registerWavePool(pool, "application", "rakazo_app");
     mountDefaultGoals(app, pool, origin, prisma, sameSession);
   }

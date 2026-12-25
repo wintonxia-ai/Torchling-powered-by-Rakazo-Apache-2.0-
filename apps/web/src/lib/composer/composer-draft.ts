@@ -1,5 +1,6 @@
 import type { ComposerMentionBinding } from "@rakazo/core";
 import { createKeyedListeners, validateComposerMentionBindings } from "@rakazo/core";
+import { appendQuotedDraft } from "../chat/quote-selection";
 
 export const COMPOSER_DRAFT_STORAGE_PREFIX = "rakazo.composerDraft.";
 const COMPOSER_BINDINGS_STORAGE_PREFIX = "rakazo.composerBindings.";
@@ -54,6 +55,32 @@ export function appendComposerDraftText(threadKey: string, text: string): void {
     pendingSubmissions.set(threadKey, inFlight);
   }
   replacedDrafts.emit(threadKey, next);
+}
+
+/**
+ * Safely appends a sanitized plain-text quote to a chat's saved draft without overwriting
+ * existing draft content or mention bindings. Returns true if the draft was updated.
+ */
+export function appendComposerDraftQuote(threadKey: string, quote: string): boolean {
+  const saved = readComposerDraft(threadKey);
+  const next = appendQuotedDraft(saved, quote);
+  if (!next || next === saved) return false;
+  const added = next.slice(saved.length).trimStart();
+  const pending = pendingSubmissions.get(threadKey);
+  const inFlight =
+    pending &&
+    savedDraftOf(pending) === saved &&
+    readBindingRecord(threadKey) === pending.bindingRecord
+      ? pending
+      : null;
+  writeComposerDraft(threadKey, next, undefined, readComposerDraftBindings(threadKey));
+  if (inFlight && added) {
+    inFlight.appended = inFlight.appended ? `${inFlight.appended}\n\n${added}` : added;
+    inFlight.bindingRecord = readBindingRecord(threadKey);
+    pendingSubmissions.set(threadKey, inFlight);
+  }
+  replacedDrafts.emit(threadKey, next);
+  return true;
 }
 
 /** Rewrites a chat's saved draft from outside its composer; a composer showing it follows. */

@@ -400,7 +400,7 @@ export async function* dispatch(
                               : "FORBIDDEN",
                         };
                       await live();
-                      if (paid?.permits(name) && !(await paid.current()))
+                      if (paid?.permits(name) && !(await paid.current(name)))
                         throw Error("付费工具授权已失效");
                       if (expires <= Date.now()) {
                         const refreshed = await installed.ports.verifyOutbound(

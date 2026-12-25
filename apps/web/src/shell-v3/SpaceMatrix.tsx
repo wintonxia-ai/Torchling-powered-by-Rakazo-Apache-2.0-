@@ -44,6 +44,7 @@ import {
   spaceLink,
 } from "./file-spaces/client";
 import { FilePane, SpaceGuide } from "./file-spaces/FilePane";
+import { MissingTarget } from "./file-spaces/MissingTarget";
 import {
   authorizedList,
   navigationAccess,
@@ -155,6 +156,7 @@ function Navigation({
     toggleMobile(false);
     search(q);
   }, [pathname, locationSearch, q]);
+  useEventListener(window, "popstate", () => toggleMobile(false));
   const path = JSON.stringify(
     active ? [active.kind, active.id, ...trail.map((n) => active.id + "/" + n.id)] : [],
   );
@@ -237,6 +239,14 @@ function Navigation({
   };
   return (
     <>
+      {mobile && (
+        <button
+          type="button"
+          aria-label="收起空间列表"
+          className="absolute inset-0 z-20 bg-foreground/20 md:hidden"
+          onClick={() => toggleMobile(false)}
+        />
+      )}
       <Button
         variant="outline"
         className="mx-3 my-2 shrink-0 md:hidden"
@@ -250,7 +260,7 @@ function Navigation({
       </Button>
       <nav
         aria-label="空间范围"
-        className={`${mobile ? "flex" : "hidden"} shrink-0 flex-col border-e bg-sidebar max-md:h-[52dvh] md:flex md:w-64`}
+        className={`${mobile ? "absolute inset-y-0 start-0 z-30 flex w-[min(100%-48px,20rem)]" : "hidden"} shrink-0 flex-col border-e bg-sidebar max-md:shadow-lg md:relative md:flex md:w-64`}
       >
         {active && (
           <form
@@ -372,6 +382,7 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
     native = route.split("/")[2];
   const parent = params.get("folder");
   const q = params.get("q") ?? "";
+  const documentId = params.get("documentId");
   const members = scope === "workspaces";
   const view = scope === "recent" || scope === "trash" ? scope : "";
   const target = JSON.stringify([
@@ -532,7 +543,7 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
     }
   };
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
+    <div className="relative flex min-h-0 min-w-0 flex-1 flex-col md:flex-row">
       <Navigation
         key={JSON.stringify([uid, data.org])}
         data={data}
@@ -563,22 +574,29 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
           </WorkspaceDisks.Provider>
         ) : !state || state.target !== target ? (
           error && !modal ? (
-            <div className="min-h-0 flex-1 overflow-auto px-4">
-              <SpaceGuide
-                icon={HardDrive}
-                title={scope === "project" ? "项目微盘加载失败" : "空间读取失败"}
-                action={
-                  <>
-                    <Button onClick={refresh}>重新加载</Button>
-                    <Link to="/w/space/all" className={link}>
-                      返回我的空间
-                    </Link>
-                  </>
-                }
-              >
-                {error}
-              </SpaceGuide>
-            </div>
+            disk || documentId || parent ? (
+              <MissingTarget detail={error} />
+            ) : (
+              <div className="min-h-0 flex-1 overflow-auto px-4">
+                <SpaceGuide
+                  icon={HardDrive}
+                  title={scope === "project" ? "项目微盘加载失败" : "空间读取失败"}
+                  action={
+                    <>
+                      <Button onClick={refresh}>重新加载</Button>
+                      <Link to="/w/space/all" className={link}>
+                        返回微盘
+                      </Link>
+                      <Link to="/w/workbench" className={link}>
+                        返回工作台
+                      </Link>
+                    </>
+                  }
+                >
+                  {error}
+                </SpaceGuide>
+              </div>
+            )
           ) : (
             <p role="status" className="m-auto">
               正在打开空间…
@@ -659,7 +677,16 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
                 ))}
               </nav>
             )}
-            {active && page ? (
+            {active &&
+            page &&
+            documentId &&
+            !page.rows.some(
+              (row) =>
+                row.id === documentId ||
+                ("docId" in row && (row as { docId?: string }).docId === documentId),
+            ) ? (
+              <MissingTarget />
+            ) : active && page ? (
               <FilePane
                 searching={Boolean(q)}
                 space={active}
@@ -670,7 +697,11 @@ function Browser({ scope, uid }: { scope: string; uid: string }) {
                 refresh={refresh}
                 denied={refresh}
                 open={(id) => navigate(spaceLink(active, id))}
+                clearSearch={() => navigate(spaceLink(active, parent, view))}
+                documentId={documentId}
               />
+            ) : disk || documentId ? (
+              <MissingTarget />
             ) : (
               <div className="min-h-0 flex-1 overflow-auto px-4">
                 {scope === "company" && !disk && !native ? (
@@ -789,10 +820,6 @@ export function SpaceMatrix({ scope }: { scope: string }) {
       scope,
     )
   )
-    return (
-      <div role="status" className="m-auto">
-        当前空间暂不可用。<Link to="/w/space/all">返回我的空间</Link>
-      </div>
-    );
+    return <MissingTarget />;
   return <Browser key={data.uid} uid={data.uid} scope={scope} />;
 }

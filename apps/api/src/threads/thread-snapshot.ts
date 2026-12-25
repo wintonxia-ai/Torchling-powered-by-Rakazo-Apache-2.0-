@@ -9,7 +9,7 @@ import {
   TOOL_REPLY_FAILURE,
 } from "@rakazo/core";
 import type { Prisma, PrismaClient } from "@rakazo/db";
-import { botRunStatuses, spaceIsShared } from "@rakazo/db";
+import { botRunStatuses, managedDesktop, spaceIsShared } from "@rakazo/db";
 import { resolveComputerWork, toComputerStatus } from "../computers/computer-status.js";
 import { THREAD_MESSAGE_PAGE_SIZE } from "../routes/shared.js";
 import { loadMessagePage } from "./thread-message-pages.js";
@@ -140,6 +140,20 @@ export async function threadSnapshot(
       },
       { timeout: 15_000, maxWait: 5_000 },
     );
+    const computerStatus = toComputerStatus(
+      target.botId,
+      core.computer,
+      core.work,
+      core.shared,
+      viewerId,
+    );
+    const managed = viewerId
+      ? await managedDesktop(
+          deps.prisma,
+          { userId: viewerId, spaceId: target.bot.spaceId },
+          target.botId,
+        )
+      : undefined;
     return {
       botId: target.botId,
       threadId: target.threadId,
@@ -156,7 +170,7 @@ export async function threadSnapshot(
       olderCursor: core.messagePage.olderCursor,
       run: core.run,
       activeRuns: core.activeRuns.map(mapRun),
-      computer: toComputerStatus(target.botId, core.computer, core.work, core.shared, viewerId),
+      computer: managed ? { ...computerStatus, managedDesktop: managed } : computerStatus,
     };
   }
 

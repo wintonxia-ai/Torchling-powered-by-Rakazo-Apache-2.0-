@@ -1,12 +1,13 @@
 import { useTimeout } from "@rakazo/chat-ui/hooks";
-import { Button, Input, SectionHeading, Skeleton } from "@rakazo/ui-web";
+import { Button, Input, SectionHeading, Skeleton, toast } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
 import { Columns3, FolderOpen, List, MessagesSquare, Plus, Search } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { ConfirmDialog } from "../../../../components/ConfirmDialog";
 import { Notice } from "../../../../components/Notice";
 import { TorchlingModal } from "../../../../components/TorchlingModal";
-import { useQueryUserId } from "../../../../lib/query/query";
+import { useQueryUserId, useSave } from "../../../../lib/query/query";
 import type { Directory } from "../../../../shell-v3/directory";
 import type { Roster } from "../../../../shell-v3/workbench/target";
 import { destination, readWorkbench } from "../../../../shell-v3/workbench/target";
@@ -18,7 +19,7 @@ import { OverviewRow } from "../TaskList";
 import type { Overview, OverviewItem, WorkState } from "../types";
 import { businessLabels } from "./WorkDualStatusPill";
 import { focusConversation } from "./WorkSupplementDrawer";
-import { useOverview } from "./work-overview-api";
+import { deleteQuickWork, useOverview } from "./work-overview-api";
 
 type Mode = "list" | "board" | "spaces";
 const views = [
@@ -191,6 +192,22 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
               : "当前筛选无匹配空间";
   const [selected, select] = useState<string>();
   const [row, selectRow] = useState<OverviewItem>();
+  const [deleting, setDeleting] = useState<OverviewItem>();
+  const [deleteError, setDeleteError] = useState("");
+  const removeQuick = useSave<OverviewItem, unknown>({
+    save: (item) => deleteQuickWork(item.spaceId, item.workId),
+    stale: [["torchling", "work-schedule"]],
+    failed: "删除任务失败，请重试。",
+    onSaved: () => {
+      setDeleting(undefined);
+      setDeleteError("");
+      toast.success("任务已删除。");
+      reload();
+    },
+    onFailed: (err) => {
+      setDeleteError(err instanceof WorkApiError ? err.message : "删除任务失败，请重试。");
+    },
+  });
   const other = useWorkDecisions(
     { status: "open", mine: false, spaces: row ? [row.spaceId] : [], workItemId: row?.workId },
     !!row,
@@ -534,7 +551,32 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
           {anchor && !data.items.some((row) => row.workId === anchor) && (
             <p role="status">原任务已不在当前结果中。</p>
           )}
-          <OverviewRows data={data} mode={mode} anchor={anchor} open={open} decide={openDecision} />
+          <OverviewRows
+            data={data}
+            mode={mode}
+            anchor={anchor}
+            open={open}
+            decide={openDecision}
+            onDelete={(item) => {
+              setDeleteError("");
+              setDeleting(item);
+            }}
+          />
+          {deleting && (
+            <ConfirmDialog
+              open={!!deleting}
+              title="删除任务？"
+              description={`删除后「${deleting.title}」将从任务列表中移除，且无法恢复。`}
+              confirmLabel={removeQuick.pending ? "删除中…" : "确认删除"}
+              busy={removeQuick.pending}
+              error={deleteError}
+              onCancel={() => {
+                setDeleting(undefined);
+                setDeleteError("");
+              }}
+              onConfirm={() => removeQuick.run(deleting)}
+            />
+          )}
           {data.nextCursor && (
             <Button
               className="self-center"
@@ -555,12 +597,14 @@ function OverviewRows({
   anchor,
   open,
   decide,
+  onDelete,
 }: {
   data: Overview;
   mode: Mode;
   anchor?: string;
   open: (item: OverviewItem) => void;
   decide: (item: OverviewItem) => void;
+  onDelete: (item: OverviewItem) => void;
 }) {
   const row = (item: OverviewItem) => (
     <OverviewRow
@@ -570,6 +614,9 @@ function OverviewRows({
       focus={anchor === item.workId}
       onOpen={() => open(item)}
       onDecide={() => decide(item)}
+      onDelete={
+        item.quick && item.allowedActions.includes("delete") ? () => onDelete(item) : undefined
+      }
     />
   );
   if (mode === "board")

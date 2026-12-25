@@ -20,7 +20,7 @@ import {
   voiceCatalogEntry,
 } from "@rakazo/adapters";
 import type { Actor, SettingsScope, VoiceCredential, VoiceStatus } from "@rakazo/contracts";
-import { SettingsScopeSchema } from "@rakazo/contracts";
+import { isValidVoiceId, SettingsScopeSchema } from "@rakazo/contracts";
 import { ClientError, deadlineSignal, speakable, toUtterances } from "@rakazo/core";
 import type { PrismaClient } from "@rakazo/db";
 import {
@@ -114,7 +114,7 @@ export function toVoiceStatus(cred: { provider: string; voiceId: string } | null
   const entry = cred ? catalogEntry(cred.provider) : undefined;
   return {
     configured: Boolean(cred),
-    ready: Boolean(cred?.voiceId),
+    ready: Boolean(entry && cred?.voiceId),
     transcribe: Boolean(entry?.transcribe && cred),
     provider: cred?.provider ?? null,
     voiceId: cred?.voiceId ?? "",
@@ -355,6 +355,9 @@ export async function resolveVoiceTarget(
   actor: Actor,
   input: { botId?: string; voiceId?: string; scope?: SettingsScope; signal?: AbortSignal },
 ) {
+  if (input.voiceId !== undefined && !isValidVoiceId(input.voiceId)) {
+    throw new ORPCError("BAD_REQUEST", { message: "Invalid voice id." });
+  }
   let botVoiceId: string | null = null;
   if (input.botId) {
     if (input.botId.includes("\u0000")) throw new IsolationError();
@@ -366,10 +369,8 @@ export async function resolveVoiceTarget(
     botVoiceId = bot.voiceId;
   }
   const loaded = await loadDefaultVoiceCredential(deps, actor, input.scope, input.signal);
-  if (!loaded) throw new NoVoiceConfigured("key");
-  const voiceId = companyWorkspaceOrg()
-    ? loaded.cred.voiceId
-    : input.voiceId || botVoiceId || loaded.cred.voiceId;
+  if (!loaded || !catalogEntry(loaded.cred.provider)) throw new NoVoiceConfigured("key");
+  const voiceId = input.voiceId || botVoiceId || loaded.cred.voiceId;
   if (!voiceId) throw new NoVoiceConfigured("voice");
   return { ...loaded, voiceId };
 }

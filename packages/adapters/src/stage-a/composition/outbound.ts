@@ -109,7 +109,19 @@ function afterTools(
   const pending = new Map<string, string>();
   const result = (body: string) => [{ source: "tool", trust: "untrusted", body }] as const;
   const seen = new Set<string>();
+  let toolImages: { type: "image_url"; image_url: { url: string } }[] = [];
+  const flushToolImages = () => {
+    if (!toolImages.length) return;
+    if (chat) {
+      expected.push({
+        role: "user",
+        content: [{ type: "text", text: "Attached image(s) from tool result:" }, ...toolImages],
+      });
+    }
+    toolImages = [];
+  };
   for (const [index, message] of tail.entries()) {
+    if (message.role !== "toolResult") flushToolImages();
     if (
       message.role === "system" &&
       sentTools &&
@@ -172,13 +184,33 @@ function afterTools(
         !pending.delete(message.toolCallId)
       )
         invalid("result-id", index);
-      const content = message.content
-        .map((part) => (part.type === "text" ? part.text : invalid("result-part", index)))
-        .join("\n");
+      const textParts: string[] = [];
+      let hasImages = false;
+      for (const part of message.content) {
+        if (part.type === "text") {
+          textParts.push(part.text);
+        } else if (
+          part.type === "image" &&
+          typeof part.mimeType === "string" &&
+          typeof part.data === "string"
+        ) {
+          hasImages = true;
+          toolImages.push({
+            type: "image_url",
+            image_url: { url: `data:${part.mimeType};base64,${part.data}` },
+          });
+        } else {
+          invalid("result-part", index);
+        }
+      }
+      const joined = textParts.join("\n");
+      const content =
+        joined.trim().length > 0 ? joined : hasImages ? "(see attached image)" : joined;
       next.push({ role: "tool", toolCallId: message.toolCallId, fragments: result(content) });
       expected.push({ role: "tool", content, tool_call_id: message.toolCallId });
     } else invalid("tail-role", index);
   }
+  flushToolImages();
   if (pending.size) invalid("pending", tail.length, pending.size);
   return buildStepRequest([a, b, c, d, e, f, next, []], step.tools);
 }
@@ -213,6 +245,10 @@ export function checkBody(
   if (visible.length !== expected.length) invalid("count", visible.length, expected.length);
   for (const [i, item] of expected.entries()) {
     const message = visible[i];
+    if (Array.isArray(item.content)) {
+      if (item.role !== message.role || !isDeepStrictEqual(message, item)) invalid("content", i);
+      continue;
+    }
     const content = message.content === null ? null : text(message.content, i);
     if (item.role !== message.role) invalid("role", i);
     if (item.content !== content) invalid("content", i);

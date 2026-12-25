@@ -26,6 +26,11 @@ let container: HTMLDivElement;
 let root: ReturnType<typeof createRoot>;
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("matchMedia", () => ({
+    matches: false,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }));
   vi.stubGlobal("fetch", request);
   request.mockReset();
   localStorage.clear();
@@ -166,10 +171,11 @@ it.each(["department", "customer"])(
   "does not fall back to private files at the unsupported %s URL",
   async (scope) => {
     await render(scope);
-    expect(container.textContent).toContain("暂不可用");
+    expect(container.textContent).toContain("找不到该文档");
     expect(container.textContent).not.toMatch(/私人文件内容|受限部门|受限客户/);
     expect([...container.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual([
       "/w/space/all",
+      "/w/workbench",
     ]);
     expect(request).not.toHaveBeenCalled();
   },

@@ -106,7 +106,7 @@ export function useGoalTarget(
         ? receipt.current
         : {
             key,
-            id: target || crypto.randomUUID(),
+            id: target || crypto.randomUUID().toLowerCase(),
             revision: picked?.revision ?? 0,
             prompt: undefined,
           };
@@ -152,7 +152,7 @@ export function useGoalTarget(
           null,
           goalDraftCommand(
             {
-              title: text.trim().slice(0, 80),
+              title: Array.from(text.trim()).slice(0, 80).join(""),
               vision: text.trim(),
               metric: metric.trim(),
               cadence: "weekly",

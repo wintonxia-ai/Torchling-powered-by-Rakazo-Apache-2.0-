@@ -15,7 +15,7 @@ const credential = /(?:\bsk-|\bbearer\s+)[\w.~+/-]{8,}/iu;
 // Only trusted layer producers and the registered tool reader can call this at the port.
 // Reject hidden metadata even inside free JSON Schema dictionaries and serialized fragments.
 const internal =
-  /(?:runtime[\s_-]*snapshot|\bsnapshot\b|\bpreset\b|六维(?:性格|人格)|personality|six[\s_-]*(?:levels|dims)|preset[\s_-]*(?:revision|name)|selectedPath|authEpoch|executionContext|debugRecord|wireDigest|规范全文|纲领全文|完整(?:企业规范|组织纲领)|岗位副本|(?:性格|人格)(?:快照|参数|倾向|暗示|值|档位|预设)|(?:更|偏向|保持|偏好)(?:严谨|谨慎|审慎|探索|协作|激进|保守|专注))/iu;
+  /(?:(?:runtime|position|persona|personality|policy|state|internal)[\s_-]*snapshot|\bpreset\b|六维(?:性格|人格)|personality|six[\s_-]*(?:levels|dims)|preset[\s_-]*(?:revision|name)|selectedPath|authEpoch|executionContext|debugRecord|wireDigest|规范全文|纲领全文|完整(?:企业规范|组织纲领)|岗位副本|(?:性格|人格)(?:快照|参数|倾向|暗示|值|档位|预设)|(?:更|偏向|保持|偏好)(?:严谨|谨慎|审慎|探索|协作|激进|保守|专注))/iu;
 // Normalize connectors separately from ordinary prose. Keep legitimate tools such as
 // "action" and words such as "transaction" when no dimension level is specified.
 const dimensionLevel =

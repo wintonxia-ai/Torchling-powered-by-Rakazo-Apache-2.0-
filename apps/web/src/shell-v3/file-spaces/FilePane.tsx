@@ -46,6 +46,8 @@ type Props = {
   open: (folder: string | null) => void;
   refresh: () => void;
   denied: () => void;
+  clearSearch?: () => void;
+  documentId?: string | null;
 };
 const actions = {
   mkdir: "新建文件夹",
@@ -329,7 +331,19 @@ function FirstUpload({ create }: { create: () => void }) {
   );
 }
 
-function Disk({ space, page, view, parent, request, open, refresh, denied, searching }: Props) {
+function Disk({
+  space,
+  page,
+  view,
+  parent,
+  request,
+  open,
+  refresh,
+  denied,
+  searching,
+  clearSearch,
+  documentId,
+}: Props) {
   const narrow = useMedia("(max-width: 639px)");
   const [grid, toggle] = useState(false);
   const [panel, show] = useState<Panel>();
@@ -337,6 +351,13 @@ function Disk({ space, page, view, parent, request, open, refresh, denied, searc
   const [refs, references] = useState<Entry>();
   const [error, fail] = useState("");
   const [busy, hold] = useState(false);
+  useEffect(() => {
+    if (!documentId) return;
+    const hit = page.rows.find(
+      (item) => item.id === documentId || (item as Entry).docId === documentId,
+    );
+    if (hit && !hit.folder) inspect(hit);
+  }, [documentId, page.rows]);
   const [transfer, setTransfer] = useState<{
     text: string;
     done?: boolean;
@@ -452,8 +473,16 @@ function Disk({ space, page, view, parent, request, open, refresh, denied, searc
         {firstUpload ? (
           <FirstUpload create={() => show({ mode: "doc" })} />
         ) : !page.rows.length && searching ? (
-          <SpaceGuide icon={Folder} title="没有匹配的文件">
-            请尝试其他关键词。
+          <SpaceGuide
+            icon={Folder}
+            title="没有匹配的文件"
+            action={
+              clearSearch ? (
+                <Button onClick={clearSearch}>清空搜索，恢复全部文件</Button>
+              ) : undefined
+            }
+          >
+            请尝试其他关键词，或清空搜索后查看全部文件。
           </SpaceGuide>
         ) : !page.rows.length ? (
           <SpaceGuide

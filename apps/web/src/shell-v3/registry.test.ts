@@ -72,6 +72,8 @@ it.each([
   ["/w/mail", "mail"],
   ["/w/schedule?spaceId=demo", "calendar"],
   ["/w/calendar", "calendar"],
+  ["/w/drive", "space/drive"],
+  ["/w/drive/missing-doc", "space/drive"],
 ])("resolves %s without adding another navigation root", (path, target) => {
   const url = new URL(path, "http://localhost");
   expect(workspaceRoute(url.pathname, url.searchParams)).toBe(target);

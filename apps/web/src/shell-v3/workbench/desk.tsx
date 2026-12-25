@@ -3,11 +3,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Building2, Menu, Search, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { Suspense, useEffect, useMemo, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { ErrorBoundary, SectionLoadFailed } from "../../components/ErrorBoundary";
 import { WorkbenchLoading } from "../../components/PageLoading";
 import { createSpaceRpc } from "../../lib/query/rpc";
 import { SpaceRpcProvider } from "../../lib/query/space-rpc";
+import { useEventListener } from "../../lib/use-event-listener";
 import { AiOrgInternalWorkflowPanel } from "../../pages/torchling/workflows/AiOrgInternalWorkflowPanel";
 import { useLiveRefresh } from "../../stage-a/live/transport";
 import { navigationAccess, pageMemory, usePageScroll, verifyAccess } from "../navigation-cache";
@@ -145,7 +146,12 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
   const { assignmentId: explicitAssignment, botId, groupId } = useParams();
   const assignmentId = explicitAssignment ?? rememberedAssignment;
   const [params] = useSearchParams();
+  const location = useLocation();
   const [open, setOpen] = useState(false);
+  useEffect(() => {
+    setOpen(false);
+  }, [location.pathname, location.search, location.key]);
+  useEventListener(window, "popstate", () => setOpen(false));
   const [drafts] = useState(() => new Map<string, string>());
   const client = useQueryClient();
   const rosterKey = ["torchling", "workbench", uid];

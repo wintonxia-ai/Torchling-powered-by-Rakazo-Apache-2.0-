@@ -193,6 +193,76 @@ describe("createSupervisionStorageExecutor", () => {
     });
   });
 
+  it("normalizes empty args, maps project workspace UUID to verified disk, supports space_list({ q }), and returns 400 hints for non-UUID inputs while keeping cross-space 403", async () => {
+    const projectSpaceId = "55555555-5555-4555-8555-555555555555";
+    const listPayloads: Array<Record<string, unknown>> = [];
+    const basePrisma = makePrisma({ getDisk: () => DISK_A, docxBytes, xlsxBytes });
+    const prisma = {
+      $transaction: async <T>(fn: (client: unknown) => Promise<T>) =>
+        basePrisma.$transaction(async (tx) => {
+          const wrapped = {
+            ...tx,
+            $queryRaw: async (strings: TemplateStringsArray, ...values: unknown[]) => {
+              const sql = strings.join("?");
+              if (sql.includes("'list'")) {
+                listPayloads.push(JSON.parse(String(values[2])) as Record<string, unknown>);
+              }
+              return tx.$queryRaw(strings, ...values);
+            },
+          };
+          return fn(wrapped);
+        }),
+    } as unknown as PrismaClient;
+
+    const handle = await createSupervisionStorageExecutor({
+      prisma,
+      org: "org-1",
+      sessionId: "sess-1",
+      scope: { userId: "u-1", spaceId: projectSpaceId, botId: "bot-project" },
+    });
+    expect(handle).not.toBeNull();
+
+    // Empty optional strings normalize to catalog listing instead of failing with 403.
+    const emptyCat = (await handle!.executeTool(
+      "space_list",
+      { space: "", parent: "  ", q: "" },
+      "exec-empty",
+    )) as { spaces: { id: string }[] };
+    expect(emptyCat.spaces.map((s) => s.id)).toEqual([DISK_A]);
+
+    // Passing project workspace UUID (scope.spaceId) maps to verified disk DISK_A.
+    const byProjectSpace = (await handle!.executeTool(
+      "space_list",
+      { space: projectSpaceId, parent: projectSpaceId },
+      "exec-space-id",
+    )) as { rows: { id: string }[] };
+    expect(byProjectSpace.rows.map((r) => r.id)).toEqual([ENTRY_DOCX, ENTRY_XLSX]);
+    expect(listPayloads.at(-1)).toEqual({ space: DISK_A });
+
+    // space_list({ q }) without space searches directly in DISK_A.
+    const searchDirect = (await handle!.executeTool(
+      "space_list",
+      { q: "500kW" },
+      "exec-search",
+    )) as { rows: { id: string }[] };
+    expect(searchDirect.rows.map((r) => r.id)).toEqual([ENTRY_DOCX, ENTRY_XLSX]);
+    expect(listPayloads.at(-1)).toEqual({ q: "500kW", space: DISK_A });
+
+    // Non-UUID display name or folder path returns clear 400 hint instead of 403.
+    expect(
+      await handle!.executeTool("space_list", { space: "500kW项目微盘" }, "exec-bad-space"),
+    ).toMatchObject({ status: 400 });
+    expect(
+      await handle!.executeTool("space_list", { space: DISK_A, parent: "L2_合同" }, "exec-bad-dir"),
+    ).toMatchObject({ status: 400 });
+
+    // Foreign UUID remains strict 403 Storage access denied.
+    expect(await handle!.executeTool("space_list", { space: DISK_OTHER }, "exec-other")).toEqual({
+      error: "Storage access denied",
+      status: 403,
+    });
+  });
+
   it("returns null (mounts zero tools) when supervision bot has no WeDrive grant", async () => {
     const prisma = makePrisma({ getDisk: () => null, docxBytes, xlsxBytes });
     const handle = await createSupervisionStorageExecutor({

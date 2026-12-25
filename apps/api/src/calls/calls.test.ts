@@ -81,7 +81,8 @@ describe("voice catalog", () => {
         expect(catalog.some((entry) => entry.id === "openai-compatible")).toBe(
           mcpAllowPrivateEndpoint,
         );
-        expect(catalog.some((entry) => entry.id === "elevenlabs")).toBe(true);
+        expect(catalog.some((entry) => entry.id === "elevenlabs")).toBe(false);
+        expect(catalog.some((entry) => entry.id === "openai")).toBe(true);
         expect(catalog.find((entry) => entry.id === "xai")).toMatchObject({ transcribe: true });
       } finally {
         vi.unstubAllEnvs();

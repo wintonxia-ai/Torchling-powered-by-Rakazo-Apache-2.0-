@@ -44,6 +44,7 @@ import {
   expireComputerExecutionLeases,
   IsolationError,
   isRecordNotFound,
+  managedDesktop,
   parseComputerMode,
   recordComputerRunEnd,
 } from "@rakazo/db";
@@ -112,6 +113,10 @@ export function computerRoutes(ctx: RouterContext) {
       boot: authed.computer.boot.handler(async ({ context, input }) => {
         const bot = await repos.getBot(context.actor, input.botId);
         if (!bot.computer) throw new IsolationError();
+        const managed = await managedDesktop(deps.prisma, context.actor, input.botId);
+        if (managed && !managed.enabled) {
+          throw new ClientError("BAD_REQUEST", "托管云电脑未开启，请先开启托管云电脑后再启动");
+        }
         if (bot.computer.state === "running" && bot.computer.providerRef) {
           try {
             await ensureComputerWorkspaceLayout(

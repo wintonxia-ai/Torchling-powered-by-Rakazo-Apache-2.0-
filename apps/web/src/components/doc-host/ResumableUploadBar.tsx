@@ -8,6 +8,7 @@ import { useFileDropZone } from "../rich-preview/useFileDropZone";
 import { issue, requireActive, stream } from "./api";
 import type { FileReference } from "./types";
 import { visibleLabel } from "./types";
+import { blockedUploadMessage, blockedUploadName } from "./upload-guard";
 
 const MiB = 1048576;
 const endpoint = "/api/v1/torchling/documents/uploads";
@@ -75,18 +76,22 @@ async function send<T>(
     method: body ? "POST" : "GET",
     body: body instanceof Blob ? body : JSON.stringify(body),
   });
-  if (!response.ok)
+  if (!response.ok) {
+    const data = (await response.json().catch(() => null)) as { error?: string } | null;
     throw new TransferError(
-      [401, 403].includes(response.status)
-        ? "无权上传"
-        : response.status === 422
-          ? "文件校验失败"
-          : response.status === 413
-            ? "文件过大"
-            : response.status === 400
-              ? "文件名称无效或超过长度限制，请修改后重试。"
-              : "传输中断",
+      data?.error && /\p{Script=Han}/u.test(data.error)
+        ? data.error
+        : [401, 403].includes(response.status)
+          ? "无权上传"
+          : response.status === 422
+            ? "文件校验失败"
+            : response.status === 413
+              ? "文件过大"
+              : response.status === 400
+                ? "文件名称无效或超过长度限制，请修改后重试。"
+                : "传输中断",
     );
+  }
   const result = response.status === 204 ? {} : await response.json();
   signal.throwIfAborted();
   return result as T;
@@ -326,8 +331,20 @@ function Queue({
   }, [enabled]);
   const add = (files: File[]) => {
     if (!enabled) return;
-    for (const file of files)
+    for (const file of files) {
+      if (blockedUploadName(file.name)) {
+        jobs.current.add({
+          id: crypto.randomUUID(),
+          file,
+          reply,
+          progress: 0,
+          phase: "失败",
+          error: blockedUploadMessage,
+        });
+        continue;
+      }
       jobs.current.add({ id: crypto.randomUUID(), file, reply, progress: 0, phase: "等待" });
+    }
     refresh();
   };
   const zone = useFileDropZone(add, enabled);

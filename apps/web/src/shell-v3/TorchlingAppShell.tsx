@@ -6,7 +6,17 @@ import { Suspense, useEffect, useLayoutEffect } from "react";
 import { Link, Outlet, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ErrorBoundary, SectionLoadFailed } from "../components/ErrorBoundary";
 import { PageLoading } from "../components/PageLoading";
+import { resolveCrossPageQuoteSelection } from "../lib/chat/quote-selection";
+import { appendComposerDraftQuote, composerDraftKey } from "../lib/composer/composer-draft";
+import { desktopBridge } from "../lib/platform/desktop";
 import { setUiAppearance } from "../lib/preferences/ui-appearance";
+import { useEventListener } from "../lib/use-event-listener";
+import {
+  isApplePlatform,
+  isComposingKey,
+  isEditableTarget,
+  isQuoteShortcut,
+} from "../pages/shell/shell-shortcuts";
 import { AccountMenu } from "../pages/torchling/account/AccountMenu";
 import { TitleBar } from "../stage-a/runtime/TitleBar";
 import { Forbidden } from "./Forbidden";
@@ -169,11 +179,35 @@ function ReminderBadge({ uid, space }: { uid: string; space: string }) {
 }
 function Frame() {
   const { t } = useLingui();
-  const { data, route, activeSpaceId, lastMessages, debugView, denied } = useWorkspace();
+  const { data, route, activeSpaceId, lastMessages, rememberedBot, debugView, denied } =
+    useWorkspace();
+  const navigate = useNavigate();
   const [params, set] = useSearchParams();
   const linked = settingsPage(params.get("settings"));
   const section = route.split("/")[0];
   const manage = data.admin === true || debugView;
+  useEventListener(!denied && section !== "workbench" ? window : null, "keydown", (event) => {
+    if (event.defaultPrevented || isComposingKey(event)) return;
+    if (isEditableTarget(event.target) || isEditableTarget(document.activeElement)) return;
+    const host = { desktop: Boolean(desktopBridge()), apple: isApplePlatform() };
+    if (!isQuoteShortcut(event, host)) return;
+    const selected = resolveCrossPageQuoteSelection(window.getSelection());
+    if (!selected) return;
+    const targetBot =
+      data.bots.find((bot) => bot.isMain) ??
+      data.bots.find((bot) => bot.id === rememberedBot) ??
+      data.bots[0];
+    if (!targetBot) return;
+    if (!appendComposerDraftQuote(composerDraftKey({ botId: targetBot.id }), selected.text)) {
+      return;
+    }
+    event.preventDefault();
+    window.getSelection()?.removeAllRanges();
+    const privateSpace = data.spaces.find((space) => space.kind === "private")?.id;
+    const next = new URLSearchParams({ privateBot: targetBot.id });
+    if (privateSpace) next.set("spaceId", privateSpace);
+    void navigate(`/w/workbench?${next.toString()}`);
+  });
   useEffect(() => {
     if (!denied) return warmSections(route, manage);
   }, [denied, route, manage]);

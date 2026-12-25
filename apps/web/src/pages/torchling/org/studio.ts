@@ -51,6 +51,8 @@ export type Instance = {
   name: string;
   color: string;
   avatarSet?: "organic" | "rakazo";
+  voiceId?: string | null;
+  autoSpeak?: boolean;
   main: boolean;
   space: string;
   edit: boolean;

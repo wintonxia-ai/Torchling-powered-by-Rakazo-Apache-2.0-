@@ -4,6 +4,8 @@ import type { ReactNode } from "react";
 import { act } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { speaker } from "../../lib/calls/tts";
+import { QueryUserProvider } from "../../lib/query/query";
 import { createQueryRoot } from "../../lib/query/query-root.test-support";
 import { EnterpriseProfile } from "./enterprise-profile";
 
@@ -199,4 +201,120 @@ it("keeps a read-only public profile from editing the avatar", async () => {
   await openProfile({ edit: false, avatarSet: "rakazo" });
   expect(host.querySelector('[data-testid="avatar-studio-trigger"]')).toBeNull();
   expect(host.textContent).toContain("无权管理");
+});
+
+it("passes voiceId to positions/enterprise action=card and previews voice on public profile", async () => {
+  const speakSpy = vi.spyOn(speaker, "speak").mockResolvedValue(undefined);
+  const request = vi.fn(async (input: Request | string, options?: RequestInit) => {
+    const url = typeof input === "string" ? input : input.url;
+    if (url.includes("/rpc/voice/status")) {
+      return Response.json({
+        json: {
+          configured: true,
+          ready: true,
+          transcribe: true,
+          enterprise: true,
+          provider: "openai-compatible",
+          voiceId: "zf_xiaoxiao",
+        },
+      });
+    }
+    if (url.includes("/rpc/voice/voices")) {
+      return Response.json({
+        json: [
+          { id: "zf_xiaoxiao", label: "晓晓" },
+          { id: "zm_yunxi", label: "云希" },
+        ],
+      });
+    }
+    if (options?.method === "POST") {
+      return Response.json({ ok: true, voiceId: "zm_yunxi" });
+    }
+    return Response.json({
+      name: "公共助手",
+      description: "服务咨询",
+      baseline: "fresh",
+      instructions: "",
+      history: [],
+      color: "#10B981",
+      avatarSet: "rakazo",
+      voiceId: "zf_xiaoxiao",
+    });
+  });
+  vi.stubGlobal("fetch", request);
+  try {
+    await act(async () =>
+      root.render(
+        <QueryUserProvider value="admin">
+          <MemoryRouter>
+            <EnterpriseProfile
+              botId="helper"
+              instance={
+                {
+                  id: "helper",
+                  kind: "public",
+                  name: "公共助手",
+                  color: "#10B981",
+                  avatarSet: "rakazo",
+                  voiceId: "zf_xiaoxiao",
+                  main: false,
+                  space: "catalog",
+                  edit: true,
+                  team: null,
+                  pending: false,
+                  roles: [],
+                  positionRevision: 0,
+                  subject: null,
+                } as never
+              }
+            />
+          </MemoryRouter>
+        </QueryUserProvider>,
+      ),
+    );
+    await vi.waitFor(async () => {
+      await act(flush);
+      expect(host.querySelector('[data-testid="bot-voice-card"]')).toBeTruthy();
+      expect(host.querySelector('[data-testid="bot-voice-preview"]')).toBeTruthy();
+    });
+    const preview = host.querySelector<HTMLButtonElement>('[data-testid="bot-voice-preview"]')!;
+    await act(async () => preview.click());
+    expect(speakSpy).toHaveBeenCalledWith("你好，这是我回复时的对话声音。", {
+      spaceId: "catalog",
+      voiceId: "zf_xiaoxiao",
+    });
+
+    const trigger = host.querySelector<HTMLElement>(
+      '[data-testid="bot-voice-card"] [role="combobox"]',
+    )!;
+    await act(async () => trigger.click());
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((node) =>
+      node.textContent?.includes("云希"),
+    );
+    expect(option).toBeTruthy();
+    await act(async () => option!.click());
+    await vi.waitFor(() => {
+      expect(
+        request.mock.calls.some(
+          ([u, opts]) =>
+            typeof u === "string" &&
+            u.includes("/api/v1/torchling/positions/enterprise") &&
+            opts?.method === "POST",
+        ),
+      ).toBe(true);
+    });
+    const posted = request.mock.calls.find(
+      ([u, opts]) =>
+        typeof u === "string" &&
+        u.includes("/api/v1/torchling/positions/enterprise") &&
+        opts?.method === "POST",
+    );
+    expect(JSON.parse(String(posted?.[1]?.body))).toMatchObject({
+      action: "card",
+      name: "公共助手",
+      voiceId: "zm_yunxi",
+    });
+  } finally {
+    speakSpy.mockRestore();
+  }
 });

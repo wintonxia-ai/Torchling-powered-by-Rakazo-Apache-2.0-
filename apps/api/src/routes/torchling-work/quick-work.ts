@@ -174,7 +174,11 @@ export async function quickRows(c: Context, id?: string, bot?: string): Promise<
         stepProgress: { done: 0, total: null },
         blockedReason: null,
         nextAction: needsMe ? (review ? "待我验收" : "待我完成") : null,
-        allowedActions: ["view", ...(needsMe ? (review ? ["approve", "return"] : ["submit"]) : [])],
+        allowedActions: [
+          "view",
+          ...(needsMe ? (review ? ["approve", "return"] : ["submit"]) : []),
+          ...(r.creator_id === c.userId ? ["delete"] : []),
+        ],
         dynamicCard: null,
         goalRef: null,
         parentRef: null,
@@ -201,6 +205,23 @@ export async function changeQuick(c: Context, id: string, action: "submit" | "ap
   );
   check(result.rowCount, 403);
   return { ok: true };
+}
+export async function deleteQuick(c: Context, id: string) {
+  const {
+    rows: [row],
+  } = await c.tx.query<{ creator_id: string }>(
+    `SELECT creator_id FROM torchling_planner.quick_work
+ WHERE org=$1 AND space_id=$2 AND id=$3 AND $4 IN (creator_id,assignee_id,reviewer_id) FOR UPDATE`,
+    [c.org, c.spaceId, id, c.userId],
+  );
+  check(row, 404);
+  check(row.creator_id === c.userId, 403);
+  const result = await c.tx.query(
+    `DELETE FROM torchling_planner.quick_work WHERE org=$1 AND space_id=$2 AND id=$3 AND creator_id=$4`,
+    [c.org, c.spaceId, id, c.userId],
+  );
+  check(result.rowCount === 1, 403);
+  return { ok: true, workId: id, deleted: true };
 }
 export async function convertQuick(c: Context, id: string, data: z.infer<typeof orderCreate>) {
   const args = [c.org, c.spaceId, id, c.userId];

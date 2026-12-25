@@ -6,12 +6,24 @@ import { expect, it, vi } from "vitest";
 import { creatorSlash } from "../../../../../packages/adapters/src/stage-a/intent/skill-read.js";
 import { mountDeskFiles } from "./chat-files.js";
 import { mountComposer } from "./composer-and-grok-permissions.js";
-import { composerAction, publicPlan } from "./composer-plans.js";
+import { composerAction, publicPlan, spokenDraft, spokenTeaching } from "./composer-plans.js";
 
 it("produces a public proposal without an approval handle", () => {
   const plan = publicPlan({ requestId: randomUUID(), threadId: "t", text: "整理进展" });
   expect(plan.readOnly).toBe(true);
   expect(plan).not.toHaveProperty("planId");
+});
+it("builds a complete redacted spoken draft for chat_teach without running tools", () => {
+  expect(spokenTeaching({ captureSource: "chat_teach" })).toBe(true);
+  expect(spokenTeaching({ captureSource: "other" })).toBe(false);
+  const draft = spokenDraft("标题：周报汇总\n触发条件：每周五\n核对进度并列出风险和下一步");
+  expect(draft.name).toBe("周报汇总");
+  expect(draft.playbook.whenToUse).toBe("每周五");
+  expect(draft.playbook.inputs.length).toBeGreaterThan(0);
+  expect(draft.playbook.steps.length).toBeGreaterThan(0);
+  const sensitive = spokenDraft("周报含验证码 123456");
+  expect(sensitive.playbook.steps.join("\n")).toContain("[redacted input]");
+  expect(sensitive.playbook.steps.join("\n")).not.toContain("123456");
 });
 it("binds desk-file access before and after a read", async () => {
   const session = {

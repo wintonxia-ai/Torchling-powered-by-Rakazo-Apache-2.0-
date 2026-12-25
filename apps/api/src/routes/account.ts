@@ -71,7 +71,8 @@ import {
 import { createAccessGrant, listAccessGrants, revokeAccessGrant } from "../auth/access-grants.js";
 import { requireAdmin } from "../auth/admins.js";
 import type { BillingService } from "../billing/billing.js";
-import { changeCompanyVoice } from "../calls/company-voice.js";
+import { changeCompanyVoice, loadCompanyVoice } from "../calls/company-voice.js";
+import { enterpriseVoice } from "../calls/enterprise-local-services.js";
 import {
   disconnectVoiceCredential,
   effectiveVoiceStatus,
@@ -815,7 +816,29 @@ export function accountRoutes(ctx: RouterContext) {
         }),
       ),
       voices: authed.voice.voices.handler(async ({ context, input }) => {
-        if (companyWorkspaceOrg()) await companyPolicyOrg(deps.prisma, context.actor, true);
+        if (companyWorkspaceOrg()) {
+          // Reading a specific provider's catalog is admin-only; listing the active enterprise TTS voices
+          // is readable by active organization members so they can pick per-Bot voices.
+          await companyPolicyOrg(deps.prisma, context.actor, Boolean(input.provider));
+          if (!input.provider) {
+            const route = await enterpriseVoice(deps, context.actor, "synthesize");
+            if (!route.enabled) return [];
+            const active =
+              route.kind === "verified"
+                ? route.connection
+                : route.kind === "external"
+                  ? await loadCompanyVoice(deps, context.actor, route.row.provider)
+                  : null;
+            if (!active) return [];
+            const provider = await voiceProviderFor(deps, active.cred.provider);
+            return withVoiceConnection(active.cred.provider, active.linked, () =>
+              provider.listVoices(active.apiKey, voiceContext(context.actor, context.signal), {
+                language: input.language,
+                model: active.cred.speechModel || undefined,
+              }),
+            );
+          }
+        }
         // A named provider lists its voices even before the copy has a default voice.
         const row = input.provider
           ? await loadVoiceCredential(

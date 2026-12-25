@@ -6,11 +6,71 @@ import { enterpriseFundsAvailable, managedDesktop } from "@rakazo/db";
 import { enterpriseComputerChoice } from "../../models/model-roles.js";
 import type { RunContext } from "../../runs/assembly/run-context.js";
 import { isRunTainted } from "../../runs/assembly/run-context.js";
-import { computerModeToolDefinition } from "../../tools/builtin.tool-definition.js";
-import { computerTools } from "../../tools/builtin-computer.tool-definition.js";
+import {
+  builtinAgentTools,
+  computerModeToolDefinition,
+} from "../../tools/builtin.tool-definition.js";
 
 const media = new Set(["generate_image", "generate_video"]);
-const screen = new Set(["computer_observe", "computer_act"]);
+const desktopGui = new Set([
+  "computer_observe",
+  "computer_act",
+  "browser_navigate",
+  "browser_snapshot",
+  "browser_act",
+  "open_path",
+  "launch_app",
+  "request_takeover",
+]);
+const desktopMain = new Set([
+  "shell",
+  "list_files",
+  "read_file",
+  "write_file",
+  "attach_file",
+  "request_secret",
+  "list_secrets",
+]);
+export const MANAGED_DESKTOP_READ_ONLY_TOOLS: ReadonlySet<string> = new Set([
+  "computer_observe",
+  "browser_snapshot",
+  "list_files",
+  "read_file",
+  "list_secrets",
+  "request_takeover",
+]);
+export const MANAGED_DESKTOP_ACTION_TOOLS: ReadonlySet<string> = new Set([
+  "computer_act",
+  "browser_navigate",
+  "browser_act",
+  "shell",
+  "write_file",
+  "attach_file",
+  "open_path",
+  "launch_app",
+  "request_secret",
+]);
+export const MANAGED_DESKTOP_TOOL_NAMES: ReadonlySet<string> = new Set([
+  ...desktopGui,
+  ...desktopMain,
+]);
+
+const WEDRIVE_READ_RE =
+  /(?:微盘|空间微盘|空间文档|企业微盘|文档中心|space_list|space_read|\.(?:docx|xlsx|pptx|torchdoc|tldoc|md)\b)/iu;
+const DESKTOP_INTENT_RE =
+  /(?:云电脑|云端桌面|打开桌面|操作桌面|桌面端|浏览器|打开网页|访问网页|网页登录|自动登录|登录页|登录网站|fill_secret|fill_code|接管|takeover|终端|命令行|执行命令|运行命令|运行脚本|执行脚本|截屏|截图|点击页面|点击按钮|操作页面|\bshell\b|\bterminal\b|\bbrowser\b|\bdesktop\b|computer_observe|computer_act|sandbox)/iu;
+
+/**
+ * True when the user prompt solely asks to inspect WeDrive / space documents
+ * without requesting cloud desktop, browser, terminal, or login automation.
+ * Used to avoid waking a dormant managed desktop on pure WeDrive reads.
+ */
+export function isPureWeDriveReadRequest(prompt: string): boolean {
+  const text = prompt.trim();
+  if (!text) return false;
+  return WEDRIVE_READ_RE.test(text) && !DESKTOP_INTENT_RE.test(text);
+}
+
 type Tool = AgentRunRequest["tools"][number];
 
 // Only the authenticated run assembler has this context. Connector tools, RPC
@@ -46,8 +106,9 @@ export function paidTurn(ctx: RunContext, request: AgentRunRequest) {
     const prisma = ctx.deps.prisma;
     const available = request.tools.filter(
       (t) =>
-        (media.has(t.name) || screen.has(t.name)) &&
-        computerTools.some(
+        !t.route &&
+        (media.has(t.name) || MANAGED_DESKTOP_TOOL_NAMES.has(t.name)) &&
+        builtinAgentTools.some(
           (def) => def.name === t.name && isDeepStrictEqual(t.inputSchema, def.inputSchema),
         ),
     );
@@ -69,7 +130,14 @@ export function paidTurn(ctx: RunContext, request: AgentRunRequest) {
         choice.credentialId === model.connectionId
       );
     };
-    const computer = (await desktop()) ? model : undefined;
+    const desktopEnabled = await desktop();
+    const desktopRunning = desktopEnabled && ctx.computer.stored.state === "running";
+    // When the managed desktop is dormant and the user is solely asking to read
+    // WeDrive documents, keep desktop-waking tools off this turn so the model
+    // stays on space_list / space_read and never auto-wakes the container.
+    const suppressDormantDesktop =
+      desktopEnabled && !desktopRunning && isPureWeDriveReadRequest(request.prompt);
+    const computer = desktopEnabled && !suppressDormantDesktop ? model : undefined;
     const offered = available.filter((t) =>
       media.has(t.name)
         ? Boolean(
@@ -79,9 +147,8 @@ export function paidTurn(ctx: RunContext, request: AgentRunRequest) {
     );
     if (!offered.length && !computer) return;
     const spent = () => ctx.state.tainted === true;
-    const current = async () => {
-      if ((await isRunTainted(ctx)) || !(await enterpriseFundsAvailable(scope.orgId, pool)))
-        return false;
+    const homeAuthorized = async () => {
+      if (!(await enterpriseFundsAvailable(scope.orgId, pool))) return false;
       const [home] = await prisma.$queryRaw<
         { ok: boolean }[]
       >`SELECT TRUE AS ok FROM torchling_governance.personal_workspaces h
@@ -91,9 +158,21 @@ export function paidTurn(ctx: RunContext, request: AgentRunRequest) {
      AND NOT EXISTS(SELECT FROM public.space_members p WHERE p."spaceId"=h.space AND p."userId"<>h.uid)`;
       return home?.ok === true && (!computer || (await desktop()));
     };
-    if (!(await current())) return;
-    const main = offered.filter((t) => media.has(t.name));
-    const gui = offered.filter((t) => screen.has(t.name));
+    const current = async (toolName?: string) => {
+      if (!(await homeAuthorized())) return false;
+      if (toolName && MANAGED_DESKTOP_TOOL_NAMES.has(toolName)) return !!computer;
+      if (toolName && media.has(toolName)) return !(await isRunTainted(ctx));
+      if (computer && !offered.some((t) => media.has(t.name))) return true;
+      return computer ? true : !(await isRunTainted(ctx));
+    };
+    const initialTainted = await isRunTainted(ctx);
+    const initialHome = await homeAuthorized();
+    if (!initialHome) return;
+    const main = offered.filter((t) =>
+      media.has(t.name) ? !initialTainted : desktopMain.has(t.name),
+    );
+    const gui = offered.filter((t) => desktopGui.has(t.name));
+    if (!main.length && !computer) return;
     const enter = computerModeToolDefinition(true);
     const leave = computerModeToolDefinition(false);
     let viewing = false;
@@ -103,11 +182,10 @@ export function paidTurn(ctx: RunContext, request: AgentRunRequest) {
       enter,
       leave,
       computer,
-      desktopRunning: computer !== undefined && ctx.computer.stored.state === "running",
+      desktopRunning,
       current,
       spent,
-      withdrawn: (name: string) =>
-        spent() && (media.has(name) || screen.has(name) || name === enter.name),
+      withdrawn: (name: string) => spent() && media.has(name),
       accepts: (tool: Tool) => main.includes(tool) || (tool === enter && !!computer),
       permits: (name: string) =>
         main.some((t) => t.name === name) || (viewing && gui.some((t) => t.name === name)),
@@ -121,7 +199,7 @@ export function paidTurn(ctx: RunContext, request: AgentRunRequest) {
           active === viewing ||
           provider !== next.provider ||
           id !== next.id ||
-          (active && !(await current()))
+          (active && !(await homeAuthorized()))
         )
           throw Error("托管电脑授权已变化");
         viewing = active;

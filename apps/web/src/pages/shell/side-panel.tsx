@@ -1,6 +1,8 @@
 import { Trans, useLingui } from "@lingui/react/macro";
-import type { Bot, Group, ThreadSnapshot } from "@rakazo/contracts";
+import type { Bot, ComputerStatus, Group, ThreadSnapshot } from "@rakazo/contracts";
 import { Button } from "@rakazo/ui-web";
+import type { QueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import type { ComponentProps, Dispatch, ReactNode, SetStateAction } from "react";
 import { PagesList } from "../../components/pages/PagesList";
@@ -12,6 +14,33 @@ import { BotSettings } from "./bots/bot-panel";
 import { ResizableSidePanel } from "./resizable-side-panel";
 import type { Panel } from "./right-panel-state";
 import { firstThreadRoute } from "./use-shell-navigation";
+
+async function readManagedDesktopEnabled(
+  rpc: ReturnType<typeof createSpaceRpc>,
+  queryClient: QueryClient,
+  botId: string,
+): Promise<boolean> {
+  if (typeof rpc.computer?.status === "function") {
+    try {
+      const status = await rpc.computer.status({ botId });
+      if (status?.botId === botId && status.managedDesktop !== undefined) {
+        return status.managedDesktop.enabled;
+      }
+    } catch {
+      // Fall back to cached status when live probe is unavailable.
+    }
+  }
+  const cached = [
+    ...queryClient.getQueriesData<ComputerStatus>({ queryKey: ["workbench-computer-status"] }),
+    ...queryClient.getQueriesData<ComputerStatus>({ queryKey: ["managed-desktop"] }),
+  ];
+  for (const [, data] of cached) {
+    if (data?.botId === botId && data.managedDesktop !== undefined) {
+      return data.managedDesktop.enabled;
+    }
+  }
+  return false;
+}
 
 /** The panel beside the chat: a bot, a routine, a group, or an import. */
 export function ShellSidePanel({
@@ -65,6 +94,7 @@ export function ShellSidePanel({
   onOverlays: (overlays: boolean) => void;
 }) {
   const { t } = useLingui();
+  const queryClient = useQueryClient();
   const open = Boolean(panel && (active || activeGroup));
   const botView =
     !routinesOnly && (panel === "routines" || panel === "pages" || panel === "settings")
@@ -175,10 +205,26 @@ export function ShellSidePanel({
               focusModel={modelFocusRequest}
               onSave={async ({ computerMode, ...patch }) => {
                 if (computerMode !== undefined && computerMode !== active.computerMode) {
-                  await rpc.bots.setComputer({
-                    botId: active.id,
-                    mode: computerMode,
-                  });
+                  const managedDesktopEnabled = await readManagedDesktopEnabled(
+                    rpc,
+                    queryClient,
+                    active.id,
+                  );
+                  if (!managedDesktopEnabled || computerMode === "dedicated") {
+                    await rpc.bots.setComputer({
+                      botId: active.id,
+                      mode: computerMode,
+                      ...(managedDesktopEnabled && computerMode === "dedicated"
+                        ? { managedDesktop: true }
+                        : {}),
+                    });
+                    void queryClient.invalidateQueries({
+                      queryKey: ["workbench-computer-status"],
+                    });
+                    void queryClient.invalidateQueries({
+                      queryKey: ["managed-desktop"],
+                    });
+                  }
                 }
                 const updated = await rpc.bots.update({ botId: active.id, ...patch });
                 setBots((current) => current.map((bot) => (bot.id === updated.id ? updated : bot)));

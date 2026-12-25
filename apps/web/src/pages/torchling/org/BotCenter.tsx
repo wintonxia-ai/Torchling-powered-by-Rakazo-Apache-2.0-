@@ -14,6 +14,7 @@ import {
 } from "react-router-dom";
 import { Notice } from "../../../components/Notice";
 import { TorchlingModal } from "../../../components/TorchlingModal";
+import { BotVoiceCard } from "../../../components/voice/BotVoiceCard";
 import { spaceQueries } from "../../../lib/query/query";
 import { SpaceRpcProvider } from "../../../lib/query/space-rpc";
 import { useWorkspace, workingSpaces } from "../../../shell-v3/workspace-context";
@@ -229,7 +230,19 @@ function BotDetails({ id, close, changePanel }: DialogProps & { id: string }) {
         {(tab) => (
           <>
             {tab === "persona" ? (
-              <p>{summary || item.name}</p>
+              <div className="space-y-4">
+                <p>{summary || item.name}</p>
+                <SpaceRpcProvider spaceId={item.kind === "public" ? home : item.space}>
+                  <BotVoiceCard
+                    botId={id}
+                    spaceId={item.kind === "public" ? home : item.space}
+                    voiceId={item.voiceId}
+                    autoSpeak={item.autoSpeak}
+                    showAutoSpeak={item.kind !== "public"}
+                    editable={false}
+                  />
+                </SpaceRpcProvider>
+              </div>
             ) : tab === "positions" ? (
               <>
                 <p>{roleName(item)}</p>

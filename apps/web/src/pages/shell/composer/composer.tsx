@@ -109,6 +109,7 @@ const ComposerBody = memo(function Composer({
   onStop,
   phoneCallsEnabled,
   dictationTranscribe,
+  talkUnavailableReason,
   replyTarget,
   replyQuotes,
   quoteActions,
@@ -395,7 +396,7 @@ const ComposerBody = memo(function Composer({
   const dictateKey = useRef({ talk, available: false });
   dictateKey.current = {
     talk,
-    available: Boolean(phoneCallsEnabled) && !disabled && !onCall && draft.trim().length === 0,
+    available: Boolean(phoneCallsEnabled) && !disabled && !onCall,
   };
   useEventListener(window, "keydown", (event) => {
     if (event.repeat || event.altKey || event.shiftKey || event.key?.toLowerCase() !== "d") return;
@@ -854,7 +855,10 @@ const ComposerBody = memo(function Composer({
             />
           ) : null}
           <HoldToTalkStrip talk={talk} />
-          <div className="relative min-w-[8rem] flex-1" hidden={talk.recording !== null}>
+          <div
+            className="relative min-w-[6rem] flex-1 sm:min-w-[8rem]"
+            hidden={talk.recording !== null}
+          >
             <textarea
               ref={textareaRef}
               onScroll={onTextareaScroll}
@@ -1032,8 +1036,10 @@ const ComposerBody = memo(function Composer({
           expanded={expanded}
           talk={talk}
           running={running}
-          showTalk={Boolean(phoneCallsEnabled) && draft.trim().length === 0}
-          talkDisabled={disabled || onCall}
+          showTalk={Boolean(phoneCallsEnabled) || Boolean(talkUnavailableReason)}
+          talkDisabled={disabled || onCall || !phoneCallsEnabled}
+          talkUnavailableReason={!phoneCallsEnabled ? talkUnavailableReason : undefined}
+          hasDraft={draft.trim().length > 0}
           sendDisabled={quick.busy || sending || !canSend || disabled}
           stopDisabled={sending}
           sendColors={sendColors}

@@ -29,12 +29,22 @@ import {
 
 describe("toVoiceStatus", () => {
   it("treats a saved key without a voice as configured but not ready", () => {
-    expect(toVoiceStatus({ provider: "elevenlabs", voiceId: "" })).toEqual({
+    expect(toVoiceStatus({ provider: "openai", voiceId: "" })).toEqual({
       configured: true,
       ready: false,
       transcribe: true,
-      provider: "elevenlabs",
+      provider: "openai",
       voiceId: "",
+    });
+  });
+
+  it("handles legacy removed providers gracefully without marking them ready", () => {
+    expect(toVoiceStatus({ provider: "elevenlabs", voiceId: "legacy-voice" })).toEqual({
+      configured: true,
+      ready: false,
+      transcribe: false,
+      provider: "elevenlabs",
+      voiceId: "legacy-voice",
     });
   });
 
@@ -408,7 +418,7 @@ describe("prepareVoice", () => {
           credential: {
             id: "cred-1",
             userId: actor.userId,
-            provider: "elevenlabs",
+            provider: "openai",
             secretId: "secret-1",
             createdAt: new Date(0),
             updatedAt: new Date(0),
@@ -1144,6 +1154,67 @@ describe("resolveVoiceTarget", () => {
       }),
     ).rejects.toBeInstanceOf(db.IsolationError);
     expect(findFirst).not.toHaveBeenCalled();
+  });
+
+  it("rejects illegal or overly long voiceId values", async () => {
+    const findFirst = vi.fn();
+    for (const bad of ["../etc/passwd", "voice\nInject: 1", "a".repeat(121), "   ", "<script>"]) {
+      await expect(
+        resolveVoiceTarget({ prisma: { bot: { findFirst } } } as unknown as VoiceDeps, actor, {
+          voiceId: bad,
+        }),
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+    expect(findFirst).not.toHaveBeenCalled();
+  });
+
+  it("rejects creating a new ElevenLabs voice credential", async () => {
+    await expect(
+      persistVoiceCredential(
+        { prisma: {} as PrismaClient, secrets: { load: vi.fn(), put: vi.fn() } as never },
+        actor,
+        { provider: "elevenlabs", plaintext: "sk_test" },
+      ),
+    ).rejects.toMatchObject({ code: "BAD_REQUEST", message: "Unknown voice provider." });
+  });
+
+  it("honors explicit input voiceId and Bot voiceId in enterprise workspaces", async () => {
+    vi.spyOn(db, "companyWorkspaceOrg").mockReturnValue("org-1");
+    vi.spyOn(db, "companyPolicyOrg").mockResolvedValue("org-1");
+    vi.spyOn(db, "companyVoiceInfo").mockResolvedValue({
+      id: "org-1",
+      provider: "openai",
+      voiceId: "alloy",
+      speechModel: "",
+    });
+    const deps = {
+      prisma: {
+        bot: { findFirst: vi.fn().mockResolvedValue({ voiceId: "nova" }) },
+        aiDataConsent: { findFirst: vi.fn().mockResolvedValue({ recipientKey: "k" }) },
+        $queryRaw: vi.fn().mockResolvedValue([
+          {
+            id: "org-1",
+            provider: "openai",
+            voiceId: "alloy",
+            speechModel: "",
+            secretId: "sec-1",
+            ciphertext: "ct",
+          },
+        ]),
+      },
+      secrets: { load: vi.fn().mockResolvedValue("sk-live"), put: vi.fn() },
+    } as unknown as VoiceDeps;
+    try {
+      const fromBot = await resolveVoiceTarget(deps, actor, { botId: "bot-1" });
+      expect(fromBot.voiceId).toBe("nova");
+      const fromPreview = await resolveVoiceTarget(deps, actor, {
+        botId: "bot-1",
+        voiceId: "shimmer",
+      });
+      expect(fromPreview.voiceId).toBe("shimmer");
+    } finally {
+      vi.restoreAllMocks();
+    }
   });
 });
 

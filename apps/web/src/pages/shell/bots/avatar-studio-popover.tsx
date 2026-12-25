@@ -209,6 +209,8 @@ export interface AvatarStudioPopoverProps {
   organicIdentities?: readonly string[];
   onChange: (value: string, avatarSet?: BotAvatarSet, identity?: string) => void;
   disabled?: boolean;
+  /** Keep the bottom-right pencil edit badge permanently visible on editable living cards. */
+  alwaysShowEditBadge?: boolean;
   /** Asks the bot for pictures of itself in its chat; offered when its bots can make images. */
   onGenerate?: () => void;
 }
@@ -222,6 +224,7 @@ export function AvatarStudioPopover({
   size = 72,
   onChange,
   disabled = false,
+  alwaysShowEditBadge = false,
   onGenerate,
 }: AvatarStudioPopoverProps) {
   const privateStudio = !!organicIdentities;
@@ -324,7 +327,9 @@ export function AvatarStudioPopover({
           avatarSet={avatarSet}
         />
         <div
-          className={`absolute -right-1 -bottom-1 flex size-6 items-center justify-center rounded-full border-2 border-background bg-secondary text-foreground shadow-md transition group-hover:scale-110 ${privateStudio ? "" : "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 [@media(hover:none)]:opacity-100"}`}
+          data-testid="avatar-edit-badge"
+          aria-hidden="true"
+          className={`absolute -right-1 -bottom-1 flex size-6 items-center justify-center rounded-full border-2 border-background bg-secondary text-foreground shadow-md transition group-hover:scale-110 ${privateStudio || alwaysShowEditBadge ? "opacity-100" : "opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 [@media(hover:none)]:opacity-100"}`}
         >
           <Pencil size={12} strokeWidth={2.2} />
         </div>

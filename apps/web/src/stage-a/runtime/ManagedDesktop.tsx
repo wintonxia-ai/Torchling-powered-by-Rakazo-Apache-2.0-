@@ -1,15 +1,19 @@
-import { Button, SectionHeading } from "@rakazo/ui-web";
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { Monitor } from "lucide-react";
-import { useEffect, useState } from "react";
+import { Badge, Button, SectionHeading } from "@rakazo/ui-web";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Hand, Maximize2, Minimize2, Monitor, Undo2 } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Notice } from "../../components/Notice";
 import { TorchlingModal } from "../../components/TorchlingModal";
 import { embeddableScreenUrl, screenIframeSandbox } from "../../lib/computers/computer-screen";
+import { mainBotKey } from "../../lib/query/main-bot";
+import { spaceQueries } from "../../lib/query/query";
 import { rpcForSpace } from "../../lib/query/rpc";
+import { usePersonalBotKind } from "../../shell-v3/workspace-context";
 import type { Bot } from "./harness-schemas";
 
+type ManagedBot = Bot & { isMain?: boolean };
 type Target = Pick<Bot, "botId" | "spaceId">;
-export function ManagedDesktops({ bots, uid }: { bots: readonly Bot[]; uid: string }) {
+export function ManagedDesktops({ bots, uid }: { bots: readonly ManagedBot[]; uid: string }) {
   return (
     <>
       {bots
@@ -21,6 +25,7 @@ export function ManagedDesktops({ bots, uid }: { bots: readonly Bot[]; uid: stri
             botId={b.botId}
             spaceId={b.spaceId}
             name={b.name}
+            isMain={b.isMain}
           />
         ))}
     </>
@@ -32,9 +37,23 @@ export function ManagedDesktop({
   botId,
   spaceId,
   name,
+  isMain,
   chat = false,
-}: Target & { uid: string; name?: string; chat?: boolean }) {
+}: Target & { uid: string; name?: string; isMain?: boolean; chat?: boolean }) {
   const api = rpcForSpace(spaceId);
+  const qc = useQueryClient();
+  const personalKind = usePersonalBotKind(spaceId, botId);
+  const directory = qc.getQueryData<{
+    uid?: string;
+    bots?: ReadonlyArray<{ id: string; isMain?: boolean }>;
+  }>(["torchling", "directory", uid]);
+  const cachedMainBotId = qc.getQueryData<string | null>(mainBotKey(uid));
+  const resolvedIsMain =
+    isMain ??
+    (personalKind === "main" ||
+      (directory?.uid === uid &&
+        directory.bots?.some((item) => item.id === botId && item.isMain === true) === true) ||
+      cachedMainBotId === botId);
   const [open, show] = useState(false);
   const status = useQuery({
     queryKey: ["managed-desktop", uid, spaceId, botId],
@@ -55,7 +74,16 @@ export function ManagedDesktop({
       } else await api.computer.boot({ botId });
     },
     onSettled: async () => {
-      await status.refetch();
+      const queries = spaceQueries(uid, spaceId);
+      const threadQueryKey = queries.threads?.get?.queryKey?.({ input: { botId } });
+      const seedQueryKey = queries.bootstrap?.queryKey?.({ input: {} });
+      await Promise.allSettled([
+        status.refetch(),
+        qc.invalidateQueries({ queryKey: ["workbench-computer-status"] }),
+        qc.invalidateQueries({ queryKey: ["thread-snapshot"] }),
+        ...(threadQueryKey ? [qc.invalidateQueries({ queryKey: threadQueryKey })] : []),
+        ...(seedQueryKey ? [qc.invalidateQueries({ queryKey: seedQueryKey })] : []),
+      ]);
     },
   });
   const managed = status.data?.managedDesktop;
@@ -86,7 +114,14 @@ export function ManagedDesktop({
       className="flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4"
     >
       <div className="min-w-0">
-        <SectionHeading variant="heading">托管云电脑（企业隔离桌面）</SectionHeading>
+        <div className="flex flex-wrap items-center gap-2">
+          <SectionHeading variant="heading">托管云电脑（企业隔离桌面）</SectionHeading>
+          {resolvedIsMain && (
+            <Badge variant="secondary" data-testid="managed-desktop-main-badge">
+              主 Bot
+            </Badge>
+          )}
+        </div>
         <p className="break-words text-body-sm text-muted-foreground">
           {name && name + " · "}
           {!managed.enabled
@@ -124,58 +159,294 @@ export function ManagedDesktop({
   );
 }
 
+const CONTROL_HEARTBEAT_INTERVAL_MS = 30_000;
+
 export function DesktopScreen({
   spaceId,
   botId,
   close,
   preview = true,
+  canControl = true,
   loadScreenUrl,
+  takeover,
+  release,
+  heartbeat,
+  onControlChange,
 }: Target & {
   close: () => void;
   preview?: boolean;
+  /** Whether the viewer is allowed to take interactive control of the desktop. */
+  canControl?: boolean;
   loadScreenUrl?: (
     input: { botId: string; viewOnly?: boolean; preview?: boolean },
     options?: { signal?: AbortSignal },
   ) => Promise<{ url: string | null }>;
+  takeover?: (input: { botId: string }) => Promise<{ leaseId: string; expiresAt: string }>;
+  release?: (input: {
+    botId: string;
+    reason?: "done" | "skipped";
+    leaseId?: string;
+  }) => Promise<{ ok: true }>;
+  heartbeat?: (input: { botId: string }) => Promise<{ ok: true }>;
+  onControlChange?: (controlling: boolean) => void;
 }) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  const leaseIdRef = useRef<string | undefined>(undefined);
+  const controllingRef = useRef(false);
+  const [controlling, setControlling] = useState(false);
+  const [controlBusy, setControlBusy] = useState(false);
+  const [controlError, setControlError] = useState<string | null>(null);
+  const [isFullScreen, setIsFullScreen] = useState(false);
   const [frame, setFrame] = useState<string | null>();
-  // One view-only ticket per open. No navigation, query cache, storage or diagnostics.
+
+  controllingRef.current = controlling;
+
+  const releaseControl = useCallback(
+    async (leaseId?: string) => {
+      const releaseFn = release ?? ((input) => rpcForSpace(spaceId).computer.release(input));
+      await releaseFn({ botId, reason: "done", ...(leaseId ? { leaseId } : {}) });
+    },
+    [botId, release, spaceId],
+  );
+
+  // One view-only or control ticket per mode switch. No navigation, query cache, storage or diagnostics.
   useEffect(() => {
     const request = new AbortController();
     const signal = request.signal;
+    setFrame(undefined);
     const readScreen =
       loadScreenUrl ??
       ((input, options) => rpcForSpace(spaceId).computer.screenUrl(input, options));
-    void readScreen({ botId, viewOnly: true, preview }, { signal })
+    const viewOnly = !controlling;
+    void readScreen({ botId, viewOnly, preview: viewOnly ? preview : false }, { signal })
       .then(({ url }) => {
         if (signal.aborted) return;
         const src = embeddableScreenUrl(url);
         const parsed = src ? new URL(src, window.location.origin) : null;
+        const allowedPath = controlling
+          ? Boolean(
+              parsed?.pathname.startsWith("/novnc/session/control/") ||
+                parsed?.pathname.startsWith("/novnc/session/view/"),
+            )
+          : Boolean(parsed?.pathname.startsWith("/novnc/session/view/"));
         setFrame(
-          parsed &&
-            parsed.origin === window.location.origin &&
-            parsed.pathname.startsWith("/novnc/session/view/")
-            ? parsed.href
-            : null,
+          parsed && parsed.origin === window.location.origin && allowedPath ? parsed.href : null,
         );
       })
       .catch(() => {
         if (!signal.aborted) setFrame(null);
       });
     return () => request.abort();
-  }, [spaceId, botId, preview, loadScreenUrl]);
+  }, [spaceId, botId, preview, controlling, loadScreenUrl]);
+
+  // Keep the active human control lease alive while controlling.
+  useEffect(() => {
+    if (!controlling) return;
+    const beat = heartbeat ?? ((input) => rpcForSpace(spaceId).computer.heartbeat(input));
+    const timer = window.setInterval(() => {
+      void beat({ botId }).catch(() => undefined);
+    }, CONTROL_HEARTBEAT_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [botId, controlling, heartbeat, spaceId]);
+
+  // Keep browser Fullscreen API state synchronized when user exits via Escape.
+  useEffect(() => {
+    const syncNativeFullscreen = () => {
+      const activeEl = document.fullscreenElement;
+      if (!activeEl) {
+        setIsFullScreen(false);
+      } else if (panelRef.current && activeEl === panelRef.current) {
+        setIsFullScreen(true);
+      }
+    };
+    document.addEventListener("fullscreenchange", syncNativeFullscreen);
+    return () => {
+      document.removeEventListener("fullscreenchange", syncNativeFullscreen);
+      if (panelRef.current && document.fullscreenElement === panelRef.current) {
+        void document.exitFullscreen?.().catch(() => undefined);
+      }
+    };
+  }, []);
+
+  // Always hand control back to the assistant if the modal unmounts while controlling.
+  useEffect(() => {
+    return () => {
+      if (controllingRef.current) {
+        const leaseId = leaseIdRef.current;
+        leaseIdRef.current = undefined;
+        controllingRef.current = false;
+        void releaseControl(leaseId).catch(() => undefined);
+      }
+    };
+  }, [releaseControl]);
+
+  async function toggleControl() {
+    if (!canControl || controlBusy) return;
+    setControlBusy(true);
+    setControlError(null);
+    try {
+      if (!controlling) {
+        const takeoverFn = takeover ?? ((input) => rpcForSpace(spaceId).computer.takeover(input));
+        const lease = await takeoverFn({ botId });
+        leaseIdRef.current = lease?.leaseId;
+        setControlling(true);
+        onControlChange?.(true);
+      } else {
+        const leaseId = leaseIdRef.current;
+        await releaseControl(leaseId);
+        leaseIdRef.current = undefined;
+        setControlling(false);
+        onControlChange?.(false);
+      }
+    } catch {
+      setControlError(
+        controlling ? "交还控制权失败，请稍后重试。" : "接管控制失败，请确认当前无冲突操作后重试。",
+      );
+    } finally {
+      setControlBusy(false);
+    }
+  }
+
+  function toggleFullScreen() {
+    if (!isFullScreen) {
+      setIsFullScreen(true);
+      const target = panelRef.current;
+      if (target && typeof target.requestFullscreen === "function") {
+        void Promise.resolve(target.requestFullscreen()).catch(() => undefined);
+      }
+    } else {
+      setIsFullScreen(false);
+      if (document.fullscreenElement && typeof document.exitFullscreen === "function") {
+        void Promise.resolve(document.exitFullscreen()).catch(() => undefined);
+      }
+    }
+  }
+
+  function handleClose() {
+    if (document.fullscreenElement && typeof document.exitFullscreen === "function") {
+      void Promise.resolve(document.exitFullscreen()).catch(() => undefined);
+    }
+    if (controllingRef.current) {
+      const leaseId = leaseIdRef.current;
+      leaseIdRef.current = undefined;
+      controllingRef.current = false;
+      void releaseControl(leaseId).catch(() => undefined);
+      onControlChange?.(false);
+    }
+    close();
+  }
+
   return (
-    <TorchlingModal title="托管云电脑 · 实时桌面" onClose={close}>
+    <TorchlingModal
+      title="托管云电脑 · 实时桌面"
+      size="desktop"
+      layout="reader"
+      fullScreen={isFullScreen}
+      panelRef={panelRef}
+      testId="managed-desktop-modal"
+      headerTestId="managed-desktop-header"
+      badge={
+        <Badge
+          variant={controlling ? "default" : "outline"}
+          data-testid="desktop-control-status"
+          className={
+            controlling
+              ? "bg-blue-600 text-white hover:bg-blue-600"
+              : "border-tone-jade/30 bg-tone-jade/10 text-tone-jade"
+          }
+        >
+          {controlling ? "人工接管中" : "只读旁观中"}
+        </Badge>
+      }
+      actions={
+        <>
+          {canControl && (
+            <Button
+              type="button"
+              size="sm"
+              variant={controlling ? "secondary" : "default"}
+              data-testid="desktop-control-toggle"
+              disabled={controlBusy}
+              onClick={() => void toggleControl()}
+              className={
+                controlling ? "shrink-0" : "shrink-0 bg-blue-600 text-white hover:bg-blue-700"
+              }
+            >
+              {controlling ? (
+                <>
+                  <Undo2 aria-hidden className="size-3.5" />
+                  {controlBusy ? "交还中…" : "交还助手"}
+                </>
+              ) : (
+                <>
+                  <Hand aria-hidden className="size-3.5" />
+                  {controlBusy ? "接管中…" : "接管控制"}
+                </>
+              )}
+            </Button>
+          )}
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            data-testid="desktop-fullscreen-toggle"
+            aria-pressed={isFullScreen}
+            aria-label={isFullScreen ? "退出全屏" : "全屏"}
+            onClick={toggleFullScreen}
+            className="shrink-0"
+          >
+            {isFullScreen ? (
+              <>
+                <Minimize2 aria-hidden className="size-3.5" />
+                退出全屏
+              </>
+            ) : (
+              <>
+                <Maximize2 aria-hidden className="size-3.5" />
+                全屏
+              </>
+            )}
+          </Button>
+        </>
+      }
+      onClose={handleClose}
+    >
+      {controlling && (
+        <div
+          data-testid="desktop-control-banner"
+          role="status"
+          className="flex shrink-0 items-center justify-between gap-2 border-b bg-blue-500/10 px-4 py-1.5 text-label text-blue-700 dark:text-blue-300"
+        >
+          <span>
+            你正在操控云电脑，助手已暂停操作并避让；完成后点击「交还助手」即可继续自动执行。
+          </span>
+        </div>
+      )}
+      {controlError && (
+        <div
+          role="alert"
+          className="shrink-0 border-b bg-destructive/10 px-4 py-1.5 text-label text-destructive"
+        >
+          {controlError}
+        </div>
+      )}
       {frame ? (
-        <iframe
-          title="只读实时桌面"
-          className="aspect-video w-full rounded-lg border"
-          referrerPolicy="no-referrer"
-          sandbox={screenIframeSandbox(frame)}
-          src={frame}
-        />
+        <div className="relative flex min-h-0 w-full flex-1 bg-black">
+          <iframe
+            title={controlling ? "实时桌面（人工接管中）" : "只读实时桌面"}
+            data-testid="managed-desktop-iframe"
+            className="h-full min-h-0 w-full flex-1 border-0"
+            referrerPolicy="no-referrer"
+            sandbox={screenIframeSandbox(frame)}
+            src={frame}
+          />
+        </div>
       ) : (
-        <p role="status">{frame === null ? "暂时无法连接桌面，请关闭后重试。" : "正在连接桌面…"}</p>
+        <div className="flex min-h-0 w-full flex-1 items-center justify-center p-6">
+          <p role="status" className="text-body-sm text-muted-foreground">
+            {frame === null ? "暂时无法连接桌面，请关闭后重试。" : "正在连接桌面…"}
+          </p>
+        </div>
       )}
     </TorchlingModal>
   );

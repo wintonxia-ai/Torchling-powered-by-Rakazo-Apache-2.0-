@@ -2,6 +2,7 @@ import type { ThreadMessage } from "@rakazo/contracts";
 import { REPLY_QUOTE_MAX_LENGTH } from "@rakazo/contracts";
 import { describe, expect, it } from "vitest";
 import {
+  appendQuotedDraft,
   formatQuotedPrompt,
   quoteDraftForSelection,
   sanitizeQuoteText,
@@ -132,5 +133,18 @@ describe("quoteDraftForSelection", () => {
     );
     expect(sanitizeQuoteText("\u200B\u0007\u202E   ")).toBe("");
     expect(formatQuotedPrompt("第一行\n第二行", "请补充")).toBe("> 第一行\n> 第二行\n\n请补充");
+  });
+
+  it("YI-EXP-CTROLL-CROSS appends sanitized plain-text quote without overwriting existing draft", () => {
+    expect(appendQuotedDraft("已有草稿内容", "  邮件要点\r\n第二行\u200B  ")).toBe(
+      "已有草稿内容\n\n> 邮件要点\n> 第二行",
+    );
+    expect(appendQuotedDraft("已有草稿\n", "补充引用")).toBe("已有草稿\n\n> 补充引用");
+    expect(appendQuotedDraft("", "  <script>alert(1)</script>  ")).toBe(
+      "> <script>alert(1)</script>\n\n",
+    );
+    expect(appendQuotedDraft("原草稿", "   \u200B\u202E  ")).toBe("原草稿");
+    const longExisting = "x".repeat(11_998);
+    expect(appendQuotedDraft(longExisting, "超长引用", 12_000)).toBe(longExisting);
   });
 });

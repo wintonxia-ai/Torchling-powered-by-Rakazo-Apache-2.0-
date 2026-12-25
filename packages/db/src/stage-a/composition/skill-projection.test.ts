@@ -31,6 +31,16 @@ const custom = (id: string, body = "本空间方法"): SkillBinding => ({
   ownerId: "owner",
   spaceId: "home",
 });
+const official = (id: string, body = "企业官方方法"): SkillBinding => ({
+  skill: id,
+  name: id,
+  body,
+  revision: "1",
+  version: createHash("sha256").update(body).digest("hex"),
+  sourceKind: "official",
+  orgId: "tenant-a",
+  spaceId: "home",
+});
 it.each([
   ["ROLE-001", "guide,task-breakdown,meeting-minutes,status-report"],
   ["", "task-breakdown,meeting-minutes"],
@@ -248,4 +258,36 @@ it("suspends oversized, stale, paused and unsupported entries before optional on
   expect(p.suspended).toHaveLength(4);
   const t = forRole("", { terminal: true }, [custom("x".repeat(1201))]);
   expect(t.suspended[0]?.reason).toContain("索引");
+});
+it("projects bound enterprise official skills on public service bots and suspends overflow", () => {
+  const extras = [official("svc-a"), official("svc-b"), official("svc-c"), official("svc-d")];
+  const service = { spaceKind: "service" as const };
+  const one = forRole("ROLE-001", service, extras.slice(0, 1));
+  expect(names(one.active)).toBe("research-verify,task-breakdown,svc-a");
+  expect(one.active.at(-1)).toMatchObject({ skill: "svc-a", sourceKind: "official" });
+  const full = forRole("ROLE-001", service, extras);
+  expect(names(full.active)).toBe("research-verify,task-breakdown,svc-a,svc-b,svc-c");
+  expect(full.active).toHaveLength(5);
+  expect(full.suspended.map((x) => x.skill)).toContain("svc-d");
+  expect(full.suspended.find((x) => x.skill === "svc-d")?.reason).toContain("5 槽上限");
+});
+it("still rejects personal and platform governance skills on public service bots", () => {
+  const service = { spaceKind: "service" as const };
+  const rejected = [
+    custom("private-custom"),
+    { ...custom("private-trained"), sourceKind: "trained" },
+    { ...official("owned-official"), ownerId: "owner" },
+    {
+      ...official("platform:gov:router"),
+      sourceKind: "platform_builtin",
+    },
+    official("platform:gov:structured-decision"),
+    ...originals,
+  ];
+  const p = forRole("ROLE-001", service, rejected);
+  expect(JSON.stringify(p)).not.toMatch(
+    /private-custom|private-trained|owned-official|platform:gov:/,
+  );
+  expect(names(p.active)).toBe("research-verify,task-breakdown");
+  expect(p.governance).toHaveLength(0);
 });

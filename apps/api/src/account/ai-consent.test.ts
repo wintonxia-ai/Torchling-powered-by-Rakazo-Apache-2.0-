@@ -312,7 +312,7 @@ describe("consent grants", () => {
     const { deps, actor } = setup();
     vi.mocked(deps.prisma.userVoicePreference.findMany).mockResolvedValue([
       { credential: { provider: "openai" } },
-      { credential: { provider: "elevenlabs" } },
+      { credential: { provider: "cartesia" } },
     ] as never);
     const status = await aiConsentStatus(deps, actor, { uses: ["voice"] });
     expect(status.recipients).toHaveLength(1);
@@ -413,14 +413,14 @@ it("discloses the Space's own voices where it overrides voice", async () => {
   const { deps, actor } = setup();
   Object.assign(deps.prisma, {
     spaceVoicePreference: {
-      findMany: vi.fn(async () => [{ credential: { provider: "elevenlabs" } }]),
+      findMany: vi.fn(async () => [{ credential: { provider: "cartesia" } }]),
     },
   });
   vi.mocked(deps.prisma.spaceSettingOverride.findUnique).mockResolvedValue({
     setting: "voice",
   } as never);
   const status = await aiConsentStatus(deps, actor);
-  expect(status.recipients.map((recipient) => recipient.name)).toEqual(["ElevenLabs"]);
+  expect(status.recipients.map((recipient) => recipient.name)).toEqual(["Cartesia"]);
   expect(deps.prisma.userVoicePreference.findMany).not.toHaveBeenCalled();
 });
 
@@ -428,14 +428,14 @@ it("asks about the account's voice provider when a voice action names the accoun
   const { deps, actor } = setup();
   Object.assign(deps.prisma, {
     spaceVoicePreference: {
-      findFirst: vi.fn(async () => ({ credential: { provider: "elevenlabs" }, voiceId: "space" })),
+      findFirst: vi.fn(async () => ({ credential: { provider: "cartesia" }, voiceId: "space" })),
     },
   });
   vi.mocked(deps.prisma.spaceSettingOverride.findUnique).mockResolvedValue({
     setting: "voice",
   } as never);
   const applied = await aiConsentStatus(deps, actor, { uses: ["voice"] });
-  expect(applied.recipients.map((recipient) => recipient.name)).toEqual(["ElevenLabs"]);
+  expect(applied.recipients.map((recipient) => recipient.name)).toEqual(["Cartesia"]);
   const account = await aiConsentStatus(deps, actor, {
     uses: ["voice"],
     settingsScope: "account",
@@ -447,7 +447,7 @@ it("grants the account's voice provider when the grant names the account copy", 
   const { deps, actor, upsert } = setup();
   Object.assign(deps.prisma, {
     spaceVoicePreference: {
-      findMany: vi.fn(async () => [{ credential: { provider: "elevenlabs" } }]),
+      findMany: vi.fn(async () => [{ credential: { provider: "cartesia" } }]),
     },
   });
   vi.mocked(deps.prisma.spaceSettingOverride.findUnique).mockResolvedValue({

@@ -3,7 +3,6 @@ import { MAX_VOICE_AUDIO_BYTES } from "@rakazo/core";
 import { createLogger, createTestSink, installLogger } from "@rakazo/logging";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CartesiaVoiceProvider } from "../providers/voice/cartesia/cartesia-voice.js";
-import { ElevenLabsVoiceProvider } from "../providers/voice/elevenlabs/elevenlabs-voice.js";
 import { FishAudioVoiceProvider } from "../providers/voice/fish-audio/fish-audio-voice.js";
 import type * as MacOsVoice from "../providers/voice/macos/macos-voice.js";
 import { OpenAIVoiceProvider } from "../providers/voice/openai/openai-voice.js";
@@ -47,7 +46,6 @@ describe("createVoiceProvider", () => {
     process.env.AGENT_RUNTIME = "pi";
     vi.stubEnv("RAKAZO_OPENAI_COMPAT_ALLOW_PUBLIC", "0");
     expect(listVoiceCatalog({ allowPrivateEndpoint: true }).map((entry) => entry.id)).toEqual([
-      "elevenlabs",
       "openai",
       "cartesia",
       "fish-audio",
@@ -56,19 +54,22 @@ describe("createVoiceProvider", () => {
       "openai-compatible",
     ]);
     expect(listVoiceCatalog().map((entry) => entry.id)).toEqual([
-      "elevenlabs",
       "openai",
       "cartesia",
       "fish-audio",
       "xai",
       "openrouter",
     ]);
-    expect(createVoiceProvider("elevenlabs").describe().id).toBe("elevenlabs");
+    expect(
+      listVoiceCatalog({ allowPrivateEndpoint: true }).some((e) => e.id === "elevenlabs"),
+    ).toBe(false);
+    expect(isVoiceProviderId("elevenlabs")).toBe(false);
+    expect(() => createVoiceProvider("elevenlabs")).toThrow(/unknown voice provider/i);
     expect(createVoiceProvider("openai").describe().capabilities.transcribe).toBe(true);
     expect(createVoiceProvider("cartesia").describe().capabilities.transcribe).toBe(false);
     expect(createVoiceProvider("fish-audio").describe().capabilities.transcribe).toBe(true);
     expect(createVoiceProvider("openai-compatible").describe().capabilities.transcribe).toBe(true);
-    expect(isVoiceProviderId("elevenlabs")).toBe(true);
+    expect(isVoiceProviderId("openai")).toBe(true);
     expect(isVoiceProviderId("scripted")).toBe(false);
     expect(isVoiceProviderId("piper")).toBe(false);
     expect(() => createVoiceProvider("piper")).toThrow(/unknown voice provider/i);
@@ -108,102 +109,6 @@ describe("createVoiceProvider", () => {
     });
     expect(isVoiceProviderId("macos")).toBe(true);
     expect(createVoiceProvider("macos").describe().capabilities.transcribe).toBe(false);
-  });
-});
-
-describe("ElevenLabsVoiceProvider", () => {
-  it("verifies against /voices so restricted speech keys still pass", async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ voices: [{ voice_id: "abc", name: "Rachel" }] }),
-    });
-    vi.stubGlobal("fetch", fetchMock);
-    const provider = new ElevenLabsVoiceProvider();
-    await expect(provider.verify("sk_test_key", ctx)).resolves.toEqual({ ok: true });
-    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/voices");
-  });
-
-  it("synthesizes one utterance as mp3 bytes", async () => {
-    const fetchMock = vi.fn().mockResolvedValue({
-      ok: true,
-      arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer,
-    });
-    vi.stubGlobal("fetch", fetchMock);
-    const provider = new ElevenLabsVoiceProvider();
-    const clip = await provider.synthesize(
-      { text: "Hello there.", voiceId: "abc", apiKey: "sk_test_key" },
-      ctx,
-    );
-    expect(clip.mimeType).toBe("audio/mpeg");
-    expect([...clip.bytes]).toEqual([1, 2, 3]);
-    expect(String(fetchMock.mock.calls[0]?.[0])).toContain("/text-to-speech/abc");
-  });
-
-  it("transcribes through Scribe", async () => {
-    const fetchMock = vi
-      .fn<typeof fetch>()
-      .mockResolvedValue(new Response(JSON.stringify({ text: "hello there" })));
-    vi.stubGlobal("fetch", fetchMock);
-    const provider = new ElevenLabsVoiceProvider();
-    await expect(
-      provider.transcribe!(
-        { audio: new Uint8Array([1]), mimeType: "audio/webm", apiKey: "sk" },
-        ctx,
-      ),
-    ).resolves.toEqual({ text: "hello there" });
-    const form = fetchMock.mock.calls[0]?.[1]?.body;
-    expect(form instanceof FormData && form.get("model_id")).toBe("scribe_v2");
-  });
-
-  const quota =
-    "This request exceeds your quota of 10000. You have 12 credits remaining, while 50 credits are required for this request.";
-  const permission =
-    "The API key you used is missing the permission voices_read to execute this operation.";
-  it.each([
-    {
-      status: 401,
-      body: { detail: { status: "invalid_api_key", message: "Invalid API key" } },
-      speaking: "ElevenLabs rejected that key. Check the key and that it has speech permissions.",
-    },
-    {
-      status: 401,
-      body: { detail: { status: "quota_exceeded", message: quota } },
-      speaking: quota,
-    },
-    {
-      status: 401,
-      body: { detail: { status: "missing_permissions", message: permission } },
-      speaking: permission,
-    },
-    {
-      status: 401,
-      body: { detail: { status: "missing_permissions" } },
-      speaking: "That ElevenLabs key is missing a permission this needs.",
-    },
-    {
-      status: 422,
-      body: {
-        detail: [
-          { loc: ["body", "text"], msg: "Field required", type: "missing" },
-          { loc: ["body", "model_id"], msg: "Invalid model", type: "value_error" },
-        ],
-      },
-      speaking: "speaking failed: Field required; Invalid model",
-    },
-  ])("explains a $status $body.detail.status reply", async ({ status, body, speaking }) => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response(JSON.stringify(body), { status })),
-    );
-    const provider = new ElevenLabsVoiceProvider();
-    await expect(
-      provider.synthesize({ text: "Hi", voiceId: "abc", apiKey: "sk_test_key" }, ctx),
-    ).rejects.toThrow(speaking);
-    if (status === 401)
-      await expect(provider.verify("sk_test_key", ctx)).resolves.toMatchObject({
-        ok: false,
-        message: speaking,
-      });
   });
 });
 
@@ -826,7 +731,6 @@ function modelHeader(init: RequestInit): string | undefined {
 
 describe("hosted voice response limits", () => {
   it.each([
-    ["ElevenLabs", () => new ElevenLabsVoiceProvider(), "voice"],
     ["OpenAI", () => new OpenAIVoiceProvider(), "alloy"],
     ["Cartesia", () => new CartesiaVoiceProvider(), "sonic"],
     ["Fish Audio", () => new FishAudioVoiceProvider(), "voice"],

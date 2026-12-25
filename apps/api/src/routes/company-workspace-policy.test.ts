@@ -236,7 +236,14 @@ describe("AI organization member actions", () => {
       await expect(run(op, true, data)).resolves.toBeUndefined();
       await expect(run(op, false, data)).rejects.toMatchObject({ code: "FORBIDDEN" });
     }
-    for (const patch of [{ name: "changed" }, { description: "card" }, { description: "" }]) {
+    for (const patch of [
+      { name: "changed" },
+      { description: "card" },
+      { description: "" },
+      { voiceId: "nova" },
+      { voiceId: null },
+      { autoSpeak: true },
+    ]) {
       const update = { botId: "mine", ...patch };
       await expect(run("bots.update", true, update)).resolves.toBeUndefined();
       await expect(run("bots.update", false, update)).rejects.toMatchObject({ code: "FORBIDDEN" });
@@ -250,7 +257,7 @@ describe("AI organization member actions", () => {
       { modelCredentialId: "x" },
       { fleetManagement: true },
       { instructions: "x" },
-      { voiceId: "x" },
+      { autoSpeak: "yes" },
     ])
       await expect(run("bots.update", true, { ...input, ...patch })).rejects.toMatchObject({
         code: "FORBIDDEN",

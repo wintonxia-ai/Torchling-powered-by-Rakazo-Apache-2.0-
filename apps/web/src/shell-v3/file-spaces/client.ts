@@ -41,7 +41,7 @@ export function client(signal: AbortSignal, spaceId?: string | null): RequestFil
       method: "POST",
       headers: withSpaceHeaders({ "Content-Type": "application/json" }, spaceId),
       cache: "no-store",
-      signal,
+      signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
       body: JSON.stringify(body),
     });
     if (!response.ok) {
@@ -93,6 +93,8 @@ export function failure(e: unknown) {
   const message = e instanceof Error ? e.message.trim() : "";
   if (e instanceof TypeError || /failed to fetch|networkerror|load failed/i.test(message))
     return "网络连接异常，请重试。";
+  if ((e instanceof Error && e.name === "TimeoutError") || /timed? ?out/i.test(message))
+    return "请求超时，请重试。";
   switch (message) {
     case "DOC_ACCESS_REVOKED":
     case "SOURCE_FENCE_STALE":

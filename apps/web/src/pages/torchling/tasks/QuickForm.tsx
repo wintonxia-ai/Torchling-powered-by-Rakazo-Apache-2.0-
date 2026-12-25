@@ -6,9 +6,10 @@ import {
   Input,
   OptionSelect,
   Textarea,
+  toast,
 } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
 type Person = { name: string; id: string };
@@ -23,13 +24,14 @@ type QuickFields = {
   specification: Record<keyof typeof labels, string>;
 };
 
+import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { TorchlingModal } from "../../../components/TorchlingModal";
 import { useQueryUserId, useSave } from "../../../lib/query/query";
 import { useLiveRefresh } from "../../../stage-a/live/transport";
-import { request } from "./api";
+import { request, WorkApiError } from "./api";
 import { ExecutionForm } from "./TaskCreate";
 import type { OverviewItem } from "./types";
-import { useWorkChanges, writeWork } from "./wave5/work-overview-api";
+import { deleteQuickWork, useWorkChanges, writeWork } from "./wave5/work-overview-api";
 
 const labels = { objective: "目标", scope: "范围", deliverable: "交付物", criteria: "验收标准" };
 const fields = Object.keys(labels) as (keyof typeof labels)[];
@@ -91,6 +93,28 @@ export function QuickForm({
     failed: "创建任务失败",
     onSaved: (r) => onCreated(r.workId),
   });
+  const hintId = useId();
+  const missingFields = [!title.trim() && "标题", !assignee && "负责人", !due && "截止时间"].filter(
+    Boolean,
+  ) as string[];
+  const disabledHint = save.pending
+    ? ""
+    : options.isError
+      ? "成员读取失败，请先点击重试"
+      : !options.isSuccess
+        ? "正在读取成员与空间信息…"
+        : bot && !selected
+          ? "所选协助 Bot 无执行权限，请改为同事处理或更换 Bot"
+          : missingFields.length
+            ? `请先填写${missingFields.join("、")}`
+            : "";
+  const submitDisabled =
+    save.pending ||
+    !title.trim() ||
+    !assignee ||
+    !due ||
+    !options.isSuccess ||
+    (!!bot && !selected);
   return (
     <TorchlingModal
       title="创建任务"
@@ -98,18 +122,17 @@ export function QuickForm({
       busy={save.pending}
       footer={
         <>
+          {disabledHint && (
+            <p id={hintId} role="status" className="me-auto text-caption text-muted-foreground">
+              {disabledHint}
+            </p>
+          )}
           <Button variant="outline" onClick={close} disabled={save.pending}>
             取消
           </Button>
           <Button
-            disabled={
-              save.pending ||
-              !title.trim() ||
-              !assignee ||
-              !due ||
-              !options.isSuccess ||
-              (!!bot && !selected)
-            }
+            disabled={submitDisabled}
+            aria-describedby={disabledHint ? hintId : undefined}
             onClick={() => save.run()}
           >
             创建任务
@@ -226,7 +249,18 @@ export function QuickDetail({ spaceId, id }: { spaceId: string; id: string }) {
         : { spaceId, focus: id },
       { replace: true },
     );
+  const backAfterDelete = () => {
+    const next =
+      state?.uid === uid && state.returnTo
+        ? new URLSearchParams(state.returnTo)
+        : new URLSearchParams({ spaceId });
+    next.delete("focus");
+    next.delete("quick");
+    set(next, { replace: true });
+  };
   const [convert, start] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteError, setDeleteError] = useState("");
   const path = "/quick/" + encodeURIComponent(id);
   const detail = useQuery({
     queryKey: ["quick-detail", uid, spaceId, id],
@@ -247,6 +281,20 @@ export function QuickDetail({ spaceId, id }: { spaceId: string; id: string }) {
     stale,
     failed: "任务状态更新失败",
     onSaved: back,
+  });
+  const remove = useSave({
+    save: () => deleteQuickWork(spaceId, id),
+    stale,
+    failed: "删除任务失败，请重试。",
+    onSaved: () => {
+      setConfirmDelete(false);
+      setDeleteError("");
+      toast.success("任务已删除。");
+      backAfterDelete();
+    },
+    onFailed: (error) => {
+      setDeleteError(error instanceof WorkApiError ? error.message : "删除任务失败，请重试。");
+    },
   });
   const item = detail.data?.item;
   const source = useMemo(
@@ -287,65 +335,103 @@ export function QuickDetail({ spaceId, id }: { spaceId: string; id: string }) {
         />
       </div>
     );
+  const canDelete =
+    item.creator.id === uid && (!item.allowedActions || item.allowedActions.includes("delete"));
   return (
-    <TorchlingModal
-      onClose={back}
-      title="任务详情"
-      busy={action.pending}
-      footer={
-        <>
-          {item.aiWorkId && item.creator.id === uid && (
-            <Button variant="outline" onClick={() => open(item.aiWorkId ?? "")}>
-              查看 AI 工单
-            </Button>
-          )}
-          {!item.aiWorkId &&
-            source &&
-            item.creator.id === uid &&
-            ["open", "returned"].includes(item.businessState) && (
-              <Button variant="outline" onClick={() => start(true)}>
-                转 AI 执行
+    <>
+      <TorchlingModal
+        onClose={back}
+        title="任务详情"
+        busy={action.pending || remove.pending}
+        footer={
+          <>
+            {canDelete && (
+              <Button
+                variant="outline"
+                className="me-auto text-destructive"
+                disabled={action.pending || remove.pending}
+                onClick={() => {
+                  setDeleteError("");
+                  setConfirmDelete(true);
+                }}
+              >
+                删除任务
               </Button>
             )}
-          {item.needsMe &&
-            (item.businessState === "pending_review" ? (
-              <>
-                <Button
-                  variant="outline"
-                  disabled={action.pending}
-                  onClick={() => action.run("return")}
-                >
-                  退回
-                </Button>
-                <Button disabled={action.pending} onClick={() => action.run("approve")}>
-                  验收通过
-                </Button>
-              </>
-            ) : (
-              <Button disabled={action.pending} onClick={() => action.run("submit")}>
-                提交验收
+            {item.aiWorkId && item.creator.id === uid && (
+              <Button variant="outline" onClick={() => open(item.aiWorkId ?? "")}>
+                查看 AI 工单
               </Button>
-            ))}
-        </>
-      }
-    >
-      <h3 className="font-semibold wrap-anywhere">{item.title}</h3>
-      <p>
-        负责人 {item.assignee.name} · 验收人 {item.reviewer.name} · 创建人 {item.creator.name}
-      </p>
-      <p>
-        截止 {new Date(item.dueAt).toLocaleString("zh-CN", { timeZone: item.dueSpaceTz })} ·{" "}
-        {item.dueSpaceTz}
-      </p>
-      {item.leadBot && <p>协助 Bot · {item.leadBot.name}</p>}
-      {fields.map(
-        (k) =>
-          item.specification[k] && (
-            <p key={k} className="whitespace-pre-wrap wrap-anywhere">
-              {labels[k]} · {item.specification[k]}
-            </p>
-          ),
+            )}
+            {!item.aiWorkId &&
+              source &&
+              item.creator.id === uid &&
+              ["open", "returned"].includes(item.businessState) && (
+                <Button variant="outline" onClick={() => start(true)}>
+                  转 AI 执行
+                </Button>
+              )}
+            {item.needsMe &&
+              (item.businessState === "pending_review" ? (
+                <>
+                  <Button
+                    variant="outline"
+                    disabled={action.pending || remove.pending}
+                    onClick={() => action.run("return")}
+                  >
+                    退回
+                  </Button>
+                  <Button
+                    disabled={action.pending || remove.pending}
+                    onClick={() => action.run("approve")}
+                  >
+                    验收通过
+                  </Button>
+                </>
+              ) : (
+                <Button
+                  disabled={action.pending || remove.pending}
+                  onClick={() => action.run("submit")}
+                >
+                  提交验收
+                </Button>
+              ))}
+          </>
+        }
+      >
+        <h3 className="font-semibold wrap-anywhere">{item.title}</h3>
+        <p>
+          负责人 {item.assignee.name} · 验收人 {item.reviewer.name} · 创建人 {item.creator.name}
+        </p>
+        <p>
+          截止 {new Date(item.dueAt).toLocaleString("zh-CN", { timeZone: item.dueSpaceTz })} ·{" "}
+          {item.dueSpaceTz}
+        </p>
+        {item.leadBot && <p>协助 Bot · {item.leadBot.name}</p>}
+        {fields.map(
+          (k) =>
+            item.specification[k] && (
+              <p key={k} className="whitespace-pre-wrap wrap-anywhere">
+                {labels[k]} · {item.specification[k]}
+              </p>
+            ),
+        )}
+      </TorchlingModal>
+      {confirmDelete && (
+        <ConfirmDialog
+          open={confirmDelete}
+          title="删除任务？"
+          description={`删除后「${item.title}」将从任务列表中移除，且无法恢复。`}
+          confirmLabel={remove.pending ? "删除中…" : "确认删除"}
+          busy={remove.pending}
+          error={deleteError}
+          onCancel={() => {
+            setConfirmDelete(false);
+            setDeleteError("");
+          }}
+          onConfirm={() => remove.run()}
+        />
       )}
-    </TorchlingModal>
+    </>
   );
 }

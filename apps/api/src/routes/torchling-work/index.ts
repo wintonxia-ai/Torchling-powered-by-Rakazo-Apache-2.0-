@@ -9,6 +9,7 @@ import {
 } from "@rakazo/db";
 import type { Handler, Context as HttpContext } from "hono";
 import { Hono } from "hono";
+import { z } from "zod";
 import {
   quickAction,
   quickInput,
@@ -43,8 +44,19 @@ import {
   uuid,
   WorkError,
 } from "./model.js";
-import { changeQuick, convertQuick, quickCreate, quickOptions, quickRows } from "./quick-work.js";
+import {
+  changeQuick,
+  convertQuick,
+  deleteQuick,
+  quickCreate,
+  quickOptions,
+  quickRows,
+} from "./quick-work.js";
 import { detail, list } from "./reads.js";
+
+const quickDeleteBody = z.strictObject({
+  spaceId: z.string().trim().min(1).max(160).optional(),
+});
 
 type Operation = (ctx: Context) => Promise<unknown>;
 
@@ -301,6 +313,14 @@ export function mountTorchlingWork(
       const [item] = await quickRows(ctx, parse(uuid, c.req.param("id")));
       check(item, 404);
       return { ok: true, item };
+    }),
+  );
+  api.delete(
+    "/quick/:id",
+    handle((c, b) => (ctx) => {
+      const body = parse(quickDeleteBody, b);
+      if (body.spaceId !== undefined) check(body.spaceId === ctx.spaceId, 403);
+      return deleteQuick(ctx, parse(uuid, c.req.param("id")));
     }),
   );
   api.post(

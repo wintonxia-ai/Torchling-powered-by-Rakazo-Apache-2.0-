@@ -348,3 +348,35 @@ it("shows compact 新开干净会话 trigger on private primary Bot header and h
   act(() => btn.click());
   expect(onNewTopic).toHaveBeenCalledOnce();
 });
+
+it("shows a restrained disabled call button with Chinese tooltip when enterprise real-time voice is unavailable", () => {
+  const onCall = vi.fn();
+  const reason = "企业暂未启用实时语音服务，请联系管理员在语音设置中开启";
+  act(() =>
+    root.render(
+      <MemoryRouter>
+        <ChatHeader
+          embeddedActions
+          inGroup={false}
+          active={{ id: "main-bot", spaceId: "home", name: "助手", color: BOT_COLORS[0] } as Bot}
+          activeGroup={undefined}
+          activeSnapshot={null}
+          phoneCallsEnabled={false}
+          voiceReady={false}
+          callUnavailableReason={reason}
+          inCall={false}
+          panelOpen={false}
+          onOpenNavigation={vi.fn()}
+          onTogglePanel={vi.fn()}
+          onCall={onCall}
+        />
+      </MemoryRouter>,
+    ),
+  );
+  const callBtn = container.querySelector<HTMLButtonElement>('[data-testid="call-button"]')!;
+  expect(callBtn).toBeTruthy();
+  expect(callBtn.disabled).toBe(true);
+  expect(callBtn.getAttribute("title")).toBe(reason);
+  act(() => callBtn.click());
+  expect(onCall).not.toHaveBeenCalled();
+});

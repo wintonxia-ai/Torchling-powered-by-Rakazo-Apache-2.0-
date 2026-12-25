@@ -118,4 +118,59 @@ describe("enterprise profile avatar writes", () => {
       query.mock.calls.some((call) => String(call[0]).includes("enterprise_bot_profile")),
     ).toBe(false);
   });
+
+  it("passes valid voiceId and null clear through action=card", async () => {
+    const seenVoices: Array<string | null | undefined> = [];
+    const query = vi.fn().mockImplementation(async (sql: string, values: unknown[]) => {
+      if (["BEGIN", "COMMIT", "ROLLBACK"].includes(String(sql))) return { rows: [] };
+      const payload = JSON.parse(String(values[2] ?? "{}")) as { voiceId?: string | null };
+      seenVoices.push(payload.voiceId);
+      return { rows: [{ value: { ok: true, voiceId: payload.voiceId ?? null } }] };
+    });
+    const app = appWith(query);
+    const setRes = await post(app, {
+      botId: "helper",
+      baseline: "t1",
+      action: "card",
+      name: "蓝幽灵",
+      description: "咨询",
+      voiceId: "zh-CN-XiaoxiaoNeural",
+    });
+    expect(setRes.status).toBe(200);
+    await expect(setRes.json()).resolves.toMatchObject({
+      ok: true,
+      voiceId: "zh-CN-XiaoxiaoNeural",
+    });
+
+    const clearRes = await post(app, {
+      botId: "helper",
+      baseline: "t1",
+      action: "card",
+      name: "蓝幽灵",
+      description: "咨询",
+      voiceId: null,
+    });
+    expect(clearRes.status).toBe(200);
+    await expect(clearRes.json()).resolves.toMatchObject({ ok: true, voiceId: null });
+    expect(seenVoices).toEqual(["zh-CN-XiaoxiaoNeural", null]);
+  });
+
+  it("rejects illegal or oversized voiceId with 400 and never writes", async () => {
+    const query = vi.fn().mockResolvedValue({ rows: [] });
+    const app = appWith(query);
+    for (const bad of ["../escape", "bad\nid", "v".repeat(121), "<script>", "   "]) {
+      const res = await post(app, {
+        botId: "helper",
+        baseline: "t1",
+        action: "card",
+        name: "蓝幽灵",
+        description: "",
+        voiceId: bad,
+      });
+      expect(res.status).toBe(400);
+    }
+    expect(
+      query.mock.calls.some((call) => String(call[0]).includes("enterprise_bot_profile")),
+    ).toBe(false);
+  });
 });

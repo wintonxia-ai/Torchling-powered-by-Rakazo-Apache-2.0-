@@ -39,6 +39,7 @@ import {
   ModelRoleViewSchema,
 } from "./model-roles.js";
 import {
+  BotVoiceIdSchema,
   MAX_TRANSCRIPTION_VOCABULARY_LENGTH,
   VoiceCatalogEntrySchema,
   VoiceCredentialSchema,
@@ -367,7 +368,7 @@ export const modelsRpc = {
     setVoice: oc
       .input(
         voiceScope.extend({
-          voiceId: z.string().min(1).max(120),
+          voiceId: BotVoiceIdSchema,
           provider: z.string().optional(),
         }),
       )
@@ -396,7 +397,7 @@ export const modelsRpc = {
       .input(
         z.object({
           text: z.string().max(20000),
-          voiceId: z.string().max(120).optional(),
+          voiceId: BotVoiceIdSchema.optional(),
           botId: Id.optional(),
           scope: SettingsScopeSchema.optional(),
         }),

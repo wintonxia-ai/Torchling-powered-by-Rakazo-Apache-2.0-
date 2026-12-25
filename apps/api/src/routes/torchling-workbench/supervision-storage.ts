@@ -19,6 +19,18 @@ import { readBytes } from "../torchling-documents/revisions-and-stream.js";
 
 const STORAGE_MARKER = "application/x-torchling-document";
 const DENIED = { error: "Storage access denied", status: 403 } as const;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function normalizeOptionalStorageArgs(raw: unknown): Record<string, unknown> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const next: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
+  for (const key of ["space", "parent", "q"] as const) {
+    if (typeof next[key] === "string" && next[key].trim() === "") {
+      delete next[key];
+    }
+  }
+  return next;
+}
 
 const toolInput = storageInput.omit({ media: true, content: true, view: true }).extend({
   space: z.uuid().optional(),
@@ -39,7 +51,7 @@ const catalogSchema = z.object({
 
 const fileEntrySchema = z.object({
   name: z.string(),
-  content: z.string(),
+  content: z.string().nullable().optional(),
   media: z.string(),
 });
 
@@ -144,7 +156,28 @@ export async function createSupervisionStorageExecutor({
     route,
   ) => {
     if (route || !readOnlyStorageNames.has(name)) return DENIED;
-    const parsed = toolInput.safeParse(rawArgs ?? {});
+    const normalized = normalizeOptionalStorageArgs(rawArgs);
+    if (typeof normalized.space === "string" && !UUID_RE.test(normalized.space)) {
+      return {
+        error:
+          "Invalid space id: call space_list() with no arguments to get the authorized space UUID",
+        status: 400,
+      };
+    }
+    if (typeof normalized.parent === "string" && !UUID_RE.test(normalized.parent)) {
+      return {
+        error:
+          "Invalid parent folder id: pass a folder UUID returned by space_list, or omit parent and use q to search by filename",
+        status: 400,
+      };
+    }
+    if (normalized.space === scope.spaceId) {
+      normalized.space = disk;
+    }
+    if (normalized.parent === disk || normalized.parent === scope.spaceId) {
+      delete normalized.parent;
+    }
+    const parsed = toolInput.safeParse(normalized);
     if (!parsed.success) return DENIED;
     const { space, offset, ...fields } = parsed.data;
     if (space && space !== disk) return DENIED;
@@ -157,7 +190,7 @@ export async function createSupervisionStorageExecutor({
         >`SELECT torchling_governance.document_disk(${org},${sessionId},${scope.spaceId},${scope.botId},NULL) AS disk`;
         if (!live?.disk || live.disk !== disk) return DENIED;
 
-        if (name === "space_list" && !space) {
+        if (name === "space_list" && !space && !fields.q && !fields.parent) {
           const [catRow] = await tx.$queryRaw<
             { data: unknown }[]
           >`SELECT torchling_governance.files(${org},${sessionId},'catalog_existing','{}'::jsonb) AS data`;
@@ -186,7 +219,7 @@ export async function createSupervisionStorageExecutor({
           ...extractSpaceFileExcerpt(
             entry.name,
             entry.media,
-            Buffer.from(entry.content, "base64"),
+            Buffer.from(entry.content ?? "", "base64"),
             offset ?? 0,
           ),
           untrustedContent: true,

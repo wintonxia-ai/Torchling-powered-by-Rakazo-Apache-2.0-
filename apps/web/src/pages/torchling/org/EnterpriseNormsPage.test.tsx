@@ -23,7 +23,9 @@ const publication = {
   publishedAt: "2026-12-01T00:00:00.000Z",
   enabled: true,
   publisher: "管理员甲",
+  tuning: { batchThreshold: 5, largeMiB: 10, overlays: [] as const },
 };
+const historicalTuning = { batchThreshold: 20, largeMiB: 50, overlays: ["privacy"] as const };
 const request = vi.fn<typeof fetch>();
 let host: HTMLDivElement;
 let root: ReturnType<typeof createQueryRoot>;
@@ -33,10 +35,20 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal(
     "fetch",
-    request.mockReset().mockImplementation(async (input) => {
+    request.mockReset().mockImplementation(async (input, init) => {
+      if (init?.method === "POST")
+        return Response.json({
+          publication: { ...publication, revision: 3, version: "v1.7", content: "已回滚" },
+        });
       if (String(input).includes("revision=1"))
         return Response.json({
-          publication: { ...publication, revision: 1, version: "v1.5", content: "旧正文" },
+          publication: {
+            ...publication,
+            revision: 1,
+            version: "v1.5",
+            content: "旧正文",
+            tuning: historicalTuning,
+          },
         });
       return Response.json({
         publication,
@@ -97,4 +109,51 @@ it("prefills the main bot workbench when adjusting norms with AI", async () => {
       .click(),
   );
   await vi.waitFor(() => expect(host.textContent).toContain("主 Bot 工作台"));
+});
+
+it("keeps historical tuning when rolling back to a previous revision", async () => {
+  await renderPage();
+  await act(async () => host.querySelector("details")!.setAttribute("open", ""));
+  host.querySelector("details")!.open = true;
+  await act(async () =>
+    [...host.querySelectorAll("button")]
+      .find((button) => button.textContent?.includes("v1.5"))!
+      .click(),
+  );
+  await vi.waitFor(() => expect(host.textContent).toContain("旧正文"));
+  await act(async () =>
+    [...host.querySelectorAll("button")]
+      .find((button) => button.textContent === "回滚到此版本")!
+      .click(),
+  );
+  await vi.waitFor(() =>
+    expect(request.mock.calls.some(([, init]) => init?.method === "POST")).toBe(true),
+  );
+  const posted = request.mock.calls.find(([, init]) => init?.method === "POST");
+  expect(JSON.parse(String(posted?.[1]?.body))).toMatchObject({
+    content: "旧正文",
+    tuning: historicalTuning,
+    baseRevision: 2,
+  });
+});
+
+it("restores factory defaults without carrying the current custom tuning", async () => {
+  await renderPage();
+  await act(async () =>
+    [...host.querySelectorAll("button")]
+      .find((button) => button.textContent === "恢复出厂默认")!
+      .click(),
+  );
+  await act(async () =>
+    [...document.querySelectorAll("button")]
+      .find((button) => button.textContent === "确认恢复")!
+      .click(),
+  );
+  await vi.waitFor(() =>
+    expect(request.mock.calls.some(([, init]) => init?.method === "POST")).toBe(true),
+  );
+  const posted = request.mock.calls.find(([, init]) => init?.method === "POST");
+  const body = JSON.parse(String(posted?.[1]?.body)) as { tuning?: unknown; content: string };
+  expect(body.tuning).toBeUndefined();
+  expect(body.content).toContain("信息保密与隐私隔离");
 });

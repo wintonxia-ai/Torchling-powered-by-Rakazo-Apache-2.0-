@@ -1517,3 +1517,42 @@ it("keeps an explicit company dictation-only choice across refresh without reque
     vi.unstubAllGlobals();
   }
 });
+
+it("never renders ElevenLabs options or API key forms from the active catalog", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  voice.catalog.mockResolvedValue([
+    { id: "openai", name: "OpenAI", description: "", transcribe: true },
+    { id: "openai-compatible", name: "Self-hosted", description: "", transcribe: true },
+  ]);
+  voice.credentials.mockResolvedValue([]);
+  voice.status.mockResolvedValue({
+    configured: false,
+    ready: false,
+    transcribe: false,
+    provider: null,
+    voiceId: "",
+  });
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => {
+      root.render(
+        withQueries(<VoiceSettingsOverlay embedded scope="account" onClose={() => undefined} />),
+      );
+    });
+    expect(container.textContent).not.toMatch(/elevenlabs/i);
+    const providerTrigger = selects(container)[0];
+    expect(providerTrigger).toBeTruthy();
+    await act(async () => providerTrigger!.click());
+    const optionsText = [...document.querySelectorAll('[role="option"]')]
+      .map((node) => node.textContent ?? "")
+      .join(" ");
+    expect(optionsText).not.toMatch(/elevenlabs/i);
+    expect(optionsText).toContain("OpenAI");
+  } finally {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  }
+});

@@ -1,3 +1,4 @@
+import type { PolicyTuning } from "@rakazo/contracts/stage-a";
 import { defaultStandardBody } from "@rakazo/contracts/stage-a";
 import { Badge, Button, Card, SectionHeading } from "@rakazo/ui-web";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -19,7 +20,7 @@ import {
 import type { Publication } from "./studio";
 import { orgRequest, useRoster, useStudio } from "./studio";
 
-type ManagedPublication = Publication & { publisher?: string };
+type ManagedPublication = Publication & { publisher?: string; tuning?: PolicyTuning | null };
 type Standard = {
   publication: ManagedPublication | null;
   history: Pick<Publication, "revision" | "title" | "version">[];
@@ -84,6 +85,7 @@ export function EnterpriseNormsPage() {
       content: string;
       version: string;
       baseRevision: number;
+      tuning?: PolicyTuning;
     }) => orgRequest("enterprise-standards", home, draft),
     onSuccess: async () => {
       setRestoreOpen(false);
@@ -123,6 +125,7 @@ export function EnterpriseNormsPage() {
       scope: full.scope.trim() || DEFAULT_NORM_SCOPE,
       content: full.content,
       version: nextVersion,
+      ...(full.tuning ? { tuning: full.tuning } : {}),
     });
   }
   return (

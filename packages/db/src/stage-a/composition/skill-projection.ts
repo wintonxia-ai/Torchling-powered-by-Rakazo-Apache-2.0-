@@ -271,14 +271,23 @@ export function projectSkills(context: SkillContext, bindings: readonly SkillBin
     const recipe = officeSkillCatalog.find((x) => x.id === id);
     const v = projected(recipe ?? b, b.priority === 3 ? 3 : 2, mode);
     if (loaded.has(id)) continue;
+    // Public service bots may project bound enterprise official skills into the same 5-slot
+    // budget as runtime. Personal custom/trained bindings and platform governance stay out.
     if (
-      service ||
-      (project &&
-        (!c.projectAllowlist?.includes(id) ||
-          b.sourceKind !== "official" ||
-          !b.orgId ||
-          !b.spaceId ||
-          b.ownerId))
+      service &&
+      (b.sourceKind !== "official" ||
+        !!b.ownerId ||
+        isPlatformSkill(b.skill, b.sourceKind) ||
+        id.startsWith("platform:gov:"))
+    )
+      continue;
+    if (
+      project &&
+      (!c.projectAllowlist?.includes(id) ||
+        b.sourceKind !== "official" ||
+        !b.orgId ||
+        !b.spaceId ||
+        b.ownerId)
     )
       continue;
     // The evaluator may only read its fixed checklist, even if a slot is vacant.

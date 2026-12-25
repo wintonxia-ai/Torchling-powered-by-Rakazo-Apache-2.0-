@@ -1,6 +1,6 @@
 import { sanitizeBotAvatarColor } from "@rakazo/adapters";
 import type { Actor } from "@rakazo/contracts";
-import { BotAvatarSetSchema, BotAvatarValueSchema } from "@rakazo/contracts";
+import { BotAvatarSetSchema, BotAvatarValueSchema, BotVoiceIdSchema } from "@rakazo/contracts";
 import type { Pool, PoolClient } from "@rakazo/db";
 import { companyWorkspaceOrg, runAsTenant } from "@rakazo/db";
 import { isPlatformSkill, platformReadonly } from "@rakazo/db/stage-a";
@@ -231,7 +231,7 @@ export function mountPersonalPositions(
       description: z.string().trim().max(4000),
       color: BotAvatarValueSchema.optional(),
       avatarSet: BotAvatarSetSchema.optional(),
-      voiceId: z.string().max(120).nullable().optional(),
+      voiceId: BotVoiceIdSchema.nullable().optional(),
     }),
     z.strictObject({
       ...identity,

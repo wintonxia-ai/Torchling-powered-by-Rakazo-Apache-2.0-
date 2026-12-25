@@ -42,6 +42,7 @@ export function ChatHeader({
   phoneCallsEnabled,
   meetingsEnabled,
   voiceReady,
+  callUnavailableReason,
   inCall,
   panelOpen,
   onOpenNavigation,
@@ -62,6 +63,8 @@ export function ChatHeader({
   meetingsEnabled?: boolean;
   /** False while the voice status loads or no voice is connected; the button then opens voice settings. */
   voiceReady: boolean;
+  /** Shown as a restrained disabled tooltip when enterprise real-time voice is not enabled. */
+  callUnavailableReason?: string;
   inCall: boolean;
   panelOpen: boolean;
   onOpenNavigation: () => void;
@@ -290,21 +293,38 @@ export function ChatHeader({
               : evolution) &&
             cloneElement(embeddedActions, {}, <ClipboardCheck className="size-5" aria-hidden />)
           : embeddedActions}
-        {phoneCallsEnabled && !inGroup && active ? (
-          <IconTooltip label={inCall ? t`Open call` : t`Call`}>
-            <Button
-              variant="floating"
-              size="icon-lg"
-              data-testid="call-button"
-              aria-label={inCall ? t`Open call` : t`Call`}
-              onClick={() => onCall(active)}
-              data-active={inCall ? "" : undefined}
-              data-voice-ready={voiceReady ? "" : undefined}
-              className="app-no-drag size-8 shrink-0 sm:size-10"
-            >
-              <Phone strokeWidth={1.75} className="size-4.5" />
-            </Button>
-          </IconTooltip>
+        {(phoneCallsEnabled || Boolean(callUnavailableReason)) && !inGroup && active ? (
+          callUnavailableReason && !inCall ? (
+            <IconTooltip label={callUnavailableReason}>
+              <Button
+                variant="floating"
+                size="icon-lg"
+                data-testid="call-button"
+                data-unavailable=""
+                aria-label={callUnavailableReason}
+                title={callUnavailableReason}
+                disabled
+                className="app-no-drag size-8 shrink-0 cursor-not-allowed opacity-50 sm:size-10"
+              >
+                <Phone strokeWidth={1.75} className="size-4.5" />
+              </Button>
+            </IconTooltip>
+          ) : (
+            <IconTooltip label={inCall ? t`Open call` : t`Call`}>
+              <Button
+                variant="floating"
+                size="icon-lg"
+                data-testid="call-button"
+                aria-label={inCall ? t`Open call` : t`Call`}
+                onClick={() => onCall(active)}
+                data-active={inCall ? "" : undefined}
+                data-voice-ready={voiceReady ? "" : undefined}
+                className="app-no-drag size-8 shrink-0 sm:size-10"
+              >
+                <Phone strokeWidth={1.75} className="size-4.5" />
+              </Button>
+            </IconTooltip>
+          )
         ) : null}
         {meetingsEnabled && !inGroup && active ? (
           <MeetingsControl key={active.id} botId={active.id} />

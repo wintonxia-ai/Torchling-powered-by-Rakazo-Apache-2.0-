@@ -1001,3 +1001,160 @@ describe("bot restore computer quota", () => {
     expect(prisma.bot.update).toHaveBeenCalledOnce();
   });
 });
+
+describe("M-25 managed desktop boot and thread snapshot consistency", () => {
+  it("refuses computer.boot when managedDesktop.enabled is false so dormant team container is never started", async () => {
+    const db = await import("@rakazo/db");
+    const managedSpy = vi.spyOn(db, "managedDesktop").mockResolvedValue({ enabled: false });
+    const startSpy = vi.fn();
+    const updateMany = vi.fn();
+    const prisma = {
+      spaceMember: { count: vi.fn(async () => 1) },
+      bot: {
+        findFirst: vi.fn(async () => ({
+          id: "bot-bing",
+          spaceId: "space-private-bing",
+          userId: "user-bing",
+          screenGeneration: 1,
+          thread: { id: "thread-bing" },
+          computer: {
+            id: "comp-team-bing",
+            kind: "docker",
+            scope: "team",
+            state: "stopped",
+            providerRef: null,
+            homeKey: "home-bing",
+            controlHolder: "none",
+            controlLeaseId: null,
+            controlLeaseExpiresAt: null,
+            controlBotId: null,
+            screenGeneration: 1,
+          },
+        })),
+      },
+      computer: { updateMany },
+      computerExecutionLease: { findUnique: vi.fn(async () => null) },
+    } as unknown as PrismaClient;
+    const handler = new RPCHandler(
+      createRouter({
+        prisma,
+        sandbox: { start: startSpy },
+        jobs: { enqueue: vi.fn(), cancel: vi.fn() },
+        env: {
+          defaultProvider: "fake",
+          defaultModel: "fake-model",
+          sandboxProvider: "docker",
+          webOrigin: "http://127.0.0.1:5173",
+          screenProxySecret: "test-secret",
+        },
+      } as unknown as RouterDeps),
+      {
+        clientInterceptors: [onError((error, { path }) => handleRpcError(error, path))],
+      },
+    );
+    try {
+      const response = await handle(
+        handler,
+        new Request("http://127.0.0.1/rpc/computer/boot", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ json: { botId: "bot-bing" } }),
+        }),
+        {
+          prefix: "/rpc",
+          context: {
+            actor: {
+              userId: "user-bing",
+              spaceId: "space-private-bing",
+              email: "bing@rakazo.test",
+              isDeploymentOwner: false,
+            },
+          },
+        },
+      );
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toMatchObject({
+        json: {
+          code: "BAD_REQUEST",
+          message: expect.stringContaining("托管云电脑未开启"),
+        },
+      });
+      expect(startSpy).not.toHaveBeenCalled();
+      expect(updateMany).not.toHaveBeenCalled();
+    } finally {
+      managedSpy.mockRestore();
+    }
+  });
+
+  it("attaches managedDesktop status onto direct thread snapshots so workbench does not render disabled desktops as bootable", async () => {
+    const db = await import("@rakazo/db");
+    const { threadSnapshot } = await import("../threads/thread-snapshot.js");
+    const managedSpy = vi.spyOn(db, "managedDesktop").mockResolvedValue({ enabled: false });
+    const tx = {
+      $queryRaw: vi.fn(async () => [{ id: "thread-bing" }]),
+      message: { findMany: vi.fn(async () => []) },
+      event: {
+        findFirst: vi.fn(async () => null),
+        findMany: vi.fn(async () => []),
+      },
+      run: {
+        findFirst: vi.fn(async () => null),
+        findMany: vi.fn(async () => []),
+      },
+      spaceMember: { count: vi.fn(async () => 1) },
+      computer: {
+        findUnique: vi.fn(async () => ({
+          id: "comp-team-bing",
+          kind: "docker",
+          scope: "team",
+          state: "stopped",
+          providerRef: null,
+          homeKey: "home-bing",
+          controlHolder: "none",
+          controlLeaseId: null,
+          controlLeaseExpiresAt: null,
+          controlBotId: null,
+          screenGeneration: 1,
+        })),
+      },
+      computerExecutionLease: {
+        findUnique: vi.fn(async () => null),
+      },
+      bot: {
+        findMany: vi.fn(async () => []),
+      },
+    };
+    const prisma = {
+      $transaction: vi.fn(async (fn: (client: typeof tx) => Promise<unknown>) => fn(tx)),
+    } as unknown as PrismaClient;
+    try {
+      const snapshot = await threadSnapshot(
+        { prisma },
+        {
+          kind: "bot",
+          botId: "bot-bing",
+          threadId: "thread-bing",
+          bot: {
+            id: "bot-bing",
+            name: "Torchling · 丙",
+            spaceId: "space-private-bing",
+            computer: { id: "comp-team-bing" },
+          },
+        } as never,
+        "user-bing",
+      );
+      expect(snapshot.computer).toMatchObject({
+        mode: "team",
+        state: "stopped",
+        managedDesktop: { enabled: false },
+      });
+      expect(managedSpy).toHaveBeenCalledWith(
+        prisma,
+        { userId: "user-bing", spaceId: "space-private-bing" },
+        "bot-bing",
+      );
+    } finally {
+      managedSpy.mockRestore();
+    }
+  });
+});

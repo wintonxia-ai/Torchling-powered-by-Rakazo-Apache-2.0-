@@ -77,7 +77,7 @@ describe("updateVoiceSpeechModel", () => {
     expect(space.upsert).not.toHaveBeenCalled();
   });
 
-  it("stores an ElevenLabs speech model", async () => {
+  it("rejects updating a speech model for removed ElevenLabs provider", async () => {
     const { deps, account } = speechDeps(
       { voiceId: "rachel", isDefault: true },
       { provider: "elevenlabs" },
@@ -85,14 +85,8 @@ describe("updateVoiceSpeechModel", () => {
 
     await expect(
       updateVoiceSpeechModel(deps, actor, { provider: "elevenlabs", speechModel: "eleven_v4" }),
-    ).resolves.toMatchObject({
-      provider: "elevenlabs",
-      voiceId: "rachel",
-      speechModel: "eleven_v4",
-    });
-    expect(account.upsert).toHaveBeenCalledWith(
-      expect.objectContaining({ update: { speechModel: "eleven_v4" } }),
-    );
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(account.upsert).not.toHaveBeenCalled();
   });
 
   it("clears the override when the model is blank", async () => {

@@ -413,6 +413,14 @@ export function WorkbenchChatArea({
                 phoneCallsEnabled={Boolean(bootstrapMe?.phoneCallsEnabled)}
                 meetingsEnabled={Boolean(bootstrapMe?.meetingsEnabled)}
                 voiceReady={Boolean(voiceStatus?.ready)}
+                callUnavailableReason={
+                  (voiceStatus?.enterprise || (!voiceStatus && enterpriseDictation())) &&
+                  !voiceStatus?.ready
+                    ? voiceStatus?.canManage
+                      ? "企业暂未启用实时语音服务，请前往语音设置配置朗读服务"
+                      : "企业暂未启用实时语音服务，请联系管理员在语音设置中开启"
+                    : undefined
+                }
                 inCall={Boolean(active) && call?.botId === active?.id}
                 panelOpen={chatPanelOpen}
                 onOpenNavigation={desk?.open ?? (() => setMobileSidebarOpen(true))}
@@ -551,6 +559,14 @@ export function WorkbenchChatArea({
                           : bootstrapMe?.phoneCallsEnabled === true
                       }
                       dictationTranscribe={voiceStatus?.transcribe}
+                      talkUnavailableReason={
+                        (voiceStatus?.enterprise || (!voiceStatus && enterpriseDictation())) &&
+                        voiceStatus?.transcribe !== true
+                          ? voiceStatus?.canManage
+                            ? "企业暂未启用语音转写服务，请前往语音设置检查配置"
+                            : "企业暂未启用语音转写服务，请联系管理员在语音设置中开启"
+                          : undefined
+                      }
                       artifactTarget={view.artifactTarget}
                       mentionTargets={
                         mail && active && mail.space === active.spaceId

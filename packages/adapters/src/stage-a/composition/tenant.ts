@@ -22,6 +22,7 @@ import { checkAction } from "../access/check-action.js";
 import { digest, reference } from "../intent/digest.js";
 import { discussionPosition } from "./discussion.prompt.js";
 import { loadOrgWorkflowContext } from "./org-workflow-context.js";
+import { MANAGED_DESKTOP_ACTION_TOOLS } from "./paid-tools.js";
 import { freezePersona, personaModeName } from "./persona-prompt.js";
 import { requiredReplyMarker } from "./reply-marker.js";
 import {
@@ -664,7 +665,7 @@ and w.thread_id is null and w.message_id is null`,
   const enterprise = currentPolicy(await activeSources(db, ctx.scope));
   return {
     ...checked,
-    managedDesktop: funded && action.action === "computer_act",
+    managedDesktop: funded && MANAGED_DESKTOP_ACTION_TOOLS.has(action.action),
     policyLayers: enterprise ? { enterprise } : {},
   };
 }

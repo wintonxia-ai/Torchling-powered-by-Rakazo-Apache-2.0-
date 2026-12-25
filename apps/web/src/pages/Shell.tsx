@@ -227,6 +227,26 @@ function SpaceShell({
           snapshot={state.activeSnapshot}
           computer={computerState?.computer}
           computerRpc={rpc.computer}
+          computerSetRpc={rpc.bots.setComputer}
+          voiceStatus={voiceStatus}
+          voiceRpc={rpc.voice}
+          memoryRpc={rpc.memory}
+          routinesRpc={rpc.routines}
+          routineList={{
+            ...routineList,
+            onCreate: () => {
+              setRoutinesFor(embeddedBot.id);
+              routineList.onCreate();
+            },
+            onEdit: (routine) => {
+              setRoutinesFor(embeddedBot.id);
+              routineList.onEdit(routine);
+            },
+            onOpenAll: () => {
+              setRoutinesFor(embeddedBot.id);
+              setPanel("routines");
+            },
+          }}
           onOpenComputer={computerControls?.onOpenComputer}
           peers={bots}
           openPeer={openPeerMessages}

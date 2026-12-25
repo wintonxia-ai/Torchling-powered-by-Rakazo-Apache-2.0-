@@ -2,6 +2,34 @@ import * as z from "zod";
 import { Id } from "../ids.js";
 
 export const MAX_TRANSCRIPTION_VOCABULARY_LENGTH = 500;
+export const BOT_VOICE_ID_MAX_LENGTH = 120;
+/**
+ * Allowed characters for voice identifiers across supported TTS providers
+ * (including ASCII ids, UUIDs, slashes/colons, macOS display ids with spaces/parens,
+ * and CJK voice names) while rejecting control chars, path traversal, quotes, and delimiters.
+ */
+export const BOT_VOICE_ID_PATTERN =
+  /^[A-Za-z0-9\u4e00-\u9fff][A-Za-z0-9\u4e00-\u9fff._:@/+ ()-]{0,119}$/;
+
+export function isValidVoiceId(value: string): boolean {
+  const trimmed = value.trim();
+  return (
+    trimmed.length >= 1 &&
+    trimmed.length <= BOT_VOICE_ID_MAX_LENGTH &&
+    trimmed === value &&
+    !trimmed.includes("..") &&
+    BOT_VOICE_ID_PATTERN.test(trimmed)
+  );
+}
+
+export const BotVoiceIdSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(BOT_VOICE_ID_MAX_LENGTH)
+  .refine((value) => !value.includes("..") && BOT_VOICE_ID_PATTERN.test(value), {
+    message: "Invalid voice id.",
+  });
 
 export const VoiceCatalogEntrySchema = z.object({
   id: z.string(),

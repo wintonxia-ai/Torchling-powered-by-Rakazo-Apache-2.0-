@@ -4,6 +4,8 @@ import { useId, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Notice } from "../../components/Notice";
 import { TorchlingModal } from "../../components/TorchlingModal";
+import { BotVoiceCard } from "../../components/voice/BotVoiceCard";
+import { SpaceRpcProvider } from "../../lib/query/space-rpc";
 import { useWorkspace } from "../../shell-v3/workspace-context";
 import { CompanyWorkspacesPage } from "../auth/CompanyWorkspacesPage";
 import { AvatarStudioPopover } from "../shell/bots/avatar-studio-popover";
@@ -30,6 +32,7 @@ interface PublicProfile {
   color?: string;
   avatarSet?: BotAvatarSet;
   avatarSetPinned?: boolean;
+  voiceId?: string | null;
 }
 type ProfileProps = DetailFrame & { botId: string; canEditPassport?: boolean };
 export function EnterpriseProfile({ botId, ...frame }: ProfileProps) {
@@ -155,7 +158,31 @@ function PublicEditor({
     >
       {(tab) => (
         <div className="flex min-w-0 flex-col gap-4" key={item.baseline}>
-          {tab === "persona" && <Persona item={item} submit={submit} pending={pending} />}
+          {tab === "persona" && (
+            <>
+              <Persona item={item} submit={submit} pending={pending} />
+              <SpaceRpcProvider spaceId={space}>
+                <BotVoiceCard
+                  botId={botId}
+                  spaceId={space}
+                  voiceId={item.voiceId ?? frame.instance?.voiceId ?? null}
+                  showAutoSpeak={false}
+                  editable={editable}
+                  saving={pending}
+                  onSave={(patch) => {
+                    if (patch.voiceId !== undefined) {
+                      submit({
+                        action: "card",
+                        name: item.name,
+                        description: item.description,
+                        voiceId: patch.voiceId,
+                      });
+                    }
+                  }}
+                />
+              </SpaceRpcProvider>
+            </>
+          )}
           {tab === "positions" && (
             <>
               <p>{item.brief || "公共代表岗"}</p>

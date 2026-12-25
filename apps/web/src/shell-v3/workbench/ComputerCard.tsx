@@ -1,8 +1,9 @@
-import type { ComputerStatus } from "@rakazo/contracts";
+import type { ComputerMode, ComputerStatus } from "@rakazo/contracts";
 import { Badge, Button, Spinner } from "@rakazo/ui-web";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Laptop, Maximize2, Monitor, Moon, Play, PowerOff } from "lucide-react";
+import { Laptop, Link2, Maximize2, Monitor, Moon, Play, Power, PowerOff } from "lucide-react";
 import { useEffect, useState } from "react";
+import { Link, useInRouterContext } from "react-router-dom";
 import { runsOnUserMachine } from "../../lib/computers/computer-sandbox";
 import { rpcForSpace } from "../../lib/query/rpc";
 import { DesktopScreen } from "../../stage-a/runtime/ManagedDesktop";
@@ -10,7 +11,16 @@ import { DesktopScreen } from "../../stage-a/runtime/ManagedDesktop";
 export type WorkbenchComputerRpc = Pick<
   ReturnType<typeof rpcForSpace>["computer"],
   "status" | "preview" | "boot" | "stop" | "screenUrl"
->;
+> &
+  Partial<
+    Pick<ReturnType<typeof rpcForSpace>["computer"], "takeover" | "release" | "heartbeat">
+  > & {
+    setComputer?: (input: {
+      botId: string;
+      mode: ComputerMode;
+      managedDesktop?: boolean;
+    }) => Promise<unknown>;
+  };
 
 const PREVIEW_POLL_INTERVAL_MS = 25_000;
 const BOOTING_POLL_INTERVAL_MS = 4_000;
@@ -40,6 +50,7 @@ export function WorkbenchComputerCard({
   spaceId,
   active = true,
   supervision = false,
+  canManage = false,
   initialComputer,
   rpc,
   onOpenComputer,
@@ -49,21 +60,29 @@ export function WorkbenchComputerCard({
   spaceId: string;
   active?: boolean;
   supervision?: boolean;
+  /** Strictly true only for the private space owner when editable. */
+  canManage?: boolean;
   initialComputer?: ComputerStatus | null;
   rpc?: Partial<WorkbenchComputerRpc>;
   onOpenComputer?: (botId?: string, takeControl?: boolean) => void;
 }) {
+  const inRouter = useInRouterContext();
   const hidden = useDocumentHidden();
   const [screenOpen, setScreenOpen] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const pollActive = active && !hidden && !supervision;
 
-  const fallbackRpc = rpcForSpace(spaceId).computer;
+  const fallbackSpaceRpc = rpcForSpace(spaceId);
+  const fallbackRpc = fallbackSpaceRpc.computer;
   const statusCall = rpc?.status ?? fallbackRpc.status;
   const previewCall = rpc?.preview ?? fallbackRpc.preview;
   const bootCall = rpc?.boot ?? fallbackRpc.boot;
   const stopCall = rpc?.stop ?? fallbackRpc.stop;
   const screenUrlCall = rpc?.screenUrl ?? fallbackRpc.screenUrl;
+  const takeoverCall = rpc?.takeover ?? fallbackRpc.takeover;
+  const releaseCall = rpc?.release ?? fallbackRpc.release;
+  const heartbeatCall = rpc?.heartbeat ?? fallbackRpc.heartbeat;
+  const setComputerCall = rpc?.setComputer ?? fallbackSpaceRpc.bots.setComputer;
 
   const seeded = initialComputer && initialComputer.botId === botId ? initialComputer : undefined;
 
@@ -73,6 +92,8 @@ export function WorkbenchComputerCard({
     retry: false,
     gcTime: 0,
     initialData: seeded,
+    initialDataUpdatedAt: 0,
+    refetchOnMount: "always",
     queryFn: ({ signal }) => statusCall({ botId }, { signal }),
     refetchIntervalInBackground: false,
     refetchInterval: (query) => {
@@ -140,6 +161,22 @@ export function WorkbenchComputerCard({
     },
     onError: () => {
       setActionError("休眠操作未完成，请确认当前无进行中任务后重试。");
+    },
+  });
+
+  const enableMutation = useMutation({
+    mutationFn: () => {
+      if (!canManage || supervision) throw new Error("无权开启托管云电脑");
+      return setComputerCall({ botId, mode: "dedicated", managedDesktop: true });
+    },
+    onMutate: () => {
+      setActionError(null);
+    },
+    onSuccess: async () => {
+      await statusQuery.refetch();
+    },
+    onError: () => {
+      setActionError("开启托管云电脑失败，请稍后重试或前往能力中心检查配置。");
     },
   });
 
@@ -223,9 +260,44 @@ export function WorkbenchComputerCard({
       ) : isManagedDisabled ? (
         <div
           data-testid="workbench-computer-disabled"
-          className="rounded-lg border border-dashed bg-muted/40 px-3 py-3 text-center text-label text-muted-foreground"
+          className="space-y-2.5 rounded-lg border border-dashed bg-muted/40 px-3 py-3 text-center text-label text-muted-foreground"
         >
-          托管云电脑已停用，开启后即可查看实时桌面。
+          <p>托管云电脑已停用，开启后即可查看实时桌面。</p>
+          {canManage && !supervision && (
+            <div className="flex flex-col gap-1.5 pt-0.5">
+              <Button
+                type="button"
+                size="sm"
+                variant="default"
+                data-testid="workbench-computer-enable"
+                disabled={enableMutation.isPending}
+                onClick={() => enableMutation.mutate()}
+                className="w-full"
+              >
+                <Power aria-hidden className="size-3.5" />
+                {enableMutation.isPending ? "开启中…" : "一键开启托管云电脑"}
+              </Button>
+              {inRouter ? (
+                <Link
+                  to="/w/capability/harness"
+                  data-testid="workbench-computer-harness-link"
+                  className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border bg-background px-3 text-label font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+                >
+                  <Link2 aria-hidden className="size-3.5" />
+                  去开启 / 绑定本机电脑
+                </Link>
+              ) : (
+                <a
+                  href="/w/capability/harness"
+                  data-testid="workbench-computer-harness-link"
+                  className="inline-flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border bg-background px-3 text-label font-medium text-foreground transition-colors hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+                >
+                  <Link2 aria-hidden className="size-3.5" />
+                  去开启 / 绑定本机电脑
+                </a>
+              )}
+            </div>
+          )}
         </div>
       ) : isRunning ? (
         <>
@@ -329,7 +401,14 @@ export function WorkbenchComputerCard({
           spaceId={spaceId}
           botId={botId}
           preview
+          canControl={!supervision}
           loadScreenUrl={screenUrlCall}
+          takeover={takeoverCall}
+          release={releaseCall}
+          heartbeat={heartbeatCall}
+          onControlChange={() => {
+            void statusQuery.refetch();
+          }}
           close={() => setScreenOpen(false)}
         />
       )}

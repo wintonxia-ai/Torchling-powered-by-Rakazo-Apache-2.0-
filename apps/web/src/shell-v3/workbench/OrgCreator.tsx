@@ -20,7 +20,6 @@ export function withOrgCreator(skills: AgentSkillCatalogEntry[]) {
 export function OrgCreator({
   botId,
   openChat,
-  showCommand,
 }: {
   botId: string;
   openChat: () => void;
@@ -32,15 +31,8 @@ export function OrgCreator({
     openChat();
   }
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="sm"
-      title={`${command} · ${description}`}
-      onClick={open}
-    >
+    <Button type="button" variant="ghost" size="sm" title="在工作台一键起草 AI 组织" onClick={open}>
       用主 Bot 起草 AI 组织
-      {showCommand && <span className="hidden text-muted-foreground sm:inline">{command}</span>}
     </Button>
   );
 }

@@ -1,4 +1,11 @@
-import type { Bot, ComputerStatus, ThreadSnapshot } from "@rakazo/contracts";
+import type {
+  Bot,
+  ComputerMode,
+  ComputerStatus,
+  MemoryDocument,
+  ThreadSnapshot,
+  VoiceStatus,
+} from "@rakazo/contracts";
 import {
   Badge,
   BotAvatar,
@@ -13,21 +20,33 @@ import {
   TabsList,
   TabsTrigger,
 } from "@rakazo/ui-web";
-import { PanelRight } from "lucide-react";
+import { PanelRight, Settings } from "lucide-react";
 import { useContext, useState } from "react";
 import { Link } from "react-router-dom";
+import type { BotVoicePatch, BotVoiceRpc } from "../../components/voice/BotVoiceCard";
+import { BotVoiceCard } from "../../components/voice/BotVoiceCard";
 import { useReplyProfile } from "../../lib/models/reply-model";
+import { useSave, useSpaceQueries } from "../../lib/query/query";
 import { messageCount } from "../../pages/shell/composer/thread-delivery";
 import { WorkflowFocusSummary } from "../../pages/torchling/workflows/AiOrgInternalWorkflowPanel";
 import { Slot } from "../Slot";
 import { useWorkspace } from "../workspace-context";
+import type { BotMemoryRpc } from "./BotMemoryListCard";
+import { BotMemoryListCard } from "./BotMemoryListCard";
+import type { BotRoutineListState, BotRoutinesRpc } from "./BotRoutineCard";
+import { BotRoutineCard } from "./BotRoutineCard";
 import type { WorkbenchComputerRpc } from "./ComputerCard";
 import { WorkbenchComputerCard } from "./ComputerCard";
 import { Divider, detailStyle } from "./columns";
 import { ContextPanel, PeerPanel } from "./insight-panels";
 import type { ReadStatus } from "./loaded-messages";
 import { readNotice, sessionFiles } from "./loaded-messages";
-import { ArchivePrivateBot, PrivateProfile, ProfileIdentity } from "./private-profile";
+import {
+  ArchivePrivateBot,
+  BotPersonaCard,
+  BotSettingsDialog,
+  ProfileIdentity,
+} from "./private-profile";
 import { DeskContext } from "./target";
 
 type Target = { botId: string; spaceId: string; threadId: string };
@@ -46,6 +65,13 @@ export function WorkbenchDetails({
   snapshot,
   computer,
   computerRpc,
+  computerSetRpc,
+  voiceStatus,
+  voiceRpc,
+  memoryRpc,
+  initialMemoryDocuments,
+  routineList,
+  routinesRpc,
   onOpenComputer,
   peers,
   openPeer,
@@ -57,6 +83,17 @@ export function WorkbenchDetails({
   snapshot?: ThreadSnapshot | null;
   computer?: ComputerStatus | null;
   computerRpc?: Partial<WorkbenchComputerRpc>;
+  computerSetRpc?: (input: {
+    botId: string;
+    mode: ComputerMode;
+    managedDesktop?: boolean;
+  }) => Promise<unknown>;
+  voiceStatus?: VoiceStatus | null;
+  voiceRpc?: Partial<BotVoiceRpc>;
+  memoryRpc?: Partial<BotMemoryRpc>;
+  initialMemoryDocuments?: MemoryDocument[];
+  routineList?: BotRoutineListState;
+  routinesRpc?: Partial<BotRoutinesRpc>;
   onOpenComputer?: (botId?: string, takeControl?: boolean) => void;
   peers: Bot[];
   onProfileSaved?: (updated: Bot) => void;
@@ -64,7 +101,9 @@ export function WorkbenchDetails({
 }) {
   const { data, activeSpaceId } = useWorkspace();
   const desk = useContext(DeskContext);
+  const queries = useSpaceQueries();
   const [drawer, showDrawer] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState("profile");
   const matches = (t: Target) =>
     t.botId === bot.id && t.spaceId === bot.spaceId && t.threadId === bot.threadId;
@@ -107,6 +146,14 @@ export function WorkbenchDetails({
     (personal || (team && data.admin && card?.mode === "organization"))
       ? onProfileSaved
       : undefined;
+  const saveVoice = useSave({
+    save: (patch: BotVoicePatch, rpc) => rpc.bots.update({ botId: bot.id, ...patch }),
+    stale: [queries.bots.list.key(), queries.bots.get.queryKey({ input: { botId: bot.id } })],
+    failed: "对话声音保存失败，请稍后重试。",
+    onSaved: (updated) => {
+      edit?.(updated);
+    },
+  });
   const model = useReplyProfile(
     bot.id,
     supervision?.kind === "public" ? null : bot.spaceId,
@@ -161,17 +208,92 @@ export function WorkbenchDetails({
       </>
     );
   }
-  const resolvedComputerRpc =
-    computerRpc ??
-    (desk?.rpc && typeof desk.rpc === "object" && "computer" in desk.rpc && desk.rpc.computer
+  const deskComputerRpc =
+    desk?.rpc && typeof desk.rpc === "object" && "computer" in desk.rpc && desk.rpc.computer
       ? desk.rpc.computer
+      : undefined;
+  const deskSetComputer =
+    desk?.rpc &&
+    typeof desk.rpc === "object" &&
+    "bots" in desk.rpc &&
+    desk.rpc.bots &&
+    typeof desk.rpc.bots === "object" &&
+    "setComputer" in desk.rpc.bots
+      ? desk.rpc.bots.setComputer
+      : undefined;
+  const resolvedSetComputer = computerSetRpc ?? computerRpc?.setComputer ?? deskSetComputer;
+  const resolvedComputerRpc: Partial<WorkbenchComputerRpc> | undefined =
+    computerRpc || deskComputerRpc || resolvedSetComputer
+      ? {
+          ...(deskComputerRpc ?? {}),
+          ...(computerRpc ?? {}),
+          ...(resolvedSetComputer ? { setComputer: resolvedSetComputer } : {}),
+        }
+      : undefined;
+  const resolvedVoiceRpc =
+    voiceRpc ??
+    (desk?.rpc && typeof desk.rpc === "object" && "voice" in desk.rpc && desk.rpc.voice
+      ? (desk.rpc.voice as Partial<BotVoiceRpc>)
       : undefined);
+  const resolvedMemoryRpc =
+    memoryRpc ??
+    (desk?.rpc && typeof desk.rpc === "object" && "memory" in desk.rpc && desk.rpc.memory
+      ? (desk.rpc.memory as Partial<BotMemoryRpc>)
+      : undefined);
+  const resolvedRoutinesRpc =
+    routinesRpc ??
+    (desk?.rpc && typeof desk.rpc === "object" && "routines" in desk.rpc && desk.rpc.routines
+      ? (desk.rpc.routines as Partial<BotRoutinesRpc>)
+      : undefined);
+  const isReadOnlySupervision = Boolean(supervision || supervised);
+  const canEditPersonal = Boolean(personal && edit && !isReadOnlySupervision);
+  const canEditVoiceAndRoutines = Boolean(edit && !isReadOnlySupervision);
+  const effectiveComputer = computer ?? snapshot?.computer ?? null;
   const showComputerCard =
-    !supervision &&
-    !supervised &&
+    !isReadOnlySupervision &&
     status === "ready" &&
     !bot.archivedAt &&
-    Boolean(resolvedComputerRpc || computer || snapshot?.computer);
+    Boolean(resolvedComputerRpc || effectiveComputer);
+  const roleLabel = supervised
+    ? supervision.kind === "project"
+      ? "项目岗督导"
+      : "公共岗督导"
+    : mine?.isMain
+      ? "私人主 Bot"
+      : mine
+        ? "私人 Bot"
+        : "组织 Bot";
+  const statusDot =
+    effectiveComputer?.state === "running"
+      ? { label: "运行中", dotClass: "bg-tone-jade" }
+      : effectiveComputer?.state === "stopped" || effectiveComputer?.state === "suspended"
+        ? { label: "休眠中", dotClass: "bg-muted-foreground/50" }
+        : { label: "在线", dotClass: "bg-tone-jade" };
+  const roleMeta = (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <Badge variant="violet">{roleLabel}</Badge>
+      <span
+        data-testid="living-card-status"
+        className="inline-flex items-center gap-1 text-caption text-muted-foreground"
+      >
+        <span aria-hidden className={`size-2 rounded-full ${statusDot.dotClass}`} />
+        {statusDot.label}
+      </span>
+    </div>
+  );
+  const settingsButton = canEditPersonal ? (
+    <Button
+      type="button"
+      variant="outline"
+      size="sm"
+      data-testid="bot-settings-button"
+      onClick={() => setSettingsOpen(true)}
+      className="h-8 gap-1.5 rounded-full px-3 text-label font-medium"
+    >
+      <Settings aria-hidden className="size-3.5" />
+      设置
+    </Button>
+  ) : null;
   const tabs = (
     <Tabs value={activeTab} onValueChange={setActiveTab}>
       <TabsList variant="line" className="w-full">
@@ -192,36 +314,63 @@ export function WorkbenchDetails({
               desk.spaceId === bot.spaceId && (
                 <WorkflowFocusSummary teamId={desk.card.teamId} spaceId={desk.spaceId} />
               )}
-            <div className="torch-card-elevated flex flex-col items-center gap-2 rounded-2xl px-4 py-6 text-center">
+            <section
+              aria-label="同事名片"
+              data-testid="living-colleague-card"
+              className="torch-card-elevated flex flex-col gap-3 rounded-2xl p-4"
+            >
               {edit ? (
-                <ProfileIdentity key={bot.id} bot={bot} onSaved={edit} />
+                <ProfileIdentity
+                  key={bot.id}
+                  bot={bot}
+                  layout="inline"
+                  meta={roleMeta}
+                  actions={settingsButton}
+                  onSaved={edit}
+                />
               ) : (
-                <>
-                  <BotAvatar
-                    size={56}
-                    identity={bot.id}
-                    color={bot.color}
-                    avatarSet={bot.avatarSet}
-                  />
-                  <p className="max-w-full truncate text-heading3 font-semibold">{bot.name}</p>
-                </>
+                <div className="flex w-full items-start gap-3">
+                  <div className="shrink-0">
+                    <BotAvatar
+                      size={56}
+                      identity={bot.id}
+                      color={bot.color}
+                      avatarSet={bot.avatarSet}
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1 space-y-1 text-left">
+                    <p className="max-w-full truncate text-heading3 font-semibold">{bot.name}</p>
+                    {roleMeta}
+                  </div>
+                </div>
               )}
-              <Badge variant="violet">
-                {supervised
-                  ? supervision.kind === "project"
-                    ? "项目岗督导"
-                    : "公共岗督导"
-                  : mine?.isMain
-                    ? "私人主 Bot"
-                    : mine
-                      ? "私人 Bot"
-                      : "组织 Bot"}
-              </Badge>
               {bot.description && (
-                <p className="line-clamp-4 text-body-sm text-muted-foreground">{bot.description}</p>
+                <p
+                  className="line-clamp-3 text-body-sm leading-relaxed text-muted-foreground"
+                  title={bot.description}
+                >
+                  {bot.description}
+                </p>
               )}
-            </div>
-            {personal && edit && <PrivateProfile key={bot.id} bot={bot} onSaved={edit} />}
+            </section>
+            {canEditPersonal && edit && (
+              <BotSettingsDialog
+                key={`settings-${bot.id}`}
+                bot={bot}
+                open={settingsOpen}
+                editable={canEditPersonal}
+                onOpenChange={setSettingsOpen}
+                onSaved={edit}
+              />
+            )}
+            <BotRoutineCard
+              key={`routines-${bot.id}`}
+              botId={bot.id}
+              editable={canEditVoiceAndRoutines}
+              routineList={routineList}
+              routinesRpc={resolvedRoutinesRpc}
+              allowRemoteRead={!isReadOnlySupervision && Boolean(resolvedRoutinesRpc)}
+            />
             {showComputerCard && (
               <WorkbenchComputerCard
                 key={`computer-${bot.id}`}
@@ -229,12 +378,47 @@ export function WorkbenchDetails({
                 botId={bot.id}
                 spaceId={bot.spaceId}
                 active={activeTab === "profile"}
-                supervision={Boolean(supervision || supervised)}
-                initialComputer={computer ?? snapshot?.computer ?? null}
+                supervision={isReadOnlySupervision}
+                canManage={canEditPersonal}
+                initialComputer={effectiveComputer}
                 rpc={resolvedComputerRpc}
                 onOpenComputer={onOpenComputer}
               />
             )}
+            <BotVoiceCard
+              key={`voice-${bot.id}`}
+              botId={bot.id}
+              spaceId={bot.spaceId}
+              voiceId={bot.voiceId}
+              autoSpeak={bot.autoSpeak}
+              editable={canEditVoiceAndRoutines}
+              compact
+              voiceStatus={voiceStatus}
+              loadStatus={Boolean(voiceStatus !== undefined || resolvedVoiceRpc)}
+              voiceRpc={resolvedVoiceRpc}
+              saving={saveVoice.pending}
+              onSave={canEditVoiceAndRoutines ? (patch) => saveVoice.run(patch) : undefined}
+            />
+            <div className="space-y-3">
+              <BotPersonaCard
+                bot={bot}
+                editable={canEditPersonal}
+                onOpenSettings={canEditPersonal ? () => setSettingsOpen(true) : undefined}
+              />
+              <BotMemoryListCard
+                key={`memory-${bot.id}`}
+                botId={bot.id}
+                botName={bot.name}
+                editable={canEditPersonal}
+                allowRemoteRead={!isReadOnlySupervision || Boolean(memoryRpc)}
+                loadOnMount={
+                  !isReadOnlySupervision &&
+                  Boolean(resolvedMemoryRpc || initialMemoryDocuments !== undefined)
+                }
+                initialDocuments={initialMemoryDocuments}
+                memoryRpc={resolvedMemoryRpc}
+              />
+            </div>
             <dl className="divide-y rounded-xl border bg-card/80 px-4 text-body-sm">
               {[
                 ["所在空间", space?.name],

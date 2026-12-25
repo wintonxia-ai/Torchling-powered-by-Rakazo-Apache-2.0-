@@ -405,13 +405,35 @@ export function Preferences({ bot, kind }: { bot: Bot; kind?: Instance["kind"] }
           <p className="whitespace-pre-wrap">修改后　{text || "空白"}</p>
         </Disclosure>
       )}
-      <Button
-        className="self-start"
-        disabled={!changed || save.pending || draft?.baseline !== current.instructions}
-        onClick={() => draft && save.run({ instructions: text, baseline: draft.baseline })}
-      >
-        保存偏好
-      </Button>
+      {(() => {
+        const blocked = !changed || save.pending || draft?.baseline !== current.instructions;
+        const hint = save.pending
+          ? "正在保存偏好，请稍候"
+          : draft && draft.baseline !== current.instructions
+            ? "已有新版本，请先核对最新内容"
+            : "请先修改偏好设置后再保存";
+        return (
+          <span
+            className="inline-flex flex-col items-start gap-1"
+            title={blocked ? hint : undefined}
+          >
+            <Button
+              className="self-start"
+              disabled={blocked}
+              title={blocked ? hint : "保存偏好"}
+              aria-describedby={blocked ? `${id}-save-hint` : undefined}
+              onClick={() => draft && save.run({ instructions: text, baseline: draft.baseline })}
+            >
+              保存偏好
+            </Button>
+            {blocked && (
+              <span id={`${id}-save-hint`} className="text-label text-muted-foreground">
+                {hint}
+              </span>
+            )}
+          </span>
+        );
+      })()}
       {save.error && (
         <Notice tone="error">
           修改尚未保存。

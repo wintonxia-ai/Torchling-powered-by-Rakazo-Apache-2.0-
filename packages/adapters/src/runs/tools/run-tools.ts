@@ -15,7 +15,7 @@ import {
   toolResultTaintsRun,
 } from "@rakazo/core";
 import { toolEffectIdempotencyKey } from "@rakazo/core/node/approval-effect-key";
-import { companyWorkspaceOrg, isTrainingTool } from "@rakazo/db";
+import { companyWorkspaceOrg, isTrainingTool, managedDesktop } from "@rakazo/db";
 import { approvalActionName, buildApprovalAskBlock } from "../../approvals/approval-ask.js";
 import {
   isInternalTermination,
@@ -43,6 +43,7 @@ import { scheduleRunSecretsExpiry } from "../../secrets/run-secrets-expiry.js";
 import { withApprovedTool, withCalendarTarget } from "../../stage-a/access/check-action.js";
 import { currentAccess, toolDecision } from "../../stage-a/access/dispatch-guard.js";
 import { evaluatePolicy } from "../../stage-a/composition/effective-policy.js";
+import { MANAGED_DESKTOP_ACTION_TOOLS } from "../../stage-a/composition/paid-tools.js";
 import { readToolRules } from "../../stage-a/composition/policy-read.js";
 import { digest } from "../../stage-a/intent/digest.js";
 import { executeStorageTool } from "../../storage/run-storage.js";
@@ -686,7 +687,14 @@ async function dispatchTool(
         toolEffectIdempotencyKey(ctx.runId, request.replayEffectToolName, request.args) &&
       !(await ctx.trust.receivedOutsideMessage());
     manual = replay;
-    const tainted = write && !replay && (await isRunTainted(ctx));
+    const managedDesktopAction =
+      builtin &&
+      MANAGED_DESKTOP_ACTION_TOOLS.has(request.name) &&
+      !ctx.thread.groupId &&
+      ctx.run.trigger === "user" &&
+      ctx.source.ownerStartedRun &&
+      (await managedDesktop(ctx.deps.prisma, { userId, spaceId }, botId))?.enabled === true;
+    const tainted = write && !replay && !managedDesktopAction && (await isRunTainted(ctx));
     calendar =
       builtin &&
       isPersonalCalendarWrite(request.name) &&

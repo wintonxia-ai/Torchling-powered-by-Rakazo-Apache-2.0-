@@ -58,6 +58,11 @@ export function evaluatePolicy(input: PolicyEvaluation) {
         "policy_read",
         "skill_read",
         "computer_observe",
+        "browser_snapshot",
+        "list_files",
+        "read_file",
+        "list_secrets",
+        "request_takeover",
         "space_list",
         "space_read",
       ].includes(action));

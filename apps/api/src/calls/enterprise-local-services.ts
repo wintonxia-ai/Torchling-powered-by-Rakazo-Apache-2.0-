@@ -116,8 +116,8 @@ export async function enterpriseVoice(deps: VoiceDeps, actor: PolicyActor, op: O
   const local = deps.env?.localVoice;
   const provider = OPENAI_COMPATIBLE_VOICE_PROVIDER_ID;
   if (row && (!local || row.provider !== provider)) {
-    const enabled =
-      op === "transcribe" ? !!voiceCatalogEntry(row.provider)?.transcribe : !!row.voiceId;
+    const entry = voiceCatalogEntry(row.provider);
+    const enabled = entry ? (op === "transcribe" ? !!entry.transcribe : !!row.voiceId) : false;
     return { kind: "external" as const, enabled, row };
   }
   if (!local) return { kind: "offline" as const, enabled: false };

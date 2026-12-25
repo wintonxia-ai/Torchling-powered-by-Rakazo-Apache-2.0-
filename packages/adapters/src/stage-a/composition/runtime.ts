@@ -556,7 +556,10 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
             }
             if (paid?.computer && tools.has(paid.enter.name))
               latest.push({
-                body: managedDesktopTurnInstruction(paid.desktopRunning),
+                body: managedDesktopTurnInstruction(
+                  paid.desktopRunning,
+                  tools.has("space_list") || tools.has("space_read"),
+                ),
                 source: "conversation",
                 trust: "untrusted",
               });
@@ -573,7 +576,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                   procedure: [
                     choice.workflow,
                     tools.has("space_list") || tools.has("space_read")
-                      ? "查询或阅读当前授权微盘文件时，必须调用已挂载的只读工具 space_list / space_read 获取目录与内容；严禁编造本地文件路径，严禁在正文中输出原始 <tool_call> XML 标签。"
+                      ? "查询或阅读当前授权微盘文件时，必须调用已挂载的只读工具 space_list / space_read 获取目录与内容：先无参调用 space_list() 获取授权空间 UUID，再传入该 space UUID 调用 space_list（支持 q 按文件名检索，parent 仅传目录条目的 UUID，勿传路径或文件夹名），最后用文件条目的 id 调用 space_read 读取正文；严禁为此唤醒或进入托管云电脑，严禁编造本地文件路径，严禁在正文中输出原始 <tool_call> XML 标签。"
                       : "",
                     tools.has("work_request_decision") ? STRUCTURED_DECISION_DISCIPLINE : "",
                     !greeting && s.channel === "native" && mounted.length > 0
@@ -811,23 +814,25 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
         const paid = item.paid;
         const sentTools: StepRequest["tools"][] = [];
         const currentStep = () => {
-          if (paid?.spent())
-            return buildStepRequest(step.layers, [
-              ...step.tools.filter((t) => !paid.withdrawn(t.name)),
-              ...(paid.target() ? [ToolDefinitionSchema.parse(paid.leave)] : []),
-            ]);
+          const base = paid?.spent()
+            ? step.tools.filter((t) => !paid.withdrawn(t.name))
+            : step.tools;
           return paid?.target()
             ? buildStepRequest(step.layers, [
-                ...step.tools.filter((t) => t.name !== paid.enter.name),
-                ...[...paid.gui, paid.leave].map((t) =>
-                  ToolDefinitionSchema.parse({
-                    name: t.name,
-                    description: t.description,
-                    inputSchema: t.inputSchema,
-                  }),
-                ),
+                ...base.filter((t) => t.name !== paid.enter.name),
+                ...[...paid.gui, paid.leave]
+                  .filter((t) => !paid.withdrawn(t.name))
+                  .map((t) =>
+                    ToolDefinitionSchema.parse({
+                      name: t.name,
+                      description: t.description,
+                      inputSchema: t.inputSchema,
+                    }),
+                  ),
               ])
-            : step;
+            : paid?.spent()
+              ? buildStepRequest(step.layers, base)
+              : step;
         };
         return {
           tx: handle(),
@@ -894,7 +899,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
             const sources = await currentSources(ctx);
             guardSources(sources, args);
             const rules = currentPolicy(sources);
-            const bounded = paid?.permits(input.name) && (await paid.current());
+            const bounded = paid?.permits(input.name) && (await paid.current(input.name));
             const storageRead =
               (ctx.scope.channel === "native" || ctx.scope.channel === "supervision") &&
               readOnlyStorageNames.has(input.name) &&
@@ -931,7 +936,7 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
             const funded =
               paid?.permits(effect.action) &&
               currentStep().tools.some((t) => t.name === effect.action) &&
-              (await paid.current());
+              (await paid.current(effect.action));
             const storageRead =
               (ctx.scope.channel === "native" || ctx.scope.channel === "supervision") &&
               readOnlyStorageNames.has(effect.action) &&

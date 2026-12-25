@@ -33,8 +33,8 @@ export class DocumentError extends Error {
             ? "文件转换超时，请稍后重试。"
             : status === 422
               ? "文件安全检查未通过，已停止预览。"
-              : status === 403
-                ? "无权访问此文档。"
+              : status === 403 || status === 404
+                ? "找不到该文档，可能已被删除或您暂无访问权限"
                 : status === 401
                   ? "文档授权已失效，请重新打开。"
                   : status === 409

@@ -17,6 +17,7 @@ import type { AccessFacts, AccessSubject } from "@rakazo/db";
 import { governs, resources, visible } from "@rakazo/db";
 
 import { evaluatePolicy } from "../composition/effective-policy.js";
+import { MANAGED_DESKTOP_ACTION_TOOLS } from "../composition/paid-tools.js";
 
 type PolicyFacts = AccessFacts & {
   policyLayers?: PolicyLayers;
@@ -126,6 +127,11 @@ function confirm(c: AccessSubject, f: PolicyFacts, e: Effect, now: number): Gate
       "policy_read",
       "skill_read",
       "computer_observe",
+      "browser_snapshot",
+      "list_files",
+      "read_file",
+      "list_secrets",
+      "request_takeover",
       "space_list",
       "space_read",
     ].includes(e.action),
@@ -181,7 +187,10 @@ function confirm(c: AccessSubject, f: PolicyFacts, e: Effect, now: number): Gate
     (decision === "auto_review" && a.review !== "safe") ||
     a.required.some(
       (risk) =>
-        !(risk === "mandatory" && ((f.managedDesktop && e.action === "computer_act") || calendar)),
+        !(
+          risk === "mandatory" &&
+          ((f.managedDesktop && MANAGED_DESKTOP_ACTION_TOOLS.has(e.action)) || calendar)
+        ),
     ) ||
     a.review === "unavailable" ||
     a.ask ||

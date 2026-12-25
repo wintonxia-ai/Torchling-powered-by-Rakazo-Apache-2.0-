@@ -495,12 +495,14 @@ export function OverviewRow({
   board,
   onOpen,
   onDecide,
+  onDelete,
 }: {
   item: OverviewItem;
   focus: boolean;
   board: boolean;
   onOpen: () => void;
   onDecide: () => void;
+  onDelete?: () => void;
 }) {
   const steps = item.stepProgress;
   const pending = (item.openDecisionCount ?? 0) > 0;
@@ -574,10 +576,27 @@ export function OverviewRow({
           <span className="text-destructive">{previewText(item.blockedReason)}</span>
         )}
       </span>
-      <span className="text-muted-foreground tabular-nums">
-        {item.dueAt
-          ? new Date(item.dueAt).toLocaleString("zh-CN", { dateStyle: "short", timeStyle: "short" })
-          : (item.dueLocalDate ?? "未设截止日期")}
+      <span className="flex flex-col items-start gap-1 text-muted-foreground tabular-nums">
+        <span>
+          {item.dueAt
+            ? new Date(item.dueAt).toLocaleString("zh-CN", {
+                dateStyle: "short",
+                timeStyle: "short",
+              })
+            : (item.dueLocalDate ?? "未设截止日期")}
+        </span>
+        {item.quick && onDelete && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="xs"
+            onClick={onDelete}
+            aria-label={`删除任务：${previewText(item.title)}`}
+            className="relative z-10 h-auto px-1.5 py-0.5 text-destructive hover:bg-destructive/10 hover:text-destructive"
+          >
+            删除任务
+          </Button>
+        )}
       </span>
     </div>
   );

@@ -223,6 +223,8 @@ export function ComposerActions({
   running,
   showTalk,
   talkDisabled,
+  talkUnavailableReason,
+  hasDraft = false,
   sendDisabled,
   stopDisabled,
   sendColors,
@@ -234,9 +236,12 @@ export function ComposerActions({
   expanded: boolean;
   talk: ReturnType<typeof useHoldToTalk>;
   running: boolean;
-  /** Hold-to-talk shows beside Send while the draft is empty. */
+  /** Hold-to-talk stays accessible beside Send, including when appending to a non-empty draft. */
   showTalk: boolean;
   talkDisabled: boolean;
+  /** Shown as a disabled tooltip when enterprise voice transcription is not enabled. */
+  talkUnavailableReason?: string;
+  hasDraft?: boolean;
   sendDisabled: boolean | undefined;
   stopDisabled: boolean;
   /** The bot's color, as your messages to it wear it; the send button matches them. */
@@ -258,16 +263,23 @@ export function ComposerActions({
   return (
     <div
       ref={actionsRef}
-      className={`col-start-3 flex shrink-0 items-center gap-2 justify-self-end ${
+      className={`col-start-3 flex shrink-0 items-center gap-1.5 sm:gap-2 justify-self-end ${
         expanded ? "row-start-2" : ""
       }`}
     >
       {talk.recording?.locked ? null : modelPicker}
       {talk.recording?.locked ? (
-        <HoldToTalkControls talk={talk} />
+        <HoldToTalkControls talk={talk} hasDraft={hasDraft} />
       ) : running ? (
         <>
-          {showTalk ? <HoldToTalkControls talk={talk} disabled={talkDisabled} /> : null}
+          {showTalk ? (
+            <HoldToTalkControls
+              talk={talk}
+              disabled={talkDisabled}
+              unavailableReason={talkUnavailableReason}
+              hasDraft={hasDraft}
+            />
+          ) : null}
           <Button
             size="icon"
             aria-label={t`Send`}
@@ -284,14 +296,21 @@ export function ComposerActions({
             aria-label={t`Stop`}
             disabled={stopDisabled}
             onClick={onStop}
-            className="rounded-full border border-border bg-muted text-foreground/80 shadow-sm transition-colors hover:bg-accent hover:text-foreground"
+            className="shrink-0 rounded-full border border-border bg-muted text-foreground/80 shadow-sm transition-colors hover:bg-accent hover:text-foreground"
           >
             <Square size={11} strokeWidth={0} fill="currentColor" />
           </Button>
         </>
       ) : (
         <>
-          {showTalk ? <HoldToTalkControls talk={talk} disabled={talkDisabled} /> : null}
+          {showTalk ? (
+            <HoldToTalkControls
+              talk={talk}
+              disabled={talkDisabled}
+              unavailableReason={talkUnavailableReason}
+              hasDraft={hasDraft}
+            />
+          ) : null}
           <Button
             size="icon"
             aria-label={t`Send`}

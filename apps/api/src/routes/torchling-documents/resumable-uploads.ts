@@ -43,6 +43,7 @@ import type { Docs } from "./acl-and-tickets.js";
 import { docs, getDocs, identify, jsonBody, session } from "./acl-and-tickets.js";
 import { readBytes } from "./revisions-and-stream.js";
 import { referenced, syncProjection } from "./revocation-sync.js";
+import { blockedUploadError, blockedUploadFileName } from "./upload-filename.js";
 
 export type P2Docs = Docs & {
   resolveUpload?: UploadAuthority;
@@ -463,6 +464,12 @@ export function mountResumableUploads(app: Hono, d: P2Docs) {
   app.post(`${path}/init`, async (c) => {
     const a = await sourceSession(c, d);
     const v = uploadInit.parse(await jsonBody(c));
+    if (blockedUploadFileName(v.fileName))
+      throw new DocError("UNSUPPORTED_MEDIA_TYPE", 400, {
+        ok: false,
+        code: "UNSUPPORTED_MEDIA_TYPE",
+        error: blockedUploadError,
+      });
     if (v.ownerKind === "project_disk" && !d.resolveUpload)
       v.ownerObjectId = (await diskRights(d, a, v.ownerObjectId)).ownerId;
     requireDoc(!v.parent || v.ownerKind.endsWith("_disk"), "INVALID_PARENT", 400);
