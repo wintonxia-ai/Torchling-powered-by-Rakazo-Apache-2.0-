@@ -546,6 +546,11 @@ async function runServiceTurn(options: {
 it("mounts read-only web_search on an authorized public service bot", async () => {
   const request = await runServiceTurn({});
   expect(request?.tools.map((tool) => tool.name)).toEqual(["web_search"]);
+  expect(
+    request?.tools.some((tool) =>
+      ["request_secret", "list_secrets", "forget_secret"].includes(tool.name),
+    ),
+  ).toBe(false);
 });
 
 it("does not mount web_search on a project bot", async () => {
@@ -553,6 +558,11 @@ it("does not mount web_search on a project bot", async () => {
   vi.stubEnv("ENCRYPTION_KEY", "local-fixture".repeat(6));
   const request = await runServiceTurn({ project: true });
   expect(request?.tools.some((tool) => tool.name === "web_search")).toBe(false);
+  expect(
+    request?.tools.some((tool) =>
+      ["request_secret", "list_secrets", "forget_secret"].includes(tool.name),
+    ),
+  ).toBe(false);
 });
 
 it("refuses public web_search when the caller is no longer authorized", async () => {

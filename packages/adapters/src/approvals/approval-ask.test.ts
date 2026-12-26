@@ -653,3 +653,17 @@ it("redacts a secret before truncating a localized title", () => {
   expect(block.text).toHaveLength(501);
   expect(block.text.endsWith("…")).toBe(true);
 });
+it("uses a Chinese confirmation title when forgetting a saved credential", () => {
+  const block = buildApprovalAskBlock("forget-1", "forget_secret", { name: "github" }, [], {
+    titleLanguage: "zh",
+  });
+  if (block.kind !== "ask") throw Error();
+  expect(block.text).toBe("允许删除已保存的凭据「github」吗？");
+});
+it("uses a Chinese confirmation title when a tainted run asks to save a credential", () => {
+  const block = buildApprovalAskBlock("secret-1", "request_secret", { label: "GitHub" }, [], {
+    titleLanguage: "zh",
+  });
+  if (block.kind !== "ask") throw Error();
+  expect(block.text).toBe("允许打开安全表单保存凭据「GitHub」吗？");
+});

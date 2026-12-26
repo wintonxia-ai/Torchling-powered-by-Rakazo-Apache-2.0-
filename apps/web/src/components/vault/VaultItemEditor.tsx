@@ -154,7 +154,10 @@ export function VaultItemEditor({
   const busyRef = useRef(false);
   return (
     <Dialog open={open} onOpenChange={(next) => !busyRef.current && onOpenChange(next)}>
-      <DialogContent data-testid="vault-editor" className="sm:max-w-md">
+      <DialogContent
+        data-testid="vault-editor"
+        className="w-[calc(100%-2rem)] min-w-0 max-w-[calc(100%-2rem)] overflow-x-hidden sm:max-w-md"
+      >
         <EditorForm
           {...props}
           busyRef={busyRef}
@@ -456,7 +459,7 @@ function EditorForm({
   );
 
   const siteField = (placeholder: string) =>
-    text("site", t`Site`, origin, setOrigin, {
+    text("site", asking ? t`Site / URL` : t`Site`, origin, setOrigin, {
       placeholder,
       // The destination of a saved or requested item is fixed.
       disabled: editing || asking,
@@ -787,7 +790,7 @@ function EditorForm({
         <span className="flex-1" />
         {onDismiss ? (
           <Button type="button" variant="ghost" disabled={busy} onClick={() => void dismiss()}>
-            <Trans>Dismiss request</Trans>
+            {asking ? <Trans>Cancel</Trans> : <Trans>Dismiss request</Trans>}
           </Button>
         ) : null}
         <Button type="submit" data-testid="vault-editor-save" disabled={!ready || busy}>

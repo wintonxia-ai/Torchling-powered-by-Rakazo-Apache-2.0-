@@ -336,6 +336,10 @@ function personalApprovalTitle(
       return ask("记住这条信息");
     case "forget_memory":
       return ask("忘记这条信息");
+    case "forget_secret":
+      return ask("删除已保存的凭据", args.name);
+    case "request_secret":
+      return ask("打开安全表单保存凭据", args.label);
     case "update_preferences":
       return ask("更新偏好设置");
     case "torchling_task_create":

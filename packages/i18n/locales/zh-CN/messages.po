@@ -5975,6 +5975,10 @@ msgctxt "routine trigger"
 msgid "Email"
 msgstr "邮件"
 
+#: apps/web/src/components/messages/SecretAskCard.tsx
+msgid "Email or username"
+msgstr "邮箱或账号"
+
 #: apps/mobile/components/bots/bot-email.tsx
 #: apps/web/src/components/BotEmailAddressField.tsx
 msgid "Email address"
@@ -11128,7 +11132,7 @@ msgstr "保存技能"
 #: apps/mobile/components/cards/secret-ask-sheet.tsx
 #: apps/web/src/components/vault/VaultItemEditor.tsx
 msgid "Save to Vault"
-msgstr "保存到保管库"
+msgstr "安全保存到我的私人保险库"
 
 #: apps/mobile/components/thread/ask-block.tsx
 #: apps/web/src/components/computers/ComputerProviderSettings.tsx
@@ -11929,6 +11933,10 @@ msgstr "静音通知"
 #: apps/web/src/components/vault/VaultItemEditor.tsx
 msgid "Site"
 msgstr "网站"
+
+#: apps/web/src/components/vault/VaultItemEditor.tsx
+msgid "Site / URL"
+msgstr "站点/网址"
 
 #: apps/mobile/app/computer.tsx
 #: apps/web/src/pages/shell/computers/computer-overlay.tsx

@@ -361,12 +361,12 @@ it("asks for a visible username and a hidden password when the bot names no fiel
     [...dialog()!.querySelectorAll('[data-testid="login-field"] label')].map(
       (label) => label.textContent,
     ),
-  ).toEqual(["Username", "Password"]);
-  expect(loginInput("Username").type).toBe("text");
-  expect(hiddenSwitch("Username").getAttribute("aria-pressed")).toBe("false");
+  ).toEqual(["Email or username", "Password"]);
+  expect(loginInput("Email or username").type).toBe("text");
+  expect(hiddenSwitch("Email or username").getAttribute("aria-pressed")).toBe("false");
   expect(loginInput("Password").type).toBe("password");
   expect(hiddenSwitch("Password").getAttribute("aria-pressed")).toBe("true");
-  await typeIn(loginInput("Username"), "fake-user");
+  await typeIn(loginInput("Email or username"), "fake-user");
   await typeIn(loginInput("Password"), "fake-password");
   await act(async () => dialogButton("Save")!.click());
 
@@ -786,7 +786,7 @@ it("dismisses a login card from its form, sending nothing typed", async () => {
   await render(loginCard, onDismiss, onAnswer);
   await openEditor();
   await typeIn(loginInput("PIN"), "1234");
-  await act(async () => dialogButton("Dismiss request")!.click());
+  await act(async () => dialogButton("Cancel")!.click());
   expect(onDismiss).toHaveBeenCalledTimes(1);
   expect(onAnswer).not.toHaveBeenCalled();
   expect(dialog()).toBeNull();

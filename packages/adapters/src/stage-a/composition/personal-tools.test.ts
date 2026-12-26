@@ -36,6 +36,7 @@ import type { PhaseOneServices } from "./mount.js";
 import { mountPhaseOne } from "./mount.js";
 import {
   explicitLocalIntent,
+  isHelperRead,
   isPersonalTool,
   personalScope,
   personalTurn,
@@ -306,6 +307,10 @@ function turn(
     $queryRaw: async (parts: TemplateStringsArray, ...args: unknown[]) => {
       const sql = parts.join("?");
       if (sql.includes("private_skill_workspaces")) return home.personalMain ? [{ id: botId }] : [];
+      if (sql.includes("personal_workspaces")) {
+        const catalogOk = !sql.includes("public_bot_catalog") || (options.allowed ?? true);
+        return home.personalMain && catalogOk ? [{ allowed: true }] : [];
+      }
       if (sql.includes("files(")) return [{ data: await storage(args[1]) }];
       if (sql.includes("public_bot_catalog")) return [{ allowed: options.allowed ?? true }];
       if (sql.includes("set_config")) return [{ ok: true }];
@@ -474,6 +479,7 @@ const reads = [
   "message_user",
   "render_plot",
   "run_subagent",
+  "list_secrets",
   ...nativeReads,
 ];
 const writes = [
@@ -489,8 +495,21 @@ const writes = [
   "scratchpad_complete",
   "scratchpad_remove",
   "space_write",
+  "request_secret",
+  "forget_secret",
   ...nativeWrites,
 ];
+const secretAsk = {
+  label: "GitHub",
+  purpose: "api_key",
+  credential: { name: "github", origin: "https://github.com", auth: { type: "bearer" } },
+};
+function personalArgs(name: string) {
+  if (name === "space_write") return write;
+  if (name === "request_secret") return secretAsk;
+  if (name === "forget_secret") return { name: "github" };
+  return {};
+}
 const local = [
   "user_computer_list",
   "user_computer_shell",
@@ -504,7 +523,13 @@ it("sends the exact native matrix and authorizes live reads and controlled write
       [...reads, ...writes, "space_list", "space_read", "attachment_read"].sort(),
     );
     expect(sent.instructions).toContain("schedule_create");
+    expect(sent.instructions).toContain("request_secret");
+    expect(sent.instructions).toContain("严禁引导用户在聊天正文发送明文密码");
     expect(sent.instructions).not.toContain("torchling-draft-handoff");
+    expect(sent.tools.filter((t) => t.name === "request_secret")).toHaveLength(1);
+    expect(sent.tools.filter((t) => t.name === "list_secrets")).toHaveLength(1);
+    expect(sent.tools.filter((t) => t.name === "forget_secret")).toHaveLength(1);
+    expect(new Set(sent.tools.map((t) => t.name)).size).toBe(sent.tools.length);
     const access = currentAccess()!;
     const wire = await access.decode(
       JSON.stringify({
@@ -523,14 +548,10 @@ it("sends the exact native matrix and authorizes live reads and controlled write
     );
     expect(wire.step.tools).toEqual(access.initial.step.tools);
     for (const name of [...reads, ...writes]) {
-      const check = await toolDecision(
-        access,
-        name,
-        name === "space_write" ? write : {},
-        "call",
-        "tool",
+      const check = await toolDecision(access, name, personalArgs(name), "call", "tool");
+      expect(check?.decision, name).toBe(
+        name === "forget_memory" || name === "forget_secret" ? "confirm" : "allow",
       );
-      expect(check?.decision, name).toBe(name === "forget_memory" ? "confirm" : "allow");
     }
   });
 });
@@ -572,7 +593,7 @@ it.each(["web_search", "web_fetch"])(
         const verdict = await toolDecision(
           currentAccess()!,
           writeName,
-          writeName === "space_write" ? write : {},
+          personalArgs(writeName),
           "write",
           "tool",
         );
@@ -736,6 +757,7 @@ it("admits only a read subset on a real helper thread, including against forged 
       "propose_ai_org",
       "message_bot",
       "comfy_generate_2d",
+      "list_secrets",
     ])
       expect(await sent.executeTool!(name, {}, "nested")).toMatchObject({ code: "FORBIDDEN" });
     expect(await applyTool(f.ctx, "remember", {}, "nested")).toHaveProperty("error");
@@ -807,7 +829,7 @@ it("keeps reads read-only, asks on every tainted write and preserves explicit de
     expect(
       evaluatePolicy({
         action: name,
-        personal: nativeReads.includes(name),
+        personal: nativeReads.includes(name) || name === "list_secrets",
         tainted: true,
         layers: { enterprise: { readOnly: true } },
       }).decision,
@@ -815,7 +837,7 @@ it("keeps reads read-only, asks on every tainted write and preserves explicit de
   for (const action of [...writes, ...local, "shell", "browser_act"]) {
     for (const source of ["web", "file", "parsedFile", "mail", "external_mail"]) {
       const input = { action, personal: true, sources: [{ source }] };
-      expect(evaluatePolicy(input).decision, action).toBe("manual_confirm");
+      expect(evaluatePolicy({ ...input, personal: true }).decision, action).toBe("manual_confirm");
       expect(
         evaluatePolicy({ ...input, layers: { enterprise: { deny: [action] } } }).decision,
       ).toBe("deny");
@@ -1232,3 +1254,78 @@ it.each(["approved", "uncertain"])(
     expect(row.status).toBe(status);
   },
 );
+
+it("keeps helperReads free of vault credential names", () => {
+  expect(isHelperRead("list_secrets")).toBe(false);
+  expect(isHelperRead("request_secret")).toBe(false);
+  expect(isHelperRead("forget_secret")).toBe(false);
+});
+
+it.each(["web_search", "web_fetch", "external_mail"] as const)(
+  "asks before request_secret and forget_secret after %s taint",
+  async (source) => {
+    const f = turn({ externalMail: source === "external_mail" });
+    await f.execute(async (sent) => {
+      if (source !== "external_mail") {
+        await sent.executeTool!(
+          source,
+          source === "web_search" ? { query: "实时温度" } : { url: "https://example.test" },
+          "read",
+        );
+      }
+      expect(
+        (await toolDecision(currentAccess()!, "request_secret", secretAsk, "ask", "tool"))
+          ?.decision,
+      ).toBe("confirm");
+      expect(
+        (
+          await toolDecision(
+            currentAccess()!,
+            "forget_secret",
+            { name: "github" },
+            "forget",
+            "tool",
+          )
+        )?.decision,
+      ).toBe("confirm");
+      expect(
+        evaluatePolicy({ action: "request_secret", personal: true, tainted: true }).decision,
+      ).toBe("manual_confirm");
+      expect(
+        evaluatePolicy({ action: "forget_secret", personal: true, tainted: true }).decision,
+      ).toBe("manual_confirm");
+      expect(
+        evaluatePolicy({ action: "request_secret", personal: false, tainted: true }).decision,
+      ).toBe("deny");
+    });
+  },
+);
+
+it.each([
+  ["thread", { groupId: "group" }],
+  ["thread", { externalConversationId: "external" }],
+  ["source", { messagingChannelRun: true }],
+  ["bot", { parentBotId: "parent" }],
+  ["bot", { spawnKey: "child" }],
+] as const)("does not mount vault tools for restricted %s %j", async (field, patch) => {
+  const f = turn();
+  Object.assign(f.ctx[field], patch);
+  expect(personalTurn(f.ctx, false, false)).toBeUndefined();
+});
+
+it("refuses vault tools on a non-main assistant and on service or supervision channels", async () => {
+  home.personalMain = false;
+  await turn().execute(async (sent) => {
+    for (const name of ["list_secrets", "request_secret", "forget_secret"]) {
+      expect(sent.tools.some((tool) => tool.name === name)).toBe(false);
+      expect(await sent.executeTool!(name, personalArgs(name), "blocked")).toMatchObject({
+        code: "FORBIDDEN",
+      });
+    }
+  });
+  const f = turn();
+  for (const channel of ["service", "supervision", "group"] as const) {
+    expect(personalScope(f.binding, { ...scope, channel })).toBe(false);
+    expect(f.binding.personalTurn!({ ...scope, channel }, f.ctx.runId, "user")).toBeUndefined();
+  }
+});

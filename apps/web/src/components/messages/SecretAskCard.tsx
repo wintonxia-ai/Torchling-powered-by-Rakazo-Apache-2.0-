@@ -149,7 +149,13 @@ export function SecretAskCard({ block, canAnswer, canDismiss, onAnswer, onDismis
             ? {
                 origin: block.credential?.origin,
                 loginFields: loginCardFields(block.loginFields),
-                loginLabels: block.loginFields ?? [t`Username`, t`Password`],
+                loginLabels: (block.loginFields ?? ["Username", "Password"]).map((label) =>
+                  label === "Username"
+                    ? t`Email or username`
+                    : label === "Password"
+                      ? t`Password`
+                      : label,
+                ),
                 replacedSite: block.replaces?.origin,
               }
             : undefined,
@@ -160,7 +166,10 @@ export function SecretAskCard({ block, canAnswer, canDismiss, onAnswer, onDismis
     : undefined;
 
   return (
-    <BuiCard data-testid="secret-ask-card" className="w-full min-w-0 max-w-xl px-4 py-3">
+    <BuiCard
+      data-testid="secret-ask-card"
+      className="w-full min-w-0 max-w-xl overflow-x-hidden px-4 py-3"
+    >
       <div className={form ? "flex items-start gap-2.5" : "flex items-center gap-3"}>
         {commandInput ? null : (
           <VaultTile

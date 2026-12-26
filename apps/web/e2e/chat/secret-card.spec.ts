@@ -388,7 +388,7 @@ test("keeps a website login password on one line", { tag: "@nightly" }, async ({
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await card.getByRole("button", { name: "Continue", exact: true }).click();
   const form = page.getByTestId("vault-editor");
-  await form.getByLabel("Username", { exact: true }).fill("someone");
+  await form.getByLabel("Email or username", { exact: true }).fill("someone");
   await page.evaluate(() => navigator.clipboard.writeText("pass-one\npass-two"));
   await form.getByLabel("Password", { exact: true }).click();
   await page.keyboard.press("ControlOrMeta+v");
@@ -438,7 +438,7 @@ test("uses a login for this run only when Save to Vault is turned off on its car
   await expect(saveToVault).toBeChecked();
   await expect(form.getByRole("button", { name: "Save", exact: true })).toBeVisible();
 
-  const username = form.getByLabel("Username", { exact: true });
+  const username = form.getByLabel("Email or username", { exact: true });
   const password = `fake-login-password-${stamp}`;
   await username.fill(`fake-user-${stamp}@example.test`);
   await form.getByLabel("Password", { exact: true }).fill(password);

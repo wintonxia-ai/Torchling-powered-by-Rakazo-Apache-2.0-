@@ -5,6 +5,7 @@ import {
   supplementalInstructions,
   toolRequiresExplicitApproval,
 } from "@rakazo/core";
+import { companyWorkspaceOrg } from "@rakazo/db";
 import { MODEL_CANNOT_SEE_MESSAGE } from "../../models/model-vision.prompt.js";
 import { currentAccess } from "../../stage-a/access/dispatch-guard.js";
 import { platformFloor } from "../../stage-a/access/position.prompt.js";
@@ -225,6 +226,11 @@ function secretGuidance(disabled?: ReadonlySet<string>): string[] {
     clauses.push(
       `Use request_secret with a credential destination to save reusable API credentials, or with auth type login when the user wants a website login saved${fill}. When your shell commands need a secret value, use request_secret with auth type command; it is exported as the environment variable that request_secret and list_secrets report.`,
     );
+    if (companyWorkspaceOrg()) {
+      clauses.push(
+        '当用户要求保存或记住网站密码、账号登录信息、API Key 或密钥时，无论是否开启云电脑，都必须主动调用 request_secret 弹出加密安全表单让用户填写：保存网站登录用 authType "login"，保存 API 凭据用 credential。严禁引导用户在聊天正文发送明文密码。如用户未提供网站域名，先简短问清站点或用途后再调用 request_secret。',
+      );
+    }
   }
   if (builtinOffered(disabled, "request_secret") && builtinOffered(disabled, "browser_act")) {
     clauses.push(

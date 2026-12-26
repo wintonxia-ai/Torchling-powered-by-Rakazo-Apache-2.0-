@@ -1150,7 +1150,8 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
             const sources = await currentSources(ctx);
             guardSources(sources, args);
             const rules = currentPolicy(sources);
-            const personal = mountedPersonalTool(ctx, currentStep(), input.name);
+            const personalMounted = mountedPersonalTool(ctx, currentStep(), input.name);
+            const personal = Boolean(item.personal) && personalMounted;
             const serviceWebSearch =
               !item.isProjectBot &&
               ctx.scope.channel === "service" &&
@@ -1158,13 +1159,13 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
               currentStep().tools.some((t) =>
                 isCanonicalServiceWebSearch(ctx.scope.channel, item.isProjectBot, t),
               );
-            if (
-              isPersonalTool(input.name) &&
-              !serviceWebSearch &&
-              (!personal || !(await item.personal?.current(input.name, args, client)))
-            )
-              throw Error("个人工具授权已失效");
             const bounded = paid?.permits(input.name) && (await paid.current(input.name));
+            if (isPersonalTool(input.name) && !serviceWebSearch) {
+              if (item.personal) {
+                if (!personal || !(await item.personal.current(input.name, args, client)))
+                  throw Error("个人工具授权已失效");
+              } else if (!bounded) throw Error("个人工具授权已失效");
+            }
             const storageRead =
               !item.isProjectBot &&
               (ctx.scope.channel === "native" || ctx.scope.channel === "supervision") &&

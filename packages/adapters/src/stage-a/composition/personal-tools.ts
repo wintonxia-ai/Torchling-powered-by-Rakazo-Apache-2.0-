@@ -39,6 +39,8 @@ export const personalReads: ReadonlySet<string> = new Set([
   "message_user",
   "render_plot",
   "run_subagent",
+  // Names only. Never add this to helperReads: a background helper must not enumerate credentials.
+  "list_secrets",
 ]);
 export const personalWrites: ReadonlySet<string> = new Set([
   ...nativeWrites,
@@ -54,6 +56,8 @@ export const personalWrites: ReadonlySet<string> = new Set([
   "scratchpad_complete",
   "scratchpad_remove",
   "space_write",
+  "request_secret",
+  "forget_secret",
 ]);
 export const localComputerTools: ReadonlySet<string> = new Set([
   "user_computer_list",

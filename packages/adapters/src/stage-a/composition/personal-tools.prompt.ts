@@ -15,6 +15,9 @@ export function personalToolInstruction(tools: ReadonlyMap<string, unknown>) {
     tools.has("space_write")
       ? "space_write 仅限本人有管理权限的私人微盘。使用授权目录中的微盘 UUID，禁止写入其他空间。"
       : "",
+    tools.has("request_secret")
+      ? '当用户要求保存或记住网站密码、账号登录信息、API Key 或密钥时，无论是否开启云电脑，都必须主动调用 request_secret 弹出加密安全表单让用户填写：保存网站登录用 authType "login"，保存 API 凭据用 credential。严禁引导用户在聊天正文发送明文密码。如用户未提供网站域名，先简短问清站点或用途后再调用 request_secret。'
+      : "",
   ]
     .filter(Boolean)
     .join("\n");

@@ -5980,6 +5980,10 @@ msgstr "Email"
 msgid "Email address"
 msgstr "Email address"
 
+#: apps/web/src/components/messages/SecretAskCard.tsx
+msgid "Email or username"
+msgstr "Email or username"
+
 #: packages/i18n/src/user-error.ts
 msgid "Email is not allowed to register"
 msgstr "Email is not allowed to register"
@@ -11929,6 +11933,10 @@ msgstr "Silence notifications"
 #: apps/web/src/components/vault/VaultItemEditor.tsx
 msgid "Site"
 msgstr "Site"
+
+#: apps/web/src/components/vault/VaultItemEditor.tsx
+msgid "Site / URL"
+msgstr "Site / URL"
 
 #: apps/mobile/app/computer.tsx
 #: apps/web/src/pages/shell/computers/computer-overlay.tsx

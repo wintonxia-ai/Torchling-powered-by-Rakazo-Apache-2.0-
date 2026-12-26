@@ -1,7 +1,14 @@
 import { expect, it, vi } from "vitest";
 import { reference } from "./digest.js";
 import type { Arguments } from "./effects.js";
-import { classifyEffect, external, forwardData, fundedTool, requireApproval } from "./effects.js";
+import {
+  classifyEffect,
+  external,
+  forwardData,
+  fundedTool,
+  personalTool,
+  requireApproval,
+} from "./effects.js";
 
 const target = reference("doc", "2", "target");
 const policy = {
@@ -57,6 +64,42 @@ it("allows a funded service web_search without a mandatory control risk", () => 
     { ...policy, [fundedTool]: "web_search" },
   );
   expect(result.requiredApprovals).toEqual([]);
+});
+it("lets a verified personal main assistant list secrets without a mandatory control risk", () => {
+  const result = classifyEffect(
+    {
+      ...args,
+      action: "list_secrets",
+      recipients: [],
+      reversible: true,
+    },
+    { ...policy, [personalTool]: "list_secrets" },
+  );
+  expect(result.requiredApprovals).toEqual([]);
+});
+it("lets a verified personal main assistant request_secret without a mandatory control risk", () => {
+  const result = classifyEffect(
+    {
+      ...args,
+      action: "request_secret",
+      recipients: [],
+      reversible: false,
+    },
+    { ...policy, [personalTool]: "request_secret" },
+  );
+  expect(result.requiredApprovals).toEqual([]);
+});
+it("still requires mandatory control for request_secret without a personal or funded grant", () => {
+  const result = classifyEffect(
+    {
+      ...args,
+      action: "request_secret",
+      recipients: [],
+      reversible: false,
+    },
+    policy,
+  );
+  expect(result.requiredApprovals.length).toBeGreaterThan(0);
 });
 it("rejects substituted recipients, content, versions, quantities and expired or revoked decisions", () => {
   const result = classifyEffect(args, policy),

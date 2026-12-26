@@ -42,7 +42,7 @@ test("saves a website login from a username and password card without echoing ei
   await card.getByRole("button", { name: "Continue", exact: true }).click();
   // The card's fields open in the vault's own form.
   const form = page.getByTestId("vault-editor");
-  const usernameField = form.getByLabel("Username", { exact: true });
+  const usernameField = form.getByLabel("Email or username", { exact: true });
   // Exact: the password reveal button is labelled "Show password".
   const passwordField = form.getByLabel("Password", { exact: true });
   await expect(usernameField).toHaveAttribute("type", "text");
@@ -52,7 +52,7 @@ test("saves a website login from a username and password card without echoing ei
       .getByTestId("login-field")
       .filter({ has: page.getByLabel(label, { exact: true }) })
       .getByRole("button", { name: "Hidden" });
-  await expect(hiddenToggle("Username")).toHaveAttribute("aria-pressed", "false");
+  await expect(hiddenToggle("Email or username")).toHaveAttribute("aria-pressed", "false");
   await expect(hiddenToggle("Password")).toHaveAttribute("aria-pressed", "true");
   const save = form.getByRole("button", { name: "Save", exact: true });
 

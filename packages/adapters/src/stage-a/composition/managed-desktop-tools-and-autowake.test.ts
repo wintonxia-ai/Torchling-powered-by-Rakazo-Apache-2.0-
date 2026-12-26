@@ -1251,6 +1251,8 @@ describe("M-11 & M-25: managed desktop tools, WeDrive auto-wake suppression, and
     expect(mountedNames.has("enter_computer_mode")).toBe(true);
     expect(mountedNames.has("browser_act")).toBe(true);
     expect(mountedNames.has("request_secret")).toBe(true);
+    expect(paid?.main.filter((t) => t.name === "request_secret")).toHaveLength(1);
+    expect(paid?.main.filter((t) => t.name === "list_secrets")).toHaveLength(1);
     expect(mountedNames.has("shell")).toBe(true);
   });
 
