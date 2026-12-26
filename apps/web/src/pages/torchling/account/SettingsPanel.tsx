@@ -17,6 +17,7 @@ import { homeOrganization } from "../../../shell-v3/home-organization";
 import { useWorkspaceHome } from "../../../shell-v3/workspace-context";
 import { GeneralSettingsPanels } from "../../settings/AccountSettingsOverlay";
 import { MemorySettingsOverlay } from "../../settings/MemorySettingsOverlay";
+import { ProactiveQuietHoursPanel } from "../../settings/ProactiveQuietHoursPanel";
 import { VoiceSettingsOverlay } from "../../settings/VoiceSettingsOverlay";
 import { workspaceControls } from "../../shell/workspace-controls";
 import type { AccountActions } from "./AccountPanel";
@@ -186,6 +187,7 @@ export function SettingsPanel({ page, user, onEditAccount, onBusyChange, onClose
             : undefined
         }
       />
+      {access.governed && <ProactiveQuietHoursPanel />}
       <SettingsGroup>
         {admin && (
           <SettingsListRow label={t`智能权限`} onClick={() => go("/w/manage/permissions")} />

@@ -1,5 +1,7 @@
+import { useLingui } from "@lingui/react/macro";
+import { SectionHeading } from "@rakazo/ui-web";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { ChevronRight } from "lucide-react";
+import { BellRing, ChevronRight, Newspaper } from "lucide-react";
 import { Link } from "react-router-dom";
 import { spaceQueries, useQueryUserId } from "../../../../lib/query/query";
 import type { RpcClient } from "../../../../lib/query/rpc";
@@ -60,6 +62,7 @@ export function UnifiedActionInbox({
   decisions: WorkDecisionRecord[];
   onOpen: (item: WorkDecisionRecord) => void;
 }) {
+  const { t } = useLingui();
   const uid = useQueryUserId();
   const cache = useQueryClient();
   const queries = spaces.map(({ id }) => ({
@@ -96,28 +99,49 @@ export function UnifiedActionInbox({
   const approvals = collect("decide");
   const fixes = collect("fix");
   const suggestions = collect("suggest");
-  if (!decisions.length && !approvals.length && !fixes.length && !suggestions.length) return null;
+  // The native "fix" queue contains paused, failed or stuck routines, not routine digests.
+  const urgent = decisions.length + approvals.length + fixes.length;
+  if (!urgent && !suggestions.length) return null;
   return (
     <section aria-label="待处理收件箱" className="grid min-w-0 gap-3">
-      <NeedsMeInbox
-        items={decisions}
-        onOpen={onOpen}
-        extra={approvals.length ? <ActionRows items={approvals} /> : null}
-      />
-      {(
-        [
-          ["需要修复", fixes],
-          ["Bot 建议", suggestions],
-        ] as const
-      ).map(([label, items]) =>
-        items.length ? (
-          <section key={label} aria-label={label} className="min-w-0 rounded-xl bg-card p-2">
-            <h3 className="px-3 pt-2 pb-1 text-body-lg font-semibold">{label}</h3>
-            <div className="max-h-72 overflow-y-auto">
-              <ActionRows items={items} />
-            </div>
-          </section>
-        ) : null,
+      {urgent > 0 && (
+        <section
+          aria-label={t`L2 紧急拍板`}
+          className="grid min-w-0 gap-2 border-s-2 border-action-fill ps-2"
+        >
+          <SectionHeading as="h2" className="flex items-center gap-2 text-action-fill">
+            <BellRing aria-hidden size={16} />
+            {t`L2 紧急拍板`}
+          </SectionHeading>
+          <NeedsMeInbox
+            items={decisions}
+            onOpen={onOpen}
+            extra={approvals.length ? <ActionRows items={approvals} /> : null}
+          />
+          {fixes.length > 0 && (
+            <section aria-label={t`需要修复`} className="min-w-0 rounded-xl bg-card p-2">
+              <SectionHeading className="px-3 pt-2 pb-1">{t`需要修复`}</SectionHeading>
+              <div className="max-h-72 overflow-y-auto">
+                <ActionRows items={fixes} />
+              </div>
+            </section>
+          )}
+        </section>
+      )}
+      {suggestions.length > 0 && (
+        <section aria-label={t`L1 早晚报汇总`} className="min-w-0 rounded-xl bg-muted/50 p-2">
+          <SectionHeading
+            as="h2"
+            variant="label"
+            className="flex items-center gap-2 px-3 pt-2 pb-1"
+          >
+            <Newspaper aria-hidden size={16} />
+            {t`L1 早晚报汇总`}
+          </SectionHeading>
+          <div className="max-h-72 overflow-y-auto">
+            <ActionRows items={suggestions} />
+          </div>
+        </section>
       )}
     </section>
   );
