@@ -4,7 +4,7 @@ import { getLogger } from "@rakazo/logging";
 type BindReview = ReturnType<typeof phaseOneRuntime>;
 
 import { resolveBotAvatarSet } from "@rakazo/contracts";
-import type { AiTeamLifecycle, Prisma, PrismaClient } from "@rakazo/db";
+import type { AiTeamLifecycle, Pool, Prisma, PrismaClient } from "@rakazo/db";
 import {
   appointOnCreate,
   createAiMemberBot,
@@ -20,6 +20,7 @@ import { proposeTeamMember } from "../organization/ai-team-members.js";
 import { activateBlueprintInEvolutionTx } from "../stage-a/evolution/blueprint-activate.js";
 import type { Session, SessionFor } from "../torchling-customer/http.js";
 import { body, internal, reject, respond } from "../torchling-customer/http.js";
+import { ensureOrganizationGroup } from "../torchling-groups/index.js";
 import { botSeed, design, family, platformCatalog, validDesign } from "./catalog.js";
 import { compatible, guardLegacy, libraryCommand } from "./public-library/apply.js";
 import { v2 } from "./public-library/schema.js";
@@ -373,6 +374,7 @@ export async function executeStudio(
   input: z.infer<typeof command>,
   evolutionDb?: PrismaClient,
   bindReview?: BindReview,
+  groupPool?: Pool,
 ) {
   const result = await db.$transaction((tx) => studio(tx, org, session, input), { timeout: 30000 });
   if (
@@ -384,6 +386,21 @@ export async function executeStudio(
     input.target.type === "team"
       ? z.object({ id: z.uuid(), space: key }).parse(result)
       : { id: input.target.team, space: session.actor.spaceId };
+  if (input.target.type === "team" && groupPool) {
+    try {
+      await ensureOrganizationGroup(
+        groupPool,
+        db,
+        { org, spaceId: space, userId: session.actor.userId },
+        id,
+      );
+    } catch (error) {
+      getLogger().warn("ai_organization.default_group_failed", {
+        teamId: id,
+        reason: error instanceof Error ? error.name : "unknown",
+      });
+    }
+  }
   const pending = {
     ...result,
     id,
@@ -437,13 +454,14 @@ export function studioRoutes(
   org: string,
   evolutionDb?: PrismaClient,
   bindReview?: BindReview,
+  groupPool?: Pool,
 ) {
   const router = new Hono();
   router.post("/api/v1/torchling/org/studio", (c) =>
     respond(c, origin, () =>
       internal(c.req.raw, sessionFor, async (session) => {
         const input = await body(c.req.raw, command, 220000);
-        return executeStudio(db, org, session, input, evolutionDb, bindReview);
+        return executeStudio(db, org, session, input, evolutionDb, bindReview, groupPool);
       }),
     ),
   );

@@ -127,8 +127,10 @@ it("pins a private launch to the enterprise directory through candidate reads, s
     String(url).startsWith("/api/torchling/groups"),
   );
   expect(calls.some(([, init]) => init?.method === "POST")).toBe(true);
-  for (const [, init] of calls)
-    expect(new Headers(init?.headers).get("x-rakazo-space-id")).toBe("company");
+  for (const [url, init] of calls)
+    expect(new Headers(init?.headers).get("x-rakazo-space-id")).toBe(
+      url === "/api/torchling/groups/inbox" ? null : "company",
+    );
   expect(root.queryClient.getQueryData(["torchling", "groups", "me", "home"])).toBeUndefined();
 });
 it("preserves explicit projects and does not infer a group from an unknown space or ambiguous directory", () => {
@@ -139,7 +141,9 @@ it("preserves explicit projects and does not infer a group from an unknown space
 it("requires selection when only projects are available", async () => {
   await openGroups([home, project]);
   expect(document.body.textContent).toContain("没有可用的企业共享空间");
-  expect(request.mock.calls.some(([url]) => String(url).includes("/groups"))).toBe(false);
+  expect(
+    request.mock.calls.filter(([url]) => String(url).includes("/groups")).map(([url]) => url),
+  ).toEqual(["/api/torchling/groups/inbox"]);
   await click(project.name);
   await until(() =>
     expect(

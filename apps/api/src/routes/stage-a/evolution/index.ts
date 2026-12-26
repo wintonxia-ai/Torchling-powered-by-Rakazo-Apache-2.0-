@@ -685,7 +685,6 @@ async function respond(
               undefined,
               { org: config.org, spaceId, userId },
               teamId,
-              session.sessionId,
             );
           } catch {
             // The proposal already committed. The owner's next inbox read can retry.

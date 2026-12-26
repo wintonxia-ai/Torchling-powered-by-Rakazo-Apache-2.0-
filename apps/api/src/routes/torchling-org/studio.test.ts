@@ -24,16 +24,19 @@ it("never accepts a service archive without the retirement receipt and confirmat
     .mockResolvedValueOnce([{ value: false }])
     .mockResolvedValueOnce([{ value: "CONFLICT" }])
     .mockResolvedValueOnce([{ value: true }]);
+  const notify = vi.fn().mockResolvedValue(1);
   const archive = () =>
     studio(
-      { $queryRaw: query } as unknown as Prisma.TransactionClient,
+      { $queryRaw: query, $executeRaw: notify } as unknown as Prisma.TransactionClient,
       "org",
       { sessionId: "session" } as Session,
       command.parse(input),
     );
   await expect(archive()).rejects.toMatchObject({ kind: "FORBIDDEN" });
   await expect(archive()).rejects.toMatchObject({ kind: "CONFLICT" });
+  expect(notify).not.toHaveBeenCalled();
   await expect(archive()).resolves.toEqual({ archived: true });
+  expect(notify).toHaveBeenCalledTimes(1);
 });
 describe("organization library", () => {
   it("offers four editable families backed by real bot and role identities", () => {

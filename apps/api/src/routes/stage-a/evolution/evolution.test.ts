@@ -635,7 +635,6 @@ function inboxFixture() {
           { id: "u", member_key: "owner", space_name: "小组", ai_org: true, can_create: true },
         ],
       };
-    if (sql.includes("org_member_directory")) return { rows: seats };
     if (sql.includes("ai_org_members")) {
       expect(params).toEqual(["o", spaceId, "u", true]);
       expect(sql).toContain("a.owner_id=$3");
@@ -784,9 +783,11 @@ it("creates the group after a confirmed proposal commits and deduplicates confir
       });
     expect(await (await confirm()).json()).toMatchObject({ applied: true, kind: snapshot.kind });
     expect(committed).toHaveBeenCalledBefore(query);
-    expect(query).toHaveBeenCalledWith(expect.stringContaining("org_member_directory"), [
-      session.sessionId,
-      team,
+    expect(query).toHaveBeenCalledWith(expect.stringContaining("ai_org_members"), [
+      "o",
+      spaceId,
+      session.actor.userId,
+      true,
     ]);
     expect((await confirm()).status).toBe(200);
     expect(admitted).toHaveLength(4);

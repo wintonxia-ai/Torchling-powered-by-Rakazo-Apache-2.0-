@@ -124,7 +124,7 @@ export function orgRoutes(origin: string, sessionFor: SessionFor, store: OrgStor
 
 export function mountTorchlingOrg(
   app: Hono,
-  _jobPool: Pool,
+  jobPool: Pool,
   origin: string,
   prisma: PrismaClient,
   sessionFor: SessionFor,
@@ -136,7 +136,7 @@ export function mountTorchlingOrg(
   const bindReview =
     live && evolutionDb
       ? phaseOneRuntime({
-          pool: _jobPool,
+          pool: jobPool,
           org,
           signal: live.signal,
           key: live.key,
@@ -145,7 +145,7 @@ export function mountTorchlingOrg(
       : undefined;
   app.route(
     "/",
-    studioRoutes(new URL(origin).origin, sessionFor, prisma, org, evolutionDb, bindReview),
+    studioRoutes(new URL(origin).origin, sessionFor, prisma, org, evolutionDb, bindReview, jobPool),
   );
   app.route("/", orgRoutes(new URL(origin).origin, sessionFor, orgStore(prisma, org)));
 }

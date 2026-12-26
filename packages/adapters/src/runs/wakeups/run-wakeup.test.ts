@@ -2,13 +2,31 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import type { BackgroundJobHandlers, JobPublisher, JobQueueOrder } from "@rakazo/adapter-kit";
 import { runContinueJob } from "@rakazo/adapter-kit";
+import { createFailClosedStageAPorts, ExecutionContextSchema } from "@rakazo/contracts/stage-a";
 import { deferred, flush } from "@rakazo/core/test-async";
 import type { PrismaClient } from "@rakazo/db";
 import { currentDbContext } from "@rakazo/db";
 import { createLogger, createTestSink, installLogger } from "@rakazo/logging";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { InMemoryRealtimeFanout } from "../../notifications/realtime.js";
+import {
+  checkAction,
+  nativeApprovalId,
+  withApprovedTool,
+} from "../../stage-a/access/check-action.js";
+import { currentAccess, withAuthorizedTurn } from "../../stage-a/access/dispatch-guard.js";
+import {
+  action,
+  facts,
+  scope,
+  signal,
+  step,
+  subject,
+  trace,
+} from "../../stage-a/access/fixture.js";
+import { systemSlot } from "../../stage-a/access/position.prompt.js";
 import { RunExecutionHost } from "../lifecycle/run-execution.js";
+import { InMemoryJobQueue } from "./in-memory-job-queue.js";
 import {
   drainRuns,
   RUN_DRAIN_MS,
@@ -76,6 +94,69 @@ function fixture() {
     queueHealth,
   };
 }
+
+function parentTurn(work: () => Promise<void>) {
+  const effect = action("tool");
+  const permission = checkAction(subject, effect, facts(effect));
+  const { actorMode: _, ...base } = subject;
+  const ctx = ExecutionContextSchema.parse({ ...base, permission });
+  const initial = { ctx, step: step(ctx), system: systemSlot(ctx, step(ctx)) };
+  return withAuthorizedTurn(
+    {
+      initial,
+      signal,
+      ports: createFailClosedStageAPorts(),
+      decode: vi.fn(),
+      classify: vi.fn(),
+    },
+    () =>
+      withApprovedTool("proof", trace.runId, scope, permission, async () => {
+        const parent = currentAccess(trace.runId);
+        expect(parent).toBeDefined();
+        expect(nativeApprovalId(trace.runId, effect.operationId)).toBe("proof");
+        await work();
+        expect(currentAccess(trace.runId)).toBe(parent);
+        expect(nativeApprovalId(trace.runId, effect.operationId)).toBe("proof");
+      }),
+  );
+}
+
+function childProbe() {
+  const seen = vi.fn();
+  const handlers = {
+    "run.continue": async ({ runId }) => {
+      await Promise.resolve();
+      seen(runId, currentAccess(runId), nativeApprovalId(trace.runId, "op"));
+    },
+  } as BackgroundJobHandlers;
+  return { handlers, seen };
+}
+
+it("isolates a delegated run from the originating turn and its native approval", async () => {
+  const { starter } = fixture();
+  const { handlers, seen } = childProbe();
+  starter.attach(handlers);
+  await parentTurn(async () => {
+    starter.start("child");
+    await starter.stop();
+    expect(seen).toHaveBeenCalledWith("child", undefined, undefined);
+  });
+});
+
+it.each([0, 25])("isolates in-memory dispatch after %i ms", async (delay) => {
+  const jobs = new InMemoryJobQueue();
+  const { handlers, seen } = childProbe();
+  await jobs.start(handlers);
+  try {
+    await parentTurn(async () => {
+      await jobs.enqueue({ ...runContinueJob("child"), availableAt: new Date(Date.now() + delay) });
+      await vi.waitFor(() => expect(seen).toHaveBeenCalledWith("child", undefined, undefined));
+      expect(jobs.failureCounts()).toEqual([]);
+    });
+  } finally {
+    await jobs.stop();
+  }
+});
 
 describe("durable direct run wakeups", () => {
   it("keeps scanning under capacity pressure and considers new chats before timer backlog", async () => {

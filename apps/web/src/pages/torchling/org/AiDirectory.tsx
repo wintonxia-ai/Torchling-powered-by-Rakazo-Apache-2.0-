@@ -21,6 +21,7 @@ import { Ellipsis, Pencil, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Notice } from "../../../components/Notice";
+import { SpaLink } from "../../../components/SpaLink";
 import { TorchlingModal } from "../../../components/TorchlingModal";
 import { OrgCreator } from "../../../shell-v3/workbench/OrgCreator";
 import { usePrivateBotCreation } from "../../../shell-v3/workbench/private-bot";
@@ -617,6 +618,16 @@ function Directory({
               onClick={() => setAction("rename")}
             >
               <Pencil />
+            </Button>
+          )}
+          {team && !isTeamPaused(team) && (
+            <Button
+              size="sm"
+              variant="outline"
+              nativeButton={false}
+              render={<SpaLink to={`/w/messages?spaceId=${encodeURIComponent(team.space)}`} />}
+            >
+              组织群聊
             </Button>
           )}
           {selected === "private" && creation.open && (

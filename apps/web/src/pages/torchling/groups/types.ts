@@ -23,7 +23,9 @@ export interface Cursor {
   muted: boolean;
 }
 
-export interface Group {
+export interface GroupSummary {
+  spaceId?: string;
+  spaceName?: string;
   groupId: Id;
   threadId: Id;
   name: string;
@@ -33,9 +35,13 @@ export interface Group {
   unread: number;
 }
 
+export type Group = GroupSummary;
+
 export type InviteState = "pending" | "accepted" | "declined" | "withdrawn" | "expired";
 
 export interface Invitation {
+  spaceId?: string;
+  spaceName?: string;
   inviteId: UUID;
   groupId: Id;
   groupName: string;
@@ -58,6 +64,8 @@ export interface List {
   items: Group[];
   invitations: Invitation[];
 }
+
+export type InboxList = Omit<List, "space">;
 
 export interface Created {
   groupId: Id;

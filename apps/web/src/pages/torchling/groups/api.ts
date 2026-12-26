@@ -2,6 +2,7 @@ import type {
   Created,
   CreateGroupInput,
   Detail,
+  InboxList,
   Invitation,
   InviteInput,
   List,
@@ -39,30 +40,47 @@ export class GroupConflictError extends GroupApiError {
 
 let activeSpaceId: string | null = null;
 
-export function setActiveSpaceId(id: string | null) {
+// Only the active Messages slot supplies these authorized cross-space targets.
+const inboxSpaces = new Map<string, string>();
+let refreshInbox: (() => void) | undefined;
+export function setActiveSpaceId(id: string | null, inbox?: InboxList, refresh?: () => void) {
   activeSpaceId = id;
+  refreshInbox = refresh;
+  inboxSpaces.clear();
+  for (const group of inbox?.items ?? [])
+    if (group.spaceId) inboxSpaces.set(group.groupId, group.spaceId);
+  for (const invite of inbox?.invitations ?? [])
+    if (invite.spaceId) inboxSpaces.set(invite.inviteId, invite.spaceId);
 }
 
-function buildHeaders(explicit?: string): Record<string, string> {
+function buildHeaders(explicit?: string | null): Record<string, string> {
   const h: Record<string, string> = { "content-type": "application/json" };
   const spaceId =
-    explicit ?? activeSpaceId ?? new URLSearchParams(window.location.search).get("spaceId");
+    explicit === undefined
+      ? (activeSpaceId ?? new URLSearchParams(window.location.search).get("spaceId"))
+      : explicit;
   if (spaceId) h["x-rakazo-space-id"] = spaceId;
   return h;
 }
 
-async function request<T>(path: string, init?: RequestInit, scope?: string): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, scope?: string | null): Promise<T> {
+  // Keep retries in the original space even when the user switches conversations.
+  const headers = buildHeaders(scope);
+  const refresh = init?.method === "POST" && path ? refreshInbox : undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const r = await fetch(base + path, {
         credentials: "include",
         cache: "no-store",
-        headers: buildHeaders(scope),
+        headers,
         ...init,
         // The server parses every JSON POST, including decisions with no fields.
         body: init?.method === "POST" ? (init.body ?? "{}") : init?.body,
       });
-      if (r.ok) return r.json() as Promise<T>;
+      if (r.ok) {
+        refresh?.();
+        return r.json() as Promise<T>;
+      }
       let message = "操作失败，请稍后重试。";
       let code: string | undefined;
       try {
@@ -93,6 +111,10 @@ function enc(s: string): string {
 
 export function listGroups(): Promise<List> {
   return request<List>("");
+}
+
+export function listInboxGroups(signal?: AbortSignal): Promise<InboxList> {
+  return request<InboxList>("/inbox", { signal }, null);
 }
 
 export function candidates(spaceId: string) {
@@ -157,7 +179,7 @@ export function searchGroup(
   return request<{
     items: Pick<Message, "body" | "messageId" | "createdAt">[];
     nextBeforeSeq: number | null;
-  }>(`/${enc(groupId)}/messages?${params}`, { signal });
+  }>(`/${enc(groupId)}/messages?${params}`, { signal }, inboxSpaces.get(groupId));
 }
 export function getMessage(groupId: string, messageId: string): Promise<Message> {
   return request<Message>(`/${enc(groupId)}/messages/${enc(messageId)}`);
@@ -212,16 +234,16 @@ export function inviteToGroup(groupId: string, input: InviteInput): Promise<Invi
   });
 }
 
-export function acceptInvite(inviteId: string): Promise<Invitation> {
-  return request<Invitation>(`/invites/${enc(inviteId)}/accept`, {
-    method: "POST",
-  });
+function decideInvite(inviteId: string, decision: "accept" | "decline") {
+  const scope = inboxSpaces.get(inviteId);
+  return request<Invitation>(`/invites/${enc(inviteId)}/${decision}`, { method: "POST" }, scope);
+}
+export function acceptInvite(inviteId: string) {
+  return decideInvite(inviteId, "accept");
 }
 
-export function declineInvite(inviteId: string): Promise<Invitation> {
-  return request<Invitation>(`/invites/${enc(inviteId)}/decline`, {
-    method: "POST",
-  });
+export function declineInvite(inviteId: string) {
+  return decideInvite(inviteId, "decline");
 }
 
 export function withdrawInvite(inviteId: string): Promise<Invitation> {

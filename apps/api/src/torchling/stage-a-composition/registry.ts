@@ -58,27 +58,14 @@ export function requestPolicies(org: string, policies: unknown) {
   return evolutionRollout ? { ...billing, evolutionRollout } : billing;
 }
 
-export function bindRequests(
-  app: Hono,
+export function createPhaseOneBind(
   pool: Pool | undefined,
-  sessions: ReturnType<typeof requestSessions>,
   signal: AbortSignal,
   key: string,
   stage?: Deployment,
 ) {
   const org = companyWorkspaceOrg();
-  const { sendRenewedCookies, requestSession: session } = sessions;
-  app.use("*", sendRenewedCookies);
-  // Session and account replies must never be stored by a client or an HTTP cache.
-  for (const path of ["/api/auth/*", "/rpc/*"]) {
-    app.use(path, async (c, next) => {
-      await next();
-      c.header("cache-control", "no-store");
-    });
-  }
   if (!pool || !org || !stage) return;
-  const url = stage.boot?.env.STAGE_A_EVOLUTION_DB_URL;
-  if (url) confirmation.set(app, url);
   const bind = phaseOneRuntime(
     {
       pool,
@@ -91,6 +78,27 @@ export function bindRequests(
     },
     stage.billingUrl,
   );
+  return { bind, runScope: <T>(work: () => Promise<T>) => bind(work) };
+}
+
+export function bindRequests(
+  app: Hono,
+  sessions: ReturnType<typeof requestSessions>,
+  bind: ReturnType<typeof phaseOneRuntime> | undefined,
+  stage?: Deployment,
+) {
+  const { sendRenewedCookies, requestSession: session } = sessions;
+  app.use("*", sendRenewedCookies);
+  // Session and account replies must never be stored by a client or an HTTP cache.
+  for (const path of ["/api/auth/*", "/rpc/*"]) {
+    app.use(path, async (c, next) => {
+      await next();
+      c.header("cache-control", "no-store");
+    });
+  }
+  if (!bind) return;
+  const url = stage?.boot?.env.STAGE_A_EVOLUTION_DB_URL;
+  if (url) confirmation.set(app, url);
   app.use("*", (c, next) => bind(next, () => session(c.req.raw, true)));
   app.post("/rpc/preferences/adoptTimezone", async (c, next) => {
     const current = await session(c.req.raw, true);

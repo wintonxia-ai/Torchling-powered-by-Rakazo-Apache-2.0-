@@ -181,11 +181,19 @@ async function start(
         ],
       });
     if (url === "/api/torchling/groups/candidates") return Response.json({ humans: [], bots: [] });
-    if (url === "/api/torchling/groups")
+    if (url === "/api/torchling/groups" || url === "/api/torchling/groups/inbox")
       return Response.json({
         me: member,
         space: { id: "company" },
-        items: [{ groupId: "g", name: "联络群", active: true }],
+        items: [
+          {
+            groupId: "g",
+            name: "联络群",
+            active: true,
+            spaceId: "company",
+            spaceName: enterprise.name,
+          },
+        ],
         invitations: [],
       });
     if (url === "/api/v1/torchling/bot-access/projects/project/bots")
@@ -522,10 +530,12 @@ function expectAccountScope(sharedGroup = false) {
     expect(router.state.location.search).not.toContain("spaceId");
   }
   for (const [url, init] of request.mock.calls) {
-    if (
-      url === "/api/v1/torchling/torchlink/status" ||
-      url === "/api/torchling/schedule/events/reminders"
-    ) {
+    if (url === "/api/v1/torchling/torchlink/status") {
+      // MailKeepAlive always binds the personal mailbox to the private home.
+      expect(new Headers(init?.headers).get("x-rakazo-space-id")).toBe("home");
+      continue;
+    }
+    if (url === "/api/torchling/schedule/events/reminders") {
       expect(new Headers(init?.headers).get("x-rakazo-space-id")).toBe("company");
       continue;
     }
@@ -533,7 +543,8 @@ function expectAccountScope(sharedGroup = false) {
       expect(new Headers(init?.headers).get("x-rakazo-space-id")).toBe("company");
       continue;
     }
-    expect(url).not.toMatch(/\/torchling\/groups|\/bot-access\/projects/);
+    if (url !== "/api/torchling/groups/inbox")
+      expect(url).not.toMatch(/\/torchling\/groups|\/bot-access\/projects/);
     expect(new Headers(init?.headers).has("x-rakazo-space-id"), url).toBe(false);
   }
   expect(localStorage.getItem("rakazo:space-id")).toBe("home");
@@ -552,7 +563,11 @@ it.each(["/w/messages", "/w/messages?spaceId=home"])(
     await ready(list, "协作小助手");
     expect(host.querySelector(list)?.textContent).toContain("林同事");
     expect(host.textContent).not.toContain(groupHint);
-    expect(request.mock.calls.some(([url]) => url.startsWith("/api/torchling/groups"))).toBe(false);
+    expect(
+      request.mock.calls
+        .filter(([url]) => url.startsWith("/api/torchling/groups"))
+        .map(([url]) => url),
+    ).toEqual(["/api/torchling/groups/inbox"]);
     expectAccountScope();
     await click("同事");
     await click("林同事");

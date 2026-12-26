@@ -456,6 +456,86 @@ describe.runIf(port)("Wave 4D tenant routes", () => {
       }
     });
   });
+  it("creates and repairs only the signed-in member's default groups across visible spaces", async () => {
+    const [personal] = await q(
+      "SELECT space FROM torchling_governance.personal_workspaces WHERE org=$1 AND uid=$2",
+      org,
+      other,
+    );
+    const member = { ...actor, userId: other, spaceId: personal.space };
+    const makeTeam = async (name: string, provision: boolean) => {
+      const teams = new Hono();
+      mountAiOrganizations(
+        teams,
+        runtime.prisma,
+        origin,
+        async () => ({ actor: member, sessionId: other }),
+        provision ? runtime.pool : undefined,
+      );
+      const res = await runAsTenant(member, () =>
+        teams.request("/api/v1/torchling/ai-organizations", {
+          method: "POST",
+          headers: { origin, "content-type": "application/json" },
+          body: JSON.stringify({
+            action: "create",
+            kind: "custom",
+            name,
+            charter: "交付",
+            requestId: randomUUID(),
+            members: [{ template: "BOT-002" }],
+          }),
+        }),
+      );
+      const body = await res.json();
+      expect(res.status, JSON.stringify(body)).toBe(200);
+      const [team] = await q(
+        "SELECT space_id FROM torchling_governance.ai_organizations WHERE org=$1 AND id=$2 AND owner_id=$3",
+        org,
+        body.id,
+        other,
+      );
+      return team.space_id as string;
+    };
+    const inbox = async (principal: typeof actor) => {
+      const groups = new Hono();
+      mountTorchlingGroups(
+        groups,
+        runtime.pool,
+        origin,
+        runtime.prisma,
+        async () => ({ actor: principal }),
+        {} as Parameters<typeof mountTorchlingGroups>[5],
+      );
+      const res = await groups.request("/api/torchling/groups/inbox");
+      const page = await res.json();
+      expect(res.status, JSON.stringify(page)).toBe(200);
+      expect(page.me.id).toBe(principal.userId);
+      return page.items as { groupId: string; spaceId: string; spaceName: string }[];
+    };
+    const spaces = async () =>
+      (
+        await q(
+          "SELECT space_id FROM torchling_governance.group_conversations WHERE org=$1 AND creator_id=$2",
+          org,
+          other,
+        )
+      )
+        .map((row) => row.space_id)
+        .sort();
+    const first = await makeTeam("成员新建", true);
+    const second = await makeTeam("成员存量甲", false);
+    const third = await makeTeam("成员存量乙", false);
+    const expected = [first, second, third].sort();
+    expect(await spaces()).toEqual([first]);
+    expect((await inbox(actor)).some((g) => expected.includes(g.spaceId))).toBe(false);
+    expect(await spaces()).toEqual([first]);
+    const page = await inbox(member);
+    expect(page.map((g) => g.spaceId).sort()).toEqual(expected);
+    expect(page.every((g) => g.spaceName && g.groupId)).toBe(true);
+    expect(await inbox(member)).toEqual(page);
+    expect(await spaces()).toEqual(expected);
+    expect((await inbox(actor)).some((g) => expected.includes(g.spaceId))).toBe(false);
+  });
   it("keeps the organization on group failure and repairs it on retry", async () => {
     const failing = new Hono();
     mountAiOrganizations(failing, runtime.prisma, origin, async () => ({ actor, sessionId: sid }), {

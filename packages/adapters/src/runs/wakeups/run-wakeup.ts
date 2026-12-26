@@ -19,6 +19,7 @@ import {
 } from "@rakazo/db";
 import { getLogger, runCorrelatedJob } from "@rakazo/logging";
 import type { Pool } from "pg";
+import { exitAuthorizedTurn } from "../../stage-a/access/dispatch-guard.js";
 import { RunExecutionHost } from "../lifecycle/run-execution.js";
 import { findRunRecoveryBlockers } from "../lifecycle/run-recovery.js";
 
@@ -73,7 +74,10 @@ export class RunStarter {
 
   constructor(
     private readonly realtime: RealtimeFanout,
-    private readonly options: { signal?: AbortSignal } = {},
+    private readonly options: {
+      signal?: AbortSignal;
+      runScope?: <T>(work: () => Promise<T>) => Promise<T>;
+    } = {},
   ) {}
 
   attach(handlers: BackgroundJobHandlers): void {
@@ -143,15 +147,19 @@ export class RunStarter {
     try {
       admitted = await this.executions.execute(
         (execution) =>
-          runCorrelatedJob({
-            name: "run.continue",
-            payload: { runId },
-            run: () =>
-              runAsSystem("run dispatch", () =>
-                dispatchBackgroundJob(handlers, "run.continue", { runId }, execution).finally(() =>
-                  this.finished(runId),
-                ),
-              ),
+          exitAuthorizedTurn(() => {
+            const dispatch = () =>
+              runCorrelatedJob({
+                name: "run.continue",
+                payload: { runId },
+                run: () =>
+                  runAsSystem("run dispatch", () =>
+                    dispatchBackgroundJob(handlers, "run.continue", { runId }, execution).finally(
+                      () => this.finished(runId),
+                    ),
+                  ),
+              });
+            return this.options.runScope ? this.options.runScope(dispatch) : dispatch();
           }),
         { waitForCapacity: false },
       );

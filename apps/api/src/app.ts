@@ -182,7 +182,11 @@ import {
 } from "./torchling/local-browser/index.js";
 import { mountTorchlingPlatform, torchlingRunHooks } from "./torchling/mount.js";
 import type { Deployment } from "./torchling/stage-a-composition/registry.js";
-import { attachLive, bindRequests } from "./torchling/stage-a-composition/registry.js";
+import {
+  attachLive,
+  bindRequests,
+  createPhaseOneBind,
+} from "./torchling/stage-a-composition/registry.js";
 import { upgrade } from "./torchling/stage-a-composition/upgrade.js";
 import { configureRuntime, runtimeHooks } from "./torchling/stage-a-gateway/runtime.js";
 import { mountWebhookHttpRoutes } from "./webhooks/webhook.js";
@@ -313,9 +317,8 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   const boardEvents = createBoardEvents(realtime);
 
   const jobKind = env.wakeupDriver;
-  const inMemoryJobs = jobKind === "memory" ? new InMemoryJobQueue() : undefined;
   let ownedJobPool: Pool | undefined;
-  if (!inMemoryJobs && !created.pool) {
+  if (jobKind !== "memory" && !created.pool) {
     ownedJobPool = createPool(env.databaseUrl, {
       poolMax: parsePositiveInteger(process.env.DB_POOL_MAX, 4),
       applicationName: "rakazo-api-jobs",
@@ -327,7 +330,12 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   if (isolatedDrafts && !jobPool) throw new Error("Isolated project drafts require PostgreSQL");
   const shutdown = new AbortController();
   const runDrain = drainRuns(shutdown.signal, RUN_DRAIN_MS);
-  const runs = inMemoryJobs ? undefined : new RunStarter(realtime, { signal: shutdown.signal });
+  const { bind, runScope } =
+    createPhaseOneBind(jobPool, shutdown.signal, env.encryptionKey, stagePolicies) ?? {};
+  const inMemoryJobs = jobKind === "memory" ? new InMemoryJobQueue(runScope) : undefined;
+  const runs = inMemoryJobs
+    ? undefined
+    : new RunStarter(realtime, { signal: shutdown.signal, runScope });
   const jobs =
     inMemoryJobs ??
     new RunJobPublisher(
@@ -809,7 +817,7 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   );
   const sessions = requestSessions({ auth, prisma });
   const { readSession, requestSession, sessionActor } = sessions;
-  bindRequests(app, jobPool, sessions, shutdown.signal, env.encryptionKey, stagePolicies);
+  bindRequests(app, sessions, bind, stagePolicies);
   mountAppAssociation(app, env);
   if (localEmailEmulator && env.nodeEnv === "development") {
     app.get(

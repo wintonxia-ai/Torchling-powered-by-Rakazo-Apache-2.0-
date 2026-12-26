@@ -28,7 +28,7 @@ import { ConversationPanel, useConversationPanel } from "../pages/torchling/Conv
 import { Dialogue } from "../pages/torchling/Dialogue";
 import { useContentSearch } from "../pages/torchling/DialogueSearch";
 import { DialogueDetails } from "../pages/torchling/dialogue-files";
-import { listGroups, setActiveSpaceId } from "../pages/torchling/groups/api";
+import { GroupApiError, listInboxGroups, setActiveSpaceId } from "../pages/torchling/groups/api";
 import { CreateGroupDialog, GroupsPane, InvitationRow } from "../pages/torchling/groups/GroupsPane";
 import {
   parseLiveMeetingCard,
@@ -69,6 +69,7 @@ export type Contact = Person & {
   kind: ConversationEntry["audience"];
   projectId?: string;
   groupId?: string;
+  spaceId?: string;
 };
 const contactKey = (item: Contact) => `${item.kind}:${item.id}`;
 const keyOf = { human: "person", bot: "bot", group: "group" };
@@ -189,8 +190,14 @@ export function Messages() {
   const liveDraft = useRef(draft);
   const availableProjects = data.spaces.filter((s) => s.kind === "project" && s.id);
   const creationTarget = groupSpace(data.spaces, workspaceId);
+  const collaboration = new Set(
+    data.spaces
+      .filter((s) => s.id && ["shared", "project", "ai-organization"].includes(s.kind))
+      .map((s) => s.id),
+  );
+  const requested = params.get("spaceId");
   const groupSpaceId =
-    activeSpaceId || params.has("group") || filter === "group" ? creationTarget : null;
+    params.has("group") && requested && collaboration.has(requested) ? requested : creationTarget;
   const createSpaceId =
     draft &&
     typeof draft === "object" &&
@@ -210,11 +217,6 @@ export function Messages() {
   }, [draft, createSpaceId]);
   const space = data.spaces.find((s) => s.id === activeSpaceId);
   const project = space?.kind === "project";
-  useLayoutEffect(() => {
-    if (!slotActive) return;
-    setActiveSpaceId(createSpaceId ?? groupSpaceId);
-    return () => setActiveSpaceId(null);
-  }, [createSpaceId, groupSpaceId, slotActive]);
   const recent = useQuery({
     queryKey: ["torchling", "recent", uid, activeSpaceId],
     ...authorizedList,
@@ -233,25 +235,36 @@ export function Messages() {
   });
   useLiveRefresh(() => groups.isEnabled && groups.refetch({ cancelRefetch: false }));
   const groups = useQuery({
-    queryKey: ["torchling", "groups", uid, groupSpaceId],
-    enabled: !!groupSpaceId && (!createSpaceId || createSpaceId === groupSpaceId),
-    queryFn: listGroups,
+    queryKey: ["torchling", "groups-inbox", uid],
+    enabled: slotActive && !!uid && collaboration.size > 0,
+    queryFn: async ({ signal }) => {
+      const page = await listInboxGroups(signal);
+      if (page.me?.id !== uid) throw new GroupApiError("账号已变化", 401);
+      return page;
+    },
     refetchOnWindowFocus: "always",
     ...authorizedList,
-    placeholderData: keepScopedData(uid, groupSpaceId),
   });
-  const groupList =
-    groupSpaceId &&
-    !groups.isError &&
-    groups.data?.me?.id === uid &&
-    groups.data.space?.id === groupSpaceId
-      ? groups.data
-      : undefined;
+  const denied = groups.error instanceof GroupApiError && [401, 403].includes(groups.error.status);
+  const groupList = !groups.isError && groups.data?.me?.id === uid ? groups.data : undefined;
+  const refreshInbox = useCallback(() => {
+    void client.invalidateQueries({ queryKey: ["torchling", "groups-inbox", uid] });
+  }, [client, uid]);
+  useLayoutEffect(() => {
+    if (!slotActive) return;
+    setActiveSpaceId(groupSpaceId, groupList, refreshInbox);
+    return () => setActiveSpaceId(null);
+  }, [groupSpaceId, groupList, slotActive, refreshInbox]);
   const invitations = groupList
     ? [
         ...new Map(
           (groupList.invitations ?? [])
-            .filter((i) => i.state === "pending" && i.target.id === uid)
+            .filter(
+              (i) =>
+                i.state === "pending" &&
+                i.target.id === uid &&
+                collaboration.has(i.spaceId ?? groupSpaceId ?? ""),
+            )
             .map((i) => [i.inviteId, i]),
         ).values(),
       ]
@@ -367,15 +380,18 @@ export function Messages() {
           createdAt: preview?.createdAt,
         };
       }),
-    ...(groupList?.items ?? []).map((g) => ({
-      name: g.name,
-      id: g.groupId,
-      groupId: g.groupId,
-      kind: "group" as const,
-      pinned: g.cursor?.pinned,
-      unread: g.unread,
-      muted: g.cursor?.muted,
-    })),
+    ...(groupList?.items ?? [])
+      .filter((g) => collaboration.has(g.spaceId ?? groupSpaceId ?? ""))
+      .map((g) => ({
+        name: g.name,
+        id: g.groupId,
+        groupId: g.groupId,
+        spaceId: g.spaceId ?? groupSpaceId ?? undefined,
+        kind: "group" as const,
+        pinned: g.cursor?.pinned,
+        unread: g.unread,
+        muted: g.cursor?.muted,
+      })),
   ];
   const prefs = new Map(
     (recent.isError ? [] : (recent.data?.prefs ?? [])).map((p) => [`${p.kind}:${p.target}`, p]),
@@ -446,7 +462,8 @@ export function Messages() {
           ? visible.find((c) => !c.retired && (c.createdAt || c.summary))
           : undefined));
   const target = (c: Contact) => {
-    const spaceId = c.kind === "group" ? groupSpaceId : (c.projectId ?? activeSpaceId);
+    const spaceId =
+      c.kind === "group" ? (c.spaceId ?? groupSpaceId) : (c.projectId ?? activeSpaceId);
     return { [keyOf[c.kind]]: c.id, ...(spaceId ? { spaceId } : {}) };
   };
   const group = !reviewing && params.has("group");
@@ -457,7 +474,8 @@ export function Messages() {
     else set({ group: "" });
     compose(false);
   };
-  const groupUnavailable = !groupSpaceId && (group || filter === "group");
+  const groupUnavailable =
+    (group && (!groupSpaceId || denied)) || (filter === "group" && !collaboration.size);
   const open = (c: Contact) => {
     if (panel.compact) panel.setOpen(false);
     if (c.retired) expand(true);
@@ -466,15 +484,16 @@ export function Messages() {
     search("");
     compose(false);
   };
-  if (slotActive && group && groupSpaceId && params.get("spaceId") !== groupSpaceId)
-    return (
-      <Navigate
-        replace
-        to={{
-          search: new URLSearchParams([...params, ["spaceId", groupSpaceId]]).toString(),
-        }}
-      />
-    );
+  if (
+    slotActive &&
+    group &&
+    groupSpaceId &&
+    (requested !== groupSpaceId || params.getAll("spaceId").length !== 1)
+  ) {
+    const next = new URLSearchParams(params);
+    next.set("spaceId", groupSpaceId);
+    return <Navigate replace to={{ search: next.toString() }} />;
+  }
   if (slotActive && automatic && active)
     return <Navigate replace to={{ search: new URLSearchParams(target(active)).toString() }} />;
   const actions = (
@@ -575,9 +594,13 @@ export function Messages() {
           )}
         <div className="min-h-0 flex-1 space-y-1 overflow-y-auto">
           {(filter === "all" || filter === "group") &&
-            groupSpaceId &&
             invitations.map((inv) => (
-              <InvitationRow key={inv.inviteId} uid={uid} spaceId={groupSpaceId} inv={inv} />
+              <InvitationRow
+                key={inv.inviteId}
+                uid={uid}
+                spaceId={inv.spaceId ?? groupSpaceId ?? ""}
+                inv={inv}
+              />
             ))}
           {groupUnavailable && !split && (
             <p role="status" className="p-4 text-body-sm text-muted-foreground">
@@ -1004,6 +1027,7 @@ export function Messages() {
             setDraft(null);
             search("");
             choose("group");
+            refreshInbox();
             void client.invalidateQueries({
               queryKey: ["torchling", "groups", uid, createSpaceId],
               refetchType: "none",

@@ -12,6 +12,7 @@ import type {
 import { dispatchBackgroundJob } from "@rakazo/adapter-kit";
 import { runAsSystem } from "@rakazo/db";
 import { runCorrelatedJob, unwrapJobPayload, wrapJobPayload } from "@rakazo/logging";
+import { exitAuthorizedTurn } from "../../stage-a/access/dispatch-guard.js";
 import type { OrderedJob } from "./named-queue-order.js";
 import { headFollowers, isFollowerPayload, queuedAhead } from "./named-queue-order.js";
 
@@ -27,10 +28,15 @@ export function dispatchJob(
   payload: unknown,
   execution?: BackgroundJobExecution,
   attempt?: BackgroundJobAttempt,
+  runScope?: <T>(work: () => Promise<T>) => Promise<T>,
 ) {
-  return runAsSystem(`background job ${name}`, () =>
-    dispatchBackgroundJob(handlers, name, payload, execution, attempt),
-  );
+  return exitAuthorizedTurn(() => {
+    const dispatch = () =>
+      runAsSystem(`background job ${name}`, () =>
+        dispatchBackgroundJob(handlers, name, payload, execution, attempt),
+      );
+    return runScope ? runScope(dispatch) : dispatch();
+  });
 }
 
 const LAST_ATTEMPT = { number: 1, max: 1 } as const;
@@ -80,6 +86,8 @@ export class InMemoryJobQueue implements JobPublisher, JobQueueOrder, JobWorkerH
   private closing = false;
   private acceptingClosingJobs = false;
   private closeRequested = false;
+
+  constructor(private readonly runScope?: <T>(work: () => Promise<T>) => Promise<T>) {}
 
   async enqueue(job: BackgroundJob): Promise<void> {
     const stored = toQueuedJob(job);
@@ -261,7 +269,8 @@ export class InMemoryJobQueue implements JobPublisher, JobQueueOrder, JobWorkerH
       payload: unpacked.payload,
       correlation: unpacked.correlation,
       // Nothing here retries a failed job, so every try is the last one.
-      run: () => dispatchJob(handlers, job.name, unpacked.payload, undefined, LAST_ATTEMPT),
+      run: () =>
+        dispatchJob(handlers, job.name, unpacked.payload, undefined, LAST_ATTEMPT, this.runScope),
     }).catch(() => {
       this.failures.set(job.name, (this.failures.get(job.name) ?? 0) + 1);
     });

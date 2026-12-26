@@ -59,6 +59,7 @@ async function transact<T>(
   try {
     await tx.query("BEGIN ISOLATION LEVEL READ COMMITTED");
     await tx.query("SET LOCAL lock_timeout='2s'");
+    await tx.query("SELECT set_config('app.org_id',$1,true)", [identity.org]);
     const ctx = await authorize(
       tx,
       identity,
@@ -126,30 +127,87 @@ async function createDefaultGroup(ctx: Context, teamId: string, rows: { id: stri
   for (const seat of rows) await invite(ctx, group, { kind: "bot", targetId: seat.id });
 }
 
+async function healAiOrgDefaultGroup(ctx: Context, expectedTeamId?: string) {
+  if (!ctx.aiOrganization || !ctx.createScope) return;
+  // Even a dissolved group owns its request id. Never restore it or re-add removed seats.
+  const seats = await nativeSeats(ctx, true);
+  const teamId = expectedTeamId ?? seats[0]?.teamId;
+  if (teamId && seats.length && seats.every((seat) => seat.teamId === teamId))
+    await createDefaultGroup(ctx, teamId, seats);
+}
+
 export async function ensureOrganizationGroup(
   pool: Pool,
   prisma: PrismaClient | undefined,
   identity: Identity,
   teamId: string,
-  sessionId?: string,
 ) {
-  const { org, spaceId, userId } = identity;
+  const { spaceId, userId } = identity;
   await runAsTenant({ spaceId, userId }, () =>
-    transact(pool, prisma, identity, async (ctx) => {
-      await ctx.tx.query("SELECT set_config('app.org_id',$1,true)", [org]);
-      const rows = sessionId
-        ? (
-            await ctx.tx.query<{ id: string }>(
-              `SELECT d.id FROM torchling_governance.org_member_directory($1,$2::uuid) d
-         WHERE d."membershipKind"='native' ORDER BY d.id`,
-              [sessionId, teamId],
-            )
-          ).rows
-        : (await nativeSeats(ctx, true)).filter((seat) => seat.teamId === teamId);
-      check(ctx.aiOrganization && rows.length, 403);
-      await createDefaultGroup(ctx, teamId, rows);
-    }),
+    transact(pool, prisma, identity, (ctx) => healAiOrgDefaultGroup(ctx, teamId)),
   );
+}
+
+async function inboxSpace(ctx: Context) {
+  check(ctx.createScope, 403);
+  await healAiOrgDefaultGroup(ctx);
+  const { me, items, invitations } = await list(ctx);
+  // Read timestamps only for authorized projections. Keep the single-space response unchanged.
+  const created = new Map<string, number>();
+  if (items.length || invitations.length) {
+    const { rows } = await ctx.tx.query<{ id: string; stamp: number }>(
+      `SELECT group_id AS id, extract(epoch FROM created_at)::float8 AS stamp
+       FROM torchling_governance.group_conversations
+       WHERE org=$1 AND space_id=$2 AND group_id=ANY($3::text[])
+       UNION ALL
+       SELECT invite_id::text, extract(epoch FROM created_at)::float8
+       FROM torchling_governance.group_invites
+       WHERE org=$1 AND space_id=$2 AND invite_id=ANY($4::uuid[])`,
+      [ctx.org, ctx.spaceId, items.map((g) => g.groupId), invitations.map((i) => i.inviteId)],
+    );
+    for (const row of rows) created.set(row.id, row.stamp);
+  }
+  const scope = { spaceId: ctx.space.id, spaceName: ctx.space.name };
+  return {
+    me,
+    items: items.map((g) => ({ ...scope, ...g })),
+    invitations: invitations.map((i) => ({ ...scope, ...i })),
+    created,
+  };
+}
+
+async function inbox(pool: Pool, prisma: PrismaClient, { org, userId }: Identity) {
+  const { rows } = await pool.query<{ id: string }>(
+    `SELECT id,kind,manager FROM torchling_governance.visible_workspaces($1,$2)
+     WHERE kind IN ('shared','project','ai-organization') ORDER BY id`,
+    [org, userId],
+  );
+  const pages: Awaited<ReturnType<typeof inboxSpace>>[] = [];
+  for (const { id: spaceId } of rows) {
+    try {
+      const page = await runAsTenant({ spaceId, userId }, () =>
+        transact(pool, prisma, { org, spaceId, userId }, inboxSpace),
+      );
+      pages.push(page);
+    } catch (error) {
+      if (!(error instanceof GroupError && error.status === 409)) throw error;
+    }
+  }
+  const created = new Map(pages.flatMap((page) => [...page.created]));
+  const newest = (a: string, b: string) =>
+    (created.get(b) ?? 0) - (created.get(a) ?? 0) || a.localeCompare(b);
+  return {
+    me: pages[0]?.me ?? { id: userId, name: "" },
+    items: pages
+      .flatMap((page) => page.items)
+      .sort(
+        (a, b) =>
+          Number(!!b.cursor?.pinned) - Number(!!a.cursor?.pinned) || newest(a.groupId, b.groupId),
+      ),
+    invitations: pages
+      .flatMap((page) => page.invitations)
+      .sort((a, b) => newest(a.inviteId, b.inviteId)),
+  };
 }
 
 async function input(c: HttpContext, webOrigin: string) {
@@ -288,8 +346,8 @@ export function mountTorchlingGroups(
     }
   });
   api.use("*", requestBodyLimit(64 * 1024));
-  const handle =
-    (prepare: (c: HttpContext, body: unknown) => Operation): Handler =>
+  const authenticated =
+    (run: (identity: Identity, c: HttpContext, body: unknown) => Promise<unknown>): Handler =>
     async (c) => {
       try {
         check(
@@ -301,9 +359,9 @@ export function mountTorchlingGroups(
         const { userId, spaceId } = session.actor;
         const space = c.req.header("x-rakazo-space-id");
         check(userId && spaceId && (space === undefined || space === spaceId), 403);
-        const op = prepare(c, await input(c, webOrigin));
+        const body = await input(c, webOrigin);
         const result = await runAsTenant(session.actor, () =>
-          transact(jobPool, prisma, { org, spaceId, userId }, op, dispatch),
+          run({ org, spaceId, userId }, c, body),
         );
         return c.json(result);
       } catch (error) {
@@ -312,6 +370,10 @@ export function mountTorchlingGroups(
         throw error;
       }
     };
+  const handle = (prepare: (c: HttpContext, body: unknown) => Operation) =>
+    authenticated((identity, c, body) =>
+      transact(jobPool, prisma, identity, prepare(c, body), dispatch),
+    );
   const group = (prepare: (c: HttpContext, body: unknown) => GroupOperation) =>
     handle((c, body) => {
       const id = parse(groupId, c.req.param("groupId"));
@@ -330,17 +392,18 @@ export function mountTorchlingGroups(
     });
 
   api.get(
+    "/inbox",
+    authenticated((identity, _, query) => {
+      parse(empty, query);
+      return inbox(jobPool, prisma, identity);
+    }),
+  );
+  api.get(
     "/",
     handle((_, query) => {
       parse(empty, query);
       return async (ctx) => {
-        if (ctx.aiOrganization && ctx.createScope) {
-          // A dissolved default still owns its request id. Never restore it or removed seats.
-          const seats = await nativeSeats(ctx, true);
-          const teamId = seats[0]?.teamId;
-          if (teamId && seats.every((seat) => seat.teamId === teamId))
-            await createDefaultGroup(ctx, teamId, seats);
-        }
+        await healAiOrgDefaultGroup(ctx);
         return list(ctx);
       };
     }),

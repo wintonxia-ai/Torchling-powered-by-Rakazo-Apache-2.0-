@@ -326,7 +326,7 @@ function useActiveBar({
             "run" in m
               ? m
               : {
-                  group: "邮件与成员",
+                  group: mailMention ? "邮件与成员" : "成员",
                   label: m.name,
                   hint: m.kind,
                   icon: m.kind === "文件" ? <FileText size={16} /> : <AtSign size={16} />,

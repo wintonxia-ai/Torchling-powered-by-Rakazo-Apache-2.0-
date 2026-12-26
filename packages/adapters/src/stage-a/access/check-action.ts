@@ -51,6 +51,9 @@ const approved = new AsyncLocalStorage<{
   scope: AccessSubject["scope"];
   initial: PermissionFourLayerCheck;
 }>();
+export function exitActionAccess<T>(work: () => T): T {
+  return verifiedTarget.exit(() => approved.exit(work));
+}
 export function withApprovedTool<T>(
   id: string,
   runId: string,

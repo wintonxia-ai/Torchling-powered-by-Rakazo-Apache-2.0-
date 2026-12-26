@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { flush } from "@rakazo/core/test-async";
 import { act } from "react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryUserProvider } from "../lib/query/query";
 import { createQueryRoot } from "../lib/query/query-root.test-support";
@@ -50,7 +50,27 @@ let root: ReturnType<typeof createQueryRoot>;
 let hasHistory: boolean;
 let projectHistory: boolean;
 const request = vi.fn();
+const inboxPath = "/api/torchling/groups/inbox";
+const organization = { id: "ai-team", name: "终验组", kind: "ai-organization" as const };
+const group = {
+  groupId: "tlg_ai",
+  name: "终验组 · 协作群",
+  spaceId: organization.id,
+  spaceName: organization.name,
+  threadId: "tlt_ai",
+  active: true,
+  role: "owner",
+  unread: 0,
+  cursor: { readSeq: 0, muted: false, pinned: false },
+};
+let denied = false;
+function Location() {
+  return <output>{useLocation().search}</output>;
+}
 beforeEach(() => {
+  data.uid = "me";
+  data.spaces = [{ id: "team", kind: "project", name: "项目" }];
+  denied = false;
   space = "team";
   messageSpaces = undefined;
   hasHistory = true;
@@ -68,7 +88,49 @@ beforeEach(() => {
       disconnect() {}
     },
   );
-  request.mockReset().mockImplementation(async (url: string) => {
+  let invited = true;
+  request.mockReset().mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url === inboxPath) {
+      if (denied) return Response.json({ code: "FORBIDDEN" }, { status: 403 });
+      const items = data.uid === "me" && data.spaces.includes(organization) ? [group] : [];
+      return Response.json({
+        me: { id: data.uid },
+        items,
+        invitations:
+          invited && items.length
+            ? [
+                {
+                  inviteId: "invite",
+                  groupName: "受邀群",
+                  groupId: "tlg_new",
+                  target: { id: "me" },
+                  state: "pending",
+                  inviter: { name: "同事" },
+                  spaceId: organization.id,
+                },
+              ]
+            : [],
+      });
+    }
+    if (url === "/api/torchling/groups/invites/invite/decline") {
+      invited = false;
+      return Response.json({ ok: true });
+    }
+    if (url === "/api/torchling/groups/tlg_ai")
+      return Response.json({
+        me: { id: "me" },
+        space: organization,
+        group,
+        permissions: { canSend: true },
+        members: [],
+        pending: [],
+      });
+    if (url.startsWith("/api/torchling/groups/tlg_ai/messages"))
+      return Response.json(
+        init?.method === "POST"
+          ? { messageId: "tlm_sent", seq: 1 }
+          : { items: [], nextBeforeSeq: null },
+      );
     const path = url.replace("/api/v1/torchling/", "");
     if (path === "file-spaces/overview")
       return Response.json({
@@ -193,9 +255,10 @@ afterEach(async () => {
 async function start(path = "/w/messages") {
   await act(async () =>
     root.render(
-      <QueryUserProvider value="me">
+      <QueryUserProvider value={data.uid}>
         <SpaceRpcProvider spaceId={space}>
           <MemoryRouter initialEntries={[path]}>
+            <Location />
             {path === "/w/workbench" ? <Workbench renderChat={() => null} /> : <Messages />}
           </MemoryRouter>
         </SpaceRpcProvider>
@@ -216,6 +279,89 @@ async function ready(text: string) {
     { timeout: 3000 },
   );
 }
+it("opens an AI group from a project, searches it and sends in its own space", async () => {
+  data.spaces.push(organization);
+  await start();
+  await ready(group.name);
+  expect(list().textContent).toContain("受邀群");
+  const header = (url: string, method = "GET") => {
+    const call = request.mock.calls.find(
+      ([path, init]) => path === url && (init.method ?? "GET") === method,
+    );
+    expect(call, url).toBeDefined();
+    return new Headers(call![1].headers).get("x-rakazo-space-id");
+  };
+  expect(header(inboxPath)).toBeNull();
+  await click("拒绝");
+  expect(header("/api/torchling/groups/invites/invite/decline", "POST")).toBe(organization.id);
+  await vi.waitFor(async () => {
+    await act(flush);
+    expect(list().textContent).not.toContain("受邀群");
+  });
+  await act(async () =>
+    [...list().querySelectorAll("button")]
+      .find((b) => b.getAttribute("aria-pressed") !== null && b.textContent?.startsWith("群"))!
+      .click(),
+  );
+  expect(list().textContent).toContain(group.name);
+  const input = list().querySelector("input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "终验");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await vi.waitFor(async () => {
+    await act(flush);
+    expect(request.mock.calls.some(([url]) => url.includes("tlg_ai/messages?q="))).toBe(true);
+  });
+  const hit = request.mock.calls.find(([url]) => url.includes("tlg_ai/messages?q="))!;
+  expect(new Headers(hit[1].headers).get("x-rakazo-space-id")).toBe(organization.id);
+  expect(list().textContent).toContain(group.name);
+  await click(group.name);
+  await vi.waitFor(async () => {
+    await act(flush);
+    expect(host.querySelector("textarea[data-work-group]")).toBeTruthy();
+  });
+  const params = new URLSearchParams(host.querySelector("output")?.textContent ?? "");
+  expect(params.get("group")).toBe(group.groupId);
+  expect(params.getAll("spaceId")).toEqual([organization.id]);
+  expect(header("/api/torchling/groups/tlg_ai")).toBe(organization.id);
+  const field = host.querySelector("textarea[data-work-group]")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(
+      field,
+      "进度如何",
+    );
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () =>
+    host.querySelector<HTMLButtonElement>('button[aria-label="发送"]')!.click(),
+  );
+  expect(header("/api/torchling/groups/tlg_ai/messages", "POST")).toBe(organization.id);
+});
+
+it.each(["account", "403"])(
+  "hides prior groups and invitations immediately on %s",
+  async (change) => {
+    data.spaces.push(organization);
+    await start();
+    await ready(group.name);
+    if (change === "403") {
+      denied = true;
+      await act(async () => {
+        await root.queryClient.invalidateQueries({ queryKey: ["torchling", "groups-inbox", "me"] });
+      });
+    } else {
+      data.uid = "another";
+      await start();
+    }
+    await vi.waitFor(async () => {
+      await act(flush);
+      expect(list().textContent).not.toContain(group.name);
+      expect(list().textContent).not.toContain("受邀群");
+    });
+  },
+);
+
 const fold = "已卸任会话（1）";
 it("moves a pinned history below both lists, suppresses empty chats and preserves read-only files", async () => {
   await start();

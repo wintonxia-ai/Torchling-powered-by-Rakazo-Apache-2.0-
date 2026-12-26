@@ -6,6 +6,8 @@ import { currentDbContext } from "@rakazo/db";
 import { Hono } from "hono";
 import { describe, expect, it, vi } from "vitest";
 import type { RouterDeps } from "../../router.js";
+import { mountAiOrganizations } from "../organization/ai-organizations.js";
+import { mountTorchlingOrg } from "../torchling-org/index.js";
 import { mountTorchlingGroups } from "./index.js";
 import { decide, invite } from "./invites.js";
 import { leave, manage, share, unshare } from "./members.js";
@@ -92,6 +94,10 @@ function http(respond: Respond, loggedIn = true, who = actor) {
   vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", org);
   const { query, release } = fixture((sql, values) => {
     if (/^(BEGIN|SET LOCAL|COMMIT|ROLLBACK)/.test(sql)) return 0;
+    if (sql === "SELECT set_config('app.org_id',$1,true)") {
+      expect(values).toEqual([org]);
+      return 1;
+    }
     if (sql.includes("current_setting('app.user_id'")) {
       expect(values).toEqual([org, who.spaceId, who.userId]);
       return [
@@ -944,5 +950,247 @@ describe("Bot participation", () => {
     expect(query.mock.calls.map(([sql]) => sql)).toContainEqual(
       expect.stringContaining("end_kind='share_revoked'"),
     );
+  });
+});
+
+describe("collaboration inbox", () => {
+  const path = root + "/inbox";
+  const first = { id: "org-one", teamId: randomUUID(), name: "一组" };
+  const second = { id: "org-two", teamId: randomUUID(), name: "二组" };
+  const project = { id: spaceId, teamId: "", name: "项目" };
+  const seats = ["a", "b", "c", "d"].map((id) => ({
+    ...bot,
+    id,
+    bot_kind: "project",
+    share_id: null,
+  }));
+  function setup(who = actor, conflict?: string) {
+    vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+    vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", org);
+    const app = new Hono();
+    const visible = who.userId === userId ? [project, first, second] : [project];
+    const groups = new Map<
+      string,
+      { group_id: string; name: string; dissolved_at: Date | null; members: unknown[] }
+    >();
+    const committed = vi.fn();
+    const directory = vi.fn(async (sql: string, values: string[]) => {
+      expect(currentDbContext()).toEqual({ kind: "tenant", spaceId, userId: who.userId });
+      expect(values).toEqual([org, who.userId]);
+      expect(sql).toContain("visible_workspaces($1,$2)");
+      expect(sql).toContain("kind IN ('shared','project','ai-organization')");
+      return { rows: visible };
+    });
+    const connect = vi.fn(async () => {
+      const current = currentDbContext();
+      if (current?.kind !== "tenant" || current.userId !== who.userId) throw Error("wrong tenant");
+      const ws = visible.find((w) => w.id === current.spaceId)!;
+      let bound = false;
+      const { query, release } = fixture((sql, v) => {
+        if (/^(BEGIN|SET LOCAL|COMMIT|ROLLBACK)/.test(sql)) return 0;
+        if (sql.includes("set_config('app.org_id'")) {
+          expect(v).toEqual([org]);
+          bound = true;
+          return 1;
+        }
+        expect(bound).toBe(true);
+        if (sql.includes("AS ai_org")) {
+          expect(v).toEqual([org, ws.id, who.userId]);
+          return [
+            {
+              id: who.userId,
+              name: "普通成员",
+              space_name: ws.name,
+              member_key: key,
+              can_create: true,
+              ai_org: !!ws.teamId,
+            },
+          ];
+        }
+        const existing = groups.get(ws.id);
+        if (sql.includes("ai_org_members")) {
+          expect(ws.teamId).toBeTruthy();
+          expect(v).toEqual([org, ws.id, who.userId, true]);
+          for (const guard of [
+            "a.org=$1",
+            "a.space_id=$2",
+            "a.owner_id=$3",
+            "a.service_scope='internal'",
+            "a.archived_at IS NULL",
+            "a.paused_at IS NULL",
+            "m.link_space_id IS NULL",
+            "NOT EXISTS",
+            "g.request_id=a.id",
+          ])
+            expect(sql).toContain(guard);
+          expect(sql).not.toContain("dissolved_at");
+          if (ws.id === conflict) throw Object.assign(Error("lock"), { code: "55P03" });
+          return existing ? [] : seats.map((s) => ({ ...s, teamId: ws.teamId }));
+        }
+        if (sql.startsWith("INSERT INTO torchling_governance.group_conversations")) {
+          expect(existing).toBeUndefined();
+          expect(v.slice(0, 2)).toEqual([org, ws.id]);
+          expect(v.slice(4)).toEqual([ws.name + " · 协作群", who.userId, ws.teamId]);
+          groups.set(ws.id, {
+            group_id: String(v[2]),
+            name: String(v[4]),
+            dissolved_at: null,
+            members: [],
+          });
+          return 1;
+        }
+        if (sql.startsWith("SELECT participant_id,subject_id")) return [owner];
+        if (sql.startsWith("WITH locked")) return [{ ...g, ...existing }];
+        if (sql.startsWith("SELECT * FROM torchling_governance.group_bots")) return seats;
+        if (sql.includes("AS total")) return [{ total: existing?.members.length }];
+        if (sql.startsWith("INSERT INTO torchling_governance.group_invites"))
+          return [{ expires_at: new Date() }];
+        if (sql.startsWith("INSERT INTO torchling_governance.group_participants")) {
+          expect(v.slice(0, 3)).toEqual([org, ws.id, existing?.group_id]);
+          existing?.members.push(v[3]);
+          return 1;
+        }
+        if (sql.startsWith("UPDATE torchling_governance.group_conversations")) return 1;
+        if (sql.startsWith("SELECT c.group_id FROM"))
+          return existing ? [existing] : ws === project ? [g] : [];
+        if (sql.startsWith("SELECT c.group_id,c.thread_id"))
+          return existing ? [{ ...existing, role: "owner", pinned: ws === first }] : [];
+        if (sql.startsWith("WITH people"))
+          return ws === project
+            ? [{ ...pending, target_id: who.userId, group_name: "项目邀请" }]
+            : [];
+        if (sql.includes("extract(epoch"))
+          return [{ id: existing?.group_id ?? pending.invite_id, stamp: ws === second ? 2 : 1 }];
+        return unexpected(sql);
+      });
+      return { query, release };
+    });
+    const pool = { connect, query: directory } as unknown as Pool;
+    const session = async () => ({ actor: who, sessionId: "session" });
+    mountTorchlingGroups(
+      app,
+      pool,
+      origin,
+      {} as PrismaClient,
+      session,
+      {} as RouterDeps["events"],
+    );
+    return { app, pool, session, groups, directory, connect, committed };
+  }
+
+  it.each(["create", "rebuild_evolution", "applyV2"])(
+    "admits the native seats after a member's %s commits",
+    async (action) => {
+      const { app, pool, session, groups, connect, committed } = setup();
+      const studio = action === "applyV2";
+      const result = studio
+        ? { id: first.teamId, space: first.id }
+        : action === "create"
+          ? { id: first.teamId }
+          : { teamId: first.teamId, spaceId: first.id };
+      const db = {
+        $transaction: async () => {
+          committed();
+          return result;
+        },
+        $queryRaw: async () => [{ spaceId: first.id }],
+      } as unknown as PrismaClient;
+      mountAiOrganizations(app, db, origin, session, pool);
+      mountTorchlingOrg(app, pool, origin, db, session);
+      const command = { action, requestId: randomUUID() };
+      const members = seats.map((s) => ({ name: s.id, template: "BOT-002" }));
+      const input = studio
+        ? {
+            ...command,
+            confirm: true,
+            previewDigest: "a".repeat(64),
+            ref: {
+              kind: "platform",
+              family: "ai-org-templates",
+              id: "T",
+              revision: 1,
+              edition: "TL-PUBLIC-2",
+              digest: "b".repeat(64),
+            },
+            target: {
+              type: "team",
+              name: first.name,
+              members: members.map((m) => ({
+                key: m.name.toUpperCase(),
+                name: m.name,
+                mode: "日常均衡",
+              })),
+            },
+          }
+        : action === "create"
+          ? { ...command, kind: "custom", name: first.name, charter: "交付", members }
+          : command;
+      const url = "/api/v1/torchling/" + (studio ? "org/studio" : "ai-organizations");
+      const response = await app.request(url, {
+        method: "POST",
+        headers: {
+          origin,
+          "content-type": "application/json",
+          cookie: "session=test",
+          "x-rakazo-space-id": spaceId,
+        },
+        body: JSON.stringify(input),
+      });
+      expect(response.status).toBe(200);
+      if (studio) expect(await response.json()).toMatchObject({ activationPending: true });
+      expect(committed).toHaveBeenCalledBefore(connect);
+      expect(groups.get(first.id)).toMatchObject({
+        name: "一组 · 协作群",
+        members: ["a", "b", "c", "d"],
+      });
+    },
+  );
+
+  it("heals two owned teams from a project and preserves dissolution and seat removal on replay", async () => {
+    const { app, groups } = setup();
+    const read = async () => {
+      const response = await app.request(path);
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    const page = await read();
+    expect(page).toMatchObject({
+      me: { id: userId },
+      items: [
+        { spaceId: first.id, spaceName: first.name, name: "一组 · 协作群", active: true },
+        { spaceId: second.id, spaceName: second.name, name: "二组 · 协作群", active: true },
+      ],
+      invitations: [{ spaceId, spaceName: project.name, groupName: "项目邀请" }],
+    });
+    expect(await read()).toEqual(page);
+    groups.get(first.id)!.dissolved_at = new Date();
+    groups.get(second.id)!.members.pop();
+    expect((await read()).items).toMatchObject([
+      { spaceId: second.id, active: true },
+      { spaceId: first.id, active: false },
+    ]);
+    expect(groups.size).toBe(2);
+    expect(groups.get(second.id)?.members).toEqual(["a", "b", "c"]);
+  });
+  it("continues after one team's lock conflict", async () => {
+    const { app, groups } = setup(actor, first.id);
+    expect(await (await app.request(path)).json()).toMatchObject({
+      items: [{ spaceId: second.id }],
+    });
+    expect([...groups.keys()]).toEqual([second.id]);
+  });
+  it("never checks out another member's team or accepts a forged scope or bot credential", async () => {
+    const { app, groups, connect, directory } = setup({ ...actor, userId: target.id });
+    for (const header of ["x-rakazo-space-id", "x-api-key", "x-bot-token"])
+      expect((await app.request(path, { headers: { [header]: first.id } })).status).toBe(403);
+    expect(directory).not.toHaveBeenCalled();
+    const response = await app.request(path);
+    expect(response.status).toBe(200);
+    const data = await response.json();
+    expect(data.items).toEqual([]);
+    expect(JSON.stringify(data)).not.toContain(first.name);
+    expect(connect).toHaveBeenCalledTimes(1);
+    expect(groups.size).toBe(0);
+    expect((await http(unexpected, false).app.request(path)).status).toBe(401);
   });
 });

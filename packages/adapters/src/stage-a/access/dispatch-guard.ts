@@ -16,6 +16,7 @@ import type { StageAPiHooks } from "../../runtime/pi/stage-a-bridge/hooks.js";
 import { serializedEvidence } from "../../runtime/pi/stage-a-bridge/hooks.js";
 import { readOnlyStorageNames } from "../../storage/storage.tool-definition.js";
 import { isMeetingRead } from "../composition/effective-policy.js";
+import { exitActionAccess } from "./check-action.js";
 import { cleanHistory, guardSystem, hasPositionCopy, systemSlot } from "./position.prompt.js";
 
 export type ActionPhase = "read" | "tool" | "dispatch" | "retry" | "commit";
@@ -72,6 +73,10 @@ export type AuthorizedTurn = {
   signal: AbortSignal;
 };
 const storage = new AsyncLocalStorage<AuthorizedTurn>();
+// Background work must acquire its own turn, calendar target and approval.
+export function exitAuthorizedTurn<T>(work: () => T): T {
+  return storage.exit(() => exitActionAccess(work));
+}
 export function currentAccess(runId?: string) {
   const a = storage.getStore();
   if (a && runId !== undefined && a.initial.ctx.trace.runId !== runId)

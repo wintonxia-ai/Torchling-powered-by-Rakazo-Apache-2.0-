@@ -322,6 +322,43 @@ describe("Screen 2: Public Bot slash menu retains only 压缩上下文 (+ bound 
     },
   );
 
+  it.each([true, false])("labels the member menu with mail access %s", async (mail) => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    policyState.data.mentions = [{ id: "peer", name: "测试同事", kind: "同事" }];
+    const host = document.body.appendChild(document.createElement("div"));
+    const root = createQueryRoot(host);
+    function Harness() {
+      return useQuickBar({
+        botId: "pub-1",
+        channel: "service",
+        text: "@",
+        caret: 1,
+        mailMention: mail ? vi.fn() : undefined,
+        change: vi.fn(),
+        field: { current: null },
+      }).toolbar;
+    }
+    try {
+      await act(async () =>
+        root.render(
+          <QueryUserProvider value="emp-1">
+            <EnterpriseAccess.Provider value={{ uid: "emp-1", admin: false }}>
+              <Harness />
+            </EnterpriseAccess.Provider>
+          </QueryUserProvider>,
+        ),
+      );
+      const menu = host.querySelector('section[aria-label="快捷操作"]')!;
+      expect(menu.textContent).toContain("测试同事");
+      expect(menu.textContent).toContain(mail ? "邮件与成员" : "成员");
+      if (!mail) expect(host.textContent).not.toContain("邮件");
+    } finally {
+      await act(async () => root.unmount());
+      root.queryClient.clear();
+      host.remove();
+    }
+  });
+
   it("retains 目标/教它做任务/计划 on a personal private Bot", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     policyState.data = { ...policyState.data, kind: "private", threadId: "thread-1", skills: [] };

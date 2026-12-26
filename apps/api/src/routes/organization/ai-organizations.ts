@@ -512,32 +512,38 @@ export function mountAiOrganizations(
           })),
         };
       });
-      if (groupPool && op?.action === "create" && "id" in result && typeof result.id === "string") {
-        // The team has committed. Resolve its real space, including on an idempotent retry.
-        const teamId = result.id;
-        try {
-          const [team] = await runAsTenant(
-            actor,
-            () => db.$queryRaw<
-              { spaceId: string }[]
-            >`SELECT space_id AS "spaceId" FROM torchling_governance.ai_organizations
+      if (groupPool && (op?.action === "create" || op?.action === "rebuild_evolution")) {
+        const teamId = "teamId" in result ? result.teamId : "id" in result ? result.id : undefined;
+        if (typeof teamId === "string") {
+          try {
+            // Rebuild returns the committed space. Resolve it for creation, including on replay.
+            const team =
+              op.action === "rebuild_evolution" && "spaceId" in result
+                ? result
+                : (
+                    await runAsTenant(
+                      actor,
+                      () => db.$queryRaw<
+                        { spaceId: string }[]
+                      >`SELECT space_id AS "spaceId" FROM torchling_governance.ai_organizations
              WHERE id=${teamId}::uuid AND org=${company} AND owner_id=${actor.userId}
               AND request_id=${op.requestId}::uuid AND service_scope='internal'
               AND archived_at IS NULL AND paused_at IS NULL`,
-          );
-          if (!team) throw new Error("Team unavailable");
-          await ensureOrganizationGroup(
-            groupPool,
-            db,
-            { org: company, spaceId: team.spaceId, userId: actor.userId },
-            teamId,
-            session.sessionId,
-          );
-        } catch (error) {
-          getLogger().warn("ai_organization.default_group_failed", {
-            teamId,
-            reason: error instanceof Error ? error.name : "unknown",
-          });
+                    )
+                  )[0];
+            if (!team || typeof team.spaceId !== "string") throw new Error("Team unavailable");
+            await ensureOrganizationGroup(
+              groupPool,
+              db,
+              { org: company, spaceId: team.spaceId, userId: actor.userId },
+              teamId,
+            );
+          } catch (error) {
+            getLogger().warn("ai_organization.default_group_failed", {
+              teamId,
+              reason: error instanceof Error ? error.name : "unknown",
+            });
+          }
         }
       }
       if ("items" in result && result.items) {
