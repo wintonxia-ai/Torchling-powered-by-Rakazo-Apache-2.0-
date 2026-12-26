@@ -33,7 +33,7 @@ const preference = z.strictObject({
   value: z.boolean(),
 });
 const message = z.strictObject({
-  requestId: z.uuid(),
+  requestId: z.uuid().refine((id) => !/^1080[0-9a-f]{4}-[0-9a-f]{4}-8/i.test(id)),
   replyTo: seq.optional(),
   body: z
     .string()
@@ -309,7 +309,8 @@ VALUES ($1,$2,$3,$4,$5,$6) ON CONFLICT(org,sender,request_id) DO NOTHING RETURNI
         : "SELECT * FROM visible WHERE ($4::bigint IS NULL OR seq<$4) AND ($5::text IS NULL OR strpos(lower(body),lower($5))>0) ORDER BY seq DESC LIMIT 101";
       const result = await tx.query(
         `WITH visible AS NOT MATERIALIZED (SELECT * FROM torchling_governance.direct_messages WHERE ${pair})
-SELECT m.seq::text AS id,m.sender=$2 AS mine,m.body,m.created_at AS "createdAt",m.reply_to::text AS "replyTo",left(q.body,120) AS quote,
+SELECT m.seq::text AS id,m.sender=$2 AS mine,m.body,
+m.request_id::text ~ '^1080[0-9a-f]{4}-[0-9a-f]{4}-8' AS system,m.created_at AS "createdAt",m.reply_to::text AS "replyTo",left(q.body,120) AS quote,
 f.mime,octet_length(f.bytes) AS size
 FROM (${window}) m
 LEFT JOIN visible q ON q.seq=m.reply_to LEFT JOIN torchling_governance.dialogue_files f ON f.seq=m.seq ORDER BY m.seq DESC`,

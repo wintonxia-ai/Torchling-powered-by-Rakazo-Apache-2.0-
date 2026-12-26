@@ -4,6 +4,7 @@ import type { Scope, Settings } from "@rakazo/core/node/torchlink-assertion";
 import { issueAssertion } from "@rakazo/core/node/torchlink-assertion";
 import type { Pool, PoolClient } from "@rakazo/db";
 import type { Logger } from "@rakazo/logging";
+import { notifyLiveMeetingRevocation } from "../../../packages/db/src/live-meetings/revocation-listener.js";
 
 type Event = {
   event_id: string;
@@ -339,6 +340,13 @@ async function finish(pool: Pool, e: Event, result: Receipt | Failure) {
       lease,
     );
     if (!current.rowCount) return;
+    const changed = () =>
+      notifyLiveMeetingRevocation(tx, {
+        orgId: e.org_id,
+        spaceId: e.space_id,
+        botId: e.host_bot_id,
+        reason: "mailbox",
+      });
     const stopping = e.action === "stop_and_handover";
     if (!stopping && ["revoking", "revoked"].includes(binding.sync_state)) {
       await tx.query(
@@ -371,6 +379,7 @@ async function finish(pool: Pool, e: Event, result: Receipt | Failure) {
         SET sync_state='dead_letter',version=version+1,updated_at=now() WHERE org_id=$1 AND space_id=$2 AND host_bot_id=$3`,
           scope,
         );
+      if (dead && !stopping) await changed();
       return dead ? "dead_letter" : "pending";
     }
     await tx.query(
@@ -397,6 +406,7 @@ async function finish(pool: Pool, e: Event, result: Receipt | Failure) {
         last_http_status=$4,last_error_summary=NULL,last_error_code=NULL WHERE event_id=$1 AND attempt_count=$2`,
       [...lease, result.digest, result.http],
     );
+    if (result.state === "revoked" || binding.sync_state === "active") await changed();
     return "succeeded";
   });
 }

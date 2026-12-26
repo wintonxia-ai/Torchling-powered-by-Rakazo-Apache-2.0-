@@ -34,7 +34,12 @@ import { InlineComputerCard } from "../../../components/messages/InlineComputerC
 import { McpAppCard } from "../../../components/messages/McpAppCard";
 import { OutgoingDraftCard } from "../../../components/messages/OutgoingDraftCard";
 import { SkillReadReceipt } from "../../../components/messages/SkillReadReceipt";
+import {
+  SpecialistDraftHandoffCard,
+  SpecialistDraftHandoffHostContext,
+} from "../../../components/messages/SpecialistDraftHandoffCard";
 import { SubagentCard } from "../../../components/messages/SubagentCard";
+import { detectSpecialistDraft } from "../../../components/messages/specialist-draft-detector";
 import {
   LIVE_TOOL_STEP_WINDOW,
   StandaloneToolActivity,
@@ -201,6 +206,27 @@ export const MessageView = memo(function MessageView({
       : own;
   }, [message.blocks, message.role, message.replyQuotes, mentions]);
   const openPage = useOpenPage();
+  const handoffHost = useContext(SpecialistDraftHandoffHostContext);
+  const specialistDraft = useMemo(() => {
+    if (message.role !== "bot") return null;
+    const currentBotId =
+      handoffHost?.currentBotId ??
+      ("botId" in artifactTarget ? artifactTarget.botId : message.botId);
+    if (
+      handoffHost?.personalMainBotId &&
+      currentBotId &&
+      currentBotId === handoffHost.personalMainBotId
+    ) {
+      return null;
+    }
+    for (let index = blocks.length - 1; index >= 0; index -= 1) {
+      const block = blocks[index];
+      if (!block || (block.kind !== "text" && block.kind !== "progress")) continue;
+      const detected = detectSpecialistDraft(block.text);
+      if (detected) return { ...detected, index };
+    }
+    return null;
+  }, [artifactTarget, blocks, handoffHost, message.botId, message.role]);
   const canShare = useContext(MessageSharing);
   const attachedPages = new Map(
     [...(pages ?? []), ...blocks.filter((block) => block.kind === "page")].map((page) => [
@@ -379,6 +405,9 @@ export const MessageView = memo(function MessageView({
             <ToolOnlyNarration blocks={visibleNarrationBlocks} live={isLive} />
             {hoverActions}
           </div>
+          {specialistDraft ? (
+            <SpecialistDraftHandoffCard payload={specialistDraft.payload} />
+          ) : null}
           {inlineComputerCard}
         </>
       );
@@ -427,7 +456,7 @@ export const MessageView = memo(function MessageView({
                         renderMention={renderMention}
                         onOpenPage={openPage}
                       >
-                        {block.text}
+                        {specialistDraft?.index === i ? specialistDraft.visibleText : block.text}
                       </ChatMarkdown>
                     </div>
                   );
@@ -438,6 +467,7 @@ export const MessageView = memo(function MessageView({
           </div>
           {hoverActions}
         </div>
+        {specialistDraft ? <SpecialistDraftHandoffCard payload={specialistDraft.payload} /> : null}
         {inlineComputerCard}
         {pageCards}
       </>
@@ -559,7 +589,7 @@ export const MessageView = memo(function MessageView({
                   dir="auto"
                 >
                   <ChatMarkdown streaming renderMention={renderMention} onOpenPage={openPage}>
-                    {block.text}
+                    {specialistDraft?.index === i ? specialistDraft.visibleText : block.text}
                   </ChatMarkdown>
                 </div>
               </div>
@@ -784,7 +814,7 @@ export const MessageView = memo(function MessageView({
                 >
                   <div data-quote-message-id={quoteMessageId}>
                     <ChatMarkdown renderMention={renderMention} onOpenPage={openPage}>
-                      {block.text}
+                      {specialistDraft?.index === i ? specialistDraft.visibleText : block.text}
                     </ChatMarkdown>
                   </div>
                 </div>
@@ -860,6 +890,7 @@ export const MessageView = memo(function MessageView({
         })}
         {hoverAnchorIndex === -1 && !quotesOnly ? hoverActions : null}
       </div>
+      {specialistDraft ? <SpecialistDraftHandoffCard payload={specialistDraft.payload} /> : null}
       {inlineComputerCard}
       {pageCards}
     </>

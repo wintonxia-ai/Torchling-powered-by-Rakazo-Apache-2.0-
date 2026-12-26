@@ -11,7 +11,7 @@ import { botMentionLimit, check, ok } from "./model.js";
 import { roster } from "./reads.js";
 import { bump, member } from "./store.js";
 
-export async function send(ctx: Context, g: Group, data: Send) {
+export async function send(ctx: Context, g: Group, data: Send, systemMeeting = false) {
   check(!g.dissolved_at, 403);
   const sender = await member(ctx, g);
   const { tx, org, spaceId, userId } = ctx;
@@ -61,7 +61,7 @@ export async function send(ctx: Context, g: Group, data: Send) {
     );
     check(quoted.rowCount, 404);
   }
-  const messageId = `tlm_${randomUUID()}`;
+  const messageId = "tlm_" + (systemMeeting ? data.requestId : randomUUID());
   const sealed = await bodyCodec(ctx, g, messageId).seal(data.body);
   const {
     rows: [slot],
@@ -225,7 +225,9 @@ export async function messages(
       seq: m.seq,
       createdAt: m.created_at.toISOString(),
       body: await bodyCodec(ctx, g, m.message_id).open(m.body),
-      author: { id: m.author_id, name: m.display_name, kind: m.kind },
+      author: /^tlm_1080[0-9a-f]{4}-[0-9a-f]{4}-8/.test(m.message_id)
+        ? { id: m.author_id, name: "在线会议", kind: "system" as const }
+        : { id: m.author_id, name: m.display_name, kind: m.kind },
       mine: m.author_id === ctx.userId,
       file:
         fileMeta(links?.get(m.message_id)) ??

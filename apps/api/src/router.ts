@@ -166,6 +166,7 @@ export interface RouterDeps {
   onEmailError?: (error: unknown) => void;
   speechSummary?: VoiceDeps["speechSummary"];
   env: {
+    livekitUrl?: string;
     localVoice?: NonNullable<VoiceDeps["env"]>["localVoice"];
     localSttToken?: string;
     deploymentVoice?: NonNullable<VoiceDeps["env"]>["deploymentVoice"];
@@ -245,6 +246,7 @@ export function createRouter(deps: RouterDeps) {
 /** What the procedures read from the deployment's settings. */
 export function routerEnv(env: AppEnv): RouterDeps["env"] {
   return {
+    livekitUrl: env.livekitUrl,
     inboundEmailDomain: env.inboundEmail?.domain,
     publishedInboundOrigin: env.publishedInboundOrigin,
     deploymentVoice: env.deploymentVoice,

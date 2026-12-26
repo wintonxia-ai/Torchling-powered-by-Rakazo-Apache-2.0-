@@ -56,12 +56,20 @@ import { signedLocalServices } from "@rakazo/core/node/stage-a-boot";
 import { getLogger, monitoringPseudonymSecret } from "@rakazo/logging";
 import type { CreditCode } from "./billing/credit-codes.js";
 import { parseCreditCodes } from "./billing/credit-codes.js";
+import { secureEndpoint } from "./torchling/live-meetings/sfu/livekit-room-client.js";
 import type { DeploymentVoice } from "./voice/deployment-config.js";
 import { deploymentVoiceFromEnv } from "./voice/deployment-config.js";
 
 export { resolveCloudAgentProvider, resolveSandboxProvider } from "@rakazo/adapters";
 
 export interface AppEnv extends MessagingEnvironmentValues {
+  livekitUrl?: string;
+  livekitPublicUrl?: string;
+  livekitApiKey?: string;
+  livekitApiSecret?: string;
+  liveMeetingBridgeUrl?: string;
+  liveMeetingBridgeSecret?: string;
+  liveMeetingMaxRooms?: number;
   firstAccountSetup?: boolean;
   firstAdminEmail?: string;
   localVoice?: LocalVoice;
@@ -229,6 +237,39 @@ function userDeviceForwardOrigin(value: string | undefined): string | undefined 
   return url.origin;
 }
 
+export function liveMeetingConfig(source: NodeJS.ProcessEnv) {
+  const livekitUrl = optional(source.LIVEKIT_URL);
+  if (!livekitUrl) return {};
+  const livekitPublicUrl = optional(source.LIVEKIT_PUBLIC_URL) ?? livekitUrl.replace(/^http/, "ws");
+  const liveMeetingBridgeUrl = required(source, "LIVE_MEETING_BRIDGE_URL");
+  secureEndpoint(livekitUrl.replace(/^ws/, "http"));
+  secureEndpoint(livekitPublicUrl.replace(/^ws/, "http"));
+  secureEndpoint(liveMeetingBridgeUrl);
+  const livekitApiSecret = required(source, "LIVEKIT_API_SECRET");
+  const liveMeetingBridgeSecret = required(source, "LIVE_MEETING_BRIDGE_SECRET");
+  const liveMeetingMaxRooms = Number(optional(source.LIVE_MEETING_MAX_ROOMS) ?? 2);
+  if (
+    !/^wss?:/.test(livekitPublicUrl) ||
+    !Number.isSafeInteger(liveMeetingMaxRooms) ||
+    liveMeetingMaxRooms < 1 ||
+    Buffer.byteLength(livekitApiSecret) < 32 ||
+    Buffer.byteLength(liveMeetingBridgeSecret) < 32 ||
+    livekitApiSecret === liveMeetingBridgeSecret
+  )
+    throw new Error(
+      "Invalid live meeting configuration. Use a WebSocket origin, distinct 32-byte secrets and a positive room limit.",
+    );
+  return {
+    livekitUrl,
+    livekitPublicUrl,
+    livekitApiKey: required(source, "LIVEKIT_API_KEY"),
+    livekitApiSecret,
+    liveMeetingBridgeUrl,
+    liveMeetingBridgeSecret,
+    liveMeetingMaxRooms,
+  };
+}
+
 export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
   secretStoreOptionsFromEnv(source);
   if (sandboxCommandTimeoutExceedsMax(source)) {
@@ -328,6 +369,7 @@ export function loadEnv(source: NodeJS.ProcessEnv = process.env): AppEnv {
     social,
     scimBearerToken,
     nodeEnv: source.NODE_ENV ?? "",
+    ...liveMeetingConfig(source),
     databaseUrl: required(source, "DATABASE_URL"),
     realtimeDatabaseUrl: source.REALTIME_DATABASE_URL ?? required(source, "DATABASE_URL"),
     desktopStackToken: optional(source.RAKAZO_DESKTOP_STACK_TOKEN),

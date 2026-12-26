@@ -95,7 +95,14 @@ export interface LiveMeetingRuntimePort {
   ): Promise<LiveMeetingResponse<"publishPreview">>;
 }
 
-export function createLiveMeetingRuntime(deps: TurnDependencies): LiveMeetingRuntimePort {
+// The control plane already owns durable previews, publication and TTS. Its
+// inference-only path still runs the same checks as standalone runtime users.
+type InferenceDependencies = Omit<TurnDependencies, "voice" | "previews">;
+export function createLiveMeetingRuntime(
+  deps: TurnDependencies | InferenceDependencies,
+): LiveMeetingRuntimePort & {
+  infer(turnId: string, request: SpeakRequest, signal: AbortSignal): Promise<GuardedOutput>;
+} {
   const target = Object.freeze({ ...deps.target });
   const { orgId, spaceId, meetingId, seatId, botId, userId, sessionId } = target;
   function bind(turnId: string, signal: AbortSignal) {
@@ -204,7 +211,7 @@ export function createLiveMeetingRuntime(deps: TurnDependencies): LiveMeetingRun
       let deliveryMode: Mode = "card_only";
       let degradedReason: "TTS_UNAVAILABLE" | null = null;
       if (mode === "voice_and_card") {
-        const voice = deps.voice;
+        const voice = "voice" in deps ? deps.voice : { ttsAvailable: false as const };
         if (!voice.ttsAvailable) degradedReason = "TTS_UNAVAILABLE";
         else if (output.spoken_summary) {
           const cmd = SpeakCommandSchema.parse({
@@ -228,12 +235,18 @@ export function createLiveMeetingRuntime(deps: TurnDependencies): LiveMeetingRun
       return PublishPreviewResponseSchema.parse({ turnId, deliveryMode, degradedReason });
     }
     return {
+      async inferAuthorized(request: SpeakRequest) {
+        const output = await infer(request);
+        (await fresh()).authorizeOutput(output);
+        return output;
+      },
       async speak(request: SpeakRequest) {
         const output = await infer(request);
         if (request.deliveryMode !== "private_preview")
           return publish(output, request.deliveryMode);
         const access = await fresh();
         access.authorizeOutput(output);
+        if (!("previews" in deps)) throw Error("仅支持会议推理");
         await deps.previews.save(
           turn,
           { pin: access.pin, output: structuredClone(output) },
@@ -252,6 +265,7 @@ export function createLiveMeetingRuntime(deps: TurnDependencies): LiveMeetingRun
       },
       async publishPreview(mode: Mode) {
         const access = await fresh();
+        if (!("previews" in deps)) throw Error("仅支持会议推理");
         const preview = await deps.previews.consume(turn, access.pin, signal);
         signal.throwIfAborted();
         if (!preview || preview.pin !== access.pin) throw Error("私密预览已失效");
@@ -267,6 +281,12 @@ export function createLiveMeetingRuntime(deps: TurnDependencies): LiveMeetingRun
     };
   }
   return {
+    async infer(turnId, request, signal) {
+      return withAbort(
+        bind(turnId, signal).inferAuthorized(SpeakRequestSchema.parse(request)),
+        signal,
+      );
+    },
     async speak(turnId, request, signal = new AbortController().signal) {
       return withAbort(bind(turnId, signal).speak(SpeakRequestSchema.parse(request)), signal);
     },

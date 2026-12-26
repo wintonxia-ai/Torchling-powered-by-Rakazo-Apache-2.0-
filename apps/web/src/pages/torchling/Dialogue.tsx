@@ -91,11 +91,13 @@ class DialogueWindow extends Component<WindowProps, unknown, Snapshot> {
 }
 
 export function Dialogue({
+  renderMeeting,
   peer,
   uid,
   other,
   self,
 }: {
+  renderMeeting?: (body: string) => ReactNode;
   peer: string;
   uid: string;
   other?: Person;
@@ -311,12 +313,14 @@ export function Dialogue({
                   {m.mime ? (
                     <Attachment uid={uid} peer={peer} message={m} />
                   ) : (
-                    <>
-                      <p data-history-bubble="" className={bubble(m.mine)}>
-                        {m.body}
-                      </p>
-                      <MessageFiles body={m.body} />
-                    </>
+                    (("system" in m && m.system === true ? renderMeeting?.(m.body) : null) ?? (
+                      <>
+                        <p data-history-bubble="" className={bubble(m.mine)}>
+                          {m.body}
+                        </p>
+                        <MessageFiles body={m.body} />
+                      </>
+                    ))
                   )}
                   <div className="flex flex-wrap items-center gap-1">
                     <Timestamp date={m.createdAt} />

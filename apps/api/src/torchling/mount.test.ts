@@ -809,10 +809,51 @@ it("wires the guarded public API once at its original position in app.ts", () =>
   expect(source).toContain(
     "mountRpcRoute(app,router,requestSession,env);" +
       "constworkbench={runtime,resolveModel:executor.resolveModel};" +
-      "mountTorchlingPlatform(app,{pool:jobPool,isolatedDrafts,sessions,routerDeps,workbench,localBrowser:localBrowserRelay,}," +
+      "constliveMeetings=mountTorchlingPlatform(app,{pool:jobPool,isolatedDrafts,sessions,routerDeps,liveMeetingEnv:env,workbench,localBrowser:localBrowserRelay,}," +
       "{deps:{...routerDeps,router,encryptionKey:env.encryptionKey},oauth:mcpAuth},);" +
-      "mountAccountExportRoute(app,",
+      "if(liveMeetings&&jobPool){constcontrol=mountLiveMeetingInternal(app,liveMeetings);",
   );
+});
+
+it("mounts only the browser surface in the pinned platform, with an explicit enable switch", () => {
+  const { options } = fixture();
+  vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org");
+  const workbench = {} as NonNullable<Platform["workbench"]>;
+  const list = (liveMeetingEnv?: Platform["liveMeetingEnv"]) =>
+    application({ ...options, isolatedDrafts: true, workbench, liveMeetingEnv })
+      .routes.filter((r) => r.path.includes("live-meetings"))
+      .map((r) => r.method + " " + r.path);
+  expect(list()).toEqual([]);
+  const base = prefix + "live-meetings";
+  const room = base + "/:meetingId/";
+  expect(
+    list({
+      livekitUrl: "wss://rtc.example.test",
+      livekitPublicUrl: "wss://rtc.example.test",
+      livekitApiKey: "fixture",
+      livekitApiSecret: randomUUID(),
+      liveMeetingBridgeUrl: "https://bridge.example.test",
+      liveMeetingBridgeSecret: randomUUID(),
+    }),
+  ).toEqual([
+    "POST " + base,
+    "POST " + base + "/resolve-number",
+    "GET " + room + "pre-join",
+    ...[
+      "join",
+      "bots",
+      "token/renew",
+      "speak",
+      "publish-preview",
+      "stop",
+      "evict-bot",
+      "end",
+      "leave",
+    ].map((path) => "POST " + room + path),
+    "GET " + room + "transcripts",
+    "GET " + base + "/history",
+    "GET " + room + "decisions",
+  ]);
 });
 
 // In tests the environment enables companyWorkspaceOrg(). Vary the injected

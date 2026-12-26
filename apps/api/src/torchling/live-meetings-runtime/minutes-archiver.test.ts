@@ -164,15 +164,21 @@ it("checks ended scope, the room host and every final before summarizing", async
   expect(query).not.toHaveBeenCalled();
   expect(summarize).not.toHaveBeenCalled();
 });
-it("refuses missing work binding and missing microdisk instead of falling back to a private store", async () => {
-  const { deps, query, upsert } = setup();
-  const original = deps.lockEnded;
+it("archives ad hoc minutes without creating orphan work decisions", async () => {
+  const { deps, query } = setup();
   deps.lockEnded = async () => ({ receipt: null, workItemId: null });
-  await expect(archiveMinutes(deps, scope)).rejects.toThrow();
-  expect(query).not.toHaveBeenCalled();
-  deps.lockEnded = original;
+  expect(await archiveMinutes(deps, scope)).toEqual({
+    minutesFileId: fileId,
+    actionCount: 1,
+    decisionCount: 0,
+  });
+  expect(query).toHaveBeenCalledTimes(2);
+  expect(query.mock.calls[1]?.[0]).toContain("'upload'");
+});
+it("names the host permission required for archival", async () => {
+  const { deps, query, upsert } = setup();
   query.mockResolvedValueOnce({ rows: [] });
-  await expect(archiveMinutes(deps, scope)).rejects.toThrow();
+  await expect(archiveMinutes(deps, scope)).rejects.toThrow("主持人缺少当前空间的微盘管理权限");
   expect(query).toHaveBeenCalledOnce();
   expect(upsert).not.toHaveBeenCalled();
 });

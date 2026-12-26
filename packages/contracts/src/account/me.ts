@@ -13,6 +13,8 @@ export * from "./signup-survey.js";
 
 export const MeSchema = z.object({
   meetingsEnabled: z.boolean().optional(),
+  liveMeetingsEnabled: z.boolean().optional(),
+  meetingProviderEnabled: z.boolean().optional(),
   /** The public origin outside services post webhooks to, when the deployment publishes one. */
   inboundOrigin: z.string().optional(),
   maxUploadSizeBytes: z.number().int().positive().optional(),

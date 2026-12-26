@@ -63,8 +63,23 @@ export async function resolveTrack(tx: Query, input: Track) {
 
 export async function appendTranscript(tx: Query, a: MeetingActor, input: TranscriptChunkPayload) {
   const chunk = TranscriptChunkPayloadSchema.parse(input);
+  const { meetingId, trackSid, startedAtMs, endedAtMs, text, roomSid } = chunk;
+  // A replacement bridge starts its local counter at one. Serialize writers before
+  // reading the high-water mark and deduplicate retries by the original audio slice.
+  await tx.query("SELECT pg_advisory_xact_lock(hashtextextended($1,1081))", [meetingId]);
   const speaker = await resolveTrack(tx, chunk);
-  const { meetingId, seq, trackSid, startedAtMs, endedAtMs, text, roomSid } = chunk;
+  const {
+    rows: [position],
+  } = await tx.query<{ seq: number; duplicate: boolean }>(
+    `SELECT (COALESCE(MAX(seq),0)+1)::float8 AS seq,
+      EXISTS (SELECT FROM ${finals} WHERE meeting_id=$1 AND room_sid=$2
+        AND track_sid=$3 AND started_at_ms=$4 AND ended_at_ms=$5) AS duplicate
+      FROM ${finals} WHERE meeting_id=$1`,
+    [meetingId, roomSid, trackSid, startedAtMs, endedAtMs],
+  );
+  if (!position) throw Error("无法分配转写序号");
+  if (position.duplicate) return null;
+  const { seq } = position;
   const value = LiveMeetingTranscriptSchema.parse({
     meetingId,
     seq,

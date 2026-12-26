@@ -30,6 +30,14 @@ import { useContentSearch } from "../pages/torchling/DialogueSearch";
 import { DialogueDetails } from "../pages/torchling/dialogue-files";
 import { listGroups, setActiveSpaceId } from "../pages/torchling/groups/api";
 import { CreateGroupDialog, GroupsPane, InvitationRow } from "../pages/torchling/groups/GroupsPane";
+import {
+  parseLiveMeetingCard,
+  useLiveMeetingsEnabled,
+} from "../pages/torchling/live-meetings/client";
+import {
+  GroupLiveMeetingButton,
+  GroupMeetingCard,
+} from "../pages/torchling/live-meetings/GroupMeetingCard";
 import { ThreadMeetingCard } from "../pages/torchling/meetings/MeetingPreFlightCard";
 import { ReviewConversations, useReviewBots } from "../pages/torchling/ReviewConversations";
 import { useLiveRefresh } from "../stage-a/live/transport";
@@ -133,6 +141,7 @@ export function Messages() {
   // A member's shared group route does not authorize unrelated space RPCs.
   const boundSpace = data.spaces.find((s) => s.id === workspaceId);
   const activeSpaceId = boundSpace?.kind === "shared" && !boundSpace.manager ? null : workspaceId;
+  const meetingsEnabled = useLiveMeetingsEnabled(activeSpaceId ?? "");
   const { uid } = data;
   const client = useQueryClient();
   const [params, set] = useSearchParams();
@@ -745,11 +754,20 @@ export function Messages() {
                   <SectionHeading variant="title" className="me-auto truncate">
                     {active?.name ?? "消息"}
                   </SectionHeading>
+                  {meetingsEnabled && activeSpaceId && active?.kind === "human" && (
+                    <GroupLiveMeetingButton spaceId={activeSpaceId} groupId={"dm:" + active.id} />
+                  )}
                   {actions}
                 </header>
                 {active?.kind === "human" ? (
                   <Dialogue
                     key={JSON.stringify([uid, activeSpaceId, active.id])}
+                    renderMeeting={(body) => {
+                      const card = parseLiveMeetingCard(body);
+                      return activeSpaceId && card ? (
+                        <GroupMeetingCard card={card} spaceId={activeSpaceId} />
+                      ) : null;
+                    }}
                     peer={active.id}
                     uid={uid}
                     other={active}

@@ -1,3 +1,6 @@
+import type { LiveMeetingSummary } from "@rakazo/contracts/live-meetings";
+import type { ReactElement } from "react";
+import { createContext, useContext, useLayoutEffect } from "react";
 import { Navigate, useLocation, useParams, useSearchParams } from "react-router-dom";
 import { lazyComponent } from "../../lib/platform/preload-recovery";
 import { Forbidden } from "../../shell-v3/Forbidden";
@@ -8,6 +11,30 @@ import { useWorkspace } from "../../shell-v3/workspace-context";
 
 export type { Person } from "../../shell-v3/workspace-context";
 
+const LazyRoom = lazyComponent(sectionLoaders.liveMeetings);
+type RoomSlot = {
+  mount: (room: ReactElement) => void;
+  report: (room: LiveMeetingSummary | null) => void;
+};
+export const MeetingSlot = createContext<RoomSlot | null>(null);
+
+// Keep the media owner in the persistent shell when the routed page changes.
+function RoomRoute({ spaceId }: { spaceId: string }) {
+  const slot = useContext(MeetingSlot);
+  const { meetingId } = useParams();
+  const { state } = useLocation();
+  useLayoutEffect(() => {
+    if (slot && meetingId)
+      slot.mount(
+        <LazyRoom
+          key={JSON.stringify([spaceId, meetingId])}
+          pinned={{ spaceId, meetingId, join: state?.liveMeetingJoin }}
+          onActive={slot.report}
+        />,
+      );
+  }, [slot, meetingId, spaceId, state]);
+  return slot ? null : <LazyRoom />;
+}
 const LazyMessages = lazyComponent(sectionLoaders.messages);
 const LazyWorkbench = lazyComponent(sectionLoaders.workbench);
 const LazyOrganization = lazyComponent(sectionLoaders.org);
@@ -40,6 +67,8 @@ export function TorchlingHome() {
   if (pathname.startsWith("/torchling/") || pathname === "/w")
     return <Navigate replace to={`/w/${route}${search}`} />;
   switch (section) {
+    case "live-meetings":
+      return <RoomRoute spaceId={params.get("spaceId") || activeSpaceId || ""} />;
     case "settings": {
       const page = tab === "members" ? tab : settingsPage(tab ?? null);
       return page ? (

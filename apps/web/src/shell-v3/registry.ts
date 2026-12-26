@@ -51,7 +51,7 @@ export const tasks = [
   ["list", "任务"],
   ["goals", "目标管理"],
   ["workflows", "工作流"],
-  ["meetings", "会议与决议"],
+  ["meetings", "决议与评审"],
 ] as const;
 export const files = [
   ["all", "全部文件"],
@@ -106,6 +106,7 @@ export function workspaceRoute(pathname: string, params: URLSearchParams) {
   if (/^\/(?:w|torchling)\/drive(?:\/|$)/i.test(pathname)) return "space/drive";
   if (/^\/(?:w|torchling)\/docs(?:\/|$)/i.test(pathname)) return "space/docs";
   const [, base, leaf, part, id] = pathname.replace(/\/+$/, "").split("/");
+  if (base === "w" && leaf === "live-meetings" && part && !id) return "live-meetings/" + part;
   if (base === "w" && leaf === "schedule" && !part) return "calendar";
   if (base === "w" && leaf === "settings") return `settings/${part ?? "general"}`;
   if (skillsRedirect(pathname)) return "capability/skills";

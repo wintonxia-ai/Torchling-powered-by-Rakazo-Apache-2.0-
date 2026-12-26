@@ -57,6 +57,8 @@ export async function meDto(deps: RouterDeps, actor: Actor): Promise<Me> {
   const sandboxProvider = effectiveSandboxProvider(setup.settings, deps.env.sandboxProvider);
   return {
     meetingsEnabled,
+    liveMeetingsEnabled: Boolean(deps.env.livekitUrl),
+    meetingProviderEnabled: Boolean(deps.meetings),
     inboundOrigin: deps.env.publishedInboundOrigin,
     phoneCallsEnabled: deps.env.phoneCallsEnabled === true,
     navLinks: deps.env.navLinks ?? [],

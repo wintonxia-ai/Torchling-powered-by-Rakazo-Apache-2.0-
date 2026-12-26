@@ -15,9 +15,17 @@ import {
 import { Link } from "react-router-dom";
 import { LocalBrowserTopBarControl } from "../../components/local-browser/LocalBrowserTopBarControl";
 import { SkillReadScope } from "../../components/messages/SkillReadReceipt";
+import { SpecialistDraftHandoffHostContext } from "../../components/messages/SpecialistDraftHandoffCard";
+import { appendHandoffDraft } from "../../components/messages/specialist-draft-detector";
 import { DeskFiles } from "../../components/rich-preview/ChatFileZone";
 import { enterpriseDictation } from "../../lib/calls/dictation";
-import { composerDraftKey, offerComposerText } from "../../lib/composer/composer-draft";
+import {
+  composerDraftKey,
+  offerComposerText,
+  readComposerDraft,
+  readComposerDraftBindings,
+  replaceComposerDraft,
+} from "../../lib/composer/composer-draft";
 import { queryClient } from "../../lib/query/query";
 import { useEventListener } from "../../lib/use-event-listener";
 import { MemberInbox } from "../../pages/role-workbench/member-confirmation";
@@ -51,6 +59,62 @@ import type { Card } from "./target";
 import { DeskContext } from "./target";
 import { useInsight } from "./use-insight";
 import type { WorkbenchController } from "./use-workbench-controller";
+
+export type PersonalMainBotTarget = { botId: string; spaceId?: string };
+
+export function resolvePersonalMainBot(
+  spaces: WorkbenchController["spaces"] | undefined,
+): PersonalMainBotTarget | undefined {
+  if (!spaces) return undefined;
+  const readTarget = (item: (typeof spaces)[number]): PersonalMainBotTarget | undefined => {
+    if (
+      !("personalMainBotId" in item) ||
+      typeof item.personalMainBotId !== "string" ||
+      !item.personalMainBotId
+    ) {
+      return undefined;
+    }
+    return {
+      botId: item.personalMainBotId,
+      spaceId: "id" in item && typeof item.id === "string" ? item.id : undefined,
+    };
+  };
+  for (const item of spaces) {
+    if ("kind" in item && item.kind === "private") {
+      const target = readTarget(item);
+      if (target) return target;
+    }
+  }
+  for (const item of spaces) {
+    const target = readTarget(item);
+    if (target) return target;
+  }
+  return undefined;
+}
+
+export function openPersonalMainBotChat(input: {
+  personalMain: PersonalMainBotTarget;
+  activeSpaceId?: string;
+  openSpaceChat?: (spaceId: string, path: string) => void;
+  openBot: (botId: string) => void;
+  navigate?: (path: string) => void;
+}): void {
+  const { personalMain, activeSpaceId, openSpaceChat, openBot, navigate } = input;
+  if (personalMain.spaceId && activeSpaceId !== personalMain.spaceId) {
+    const path =
+      "/app/" +
+      encodeURIComponent(personalMain.botId) +
+      "?" +
+      new URLSearchParams({ spaceId: personalMain.spaceId });
+    if (openSpaceChat) {
+      openSpaceChat(personalMain.spaceId, path);
+      return;
+    }
+    navigate?.(path);
+    return;
+  }
+  openBot(personalMain.botId);
+}
 
 function AssignWork({ uid, card }: { uid: string; card: Card }) {
   const board = useInsight<{ available: boolean; spaceId: string }>(
@@ -149,6 +213,8 @@ export function WorkbenchChatArea({
   composer,
   openChatSettings,
   openBot,
+  openSpaceChat,
+  navigate,
   replyToMessage,
   quoteMessage,
   markMessageUnread,
@@ -272,6 +338,37 @@ export function WorkbenchChatArea({
   const handleOpenInlineDesktop = useCallback((botId: string) => {
     setInlineDesktopBotId(botId);
   }, []);
+  const personalMain = resolvePersonalMainBot(spaces);
+  const personalMainBotId = personalMain?.botId;
+  const onHandoffToMainBot = useCallback(
+    (draftText: string) => {
+      if (!personalMain) return;
+      const key = composerDraftKey({ botId: personalMain.botId });
+      const existing = readComposerDraft(key);
+      replaceComposerDraft(
+        key,
+        appendHandoffDraft(existing, draftText),
+        readComposerDraftBindings(key),
+      );
+      openPersonalMainBotChat({
+        personalMain,
+        activeSpaceId: active?.spaceId,
+        openSpaceChat,
+        openBot,
+        navigate,
+      });
+      focusComposer();
+    },
+    [active?.spaceId, focusComposer, navigate, openBot, openSpaceChat, personalMain],
+  );
+  const specialistHandoffHost = useMemo(
+    () => ({
+      personalMainBotId,
+      currentBotId: active?.id,
+      onHandoffToMainBot: personalMainBotId ? onHandoffToMainBot : undefined,
+    }),
+    [active?.id, onHandoffToMainBot, personalMainBotId],
+  );
   const inlineComputerEnabled = Boolean(
     embedded &&
       userId &&
@@ -822,55 +919,57 @@ export function WorkbenchChatArea({
                 thread={visibleSnapshot?.threadId}
                 messages={visibleSnapshot?.messages ?? []}
               >
-                <Transcript
-                  key={JSON.stringify([
-                    userId,
-                    active?.spaceId,
-                    active?.id,
-                    visibleSnapshot?.threadId,
-                    topicStartSeq,
-                  ])}
-                  meId={userId}
-                  spaceId={active?.spaceId ?? desk?.spaceId ?? bootstrapMe?.spaceId}
-                  scrollRef={thread.messageScroll}
-                  scrollRequest={scrollRequest}
-                  onScrollRequestHandled={clearScrollRequest}
-                  {...visibleTranscriptProps}
-                  {...composer.transcriptProps}
-                  markedUnreadMessageId={read.markedUnreadMessageId}
-                  showToolActivity={showToolActivity}
-                  unreadAfterSeq={read.unreadAfterSeq}
-                  loadingOlder={loadingOlder}
-                  userBubble={userBubble}
-                  onCallBack={
-                    bootstrapMe?.phoneCallsEnabled && !inGroup && active
-                      ? () => callBot(active)
-                      : undefined
-                  }
-                  onLoadOlder={loadOlder}
-                  onOpenBot={openBot}
-                  onAnswer={composer.answerMessage}
-                  onReply={replyToMessage}
-                  onMarkUnread={markMessageUnread}
-                  onQuote={quoteMessage}
-                  onQuoteShortcutChange={registerQuoteShortcut}
-                  onReact={composer.reactToMessage}
-                  onJumpToMessage={jumpToReplyMessage}
-                  onOpenPeerMessages={openPeerMessages}
-                  onRefresh={refreshActiveThread}
-                  onBotChanged={refreshBots}
-                  onAddRoutine={addSkillRoutine}
-                  voiceReady={Boolean(voiceStatus?.ready)}
-                  speakingMessageId={speakingMessageId}
-                  callHoldsSpeaker={callHoldsSpeaker}
-                  onSpeak={speakMessage}
-                  onOpenComputer={computerControls.onOpenComputer}
-                  onReleaseComputer={computerControls.onReleaseComputer}
-                  inlineComputer={inlineComputerScope}
-                  onOpenImportSetup={openImportSetup}
-                  onOpenAgentImport={openAgentImport}
-                  rpc={rpc}
-                />
+                <SpecialistDraftHandoffHostContext.Provider value={specialistHandoffHost}>
+                  <Transcript
+                    key={JSON.stringify([
+                      userId,
+                      active?.spaceId,
+                      active?.id,
+                      visibleSnapshot?.threadId,
+                      topicStartSeq,
+                    ])}
+                    meId={userId}
+                    spaceId={active?.spaceId ?? desk?.spaceId ?? bootstrapMe?.spaceId}
+                    scrollRef={thread.messageScroll}
+                    scrollRequest={scrollRequest}
+                    onScrollRequestHandled={clearScrollRequest}
+                    {...visibleTranscriptProps}
+                    {...composer.transcriptProps}
+                    markedUnreadMessageId={read.markedUnreadMessageId}
+                    showToolActivity={showToolActivity}
+                    unreadAfterSeq={read.unreadAfterSeq}
+                    loadingOlder={loadingOlder}
+                    userBubble={userBubble}
+                    onCallBack={
+                      bootstrapMe?.phoneCallsEnabled && !inGroup && active
+                        ? () => callBot(active)
+                        : undefined
+                    }
+                    onLoadOlder={loadOlder}
+                    onOpenBot={openBot}
+                    onAnswer={composer.answerMessage}
+                    onReply={replyToMessage}
+                    onMarkUnread={markMessageUnread}
+                    onQuote={quoteMessage}
+                    onQuoteShortcutChange={registerQuoteShortcut}
+                    onReact={composer.reactToMessage}
+                    onJumpToMessage={jumpToReplyMessage}
+                    onOpenPeerMessages={openPeerMessages}
+                    onRefresh={refreshActiveThread}
+                    onBotChanged={refreshBots}
+                    onAddRoutine={addSkillRoutine}
+                    voiceReady={Boolean(voiceStatus?.ready)}
+                    speakingMessageId={speakingMessageId}
+                    callHoldsSpeaker={callHoldsSpeaker}
+                    onSpeak={speakMessage}
+                    onOpenComputer={computerControls.onOpenComputer}
+                    onReleaseComputer={computerControls.onReleaseComputer}
+                    inlineComputer={inlineComputerScope}
+                    onOpenImportSetup={openImportSetup}
+                    onOpenAgentImport={openAgentImport}
+                    rpc={rpc}
+                  />
+                </SpecialistDraftHandoffHostContext.Provider>
               </SkillReadScope>
             )}
           </ChatColumn>

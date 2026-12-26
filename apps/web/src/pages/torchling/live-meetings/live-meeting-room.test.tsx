@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+
 import type {
   LiveMeetingBotEligibility,
   LiveMeetingSeat,
@@ -9,6 +10,8 @@ import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { BotEligibilityPicker } from "./BotEligibilityPicker";
+import { parseLiveMeetingCard } from "./client";
+import { GroupMeetingCard } from "./GroupMeetingCard";
 import type { LiveMeetingRoomFixture } from "./LiveMeetingRoomPage";
 import { LiveMeetingRoomPage, uidFromJoin } from "./LiveMeetingRoomPage";
 import { MyBotConsole } from "./MyBotConsole";
@@ -117,6 +120,57 @@ afterEach(async () => {
 async function render(node: React.ReactNode) {
   await act(async () => root.render(<MemoryRouter>{node}</MemoryRouter>));
 }
+
+it.each(["active", "ended"] as const)(
+  "renders the server's %s group message without leaking the private title",
+  async (state) => {
+    // Exercise the real server serializer without pulling API sources into the web project.
+    const { syncGroupCard, meetingMessage } = await vi.importActual<{
+      syncGroupCard: (
+        transport: {
+          resolve: (meetingId: string) => Promise<unknown>;
+          upsert: (target: unknown, card: unknown) => Promise<void>;
+        },
+        org: string,
+        room: LiveMeetingSummary,
+        count: number,
+      ) => Promise<void>;
+      meetingMessage: (
+        room: LiveMeetingSummary,
+        card: unknown,
+      ) => { body: string; requestId: string };
+    }>("../../../../../api/src/torchling/live-meetings-runtime/group-card-sync");
+    const room = {
+      ...meeting,
+      state,
+      groupId: "group",
+      minutesFileId: state === "ended" ? "file" : null,
+    };
+    await syncGroupCard(
+      {
+        resolve: async (meetingId) => ({
+          orgId: "org",
+          spaceId: room.spaceId,
+          groupId: "group",
+          meetingId,
+          kind: "group",
+        }),
+        upsert: async (_, card) => {
+          const { body, requestId } = meetingMessage(room, card);
+          expect(requestId).toMatch(/^1080[0-9a-f]{4}-[0-9a-f]{4}-8/);
+          expect(body).not.toContain(room.title);
+          const parsed = parseLiveMeetingCard(body);
+          if (!parsed) throw Error("server card incompatible");
+          await render(<GroupMeetingCard card={parsed} spaceId={room.spaceId} />);
+        },
+      },
+      "org",
+      room,
+      3,
+    );
+    expect(host.textContent).toContain(state === "ended" ? "查看纪要与 3 项待办" : "在会 2 人");
+  },
+);
 
 it("renders desktop 1280 and mobile 390 control labels without clipping", async () => {
   await render(<LiveMeetingRoomPage fixture={fixture("owner")} />);
@@ -330,6 +384,7 @@ it("mounts the live-meeting skill with the strict bot-skills contract and report
 });
 
 it("matches human:uid and refuses to impersonate the first human seat", () => {
+  expect(uidFromJoin(seats, "human:h1")).toBe("owner");
   expect(uidFromJoin(seats, "owner")).toBe("owner");
   expect(uidFromJoin(seats, "human:owner")).toBe("owner");
   expect(uidFromJoin(seats, "human:stranger")).toBe("");
@@ -360,6 +415,30 @@ it("stops a bot with the live turn id instead of a hardcoded token", async () =>
     botId: "bot-1",
     turnId: "turn-live",
   });
+});
+
+it("evicts the bot without disabling human controls", () => {
+  const next = applyLiveMeetingFrame(
+    "owner",
+    {
+      seats,
+      publicCards: [],
+      privatePreview: null,
+      activeTurnIdByBot: { "bot-1": "turn" },
+      terminal: null,
+    },
+    {
+      type: "meeting.revoked",
+      meetingId: "meeting",
+      seq: 7,
+      seatId: "b1",
+      reasonCode: "MISSING_LIVE_MEETING_SKILL",
+    },
+  );
+  expect(next.terminal).toBeNull();
+  expect(next.seats.find((s) => s.seatId === "b1")?.state).toBe("evicted");
+  expect(next.botNotice).toContain("技能已停用");
+  expect(next.activeTurnIdByBot).toEqual({});
 });
 
 it("applies all seven live-meeting frames and isolates private previews", () => {

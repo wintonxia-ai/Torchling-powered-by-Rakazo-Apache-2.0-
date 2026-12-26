@@ -42,12 +42,14 @@ export function QuickForm({
   onCreated,
   candidate,
   decision,
+  liveMeetingDecisionId,
 }: {
   spaceId: string;
   close: () => void;
   onCreated: (id: string) => void;
   candidate?: string;
   decision?: { summary: string; meeting_decision_id: string };
+  liveMeetingDecisionId?: string;
 }) {
   const uid = useQueryUserId();
   const options = useQuery({
@@ -86,7 +88,8 @@ export function QuickForm({
         dueAt: due,
         timeZone: zone,
         botId: selected?.id,
-        decisionId: decision?.meeting_decision_id,
+        decisionId: liveMeetingDecisionId ? undefined : decision?.meeting_decision_id,
+        liveMeetingDecisionId,
         specification: spec,
       }),
     stale,

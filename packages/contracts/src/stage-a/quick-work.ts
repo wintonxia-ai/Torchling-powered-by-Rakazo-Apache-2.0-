@@ -18,6 +18,7 @@ export const quickInput = z.strictObject({
   timeZone,
   botId: id.optional(),
   decisionId: z.uuid().optional(),
+  liveMeetingDecisionId: z.uuid().optional(),
   specification: specification.optional(),
 });
 export const quickAction = z.strictObject({ action: z.enum(["submit", "approve", "return"]) });

@@ -1,6 +1,7 @@
 import type { Pool, PoolClient, PrismaClient } from "@rakazo/db";
 import { enqueueBotTorchLinkLifecycleOnClient, runAsTenant } from "@rakazo/db";
 import type { Context, Hono } from "hono";
+import { notifyLiveMeetingRevocation } from "../../../../../packages/db/src/live-meetings/revocation-listener.js";
 import type { requestSessions } from "../../auth/request-session.js";
 import type { Scope } from "./assertion.js";
 import { configuration, issueAssertion } from "./assertion.js";
@@ -75,7 +76,7 @@ export function validTarget(target: string) {
 }
 
 type Authorized = Scope & { sessionId: string };
-async function resolveAuthoritativeBotSpace(
+export async function resolveAuthoritativeBotSpace(
   pool: Pool,
   scope: Authorized,
   botId: string,
@@ -209,7 +210,7 @@ export function mountTorchLink(
         )
           return null;
         if (!write) return { ...state, configured, canManage };
-        return enqueueBotTorchLinkLifecycleOnClient(tx, {
+        const result = await enqueueBotTorchLinkLifecycleOnClient(tx, {
           action: "ensure_or_retry",
           orgId: scope.org,
           userId: scope.userId,
@@ -217,6 +218,13 @@ export function mountTorchLink(
           spaceId: target.space,
           botId,
         });
+        await notifyLiveMeetingRevocation(tx, {
+          orgId: scope.org,
+          spaceId: target.space,
+          botId,
+          reason: "mailbox",
+        });
+        return result;
       });
       return data ? c.json(data) : c.notFound();
     } catch (error) {

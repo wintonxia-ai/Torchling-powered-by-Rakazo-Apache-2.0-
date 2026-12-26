@@ -81,6 +81,10 @@ import {
   guardSources,
   sourceBasis,
 } from "./source-guard.js";
+import {
+  isPersonalMainAssistant,
+  specialistDraftHandoffInstruction,
+} from "./specialist-draft-handoff.prompt.js";
 import type { Runtime } from "./tenant.js";
 import {
   AI_ORG_COLLAB_TOOL_NAMES,
@@ -729,6 +733,16 @@ export function phaseOneRuntime(base: Runtime, billingUrl?: string) {
                         ? "当前助手未挂载共享空间或项目空间的只读微盘工具（无对应空间微盘授权）。若用户要求查阅某项目或共享空间文档，请直接用大白话说明当前私人助手无该空间微盘权限（建议切换至对应项目 Bot 或联系管理员补充授权），严禁为此唤醒托管云电脑或翻找本地磁盘，严禁编造本地文件路径。"
                         : "",
                     tools.has("work_request_decision") ? STRUCTURED_DECISION_DISCIPLINE : "",
+                    !greeting && s.channel !== "live_meeting"
+                      ? (specialistDraftHandoffInstruction(
+                          isPersonalMainAssistant({
+                            positionSix: ctx.position?.six ?? null,
+                            skillIds: ctx.skills.map((skill) => skill.id),
+                            skillIndex: choice.skillIndex,
+                            personaIdentity: choice.personaIdentity,
+                          }),
+                        ) ?? "")
+                      : "",
                     !greeting && s.channel === "native" && mounted.length > 0
                       ? skillProcedure(
                           mounted,

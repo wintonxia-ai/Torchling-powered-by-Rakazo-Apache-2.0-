@@ -8,6 +8,11 @@ export const spaceModules = sharedChunk(() =>
   import("../pages/torchling/SpaceModules").then((m) => m.SpaceModules),
 );
 export const sectionLoaders = {
+  liveMeetings: sharedChunk(() =>
+    import("../pages/torchling/live-meetings/LiveMeetingRoomPage").then(
+      (m) => m.LiveMeetingRoomPage,
+    ),
+  ),
   messages: sharedChunk(() => import("./Messages").then((m) => m.Messages)),
   workbench: sharedChunk(() => import("../pages/Shell").then((m) => m.ShellPage)),
   tasks: services,
@@ -17,7 +22,7 @@ export const sectionLoaders = {
   space: sharedChunk(() => import("./SpaceMatrix").then((m) => m.SpaceMatrix)),
   capability: services,
   manage: sharedChunk(() => import("./ManageConsole").then((m) => m.ManageConsole)),
-} satisfies Record<Section, unknown>;
+} satisfies Record<Section | "liveMeetings", unknown>;
 
 type Load = () => Promise<unknown>;
 export function preloadSection(id: Section) {

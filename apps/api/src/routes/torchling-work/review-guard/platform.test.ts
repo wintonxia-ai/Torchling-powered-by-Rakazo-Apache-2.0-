@@ -135,8 +135,39 @@ it("keeps customer and high-risk defaults closed, and requires the isolated tena
 
 it("registers the browser guard first and enforces it on every browser method, including denied replies", async () => {
   const { app, requestSession, orgView, query } = platform({ flags: { customerPortal: true } });
+  const enabled = platform({
+    workbench: {} as NonNullable<Platform["workbench"]>,
+    liveMeetingEnv: {
+      livekitUrl: "wss://rtc.example.test",
+      livekitPublicUrl: "wss://rtc.example.test",
+      livekitApiKey: "fixture",
+      livekitApiSecret: randomUUID(),
+      liveMeetingBridgeUrl: "https://bridge.example.test",
+      liveMeetingBridgeSecret: randomUUID(),
+    },
+  });
+  const oversized = await enabled.app.request(prefix + "live-meetings", {
+    method: "POST",
+    headers: {
+      ...cookie,
+      origin,
+      "content-type": "application/json",
+      "x-rakazo-space-id": actor.spaceId,
+      "Idempotency-Key": randomUUID(),
+    },
+    body: JSON.stringify({ title: "x".repeat(65536) }),
+  });
+  expect(oversized.status).toBe(400);
+  expect(await oversized.json()).toMatchObject({ humanReasonZh: "请求超过大小限制" });
+  expect(oversized.headers.get("cache-control")).toContain("no-store");
+  expect(enabled.pin).toHaveBeenCalledOnce();
+  expect(enabled.query).not.toHaveBeenCalled();
   requestSession.mockResolvedValue(null);
-  const handlers = app.routes.filter((r) => r.path.startsWith(prefix));
+  enabled.requestSession.mockResolvedValue(null);
+  const handlers = [
+    ...app.routes.filter((r) => r.path.startsWith(prefix)),
+    ...enabled.app.routes.filter((r) => r.path.startsWith(prefix + "live-meetings")),
+  ];
   expect(handlers[0]).toMatchObject({ method: "ALL", path: `${prefix}*` });
   const seen = new Map<string, number>();
   const service = new Set([
@@ -150,15 +181,16 @@ it("registers the browser guard first and enforces it on every browser method, i
     const key = `${method} ${path}`;
     seen.set(key, (seen.get(key) ?? 0) + 1);
     if (service.has(path.slice(prefix.length))) continue;
+    const target = path.startsWith(prefix + "live-meetings") ? enabled.app : app;
     const url = path.replace(/:[^/]+/g, "sample");
-    const badOrigin = await app.request(url, {
+    const badOrigin = await target.request(url, {
       method,
       headers: { origin: "https://other.example.test" },
     });
     expect(badOrigin.status, key).toBe(403);
     expect(badOrigin.headers.get("cache-control"), key).toContain("no-store");
     if (method === "POST") {
-      const badType = await app.request(url, {
+      const badType = await target.request(url, {
         method,
         headers: { origin, "content-type": "text/plain" },
       });
@@ -166,13 +198,17 @@ it("registers the browser guard first and enforces it on every browser method, i
       expect(badType.headers.get("cache-control"), key).toContain("no-store");
     }
     const file = /\/private-chat\/(?:files|uploads)$|\/desk-files\/[^/]+$/.test(url);
-    const response = await app.request(url, {
+    const response = await target.request(url, {
       method,
       headers: { origin, "content-type": file ? "application/octet-stream" : "application/json" },
     });
-    expect(response.status, key).toBe(401);
+    const extension =
+      path === prefix + "local-browser/pair/exchange" ||
+      path === prefix + "local-browser/revoke-self";
+    expect(response.status, key).toBe(extension ? 403 : 401);
     expect(response.headers.get("cache-control"), key).toContain("no-store");
   }
+  expect([...seen.keys()].filter((k) => k.includes(prefix + "live-meetings"))).toHaveLength(15);
   // Hono records each route-specific body limit and final callback as two handlers of one POST.
   expect([...seen].filter(([, n]) => n > 1)).toEqual([
     [`POST ${prefix}ai-meetings/preflight`, 2],
@@ -181,6 +217,7 @@ it("registers the browser guard first and enforces it on every browser method, i
     [`POST ${prefix}ai-meetings/:id/entries`, 2],
     [`POST ${prefix}ai-meetings/:id/control`, 2],
     [`POST ${prefix}ai-meetings/:id/decisions/:no/escalate`, 2],
+    [`POST ${prefix}workspaces/members/lifecycle`, 2],
     ["POST /api/v1/torchling/dialogues/settings/save", 2],
     [`POST ${prefix}skill-center/lifecycle`, 2],
     [`POST ${prefix}bot-access/projects/:project/bots/:bot/conversation`, 2],

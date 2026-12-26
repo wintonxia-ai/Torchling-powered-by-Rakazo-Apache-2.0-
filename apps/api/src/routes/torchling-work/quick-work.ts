@@ -68,6 +68,17 @@ export async function quickCreate(c: Context, x: QuickInput) {
     );
     check(await mappedBot(c, { kind: "manual", bot: x.botId, source: null }), 403);
   }
+  if (x.liveMeetingDecisionId) {
+    check(!x.decisionId, 400);
+    const decision = await tx.query(
+      `SELECT d.decision_id FROM torchling_governance.a_live_meeting_decisions d
+       JOIN torchling_governance.a_live_meetings m USING(org_id,space_id,meeting_id)
+       WHERE d.org_id=$1 AND d.space_id=$2 AND d.decision_id=$3 AND m.host_user_id=$4
+       AND m.state='ended' AND torchling_governance.live_attended(m.meeting_id) FOR UPDATE OF d`,
+      [org, spaceId, x.liveMeetingDecisionId, userId],
+    );
+    check(decision.rowCount === 1, 403);
+  }
   if (x.decisionId) {
     const allowed = await tx.query(
       `SELECT FROM torchling_governance.a_ai_meeting_decisions d
@@ -96,7 +107,7 @@ export async function quickCreate(c: Context, x: QuickInput) {
       due,
       x.timeZone,
       x.botId,
-      x.decisionId,
+      x.decisionId ?? null,
       await seal("specification", JSON.stringify(x.specification ?? {})),
     ],
   );
@@ -109,6 +120,14 @@ export async function quickCreate(c: Context, x: QuickInput) {
         )
       ).rows[0]?.id;
   check(workId, 409);
+  if (x.liveMeetingDecisionId) {
+    const linked = await tx.query(
+      `UPDATE torchling_governance.a_live_meeting_decisions SET quick_work_id=$4
+       WHERE org_id=$1 AND space_id=$2 AND decision_id=$3 AND (quick_work_id IS NULL OR quick_work_id=$4)`,
+      [org, spaceId, x.liveMeetingDecisionId, workId],
+    );
+    check(linked.rowCount === 1, 409);
+  }
   return { ok: true, workId, replayed: !inserted.rowCount, dispatched: false };
 }
 

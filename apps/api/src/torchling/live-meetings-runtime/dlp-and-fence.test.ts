@@ -1,6 +1,6 @@
 import { SpokenSummarySchema } from "@rakazo/contracts/live-meetings";
 import { describe, expect, it } from "vitest";
-import { guardOutput } from "./output-guard.js";
+import { guardOutput, safeText } from "./output-guard.js";
 import { fenceTranscript } from "./transcript-fence.js";
 
 const row = {
@@ -102,4 +102,10 @@ describe("dual channel DLP", () => {
   });
   it("does not invent a summary from a URL", () =>
     expect(reply("https://example.org").spoken_summary).toBeNull());
+});
+
+it("redacts private phrases from six characters without masking common short requests", () => {
+  expect(safeText("同意，请总结", "同意")).toBe("同意，请总结");
+  expect(safeText("总结后发给大家", "总结")).toBe("总结后发给大家");
+  expect(safeText("一二三，四五六", "一二三四五六")).toContain("redacted");
 });

@@ -285,6 +285,7 @@ export function createMeetingStore(
     if (m.groupId || m.calendarEventId) allow(await options.authorizeSource?.(tx, a, m));
   }
   return {
+    transaction: run,
     create: (a: MeetingActor, input: LiveMeetingRequest<"create">, key: string) =>
       run(a, async (tx) => {
         allow(input.spaceId === a.spaceId);

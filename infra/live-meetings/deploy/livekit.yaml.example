@@ -11,7 +11,7 @@ rtc:
   port_range_end: 50100
 room:
   auto_create: false
-  max_participants: 12
+  max_participants: 13 # 12 human seats and the media bridge
   empty_timeout: 300
 turn:
   enabled: true

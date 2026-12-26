@@ -30,6 +30,7 @@ export type LiveMeetingRoomLive = {
   publicCards: MeetingCardItem[];
   privatePreview: MeetingCardItem | null;
   activeTurnIdByBot: Record<string, string>;
+  botNotice?: string;
   terminal: LiveMeetingTerminal | null;
 };
 
@@ -184,6 +185,33 @@ export function applyLiveMeetingFrame(
     };
   }
   if (frame.type === "meeting.revoked") {
+    const seat = current.seats.find((s) => s.seatId === frame.seatId);
+    if (!seat) return current;
+    if (seat.kind === "bot") {
+      const mine = seat.broughtByUserId === uid;
+      const activeTurnIdByBot = { ...current.activeTurnIdByBot };
+      delete activeTurnIdByBot[seat.botId];
+      const reason =
+        frame.reasonCode === "NO_EXTERNAL_MAILBOX"
+          ? "邮箱身份已失效"
+          : frame.reasonCode === "MISSING_LIVE_MEETING_SKILL"
+            ? "在线会议技能已停用"
+            : frame.reasonCode === "BOT_ARCHIVED"
+              ? "助手已归档"
+              : frame.reasonCode === "SPACE_ACCESS_REVOKED"
+                ? "空间权限已失效"
+                : "已被请出会议";
+      return {
+        ...current,
+        activeTurnIdByBot,
+        privatePreview: mine ? null : current.privatePreview,
+        botNotice: seat.name + "：" + reason,
+        seats: current.seats.map((s) =>
+          s.seatId === seat.seatId ? { ...seat, state: "evicted" } : s,
+        ),
+      };
+    }
+    if (seat.userId !== uid) return current;
     return {
       ...current,
       terminal: { kind: "revoked", message: "你已无法继续留在本场会议，操作已停止。" },

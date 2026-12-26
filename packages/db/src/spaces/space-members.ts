@@ -876,6 +876,7 @@ async function departSpace(
           // Model, voice and role preferences, setting overrides, AI consents and their read state
           // in each chat cascade from here.
           await tx.spaceMember.delete({ where: { id: departing.id } });
+          await tx.$executeRaw`SELECT pg_notify('a_live_meeting_revoke',${JSON.stringify({ orgId: departing.organizationId, spaceId, userId, reason: "membership" })})`;
           // A guest belonged only through its Spaces; a full member keeps their organization.
           await tx.member.deleteMany({
             where: {

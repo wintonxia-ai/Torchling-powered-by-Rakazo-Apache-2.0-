@@ -107,6 +107,7 @@ export function HistoryLiveMeetingsTab({ spaceId }: { spaceId: string }) {
       {convert && (
         <QuickForm
           spaceId={spaceId}
+          liveMeetingDecisionId={convert.decisionId}
           decision={{ summary: convert.summary, meeting_decision_id: convert.decisionId }}
           close={() => setConvert(null)}
           onCreated={() => setConvert(null)}

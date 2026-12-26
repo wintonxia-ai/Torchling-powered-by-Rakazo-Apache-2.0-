@@ -99,6 +99,7 @@ import { requestLogging } from "@rakazo/logging/hono";
 import { MarkdownMemoryStore } from "@rakazo/memory";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
+import { RevocationListener } from "../../../packages/db/src/live-meetings/revocation-listener.js";
 import { finishStalledOrganizationDeletions } from "./account/account-deletion.js";
 import { mountAccountExportRoute } from "./account/account-export.js";
 import { mountAccountImportRoute } from "./account/account-import.js";
@@ -170,6 +171,7 @@ import type { SpaceDeletionDeps } from "./spaces/space-deletion.js";
 import { afterSpaceDeparture } from "./spaces/space-departure.js";
 import { cspReportRoutes } from "./telemetry/csp-report.js";
 import { monitoringRoutes } from "./telemetry/monitoring.js";
+import { mountLiveMeetingInternal } from "./torchling/live-meetings/routes.js";
 import {
   createLocalBrowserWsHandler,
   LOCAL_BROWSER_HTTP_PREFIX,
@@ -927,18 +929,36 @@ async function buildApp(overrides: CreateAppOverrides): Promise<AppHandles> {
   mountTorchLink(app, sessions, jobPool, companyWorkspaceOrg(), env.webOrigin, prisma);
   mountRpcRoute(app, router, requestSession, env);
   const workbench = { runtime, resolveModel: executor.resolveModel };
-  mountTorchlingPlatform(
+  const liveMeetings = mountTorchlingPlatform(
     app,
     {
       pool: jobPool,
       isolatedDrafts,
       sessions,
       routerDeps,
+      liveMeetingEnv: env,
       workbench,
       localBrowser: localBrowserRelay,
     },
     { deps: { ...routerDeps, router, encryptionKey: env.encryptionKey }, oauth: mcpAuth },
   );
+  if (liveMeetings && jobPool) {
+    const control = mountLiveMeetingInternal(app, liveMeetings);
+    const revocations = createPool(env.databaseUrl, {
+      poolMax: 1,
+      applicationName: "rakazo-api-meeting-revoke",
+    });
+    const listener = new RevocationListener(revocations, () => control.revocationTargets());
+    shutdown.signal.addEventListener(
+      "abort",
+      () => {
+        listener.stop();
+        void bestEffort("close meeting listener pool", revocations.end());
+      },
+      { once: true },
+    );
+    await bestEffort("start live meeting revocation listener", listener.start());
+  }
   mountAccountExportRoute(app, { prisma, auth, artifacts, home });
   mountAuditExportRoute(app, { prisma, sessionActor });
   mountVoiceHttpRoutes(app, { prisma, secrets, env }, (c) => sessionActor(c.req.raw), env);

@@ -158,6 +158,8 @@ export async function memberLifecycle(
       >`SELECT m.id FROM public.member m JOIN public."user" u ON u.id=m."userId" AND u."deactivatedAt" IS NULL WHERE m."organizationId"=${org} AND m.role IN ('owner','admin') AND u.id<>${uid} FOR SHARE OF u,m`;
       if (!admin) throw new Denied(409);
       if (!(await writeAccountActive(tx, uid, active, members)).count) throw new Denied(409);
+      if (!active)
+        await tx.$executeRaw`SELECT pg_notify('a_live_meeting_revoke',${JSON.stringify({ orgId: org, userId: uid, reason: "membership" })})`;
       await tx.session.deleteMany({ where: { userId: uid } });
       await tx.verification.deleteMany({ where: { value: uid } });
       return "cleanup";

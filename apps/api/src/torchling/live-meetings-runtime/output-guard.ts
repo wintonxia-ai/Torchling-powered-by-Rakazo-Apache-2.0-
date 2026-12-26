@@ -25,6 +25,7 @@ function compact(value: string) {
 // be the remainder of a secret begun on the preceding line.
 export function safeText(raw: string, privatePrompt?: string) {
   const filtered = redactOutput(raw);
+  const privateText = compact(privatePrompt ?? "");
   const normalized = raw.normalize("NFKC").replace(/\p{Cf}/gu, "");
   // Formatting must not split a field name, a code or a phone number just
   // before the speech normalizer removes those same markers.
@@ -35,8 +36,7 @@ export function safeText(raw: string, privatePrompt?: string) {
     (plain !== normalized && redactOutput(plain) !== plain) ||
     oralSecrets.test(plain) ||
     (privatePrompt && /owner_private_prompt/i.test(raw)) ||
-    (privatePrompt &&
-      (raw.includes(privatePrompt) || compact(raw).includes(compact(privatePrompt))))
+    (Array.from(privateText).length >= 6 && compact(raw).includes(privateText))
   )
     return hidden;
   return filtered;

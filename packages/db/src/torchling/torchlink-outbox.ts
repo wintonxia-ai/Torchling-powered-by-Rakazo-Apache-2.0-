@@ -57,9 +57,14 @@ export function enqueueBotTorchLinkLifecycle(
 ): Promise<Awaited<ReturnType<typeof enqueue>> | undefined>;
 export function enqueueBotTorchLinkLifecycle(tx: Tx, input: Lifecycle): Promise<undefined>;
 export async function enqueueBotTorchLinkLifecycle(tx: Tx, input: Lifecycle) {
-  if (!enabled()) return;
   const orgId = input.orgId ?? companyWorkspaceOrg();
   if (!orgId) return;
+  if (input.action === "archive") {
+    const { spaceId, botId } = input;
+    await tx.$executeRaw`SELECT pg_notify('a_live_meeting_revoke',${JSON.stringify({ orgId, spaceId, botId, reason: "archive" })}) WHERE EXISTS
+    (SELECT FROM public.bots WHERE id=${botId} AND "spaceId"=${spaceId} AND "archivedAt" IS NOT NULL)`;
+  }
+  if (!enabled()) return;
   const result = await enqueue(tx, input, orgId);
   if (input.action === "ensure_or_retry") return result;
 }
@@ -188,6 +193,7 @@ async function enqueue(tx: Executor, input: Lifecycle, orgId: string) {
         AND sync_state NOT IN ('revoking','revoked')
         AND EXISTS (SELECT FROM public.bots WHERE id=${botId} AND "spaceId"=${spaceId} AND "archivedAt" IS NOT NULL)`;
     if (changed) {
+      await tx.$executeRaw`SELECT pg_notify('a_live_meeting_revoke',${JSON.stringify({ orgId, spaceId, botId, reason: "mailbox" })})`;
       await tx.$executeRaw`UPDATE torchling_governance.a_bot_external_outbox
         SET status='superseded',updated_at=clock_timestamp()
         WHERE org_id=${orgId} AND space_id=${spaceId} AND host_bot_id=${botId}

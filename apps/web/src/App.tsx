@@ -611,6 +611,7 @@ function SessionApp() {
                       "/w/workbench/:botId?",
                       "/w/workbench/g/:groupId",
                       "/w/workbench/supervision/:assignmentId",
+                      "/w/live-meetings/:meetingId",
                       "/w/:section/*",
                       "/torchling/*",
                       "/admin/*",

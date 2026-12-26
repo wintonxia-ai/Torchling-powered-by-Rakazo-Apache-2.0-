@@ -3,7 +3,7 @@ import { digest } from "@rakazo/adapters/stage-a";
 import type { LiveMeetingSummary, LiveMeetingTranscript } from "@rakazo/contracts/live-meetings";
 import { LiveMeetingSummarySchema } from "@rakazo/contracts/live-meetings";
 import { DescriptionSchema, IdSchema } from "@rakazo/contracts/stage-a";
-import { withAbort } from "@rakazo/core";
+import { ClientError, withAbort } from "@rakazo/core";
 import { z } from "zod";
 import type { CardTransport } from "./group-card-sync.js";
 import { syncGroupCard } from "./group-card-sync.js";
@@ -85,6 +85,11 @@ async function upload(tx: Tx, s: Scope, minutes: Minutes) {
    AND current_setting('app.user_id',true)=$4 AND current_setting('app.rls_bypass',true)='off'`,
     [s.orgId, s.sessionId, s.spaceId, s.userId],
   );
+  if (!rows.length)
+    throw new ClientError(
+      "FORBIDDEN",
+      "会议已结束。主持人缺少当前空间的微盘管理权限，请联系空间管理员授权后重试归档。",
+    );
   const [{ id: space }] = z.tuple([z.object({ id: z.uuid() })]).parse(rows);
   const file = {
     space,
@@ -187,17 +192,17 @@ export async function archiveMinutes(
     const locked = await deps.lockEnded(tx, scope);
     if (locked.receipt) return locked.receipt;
     if (!minutes) throw Error("会议归档记录不一致");
-    if (minutes.decisions.length && !locked.workItemId) throw Error("会议决议需要关联工单");
     signal.throwIfAborted();
     const minutesFileId = await upload(tx, scope, minutes);
-    for (const decision of minutes.decisions) {
-      signal.throwIfAborted();
-      await recordDecision(tx, scope, z.uuid().parse(locked.workItemId), decision);
-    }
+    if (locked.workItemId)
+      for (const decision of minutes.decisions) {
+        signal.throwIfAborted();
+        await recordDecision(tx, scope, z.uuid().parse(locked.workItemId), decision);
+      }
     const saved = {
       minutesFileId,
       actionCount: minutes.actionItems.length,
-      decisionCount: minutes.decisions.length,
+      decisionCount: locked.workItemId ? minutes.decisions.length : 0,
     };
     signal.throwIfAborted();
     await deps.attach(tx, scope, saved);

@@ -97,6 +97,10 @@ import { mountAiMeetings } from "./ai-meetings.js";
 import { mountTorchlingDirectoryGrants } from "./directory-grants/index.js";
 import { localOrcaHostEnabled } from "./execution/local-orca-policy.js";
 import { mountGovernanceEvidence } from "./governance-evidence.js";
+import { mountLiveMeetings } from "./live-meetings/routes.js";
+import type { MeetingEnv } from "./live-meetings/wiring.js";
+import { composeLiveMeetings } from "./live-meetings/wiring.js";
+import { createLiveMeetingRuntime } from "./live-meetings-runtime/index.js";
 import {
   LocalBrowserRelayRegistry,
   mountLocalBrowserRoutes,
@@ -154,6 +158,7 @@ import { mountDocumentRuntime } from "./stage-a-composition/upgrade.js";
 import { mountViews } from "./stage-a-composition/views.js";
 
 type Platform = {
+  liveMeetingEnv?: MeetingEnv;
   workbench?: WorkbenchRuntime;
   localBrowser?: LocalBrowserRelayRegistry;
   pool: Pool | undefined;
@@ -744,6 +749,7 @@ export function mountTorchlingPlatform(
     routerDeps,
     workbench,
     localBrowser,
+    liveMeetingEnv,
     extensions = [],
   }: Platform,
   botAccess?: {
@@ -782,7 +788,7 @@ export function mountTorchlingPlatform(
       pool &&
       v3Modules &&
       org &&
-      /^\/api\/(?:v1\/torchling\/(?:governance\/appointments|workspaces|personal-positions|bot-skills|positions|work|work-decisions|goals|schedule)|torchling\/(?:work|work-overview|work-cards|work-intents|object-grants|routines|schedule|reschedules|replans|attempts|goals|space-budget|devices))(?:\/|$)/.test(
+      /^\/api\/(?:v1\/torchling\/(?:governance\/appointments|workspaces|personal-positions|bot-skills|live-meetings|positions|work|work-decisions|goals|schedule)|torchling\/(?:work|work-overview|work-cards|work-intents|object-grants|routines|schedule|reschedules|replans|attempts|goals|space-budget|devices))(?:\/|$)/.test(
         c.req.path,
       )
     ) {
@@ -871,7 +877,7 @@ export function mountTorchlingPlatform(
           matchedRoutes(c).some(
             ({ method, path }) =>
               method !== "ALL" &&
-              /^\/api\/(?:torchling\/(?:work|work-overview|work-cards|work-intents|object-grants|routines|schedule|reschedules|replans|attempts|goals|space-budget|groups|devices)|v1\/torchling\/(?:dialogues|desk-files|bots|workspaces\/members|workbench|connected|documents|org|customer|file-spaces|storage|public-bots|ai-orgs|bot-access|project-admins|projects|work|work-decisions|bot-skills|stage-a|personal-positions|goals|local-browser|schedule))(?:\/|$)/.test(
+              /^\/api\/(?:torchling\/(?:work|work-overview|work-cards|work-intents|object-grants|routines|schedule|reschedules|replans|attempts|goals|space-budget|groups|devices)|v1\/torchling\/(?:live-meetings|dialogues|desk-files|bots|workspaces\/members|workbench|connected|documents|org|customer|file-spaces|storage|public-bots|ai-orgs|bot-access|project-admins|projects|work|work-decisions|bot-skills|stage-a|personal-positions|goals|local-browser|schedule))(?:\/|$)/.test(
                 path,
               ),
           ))
@@ -1068,6 +1074,28 @@ export function mountTorchlingPlatform(
   if (v3Modules && org) mountGovernanceEvidence(app, pool, org, webOrigin, sameSession);
   if (v3Modules && org)
     mountAiMeetings(app, { pool, org, origin: webOrigin, session: sameSession, auth, workbench });
+  const meetings =
+    v3Modules && org && liveMeetingEnv?.livekitUrl && workbench
+      ? composeLiveMeetings(
+          pool,
+          liveMeetingEnv,
+          routerDeps,
+          workbench,
+          createLiveMeetingRuntime,
+          async (req) => {
+            const session = await sameSession(req);
+            return session?.sessionId
+              ? {
+                  orgId: org,
+                  spaceId: session.actor.spaceId,
+                  userId: session.actor.userId,
+                  sessionId: session.sessionId,
+                }
+              : null;
+          },
+        )
+      : undefined;
+  if (meetings) mountLiveMeetings(app, meetings);
   if (v3Modules && org) mountFileSpaces(app, org, webOrigin, prisma, secrets, sameSession);
   if (v3Modules && org && workbench)
     mountComposer(app, pool, org, prisma, sameSession, { ...workbench, secretStore: secrets });
@@ -1411,4 +1439,5 @@ export function mountTorchlingPlatform(
       mounted && accept && v3Modules && process.env.DOC_ENGINE_DATABASE_URL
         ? mountDocumentRuntime(app, mounted, accept, contentEncryptionOf(prisma)?.ring)
         : accept;
+  return meetings;
 }

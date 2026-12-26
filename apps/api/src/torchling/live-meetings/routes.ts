@@ -102,6 +102,9 @@ export interface MeetingStore {
 }
 export interface RuntimeBridge {
   infer(input: {
+    sessionId: string;
+    nextSeq: () => number;
+    progress: (frame: LiveMeetingFrame, privateOnly: boolean) => Promise<void>;
     orgId: string;
     spaceId: string;
     userId: string;
@@ -114,6 +117,7 @@ export interface RuntimeBridge {
     signal: AbortSignal;
   }): Promise<Result>;
   archive(input: {
+    sessionId: string;
     orgId: string;
     spaceId: string;
     meetingId: string;
@@ -274,6 +278,7 @@ export class MeetingControl {
     };
     allow(r.sid === roomSid && r.name === roomName);
     this.rooms.set(id, r);
+    if (a.userId === meeting.hostUserId) r.host = a;
     const joined = seats.find(
       (s): s is Extract<LiveMeetingSeat, { kind: "human" }> =>
         s.seatId === seatId && s.kind === "human" && s.userId === a.userId,
@@ -375,6 +380,16 @@ export class MeetingControl {
         "turnId" in input
           ? t.preview
           : await d.runtimeBridge.infer({
+              sessionId: a.sessionId,
+              nextSeq: () => ++r.seq,
+              progress: async (frame, privateOnly) => {
+                signal.throwIfAborted();
+                await this.notify(
+                  r,
+                  frame,
+                  privateOnly ? [human(binding.seatId)] : this.online(id, r),
+                );
+              },
               orgId,
               spaceId,
               userId,
@@ -531,6 +546,7 @@ export class MeetingControl {
     if (d.runtimeBridge)
       cleanup.push(
         d.runtimeBridge.archive({
+          sessionId: a.sessionId,
           orgId: a.orgId,
           spaceId: a.spaceId,
           meetingId: id,

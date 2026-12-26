@@ -44,6 +44,8 @@ function useNarrowLayout(forced?: boolean) {
 
 export function uidFromJoin(seats: LiveMeetingSeat[], participantIdentity: string): string {
   const stripped = participantIdentity.replace(/^human:/, "");
+  const bySeat = seats.find((seat) => seat.kind === "human" && seat.seatId === stripped);
+  if (bySeat?.kind === "human") return bySeat.userId;
   const self = seats.find(
     (seat) =>
       seat.kind === "human" && (seat.userId === participantIdentity || seat.userId === stripped),
@@ -71,7 +73,11 @@ function fixtureFromJoin(data: LiveMeetingResponse<"join">): LiveMeetingRoomFixt
 export function LiveMeetingRoomPage({
   fixture,
   compact,
+  pinned,
+  onActive,
 }: {
+  pinned?: { spaceId: string; meetingId: string; join?: LiveMeetingResponse<"join"> };
+  onActive?: (meeting: LiveMeetingSummary | null) => void;
   fixture?: LiveMeetingRoomFixture;
   compact?: boolean;
 }) {
@@ -79,10 +85,14 @@ export function LiveMeetingRoomPage({
   const [search] = useSearchParams();
   const location = useLocation();
   const navigate = useNavigate();
-  const meetingId = fixture?.meeting.meetingId ?? params.meetingId ?? "";
-  const spaceId = fixture?.meeting.spaceId ?? search.get("spaceId") ?? "";
-  const handed = (location.state as { liveMeetingJoin?: LiveMeetingResponse<"join"> } | null)
-    ?.liveMeetingJoin;
+  const meetingId = fixture?.meeting.meetingId ?? pinned?.meetingId ?? params.meetingId ?? "";
+  const spaceId = fixture?.meeting.spaceId ?? pinned?.spaceId ?? search.get("spaceId") ?? "";
+  const [handed] = useState(() =>
+    pinned
+      ? pinned.join
+      : (location.state as { liveMeetingJoin?: LiveMeetingResponse<"join"> } | null)
+          ?.liveMeetingJoin,
+  );
   const [joined, setJoined] = useState<LiveMeetingRoomFixture | null>(
     fixture ?? (handed?.meeting.meetingId === meetingId ? fixtureFromJoin(handed) : null),
   );
@@ -133,7 +143,13 @@ export function LiveMeetingRoomPage({
   }, [fixture, handed, meetingId, spaceId]);
 
   const meeting = joined?.meeting;
-  const seats = live.seats.length ? live.seats : (joined?.seats ?? []);
+  const [left, setLeft] = useState(false);
+  useEffect(() => {
+    onActive?.(!left && !live.terminal && meeting ? meeting : null);
+  }, [onActive, meeting, left, live.terminal]);
+  const seats = (live.seats.length ? live.seats : (joined?.seats ?? [])).filter(
+    (s) => s.state !== "evicted" && s.state !== "left",
+  );
   const transcripts = joined?.transcripts.length ? joined.transcripts : live.transcripts;
   const cards = live.publicCards.length ? live.publicCards : (joined?.cards ?? []);
   const uid = joined?.uid ?? "";
@@ -165,6 +181,7 @@ export function LiveMeetingRoomPage({
     } catch {
       /* leave the page even if the control plane is unreachable */
     }
+    setLeft(true);
     navigate("/w/calendar");
   }
 
@@ -185,6 +202,11 @@ export function LiveMeetingRoomPage({
       data-layout={mobile ? "mobile" : "desktop"}
     >
       <LiveMeetingTopBar meeting={meeting} seats={seats} ownerNames={ownerNames} />
+      {live.botNotice && (
+        <p className="border-b px-3 py-2 text-body-sm" role="status">
+          {live.botNotice}
+        </p>
+      )}
       {live.terminal && (
         <p className="border-b px-3 py-2 text-body-sm" role="status" data-testid="meeting-terminal">
           {live.terminal.message}

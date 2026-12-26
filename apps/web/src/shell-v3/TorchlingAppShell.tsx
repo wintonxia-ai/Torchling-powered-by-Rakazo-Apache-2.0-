@@ -1,8 +1,10 @@
 import { useLingui } from "@lingui/react/macro";
+import type { LiveMeetingSummary } from "@rakazo/contracts/live-meetings";
 import { Button, Spinner, toast } from "@rakazo/ui-web";
 import { useIsFetching, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Moon, Sun } from "lucide-react";
-import { Suspense, useEffect, useLayoutEffect, useMemo, useRef } from "react";
+import type { ReactElement } from "react";
+import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, Outlet, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ErrorBoundary, SectionLoadFailed } from "../components/ErrorBoundary";
 import { PageLoading } from "../components/PageLoading";
@@ -21,6 +23,9 @@ import {
 } from "../pages/shell/shell-shortcuts";
 import { useReportedUiLocale } from "../pages/shell/use-reported-ui-locale";
 import { AccountMenu } from "../pages/torchling/account/AccountMenu";
+import { MeetingSlot } from "../pages/torchling/Home";
+import { ActiveMeetingBanner } from "../pages/torchling/live-meetings/ActiveMeetingBanner";
+import { useLiveMeetingsEnabled } from "../pages/torchling/live-meetings/client";
 import { TitleBar } from "../stage-a/runtime/TitleBar";
 import { Forbidden } from "./Forbidden";
 import { MailKeepAlive } from "./MailKeepAlive";
@@ -188,6 +193,15 @@ function Frame() {
   const [params, set] = useSearchParams();
   const linked = settingsPage(params.get("settings"));
   const section = route.split("/")[0];
+  const inRoom = section === "live-meetings";
+  const enabled = useLiveMeetingsEnabled(denied ? "" : (activeSpaceId ?? ""));
+  const [room, setRoom] = useState<ReactElement | null>(null);
+  const [meeting, setMeeting] = useState<LiveMeetingSummary | null>(null);
+  const slot = useMemo(() => ({ mount: setRoom, report: setMeeting }), []);
+  useEffect(() => {
+    if (denied || (!inRoom && !meeting)) setRoom(null);
+    if (denied) setMeeting(null);
+  }, [denied, inRoom, meeting]);
   const manage = data.admin === true || debugView;
   const localeRpc = useMemo(() => createSpaceRpc(null), []);
   // Keep /w/* language switches persisted immediately to user.locale without duplicating
@@ -227,107 +241,131 @@ function Frame() {
   }, [denied, route, manage]);
   return (
     <>
-      <nav
-        aria-label="主导航"
-        data-mobile-nav="bottom"
-        className="torch-rail order-2 flex w-full shrink-0 flex-row items-center gap-0.5 overflow-x-auto overflow-y-hidden border-t border-sidebar-border bg-sidebar px-1.5 py-1 md:order-none md:w-[68px] md:flex-col md:gap-1 md:overflow-x-hidden md:overflow-y-auto md:border-e md:border-t-0 md:py-3"
-      >
-        <Link
-          aria-label="炬灵消息"
-          onPointerEnter={() => void preloadSection("messages")}
-          onFocus={() => void preloadSection("messages")}
-          to={lastMessages}
-          className="hidden shrink-0 rounded-lg focus-visible:ring-2 focus-visible:ring-ring md:block"
+      {!inRoom && (
+        <nav
+          aria-label="主导航"
+          data-mobile-nav="bottom"
+          className="torch-rail order-2 flex w-full shrink-0 flex-row items-center gap-0.5 overflow-x-auto overflow-y-hidden border-t border-sidebar-border bg-sidebar px-1.5 py-1 md:order-none md:w-[68px] md:flex-col md:gap-1 md:overflow-x-hidden md:overflow-y-auto md:border-e md:border-t-0 md:py-3"
         >
-          <img
-            src="/yansheng/torchling/torchling-logo.png"
-            className="size-10 object-contain"
-            alt="炬灵"
-          />
-        </Link>
-        <div
-          aria-hidden="true"
-          className="mb-2 hidden text-caption font-semibold tracking-widest text-primary md:block"
-        >
-          炬灵
-        </div>
-        {navigation
-          .filter(([id]) => id !== "manage" || data.admin === true || debugView)
-          .map(([id, label, Icon]) => (
-            <Link
-              key={id}
-              onPointerEnter={() => void preloadSection(id)}
-              onFocus={() => void preloadSection(id)}
-              aria-current={section === id ? "page" : undefined}
-              to={
-                id === "manage" && !data.admin
-                  ? "/w/manage/debug"
-                  : id === "calendar"
-                    ? "/w/schedule"
-                    : id === "messages"
-                      ? lastMessages
-                      : `/w/${id}`
-              }
-              className="torch-rail-link relative flex shrink-0 flex-col items-center gap-0.5 rounded-lg px-2 py-1 text-caption text-muted-foreground motion-safe:transition hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-tone-gold/12 aria-[current=page]:font-medium aria-[current=page]:text-primary aria-[current=page]:shadow-xs aria-[current=page]:ring-1 aria-[current=page]:ring-inset aria-[current=page]:ring-primary/40 max-md:min-w-12 md:w-full md:gap-1 md:px-0 md:py-2 md:text-label"
-            >
-              <Icon className="size-4.5 md:size-5" strokeWidth={1.75} />
-              {label}
-              {id === "calendar" && !denied && activeSpaceId && (
-                <ReminderBadge uid={data.uid} space={activeSpaceId} />
-              )}
-            </Link>
-          ))}
-        <div className="ms-auto flex shrink-0 flex-row items-center gap-0.5 border-s border-sidebar-border ps-1 md:ms-0 md:mt-auto md:w-full md:flex-col md:gap-1 md:border-s-0 md:border-t md:ps-0 md:pt-2">
-          <Button
-            variant="ghost"
-            size="icon"
-            className="text-muted-foreground"
-            aria-label={t`切换明暗主题`}
-            title={t`切换明暗主题`}
-            onClick={() =>
-              setUiAppearance(document.documentElement.dataset.theme === "light" ? "dark" : "light")
-            }
+          <Link
+            aria-label="炬灵消息"
+            onPointerEnter={() => void preloadSection("messages")}
+            onFocus={() => void preloadSection("messages")}
+            to={lastMessages}
+            className="hidden shrink-0 rounded-lg focus-visible:ring-2 focus-visible:ring-ring md:block"
           >
-            <Sun aria-hidden="true" className="hidden dark:block" />
-            <Moon aria-hidden="true" className="dark:hidden" />
-          </Button>
-          <AccountMenu
-            linked={denied || section === "settings" ? null : linked}
-            onDismiss={() => {
-              const next = new URLSearchParams(params);
-              next.delete("settings");
-              next.delete("space");
-              set(next, { replace: true });
-            }}
-            uid={data.uid}
-            name={data.people.find((p) => p.id === data.uid)?.name ?? ""}
-          />
-        </div>
-      </nav>
-      <div className="torch-main-canvas order-1 relative flex min-h-0 min-w-0 flex-1 overflow-hidden [contain:layout] md:order-none">
-        <MailKeepAlive>
-          <RefreshStatus />
-          {denied ? (
-            <Forbidden />
-          ) : (
-            <ActiveSpace
-              key={JSON.stringify([
-                data.uid,
-                section === "workbench" ? "workbench" : activeSpaceId,
-              ])}
+            <img
+              src="/yansheng/torchling/torchling-logo.png"
+              className="size-10 object-contain"
+              alt="炬灵"
+            />
+          </Link>
+          <div
+            aria-hidden="true"
+            className="mb-2 hidden text-caption font-semibold tracking-widest text-primary md:block"
+          >
+            炬灵
+          </div>
+          {navigation
+            .filter(([id]) => id !== "manage" || data.admin === true || debugView)
+            .map(([id, label, Icon]) => (
+              <Link
+                key={id}
+                onPointerEnter={() => void preloadSection(id)}
+                onFocus={() => void preloadSection(id)}
+                aria-current={section === id ? "page" : undefined}
+                to={
+                  id === "manage" && !data.admin
+                    ? "/w/manage/debug"
+                    : id === "calendar"
+                      ? "/w/schedule"
+                      : id === "messages"
+                        ? lastMessages
+                        : `/w/${id}`
+                }
+                className="torch-rail-link relative flex shrink-0 flex-col items-center gap-0.5 rounded-lg px-2 py-1 text-caption text-muted-foreground motion-safe:transition hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring aria-[current=page]:bg-tone-gold/12 aria-[current=page]:font-medium aria-[current=page]:text-primary aria-[current=page]:shadow-xs aria-[current=page]:ring-1 aria-[current=page]:ring-inset aria-[current=page]:ring-primary/40 max-md:min-w-12 md:w-full md:gap-1 md:px-0 md:py-2 md:text-label"
+              >
+                <Icon className="size-4.5 md:size-5" strokeWidth={1.75} />
+                {label}
+                {id === "calendar" && !denied && activeSpaceId && (
+                  <ReminderBadge uid={data.uid} space={activeSpaceId} />
+                )}
+              </Link>
+            ))}
+          <div className="ms-auto flex shrink-0 flex-row items-center gap-0.5 border-s border-sidebar-border ps-1 md:ms-0 md:mt-auto md:w-full md:flex-col md:gap-1 md:border-s-0 md:border-t md:ps-0 md:pt-2">
+            <Button
+              variant="ghost"
+              size="icon"
+              className="text-muted-foreground"
+              aria-label={t`切换明暗主题`}
+              title={t`切换明暗主题`}
+              onClick={() =>
+                setUiAppearance(
+                  document.documentElement.dataset.theme === "light" ? "dark" : "light",
+                )
+              }
             >
-              <ErrorBoundary key={route} fallback={<SectionLoadFailed />}>
-                <Suspense
-                  fallback={
-                    <PageLoading screen={section === "workbench" ? "workbench" : undefined} />
-                  }
-                >
-                  <Outlet />
-                </Suspense>
-              </ErrorBoundary>
-            </ActiveSpace>
-          )}
-        </MailKeepAlive>
+              <Sun aria-hidden="true" className="hidden dark:block" />
+              <Moon aria-hidden="true" className="dark:hidden" />
+            </Button>
+            <AccountMenu
+              linked={denied || section === "settings" ? null : linked}
+              onDismiss={() => {
+                const next = new URLSearchParams(params);
+                next.delete("settings");
+                next.delete("space");
+                set(next, { replace: true });
+              }}
+              uid={data.uid}
+              name={data.people.find((p) => p.id === data.uid)?.name ?? ""}
+            />
+          </div>
+        </nav>
+      )}
+      <div className="torch-main-canvas order-1 relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden [contain:layout] md:order-none">
+        {!denied && !inRoom && (meeting || enabled) && (
+          <ActiveMeetingBanner
+            meetingId={meeting?.meetingId ?? ""}
+            spaceId={meeting?.spaceId ?? activeSpaceId ?? ""}
+            title={meeting?.title ?? ""}
+            visible={!!meeting}
+            enabled={enabled && !meeting}
+          />
+        )}
+        {!denied && room && (
+          <div className={inRoom ? "flex min-h-0 min-w-0 flex-1" : "hidden"}>
+            <ErrorBoundary key={room.key} fallback={<SectionLoadFailed />}>
+              <Suspense fallback={<PageLoading />}>{room}</Suspense>
+            </ErrorBoundary>
+          </div>
+        )}
+        <div className={inRoom && room && !denied ? "hidden" : "flex min-h-0 min-w-0 flex-1"}>
+          <MailKeepAlive>
+            <RefreshStatus />
+            {denied ? (
+              <Forbidden />
+            ) : (
+              <ActiveSpace
+                key={JSON.stringify([
+                  data.uid,
+                  section === "workbench" ? "workbench" : activeSpaceId,
+                ])}
+              >
+                <ErrorBoundary key={route} fallback={<SectionLoadFailed />}>
+                  <Suspense
+                    fallback={
+                      <PageLoading screen={section === "workbench" ? "workbench" : undefined} />
+                    }
+                  >
+                    <MeetingSlot.Provider value={slot}>
+                      <Outlet />
+                    </MeetingSlot.Provider>
+                  </Suspense>
+                </ErrorBoundary>
+              </ActiveSpace>
+            )}
+          </MailKeepAlive>
+        </div>
       </div>
     </>
   );

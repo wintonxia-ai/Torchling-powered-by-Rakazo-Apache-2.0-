@@ -39,7 +39,7 @@ export function ActiveMeetingBanner({
     <>
       {visible && (
         <div
-          className="sticky top-0 z-50 flex items-center justify-between gap-2 bg-primary px-3 py-2 text-body-sm text-primary-foreground"
+          className="sticky top-0 z-50 flex items-center justify-between gap-2 bg-success px-3 py-2 text-body-sm text-background"
           data-testid="active-meeting-banner"
         >
           <span>正在会议中 · {title}</span>

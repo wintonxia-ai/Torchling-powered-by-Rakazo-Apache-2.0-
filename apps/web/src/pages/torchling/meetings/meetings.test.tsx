@@ -10,7 +10,8 @@ vi.mock("../../../lib/query/query", () => ({ useSave: () => ({ pending: false })
 vi.mock("../../../stage-a/live/transport", () => ({ useLiveRefresh: () => {} }));
 it("keeps nine primary destinations and a deep room route", () => {
   expect(navigation).toHaveLength(9);
-  expect(tasks[3]).toEqual(["meetings", "会议与决议"]);
+  expect(workspaceRoute("/w/live-meetings/demo", new URLSearchParams())).toBe("live-meetings/demo");
+  expect(tasks[3]).toEqual(["meetings", "决议与评审"]);
   expect(workspaceRoute("/w/tasks/meetings/demo", new URLSearchParams())).toBe(
     "tasks/meetings/demo",
   );

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { LiveMeetingSummary } from "@rakazo/contracts/live-meetings";
 import { LiveMeetingSummarySchema } from "@rakazo/contracts/live-meetings";
 import { CountSchema, IdSchema } from "@rakazo/contracts/stage-a";
@@ -23,6 +24,8 @@ export type CardTransport = {
   upsert: (target: Binding, card: GroupCard) => Promise<void>;
 };
 
+const liveCardKey = (meetingId: string) => "live_meeting:" + meetingId;
+
 export async function syncGroupCard(
   transport: CardTransport,
   orgId: string,
@@ -42,7 +45,7 @@ export async function syncGroupCard(
   )
     throw Error("会议会话绑定已失效");
   const href = "/w/live-meetings/" + encodeURIComponent(meetingId);
-  const key = "live_meeting:" + meetingId;
+  const key = liveCardKey(meetingId);
   // Links always go through room ACL. Never include the file URL, the meeting
   // title, a transcript or any turn content in a conversation card.
   const binding = { orgId, spaceId, meetingId, groupId, kind: target.kind };
@@ -66,4 +69,37 @@ export async function syncGroupCard(
       botCount,
     });
   }
+}
+
+// Keep message tables immutable. Only the server mints the reserved UUIDv8
+// namespace. The same card key always yields the same id on archive replay.
+function messageRequestId(key: string) {
+  const hex = createHash("sha256").update(key).digest("hex");
+  return [
+    "1080" + hex.slice(0, 4),
+    hex.slice(4, 8),
+    "8" + hex.slice(8, 11),
+    "a" + hex.slice(11, 14),
+    hex.slice(14, 26),
+  ].join("-");
+}
+
+export function liveGroupMessageId(meetingId: string) {
+  return "tlm_" + messageRequestId(liveCardKey(meetingId));
+}
+
+export function meetingMessage(room: LiveMeetingSummary, card: GroupCard) {
+  const requestId = messageRequestId(card.key);
+  const body =
+    "LIVE_MEETING_CARD " +
+    JSON.stringify({
+      meetingId: room.meetingId,
+      meetingNumber: room.meetingNumber,
+      title: "在线会议",
+      humanCount: room.humanCount,
+      botCount: room.botCount,
+      state: room.state,
+      todoCount: card.type === "summary" ? card.actionCount : 0,
+    });
+  return { requestId, body, mentions: [] };
 }

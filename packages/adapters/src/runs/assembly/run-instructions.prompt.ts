@@ -8,6 +8,10 @@ import {
 import { MODEL_CANNOT_SEE_MESSAGE } from "../../models/model-vision.prompt.js";
 import { currentAccess } from "../../stage-a/access/dispatch-guard.js";
 import { platformFloor } from "../../stage-a/access/position.prompt.js";
+import {
+  isPersonalMainAssistant,
+  specialistDraftHandoffInstruction,
+} from "../../stage-a/composition/specialist-draft-handoff.prompt.js";
 import { usesTorchlingSkillCatalog } from "../../tools/builtin-skills.prompt.js";
 import { SCHEDULE_TOOL_NAMES } from "../../tools/schedule-tools.js";
 import type { UserComputerState } from "../tools/run-tools-user-computer.js";
@@ -467,6 +471,11 @@ export function userTurnInstructions(parts: {
     ...(parts.personaIdentity && !parts.personaIdentity.startsWith(platformFloor)
       ? [parts.personaIdentity]
       : []),
+    parts.personaIdentity?.startsWith(platformFloor)
+      ? specialistDraftHandoffInstruction(
+          isPersonalMainAssistant({ personaIdentity: parts.personaIdentity }),
+        )
+      : undefined,
     offeredBuiltinClause(
       parts.disabledBuiltinTools,
       "work_request_decision",
