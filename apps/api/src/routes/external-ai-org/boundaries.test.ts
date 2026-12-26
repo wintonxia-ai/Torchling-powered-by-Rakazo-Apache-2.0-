@@ -111,7 +111,8 @@ it("filters the studio roster through the internal team query", async () => {
       { value: { teams: [{ id }, { id: "79cc7efc-9fd1-4ccb-84e2-7581881cc1a2" }], bots: [] } },
     ])
     .mockResolvedValueOnce([{ value: [] }])
-    .mockResolvedValueOnce([{ id, is_default: false }]);
+    .mockResolvedValueOnce([{ id, is_default: false }])
+    .mockResolvedValueOnce([]);
   const result = await studio(
     { $queryRaw: query } as unknown as Prisma.TransactionClient,
     "org",
@@ -122,4 +123,25 @@ it("filters the studio roster through the internal team query", async () => {
     /archived_at IS NULL AND service_scope\s*=\s*'internal'/,
   );
   expect(result).toMatchObject({ teams: [{ id, isDefault: false }] });
+});
+
+it.each([
+  { action: "candidates", org: "other" },
+  { action: "list", includeKeys: true },
+  { action: "authorizeProjectBot", botId: "b", authorized: "true", expectedVersion: 1 },
+  { action: "reassignCustodian", botId: "b", custodianUserId: "other", expectedVersion: 0 },
+])("rejects malformed $action before opening the database", async (body) => {
+  const app = new Hono(),
+    connect = vi.fn();
+  mountExternalAdmin(app, { connect } as unknown as Pool, "org", origin, async () => ({
+    sessionId: "session",
+    actor: { userId: "admin", spaceId: "space" },
+  }));
+  const res = await app.request(adminPath, {
+    method: "POST",
+    headers: { origin, ...json },
+    body: JSON.stringify(body),
+  });
+  expect(res.status).toBe(400);
+  expect(connect).not.toHaveBeenCalled();
 });

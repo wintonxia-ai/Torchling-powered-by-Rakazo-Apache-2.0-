@@ -501,3 +501,40 @@ describe("newComputerKind", () => {
     expect(newComputerKind("local-vm", null)).toBe("local-vm");
   });
 });
+
+it.each([true, false])(
+  "counts personal computers with the governance function installed=%s",
+  async (ready) => {
+    vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+    vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "company");
+    vi.stubEnv("SANDBOX_MAX_COMPUTERS_PER_USER", "1");
+    const prisma = fakePrisma();
+    const sql: string[] = [];
+    const raw = vi.fn(async (parts: TemplateStringsArray | { strings: readonly string[] }) => {
+      const text = ("strings" in parts ? parts.strings : parts).join("?");
+      sql.push(text);
+      if (text.includes("to_regprocedure")) return [{ ready }];
+      if (text.includes("enterprise_owned_bot_ids"))
+        return [{ ids: ["company-bot", "project-bot"] }];
+      return [{}];
+    });
+    Object.assign(prisma, { $queryRaw: raw });
+    await ensureComputerRecord(prisma, baseInput);
+    expect(sql.filter((q) => q.includes("enterprise_owned_bot_ids"))).toHaveLength(ready ? 2 : 1);
+    expect(sql.join(" ")).not.toMatch(/a_project_public_bots|public_bot_resource_spaces/);
+    expect(prisma.computer.count).toHaveBeenCalledWith({
+      where: {
+        userId: baseInput.userId,
+        bots: {
+          some: {
+            archivedAt: null,
+            id: {
+              not: baseInput.botId,
+              ...(ready ? { notIn: ["company-bot", "project-bot"] } : {}),
+            },
+          },
+        },
+      },
+    });
+  },
+);

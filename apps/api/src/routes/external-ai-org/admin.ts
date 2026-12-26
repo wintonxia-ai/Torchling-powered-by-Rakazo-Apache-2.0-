@@ -1,52 +1,11 @@
 import { createPublicKey } from "node:crypto";
-import {
-  confidential,
-  ExternalError,
-  externalClient,
-  externalId,
-  externalNode,
-  noticeDetail,
-  noticeText,
-  taskPolicy,
-} from "@rakazo/contracts/external-ai-org";
+import { adminAction, confidential, ExternalError } from "@rakazo/contracts/external-ai-org";
 import type { Pool } from "@rakazo/db";
 import type { Hono } from "hono";
-import { z } from "zod";
 import type { StreamSignals } from "./acl.js";
 import { jsonBody } from "./auth.js";
 import { allowedUrl } from "./tools-proxy.js";
 
-const mutation = { clientId: externalId, expectedVersion: z.int().positive() };
-const adminAction = z.discriminatedUnion("action", [
-  z.strictObject({ action: z.literal("policy"), botId: externalId, policy: taskPolicy }),
-  z.strictObject({
-    action: z.literal("create"),
-    requestId: z.uuid(),
-    name: z.string().trim().min(1).max(60),
-    charter: z.string().min(1).max(4000),
-    nodes: z.array(externalNode).min(1).max(16),
-    client: externalClient,
-  }),
-  z.strictObject({
-    action: z.literal("replace"),
-    ...mutation,
-    botId: externalId,
-    replacementId: externalId,
-    replacementName: z.string().trim().min(1).max(120),
-  }),
-  z.strictObject({
-    action: z.literal("publish"),
-    ...mutation,
-    canaryPercent: z.int().min(0).max(100),
-  }),
-  z.strictObject({
-    action: z.literal("offline"),
-    ...mutation,
-    offlineNotice: z.union([noticeText, z.literal("")]).optional(),
-    offlineNoticeDetail: noticeDetail.optional(),
-  }),
-  z.strictObject({ action: z.literal("audit"), clientId: externalId }),
-]);
 type Identity = { sessionId: string; actor: { userId: string; spaceId: string } };
 export function mountExternalAdmin(
   app: Hono,
@@ -131,7 +90,14 @@ export function mountExternalAdmin(
       const code = err && typeof err === "object" && "code" in err ? err.code : "";
       if (code === "42501") return c.json({ code: "FORBIDDEN" }, 403);
       if (code === "40001" || code === "23505") return c.json({ code: "VERSION_CONFLICT" }, 409);
-      if (code === "23514") return c.json({ code: "PUBLIC_BOT_POLICY_REQUIRED" }, 400);
+      if (code === "23514") {
+        const detail = err && typeof err === "object" && "detail" in err ? err.detail : "";
+        if (detail === "EXTERNAL_DUTY_ACTIVE") return c.json({ code: detail }, 409);
+        return c.json(
+          { code: detail === "BOT_POLICY_REQUIRED" ? detail : "PUBLIC_BOT_POLICY_REQUIRED" },
+          400,
+        );
+      }
       return c.json({ code: "SERVICE_UNAVAILABLE" }, 503);
     }
   });

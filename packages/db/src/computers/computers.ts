@@ -7,6 +7,8 @@ import { Prisma } from "../database/client.js";
 import { runAsSystem, runAsSystemInTransaction } from "../database/row-security.js";
 import { withTransactionRetry } from "../database/transaction-retry.js";
 
+import { companyWorkspaceOrg } from "../spaces/company-workspace.js";
+
 export type { ComputerMode } from "@rakazo/contracts";
 
 /**
@@ -185,17 +187,30 @@ async function countInUseComputersForUser(
   userId: string,
   excludeBotId?: string,
 ): Promise<number> {
-  const count = () =>
-    prisma.computer.count({
+  const count = async () => {
+    let owned: string[] = [];
+    if (prisma.$queryRaw && companyWorkspaceOrg()) {
+      const [installed] = await prisma.$queryRaw<{ ready: boolean }[]>`
+        SELECT to_regprocedure('torchling_governance.enterprise_owned_bot_ids(text)') IS NOT NULL AS ready`;
+      if (installed?.ready) {
+        const [row] = await prisma.$queryRaw<{ ids: string[] }[]>`
+          SELECT torchling_governance.enterprise_owned_bot_ids(${userId}) AS ids`;
+        owned = row?.ids ?? [];
+      }
+    }
+    const exclude = {
+      ...(excludeBotId ? { not: excludeBotId } : {}),
+      ...(owned.length ? { notIn: owned } : {}),
+    };
+    return prisma.computer.count({
       where: {
         userId,
         bots: {
-          some: excludeBotId
-            ? { archivedAt: null, id: { not: excludeBotId } }
-            : { archivedAt: null },
+          some: { archivedAt: null, ...(excludeBotId || owned.length ? { id: exclude } : {}) },
         },
       },
     });
+  };
   // The quota is per person, so it counts the computers of all their Spaces.
   const reason = "computer quota across the user's Spaces";
   return prisma.$queryRaw

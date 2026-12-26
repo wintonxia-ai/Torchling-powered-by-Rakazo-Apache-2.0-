@@ -40,7 +40,7 @@ function bearer(overrides: object = {}) {
   const iat = Math.floor(Date.now() / 1000);
   const encode = (v: unknown) => Buffer.from(JSON.stringify(v)).toString("base64url");
   const data =
-    encode({ alg: "EdDSA", typ: "JWT", kid: "kid" }) +
+    encode({ alg: "EdDSA", typ: "JWT", kid: "iss" in overrides ? `${overrides.iss}-kid` : "kid" }) +
     "." +
     encode({ ...defaults, iat, exp: iat + 60, jti: randomUUID(), ...overrides });
   return (
@@ -263,13 +263,15 @@ it("keeps the maintenance envelope when the gateway is unconfigured", async () =
 const fixture = process.env.EXTERNAL_AI_TEST_DB;
 if (fixture && /^step1[0-9]*$/.test(fixture) && process.env.EXTERNAL_AI_TEST_PASSWORD) {
   it("publishes an isolated service, confirms a validated preview and interrupts live streams across processes", async () => {
+    const port = Number(process.env.EXTERNAL_AI_TEST_PORT ?? 61783);
+    if (!Number.isInteger(port) || port < 1024 || port > 65535) throw Error("Invalid fixture port");
     const connect = (role: string) =>
       gatewayPool(
         "postgresql://" +
           role +
           ":" +
           encodeURIComponent(process.env.EXTERNAL_AI_TEST_PASSWORD ?? "") +
-          "@127.0.0.1:61783/" +
+          `@127.0.0.1:${port}/` +
           fixture,
       );
     const app = new Hono(),
@@ -569,7 +571,14 @@ if (fixture && /^step1[0-9]*$/.test(fixture) && process.env.EXTERNAL_AI_TEST_PAS
         ["monthly", 100, 7, 100],
         ["rpm", 100, 100, 1],
       ] as const) {
-        const cfg = { ...config, clientId, dailyBudgetMicros, monthlyBudgetMicros, perUserRpm };
+        const cfg = {
+          ...config,
+          clientId,
+          keyId: `${clientId}-kid`,
+          dailyBudgetMicros,
+          monthlyBudgetMicros,
+          perUserRpm,
+        };
         const created = await admin({
           action: "create",
           client: cfg,
@@ -635,3 +644,45 @@ it("rejects explicitly locked valuation envelopes", () => {
     locked: true,
   });
 });
+
+it.each([
+  ["23514", "EXTERNAL_DUTY_ACTIVE", 409, "EXTERNAL_DUTY_ACTIVE"],
+  ["23514", "BOT_POLICY_REQUIRED", 400, "BOT_POLICY_REQUIRED"],
+  ["23514", "private database detail", 400, "PUBLIC_BOT_POLICY_REQUIRED"],
+  ["40001", "private database detail", 409, "VERSION_CONFLICT"],
+] as const)(
+  "maps admin SQLSTATE %s and %s without exposing SQL details",
+  async (code, detail, status, expected) => {
+    const app = new Hono(),
+      origin = "https://fixture.invalid";
+    const db = {
+      query: vi.fn(async (sql: string) => {
+        if (sql.includes("external_admin"))
+          throw Object.assign(new Error("sensitive"), { code, detail });
+        return { rows: [] };
+      }),
+      release: vi.fn(),
+    };
+    mountExternalAdmin(
+      app,
+      { connect: async () => db } as unknown as ReturnType<typeof gatewayPool>,
+      "org",
+      origin,
+      async () => ({ sessionId: "session", actor: { userId: "admin", spaceId: "space" } }),
+    );
+    const res = await app.request("/api/v1/torchling/org/external-services", {
+      method: "POST",
+      headers: { origin, "content-type": "application/json" },
+      body: JSON.stringify({
+        action: "authorizeProjectBot",
+        botId: "b",
+        authorized: false,
+        expectedVersion: 1,
+      }),
+    });
+    expect(res.status).toBe(status);
+    expect(await res.json()).toEqual({ code: expected });
+    expect(db.query).toHaveBeenLastCalledWith("ROLLBACK");
+    expect(db.release).toHaveBeenCalledWith(false);
+  },
+);
