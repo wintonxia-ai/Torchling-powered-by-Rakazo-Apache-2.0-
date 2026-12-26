@@ -1,8 +1,10 @@
 import type { ConnectorEvent } from "@rakazo/adapter-kit";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { createStreamingRedactor } from "@rakazo/core";
+import { runAsTenant } from "@rakazo/db";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RunContext } from "../assembly/run-context.js";
 import type { ToolCall } from "./run-tool-gate.js";
-import { connectorTool } from "./run-tools-integrations.js";
+import { connectorTool, integrationTools } from "./run-tools-integrations.js";
 
 const executed: Array<{ withApp?: boolean }> = [];
 const publishMessage = vi.fn(async (..._args: unknown[]) => null);
@@ -138,5 +140,171 @@ describe("connector tool with an MCP app", () => {
     );
     await connectorTool(ctx, call);
     expect(storeMcpAppHtml).not.toHaveBeenCalled();
+  });
+});
+
+describe("web_search enterprise wiring", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("keeps the configured web provider when WEB_PROVIDER is explicit", async () => {
+    vi.stubEnv("WEB_PROVIDER", "fake");
+    const search = vi.fn(async () => [
+      { title: "Hit", url: "https://example.test/page", snippet: "ok" },
+    ]);
+    const ctx = {
+      deps: { prisma: {}, secretStore: { load: vi.fn() } },
+      providers: {
+        web: {
+          describe: () => ({
+            id: "fake",
+            contractVersion: "1",
+            adapterVersion: "0",
+            capabilities: { search: true, fetch: true, readability: true },
+          }),
+          search,
+          fetch: vi.fn(),
+        },
+      },
+      context: {
+        operationId: "op",
+        traceId: "tr",
+        spaceId: "space",
+        userId: "user",
+        runId: "run-wire",
+        signal: new AbortController().signal,
+      },
+      secrets: [],
+      trust: { searchResultUrls: new Set<string>() },
+    };
+    const call = {
+      args: { query: "政策" },
+      finish: async (result: unknown) => result,
+    };
+    const webSearch = integrationTools.web_search;
+    expect(webSearch).toBeTypeOf("function");
+    expect(await webSearch?.(ctx as never, call as never)).toEqual({
+      results: [{ title: "Hit", url: "https://example.test/page", snippet: "ok" }],
+    });
+    expect(search).toHaveBeenCalledTimes(1);
+    expect(ctx.deps.secretStore.load).not.toHaveBeenCalled();
+  });
+
+  it("rebuilds the reply redactor for every decrypted enterprise key including discarded candidates", async () => {
+    vi.stubEnv("NODE_ENV", "test");
+    vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+    vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "org-1");
+    const selectedKey = "ark-enterprise-secret-key";
+    const discardedKey = "ark-discarded-candidate-key";
+    const secrets: string[] = [];
+    const pending: string[] = [];
+    const ctx = {
+      deps: {
+        prisma: {
+          $connect: async () => undefined,
+          $disconnect: async () => undefined,
+          $transaction: async () => undefined,
+          member: {
+            findUnique: async () => ({ role: "member" }),
+          },
+          user: {
+            findUnique: async () => ({ deactivatedAt: null }),
+          },
+          spaceMember: {
+            findFirst: async () => ({ id: "space-member-1" }),
+          },
+          $queryRaw: async (strings: TemplateStringsArray) => {
+            const sql = strings.join("?");
+            if (sql.includes("bot_access_workspace") || sql.includes("visible_workspaces"))
+              return [{ space: "space-1" }];
+            return [
+              {
+                id: "conn-heavy",
+                organizationId: "org-1",
+                provider: "volcengine-ark",
+                modelId: "ep-heavy",
+                ciphertext: "cipher-heavy",
+                secretId: "secret-heavy",
+                enabled: true,
+              },
+              {
+                id: "conn-light",
+                organizationId: "org-1",
+                provider: "volcengine-ark",
+                modelId: "ep-flash",
+                ciphertext: "cipher-light",
+                secretId: "secret-light",
+                enabled: true,
+              },
+            ];
+          },
+        },
+        secretStore: {
+          load: async (_cipher: string, secretId: string) =>
+            JSON.stringify({
+              kind: "api_key",
+              key: secretId === "secret-light" ? selectedKey : discardedKey,
+            }),
+        },
+      },
+      providers: {
+        web: {
+          describe: () => ({
+            id: "keyless-http",
+            contractVersion: "1",
+            adapterVersion: "0",
+            capabilities: { search: true, fetch: true, readability: true, keyless: true },
+          }),
+          search: vi.fn(),
+          fetch: vi.fn(),
+        },
+      },
+      context: {
+        operationId: "op",
+        traceId: "tr",
+        spaceId: "space-1",
+        userId: "user-1",
+        runId: "run-redact",
+        signal: new AbortController().signal,
+      },
+      secrets,
+      state: {
+        reply: {
+          pendingProgress: "",
+          redactor: createStreamingRedactor([]),
+        },
+      },
+      trust: { searchResultUrls: new Set<string>() },
+    };
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () =>
+      Response.json({
+        output: [
+          {
+            annotations: [{ type: "url_citation", title: "公示", url: "https://www.gsxt.gov.cn" }],
+          },
+        ],
+      })) as typeof fetch;
+    try {
+      const call = {
+        args: { query: "企查查" },
+        finish: async (result: unknown) => result,
+      };
+      const found = await runAsTenant({ userId: "user-1", spaceId: "space-1" }, () =>
+        integrationTools.web_search?.(ctx as never, call as never),
+      );
+      expect(found).toEqual({
+        results: [{ title: "公示", url: "https://www.gsxt.gov.cn/", snippet: "" }],
+      });
+      expect(secrets).toEqual(expect.arrayContaining([selectedKey, discardedKey]));
+      const redacted = `${ctx.state.reply.redactor.push(`leak ${selectedKey} ${discardedKey}`)}${ctx.state.reply.redactor.finish()}`;
+      expect(redacted).not.toContain(selectedKey);
+      expect(redacted).not.toContain(discardedKey);
+      pending.push(redacted);
+      expect(pending[0]).toContain("[redacted]");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

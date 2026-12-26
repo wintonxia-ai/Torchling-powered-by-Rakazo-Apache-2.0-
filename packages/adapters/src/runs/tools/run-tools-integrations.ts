@@ -18,8 +18,10 @@ import { addMcpServerFromTool, removeMcpServerFromTool } from "../../mcp/mcp-ser
 import { serviceCallFromTool } from "../../payments/paid-service-tools.js";
 import { collectLogIds } from "../../providers/integration/composio/composio-connector.js";
 import { storeMcpAppHtml } from "../../storage/thread-artifacts.js";
+import { webSearchProviderForRun } from "../../web/enterprise-web-search.js";
 import { webFetchFromTool, webSearchFromTool } from "../../web/web-tools.js";
 import type { RunContext } from "../assembly/run-context.js";
+import { addRunSecrets } from "../assembly/run-context.js";
 import { publishMessage } from "../assembly/run-messages.js";
 import { runScopedToolExecutionId } from "../lifecycle/run-effects.js";
 import {
@@ -272,7 +274,22 @@ export const integrationTools: ToolHandlers = {
   async web_search(ctx, call) {
     const { context } = ctx;
     const { args } = call;
-    const found = await webSearchFromTool(ctx.providers.web, context, args);
+    const search = await webSearchProviderForRun(ctx.providers.web, {
+      prisma: ctx.deps.prisma,
+      secretStore: ctx.deps.secretStore,
+      context,
+      registerSecrets: (values) => {
+        const additions = values.filter(Boolean);
+        if (!ctx.state?.reply) {
+          for (const value of additions) {
+            if (!ctx.secrets.includes(value)) ctx.secrets.push(value);
+          }
+          return;
+        }
+        addRunSecrets(ctx, additions);
+      },
+    });
+    const found = await webSearchFromTool(search, context, args);
     // A result's exact URL was chosen by the search index, not by text in this run.
     for (const hit of ("results" in found && found.results) || []) {
       const url = normalizedHttpUrl(hit.url);

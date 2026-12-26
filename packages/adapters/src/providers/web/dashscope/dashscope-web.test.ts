@@ -2,7 +2,7 @@ import type { AdapterContext } from "@rakazo/adapter-kit";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createWebProvider, resolveWebProviderKind } from "../../../web/web-provider-factory.js";
 import { webSearchFromTool } from "../../../web/web-tools.js";
-import { dashscopeSearchHits } from "./dashscope-web.js";
+import { dashscopeSearch, dashscopeSearchHits } from "./dashscope-web.js";
 
 const context: AdapterContext = {
   operationId: "operation",
@@ -72,5 +72,37 @@ describe("DashScope web search", () => {
       });
     };
     await createWebProvider("dashscope", { fetch: fetchMock }).search({ query: "q" }, context);
+  });
+
+  it("accepts a call-level memory key without writing process.env", async () => {
+    vi.stubEnv("WEB_SEARCH_DASHSCOPE_API_KEY", "");
+    vi.stubEnv("DASHSCOPE_API_KEY", "");
+    vi.stubEnv("WEB_SEARCH_API_KEY", "");
+    const hits = await dashscopeSearch(
+      "q",
+      3,
+      async (_url, init) => {
+        expect(new Headers(init?.headers).get("authorization")).toBe("Bearer memory-dashscope");
+        expect(process.env.DASHSCOPE_API_KEY ?? "").toBe("");
+        return {
+          search_info: { search_results: [{ title: "A", url: "https://example.test/a" }] },
+        };
+      },
+      { apiKey: "memory-dashscope", model: "qwen-plus" },
+    );
+    expect(hits[0]?.url).toBe("https://example.test/a");
+  });
+
+  it("prefers the environment key over a call-level memory key", async () => {
+    vi.stubEnv("DASHSCOPE_API_KEY", "env-dashscope");
+    await dashscopeSearch(
+      "q",
+      3,
+      async (_url, init) => {
+        expect(new Headers(init?.headers).get("authorization")).toBe("Bearer env-dashscope");
+        return { search_info: { search_results: [{ title: "A", url: "https://example.test/a" }] } };
+      },
+      { apiKey: "memory-dashscope" },
+    );
   });
 });

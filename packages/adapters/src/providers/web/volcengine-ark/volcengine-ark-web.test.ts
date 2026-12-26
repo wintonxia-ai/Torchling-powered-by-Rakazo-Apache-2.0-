@@ -2,7 +2,7 @@ import type { AdapterContext } from "@rakazo/adapter-kit";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createWebProvider, resolveWebProviderKind } from "../../../web/web-provider-factory.js";
 import { webSearchFromTool } from "../../../web/web-tools.js";
-import { arkSearchHits } from "./volcengine-ark-web.js";
+import { arkSearchHits, volcengineArkSearch } from "./volcengine-ark-web.js";
 
 const context: AdapterContext = {
   operationId: "operation",
@@ -84,5 +84,50 @@ describe("Volcengine Ark web search", () => {
       });
     };
     await createWebProvider("volcengine-ark", { fetch: fetchMock }).search({ query: "q" }, context);
+  });
+
+  it("strips a trailing /chat/completions and URL noise before appending /responses", async () => {
+    vi.stubEnv("WEB_SEARCH_ARK_API_KEY", "");
+    vi.stubEnv("ARK_API_KEY", "");
+    vi.stubEnv("WEB_SEARCH_ARK_MODEL", "");
+    vi.stubEnv("WEB_SEARCH_MODEL", "");
+    vi.stubEnv("WEB_SEARCH_ARK_URL", "");
+    const hits = await volcengineArkSearch(
+      "q",
+      3,
+      async (url) => {
+        expect(String(url)).toBe("https://ark.cn-beijing.volces.com/api/v3/responses");
+        return {
+          output: [{ annotations: [{ type: "url_citation", url: "https://example.test/a" }] }],
+        };
+      },
+      {
+        apiKey: "memory-ark",
+        model: "ep-memory",
+        baseUrl: "https://ark.cn-beijing.volces.com/api/v3/chat/completions?foo=1#bar",
+      },
+    );
+    expect(hits[0]?.url).toBe("https://example.test/a");
+  });
+
+  it("accepts a call-level memory key and model without writing process.env", async () => {
+    vi.stubEnv("WEB_SEARCH_ARK_API_KEY", "");
+    vi.stubEnv("ARK_API_KEY", "");
+    vi.stubEnv("WEB_SEARCH_ARK_MODEL", "");
+    vi.stubEnv("WEB_SEARCH_MODEL", "");
+    const hits = await volcengineArkSearch(
+      "q",
+      3,
+      async (_url, init) => {
+        expect(new Headers(init?.headers).get("authorization")).toBe("Bearer memory-ark");
+        expect(JSON.parse(String(init?.body)).model).toBe("ep-memory");
+        expect(process.env.ARK_API_KEY ?? "").toBe("");
+        return {
+          output: [{ annotations: [{ type: "url_citation", url: "https://example.test/a" }] }],
+        };
+      },
+      { apiKey: "memory-ark", model: "ep-memory" },
+    );
+    expect(hits[0]?.url).toBe("https://example.test/a");
   });
 });

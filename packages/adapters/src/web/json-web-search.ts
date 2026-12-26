@@ -19,6 +19,13 @@ export type JsonWebSearch = (
   request: (url: string | URL, init?: RequestInit) => Promise<unknown>,
 ) => Promise<Array<{ url: string; title?: string | null; snippet?: string | null }>>;
 
+/** In-memory search credentials for one call. Never write these back to the environment. */
+export type WebSearchCallCredentials = {
+  apiKey: string;
+  baseUrl?: string;
+  model?: string;
+};
+
 export const searchResultSource = z.object({
   url: z.string().max(8192),
   title: z.string().nullish(),

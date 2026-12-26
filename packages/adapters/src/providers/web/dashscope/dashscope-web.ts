@@ -1,4 +1,4 @@
-import type { JsonWebSearch } from "../../../web/json-web-search.js";
+import type { JsonWebSearch, WebSearchCallCredentials } from "../../../web/json-web-search.js";
 import { firstEnv } from "../../../web/web-search-env.js";
 
 const DEFAULT_ENDPOINT = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions";
@@ -43,6 +43,22 @@ function pushHit(hits: SearchHit[], value: unknown): void {
   });
 }
 
+function dashscopeSearchEndpoint(baseUrl?: string): string {
+  const raw = baseUrl?.trim();
+  if (!raw) return DEFAULT_ENDPOINT;
+  const url = URL.parse(raw);
+  if (!url) return DEFAULT_ENDPOINT;
+  if (url.protocol !== "https:" || url.username || url.password) return DEFAULT_ENDPOINT;
+  const host = url.hostname.toLowerCase();
+  if (host !== "dashscope.aliyuncs.com" && !host.endsWith(".dashscope.aliyuncs.com"))
+    return DEFAULT_ENDPOINT;
+  url.search = "";
+  url.hash = "";
+  if (!url.pathname.endsWith("/chat/completions"))
+    url.pathname = `${url.pathname.replace(/\/$/, "")}/chat/completions`;
+  return url.href;
+}
+
 /** Collect only structured search sources. Never invent a URL from model prose. */
 export function dashscopeSearchHits(payload: unknown): SearchHit[] {
   const root = asRecord(payload);
@@ -63,17 +79,27 @@ export function dashscopeSearchHits(payload: unknown): SearchHit[] {
   return hits;
 }
 
-export const dashscopeSearch: JsonWebSearch = async (query, _maxResults, request) => {
-  const key = firstEnv(process.env, [
-    "WEB_SEARCH_DASHSCOPE_API_KEY",
-    "DASHSCOPE_API_KEY",
-    "WEB_SEARCH_API_KEY",
-  ]);
+export async function dashscopeSearch(
+  query: string,
+  _maxResults: number,
+  request: Parameters<JsonWebSearch>[2],
+  credentials?: WebSearchCallCredentials,
+) {
+  const key =
+    firstEnv(process.env, [
+      "WEB_SEARCH_DASHSCOPE_API_KEY",
+      "DASHSCOPE_API_KEY",
+      "WEB_SEARCH_API_KEY",
+    ]) ?? credentials?.apiKey?.trim();
   if (!key)
     throw new Error("DashScope web search needs WEB_SEARCH_DASHSCOPE_API_KEY or DASHSCOPE_API_KEY");
   const model =
-    firstEnv(process.env, ["WEB_SEARCH_DASHSCOPE_MODEL", "WEB_SEARCH_MODEL"]) ?? DEFAULT_MODEL;
-  const endpoint = firstEnv(process.env, ["WEB_SEARCH_DASHSCOPE_URL"]) ?? DEFAULT_ENDPOINT;
+    firstEnv(process.env, ["WEB_SEARCH_DASHSCOPE_MODEL", "WEB_SEARCH_MODEL"]) ??
+    credentials?.model?.trim() ??
+    DEFAULT_MODEL;
+  const endpoint =
+    firstEnv(process.env, ["WEB_SEARCH_DASHSCOPE_URL"]) ??
+    dashscopeSearchEndpoint(credentials?.baseUrl);
   const payload = await request(endpoint, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
@@ -85,4 +111,4 @@ export const dashscopeSearch: JsonWebSearch = async (query, _maxResults, request
     }),
   });
   return dashscopeSearchHits(payload);
-};
+}

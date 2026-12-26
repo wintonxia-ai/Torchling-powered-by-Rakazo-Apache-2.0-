@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { callRemoteMcpTool } from "../../../mcp/remote-mcp.js";
 import { MAX_WEB_FETCH_OFFSET } from "../../../web/web-limits.js";
 import { createWebProvider, resolveWebProviderKind } from "../../../web/web-provider-factory.js";
+import { resetWebSearchTracking } from "../../../web/web-search-limit.js";
 import { webFetchFromTool, webSearchFromTool } from "../../../web/web-tools.js";
 import { ParallelWebProvider } from "./parallel-web.js";
 import { parallelMcpFixture } from "./parallel-web.test-support.js";
@@ -15,10 +16,14 @@ const context: AdapterContext = {
   spaceId: "space",
   userId: "user",
   botId: "bot",
+  runId: "run-parallel-web",
   signal: new AbortController().signal,
 };
 
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.unstubAllEnvs();
+  resetWebSearchTracking();
+});
 
 describe("optional Parallel web provider", () => {
   it.each(["structured", "text", "duplicated", "utf8"])(

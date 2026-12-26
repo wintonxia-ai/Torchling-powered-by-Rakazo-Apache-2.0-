@@ -1,4 +1,4 @@
-import type { JsonWebSearch } from "../../../web/json-web-search.js";
+import type { JsonWebSearch, WebSearchCallCredentials } from "../../../web/json-web-search.js";
 import { firstEnv } from "../../../web/web-search-env.js";
 
 const DEFAULT_ENDPOINT = "https://ark.cn-beijing.volces.com/api/v3/responses";
@@ -58,6 +58,23 @@ function walk(value: unknown, hits: SearchHit[], depth = 0): void {
   }
 }
 
+function arkSearchEndpoint(baseUrl?: string): string {
+  const raw = baseUrl?.trim();
+  if (!raw) return DEFAULT_ENDPOINT;
+  const url = URL.parse(raw);
+  if (!url) return DEFAULT_ENDPOINT;
+  if (url.protocol !== "https:" || url.username || url.password) return DEFAULT_ENDPOINT;
+  const host = url.hostname.toLowerCase();
+  if (host !== "volces.com" && !host.endsWith(".volces.com")) return DEFAULT_ENDPOINT;
+  url.search = "";
+  url.hash = "";
+  let path = url.pathname.replace(/\/$/, "");
+  if (path.endsWith("/chat/completions")) path = path.slice(0, -"/chat/completions".length);
+  if (!path.endsWith("/responses")) path = `${path}/responses`;
+  url.pathname = path || "/responses";
+  return url.href;
+}
+
 /** Parse Ark Responses search citations. Never invent a URL from model prose. */
 export function arkSearchHits(payload: unknown): SearchHit[] {
   const hits: SearchHit[] = [];
@@ -70,19 +87,28 @@ export function arkSearchHits(payload: unknown): SearchHit[] {
   });
 }
 
-export const arkSearch: JsonWebSearch = async (query, _maxResults, request) => {
-  const key = firstEnv(process.env, [
-    "WEB_SEARCH_ARK_API_KEY",
-    "VOLCENGINE_ARK_API_KEY",
-    "ARK_API_KEY",
-    "WEB_SEARCH_API_KEY",
-  ]);
+export async function arkSearch(
+  query: string,
+  _maxResults: number,
+  request: Parameters<JsonWebSearch>[2],
+  credentials?: WebSearchCallCredentials,
+) {
+  const key =
+    firstEnv(process.env, [
+      "WEB_SEARCH_ARK_API_KEY",
+      "VOLCENGINE_ARK_API_KEY",
+      "ARK_API_KEY",
+      "WEB_SEARCH_API_KEY",
+    ]) ?? credentials?.apiKey?.trim();
   if (!key)
     throw new Error("Volcengine Ark web search needs WEB_SEARCH_ARK_API_KEY or ARK_API_KEY");
-  const model = firstEnv(process.env, ["WEB_SEARCH_ARK_MODEL", "WEB_SEARCH_MODEL"]);
+  const model =
+    firstEnv(process.env, ["WEB_SEARCH_ARK_MODEL", "WEB_SEARCH_MODEL"]) ??
+    credentials?.model?.trim();
   if (!model)
     throw new Error("Volcengine Ark web search needs WEB_SEARCH_ARK_MODEL or WEB_SEARCH_MODEL");
-  const endpoint = firstEnv(process.env, ["WEB_SEARCH_ARK_URL"]) ?? DEFAULT_ENDPOINT;
+  const endpoint =
+    firstEnv(process.env, ["WEB_SEARCH_ARK_URL"]) ?? arkSearchEndpoint(credentials?.baseUrl);
   const payload = await request(endpoint, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
@@ -93,4 +119,6 @@ export const arkSearch: JsonWebSearch = async (query, _maxResults, request) => {
     }),
   });
   return arkSearchHits(payload);
-};
+}
+
+export const volcengineArkSearch = arkSearch;
