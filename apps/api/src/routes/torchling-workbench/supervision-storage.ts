@@ -22,6 +22,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 function normalizeOptionalStorageArgs(raw: unknown): Record<string, unknown> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
   const next: Record<string, unknown> = { ...(raw as Record<string, unknown>) };
+  if (next.space === null) delete next.space;
   for (const key of ["space", "parent", "q"] as const) {
     if (typeof next[key] === "string" && next[key].trim() === "") {
       delete next[key];
@@ -138,7 +139,9 @@ export async function createSupervisionStorageExecutor({
   org,
   sessionId,
   scope,
+  mark,
 }: {
+  mark?: (stage: "disk-scope" | "disk-recheck" | "disk-list" | "disk-read") => void;
   prisma: PrismaClient;
   org: string;
   sessionId: string;
@@ -153,6 +156,7 @@ export async function createSupervisionStorageExecutor({
     _executionId,
     route,
   ) => {
+    mark?.("disk-scope");
     if (route || !diskTools.some((t) => t.name === name)) return DENIED;
     const normalized = normalizeOptionalStorageArgs(rawArgs);
     if (typeof normalized.space === "string" && !UUID_RE.test(normalized.space)) {
@@ -169,7 +173,11 @@ export async function createSupervisionStorageExecutor({
         status: 400,
       };
     }
-    if (normalized.space === scope.spaceId) {
+    // Both entry points use the same live grant. Never resolve a caller-supplied disk.
+    if (typeof normalized.space === "string") {
+      const requested = normalized.space.toLowerCase();
+      if (requested !== scope.spaceId.toLowerCase() && requested !== disk.toLowerCase())
+        return DENIED;
       normalized.space = disk;
     }
     if (normalized.parent === disk || normalized.parent === scope.spaceId) {
@@ -178,8 +186,8 @@ export async function createSupervisionStorageExecutor({
     const parsed = toolInput.safeParse(normalized);
     if (!parsed.success) return DENIED;
     const { space, offset, ...fields } = parsed.data;
-    if (space && space !== disk) return DENIED;
 
+    mark?.("disk-recheck");
     try {
       const result = await prisma.$transaction(async (tx) => {
         await tx.$executeRaw`SELECT set_config('app.org_id',${org},true),set_config('app.user_id',${scope.userId},true),set_config('app.space_id',${scope.spaceId},true),set_config('app.rls_bypass','off',true)`;
@@ -188,20 +196,25 @@ export async function createSupervisionStorageExecutor({
         >`SELECT torchling_governance.document_disk(${org},${sessionId},${scope.spaceId},${scope.botId},NULL) AS disk`;
         if (!live?.disk || live.disk !== disk) return DENIED;
 
+        mark?.(name === "space_list" ? "disk-list" : "disk-read");
+        let catalog: z.infer<typeof catalogSchema> | undefined;
         if (name === "space_list" && !space && !fields.q && !fields.parent) {
           const [catRow] = await tx.$queryRaw<
             { data: unknown }[]
           >`SELECT torchling_governance.files(${org},${sessionId},'catalog_existing','{}'::jsonb) AS data`;
           const parsedCatalog = catalogSchema.parse(catRow?.data);
           const matched = parsedCatalog.spaces.filter((s) => s.id === disk);
-          return { spaces: matched };
+          catalog = { spaces: matched };
+          // Keep the discovery response and list the verified project's root in the same call.
+          if (matched[0]?.kind !== "project") return catalog;
         }
 
         if (name === "space_list") {
           const [listRow] = await tx.$queryRaw<
             { data: unknown }[]
           >`SELECT torchling_governance.files(${org},${sessionId},'list',${JSON.stringify({ ...fields, space: disk })}::jsonb) AS data`;
-          return listRow?.data ?? { folders: [], rows: [] };
+          const listing = listRow?.data ?? { folders: [], rows: [] };
+          return catalog && typeof listing === "object" ? { ...listing, ...catalog } : listing;
         }
 
         if (!fields.id) return DENIED;
@@ -240,6 +253,7 @@ export async function createSupervisionStorageExecutor({
           result.entryId,
         );
         if (!projected) return DENIED;
+        mark?.("disk-recheck");
         const rechecked = await resolveSupervisionDisk(prisma, org, sessionId, scope);
         if (rechecked !== disk) return DENIED;
         return {

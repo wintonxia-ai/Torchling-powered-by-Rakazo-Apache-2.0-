@@ -1116,9 +1116,13 @@ export function mountTorchlingPlatform(
   if (v3Modules && org) mountFileSpaces(app, org, webOrigin, prisma, secrets, sameSession);
   if (v3Modules && org && workbench)
     mountComposer(app, pool, org, prisma, sameSession, { ...workbench, secretStore: secrets });
+  const workChanged = (spaceId: string) => {
+    void events?.publishRosterChange?.({ spaceIds: [spaceId] });
+  };
   if (v3Modules && org && workbench)
     mountWorkbench(app, pool, org, prisma, sameSession, {
       ...workbench,
+      changed: workChanged,
       secretStore: secrets,
       pool,
       mcpAllowPrivateEndpoint: routerDeps.env.mcpAllowPrivateEndpoint,
@@ -1229,9 +1233,7 @@ export function mountTorchlingPlatform(
       prisma,
       sameSession,
       async (request) => Boolean((await readSession(request, true))?.user),
-      (spaceId) => {
-        void events?.publishRosterChange?.({ spaceIds: [spaceId] });
-      },
+      workChanged,
       mounted && workbench
         ? {
             runtime: workbench.runtime,

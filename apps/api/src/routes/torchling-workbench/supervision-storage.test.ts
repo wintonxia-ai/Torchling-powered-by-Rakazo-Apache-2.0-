@@ -274,3 +274,30 @@ describe("createSupervisionStorageExecutor", () => {
     expect(handle).toBeNull();
   });
 });
+
+it("rejects a revoked grant before listing even with the native UUID", async () => {
+  const scope = {
+    userId: "user",
+    spaceId: "55555555-5555-4555-8555-555555555555",
+    botId: "assistant",
+  };
+  let active = true;
+  const prisma = makePrisma({
+    getDisk: () => (active ? DISK_A : null),
+    docxBytes: Buffer.alloc(0),
+    xlsxBytes: Buffer.alloc(0),
+  });
+  const handle = await createSupervisionStorageExecutor({
+    prisma,
+    scope,
+    org: "org",
+    sessionId: "session",
+  });
+  expect(await handle!.executeTool("space_list", { space: null }, "empty")).toMatchObject({
+    spaces: [{ id: DISK_A }],
+  });
+  active = false;
+  expect(await handle!.executeTool("space_list", { space: scope.spaceId }, "native")).toMatchObject(
+    { status: 403 },
+  );
+});

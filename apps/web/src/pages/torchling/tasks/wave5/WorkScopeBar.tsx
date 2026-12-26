@@ -3,7 +3,7 @@ import { Button, Input, SectionHeading, Skeleton, toast } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
 import { Columns3, FolderOpen, List, MessagesSquare, Plus, Search } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ConfirmDialog } from "../../../../components/ConfirmDialog";
 import { Notice } from "../../../../components/Notice";
 import { TorchlingModal } from "../../../../components/TorchlingModal";
@@ -165,6 +165,7 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
   const anchor = params.get("focus") ?? undefined;
   const [picker, choose] = useState<"plan" | "create">();
   const slotActive = useKeepAliveActive();
+  const { pathname } = useLocation();
   const trigger = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (!slotActive) choose(undefined);
@@ -177,10 +178,11 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
   if (mine) request.set("mine", "true");
   const hintId = useId();
   const { data, error, reload, remaining, denied, fetching } = useOverview(
-    request.toString(),
+    slotActive && pathname.startsWith("/w/tasks") ? request.toString() : "",
     depth,
     anchor,
   );
+  const loading = fetching && !data?.items.length;
   const inbox = useWorkDecisions({ status: "open", mine: true, spaces }, !error);
   const count = inbox.error ? undefined : (data?.counts.myOpenDecisions ?? inbox.items.length);
   const eligible = (data?.visibleSpaces ?? remaining ?? []).filter(
@@ -288,7 +290,7 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
               : spaces.length
                 ? `已选 ${spaces.length} 个空间`
                 : "全部可见空间"}
-            {data && `　·　${data.counts.total} 项任务`}
+            {data && !loading && `　·　${data.counts.total} 项任务`}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -390,7 +392,9 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
                     : "")
               }
             >
-              {data ? data.counts[s === "mine" ? "mineDeduplicated" : s || "total"] : "—"}
+              {data && !loading
+                ? data.counts[s === "mine" ? "mineDeduplicated" : s || "total"]
+                : "—"}
             </strong>
           </button>
         ))}
@@ -548,11 +552,14 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
         key={JSON.stringify([uid, request.toString(), depth, anchor])}
         label="任务列表"
         error={error}
-        loading={!data && !error}
+        loading={loading}
         retry={reload}
       />
-      {error ? null : !data ? (
-        <Skeleton className="h-32 rounded-xl" />
+      {error ? null : loading || !data ? (
+        <div role="status" className="text-body-sm text-muted-foreground">
+          正在加载任务…
+          <Skeleton className="mt-2 h-32 rounded-xl" />
+        </div>
       ) : (
         <div className={fetching ? "opacity-60 transition-opacity" : "transition-opacity"}>
           {!data.items.length ? (

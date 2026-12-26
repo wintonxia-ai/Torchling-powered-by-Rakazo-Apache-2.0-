@@ -277,8 +277,8 @@ it.each(["project", "service", "interrupted"])(
     }
     const masks = `[redacted:credential]\n[redacted:identity]${marker}`;
     const interrupted = path === "interrupted";
-    expect(frames.map((f) => f.text).join("")).toBe(intro + (interrupted ? "" : masks));
     const saved = interrupted ? null : (project ? "终稿\n" : intro) + masks;
+    expect(frames.map((f) => f.text).join("")).toBe(saved ?? intro);
     expect(writes).toEqual([["1", interrupted ? "failed" : "done", saved]]);
     expect(complete).toHaveBeenCalledWith(expect.anything(), saved, frames.length + 1);
   },
@@ -464,6 +464,10 @@ afterEach(() => {
 });
 
 async function runServiceTurn(options: {
+  prompt?: string;
+  reply?: string;
+  emitted?: string[];
+  saved?: (answer: string | null) => void;
   project?: boolean;
   authorize?: boolean;
   admitted?: boolean;
@@ -476,7 +480,7 @@ async function runServiceTurn(options: {
   const turn = {
     seq: "1",
     conversation: "dm",
-    prompt: "hello",
+    prompt: options.prompt ?? "hello",
     bot: "bot",
     member_id: "member",
     org: "org",
@@ -492,14 +496,19 @@ async function runServiceTurn(options: {
     return { rows: [] };
   };
   const pool = { query, connect: async () => ({ query, release: vi.fn() }) } as unknown as Pool;
-  const complete = vi.fn(async () => stop.abort());
+  const complete = vi.fn(async (_tx: unknown, answer: string | null) => {
+    options.saved?.(answer);
+    stop.abort();
+  });
   const live: PrivateLive = {
     claim: async () => ({
       runRef: "run",
       epoch: "1",
       signal: stop.signal,
       authorize: async () => options.authorize !== false,
-      emit: vi.fn(),
+      emit: async (frame) => {
+        if (frame.kind === "delta") options.emitted?.push(frame.text);
+      },
       release: async () => true,
       finish: async () => true,
       complete,
@@ -521,8 +530,10 @@ async function runServiceTurn(options: {
   vi.spyOn(adapters, "runTorchlingTurn").mockImplementation(
     async function* (_deps, _scope, request) {
       captured = request;
+      if (options.reply) yield { type: "text", text: "已创建项目任务。\n任务号 1234" };
       if (options.execute) await options.execute(request);
-      yield { type: "done" as const, text: "ok" };
+      if (options.reply) yield { type: "text", text: "5678\n" };
+      yield { type: "done" as const, text: options.reply ?? "ok" };
     },
   );
   await runPrivateChats(
@@ -615,3 +626,50 @@ it("executes public web_search and enforces the five-call turn limit", async () 
   expect(results[5]).toEqual({ error: WEB_SEARCH_LIMIT_MESSAGE });
   expect(results[6]).toEqual({ error: "此会话未提供该工具" });
 });
+
+it.each(["no-tool", "offline", "denied", "timeout", "invalid", "success", "replay"])(
+  "keeps fabricated task numbers out of project deltas and completion on %s",
+  async (mode) => {
+    vi.stubEnv("API_URL", "https://internal.invalid");
+    vi.stubEnv("ENCRYPTION_KEY", mode === "offline" ? "" : "local-fixture".repeat(6));
+    const id = "e2f8ea30-6e4e-4279-82e3-d7278f75ee8f";
+    const fetch = vi.fn(async () => {
+      if (mode === "timeout") throw new DOMException("timeout", "TimeoutError");
+      if (mode === "denied") return Response.json({ ok: true, workId: id }, { status: 403 });
+      return Response.json({
+        ok: true,
+        workId: mode === "invalid" ? "12345678" : id,
+        replayed: mode === "replay",
+      });
+    });
+    vi.stubGlobal("fetch", fetch);
+    const emitted: string[] = [];
+    const saved = vi.fn();
+    await runServiceTurn({
+      project: true,
+      prompt: "确认",
+      reply: "已创建项目任务。任务号 12345678",
+      emitted,
+      saved,
+      execute: async (request) => {
+        expect(emitted).toEqual([]);
+        if (mode !== "no-tool" && mode !== "offline")
+          await request.executeTool!(
+            "torchling_project_task_create",
+            { title: "验收", dueAt: "2030-05-01T10:00" },
+            "create",
+          );
+      },
+    });
+    const text = emitted.join("");
+    expect(saved).toHaveBeenCalledExactlyOnceWith(text);
+    expect(text).not.toContain("12345678");
+    expect(fetch).toHaveBeenCalledTimes(mode === "no-tool" || mode === "offline" ? 0 : 1);
+    if (mode === "success" || mode === "replay") expect(text).toContain("quick=" + id);
+    else {
+      expect(text).not.toContain(id);
+      expect(text).not.toContain("已创建");
+      expect(text).toContain("未");
+    }
+  },
+);

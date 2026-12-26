@@ -3,6 +3,7 @@ import * as adapters from "@rakazo/adapters";
 import { forwardProject, projectPath } from "@rakazo/adapters/stage-a";
 import type { Pool, PrismaClient } from "@rakazo/db";
 import { currentDbContext, projectChatAccessSql } from "@rakazo/db";
+import { getLogger } from "@rakazo/logging";
 import { Hono } from "hono";
 import { expect, it, vi } from "vitest";
 import type { WorkbenchRuntime } from "../torchling-workbench/index.js";
@@ -12,7 +13,8 @@ import { mountTorchlingWork } from "./index.js";
 import { supervisionProject } from "./project-tools.js";
 
 const key = "test-only".repeat(6);
-const actor = { spaceId: "project", botId: "assistant", userId: "member" };
+const native = randomUUID();
+const actor = { spaceId: native, botId: "assistant", userId: "member" };
 const scope = { ...actor, orgId: "org", threadId: randomUUID(), channel: "service" as const };
 const turnId = scope.threadId + ":7";
 const envelope = {
@@ -39,17 +41,35 @@ function fixture() {
   vi.stubEnv("API_URL", "https://internal.invalid");
   vi.stubEnv("ENCRYPTION_KEY", key);
   const app = new Hono();
-  const state = { member: true, active: true, sessionStart: 1, turnTime: 2, loggedIn: true };
+  const changed = vi.fn();
+  const state = {
+    lockBlocked: false,
+    revokeDuringTool: false,
+    grant: true,
+    member: true,
+    active: true,
+    sessionStart: 1,
+    turnTime: 2,
+    loggedIn: true,
+  };
   const writes: unknown[][] = [];
   const claims = new Map<unknown, unknown>();
   const rows = (...items: unknown[]) => ({ rows: items, rowCount: items.length });
   const query = vi.fn(async (sql: string, p: unknown[] = []) => {
     if (sql.includes("platform_reply_models"))
       return rows({ id: "connection", provider: "test", modelId: "model" });
-    if (sql.includes(projectChatAccessSql))
-      return state.member ? rows({ space: "project" }) : rows();
-    if (sql.includes("v.id=$3"))
-      return rows({ id: actor.userId, name: "本人", space_name: "项目" });
+    if (sql.includes(projectChatAccessSql)) {
+      if (state.lockBlocked && sql.includes("FOR SHARE"))
+        throw Object.assign(Error("lock timeout"), { code: "55P03" });
+      const applicant = p[2] === "owner";
+      // Model the extra applicant-only policy caused by row-locking w.
+      if (!applicant && /FOR SHARE OF [^\n]*\bw\b/.test(sql)) return rows();
+      if (state.revokeDuringTool && !sql.includes("FOR SHARE")) state.member = false;
+      return state.member && (applicant || p[2] === "member" || p[2] === "peer")
+        ? rows({ space: native })
+        : rows();
+    }
+    if (sql.includes("v.id=$3")) return rows({ id: p[1], name: "本人", space_name: "项目" });
     if (sql.startsWith("SELECT 1 FROM torchling_governance.workbench_conversation"))
       return state.active ? rows({}) : rows();
     if (sql.includes("a_turn_control"))
@@ -86,7 +106,7 @@ function fixture() {
     }
     if (sql.includes("v.id,v.kind"))
       return rows(
-        { id: "project", kind: "project", name: "项目" },
+        { id: native, kind: "project", name: "项目" },
         { id: "private", kind: "private", name: "私人" },
       );
     if (sql.includes("q.updated_at::text"))
@@ -112,7 +132,9 @@ function fixture() {
     $queryRaw: async (parts: TemplateStringsArray, ...values: unknown[]) => {
       const sql = parts.join("?");
       calls.push([sql, ...values, currentDbContext()]);
-      if (sql.includes("document_disk")) return [{ disk }];
+      if (sql.includes("document_disk")) return [{ disk: state.grant ? disk : null }];
+      if (sql.includes("'list'"))
+        return [{ data: { folders: [], rows: [{ id: entry, name: "项目.txt" }] } }];
       if (sql.includes("catalog_existing"))
         return [
           {
@@ -140,7 +162,7 @@ function fixture() {
   const prisma = {
     $transaction: async (fn: (a: typeof tx) => Promise<unknown>) => fn(tx),
   } as unknown as PrismaClient;
-  mountTorchlingWork(app, pool, "https://ui.invalid", prisma, async () => null);
+  mountTorchlingWork(app, pool, "https://ui.invalid", prisma, async () => null, undefined, changed);
   const call = (
     name: string,
     args: object = {},
@@ -157,7 +179,7 @@ function fixture() {
       body,
     });
   };
-  return { app, call, calls, pool, prisma, query, writes, state };
+  return { app, call, calls, pool, prisma, query, writes, state, changed };
 }
 it("uses the authenticated service holder and locks the original session through disk access", async () => {
   const f = fixture();
@@ -171,11 +193,13 @@ it("uses the authenticated service holder and locks the original session through
   expect(text).toMatchObject({ ok: true, untrustedContent: true });
   expect(JSON.stringify(text)).not.toContain("13800000000");
   expect(f.calls.every((c) => c[2] === "existing-session")).toBe(true);
-  expect(f.calls[0]?.at(-1)).toEqual({ kind: "tenant", userId: "member", spaceId: "project" });
+  expect(f.calls[0]?.at(-1)).toEqual({ kind: "tenant", userId: "member", spaceId: native });
   const statements = f.query.mock.calls.map(([sql]) => sql).join(" ");
   for (const clause of [
     "SET LOCAL ROLE rakazo_app",
-    "FOR SHARE OF b,s,m,u,sm,w",
+    "JOIN torchling_governance.workspace_requests w",
+    "w.applicant=u.id OR u.id=ANY(w.audience)",
+    "FOR SHARE OF b,s,m,u,sm",
     "d.org=c.org",
     "d.bot=$4",
     "d.member_id=c.sender_id",
@@ -196,9 +220,10 @@ it("uses the authenticated service holder and locks the original session through
     'ORDER BY s."updatedAt" DESC, s.id DESC LIMIT 1 FOR SHARE OF s',
   ])
     expect(statements).toContain(clause);
+  expect(statements).not.toContain("FOR SHARE OF b,s,m,u,sm,w");
   expect(f.query.mock.calls.find(([s]) => s.includes("a_turn_control"))?.[1]).toEqual([
     "org",
-    "project",
+    native,
     "member",
     "assistant",
     scope.threadId,
@@ -255,7 +280,7 @@ it("locks task filtering and assignment, returns the original receipt and reject
   const first = await forwardProject({ ...envelope, name: create, args }, signal);
   expect(first).toMatchObject({ ok: true, replayed: false, dispatched: false });
   const write = f.writes[0]!;
-  expect(write.slice(0, 3)).toEqual(["org", "project", "member"]);
+  expect(write.slice(0, 3)).toEqual(["org", native, "member"]);
   expect(write[3]).toMatch(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-a[\da-f]{3}-[\da-f]{12}$/);
   expect(write.slice(7, 9)).toEqual(["peer", "member"]);
   expect(write[11]).toBeNull();
@@ -282,7 +307,7 @@ it("locks task filtering and assignment, returns the original receipt and reject
     expect((await f.call(create, { ...task, ...bad })).status).toBe(400);
   expect((await f.call(list, { spaceId: "private" })).status).toBe(400);
   expect(await (await f.call(list)).json()).toMatchObject({
-    items: [{ spaceId: "project", title: task.title }],
+    items: [{ spaceId: native, title: task.title }],
   });
   expect(
     f.query.mock.calls.some(([sql]) =>
@@ -313,7 +338,7 @@ it("uses the owner's current HTTP session in process, pins the disk and fences w
     expect(await execute("space_read", { id: entry, space: foreign }, "4")).toMatchObject({
       status: 403,
     });
-    expect(await execute(list, {}, "5")).toMatchObject({ items: [{ spaceId: "project" }] });
+    expect(await execute(list, {}, "5")).toMatchObject({ items: [{ spaceId: native }] });
     yield { type: "done", text: "完成" };
   });
   const deps = {
@@ -337,7 +362,7 @@ it("uses the owner's current HTTP session in process, pins the disk and fences w
       undefined,
       "current",
     ),
-  ).resolves.toBe("完成");
+  ).resolves.toContain("本轮已读取项目文档");
   expect(f.writes).toHaveLength(0);
   const next = await supervisionProject(
     f.pool,
@@ -347,6 +372,7 @@ it("uses the owner's current HTTP session in process, pins the disk and fences w
     "current",
     "assignment",
     "workbench:next",
+    f.changed,
   );
   expect(await next?.executeTool(create, task, "call")).toMatchObject({
     ok: true,
@@ -354,6 +380,11 @@ it("uses the owner's current HTTP session in process, pins the disk and fences w
   });
   expect(await next?.executeTool(create, task, "other")).toMatchObject({ status: 409 });
   expect(f.writes).toHaveLength(1);
+  expect(f.changed).toHaveBeenCalledExactlyOnceWith(native);
+  expect(f.changed.mock.invocationCallOrder[0]).toBeGreaterThan(
+    f.query.mock.invocationCallOrder.at(-1)!,
+  );
+  expect(f.query.mock.calls.at(-1)?.[0]).toBe("COMMIT");
   expect(f.calls.every((c) => c[2] === "current")).toBe(true);
   expect(fetch).not.toHaveBeenCalled();
   expect(f.query.mock.calls.some(([sql]) => sql.includes("FROM public.session"))).toBe(false);
@@ -364,4 +395,153 @@ it("uses the owner's current HTTP session in process, pins the disk and fences w
       )
       .every(([, p]) => p?.[1] === "current"),
   ).toBe(true);
+});
+
+it.each(["owner", "member", "peer"])(
+  "pins %s to the granted disk for catalog, search and read",
+  async (userId) => {
+    const f = fixture();
+    const owner =
+      userId === "owner"
+        ? await supervisionProject(
+            f.pool,
+            f.prisma,
+            "org",
+            { ...actor, userId },
+            "current",
+            "assignment",
+            "workbench:read",
+          )
+        : null;
+    const run = async (name: string, args: Record<string, unknown>) => {
+      if (owner) return owner.executeTool(name, args, "read");
+      const response = await f.call(name, args, { scope: { ...scope, userId } });
+      return response.ok ? response.json() : { status: response.status };
+    };
+    expect(await run("space_list", {})).toMatchObject({
+      spaces: [{ id: disk }],
+      rows: [{ id: entry }],
+    });
+    for (const space of [undefined, null, "", "  ", native, disk]) {
+      expect(await run("space_list", { space })).toMatchObject({ ok: true, rows: [{ id: entry }] });
+      expect(await run("space_list", { space, q: "项目.txt" })).toMatchObject({
+        ok: true,
+        rows: [{ id: entry }],
+      });
+      expect(await run("space_read", { space, id: entry })).toMatchObject({
+        ok: true,
+        untrustedContent: true,
+      });
+      expect(JSON.parse(String(f.calls.at(-1)?.[3]))).toEqual({ id: entry, space: disk });
+    }
+    const reads = () => f.calls.filter(([sql]) => String(sql).includes("governance.files")).length;
+    const count = reads();
+    for (const space of [foreign, randomUUID()]) {
+      expect(await run("space_read", { space, id: entry })).toMatchObject({ status: 403 });
+      expect(await run("space_list", { space, q: "项目.txt" })).toMatchObject({ status: 403 });
+    }
+    f.state.grant = false;
+    expect(await run("space_list", { space: native })).toMatchObject({ status: 403 });
+    expect(reads()).toBe(count);
+  },
+);
+
+it.each(["space_list", "space_read", list, create])(
+  "rolls back %s on a lost audience at the last check",
+  async (name) => {
+    const f = fixture();
+    f.state.revokeDuringTool = true;
+    const res = await f.call(
+      name,
+      name === create ? task : name === "space_read" ? { space: native, id: entry } : {},
+    );
+    expect(res.status).toBe(403);
+    expect(await res.text()).not.toContain("项目资料");
+    const sql = f.query.mock.calls.map(([s]) => s);
+    expect(sql.filter((s) => s.includes(projectChatAccessSql))).toHaveLength(2);
+    expect(sql.at(-2)).toContain(projectChatAccessSql);
+    expect(sql.at(-1)).toBe("ROLLBACK");
+    expect(sql.join(" ")).not.toMatch(/REPEATABLE READ|COMMIT/);
+    expect(f.changed).not.toHaveBeenCalled();
+  },
+);
+
+it("denies outsiders, reports only fixed reasons, and notifies once after a committed service write", async () => {
+  const f = fixture();
+  const warn = vi.spyOn(getLogger(), "warn").mockImplementation(() => {});
+  expect((await f.call(create, task, { scope: { ...scope, userId: "outsider" } })).status).toBe(
+    403,
+  );
+  expect((await f.call("space_list", { space: foreign, q: "sensitive/path" })).status).toBe(403);
+  expect((await f.call(list, {}, { holder: "stale" })).status).toBe(403);
+  expect((await f.call(list, {}, {}, { Cookie: "sensitive" })).status).toBe(403);
+  expect(warn.mock.calls).toEqual(
+    ["member-lock", "disk-scope", "turn", "signature"].map((reason) => [
+      "project.tool.refused",
+      { reason },
+    ]),
+  );
+  expect(f.writes).toHaveLength(0);
+  expect(f.changed).not.toHaveBeenCalled();
+  expect((await f.call(create, task)).status).toBe(200);
+  expect(f.changed).toHaveBeenCalledExactlyOnceWith(native);
+  expect(f.query.mock.calls.at(-1)?.[0]).toBe("COMMIT");
+});
+
+it("renders only in-process receipts from this supervision turn and suppresses failures", async () => {
+  const f = fixture();
+  const deps = {
+    pool: f.pool,
+    changed: f.changed,
+    secretStore: {},
+    runtime: { describe: () => ({ capabilities: { scripted: false } }) },
+  } as unknown as WorkbenchRuntime;
+  vi.spyOn(adapters, "resolveOrganizationModelKey").mockResolvedValue({
+    connectionId: "connection",
+    billing: "organization",
+    redact: [],
+  });
+  const run = (id: string) =>
+    reply(
+      deps,
+      f.prisma,
+      actor,
+      id,
+      "新建任务",
+      "",
+      [],
+      signal,
+      "org",
+      0,
+      "assignment",
+      undefined,
+      "current",
+    );
+  let execute = false;
+  vi.spyOn(adapters, "runTorchlingTurn").mockImplementation(
+    async function* (_deps, _scope, request) {
+      if (execute) await request.executeTool!(create, task, "create");
+      yield { type: "done", text: "已创建任务，编号 12345678" };
+    },
+  );
+  expect(await run("skipped")).toContain("未创建");
+  execute = true;
+  f.state.active = false;
+  expect(await run("denied")).toContain("未收到有效");
+  expect(f.changed).not.toHaveBeenCalled();
+  f.state.active = true;
+  const answer = await run("success");
+  expect(answer).toContain("quick=" + String(f.writes[0]?.[5]));
+  expect(answer).not.toContain("12345678");
+  expect(f.changed).toHaveBeenCalledExactlyOnceWith(native);
+});
+
+it("fails closed on a membership lock timeout without dispatching an operation", async () => {
+  const f = fixture();
+  f.state.lockBlocked = true;
+  expect((await f.call("space_list")).status).toBe(403);
+  expect((await f.call(create, task)).status).toBe(403);
+  expect(f.calls).toHaveLength(0);
+  expect(f.writes).toHaveLength(0);
+  expect(f.changed).not.toHaveBeenCalled();
 });

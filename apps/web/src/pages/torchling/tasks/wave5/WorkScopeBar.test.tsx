@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { deferred } from "@rakazo/core/test-async";
 import { act } from "react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryUserProvider } from "../../../../lib/query/query";
 import { createQueryRoot } from "../../../../lib/query/query-root.test-support";
@@ -64,13 +64,28 @@ function decisions() {
   return Response.json({ ok: true, items: [], nextCursor: null });
 }
 
+function RouteSwitch() {
+  const navigate = useNavigate();
+  return (
+    <>
+      <button type="button" onClick={() => navigate("/w/messages")}>
+        离开
+      </button>
+      <button type="button" onClick={() => navigate("/w/tasks")}>
+        返回
+      </button>
+      <WorkScopeBar />
+    </>
+  );
+}
+
 async function mount(uid = "me") {
   await act(async () =>
     root.render(
       <QueryUserProvider value={uid}>
         <SpaceRpcProvider spaceId="home">
           <MemoryRouter initialEntries={["/w/tasks"]}>
-            <WorkScopeBar />
+            <RouteSwitch />
           </MemoryRouter>
         </SpaceRpcProvider>
       </QueryUserProvider>,
@@ -298,3 +313,63 @@ it("clears unauthorized rows when a stale space selection is rejected", async ()
   await vi.waitFor(() => expect(host.textContent).not.toContain("整理周报"));
   expect(host.textContent).toContain("请重新选择空间");
 });
+
+it.each(["route", "focus", "visible", "pageshow"])(
+  "refreshes a stale empty page on %s without flashing zero tasks",
+  async (trigger) => {
+    let reads = 0;
+    const pending = deferred<Response>();
+    request.mockImplementation(async (url, init) => {
+      if (!String(url).includes("work-overview")) return decisions();
+      expect(String(url)).toBe("/api/torchling/work-overview?limit=50");
+      expect(init?.cache).toBe("no-store");
+      if (++reads > 1) return pending.promise;
+      return Response.json({
+        ok: true,
+        visibleSpaces: spaces,
+        items: [],
+        needsMe: [],
+        groups: [],
+        counts: { total: 0 },
+      });
+    });
+    await mount();
+    await vi.waitFor(() => expect(host.textContent).toContain("暂无任务"));
+    expect(host.textContent).not.toContain("正在加载任务");
+    if (trigger === "route") {
+      for (const label of ["离开", "返回"]) {
+        const button = [...host.querySelectorAll("button")].find(
+          (node) => node.textContent === label,
+        );
+        await act(async () => button!.click());
+      }
+    } else if (trigger === "visible") {
+      const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(reads).toBe(1);
+      visibility.mockReturnValue("visible");
+      await act(async () => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    } else {
+      await act(async () => {
+        window.dispatchEvent(
+          trigger === "focus"
+            ? new Event("focus")
+            : new PageTransitionEvent("pageshow", { persisted: true }),
+        );
+      });
+    }
+    expect(reads).toBe(2);
+    expect(host.textContent).toContain("正在加载任务");
+    expect(host.textContent).not.toContain("暂无任务");
+    expect(host.textContent).not.toContain("0 项任务");
+    expect(host.querySelector('[aria-label="任务状态概览"] strong')?.textContent).toBe("—");
+    await act(async () => pending.resolve(overview("team", "新建项目任务")));
+    await vi.waitFor(() => expect(host.textContent).toContain("新建项目任务"));
+    expect(host.textContent).not.toContain("正在加载任务");
+    expect(host.querySelector('[aria-label="任务状态概览"] strong')?.textContent).toBe("1");
+  },
+);

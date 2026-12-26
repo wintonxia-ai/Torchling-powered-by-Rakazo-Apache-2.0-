@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { projectTools, projectTurn } from "@rakazo/adapters";
+import { projectTaskReply, projectTools, projectTurn } from "@rakazo/adapters";
 import { forwardProject, projectEndpoint } from "@rakazo/adapters/stage-a";
 import { createReplyStream, redactOutput } from "@rakazo/contracts/node/stream-dlp";
 import type { Scope, StreamFrame } from "@rakazo/contracts/stage-a";
@@ -313,6 +313,8 @@ export async function runPrivateChats(
                   AbortSignal.any([signal, holder.signal, unavailable.signal]),
                 );
                 const output = createReplyStream();
+                const receipt = bot.project ? projectTaskReply(bot.space) : undefined;
+                let buffered = "";
                 let text = "";
                 const publish = async (safe: string) => {
                   // A buffered line may exceed a single encrypted realtime
@@ -393,8 +395,8 @@ export async function runPrivateChats(
                   const versions = new Set(
                     bindings.map((s) => `torchrole-${s.skill}-${s.version}`),
                   );
-                  const instructions = bot.project
-                    ? (bot.instructions ?? "")
+                  const instructions = receipt
+                    ? [bot.instructions, receipt.instructions].filter(Boolean).join("\n")
                     : publicServiceInstructions(bot);
                   const tools = bot.project
                     ? project
@@ -488,7 +490,7 @@ export async function runPrivateChats(
                                 },
                                 stop,
                               );
-                            })
+                            }, receipt)
                           : undefined
                         : async (name, args) => {
                             irreversible = true;
@@ -582,7 +584,13 @@ export async function runPrivateChats(
                     )
                       break;
                     if (event.type === "usage" && !event.accounted) await account(event);
-                    if (event.type === "text" && event.text) await publish(output.push(event.text));
+                    if (event.type === "text" && event.text) {
+                      // Later chunks or a replacement on done can turn a harmless
+                      // prefix into an invented receipt. Hold project deltas until done.
+                      const safe = output.push(event.text);
+                      if (receipt) buffered += safe;
+                      else await publish(safe);
+                    }
                     if (event.type === "done") {
                       if (!measured)
                         await account({
@@ -594,9 +602,20 @@ export async function runPrivateChats(
                           outputTokens: null,
                         });
                       stop.throwIfAborted();
-                      await publish(output.finish(event.text));
-                      const reply = event.text?.trim() ? event.text : text;
-                      answer = reply.trim() ? reply : null;
+                      const last = output.finish(event.text);
+                      if (receipt) {
+                        const streamed = buffered + last;
+                        const reply = receipt.finish(
+                          row.prompt,
+                          event.text?.trim() ? event.text : streamed,
+                        );
+                        answer = redactOutput(reply) || null;
+                        if (answer && streamed) await publish(answer);
+                      } else {
+                        await publish(last);
+                        const reply = event.text?.trim() ? event.text : text;
+                        answer = reply.trim() ? reply : null;
+                      }
                       break;
                     }
                   }

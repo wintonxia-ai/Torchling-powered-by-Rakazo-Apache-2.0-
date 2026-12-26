@@ -9,7 +9,12 @@ import { evaluatePolicy } from "../../stage-a/composition/effective-policy.js";
 import { facts } from "../../stage-a/composition/tenant.js";
 import { classifyEffect, fundedTool } from "../../stage-a/intent/effects.js";
 import { forwardProject, projectEndpoint, projectNotReady, readProjectRequest } from "./bridge.js";
-import { isProjectDefinition, projectTools, projectTurn } from "./project-work.tool-definition.js";
+import {
+  isProjectDefinition,
+  projectTaskReply,
+  projectTools,
+  projectTurn,
+} from "./project-work.tool-definition.js";
 
 const create = "torchling_project_task_create";
 const query = "torchling_project_task_list";
@@ -180,4 +185,35 @@ it("rejects unsafe origins and development keys and bounds signed worker respons
   expect(readProjectRequest(body + " ", mac)).toBeUndefined();
   send.mockResolvedValueOnce(Response.json({ ok: true, content: "x".repeat(512 * 1024) }));
   expect(await forwardProject(request, signal)).toEqual(projectNotReady);
+});
+
+it("never derives a receipt from a list, a document, a previous turn or an invalid response", async () => {
+  const workId = "a07c4fa5-2bda-40cd-846a-37bfe4ef34a2";
+  const success = { ok: true, workId };
+  for (const result of [
+    { ok: false, workId },
+    { ok: true },
+    { ...success, error: "failed" },
+    { ...success, status: 403 },
+  ]) {
+    const receipt = projectTaskReply("space");
+    await projectTurn(async () => result, receipt)(create, {}, "id");
+    expect(receipt.finish("确认", "任务已创建")).toContain("未收到有效");
+  }
+  const receipt = projectTaskReply("space");
+  const run = projectTurn(async () => success, receipt);
+  await run(query, {}, "list");
+  expect(receipt.finish("确认", "Task created #12345678")).toContain("未创建");
+  expect(receipt.finish("确认", "**任务编号** １２３４５６７８")).toContain("未创建");
+  expect(receipt.finish("查看项目", "项目进度为 75%")).toBe("项目进度为 75%");
+  expect(receipt.finish("列出我创建的任务", "验收任务待完成")).toBe("验收任务待完成");
+  expect(receipt.finish("确认", "已为你创建")).toContain("未创建");
+  expect(receipt.finish("确定", "已办妥，编号 12345678")).toContain("未创建");
+  await run("space_read", {}, "read");
+  expect(await run(create, {}, "blocked")).toMatchObject({ status: 403 });
+  expect(receipt.finish("确认", "已创建")).toContain("已读取项目文档");
+  const next = projectTaskReply("space");
+  await projectTurn(async () => success, next)(create, {}, "id");
+  expect(next.finish("确认", "假号")).toContain("quick=" + workId);
+  expect(projectTaskReply("space").finish("创建任务", "已完成")).toContain("未创建");
 });

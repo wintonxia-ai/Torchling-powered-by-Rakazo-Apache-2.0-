@@ -43,6 +43,7 @@ import { exclusions, management, mutation } from "./topics.js";
 
 type Scope = { userId: string; spaceId: string; botId: string };
 export type WorkbenchRuntime = {
+  changed?: (spaceId: string) => void;
   secretStore?: SecretStore;
   pool?: Pool;
   mcpAllowPrivateEndpoint?: boolean;
@@ -166,7 +167,16 @@ export async function reply(
   if (summary) history.unshift({ role: "user", content: summary });
   const project =
     !scripted && org && org === companyWorkspaceOrg() && deps.pool && sessionId && assignment
-      ? await supervisionProject(deps.pool, prisma, org, scope, sessionId, assignment, runId)
+      ? await supervisionProject(
+          deps.pool,
+          prisma,
+          org,
+          scope,
+          sessionId,
+          assignment,
+          runId,
+          deps.changed,
+        )
       : undefined;
   const storage =
     project ??
@@ -206,7 +216,7 @@ export async function reply(
     threadId: runId,
     botId: scope.botId,
     model,
-    instructions,
+    instructions: project ? [instructions, project.receipt.instructions].join("\n") : instructions,
     prompt,
     history,
     tools: storage ? [...storage.tools] : [],
@@ -247,7 +257,7 @@ export async function reply(
     if (event.type === "tool" && !storage?.tools.some((t) => t.name === event.name))
       throw Error("督导通道禁用工具");
   }
-  const safeText = redactOutput(text);
+  const safeText = redactOutput(project ? project.receipt.finish(prompt, text) : text);
   if (!done || !safeText.trim()) throw Error("未获得有效答复");
   if (org && evidence)
     await recordSlices(prisma, { ...scope, org }, runId, {

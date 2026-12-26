@@ -1,4 +1,4 @@
-import { isProjectTool, projectTools, projectTurn } from "@rakazo/adapters";
+import { isProjectTool, projectTaskReply, projectTools, projectTurn } from "@rakazo/adapters";
 import type { ProjectRequest } from "@rakazo/adapters/stage-a";
 import {
   projectInputs,
@@ -11,6 +11,7 @@ import {
 import { quickInput } from "@rakazo/contracts/stage-a";
 import type { Pool, PrismaClient } from "@rakazo/db";
 import { contentEncryptionOf, projectChatAccessSql, runAsTenant } from "@rakazo/db";
+import { getLogger, withoutLogContext } from "@rakazo/logging";
 import type { Hono } from "hono";
 import { requestBodyLimit } from "../../http/request-body-limit.js";
 import { WaveError } from "../../torchling/wave5/group-intake-bridge.js";
@@ -40,20 +41,44 @@ function mutationId({ scope, channel, turnId, toolCallId }: Call) {
   ].join("-");
 }
 
-async function lockCaller(ctx: Context, x: Call) {
+type Stage =
+  | "signature"
+  | "member-lock"
+  | "turn"
+  | "session"
+  | "disk-resolve"
+  | "disk-scope"
+  | "disk-recheck"
+  | "disk-list"
+  | "disk-read"
+  | "task-list"
+  | "task-create"
+  | "audience-recheck"
+  | "commit";
+type Mark = (stage: Stage) => void;
+
+function refused(reason: Stage) {
+  withoutLogContext(() => getLogger().warn("project.tool.refused", { reason }));
+}
+
+async function checkAudience(ctx: Context, x: Call, lock: boolean) {
+  // Locking workspace_requests would apply its applicant-only UPDATE policy.
+  // removeMember takes FOR UPDATE on the same space_members row before revocation.
+  const locks = lock ? " FOR SHARE OF b,s,m,u,sm" : "";
+  const result = await ctx.tx.query(`${projectChatAccessSql} AND s.id=$4${locks}`, [
+    ctx.org,
+    x.scope.botId,
+    ctx.userId,
+    ctx.spaceId,
+  ]);
+  check(result.rowCount === 1, 403);
+}
+
+async function lockCaller(ctx: Context, x: Call, mark: Mark) {
   const { org, userId, spaceId, tx } = ctx;
   const { botId, threadId } = x.scope;
-  check(
-    (
-      await tx.query(`${projectChatAccessSql} AND s.id=$4 FOR SHARE OF b,s,m,u,sm,w`, [
-        org,
-        botId,
-        userId,
-        spaceId,
-      ])
-    ).rowCount === 1,
-    403,
-  );
+  await checkAudience(ctx, x, true);
+  mark("turn");
   if (x.channel === "supervision") {
     // Re-evaluate the caller's live assignment and encrypted turn using the HTTP session.
     const live = await tx.query(
@@ -77,6 +102,7 @@ async function lockCaller(ctx: Context, x: Call) {
     [org, spaceId, userId, botId, threadId, x.messageRef, x.turnId, x.holder, x.fence],
   );
   check(live.rowCount === 1, 403);
+  mark("session");
   const {
     rows: [session],
   } = await tx.query<{ id: string }>(
@@ -92,21 +118,20 @@ async function lockCaller(ctx: Context, x: Call) {
   return session.id;
 }
 
-async function perform(prisma: PrismaClient, ctx: Context, x: Call) {
+async function perform(prisma: PrismaClient, ctx: Context, x: Call, mark: Mark) {
   const { scope, name, args, toolCallId } = x;
   check(isProjectTool(name) && toolCallId.trim(), 403);
-  const sessionId = await lockCaller(ctx, x);
+  const sessionId = await lockCaller(ctx, x, mark);
   if (name === "space_list" || name === "space_read") {
+    mark("disk-resolve");
     const storage = await createSupervisionStorageExecutor({
+      mark,
       prisma,
       org: ctx.org,
       sessionId,
       scope,
     });
-    check(
-      storage && (args.space === undefined || args.space === "" || args.space === storage.disk),
-      403,
-    );
+    check(storage, 403);
     const result = await storage.executeTool(name, args, toolCallId);
     check(result && typeof result === "object", 403);
     if ("error" in result)
@@ -114,6 +139,7 @@ async function perform(prisma: PrismaClient, ctx: Context, x: Call) {
     return { ...result, ok: true };
   }
   if (name === "torchling_project_task_list") {
+    mark("task-list");
     const q = parse(projectInputs[name], args);
     const page = await workOverview(
       Object.assign(ctx, { sessionId }),
@@ -137,6 +163,7 @@ async function perform(prisma: PrismaClient, ctx: Context, x: Call) {
       hasMore: !!page.nextCursor,
     };
   }
+  mark("task-create");
   const { assigneeName, ...fields } = parse(projectInputs[name], args);
   let assigneeId = ctx.userId;
   if (assigneeName) {
@@ -174,29 +201,36 @@ async function perform(prisma: PrismaClient, ctx: Context, x: Call) {
 }
 
 async function executeProject(pool: Pool, prisma: PrismaClient, x: Call) {
+  let stage: Stage = "member-lock";
   try {
     check(wavePool(pool), 403);
     const { orgId: org, userId, spaceId } = x.scope;
     const value = await runAsTenant(x.scope, () =>
-      workTransaction(
-        pool,
-        async (tx) => {
-          const ctx = await authorizeReadOnly(
-            tx,
-            { org, userId, spaceId },
-            contentEncryptionOf(prisma)?.ring,
-          );
-          return perform(prisma, ctx, x);
-        },
-        x.name === "torchling_project_task_list" ? "locking-read" : "default",
-      ),
+      workTransaction(pool, async (tx) => {
+        const ctx = await authorizeReadOnly(
+          tx,
+          { org, userId, spaceId },
+          contentEncryptionOf(prisma)?.ring,
+        );
+        const result = await perform(prisma, ctx, x, (step) => {
+          stage = step;
+        });
+        // READ COMMITTED gives this last check a fresh snapshot even for task lists.
+        stage = "audience-recheck";
+        await checkAudience(ctx, x, false);
+        stage = "commit";
+        return result;
+      }),
     );
     return { status: 200 as const, data: redactProjectResult(value) as object };
   } catch (e) {
+    refused(stage);
     const status =
       e instanceof WorkError || e instanceof WaveError
         ? e.status
-        : e instanceof Error && "code" in e && e.code === "42501"
+        : e instanceof Error &&
+            "code" in e &&
+            (e.code === "42501" || (stage === "member-lock" && e.code === "55P03"))
           ? 403
           : 503;
     if (status === 400 || status === 422) return { status: 400 as const, data: projectInvalid };
@@ -216,6 +250,7 @@ export async function supervisionProject(
   sessionId: string,
   assignment: string,
   runId: string,
+  changed?: (spaceId: string) => void,
 ) {
   if (!wavePool(pool)) return;
   const scope = { ...actor, channel: "supervision" as const, orgId: org, threadId: runId };
@@ -228,7 +263,9 @@ export async function supervisionProject(
     ]),
   );
   if (project.rowCount !== 1) return;
+  const receipt = projectTaskReply(scope.spaceId);
   return {
+    receipt,
     tools: [...projectTools],
     executeTool: projectTurn(async (name, args, toolCallId) => {
       const { status, data } = await executeProject(pool, prisma, {
@@ -242,8 +279,9 @@ export async function supervisionProject(
         args,
         toolCallId,
       });
+      if (status === 200 && name === "torchling_project_task_create") changed?.(scope.spaceId);
       return status === 200 ? data : { ...data, status };
-    }),
+    }, receipt),
   };
 }
 
@@ -256,7 +294,10 @@ export function mountProjectTools(
 ) {
   app.post(projectPath, requestBodyLimit(64 * 1024), async (c) => {
     c.header("Cache-Control", "private, no-store");
-    const denied = () => c.json({ error: "项目工具请求未获授权。" }, 403);
+    const denied = () => {
+      refused("signature");
+      return c.json({ error: "项目工具请求未获授权。" }, 403);
+    };
     if (
       ["cookie", "authorization", "x-api-key", "api-key", "x-rakazo-api-key"].some(
         (h) => c.req.header(h) !== undefined,

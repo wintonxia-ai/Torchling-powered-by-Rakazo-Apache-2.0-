@@ -400,6 +400,7 @@ export { isLazyCatalogControlRoute } from "./tools/lazy-tool-catalog.js";
 export {
   isProjectDefinition,
   isProjectTool,
+  projectTaskReply,
   projectTools,
   projectTurn,
 } from "./tools/project-work/project-work.tool-definition.js";

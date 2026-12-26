@@ -238,6 +238,12 @@ export function useOverview(search: string, depth = 1, anchor?: string) {
   const key = JSON.stringify([uid, search, depth, anchor, version]);
   const [page, set] = useState<OverviewPage>();
   const generation = useRef(0);
+  useEventListener(document, "visibilitychange", () => {
+    if (document.visibilityState === "visible") reload();
+  });
+  useEventListener(window, "pageshow", (event) => {
+    if (event.persisted) reload();
+  });
   useEventListener(window, "focus", reload);
   useEventListener(window, "online", reload);
   useLiveRefresh(
