@@ -1,6 +1,7 @@
 import {
   Badge,
   Button,
+  Checkbox,
   Empty,
   EmptyDescription,
   EmptyHeader,
@@ -9,6 +10,7 @@ import {
   Input,
   SectionHeading,
   Skeleton,
+  toast,
 } from "@rakazo/ui-web";
 import {
   Table,
@@ -18,10 +20,10 @@ import {
   TableHeader,
   TableRow,
 } from "@rakazo/ui-web/components/ui/table";
-import { CircleCheck, ClipboardList, Hourglass, ListChecks, SendToBack } from "lucide-react";
+import { CircleCheck, ClipboardList, Clock, Hourglass, ListChecks, SendToBack } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Notice } from "../../../components/Notice";
-import { useQueryUserId } from "../../../lib/query/query";
+import { useQueryUserId, useSave } from "../../../lib/query/query";
 import { useEventListener } from "../../../lib/use-event-listener";
 import { previewText } from "../../../shell-v3/workbench/service-previews";
 import { usePrivateSpaceLabel } from "../../../shell-v3/workspace-context";
@@ -29,6 +31,12 @@ import { Identity } from "../ConversationPanel";
 import { listWork, WorkApiError } from "./api";
 import type { ListResult, OverviewItem, Work, WorkState } from "./types";
 import { businessLabels, WorkCodes, WorkDualStatusPill } from "./wave5/WorkDualStatusPill";
+import type { LiveOverviewItem } from "./wave5/work-overview-api";
+import {
+  completeQuickWork,
+  isPersonalLightweightTask,
+  reopenQuickWork,
+} from "./wave5/work-overview-api";
 
 export const stateLabels = businessLabels;
 export const stateTone = {
@@ -231,7 +239,7 @@ export function TaskList({
 }: {
   position?: TaskPosition;
   onOpen: (id: string, offset: number) => void;
-  onCreate: () => void;
+  onCreate?: () => void;
   filter: TaskFilter;
   change: (next: TaskFilter) => void;
   spaceId: string | null;
@@ -327,7 +335,7 @@ export function TaskList({
         <SectionHeading as="h2" variant="heading">
           任务
         </SectionHeading>
-        <Button onClick={onCreate}>创建任务</Button>
+        {onCreate ? <Button onClick={onCreate}>前往对话交办</Button> : null}
       </div>
       <section aria-label="任务状态概览" className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         {cards.map(([key, label, Icon, tone]) => (
@@ -496,6 +504,7 @@ export function OverviewRow({
   onOpen,
   onDecide,
   onDelete,
+  onChanged,
 }: {
   item: OverviewItem;
   focus: boolean;
@@ -503,7 +512,24 @@ export function OverviewRow({
   onOpen: () => void;
   onDecide: () => void;
   onDelete?: () => void;
+  onChanged?: () => void;
 }) {
+  const uid = useQueryUserId();
+  const live = item as LiveOverviewItem;
+  const personal = isPersonalLightweightTask(live, uid);
+  const done = item.businessState === "approved";
+  const toggle = useSave({
+    save: () =>
+      done
+        ? reopenQuickWork(item.spaceId, item.workId)
+        : completeQuickWork(item.spaceId, item.workId),
+    stale: [["torchling", "work-schedule"]],
+    failed: done ? "重开任务失败，请重试。" : "完成任务失败，请重试。",
+    onSaved: () => {
+      toast.success(done ? "任务已重开。" : "任务已完成。");
+      onChanged?.();
+    },
+  });
   const steps = item.stepProgress;
   const pending = (item.openDecisionCount ?? 0) > 0;
   return (
@@ -517,6 +543,21 @@ export function OverviewRow({
     >
       <span className="grid min-w-0 gap-2">
         <span className="flex flex-wrap items-center gap-2">
+          {personal && (
+            <Checkbox
+              className="relative z-10"
+              checked={done}
+              disabled={toggle.pending}
+              aria-label={
+                done
+                  ? `重开任务：${previewText(item.title)}`
+                  : `完成任务：${previewText(item.title)}`
+              }
+              onCheckedChange={() => {
+                if (!toggle.pending) toggle.run();
+              }}
+            />
+          )}
           <WorkCodes work={item} />
           {pending && (
             <Button
@@ -547,6 +588,17 @@ export function OverviewRow({
         >
           {previewText(item.title)}
         </button>
+        {live.statusNote ? (
+          <span className="flex items-center gap-1 text-muted-foreground">
+            {live.followupRoutineId ? <Clock className="size-3.5 shrink-0" aria-hidden /> : null}
+            <span className="truncate">{previewText(live.statusNote)}</span>
+          </span>
+        ) : live.followupRoutineId ? (
+          <span className="flex items-center gap-1 text-muted-foreground">
+            <Clock className="size-3.5 shrink-0" aria-hidden />
+            已设一次性跟进
+          </span>
+        ) : null}
         {item.nextAction && item.executionState !== "needs_human" && (
           <span className="text-muted-foreground">{previewText(item.nextAction)}</span>
         )}

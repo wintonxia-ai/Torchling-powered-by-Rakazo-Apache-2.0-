@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryUserId } from "../../../../lib/query/query";
 import { useEventListener } from "../../../../lib/use-event-listener";
+import { reportNavigationStatus } from "../../../../shell-v3/navigation-cache";
 import { useLiveRefresh } from "../../../../stage-a/live/transport";
 import { request, WorkApiError } from "../api";
 import type {
@@ -12,6 +13,35 @@ import type {
   Overview,
   OverviewItem,
 } from "../types";
+
+export type LiveOverviewItem = OverviewItem & {
+  statusNote?: string | null;
+  parked?: boolean;
+  followupRoutineId?: string | null;
+  isPersonalLightweight?: boolean;
+  assigneeId?: string;
+  reviewerId?: string;
+  aiWorkId?: string | null;
+  reviewer?: { id: string; name: string };
+};
+
+export function isPersonalLightweightTask(
+  item: {
+    isPersonalLightweight?: boolean;
+    allowedActions?: readonly string[];
+    quick?: boolean;
+    assigneeId?: string;
+    reviewerId?: string;
+    aiWorkId?: string | null;
+    assignee?: { id: string } | null;
+    reviewer?: { id: string } | null;
+  },
+  _uid?: string | null,
+) {
+  if (item.isPersonalLightweight === true) return true;
+  const actions = item.allowedActions ?? [];
+  return actions.includes("complete") || actions.includes("reopen");
+}
 
 export function workMessage(error: unknown) {
   if (!(error instanceof WorkApiError)) return "暂时无法读取，请重试。";
@@ -47,6 +77,53 @@ export function deleteQuickWork(spaceId: string, workId: string) {
     { spaceId },
     "DELETE",
   );
+}
+
+export function completeQuickWork(spaceId: string, workId: string) {
+  return writeWork<{ ok: true; workId: string }>(
+    spaceId,
+    "/quick/" + encodeURIComponent(workId) + "/state",
+    { action: "complete" },
+  );
+}
+
+export function reopenQuickWork(spaceId: string, workId: string) {
+  return writeWork<{ ok: true; workId: string }>(
+    spaceId,
+    "/quick/" + encodeURIComponent(workId) + "/state",
+    { action: "reopen" },
+  );
+}
+
+function defaultQuickDueLocal() {
+  const due = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${due.getFullYear()}-${pad(due.getMonth() + 1)}-${pad(due.getDate())}T${pad(due.getHours())}:${pad(due.getMinutes())}`;
+}
+
+export function convertDecisionToQuickWork(
+  spaceId: string,
+  input: {
+    requestId: string;
+    title: string;
+    assigneeId: string;
+    decisionId?: string;
+    liveMeetingDecisionId?: string;
+  },
+) {
+  const title = input.title.replace(/\s+/g, " ").trim().slice(0, 200);
+  if (!title) throw new WorkApiError("决议摘要为空，无法生成任务。", 400);
+  return writeWork<{ workId: string }>(spaceId, "/quick", {
+    requestId: input.requestId,
+    title,
+    spaceId,
+    assigneeId: input.assigneeId,
+    reviewerId: input.assigneeId,
+    dueAt: defaultQuickDueLocal(),
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    decisionId: input.liveMeetingDecisionId ? undefined : input.decisionId,
+    liveMeetingDecisionId: input.liveMeetingDecisionId,
+  });
 }
 
 export function startIntent(draft: Draft, idempotencyKey: string, collabMechanism: Mechanism) {
@@ -168,10 +245,17 @@ class ChangedSelection extends WorkApiError {
 }
 
 export async function getWorkOverview(filters: URLSearchParams, signal: AbortSignal) {
-  const result = await request<Overview>("-overview?" + filters, undefined, {
-    signal,
-    global: true,
-  });
+  let result: Overview;
+  try {
+    result = await request<Overview>("-overview?" + filters, undefined, {
+      signal,
+      global: true,
+    });
+  } catch (error) {
+    if (error instanceof WorkApiError && (error.status === 401 || error.status === 403))
+      reportNavigationStatus(error.status);
+    throw error;
+  }
   signal.throwIfAborted();
   const spaces = new Set(result.visibleSpaces?.map((s) => s.id));
   const selected = filters.getAll("spaceId");

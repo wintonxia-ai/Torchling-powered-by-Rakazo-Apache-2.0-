@@ -9,5 +9,14 @@ it("translates all built-in approval choices, preserving English and custom labe
     expect(approvalToolLabel("zh-CN", choice, choice.label)).toMatch(/[一-鿿]/);
     expect(approvalToolLabel("en", choice, choice.label)).toBe(choice.label);
   }
-  expect(approvalToolLabel("zh", {matchKind:"site",matchValue:"shell"}, "site")).toBe("site");
+  expect(approvalToolLabel("zh", { matchKind: "site", matchValue: "shell" }, "site")).toBe("site");
+  expect(
+    approvalToolLabel("zh-CN", { matchKind: "tool", matchValue: "scratchpad_list" }, "x"),
+  ).toBe("查看任务列表");
+  expect(
+    approvalToolLabel("zh-CN", { matchKind: "tool", matchValue: "torchling_goal_create" }, "x"),
+  ).toBe("创建目标");
+  expect(
+    approvalToolLabel("zh-CN", { matchKind: "tool", matchValue: "torchling_task_complete" }, "x"),
+  ).toBe("完成任务");
 });

@@ -1,14 +1,9 @@
-import { Button, Checkbox, FieldLabel, toast } from "@rakazo/ui-web";
+import { Button, toast } from "@rakazo/ui-web";
 import { useRef, useState } from "react";
 import { Notice } from "../../../../components/Notice";
 import { TorchlingModal } from "../../../../components/TorchlingModal";
 import { useSave } from "../../../../lib/query/query";
-import {
-  displayCode,
-  displayText,
-  WaveError,
-  workScheduleKey,
-} from "../../connected/wave5/schedule-work-api";
+import { WaveError, workScheduleKey } from "../../connected/wave5/schedule-work-api";
 import type { GoalAddress, Manifest, Readiness } from "./goal-v2-api";
 import { completeGoal, completionManifest } from "./goal-v2-api";
 
@@ -26,37 +21,13 @@ export function GoalCompletionDialog({
   disabled: boolean;
 }) {
   const [frozen, freeze] = useState<{ manifest: Manifest; requestId: string }>();
-  const [checked, check] = useState<string[]>([]);
   const trigger = useRef<HTMLButtonElement>(null);
   const current = completionManifest(data);
   const list = frozen?.manifest;
   const stale = !!list && JSON.stringify(current) !== JSON.stringify(list);
-  const rows = [
-    ...(list?.requiredTasks ?? []).map((t, index) => {
-      const info = data.requiredTasks?.find((w) => w.workId === t.workId);
-      return {
-        key: `t${t.workId}`,
-        label: displayCode(info?.taskNo) || `必需任务 ${index + 1}`,
-        summary: `本批已批准 · 标准第 ${t.criteriaVersion} 版`,
-      };
-    }),
-    ...(list?.criteriaDecisions ?? []).map((d, index) => ({
-      key: `c${d.criterionId}`,
-      label:
-        displayText(data.criteria.find((c) => c.criterionId === d.criterionId)?.title) ||
-        `条件 ${index + 1}`,
-      summary: `证据第 ${d.evidenceVersion} 版 · 核验决定第 ${d.decisionVersion} 版`,
-    })),
-  ];
-  const ready =
-    !!frozen &&
-    !stale &&
-    !disabled &&
-    rows.length > 0 &&
-    rows.every((r) => checked.includes(r.key));
+  const ready = !!frozen && !stale && !disabled;
   function close() {
     freeze(undefined);
-    check([]);
   }
   const save = useSave({
     save: () => {
@@ -87,18 +58,12 @@ export function GoalCompletionDialog({
           }
         }}
       >
-        核对并完成目标
+        确认达成
       </Button>
       {list && (
         <TorchlingModal
-          title="核对达成条件"
-          subtitle={
-            "目标第 " +
-            list.expectedGoalRevision +
-            " 版 · 条件第 " +
-            list.expectedCriteriaVersion +
-            " 版"
-          }
+          title="确认目标达成"
+          subtitle={"目标第 " + list.expectedGoalRevision + " 版"}
           returnFocus={trigger}
           busy={save.pending}
           onClose={close}
@@ -118,7 +83,7 @@ export function GoalCompletionDialog({
                 </Button>
               ) : (
                 <Button disabled={!ready || save.pending} onClick={() => save.run()}>
-                  确认达成并保存快照
+                  确认达成
                 </Button>
               )}
             </>
@@ -131,21 +96,7 @@ export function GoalCompletionDialog({
                 : "任务批次、达成条件或核验版本已变化。请重新检查清单。"}
             </Notice>
           ) : (
-            rows.map((row) => (
-              <FieldLabel className="flex min-h-10 items-center gap-3 border-b pb-3" key={row.key}>
-                <Checkbox
-                  checked={checked.includes(row.key)}
-                  disabled={save.pending}
-                  onCheckedChange={(v) =>
-                    check((old) => (v ? [...old, row.key] : old.filter((k) => k !== row.key)))
-                  }
-                />
-                <span className="min-w-0 wrap-anywhere">
-                  {row.label}
-                  <span className="block text-label text-muted-foreground">{row.summary}</span>
-                </span>
-              </FieldLabel>
-            ))
+            <p className="text-body-sm">助手已完成差距核对。确认后将把目标标记为已达成。</p>
           )}
         </TorchlingModal>
       )}

@@ -1,5 +1,6 @@
 import {
   Button,
+  Checkbox,
   Field,
   FieldGroup,
   FieldLabel,
@@ -9,6 +10,7 @@ import {
   toast,
 } from "@rakazo/ui-web";
 import { useQuery } from "@tanstack/react-query";
+import { Clock } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
@@ -32,7 +34,12 @@ import { useLiveRefresh } from "../../../stage-a/live/transport";
 import { request, WorkApiError } from "./api";
 import { ExecutionForm } from "./TaskCreate";
 import type { OverviewItem } from "./types";
-import { deleteQuickWork, useWorkChanges, writeWork } from "./wave5/work-overview-api";
+import {
+  deleteQuickWork,
+  isPersonalLightweightTask,
+  useWorkChanges,
+  writeWork,
+} from "./wave5/work-overview-api";
 
 const labels = { objective: "目标", scope: "范围", deliverable: "交付物", criteria: "验收标准" };
 const fields = Object.keys(labels) as (keyof typeof labels)[];
@@ -243,7 +250,13 @@ export function QuickForm({
     </TorchlingModal>
   );
 }
-type Item = OverviewItem & QuickFields;
+type Item = OverviewItem &
+  QuickFields & {
+    statusNote?: string | null;
+    followupRoutineId?: string | null;
+    isPersonalLightweight?: boolean;
+    parked?: boolean;
+  };
 export function QuickDetail({ spaceId, id }: { spaceId: string; id: string }) {
   const uid = useQueryUserId(),
     [, set] = useSearchParams(),
@@ -343,6 +356,13 @@ export function QuickDetail({ spaceId, id }: { spaceId: string; id: string }) {
     );
   const canDelete =
     item.creator.id === uid && (!item.allowedActions || item.allowedActions.includes("delete"));
+  const personal = isPersonalLightweightTask({
+    ...item,
+    quick: true,
+    assigneeId: item.assignee.id,
+    reviewerId: item.reviewer.id,
+  });
+  const done = item.businessState === "approved";
   return (
     <>
       <TorchlingModal
@@ -377,7 +397,15 @@ export function QuickDetail({ spaceId, id }: { spaceId: string; id: string }) {
                   转 AI 执行
                 </Button>
               )}
-            {item.needsMe &&
+            {personal ? (
+              <Button
+                disabled={action.pending || remove.pending}
+                onClick={() => action.run(done ? "reopen" : "complete")}
+              >
+                {done ? "重开任务" : "完成任务"}
+              </Button>
+            ) : (
+              item.needsMe &&
               (item.businessState === "pending_review" ? (
                 <>
                   <Button
@@ -401,19 +429,45 @@ export function QuickDetail({ spaceId, id }: { spaceId: string; id: string }) {
                 >
                   提交验收
                 </Button>
-              ))}
+              ))
+            )}
           </>
         }
       >
-        <h3 className="font-semibold wrap-anywhere">{item.title}</h3>
+        <div className="flex items-start gap-3">
+          {personal && (
+            <Checkbox
+              checked={done}
+              disabled={action.pending}
+              aria-label={done ? "重开任务" : "完成任务"}
+              onCheckedChange={() => {
+                if (!action.pending) action.run(done ? "reopen" : "complete");
+              }}
+            />
+          )}
+          <h3 className="font-semibold wrap-anywhere">{item.title}</h3>
+        </div>
+        {item.statusNote ? (
+          <p className="flex items-center gap-1 text-body-sm text-muted-foreground">
+            {item.followupRoutineId ? <Clock className="size-3.5 shrink-0" aria-hidden /> : null}
+            {item.statusNote}
+          </p>
+        ) : item.followupRoutineId ? (
+          <p className="flex items-center gap-1 text-body-sm text-muted-foreground">
+            <Clock className="size-3.5 shrink-0" aria-hidden />
+            已设一次性跟进
+          </p>
+        ) : null}
+        <p>负责人 {item.assignee.name}</p>
+        <p>验收人 {item.reviewer.name}</p>
+        <p>创建人 {item.creator.name}</p>
         <p>
-          负责人 {item.assignee.name} · 验收人 {item.reviewer.name} · 创建人 {item.creator.name}
+          {item.dueAt
+            ? `截止 ${new Date(item.dueAt).toLocaleString("zh-CN", { timeZone: item.dueSpaceTz })}`
+            : "未设截止日期"}
         </p>
-        <p>
-          截止 {new Date(item.dueAt).toLocaleString("zh-CN", { timeZone: item.dueSpaceTz })} ·{" "}
-          {item.dueSpaceTz}
-        </p>
-        {item.leadBot && <p>协助 Bot · {item.leadBot.name}</p>}
+        {item.dueAt ? <p>{item.dueSpaceTz}</p> : null}
+        {item.leadBot && <p>协助 Bot {item.leadBot.name}</p>}
         {fields.map(
           (k) =>
             item.specification[k] && (

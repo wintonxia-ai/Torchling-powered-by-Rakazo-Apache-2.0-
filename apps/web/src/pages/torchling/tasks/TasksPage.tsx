@@ -1,40 +1,16 @@
 import { useCallback, useLayoutEffect, useState } from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryUserId } from "../../../lib/query/query";
 import { useBoundSpaceId } from "../../../lib/query/space-rpc";
 import type { Directory } from "../../../shell-v3/directory";
 import { bindTaskPageSpace } from "./api";
 import { QuickDetail } from "./QuickForm";
-import { TaskCreate } from "./TaskCreate";
 import { TaskDetail } from "./TaskDetail";
 import type { TaskFilter, TaskPosition } from "./TaskList";
 import { TaskList } from "./TaskList";
-import type { Source } from "./types";
 import { WorkScopeBar } from "./wave5/WorkScopeBar";
 
-type View = "list" | "detail" | "create";
-
-function resolveView(params: URLSearchParams): View {
-  if (params.get("mode") === "create") return "create";
-  if (params.get("workId")) return "detail";
-  return "list";
-}
-
-type SourceResult = { kind: "none" } | { kind: "group"; source: Source } | { kind: "incomplete" };
-
-function resolveSource(params: URLSearchParams): SourceResult {
-  const threadId = params.get("threadId");
-  const messageId = params.get("messageId");
-  if (
-    threadId?.trim() &&
-    messageId?.trim() &&
-    params.getAll("threadId").length === 1 &&
-    params.getAll("messageId").length === 1
-  )
-    return { kind: "group", source: { threadId, messageId } };
-  if (threadId !== null || messageId !== null) return { kind: "incomplete" };
-  return { kind: "none" };
-}
+const CREATE_HINT = "请在工作台对话中直接交办任务";
 
 export function TasksPage({
   projectId,
@@ -48,9 +24,11 @@ export function TasksPage({
   const shell = useLocation().pathname.startsWith("/w/tasks");
   const spaceId = useBoundSpaceId() ?? params.get("spaceId") ?? params.get("space");
   const quick = params.get("quick");
+  if (params.get("mode") === "create")
+    return <Navigate replace to="/w/tasks/list" state={{ hint: CREATE_HINT }} />;
   if (shell && quick && spaceId)
     return <QuickDetail key={JSON.stringify([uid, spaceId, quick])} id={quick} spaceId={spaceId} />;
-  if (shell && resolveView(params) === "list")
+  if (shell && !params.get("workId"))
     return (
       <div className="min-h-0 flex-1 overflow-y-auto">
         <WorkScopeBar key={uid} directory={directory} />
@@ -70,12 +48,8 @@ function ScopedTasks({ spaceId, projectId }: { spaceId: string | null; projectId
   const [filter, change] = useState<TaskFilter>({ state: "", q: "" });
   const [params, setParams] = useSearchParams();
   const [refreshKey, setRefreshKey] = useState(0);
-  const view = resolveView(params);
   const workId = params.get("workId") ?? "";
-  const sourceResult = resolveSource(params);
-
-  const { state, pathname } = useLocation();
-  const quickCreate = pathname.startsWith("/w/tasks") && sourceResult.kind === "none";
+  const { state } = useLocation();
   const origin = state?.fromWorkbench;
   const uid = useQueryUserId();
   const navigate = useNavigate();
@@ -107,17 +81,11 @@ function ScopedTasks({ spaceId, projectId }: { spaceId: string | null; projectId
     [setParams, inSpace, state],
   );
 
-  const goCreate = useCallback(() => {
-    const p = inSpace();
-    p.set("mode", "create");
-    setParams(p, { replace: false });
-  }, [setParams, inSpace]);
-
   const refresh = useCallback(() => setRefreshKey((k) => k + 1), []);
 
   return (
     <div className="flex flex-1 flex-col overflow-auto">
-      {view === "list" && (
+      {!workId && (
         <TaskList
           filter={filter}
           position={position}
@@ -131,10 +99,9 @@ function ScopedTasks({ spaceId, projectId }: { spaceId: string | null; projectId
             remember({ id, offset });
             goDetail(id);
           }}
-          onCreate={goCreate}
         />
       )}
-      {view === "detail" && workId && (
+      {!!workId && (
         <TaskDetail
           spaceId={spaceId}
           projectId={projectId}
@@ -144,34 +111,6 @@ function ScopedTasks({ spaceId, projectId }: { spaceId: string | null; projectId
           fromWorkbench={fromWorkbench ? origin : undefined}
           onBack={fromWorkbench ? () => navigate(-1) : goList}
           onChanged={refresh}
-        />
-      )}
-      {view === "create" && (
-        <TaskCreate
-          quick={quickCreate}
-          useIntents
-          spaceId={spaceId}
-          onSelectSpace={(id) => {
-            const next = new URLSearchParams(params);
-            next.set("spaceId", id);
-            setParams(next);
-          }}
-          key={JSON.stringify([sourceResult, params.get("leadBotId")])}
-          candidate={
-            sourceResult.kind === "group" ? undefined : (params.get("leadBotId") ?? undefined)
-          }
-          source={sourceResult.kind === "group" ? sourceResult.source : null}
-          sourceIncomplete={sourceResult.kind === "incomplete"}
-          onCancel={goList}
-          onCreated={(id, targetSpace) => {
-            if (quickCreate && spaceId) {
-              setParams({ spaceId, focus: id }, { replace: true });
-              return;
-            }
-            remember(undefined);
-            refresh();
-            goDetail(id, targetSpace);
-          }}
         />
       )}
     </div>

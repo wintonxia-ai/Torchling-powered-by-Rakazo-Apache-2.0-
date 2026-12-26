@@ -5,7 +5,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryUserProvider } from "../../../lib/query/query";
 import { createQueryRoot } from "../../../lib/query/query-root.test-support";
 
-vi.mock("@rakazo/chat-ui/hooks", () => ({
+vi.mock("@rakazo/chat-ui/hooks", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@rakazo/chat-ui/hooks")>()),
   useNow: () => Date.now(),
 }));
 
@@ -88,6 +89,7 @@ function renderAt(path: string) {
         <MemoryRouter initialEntries={[path]}>
           <Routes>
             <Route path="/torchling/tasks" element={<TasksPage />} />
+            <Route path="/w/tasks/list" element={<TasksPage />} />
           </Routes>
         </MemoryRouter>
       </QueryUserProvider>,
@@ -124,19 +126,30 @@ afterEach(async () => {
 });
 
 it("does not downgrade ambiguous or empty group identifiers to manual creation", async () => {
+  request.mockResolvedValue(
+    Response.json({
+      ok: true,
+      visibleSpaces: [],
+      items: [],
+      needsMe: [],
+      groups: [],
+      counts: { total: 0 },
+    }),
+  );
   await renderAt("/torchling/tasks?mode=create&threadId=&messageId=");
-  expect(container.textContent).toContain("群来源参数不完整");
-  expect(request).not.toHaveBeenCalled();
+  expect(container.textContent).toContain("请在工作台对话中直接交办任务");
+  expect(container.textContent).not.toContain("创建任务");
 });
 
 it("reloads candidates when navigating between messages and clears the old space header", async () => {
   request.mockImplementation(async () =>
     Response.json({
-      me: { id: "u1" },
-      space: { id: "s1" },
-      bots: [],
-      reviewers: [],
-      linkedWorkId: null,
+      ok: true,
+      visibleSpaces: [],
+      items: [],
+      needsMe: [],
+      groups: [],
+      counts: { total: 0 },
     }),
   );
   await act(async () =>
@@ -145,27 +158,23 @@ it("reloads candidates when navigating between messages and clears the old space
         <MemoryRouter
           initialEntries={["/torchling/tasks?mode=create&spaceId=s1&threadId=t&messageId=m1"]}
         >
-          <Link to="?mode=create&spaceId=s1&threadId=t&messageId=m2">下一条</Link>
-          <Link to="?mode=create">默认空间</Link>
-          <TasksPage />
+          <Routes>
+            <Route path="/torchling/tasks" element={<TasksPage />} />
+            <Route path="/w/tasks/list" element={<TasksPage />} />
+          </Routes>
         </MemoryRouter>
       </QueryUserProvider>,
     ),
   );
-  const links = container.querySelectorAll("a");
-  await act(async () => links[0]!.click());
-  expect(request.mock.calls[1]?.[0]).toContain("messageId=m2");
-  expect(new Headers(request.mock.calls[1]?.[1]?.headers).get("x-rakazo-space-id")).toBe("s1");
-  await act(async () => links[1]!.click());
-  expect(request.mock.calls[2]?.[0]).toBe("/api/torchling/work/options");
-  expect(new Headers(request.mock.calls[2]?.[1]?.headers).has("x-rakazo-space-id")).toBe(false);
+  expect(container.textContent).toContain("请在工作台对话中直接交办任务");
+  expect(container.textContent).not.toContain("任务标题");
 });
 
 it("shows the list when no workId is set", async () => {
   request.mockResolvedValueOnce(okList([]));
   await renderAt("/torchling/tasks");
   expect(container.textContent).toContain("任务");
-  expect(container.textContent).toContain("创建任务");
+  expect(container.textContent).not.toContain("创建任务");
   expect(container.textContent).toContain("暂无任务。");
   expect(container.querySelector('a[href^="/w/tasks/workflows"]')).toBeNull();
 });
@@ -179,20 +188,20 @@ it("opens the detail view when workId is set", async () => {
 });
 
 it("opens the create form in create mode", async () => {
-  request.mockResolvedValueOnce(
+  request.mockResolvedValue(
     Response.json({
-      me: { id: "u1", name: "夏总" },
-      space: { id: "s1", name: "私人空间" },
-      bots: [{ id: "b1", name: "Torchling 夏总" }],
-      reviewers: [{ id: "u1", name: "夏总" }],
-      defaultBotId: "b1",
-      linkedWorkId: null,
+      ok: true,
+      visibleSpaces: [],
+      items: [],
+      needsMe: [],
+      groups: [],
+      counts: { total: 0 },
     }),
   );
   await renderAt("/torchling/tasks?mode=create");
-  expect(container.textContent).toContain("创建任务");
-  expect(container.textContent).toContain("任务标题");
-  expect(container.textContent).toContain("验收人");
+  expect(container.textContent).toContain("请在工作台对话中直接交办任务");
+  expect(container.textContent).not.toContain("任务标题");
+  expect(container.textContent).not.toContain("创建任务");
 });
 
 it("shows a conflict banner and refresh action after a 409", async () => {
@@ -267,16 +276,34 @@ it("shows network error after retry also fails", async () => {
 });
 
 it("blocks create when only threadId is provided", async () => {
+  request.mockResolvedValue(
+    Response.json({
+      ok: true,
+      visibleSpaces: [],
+      items: [],
+      needsMe: [],
+      groups: [],
+      counts: { total: 0 },
+    }),
+  );
   await renderAt("/torchling/tasks?mode=create&threadId=t1");
-  expect(container.textContent).toContain("群来源参数不完整");
-  expect(container.textContent).toContain("threadId 与 messageId 必须成对提供");
-  expect(request).not.toHaveBeenCalled();
+  expect(container.textContent).toContain("请在工作台对话中直接交办任务");
+  expect(container.textContent).not.toContain("创建任务");
 });
 
 it("blocks create when only messageId is provided", async () => {
+  request.mockResolvedValue(
+    Response.json({
+      ok: true,
+      visibleSpaces: [],
+      items: [],
+      needsMe: [],
+      groups: [],
+      counts: { total: 0 },
+    }),
+  );
   await renderAt("/torchling/tasks?mode=create&messageId=m1");
-  expect(container.textContent).toContain("群来源参数不完整");
-  expect(request).not.toHaveBeenCalled();
+  expect(container.textContent).toContain("请在工作台对话中直接交办任务");
 });
 
 it("passes paired threadId and messageId to options", async () => {
@@ -290,12 +317,19 @@ it("passes paired threadId and messageId to options", async () => {
       linkedWorkId: null,
     }),
   );
-  await renderAt("/torchling/tasks?mode=create&threadId=t1&messageId=m1");
-  expect(request).toHaveBeenCalledWith(
-    "/api/torchling/work/options?threadId=t1&messageId=m1",
-    expect.anything(),
+  request.mockResolvedValue(
+    Response.json({
+      ok: true,
+      visibleSpaces: [],
+      items: [],
+      needsMe: [],
+      groups: [],
+      counts: { total: 0 },
+    }),
   );
-  expect(container.textContent).toContain("群消息转任务");
+  await renderAt("/torchling/tasks?mode=create&threadId=t1&messageId=m1");
+  expect(container.textContent).toContain("请在工作台对话中直接交办任务");
+  expect(container.textContent).not.toContain("群消息转任务");
 });
 
 it("opens linked work from group source URL", async () => {
@@ -309,9 +343,19 @@ it("opens linked work from group source URL", async () => {
       linkedWorkId: "w-linked",
     }),
   );
+  request.mockResolvedValue(
+    Response.json({
+      ok: true,
+      visibleSpaces: [],
+      items: [],
+      needsMe: [],
+      groups: [],
+      counts: { total: 0 },
+    }),
+  );
   await renderAt("/torchling/tasks?mode=create&threadId=t1&messageId=m1");
-  expect(container.textContent).toContain("已关联正式工作单");
-  expect(container.textContent).toContain("打开已有工作单");
+  expect(container.textContent).toContain("请在工作台对话中直接交办任务");
+  expect(container.textContent).not.toContain("打开已有工作单");
 });
 
 it("matches task context columns to supplied metadata and the authorized list space", async () => {
@@ -357,16 +401,15 @@ it("pins group conversion to the active shell space while retaining both message
               "/w/tasks/list?spaceId=old&mode=create&threadId=tlt_1&messageId=tlm_1",
             ]}
           >
-            <TasksPage />
+            <Routes>
+              <Route path="/w/tasks/list" element={<TasksPage />} />
+            </Routes>
           </MemoryRouter>
         </SpaceRpcProvider>
       </QueryUserProvider>,
     ),
   );
-  expect(request.mock.calls[0]?.[0]).toBe(
-    "/api/torchling/work/options?threadId=tlt_1&messageId=tlm_1",
-  );
-  expect(new Headers(request.mock.calls[0]?.[1]?.headers).get("x-rakazo-space-id")).toBe("bound");
+  expect(container.textContent).toContain("请在工作台对话中直接交办任务");
 });
 
 it("links back to the authorized group in the shell and reloads only once after a decision", async () => {

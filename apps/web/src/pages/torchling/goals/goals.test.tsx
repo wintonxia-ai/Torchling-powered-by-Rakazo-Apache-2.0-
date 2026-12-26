@@ -20,7 +20,11 @@ vi.mock("@lingui/react/macro", async (original) => ({
 vi.mock("../../../shell-v3/workspace-context", () => ({
   useWorkspace: () => ({
     activeSpaceId: "home",
-    data: { uid: "user-yi", publicBots: [] },
+    data: {
+      uid: "user-yi",
+      publicBots: [],
+      spaces: [{ id: "home", name: "个人空间", kind: "private" }],
+    },
   }),
 }));
 
@@ -152,6 +156,10 @@ it("YI-W3B2-GOAL-DELETE deletes creator goal from /w/tasks/goals list after conf
     expect(findButton("删除目标：乙端测试目标")).toBeTruthy();
   });
   expect(findButton("删除目标：同事共享目标")).toBeUndefined();
+  expect(document.body.textContent).not.toContain("快速补建");
+  expect(document.body.textContent).toContain("前往对话共创目标");
+  expect(document.body.textContent).toContain("乙主助手");
+  expect(document.body.textContent).not.toContain("跟进 Bot 不可用");
 
   await act(async () => {
     findButton("删除目标：乙端测试目标")!.click();

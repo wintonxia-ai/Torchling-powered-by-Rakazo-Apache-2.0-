@@ -1,25 +1,22 @@
 import { useTimeout } from "@rakazo/chat-ui/hooks";
-import { Button, Input, SectionHeading, Skeleton, toast } from "@rakazo/ui-web";
-import { useQuery } from "@tanstack/react-query";
-import { Columns3, FolderOpen, List, MessagesSquare, Plus, Search } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
-import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Button, Skeleton, toast } from "@rakazo/ui-web";
+import { Columns3, FolderOpen, List, MessagesSquare } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { ConfirmDialog } from "../../../../components/ConfirmDialog";
 import { Notice } from "../../../../components/Notice";
-import { TorchlingModal } from "../../../../components/TorchlingModal";
 import { useQueryUserId, useSave } from "../../../../lib/query/query";
 import type { Directory } from "../../../../shell-v3/directory";
 import { useKeepAliveActive } from "../../../../shell-v3/KeepAliveHost";
-import type { Roster } from "../../../../shell-v3/workbench/target";
-import { destination, readWorkbench } from "../../../../shell-v3/workbench/target";
 import { WorkApiError } from "../api";
+import { ConversationPickerModal } from "../ConversationPickerModal";
 import { useWorkDecisions } from "../decisions/decisions-api";
 import { UnifiedActionInbox } from "../decisions/UnifiedActionInbox";
 import { WorkDecisionDrawer } from "../decisions/WorkDecisionDrawer";
 import { OverviewRow } from "../TaskList";
+import { TasksModuleShell, tasksModuleChip } from "../TasksModuleShell";
 import type { Overview, OverviewItem, WorkState } from "../types";
 import { businessLabels } from "./WorkDualStatusPill";
-import { focusConversation } from "./WorkSupplementDrawer";
 import { deleteQuickWork, useOverview } from "./work-overview-api";
 
 type Mode = "list" | "board" | "spaces";
@@ -29,76 +26,7 @@ const views = [
   ["spaces", "按空间分组", FolderOpen],
 ] as const;
 const states = Object.keys(businessLabels) as WorkState[];
-const chip =
-  "rounded-lg px-3 py-2 text-body-sm text-muted-foreground hover:bg-muted aria-pressed:bg-accent aria-pressed:text-foreground focus-visible:outline-2 focus-visible:outline-ring max-sm:min-h-9";
-
-function ConversationPicker({ directory, close }: { directory: Directory; close: () => void }) {
-  const uid = directory.uid;
-  const roster = useQuery({
-    queryKey: ["torchling", "planning", uid],
-    gcTime: 0,
-    retry: false,
-    queryFn: ({ signal }) => readWorkbench<Roster>(uid, "", signal),
-  });
-  const cards = roster.isError ? undefined : roster.data;
-  return (
-    <TorchlingModal
-      title="选择对话"
-      subtitle="先和 Bot 讨论计划，确认后再建任务。"
-      size="sm"
-      onClose={close}
-    >
-      <div className="space-y-5 text-body-sm">
-        <section>
-          <h3 className="mb-2 font-semibold">工作台</h3>
-          {cards ? (
-            [
-              ...cards.personal,
-              ...cards.organizations.flatMap((t) => t.bots),
-              ...cards.supervision,
-            ].map((c) => (
-              <Link
-                key={JSON.stringify([c.spaceId, c.botId, c.assignmentId])}
-                className="flex items-center justify-between gap-3 rounded-lg p-3 hover:bg-muted"
-                to={destination(c)}
-                onClick={() => focusConversation(destination(c), "workbench")}
-              >
-                <span className="wrap-anywhere">{c.name}</span>
-                <span className="text-muted-foreground">{c.workspace ?? c.label}</span>
-              </Link>
-            ))
-          ) : (
-            <p>{roster.isError ? "无法读取工作台，请重试。" : "正在读取…"}</p>
-          )}
-        </section>
-        <section>
-          <h3 className="mb-2 font-semibold">消息</h3>
-          {directory.publicBots.map((bot) => {
-            const target =
-              "/w/messages?" +
-              new URLSearchParams({
-                bot: bot.id,
-                ...(bot.projectId ? { spaceId: bot.projectId } : {}),
-              });
-            return (
-              <Link
-                className="block rounded-lg p-3 hover:bg-muted"
-                key={bot.id}
-                to={target}
-                onClick={() => focusConversation(target, "service_message")}
-              >
-                {bot.name}
-              </Link>
-            );
-          })}
-          {!directory.publicBots.length && (
-            <p className="text-muted-foreground">暂无可对话的服务 Bot</p>
-          )}
-        </section>
-      </div>
-    </TorchlingModal>
-  );
-}
+const chip = tasksModuleChip;
 
 function RetryStatus({
   label,
@@ -163,12 +91,12 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
   const mine = params.get("mine") === "1";
   const depth = Math.min(1000, Math.max(1, Number(params.get("page")) || 1));
   const anchor = params.get("focus") ?? undefined;
-  const [picker, choose] = useState<"plan" | "create">();
+  const [picker, choose] = useState(false);
   const slotActive = useKeepAliveActive();
-  const { pathname } = useLocation();
+  const { pathname, state: locationState } = useLocation();
   const trigger = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    if (!slotActive) choose(undefined);
+    if (!slotActive) choose(false);
   }, [slotActive]);
   const request = new URLSearchParams({ limit: "50" });
   for (const space of spaces) request.append("spaceId", space);
@@ -176,8 +104,7 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
   if (q) request.set("q", q);
   if (source) request.set("externalSource", source);
   if (mine) request.set("mine", "true");
-  const hintId = useId();
-  const { data, error, reload, remaining, denied, fetching } = useOverview(
+  const { data, error, reload, remaining, fetching } = useOverview(
     slotActive && pathname.startsWith("/w/tasks") ? request.toString() : "",
     depth,
     anchor,
@@ -185,22 +112,6 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
   const loading = fetching && !data?.items.length;
   const inbox = useWorkDecisions({ status: "open", mine: true, spaces }, !error);
   const count = inbox.error ? undefined : (data?.counts.myOpenDecisions ?? inbox.items.length);
-  const eligible = (data?.visibleSpaces ?? remaining ?? []).filter(
-    (s) => !spaces.length || spaces.includes(s.id),
-  );
-  const createHint = eligible.length
-    ? ""
-    : remaining
-      ? "当前筛选无匹配空间"
-      : denied
-        ? "请重新选择有权限的空间"
-        : error
-          ? "服务暂不可用"
-          : !data
-            ? "读取中"
-            : !data.visibleSpaces.length
-              ? "暂无可用空间"
-              : "当前筛选无匹配空间";
   const [selected, select] = useState<string>();
   const [row, selectRow] = useState<OverviewItem>();
   const [deleting, setDeleting] = useState<OverviewItem>();
@@ -251,12 +162,6 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
     if (value) for (const item of [value].flat()) next.append(field, item);
     setParams(next);
   }
-  function create(spaceId: string) {
-    navigate(
-      { search: new URLSearchParams({ mode: "create", spaceId }).toString() },
-      { state: { returnTo: params.toString(), uid } },
-    );
-  }
   function open(item: OverviewItem) {
     if (item.quick) {
       navigate(
@@ -272,133 +177,112 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
       { state: { returnTo: back.toString(), uid } },
     );
   }
-  const clear = (
-    <Button variant="ghost" onClick={() => setParams({})}>
-      清除筛选
-    </Button>
-  );
+  const scopeLabel = locked
+    ? (data?.visibleSpaces.find((s) => s.id === locked)?.name ?? "指定空间")
+    : spaces.length
+      ? `已选 ${spaces.length} 个空间`
+      : "全部可见空间";
+  const redirectHint = typeof locationState?.hint === "string" ? locationState.hint : "";
   return (
-    <main className="mx-auto flex w-full min-w-0 max-w-[1520px] flex-col gap-4 px-3 py-4 md:gap-6 md:px-9 md:py-8 [overflow-wrap:anywhere] max-sm:[&_button]:min-h-9">
-      <header className="flex flex-wrap items-center justify-between gap-3 md:gap-4">
-        <div className="hidden md:block">
-          <SectionHeading as="h2" variant="heading">
-            任务中心
-          </SectionHeading>
-          <p className="mt-1 text-body-sm text-muted-foreground">
-            {locked
-              ? (data?.visibleSpaces.find((s) => s.id === locked)?.name ?? "指定空间")
-              : spaces.length
-                ? `已选 ${spaces.length} 个空间`
-                : "全部可见空间"}
-            {data && !loading && `　·　${data.counts.total} 项任务`}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            ref={trigger}
-            disabled={!eligible.length}
-            aria-describedby={createHint ? hintId : undefined}
-            onClick={() => {
-              if (!eligible.length) return;
-              if (spaces.length === 1 && eligible[0]) create(eligible[0].id);
-              else choose("create");
-            }}
-          >
-            <Plus />
-            创建任务
-          </Button>
-          {createHint && (
-            <span id={hintId} role="status" className="text-label text-muted-foreground">
-              {createHint}
+    <TasksModuleShell
+      title="任务中心"
+      scopeLabel={scopeLabel}
+      count={data && !loading ? data.counts.total : undefined}
+      unit="项任务"
+      primary={
+        <Button ref={trigger} onClick={() => choose(true)}>
+          <MessagesSquare />
+          前往对话交办 / 规划
+        </Button>
+      }
+      statsLabel="任务状态概览"
+      statsClassName="grid-cols-3 md:grid-cols-6"
+      stats={(
+        [
+          ["", "全部"],
+          ["open", "待处理"],
+          ["pending_review", "待验收"],
+          ["returned", "已退回"],
+          ["approved", "已验收"],
+          ["mine", "与我相关"],
+        ] as const
+      ).map(([key, label]) => ({
+        id: key || "all",
+        label,
+        pressed: key === "mine" ? mine : key ? state === key : !state && !mine,
+        value:
+          data && !loading
+            ? data.counts[key === "mine" ? "mineDeduplicated" : key || "total"]
+            : "—",
+        tone:
+          key === "pending_review"
+            ? "text-tone-gold"
+            : key === "returned"
+              ? "text-destructive"
+              : "",
+        extra:
+          key === "mine" && count !== undefined && count > 0 ? (
+            <span className="whitespace-nowrap rounded-md bg-action-fill/10 px-2 py-0.5 font-medium text-action-fill">
+              需我决策 {count}
             </span>
-          )}
-          <Button variant="outline" onClick={() => choose("plan")}>
-            <MessagesSquare />
-            前往对话让 AI 规划
-          </Button>
-        </div>
-      </header>
-      {picker === "plan" && directory && (
-        <ConversationPicker directory={directory} close={() => choose(undefined)} />
-      )}
-      {picker === "plan" && !directory && (
-        <TorchlingModal title="选择对话" size="sm" onClose={() => choose(undefined)}>
-          <p className="text-body-sm text-muted-foreground">
-            当前没有可选择的对话。关闭后可直接创建任务，或先打开一个具备成员的会话再发起。
-          </p>
-        </TorchlingModal>
-      )}
-      {picker === "create" && eligible.length > 0 && (
-        <TorchlingModal
-          title="选择任务所属空间"
-          returnFocus={trigger}
-          size="sm"
-          onClose={() => choose(undefined)}
+          ) : undefined,
+        onClick: () => {
+          if (key === "mine") change("mine", mine ? undefined : "1");
+          else if (!key) {
+            const next = new URLSearchParams(params);
+            for (const k of ["state", "mine", "page", "focus"]) next.delete(k);
+            setParams(next);
+          } else change("state", key === state ? undefined : key);
+        },
+      }))}
+      spaces={data?.visibleSpaces ?? remaining ?? []}
+      selectedSpaceIds={spaces}
+      lockedSpaceLabel={locked ? "一键查看全部" : undefined}
+      onSelectAllSpaces={() => change("scope")}
+      onToggleSpace={(id) =>
+        change(
+          "scope",
+          spaces.includes(id) ? spaces.filter((space) => space !== id) : [...spaces, id],
+        )
+      }
+      searchLabel="搜索任务"
+      searchPlaceholder="搜索任务名称或编号"
+      searchValue={q}
+      onSearch={(value) => change("q", value)}
+      filters={(["Notion", "GitHub"] as const).map((label) => (
+        <button
+          className={chip}
+          key={label}
+          aria-pressed={source === label.toLowerCase()}
+          type="button"
+          onClick={() =>
+            change(
+              "externalSource",
+              source === label.toLowerCase() ? undefined : label.toLowerCase(),
+            )
+          }
         >
-          <div className="grid gap-1">
-            {eligible.map((s) => (
-              <Button
-                variant="ghost"
-                key={s.id}
-                className="justify-start"
-                onClick={() => create(s.id)}
-              >
-                {s.name}
-              </Button>
-            ))}
-          </div>
-        </TorchlingModal>
+          {label}
+        </button>
+      ))}
+      filtered={filtered}
+      onClear={() => setParams({})}
+      views={views.map(([view, label, Icon]) => ({
+        id: view,
+        label,
+        icon: <Icon size={16} />,
+        pressed: mode === view,
+        onClick: () => change("view", view),
+      }))}
+    >
+      {picker && (
+        <ConversationPickerModal
+          directory={directory}
+          close={() => choose(false)}
+          subtitle="先和 Bot 讨论计划，确认后再交办任务。"
+        />
       )}
-      <section
-        aria-label="任务状态概览"
-        className="grid grid-cols-3 gap-2 rounded-xl bg-muted/50 p-2 md:grid-cols-6"
-      >
-        {(
-          [
-            ["", "全部"],
-            ...states.map((s) => [s, businessLabels[s]] as const),
-            ["mine", "与我相关"],
-          ] as const
-        ).map(([s, label]) => (
-          <button
-            type="button"
-            key={s}
-            aria-pressed={s === "mine" ? mine : s ? state === s : !state && !mine}
-            className="rounded-lg px-3 py-3 text-start hover:bg-card/50 aria-pressed:bg-card aria-pressed:shadow-sm focus-visible:outline-2 focus-visible:outline-ring md:px-5"
-            onClick={() => {
-              if (s === "mine") change("mine", mine ? undefined : "1");
-              else if (!s) {
-                const next = new URLSearchParams(params);
-                for (const k of ["state", "mine", "page", "focus"]) next.delete(k);
-                setParams(next);
-              } else change("state", s === state ? undefined : s);
-            }}
-          >
-            <span className="flex flex-wrap items-center justify-between gap-1 text-label text-muted-foreground">
-              {label}
-              {s === "mine" && count !== undefined && count > 0 && (
-                <span className="whitespace-nowrap rounded-md bg-action-fill/10 px-2 py-0.5 font-medium text-action-fill">
-                  需我决策 {count}
-                </span>
-              )}
-            </span>
-            <strong
-              className={
-                "mt-1 block text-heading2 font-semibold tabular-nums " +
-                (s === "pending_review"
-                  ? "text-tone-gold"
-                  : s === "returned"
-                    ? "text-destructive"
-                    : "")
-              }
-            >
-              {data && !loading
-                ? data.counts[s === "mine" ? "mineDeduplicated" : s || "total"]
-                : "—"}
-            </strong>
-          </button>
-        ))}
-      </section>
+      {redirectHint ? <Notice tone="warning">{redirectHint}</Notice> : null}
       {data && !error && !data.spaceRevoked && (
         <>
           {!!data.needsMe?.length && (
@@ -465,89 +349,6 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
           </Button>
         </Notice>
       )}
-      <div className="space-y-3">
-        <fieldset
-          className="flex items-center gap-1 overflow-x-auto pb-0.5 md:flex-wrap md:overflow-visible"
-          aria-label="空间筛选"
-        >
-          <button
-            className={chip}
-            type="button"
-            aria-pressed={!spaces.length}
-            onClick={() => change("scope")}
-          >
-            {locked ? "一键查看全部" : "全部可见空间"}
-          </button>
-          {data?.visibleSpaces.map((s) => (
-            <button
-              className={chip}
-              key={s.id}
-              type="button"
-              aria-pressed={spaces.includes(s.id)}
-              onClick={() =>
-                change(
-                  "scope",
-                  spaces.includes(s.id) ? spaces.filter((x) => x !== s.id) : [...spaces, s.id],
-                )
-              }
-            >
-              {s.name}
-            </button>
-          ))}
-        </fieldset>
-        <div className="flex flex-wrap items-center gap-2">
-          <form
-            className="flex w-full items-center gap-1 sm:w-80"
-            onSubmit={(event) => {
-              event.preventDefault();
-              change("q", String(new FormData(event.currentTarget).get("q") ?? "").trim());
-            }}
-          >
-            <Input
-              key={q}
-              aria-label="搜索任务"
-              name="q"
-              defaultValue={q}
-              placeholder="搜索任务名称或编号"
-              maxLength={160}
-            />
-            <Button type="submit" variant="ghost" aria-label="搜索">
-              <Search />
-            </Button>
-          </form>
-          {(["Notion", "GitHub"] as const).map((label) => (
-            <button
-              className={chip}
-              key={label}
-              aria-pressed={source === label.toLowerCase()}
-              type="button"
-              onClick={() =>
-                change(
-                  "externalSource",
-                  source === label.toLowerCase() ? undefined : label.toLowerCase(),
-                )
-              }
-            >
-              {label}
-            </button>
-          ))}
-          {filtered && clear}
-          <div className="flex flex-wrap items-center gap-1 sm:ms-auto">
-            {views.map(([v, label, Icon]) => (
-              <button
-                key={v}
-                type="button"
-                className={`${chip} inline-flex items-center gap-2`}
-                aria-pressed={mode === v}
-                onClick={() => change("view", v)}
-              >
-                <Icon size={16} />
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
       <RetryStatus
         key={JSON.stringify([uid, request.toString(), depth, anchor])}
         label="任务列表"
@@ -583,6 +384,7 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
                   setDeleteError("");
                   setDeleting(item);
                 }}
+                onChanged={reload}
               />
               {deleting && (
                 <ConfirmDialog
@@ -612,7 +414,7 @@ export function WorkScopeBar({ directory }: { directory?: Directory }) {
           )}
         </div>
       )}
-    </main>
+    </TasksModuleShell>
   );
 }
 function OverviewRows({
@@ -622,6 +424,7 @@ function OverviewRows({
   open,
   decide,
   onDelete,
+  onChanged,
 }: {
   data: Overview;
   mode: Mode;
@@ -629,6 +432,7 @@ function OverviewRows({
   open: (item: OverviewItem) => void;
   decide: (item: OverviewItem) => void;
   onDelete: (item: OverviewItem) => void;
+  onChanged: () => void;
 }) {
   const row = (item: OverviewItem) => (
     <OverviewRow
@@ -641,6 +445,7 @@ function OverviewRows({
       onDelete={
         item.quick && item.allowedActions.includes("delete") ? () => onDelete(item) : undefined
       }
+      onChanged={onChanged}
     />
   );
   if (mode === "board")

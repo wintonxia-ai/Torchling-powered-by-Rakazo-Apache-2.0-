@@ -67,14 +67,18 @@ export function Services({ section, tab }: { section: "capability" | "tasks"; ta
             + 新建技能
           </Button>
         )}
-        {!enterprise && !list && (task || workflows) && (
-          <SpaceSwitcher
-            workflows={workflows}
-            to={(id) =>
-              `${root}/${workflows ? "workflows" : active}?spaceId=${encodeURIComponent(id)}`
-            }
-          />
-        )}
+        {!enterprise &&
+          !list &&
+          active !== "goals" &&
+          active !== "meetings" &&
+          (task || workflows) && (
+            <SpaceSwitcher
+              workflows={workflows}
+              to={(id) =>
+                `${root}/${workflows ? "workflows" : active}?spaceId=${encodeURIComponent(id)}`
+              }
+            />
+          )}
       </ModuleTabs>
       {active === "list" && (
         <TasksPage

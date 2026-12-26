@@ -1,44 +1,24 @@
 import type { GoalDirectory, GoalStatus, GoalSummary } from "@rakazo/contracts";
-import { goalStates } from "@rakazo/contracts";
-import {
-  Badge,
-  Button,
-  buttonVariants,
-  Field,
-  FieldLabel,
-  SectionHeading,
-  Textarea,
-  toast,
-} from "@rakazo/ui-web";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@rakazo/ui-web/components/ui/table";
+import { Badge, Button, buttonVariants, SectionHeading, toast } from "@rakazo/ui-web";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowLeft, MessagesSquare, Plus, Trash2 } from "lucide-react";
-import { useState } from "react";
+import { ArrowLeft, Columns3, FolderOpen, List, MessagesSquare, Trash2 } from "lucide-react";
+import { useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ConfirmDialog } from "../../../components/ConfirmDialog";
 import { TargetDocuments } from "../../../components/doc-host/DocumentReferencesDrawer";
 import { Notice } from "../../../components/Notice";
-import { TorchlingModal } from "../../../components/TorchlingModal";
 import { useSave } from "../../../lib/query/query";
 import { botConversation } from "../../../shell-v3/registry";
 import { useWorkspace } from "../../../shell-v3/workspace-context";
 import { displayCode, displayText } from "../connected/wave5/schedule-work-api";
+import { ConversationPickerModal } from "../tasks/ConversationPickerModal";
 import { stateLabels } from "../tasks/TaskList";
-import { focusConversation } from "../tasks/wave5/WorkSupplementDrawer";
+import { TasksModuleShell } from "../tasks/TasksModuleShell";
 import type { GoalWrite } from "./client";
-import { deleteGoal, requestGoal, useGoals } from "./client";
-import type { DetailProps } from "./forms";
-import { Attach, cadenceLabels, GoalForm, labels, Split } from "./forms";
+import { deleteGoal, requestGoal, useGoals, useGoalsOverview } from "./client";
+import { cadenceLabels, labels } from "./forms";
 import { GoalCriteriaPanel } from "./wave5/GoalCriteriaPanel";
 
-const card = "torch-card-elevated rounded-2xl p-5";
 function Progress({ goal }: { goal: GoalSummary }) {
   const percent = goal.total ? Math.round((goal.completed * 100) / goal.total) : 0;
   return (
@@ -67,8 +47,8 @@ function Status({ status }: { status: GoalStatus }) {
     </Badge>
   );
 }
-function follower(page: GoalDirectory, goal: GoalSummary) {
-  return page.bots.find((b) => b.id === goal.botId)?.name ?? "跟进 Bot 不可用";
+function follower(bots: { id: string; name: string }[], goal: GoalSummary & { botName?: string }) {
+  return goal.botName ?? bots.find((bot) => bot.id === goal.botId)?.name ?? "跟进 Bot 不可用";
 }
 export function conversationPath(
   kind: GoalDirectory["kind"],
@@ -80,155 +60,82 @@ export function conversationPath(
     return `${botConversation(goal.botId, space)}&goalId=${encodeURIComponent(goal.id)}`;
   return `/app/${encodeURIComponent(goal.botId)}?${query}`;
 }
+
 function GoalView({
-  props,
-  mode,
-  open,
+  goal,
+  page,
+  pending,
+  run,
   onDelete,
 }: {
-  props: DetailProps;
-  mode: string;
-  open: (mode: string) => void;
+  goal: NonNullable<ReturnType<typeof useGoals>["detail"]["data"]>;
+  page: NonNullable<ReturnType<typeof useGoals>["list"]["data"]>;
+  pending: boolean;
+  run: (value: GoalWrite) => void;
   onDelete: () => void;
 }) {
-  const { goal, page, pending, run } = props;
-  const [body, edit] = useState("");
-  const [noteId, selectNote] = useState<string>();
-  const bot = page.bots.find((b) => b.id === goal.botId);
   const { data } = useWorkspace();
   const owner = goal.canEdit ?? goal.isOwner ?? !goal.allowedActions;
   const active = goal.status === "active" && owner;
   const identity = { id: goal.id, revision: goal.revision };
+  const bot = page.bots.find((item) => item.id === goal.botId);
   function change(status: "active" | "paused") {
     run({ action: "transition", ...identity, status });
   }
   return (
     <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_17rem]">
       <div className="min-w-0 space-y-5">
-        <section className={card}>
+        <section className="space-y-4">
           <SectionHeading variant="title">愿景</SectionHeading>
-          <p className="mt-2 mb-5 whitespace-pre-wrap break-words">{displayText(goal.vision)}</p>
+          <p className="whitespace-pre-wrap break-words">{displayText(goal.vision)}</p>
           <SectionHeading variant="title">达成条件概述</SectionHeading>
-          <p className="mt-2 whitespace-pre-wrap break-words">{displayText(goal.metric)}</p>
-          <div className="mt-5">
-            <TargetDocuments kind="goal_evidence" id={goal.id} space={page.spaceId} />
-            <GoalCriteriaPanel
-              uid={data.uid}
-              revision={goal.revision}
-              active={goal.status === "active"}
-              busy={pending}
-              address={{ spaceId: page.spaceId, goalId: goal.id }}
-            />
-          </div>
+          <p className="whitespace-pre-wrap break-words">{displayText(goal.metric)}</p>
+          <TargetDocuments kind="goal_evidence" id={goal.id} space={page.spaceId} />
+          <GoalCriteriaPanel
+            uid={data.uid}
+            revision={goal.revision}
+            active={goal.status === "active"}
+            busy={pending}
+            address={{ spaceId: page.spaceId, goalId: goal.id }}
+          />
         </section>
-        <section className={`${card} space-y-4`}>
-          <div className="flex flex-wrap items-center gap-2">
-            <SectionHeading variant="title" className="me-auto">
-              挂接工作单
-            </SectionHeading>
-            {active && (
-              <>
-                <Button variant="outline" disabled={pending} onClick={() => open("attach")}>
-                  挂接已有工作单
-                </Button>
-                <Button disabled={pending || !bot} onClick={() => open("split")}>
-                  <Plus />
-                  拆解新建
-                </Button>
-              </>
-            )}
-          </div>
-          {mode === "split" && <Split {...props} />}
-          {mode === "attach" && <Attach {...props} />}
+        <section className="space-y-3">
+          <SectionHeading variant="title">关联任务进度</SectionHeading>
           {goal.rounds.length ? (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  {["轮次", "工作单", "负责 Bot", "状态"].map((h) => (
-                    <TableHead key={h}>{h}</TableHead>
-                  ))}
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {goal.rounds.map((w) => (
-                  <TableRow key={w.id}>
-                    <TableCell>第 {w.number} 轮</TableCell>
-                    <TableCell>
-                      <Link
-                        className="text-link hover:underline"
-                        to={`/w/tasks/list?${new URLSearchParams({ spaceId: page.spaceId, workId: w.id, fromGoal: goal.id })}`}
-                      >
-                        {displayText(w.title)}
-                      </Link>
-                    </TableCell>
-                    <TableCell>{displayText(w.bot)}</TableCell>
-                    <TableCell>{stateLabels[w.state]}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+            <div className="divide-y divide-border/60">
+              {goal.rounds.map((work) => (
+                <Link
+                  key={work.id}
+                  className="flex flex-wrap items-center gap-3 py-3 hover:bg-muted/50"
+                  to={`/w/tasks/list?${new URLSearchParams({ spaceId: page.spaceId, workId: work.id, fromGoal: goal.id })}`}
+                >
+                  <span className="font-medium">{displayText(work.title)}</span>
+                  <span className="text-muted-foreground">{displayText(work.bot)}</span>
+                  <span>{stateLabels[work.state]}</span>
+                </Link>
+              ))}
+            </div>
           ) : (
             <p className="text-body-sm text-muted-foreground">尚未挂接工作单</p>
           )}
         </section>
-        <section className={`${card} space-y-4`}>
+        <section className="space-y-3">
           <SectionHeading variant="title">推进纪要</SectionHeading>
-          {active && (
-            <>
-              <Field>
-                <FieldLabel htmlFor="progress-note">本轮进展与下一步</FieldLabel>
-                <Textarea
-                  id="progress-note"
-                  value={body}
-                  maxLength={4000}
-                  onChange={(e) => edit(e.target.value)}
-                />
-              </Field>
-              <Button
-                variant="secondary"
-                disabled={pending || !body.trim()}
-                onClick={() => run({ action: "note", ...identity, body, noteId })}
-              >
-                {noteId ? "保存纪要" : "添加纪要"}
-              </Button>
-              {noteId && (
-                <Button
-                  variant="ghost"
-                  disabled={pending}
-                  onClick={() => {
-                    selectNote(undefined);
-                    edit("");
-                  }}
-                >
-                  取消修改
-                </Button>
-              )}
-            </>
+          {goal.notes.length ? (
+            goal.notes.map((note) => (
+              <article key={note.id} className="space-y-1 border-t border-border/60 pt-3">
+                <time className="text-label text-muted-foreground">
+                  {new Date(note.createdAt).toLocaleString()}
+                </time>
+                <p className="whitespace-pre-wrap break-words">{displayText(note.body)}</p>
+              </article>
+            ))
+          ) : (
+            <p className="text-body-sm text-muted-foreground">暂无推进纪要。请在对话中继续共创。</p>
           )}
-          {goal.notes.map((n) => (
-            <article key={n.id} className="space-y-1 border-t pt-3">
-              <time className="text-label text-muted-foreground">
-                {new Date(n.createdAt).toLocaleString()}
-              </time>
-              {active && (
-                <Button
-                  variant="ghost"
-                  disabled={pending || !!body.trim()}
-                  onClick={() => {
-                    selectNote(n.id);
-                    edit(n.body);
-                    document.getElementById("progress-note")?.focus();
-                  }}
-                >
-                  编辑纪要
-                </Button>
-              )}
-              <p className="whitespace-pre-wrap break-words">{displayText(n.body)}</p>
-            </article>
-          ))}
         </section>
       </div>
-      <aside className={`${card} space-y-5`}>
+      <aside className="space-y-5">
         <div className="flex items-center justify-between">
           <Status status={goal.status} />
           <span className="text-body-sm">{cadenceLabels[goal.cadence]}</span>
@@ -236,26 +143,20 @@ function GoalView({
         <Progress goal={goal} />
         <div>
           <SectionHeading variant="label">跟进 Bot</SectionHeading>
-          <p className="mt-1 break-words font-medium">{follower(page, goal)}</p>
+          <p className="mt-1 break-words font-medium">{follower(page.bots, goal)}</p>
         </div>
-        {active && bot && (
+        {bot && (
           <Link
             className={buttonVariants({ className: "w-full" })}
             to={conversationPath(page.kind, page.spaceId, goal)}
           >
             <MessagesSquare />
-            继续推进
+            在对话中继续共创 / 调整目标
           </Link>
-        )}
-        {!bot && owner && (
-          <p className="text-body-sm text-muted-foreground">请编辑目标，重新选择跟进 Bot。</p>
         )}
         {goal.status !== "achieved" ? (
           owner && (
             <div className="flex flex-wrap gap-2 border-t pt-4">
-              <Button variant="outline" disabled={pending} onClick={() => open("edit")}>
-                编辑目标
-              </Button>
               <Button
                 variant="secondary"
                 disabled={pending}
@@ -302,30 +203,41 @@ export function Goals() {
   const [search] = useSearchParams();
   return <GoalPageView key={JSON.stringify([data.uid, activeSpaceId, search.get("goalId")])} />;
 }
+
 function GoalPageView() {
-  const { data } = useWorkspace();
+  const { data, activeSpaceId } = useWorkspace();
   const [params, set] = useSearchParams();
   const id = params.get("goalId") || undefined;
-  const { key, space, list, detail } = useGoals(id);
+  const overview = useGoalsOverview();
   const queryClient = useQueryClient();
-  const [filter, choose] = useState<GoalStatus | "all">("active");
-  const [mode, open] = useState("");
-  const [deleting, setDeleting] = useState<{ id: string; title: string; goalNo?: string } | null>(
-    null,
-  );
+  const selectedGoal = overview.data?.goals.find((goal) => goal.id === id);
+  const space = selectedGoal?.spaceId ?? params.get("spaceId") ?? activeSpaceId ?? "";
+  const { key, list, detail } = useGoals(id, space);
+  const filter = (params.get("status") as GoalStatus | "all" | null) ?? "all";
+  const q = params.get("q") ?? "";
+  const view =
+    params.get("view") === "board" || params.get("view") === "spaces" ? params.get("view") : "list";
+  const selectedSpaces = params.getAll("scope");
+  const gapOnly = params.get("gap") === "1";
+  const [picker, setPicker] = useState(false);
+  const [deleting, setDeleting] = useState<{
+    id: string;
+    title: string;
+    goalNo?: string;
+    spaceId: string;
+  } | null>(null);
   const [deletePending, setDeletePending] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const save = useSave({
     save: (command: GoalWrite) => requestGoal<{ id: string }>(space, null, command),
-    stale: [key],
+    stale: [key, ["torchling", "goals-overview", data.uid]],
     failed: "未能保存目标",
-    onSaved: (result, input) => {
-      open("");
-      if (input.action === "create") set({ spaceId: space, goalId: result.id });
-      if (input.action === "transition") choose(input.status);
+    onSaved: () => {
+      void overview.refetch();
+      if (id) void detail.refetch();
     },
     onFailed: () => {
-      void list.refetch();
+      void overview.refetch();
       if (id) void detail.refetch();
     },
   });
@@ -335,31 +247,70 @@ function GoalPageView() {
     setDeleteError(null);
     const targetId = deleting.id;
     try {
-      await deleteGoal(space, targetId);
+      await deleteGoal(deleting.spaceId, targetId);
       setDeleting(null);
       toast.success("目标已删除。");
-      if (id === targetId) set({ spaceId: space });
+      if (id === targetId) set({ spaceId: deleting.spaceId });
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: key }),
+        queryClient.invalidateQueries({ queryKey: ["torchling", "goals-overview"] }),
         queryClient.invalidateQueries({ queryKey: ["torchling", "schedule"] }),
       ]);
-      void list.refetch();
+      void overview.refetch();
     } catch (error) {
       setDeleteError(error instanceof Error ? error.message : "删除目标失败，请稍后重试。");
     } finally {
       setDeletePending(false);
     }
   }
+  function change(field: string, value?: string | string[]) {
+    const next = new URLSearchParams(params);
+    next.delete(field);
+    if (value) for (const item of [value].flat()) next.append(field, item);
+    set(next);
+  }
   const page = list.data;
   const goal = detail.data;
-  if (list.isError || detail.isError)
+  const bots = overview.data?.bots ?? list.data?.bots ?? [];
+  const spaceScoped = useMemo(() => {
+    const rows = overview.data?.goals ?? [];
+    return rows.filter((goalRow) => {
+      if (selectedSpaces.length && goalRow.spaceId && !selectedSpaces.includes(goalRow.spaceId))
+        return false;
+      return true;
+    });
+  }, [overview.data?.goals, selectedSpaces]);
+  const counts = {
+    total: spaceScoped.length,
+    active: spaceScoped.filter((goalRow) => goalRow.status === "active").length,
+    paused: spaceScoped.filter((goalRow) => goalRow.status === "paused").length,
+    achieved: spaceScoped.filter((goalRow) => goalRow.status === "achieved").length,
+  };
+  const visible = useMemo(() => {
+    return spaceScoped.filter((goalRow) => {
+      if (filter !== "all" && goalRow.status !== filter) return false;
+      if (gapOnly && !(goalRow.missingCount || goalRow.restrictedCount)) return false;
+      if (q && !`${goalRow.goalNo ?? ""} ${goalRow.title}`.toLowerCase().includes(q.toLowerCase()))
+        return false;
+      return true;
+    });
+  }, [spaceScoped, filter, gapOnly, q]);
+  if (overview.isError)
+    return (
+      <Notice tone="error">
+        {overview.error?.message ?? "无法读取目标"}
+        <Button variant="ghost" onClick={() => void overview.refetch()}>
+          重试
+        </Button>
+      </Notice>
+    );
+  if (id && (list.isError || detail.isError))
     return (
       <Notice tone="error">
         {list.error?.message ?? detail.error?.message}
         <Button
           variant="ghost"
           onClick={() => {
-            open("");
             set({ spaceId: space });
             void list.refetch();
           }}
@@ -368,213 +319,260 @@ function GoalPageView() {
         </Button>
       </Notice>
     );
-  if (!page || (id && !goal))
+  if (id && (!page || !goal))
     return (
       <p role="status" className="m-auto">
         正在读取目标…
       </p>
     );
-  const props = { page, pending: save.pending, run: save.run, close: () => open("") };
-  const form = (!id && mode === "new") || (!!goal && goal.status !== "achieved" && mode === "edit");
-  const visible = page.goals.filter((g) => filter === "all" || g.status === filter);
-  return (
-    <main data-testid="goals" className="min-h-0 flex-1 overflow-auto p-5 md:p-7">
-      <div className="mx-auto max-w-6xl space-y-5">
-        {(id || form) && (
-          <Button
-            variant="ghost"
-            disabled={save.pending}
-            onClick={() => {
-              open("");
-              set({ spaceId: space });
-            }}
-          >
+  if (id && page && goal)
+    return (
+      <main data-testid="goals" className="min-h-0 flex-1 overflow-auto">
+        <div className="mx-auto max-w-[1520px] space-y-5 px-3 py-4 md:px-9 md:py-8">
+          <Button variant="ghost" disabled={save.pending} onClick={() => set({ spaceId: space })}>
             <ArrowLeft />
             目标列表
           </Button>
-        )}
-        <div className="flex flex-wrap items-center justify-between gap-3">
           <SectionHeading as="h2" variant="heading" className="break-words">
-            {form
-              ? goal
-                ? "编辑目标"
-                : "设定长期目标"
-              : goal
-                ? [displayCode(goal.goalNo), displayText(goal.title)].join(" ")
-                : "目标管理"}
+            {[displayCode(goal.goalNo), displayText(goal.title)].join(" ")}
           </SectionHeading>
-          {!form && !goal && (
-            <div className="flex flex-wrap gap-2">
-              <Button onClick={() => open("plan")}>
-                <MessagesSquare />
-                前往对话让 AI 规划
-              </Button>
-              <Button variant="outline" onClick={() => open("new")}>
-                <Plus />
-                快速补建
-              </Button>
-            </div>
-          )}
-        </div>
-        {mode === "plan" && (
-          <TorchlingModal title="选择对话" size="sm" onClose={() => open("")}>
-            <SectionHeading variant="label">工作台</SectionHeading>
-            {page.bots.map((bot) => {
-              const url =
-                page.kind === "project"
-                  ? botConversation(bot.id, space)
-                  : "/app/" +
-                    encodeURIComponent(bot.id) +
-                    "?" +
-                    new URLSearchParams({ spaceId: space });
-              return (
-                <Link
-                  key={bot.id}
-                  className="rounded-lg p-2 hover:bg-muted"
-                  to={url}
-                  onClick={() =>
-                    focusConversation(
-                      url,
-                      page.kind === "project" ? "service_message" : "workbench",
-                    )
-                  }
-                >
-                  {displayText(bot.name)}
-                </Link>
-              );
-            })}
-            {!page.bots.length && <p>当前空间暂无可用的跟进 Bot。</p>}
-            <SectionHeading variant="label">消息</SectionHeading>
-            {data.publicBots.map((bot) => {
-              const url =
-                "/w/messages?" +
-                new URLSearchParams({
-                  bot: bot.id,
-                  ...(bot.projectId ? { spaceId: bot.projectId } : {}),
-                });
-              return (
-                <Link
-                  key={bot.id}
-                  className="rounded-lg p-2 hover:bg-muted"
-                  to={url}
-                  onClick={() => focusConversation(url, "service_message")}
-                >
-                  {displayText(bot.name)}
-                </Link>
-              );
-            })}
-            {!data.publicBots.length && <p>暂无可用的服务 Bot。</p>}
-          </TorchlingModal>
-        )}
-        {form ? (
-          <GoalForm key={goal?.id ?? "create"} {...props} goal={goal} />
-        ) : goal ? (
           <GoalView
             key={goal.id + goal.revision}
-            props={{ ...props, pending: save.pending || deletePending, goal }}
-            mode={mode}
-            open={open}
+            goal={goal}
+            page={page}
+            pending={save.pending || deletePending}
+            run={save.run}
             onDelete={() => {
               setDeleteError(null);
-              setDeleting({ id: goal.id, title: goal.title, goalNo: goal.goalNo });
+              setDeleting({
+                id: goal.id,
+                title: goal.title,
+                goalNo: goal.goalNo,
+                spaceId: page.spaceId,
+              });
             }}
           />
-        ) : (
-          <>
-            <p className="text-body-sm text-muted-foreground">
-              工作单验收后，还需逐项核验证据才能完成目标。
-            </p>
-            <fieldset aria-label="目标状态" className="flex flex-wrap gap-1">
-              {(["all", ...goalStates] as const).map((status) => (
-                <Button
-                  key={status}
-                  size="sm"
-                  aria-pressed={filter === status}
-                  variant={filter === status ? "secondary" : "ghost"}
-                  onClick={() => choose(status)}
-                >
-                  {status === "all" ? "全部" : labels[status]}
-                </Button>
-              ))}
-            </fieldset>
-            {visible.length ? (
-              <div className={card}>
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      {["长期目标", "跟进 Bot", "工作单进度", "最近一轮", "状态", "操作"].map(
-                        (h) => (
-                          <TableHead key={h}>{h}</TableHead>
-                        ),
-                      )}
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {visible.map((g) => {
-                      const canDelete = g.canEdit ?? g.isOwner ?? !g.allowedActions;
-                      return (
-                        <TableRow key={g.id}>
-                          <TableCell>
-                            <Link
-                              className="block max-w-64 truncate font-medium hover:underline"
-                              to={`?${new URLSearchParams({ spaceId: space, goalId: g.id })}`}
-                            >
-                              {displayCode(g.goalNo)} {displayText(g.title)}
-                            </Link>
-                            <span className="block max-w-64 truncate text-label text-muted-foreground">
-                              {displayText(g.criteriaSummary ?? g.metric)}
-                              {g.missingCount
-                                ? ` · 缺 ${g.missingCount} 项证据`
-                                : g.restrictedCount
-                                  ? " · 证据受限"
-                                  : ""}
-                            </span>
-                          </TableCell>
-                          <TableCell>{follower(page, g)}</TableCell>
-                          <TableCell>
-                            <Progress goal={g} />
-                          </TableCell>
-                          <TableCell className="max-w-48 truncate">
-                            {displayText(g.latest) || "尚未开始"}
-                          </TableCell>
-                          <TableCell>
-                            <Status status={g.status} />
-                          </TableCell>
-                          <TableCell>
-                            {canDelete ? (
-                              <Button
-                                size="xs"
-                                variant="ghost"
-                                className="text-destructive"
-                                aria-label={`删除目标：${displayText(g.title)}`}
-                                disabled={save.pending || deletePending}
-                                onClick={() => {
-                                  setDeleteError(null);
-                                  setDeleting({ id: g.id, title: g.title, goalNo: g.goalNo });
-                                }}
-                              >
-                                <Trash2 className="size-3.5" />
-                                删除目标
-                              </Button>
-                            ) : null}
-                          </TableCell>
-                        </TableRow>
-                      );
-                    })}
-                  </TableBody>
-                </Table>
-              </div>
-            ) : (
-              <p className={`${card} text-center text-muted-foreground`}>
-                {filter !== "all" && (
-                  <Button variant="outline" onClick={() => choose("all")}>
-                    清除筛选
-                  </Button>
-                )}{" "}
-                暂无{filter === "all" ? "" : `${labels[filter]}的`}目标
+          {deleting && (
+            <ConfirmDialog
+              open
+              title="删除目标？"
+              description="确认删除后，该目标将从列表移除并停止相关提醒，无法继续推进。"
+              confirmLabel="确认删除"
+              busy={deletePending}
+              error={deleteError}
+              onCancel={() => {
+                if (deletePending) return;
+                setDeleting(null);
+                setDeleteError(null);
+              }}
+              onConfirm={() => void confirmDeleteGoal()}
+            >
+              <p className="break-words text-body-sm font-medium">
+                {[displayCode(deleting.goalNo), displayText(deleting.title)]
+                  .filter(Boolean)
+                  .join(" ")}
               </p>
-            )}
-          </>
+            </ConfirmDialog>
+          )}
+        </div>
+      </main>
+    );
+  const spaces = overview.data?.visibleSpaces ?? data.spaces ?? [];
+  const scopeLabel = selectedSpaces.length
+    ? `已选 ${selectedSpaces.length} 个空间`
+    : "全部可见空间";
+  const filtered = !!(selectedSpaces.length || filter !== "all" || q || gapOnly);
+  const row = (goalRow: (typeof visible)[number]) => {
+    const canDelete = goalRow.canEdit ?? goalRow.isOwner ?? !goalRow.allowedActions;
+    const href = `?${new URLSearchParams({
+      ...(goalRow.spaceId ? { spaceId: goalRow.spaceId } : space ? { spaceId: space } : {}),
+      goalId: goalRow.id,
+    })}`;
+    return (
+      <article
+        key={goalRow.id}
+        className={
+          "flex flex-wrap items-center gap-3 py-4 " +
+          (view === "board" ? "rounded-xl bg-card px-3 shadow-sm" : "")
+        }
+      >
+        <div className="min-w-0 flex-1">
+          <Link className="block truncate font-medium hover:underline" to={href}>
+            {displayCode(goalRow.goalNo)} {displayText(goalRow.title)}
+          </Link>
+          <span className="block truncate text-label text-muted-foreground">
+            {displayText(goalRow.criteriaSummary ?? goalRow.metric)}
+            {goalRow.missingCount
+              ? ` 缺 ${goalRow.missingCount} 项证据`
+              : goalRow.restrictedCount
+                ? " 证据受限"
+                : ""}
+          </span>
+          {goalRow.spaceName ? (
+            <span className="text-label text-muted-foreground">{goalRow.spaceName}</span>
+          ) : null}
+        </div>
+        <span>{follower(bots, goalRow)}</span>
+        <Progress goal={goalRow} />
+        <Status status={goalRow.status} />
+        {canDelete ? (
+          <Button
+            size="xs"
+            variant="ghost"
+            className="text-destructive"
+            aria-label={`删除目标：${displayText(goalRow.title)}`}
+            disabled={save.pending || deletePending}
+            onClick={() => {
+              setDeleteError(null);
+              setDeleting({
+                id: goalRow.id,
+                title: goalRow.title,
+                goalNo: goalRow.goalNo,
+                spaceId: goalRow.spaceId ?? space,
+              });
+            }}
+          >
+            <Trash2 className="size-3.5" />
+            删除目标
+          </Button>
+        ) : null}
+      </article>
+    );
+  };
+  return (
+    <div data-testid="goals" className="min-h-0 flex-1 overflow-auto">
+      <TasksModuleShell
+        title="目标管理"
+        scopeLabel={scopeLabel}
+        count={overview.isPending ? undefined : visible.length}
+        unit="项目标"
+        primary={
+          <Button onClick={() => setPicker(true)}>
+            <MessagesSquare />
+            前往对话共创目标
+          </Button>
+        }
+        statsLabel="目标状态概览"
+        stats={[
+          {
+            id: "all",
+            label: "全部",
+            value: overview.isPending ? "—" : counts.total,
+            pressed: filter === "all",
+            onClick: () => change("status"),
+          },
+          {
+            id: "active",
+            label: "进行中",
+            value: overview.isPending ? "—" : counts.active,
+            pressed: filter === "active",
+            onClick: () => change("status", "active"),
+          },
+          {
+            id: "paused",
+            label: "已暂停",
+            value: overview.isPending ? "—" : counts.paused,
+            pressed: filter === "paused",
+            onClick: () => change("status", "paused"),
+          },
+          {
+            id: "achieved",
+            label: "已达成",
+            value: overview.isPending ? "—" : counts.achieved,
+            pressed: filter === "achieved",
+            onClick: () => change("status", "achieved"),
+          },
+        ]}
+        spaces={spaces}
+        selectedSpaceIds={selectedSpaces}
+        onSelectAllSpaces={() => change("scope")}
+        onToggleSpace={(spaceId) =>
+          change(
+            "scope",
+            selectedSpaces.includes(spaceId)
+              ? selectedSpaces.filter((item) => item !== spaceId)
+              : [...selectedSpaces, spaceId],
+          )
+        }
+        searchLabel="搜索目标"
+        searchPlaceholder="搜索目标名称或编号"
+        searchValue={q}
+        onSearch={(value) => change("q", value)}
+        filters={
+          <button
+            type="button"
+            className="rounded-lg px-3 py-2 text-body-sm text-muted-foreground hover:bg-muted aria-pressed:bg-accent aria-pressed:text-foreground"
+            aria-pressed={gapOnly}
+            onClick={() => change("gap", gapOnly ? undefined : "1")}
+          >
+            有缺口
+          </button>
+        }
+        filtered={filtered}
+        onClear={() => set({})}
+        views={[
+          {
+            id: "list",
+            label: "列表",
+            icon: <List size={16} />,
+            pressed: view === "list",
+            onClick: () => change("view", "list"),
+          },
+          {
+            id: "board",
+            label: "看板",
+            icon: <Columns3 size={16} />,
+            pressed: view === "board",
+            onClick: () => change("view", "board"),
+          },
+          {
+            id: "spaces",
+            label: "按空间分组",
+            icon: <FolderOpen size={16} />,
+            pressed: view === "spaces",
+            onClick: () => change("view", "spaces"),
+          },
+        ]}
+      >
+        {overview.data?.degraded ? (
+          <p className="text-body-sm text-muted-foreground">
+            跨空间目标总览暂不可用，已按当前可见空间降级读取。
+          </p>
+        ) : null}
+        {picker && (
+          <ConversationPickerModal
+            directory={data}
+            close={() => setPicker(false)}
+            subtitle="先和 Bot 共创目标，确认后再写入目标管理。"
+          />
+        )}
+        {overview.isPending ? (
+          <p role="status">正在读取目标…</p>
+        ) : !visible.length ? (
+          <p className="py-12 text-center text-muted-foreground">
+            暂无{filter === "all" ? "" : `${labels[filter]}的`}目标
+          </p>
+        ) : view === "board" ? (
+          <div className="grid gap-5 md:grid-cols-3">
+            {(["active", "paused", "achieved"] as const).map((status) => (
+              <section key={status} className="space-y-3">
+                <SectionHeading variant="title">{labels[status]}</SectionHeading>
+                {visible.filter((goalRow) => goalRow.status === status).map(row)}
+              </section>
+            ))}
+          </div>
+        ) : view === "spaces" ? (
+          spaces.map((spaceRow) => {
+            const items = visible.filter((goalRow) => goalRow.spaceId === spaceRow.id);
+            return items.length ? (
+              <section key={spaceRow.id} className="space-y-2">
+                <SectionHeading variant="title">{spaceRow.name}</SectionHeading>
+                <div className="divide-y divide-border/60">{items.map(row)}</div>
+              </section>
+            ) : null;
+          })
+        ) : (
+          <div className="divide-y divide-border/60">{visible.map(row)}</div>
         )}
         {deleting && (
           <ConfirmDialog
@@ -598,7 +596,7 @@ function GoalPageView() {
             </p>
           </ConfirmDialog>
         )}
-      </div>
-    </main>
+      </TasksModuleShell>
+    </div>
   );
 }

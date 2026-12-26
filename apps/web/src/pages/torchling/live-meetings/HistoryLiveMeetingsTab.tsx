@@ -1,8 +1,9 @@
 import type { LiveMeetingSummary } from "@rakazo/contracts/live-meetings";
-import { Button } from "@rakazo/ui-web";
-import { useEffect, useState } from "react";
+import { Button, toast } from "@rakazo/ui-web";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { QuickForm } from "../tasks/QuickForm";
+import { useQueryUserId } from "../../../lib/query/query";
+import { convertDecisionToQuickWork } from "../tasks/wave5/work-overview-api";
 import { liveMeetingRequest, liveMeetingRoomPath } from "./client";
 
 type LiveDecision = {
@@ -12,18 +13,36 @@ type LiveDecision = {
   summary: string;
 };
 
-export function HistoryLiveMeetingsTab({ spaceId }: { spaceId: string }) {
+export function HistoryLiveMeetingsTab({
+  spaceId,
+  spaceIds,
+}: {
+  spaceId: string;
+  spaceIds?: readonly string[];
+}) {
+  const uid = useQueryUserId();
+  const idsKey = (spaceIds?.length ? [...spaceIds] : [spaceId]).join(",");
   const [meetings, setMeetings] = useState<LiveMeetingSummary[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [decisions, setDecisions] = useState<LiveDecision[]>([]);
   const [decisionError, setDecisionError] = useState<string | null>(null);
-  const [convert, setConvert] = useState<LiveDecision | null>(null);
+  const [converting, setConverting] = useState<string | null>(null);
+  const convertingRef = useRef<string | null>(null);
   useEffect(() => {
     let active = true;
-    void liveMeetingRequest(spaceId, "history", {})
-      .then((data) => {
-        if (active) setMeetings(data.meetings);
+    const ids = idsKey.split(",").filter(Boolean);
+    void Promise.all(
+      ids.map(async (id) => {
+        const data = await liveMeetingRequest(id, "history", {});
+        return data.meetings.map((meeting) => ({
+          ...meeting,
+          spaceId: meeting.spaceId || id,
+        }));
+      }),
+    )
+      .then((groups) => {
+        if (active) setMeetings(groups.flat());
       })
       .catch((err: unknown) => {
         if (active) setError(err instanceof Error ? err.message : "无法读取历史在线会议");
@@ -31,17 +50,37 @@ export function HistoryLiveMeetingsTab({ spaceId }: { spaceId: string }) {
     return () => {
       active = false;
     };
-  }, [spaceId]);
+  }, [idsKey]);
 
   async function openDecisions(meeting: LiveMeetingSummary) {
     setOpenId(meeting.meetingId);
     setDecisionError(null);
     setDecisions([]);
     try {
-      const data = await liveMeetingRequest(spaceId, "decisions", {}, meeting.meetingId);
+      const data = await liveMeetingRequest(meeting.spaceId, "decisions", {}, meeting.meetingId);
       setDecisions(data.decisions);
     } catch (err) {
       setDecisionError(err instanceof Error ? err.message : "无法读取本场决议");
+    }
+  }
+
+  async function convert(decision: LiveDecision, meeting: LiveMeetingSummary) {
+    if (!uid || convertingRef.current) return;
+    convertingRef.current = decision.decisionId;
+    setConverting(decision.decisionId);
+    try {
+      await convertDecisionToQuickWork(meeting.spaceId, {
+        requestId: crypto.randomUUID(),
+        title: decision.summary || decision.title,
+        assigneeId: uid,
+        liveMeetingDecisionId: decision.decisionId,
+      });
+      toast.success("已生成任务，可前往任务中心或对话中细化");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "决议转任务失败，请重试。");
+    } finally {
+      convertingRef.current = null;
+      setConverting(null);
     }
   }
 
@@ -55,17 +94,19 @@ export function HistoryLiveMeetingsTab({ spaceId }: { spaceId: string }) {
         <p>暂无历史在线会议。</p>
       ) : (
         meetings.map((meeting) => (
-          <article key={meeting.meetingId} className="rounded-xl border bg-card px-4 py-3">
+          <article key={`${meeting.spaceId}:${meeting.meetingId}`} className="space-y-2 py-3">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-semibold">{meeting.title}</h2>
               <span className="rounded-md bg-muted px-2 py-1 text-caption">在线会议</span>
             </div>
             <p className="text-caption text-muted-foreground">
-              会议号 {meeting.meetingNumber} ·{" "}
-              {meeting.state === "ended" ? "已结束" : meeting.state}
+              会议号 {meeting.meetingNumber} {meeting.state === "ended" ? "已结束" : meeting.state}
             </p>
             <div className="mt-2 flex flex-wrap gap-2">
-              <Link className="underline" to={liveMeetingRoomPath(meeting.meetingId, spaceId)}>
+              <Link
+                className="underline"
+                to={liveMeetingRoomPath(meeting.meetingId, meeting.spaceId)}
+              >
                 查看纪要
               </Link>
               <Button
@@ -84,11 +125,16 @@ export function HistoryLiveMeetingsTab({ spaceId }: { spaceId: string }) {
                   <p>本场暂无决议，无法转任务。</p>
                 ) : (
                   decisions.map((decision) => (
-                    <div key={decision.decisionId} className="rounded-lg border px-3 py-2">
+                    <div key={decision.decisionId} className="space-y-2 py-2">
                       <p className="font-medium">{decision.title}</p>
                       <p className="text-muted-foreground">{decision.summary}</p>
-                      <Button size="sm" variant="outline" onClick={() => setConvert(decision)}>
-                        转为任务
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={converting === decision.decisionId}
+                        onClick={() => void convert(decision, meeting)}
+                      >
+                        {converting === decision.decisionId ? "生成中…" : "转为任务"}
                       </Button>
                     </div>
                   ))
@@ -97,15 +143,6 @@ export function HistoryLiveMeetingsTab({ spaceId }: { spaceId: string }) {
             )}
           </article>
         ))
-      )}
-      {convert && (
-        <QuickForm
-          spaceId={spaceId}
-          liveMeetingDecisionId={convert.decisionId}
-          decision={{ summary: convert.summary, meeting_decision_id: convert.decisionId }}
-          close={() => setConvert(null)}
-          onCreated={() => setConvert(null)}
-        />
       )}
     </section>
   );

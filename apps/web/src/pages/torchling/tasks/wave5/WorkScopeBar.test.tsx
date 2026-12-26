@@ -99,9 +99,9 @@ function spaceButtons() {
   );
 }
 
-function createButton() {
+function planButton() {
   return [...host.querySelectorAll("button")].find((node) =>
-    node.textContent?.includes("创建任务"),
+    node.textContent?.includes("前往对话交办"),
   );
 }
 
@@ -146,7 +146,7 @@ it("shows a skeleton only on the first cold load", async () => {
   );
   await mount();
   expect(skeletons().length).toBeGreaterThan(0);
-  expect(host.textContent).toContain("读取中");
+  expect(host.textContent).toContain("正在加载任务");
   await act(async () => pending.resolve(overview("home", "整理周报")));
   await vi.waitFor(() => expect(host.textContent).toContain("整理周报"));
   expect(skeletons()).toHaveLength(0);
@@ -172,8 +172,9 @@ it("keeps space filters and the previous list while the same user switches space
   expect(host.textContent).toContain("整理周报");
   expect(host.textContent).toContain("需要我");
   expect(skeletons()).toHaveLength(0);
-  expect(createButton()?.disabled).toBe(false);
+  expect(planButton()?.disabled).toBe(false);
   expect(host.textContent).not.toContain("读取中");
+  expect(host.textContent).not.toContain("创建任务");
   expect(host.querySelector(".opacity-60")).not.toBeNull();
   expect(
     [...host.querySelectorAll('[aria-label="任务状态概览"] strong')].some(
@@ -204,7 +205,7 @@ it("keeps space filters and the previous list during a window focus refresh", as
   expect(host.textContent).toContain("整理周报");
   expect(host.textContent).toContain("需要我");
   expect(skeletons()).toHaveLength(0);
-  expect(createButton()?.disabled).toBe(false);
+  expect(planButton()?.disabled).toBe(false);
   expect(host.querySelector(".opacity-60")).not.toBeNull();
   await act(async () => pending.resolve(overview("home", "整理周报已更新")));
   await vi.waitFor(() => expect(host.textContent).toContain("整理周报已更新"));
@@ -248,7 +249,6 @@ it("clears the previous snapshot as soon as a refresh returns 401", async () => 
   await vi.waitFor(() => expect(host.textContent).not.toContain("整理周报"));
   expect(spaceButtons()).toEqual(["全部可见空间"]);
   expect(host.textContent).toContain("无法访问");
-  expect(host.textContent).toContain("请重新选择有权限的空间");
 });
 
 it("clears the previous snapshot as soon as a space switch returns 403", async () => {
