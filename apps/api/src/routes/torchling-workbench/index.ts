@@ -146,7 +146,7 @@ export async function reply(
         mcpAllowPrivateEndpoint: deps.mcpAllowPrivateEndpoint,
       },
       scope,
-      "organization:" + choice.id,
+      `organization:${choice.id}`,
       choice.provider,
       choice.modelId,
     );
@@ -446,7 +446,7 @@ export function mountWorkbench(
         const owned = fresh.some((r) => r.team && !r.assignment)
           ? await runAsTenant(session.actor, () => unarchivedPrivateTeams(prisma, org, session))
           : [];
-        const visible = new Set(owned.map((team) => team.id));
+        const visible = new Set(owned.filter((team) => !team.pausedAt).map((team) => team.id));
         for (const verified of fresh) {
           if (verified.team && !verified.assignment && !visible.has(verified.team)) continue;
           // Keep time, preview and unread count from one message snapshot.

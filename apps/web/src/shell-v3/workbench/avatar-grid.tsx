@@ -299,7 +299,7 @@ export function AvatarGrid({
                 className={
                   isPublicGroup
                     ? "min-w-0 flex-1 truncate text-body-sm font-medium"
-                    : "w-full truncate text-label"
+                    : "w-full min-w-0 truncate text-label"
                 }
                 title={card.name}
               >
@@ -356,7 +356,7 @@ export function AvatarGrid({
               toggle(folded ? hidden.filter((key) => key !== group.id) : [...hidden, group.id])
             }
           >
-            <span className="truncate font-medium" title={title}>
+            <span className="min-w-0 truncate font-medium" title={title}>
               {highlight(title, term)}
             </span>
             <span

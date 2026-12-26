@@ -21,6 +21,7 @@ export function useTranscriptView({
   inGroup,
   groupId,
   active,
+  viewedThreadId = active?.threadId,
   activeGroup,
   bots,
   archivedBots,
@@ -30,6 +31,7 @@ export function useTranscriptView({
   inGroup: boolean;
   groupId: string | undefined;
   active: Bot | undefined;
+  viewedThreadId?: string;
   activeGroup: Group | undefined;
   bots: Bot[];
   archivedBots: Bot[];
@@ -39,8 +41,10 @@ export function useTranscriptView({
     ? snapshot?.groupId === groupId
       ? snapshot
       : null
-    : snapshot?.botId === active?.id &&
-        (!active?.threadId || snapshot?.threadId === active.threadId)
+    : active &&
+        snapshot?.botId === active.id &&
+        !snapshot.groupId &&
+        (!viewedThreadId || snapshot.threadId === viewedThreadId)
       ? snapshot
       : null;
   const currentRuns = activeThreadRuns(activeSnapshot);

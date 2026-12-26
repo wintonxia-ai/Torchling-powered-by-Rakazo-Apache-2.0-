@@ -45,7 +45,8 @@ it("offers a single welcome card and each suggestion to the active draft without
   const active = { id: "main", name: "示例助手", threadId: "thread", color: BOT_COLORS[0] };
   const props = {
     active,
-    activeSnapshot: { threadId: active.threadId, messages: [] },
+    activeSnapshot: { botId: active.id, threadId: active.threadId, messages: [] },
+    rpc: { threads: { list: async () => ({ items: [] }) } },
     composer: { transcriptProps: {}, sendMessage: send },
     chatPreferences: {},
     view: {},

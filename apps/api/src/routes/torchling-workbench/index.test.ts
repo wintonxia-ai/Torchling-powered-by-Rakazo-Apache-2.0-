@@ -191,13 +191,18 @@ it("drops dissolved private teams on a fresh directory read even with stale work
     space: "beta",
     assignment: "mandate",
   };
+  const paused = { ...member, team: "paused", space: "paused-space", bot: "paused-seat" };
+  const empty = { ...member, team: "empty", space: "empty-space", bot: null };
   const query = async (sql: string) => ({
-    rows: sql.includes("workbench_targets") ? [member, delegated] : [],
+    rows: sql.includes("workbench_targets") ? [member, delegated, paused, empty] : [],
   });
   const teams = vi
     .fn()
-    .mockResolvedValueOnce([{ id: member.team }])
-    .mockResolvedValue([]);
+    .mockResolvedValueOnce([{ id: member.team, pausedAt: null }])
+    .mockResolvedValue([
+      { id: paused.team, pausedAt: new Date() },
+      { id: empty.team, pausedAt: null },
+    ]);
   mountWorkbench(
     app,
     { query } as unknown as Pool,

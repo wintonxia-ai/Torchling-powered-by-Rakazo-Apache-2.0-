@@ -17,7 +17,10 @@ vi.mock("../../../shell-v3/workspace-context", () => ({
     data: {
       uid: "user",
       admin: workspace.admin,
-      spaces: [{ id: "home", kind: "private" }],
+      spaces: [
+        { id: "home", kind: "private" },
+        { id: "project", kind: "project" },
+      ],
     },
     refreshDirectory: async () => {},
   }),
@@ -266,6 +269,26 @@ async function mount(path = `/w/org/ai-orgs?team=${team.id}`) {
     ),
   );
 }
+
+it("keeps project assistants out of both the enterprise branch and its selected list", async () => {
+  extraBots = [
+    { ...blank, id: "enterprise", name: "企业服务助手", kind: "public", space: "catalog" },
+    { ...blank, id: "scoped", name: "项目助手甲", kind: "project", space: "project" },
+    { ...blank, id: "legacy", name: "项目助手乙", kind: "public", space: "project" },
+    {
+      ...blank,
+      ...{ serviceScope: "project" },
+      id: "metadata",
+      name: "项目助手丙",
+      kind: "public",
+      space: "catalog",
+    },
+  ];
+  await mount("/w/org/ai-orgs?group=public");
+  await until(() => expect(host.textContent).toContain("企业服务助手"));
+  expect(host.querySelector("nav")?.textContent).toContain("企业服务助手");
+  expect(host.textContent).not.toContain("项目助手");
+});
 
 it("passes avatarSet through directory avatars", async () => {
   extraBots = [

@@ -503,7 +503,8 @@ export function useComposerActions({
       const initialBotTarget = activeBotId.current;
       const initialGroupTarget = activeGroupId.current;
       if ((!initialBotTarget && !initialGroupTarget) || sending || sendingRef.current) return false;
-      const original = botsRef.current.find((b) => b.id === initialBotTarget);
+      const bot = botsRef.current.find((b) => b.id === initialBotTarget);
+      const original = bot && threadIdRef.current ? { ...bot, threadId: threadIdRef.current } : bot;
       if (
         explicit &&
         (!initialBotTarget ||
@@ -513,9 +514,11 @@ export function useComposerActions({
           explicit.spaceId !== original?.spaceId ||
           !original ||
           initialBotTarget !== activeId ||
-          !activeSnapshot ||
+          !activeSnapshot?.threadId ||
+          activeSnapshot.groupId ||
+          activeSnapshot.archivedAt ||
           activeSnapshot.botId !== initialBotTarget ||
-          (threadIdRef.current ?? original.threadId) !== activeSnapshot.threadId ||
+          original.threadId !== activeSnapshot.threadId ||
           !bootstrapMe?.userId ||
           original.spaceId !== bootstrapMe.spaceId)
       ) {
@@ -548,6 +551,8 @@ export function useComposerActions({
       );
       const groupTarget = plan.rerouteGroupId ?? initialGroupTarget;
       const botTarget = reroutedToGroup ? undefined : initialBotTarget;
+      // A tab switch during model consent or upload must never retarget this send.
+      const sendTarget = groupTarget ? { groupId: groupTarget } : botRpc(botTarget!);
       if (
         plan.shouldSend &&
         (groupTarget || botsRef.current.find((bot) => bot.id === botTarget)?.notifyOnFinish)
@@ -636,17 +641,13 @@ export function useComposerActions({
           }
         }
         const stopOnly = !attachments.length && parseMessagingCommand(trimmed) === "stop";
-        if (plan.shouldRunRoutines || (plan.shouldSend && !stopOnly)) {
-          await ensureChatModelConsent(rpc, {
-            ...(groupTarget ? { groupId: groupTarget } : botRpc(botTarget!)),
-            routineIds: plan.routineIds,
-          });
-        }
+        if (plan.shouldRunRoutines || (plan.shouldSend && !stopOnly))
+          await ensureChatModelConsent(rpc, { ...sendTarget, routineIds: plan.routineIds });
         delivery?.("发送中");
         if (!plan.shouldSend) {
           if (plan.shouldRunRoutines) {
             await rpc.threads.sendWithRoutines({
-              ...(groupTarget ? { groupId: groupTarget } : botRpc(botTarget!)),
+              ...sendTarget,
               clientNonce,
               routineIds: plan.routineIds,
             });
@@ -719,7 +720,7 @@ export function useComposerActions({
           artifactIds.push(artifact.id);
         }
         const payload = {
-          ...(groupTarget ? { groupId: groupTarget } : botRpc(botTarget!)),
+          ...sendTarget,
           clientNonce,
           imageHandling: imageHandling ?? "confirm",
           text: trimmed || undefined,
@@ -741,7 +742,7 @@ export function useComposerActions({
         delivery?.("同步中", sent?.seq);
         if (botTarget && originalQueries) {
           void queryClient.invalidateQueries({
-            queryKey: originalQueries.threads.get.queryKey({ input: botRpc(botTarget) }),
+            queryKey: originalQueries.threads.get.queryKey({ input: sendTarget }),
           });
           void queryClient.invalidateQueries({ queryKey: originalQueries.bots.list.key() });
           void queryClient.invalidateQueries({
@@ -750,7 +751,7 @@ export function useComposerActions({
         }
         if (sent && botTarget && originStillOpen() && activeBotId.current === botTarget) {
           updateSnapshot((current) =>
-            current?.threadId !== (threadIdRef.current ?? original?.threadId)
+            current?.threadId !== original?.threadId
               ? current
               : applyThreadSendReceipt(
                   current,
@@ -805,7 +806,7 @@ export function useComposerActions({
               // One stale read can race the commit. Use the existing selection-guarded reader.
               if (
                 activeBotId.current !== botTarget ||
-                snapshot.threadId !== (threadIdRef.current ?? original.threadId) ||
+                snapshot.threadId !== original.threadId ||
                 snapshot.groupId ||
                 (snapshot.botId && snapshot.botId !== botTarget)
               )

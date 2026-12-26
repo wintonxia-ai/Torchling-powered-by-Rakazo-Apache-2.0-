@@ -259,6 +259,24 @@ export function useStudio() {
     : undefined;
   return { home, catalog, uid: data.uid, admin: data.admin === true, refreshDirectory };
 }
+// Studio also serves project details. Only the independent directory excludes project services.
+export function directoryRoster(roster: Roster, spaces: readonly { id: string; kind: string }[]) {
+  const projectSpaces = new Set(
+    spaces.filter((space) => space.kind === "project").map((space) => space.id),
+  );
+  return {
+    ...roster,
+    bots: roster.bots.filter(
+      (b) =>
+        b.kind !== "project" &&
+        !projectSpaces.has(b.space) &&
+        !("serviceScope" in b && b.serviceScope === "project") &&
+        !("spaceKind" in b && b.spaceKind === "project") &&
+        !("projectId" in b && b.projectId),
+    ),
+  };
+}
+
 export function useRoster() {
   const { home, uid } = useStudio();
   return useQuery({

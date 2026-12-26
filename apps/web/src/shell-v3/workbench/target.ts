@@ -77,6 +77,23 @@ export function destination(c: Card) {
   if (c.mode === "project") return projectBotDestination(c.botId, c.spaceId);
   return `/app/${encodeURIComponent(c.botId)}?${new URLSearchParams({ spaceId: c.spaceId })}`;
 }
+export function visibleOrganizations(
+  list: Roster,
+  spaces: readonly { id: string; kind: string }[],
+) {
+  const visible = new Set(spaces.filter((s) => s.kind === "ai-organization").map((s) => s.id));
+  return list.organizations.flatMap((team) => {
+    const bots = team.bots.filter(
+      (bot) =>
+        bot.assignmentId ||
+        (bot.mode === "organization" &&
+          bot.teamId === team.teamId &&
+          bot.spaceId === team.spaceId &&
+          visible.has(team.spaceId)),
+    );
+    return bots.length ? [{ ...team, bots }] : [];
+  });
+}
 export function selectCard(
   list: Roster,
   space: string | null,

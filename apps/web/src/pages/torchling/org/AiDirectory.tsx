@@ -19,7 +19,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@rakazo/ui-web/componen
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Ellipsis, Pencil, Plus } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router-dom";
 import { Notice } from "../../../components/Notice";
 import { SpaLink } from "../../../components/SpaLink";
 import { TorchlingModal } from "../../../components/TorchlingModal";
@@ -39,6 +39,7 @@ import type { EvolutionInitState, Instance, Roster, Team, Template } from "./stu
 import {
   botPath,
   canManageOrgLifecycle,
+  directoryRoster,
   groupPath,
   isEvolutionOrg,
   isTeamPaused,
@@ -335,6 +336,7 @@ function useBotLabel(roster: Roster) {
 }
 function DirectoryPage() {
   const roster = useRoster();
+  const { data } = useWorkspace();
   const [params] = useSearchParams();
   const selected = params.get("team") ?? params.get("group") ?? "private";
   const [archiveHold, setArchiveHold] = useState(false);
@@ -350,6 +352,7 @@ function DirectoryPage() {
       </Notice>
     );
   if (!roster.data) return <p className="p-5">正在读取 Bot…</p>;
+  const directory = directoryRoster(roster.data, data.spaces);
   const explicit = params.get("capability-bot") ?? params.get("botId");
   if (explicit !== null) {
     const found = roster.data.bots.find(
@@ -361,16 +364,17 @@ function DirectoryPage() {
           指定 Bot 不存在或无权设岗。<Link to="/w/org/ai-orgs">返回 AI 组织</Link>
         </Notice>
       );
-    const group = found.team ?? (found.kind === "project" ? "public" : found.kind);
+    if (!directory.bots.includes(found)) return <Navigate replace to={botPath(found.id)} />;
+    const group = found.team ?? found.kind;
     return (
-      <Directory key={JSON.stringify([group, explicit])} selected={group} roster={roster.data} />
+      <Directory key={JSON.stringify([group, explicit])} selected={group} roster={directory} />
     );
   }
   return (
     <Directory
       key={heldKey.current ?? selectedKey}
       selected={selected}
-      roster={roster.data}
+      roster={directory}
       onArchiveHold={setArchiveHold}
     />
   );
@@ -469,10 +473,7 @@ function Directory({
     },
     onError: (error: Error) => toast.error(error.message),
   });
-  const items = (id: string) =>
-    roster.bots.filter(
-      (b) => b.kind === id || b.team === id || (id === "public" && b.kind === "project"),
-    );
+  const items = (id: string) => roster.bots.filter((b) => b.kind === id || b.team === id);
   const main = items("private").find(
     (b) => b.main && b.space === rosterHome && !b.pending && !b.linked,
   );

@@ -12,7 +12,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { LocalBrowserTopBarControl } from "../../components/local-browser/LocalBrowserTopBarControl";
 import { SkillReadScope } from "../../components/messages/SkillReadReceipt";
 import { SpecialistDraftHandoffHostContext } from "../../components/messages/SpecialistDraftHandoffCard";
@@ -52,7 +52,9 @@ import { MailReference, mailMentionTarget } from "./MailReference";
 import {
   botThreadTarget,
   clearRememberedThreadId,
+  scopedChatPath,
   topicDraftThreadId,
+  workbenchChatPath,
   writableNativeSingleChat,
 } from "./multi-thread";
 import { withOrgCreator } from "./OrgCreator";
@@ -225,6 +227,12 @@ export function WorkbenchChatArea({
   openPeerMessages,
 }: WorkbenchController & { embedded: boolean }) {
   const desk = useContext(DeskContext);
+  const { pathname } = useLocation();
+  const workbenchSpaceId =
+    pathname.startsWith("/w/workbench") || desk?.card?.mode === "organization"
+      ? desk?.spaceId
+      : undefined;
+  const navigateThread = (path: string) => navigate?.(scopedChatPath(path, workbenchSpaceId));
   const mail = useContext(MailContext);
   const space = spaces?.find((s) => s.id === active?.spaceId);
   const spaceKind =
@@ -260,9 +268,7 @@ export function WorkbenchChatArea({
       desk.spaceId !== active.spaceId ||
       !activeSnapshot ||
       activeSnapshot.botId !== active.id ||
-      activeSnapshot.threadId !== (activeThreadId ?? active.threadId)) &&
-    threadRead?.status !== "denied" &&
-    !(routeThreadId && routeThreadId !== active?.threadId && threadRead?.status === "failed");
+      activeSnapshot.threadId !== (activeThreadId ?? active.threadId));
   const personalTarget = Boolean(
     embedded &&
       userId &&
@@ -416,29 +422,19 @@ export function WorkbenchChatArea({
       routeThreadId !== active.threadId &&
       (threadRead?.status === "denied" || threadRead?.status === "failed"),
   );
-  const topicArchived = Boolean(
-    showThreadTabs &&
-      routeThreadId &&
-      visibleSnapshot?.threadId === routeThreadId &&
-      visibleSnapshot.archivedAt,
-  );
-  const handleCreateTopic = useCallback(async () => {
+  const topicArchived =
+    !inGroup && visibleSnapshot?.threadId === viewedThreadId && !!visibleSnapshot?.archivedAt;
+  async function handleCreateTopic() {
     if (!showThreadTabs || !active?.id || newTopicPending) return;
     setNewTopicPending(true);
     try {
-      await createTopicThread(
-        rpc,
-        active.id,
-        active.threadId,
-        (path) => navigate?.(path),
-        focusComposer,
-      );
+      await createTopicThread(rpc, active.id, active.threadId, navigateThread, focusComposer);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "新建专题会话失败，请稍后重试");
     } finally {
       setNewTopicPending(false);
     }
-  }, [active?.id, active?.threadId, focusComposer, navigate, newTopicPending, rpc, showThreadTabs]);
+  }
   const wasComposerRunning = useRef(false);
   useEffect(() => {
     if (wasComposerRunning.current && !composerRunning && userId)
@@ -569,7 +565,7 @@ export function WorkbenchChatArea({
               botId={active.id}
               homeThreadId={active.threadId}
               routeThreadId={routeThreadId}
-              navigate={(path) => navigate?.(path)}
+              navigate={navigateThread}
               focusComposer={focusComposer}
               activityKey={`${composerRunning ? "1" : "0"}:${visibleSnapshot?.run?.status ?? ""}`}
               onRestored={() => {
@@ -837,7 +833,7 @@ export function WorkbenchChatArea({
               <ThreadUnavailableCard
                 onHome={() => {
                   if (userId) clearRememberedThreadId(userId);
-                  navigate?.(`/app/${active.id}`);
+                  navigateThread(workbenchChatPath(active.id));
                 }}
               />
             ) : embedded &&

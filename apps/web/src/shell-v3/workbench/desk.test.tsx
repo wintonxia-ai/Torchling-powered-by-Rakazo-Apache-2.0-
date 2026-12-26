@@ -312,6 +312,38 @@ describe("Workbench collapsible enterprise public bots", () => {
     expect(pub2Links[0]?.querySelector('[data-testid="supervision-badge"]')).toBeNull();
   });
 
+  it("drops stale owned seats after a fresh load without their AI organization space", async () => {
+    workspaceState.data.spaces = [
+      { id: "home", kind: "private", name: "私人空间" },
+      { id: "current", kind: "ai-organization", name: "可见组织" },
+      { id: "replaced", kind: "project", name: "项目" },
+    ];
+    await mount({
+      uid: "employee",
+      personal: [],
+      supervision: [],
+      organizations: ["missing", "replaced", "current"].map((spaceId) => ({
+        spaceId,
+        teamId: spaceId,
+        name: spaceId,
+        bots: [
+          makeCard({
+            botId: spaceId,
+            name: `${spaceId}-seat`,
+            mode: "organization",
+            teamId: spaceId,
+            spaceId,
+          }),
+        ],
+      })),
+    });
+    await act(async () => vi.waitFor(() => expect(el.textContent).toContain("current-seat")));
+    expect(el.textContent).not.toMatch(/missing-seat|replaced-seat/);
+    const label = el.querySelector('[title="current-seat"]');
+    expect(label?.classList.contains("min-w-0")).toBe(true);
+    expect(label?.classList.contains("truncate")).toBe(true);
+  });
+
   it("filters enterprise public bots, private space, and AI organization bots simultaneously via the top search input", async () => {
     workspaceState.data = {
       uid: "xwt",

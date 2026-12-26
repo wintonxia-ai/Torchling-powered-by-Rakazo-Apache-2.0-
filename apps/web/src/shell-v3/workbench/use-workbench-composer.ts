@@ -97,8 +97,19 @@ export function useWorkbenchComposer(
         : snapshot,
     [active?.id, activeThreadId, personalPrimary, snapshot, topicStartSeq],
   );
+  const { threadRead } = conversation.state;
+  // A cached topic may have been archived or revoked since the previous visit.
+  const verified =
+    !desk?.card ||
+    !routeThreadId ||
+    routeThreadId === active?.threadId ||
+    (threadRead?.status === "ready" &&
+      threadRead.botId === active?.id &&
+      threadRead.spaceId === desk.spaceId &&
+      threadRead.threadId === routeThreadId);
   const view = useTranscriptView({
-    snapshot: visibleSnapshot,
+    snapshot: verified ? visibleSnapshot : null,
+    viewedThreadId: activeThreadId,
     inGroup,
     groupId,
     active,

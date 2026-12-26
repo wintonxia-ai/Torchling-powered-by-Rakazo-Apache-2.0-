@@ -1,13 +1,18 @@
 import type { LiveMeetingSummary } from "@rakazo/contracts/live-meetings";
+import { useQuery } from "@tanstack/react-query";
 import type { ReactElement } from "react";
 import { createContext, useContext, useLayoutEffect } from "react";
 import { Navigate, useLocation, useParams, useSearchParams } from "react-router-dom";
+import { PageLoading } from "../../components/PageLoading";
 import { lazyComponent } from "../../lib/platform/preload-recovery";
 import { Forbidden } from "../../shell-v3/Forbidden";
 import { useKeepAliveTakeover } from "../../shell-v3/KeepAliveHost";
+import { verifyAccess } from "../../shell-v3/navigation-cache";
 import { botConversation, retiredSpaceTarget } from "../../shell-v3/registry";
 import { sectionLoaders, spaceModules } from "../../shell-v3/section-loaders";
 import { settingsPage } from "../../shell-v3/settings-registry";
+import type { Roster } from "../../shell-v3/workbench/target";
+import { readWorkbench, visibleOrganizations } from "../../shell-v3/workbench/target";
 import { useWorkspace } from "../../shell-v3/workspace-context";
 
 export type { Person } from "../../shell-v3/workspace-context";
@@ -47,6 +52,35 @@ const LazyConnected = lazyComponent(sectionLoaders.mail);
 const SettingsRoute = lazyComponent(() =>
   import("./account/SettingsDialog").then((m) => m.SettingsRoute),
 );
+
+function UnavailableChat() {
+  return (
+    <p role="status" className="m-auto p-6 text-body-sm">
+      当前工作台无法打开该会话。公共和项目 Bot 请在消息中选择。
+    </p>
+  );
+}
+
+// Bare links from notifications and older tabs carry no organization space.
+// Only a fresh owned seat can supply it. Never infer a space from a mandate.
+function ResolveOrganizationChat({ botId }: { botId: string }) {
+  const { data } = useWorkspace();
+  const { pathname, search, hash } = useLocation();
+  const roster = useQuery({
+    ...verifyAccess,
+    queryKey: ["torchling", "workbench", data.uid],
+    queryFn: ({ signal }) => readWorkbench<Roster>(data.uid, "", signal),
+  });
+  if (roster.isError) return <UnavailableChat />;
+  if (!roster.isFetchedAfterMount || !roster.data) return <PageLoading screen="workbench" />;
+  const seats = visibleOrganizations(roster.data, data.spaces)
+    .flatMap((team) => team.bots)
+    .filter((bot) => bot.botId === botId && !bot.assignmentId);
+  if (seats.length !== 1 || !seats[0]) return <UnavailableChat />;
+  const params = new URLSearchParams(search);
+  params.set("spaceId", seats[0].spaceId);
+  return <Navigate replace to={{ pathname, search: params.toString(), hash }} />;
+}
 
 export function TorchlingHome() {
   const takeover = useKeepAliveTakeover();
@@ -114,16 +148,22 @@ export function TorchlingHome() {
           params.getAll("publicBot").length > 1 ||
           (selectedPublic !== null && Boolean(botId || selected || groupId)) ||
           (botId && selected && selected !== botId) ||
-          (target && data.publicBots.some((b) => b.id === target)) ||
-          (space?.kind === "private" &&
-            target &&
-            target !== "main" &&
-            !data.bots.some((b) => b.id === target)))
+          (target && data.publicBots.some((b) => b.id === target)))
       )
-        return (
-          <p role="status" className="m-auto p-6 text-body-sm">
-            当前工作台无法打开该会话。公共和项目 Bot 请在消息中选择。
-          </p>
+        return <UnavailableChat />;
+      if (
+        space?.kind === "private" &&
+        target &&
+        target !== "main" &&
+        !data.bots.some((b) => b.id === target)
+      )
+        return botId &&
+          selected === null &&
+          !params.has("spaceId") &&
+          data.spaces.some((s) => s.kind === "ai-organization") ? (
+          <ResolveOrganizationChat key={botId} botId={botId} />
+        ) : (
+          <UnavailableChat />
         );
       if (groupId)
         return pathname.startsWith("/w/") ? (

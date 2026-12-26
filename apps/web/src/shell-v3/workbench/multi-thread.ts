@@ -22,6 +22,12 @@ export function workbenchChatPath(botId: string, threadId?: string, homeThreadId
   return `/app/${bot}`;
 }
 
+// Tab navigation emits canonical /app paths. Keep the workbench's verified space across tabs.
+export function scopedChatPath(path: string, spaceId?: string) {
+  if (!spaceId || !path.startsWith("/app/")) return path;
+  return `/w/workbench/${path.slice("/app/".length)}?${new URLSearchParams({ spaceId })}`;
+}
+
 export function topicDraftThreadId(routeThreadId: string | undefined, homeThreadId?: string) {
   if (!routeThreadId || routeThreadId === homeThreadId) return undefined;
   return routeThreadId;

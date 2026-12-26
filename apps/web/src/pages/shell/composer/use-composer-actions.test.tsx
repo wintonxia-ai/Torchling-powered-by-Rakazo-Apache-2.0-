@@ -896,6 +896,58 @@ it("requires the selected private Bot, account, space and thread before sending"
   }
   expect(rpc.threads.send).not.toHaveBeenCalled();
 });
+it("rejects a topic from another account, Bot, group, archived thread or invalid id", async () => {
+  const explicit = { uid: "user-1", spaceId: "space-1", botId: activeChat };
+  botsRef.current = [{ id: activeChat, threadId: "home", spaceId: "space-1" } as Bot];
+  for (const [uid, changes] of [
+    ["other", {}],
+    [explicit.uid, { botId: "other" }],
+    [explicit.uid, { threadId: "missing" }],
+    [explicit.uid, { groupId: "group" }],
+    [explicit.uid, { archivedAt: "2026-01-01T00:00:00Z" }],
+  ] as const) {
+    me = { userId: uid, spaceId: explicit.spaceId } as Me;
+    activeSnapshot = {
+      botId: activeChat,
+      threadId: "topic",
+      messages: [],
+      ...changes,
+    } as unknown as ThreadSnapshot;
+    act(() => root.render(<Harness extras={{ explicit, threadId: "topic" }} />));
+    await act(async () => {
+      expect(await latest.sendMessage("draft", [], "nonce")).toBe(false);
+    });
+  }
+  expect(rpc.threads.send).not.toHaveBeenCalled();
+});
+
+it("keeps the verified topic as the target when a tab changes during consent", async () => {
+  const explicit = { uid: "user-1", spaceId: "space-1", botId: activeChat };
+  me = { userId: explicit.uid, spaceId: explicit.spaceId } as Me;
+  botsRef.current = [{ id: activeChat, threadId: "home", spaceId: "space-1" } as Bot];
+  const consent = deferred<{ scope: string; version: string; recipients: never[] }>();
+  rpc.aiConsent.status.mockReturnValueOnce(consent.promise);
+  activeSnapshot = {
+    botId: activeChat,
+    threadId: "topic",
+    messages: [],
+  } as unknown as ThreadSnapshot;
+  act(() => root.render(<Harness extras={{ explicit, threadId: "topic" }} />));
+  let pending!: Promise<boolean>;
+  act(() => {
+    pending = latest.sendMessage("draft", [], "nonce");
+  });
+  activeSnapshot = { ...activeSnapshot, threadId: "home" };
+  act(() => root.render(<Harness extras={{ explicit }} />));
+  await act(async () => {
+    consent.resolve({ scope: "space-1", version: "1", recipients: [] });
+    expect(await pending).toBe(true);
+  });
+  expect(rpc.threads.send).toHaveBeenCalledWith(
+    expect.objectContaining({ botId: activeChat, threadId: "topic" }),
+  );
+});
+
 it("shows the explicit Bot nonce immediately without refreshing the next conversation", async () => {
   const explicit = { uid: "user-1", spaceId: "space-1", botId: activeChat };
   me = { userId: explicit.uid, spaceId: explicit.spaceId } as Me;

@@ -23,12 +23,19 @@ import { useWorkspace } from "../workspace-context";
 import { AvatarGrid } from "./avatar-grid";
 import { Divider, detailStyle, drawerDirectoryStyle, PaneLayout } from "./columns";
 import { CompanionDirectory } from "./companion-session";
-import { readRememberedThreadId, workbenchChatPath } from "./multi-thread";
+import { readRememberedThreadId, scopedChatPath, workbenchChatPath } from "./multi-thread";
 import { usePrivateBotCreation } from "./private-bot";
 import { PublicBotManageDialog, PublicBotWorkbenchRail } from "./public-bot-details";
 import { Supervision } from "./supervision";
 import type { Card, Roster } from "./target";
-import { DeskContext, publicBotCard, readWorkbench, selectCard, withoutRevoked } from "./target";
+import {
+  DeskContext,
+  publicBotCard,
+  readWorkbench,
+  selectCard,
+  visibleOrganizations,
+  withoutRevoked,
+} from "./target";
 
 function PublicBotWorkbenchView({
   uid,
@@ -365,7 +372,10 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
       publicBots: activePublicBots.map(publicBotCard),
       projectBots: (fresh.projectBots ?? []).map(rename),
       personal: fresh.personal.map(rename),
-      organizations: fresh.organizations.map((t) => ({ ...t, bots: t.bots.map(rename) })),
+      organizations: visibleOrganizations(fresh, spaces).map((t) => ({
+        ...t,
+        bots: t.bots.map(rename),
+      })),
     };
   }, [
     query.isFetchedAfterMount,
@@ -452,20 +462,22 @@ export function Workbench({ renderChat }: { renderChat: () => ReactNode }) {
     groupId;
   const navigate = useNavigate();
   useEffect(() => {
-    if (!slotActive || threadId || assignmentId || groupId) return;
+    if (!slotActive || threadId || assignmentId || groupId || !card?.spaceId) return;
+    if (card.mode !== "private" && card.mode !== "organization") return;
     if (!/^\/w\/workbench\/?$/.test(pathname)) return;
-    const resumeBot = card?.botId ?? botId ?? rememberedBot;
-    const rememberedThread = readRememberedThreadId(uid, resumeBot);
-    if (!resumeBot || !rememberedThread) return;
-    navigate(workbenchChatPath(resumeBot, rememberedThread), { replace: true });
+    const rememberedThread = readRememberedThreadId(uid, card.botId);
+    if (!rememberedThread) return;
+    navigate(scopedChatPath(workbenchChatPath(card.botId, rememberedThread), card.spaceId), {
+      replace: true,
+    });
   }, [
     assignmentId,
-    botId,
+    card?.mode,
     card?.botId,
+    card?.spaceId,
     groupId,
     navigate,
     pathname,
-    rememberedBot,
     slotActive,
     threadId,
     uid,
