@@ -76,6 +76,10 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
+function publicHeaderButton(cabin: Element) {
+  return cabin.querySelector("button")!;
+}
+
 async function render(filter = "", data = roster, selected = main) {
   await act(() =>
     root.render(
@@ -361,4 +365,133 @@ it("offers a roundtable entry on a private AI organization heading", async () =>
     organizations: [{ teamId: "ai", spaceId: "org-space", name: "进化组织", bots: [org] }],
   });
   expect(host.querySelector('[aria-label="圆桌讨论"]')).toBeTruthy();
+  expect(host.querySelector('[aria-label="前往组织管理页"]')).toBeNull();
+});
+
+it("nests private AI organizations in a dashed zone inside hard-isolation cabins", async () => {
+  const org: Card = {
+    ...main,
+    mode: "organization",
+    botId: "lead",
+    name: "进化官",
+    teamId: "ai",
+    spaceId: "org-space",
+    assignmentId: null,
+    leader: true,
+    label: "牵头席",
+    workspace: "我的 AI 进化组织",
+  };
+  const custom: Card = {
+    ...org,
+    botId: "custom-lead",
+    name: "自建席",
+    teamId: "custom",
+    spaceId: "custom-space",
+    workspace: "自建组织",
+  };
+  const data = {
+    ...roster,
+    publicBots: [
+      {
+        ...main,
+        mode: "public" as const,
+        botId: "pub-only",
+        name: "综合副驾",
+        workspace: "企业公共 Bot",
+        spaceId: "",
+        label: "公共 Bot",
+        leader: false,
+      },
+    ],
+    projectBots: [
+      {
+        ...main,
+        mode: "project" as const,
+        botId: "proj-1",
+        name: "储能交付项目助手",
+        workspace: "[QA-PROJ] 储能交付",
+        spaceId: "qa-proj",
+        label: "项目助手",
+        leader: false,
+      },
+    ],
+    organizations: [
+      { teamId: "ai", spaceId: "org-space", name: "我的 AI 进化组织", bots: [org] },
+      { teamId: "custom", spaceId: "custom-space", name: "自建组织", bots: [custom] },
+    ],
+  };
+  await render("", data, main);
+
+  const rail = host.querySelector(".space-y-1")!;
+  const topLabels = [...rail.querySelectorAll(":scope > section")].map((node) =>
+    node.getAttribute("aria-label"),
+  );
+  expect(topLabels).toEqual([
+    "企业公共 Bot",
+    "星辰的工作空间",
+    "远帆的工作空间",
+    "[QA-PROJ] 储能交付",
+    "小林的私人空间",
+  ]);
+  expect(topLabels).not.toContain("我的 AI 进化组织");
+  expect(topLabels).not.toContain("自建组织");
+
+  const publicCabin = host.querySelector('[data-testid="public-bots-group"]')!;
+  expect(publicCabin.getAttribute("data-cabin")).toBe("hard");
+  expect(publicCabin.className).toContain("border-solid");
+  expect(publicCabin.textContent).toContain("企业公共 Bot");
+  expect(publicCabin.textContent).toContain("🔒 硬隔离 企业公共");
+
+  const projectCabin = host.querySelector('section[aria-label="[QA-PROJ] 储能交付"]')!;
+  expect(projectCabin.getAttribute("data-cabin")).toBe("hard");
+  expect(projectCabin.className).toContain("border-solid");
+  expect(projectCabin.textContent).toContain("🔒 硬隔离 项目成员");
+
+  const personalCabin = host.querySelector('section[aria-label="小林的私人空间"]')!;
+  expect(personalCabin.getAttribute("data-cabin")).toBe("hard");
+  expect(personalCabin.className).toContain("border-solid");
+  expect(personalCabin.textContent).toContain("我的私人空间");
+  expect(personalCabin.textContent).toContain("🔒 仅本人 单物理盘");
+
+  const zone = personalCabin.querySelector('[aria-label="私人 AI 组织专区"]')!;
+  expect(zone.className).toContain("border-dashed");
+  expect(zone.textContent).toContain("┈ 私人 AI 组织专区");
+  expect(zone.textContent).toContain("🔗 共用私人盘");
+  expect(zone.querySelector('section[aria-label="我的 AI 进化组织"]')).toBeTruthy();
+  expect(zone.querySelector('section[aria-label="自建组织"]')).toBeTruthy();
+  expect(zone.querySelector('[aria-label="圆桌讨论"]')).toBeTruthy();
+  expect(host.querySelector('[aria-label="前往组织管理页"]')).toBeNull();
+  expect(host.querySelector("a svg.lucide-external-link")).toBeNull();
+  expect(publicCabin.className).toContain("min-w-0");
+  expect(publicCabin.className).toContain("overflow-hidden");
+  expect(zone.className).toContain("min-w-0");
+  expect(zone.className).toContain("overflow-hidden");
+  expect(publicHeaderButton(publicCabin).textContent).not.toContain("🔒");
+  expect(publicCabin.querySelector("p")?.textContent).toBe("🔒 硬隔离 企业公共");
+  expect(personalCabin.querySelector('[data-testid="personal-bots-count"]')?.textContent).toBe("3");
+});
+
+it("counts nested private AI org seats when search only matches those seats", async () => {
+  const org: Card = {
+    ...main,
+    mode: "organization",
+    botId: "lead",
+    name: "进化官",
+    teamId: "ai",
+    spaceId: "org-space",
+    assignmentId: null,
+    leader: true,
+    label: "牵头席",
+    workspace: "我的 AI 进化组织",
+  };
+  await render("进化官", {
+    ...roster,
+    organizations: [{ teamId: "ai", spaceId: "org-space", name: "进化组织", bots: [org] }],
+  });
+  const personalCabin = host.querySelector('section[aria-label="小林的私人空间"]')!;
+  expect(personalCabin.querySelector('[data-bot="one"]')).toBeNull();
+  expect(personalCabin.querySelector('[data-bot="lead"]')).toBeTruthy();
+  expect(personalCabin.querySelector('[data-testid="personal-bots-count"]')?.textContent).toBe("1");
+  expect(personalCabin.querySelector("button")?.textContent).toContain("我的私人空间");
+  expect(personalCabin.querySelector("button")?.textContent).not.toContain("🔒");
 });
