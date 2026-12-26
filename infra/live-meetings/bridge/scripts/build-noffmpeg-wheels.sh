@@ -99,6 +99,10 @@ build_webrtc() (
   test "$(git -C depot_tools rev-parse HEAD)" = "$depot_rev"
   export DEPOT_TOOLS_UPDATE=0
   export PATH="$PWD/depot_tools:$PATH"
+  # With auto-update disabled, gclient uses vpython3 but skips the Python bootstrap required by gn.
+  "$PWD/depot_tools/ensure_bootstrap"
+  test -s depot_tools/python3_bin_reldir.txt
+  depot_tools/python-bin/python3 --version
   gclient sync -D --no-history
   test "$(git -C src rev-parse HEAD)" = "$webrtc_rev"
   test ! -e src/third_party/ffmpeg/libavcodec
@@ -136,6 +140,11 @@ build_wheels() {
   dnf -y --enablerepo=powertools install jq clang clang-devel lld \
     glib2-devel libX11-devel libXext-devel libXfixes-devel libXdamage-devel \
     libXrandr-devel libXcomposite-devel libdrm-devel mesa-libgbm-devel openssl-devel
+  # webrtc-sys can enable hardware H.264/H.265 independently of the GN flags.
+  if pkg-config --exists libva || [[ -e ${CUDA_HOME:-/usr/local/cuda}/include/cuda.h ]]; then
+    echo "Unexpected VA-API or CUDA headers in the wheel builder" >&2
+    exit 1
+  fi
   local prefix
   manylinux-interpreters ensure cp312-cp312
   prefix=$(manylinux-interpreters list --installed --format=json |
