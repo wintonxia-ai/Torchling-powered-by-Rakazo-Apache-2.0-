@@ -33,7 +33,16 @@ export const ScopeSchema = z
     userId: IdSchema,
     botId: IdSchema,
     threadId: IdSchema,
-    channel: z.enum(["native", "service", "group", "supervision", "consult", "workflow", "local"]),
+    channel: z.enum([
+      "native",
+      "service",
+      "group",
+      "supervision",
+      "consult",
+      "workflow",
+      "local",
+      "live_meeting",
+    ]),
   })
   .strict()
   .readonly();

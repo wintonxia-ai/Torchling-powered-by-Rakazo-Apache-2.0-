@@ -8,6 +8,7 @@
     "./node/stream-dlp": "./src/node/stream-dlp.ts",
     "./external-ai-org": "./src/external-ai-org/index.ts",
     "./dual-mode": "./src/dual-mode/index.ts",
+    "./live-meetings": "./src/live-meetings/index.ts",
     "./public-ledger": "./src/public-ledger.ts",
     "./doc-engine": "./src/doc-engine/core.ts",
     "./cad-preview": "./src/doc-engine/cad-preview.ts",

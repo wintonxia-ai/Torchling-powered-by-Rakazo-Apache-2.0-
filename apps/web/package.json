@@ -68,6 +68,7 @@
     "dompurify": "3.4.17",
     "dxf-parser": "1.1.2",
     "fflate": "0.8.3",
+    "livekit-client": "2.15.10",
     "lucide-react": "1.70.0",
     "mermaid": "11.17.2",
     "pdf-lib": "1.17.1",
