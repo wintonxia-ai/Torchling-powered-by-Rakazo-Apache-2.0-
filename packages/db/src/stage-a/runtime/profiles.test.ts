@@ -8,9 +8,16 @@ import {
   inventoryFacts,
   newPairCode,
   profileDigest,
+  RuntimeFailure,
   runtimeDigest,
   supportsTarget,
 } from "./profiles.js";
+
+it("identifies the local execution binding on a forbidden request", () => {
+  const failure = new RuntimeFailure("FORBIDDEN");
+  expect(failure.status).toBe(403);
+  expect(failure.body().message).toBe("当前账号无权管理此电脑或 Bot 的本地执行端绑定");
+});
 
 const raw = {
   v: 1,

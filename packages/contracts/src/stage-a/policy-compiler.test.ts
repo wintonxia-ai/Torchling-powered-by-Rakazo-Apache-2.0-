@@ -2,8 +2,12 @@ import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
 import type { HarnessCompilerInput, PolicyIssue, PositionSixFields } from "./index.js";
 import {
+  checkPolicyDraft,
   compileHarness,
+  defaultStandardBody,
+  defaultStandardDigest,
   deniedPolicyActions,
+  draftPolicy,
   effectivePolicy,
   HarnessCompileError,
   harnessTokens,
@@ -11,6 +15,7 @@ import {
   mandatoryPolicyActions,
   mandatoryPolicyTools,
   platformLockedKeys,
+  policyDefaults,
   policyLimits,
   policySha256,
   StepRequestSchema,
@@ -76,6 +81,37 @@ it("computes the UTF-8 SHA-256 accepted by the publisher across block lengths", 
     for (const s of ["a".repeat(n), "中🌊".repeat(n)]) expect(policySha256(s)).toBe(hash(s));
   }
 });
+it("prioritizes added and changed clauses over unchanged baseline lines", () => {
+  expect(draftPolicy(defaultStandardBody, policyDefaults).digest).toBe(defaultStandardDigest);
+  const clause = "7. **新规范**：所有周报须附数据来源。";
+  const updated = draftPolicy(defaultStandardBody + "\n" + clause, policyDefaults);
+  expect(updated.digest.split("\n补充：")[1]).toBe(clause);
+  expect(checkPolicyDraft(updated, { lintPolicy })).toEqual([]);
+  const lines = defaultStandardBody.split("\n");
+  const edited = lines[1] + " 须注明日期。";
+  const body = ["  " + lines[0] + "  ", edited, ...lines.slice(2), clause].join("\r\n");
+  expect(draftPolicy(body, policyDefaults).digest.split("\n补充：")[1]).toBe(edited + " " + clause);
+  const reduced = draftPolicy(lines.slice(1, 3).join("\n"), policyDefaults);
+  expect(reduced.digest).toContain(lines.slice(1, 3).join(" "));
+});
+
+it("uses the full custom budget and preserves the final clause at a code point boundary", () => {
+  const tail = "8. 交付周报须注明数据来源。";
+  const body = defaultStandardBody + "\n7. " + "🧭".repeat(600) + "\n" + tail;
+  const p = draftPolicy(body, policyDefaults);
+  expect(p.slot1).toBe(560);
+  const [head, end] = p.digest.split("\n补充：")[1]!.split("…");
+  expect(head).toMatch(/^7\. 🧭+$/u);
+  expect(end?.endsWith(tail)).toBe(true);
+  expect(Array.from(head!).length).toBe(
+    Math.floor((Array.from(head!).length + Array.from(end!).length) * 0.4),
+  );
+  expect(checkPolicyDraft(p, { lintPolicy })).toEqual([]);
+  expect(checkPolicyDraft({ ...p, slot1: 561 }, null)).toContainEqual(
+    expect.objectContaining({ code: "HCL-006" }),
+  );
+});
+
 it("HCL-001 checks the authoritative publication and every platform lock", () => {
   expect(lintPolicy({ expected, artifact })).toEqual([]);
   for (const changes of [
@@ -149,7 +185,13 @@ it("HCL-005 rejects incompatible executors, shadow names and a sixth permanent s
     rejects({ executor, bindings: [...five, binding] }, "HCL-005");
 });
 it("HCL-006 rejects removed reviews and platform capacity overflow", () => {
-  const budget = { staticTokens: 1600, terminalBytes: 3100, defaultChars: 300, indexChars: 1200 };
+  const budget = {
+    staticTokens: 1600,
+    terminalBytes: 3100,
+    defaultChars: 300,
+    digestChars: 560,
+    indexChars: 1200,
+  };
   expect(
     lintPolicy({ budget, humanReview: true, requiredActions: mandatoryPolicyActions }),
   ).toEqual([]);

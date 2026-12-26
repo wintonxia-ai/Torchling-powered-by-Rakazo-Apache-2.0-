@@ -22,7 +22,7 @@ import {
 
 const messages: Record<string, string> = {
   UNAUTHORIZED: "请先登录炬灵",
-  FORBIDDEN: "当前账号无权管理此电脑或 Bot 的 Harness 绑定",
+  FORBIDDEN: "当前账号无权管理此电脑或 Bot 的本地执行端绑定",
   NODE_OFFLINE: "目标电脑当前离线，请恢复连接后再绑定",
   NODE_DISABLED: "目标电脑已停用，请先开启启用开关",
   CAPABILITIES_STALE: "该电脑能力信息已过期，请先点击「重新探测」",

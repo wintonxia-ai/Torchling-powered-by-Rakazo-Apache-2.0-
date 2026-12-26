@@ -129,9 +129,10 @@ it("shows the company editor with no server-admin or deployment request", async 
       "默认锁 4 秒 720P 极速档",
       "高端影视视频档需管理员显式解锁",
       "企业月预算",
-      "本机 Harness",
+      "请先绑定本机执行端。",
     ])
       expect(host.textContent).toContain(title);
+    expect(host.textContent).not.toContain("Harness");
     await act(async () => {
       [...host.querySelectorAll("button")].find((b) => b.textContent === "轮换密钥")!.click();
     });

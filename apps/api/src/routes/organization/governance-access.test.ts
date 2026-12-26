@@ -180,6 +180,65 @@ const propose = (id = randomUUID()) => ({
   validUntil: Math.floor(Date.now() / 1000) + 3600,
   reason: "Offline review",
 });
+it("lets a promoted admin inspect both queues without granting a decision seat", async () => {
+  const db = new PGlite();
+  try {
+    await setup(db);
+    await db.exec(`INSERT INTO torchling_governance.appointment_people(principal_id,person_id,mandate,evidence_sha256)
+      SELECT principal_id,gen_random_uuid(),'employee',repeat('a',64) FROM torchling_governance.principals WHERE kind='human';
+      UPDATE member SET role='owner' WHERE "userId"='admin';`);
+    const wave = sql("prod-install/05-appointments");
+    await db.exec(
+      wave.slice(wave.indexOf("CREATE OR REPLACE FUNCTION"), wave.indexOf("DO $verify$")),
+    );
+    await db.exec(sql("positions/company-workspaces-decisions"));
+    // Load the deployed access and management gates without unrelated DM triggers.
+    const gates = sql("prod-install/21-org-identity-and-post-approval");
+    const section = (name: string, end: string) =>
+      gates.slice(gates.indexOf(`CREATE OR REPLACE FUNCTION ${name}`), gates.indexOf(end));
+    await db.exec(
+      "SET search_path=torchling_governance,public;" +
+        section("workspace_post_access", "-- Patch exactly") +
+        section("manage_public_post", "SELECT check_governance_access();") +
+        "RESET search_path; SET SESSION AUTHORIZATION rakazo_app;",
+    );
+    vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+    vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "company");
+    const proposal = propose();
+    const response = await (await route(db, "staff")).post(proposal);
+    expect(response.status).toBe(200);
+    const { id } = proposal;
+    const { digest } = (await response.json()) as { digest: string };
+    const queue = "/appointments?queue=pending";
+    expect(await (await (await route(db)).get(queue)).json()).toMatchObject({ canDecide: true });
+    const member = await route(db, "owner");
+    const denied = async (res: Response) => {
+      expect(res.status).toBe(403);
+      expect(await res.json()).toMatchObject({ code: "ADMIN_REQUIRED" });
+    };
+    await denied(await member.get(queue));
+    await db.exec(`UPDATE member SET role='admin' WHERE "userId"='owner'`);
+    const pending = await member.get(queue);
+    expect(pending.status).toBe(200);
+    expect(await pending.json()).toMatchObject({ canDecide: false, requests: [{ id }] });
+    expect(await (await member.get("/appointments?queue=processed")).json()).toMatchObject({
+      canDecide: false,
+      requests: [],
+    });
+    for (const action of ["approve", "reject"])
+      await denied(await member.post({ action, id, digest, reason: "review" }));
+    for (const action of ["suspend", "revoke"])
+      await denied(
+        await member.post({ action, id, nonce: randomUUID(), version: 1, reason: "review" }),
+      );
+    await db.exec(`UPDATE "user" SET "deactivatedAt"=now() WHERE id='owner'`);
+    await denied(await member.get(queue));
+  } finally {
+    vi.unstubAllEnvs();
+    await db.close();
+  }
+}, 30000);
+
 it("rejects new requests after suspension but preserves history, replay and withdrawal", async () => {
   const db = new PGlite();
   try {

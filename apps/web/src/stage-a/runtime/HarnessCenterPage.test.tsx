@@ -653,7 +653,7 @@ it("does not revive a pending pair code after revocation", async () => {
     }),
   );
   await settle();
-  expect(host.textContent).toContain("当前账号无权");
+  expect(host.textContent).toContain("当前账号无权管理此电脑或 Bot 的本地执行端绑定");
   expect(document.body.textContent).not.toMatch(/TLP-|研发主助手/);
   expect(document.querySelector('[role="dialog"]')).toBeNull();
 });

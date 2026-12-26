@@ -271,7 +271,7 @@ export async function checkCompanyRpc(
     }
     diagnostic.reasonCode = "ENTERPRISE_MODEL_POLICY";
     throw new ORPCError("FORBIDDEN", {
-      message: "企业云模型由管理员在「管理 → 智能权限」中统一管理。个人模型请绑定本机 Harness。",
+      message: "企业云模型由管理员在「管理 → 智能权限」中统一管理。个人模型请绑定本机执行端。",
     });
   }
   if (

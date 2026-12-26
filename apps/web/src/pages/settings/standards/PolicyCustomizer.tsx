@@ -32,6 +32,10 @@ export function PolicyCustomizer({
     "\n",
   );
   const p = stageA.draftPolicy(content, tuning);
+  const digestLimit =
+    p.digest === stageA.defaultStandardDigest
+      ? stageA.policyLimits.defaultChars
+      : stageA.policyLimits.digestChars;
   const issues = stageA.checkPolicyDraft(p, stageA);
   const previous = source.tuning ?? stageA.policyDefaults;
   const invalid = !body.trim() || issues.some(stageA.blocksPublication);
@@ -98,7 +102,7 @@ export function PolicyCustomizer({
       <p className="text-caption text-muted-foreground">文件达到所选大小时需要审批。</p>
       <details>
         <summary aria-live="polite">
-          Slot 1 摘要 {p.slot1} / 300 字 · {invalid ? "请修正规范" : "预检通过"}
+          规范摘要 {p.slot1} / {digestLimit} 字 · {invalid ? "请修正规范" : "预检通过"}
         </summary>
         <p className="text-caption text-muted-foreground">
           批量 {previous.batchThreshold} → {tuning.batchThreshold} 项 · 文件 {previous.largeMiB} →{" "}

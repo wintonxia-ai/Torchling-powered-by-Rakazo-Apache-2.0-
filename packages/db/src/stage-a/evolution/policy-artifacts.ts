@@ -83,17 +83,17 @@ export async function readPublishedPolicy(
     digest: stageA.defaultStandardDigest,
     rules: stageA.baselineRulesV1,
   };
-  const expected =
-    r.origin === "system_baseline"
-      ? baseline
-      : compilePublishedPolicy(r.content, stageA.policyTuningFromRules(r.compiled_rules));
+  const tuning =
+    r.origin === "enterprise_custom" ? stageA.policyTuningFromRules(r.compiled_rules) : null;
+  const expected = tuning ? compilePublishedPolicy(r.content, tuning) : baseline;
   if (
-    r.org !== orgId ||
     r.content !== expected.content ||
-    r.compiled_digest !== expected.digest ||
-    r.compiled_digest_sha256 !== sha(expected.digest) ||
+    r.compiled_digest === null ||
+    r.compiled_digest_sha256 !== sha(r.compiled_digest) ||
     r.rules_schema_version !== "policy-rules.v1" ||
-    !isDeepStrictEqual(r.compiled_rules, expected.rules)
+    !isDeepStrictEqual(r.compiled_rules, expected.rules) ||
+    (r.compiled_digest !== expected.digest &&
+      (!tuning || r.compiled_digest !== stageA.legacyDraftPolicy(r.content, tuning).digest))
   )
     throw new EvolutionError(409, "HCL-001", "规范产物校验失败。");
   const refs = scopeBotId
@@ -140,7 +140,7 @@ export async function readPublishedPolicy(
     version: r.version,
     enabled: true,
     origin: r.origin,
-    digest: expected.digest,
+    digest: r.compiled_digest,
     digestSha256: r.compiled_digest_sha256,
     sourceSha256,
     rules: expected.rules,

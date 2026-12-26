@@ -530,7 +530,7 @@ export function EnterpriseModelPool({ userId }: { userId: string }) {
         }
       >
         <p className="px-4 py-3 text-body-sm text-muted-foreground">
-          云模型用量计入企业。使用个人模型，请绑定本机 Harness。
+          云模型用量计入企业。使用个人模型，请先绑定本机执行端。
         </p>
         {read.error ? (
           <Notice tone="error">

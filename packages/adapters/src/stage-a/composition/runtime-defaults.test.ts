@@ -2,7 +2,11 @@ import { multiPositionAfterTool as ex } from "@rakazo/contracts/stage-a/fixtures
 import { botTemplateOrigin, findBotTemplate } from "@rakazo/core";
 import { measurePosition } from "@rakazo/db";
 import type { EvolutionDB } from "@rakazo/db/stage-a";
-import { bindSchedule, loadEffectivePositionSix } from "@rakazo/db/stage-a";
+import {
+  bindSchedule,
+  inspectPersonalGovernance,
+  loadEffectivePositionSix,
+} from "@rakazo/db/stage-a";
 import { expect, it } from "vitest";
 import { ref, scope } from "../access/fixture.js";
 import {
@@ -19,6 +23,7 @@ import {
   currentSkillId,
   fitDefaults,
   resolveRuntimeDefaults,
+  resolveRuntimeHarness,
   virtualMode,
 } from "./runtime-defaults.js";
 import { skillProcedure, skillTimeTail } from "./skill-version.prompt.js";
@@ -273,11 +278,48 @@ it("refreshes cloud D1 on a reused session without sending custom standards to a
   expect((await resolveRuntimeDefaults(scope, { db })).d1).toBe("");
 });
 
-import { policySha256, stageHarnessLayers } from "@rakazo/contracts/stage-a";
+import { defaultStandardBody, policySha256, stageHarnessLayers } from "@rakazo/contracts/stage-a";
 import { checkAction } from "../access/check-action.js";
 import { action, facts, subject } from "../access/fixture.js";
 import { effectivePolicy, evaluatePolicy } from "./effective-policy.js";
 import { compileRuntimeHarness } from "./runtime-defaults.js";
+
+it("injects the seventh clause into the next verified platform slot on the same thread", async () => {
+  const base = fixture();
+  const clause = "7. **新规范**：所有周报须附数据来源。";
+  let revision = 6;
+  const db = {
+    query: async (sql: string, args: string[]) => {
+      if (!sql.includes("enterprise_standard_versions")) return base.query(sql, args);
+      const body = revision === 6 ? defaultStandardBody : defaultStandardBody + "\n" + clause;
+      const p = inspectPersonalGovernance.compilePublishedPolicy(body);
+      const row = sql.includes("revision::text")
+        ? {
+            id: "enterprise",
+            org: scope.orgId,
+            enabled: true,
+            revision: String(revision),
+            artifact_columns: 5,
+            origin: p.origin,
+            content: p.content,
+            compiled_digest: p.digest,
+            compiled_digest_sha256: p.digestSha256,
+            compiled_rules: p.rules,
+            rules_schema_version: p.rulesSchemaVersion,
+          }
+        : { revision, enabled: true };
+      return { rows: [row], rowCount: 1 };
+    },
+  } as unknown as EvolutionDB;
+  expect((await resolveRuntimeDefaults(scope, { db })).d1).not.toContain(clause);
+  revision++;
+  const { compiled } = await resolveRuntimeHarness(scope, { db });
+  const sources = await activeSources(db, scope);
+  expect(compiled.slots[1]).toBe(policySlot(sources));
+  expect(compiled.platform).toContain(clause);
+  expect(() => guardPlatform(sources, compiled.platform, [])).not.toThrow();
+  expect(() => guardPlatform(sources, compiled.platform, [clause])).toThrow();
+});
 
 it("binds the identical static prefix to an actual Stage-A wire and terminal/native projections", () => {
   const [, identity, six, task, , untrusted, history, latest] = ex.initial.layers;
@@ -432,7 +474,7 @@ import { digest } from "../intent/digest.js";
 import * as mount from "./mount.js";
 import { policyReadTool } from "./policy-read.js";
 import { phaseOneRuntime, resolveSkill } from "./runtime.js";
-import { activeSources, sourceBasis } from "./source-guard.js";
+import { activeSources, guardPlatform, policySlot, sourceBasis } from "./source-guard.js";
 import * as tenant from "./tenant.js";
 
 it("advertises the server policy_read definition on the actual dispatch and reauthorizes every read", async () => {

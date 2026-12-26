@@ -282,6 +282,7 @@ export const PolicyLintSchema = z.strictObject({
       staticTokens: z.int().nonnegative(),
       terminalBytes: z.int().nonnegative().optional(),
       defaultChars: z.int().nonnegative().optional(),
+      digestChars: z.int().nonnegative().optional(),
       indexChars: z.int().nonnegative().optional(),
     })
     .optional(),
@@ -462,7 +463,13 @@ export function lintPolicy(input: unknown): PolicyIssue[] {
     if (b.resident !== false && ++count > policyLimits.skills) fail("HCL-005", field, "slots");
   }
   if (budget)
-    for (const key of ["staticTokens", "terminalBytes", "defaultChars", "indexChars"] as const)
+    for (const key of [
+      "staticTokens",
+      "terminalBytes",
+      "defaultChars",
+      "digestChars",
+      "indexChars",
+    ] as const)
       if ((budget[key] ?? 0) > policyLimits[key]) fail("HCL-006", "budget." + key, "platform");
   return errors;
 }

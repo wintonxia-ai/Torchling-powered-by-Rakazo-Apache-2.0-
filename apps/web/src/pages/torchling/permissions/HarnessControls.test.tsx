@@ -31,6 +31,12 @@ function pending(spaceId: string | undefined, workId: string) {
   return node;
 }
 
+it("describes the bound execution device in product terms", () => {
+  const text = pending("team", "order-1").textContent;
+  expect(text).toContain("本地执行端已绑定，只读");
+  expect(text).not.toContain("Harness");
+});
+
 it.each([
   ["home", "order-1"],
   ["team", "order-2"],

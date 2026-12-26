@@ -176,7 +176,7 @@ export function HarnessControls({
         </strong>
       </div>
       <p className="text-caption text-muted-foreground">
-        终端 Harness 已绑定{!query.data?.canEdit ? "，只读" : ""}
+        本地执行端已绑定{!query.data?.canEdit ? "，只读" : ""}
       </p>
       <Modes
         options={["ask_first", "inherit_auto_review", "terminal_run_all"]}

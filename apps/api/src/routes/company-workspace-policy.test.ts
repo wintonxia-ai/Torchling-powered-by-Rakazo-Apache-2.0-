@@ -387,7 +387,10 @@ describe("company model settings", () => {
     for (const action of ["pool", "managePool"]) {
       const op = `models.organizationConnections.${action}`;
       await expect(check("other", op, {})).resolves.toBeUndefined();
-      await expect(check("other", op, {}, false)).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(check("other", op, {}, false)).rejects.toMatchObject({
+        code: "FORBIDDEN",
+        message: "企业云模型由管理员在「管理 → 智能权限」中统一管理。个人模型请绑定本机执行端。",
+      });
     }
     await expect(check("team", "models.list", {}, false)).resolves.toBeUndefined();
   });

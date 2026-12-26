@@ -40,6 +40,7 @@ const catalog = z.object({
     }),
   ),
   pendingCount: z.number().int().nonnegative().optional(),
+  canDecide: z.boolean().optional(),
   expiredCount: z.number().int().nonnegative().optional(),
   requests: z.array(
     z.object({
@@ -281,6 +282,7 @@ export function AppointmentWorkspace({
   const pending = data?.requests.filter((r) => canApprove(r, now)).length ?? 0;
   const outdated = data?.requests.filter((r) => expired(r, now)).length ?? 0;
   const more = !!data?.next;
+  const readOnlyQueue = !!queue && data?.canDecide === false;
   useEffect(() => {
     if (!onSummary || !space) return;
     onSummary(
@@ -305,6 +307,7 @@ export function AppointmentWorkspace({
   ) {
     if (
       locked.current ||
+      (readOnlyQueue && action !== "withdraw") ||
       !openRequest(row) ||
       (action === "approve" && !canApprove(row, Date.now()))
     )
@@ -560,6 +563,11 @@ export function AppointmentWorkspace({
             {loading ? "读取中" : error && !data ? "重试" : "刷新"}
           </Button>
         </div>
+        {readOnlyQueue && (
+          <p role="status" className="text-body-sm text-muted-foreground">
+            当前账号仅具备队列查看权限，审批需所有者授予公共岗审批席位
+          </p>
+        )}
         {data?.requests.length === 0 && <Empty role="status">尚无申请记录。</Empty>}
         {data && data.requests.length > 0 && (
           <Table aria-label={queue ? "公共岗位任命" : "我的岗位申请"}>
@@ -637,7 +645,7 @@ export function AppointmentWorkspace({
                         <Button
                           size="sm"
                           variant={expired(r, now) ? "outline" : "default"}
-                          disabled={sending || loading || !canApprove(r, now)}
+                          disabled={readOnlyQueue || sending || loading || !canApprove(r, now)}
                           onClick={() => void decide(r, "approve")}
                         >
                           批准并生效
@@ -645,7 +653,13 @@ export function AppointmentWorkspace({
                         <Button
                           size="sm"
                           variant="outline"
-                          disabled={sending || loading || !openRequest(r) || expired(r, now)}
+                          disabled={
+                            readOnlyQueue ||
+                            sending ||
+                            loading ||
+                            !openRequest(r) ||
+                            expired(r, now)
+                          }
                           onClick={() => {
                             if (!expired(r, Date.now())) setReject(r);
                           }}

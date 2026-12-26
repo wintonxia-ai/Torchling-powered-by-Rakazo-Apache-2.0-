@@ -148,7 +148,7 @@ export function mountPublicAppointments(
         const access = await tx.query(
           `SELECT CASE WHEN EXISTS(SELECT FROM torchling_governance.gov_employee($1) e WHERE e.org_id=$3 AND e.user_id=$4)
             THEN torchling_governance.workspace_post_access($1,$2) ELSE 'ADMIN_REQUIRED' END AS code`,
-          [session.sessionId, Boolean(queue), org, session.actor.userId],
+          [session.sessionId, false, org, session.actor.userId],
         );
         const code = access.rows[0].code;
         if (code) {
@@ -157,7 +157,7 @@ export function mountPublicAppointments(
         }
       }
       const h = await humanFor(tx, session);
-      if (!h) {
+      if (!h || (queue && (!h.admin || !["pending", "processed"].includes(queue)))) {
         await tx.query("ROLLBACK");
         return c.json({ error: "ADMIN_REQUIRED", code: "ADMIN_REQUIRED" }, 403);
       }
@@ -174,9 +174,17 @@ export function mountPublicAppointments(
       }
       const choices = await tx.query(`${eligibleSubjects} ORDER BY b.name,b.id`, [sid]);
       const roles = await positions(tx, sid, null);
-      if (queue && (!h.admin || !["pending", "processed"].includes(queue))) {
-        await tx.query("ROLLBACK");
-        return c.json({ error: "ADMIN_REQUIRED", code: "ADMIN_REQUIRED" }, 403);
+      // Company admins may inspect the queue. Only an enrolled approver may decide.
+      let canDecide: boolean | undefined;
+      if (queue) {
+        canDecide =
+          !org ||
+          (
+            await tx.query<{ allowed: boolean }>(
+              "SELECT torchling_governance.workspace_org_public_post_approver($1) AS allowed",
+              [sid],
+            )
+          ).rows[0]?.allowed === true;
       }
       const page = (cursor: string | null) =>
         tx.query(
@@ -191,6 +199,7 @@ export function mountPublicAppointments(
         queue === "pending" && after.data && !rows.length ? (await page(null)).rows[0] : rows[0];
       await tx.query("COMMIT");
       return c.json({
+        canDecide,
         ...(queue === "pending" && {
           pendingCount: totals?.pending ?? 0,
           expiredCount: totals?.expired ?? 0,
