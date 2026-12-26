@@ -1,4 +1,4 @@
-import { ORG_SKILL_PACKS } from "@rakazo/contracts";
+import { ORG_SKILL_PACKS, RETIRED_ORG_SKILL_PACKS } from "@rakazo/contracts";
 import { officeSkillCatalog, recipe } from "./office-skills.prompt.js";
 
 const evolution = "builtin:org:evolution-regression-loop";
@@ -12,14 +12,14 @@ const finance = "builtin:org:finance-expense-audit";
 const hiring = "builtin:org:resume-screen-interview";
 
 export const ORG_TEMPLATE_SKILL_PACKS: Readonly<Record<string, readonly string[]>> = Object.freeze({
-  O01: [review, handoff],
-  O02: [review, deck],
-  O03: [handoff, sales],
+  O01: [review],
+  O02: [review],
+  O03: [review],
   O04: [review, contract, finance],
-  O05: [review, deck, sales],
-  O06: [handoff, deck, finance, hiring],
-  O07: [handoff, bid, contract, sales],
-  O08: [review, handoff, deck],
+  O05: [review],
+  O06: [review, finance],
+  O07: [review, bid, contract],
+  O08: [review],
   evolution: [evolution],
 });
 
@@ -54,19 +54,27 @@ const instructions: Record<string, string> = {
 3. 反偏见复核席遮蔽身份线索后独立复核同一量表，检查标准漂移、刻板推断与无关门槛，分歧退回重评。交付证据矩阵、题本、评分表和待人工复核项，不自动淘汰、录用或联系候选人。`,
 };
 
+function orgRecipe({ id, name, description }: (typeof ORG_SKILL_PACKS)[number]) {
+  return id === review
+    ? officeSkillCatalog.find((x) => x.id === id)!
+    : recipe({ id, name, description, body: separation + "\n" + instructions[id] });
+}
+
 export const orgSkillCatalog = Object.freeze(
-  ORG_SKILL_PACKS.map(({ id, name, description }) => {
-    const entry =
-      id === review
-        ? officeSkillCatalog.find((x) => x.id === id)!
-        : recipe({ id, name, description, body: separation + "\n" + instructions[id] });
-    return Object.freeze({
-      ...entry,
+  ORG_SKILL_PACKS.map((pack) =>
+    Object.freeze({
+      ...orgRecipe(pack),
       mountPolicy: "org_skill" as const,
       consumesSlot: false as const,
-    });
-  }),
+    }),
+  ),
 );
+
+// Only the original version references may be used to close existing grants.
+const retiredRefs = RETIRED_ORG_SKILL_PACKS.map((pack) => {
+  const { id, revision, version } = orgRecipe(pack);
+  return { id, revision, version };
+});
 
 export function allowedOrgSkillIds(kind: string) {
   return orgSkillCatalog
@@ -74,7 +82,7 @@ export function allowedOrgSkillIds(kind: string) {
     .map((x) => x.id);
 }
 
-export function resolveOrgSkillIds(
+export function resolveOrgSkillState(
   kind: string,
   template: string | null,
   overrides: readonly { skill: string; detail: string }[],
@@ -93,5 +101,12 @@ export function resolveOrgSkillIds(
     if (state === "enabled") enabled.add(skill);
     else enabled.delete(skill);
   }
-  return allowedOrgSkillIds(kind).filter((id) => enabled.has(id));
+  return {
+    ids: allowedOrgSkillIds(kind).filter((id) => enabled.has(id)),
+    retired: retiredRefs.filter(({ id }) => enabled.has(id)),
+  };
+}
+
+export function resolveOrgSkillIds(...args: Parameters<typeof resolveOrgSkillState>) {
+  return resolveOrgSkillState(...args).ids;
 }

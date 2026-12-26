@@ -107,10 +107,15 @@ describe("bot-skill-bindings HTTP route", () => {
     for (const [skill, reason] of [
       ["builtin:evolution:diagnose-propose", "组织技能"],
       ["builtin:org:finance-expense-audit", "组织技能"],
+      ["builtin:org:ppt-outline-deck", "组织技能"],
+      ["builtin:org:sales-visit-review", "组织技能"],
+      ["builtin:org:resume-screen-interview", "组织技能"],
+      ["builtin:org:multi-seat-handoff-acceptance", "组织技能"],
       ["builtin:torchling:dual-bot-red-blue-review", "组织技能"],
       ["builtin:harness:engineering-gate", "限定岗位"],
       ["SK-701", "限定岗位"],
-      ["torchling-bot-creator", "主助手自带"],
+      ["torchling-bot-creator", "已归并至「建立与编入 Bot」"],
+      ["torchling-routine-orchestrator", "主助手自带"],
       ["torchling/skill-engineering", "管理员专属"],
       ["builtin:Rakazo", "已归并"],
       ["builtin:Interrogate", "已归并"],
@@ -177,7 +182,7 @@ describe("bot-skill-bindings HTTP route", () => {
       (s) => s.id === "builtin:torchling:expert-panel-debate",
     )!;
     const briefing = officeSkillCatalog.find(
-      (s) => s.id === "builtin:torchling:owner-plain-briefing",
+      (s) => s.id === "builtin:office:ppt-publication-deck",
     )!;
     const guide = officeSkillCatalog.find((s) => s.id === "builtin:torchling:guide")!;
 
@@ -275,10 +280,21 @@ describe("bot-skill-bindings HTTP route", () => {
     expect(listRes.status).toBe(200);
     const listData = (await listRes.json()) as {
       revision: number;
+      catalog: { skill: string; name: string; version: string; sourceKind: string }[];
       slotSummary: { used: number; limit: number; remaining: number };
       items: { skill: string; lifecycleState: string; canEvict: boolean }[];
     };
     expect(listData.slotSummary).toEqual({ used: 4, limit: 5, remaining: 1 });
+    for (const id of [
+      "builtin:office:sales-visit-review",
+      "builtin:office:resume-screen-interview",
+      briefing.id,
+    ]) {
+      const { name, version } = officeSkillCatalog.find((entry) => entry.id === id)!;
+      expect(listData.catalog.filter((item) => item.skill === id)).toEqual([
+        { skill: id, name, version, sourceKind: "official" },
+      ]);
+    }
     expect(listData.items.find((i) => i.skill === guide.id)).toMatchObject({
       lifecycleState: "active",
       canEvict: true,

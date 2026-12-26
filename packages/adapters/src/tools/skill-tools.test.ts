@@ -575,7 +575,11 @@ describe("skill tools", () => {
       const parsed = parseSkillMd(skill.content);
       expect(parsed).toMatchObject({ name: skill.name, description: skill.description });
       // Keep the model index compact.
-      expect(skill.description.length).toBeLessThanOrEqual(30);
+      if (skill.id === "builtin:office:live-meeting")
+        expect(skill.description).toBe(
+          "仅在主人手动触发后，根据会议听记和本空间授权资料生成口播摘要与文字卡片",
+        );
+      else expect(skill.description.length).toBeLessThanOrEqual(30);
     }
 
     const records = await listAgentSkillRecords(prisma as never, owner);

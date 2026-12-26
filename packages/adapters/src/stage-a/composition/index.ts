@@ -25,6 +25,8 @@ export {
   readDefaultMode,
   resolveRuntimeDefaults,
   resolveRuntimeHarness,
+  runtimeBot,
+  runtimePosition,
   virtualMode,
 } from "./runtime-defaults.js";
 export { activeSources, currentPolicy, hasPublishedPolicy, sourceBasis } from "./source-guard.js";

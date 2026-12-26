@@ -156,7 +156,6 @@ async function request(
 const orgSeats: Record<string, string> = {
   "builtin:org:evolution-regression-loop": "进化官观察提案 × 进化评测官只读盲审否决",
   "builtin:torchling:dual-bot-red-blue-review": "执行席产出 × 红队席独立盲审挑刺 × 组长收敛",
-  "builtin:org:multi-seat-handoff-acceptance": "发起拆解席 × 执行席 × 独立验收席",
 };
 function OrganizationSkillPacks({
   team,

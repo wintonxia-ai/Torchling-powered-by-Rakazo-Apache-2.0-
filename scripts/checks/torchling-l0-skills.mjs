@@ -33,8 +33,8 @@ assert.equal(PLATFORM_DEFAULT_GOVERNANCE_SKILLS.length, 7);
 assert(
   skillIndex([{ ...governanceRouter, description: governanceRouter.shortPurpose }]).length <= 110,
 );
-assert.equal(orgSkillCatalog.length, 9);
-assert.equal(new Set(orgSkillCatalog.map((x) => x.id)).size, 9);
+assert.equal(orgSkillCatalog.length, 5);
+assert.equal(new Set(orgSkillCatalog.map((x) => x.id)).size, 5);
 for (const skill of orgSkillCatalog) {
   assert.equal(skill.runtime_capability, "prompt-only");
   assert.equal(skill.consumesSlot, false);

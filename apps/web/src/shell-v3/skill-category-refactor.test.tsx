@@ -157,7 +157,8 @@ it("switches the four skill-center sources and keeps official counts above zero"
     expect(host.textContent).toContain("企业规范设计技能");
     expect(host.textContent).toContain("管理员专属");
     expect(host.textContent).toContain("组织技能");
-    expect(host.textContent).toContain("多席任务交接与成果验收");
+    expect(host.textContent).toContain("招投标文件拆解与防废标核查");
+    expect(host.textContent).not.toContain("多席任务交接与成果验收");
     expect(host.textContent).toContain("自由选配");
   });
   expect(host.textContent).not.toContain("需求理解与澄清");
@@ -184,6 +185,11 @@ it("classifies hosted enterprise uploads and trained skills onto the unified bad
 });
 
 it("groups the bot add-skill catalog by 官方 / 企业 / 自建 / 自训练", async () => {
+  const office = [
+    { skill: "builtin:office:ppt-publication-deck", name: "演示文稿与出版物级汇报页" },
+    { skill: "builtin:office:sales-visit-review", name: "客户拜访与销售跟进复盘" },
+    { skill: "builtin:office:resume-screen-interview", name: "招聘简历快筛与实操面试题生成" },
+  ];
   const hash = `04fde1472961${"a".repeat(52)}`;
   request.mockImplementation(async (_input, init) =>
     init?.method === "POST"
@@ -194,6 +200,7 @@ it("groups the bot add-skill catalog by 官方 / 企业 / 自建 / 自训练", a
       : Response.json({
           items: [],
           catalog: [
+            ...office.map((item) => ({ ...item, version: hash, sourceKind: "official" })),
             ...ORG_SKILL_PACKS.map((pack) => ({
               skill: pack.id,
               name: "禁止散挂",
@@ -241,9 +248,13 @@ it("groups the bot add-skill catalog by 官方 / 企业 / 自建 / 自训练", a
   expect(host.textContent).not.toMatch(/禁止散挂|旧审校入口/);
   expect(host.textContent).toContain("私人空间共享");
   expect(host.textContent).toContain("激活占 1 槽");
-  const explanation = "多 Bot 组织技能（9 项，随 AI 组织成套加载，不占 5 槽）";
+  for (const { name } of office)
+    expect(host.querySelector('[aria-label="官方技能"]')?.textContent).toContain(name);
+  const explanation = "多 Bot 组织技能（5 项，随 AI 组织成套加载，不占 5 槽）";
   expect(host.textContent).toContain(explanation);
-  const button = [...host.querySelectorAll("button")].find((b) => b.textContent === "添加技能")!;
+  const button = [...host.querySelectorAll("article")]
+    .find((row) => row.textContent?.includes("演示文稿与出版物级汇报页"))!
+    .querySelector("button")!;
   await act(async () => button.click());
   await vi.waitFor(() =>
     expect(document.querySelector('[role="dialog"],[role="alertdialog"]')?.textContent).toContain(
@@ -251,6 +262,9 @@ it("groups the bot add-skill catalog by 官方 / 企业 / 自建 / 自训练", a
     ),
   );
   expect(document.body.textContent).not.toMatch(/禁止散挂|旧审校入口/);
+  expect(document.querySelector('[role="dialog"],[role="alertdialog"]')?.textContent).toContain(
+    "演示文稿与出版物级汇报页",
+  );
   const confirm = [...document.querySelectorAll("button")].find(
     (b) => b.textContent === "确认添加",
   )!;

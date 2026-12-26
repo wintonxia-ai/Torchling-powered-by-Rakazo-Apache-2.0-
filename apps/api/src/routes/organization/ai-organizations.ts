@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Actor } from "@rakazo/contracts";
+import { RETIRED_ORG_SKILL_PACKS } from "@rakazo/contracts";
 import { BOT_TEMPLATES, ClientError } from "@rakazo/core";
 import type { AiTeamLifecycle, Pool, PrismaClient } from "@rakazo/db";
 import {
@@ -122,7 +123,10 @@ const setOrgSkills = z.strictObject({
   action: z.literal("set_org_skills"),
   id: z.uuid(),
   skillIds: z.array(z.string()).max(orgSkillCatalog.length),
-  expectedSkillIds: z.array(z.string()).max(orgSkillCatalog.length).optional(),
+  expectedSkillIds: z
+    .array(z.string())
+    .max(orgSkillCatalog.length + RETIRED_ORG_SKILL_PACKS.length)
+    .optional(),
 });
 
 async function teamSkills(
@@ -170,14 +174,18 @@ async function teamSkills(
         change.skillIds.some((id) => !available.includes(id))
       )
         throw deny();
-      const expected = change.expectedSkillIds;
+      // Older clients may still include retired packs in their read snapshot.
+      const expected = change.expectedSkillIds?.filter(
+        (id) => !RETIRED_ORG_SKILL_PACKS.some((pack) => pack.id === id),
+      );
       if (expected && (ids.length !== expected.length || ids.some((id) => !expected.includes(id))))
         throw new ClientError("CONFLICT", "组织技能已变化，请刷新后重试。");
       const operation = randomUUID();
       let part = 0;
-      for (const item of orgSkillCatalog) {
+      const previous = new Set([...ids, ...team.retired.map((item) => item.id)]);
+      for (const item of [...orgSkillCatalog, ...team.retired]) {
         const enabled = requested.has(item.id);
-        if (enabled === ids.includes(item.id)) continue;
+        if (enabled === previous.has(item.id)) continue;
         await append(
           tx,
           scope,

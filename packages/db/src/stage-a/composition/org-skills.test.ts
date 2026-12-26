@@ -7,17 +7,18 @@ import {
   officeSkillCatalog,
 } from "./office-skills.prompt.js";
 import {
+  allowedOrgSkillIds,
   ORG_TEMPLATE_SKILL_PACKS,
   orgSkillCatalog,
   resolveOrgSkillIds,
 } from "./org-skills.prompt.js";
 import { hasLocalSkillCode, skillExpansionCost, skillLimits } from "./skill-projection.js";
 
-it("keeps the nine approved names, seats and read-only prompts separate from bot mounts", () => {
+it("keeps the five approved names, seats and read-only prompts separate from bot mounts", () => {
   expect(orgSkillCatalog.map((x) => [x.id, x.name])).toEqual(
     ORG_SKILL_PACKS.map((x) => [x.id, x.name]),
   );
-  expect(new Set(orgSkillCatalog.map((x) => x.id)).size).toBe(9);
+  expect(new Set(orgSkillCatalog.map((x) => x.id)).size).toBe(5);
   for (const pack of orgSkillCatalog) {
     expect(resolveSkillGovernanceMeta(pack.id)).toMatchObject({
       mountPolicy: "org_skill",
@@ -61,20 +62,27 @@ it("preserves legacy reads and applies the approved redirects only to discovery"
   );
 });
 it("applies the latest override per ID without granting unknown or evolution-only recipes", () => {
-  const keys = Object.keys(ORG_TEMPLATE_SKILL_PACKS);
-  expect(keys).toEqual(["O01", "O02", "O03", "O04", "O05", "O06", "O07", "O08", "evolution"]);
-  for (const key of keys) {
-    const ids = resolveOrgSkillIds(key === "evolution" ? "evolution" : "custom", key, []);
-    expect(ids.length).toBeGreaterThan(0);
-    expect(new Set(ids)).toEqual(new Set(ORG_TEMPLATE_SKILL_PACKS[key]));
-  }
-  const [evolution, review, handoff, deck] = orgSkillCatalog.map((x) => x.id) as [
-    string,
-    string,
-    string,
-    string,
-    ...string[],
-  ];
+  const evolution = "builtin:org:evolution-regression-loop";
+  const review = "builtin:torchling:dual-bot-red-blue-review";
+  const bid = "builtin:org:bid-dissection-audit";
+  const contract = "builtin:org:contract-diff-redline";
+  const finance = "builtin:org:finance-expense-audit";
+  expect(allowedOrgSkillIds("evolution")).toEqual([evolution]);
+  expect(allowedOrgSkillIds("custom")).toEqual([review, bid, contract, finance]);
+  const templates = {
+    O01: [review],
+    O02: [review],
+    O03: [review],
+    O04: [review, contract, finance],
+    O05: [review],
+    O06: [review, finance],
+    O07: [review, bid, contract],
+    O08: [review],
+    evolution: [evolution],
+  };
+  expect(ORG_TEMPLATE_SKILL_PACKS).toEqual(templates);
+  for (const [key, ids] of Object.entries(templates))
+    expect(resolveOrgSkillIds(key === "evolution" ? "evolution" : "custom", key, [])).toEqual(ids);
   const state = (skill: string, enabled: boolean) => ({
     skill,
     detail: JSON.stringify({ state: enabled ? "enabled" : "disabled" }),
@@ -82,17 +90,17 @@ it("applies the latest override per ID without granting unknown or evolution-onl
   expect(
     resolveOrgSkillIds("custom", "O01", [
       state(review, false),
-      state(deck, true),
-      state(handoff, true),
+      state(contract, true),
+      state(bid, true),
+      state("builtin:org:ppt-outline-deck", true),
+      state("builtin:org:multi-seat-handoff-acceptance", true),
       state(evolution, true),
     ]),
-  ).toEqual([handoff, deck]);
+  ).toEqual([bid, contract]);
   expect(
-    resolveOrgSkillIds("custom", null, [state(deck, true), state("builtin:org:forged", true)]),
-  ).toEqual([deck]);
-  expect(resolveOrgSkillIds("coding", null, [{ skill: review, detail: "invalid" }])).toEqual([
-    handoff,
-  ]);
-  expect(resolveOrgSkillIds("evolution", "O01", [state(deck, true)])).toEqual([evolution]);
+    resolveOrgSkillIds("custom", null, [state(bid, true), state("builtin:org:forged", true)]),
+  ).toEqual([bid]);
+  expect(resolveOrgSkillIds("coding", null, [{ skill: review, detail: "invalid" }])).toEqual([]);
+  expect(resolveOrgSkillIds("evolution", "O01", [state(bid, true)])).toEqual([evolution]);
   expect(resolveOrgSkillIds("custom", "constructor", [])).toEqual([]);
 });

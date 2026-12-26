@@ -1,13 +1,10 @@
 import { generateKeyPairSync, randomUUID } from "node:crypto";
 import type { SecretStore } from "@rakazo/adapter-kit";
+import { runtimeBot, runtimePosition } from "@rakazo/adapters/stage-a";
 import { createDb, createPool, runAsTenant } from "@rakazo/db";
-import { bindScope, liveSkillProjection } from "@rakazo/db/stage-a";
+import { append, bindScope, liveSkillProjection } from "@rakazo/db/stage-a";
 import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  runtimeBot,
-  runtimePosition,
-} from "../../../../../packages/adapters/src/stage-a/composition/runtime-defaults.js";
 import type { Docs } from "../torchling-documents/acl-and-tickets.js";
 import { install } from "../torchling-documents/acl-and-tickets.js";
 import { mountFileSpaces } from "../torchling-file-spaces/index.js";
@@ -173,7 +170,7 @@ describe.runIf(port)("Wave 4D tenant routes", () => {
     const { team, seats } = await create(3);
     const solo = await create(1);
     const path = "ai-organizations";
-    const deck = "builtin:org:ppt-outline-deck";
+    const bid = "builtin:org:bid-dissection-audit";
     const review = "builtin:torchling:dual-bot-red-blue-review";
     const set = (
       skillIds: string[],
@@ -203,17 +200,27 @@ describe.runIf(port)("Wave 4D tenant routes", () => {
         }),
       );
     };
-    expect((await set([deck], solo.team)).status).toBe(403);
-    expect((await set([deck], team, home)).status).toBe(403);
-    expect((await set([deck], team, team.space_id, true)).status).toBe(403);
+    expect((await set([bid], solo.team)).status).toBe(403);
+    expect((await set([bid], team, home)).status).toBe(403);
+    expect((await set([bid], team, team.space_id, true)).status).toBe(403);
+    const retired = [
+      "builtin:org:multi-seat-handoff-acceptance",
+      "builtin:org:ppt-outline-deck",
+      "builtin:org:sales-visit-review",
+      "builtin:org:resume-screen-interview",
+    ];
     for (const invalid of [
+      ...retired,
+      "builtin:office:ppt-publication-deck",
+      "builtin:office:sales-visit-review",
+      "builtin:office:resume-screen-interview",
       "builtin:org:unknown",
       "builtin:org:evolution-regression-loop",
       "builtin:office:live-meeting",
       "builtin:evolution:independent-eval",
-      deck,
+      bid,
     ]) {
-      expect((await set([deck, invalid])).status, invalid).toBe(403);
+      expect((await set([bid, invalid])).status, invalid).toBe(403);
     }
     const events = () =>
       q(
@@ -223,11 +230,17 @@ describe.runIf(port)("Wave 4D tenant routes", () => {
         "org-skills:" + team.id,
       );
     expect(await events()).toHaveLength(0);
-    const saved = await set([deck, review]);
+    const saved = await set([bid, review]);
     const data = await saved.json();
     expect(saved.status, JSON.stringify(data)).toBe(200);
-    expect(data.orgSkillIds).toEqual([review, deck]);
-    expect((await set([deck, review])).status).toBe(200);
+    expect(data.orgSkillIds).toEqual([review, bid]);
+    expect(data.availableOrgSkillIds).toEqual([
+      review,
+      bid,
+      "builtin:org:contract-diff-redline",
+      "builtin:org:finance-expense-audit",
+    ]);
+    expect((await set([bid, review])).status).toBe(200);
     expect(await events()).toHaveLength(2);
     expect((await set([], team, team.space_id, false, [])).status).toBe(409);
     const res = await runAsTenant(actor, () => app.request("/api/v1/torchling/" + path));
@@ -235,7 +248,7 @@ describe.runIf(port)("Wave 4D tenant routes", () => {
     expect(res.status, JSON.stringify(listing)).toBe(200);
     expect(listing.items.find((row: { id: string }) => row.id === team.id).orgSkillIds).toEqual([
       review,
-      deck,
+      bid,
     ]);
     const live = async () => {
       const tx = await runtime.pool.connect();
@@ -258,8 +271,8 @@ describe.runIf(port)("Wave 4D tenant routes", () => {
             runtimeSkills.some((x) => x.skill === pack.skill && x.version === pack.version),
           ).toBe(true);
         }
-        expect(runtimeSkills.filter((x) => x.skill === review || x.skill === deck)).toHaveLength(
-          projection.projection.orgSkills.filter((x) => x.skill === review || x.skill === deck)
+        expect(runtimeSkills.filter((x) => x.skill === review || x.skill === bid)).toHaveLength(
+          projection.projection.orgSkills.filter((x) => x.skill === review || x.skill === bid)
             .length,
         );
         return projection;
@@ -268,11 +281,40 @@ describe.runIf(port)("Wave 4D tenant routes", () => {
         tx.release();
       }
     };
+    const legacy = await admin.connect();
+    try {
+      const scope = {
+        orgId: org,
+        userId: uid,
+        spaceId: team.space_id,
+        botId: team.id,
+        threadId: team.id,
+        channel: "native" as const,
+      };
+      for (const id of retired)
+        await append(
+          legacy,
+          scope,
+          "org-skills:" + team.id,
+          randomUUID(),
+          "org-skill",
+          { id, rev: "1", digest: "a".repeat(64) },
+          JSON.stringify({ state: "enabled" }),
+        );
+    } finally {
+      legacy.release();
+    }
     const loaded = await live();
-    expect(loaded.projection.orgSkills.map((x) => x.skill)).toEqual([review, deck]);
-    expect(loaded.readable.some((x) => x.skill === deck)).toBe(true);
+    expect(loaded.projection.orgSkills.map((x) => x.skill)).toEqual([review, bid]);
+    expect(loaded.readable.some((x) => x.skill === bid)).toBe(true);
+    const cleaned = await set([review, bid], team, team.space_id, false, [review, bid, ...retired]);
+    expect(cleaned.status).toBe(200);
+    const closed = (await events()).slice(6);
+    expect(closed.map((e) => [e.object_ref, JSON.parse(e.detail_ref).state])).toEqual(
+      retired.map((id) => [id, "disabled"]),
+    );
     expect((await set([])).status).toBe(200);
-    expect((await events()).slice(2).map((x) => JSON.parse(x.detail_ref).state)).toEqual([
+    expect((await events()).slice(10).map((x) => JSON.parse(x.detail_ref).state)).toEqual([
       "disabled",
       "disabled",
     ]);
@@ -288,11 +330,11 @@ describe.runIf(port)("Wave 4D tenant routes", () => {
       team.id,
       randomUUID(),
       home,
-      JSON.stringify({ kind: "platform", family: "ai-org-templates", id: "O08" }),
+      JSON.stringify({ kind: "platform", family: "ai-org-templates", id: "O07" }),
       "a".repeat(64),
     );
     expect((await live()).projection.orgSkills.map((x) => x.skill)).toEqual([
-      "builtin:org:multi-seat-handoff-acceptance",
+      "builtin:org:contract-diff-redline",
     ]);
     expect((await set([])).status).toBe(200);
     expect((await live()).projection.orgSkills).toEqual([]);

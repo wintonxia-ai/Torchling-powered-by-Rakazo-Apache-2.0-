@@ -1,4 +1,8 @@
-import { ORG_SKILL_PACKS } from "@rakazo/contracts";
+import {
+  ORG_SKILL_PACKS,
+  RETIRED_ORG_SKILL_PACKS,
+  resolveSkillGovernanceMeta,
+} from "@rakazo/contracts";
 import type { Scope } from "@rakazo/contracts/stage-a";
 import { describe, expect, it } from "vitest";
 import type { EvolutionDB } from "../evolution/rollout.js";
@@ -135,9 +139,57 @@ describe("0-SQL on-demand compliant builtin skill mounting", () => {
     expect(JSON.stringify(listing)).not.toMatch(/"body"|"content"/);
   });
 
-  it("blocks all nine organization packs on every direct mutation, even with a forged source", async () => {
+  it("rotates the three optional office skills through the same fifth slot", async () => {
     const db = createFakeDb();
-    for (const { id } of ORG_SKILL_PACKS) {
+    type Ref = { skill: string; version: string; sourceKind: string };
+    const list = async () =>
+      (await botSkillCommand(db, scope, "sid-1", null)) as {
+        revision: number;
+        catalog: Ref[];
+        slotSummary: { used: number };
+      };
+    let previous: Ref | undefined;
+    for (const skill of [
+      "builtin:office:sales-visit-review",
+      "builtin:office:resume-screen-interview",
+      "builtin:office:ppt-publication-deck",
+    ]) {
+      const { catalog, revision, slotSummary } = await list();
+      expect(slotSummary.used).toBe(previous ? 5 : 4);
+      const entry = catalog.find((item) => item.skill === skill)!;
+      expect(entry).toMatchObject({ sourceKind: "official" });
+      expect(resolveSkillGovernanceMeta(skill)).toMatchObject({
+        sourceLane: "official",
+        mountPolicy: "free_select",
+        consumesSlot: true,
+      });
+      const next = { skill, version: entry.version, sourceKind: entry.sourceKind };
+      const command = previous
+        ? {
+            action: "swap" as const,
+            evict: previous,
+            target: { ...next, mode: "mount" as const },
+            expectedRevision: revision,
+          }
+        : { action: "mount", ...next, expectedRevision: revision };
+      expect(await botSkillCommand(db, scope, "sid-1", command)).toMatchObject({
+        state: "enabled",
+      });
+      const { projection, readable } = await liveSkillProjection(db, scope);
+      expect(projection.active).toHaveLength(5);
+      expect(readable.find((x) => x.skill === skill)).toMatchObject({
+        version: entry.version,
+        runtime_capability: "prompt-only",
+      });
+      if (previous) expect(readable.map((x) => x.skill)).not.toContain(previous.skill);
+      previous = next;
+    }
+    expect((await list()).slotSummary.used).toBe(5);
+  });
+
+  it("blocks active and retired organization packs on every direct mutation, even with a forged source", async () => {
+    const db = createFakeDb();
+    for (const { id } of [...ORG_SKILL_PACKS, ...RETIRED_ORG_SKILL_PACKS]) {
       for (const action of ["mount", "resume", "pause", "unbind", "update_params"]) {
         expect(
           await botSkillCommand(db, scope, "sid-1", {

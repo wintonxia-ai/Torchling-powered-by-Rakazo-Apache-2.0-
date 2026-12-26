@@ -1,3 +1,4 @@
+import { ORG_SKILL_PACKS, RETIRED_ORG_SKILL_PACKS } from "@rakazo/contracts";
 import type { Ref, Scope } from "@rakazo/contracts/stage-a";
 import type { PoolClient } from "pg";
 import { append } from "../live/ledger.js";
@@ -105,7 +106,9 @@ export async function threadReadStatuses(db: DB, s: Scope, sid: string, runIds: 
   );
   const result = readStatuses(runIds, events.rows, live);
   const label = (id: string | null) =>
-    officeSkillCatalog.find((s) => s.id === canonicalSkillId(id ?? ""))?.name;
+    officeSkillCatalog.find((s) => s.id === canonicalSkillId(id ?? ""))?.name ??
+    ORG_SKILL_PACKS.find((s) => s.id === id)?.name ??
+    RETIRED_ORG_SKILL_PACKS.find((s) => s.id === id)?.name;
   return {
     reads: result.reads.map((row) => ({ ...row, skillLabel: label(row.skillId) })),
     statuses: result.statuses.map((status) => ({

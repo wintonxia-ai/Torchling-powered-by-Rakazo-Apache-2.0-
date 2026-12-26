@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   classifySkillDisplay,
   ORG_SKILL_PACKS,
+  RETIRED_ORG_SKILL_PACKS,
   resolveSkillGovernanceMeta,
   SKILL_DISPLAY_SEED,
   stripBuiltinSkillName,
@@ -10,6 +11,9 @@ import {
 const officialIds = [
   "builtin:torchling:guide",
   "builtin:Rakazo",
+  "builtin:office:sales-visit-review",
+  "builtin:office:resume-screen-interview",
+  "builtin:office:ppt-publication-deck",
   "builtin:office:meeting-minutes",
   "builtin:office:email-draft",
   "builtin:office:status-report",
@@ -168,18 +172,27 @@ describe("mount policies shared by cards and management", () => {
         consumesSlot: true,
       });
   });
-  it("publishes exactly nine packs, with no standalone evolution seats", () => {
+  it("publishes exactly five packs, with no standalone evolution seats", () => {
     expect(ORG_SKILL_PACKS.map((p) => p.id)).toEqual([
       "builtin:org:evolution-regression-loop",
       "builtin:torchling:dual-bot-red-blue-review",
-      "builtin:org:multi-seat-handoff-acceptance",
-      "builtin:org:ppt-outline-deck",
       "builtin:org:bid-dissection-audit",
       "builtin:org:contract-diff-redline",
-      "builtin:org:sales-visit-review",
       "builtin:org:finance-expense-audit",
+    ]);
+    expect(RETIRED_ORG_SKILL_PACKS.map((p) => p.id)).toEqual([
+      "builtin:org:multi-seat-handoff-acceptance",
+      "builtin:org:ppt-outline-deck",
+      "builtin:org:sales-visit-review",
       "builtin:org:resume-screen-interview",
     ]);
+    for (const { id } of RETIRED_ORG_SKILL_PACKS)
+      expect(classifySkillDisplay({ id, sourceKind: "official" })).toMatchObject({
+        lane: "enterprise",
+        hiddenInCatalog: true,
+        mountPolicy: "org_skill",
+        consumesSlot: false,
+      });
     const packs = SKILL_DISPLAY_SEED.filter(
       (item) => classifySkillDisplay(item).mountPolicy === "org_skill",
     );

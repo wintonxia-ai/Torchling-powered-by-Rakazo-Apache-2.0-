@@ -15,7 +15,7 @@ import {
   mountableBuiltinSkills,
   officeCatalogFor,
 } from "./office-skills.prompt.js";
-import { resolveOrgSkillIds } from "./org-skills.prompt.js";
+import { resolveOrgSkillState } from "./org-skills.prompt.js";
 import {
   isEnterpriseAdmin,
   isEnterpriseStandardEvolutionEnabled,
@@ -441,7 +441,7 @@ export async function loadOrgSkills(db: DB, s: Scope, teamId: string) {
     leader: row.leader,
     seats: row.seats,
     template: row.template,
-    ids: resolveOrgSkillIds(row.kind, row.template, row.overrides),
+    ...resolveOrgSkillState(row.kind, row.template, row.overrides),
   };
 }
 

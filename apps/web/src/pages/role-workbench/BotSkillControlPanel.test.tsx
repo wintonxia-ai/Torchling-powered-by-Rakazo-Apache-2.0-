@@ -147,7 +147,9 @@ it("lists compliant built-in skills in the add picker while filtering privileged
       .click(),
   );
   await vi.waitFor(() => expect(document.body.textContent).toContain("为当前助手添加技能"));
-  expect(document.body.textContent).toContain("专家开会 · 多视角论证会 · 官方");
+  expect(document.querySelector('[aria-label="可用技能"]')?.textContent).toContain(
+    "专家开会 · 多视角论证会，官方",
+  );
   expect(document.body.textContent).not.toContain("进化官 · 归因与改进提案");
   expect(document.body.textContent).not.toContain("工程执行门禁");
   expect(document.body.textContent).not.toContain("治理导航");

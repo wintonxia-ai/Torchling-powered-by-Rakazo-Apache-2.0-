@@ -89,20 +89,6 @@ export const ORG_SKILL_PACKS: readonly SkillDisplaySeed[] = Object.freeze([
     tag: "qa",
   },
   {
-    id: handoff,
-    name: "多席任务交接与成果验收",
-    description: "交付席提交证据，接收席核对交接，验收席复核成果。",
-    lane: "enterprise",
-    tag: "enterprise-norm",
-  },
-  {
-    id: "builtin:org:ppt-outline-deck",
-    name: "演示文稿大纲与汇报页生成",
-    description: "策划主笔席 × 视觉排版席 × 听众/投资人红队席",
-    lane: "enterprise",
-    tag: "design",
-  },
-  {
     id: "builtin:org:bid-dissection-audit",
     name: "招投标文件拆解与防废标核查",
     description: "招标拆解席 × 方案应答席 × 废标红队席",
@@ -117,16 +103,34 @@ export const ORG_SKILL_PACKS: readonly SkillDisplaySeed[] = Object.freeze([
     tag: "enterprise-norm",
   },
   {
-    id: "builtin:org:sales-visit-review",
-    name: "客户拜访与销售跟进复盘",
-    description: "信息提炼席 × 商机诊断席 × 跟进策划席",
+    id: "builtin:org:finance-expense-audit",
+    name: "财务报销、发票与预算异常初审",
+    description: "票据核验席 × 预算对照席 × 合规复核席",
+    lane: "enterprise",
+    tag: "enterprise-norm",
+  },
+]);
+
+// Kept out of discovery and grants. Old event IDs still need their original labels and versions.
+export const RETIRED_ORG_SKILL_PACKS: readonly SkillDisplaySeed[] = Object.freeze([
+  {
+    id: handoff,
+    name: "多席任务交接与成果验收",
+    description: "交付席提交证据，接收席核对交接，验收席复核成果。",
     lane: "enterprise",
     tag: "enterprise-norm",
   },
   {
-    id: "builtin:org:finance-expense-audit",
-    name: "财务报销、发票与预算异常初审",
-    description: "票据核验席 × 预算对照席 × 合规复核席",
+    id: "builtin:org:ppt-outline-deck",
+    name: "演示文稿大纲与汇报页生成",
+    description: "策划主笔席 × 视觉排版席 × 听众/投资人红队席",
+    lane: "enterprise",
+    tag: "design",
+  },
+  {
+    id: "builtin:org:sales-visit-review",
+    name: "客户拜访与销售跟进复盘",
+    description: "信息提炼席 × 商机诊断席 × 跟进策划席",
     lane: "enterprise",
     tag: "enterprise-norm",
   },
@@ -142,6 +146,9 @@ export const ORG_SKILL_PACKS: readonly SkillDisplaySeed[] = Object.freeze([
 const BY_ID: Record<string, { lane: "official" | "enterprise"; tag: SkillBusinessTag }> = {
   "builtin:torchling:guide": { lane: "official", tag: "office-writing" },
   "builtin:Rakazo": { lane: "official", tag: "office-writing" },
+  "builtin:office:sales-visit-review": { lane: "official", tag: "reporting" },
+  "builtin:office:resume-screen-interview": { lane: "official", tag: "research" },
+  "builtin:office:ppt-publication-deck": { lane: "official", tag: "reporting" },
   "builtin:office:meeting-minutes": { lane: "official", tag: "reporting" },
   "builtin:office:email-draft": { lane: "official", tag: "office-writing" },
   "builtin:office:status-report": { lane: "official", tag: "reporting" },
@@ -263,8 +270,6 @@ const REDIRECTS = new Map([
   ["SK-003", "builtin:office:research-verify"],
   ["SK-004", "builtin:torchling:humanizer-zh"],
   ["SK-005", "builtin:office:table-reconcile"],
-  ["SK-103", handoff],
-  ["SK-104", handoff],
   ["SK-301", "builtin:office:task-breakdown"],
   ["SK-302", "builtin:torchling:ui-craft-standard"],
   ["SK-304", "builtin:torchling:qa-five-gate-testing"],
@@ -363,13 +368,14 @@ export function resolveSkillGovernanceMeta(
   const id = knownId(skill.id) ?? knownId(skill.slug) ?? "";
   const canonicalTarget = REDIRECTS.get(id);
   const pack = ORG_SKILL_PACKS.find((item) => item.id === id);
-  const { lane, tag } = pack ?? BY_ID[id] ?? fallbackLane(skill);
+  const retired = RETIRED_ORG_SKILL_PACKS.find((item) => item.id === id);
+  const { lane, tag } = pack ?? retired ?? BY_ID[id] ?? fallbackLane(skill);
   const policy = mountPolicyFor(id, lane, tag);
   const mountPolicy =
     skill.restrictedRoleOnly && (policy === "free_select" || policy === "private_space")
       ? "role_restricted"
       : policy;
-  const hidden = !!canonicalTarget || HIDDEN_SKILL_DRAFT_IDS.includes(id);
+  const hidden = !!retired || !!canonicalTarget || HIDDEN_SKILL_DRAFT_IDS.includes(id);
   const orgPack =
     pack ??
     (mountPolicy === "org_skill"

@@ -11,6 +11,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { QueryUserProvider } from "../lib/query/query";
 import { createQueryRoot } from "../lib/query/query-root.test-support";
 import { SkillCenter } from "./SkillCenter";
+import { collectSkillCenterItems, filterSkillCenterItems } from "./skills/skill-center-model";
 
 vi.mock("../lib/query/follow-stream", () => ({ followStream: () => () => {} }));
 vi.mock("../pages/space/KnowledgeSection", () => ({
@@ -246,6 +247,30 @@ it("hides the three duplicated official skills and keeps one canonical card", as
   expect(list).not.toContain("创建新 Bot");
   expect(list).toContain("技能编写与换版迭代");
   expect(list).not.toContain("技能编写与封装");
+  expect(list).not.toContain("多席任务交接与成果验收");
+});
+
+it("keeps only the new office IDs under official free selection even with stale agent data", () => {
+  const names = [
+    ["sales-visit-review", "客户拜访与销售跟进复盘"],
+    ["resume-screen-interview", "招聘简历快筛与实操面试题生成"],
+    ["ppt-publication-deck", "演示文稿与出版物级汇报页"],
+  ] as const;
+  const agents = names.flatMap(([slug, name]) => {
+    const item = { name, description: name, source: "builtin" as const, readOnly: true };
+    const old = slug === "ppt-publication-deck" ? "ppt-outline-deck" : slug;
+    return [
+      { ...item, id: "builtin:org:" + old },
+      { ...item, id: "builtin:office:" + slug },
+    ];
+  });
+  const items = collectSkillCenterItems({ agents });
+  expect(
+    items.some(({ id }) => agents.some((a) => a.id === id && id.startsWith("builtin:org:"))),
+  ).toBe(false);
+  expect(filterSkillCenterItems(items, "official", "free_select", "").map((x) => x.id)).toEqual(
+    names.map(([slug]) => "builtin:office:" + slug),
+  );
 });
 
 it("moves the selected skill with arrow keys and swaps the inspector in place", async () => {
@@ -299,7 +324,7 @@ it("maps the primary action to the governance tier", async () => {
   expect(inspector().textContent).toContain("去主助手直接体验");
 
   const org = [...host.querySelectorAll('[data-testid="skill-center-list"] button')].find(
-    (button) => button.textContent?.includes("多席任务交接与成果验收"),
+    (button) => button.textContent?.includes("招投标文件拆解与防废标核查"),
   )!;
   await act(async () => (org as HTMLButtonElement).click());
   await act(flush);

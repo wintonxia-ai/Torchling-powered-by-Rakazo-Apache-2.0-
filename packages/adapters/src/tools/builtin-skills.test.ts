@@ -33,8 +33,12 @@ describe("内置技能目录", () => {
       ["builtin:office:qa-checklist", "问题复现与质量验收清单"],
       ["builtin:office:plan-review", "方案与变更独立审校"],
       ["builtin:office:help-guide-writer", "操作指南写作"],
+      ["builtin:office:live-meeting", "在线会议"],
+      ["builtin:office:sales-visit-review", "客户拜访与销售跟进复盘"],
+      ["builtin:office:resume-screen-interview", "招聘简历快筛与实操面试题生成"],
+      ["builtin:office:ppt-publication-deck", "演示文稿与出版物级汇报页"],
       ["builtin:torchling:expert-panel-debate", "专家开会 · 多视角论证会"],
-      ["builtin:torchling:dual-bot-red-blue-review", "双 Bot 正向执行 × 反向审查"],
+      ["builtin:torchling:dual-bot-red-blue-review", "双助手正向执行 × 反向审查（红蓝对抗）"],
       ["builtin:torchling:owner-plain-briefing", "向老板汇报大白话模板"],
       ["builtin:torchling:quote-contract-quick-audit", "报价单与合同风险快审"],
       ["builtin:torchling:engineering-standard", "软件工程开发标准"],
@@ -58,8 +62,16 @@ describe("内置技能目录", () => {
       const parsed = parseSkillMd(skill.content);
       if ("error" in parsed) throw new Error(parsed.error);
       expect(parsed.name).toBe(skill.name);
-      expect(parsed.description.length).toBeLessThanOrEqual(30);
-      expect(parsed.body).toMatch(/1\.[\s\S]+2\./);
+      if (skill.id === "builtin:office:live-meeting") {
+        expect(parsed.description).toBe(
+          "仅在主人手动触发后，根据会议听记和本空间授权资料生成口播摘要与文字卡片",
+        );
+        expect(parsed.body).toContain("未收到主人手动请求时保持静默");
+        expect(parsed.body).toMatch(/spoken_summary[\s\S]+visual_card/);
+      } else {
+        expect(parsed.description.length).toBeLessThanOrEqual(30);
+        expect(parsed.body).toMatch(/1\.[\s\S]+2\./);
+      }
       expect(prompt).not.toContain(parsed.body);
       for (const prefix of ["@", "/"]) {
         const forced = expandSkillReferencesInPrompt(`${prefix}${skill.name}\n处理材料`, records);

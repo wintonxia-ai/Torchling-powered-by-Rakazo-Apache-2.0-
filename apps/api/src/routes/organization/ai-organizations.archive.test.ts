@@ -317,8 +317,11 @@ it.runIf(port)(
             db.release();
           }
         });
+        const loop = "builtin:org:evolution-regression-loop";
+        expect(skills.projection.orgSkills).toMatchObject([{ skill: loop, consumesSlot: false }]);
+        expect(skills.readable.filter((x) => x.skill === loop)).toHaveLength(1);
         if (member.template_id === "BOT-E01") {
-          expect(skills.readable.length).toBeLessThanOrEqual(4);
+          expect(skills.readable.filter((x) => x.skill !== loop).length).toBeLessThanOrEqual(4);
           expect(skills.readable.map((x) => x.skill)).toContain(
             "builtin:evolution:diagnose-propose",
           );
@@ -328,6 +331,7 @@ it.runIf(port)(
             "builtin:evolution:independent-eval",
             "builtin:office:qa-checklist",
             "builtin:office:table-reconcile",
+            loop,
           ]);
         }
       }

@@ -381,7 +381,7 @@ it("reads full organization packs alongside five business slots, never via a dir
   };
   const bindings = [custom("a"), custom("b"), ...orgSkillCatalog];
   const projection = projectSkills(ctx, bindings);
-  expect(projection.orgSkills).toHaveLength(8);
+  expect(projection.orgSkills).toHaveLength(4);
   const review = "builtin:torchling:dual-bot-red-blue-review";
   const redTeam = forRole("J18", {
     spaceKind: "organization",

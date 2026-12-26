@@ -159,6 +159,19 @@
       "harnessSha256": "11a68a1297b13a941a3debaf82ff58242bdacfd62dad4ac9307806de398a7a95"
     },
     {
+      "canonicalId": "builtin:office:ppt-publication-deck",
+      "scope": "L0",
+      "source": "packages/db/src/stage-a/composition/office-skills.prompt.ts",
+      "license": "Apache-2.0",
+      "revision": "1",
+      "sourceSha256": "ed08e538caca21bdfb0f2523b5e7b58c2a13d5c4ac50cf4f5d536bf9148192bd",
+      "runtime_capability": "prompt-only",
+      "slot_family": "ppt-publication-deck",
+      "priority": 3,
+      "cloudSha256": "a6b42b5dfadac9b8f53cb40b22c4518bb31a50774c799d87798c6f30652884db",
+      "harnessSha256": "a6b42b5dfadac9b8f53cb40b22c4518bb31a50774c799d87798c6f30652884db"
+    },
+    {
       "canonicalId": "builtin:office:qa-checklist",
       "scope": "L0",
       "source": "packages/db/src/stage-a/composition/office-skills.prompt.ts",
@@ -183,6 +196,32 @@
       "priority": 3,
       "cloudSha256": "04fde14729611f2a272e830cddf31e6364dc9badb771a90961ea9653dba65b0b",
       "harnessSha256": "04fde14729611f2a272e830cddf31e6364dc9badb771a90961ea9653dba65b0b"
+    },
+    {
+      "canonicalId": "builtin:office:resume-screen-interview",
+      "scope": "L0",
+      "source": "packages/db/src/stage-a/composition/office-skills.prompt.ts",
+      "license": "Apache-2.0",
+      "revision": "1",
+      "sourceSha256": "7b75515229fc99773a6577cf75b0331cf02442b037999650c1579094655511f3",
+      "runtime_capability": "prompt-only",
+      "slot_family": "resume-screen-interview",
+      "priority": 3,
+      "cloudSha256": "2b66a7d19a7f2b9aa75f49a1c92e853860b1a84827d43af7e13b5983f36902d6",
+      "harnessSha256": "2b66a7d19a7f2b9aa75f49a1c92e853860b1a84827d43af7e13b5983f36902d6"
+    },
+    {
+      "canonicalId": "builtin:office:sales-visit-review",
+      "scope": "L0",
+      "source": "packages/db/src/stage-a/composition/office-skills.prompt.ts",
+      "license": "Apache-2.0",
+      "revision": "1",
+      "sourceSha256": "ce79cbe600d4a5dd4dba3bc089c27bce321d3013155600273345a55cceecef2e",
+      "runtime_capability": "prompt-only",
+      "slot_family": "sales-visit-review",
+      "priority": 3,
+      "cloudSha256": "23b1da3ef1d8bdb41a160c3df7ee1f04c0667f0ff916164d5a46b0c7e55385dd",
+      "harnessSha256": "23b1da3ef1d8bdb41a160c3df7ee1f04c0667f0ff916164d5a46b0c7e55385dd"
     },
     {
       "canonicalId": "builtin:office:sculta-3d-parametric-cad",
@@ -287,58 +326,6 @@
       "priority": 3,
       "cloudSha256": "76a6bbeb89829d36a34e41593828a3aafafcb2b7db68e3484141a376b96e0ced",
       "harnessSha256": "76a6bbeb89829d36a34e41593828a3aafafcb2b7db68e3484141a376b96e0ced"
-    },
-    {
-      "canonicalId": "builtin:org:multi-seat-handoff-acceptance",
-      "scope": "L0",
-      "source": "packages/db/src/stage-a/composition/org-skills.prompt.ts",
-      "license": "Apache-2.0",
-      "revision": "1",
-      "sourceSha256": "fb9651d627f5e6efe73d0126df27c2e45808e7bde87f8ff2946cadcbec7ca802",
-      "runtime_capability": "prompt-only",
-      "slot_family": "multi-seat-handoff-acceptance",
-      "priority": 3,
-      "cloudSha256": "f1b1c59abb0911f6dfab37eb9fce63b6fe3bde5ed2c6f545c76d0a1780fef56d",
-      "harnessSha256": "f1b1c59abb0911f6dfab37eb9fce63b6fe3bde5ed2c6f545c76d0a1780fef56d"
-    },
-    {
-      "canonicalId": "builtin:org:ppt-outline-deck",
-      "scope": "L0",
-      "source": "packages/db/src/stage-a/composition/org-skills.prompt.ts",
-      "license": "Apache-2.0",
-      "revision": "1",
-      "sourceSha256": "f89f1dab59483e5ee9ae99b9f9615083a1bd8f4e556fb88397ea51d784045a8e",
-      "runtime_capability": "prompt-only",
-      "slot_family": "ppt-outline-deck",
-      "priority": 3,
-      "cloudSha256": "908ec6eb897ac2224228b7359d5e0dc6fab99454c3cb08070c302d9db5623d92",
-      "harnessSha256": "908ec6eb897ac2224228b7359d5e0dc6fab99454c3cb08070c302d9db5623d92"
-    },
-    {
-      "canonicalId": "builtin:org:resume-screen-interview",
-      "scope": "L0",
-      "source": "packages/db/src/stage-a/composition/org-skills.prompt.ts",
-      "license": "Apache-2.0",
-      "revision": "1",
-      "sourceSha256": "02c742ec534933d3229c53ad5ae2bb64108e1fffd0bab88b2750e56ae419ad38",
-      "runtime_capability": "prompt-only",
-      "slot_family": "resume-screen-interview",
-      "priority": 3,
-      "cloudSha256": "8acb9586da97ad35c2e019371a3dc39fb8a8a050bf65067711df262a801d3bde",
-      "harnessSha256": "8acb9586da97ad35c2e019371a3dc39fb8a8a050bf65067711df262a801d3bde"
-    },
-    {
-      "canonicalId": "builtin:org:sales-visit-review",
-      "scope": "L0",
-      "source": "packages/db/src/stage-a/composition/org-skills.prompt.ts",
-      "license": "Apache-2.0",
-      "revision": "1",
-      "sourceSha256": "724635bebf0ce502413fa31798ca93c70e30fd76738989d03c38e09f0a3e9707",
-      "runtime_capability": "prompt-only",
-      "slot_family": "sales-visit-review",
-      "priority": 3,
-      "cloudSha256": "3ec28dab665d9d29221cb6a903de5f11fbb4ce25d75b076337d8697c729ab73b",
-      "harnessSha256": "3ec28dab665d9d29221cb6a903de5f11fbb4ce25d75b076337d8697c729ab73b"
     },
     {
       "canonicalId": "builtin:torchling:dual-bot-red-blue-review",
