@@ -56,6 +56,7 @@ import { selectedSpaceId } from "../../lib/query/rpc";
 import { errorText } from "../../lib/query/user-error";
 import { AgentSkills } from "../../pages/space/KnowledgeSection";
 import { SkillBadges } from "../../pages/space/skill-card";
+import { authorizedList, keepScopedData } from "../../shell-v3/navigation-cache";
 import { SkillGuide } from "../../stage-a/live/Experience";
 import { Notice } from "../Notice";
 import { TorchlingModal } from "../TorchlingModal";
@@ -166,8 +167,7 @@ function LibraryGuide({ space, back }: { space: string; back: () => void }) {
   const guide = useQuery({
     queryKey: ["torch-skills", user, space, "guide"],
     queryFn: ({ signal }) => request<{ title: string; content: string }>(space, "?guide=1", signal),
-    gcTime: 0,
-    retry: false,
+    ...authorizedList,
   });
   return (
     <div className="space-y-4">
@@ -240,8 +240,8 @@ export function OfficialSkills({
   const list = useQuery({
     queryKey: catalogKey(user, space),
     queryFn: ({ signal }) => request<TorchSkillCatalog>(space, "", signal),
-    retry: false,
-    gcTime: 0,
+    ...authorizedList,
+    placeholderData: keepScopedData(user, space),
   });
   if (guide) return <LibraryGuide space={space} back={() => openGuide(false)} />;
   if (selected)
@@ -458,8 +458,7 @@ function Detail({
         `?${new URLSearchParams({ id: selected.id, version })}`,
         signal,
       ),
-    retry: false,
-    gcTime: 0,
+    ...authorizedList,
   });
   const cache = useQueryClient(),
     queries = useSpaceQueries();

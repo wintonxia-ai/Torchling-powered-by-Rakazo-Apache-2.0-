@@ -2,6 +2,7 @@ import { Button, Input, OptionSelect, SectionHeading, toast } from "@rakazo/ui-w
 import { useQuery } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { useQueryUserId, useSave } from "../../lib/query/query";
+import { authorizedList } from "../../shell-v3/navigation-cache";
 import { Notice } from "../Notice";
 
 const path = "/api/v1/torchling/skill-roles";
@@ -81,8 +82,7 @@ export function RoleBindings({
     list = useQuery({
       queryKey: ["torch-role-skills", user, space, id],
       queryFn: ({ signal }) => roles<Bindings>(space, `?skill=${encodeURIComponent(id)}`, signal),
-      gcTime: 0,
-      retry: false,
+      ...authorizedList,
     });
   const fieldId = useId();
   const [role, setRole] = useState("personal-main"),
@@ -194,9 +194,7 @@ export function BotSkillLoads({ bot, space }: { bot: string; space: string }) {
     report = useQuery({
       queryKey: ["torch-bot-skills", user, space, bot],
       queryFn: ({ signal }) => roles<Report>(space, `?bot=${encodeURIComponent(bot)}`, signal),
-      gcTime: 0,
-      retry: false,
-      refetchOnMount: "always",
+      ...authorizedList,
     });
   return (
     <div>
