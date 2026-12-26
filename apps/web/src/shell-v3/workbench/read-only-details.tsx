@@ -20,8 +20,8 @@ import {
   TabsList,
   TabsTrigger,
 } from "@rakazo/ui-web";
-import { PanelRight, Settings } from "lucide-react";
-import { memo, useContext, useMemo, useState } from "react";
+import { ExternalLink, PanelRight, Settings } from "lucide-react";
+import { memo, useContext, useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { DocumentHostModal } from "../../components/doc-host/DocumentReferencesDrawer";
 import type { FileReference } from "../../components/doc-host/types";
@@ -33,6 +33,7 @@ import { useTeamDirectory } from "../../pages/role-workbench/ai-organizations";
 import { messageCount } from "../../pages/shell/composer/thread-delivery";
 import { ArchiveAiOrgDialog } from "../../pages/torchling/org/ArchiveAiOrgDialog";
 import { WorkflowFocusSummary } from "../../pages/torchling/workflows/AiOrgInternalWorkflowPanel";
+import { useKeepAliveActive } from "../KeepAliveHost";
 import { Slot } from "../Slot";
 import { useWorkspace } from "../workspace-context";
 import type { BotMemoryRpc } from "./BotMemoryListCard";
@@ -46,6 +47,7 @@ import { useWorkbenchDocPane } from "./doc-pane-context";
 import { ContextPanel, PeerPanel } from "./insight-panels";
 import type { ReadStatus } from "./loaded-messages";
 import { readNotice, sessionFiles } from "./loaded-messages";
+import { PersonalGovernanceEntry } from "./personal-governance";
 import {
   ArchivePrivateBot,
   BotPersonaCard,
@@ -109,6 +111,10 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
   const queries = useSpaceQueries();
   const docPane = useWorkbenchDocPane();
   const [drawer, showDrawer] = useState(false);
+  const slotActive = useKeepAliveActive();
+  useEffect(() => {
+    if (!slotActive) showDrawer(false);
+  }, [slotActive]);
   const [previewFile, setPreviewFile] = useState<FileReference | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [activeTab, setActiveTab] = useState("profile");
@@ -508,6 +514,14 @@ export const WorkbenchDetails = memo(function WorkbenchDetails({
                   teamId={card.teamId}
                 />
               )}
+            {personal && !supervision && (snapshot?.threadId ?? bot.threadId) && (
+              <PersonalGovernanceEntry
+                userId={data.uid}
+                spaceId={bot.spaceId}
+                leader={bot.id}
+                threadId={snapshot?.threadId ?? bot.threadId}
+              />
+            )}
             {personal &&
               edit &&
               mine?.isMain === false &&
@@ -602,6 +616,7 @@ function OrganizationActions({
         render={<Link to={`/w/org/ai-orgs?team=${encodeURIComponent(team.id)}`} />}
       >
         组织设置
+        <ExternalLink aria-hidden className="size-3.5" />
       </Button>
       <Button variant="destructive-secondary" size="sm" onClick={() => setOpen(true)}>
         解散 AI 组织

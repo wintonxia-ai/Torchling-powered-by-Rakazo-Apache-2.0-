@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { QueryUserProvider } from "../../lib/query/query";
 import { SpaceTasks } from "./space-tasks";
 import type { Card } from "./target";
 
@@ -94,7 +96,15 @@ beforeEach(async () => {
     },
     { path: "/w/tasks/list", element: <h1>任务详情</h1> },
   ]);
-  await act(async () => root.render(<RouterProvider router={router} />));
+  await act(async () =>
+    root.render(
+      <QueryClientProvider client={new QueryClient()}>
+        <QueryUserProvider value="me">
+          <RouterProvider router={router} />
+        </QueryUserProvider>
+      </QueryClientProvider>,
+    ),
+  );
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -120,19 +130,26 @@ async function open(target: HTMLElement, workId: string) {
 
 it("collapses only an empty board, keeps creation reachable and expands on demand", async () => {
   const renderBoard = () =>
-    act(async () => root.render(<RouterProvider router={router} key={total} />));
+    act(async () =>
+      root.render(
+        <QueryClientProvider client={new QueryClient()}>
+          <QueryUserProvider value="me">
+            <RouterProvider router={router} key={total} />
+          </QueryUserProvider>
+        </QueryClientProvider>,
+      ),
+    );
   total = 0;
   await renderBoard();
   expect(host.textContent).not.toContain("当前范围暂无任务");
   const expand = host.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')!;
   expect(expand.textContent).toContain("展开");
   expect(expand.textContent).toContain("0");
-  expect(host.querySelector('a[aria-label="在当前空间新建任务"]')?.getAttribute("title")).toBe(
+  expect(host.querySelector('button[aria-label="在当前空间新建任务"]')?.getAttribute("title")).toBe(
     "新建任务",
   );
-  expect(host.querySelector('a[aria-label="在当前空间新建任务"]')?.getAttribute("href")).toContain(
-    "mode=create&leadBotId=bot",
-  );
+  expect(host.querySelector('a[aria-label="在当前空间新建任务"]')).toBeNull();
+  expect(host.querySelector('a[href*="mode=create"]')).toBeNull();
   await act(async () => expand.click());
   expect(host.textContent).toContain("当前范围暂无任务");
   expect(expand.getAttribute("aria-expanded")).toBe("true");

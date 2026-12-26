@@ -4,7 +4,6 @@ import { MEETING_CALENDAR_RETURN_PARAM } from "@rakazo/contracts";
 import { BotAvatar, Button, GroupAvatar } from "@rakazo/ui-web";
 import {
   ChevronRight,
-  ClipboardCheck,
   ExternalLink,
   Menu,
   MessageSquarePlus,
@@ -14,30 +13,17 @@ import {
   Repeat,
 } from "lucide-react";
 import type { ReactNode } from "react";
-import {
-  cloneElement,
-  isValidElement,
-  lazy,
-  Suspense,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useParams, useSearchParams } from "react-router-dom";
 import { IconTooltip } from "../../../components/IconTooltip";
 import { WindowChrome } from "../../../components/WindowChrome";
 import { desktopBridge, windowChromeKind } from "../../../lib/platform/desktop";
 import { useEventListener } from "../../../lib/use-event-listener";
-import {
-  useEvolutionAccess,
-  usePersonalEvolutionAccess,
-} from "../../../shell-v3/enterprise-access";
 import { useKeepAliveActive, useKeepAliveRouteSnapshot } from "../../../shell-v3/KeepAliveHost";
 
 const MeetingsDialog = lazy(() => import("../meetings/meetings-dialog"));
 
-/** The floating header over the transcript: navigation, the chat's name, call and governance history. */
+/** The floating header over the transcript: navigation, the chat's name and call controls. */
 export function ChatHeader({
   inGroup,
   active,
@@ -79,8 +65,6 @@ export function ChatHeader({
   newTopicPending?: boolean;
 }) {
   const { t } = useLingui();
-  const evolution = useEvolutionAccess(undefined, active?.spaceId);
-  const personalEvolution = usePersonalEvolutionAccess(undefined, active?.spaceId);
   const macChrome = windowChromeKind(desktopBridge()) === "darwin";
   const header = useRef<HTMLDivElement>(null);
   const embedded = Boolean(embeddedActions);
@@ -205,15 +189,7 @@ export function ChatHeader({
         </Button>
       ) : null}
       {embeddedBot && desktopAction}
-      {isValidElement<{ to?: string; children: ReactNode }>(embeddedActions) &&
-      embeddedActions.type === Link &&
-      typeof embeddedActions.props.to === "string" &&
-      embeddedActions.props.to.startsWith("/w/org/ai-workflow?")
-        ? (embeddedActions.props.to.includes("scope=personal_home")
-            ? personalEvolution
-            : evolution) &&
-          cloneElement(embeddedActions, {}, <ClipboardCheck className="size-5" aria-hidden />)
-        : embeddedActions}
+      {embeddedActions}
       {(phoneCallsEnabled || Boolean(callUnavailableReason)) && !inGroup && active ? (
         callUnavailableReason && !inCall ? (
           <IconTooltip label={callUnavailableReason}>

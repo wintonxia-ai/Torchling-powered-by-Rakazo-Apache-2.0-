@@ -2,7 +2,7 @@ import { Trans } from "@lingui/react/macro";
 import type { Bot } from "@rakazo/contracts";
 import { bestEffort } from "@rakazo/logging/best-effort";
 import { BotAvatar, Button, buttonVariants, toast } from "@rakazo/ui-web";
-import { ClipboardPlus, History, Plus, UsersRound } from "lucide-react";
+import { ClipboardPlus, Plus, UsersRound } from "lucide-react";
 import {
   useCallback,
   useContext,
@@ -53,6 +53,7 @@ import {
   useTopicBoundaryStartSeq,
 } from "./clean-topic";
 import { VisualChatTools } from "./companion-session";
+import { WorkbenchCreateTask } from "./create-task-modal";
 import { MailReference, mailMentionTarget } from "./MailReference";
 import { withOrgCreator } from "./OrgCreator";
 import { StreamConnectionBanner } from "./StreamConnectionBanner";
@@ -125,19 +126,21 @@ function AssignWork({ uid, card }: { uid: string; card: Card }) {
   const target = board.data?.data;
   const allowed =
     !board.isError && !board.revoked && target?.available && target.spaceId === card.spaceId;
+  const [creating, setCreating] = useState(false);
+  if (!allowed) return <AssignLink />;
   return (
-    <AssignLink
-      to={
-        allowed
-          ? "/w/tasks?" +
-            new URLSearchParams({
-              spaceId: card.spaceId,
-              mode: "create",
-              leadBotId: card.botId,
-            })
-          : undefined
-      }
-    />
+    <>
+      <Button type="button" onClick={() => setCreating(true)}>
+        <ClipboardPlus className="size-4" />
+        交办一项工作
+      </Button>
+      <WorkbenchCreateTask
+        spaceId={card.spaceId}
+        leadBotId={card.botId}
+        open={creating}
+        onClose={() => setCreating(false)}
+      />
+    </>
   );
 }
 
@@ -661,24 +664,7 @@ export function WorkbenchChatArea({
                     </>
                   ) : null
                 }
-                embeddedActions={
-                  embedded && personal && active ? (
-                    <Link
-                      aria-label="治理提案与审计记录"
-                      title="治理提案与审计记录"
-                      className="grid size-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-accent hover:text-foreground sm:size-9"
-                      state={{ userId, leader: active.id, threadId: active.threadId }}
-                      to={
-                        "/w/org/ai-workflow?" +
-                        new URLSearchParams({ scope: "personal_home", spaceId: active.spaceId })
-                      }
-                    >
-                      <History className="size-5" aria-hidden />
-                    </Link>
-                  ) : (
-                    embedded
-                  )
-                }
+                embeddedActions={embedded}
                 inGroup={inGroup}
                 active={active}
                 activeGroup={activeGroup}

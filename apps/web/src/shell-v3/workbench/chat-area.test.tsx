@@ -71,7 +71,8 @@ it("offers a single welcome card and each suggestion to the active draft without
     expect(title?.closest('button,a,[role="button"],[tabindex]')).toBeNull();
     expect(title?.querySelector("button,a,[tabindex]")).toBeNull();
     expect(el.querySelector('[data-testid="bot-settings-trigger"]')).toBeNull();
-    expect(el.querySelector('a[href="/w/tasks"]')?.textContent).toContain("交办一项工作");
+    expect(el.textContent).toContain("交办一项工作");
+    expect(el.querySelector('a[href*="mode=create"]')).toBeNull();
     expect(el.querySelector('a[href="/w/messages"]')?.textContent).toContain("加入团队协作");
     const prompts = ["整理本周风险清单", "查看待验收任务", "总结今天的空间产物"];
     for (const prompt of prompts) {
@@ -109,8 +110,10 @@ it("offers a single welcome card and each suggestion to the active draft without
       );
     await welcome();
     expect(
-      el.querySelector('a[href="/w/tasks?spaceId=home&mode=create&leadBotId=main"]'),
-    ).toBeTruthy();
+      [...el.querySelectorAll("button")].some((button) => button.textContent === "交办一项工作"),
+    ).toBe(true);
+    expect(el.querySelector('a[href*="mode=create"]')).toBeNull();
+    expect(el.querySelector('a[aria-label="治理提案与审计记录"]')).toBeNull();
     insight.data.data.spaceId = "another";
     await welcome();
     expect(el.querySelector('a[href*="mode=create"]')).toBeNull();

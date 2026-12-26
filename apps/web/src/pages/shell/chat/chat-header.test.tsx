@@ -7,7 +7,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { act } from "react";
 import type { Root } from "react-dom/client";
 import { createRoot } from "react-dom/client";
-import { Link, MemoryRouter } from "react-router-dom";
+import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EnterpriseAccess } from "../../../shell-v3/enterprise-access";
 
@@ -116,14 +116,14 @@ afterEach(() => {
 });
 
 it.each([
-  ["member", true, true],
-  ["admin", false, false],
-  ["owner", true, true],
-  ["admin", true, true],
-  ["denied", true, false],
+  ["member", true],
+  ["admin", false],
+  ["owner", true],
+  ["admin", true],
+  ["denied", true],
 ] as const)(
-  "ADM-10/TLP1-07 %s evolution=%s gates the audit link and removes the gift",
-  (role, enabled, shown) => {
+  "ADM-10/TLP1-07 %s evolution=%s keeps the chat header free of the unlabeled audit jump",
+  (role, enabled) => {
     billing.status = { referral: { url: "https://example.test/", rewards: 1 } };
     act(() =>
       root.render(
@@ -137,11 +137,7 @@ it.each([
             }}
           >
             <ChatHeader
-              embeddedActions={
-                <Link to="/w/org/ai-workflow?scope=personal_home" aria-label="治理提案与审计记录">
-                  旧图标
-                </Link>
-              }
+              embeddedActions
               inGroup={false}
               active={{ id: "b", spaceId: "private", name: "助手", color: BOT_COLORS[0] } as Bot}
               activeGroup={undefined}
@@ -159,8 +155,8 @@ it.each([
       ),
     );
     expect(gift()).toBeNull();
-    expect(Boolean(container.querySelector('a[aria-label="治理提案与审计记录"] svg'))).toBe(shown);
-    expect(container.textContent).not.toContain("旧图标");
+    expect(container.querySelector('a[aria-label="治理提案与审计记录"]')).toBeNull();
+    expect(container.querySelector('a[href*="/w/org/ai-workflow"]')).toBeNull();
   },
 );
 function renderHeader({ inGroup = false } = {}) {
@@ -253,15 +249,7 @@ it("UX-2026-B2-09 preserves readable main bot title width and >=32px controls on
       <MemoryRouter>
         <EnterpriseAccess.Provider value={{ uid: "u1", admin: true, evolutionEnabled: true }}>
           <ChatHeader
-            embeddedActions={
-              <Link
-                to="/w/org/ai-workflow?scope=personal_home"
-                aria-label="治理提案与审计记录"
-                className="grid size-8 shrink-0 place-items-center"
-              >
-                历史
-              </Link>
-            }
+            embeddedActions
             inGroup={false}
             active={
               {

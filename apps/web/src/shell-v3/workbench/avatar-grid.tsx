@@ -1,5 +1,5 @@
 import { BotAvatar, Button } from "@rakazo/ui-web";
-import { Building2, ChevronDown, ChevronRight, Plus, Settings, Star } from "lucide-react";
+import { Building2, ChevronDown, ChevronRight, ExternalLink, Plus, Star } from "lucide-react";
 import { useEffect, useId, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { BotPreview } from "./bot-preview";
@@ -195,12 +195,12 @@ export function AvatarGrid({
                   <Button
                     size="icon-xs"
                     variant="ghost"
-                    aria-label="管理组织"
-                    title={`管理组织「${name}」`}
+                    aria-label="前往组织管理页"
+                    title={`前往组织管理页「${name}」`}
                     nativeButton={false}
                     render={<Link to={`/w/org/ai-orgs?team=${encodeURIComponent(id.slice(5))}`} />}
                   >
-                    <Settings />
+                    <ExternalLink />
                   </Button>
                 )}
               {id === "personal" && create}

@@ -8,6 +8,7 @@ import type { WorkProjection } from "../../pages/torchling/tasks/types";
 import { taskUrl, useDeskTranscript } from "../../pages/torchling/tasks/wave5/DynamicWorkCard";
 import { WorkDualStatusPill } from "../../pages/torchling/tasks/wave5/WorkDualStatusPill";
 import { useOverview } from "../../pages/torchling/tasks/wave5/work-overview-api";
+import { WorkbenchCreateTask } from "./create-task-modal";
 import { previewText } from "./service-previews";
 import type { Card } from "./target";
 import { useTaskSplit } from "./task-split";
@@ -40,6 +41,7 @@ export function SpaceTasks({ uid, card }: { uid: string; card: Card }) {
   const location = useLocation();
   const [filter, choose] = useState<Filter>("all");
   const [offset, page] = useState(0);
+  const [creating, setCreating] = useState(false);
   const query = useInsight<Board>(
     {
       uid,
@@ -111,15 +113,24 @@ export function SpaceTasks({ uid, card }: { uid: string; card: Card }) {
               {split.collapsed ? "展开" : "收起"}
             </span>
           </button>
-          {data?.available && (
-            <Link
-              to={`${base}&mode=create&leadBotId=${encodeURIComponent(card.botId)}`}
+          {data?.available && !query.revoked && data.spaceId === card.spaceId && (
+            <button
+              type="button"
               title="新建任务"
               aria-label="在当前空间新建任务"
               className="cursor-pointer rounded-lg bg-card p-1.5 text-tone-gold hover:bg-tone-gold/10"
+              onClick={() => setCreating(true)}
             >
               <Plus className="size-4" />
-            </Link>
+            </button>
+          )}
+          {data?.available && !query.revoked && data.spaceId === card.spaceId && (
+            <WorkbenchCreateTask
+              spaceId={data.spaceId}
+              leadBotId={card.botId}
+              open={creating}
+              onClose={() => setCreating(false)}
+            />
           )}
         </div>
         {split.collapsed ? null : data?.available ? (
