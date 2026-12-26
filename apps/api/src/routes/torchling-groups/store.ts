@@ -11,7 +11,7 @@ export async function authorize(
   const {
     rows: [actor],
   } = await tx.query<Person & { can_create: boolean; ai_org: boolean; project_space: boolean }>(
-    `SELECT p.*, v.kind IN ('shared','project','ai-organization') AS can_create,
+    `SELECT p.*, v.kind IN ('shared','project') AS can_create,
        v.kind='ai-organization' AS ai_org, v.kind='project' AS project_space
      FROM torchling_governance.group_people($1,$2,$3) p
      LEFT JOIN torchling_governance.visible_workspaces($1,$3) v ON v.id=$2
@@ -59,7 +59,7 @@ export async function lockGroup(ctx: Context, id: string, write: boolean) {
      FROM locked`,
     [ctx.org, ctx.spaceId, id, ctx.userId],
   );
-  check(g, 404);
+  check(g && (!ctx.aiOrganization || g.next_seq > 0), 404);
   return g;
 }
 

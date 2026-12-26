@@ -46,6 +46,7 @@ async function summaries(ctx: Context, locked: string[]) {
        AND p.subject_id=$3 AND p.member_key=$4 AND p.left_at IS NULL AND p.revoked_at IS NULL
        AND torchling_governance.project_group_period_valid(p.org,p.space_id,p.subject_id,p.joined_at) IS TRUE
      WHERE c.org=$1 AND c.space_id=$2 AND c.group_id=ANY($5::text[])
+       ${ctx.aiOrganization ? "AND c.next_seq > 0" : ""}
        AND (p.participant_id IS NOT NULL OR EXISTS (
          SELECT 1 FROM torchling_governance.group_readable_messages m WHERE m.group_id=c.group_id))
      ORDER BY coalesce(p.pinned,false) DESC,c.created_at DESC,c.group_id`,
@@ -122,7 +123,7 @@ export async function list(ctx: Context) {
     me: ctx.me,
     space: ctx.space,
     items: locked.length ? await summaries(ctx, locked) : [],
-    invitations: locked.length ? await pending(ctx, locked, true) : [],
+    invitations: !ctx.aiOrganization && locked.length ? await pending(ctx, locked, true) : [],
   };
 }
 
@@ -163,7 +164,8 @@ export async function roster(ctx: Context, g: Group) {
 export async function detail(ctx: Context, g: Group) {
   const [group] = await summaries(ctx, [g.group_id]);
   check(group, 404);
-  const canManage = g.management_frozen === false && manager(group.role);
+  const writable = !ctx.aiOrganization && group.active;
+  const canManage = !ctx.aiOrganization && g.management_frozen === false && manager(group.role);
   return {
     me: ctx.me,
     space: ctx.space,
@@ -173,12 +175,12 @@ export async function detail(ctx: Context, g: Group) {
     members: group.active ? await roster(ctx, g) : [],
     pending: canManage ? await pending(ctx, [g.group_id], false) : [],
     permissions: {
-      canSend: group.active,
-      canPause: group.active && !g.management_frozen && (canManage || !!g.space_manager),
+      canSend: writable,
+      canPause: writable && !g.management_frozen && (canManage || !!g.space_manager),
       canInviteHuman: canManage,
       canManage,
       canSetRole: canManage && group.role === "owner",
-      canLeave: group.active && group.role !== "owner",
+      canLeave: writable && group.role !== "owner",
     },
   };
 }
@@ -202,6 +204,7 @@ export async function botCount(ctx: Context, g: Group) {
 
 export async function options(ctx: Context, g: Group) {
   const current = await member(ctx, g);
+  if (ctx.aiOrganization) return { humans: [], bots: [], ownPrivateBots: [], shares: [] };
   const open = g.management_frozen === false;
   const humans =
     open && manager(current.role)

@@ -19,13 +19,11 @@ import {
   loadOrgSkills,
   orgSkillCatalog,
 } from "@rakazo/db/stage-a";
-import { getLogger } from "@rakazo/logging";
 import type { Hono } from "hono";
 import { z } from "zod";
 import { parseJson } from "../../http/http-body.js";
 import { requestBodyLimit } from "../../http/request-body-limit.js";
 import { mountOrganizationConfirmation } from "../stage-a/live/org-confirm.js";
-import { ensureOrganizationGroup } from "../torchling-groups/index.js";
 import { orgSkillRecommendation } from "../torchling-org/public-library/extended-presets.js";
 import { checkTemplate, templateRef } from "../torchling-org/template-source.js";
 
@@ -512,40 +510,6 @@ export function mountAiOrganizations(
           })),
         };
       });
-      if (groupPool && (op?.action === "create" || op?.action === "rebuild_evolution")) {
-        const teamId = "teamId" in result ? result.teamId : "id" in result ? result.id : undefined;
-        if (typeof teamId === "string") {
-          try {
-            // Rebuild returns the committed space. Resolve it for creation, including on replay.
-            const team =
-              op.action === "rebuild_evolution" && "spaceId" in result
-                ? result
-                : (
-                    await runAsTenant(
-                      actor,
-                      () => db.$queryRaw<
-                        { spaceId: string }[]
-                      >`SELECT space_id AS "spaceId" FROM torchling_governance.ai_organizations
-             WHERE id=${teamId}::uuid AND org=${company} AND owner_id=${actor.userId}
-              AND request_id=${op.requestId}::uuid AND service_scope='internal'
-              AND archived_at IS NULL AND paused_at IS NULL`,
-                    )
-                  )[0];
-            if (!team || typeof team.spaceId !== "string") throw new Error("Team unavailable");
-            await ensureOrganizationGroup(
-              groupPool,
-              db,
-              { org: company, spaceId: team.spaceId, userId: actor.userId },
-              teamId,
-            );
-          } catch (error) {
-            getLogger().warn("ai_organization.default_group_failed", {
-              teamId,
-              reason: error instanceof Error ? error.name : "unknown",
-            });
-          }
-        }
-      }
       if ("items" in result && result.items) {
         for (const team of result.items) {
           const [access] = await runAsTenant(

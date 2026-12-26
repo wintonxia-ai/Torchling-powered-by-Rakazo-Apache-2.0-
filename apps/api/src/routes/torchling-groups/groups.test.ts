@@ -89,7 +89,12 @@ function fixture(respond: Respond) {
   return { ctx, query, release };
 }
 
-function http(respond: Respond, loggedIn = true, who = actor, project = false) {
+function http(
+  respond: Respond,
+  loggedIn = true,
+  who = actor,
+  kind: "shared" | "project" | "ai-organization" = "shared",
+) {
   vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
   vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", org);
   const { query, release } = fixture((sql, values) => {
@@ -100,14 +105,17 @@ function http(respond: Respond, loggedIn = true, who = actor, project = false) {
     }
     if (sql.includes("current_setting('app.user_id'")) {
       expect(values).toEqual([org, who.spaceId, who.userId]);
+      expect(sql).toContain("v.kind IN ('shared','project') AS can_create");
+      expect(sql).toContain("v.kind='ai-organization' AS ai_org");
       return [
         {
           id: who.userId,
           name: who.userId,
           member_key: who.userId === userId ? key : target.member_key,
           space_name: space.name,
-          can_create: who.spaceId !== "private",
-          project_space: project,
+          can_create: who.spaceId !== "private" && kind !== "ai-organization",
+          ai_org: kind === "ai-organization",
+          project_space: kind === "project",
         },
       ];
     }
@@ -241,7 +249,7 @@ describe("group HTTP isolation", () => {
         return 1;
       return unexpected(sql);
     };
-    const { app, post } = http(respond, true, actor, true);
+    const { app, post } = http(respond, true, actor, "project");
     expect(await (await app.request(root + "/candidates")).json()).toMatchObject({
       spaceKind: "project",
       bots: [{ id: bot.id, botKind: "project" }, { id: "post" }],
@@ -1026,38 +1034,224 @@ describe("Bot participation", () => {
   });
 });
 
+describe("private AI organization history", () => {
+  const archive = (respond: Respond) => http(respond, true, actor, "ai-organization");
+  const messageId = `tlm_${randomUUID()}`;
+  const invitation = { kind: "human", targetId: target.id };
+
+  it("refuses creation and candidate discovery without consulting the directory", async () => {
+    const { app, post } = archive(unexpected);
+    expect((await post(root, { name: g.name, requestId: randomUUID() })).status).toBe(403);
+    expect((await app.request(`${root}/candidates`)).status).toBe(403);
+  });
+  it("lists only history without provisioning groups or offering invitations on repeated reads", async () => {
+    const empty = { ...g, group_id: `tlg_${randomUUID()}`, next_seq: 0 };
+    const { app } = archive((sql, values) => {
+      if (sql.startsWith("SELECT c.group_id FROM")) return [empty, g];
+      if (sql.startsWith("SELECT c.group_id,c.thread_id")) {
+        expect(values[4]).toEqual([empty.group_id, g.group_id]);
+        expect(sql).toContain("AND c.next_seq > 0");
+        return [{ ...g, role: "owner" }];
+      }
+      return unexpected(sql);
+    });
+    const read = async () => (await app.request(root)).json();
+    const page = await read();
+    expect(page).toMatchObject({ items: [{ groupId: g.group_id }], invitations: [] });
+    expect(await read()).toEqual(page);
+  });
+  it.each(["", "/messages", `/messages/${messageId}`, "/options"])(
+    "hides an empty group at its direct link %s",
+    async (suffix) => {
+      const { app } = archive((sql) =>
+        sql.startsWith("WITH locked") ? [{ ...g, next_seq: 0 }] : unexpected(sql),
+      );
+      const response = await app.request(path + suffix);
+      expect(response.status).toBe(404);
+      expect(await response.json()).toMatchObject({ code: "NOT_FOUND" });
+    },
+  );
+  it.each(["owner", "member"])("returns a read-only roster for a current %s", async (role) => {
+    const { app } = archive((sql) => {
+      if (sql.startsWith("WITH locked")) return [{ ...g, space_manager: true }];
+      if (sql.startsWith("SELECT c.group_id")) return [{ ...g, role }];
+      if (sql.startsWith("SELECT u.id,u.name"))
+        return [{ ...me, role, participant_id: owner.participant_id }];
+      if (sql.includes("group_bots")) return [];
+      if (sql.startsWith("SELECT participant_id")) return [{ ...owner, role }];
+      return unexpected(sql);
+    });
+    const res = await app.request(path);
+    expect(res.status).toBe(200);
+    const result = await res.json();
+    expect(result).toMatchObject({
+      group: { groupId: g.group_id, active: true },
+      members: [{ id: userId, role }],
+      pending: [],
+      permissions: {
+        canSend: false,
+        canManage: false,
+        canInviteHuman: false,
+        canPause: false,
+        canSetRole: false,
+        canLeave: false,
+      },
+    });
+    expect(Object.values(result.permissions).every((v) => v === false)).toBe(true);
+    expect(await (await app.request(`${path}/options`)).json()).toEqual({
+      humans: [],
+      bots: [],
+      ownPrivateBots: [],
+      shares: [],
+    });
+  });
+
+  it("keeps message history and file metadata without revoke or reply retry actions", async () => {
+    const { app } = archive((sql) => {
+      if (sql.startsWith("WITH locked")) return [g];
+      if (sql.startsWith("SELECT m.message_id"))
+        return [
+          {
+            message_id: messageId,
+            seq: 0,
+            body: "\\record.txt",
+            created_at: new Date(0),
+            author_id: userId,
+            display_name: me.name,
+            kind: "human",
+            file_mime: "text/plain",
+            file_size: 42,
+            can_revoke: true,
+            replies: [
+              {
+                id: bot.id,
+                state: "failed",
+                pauseVersion: "0",
+                participant: peer.participant_id,
+                generation: "1.000000",
+              },
+            ],
+          },
+        ];
+      if (sql.includes("group_mentions")) return [];
+      return unexpected(sql);
+    });
+    const page = await app.request(`${path}/messages`);
+    expect(page.status).toBe(200);
+    const { items } = await page.json();
+    expect(items).toMatchObject([
+      {
+        messageId,
+        body: "record.txt",
+        file: { mime: "text/plain", size: 42 },
+        canRevoke: false,
+        replies: [{ state: "failed" }],
+      },
+    ]);
+    expect(items[0].replies[0]).not.toHaveProperty("retry");
+    const direct = await app.request(`${path}/messages/${messageId}`);
+    expect(await direct.json()).toEqual(items[0]);
+  });
+
+  it.each([
+    [`${path}/messages`, input],
+    [
+      `${path}/messages/${messageId}/replies/${peer.participant_id}/regenerate`,
+      { generation: "1.000000" },
+    ],
+    [`${path}/messages/${messageId}/revoke`, {}],
+    [`${path}/pause`, { paused: true }],
+    [
+      `${path}/lifecycle`,
+      {
+        action: "dissolve",
+        expectedVersion: 1,
+        period: owner.participant_id,
+        requestId: randomUUID(),
+        confirmed: true,
+        confirmation: g.name,
+      },
+    ],
+    [`${path}/invite-batch`, { invitees: [invitation] }],
+    [`${path}/invites`, invitation],
+    [`${root}/invites/${pending.invite_id}/accept`, {}],
+    [`${root}/invites/${pending.invite_id}/decline`, {}],
+    [`${root}/invites/${pending.invite_id}/withdraw`, {}],
+    [`${path}/shares`, { botId: bot.id }],
+    [`${path}/shares/${bot.share_id}/revoke`, {}],
+    [`${path}/members/${peer.participant_id}/role`, { role: "admin" }],
+    [`${path}/members/${peer.participant_id}/remove`, {}],
+    [`${path}/members/${peer.participant_id}/revoke`, {}],
+    [`${path}/leave`, {}],
+  ] as const)("denies POST %s before locking or mutating the group", async (url, data) => {
+    const { post, query } = archive(unexpected);
+    const res = await post(url, data);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toMatchObject({ code: "FORBIDDEN" });
+    expect(query.mock.calls.at(-1)?.[0]).toBe("ROLLBACK");
+  });
+
+  it("denies binary uploads before publishing or sending a file", async () => {
+    const { app, query } = archive(unexpected);
+    const res = await app.request(`${path}/files`, {
+      method: "POST",
+      headers: {
+        origin,
+        "content-type": "application/octet-stream",
+        "x-file-name": "file.txt",
+        "x-request-id": randomUUID(),
+      },
+      body: "attachment",
+    });
+    expect(res.status).toBe(403);
+    expect(query.mock.calls.at(-1)?.[0]).toBe("ROLLBACK");
+  });
+  it("blocks direct sends from other modules", async () => {
+    const { ctx } = fixture(unexpected);
+    await expect(send({ ...ctx, aiOrganization: true }, g, input)).rejects.toMatchObject({
+      status: 403,
+    });
+  });
+  it("still lets a current member mark visible history as read", async () => {
+    const { post } = archive((sql, values) => {
+      if (sql.startsWith("WITH locked")) return [g];
+      if (sql.startsWith("SELECT participant_id")) return [owner];
+      if (sql.includes("group_readable_messages")) return 1;
+      if (sql.startsWith("UPDATE torchling_governance.group_participants")) {
+        expect(values).toEqual([g.group_id, owner.participant_id, 0, null, null]);
+        return [{ readSeq: 0, pinned: false, muted: false }];
+      }
+      return unexpected(sql);
+    });
+    const res = await post(`${path}/cursor`, { readSeq: 0 });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ readSeq: 0 });
+  });
+});
+
 describe("collaboration inbox", () => {
-  const path = root + "/inbox";
-  const first = { id: "org-one", teamId: randomUUID(), name: "一组" };
-  const second = { id: "org-two", teamId: randomUUID(), name: "二组" };
-  const project = { id: spaceId, teamId: "", name: "项目" };
-  const seats = ["a", "b", "c", "d"].map((id) => ({
-    ...bot,
-    id,
-    bot_kind: "project",
-    share_id: null,
-  }));
+  const path = `${root}/inbox`;
+  const first = { id: "org-one", teamId: randomUUID(), name: "一组", kind: "ai-organization" };
+  const shared = { id: "shared", name: "共享", kind: "shared" };
+  const project = { id: spaceId, name: "项目", kind: "project" };
   function setup(who = actor, conflict?: string) {
     vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
     vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", org);
     const app = new Hono();
-    const visible = who.userId === userId ? [project, first, second] : [project];
-    const groups = new Map<
-      string,
-      { group_id: string; name: string; dissolved_at: Date | null; members: unknown[] }
-    >();
-    const committed = vi.fn();
+    const visible = who.userId === userId ? [project, first, shared] : [project];
     const directory = vi.fn(async (sql: string, values: string[]) => {
       expect(currentDbContext()).toEqual({ kind: "tenant", spaceId, userId: who.userId });
       expect(values).toEqual([org, who.userId]);
       expect(sql).toContain("visible_workspaces($1,$2)");
-      expect(sql).toContain("kind IN ('shared','project','ai-organization')");
-      return { rows: visible };
+      expect(sql).toContain("WHERE kind IN ('shared','project') ORDER BY id");
+      return { rows: visible.filter((ws) => ws.kind !== "ai-organization") };
     });
     const connect = vi.fn(async () => {
       const current = currentDbContext();
       if (current?.kind !== "tenant" || current.userId !== who.userId) throw Error("wrong tenant");
       const ws = visible.find((w) => w.id === current.spaceId)!;
+      expect(ws.kind).not.toBe("ai-organization");
+      const group = { ...g, group_id: `${ws.id}-group`, name: ws.name, next_seq: 0 };
       let bound = false;
       const { query, release } = fixture((sql, v) => {
         if (/^(BEGIN|SET LOCAL|COMMIT|ROLLBACK)/.test(sql)) return 0;
@@ -1076,64 +1270,24 @@ describe("collaboration inbox", () => {
               space_name: ws.name,
               member_key: key,
               can_create: true,
-              ai_org: !!ws.teamId,
+              ai_org: false,
             },
           ];
         }
-        const existing = groups.get(ws.id);
-        if (sql.includes("ai_org_members")) {
-          expect(ws.teamId).toBeTruthy();
-          expect(v).toEqual([org, ws.id, who.userId, true]);
-          for (const guard of [
-            "a.org=$1",
-            "a.space_id=$2",
-            "a.owner_id=$3",
-            "a.service_scope='internal'",
-            "a.archived_at IS NULL",
-            "a.paused_at IS NULL",
-            "m.link_space_id IS NULL",
-            "NOT EXISTS",
-            "g.request_id=a.id",
-          ])
-            expect(sql).toContain(guard);
-          expect(sql).not.toContain("dissolved_at");
+        if (sql.startsWith("SELECT c.group_id FROM")) {
           if (ws.id === conflict) throw Object.assign(Error("lock"), { code: "55P03" });
-          return existing ? [] : seats.map((s) => ({ ...s, teamId: ws.teamId }));
+          return [group];
         }
-        if (sql.startsWith("INSERT INTO torchling_governance.group_conversations")) {
-          expect(existing).toBeUndefined();
-          expect(v.slice(0, 2)).toEqual([org, ws.id]);
-          expect(v.slice(4)).toEqual([ws.name + " · 协作群", who.userId, ws.teamId]);
-          groups.set(ws.id, {
-            group_id: String(v[2]),
-            name: String(v[4]),
-            dissolved_at: null,
-            members: [],
-          });
-          return 1;
+        if (sql.startsWith("SELECT c.group_id,c.thread_id")) {
+          expect(sql).not.toContain("c.next_seq > 0");
+          return who.userId === userId ? [{ ...group, role: "owner", pinned: ws === shared }] : [];
         }
-        if (sql.startsWith("SELECT participant_id,subject_id")) return [owner];
-        if (sql.startsWith("WITH locked")) return [{ ...g, ...existing }];
-        if (sql.startsWith("SELECT * FROM torchling_governance.group_bots")) return seats;
-        if (sql.includes("AS total")) return [{ total: existing?.members.length }];
-        if (sql.startsWith("INSERT INTO torchling_governance.group_invites"))
-          return [{ expires_at: new Date() }];
-        if (sql.startsWith("INSERT INTO torchling_governance.group_participants")) {
-          expect(v.slice(0, 3)).toEqual([org, ws.id, existing?.group_id]);
-          existing?.members.push(v[3]);
-          return 1;
-        }
-        if (sql.startsWith("UPDATE torchling_governance.group_conversations")) return 1;
-        if (sql.startsWith("SELECT c.group_id FROM"))
-          return existing ? [existing] : ws === project ? [g] : [];
-        if (sql.startsWith("SELECT c.group_id,c.thread_id"))
-          return existing ? [{ ...existing, role: "owner", pinned: ws === first }] : [];
         if (sql.startsWith("WITH people"))
           return ws === project
             ? [{ ...pending, target_id: who.userId, group_name: "项目邀请" }]
             : [];
         if (sql.includes("extract(epoch"))
-          return [{ id: existing?.group_id ?? pending.invite_id, stamp: ws === second ? 2 : 1 }];
+          return [{ id: group.group_id, stamp: ws === project ? 2 : 1 }];
         return unexpected(sql);
       });
       return { query, release };
@@ -1148,13 +1302,15 @@ describe("collaboration inbox", () => {
       session,
       {} as RouterDeps["events"],
     );
-    return { app, pool, session, groups, directory, connect, committed };
+    return { app, pool, session, directory, connect };
   }
 
   it.each(["create", "rebuild_evolution", "applyV2"])(
-    "admits the native seats after a member's %s commits",
+    "does not create a group after %s commits",
     async (action) => {
-      const { app, pool, session, groups, connect, committed } = setup();
+      const { app, pool, session, connect } = setup();
+      const committed = vi.fn();
+      const lookup = vi.fn(async () => [{ spaceId: first.id }]);
       const studio = action === "applyV2";
       const result = studio
         ? { id: first.teamId, space: first.id }
@@ -1166,12 +1322,12 @@ describe("collaboration inbox", () => {
           committed();
           return result;
         },
-        $queryRaw: async () => [{ spaceId: first.id }],
+        $queryRaw: lookup,
       } as unknown as PrismaClient;
       mountAiOrganizations(app, db, origin, session, pool);
       mountTorchlingOrg(app, pool, origin, db, session);
       const command = { action, requestId: randomUUID() };
-      const members = seats.map((s) => ({ name: s.id, template: "BOT-002" }));
+      const members = ["a", "b", "c", "d"].map((name) => ({ name, template: "BOT-002" }));
       const input = studio
         ? {
             ...command,
@@ -1211,49 +1367,35 @@ describe("collaboration inbox", () => {
       });
       expect(response.status).toBe(200);
       if (studio) expect(await response.json()).toMatchObject({ activationPending: true });
-      expect(committed).toHaveBeenCalledBefore(connect);
-      expect(groups.get(first.id)).toMatchObject({
-        name: "一组 · 协作群",
-        members: ["a", "b", "c", "d"],
-      });
+      expect(committed).toHaveBeenCalledOnce();
+      expect(lookup).not.toHaveBeenCalled();
+      expect(connect).not.toHaveBeenCalled();
     },
   );
 
-  it("heals two owned teams from a project and preserves dissolution and seat removal on replay", async () => {
-    const { app, groups } = setup();
-    const read = async () => {
-      const response = await app.request(path);
-      expect(response.status).toBe(200);
-      return response.json();
-    };
-    const page = await read();
-    expect(page).toMatchObject({
+  it("includes empty shared and project groups in pinned order without reading private teams", async () => {
+    const { app, connect } = setup();
+    const response = await app.request(path);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
       me: { id: userId },
       items: [
-        { spaceId: first.id, spaceName: first.name, name: "一组 · 协作群", active: true },
-        { spaceId: second.id, spaceName: second.name, name: "二组 · 协作群", active: true },
+        { spaceId: shared.id, spaceName: shared.name, active: true },
+        { spaceId, spaceName: project.name, active: true },
       ],
       invitations: [{ spaceId, spaceName: project.name, groupName: "项目邀请" }],
     });
-    expect(await read()).toEqual(page);
-    groups.get(first.id)!.dissolved_at = new Date();
-    groups.get(second.id)!.members.pop();
-    expect((await read()).items).toMatchObject([
-      { spaceId: second.id, active: true },
-      { spaceId: first.id, active: false },
-    ]);
-    expect(groups.size).toBe(2);
-    expect(groups.get(second.id)?.members).toEqual(["a", "b", "c"]);
+    expect(connect).toHaveBeenCalledTimes(2);
   });
-  it("continues after one team's lock conflict", async () => {
-    const { app, groups } = setup(actor, first.id);
+  it("continues after one workspace's lock conflict", async () => {
+    const { app } = setup(actor, project.id);
     expect(await (await app.request(path)).json()).toMatchObject({
-      items: [{ spaceId: second.id }],
+      items: [{ spaceId: shared.id }],
+      invitations: [],
     });
-    expect([...groups.keys()]).toEqual([second.id]);
   });
   it("never checks out another member's team or accepts a forged scope or bot credential", async () => {
-    const { app, groups, connect, directory } = setup({ ...actor, userId: target.id });
+    const { app, connect, directory } = setup({ ...actor, userId: target.id });
     for (const header of ["x-rakazo-space-id", "x-api-key", "x-bot-token"])
       expect((await app.request(path, { headers: { [header]: first.id } })).status).toBe(403);
     expect(directory).not.toHaveBeenCalled();
@@ -1263,7 +1405,6 @@ describe("collaboration inbox", () => {
     expect(data.items).toEqual([]);
     expect(JSON.stringify(data)).not.toContain(first.name);
     expect(connect).toHaveBeenCalledTimes(1);
-    expect(groups.size).toBe(0);
     expect((await http(unexpected, false).app.request(path)).status).toBe(401);
   });
 });

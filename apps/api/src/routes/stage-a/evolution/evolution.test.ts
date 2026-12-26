@@ -4,7 +4,6 @@ import type { EvolutionDB } from "@rakazo/db/stage-a";
 import { evolutionDigest } from "@rakazo/db/stage-a";
 import { Hono } from "hono";
 import { expect, it, vi } from "vitest";
-import { mountTorchlingGroups } from "../../torchling-groups/index.js";
 import { capture, cardFields, versionFields } from "./audit.js";
 import {
   evolutionBase,
@@ -611,96 +610,11 @@ it("uses the verified bot result for position confirmations and keeps legacy sub
   }
 });
 
-function inboxFixture() {
+it("replays a confirmed organization proposal without provisioning a group", async () => {
   const app = new Hono();
   const spaceId = "team-space";
-  const seats = Array.from({ length: 4 }, (_, i) => ({
-    id: "seat-" + i,
-    teamId: team,
-    bot_kind: "project",
-    can_invite: true,
-  }));
-  const admitted: unknown[] = [];
-  const group = {
-    group_id: "group",
-    name: "小组 · 协作群",
-    role: "owner",
-    management_frozen: false,
-  };
-  let existing = false;
-  const query = vi.fn(async (sql: string, params: unknown[] = []) => {
-    if (sql.includes("AS ai_org"))
-      return {
-        rows: [
-          { id: "u", member_key: "owner", space_name: "小组", ai_org: true, can_create: true },
-        ],
-      };
-    if (sql.includes("ai_org_members")) {
-      expect(params).toEqual(["o", spaceId, "u", true]);
-      expect(sql).toContain("a.owner_id=$3");
-      expect(sql).toContain("a.paused_at IS NULL");
-      expect(sql).toContain("a.archived_at IS NULL");
-      expect(sql).toContain("m.link_space_id IS NULL");
-      expect(sql).toContain("g.request_id=a.id");
-      expect(sql).not.toContain("dissolved_at");
-      return { rows: existing ? [] : seats };
-    }
-    if (sql.includes("INSERT INTO torchling_governance.group_conversations")) {
-      expect(params.slice(4)).toEqual([group.name, "u", team]);
-      const rowCount = existing ? 0 : 1;
-      existing = true;
-      return { rowCount, rows: [] };
-    }
-    if (sql.includes("INSERT INTO torchling_governance.group_participants"))
-      admitted.push(params[3]);
-    if (sql.includes("INSERT INTO torchling_governance.group_invites"))
-      return { rows: [{ expires_at: new Date() }] };
-    if (sql.includes("AS total")) return { rows: [{ total: admitted.length }] };
-    if (sql.includes("group_bots(")) return { rows: seats };
-    if (
-      sql.includes("FROM torchling_governance.group_conversations") ||
-      sql.includes("SELECT participant_id,subject_id")
-    )
-      return { rows: [group] };
-    return { rows: [] };
-  });
-  const pool = { connect: async () => ({ query, release: vi.fn() }) } as unknown as Pool;
-  mountTorchlingGroups(
-    app,
-    pool,
-    origin,
-    {} as PrismaClient,
-    async () => ({ ...session, actor: { ...session.actor, spaceId } }),
-    {} as never,
-  );
-  return { app, spaceId, admitted, query, pool };
-}
-
-it("repairs a missing organization group once and preserves removed seats on later inbox reads", async () => {
-  vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
-  vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "o");
-  try {
-    const { app, admitted, query } = inboxFixture();
-    const inbox = () => app.request("/api/torchling/groups");
-    expect(await (await inbox()).json()).toMatchObject({
-      items: [{ groupId: "group", active: true }],
-    });
-    expect(admitted).toEqual(["seat-0", "seat-1", "seat-2", "seat-3"]);
-    admitted.pop();
-    expect((await inbox()).status).toBe(200);
-    expect(admitted).toHaveLength(3);
-    expect(
-      query.mock.calls.filter(([sql]) =>
-        sql.includes("INSERT INTO torchling_governance.group_conversations"),
-      ),
-    ).toHaveLength(1);
-  } finally {
-    vi.unstubAllEnvs();
-  }
-});
-
-it("creates the group after a confirmed proposal commits and deduplicates confirmation retries", async () => {
-  const { app, spaceId, pool, query, admitted } = inboxFixture();
+  const connect = vi.fn();
+  const pool = { connect } as unknown as Pool;
   const snapshot = {
     kind: "create_ai_org",
     orgKind: "custom",
@@ -781,16 +695,16 @@ it("creates the group after a confirmed proposal commits and deduplicates confir
         headers,
         body: JSON.stringify({ ...command, diffDigest }),
       });
-    expect(await (await confirm()).json()).toMatchObject({ applied: true, kind: snapshot.kind });
-    expect(committed).toHaveBeenCalledBefore(query);
-    expect(query).toHaveBeenCalledWith(expect.stringContaining("ai_org_members"), [
-      "o",
-      spaceId,
-      session.actor.userId,
-      true,
-    ]);
-    expect((await confirm()).status).toBe(200);
-    expect(admitted).toHaveLength(4);
+    const receipt = await (await confirm()).json();
+    expect(receipt).toMatchObject({
+      applied: true,
+      kind: snapshot.kind,
+      readback: { teamId: team, spaceId },
+      readbackStatus: "verified",
+    });
+    expect(await (await confirm()).json()).toEqual(receipt);
+    expect(committed).toHaveBeenCalledTimes(2);
+    expect(connect).not.toHaveBeenCalled();
   } finally {
     vi.unstubAllEnvs();
   }

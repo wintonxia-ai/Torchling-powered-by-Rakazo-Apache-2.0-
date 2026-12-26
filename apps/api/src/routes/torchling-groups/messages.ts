@@ -13,6 +13,7 @@ import { roster } from "./reads.js";
 import { bump, member } from "./store.js";
 
 export async function send(ctx: Context, g: Group, data: Send, systemMeeting = false) {
+  check(!ctx.aiOrganization, 403);
   check(!g.dissolved_at, 403);
   const sender = await member(ctx, g);
   const { tx, org, spaceId, userId } = ctx;
@@ -239,7 +240,7 @@ export async function messages(
       file:
         fileMeta(links?.get(m.message_id)) ??
         (m.file_mime ? { mime: m.file_mime, size: m.file_size } : undefined),
-      canRevoke: m.can_revoke,
+      canRevoke: !ctx.aiOrganization && m.can_revoke,
       ...(m.replies
         ? {
             replies: await Promise.all(
@@ -250,7 +251,8 @@ export async function messages(
                 ...(r.state === "failed"
                   ? {
                       failureCode: r.failureCode,
-                      ...(m.author_id === ctx.userId &&
+                      ...(!ctx.aiOrganization &&
+                      m.author_id === ctx.userId &&
                       r.pauseVersion === (g.pause_version ?? "0") &&
                       !g.bots_paused &&
                       !g.management_frozen

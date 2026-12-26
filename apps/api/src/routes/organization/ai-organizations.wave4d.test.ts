@@ -9,8 +9,6 @@ import type { Docs } from "../torchling-documents/acl-and-tickets.js";
 import { install } from "../torchling-documents/acl-and-tickets.js";
 import { mountFileSpaces } from "../torchling-file-spaces/index.js";
 import { mountTorchlingGroups } from "../torchling-groups/index.js";
-import { send } from "../torchling-groups/messages.js";
-import { authorize, bots, lockGroup } from "../torchling-groups/store.js";
 import { mountAiOrganizations } from "./ai-organizations.js";
 
 // Same disposable PG15 fixture as ai-organizations.archive, through increment 53.
@@ -368,21 +366,20 @@ describe.runIf(port)("Wave 4D tenant routes", () => {
             team.space_id,
           )
         )[0].n,
-      ).toBe(count + 1);
+      ).toBe(0);
     },
     30000,
   );
-  it("admits the creator and native seats once, queues each mention and excludes other spaces and retired seats", async () => {
-    const { input, team, seats } = await create(4);
-    await create(2);
+  it("keeps the team groupless on creation, replay and repeated reads", async () => {
+    const { input, team } = await create(4);
+    const groups = () =>
+      q(
+        "SELECT group_id FROM torchling_governance.group_conversations WHERE org=$1 AND space_id=$2",
+        org,
+        team.space_id,
+      );
+    expect(await groups()).toEqual([]);
     expect((await post("ai-organizations", input)).status).toBe(200);
-    const groups = await q(
-      "SELECT group_id FROM torchling_governance.group_conversations WHERE org=$1 AND space_id=$2 AND creator_id=$3",
-      org,
-      team.space_id,
-      uid,
-    );
-    expect(groups).toHaveLength(1);
     const spaceId = team.space_id;
     const groupsApp = new Hono();
     mountTorchlingGroups(
@@ -394,83 +391,31 @@ describe.runIf(port)("Wave 4D tenant routes", () => {
       {} as Parameters<typeof mountTorchlingGroups>[5],
     );
     const base = "/api/torchling/groups";
-    const inbox = await groupsApp.request(base);
-    expect(await inbox.json()).toMatchObject({
-      items: [{ groupId: groups[0].group_id, active: true, role: "owner" }],
-    });
-    const candidates = await groupsApp.request(base + "/candidates");
-    const directory = await candidates.json();
-    expect(directory.bots.map((b: { id: string }) => b.id).sort()).toEqual(seats.sort());
-    const detail = await groupsApp.request(base + "/" + groups[0].group_id);
-    expect(await detail.json()).toMatchObject({ botMentionLimit: 16 });
+    for (let i = 0; i < 2; i++) {
+      const res = await groupsApp.request(base);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ items: [], invitations: [] });
+    }
+    expect((await groupsApp.request(base + "/candidates")).status).toBe(403);
     const otherSpace = await groupsApp.request(base, { headers: { "x-rakazo-space-id": home } });
     expect(otherSpace.status).toBe(403);
-    await runAsTenant({ spaceId, userId: uid }, async () => {
-      const tx = await runtime.pool.connect();
-      try {
-        await tx.query("BEGIN");
-        const ctx = await authorize(tx, { org, spaceId, userId: uid }, undefined);
-        const g = await lockGroup(ctx, groups[0].group_id, true);
-        const all = await bots(ctx, g);
-        expect(all.map((b) => b.id).sort()).toEqual(seats.sort());
-        ctx.schedule = vi.fn();
-        for (const b of all) {
-          expect(b.can_invite).toBe(true);
-          expect(b.participant_id).toBeTruthy();
-          await send(ctx, g, {
-            body: "请复核",
-            requestId: randomUUID(),
-            mentions: [{ participantId: b.participant_id!, intent: "mention" }],
-          });
-          g.next_seq++;
-        }
-        expect(ctx.schedule).toHaveBeenCalledTimes(4);
-        await send(ctx, g, {
-          body: "请全席复核",
-          requestId: randomUUID(),
-          mentions: all.map((b) => ({
-            participantId: b.participant_id!,
-            intent: "mention" as const,
-          })),
-        });
-        expect(ctx.schedule).toHaveBeenCalledTimes(8);
-        await tx.query("COMMIT");
-        const retired = seats.find((seat) => seat !== team.leader);
-        await q('UPDATE public.bots SET "archivedAt"=now() WHERE id=$1', retired);
-        await tx.query("BEGIN");
-        expect((await bots(ctx, g)).map((b) => b.id).sort()).toEqual(
-          seats.filter((seat) => seat !== retired),
-        );
-        expect(
-          (
-            await tx.query("SELECT * FROM torchling_governance.group_bots($1,$2,$3)", [
-              randomUUID(),
-              spaceId,
-              g.group_id,
-            ])
-          ).rows,
-        ).toEqual([]);
-      } finally {
-        await tx.query("ROLLBACK");
-        tx.release();
-      }
-    });
+    expect(await groups()).toEqual([]);
   });
-  it("creates and repairs only the signed-in member's default groups across visible spaces", async () => {
+  it("keeps private teams out of both members' inboxes without provisioning groups", async () => {
     const [personal] = await q(
       "SELECT space FROM torchling_governance.personal_workspaces WHERE org=$1 AND uid=$2",
       org,
       other,
     );
     const member = { ...actor, userId: other, spaceId: personal.space };
-    const makeTeam = async (name: string, provision: boolean) => {
+    const makeTeam = async (name: string) => {
       const teams = new Hono();
       mountAiOrganizations(
         teams,
         runtime.prisma,
         origin,
         async () => ({ actor: member, sessionId: other }),
-        provision ? runtime.pool : undefined,
+        runtime.pool,
       );
       const res = await runAsTenant(member, () =>
         teams.request("/api/v1/torchling/ai-organizations", {
@@ -522,26 +467,20 @@ describe.runIf(port)("Wave 4D tenant routes", () => {
       )
         .map((row) => row.space_id)
         .sort();
-    const first = await makeTeam("成员新建", true);
-    const second = await makeTeam("成员存量甲", false);
-    const third = await makeTeam("成员存量乙", false);
-    const expected = [first, second, third].sort();
-    expect(await spaces()).toEqual([first]);
-    expect((await inbox(actor)).some((g) => expected.includes(g.spaceId))).toBe(false);
-    expect(await spaces()).toEqual([first]);
-    const page = await inbox(member);
-    expect(page.map((g) => g.spaceId).sort()).toEqual(expected);
-    expect(page.every((g) => g.spaceName && g.groupId)).toBe(true);
-    expect(await inbox(member)).toEqual(page);
-    expect(await spaces()).toEqual(expected);
-    expect((await inbox(actor)).some((g) => expected.includes(g.spaceId))).toBe(false);
+    const teams = [await makeTeam("成员新建"), await makeTeam("成员存量")];
+    expect(await spaces()).toEqual([]);
+    for (const principal of [actor, member]) {
+      const page = await inbox(principal);
+      expect(page.some((g) => teams.includes(g.spaceId))).toBe(false);
+      expect(await inbox(principal)).toEqual(page);
+    }
+    expect(await spaces()).toEqual([]);
   });
-  it("keeps the organization on group failure and repairs it on retry", async () => {
+  it("never checks out a group connection for creation or retry", async () => {
     const failing = new Hono();
+    const connect = vi.fn().mockRejectedValue(new Error("group unavailable"));
     mountAiOrganizations(failing, runtime.prisma, origin, async () => ({ actor, sessionId: sid }), {
-      connect: async () => {
-        throw new Error("group unavailable");
-      },
+      connect,
     } as unknown as typeof runtime.pool);
     const input = {
       action: "create",
@@ -568,7 +507,8 @@ describe.runIf(port)("Wave 4D tenant routes", () => {
       );
     expect(await groups()).toEqual([]);
     expect(await (await post("ai-organizations", input)).json()).toEqual({ id });
-    expect(await groups()).toEqual([{ request_id: id }]);
+    expect(await groups()).toEqual([]);
+    expect(connect).not.toHaveBeenCalled();
   });
   it("keeps the audit FK check owner-only and rejects even empty ledger updates", async () => {
     const table = "torchling_governance.a_public_bot_ledger_writes";
