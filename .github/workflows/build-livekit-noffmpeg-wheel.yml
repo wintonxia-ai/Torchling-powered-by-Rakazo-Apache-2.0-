@@ -1,0 +1,57 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Build audited LiveKit and NumPy wheels
+
+"on":
+  workflow_dispatch:
+    inputs:
+      livekit_version:
+        description: LiveKit release pinned in the bridge lock
+        type: string
+        required: false
+        default: "1.4.0"
+      numpy_version:
+        description: NumPy release pinned in the bridge lock
+        type: string
+        required: false
+        default: "2.3.5"
+  push:
+    branches: ["build/livekit-noffmpeg-wheel"]
+
+permissions:
+  contents: read
+
+jobs:
+  wheels:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: infra/live-meetings/bridge
+
+      - name: Prepare the hosted Linux builder
+        if: runner.environment == 'github-hosted'
+        run: |
+          # Reclaim the unused Android SDK on this disposable VM before gclient sync.
+          if [[ ${ANDROID_HOME:-} == */lib/android/sdk && -d $ANDROID_HOME && ! -L $ANDROID_HOME ]]; then
+            sudo rm -rf --one-file-system -- "$ANDROID_HOME"
+          fi
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends cpio ninja-build pkg-config
+          df -h "$RUNNER_TEMP"
+
+      - name: Compile from source and verify the final wheels on Bookworm
+        env:
+          LIVEKIT_VERSION: ${{ inputs.livekit_version || '1.4.0' }}
+          NUMPY_VERSION: ${{ inputs.numpy_version || '2.3.5' }}
+        run: bash infra/live-meetings/bridge/scripts/build-noffmpeg-wheels.sh
+
+      - name: Publish verified wheels and native audit
+        uses: actions/upload-artifact@v4
+        with:
+          name: bridge-cp312-manylinux_2_28-x86_64
+          path: ${{ runner.temp }}/bridge-wheels/
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
