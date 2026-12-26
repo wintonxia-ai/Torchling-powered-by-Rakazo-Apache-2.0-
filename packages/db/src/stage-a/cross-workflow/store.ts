@@ -2,7 +2,16 @@ import type { CrossCommand, CrossGraph, CrossPayload, CrossView } from "@rakazo/
 import { canonicalCrossGraph, crossLayout } from "@rakazo/contracts/stage-a";
 import type { Prisma } from "../../database/client.js";
 import type { Dispatch } from "./graph.js";
-import { fingerprint, forbidden, nodeAt, revoked, sorted, stale, validateGraph } from "./graph.js";
+import {
+  fingerprint,
+  forbidden,
+  nodeAt,
+  revoked,
+  sorted,
+  stale,
+  validateGraph,
+  WorkflowFailure,
+} from "./graph.js";
 
 export type ActorScope = { org: string; userId: string; spaceId: string };
 export type Space = CrossView["spaces"][number] & { member: boolean; owners: string[] };
@@ -184,9 +193,19 @@ export type Access = {
   spaces: Space[];
   owns: (id: string) => boolean;
   member: (id: string) => boolean;
+  visible: (id: string) => boolean;
   manage: (w: Flow) => boolean;
 };
-export async function access(s: Session, needed: string[] = []): Promise<Access> {
+const allowedSpace = `sp."organizationId"=$1 AND sp."pausedAt" IS NULL AND sp."deletingAt" IS NULL
+ AND NOT EXISTS (SELECT 1 FROM torchling_governance.personal_workspaces pw WHERE pw.org=$1 AND pw.space=sp.id)
+ AND NOT EXISTS (SELECT 1 FROM torchling_governance.public_bot_resource_spaces pbrs WHERE pbrs.org=$1 AND pbrs.space=sp.id)`;
+// personal_home and own_organization can hide rows even from tenant admins.
+// Only positive shared/project provenance can classify a space without a visible AI row.
+const sharedOrProject = `(EXISTS (SELECT 1 FROM torchling_governance.company_workspaces cw WHERE cw.org=$1 AND cw.shared=sp.id)
+ OR EXISTS (SELECT 1 FROM torchling_governance.workspace_requests wr
+ WHERE wr.org=$1 AND wr.kind='project' AND wr.state='approved' AND wr.result_id=sp.id))`;
+
+export async function access(s: Session): Promise<Access> {
   const [actor] = await s.query<{ admin: boolean }>(
     `SELECT m.role IN ('admin','owner') AS admin FROM public.member m
  JOIN public."user" u ON u.id=m."userId" AND u."deactivatedAt" IS NULL
@@ -196,22 +215,25 @@ export async function access(s: Session, needed: string[] = []): Promise<Access>
   );
   if (!actor) return forbidden();
   const { admin } = actor;
-  const spaces = await s.query<Space & { leader: string | null }>(
+  const rows = await s.query<Space & { leader: string | null }>(
     `SELECT sp.id AS "spaceId",coalesce(ao.name,sp.name) AS name,ao.leader,
  CASE WHEN ao.id IS NULL THEN 'space' ELSE 'ai_org' END AS "spaceKind",
  coalesce('ai/'||ao.id::text,'space/'||sp.id) AS "partyKey",o.ids AS owners,o.ids[1] AS "ownerId",o.names[1] AS "ownerName",$2=ANY(o.ids) AS "ownedByMe",
- EXISTS(SELECT FROM public.space_members sm WHERE sm."spaceId"=sp.id AND sm."userId"=$2 AND sm."organizationId"=$1) AS member
- FROM public.spaces sp LEFT JOIN ai_organizations ao ON ao.org=sp."organizationId" AND ao.space_id=sp.id
+ sm."userId" IS NOT NULL AS member
+ FROM public.spaces sp LEFT JOIN torchling_governance.ai_organizations ao ON ao.org=sp."organizationId" AND ao.space_id=sp.id
+ LEFT JOIN public.space_members sm ON sm."spaceId"=sp.id AND sm."userId"=$2 AND sm."organizationId"=$1
  CROSS JOIN LATERAL (SELECT array_agg(u.id ORDER BY u.id) ids,array_agg(u.name ORDER BY u.id) names FROM public.member m JOIN public."user" u ON u.id=m."userId" AND u."deactivatedAt" IS NULL
  WHERE m."organizationId"=$1 AND m.role IN ('owner','admin','member') AND
- (ao.owner_id=u.id OR (ao.id IS NULL AND EXISTS(SELECT FROM public.space_members sm WHERE sm."spaceId"=sp.id AND sm."userId"=u.id AND sm.role='owner')))) o
- WHERE sp."organizationId"=$1 AND sp."pausedAt" IS NULL AND sp."deletingAt" IS NULL AND o.ids IS NOT NULL ORDER BY sp.id`,
+ (ao.owner_id=u.id OR (ao.id IS NULL AND EXISTS(SELECT FROM public.space_members owner WHERE owner."organizationId"=$1 AND owner."spaceId"=sp.id AND owner."userId"=u.id AND owner.role='owner')))) o
+ WHERE ${allowedSpace} AND o.ids IS NOT NULL
+ AND ((ao.id IS NOT NULL AND (ao.owner_id=$2 OR sm."userId" IS NOT NULL))
+ OR (ao.id IS NULL AND ${sharedOrProject} AND (sm."userId" IS NOT NULL OR $3::boolean))) ORDER BY sp.id`,
     s.org,
     s.uid,
+    admin,
   );
+  const spaces = rows.filter((p) => p.ownedByMe || p.member || (admin && p.spaceKind === "space"));
   for (const sp of spaces) {
-    sp.assignees = [];
-    if (!admin && !sp.member && !sp.ownedByMe && !needed.includes(sp.spaceId)) continue;
     await s.space(sp.spaceId);
     sp.assignees = await s.query<Space["assignees"][number]>(
       `SELECT 'bot' AS kind,b.id,b.name,coalesce(b.id=$2,false) AS "isLeader" FROM public.bots b WHERE b."spaceId"=$1 AND b."archivedAt" IS NULL
@@ -223,19 +245,36 @@ export async function access(s: Session, needed: string[] = []): Promise<Access>
   }
   await s.space(s.actor.spaceId);
   const owns = (id: string) => spaces.some((p) => p.spaceId === id && p.ownedByMe);
+  const visible = (id: string) => spaces.some((p) => p.spaceId === id);
   return {
     admin,
     spaces,
     owns,
+    visible,
     member: (id) => spaces.some((p) => p.spaceId === id && p.member),
-    manage: (w) => admin || w.involved_space_ids.some(owns),
+    manage: (w) => (admin || w.involved_space_ids.some(owns)) && visibleFlow(w, visible),
   };
+}
+export function visibleFlow(w: Flow, visible: Access["visible"]) {
+  return (
+    w.involved_space_ids.every(visible) &&
+    w.canonical_graph_json.nodes.every((n) => visible(n.spaceId))
+  );
+}
+export function forbiddenSpace(): never {
+  throw new WorkflowFailure(
+    403,
+    "FORBIDDEN_WORKFLOW_SPACE",
+    "所选空间不可用于跨组织工作流编排或无访问权限",
+  );
 }
 export function liveGraph(a: Access, g: CrossGraph) {
   return g.nodes.every((n) =>
     a.spaces.some(
       (p) =>
         p.spaceId === n.spaceId &&
+        p.spaceKind === n.spaceKind &&
+        p.partyKey === n.partyKey &&
         (!n.assigneeBotId ||
           p.assignees.some((x) => x.kind === "bot" && x.id === n.assigneeBotId)) &&
         (!n.assigneeUserId ||
@@ -243,10 +282,62 @@ export function liveGraph(a: Access, g: CrossGraph) {
     ),
   );
 }
+// A persisted graph may authorize a masked handoff, never a directory lookup.
+// Native AI membership binds the stored party to its actual space even when
+// own_organization hides the remote AI row. Linked bots cannot prove this.
+export async function liveWorkflow(s: Session, w: Flow, a: Access) {
+  const g = w.canonical_graph_json;
+  if (visibleFlow(w, a.visible)) return liveGraph(a, g);
+  const peer = w.status === "pending_peer" && w.involved_space_ids.some(a.owns);
+  if (!peer && (a.admin || w.status !== "active" || !w.involved_space_ids.some(a.member)))
+    return false;
+  const ids = sorted(g.nodes.map((n) => n.spaceId));
+  if (
+    ids.length !== w.involved_space_ids.length ||
+    !ids.every((id) => w.involved_space_ids.includes(id)) ||
+    fingerprint(g) !== w.graph_digest
+  )
+    return false;
+  if (!liveGraph(a, { ...g, nodes: g.nodes.filter((n) => a.visible(n.spaceId)) })) return false;
+  const receipts = peer ? await s.consents(w) : [];
+  try {
+    for (const n of g.nodes) {
+      if (a.visible(n.spaceId)) continue;
+      const signer = receipts.find((r) => r.space_id === n.spaceId && r.valid)?.signer_user_id;
+      if (peer && n.spaceKind === "ai_org" && !signer) return false;
+      await s.space(n.spaceId);
+      const [valid] = await s.query(
+        `SELECT 1 FROM public.spaces sp WHERE sp.id=$2 AND ${allowedSpace}
+ AND (($5='space' AND $6='space/'||sp.id AND ${sharedOrProject})
+ OR ($5='ai_org' AND EXISTS (
+   SELECT 1 FROM torchling_governance.ai_org_members am JOIN public.bots b ON b.id=am.bot
+   JOIN public.space_members owner ON owner."organizationId"=$1 AND owner."spaceId"=sp.id
+     AND owner."userId"=b."userId" AND owner.role='owner'
+   WHERE am.link_space_id IS NULL AND 'ai/'||am.ai_org::text=$6 AND b."spaceId"=sp.id
+     AND b."archivedAt" IS NULL AND ($7::text IS NULL OR owner."userId"=$7))))
+ AND ($3::text IS NULL OR EXISTS (SELECT 1 FROM public.bots b WHERE b."spaceId"=sp.id AND b.id=$3 AND b."archivedAt" IS NULL))
+ AND ($4::text IS NULL OR EXISTS (SELECT 1 FROM public.space_members sm JOIN public."user" u ON u.id=sm."userId"
+ JOIN public.member m ON m."organizationId"=sm."organizationId" AND m."userId"=u.id
+ WHERE sm."organizationId"=$1 AND sm."spaceId"=sp.id AND sm."userId"=$4 AND u."deactivatedAt" IS NULL))`,
+        s.org,
+        n.spaceId,
+        n.assigneeBotId,
+        n.assigneeUserId,
+        n.spaceKind,
+        n.partyKey,
+        signer ?? null,
+      );
+      if (!valid) return false;
+    }
+    return true;
+  } finally {
+    await s.space(s.actor.spaceId);
+  }
+}
 export async function assertLive(s: Session, w: Flow, a: Access) {
   if (
     w.status !== "active" ||
-    !liveGraph(a, w.canonical_graph_json) ||
+    !(await liveWorkflow(s, w, a)) ||
     !w.canonical_graph_json.edges.length
   )
     revoked();
@@ -346,6 +437,15 @@ export async function design(s: Session, id: string, c: Design) {
     if (!locks.length) forbidden();
   }
   const w = old ? await s.flow(id) : null;
+  const a = await access(s);
+  if (w && "spaceIds" in c) {
+    if (!c.spaceIds.every((sid) => w.involved_space_ids.includes(sid) && a.owns(sid))) forbidden();
+    if (!visibleFlow(w, a.visible) && w.status !== "pending_peer") forbiddenSpace();
+  } else {
+    if ((w && !visibleFlow(w, a.visible)) || (input && !input.spaces.every(a.visible)))
+      forbiddenSpace();
+    if (w && !a.manage(w)) forbidden();
+  }
   if (
     w &&
     "authVersion" in c &&
@@ -355,8 +455,6 @@ export async function design(s: Session, id: string, c: Design) {
   )
     stale();
   if (w?.status === "archived") stale();
-  const a = await access(s, input?.spaces ?? w?.involved_space_ids);
-  if (w && !a.manage(w)) forbidden();
   if (input && (!liveGraph(a, input.graph) || (!a.admin && !input.spaces.some(a.owns))))
     forbidden();
   const base = {
@@ -477,11 +575,15 @@ async function layout(s: Session, id: string, data: object) {
 }
 async function sign(s: Session, a: Access, w: Flow, c: Design) {
   const { id, canonical_graph_json: g, involved_space_ids: spaces } = w;
-  if (!g.edges.length || !liveGraph(a, g)) revoked();
   const peer = "spaceIds" in c;
+  if (!g.edges.length) revoked();
+  if (peer && !visibleFlow(w, a.visible)) {
+    if (w.status !== "pending_peer" || !(await liveWorkflow(s, w, a))) forbiddenSpace();
+  } else if (!liveGraph(a, g)) revoked();
   const reject = c.action === "reject_peer";
   const requests = peer ? sorted(c.spaceIds) : spaces.filter((sid) => a.admin || a.owns(sid));
-  if (requests.some((sid) => !spaces.includes(sid) || (!a.admin && !a.owns(sid)))) forbidden();
+  if (requests.some((sid) => !spaces.includes(sid) || ((peer || !a.admin) && !a.owns(sid))))
+    forbidden();
   let receipts = await s.consents(w);
   const expired = w.peer_expires_at && w.peer_expires_at.getTime() <= Date.now();
   const reset = expired || receipts.some((r) => !r.valid);
@@ -520,7 +622,7 @@ async function sign(s: Session, a: Access, w: Flow, c: Design) {
         sid,
         reject ? "rejected" : "approved",
         s.uid,
-        a.admin ? "enterprise_admin" : "space_owner",
+        a.admin && !peer ? "enterprise_admin" : "space_owner",
         reject ? c.reason : "",
       );
       if (peer)
@@ -554,7 +656,11 @@ async function sign(s: Session, a: Access, w: Flow, c: Design) {
   receipts = await s.consents(w);
   if (receipts.some((r) => !r.valid)) stale();
   const pendingSpaceIds = spaces.filter((k) => !existing(k));
-  const response = { ...base, pendingSpaceIds, graphDigest: w.graph_digest };
+  const response = {
+    ...base,
+    pendingSpaceIds: pendingSpaceIds.filter(a.visible),
+    graphDigest: w.graph_digest,
+  };
   if (pendingSpaceIds.length) {
     const names = a.spaces
       .filter((sp) => pendingSpaceIds.includes(sp.spaceId))

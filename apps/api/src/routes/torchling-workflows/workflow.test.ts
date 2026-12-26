@@ -721,9 +721,9 @@ import {
 } from "@rakazo/contracts/stage-a";
 import { ClientError } from "@rakazo/core";
 import type { PrismaClient, startPrivateWorkflow } from "@rakazo/db";
-import { WorkflowFailure } from "@rakazo/db";
+import { createDb, WorkflowFailure } from "@rakazo/db";
 import { Hono } from "hono";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { download } from "./cross-org-handlers.js";
 import { mountOrganizationWorkflows, workflowCommand } from "./index.js";
 
@@ -733,6 +733,174 @@ const flowId = "135827bd-d259-45b9-a8db-cca10fd2d535";
 const start = { action: "start", startNodeId: "n_intake", flowId, payload: { title: "交接验证" } };
 const grant = { action: "grant", flowId, edge: 0, side: "both", revision: 2 };
 const headers = { "content-type": "application/json", origin };
+// Run against the loopback test_cwf fixture after cross-workflow.test.ts has
+// installed the production restrictive policies and single-owner memberships.
+const rlsPort = Number(process.env.CWF_RLS_TEST_PORT);
+describe.runIf(Number.isInteger(rlsPort) && rlsPort >= 58000 && rlsPort <= 65535)(
+  "organization workflows over FORCE RLS",
+  () => {
+    const connect = (role: "rakazo_app" | "cwf_fixture") =>
+      createDb(`postgresql://${role}@127.0.0.1:${rlsPort}/test_cwf`, { encryptContent: false });
+    let db: ReturnType<typeof connect>;
+    let seed: ReturnType<typeof connect>;
+    beforeAll(() => {
+      db = connect("rakazo_app");
+      seed = connect("cwf_fixture");
+    });
+    function route(userId: string) {
+      const app = new Hono();
+      mountOrganizationWorkflows(
+        app,
+        db.prisma,
+        origin,
+        async () => ({
+          sessionId: "test",
+          actor: {
+            userId,
+            spaceId: userId === "boss" ? "sd" : userId === "bb" ? "s-peer" : "sa",
+            email: "test@example.invalid",
+            isDeploymentOwner: false,
+          },
+        }),
+        undefined,
+        async () => {},
+      );
+      return {
+        get: async () => {
+          const r = await app.request(endpoint);
+          expect(r.status).toBe(200);
+          return crossWorkflowView.parse(await r.json());
+        },
+        post: (body: object) =>
+          app.request(endpoint, { method: "POST", headers, body: JSON.stringify(body) }),
+      };
+    }
+    beforeEach(async () => {
+      vi.stubEnv("TORCHLING_ISOLATED_DRAFTS", "1");
+      vi.stubEnv("TORCHLING_COMPANY_WORKSPACE_ORG", "cwfo");
+      const policies = await seed.prisma.$queryRaw<
+        unknown[]
+      >`SELECT p.polname FROM pg_policy p JOIN pg_class c ON p.polrelid=c.oid
+        WHERE p.polname IN ('personal_home','own_organization') AND NOT p.polpermissive AND c.relrowsecurity AND c.relforcerowsecurity`;
+      expect(policies).toHaveLength(2);
+    });
+    afterEach(() => vi.unstubAllEnvs());
+    afterAll(async () => {
+      for (const client of [seed, db]) {
+        await client.prisma.$disconnect();
+        await client.pool.end();
+      }
+    });
+    function design(uid: string) {
+      const source = uid === "boss" ? "sd" : "sa";
+      return {
+        ...samples[1].request,
+        action: "create",
+        publishImmediately: false,
+        graph: {
+          ...samples[1].request.graph,
+          nodes: samples[1].request.graph.nodes.map((n, i) => {
+            const spaceId = i ? "s-peer" : source;
+            return {
+              ...n,
+              spaceId,
+              spaceKind: spaceId === "sa" ? "ai_org" : "space",
+              partyKey:
+                spaceId === "sa" ? "ai/aa000000-0000-4000-8000-00000000000a" : `space/${spaceId}`,
+              assigneeBotId: spaceId === "sa" ? "bot-a" : null,
+            };
+          }),
+        },
+      };
+    }
+    it.each([
+      { uid: "boss", allowed: ["s-admin-ai", "s-peer", "s-team", "sd"] },
+      { uid: "aa", allowed: ["s-peer", "sa"] },
+    ])(
+      "GET and POST isolate the $uid directory and persisted bindings",
+      async ({ uid, allowed }) => {
+        const api = route(uid);
+        const view = await api.get();
+        expect(view.spaces.map((s) => s.spaceId).sort()).toEqual(allowed);
+        expect(JSON.stringify(view)).not.toMatch(
+          /hidden-|私人空间|进化组织|四席终验组|未审批项目|s-other-home|s-resource|s-evolution|s-custom/,
+        );
+        for (const spaceId of [
+          "s-home",
+          "s-other-home",
+          "s-resource",
+          "s-evolution",
+          "s-custom",
+          "s-pending",
+          ...(uid === "aa" ? ["s-team", "sb"] : ["sa"]),
+        ]) {
+          const create = design(uid);
+          const saved = await api.post(create);
+          expect(saved.status).toBe(200);
+          const { flowId } = crossReceipt.parse(await saved.json());
+          Object.assign(create.graph.nodes[1]!, { spaceId, partyKey: `space/${spaceId}` });
+          const update = { ...create, action: "update", flowId, authVersion: 1, layoutRevision: 1 };
+          const denied = async (response: Response) => {
+            expect(response.status).toBe(403);
+            expect(crossError.parse(await response.json()).code).toBe("FORBIDDEN_WORKFLOW_SPACE");
+          };
+          await denied(await api.post(create));
+          await denied(await api.post(update));
+          await seed.prisma.$executeRaw`UPDATE torchling_governance.a_cross_org_workflows
+          SET canonical_graph_json=jsonb_set(canonical_graph_json,'{nodes,1,spaceId}',to_jsonb(${spaceId}::text)),
+              involved_space_ids=array_replace(involved_space_ids,'s-peer',${spaceId}) WHERE id=${flowId}::uuid AND org='cwfo'`;
+          await denied(await api.post({ action: "enable", flowId, authVersion: 1 }));
+        }
+      },
+      60000,
+    );
+    it.each(["confirm_peer", "reject_peer"])(
+      "GET masks the remote AI and POST accepts only the local project for %s",
+      async (action) => {
+        const result = await route("aa").post({ ...design("aa"), publishImmediately: true });
+        expect(result.status).toBe(200);
+        const pending = crossReceipt.parse(await result.json());
+        expect(pending.workflowStatus).toBe("pending_peer");
+        const peer = route("bb");
+        const view = await peer.get();
+        expect(view.spaces.map((p) => p.spaceId).sort()).toEqual(["s-peer", "sb"]);
+        const item = view.flows.find((w) => w.id === pending.flowId)!;
+        expect(item).toMatchObject({
+          viewScope: "participant_subgraph",
+          status: "pending_peer",
+          permissions: {
+            canConfirmPeer: true,
+            canRejectPeer: true,
+            canEdit: false,
+            canEnable: false,
+            canViewAudit: false,
+          },
+          consents: [],
+          activeRuns: [],
+          myPendingSpaces: ["s-peer"],
+        });
+        expect(JSON.stringify(item)).not.toMatch(
+          /"sa"|bot-a|ai\/aa000|user_alice|售前需求提报|私人空间|hidden-/,
+        );
+        const cmd = {
+          action,
+          flowId: item.id,
+          authVersion: item.authVersion,
+          graphDigest: item.graphDigest,
+          spaceIds: item.myPendingSpaces,
+          ...(action === "reject_peer" ? { reason: "test" } : {}),
+        };
+        expect((await peer.post({ ...cmd, spaceIds: ["sa", "s-peer"] })).status).toBe(403);
+        expect((await route("boss").post(cmd)).status).toBe(403);
+        const accepted = await peer.post(cmd);
+        expect(accepted.status).toBe(200);
+        expect(crossReceipt.parse(await accepted.json()).workflowStatus).toBe(
+          action === "confirm_peer" ? "active" : "draft",
+        );
+      },
+    );
+  },
+);
 function fixture(
   result: { status: number },
   active = true,
@@ -797,6 +965,113 @@ describe("two-tier workflow API", () => {
     expect(query).not.toHaveBeenCalled();
     expect((await fixture({ status: 200 }, false).post(grant)).status).toBe(401);
   });
+  describe.each([true, false])("workflow space boundaries (admin=%s)", (admin) => {
+    const [own, joined, foreign, team] = samples[0].spaces;
+    const forbidden = [
+      "personal-workspace",
+      "public-bot-resource",
+      foreign.spaceId,
+      "other-custom-org",
+    ];
+    if (!admin) forbidden.push(team.spaceId);
+    function directory(legacySpace?: string) {
+      const loaded: string[] = [];
+      const writes: string[] = [];
+      const spaces = [
+        { ...own, ownedByMe: true, member: false },
+        { ...joined, ownedByMe: false, member: true },
+        { ...foreign, ownedByMe: false, member: false, name: "我的 AI 进化组织" },
+        {
+          ...foreign,
+          ownedByMe: false,
+          member: false,
+          spaceId: "other-custom-org",
+          name: "四席终验组",
+        },
+        { ...team, spaceKind: "space", ownedByMe: false, member: false },
+      ];
+      const graph = {
+        ...samples[1].request.graph,
+        nodes: samples[1].request.graph.nodes.map((n, i) => ({
+          ...n,
+          spaceId: i ? (legacySpace ?? joined.spaceId) : own.spaceId,
+          assigneeBotId: null,
+        })),
+      };
+      const tx = {
+        async $queryRawUnsafe(sql: string, ...args: unknown[]) {
+          if (sql.includes("SELECT m.role IN")) return [{ admin }];
+          if (sql.includes("SELECT sp.id AS")) {
+            expect(args).toEqual(["enterprise", "employee", admin]);
+            expect(sql).toContain("torchling_governance.personal_workspaces");
+            expect(sql).toContain("torchling_governance.public_bot_resource_spaces");
+            expect(sql).toContain("torchling_governance.company_workspaces");
+            expect(sql).toContain("torchling_governance.workspace_requests");
+            return spaces;
+          }
+          if (sql.includes("SELECT 'bot' AS kind")) {
+            loaded.push(String(args[0]));
+            return [{ kind: "bot", id: `bot-${args[0]}`, name: "Bot", isLeader: true }];
+          }
+          if (sql.includes("SELECT w.*,l.layout_json") && args[1])
+            return [
+              {
+                id: flowId,
+                status: "draft",
+                auth_version: 1,
+                layout_revision: 1,
+                layout_json: {},
+                canonical_graph_json: {
+                  ...graph,
+                  nodes: graph.nodes.map(({ x: _x, y: _y, ...n }) => n),
+                },
+                involved_space_ids: graph.nodes.map((n) => n.spaceId),
+              },
+            ];
+          if (sql.includes("SELECT id FROM a_cross_org_workflows")) return [{ id: flowId }];
+          return [];
+        },
+        async $executeRawUnsafe(sql: string) {
+          if (!sql.startsWith("SET LOCAL") && !sql.includes("a_cross_space_block_events"))
+            writes.push(sql);
+          return 1;
+        },
+      };
+      return { ...fixture({ status: 200 }, true, undefined, tx), loaded, writes, graph };
+    }
+    it("GET omits hidden spaces and never loads their assignees", async () => {
+      const { app, loaded } = directory();
+      const res = await app.request(endpoint);
+      expect(res.status).toBe(200);
+      const view = crossWorkflowView.parse(await res.json());
+      const expected = [own.spaceId, joined.spaceId, ...(admin ? [team.spaceId] : [])];
+      expect(view.spaces.map((s) => s.spaceId)).toEqual(expected);
+      expect(loaded).toEqual(expected);
+      expect(JSON.stringify(view)).not.toMatch(
+        /我的 AI 进化组织|四席终验组|personal-workspace|public-bot-resource/,
+      );
+    });
+    it.each(forbidden)("POST rejects forged and persisted bindings to %s", async (spaceId) => {
+      const { post, writes, loaded } = directory();
+      const old = directory(spaceId);
+      const create = { ...samples[1].request, graph: old.graph };
+      const update = { ...create, action: "update", flowId, authVersion: 1, layoutRevision: 1 };
+      for (const res of [
+        await post(create),
+        await post(update),
+        await old.post({ action: "enable", flowId, authVersion: 1 }),
+      ]) {
+        expect(res.status).toBe(403);
+        expect(crossError.parse(await res.json())).toEqual({
+          status: 403,
+          code: "FORBIDDEN_WORKFLOW_SPACE",
+          message: "所选空间不可用于跨组织工作流编排或无访问权限",
+        });
+      }
+      expect([...writes, ...old.writes]).toEqual([]);
+      expect([...loaded, ...old.loaded]).not.toContain(spaceId);
+    });
+  });
   it.each([
     { action: "openArtifact", runId: flowId, flowId, position: 0 },
     { action: "revokeArtifact", runId: flowId, flowId, actor: "forged" },
@@ -851,6 +1126,8 @@ describe("two-tier workflow API", () => {
           if (sql.includes("SELECT sp.id AS"))
             return nodes.map((node, n) => ({
               spaceId: node.spaceId,
+              spaceKind: node.spaceKind,
+              partyKey: node.partyKey,
               ownedByMe: n < owned,
               member: true,
             }));

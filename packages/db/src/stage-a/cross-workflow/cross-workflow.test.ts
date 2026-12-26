@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { env } from "node:process";
 import { crossWorkflowCommand } from "@rakazo/contracts/stage-a";
 import { deferred } from "@rakazo/core/test-async";
@@ -214,7 +215,7 @@ describe.runIf(port >= 58000 && port <= 65535)(
     const actor = (userId = "boss") => ({
       org: "cwfo",
       userId,
-      spaceId: userId === "boss" ? "sd" : "sa",
+      spaceId: userId === "boss" ? "sd" : userId === "bb" ? "s-peer" : "sa",
     });
     const send = async (input: object, uid = "boss") =>
       commandCrossWorkflow(prisma, actor(uid), crossWorkflowCommand.parse(input));
@@ -262,6 +263,45 @@ describe.runIf(port >= 58000 && port <= 65535)(
     beforeAll(async () => {
       await fixture.connect();
       expect((await fixture.query("SELECT current_database() db")).rows[0].db).toBe("test_cwf");
+      // Legacy multi-member cases run first. The production-policy suite below
+      // then installs owner-only visibility without changing the application role.
+      await fixture.query(`
+        DO $$ BEGIN
+          IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname='rakazo_app') THEN
+            CREATE ROLE rakazo_app LOGIN NOSUPERUSER NOBYPASSRLS;
+          END IF;
+          IF EXISTS (SELECT FROM pg_roles WHERE rolname='rakazo_app' AND (rolsuper OR rolbypassrls))
+          THEN RAISE EXCEPTION 'Expected an unprivileged application role'; END IF;
+        END $$;
+        INSERT INTO public.spaces(id,name,"organizationId") VALUES
+          ('s-home','私人空间','cwfo'),('s-resource','公共 Bot 资源空间','cwfo'),
+          ('s-evolution','我的 AI 进化组织','cwfo'),('s-custom','四席终验组','cwfo'),('s-team','项目组','cwfo'),
+          ('s-peer','合作项目','cwfo')
+          ON CONFLICT DO NOTHING;
+        INSERT INTO public.space_members(id,"organizationId","spaceId","userId",role,"createdAt")
+          SELECT s||'/'||u,'cwfo',s,u,r,now() FROM (VALUES
+            ('sa','boss','member'),('sb','boss','member'),('sc','boss','member'),
+            ('sa','bb','member'),('sb','aa','member'),('s-home','aa','owner'),
+            ('s-resource','aa','owner'),('s-evolution','xx','owner'),('s-custom','xx','owner'),
+            ('s-team','xx','owner'),('s-peer','aa','member'),('s-peer','bb','owner')) m(s,u,r)
+          WHERE NOT EXISTS (SELECT 1 FROM public.space_members WHERE "spaceId"=s AND "userId"=u);
+        INSERT INTO torchling_governance.company_workspaces(org,shared) VALUES('cwfo','s-team') ON CONFLICT DO NOTHING;
+        INSERT INTO torchling_governance.workspace_requests(id,org,applicant,kind,source,snapshot,audience,reason,state,result_id)
+          SELECT gen_random_uuid(),'cwfo',u,'project',s,'{}','{}','test','approved',s
+          FROM (VALUES ('s-peer','bb'),('sd','boss')) p(s,u) ON CONFLICT DO NOTHING;
+        INSERT INTO torchling_governance.ai_org_members(ai_org,bot,template_id,template_revision)
+          SELECT id,leader,'test',1 FROM torchling_governance.ai_organizations
+          WHERE org='cwfo' AND space_id IN ('sa','sb','sc') ON CONFLICT DO NOTHING;
+        INSERT INTO torchling_governance.personal_workspaces(org,uid,space)
+          SELECT 'cwfo','aa','s-home' WHERE NOT EXISTS (SELECT FROM torchling_governance.personal_workspaces WHERE space='s-home');
+        INSERT INTO public.bots(id,"spaceId","userId",name,color,"updatedAt")
+          SELECT 'hidden-'||s,s,'xx','hidden-'||s,'#abcdef',now()
+          FROM unnest(ARRAY['s-resource','s-evolution','s-custom']) s ON CONFLICT DO NOTHING;
+        INSERT INTO torchling_governance.public_bot_resource_spaces(bot,org,space)
+          VALUES('hidden-s-resource','cwfo','s-resource') ON CONFLICT DO NOTHING;
+        INSERT INTO torchling_governance.ai_organizations(org,owner_id,space_id,leader,kind,name,charter,request_id)
+          SELECT 'cwfo','xx',id,'hidden-'||id,substr(id,3),name,'test',gen_random_uuid()
+          FROM public.spaces WHERE id IN ('s-evolution','s-custom') ON CONFLICT DO NOTHING;`);
     });
     afterAll(async () => {
       await fixture.end();
@@ -269,6 +309,87 @@ describe.runIf(port >= 58000 && port <= 65535)(
       await pool.end();
     });
 
+    it.each([
+      { uid: "boss", allowed: ["s-peer", "s-team", "sa", "sb", "sc", "sd"] },
+      { uid: "aa", allowed: ["s-peer", "sa", "sb"] },
+    ])("restricts the directory before loading assignees for $uid", async ({ uid, allowed }) => {
+      const { access } = await readCrossWorkflows(prisma, actor(uid));
+      expect(access.spaces.map((p) => p.spaceId).sort()).toEqual(allowed);
+      expect(JSON.stringify(access.spaces)).not.toMatch(/hidden-|私人空间|进化组织|四席终验组/);
+    });
+    it.each(["boss", "aa"])(
+      "blocks forged bindings and legacy drafts for %s",
+      async (uid) => {
+        const draft = await send({ action: "create", name: "draft", graph: bind(g2) }, uid);
+        if (!("flowId" in draft)) throw Error();
+        const flowId = draft.flowId;
+        const denied = { status: 403, reason: "FORBIDDEN_WORKFLOW_SPACE" };
+        for (const spaceId of [
+          "s-home",
+          "s-resource",
+          "s-evolution",
+          "s-custom",
+          ...(uid === "aa" ? ["s-team"] : []),
+        ]) {
+          const graph = bind(g2);
+          Object.assign(graph.nodes[1]!, {
+            spaceId,
+            spaceKind: "space",
+            partyKey: `space/${spaceId}`,
+            assigneeBotId: null,
+          });
+          const create = { action: "create", name: "invalid", graph };
+          await expect(send(create, uid)).rejects.toMatchObject(denied);
+          await expect(
+            send({ ...create, action: "update", flowId, ...version }, uid),
+          ).rejects.toMatchObject(denied);
+          const legacy = validateGraph(graph);
+          const id = randomUUID();
+          await fixture.query(
+            `INSERT INTO torchling_governance.a_cross_org_workflows(org,id,created_by,updated_by,name,description,canonical_graph_json,graph_digest,involved_space_ids)
+           VALUES('cwfo',$1,$2,$2,'legacy','',$3,$4,$5)`,
+            [id, uid, legacy.graph, legacy.digest, legacy.spaces],
+          );
+          await fixture.query(
+            `INSERT INTO torchling_governance.a_cross_org_workflow_layouts(workflow_id,org,layout_json,updated_by) VALUES($1,'cwfo',$2,$3)`,
+            [id, legacy.layout, uid],
+          );
+          await expect(
+            send({ action: "enable", flowId: id, authVersion: 1 }, uid),
+          ).rejects.toMatchObject(denied);
+          expect(
+            (await readCrossWorkflows(prisma, actor(uid))).flows.some(({ w }) => w.id === id),
+          ).toBe(false);
+        }
+      },
+      30000,
+    );
+
+    it("requires the participating project owner's signature before granting an edge", async () => {
+      const graph = bind(g2);
+      Object.assign(graph.nodes[1]!, {
+        spaceId: "s-peer",
+        spaceKind: "space",
+        partyKey: "space/s-peer",
+        assigneeBotId: null,
+      });
+      const flowId = await create(graph, "aa");
+      expect(await read(flowId)).toMatchObject({ w: { status: "pending_peer" }, grants: [] });
+      await send(
+        {
+          action: "confirm_peer",
+          flowId,
+          authVersion: 1,
+          graphDigest: validateGraph(graph).digest,
+          spaceIds: ["s-peer"],
+        },
+        "bb",
+      );
+      expect(await read(flowId)).toMatchObject({
+        w: { status: "active" },
+        grants: ["e_sales_solution"],
+      });
+    });
     it("returns the original start receipt and rejects changed parameters without duplicate writes", async () => {
       const flowId = await create(bind(g1));
       const cmd = {
@@ -618,6 +739,12 @@ describe.runIf(port >= 58000 && port <= 65535)(
         encryptContent: false,
       });
       const g = bind(g1);
+      // A company workspace cannot archive its AI organization's leader.
+      await fixture.query(
+        `INSERT INTO public.bots(id,"spaceId","userId",name,color,"updatedAt")
+         VALUES('assigned-c','sc','cc','Assigned bot','#abcdef',now()) ON CONFLICT DO NOTHING`,
+      );
+      g.nodes[2]!.assigneeBotId = "assigned-c";
       g.edges.forEach((e) => {
         const from = e.fromNodeId;
         e.fromNodeId = e.toNodeId;
@@ -635,15 +762,15 @@ describe.runIf(port >= 58000 && port <= 65535)(
         await fixture.query(`UPDATE public.spaces SET "deletingAt"=now() WHERE id='sc'`);
         expect(await check()).toBe(false);
         await fixture.query(`UPDATE public.spaces SET "deletingAt"=null WHERE id='sc'`);
-        await fixture.query(`UPDATE public.bots SET "spaceId"='sd' WHERE id='bot-c'`);
+        await fixture.query(`UPDATE public.bots SET "spaceId"='sd' WHERE id='assigned-c'`);
         expect(await check()).toBe(false);
-        await fixture.query(`UPDATE public.bots SET "spaceId"='sc' WHERE id='bot-c'`);
+        await fixture.query(`UPDATE public.bots SET "spaceId"='sc' WHERE id='assigned-c'`);
         await fixture.query(`UPDATE public.spaces SET "pausedAt"=now() WHERE id='sc'`);
         expect(await check()).toBe(false);
         await fixture.query(`UPDATE public.spaces SET "pausedAt"=null WHERE id='sc'`);
-        await fixture.query(`UPDATE public.bots SET "archivedAt"=now() WHERE id='bot-c'`);
+        await fixture.query(`UPDATE public.bots SET "archivedAt"=now() WHERE id='assigned-c'`);
         expect(await check()).toBe(false);
-        await fixture.query(`UPDATE public.bots SET "archivedAt"=null WHERE id='bot-c'`);
+        await fixture.query(`UPDATE public.bots SET "archivedAt"=null WHERE id='assigned-c'`);
         const gate = deferred<void>();
         const deliveries: string[] = [];
         const sendAfter = async () => {
@@ -656,14 +783,194 @@ describe.runIf(port >= 58000 && port <= 65535)(
         await waiting;
         expect(deliveries).toEqual([]);
       } finally {
-        await fixture.query(`UPDATE public.bots SET "archivedAt"=null WHERE id='bot-c'`);
+        await fixture.query(`UPDATE public.bots SET "archivedAt"=null WHERE id='assigned-c'`);
         await fixture.query(
           `UPDATE public.spaces SET "pausedAt"=null,"deletingAt"=null WHERE id='sc'`,
         );
-        await fixture.query(`UPDATE public.bots SET "spaceId"='sc' WHERE id='bot-c'`);
+        await fixture.query(`UPDATE public.bots SET "spaceId"='sc' WHERE id='assigned-c'`);
         await db.prisma.$disconnect();
         await db.pool.end();
       }
     }, 30000);
+
+    describe("prod-install FORCE RLS with personal_home and own_organization", () => {
+      beforeAll(async () => {
+        // Reuse the exact production identity function; fixture DDL is only run on test_cwf.
+        const messaging = readFileSync(
+          new URL(
+            "../../../../../yansheng/governance/prod-install/11-messaging.sql",
+            import.meta.url,
+          ),
+          "utf8",
+        );
+        const fn = messaging.match(
+          /CREATE OR REPLACE FUNCTION torchling_governance\.pi_member\([\s\S]*?\$\$;/,
+        )?.[0];
+        if (!fn) throw Error("Missing prod-install pi_member");
+        await fixture.query(`
+          ${fn}
+          ALTER TABLE torchling_governance.personal_workspaces ENABLE ROW LEVEL SECURITY;
+          ALTER TABLE torchling_governance.personal_workspaces FORCE ROW LEVEL SECURITY;
+          ALTER TABLE torchling_governance.ai_organizations ENABLE ROW LEVEL SECURITY;
+          ALTER TABLE torchling_governance.ai_organizations FORCE ROW LEVEL SECURITY;
+          CREATE POLICY fixture_personal_read ON torchling_governance.personal_workspaces FOR SELECT TO rakazo_app USING (true);
+          CREATE POLICY fixture_ai_read ON torchling_governance.ai_organizations FOR SELECT TO rakazo_app USING (true);
+          CREATE POLICY personal_home ON torchling_governance.personal_workspaces AS RESTRICTIVE FOR SELECT TO rakazo_app
+            USING (public.app_rls_bypass() OR torchling_governance.pi_member(org,uid));
+          CREATE POLICY own_organization ON torchling_governance.ai_organizations AS RESTRICTIVE FOR SELECT TO rakazo_app
+            USING (public.app_rls_bypass() OR torchling_governance.pi_member(org,owner_id));
+          INSERT INTO public.spaces(id,name,"organizationId") VALUES
+            ('s-other-home','他人私人空间','cwfo'),('s-pending','未审批项目','cwfo'),('s-admin-ai','管理员组织','cwfo');
+          INSERT INTO public.space_members(id,"organizationId","spaceId","userId",role,"createdAt")
+            SELECT s,'cwfo',s,u,'owner',now() FROM (VALUES
+              ('s-other-home','xx'),('s-pending','aa'),('s-admin-ai','boss')) m(s,u);
+          INSERT INTO torchling_governance.personal_workspaces(org,uid,space) VALUES ('cwfo','xx','s-other-home');
+          INSERT INTO torchling_governance.workspace_requests(id,org,applicant,kind,source,snapshot,audience,reason,state,result_id)
+            VALUES(gen_random_uuid(),'cwfo','aa','project','s-pending','{}','{}','test','pending','s-pending');
+          INSERT INTO public.bots(id,"spaceId","userId",name,color,"updatedAt")
+            VALUES('admin-lead','s-admin-ai','boss','admin-lead','#abcdef',now());
+          INSERT INTO torchling_governance.ai_organizations(org,owner_id,space_id,leader,kind,name,charter,request_id)
+            VALUES ('cwfo','boss','s-admin-ai','admin-lead','custom','管理员组织','test',gen_random_uuid());
+          DELETE FROM public.space_members WHERE "spaceId"='sa' AND "userId"<>'aa';
+        `);
+      });
+      const projectGraph = (uid = "aa") => {
+        const g = bind(g2);
+        if (uid === "boss")
+          Object.assign(g.nodes[0]!, {
+            spaceId: "sd",
+            spaceKind: "space",
+            partyKey: "space/sd",
+            assigneeBotId: null,
+          });
+        Object.assign(g.nodes[1]!, {
+          spaceId: "s-peer",
+          spaceKind: "space",
+          partyKey: "space/s-peer",
+          assigneeBotId: null,
+        });
+        return g;
+      };
+      it.each([
+        { uid: "boss", allowed: ["s-admin-ai", "s-peer", "s-team", "sd"] },
+        { uid: "aa", allowed: ["s-peer", "sa"] },
+      ])(
+        "filters hidden AI rows and unregistered spaces before loading assignees for $uid",
+        async ({ uid, allowed }) => {
+          const [proof] = await prisma.$transaction(async (tx) => {
+            await tx.$queryRaw`SELECT set_config('app.org_id','cwfo',true),set_config('app.user_id',${uid},true),
+            set_config('app.space_id',${actor(uid).spaceId},true),set_config('app.rls_bypass','off',true)`;
+            return tx.$queryRaw<unknown[]>`SELECT current_user AS actor,
+            (SELECT count(*)::int FROM torchling_governance.personal_workspaces WHERE uid='xx') homes,
+            (SELECT count(*)::int FROM torchling_governance.ai_organizations WHERE owner_id='xx') other_ai,
+            (SELECT count(*)::int FROM torchling_governance.ai_organizations WHERE owner_id=${uid}) own_ai`;
+          });
+          expect(proof).toEqual({ actor: "rakazo_app", homes: 0, other_ai: 0, own_ai: 1 });
+          const { access } = await readCrossWorkflows(prisma, actor(uid));
+          expect(access.spaces.map((s) => s.spaceId).sort()).toEqual(allowed);
+          expect(JSON.stringify(access.spaces)).not.toMatch(
+            /hidden-|私人空间|进化组织|四席终验组|未审批项目/,
+          );
+        },
+      );
+      it.each(["boss", "aa"])(
+        "forbids create, update and enable under FORCE RLS for %s",
+        async (uid) => {
+          const graph = projectGraph(uid);
+          const draft = await send({ action: "create", name: "draft", graph }, uid);
+          if (!("flowId" in draft)) throw Error();
+          const denied = { status: 403, reason: "FORBIDDEN_WORKFLOW_SPACE" };
+          for (const spaceId of [
+            "s-other-home",
+            "s-home",
+            "s-resource",
+            "s-evolution",
+            "s-custom",
+            "s-pending",
+            ...(uid === "aa" ? ["s-team", "sb"] : ["sa"]),
+          ]) {
+            Object.assign(graph.nodes[1]!, { spaceId, partyKey: `space/${spaceId}` });
+            const create = { action: "create", name: "forged", graph };
+            await expect(send(create, uid)).rejects.toMatchObject(denied);
+            await expect(
+              send({ ...create, action: "update", flowId: draft.flowId, ...version }, uid),
+            ).rejects.toMatchObject(denied);
+            const invalid = validateGraph(graph);
+            await fixture.query(
+              `UPDATE torchling_governance.a_cross_org_workflows
+            SET canonical_graph_json=$2,graph_digest=$3,involved_space_ids=$4 WHERE id=$1`,
+              [draft.flowId, invalid.graph, invalid.digest, invalid.spaces],
+            );
+            await expect(
+              send({ action: "enable", flowId: draft.flowId, authVersion: 1 }, uid),
+            ).rejects.toMatchObject(denied);
+          }
+        },
+        30000,
+      );
+      it.each(["confirm_peer", "reject_peer"])(
+        "allows only the project owner to %s with the source hidden",
+        async (action) => {
+          const graph = projectGraph();
+          const flowId = await create(graph, "aa");
+          const cmd = {
+            action,
+            flowId,
+            authVersion: 1,
+            graphDigest: validateGraph(graph).digest,
+            spaceIds: ["s-peer"],
+            ...(action === "reject_peer" ? { reason: "review" } : {}),
+          };
+          const b = await readCrossWorkflows(prisma, actor("bb"));
+          const entry = b.flows.find((f) => f.w.id === flowId)!;
+          expect(entry.w.status).toBe("pending_peer");
+          expect(b.access.manage(entry.w)).toBe(false);
+          expect(b.access.spaces.map((p) => p.spaceId).sort()).toEqual(["s-peer", "sb"]);
+          expect(
+            (await fixture.query(`SELECT "userId" FROM public.space_members WHERE "spaceId"='sa'`))
+              .rows,
+          ).toEqual([{ userId: "aa" }]);
+          await expect(send({ ...cmd, spaceIds: ["s-peer", "sa"] }, "bb")).rejects.toMatchObject({
+            status: 403,
+          });
+          await expect(send(cmd, "boss")).rejects.toMatchObject({ status: 403 });
+          await expect(
+            send({ action: "enable", flowId, authVersion: 1 }, "bb"),
+          ).rejects.toMatchObject({ status: 403 });
+          await expect(send(cmd, "bb")).resolves.toMatchObject({
+            workflowStatus: action === "confirm_peer" ? "active" : "draft",
+          });
+          const signed = (await readCrossWorkflows(prisma, actor("aa"))).flows.find(
+            (f) => f.w.id === flowId,
+          )!;
+          expect(signed.grants).toHaveLength(action === "confirm_peer" ? 1 : 0);
+        },
+      );
+      it("refuses a pending handoff if its remote AI no longer has native organization evidence", async () => {
+        const graph = projectGraph();
+        const flowId = await create(graph, "aa");
+        await fixture.query("DELETE FROM torchling_governance.ai_org_members WHERE bot='bot-a'");
+        try {
+          expect(
+            (await readCrossWorkflows(prisma, actor("bb"))).flows.some((f) => f.w.id === flowId),
+          ).toBe(false);
+          await expect(
+            send(
+              {
+                action: "confirm_peer",
+                flowId,
+                authVersion: 1,
+                graphDigest: validateGraph(graph).digest,
+                spaceIds: ["s-peer"],
+              },
+              "bb",
+            ),
+          ).rejects.toMatchObject({ status: 403 });
+        } finally {
+          await fixture.query(`INSERT INTO torchling_governance.ai_org_members(ai_org,bot,template_id,template_revision)
+            SELECT id,leader,'test',1 FROM torchling_governance.ai_organizations WHERE space_id='sa'`);
+        }
+      });
+    });
   },
 );

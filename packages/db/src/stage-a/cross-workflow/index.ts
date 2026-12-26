@@ -25,7 +25,15 @@ import {
   WorkflowFailure,
 } from "./graph.js";
 import type { Access, ActorScope, Delivery, Flow, Run } from "./store.js";
-import { access, assertLive, design, liveGraph, Session } from "./store.js";
+import {
+  access,
+  assertLive,
+  design,
+  forbiddenSpace,
+  liveWorkflow,
+  Session,
+  visibleFlow,
+} from "./store.js";
 
 export type { ActorScope };
 export { WorkflowFailure };
@@ -480,7 +488,7 @@ export async function crossArtifact(
     async (s) => {
       const w = await s.flow(q.flowId);
       await s.pairs(w.canonical_graph_json);
-      const a = await access(s, w.involved_space_ids);
+      const a = await access(s);
       await assertLive(s, w, a);
       const [r] = await s.runs(w.id, q.runId);
       if (
@@ -571,7 +579,8 @@ export function commandCrossWorkflow(db: PrismaClient, actor: ActorScope, c: Cro
   return transaction(db, actor, id, async (s) => {
     if (c.action !== "start" && !("runId" in c)) return design(s, id, c);
     const w = await s.flow(id);
-    const a = await access(s, w.involved_space_ids);
+    const a = await access(s);
+    if (a.admin && !visibleFlow(w, a.visible)) forbiddenSpace();
     if (c.action === "start") {
       await assertLive(s, w, a);
       return start(s, w, c);
@@ -582,13 +591,14 @@ export function commandCrossWorkflow(db: PrismaClient, actor: ActorScope, c: Cro
 export function readCrossWorkflows(db: PrismaClient, actor: ActorScope) {
   return transaction(db, actor, undefined, async (s) => {
     const flows = await s.flows();
-    const a = await access(
-      s,
-      flows.flatMap((w) => w.involved_space_ids),
-    );
+    const a = await access(s);
     const result = [];
     for (const w of flows) {
-      const runs = await s.runs(w.id);
+      const visible = visibleFlow(w, a.visible);
+      const live = w.status === "active" && (await liveWorkflow(s, w, a));
+      if (!visible && !live && (w.status !== "pending_peer" || !(await liveWorkflow(s, w, a))))
+        continue;
+      const runs = visible || live ? await s.runs(w.id) : [];
       const active = [];
       for (const r of runs.filter((r) => !["cancelled", "completed"].includes(r.state))) {
         active.push({
@@ -597,16 +607,15 @@ export function readCrossWorkflows(db: PrismaClient, actor: ActorScope) {
           version: (await master(s, r))?.artifact_scope?.version,
         });
       }
-      const grants =
-        liveGraph(a, w.canonical_graph_json) && w.status === "active"
-          ? await s.query<{ edge_id: string }>(
-              "SELECT edge_id FROM a_cross_space_edge_grants WHERE org=$1 AND workflow_id=$2::uuid AND workflow_auth_version=$3::int AND graph_digest=$4",
-              s.org,
-              w.id,
-              w.auth_version,
-              w.graph_digest,
-            )
-          : [];
+      const grants = live
+        ? await s.query<{ edge_id: string }>(
+            "SELECT edge_id FROM a_cross_space_edge_grants WHERE org=$1 AND workflow_id=$2::uuid AND workflow_auth_version=$3::int AND graph_digest=$4",
+            s.org,
+            w.id,
+            w.auth_version,
+            w.graph_digest,
+          )
+        : [];
       result.push({
         w,
         runs: active,
@@ -618,7 +627,12 @@ export function readCrossWorkflows(db: PrismaClient, actor: ActorScope) {
   });
 }
 export function crossWorkflowTitle(db: PrismaClient, actor: ActorScope, id: string) {
-  return transaction(db, actor, undefined, async (s) => (await s.flow(id)).name);
+  return transaction(db, actor, undefined, async (s) => {
+    const w = await s.flow(id);
+    const a = await access(s);
+    if (!visibleFlow(w, a.visible) && !(await liveWorkflow(s, w, a))) forbiddenSpace();
+    return w.name;
+  });
 }
 type AuditItem = {
   sourceKind: "audit" | "block";

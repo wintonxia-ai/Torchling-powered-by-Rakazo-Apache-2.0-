@@ -236,7 +236,8 @@ function NodeEditor({
           }
         : undefined),
   );
-  if (!n) return <p>暂无可用空间</p>;
+  const guidance = "跨组织工作流需连接 2 个不同的 AI 组织或共享空间";
+  if (!n) return <p>暂无可用空间。{guidance}</p>;
   const space = spaces.find((s) => s.spaceId === n.spaceId);
   const people = space ? [...space.assignees] : [];
   if (space && !people.some((p) => p.id === space.ownerId))
@@ -273,7 +274,7 @@ function NodeEditor({
             ...(!space ? [{ value: n.spaceId, label: spaceLabel(n) }] : []),
             ...spaces.map((s) => ({
               value: s.spaceId,
-              label: label(s.name),
+              label: (s.spaceKind === "ai_org" ? "「AI 组织」" : "「共享空间」") + label(s.name),
               disabled: forbidden(s.spaceId),
             })),
           ]}
@@ -289,6 +290,7 @@ function NodeEditor({
               });
           }}
         />
+        {spaces.length < 2 && <p className="text-body-sm text-muted-foreground">{guidance}</p>}
       </Labeled>
       <Labeled title="负责人">
         <OptionSelect

@@ -10,14 +10,16 @@ import type { Context } from "hono";
 type Source = Awaited<ReturnType<typeof readCrossWorkflows>>;
 type Node = CrossGraph["nodes"][number];
 export function assembleView({ access: a, flows, uid }: Source) {
-  const dir = (id: string) => a.spaces.find((p) => p.spaceId === id);
+  const directory = a.spaces.filter(
+    (p) => p.ownedByMe || p.member || (a.admin && p.spaceKind === "space"),
+  );
+  const dir = (id: string) => directory.find((p) => p.spaceId === id);
   const label = (n: Node) =>
     dir(n.spaceId)?.assignees.find((x) => x.id === (n.assigneeBotId ?? n.assigneeUserId))?.name ??
     "空间成员";
   const canCreate = a.admin || a.spaces.some((p) => p.ownedByMe);
-  const spaces = a.spaces
-    .filter((p) => a.admin || p.ownedByMe || p.member)
-    .map(({ spaceId, spaceKind, partyKey, name, ownerId, ownerName, ownedByMe, assignees }) => ({
+  const spaces = directory.map(
+    ({ spaceId, spaceKind, partyKey, name, ownerId, ownerName, ownedByMe, assignees }) => ({
       spaceId,
       spaceKind,
       partyKey,
@@ -26,7 +28,8 @@ export function assembleView({ access: a, flows, uid }: Source) {
       ownerName,
       ownedByMe,
       assignees,
-    }));
+    }),
+  );
   return crossWorkflowView.parse({
     canCreate,
     isEnterpriseAdmin: a.admin,
@@ -35,7 +38,10 @@ export function assembleView({ access: a, flows, uid }: Source) {
       const manager = a.manage(w),
         g = w.canonical_graph_json;
       const node = (id: string) => g.nodes.find((n) => n.nodeId === id);
-      const mine = (id: string) => a.member(node(id)?.spaceId ?? "");
+      const mine = (id: string) => {
+        const sid = node(id)?.spaceId ?? "";
+        return w.status === "pending_peer" ? a.owns(sid) : a.member(sid);
+      };
       const edges = g.edges
         .filter((e) => manager || mine(e.fromNodeId) || mine(e.toNodeId))
         .map((e) => ({ ...e, grantActive: grants.includes(e.edgeId) }));
@@ -95,8 +101,9 @@ export function assembleView({ access: a, flows, uid }: Source) {
             },
           };
       const pendingSpaces =
-        manager && w.status === "pending_peer"
+        w.status === "pending_peer"
           ? w.involved_space_ids
+              .filter((id) => manager || a.owns(id))
               .filter((id) => !consents.some((c) => c.space_id === id && c.valid))
               .map((spaceId) => ({
                 spaceId,
@@ -104,9 +111,7 @@ export function assembleView({ access: a, flows, uid }: Source) {
                 ownerName: dir(spaceId)?.ownerName ?? "待指定",
               }))
           : [];
-      const myPendingSpaces = pendingSpaces
-        .map((p) => p.spaceId)
-        .filter((id) => a.admin || a.owns(id));
+      const myPendingSpaces = pendingSpaces.map((p) => p.spaceId).filter(a.owns);
       const confirm =
         !!myPendingSpaces.length &&
         !!w.peer_expires_at &&

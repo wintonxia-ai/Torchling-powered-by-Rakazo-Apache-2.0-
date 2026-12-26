@@ -548,6 +548,50 @@ it("binds the confirmation to the signer's pending spaces and graph digest", asy
   await click("确认启用");
   expect(lastPost()).toEqual((raw(3) as { request: object }).request);
 });
+it.each(["confirm_peer", "reject_peer"])(
+  "signs only the local space in a masked pending graph via %s",
+  async (action) => {
+    const item = member.flows[0]!;
+    const graph = item.readonlySubgraph!;
+    const own = graph.nodes.find((n) => n.isAuthorizedMemberNode)!;
+    const spaceId = own.spaceId!;
+    await mount({
+      ...member,
+      flows: [
+        {
+          ...item,
+          status: "pending_peer",
+          activeRuns: [],
+          activeGrantCount: 0,
+          pendingSpaces: [{ spaceId, spaceName: own.spaceLabel, ownerName: "项目负责人" }],
+          myPendingSpaces: [spaceId],
+          permissions: {
+            ...item.permissions,
+            canStart: false,
+            canConfirmPeer: true,
+            canRejectPeer: true,
+          },
+        },
+      ],
+    });
+    await ready("确认启用");
+    expect(text()).toContain(own.spaceLabel);
+    expect(find("保存布局")).toBeUndefined();
+    if (action === "reject_peer") {
+      await click("退回");
+      await input("退回原因", "范围过大");
+    }
+    api.mockResolvedValueOnce(Response.json({ flowId: item.id, message: "已处理" }));
+    await click(action === "confirm_peer" ? "确认启用" : "确认退回");
+    expect(lastPost()).toMatchObject({
+      action,
+      spaceIds: [spaceId],
+      flowId: item.id,
+      graphDigest: item.graphDigest,
+      authVersion: item.authVersion,
+    });
+  },
+);
 it("sends the reason when returning a pending flow", async () => {
   await mount(peer);
   await ready("确认启用");
@@ -621,6 +665,15 @@ it("drops stale results and clears drawers on account, org, space change and sig
   await render({ ...identity, userId: null });
   expect(host.textContent).toBe("");
 });
+it("explains the two-space requirement when only a shared space is available", async () => {
+  await mount({ ...active, spaces: [{ ...active.spaces[0], spaceKind: "space" }], flows: [] });
+  await ready("新建工作流");
+  await click("新建工作流");
+  await ready("添加第一个节点");
+  await click("添加第一个节点");
+  await ready("跨组织工作流需连接 2 个不同的 AI 组织或共享空间");
+  expect(document.querySelector('[aria-label="所属空间"]')?.textContent).toContain("「共享空间」");
+});
 it("keeps creation editable after a policy 409 and displays the server reason", async () => {
   await mount({ ...active, flows: [] });
   await ready("新建工作流");
@@ -637,7 +690,7 @@ it("keeps creation editable after a policy 409 and displays the server reason", 
         await flush();
       });
       const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((el) =>
-        el.textContent?.includes("研发交付中心"),
+        el.textContent?.includes("「AI 组织」研发交付中心"),
       );
       await act(async () => {
         option!.click();

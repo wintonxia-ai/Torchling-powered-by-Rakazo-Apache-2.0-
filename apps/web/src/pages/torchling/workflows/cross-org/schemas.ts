@@ -187,7 +187,7 @@ const flowSchema = z
     }),
     z.object({
       ...common,
-      status: z.enum(["active", "paused"]),
+      status: z.enum(["active", "paused", "pending_peer"]),
       viewScope: z.literal("participant_subgraph"),
       readonlySubgraph: masked,
       graph: z.never().optional(),
@@ -195,8 +195,6 @@ const flowSchema = z
         canEdit: z.literal(false),
         canEnable: z.literal(false),
         canPause: z.literal(false),
-        canConfirmPeer: z.literal(false),
-        canRejectPeer: z.literal(false),
         canViewAudit: z.literal(false),
         canArchive: z.literal(false).optional(),
       }),
@@ -204,6 +202,18 @@ const flowSchema = z
   ])
   .refine((f) => {
     const g = f.graph ?? f.readonlySubgraph;
+    if (f.readonlySubgraph) {
+      if (f.status === "pending_peer") {
+        const local = new Set(g.nodes.map((n) => n.spaceId));
+        if (
+          f.permissions.canStart ||
+          f.consents.length ||
+          f.pendingSpaces.some((p) => !local.has(p.spaceId)) ||
+          f.myPendingSpaces.some((id) => !local.has(id))
+        )
+          return false;
+      } else if (f.permissions.canConfirmPeer || f.permissions.canRejectPeer) return false;
+    }
     const ids = new Set(g.nodes.map((n) => n.nodeId));
     return (
       ids.size === g.nodes.length &&

@@ -476,7 +476,7 @@ function Editor({
           <span className="hidden truncate sm:inline">{label(flow.description, "")}</span>
         </div>
       )}
-      {pending && flow.graph && (
+      {pending && (flow.graph || flow.readonlySubgraph) && (
         <section
           aria-label="待确认"
           className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-muted px-4 py-3"
@@ -492,19 +492,23 @@ function Editor({
                 .join("、")}
               确认
             </strong>
-            {flow.graph.edges
+            {(flow.graph ?? flow.readonlySubgraph).edges
               .filter(
                 (e) =>
                   !flow.myPendingSpaces.length ||
-                  flow.graph?.nodes.some(
+                  (flow.graph ?? flow.readonlySubgraph).nodes.some(
                     (n) =>
                       (n.nodeId === e.fromNodeId || n.nodeId === e.toNodeId) &&
+                      !!n.spaceId &&
                       flow.myPendingSpaces.includes(n.spaceId),
                   ),
               )
               .map((e) => {
                 const space = (id: string) =>
-                  label(flow.graph?.nodes.find((n) => n.nodeId === id)?.spaceName);
+                  label(
+                    flow.graph?.nodes.find((n) => n.nodeId === id)?.spaceName ??
+                      flow.readonlySubgraph?.nodes.find((n) => n.nodeId === id)?.spaceLabel,
+                  );
                 return (
                   <p key={e.edgeId}>
                     {space(e.fromNodeId)} → {space(e.toNodeId)} ·{" "}
