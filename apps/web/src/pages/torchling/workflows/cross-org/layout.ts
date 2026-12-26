@@ -1,4 +1,5 @@
 import type { DisplayGraph, DisplayNode, Graph, Node } from "./schemas";
+import type { ConnectionDiagnosis } from "./xyflow/contracts";
 
 export const cardWidth = 228,
   cardHeight = 148,
@@ -156,4 +157,65 @@ export function bezier(a: Point, b: Point, portrait = false) {
     ? `${x},${y + bend} ${tx},${ty - bend}`
     : `${x + bend},${y} ${tx - bend},${ty}`;
   return { path: `M${x},${y} C${controls} ${tx},${ty}`, x: mx, y: my };
+}
+
+export function diagnoseConnection(
+  graph: Graph,
+  sourceId: string,
+  targetId: string,
+): ConnectionDiagnosis {
+  const source = graph.nodes.find((n) => n.nodeId === sourceId);
+  const target = graph.nodes.find((n) => n.nodeId === targetId);
+  if (!source || !target || sourceId === targetId) return "SELF_NODE";
+  if (source.spaceId === target.spaceId) return "SAME_SPACE";
+  if (graph.edges.some((e) => e.fromNodeId === sourceId && e.toNodeId === targetId))
+    return "DUPLICATE";
+  if (graph.edges.length >= 48) return "EDGE_LIMIT";
+  return reach(topology(graph).after, targetId).has(sourceId) ? "CYCLE" : "OK";
+}
+
+export const xyCardWidth = 248;
+export const xyCardHeight = 148;
+
+export function arrangeXY(
+  graph: DisplayGraph,
+  {
+    direction = "LR",
+    groupBySpace = true,
+  }: { direction?: "LR" | "TB"; groupBySpace?: boolean } = {},
+): Map<string, Point> {
+  const { layers, cycle, before } = topology(graph);
+  if (cycle) return new Map(graph.nodes.map(({ nodeId, x, y }) => [nodeId, { x, y }]));
+  const spaces = new Map(graph.nodes.map((n) => [n.nodeId, n.spaceId ?? n.nodeId]));
+  const points = new Map<string, Point>();
+  const ranks = new Map<string, number>();
+  const widest = Math.max(0, ...layers.map((row) => row.length));
+  for (const [depth, row] of layers.entries()) {
+    const bands = new Map<number, Map<string, string[]>>();
+    for (const id of row) {
+      const parents = before.get(id) ?? [];
+      const center =
+        parents.reduce((sum, parent) => sum + (ranks.get(parent) ?? 0), 0) /
+        Math.max(1, parents.length);
+      // Cluster only neighbours within the same barycentric band.
+      const band = Math.round(center * widest);
+      const groups = bands.get(band) ?? new Map<string, string[]>();
+      const space = spaces.get(id) ?? id;
+      groups.set(space, [...(groups.get(space) ?? []), id]);
+      bands.set(band, groups);
+    }
+    const ordered = groupBySpace
+      ? [...bands].sort(([a], [b]) => a - b).flatMap(([, groups]) => [...groups.values()].flat())
+      : row;
+    ordered.forEach((id, index) => {
+      ranks.set(id, (index + 0.5) / row.length);
+      const lane = index + (widest - row.length) / 2;
+      const horizontal = direction === "LR";
+      points.set(id, {
+        x: 64 + (horizontal ? depth : lane) * 340,
+        y: 80 + (horizontal ? lane : depth) * 204,
+      });
+    });
+  }
+  return points;
 }
